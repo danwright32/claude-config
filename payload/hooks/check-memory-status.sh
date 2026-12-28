@@ -141,7 +141,7 @@ for f in "$FOLDER"/*.md; do
 done
 [ "${#FILES[@]}" -gt 0 ] || refuse "$FOLDER holds no MEMORY.md and no other .md file, so there was nothing to read."
 
-URL_RE='https?://(www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/(pull|issues)/([0-9]+)'
+URL_RE='https?://(www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/(pull|issues)/([0-9]+)([^[:alnum:]_-]|$)'
 # A short reference starts the line or follows a character that cannot be part of a path, so the
 # tail of a longer path (payload/hooks/x#5) is never taken for owner/repo#N, printed, or sent. Its
 # number ends the line or is followed by anything but a letter, digit, underscore or hyphen, so a
@@ -157,8 +157,8 @@ LINK_TARGET_RE='[]][(][^)]*[)]'
 # label a backslash and the character after it are part of the label, so the label ends at the first
 # bracket that is not escaped, and that bracket must be followed by the colon.
 LINK_DEF_RE='^ {0,3}[[]([^]^\\]|\\.)([^]\\]|\\.)*[]]:'
-BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
+BARE_RE="(#[0-9]+|$B(pr|pull request|issue)s? +#?[0-9]+)$E"
 BOM=$'\xef\xbb\xbf'; CR=$'\r'
 
 PAIRS=""      # "<key>|<file name>|<line number>|<status words>|<references on the line>" per pair, in reading order
@@ -177,6 +177,10 @@ status_lines=0
 # byte, such as ^ alone, still matches, so the test must cover the whole line.)
 lc_was_set="${LC_ALL+1}"; lc_orig="${LC_ALL-}"
 restore_locale() { if [ -n "$lc_was_set" ]; then LC_ALL="$lc_orig"; else unset LC_ALL; fi; }
+
+take_out() { # <the text matched> <the character matched after it, empty at the line's end> <what stands in its place>
+  if [ -n "$2" ]; then rest=${rest/"$1"/"$3"}; else rest="${rest%"$1"}$3"; fi
+}
 
 shopt -s nocasematch
 for f in "${FILES[@]}"; do
@@ -200,13 +204,13 @@ for f in "${FILES[@]}"; do
     rest="$line"; refs=""
     while [[ "$rest" =~ $URL_RE ]]; do
       refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[5]}"
-      rest="${rest/"${BASH_REMATCH[0]}"/ }"
+      take_out "${BASH_REMATCH[0]}" "${BASH_REMATCH[6]}" "_${BASH_REMATCH[6]}"
     done
-    while [[ "$rest" =~ $OTHER_URL_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/ }"; done
+    while [[ "$rest" =~ $OTHER_URL_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/_}"; done
     while [[ "$rest" =~ $LINK_TARGET_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/] }"; done
     while [[ "$rest" =~ $SHORT_RE ]]; do
       refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[4]}"
-      rest="${rest/"${BASH_REMATCH[0]}"/ }"
+      take_out "${BASH_REMATCH[0]}" "${BASH_REMATCH[5]}" " "
     done
     for r in $refs; do
       link_text="[${r#*/}]"
