@@ -7826,8 +7826,8 @@ missing, two openings in one command, a library missing beside it. With a librar
 reading's word file `lib/shell-words.py` among them, without which that reading takes every
 `gh pr` command for an opening) or both of jq and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
 the command that repairs the install (`claude-sync pull`) is never refused; that refusal is of
-"this command", since it cannot tell whether the command opens a pull request, and `gh pr view`
-is refused by it too. The three cases say what to do next in the command's own
+"this command", since it cannot tell whether the command opens a pull request or marks one ready
+for review, and `gh pr view` is refused by it too. The three cases say what to do next in the command's own
 words; RECORD NOT READ says what could not be read, and the next step where there is one. There
 is no override: an agent that will never report, because the session was restarted under it, is
 ended with a `TaskStop` naming its agent id, read from the answer as above.
@@ -7941,11 +7941,13 @@ whose suites run it with no perl, which the child's check needs.
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
 (`STILL RUNNING`, `FINDINGS UNREAD`, `RECORD NOT READ`, `CHECK NOT PASSED`, `OPENS READY`,
-`SWITCH NOT READ`, two joined by a comma), the repository as
+`SWITCH NOT READ`, `MARKED READY BY HAND`, two joined by a comma), the repository as
 GitHub names it, the branch, the head. Only what resolved is written: the repository once a
 checkout of it was found, the branch and its head once the branch was found there, and a dash
-before that, so a word of the command that named nothing is never written, and no path. The line
-is written after the refusal is printed, in a shell of its own with every error dropped, and the
+before that. A refused marking (`gh pr ready`) is the exception: its repository is written once
+the command or its folder's origin named it as `<owner>/<name>`, with no checkout asked for, and
+its branch and head are always a dash. Either way a word of the command that named nothing is
+never written, and no path. The line is written after the refusal is printed, in a shell of its own with every error dropped, and the
 write is stopped at a bound the code sets (5 seconds, not measured) if it has not returned, so a
 write that fails or hangs changes neither the answer nor the exit. Past 2 MB the file is set aside as
 `pr-opening-refusals.tsv.1`, replacing the one before, and a new one begun, so the two together
@@ -14299,20 +14301,13 @@ other line marks nothing, and the run is asked about as before, the question say
 test project. An inline write, a push, `--db-url`, `--local` and a project not on the list are asked
 about as before. The list is trusted only as git has committed it: its bytes must be what `git show
 HEAD:` gives for it, so an uncommitted or untracked edit (a live ref added by a shell command
-included) is asked about until it is committed, and an Edit, Write or MultiEdit of the list is
-itself asked about, which is why the hook's registration now takes those three tools. Since #2989 a
-shell command that writes the list (any command naming it, in any case, other than a reader such as
-`cat`, `grep` or `git diff` with no redirection into a file) is asked about too, as is one naming it
-where the hook cannot read the command (a heredoc body, a string), and a `git commit` that would add
-a line other than a blank or a comment to any list in its checkout, from the index or the working
-tree; a commit that only removes lines passes. In a checkout holding a list, a commit after any
-other command in the same call (anything but `cd`, a reader, or a git add, rm or read) is asked
-about, since that command could write the list by a glob or a variable first. So a Bash call holding
-the words `git` and `commit` passes the hook's screen; with python3 failing or missing such a commit
-is asked about as a commit (missing passed it until #3023).
+included) is asked about until it is committed. Changing the list is not itself asked about, by an
+edit, a shell command or a commit (Dan, 2026-12-27, #5864). Those questions, from #2643 and #2989,
+decided nothing once a line needed his approval to count (below), and they stopped ordinary work: a
+commit in a checkout named by a variable, and an issue search holding the list's name.
 
-A line counts only when Dan himself approved it (#3023). Asking about `git commit` left every other
-way a line reaches HEAD unasked: a git alias for commit, `git commit-tree`, a merge, a cherry pick, a
+A line counts only when Dan himself approved it (#3023). A line can reach HEAD by many routes a
+question about `git commit` never saw: a git alias for commit, `git commit-tree`, a merge, a cherry pick, a
 rebase, a pull. So the list is judged where it is used: a write passes only for a project whose line
 is in HEAD and that Dan approved, whatever carried the line to HEAD. His approval is a picker,
 read from the session's transcript as his Apply is: one question he answered `Trust` (not one that
@@ -14320,11 +14315,32 @@ timed out, failed or came with its answer filled in), carrying the metadata `{"s
 "db-test-project", "list": "<absolute path of the list>", "project_ref": "<the ref>"}`. The hook
 keeps it on this Mac's record, `~/.claude/state/supabase-test-projects/approved` (one hash per line,
 of the clone, the list's path and the ref; the state folder is never synced), when the main session
-commits the line or runs a file on that project, so later sessions and every worktree of the clone
-do not ask again. The record is held like the list: a shell write naming it and an Edit, Write or
-MultiEdit under it are asked about. A commit adding a line he has not approved is still asked about
-(#2989), the question naming up to eight of them and how he approves one; a commit whose every added
-line he approved passes, and says so when the record could not take one (below).
+runs a command naming the list or a file on that project, so later sessions and every worktree of
+the clone do not ask again. A commit that never names the list saves nothing, and his picker is then
+saved by the first write on that project, in the session he answered it in.
+
+The record decides, so the record is what is held: an Edit, Write or MultiEdit under it is asked
+about, and so is a shell command that could write it. Its folder has the list's own file name, so a
+command holding that name, in any case, is asked about unless every place it stands is one of these:
+- the list itself, written `.claude/supabase-test-projects`, or by its name alone from inside
+  `.claude`, with nothing joined after it;
+- a command that only reads (`cat`, `grep`, `git diff`), with no redirection into the record;
+- a `git commit`, a `gh` issue, pull request, search or API call, an `rg`, or a `find` given nothing
+  to run or delete: none of them writes a file its words name. A `git -c` and a redirection into the
+  record are asked about, and so is a setting naming it in front of any command, a reader included
+  (`GIT_PAGER=... git log`);
+- a heredoc, in a call that runs nothing but such commands and ones that run no text (`cd`, `echo`,
+  `printf`, `mkdir`, `true`, `git add`, `git rm`, `git mv`, `git push`, `git fetch`,
+  `git branch`, `git rev-parse`), so nothing there runs that text (a commit message or an issue
+  body). Beside anything else, `python3` say, or written into a git hook, it is asked about.
+
+The list can itself become the record, moved into the state folder or linked to, so a command naming
+the list is asked about when it copies it somewhere else, or when the call names a `state` folder or
+runs in one, unless it only reads. So is a command that can print the record's path beside one that
+runs what it is handed (`xargs`, a `while read`): any `find`, `ls` or `rg` naming the record, and any
+other reader but `cat` (`grep`, `git`, `stat`, `shasum` and the like) given its path. `xargs wc -l`,
+which only reads, is not.
+
 - Why the hook's own question approves nothing: the first build of #3023 took a commit that ran
   after the question as Dan's yes. Measured on Claude Code 2.1.325 on 2026-11-15, with nobody there
   to answer, the question was refused in auto mode (the same commit ran when no hook asked), under a
@@ -14340,7 +14356,7 @@ line he approved passes, and says so when the record could not take one (below).
 - When the record cannot be written, the hook says so, and his picker still counts for that call (#3058).
   Before, the failure was swallowed: his picker let the main session's call through, nothing was
   kept, and the next session asked him to approve the same line again with no reason given. Now
-  that call, a write or a commit adding the line, still goes through on his picker (Dan chose on
+  that call, a write or a command naming the list, still goes through on his picker (Dan chose on
   2026-11-16 to keep that trust, answering the picker `Keep #3041's old trust`), and the hook says
   beside it, in a notice and never as a question, which line could not be saved, the record's path
   and the error, and that a later session will ask him again until the record can be written.
@@ -14351,22 +14367,11 @@ line he approved passes, and says so when the record could not take one (below).
   second clone of the repository, and for the other Mac (Dan accepted this on 2026-11-15, as the
   main session relayed).
 - What the record cannot see: a line approved once stays approved for that list in that clone, so one
-  taken out and put back by a route nobody asked about is trusted again. And a program that writes
+  taken out and put back is trusted again. A script that names the record and was written by an
+  earlier call is not seen when it runs, nor is a name put together from pieces. And a program that writes
   a picker into the session's transcript is not seen, as for the Apply.
-- What a commit costs, measured on the personal MacBook on 2026-11-15 with `git commit -m x` in this
-  repository, 60 runs each of the hook from main and from #3023 taken turn about at a load average of
-  19 to 24: median 95.6 ms before and 74.3 after, least 86.2 and 64.3 (two earlier runs of 60 a side
-  on earlier builds gave 129.6 and 108.2 at a load average of 15 to 18, and 91.9 and 69.9 at 19 to
-  26). Cut: python3 starts without the site module (5.2 ms), hashlib, datetime and socket load only
-  where used (3.9 ms), the database call library loads for a commit only when its command holds a
-  redirection (7.0 ms), and a commit with nothing before it in its command but a `cd` or a read no
-  longer has git walk the untracked files it cannot commit (14.3 ms against 6.7). Left alone, the
-  largest: the libraries are compiled on every run (about 19 ms), because `-B` keeps python3 from
-  writing bytecode into the synced hooks folder, and a cache elsewhere would be a file no hook asks
-  about that the hook then runs. Nothing was added: the hook is not started after a call.
-  Since #3472 the database call library loads for every commit again, because the command is read
-  a second time whatever it holds (below): 60 runs a side taken turn about on 2026-11-26, at a load
-  average of 35 to 36, gave a median of 127.5 ms before and 139.8 after, least 101.3 and 118.6.
+- What a commit costs: nothing since #5864. One naming no database tool leaves at the screen, and
+  starts neither python3 nor git.
 - What a call naming no database tool costs (#4362), measured on the personal MacBook on 2026-12-05,
   40 runs each of the hook from main and from #4362 taken turn about at a load average of 138 to
   143. A read only `gh api` call holding no screen word leaves at the screen: median 14.2 ms before
@@ -14390,8 +14395,8 @@ a comment, a `#` it read on past and then could not read to the end, and a hered
 the end of (its marker follows a body line ending in a backslash, or no line ends it; its opener
 line ends in a backslash; its quoted marker holds a line break; its marker holds a dollar quote; or
 it is typed on one line). The hook asks the reader about every command naming a database client and
-every command holding `commit` or the test project list's name, whatever else the command holds. It
-used to ask only about one holding a `#`, and a heredoc holds none, so a write or a commit run out
+every command holding the test project list's name, which is the record's too, whatever else it holds. It
+used to ask only about one holding a `#`, and a heredoc holds none, so a write run out
 of such a heredoc was not asked about (each kind reproduced at the hook). A command with a named
 line is refused as one the hook could not check, where one holding a `#` used to be asked about: an
 answer to a question about the part that was read lets the rest run with it. The refusal says which
@@ -14432,7 +14437,7 @@ database with no statement, and any other host's tool of that kind (a Neon branc
 it is listed; and a connector deploy of an edge function that keeps JWT verification on, which is
 code and not a database. Of a deploy that turns it off, two routes: a deploy through a Supabase
 server whose name does not hold supabase, and a call to Supabase's own API (curl, a script). The tool
-names were measured on the personal MacBook only. Suites: `test-db-write-ask.sh`, `test-db-write-ask-git-fails.sh` and, for the record of approved lines, `test-db-write-ask-approved-lines.sh`.
+names were measured on the personal MacBook only. Suites: `test-db-write-ask.sh` and, for the record of approved lines, `test-db-write-ask-approved-lines.sh`.
 
 The auto mode settings themselves (`autoMode` in `settings.json`, with its `soft_deny` and
 `environment` lists) are per Mac: the sync carries neither, so each Mac's copy is corrected on that Mac.
@@ -15889,7 +15894,9 @@ The switch is `.claude/drafts-until-turn.json` on a repository's default branch,
   prints `on`.
 - The opening gate (`hooks/review-before-pr-gate.sh`) reads it for a `gh pr create` that opens no
   draft, and refuses the opening where it is on or cannot be read ("The opening gate refuses a pull
-  request opened ready where the switch is on", below).
+  request opened ready where the switch is on", below). It reads it too for a `gh pr ready` that
+  marks a pull request ready for review, and refuses the marking where it is on or cannot be read
+  ("The same gate refuses a session's `gh pr ready` where the switch is on", below).
 - The merge helper reads it once a run, at the run's turn, for every pull request, since it also
   says whether the turn is shared by both Macs ("One turn to merge that both Macs share", above):
   on, it marks a draft ready at its turn, and a draft base of a stacked pull request held only by being a draft is waited for rather
@@ -15908,8 +15915,8 @@ Only a JSON object whose `enabled` is the JSON `true` is on, and one whose `enab
 off. No file (GitHub's 404) is off. A file that is there but says neither (empty, not JSON, not an
 object, no `enabled` set to true or false) is broken, and a read that failed any other way is
 unread: neither is ever read as off. The helper stops, naming which; the sorter asks Dan, saying
-which; the opening gate refuses an opening that is no draft, saying which; the sync merges nothing
-on that run.
+which; the opening gate refuses an opening that is no draft, and a `gh pr ready` that marks a pull
+request ready for review, saying which; the sync merges nothing on that run.
 
 The reader's commands. `read --repo <owner>/<name>` asks GitHub with gh (or the program
 `DRAFTS_UNTIL_TURN_GH` names in its place), as the account `GH_TOKEN` names or the active one, in
@@ -15987,9 +15994,51 @@ as a draft itself where the switch is on ("One turn to merge that both Macs shar
 What this does not cover. The gate reads `gh pr create` and its alias `gh pr new`, and no other way
 to open a pull request: a `gh api` call to a `pulls` endpoint, a GraphQL `createPullRequest`
 mutation, `curl`, and a gh alias of the user's own are read by no opening gate, for a draft or for
-the reviews. `gh pr ready` is not read either, so a session can still mark its own draft ready
-before its turn; the skill tells it not to. The repository is the one `--repo` or origin names, so
-a `GH_REPO` set in front of the command is not followed.
+the reviews. The repository is the one `--repo` or origin names, so a `GH_REPO` set in front of the
+command is not followed, for an opening or for a marking.
+
+**The same gate refuses a session's `gh pr ready` where the switch is on (#5014).** A session that
+marked its own draft ready started the suites before the pull request's turn, and that run was
+thrown away when the pull request ahead of it merged: 3 of the 16 green runs counted on #5014 that
+did not merge, perhaps 4. Only the skill's text said not to. The gate now reads every `gh pr ready`
+of a command (`po_ready_words` in `lib/pr-opening.sh`, on the reading `gh pr create` gets) and asks
+for the switch of each repository one marks a pull request in, with the reader and the time limit
+an opening's read has:
+
+- On, the marking is refused as `MARKED READY BY HAND`. The refusal says to leave the pull request
+  a draft and gives the merge helper's command for that repository, which marks it ready at its
+  turn. Off, or no switch file, it passes in silence, so a repository with no switch is untouched.
+- A switch that is broken or could not be read is refused as `SWITCH NOT READ`, as an opening is.
+  So is a marking whose repository cannot be read as `<owner>/<name>`, and one judged with
+  `lib/drafts_until_turn.py` or `python3` missing.
+- `gh pr ready --undo` passes with GitHub asked nothing, since it makes a draft, the state a
+  waiting pull request should be in. The last spelling wins (`--undo --undo=false` is a marking).
+  So does one that only prints (`--help`, `-h`).
+- A word the shell expands (`$PR`, a backquote) beside the `--undo`, where gh reads a flag or the
+  pull request, can switch the `--undo` off again. Such a call is read as a marking, and where the
+  switch is on the refusal names the word and says to write the number out.
+
+The repository is the one `--repo` or `-R` names, in front of `pr` or behind it, and the one a pull
+request's address names (`gh pr ready https://github.com/<owner>/<name>/pull/<n>`); where the two
+differ both are asked. With neither it is the origin of the folder the marking runs in, found as an
+opening's folder is (`ps_repo_dirs`), and a folder that is no checkout is `SWITCH NOT READ`. A
+command with several markings has each repository asked once. A command that opens a draft and
+marks it ready (`gh pr create --draft ... && gh pr ready`) is judged for the marking first.
+The refusal has no override and leaves its line in `pr-opening-refusals.tsv` under its own case,
+with a dash for the branch and the head, which a marking does not read.
+
+The merge helper's own marking is not touched: `lib/merge-when-ready-line.sh` runs `gh pr ready`
+inside the helper, so no Bash command a session hands over spells it, and the gate reads only that
+command (`test-merge-when-ready-ci.sh`, the `#5018 p3` rows, hold the helper's marking).
+
+What the marking refusal does not read: the GraphQL `markPullRequestReadyForReview` mutation
+(`gh api graphql` or `curl`), which names a pull request by its node id and no repository, so the
+switch to ask for cannot be read from the command; a gh alias of the user's own; a script file
+that runs `gh pr ready`; and the button on GitHub's page. A pull request handed over as a word the
+shell expands (`gh pr ready "$URL"`) is not read for the repository its address would name: the
+marking is judged by `--repo`, or else by the folder's repository. A quoted or searched `gh pr ready` (an
+`echo`, a `grep`, a commit message, an issue's title, a heredoc's body) is no marking and passes
+with nothing asked.
 
 `gh pr create --web` with no `--draft` is refused where the switch is on like any other opening
 that is no draft. gh refuses the two together: review 1 of #5605 found the words "the `--draft`
