@@ -10,7 +10,7 @@
 // A caller can rely on: readClaimed giving a record whole or the reason it is none; one job a
 // subject; and a job with `over` having been read from a pass the store held.
 
-import { PICKS, among, isCount, isTime, isWords } from './kept-values.ts'
+import { PICKS, among, isCount, isTime, isWords, otherFormat } from './kept-values.ts'
 import { KINDS_OF_WORK, OFFER_ID, WHAT_IT_IS_FOR, isFields, type StoredPick } from './offer-format-4.ts'
 
 export const CLAIMED_FORMAT = 1
@@ -61,7 +61,7 @@ const readJob = (x: unknown): ClaimedJob | undefined => {
 /** A stored value read as the record of `offer`, all of it, or why it does not read as one. */
 export const readClaimed = (offer: string, kept: unknown): { claimed: Claimed } | { unread: string } => {
   if (!isFields(kept)) return { unread: 'it is not a record' }
-  if (kept.v !== CLAIMED_FORMAT) return { unread: `it was written under format ${String(kept.v)}, and this version of the guard reads only format ${CLAIMED_FORMAT}` }
+  if (kept.v !== CLAIMED_FORMAT) return { unread: otherFormat(kept.v, CLAIMED_FORMAT) }
   if (kept.offer !== offer) return { unread: 'it is the record of another offer' }
   if (!Array.isArray(kept.jobs)) return { unread: 'it holds no list of jobs' }
   const jobs: ClaimedJob[] = []

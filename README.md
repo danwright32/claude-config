@@ -22489,7 +22489,14 @@ asking opens with both. They reach no issue, no record file and no night note. O
 the mod shows them back to him itself: at a session start with him at the prompt, no more than once
 a week, it lists each result question he typed at with his words, the reply and how he answered,
 read from its store. The guard writes them to none of its logs, and they stay on this Mac: Claude
-Code keeps what a session start shows in that session's transcript file (#4402). Once the job has
+Code keeps what a session start shows in that session's transcript file (#4402). That holds for a
+record the mod cannot read too (#5579): what `errors.jsonl` keeps of a stored value that did not
+read is its shape (the name of each field, its type, the length of each text and list, and each
+number and true or false as it is) and none of its text, wherever in the value the text stands, a
+field's name is shown only where it is one bare name of letters and digits, and the reason a
+question is said not to read quotes nothing from the question. So such a value is written over for
+good: only its shape is kept. Lines written to `errors.jsonl` before #5579 are left as they were
+and may hold a stored value whole, under `replaced`. Once the job has
 shipped, closing the gap and rolling it back are each a new job: the session is told to make an
 offer for it and ask him before its first change, and his answer writes no pass. A hook on Bash
 holds a merge before it runs, only for a command read as merging a pull request and only where the
@@ -22510,10 +22517,11 @@ has not allowed, a pass kept for the pull request's branch or for an issue it cl
 record of an offer's claimed jobs that names that branch while its pass names another offer. One
 job's failure no longer drops another job's hold. A record a newer version of the mod wrote is
 cleared by pulling the config and starting a new session; a result that reads under no format by
-recording the result again, which writes over it once the old value is kept in `errors.jsonl`;
+recording the result again, which writes over it once the old value's shape is kept in
+`errors.jsonl`;
 an offer that reads under no format by putting the files back or by a new offer Dan picks a
 version of; a pass that reads under no format by claiming the work again under an offer Dan
-picked (the claim tool for a branch, the cover tool for an issue), which sets that pass aside in
+picked (the claim tool for a branch, the cover tool for an issue), which keeps that pass's shape in
 `errors.jsonl` and writes the new one; and a record of claimed jobs that reads under no format by
 the result of its offer, since the branch it names is judged as a job that still owes it. A job
 with no result whose offer is gone or reads under no format gets one too: the result tool keeps
