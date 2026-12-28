@@ -1501,7 +1501,7 @@ test("#4768: a builder's claim written over a pass the guard kept and could not 
   const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
   expect(r.deny).toBeUndefined()
   expect(said(r)).toContain(
-    ' The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.',
+    ' The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.',
   )
   expect(w.decisions().filter(l => l.kind === 'claimed').at(-1)).toMatchObject({ offer: 'o1', agent: 'a1', replaced: [{ what: 'unread', why: 'its kind is none a pass has' }] })
   expect(builderPasses(w).map(p => p.kind)).toEqual(['claimed'])

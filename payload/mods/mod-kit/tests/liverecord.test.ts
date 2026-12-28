@@ -18,11 +18,16 @@ const io = (files: Record<string, string>) => ({
 
 test("only this session's own whole record is read, and a missing entry is none (#5752)", async () => {
   const text = record({ bridgeSessionId: 'e1', name: 'A name', nameSource: 'user' })
-  expect(liveOf(text, 's1')).toEqual({ entry: 'e1', name: 'A name', source: 'user' })
+  expect(liveOf(text, 's1')).toEqual({ entry: 'e1', name: 'A name', source: 'user', isWaiting: false })
   expect(liveOf(text, 's2')).toBeNull()
   expect(liveOf(text.slice(0, 20), 's1')).toBeNull()
   expect(liveOf('null', 's1')).toBeNull()
-  expect(liveOf(record({}), 's1')).toEqual({ entry: null, name: '', source: '' })
+  expect(liveOf(record({}), 's1')).toEqual({ entry: null, name: '', source: '', isWaiting: false })
+})
+
+test('a session with a dialog open reads as waiting (#5821)', async () => {
+  expect(liveOf(record({ status: 'waiting' }), 's1')?.isWaiting).toBe(true)
+  for (const status of ['idle', 'busy', 'shell', 7]) expect(liveOf(record({ status }), 's1')?.isWaiting).toBe(false)
 })
 
 test('the newest record of this session is found among the others (#5821)', async () => {

@@ -940,6 +940,14 @@ const RUN_FORMS: [string, string][] = [
   ['#5759, a process substitution fed on standard input', 'bash < <(cat tools/writes.sh)'],
   ['#5755, a loop variable standing as a flag', 'for f in -x; do bash $f tools/writes.sh; done'],
   ['#5755, a loop variable the line names again', 'for f in tools/writes.sh; do bash "$f"; done; f=x'],
+  ['#5800, source behind builtin', 'builtin source tools/writes.sh'],
+  ['#5800, . behind builtin', 'builtin . tools/writes.sh'],
+  ['#5800, source handed its own standard input by name, the script fed there', 'source /dev/stdin < tools/writes.sh'],
+  ['#5800, . handed its own standard input by name', '. /dev/stdin < tools/writes.sh'],
+  ['#5800, source handed /dev/fd/0', 'source /dev/fd/0 < tools/writes.sh'],
+  ['#5800, a cat piped to source reading its own standard input', 'cat tools/writes.sh | source /dev/stdin'],
+  ['#5800, builtin source handed its own standard input', 'builtin source /dev/stdin < tools/writes.sh'],
+  ['#5800, builtin . handed a process substitution', 'builtin . <(cat tools/writes.sh)'],
 ]
 for (const [form, command] of RUN_FORMS)
   test(`${form}: \`${command}\` is held as a run of the script, which writes a screen file`, withKit, async ($, on) => {
@@ -1013,12 +1021,16 @@ test('#5762, #5759, #5755: the same forms around a script that writes no screen 
   expect(w.ran.length).toBe(runs.length + fills.length)
 })
 
-test('#5755: a filled reading is placed by the whole command, so a folder variable the command sets beside the loop variable is followed to the script, which is held where it writes a screen file and runs unasked where it does not, and one the command sets no reader can follow is left as on main, never refused as a variable the command never sets', withKit, async ($, on) => {
+test('#5755: a filled reading is placed by the whole command, so a folder variable the command sets beside the loop variable is followed to the script, which is held where it writes a screen file and runs unasked where it does not; and since #5800 one the command sets no reader can follow is asked about where the rest of the name spells a script in the folder the call starts in that writes a screen file, never refused as a variable the command never sets, and runs unasked where that script writes none, as one the command sets only after the loop does, as on main', withKit, async ($, on) => {
   const w = world($, on, { files: RUN_FORM_FILES })
-  const held = ['D=/w/slate/tools; for f in writes.sh; do bash "$D/$f"; done; f=x', 'D=/w/slate/tools; for f in -x; do bash $f "$D/writes.sh"; done']
+  const held = [
+    'D=/w/slate/tools; for f in writes.sh; do bash "$D/$f"; done; f=x',
+    'D=/w/slate/tools; for f in -x; do bash $f "$D/writes.sh"; done',
+    'D=$(pwd)/tools; for f in writes.sh counts.sh; do bash "$D/$f"; done; f=x',
+  ]
   for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
   expect(w.ran).toEqual([])
-  const runs = ['D=/w/slate/tools; for f in counts.sh; do bash "$D/$f"; done; f=x', 'D=$(pwd)/tools; for f in writes.sh counts.sh; do bash "$D/$f"; done; f=x', 'for d in tools; do for f in writes.sh; do bash "$ROOT/$d/$f"; done; done; ROOT=x']
+  const runs = ['D=/w/slate/tools; for f in counts.sh; do bash "$D/$f"; done; f=x', 'D=$(pwd)/tools; for f in counts.sh; do bash "$D/$f"; done; f=x', 'for d in tools; do for f in writes.sh; do bash "$ROOT/$d/$f"; done; done; ROOT=x']
   for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
   expect(w.ran.length).toBe(runs.length)
 })
@@ -1090,7 +1102,253 @@ test('#5762, #5755: a script read only by a reading this change adds never lets 
   expect(w.ran.length).toBe(runs.length)
 })
 
-const LOOP_FILES = { ...RUN_FORM_FILES, '/w/slate/tools/gen.py': "open('app/page.tsx', 'w').write('a{}')\n", '/w/slate/tools/count.py': 'print(1)\n' }
+test('#5800: a script read only behind builtin source, or as the file source is fed on the standard input it is handed by name, is judged for what it writes and never lets a line run, so one that writes no screen file is still held where it is handed one, which main holds too; such a script is held where a script the command runs sources it, after a cd, in a shell\'s text and beside a script behind noglob, and refused after a cd back as the same script sourced plainly is; and a /bin/bash -n check beside one is read as a run of the checked script, as main reads it beside any source', withKit, async ($, on) => {
+  const w = world($, on, { files: { ...RUN_FORM_FILES, '/w/slate/tools/outer.sh': 'builtin source tools/writes.sh\n', '/w/slate/tools/fed.sh': '. /dev/stdin < tools/writes.sh\n' } })
+  const held = ['builtin source tools/counts.sh app/page.tsx', 'builtin . tools/counts.sh app/page.tsx', 'source /dev/stdin < tools/writes.sh app/page.tsx', 'bash tools/outer.sh', 'bash tools/fed.sh', 'cd tools && builtin source writes.sh', 'builtin source tools/writes.sh; cd -', "bash -c 'builtin . tools/writes.sh'", 'noglob builtin source tools/writes.sh; noglob bash tools/counts.sh']
+  for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
+  for (const command of ['cd -; builtin source tools/writes.sh', 'cd -; source /dev/stdin < tools/writes.sh']) {
+    const { said } = await saidOf($, command)
+    expect({ command, refused: said.includes(GONE_BACK) }).toEqual({ command, refused: true })
+  }
+  expect(w.ran).toEqual([])
+  const check = '/bin/bash -n tools/counts.sh app/page.tsx'
+  const added = ['builtin source tools/counts.sh', 'builtin . tools/counts.sh', 'source /dev/stdin < tools/counts.sh', 'cat tools/counts.sh | . /dev/stdin', 'builtin source /dev/fd/0 < tools/counts.sh']
+  const runs = [...added, ...added.flatMap(run => [`${check}; ${run}`, `${run}; ${check}`]), `${check}; source tools/counts.sh`, 'bash tools/counts.sh app/page.tsx; builtin source tools/counts.sh', 'builtin echo tools/writes.sh', 'builtin source', 'echo /dev/stdin < tools/writes.sh']
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5800: where the guard cannot tie down what a line runs, each script the line names is judged as one it may run, so a line that only reads, lists or stages the script, or runs one that writes no screen file, runs unasked as on main, and a script that is not where it was placed is looked for by its own name alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { ...RUN_FORM_FILES, '/w/slate/other/kept.txt': 'x\n' } })
+  const held = [
+    'eval bash tools/writes.sh',
+    'noglob tools/writes.sh',
+    'builtin command bash tools/writes.sh',
+    'coproc tools/writes.sh',
+    'BASH_ENV=tools/writes.sh bash -c :',
+    'bash --rcfile tools/writes.sh -i',
+    'exec < tools/writes.sh; bash',
+    '{ bash; } < tools/writes.sh',
+    'bash /dev/fd/3 3< tools/writes.sh',
+    'bash -c "$(cat tools/writes.sh)"',
+    'find tools -name writes.sh -exec bash {} \\;',
+    'echo tools/writes.sh | xargs -I % bash %',
+    "bash -c 'cd other'; bash tools/writes.sh",
+    'noglob bash tools/writes.sh; cd other',
+    '(cd tools; noglob bash writes.sh)',
+    'for d in tools; do p=$d/writes.sh; bash $p; done',
+    'S=$(pwd)/tools/writes.sh; bash "$S"',
+    "emulate sh -c 'bash tools/writes.sh'",
+  ]
+  for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
+  const twoLoops = ['for a in tools; do :; done; for b in writes.sh; do bash $a/$b; done', 'for a in tools; do for b in writes.sh; do bash $a/$b; done; done', 'for a in tools; do echo $a; done; for b in tools/writes.sh; do bash $b; done']
+  for (const command of twoLoops) expect(await heldOf($, command)).toEqual({ command, held: true })
+  const cost = ['eval echo hi; cat tools/writes.sh', "ssh host 'bash tools/writes.sh'"]
+  for (const command of cost) expect(await heldOf($, command)).toEqual({ command, held: true })
+  expect(w.ran).toEqual([])
+  const runs = [
+    'cat tools/writes.sh',
+    'which bash; cat tools/writes.sh',
+    'noglob cat tools/writes.sh',
+    'chmod +x tools/writes.sh',
+    'bash tools/gone.sh; cat tools/writes.sh',
+    '/bin/bash -n tools/writes.sh --rcfile tools/writes.sh',
+    'eval bash tools/counts.sh',
+    'eval echo hi; cat tools/counts.sh',
+    'noglob tools/counts.sh',
+    'BASH_ENV=tools/counts.sh bash -c :',
+    '{ bash; } < tools/counts.sh',
+    'find tools -name counts.sh -exec bash {} \\;',
+    "bash -c 'cd other'; bash tools/counts.sh",
+    'S=$(pwd)/tools/counts.sh; bash "$S"',
+    'bash -i',
+  ]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5800: a loop word that stands where a shell takes its script, and is an option, makes the shell read a text, so the command as the loop fills it is judged for what it writes: a write typed in a heredoc or a -c text is held, and one of no screen file runs unasked', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const held = ["for f in -s; do bash $f <<'EOF'\nprintf x > app/page.tsx\nEOF\ndone", "for f in -c; do bash $f 'printf x > app/page.tsx'; done", "for f in -s -x; do bash $f <<'EOF'\nprintf x > app/page.tsx\nEOF\ndone"]
+  for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
+  expect(w.ran).toEqual([])
+  const runs = ["for f in -s; do bash $f <<'EOF'\nprintf x > notes.txt\nEOF\ndone", "for f in -c; do bash $f 'grep -c a notes.txt'; done", "for f in -s; do bash $f <<'EOF'\ngrep -c a app/page.tsx\nEOF\ndone"]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5800, lessons review: a reading one added reading queues is still made, so a loop word filled in front of a word left standing, a loop inside a script the line names, a script the line writes first from a heredoc and then runs behind such a word or eval, and a shell a loop word feeds a text after another command using that word, are each held where the script or the text writes a screen file and run unasked where it writes none', withKit, async ($, on) => {
+  const w = world($, on, {
+    files: {
+      ...RUN_FORM_FILES,
+      '/w/slate/tools/loop.sh': 'for f in writes; do bash tools/$f.sh; done\n',
+      '/w/slate/tools/loop-counts.sh': 'for f in counts; do bash tools/$f.sh; done\n',
+      '/w/slate/tools/a.sh': 'for f in writes; do noglob tools/$f.sh; done\n',
+      '/w/slate/tools/b.sh': 'for f in writes; do source tools/$f.sh; done\n',
+      '/w/slate/tools/g.sh': 'for f in writes; do ./tools/$f.sh; done\n',
+      '/w/slate/tools/a-counts.sh': 'for f in counts; do noglob tools/$f.sh; done\n',
+    },
+  })
+  const held = [
+    'for f in writes; do noglob tools/$f.sh; done',
+    'eval bash tools/loop.sh',
+    'eval bash tools/a.sh',
+    'eval bash tools/b.sh',
+    'eval bash tools/g.sh',
+    "cat > tools/new.sh <<'EOF'\nprintf x > app/page.tsx\nEOF\nnoglob tools/new.sh",
+    "cat > tools/new.sh <<'EOF'\nprintf x > app/page.tsx\nEOF\neval bash tools/new.sh",
+    "for f in -s; do echo $f; bash $f <<'EOF'\nprintf x > app/page.tsx\nEOF\ndone",
+  ]
+  const ranUnasked: string[] = []
+  for (const command of held) if (!(await heldOf($, command)).held) ranUnasked.push(command)
+  expect(ranUnasked.join('\n---\n')).toBe('')
+  expect(w.ran).toEqual([])
+  const runs = [
+    'for f in counts; do noglob tools/$f.sh; done',
+    'eval bash tools/loop-counts.sh',
+    'eval bash tools/a-counts.sh',
+    "cat > tools/new.sh <<'EOF'\nprintf x > notes.txt\nEOF\nnoglob tools/new.sh",
+    "cat > tools/new.sh <<'EOF'\nprintf x > notes.txt\nEOF\neval bash tools/new.sh",
+    "for f in -s; do echo $f; bash $f <<'EOF'\nprintf x > notes.txt\nEOF\ndone",
+    'shellcheck --rcfile .shellcheckrc tools/writes.sh',
+  ]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5800, lessons review: where the guard cannot tie down what a loop runs, a script whose name only the filled in loop word spells is looked for by that name, behind eval, as a startup file and behind a word left standing, and held only where it writes a screen file', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const looped = (name: string) => [
+    `for f in ${name}; do eval bash tools/$f.sh; done`,
+    `for f in ${name}; do BASH_ENV=tools/$f.sh bash -c :; done`,
+    `for f in ${name}; do noglob eval bash tools/$f.sh; done`,
+    `for f in kept ${name}; do eval "bash tools/$f.sh"; done`,
+  ]
+  const ranUnasked: string[] = []
+  for (const command of looped('writes')) if (!(await heldOf($, command)).held) ranUnasked.push(command)
+  expect(ranUnasked.join('\n')).toBe('')
+  expect(w.ran).toEqual([])
+  const runs = [...looped('counts'), 'for f in writes; do echo $f; done; eval bash tools/counts.sh']
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5800, lessons review: where the guard cannot tie down what a line runs, a script whose name has a shell sign typed against it is looked for by its name without the sign, and held only where it writes a screen file', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const against = (script: string) => [
+    `eval 'bash ${script}; echo ok'`,
+    `eval 'bash ${script}&& echo ok'`,
+    `eval 'bash ${script}|cat'`,
+    `eval 'echo hi;${script}'`,
+    `eval '(bash ${script})'`,
+    `eval '{ bash; } <${script}; echo ok'`,
+    `eval '(bash)<${script}'`,
+    `eval 'cd .;BASH_ENV=${script} bash -c :'`,
+    `builtin eval 'bash ${script}; echo ok'`,
+    `emulate zsh -c 'bash ${script}; echo ok'`,
+    `for f in 1; do eval 'bash ${script}; echo ok'; done`,
+    `eval 'x=$(${script})'`,
+    `eval 'x=\`${script}\`'`,
+    `eval 'echo \`bash ${script}\`'`,
+    `eval 'bash "$(git rev-parse --show-toplevel)/${script}"; echo ok'`,
+    `eval 'bash \`pwd\`/${script}'`,
+    `eval 'cd .; bash $"/w/slate/${script}"; echo ok'`,
+    `eval 'bash \${S:-${script}}; echo ok'`,
+    `eval 'bash \${S:-/w/slate/${script}}; echo ok'`,
+    `eval 'x=\${y:=$(${script})}'`,
+    `eval 'bash \${S-\${T-${script}}}; echo ok'`,
+    `eval 'bash \${S::=${script}}; echo ok'`,
+    `eval 'bash \${@:-${script}}; echo ok'`,
+    `eval 'bash \${a[0]:-${script}}; echo ok'`,
+    `eval 'cat ${Array.from({ length: 60 }, (_, i) => `docs/a${i}.md`).join(' ')}; bash ${script}'`,
+    `eval '${Array.from({ length: 60 }, (_, i) => `cd d${i}`).join('; ')}; bash ${script}'`,
+  ]
+  const ranUnasked: string[] = []
+  for (const command of against('tools/writes.sh')) if (!(await heldOf($, command)).held) ranUnasked.push(command)
+  expect(ranUnasked.join('\n')).toBe('')
+  expect(w.ran).toEqual([])
+  const runs = against('tools/counts.sh')
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5800, lessons review: a script with no ending, named past more plain words than the lookup takes, is still looked for, since a path is looked for before a bare word', withKit, async ($, on) => {
+  const w = world($, on, { files: { ...RUN_FORM_FILES, '/w/slate/tools/writes': `#!/bin/bash\n${RUN_FORM_FILES['/w/slate/tools/writes.sh']}` } })
+  const command = `eval '${Array.from({ length: 60 }, (_, i) => `cd d${i}`).join('; ')}; tools/writes'`
+  expect(await heldOf($, command)).toEqual({ command, held: true })
+  expect(w.ran).toEqual([])
+})
+
+test('#5800, lessons review: a shell given its command as text whose output goes to a file is no shell reading its own input, so a line that only reads or lists a script that writes a screen file runs, while a bare shell with its output sent to a file is still held', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const runs = [
+    "bash -c 'cat tools/writes.sh' 2>/dev/null",
+    "sh -c 'grep -n a tools/writes.sh' > /tmp/out.txt 2>&1",
+    "bash <<'E' 2>/dev/null\ncat tools/writes.sh\nE",
+    "bash -c 'git status' 2>/dev/null; cat tools/writes.sh",
+  ]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+  const held = [
+    '{ bash 2>/dev/null; } < tools/writes.sh',
+    "bash -c 'cat notes.txt' 2>/dev/null; { bash 2>/dev/null; } < tools/writes.sh",
+    "bash -c 'bash tools/writes.sh' 2>/dev/null",
+    "bash -c '{ bash; } < tools/writes.sh' 2>/dev/null",
+  ]
+  for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
+})
+
+test('#5800, lessons review: a word that only looks like a startup setting, and a shell that only prints its version, do not make a line one the guard cannot tie down, while each real one is still held', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const runs = [
+    'grep -n ENV= tools/writes.sh',
+    'grep -n BASH_ENV= tools/writes.sh',
+    'ENV=production cat tools/writes.sh',
+    'export ENV=production; cat tools/writes.sh',
+    'bash --version; cat tools/writes.sh',
+    'zsh --version && cat tools/writes.sh',
+    'bash --help | head -3; cat tools/writes.sh',
+  ]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+  const held = [
+    'BASH_ENV=tools/writes.sh bash -c :',
+    'BASH_ENV=tools/writes.sh make',
+    'export BASH_ENV=tools/writes.sh; bash -c :',
+    'ENV=tools/writes.sh sh -i',
+    'export ENV=tools/writes.sh; sh -i',
+    'export ENV=./tools/writes.sh; sh -i',
+    '{ bash -s --version; } < tools/writes.sh',
+    '{ bash; } < tools/writes.sh',
+  ]
+  for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
+})
+
+test('#5800, lessons review: a script a line the guard cannot tie down names, which is there and cannot be read, is held as one that could not be checked', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  w.ctl.unreadable = '/w/slate/tools/writes.sh'
+  const { said } = await saidOf($, 'eval bash tools/writes.sh')
+  expect(said).toContain('tools/writes.sh')
+  expect(said).not.toBe('')
+  expect(w.ran).toEqual([])
+})
+
+test('#5800, still as on main: a find that hands a shell every script a pattern matches runs unasked', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const runs = ["find tools -name '*.sh' -exec bash {} \\;", "find tools -name '*.sh' | xargs bash"]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5800, still as on main: a line the guard cannot tie down inside a script the command runs is not looked up by name, so it runs unasked, while the same line typed is held', withKit, async ($, on) => {
+  const inside = ['{ bash; } < tools/writes.sh', 'BASH_ENV=tools/writes.sh bash -c :']
+  const w = world($, on, { files: { ...RUN_FORM_FILES, '/w/slate/tools/one.sh': `${inside[0]}\n`, '/w/slate/tools/two.sh': `${inside[1]}\n` } })
+  for (const command of ['bash tools/one.sh', 'bash tools/two.sh']) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(2)
+  for (const command of inside) expect(await heldOf($, command)).toEqual({ command, held: true })
+})
+
+const LOOP_FILES ={ ...RUN_FORM_FILES, '/w/slate/tools/gen.py': "open('app/page.tsx', 'w').write('a{}')\n", '/w/slate/tools/count.py': 'print(1)\n' }
 const MADE = "cat > /w/slate/tools/made.sh <<'EOF'\nprintf 'a{}' > app/page.tsx\nEOF\n"
 const TYPED_AND_LOOPED: [string, string][] = [
   ['./tools/writes.sh', 'for f in writes.sh; do ./tools/$f; done'],
@@ -1163,9 +1421,12 @@ test('lessons review of 6464191 (#5755): the line is read once for each word a l
   expect(w.ran.length).toBe(1)
 })
 
-test('#5759, #5755, left for Dan and so as on main: a script after a cd to a folder only a variable names, a loop whose words only the shell can work out, a script a value names after a cd back, and a cd back inside a script the command runs, run unasked', withKit, async ($, on) => {
+test('#5759, #5755, left for Dan and so as on main: a loop whose words only the shell can work out and a cd back inside a script the command runs run unasked; since #5800 a script after a cd to a folder only a variable names, and one a value names after a cd back, are held where the folder the call starts in holds a script of that name that writes a screen file, and run unasked where it writes none', withKit, async ($, on) => {
   const w = world($, on, { files: { ...RUN_FORM_FILES, '/w/slate/tools/back.sh': 'cd -\nbash tools/counts.sh\n' } })
-  const runs = ['cd "$DIR" && bash tools/writes.sh', 'for f in $(ls tools); do bash "$f"; done', 'for f in tools/*.sh; do bash "$f"; done; f=x', 'cd -; bash "$(pwd)/tools/writes.sh"', 'bash tools/back.sh']
+  const held = ['cd "$DIR" && bash tools/writes.sh', 'cd -; bash "$(pwd)/tools/writes.sh"']
+  for (const command of held) expect({ command, held: (await saidOf($, command)).said !== '' }).toEqual({ command, held: true })
+  expect(w.ran).toEqual([])
+  const runs = ['cd "$DIR" && bash tools/counts.sh', 'for f in $(ls tools); do bash "$f"; done', 'for f in tools/*.sh; do bash "$f"; done; f=x', 'cd -; bash "$(pwd)/tools/counts.sh"', 'bash tools/back.sh']
   for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
   expect(w.ran.length).toBe(runs.length)
 })
