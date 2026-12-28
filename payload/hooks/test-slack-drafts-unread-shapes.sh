@@ -4,11 +4,7 @@
 # workspace selector, a package script whose own command hands a bare runner a file, and a shell
 # whose code or script is built by xargs, named as /dev/stdin, started through $SHELL, read as a
 # line and then run, or written as \$( ) inside a double quoted string. The package reading is in
-# lib/program-runs.py and the shell shapes in lib/sh-walk-shapes.py. Kept apart from
-# test-slack-drafts-code-loaders.sh so that suite does not grow past its wall clock; the helpers
-# below are copied from it as they are, so a case here is driven the same way: a hook payload piped
-# into slack-drafts-only-gate.sh, exit 0 allowed and 2 refused, the reason on stderr. Nothing a case
-# names is ever run, and every refused case has a harmless twin that passes.
+# lib/program-runs.py and the shell shapes in lib/sh-walk-shapes.py.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -63,6 +59,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 }
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
+GATE_STEP_CEILING=10000
 RC=0; OUT=""; ERR=""
 run_raw() { # run_raw <stdin text>
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
@@ -70,11 +67,12 @@ run_raw() { # run_raw <stdin text>
   # on 3, and judging `bash /dev/fd/3 3< posts.sh` the gate looked at /dev/fd/3 of its own process.
   # On macOS that shared the heredoc's read position and ate the rest of it, 10 cases lost with 0
   # failed; Linux reopens the file and lost none (claude-config#3311).
-  OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf" 3<&-)"; RC=$?
+  OUT="$(printf '%s' "$1" | HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET="$GATE_STEP_CEILING" bash "$HOOK" 2>"$errf" 3<&-)"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
 }
 
-refused() { if [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
+refused() { if [[ "$ERR" == *"ran out of time judging this call"* ]]; then check "$1" "no verdict: the gate's walk passed GATE_STEP_CEILING, $GATE_STEP_CEILING steps: ${ERR:0:300}"
+            elif [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 allowed() { if [ "$RC" -eq 0 ] && [ -z "$(printf '%s%s' "$OUT" "$ERR" | tr -d '[:space:]')" ]; then check "$1" ok
             else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not say '$2': ${ERR:0:400}" ;; esac; }
