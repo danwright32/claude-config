@@ -18,6 +18,7 @@ import {
   checkFailedRefusal,
   inRepo,
   mayActOnPr,
+  namesGhOrHelper,
   logUnreadableRefusal,
   malformedDim,
   missingFrom,
@@ -1589,7 +1590,7 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const command = (e as unknown as Record<string, unknown>).command
-    if (typeof command !== 'string' || !/\bgh\b|merge-when-ready/.test(command)) return next(e)
+    if (typeof command !== 'string' || !namesGhOrHelper(command)) return next(e)
     const cwd = await $.session.cwd()
     // Each repository and branch is read once per Bash call, and the lines any read could not read
     // are said once, together.

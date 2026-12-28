@@ -57,7 +57,7 @@ import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, prima
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
-import { commandOf } from './commandtools.ts'
+import { commandOf, runsCommand } from './commandtools.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
 import {
@@ -6836,7 +6836,7 @@ export const register: Register = on => {
     const raw = commandOf(tool, input)
     const mayOpen = /\bgh\b/.test(raw) && /\bpr\b/.test(raw) && /\bcreate\b/.test(raw)
     const mayBranch = /\bgit\b/.test(raw) && /\b(checkout|switch|branch|worktree|push|commit)\b/.test(raw)
-    const mayWrite = tool === 'Bash' || EDITORS.has(tool)
+    const mayWrite = runsCommand(tool, input) || EDITORS.has(tool)
     // A call that may push to or reopen a PR (#2433): once it ends, no reading from before it is kept
     // as settled by Dan's choice. Counted however it ends, since a call that throws may still have run.
     const mayMovePr = (/\bgit\b/.test(raw) && /\bpush\b/.test(raw)) || (/\bgh\b/.test(raw) && /\breopen\b/.test(raw))
@@ -6921,7 +6921,7 @@ export const register: Register = on => {
     if (sleeping.state === 'asleep' && raw) {
       let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
-        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await expandCommands(await readCommands($, raw), text => readCommands($, text)), raw))
+        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw)), raw))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is
@@ -7143,7 +7143,7 @@ export const register: Register = on => {
       // Which call it was and whether it only read (#3158), so the morning report can fold the
       // refusals the check gave no verdict on. A call that cannot be read is not a read.
       const args = (e.tool_input ?? {}) as Record<string, unknown>
-      const raw = e.tool_name === 'Bash' ? String(args.command ?? '') : ''
+      const raw = commandOf(e.tool_name, args)
       let read = false
       try {
         read = readsOnly(e.tool_name, raw ? await readCommands($, raw) : [], raw ? await readWrites($, raw) : NO_WRITES)

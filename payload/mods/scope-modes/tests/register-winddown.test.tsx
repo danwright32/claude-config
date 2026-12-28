@@ -1183,6 +1183,16 @@ for (const [how, wrote] of [
     expect(block).not.toContain('other/plan.md')
   })
 
+test("a file this session wrote by a Monitor command is its own unfinished work, as one a Bash command wrote is (#5881)", withDeps, async ($, on) => {
+  const { clock } = world(on, { branch: 'main', dirty: ['/repo'], dirtyFiles: ['app.ts', 'other/plan.md'] })
+  await start($ as never, clock)
+  await call($ as never, { tool: 'Monitor', command: 'echo x > app.ts', description: 'x', timeout_ms: 1000, persistent: false, tool_use_id: 'w1' } as never)
+  await command($ as never, 'winddown')
+  const block = (await stop($ as never)).block ?? ''
+  expect(block).toMatch(/^Winding down is not finished: there are uncommitted changes \(app\.ts\): /)
+  expect(block).not.toContain('other/plan.md')
+})
+
 // #1123: a file git itself changed was never attributed, so the work was left uncommitted and the
 // finish toast named it as another session's.
 const PATCH = 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-a\n+b\n'

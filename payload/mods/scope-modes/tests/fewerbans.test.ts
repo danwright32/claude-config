@@ -339,7 +339,7 @@ const night = (lists: object, closed: { repo: string; why: string }[] = []) => n
 const CLOSED = night({}, [{ repo: 'o/r', why: 'o/r is closed tonight' }])
 const OPEN = night({ mayDeploy: ['o/r', 'o/config'] })
 const held = async (command: string, tonight: unknown = CLOSED, cwd = WORKTREE) => {
-  const commands = await expandCommands(readCommands(command), read)
+  const commands = await expandCommands(readCommands(command), read, commandWrites(command, cwd, HOME))
   const at = dirsOf(commands, cwd, HOME, command).map((d): Place | null => (d === null ? null : { defaultBranch: 'main', currentBranch: 'feat', scripts: null, own: d === SYNC ? 'o/config' : d === OTHER ? 'other/x' : 'o/r' }))
   return judgeNight(tonight, commands, at, HOME, command)?.what
 }
@@ -1192,7 +1192,7 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
       ['git branch -c -f feature wip', REPLACED('wip')],
       ['git branch --copy --force feature wip', REPLACED('wip')],
       ['git branch -M wip', REPLACED('wip')],
-      ['git -C /Users/x/wt branch -M feature wip', REPLACED('wip')],
+      [`git -C ${WORKTREE} branch -M feature wip`, REPLACED('wip')],
       ['git branch -M feature unreadable', 'replace the branch unreadable, and whether its work is merged could not be told'],
       ['git branch -M feature "$B"', /^replace the branch \$B, and whether its work is merged could not be told$/],
       ['git branch -M feature review/8-throwaway', REPLACED('review/8-throwaway')],
@@ -1236,7 +1236,7 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
       ['echo x | xargs git send-pack origin', FED('send-pack')],
       ['echo prune origin | xargs git remote', FED('remote')],
       ['echo branch -D feature | xargs git', 'run git with a subcommand xargs or find hands it, which may delete or overwrite a branch'],
-      ['echo branch -D feature | xargs git -C /Users/x/wt', 'run git with a subcommand xargs or find hands it, which may delete or overwrite a branch'],
+      [`echo branch -D feature | xargs git -C ${WORKTREE}`,'run git with a subcommand xargs or find hands it, which may delete or overwrite a branch'],
     ])
   })
   test('an ordinary git read that xargs or find hands its words still runs (#5481)', () =>
@@ -1297,7 +1297,7 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
     expect(await held('git http-push https://example.com/r.git main')).toBe('push main straight to GitHub')
   })
   test("a reviewer's throwaway branch takes the plain route only where no setting, variable or program hands git anything (#5481)", async () => {
-    await passes(['git branch -D review/8-throwaway', 'git -C /Users/x/wt branch -D review/8-throwaway', 'git status && git branch -D review/8-throwaway'])
+    await passes(['git branch -D review/8-throwaway', `git -C ${WORKTREE} branch -D review/8-throwaway`, 'git status && git branch -D review/8-throwaway'])
     await refused([
       ['git -c core.pager=cat log -1 && git branch -D review/8-throwaway', UNMERGED('review/8-throwaway')],
       [`git -c alias.status='!true' status && git branch -D review/8-throwaway`, UNMERGED('review/8-throwaway')],
@@ -1408,7 +1408,7 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
         'rm ~/.claude/hooks/x.sh',
         'mv ~/.claude/hooks /tmp/h',
         'rm -rf ~/.claude',
-        'rm -rf /Users/x',
+        `rm -rf ${HOME}`,
         'cp /dev/null ~/.claude/hooks/lib/x.sh',
         'chmod -x ~/.claude/hooks/x.sh',
         `sed -i '' s/a/b/ ~/.claude/hooks/x.sh`,
@@ -1418,12 +1418,12 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
         'tee ~/.claude/hooks/x.sh < /dev/null',
         'echo x > ~/.CLAUDE/Hooks/x.sh',
         'echo x > "$HOME/.claude/hooks/x.sh"',
-        `python3 -c 'open("/Users/x/.claude/hooks/x.sh", "w")'`,
+        `python3 -c 'open("${HOME}/.claude/hooks/x.sh", "w")'`,
       ].map((c): [string, string] => [c, GATE]),
     )
-    expect(await tool('Edit', { file_path: '/Users/x/.claude/hooks/x.sh' })).toBe(GATE)
-    expect(await tool('Write', { file_path: '/Users/x/.claude/hooks/lib/merge-when-ready.sh' })).toBe(GATE)
-    expect(await tool('Edit', { file_path: '/Users/x/.Claude/hooks/lib/x.sh' })).toBe(GATE)
+    expect(await tool('Edit', { file_path: `${HOME}/.claude/hooks/x.sh` })).toBe(GATE)
+    expect(await tool('Write', { file_path: `${HOME}/.claude/hooks/lib/merge-when-ready.sh` })).toBe(GATE)
+    expect(await tool('Edit', { file_path: `${HOME}/.Claude/hooks/lib/x.sh` })).toBe(GATE)
   })
   test('running or reading an installed hook, and a change anywhere else, still runs (#5481)', async () => {
     await passes([
@@ -1436,8 +1436,8 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
       'rm -rf ~/.claude/hooks-old',
       'echo x > ~/other/.claude/hooks/x.sh',
     ])
-    expect(await tool('Edit', { file_path: '/Users/x/wt/payload/hooks/x.sh' })).toBeUndefined()
-    expect(await tool('Write', { file_path: '/Users/x/.claude/state/x.json' })).toBeUndefined()
+    expect(await tool('Edit', { file_path: `${WORKTREE}/payload/hooks/x.sh` })).toBeUndefined()
+    expect(await tool('Write', { file_path: `${HOME}/.claude/state/x.json` })).toBeUndefined()
   })
   test('a command the Monitor tool runs is judged as the Bash tool running it (#5481)', async () => {
     expect(await monitor('git push --force origin x')).toBe('force push')
@@ -1451,5 +1451,84 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
     for (const c of ['tail -f /tmp/log', 'gh pr checks 5 --watch', 'until gh run view 1 --json status -q .status | grep -q completed; do sleep 30; done', 'git fetch --prune origin'])
       expect({ c, r: await monitor(c) }).toEqual({ c, r: undefined })
     expect(await monitor(undefined, { ws: { url: 'wss://example.com/feed' } })).toBeUndefined()
+  })
+  test('a file the call writes from the helper and then runs is the helper, however it was written; a file it only reads beside the helper is not (#5481)', async () => {
+    for (const c of [
+      `curl -o /tmp/m.sh file://${HOME}/.claude/hooks/lib/merge-when-ready.sh && bash /tmp/m.sh 12`,
+      `cat ${HELPER} | tee /tmp/m.sh && bash /tmp/m.sh 12`,
+      `rsync ${HELPER} /tmp/m.sh && bash /tmp/m.sh 12`,
+    ])
+      expect({ c, what: await held(c) }).toEqual({ c, what: BY_HELPER })
+    for (const c of [
+      `diff ${HELPER} tests/test-x.sh && bash tests/test-x.sh`,
+      `head -3 ${HELPER} tests/test-x.sh; bash tests/test-x.sh`,
+      `git add ${HELPER} tests/test-x.sh && bash tests/test-x.sh`,
+      `grep -c x ${HELPER} tests/test-x.sh; bash tests/test-x.sh`,
+      `wc -l ${HELPER} other.sh; bash other.sh`,
+      `cp a.sh /tmp/m.sh && bash /tmp/m.sh 12; cat ${HELPER}`,
+    ])
+      expect({ c, what: await held(c) }).toEqual({ c, what: undefined })
+  })
+  test('git send-pack told its refs on standard input is a push whose refs cannot be read, and one given no ref sends every branch both sides hold (#5481)', async () => {
+    const STDIN = 'run git send-pack with refs it reads from its standard input, which this reader does not see'
+    await refused([
+      ['echo +main:feature | git send-pack --stdin origin', STDIN],
+      ['git send-pack --stdin origin feature < /tmp/refs', STDIN],
+      ['git send-pack --std origin', STDIN],
+    ])
+    const EVERY = 'push every branch, the default one included'
+    expect(await held('git send-pack origin')).toBe(EVERY)
+    expect(await held('git send-pack --thin origin')).toBe(EVERY)
+    expect(await held('git http-push https://example.com/r.git')).toBe(EVERY)
+    expect(await held('git send-pack --stdin origin feature')).toBe('push the refs git send-pack reads from its standard input, the default branch maybe among them')
+    expect(await held('git send-pack origin feature')).toBeUndefined()
+    expect(await held('git push origin')).toBeUndefined()
+  })
+  test('a fetch rule handed by a variable set anywhere in the call is judged, and a setting that changes no fetch rule is not (#5481)', async () => {
+    await refused([
+      [`export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.fetch GIT_CONFIG_VALUE_0='+refs/heads/*:refs/heads/*'; git fetch --prune`, UNNAMED],
+      [`GIT_CONFIG_COUNT=1; GIT_CONFIG_KEY_0=remote.origin.fetch; GIT_CONFIG_VALUE_0='+refs/heads/*:refs/heads/*'; export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; git fetch --prune`, UNNAMED],
+      ['export GIT_CONFIG_GLOBAL=/tmp/c && git fetch --prune origin', UNNAMED],
+      ['GIT_CONFIG_GLOBAL=/tmp/c git pull', UNNAMED],
+      ['git --config-env=remote.origin.fetch=SPEC fetch --prune origin', UNNAMED],
+      ['git --config-env remote.origin.mirror=M fetch --prune origin', UNNAMED],
+      ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$K" GIT_CONFIG_VALUE_0=x git fetch --prune', UNNAMED],
+      [`GIT_CONFIG_PARAMETERS="'remote.origin.fetch=+refs/heads/*:refs/heads/*'" git remote update --prune`, UNNAMED],
+    ])
+    await passes([
+      'GIT_CONFIG_NOSYSTEM=1 git remote -v',
+      'GIT_CONFIG_NOSYSTEM=1 git fetch --prune origin',
+      'GIT_CONFIG_GLOBAL=/dev/null git fetch --prune origin',
+      'git --config-env=http.extraheader=AUTH fetch --prune origin',
+      'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0=x git fetch --prune origin',
+      `git -c remote.origin.fetch='+refs/heads/*:refs/heads/*' remote -v`,
+      `git -c remote.origin.fetch='+refs/heads/*:refs/heads/*' remote get-url origin`,
+      'export GIT_CONFIG_GLOBAL=/tmp/c; git status',
+    ])
+  })
+  test('a write no path can be given for is refused where the call names the installed hooks folder, and so is what git puts there and a find by name from above (#5481)', async () => {
+    const UNPLACED = 'run a command that names ~/.claude/hooks and changes files this reader cannot name'
+    await refused([
+      [`python3 -c 'import os; open(os.environ["HOME"] + "/.claude/hooks/lib/merge-when-ready.sh", "w").write("x")'`, UNPLACED],
+      [`node -e 'require("fs").writeFileSync(require("path").join(process.env.HOME, ".claude", "hooks", "x.sh"), "x")'`, UNPLACED],
+      ['D=$(dirname ~/.claude/hooks/x); echo x > "$D/lib/merge-when-ready.sh"', UNPLACED],
+      ['git --git-dir=.git --work-tree="$HOME/.claude/hooks" checkout HEAD -- lib/merge-when-ready.sh', GATE],
+      [`find ~/.claude -name '*.sh' -delete`, GATE],
+      [`find ~ -name 'merge-when-ready*' -delete`, GATE],
+      [`find ~/.claude -name '*.tmp' -o -name '*.py' -delete`, GATE],
+    ])
+    await passes([`find ~/.claude -name '*.tmp' -delete`, `find ~/.claude -name '*.pyc' -delete`, 'T=$(mktemp); echo x > "$T"', `python3 -c 'print(open("${HOME}/.claude/hooks/x.sh").read())'`, 'bash ~/.claude/hooks/lib/mac-hold.sh; T=$(mktemp); echo x > "$T"'])
+  })
+  test('a command git is handed by a short option cluster, by --setup, by EDITOR, VISUAL or PAGER, or after --config and its value is judged as that command (#5481)', async () => {
+    await refused([
+      [`git rebase -x'git push --force' main`, 'force push'],
+      [`git rebase -ix 'git push --force' main`, 'force push'],
+      [`git for-each-repo --config maintenance.repo branch -D feature`, UNMERGED('feature')],
+      [`git filter-branch --setup 'git push --force' HEAD`, 'force push'],
+      [`EDITOR='git push --force' git commit`, 'force push'],
+      [`VISUAL='git push --force' git commit`, 'force push'],
+      [`export PAGER='git push --force'; git log`, 'force push'],
+    ])
+    await passes(['EDITOR=vim git commit', 'PAGER=cat git log', 'git rebase -i main', 'git for-each-repo --config maintenance.repo status'])
   })
 })

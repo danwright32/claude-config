@@ -273,13 +273,17 @@ const unreadDefault = (where: Where) => (where.defaultBranch !== null && typeof 
 
 // A push reaching the default branch: a refspec whose destination is it, every branch at once, or
 // no refspec at all from the default branch itself (push.default sends the current branch).
-const pushToDefault = (args: string[], where: Where): string | undefined => {
+const PUSHES_WHAT_BOTH_HOLD: ReadonlySet<string> = new Set(['send-pack', 'http-push'])
+const EVERY_BRANCH = 'push every branch, the default one included'
+const pushToDefault = (args: string[], where: Where, sub = 'push'): string | undefined => {
   const defaults = defaultsOf(where)
   const isDefault = (b: string | null) => b !== null && defaults.includes(b)
   // A default branch that could not be read makes every branch a push names possibly the default.
   const unread = unreadDefault(where)
   const unsure = (b: string) => (unread === undefined ? undefined : `push ${b} from a checkout whose default branch could not be read (${unread})`)
-  if (args.some(a => a === '--all' || a === '--mirror' || a === '--branches')) return 'push every branch, the default one included'
+  if (args.some(a => a === '--all' || a === '--mirror' || a === '--branches')) return EVERY_BRANCH
+  if (sub === 'send-pack' && args.some(a => a.length > 4 && '--stdin'.startsWith(a)))
+    return 'push the refs git send-pack reads from its standard input, the default branch maybe among them'
   // Flags taking a value, so the value is not read as the remote or a refspec.
   const valued = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec'])
   const ops: string[] = []
@@ -289,6 +293,7 @@ const pushToDefault = (args: string[], where: Where): string | undefined => {
     else if (!isFlag(a)) ops.push(a)
   }
   const refspecs = ops.slice(1)
+  if (!refspecs.length && PUSHES_WHAT_BOTH_HOLD.has(sub)) return EVERY_BRANCH
   if (!refspecs.length) {
     if (where.currentBranch === null) return 'push from a branch that could not be read'
     return isDefault(where.currentBranch) ? `push ${where.currentBranch} straight to GitHub` : unsure(where.currentBranch)
@@ -342,7 +347,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
     out.push({ kind: 'merge', what, repo: helperRepo(c, c.mergeHelper), ...rewrite })
   }
   if (c.git?.sub !== undefined && GIT_PUSHES.has(c.git.sub)) {
-    const p = pushToDefault(c.git.args, where)
+    const p = pushToDefault(c.git.args, where, c.git.sub)
     if (p) out.push({ kind: 'push-default', what: p })
   }
   if (cmd === 'gh') {

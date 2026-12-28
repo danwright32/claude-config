@@ -1,6 +1,8 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { ScopeModesLeftAsIs, ScopeModesLeftBranch, ScopeModesLeftClosed, ScopeModesLeftOpen } from '../types/index.d.ts'
 import { EDITORS, type Cmd } from './nobuild.ts'
+import { runsCommand } from './commandtools.ts'
+import { GIT_PUSHES } from './gitplace.ts'
 import { choiceFor, leftByChoice } from './mod-kit/leftasis.ts'
 
 // Winding down (#616). Finished means the PR merged, the is it live mod's card for it saying Live
@@ -307,7 +309,7 @@ export const filesWritten = (call: { tool: string; input: Record<string, unknown
     const p = String(call.input.file_path ?? call.input.notebook_path ?? '')
     return p.startsWith('/') ? [plain(p)] : []
   }
-  if (call.tool !== 'Bash') return []
+  if (!runsCommand(call.tool, call.input)) return []
   const out: string[] = []
   const add = (path: string | undefined, whole: boolean) => {
     if (!path?.startsWith('/')) return
@@ -695,7 +697,7 @@ export const branchesPushedInto = (commands: readonly Cmd[]): { from: string | n
 // undefined for a call that is no push of branches (a deletion, tags, a mirror or all).
 const pushSpecs = (c: Cmd): { written: boolean; specs: { src?: string; dst: string }[] } | undefined => {
   const g = c.git
-  if (g?.sub !== 'push') return undefined
+  if (!g || !GIT_PUSHES.has(g.sub ?? '')) return undefined
   const args = g.args
   if (args.some(a => a === '-d' || a === '--delete' || a === '--tags' || a === '--mirror' || a === '--all')) return undefined
   const words: string[] = []
@@ -745,7 +747,7 @@ export const newWork = (call: {
     }
     return undefined
   }
-  if (tool !== 'Bash') return undefined
+  if (!runsCommand(tool, input)) return undefined
   for (const c of call.commands) {
     const started = newBranchOf(c)
     if (started) {

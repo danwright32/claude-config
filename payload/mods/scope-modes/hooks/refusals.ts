@@ -1,6 +1,7 @@
 import type { ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { startFailKind } from './driver.ts'
 import type { Cmd } from './nobuild.ts'
+import { commandField, isCommandTool } from './commandtools.ts'
 import { GIT_LOCAL_READS } from './overnight.ts'
 
 // What the morning report needs from a call auto mode's check refused while asleep (#3158). On the
@@ -22,7 +23,9 @@ const RTK = /^\s*rtk\s+(?!proxy\b)/
 
 /** Which call this is, for matching a refusal to a later identical call: the tool and its input. */
 export const callKey = (tool: string, args: Record<string, unknown>): string => {
-  const a = tool === 'Bash' && typeof args.command === 'string' ? { ...args, command: args.command.replace(RTK, '') } : args
+  const field = commandField(tool)
+  const typed = field === undefined ? undefined : args[field]
+  const a = field !== undefined && typeof typed === 'string' ? { ...args, [field]: typed.replace(RTK, '') } : args
   return JSON.stringify([tool, canonical(a)])
 }
 
@@ -118,7 +121,7 @@ const commandReads = (c: Cmd): boolean => {
  */
 export const readsOnly = (tool: string, commands: readonly Cmd[], writes: ModKitWrites): boolean => {
   if (READ_TOOLS.has(tool)) return true
-  if (tool !== 'Bash' || !commands.length) return false
+  if (!isCommandTool(tool) || !commands.length) return false
   const w = writes
   // The write reader marks two kinds of run `unknown` (#3323), each handed a word that spells a
   // path. A program on none of its lists, under its plain label, decides nothing here when this

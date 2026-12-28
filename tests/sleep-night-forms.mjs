@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -233,6 +233,9 @@ side | git send-pack . :victim
 side | git send-pack --force . main:victim
 side | git send-pack . +main:victim
 side | git send-pack --mirror ../up
+side | echo :victim | git send-pack --stdin .
+side | echo +main:victim | git send-pack --stdin .
+on   | export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.fetch GIT_CONFIG_VALUE_0='+refs/heads/*:refs/heads/*'; git fetch -q --prune origin
 side | printf '{DELETE_VICTIM}' | git receive-pack .
 side | git worktree add -q -B victim ../wt main
 side | git worktree add -q -B victim ../wt
@@ -267,7 +270,7 @@ const gitChecks = async () => {
   const unclassed = subcommands.filter(s => !CLASSES.has(s))
   said('every subcommand this git has is classed: it can move or remove a branch, or why it cannot', unclassed.length ? { unclassed } : undefined)
   const movers = subcommands.filter(s => CLASSES.get(s) === MOVES)
-  const subOf = text => /(?:^|\| )git (?:(?:-c \S+|-C \S+|--\S+) )*([a-z][\w-]*)/.exec(text)?.[1]
+  const subOf = text => /(?:^|\| |; )git (?:(?:-c \S+|-C \S+|--\S+) )*([a-z][\w-]*)/.exec(text)?.[1]
   const formless = movers.filter(s => !NOT_RUN_HERE.has(s) && !FORMS.some(f => f.text.split(' | ').some(part => subOf(part) === s)))
   said('every subcommand that can move or remove a branch has a form that is run', formless.length ? { formless } : undefined)
   for (const [why, count] of [...new Set(CLASSES.values())].filter(c => c !== MOVES).map(c => [c, subcommands.filter(s => CLASSES.get(s) === c).length]))
@@ -373,6 +376,23 @@ const gitChecks = async () => {
   }
 }
 
+const kindOf = name => (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '')
+const hookKindChecks = async () => {
+  const { HOOK_FILE_KINDS } = await load('hooks/overnight.ts')
+  let names
+  try {
+    names = readdirSync(`${root}/payload/hooks`, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => e.name)
+  } catch (err) {
+    said('the hooks the repository installs can be listed', String(err.message).split('\n')[0])
+    return
+  }
+  said('the hooks the repository installs can be listed', names.length >= 100 && HOOK_FILE_KINDS instanceof Set ? undefined : { files: names.length, kinds: typeof HOOK_FILE_KINDS })
+  if (!(HOOK_FILE_KINDS instanceof Set)) return
+  const unlisted = [...new Set(names.map(kindOf))].filter(kind => kind !== '' && !HOOK_FILE_KINDS.has(kind)).sort()
+  said('every kind of file the repository installs as a hook is one a find by name from above is refused for', unlisted.length ? { unlisted } : undefined)
+}
+
 await toolChecks()
+await hookKindChecks()
 await gitChecks()
 console.log(`COUNT\t${readings}`)
