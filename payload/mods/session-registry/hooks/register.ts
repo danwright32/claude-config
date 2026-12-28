@@ -202,6 +202,13 @@ let toldUntimed = false
 const missed = new Map<string, number>()
 const SEARCH_AGAIN_MS = 60_000
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
+const WHY_MAX = 200
+const whyOf = (err: unknown) =>
+  (errText(err)
+    .split('\n')
+    .map(l => l.trim())
+    .find(Boolean) ?? 'no reason given'
+  ).slice(0, WHY_MAX)
 // Far more sessions than are ever open at once; the cap only stops growth over a long process.
 const CACHE_MAX = 200
 // What a session id looks like; anything else read from disk never goes into a path or a search.
@@ -291,6 +298,35 @@ const readWithin = async (after: (ms: number, fn: () => void) => { cancel: () =>
   work.catch(() => undefined)
   await Promise.race([work, timeUp]).finally(() => timer?.cancel())
   return new Map(out)
+}
+
+const listedOrAgain = async (
+  after: (ms: number, fn: () => void) => { cancel: () => void },
+  list: () => Promise<Listing[]>,
+): Promise<{ entries: Listing[] | null; failed: string[] }> => {
+  const failed: string[] = []
+  try {
+    return { entries: await list(), failed }
+  } catch (err) {
+    failed.push(whyOf(err))
+  }
+  let timer: { cancel: () => void } | undefined
+  const timeUp = new Promise<'expired'>(resolve => {
+    timer = after(LIST_MS, () => resolve('expired'))
+  })
+  const second = list().then(
+    (entries): Listing[] | null => entries,
+    (err: unknown) => {
+      failed.push(whyOf(err))
+      return null
+    },
+  )
+  const entries = await Promise.race([second, timeUp]).finally(() => timer?.cancel())
+  if (entries === 'expired')
+    throw new Error(
+      `session-registry listed the sessions folder again after a first listing failed (${failed[0]}), and the second did not answer within ${LIST_MS / 1000} seconds, so it cannot say which sessions are open`,
+    )
+  return { entries, failed }
 }
 
 // Clears out what has ended, once per session start so no edit pays for it (#633, #911). A record
@@ -602,14 +638,17 @@ export const register: Register = on => {
         }
         const now = await built.clock.now()
         const dir = dirOf(h)
-        let entries: Listing[] = []
-        try {
-          entries = await built.fs.list(dir)
-        } catch {
-          out.unreadable.push('the sessions folder')
+        const listing = await listedOrAgain(
+          (ms, fn) => built.clock.after(ms, fn),
+          () => built.fs.list(dir),
+        )
+        if (!listing.entries) {
+          out.unreadable.push(`the sessions folder (listed twice: ${[...new Set(listing.failed)].join(', then ')})`)
           return out
         }
-        const files = recordsIn(entries)
+        if (listing.failed.length)
+          built.ui.log(`session-registry: the first listing of the sessions folder failed (${listing.failed[0]}), and the second answered`, { to: 'debug' })
+        const files = recordsIn(listing.entries)
         // A closed record whose file the listing shows unchanged since it was last read is taken as
         // read then (#911): only open records and changed files cost a read. A listing without sizes
         // and times gives no such answer, and every record is read, said once in the debug log (L289).
