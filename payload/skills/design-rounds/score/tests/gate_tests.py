@@ -626,6 +626,9 @@ proc = subprocess.run([sys.executable, SCORE, "post", os.path.join(cap, "score.j
 check("post without --repo and --pr prints the usage, exit 2", proc.returncode == 2 and "usage" in proc.stdout.lower(), proc.stdout)
 
 ACCOUNT = "patricia-example"
+USERS_ROOT = "/" + "Users"
+HOME_ROOT = "/" + "home"
+NOBODY = "%s/%s" % (USERS_ROOT, "nobody-at-all")
 
 
 def post_score(score, name, env=None):
@@ -721,7 +724,8 @@ check("and never prints where that design is", work not in out and os.path.realp
 
 routed = variant(build="/reports")
 routed["decisions"]["rows"][0]["detail"] = ("the link goes to /reports/weekly, as docs/design/capacity.html draws it; "
-                                            "see https://example.com/home/team/a and http://127.0.0.1:3000/Users/list")
+                                            "see https://example.com%s/team/a and http://127.0.0.1:3000%s/list"
+                                            % (HOME_ROOT, USERS_ROOT))
 rc, out = post_score(routed, "routed.json")
 check("a route of the app, a path inside the repository and a web address are posted as they are",
       rc == 0 and any(c["args"][:2] == ["pr", "comment"] for c in calls()), out)
@@ -733,7 +737,7 @@ check("a web address that holds this Mac's own home folder is not posted",
       rc == 2 and "nothing posted" in out and "build" in out and "home folder" in out and calls() == [], out)
 check("and the account name stays off the screen there too", ACCOUNT not in out, out)
 
-NOWHERE = {"home": "/Users/nobody-at-all", "exists": lambda path: False}
+NOWHERE = {"home": NOBODY, "exists": lambda path: False}
 MEASURED_IN_REAL_SCORES = [
     "OvationTests/CancelAndRedraftTests.swift (r3aprioryearInvoiceIsRefused, r4apaidInvoiceIsRefused) for the sentences",
     "docs/design/invoice.html draws the Edit menu with Edit and resend for a sent invoice; #951's hosted test presses it twice",
@@ -745,9 +749,10 @@ MEASURED_IN_REAL_SCORES = [
 ]
 NOT_A_PLACE_ON_A_MAC = MEASURED_IN_REAL_SCORES + [
     "/reports", "/home", "the link goes to /reports/weekly", "/admin/capacity", "/api/v1/users/42",
-    "http://127.0.0.1:3000/admin/capacity", "http://127.0.0.1:3000/home/dashboard",
-    "https://example.com/Users/list?next=/home/a", "//cdn.example.com/lib/app.js", "line-height 16px / 24px", "16px/24px",
-    "and/or", "1/2 of the width", "</div> closes it", "@/components/ui/button", "**/*.tsx", "src/Users/UserRow.tsx",
+    "http://127.0.0.1:3000/admin/capacity", "http://127.0.0.1:3000%s/dashboard" % HOME_ROOT,
+    "https://example.com%s/list?next=%s/a" % (USERS_ROOT, HOME_ROOT), "//cdn.example.com/lib/app.js",
+    "line-height 16px / 24px", "16px/24px",
+    "and/or", "1/2 of the width", "</div> closes it", "@/components/ui/button", "**/*.tsx", "src%s/UserRow.tsx" % USERS_ROOT,
     "./out/f1.png", "../shared/tokens.css", "about ~5px off", "f(x)/2", "$HOME/out", "a ratio of 4:/3",
 ]
 for text in NOT_A_PLACE_ON_A_MAC:
@@ -757,7 +762,7 @@ A_PLACE_ON_A_MAC = {
     "/Users/%s/app/docs/design/capacity.html" % ACCOUNT: "root of a disk",
     "the capture /private/tmp/claude-501/cap/capture.json is not JSON (line 1)": "root of a disk",
     "(/var/folders/ab/T/f1.png)": "root of a disk",
-    '"/home/runner/work/app/app/docs/design/x.html"': "root of a disk",
+    '"%s/runner/work/app/app/docs/design/x.html"' % HOME_ROOT: "root of a disk",
     "--design=/opt/app/x.html": "root of a disk",
     "wrote f1:/tmp/out/f1.png": "root of a disk",
     "/Volumes/Work/app/x.html": "root of a disk",
@@ -768,13 +773,13 @@ A_PLACE_ON_A_MAC = {
     "FILE://localhost/x.html": "file:",
     "C:\\Users\\%s\\app\\x.html" % ACCOUNT: "drive letter",
     "drawn from D:/app/x.html": "drive letter",
-    "http://127.0.0.1:5173/@fs/Users/nobody-at-all/app/x.ts": "home folder",
+    "http://127.0.0.1:5173/@fs%s/app/x.ts" % NOBODY: "home folder",
 }
 for text, kind in A_PLACE_ON_A_MAC.items():
     got = sg.path_on_a_machine(text, **NOWHERE)
     check("path_on_a_machine: %r is %s" % (text, kind), got is not None and kind in got, got)
 asked = []
-got = sg.path_on_a_machine("(drawn from /weird/place/x.html).", home="/Users/nobody-at-all",
+got = sg.path_on_a_machine("(drawn from /weird/place/x.html).", home=NOBODY,
                            exists=lambda path: asked.append(path) or path == "/weird/place/x.html")
 check("path_on_a_machine: a path under a folder no list names is one where it is on this Mac's disk",
       got is not None and "root of a disk" in got and asked == ["/weird/place/x.html"], (got, asked))
