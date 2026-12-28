@@ -90,9 +90,8 @@
 #
 # A COMMAND READ TWICE, since #3472. The shared reader took a # for a comment by a rule the shell
 # does not follow, so a command on the rest of that line was left out of what this hook judged: a
-# write there was not asked about, a push Dan applied was let through with that line riding along,
-# and a write there to the record of approved lines was not asked about (all three reproduced,
-# test-db-write-ask-unsure-line.sh). The reader now reads on where every shell does, and names a #
+# write there was not asked about, and a push Dan applied was let through with that line riding along
+# (both reproduced, test-db-write-ask-unsure-line.sh). The reader now reads on where every shell does, and names a #
 # it cannot tell from a comment, but only for a caller that asks. So a Bash command is judged by
 # both readings (lib/db-write-calls.py, bash_findings(), dry_push_dir() and second_reading()): what
 # either finds is asked about; a reader that cannot be asked is asked about saying so, since nobody

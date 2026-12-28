@@ -5,10 +5,10 @@
 # The hook reads a command through lib/shell-words.py, which took a # for a comment by a rule the
 # shell does not follow, so a command on the rest of that line was left out of what the hook judged
 # (the shapes are test-shell-words-comment-start.sh's, measured against bash and zsh for
-# claude-config#3464). Three things followed, each reproduced here against the unchanged hook: a
-# database write on such a line was not asked about; a `supabase db push` Dan had applied was let
-# through with that line riding along; and a write to the record of the test project lines Dan
-# approved was not asked about. The reader now reads on where every shell does, and names the #
+# claude-config#3464). Two things followed, each reproduced here against the unchanged hook: a
+# database write on such a line was not asked about, and a `supabase db push` Dan had applied was
+# let through with that line riding along. The rows on the record of the test project lines Dan
+# approved hold the same rule for a write there (claude-config#5864). The reader now reads on where every shell does, and names the #
 # it cannot tell from a comment, but only for a caller that asks. So: a write on such a line is asked about as
 # any other, nothing is let through unless both readings find the same one run, and what the hook
 # did with an ordinary command it still does.

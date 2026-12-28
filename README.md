@@ -14307,14 +14307,16 @@ command holding that name, in any case, is asked about unless every place it sta
   to run or delete: none of them writes a file its words name. A `git -c` and a redirection into the
   record are asked about, and so is a setting naming it in front of any command, a reader included
   (`GIT_PAGER=... git log`);
-- a heredoc, in a call that runs nothing but such commands, so nothing there runs that text (a
-  commit message or an issue body). Beside anything else, `python3` say, or written into a git
-  hook, it is asked about.
+- a heredoc, in a call that runs nothing but such commands and ones that run no text (`cd`, `echo`,
+  `printf`, `mkdir`, `true`, `git add`, `git rm`, `git mv`, `git push`, `git fetch`,
+  `git branch`, `git rev-parse`), so nothing there runs that text (a commit message or an issue
+  body). Beside anything else, `python3` say, or written into a git hook, it is asked about.
 
 The list can itself become the record, moved into the state folder or linked to, so a command naming
 the list is asked about when it copies it somewhere else, or when the call names a `state` folder or
-runs in one, unless it only reads. So is a `find` or an `ls` naming the record beside a command that
-runs what it is handed (`xargs`, a `while read`).
+runs in one, unless it only reads. So is a command that can print the record's path beside one that
+runs what it is handed (`xargs`, a `while read`): any `find`, `ls` or `rg` naming the record, and a
+`grep`, `git`, `stat`, `file` or `wc` given its path. `xargs wc -l`, which only reads, is not.
 
 - Why the hook's own question approves nothing: the first build of #3023 took a commit that ran
   after the question as Dan's yes. Measured on Claude Code 2.1.325 on 2026-11-15, with nobody there

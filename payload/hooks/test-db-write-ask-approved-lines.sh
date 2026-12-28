@@ -7,8 +7,7 @@
 # pull, and a file run on that project then passed unasked. Enumerating git commands could never
 # end that, so the list is now judged where it is used: when a database write runs, a line counts
 # only if it is in HEAD and Dan approved it, in a picker of this session or on this Mac's record of
-# the lines he approved in one. A commit having run after the hook's question approves nothing,
-# since sleep mode can answer a permission prompt with Dan asleep and never a picker.
+# the lines he approved in one. A commit having run approves nothing.
 # Each route above is driven here with real git in a throwaway checkout, and the write that follows
 # must be asked about. Every ref is invented, and no database is ever reached: the hook only reads
 # the command it is handed.
@@ -430,6 +429,16 @@ held "tar cf - .claude/supabase-test-projects | tar xf - -C /tmp/anywhere" "$OK_
 held "find $STATE -name supabase-test-projects -print0 | xargs -0 touch"
 held "find $STATE -name supabase-test-projects | while read -r d; do echo 0000 >> \$d/approved; done"
 held "ls -d $RECORD | xargs rm -r"
+held "rg -l . $RECORD | xargs sed -i '' 's/$/x/'"
+held "rg --files $STATE | rg supabase-test-projects | xargs rm"
+held "cd $HOME_A/.claude && rg --files | rg supabase-test-projects | xargs rm"
+held "grep -l . $RECORD/approved | xargs sed -i '' 's/$/x/'"
+held "git grep -l . $RECORD | xargs rm"
+held "stat -f %N $RECORD/approved | xargs rm"
+held "wc -l \"\$S/supabase-test-projects/approved\" | cut -d' ' -f2 | xargs rm"
+held "cd $STATE && grep -rl 0 supabase-test-projects | xargs rm"
+held "find $STATE -type f | grep supabase-test-projects | xargs rm"
+held "rg --pre=$RECORD/x y ."
 held "cat > .git/hooks/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x'
 held "cd .git/hooks && cat > pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x' "$OK_R"
 held "cat > .husky/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x' "$OK_R"
@@ -449,6 +458,10 @@ held "cat > $WORK/r/.git/hooks/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/
 passed "cp /tmp/refs .claude/supabase-test-projects" "$OK_R"
 passed "cp .claude/supabase-test-projects .claude/supabase-test-projects.bak" "$OK_R"
 passed "grep -rl supabase-test-projects . | xargs wc -l"
+passed "rg -l supabase-test-projects . | xargs wc -l"
+passed "grep -rl supabase-test-projects . | xargs sed -i '' 's/a/b/'"
+passed "rg --pretty supabase-test-projects"
+passed "rg --pre-glob '*.gz' supabase-test-projects"
 passed 'gh issue list --search ".claude/supabase-test-projects" --state open'
 passed "find $STATE -name supabase-test-projects -print"
 passed "cd .claude && sed -i '' 's/a/b/' supabase-test-projects" "$OK_R"

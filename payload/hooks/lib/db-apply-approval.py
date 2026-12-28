@@ -151,8 +151,10 @@ under it (is_list_record) is asked about, and so is a shell command that could w
 name is asked about unless every place it stands is one of these: the list, written as
 .claude/<name> or by its name from inside .claude; a command that only reads; a `git commit`, a `gh`
 issue, pull request, search or API call, an `rg` or a `find` given no command to run, none of which
-writes a file its words name; or a heredoc in a call that runs nothing but such commands, so
-nothing in it runs that text, and nothing in it writes a git hook, which a commit would run. A
+writes a file its words name; or a heredoc in a call that runs nothing but such commands and ones
+that run no text (RUNS_NO_TEXT, GIT_RUNS_NO_TEXT), and nothing in it writes a git hook, which a
+commit would run. One that can print the record's path is asked about beside a command that runs
+what it is handed (a `while read`, or an xargs of anything but a command that only reads). A
 setting in front of a command that names the record is asked about whatever the command. The list
 itself can become the record, moved there or linked to, so a command naming the list is asked about
 when it copies it elsewhere, or when the call names a state folder or runs in one, unless it only
@@ -811,7 +813,8 @@ GH_WRITES_NO_FILE = {"issue", "pr", "search", "api"}
 RG_RUNS_A_COMMAND = ("--pre", "--hostname-bin")
 FIND_ACTING = ("-exec", "-ok", "-delete", "-fprint", "-fls")
 LIST_ENDS = r"[\"'\\]*($|[\s;&|()<>,:.?!`\]])"
-PRINTS_PATHS = {"find", "ls"}
+PRINTS_PATHS = {"find", "ls", "rg"}
+PRINTS_PATHS_GIVEN = {"grep", "egrep", "fgrep", "git", "stat", "file", "wc"}
 PRINTS_TEXT = {"echo", "printf"}
 GIT_HOOK_FOLDER = re.compile(r"\.git(/.*)?/hooks(/|$)|/(\.husky|\.githooks)(/|$)")
 RUNS_ITS_INPUT = {"xargs", "parallel", "read", "sh", "bash", "zsh"}
@@ -877,8 +880,10 @@ def _only_mentions(words, redirects, sw):
     tool = sw.tool_read(words)
     if tool:
         return tool[1] in GH_WRITES_NO_FILE
-    acting = {"rg": RG_RUNS_A_COMMAND, "find": FIND_ACTING}.get(os.path.basename(words[0]))
-    return acting is not None and not any(w.startswith(acting) for w in words)
+    program = os.path.basename(words[0])
+    if program == "rg":
+        return not any(w.split("=", 1)[0] in RG_RUNS_A_COMMAND for w in words)
+    return program == "find" and not any(w.startswith(FIND_ACTING) for w in words)
 
 
 def _git(folder, args, deadline):
@@ -911,6 +916,12 @@ def _names_record(text, folder=""):
         if not (by_path or by_name) or not re.match(LIST_ENDS, after):
             return True
     return False
+
+
+def _prints_record_path(program, words, by_state):
+    if program in PRINTS_PATHS:
+        return True
+    return program in PRINTS_PATHS_GIVEN and (by_state or any("/" in w and _names_record(w) for w in words))
 
 
 def _reaches_state(rest, acting, folders):
@@ -968,7 +979,7 @@ def record_shell_change(command, cwd, sw, strip):
         return None
     record = "this hook's record of the test project lines Dan approved (" + "/".join(RECORD_PARTS) + ")"
     here = cwd if isinstance(cwd, str) and cwd.startswith("/") else ""
-    runs_no_text, runs_input, printed = not sw.read_crudely(command, here), False, None
+    runs_no_text, runs_input, readers = not sw.read_crudely(command, here), False, []
     harmless, others = [], []
     for folder, text, _, unread, _ in sw.every_command(command, here):
         redirects, folder = [], folder or here
@@ -980,8 +991,8 @@ def record_shell_change(command, cwd, sw, strip):
         if not unread and not _names_record(assigns) and (_reads_past_record(words, redirects, sw)
                                                           or _only_mentions(words, redirects, sw)):
             harmless.append(text)
-            if program in PRINTS_PATHS and _names_record(text, folder):
-                printed = text
+            if _names_record(text) and (program in PRINTS_PATHS or _is_reader(words, sw, GIT_LIST_READS)):
+                readers.append((text, program, words))
             continue
         others.append((folder, text, words, program))
         if not RUNS_ITS_INPUT.isdisjoint([program] + text.split()):
@@ -994,9 +1005,12 @@ def record_shell_change(command, cwd, sw, strip):
         if _names_record(text, folder) or name in text.lower() and (by_state or _carries_list_away(words)):
             return ("the command `" + _shown(text) + "` could write " + record
                     + ", which only a picker he answered Trust adds to")
-    if printed is not None and runs_input:
-        return ("the command `" + _shown(printed) + "` prints the path of " + record + " beside a command that "
-                "runs what it is handed")
+    if runs_input:
+        whole = _reaches_state(command, [], [here] + [folder for folder, _, _, _ in others])
+        for text, program, words in readers:
+            if _prints_record_path(program, words, whole):
+                return ("the command `" + _shown(text) + "` can print the path of " + record + " beside a command "
+                        "that runs what it is handed")
     rest = _without(command, harmless + [text for _, text, _, _ in others])
     if not runs_no_text and (_names_record(rest) or by_state and name in rest.lower()):
         return ("the command holds the name of " + record + " where this hook cannot tell whether it writes "
