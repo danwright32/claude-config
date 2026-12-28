@@ -33,23 +33,23 @@ export const judgedBy = (since: string | undefined): string => (since === undefi
 
 const CANNOT_BE_PUT_BACK = /\b(?:irreversibl[ey]|not reversible|unrecoverabl[ey]|permanent(?:ly)?|for good|for ever|forever|(?:cannot|can['\u2019]t|can not|no way to) (?:be )?(?:undone|undo|reversed|reverse|recovered|recover|restored|restore|put back)|(?:(?:delet|eras|wip|purg|destroy|truncat)(?:es?|ed|ing|s)?|drop(?:s|ped|ping)?|overwr(?:it(?:es?|ing|ten)|ote)) (?:\w+ ){0,3}(?:data|rows?|records?|columns?|tables?|files?|history|backups?|users?|accounts?|customers?))\b/i
 
-const saysNone = (text: string, none: string): boolean => text.trim().replace(/\.$/, '').toLowerCase() === none
+const plainly = (text: string): string => text.trim().replace(/\.$/, '').toLowerCase()
 
-const SENT_OUTSIDE_SLACK = /\b(?:e-?mail(?:s|ed|ing)?|sms|text(?:s|ed|ing)|text messages?|letters?|push notifications?)\b/i
+const saysNone = (text: string, none: string): boolean => plainly(text) === none
+
+const SENT_OUTSIDE_SLACK = /\b(?:e-?mail(?:s|ed|ing)?|sms|text(?:s|ed|ing)|text messages?|(?:by|via) text|letters?|push notifications?)\b/i
 
 const textsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : typeof value === 'object' && value !== null ? Object.values(value).flatMap(textsIn) : [])
 
 const wordingUnseen = (offer: AnyOffer): boolean => offer.whatItIsFor === 'alert or automated message' && textsIn(offer).some(text => SENT_OUTSIDE_SLACK.test(text))
 
-const sameThing = (entry: string): string => entry.trim().replace(/\.$/, '').toLowerCase()
-
 export const settledPick = (offer: AnyOffer): StoredPick | undefined => {
   if (offer.kindOfWork === 'visual design' || wordingUnseen(offer)) return undefined
   const version = 'bigger' in offer ? offer[offer.recommended] : offer.asked
   const other = 'bigger' in offer ? offer[offer.recommended === 'bigger' ? 'asked' : 'bigger'] : undefined
-  const goneEitherWay = new Set(other?.removes.map(sameThing))
+  const goneEitherWay = new Set(other?.removes.map(plainly))
   const undoable =
-    version.removes.every(entry => goneEitherWay.has(sameThing(entry))) &&
+    version.removes.every(entry => goneEitherWay.has(plainly(entry))) &&
     'removesPaths' in version &&
     Array.isArray(version.removesPaths) &&
     version.removesPaths.length === 0 &&

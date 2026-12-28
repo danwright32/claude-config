@@ -186,6 +186,7 @@ test('the weekly review counts a pick his standing answer made apart from the on
 for (const [what, input] of [
   ['is an alert sent by email', withPath(ALERT, 'bigger.what', 'Email the team lead when the nightly job fails.')],
   ['is an alert sent as a text message', withPath(ALERT, 'asked.what', 'Send a text message when the nightly job fails.')],
+  ['is an alert sent by text', withPath(ALERT, 'asked.plan', 'When the job fails, whoever is on call is told by text.')],
   ['is an alert whose subject says it is an SMS', withPath(ALERT, 'subject', 'the SMS reminder')],
   ['takes away something the other version keeps', both(['The hourly line'], ['The hourly line', 'The daily total'])],
   ['takes away something else than the other version does', both(['The daily total'], ['The hourly line'])],
