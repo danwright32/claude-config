@@ -9556,13 +9556,18 @@ merge, a force push or a commit that skips its hooks (#5132, #5153). Each was ru
   `-c` string and for the words of `find -exec`, `watch`, `script`, `parallel` and `rtk` (`eval`
   and `env -S` already read every word). Where the two readings differ, the word the reader took for the string before is
   still read, alone and first, and then the string (`_either_reading`), so `bash -c '>x'
-  'gh pr merge 7'` reads the merge as it did. A caller of `wrapped()` is handed both in one text:
-  the earlier word in a subshell of its own where that reads the same, and otherwise as it stands
-  with the reason `WHY_REDIRECTION_WORD`.
+  'gh pr merge 7'` reads the merge as it did. A caller of `wrapped()` is handed both in one text,
+  the earlier word in a subshell of its own, where that reads the same. Where the earlier word
+  holds a `<<`, cannot be read, or cannot be joined with a line after it, the caller is handed
+  that word alone, as it was before, with the reason `WHY_REDIRECTION_WORD` and both texts in the
+  string's `readings`. A caller that reads the text without the reason or the `readings` sees only
+  the earlier word there (`bash -c '2>/dev/null gh pr merge 7' 'a<<b'`), which is what it saw
+  before.
 - **A subscripted setting in front of a command.** `A[1]=x gh pr merge 7` sets an element and runs
   the merge in both shells, and so does `A[1]+=x`. bash reads the subscript to its closing bracket
-  with the blanks and separators in it (`A[1 + 1]=x`, `A[1;2]=x`, neither of which zsh runs). The
-  reader took `A[1]=x` for the command's name.
+  with the blanks and separators in it (`A[1 + 1]=x`, `A[1;2]=x`, neither of which zsh runs),
+  and so for each setting of several (`A[;]=x B[;]=y gh pr merge 7`). The reader took `A[1]=x` for
+  the command's name.
 - **A command behind a word that closes a compound command.** zsh runs `if true; { true } gh pr
   merge 7`, `if true; { true } ( gh pr merge 7 )` and `if [[ -n "" ]] { : } elif [[ -n x ]] ( gh
   pr merge 7 )`. The reader took `}` for the command's name.
@@ -9584,48 +9589,72 @@ reads (#5432), measured before and after. A gate that judges the command now see
 caller that keeps a word that adds as the command's name (the Slack drafts gate, `ADDS_NAME`) is
 given no second record and no command as typed.
 
-A `cd` behind a subscripted setting moves the commands after it only where bash and zsh both
-move: `cd` or `builtin cd` right behind the settings, with any reserved word in front of them
-(`A[1]=x cd sub`, `time A[1]=x B=2 builtin cd sub`). The shells part ways on every other one.
-zsh alone moves for `A[1]=x noglob cd sub` and for a `cd` behind a closing word (`if true; {
-true } cd sub`), bash alone for `A[1]=x command cd sub`, and neither for `noglob A[1]=x cd sub`.
-The reading follows none of those and names each as a change of folder it does not follow, so
+Behind a subscripted setting the reading follows only `cd` and `builtin cd` written right behind
+the settings, with any reserved word in front of them (`A[1]=x cd sub`, `time A[1]=x B=2 builtin
+cd sub`), where bash and zsh both move. It names every other `cd` there as a change of folder it
+does not follow, whether or not the shells agree on it: zsh alone moves for `A[1]=x noglob cd
+sub` and for a `cd` behind a closing word (`if true; { true } cd sub`), bash alone for `A[1]=x
+command cd sub` and for a `cd` behind a setting whose subscript holds a separator (`A[1;2]=x cd
+sub`), neither for `noglob A[1]=x cd sub`, and both for `A[1]=x eval cd sub`. So
 `lib/merge-target.sh` places none of that command's merges, in the session's folder or anywhere
 else.
 
-What keeps it true is `test-shell-words-hidden-forms.sh`: 205 written forms of the four, each
+A `cd` with a redirection that ends on a bar moves the commands after it as both shells do (`cd
+sub >|o; gh pr merge 7`, `cd >|o sub`), since the folder is read from the command as typed and not
+from the piece in front of the bar. A `cd` that is only the name of the file such a redirection
+writes moves nothing (`echo x >| cd sub`, which the reader followed before). A `cd` with a
+redirection of both streams in front of its folder (`cd &>o sub`, where both shells move, and
+zsh's `cd &>|o sub`) is named as a change of folder the reading does not follow. The reader took
+`&>o` for the folder before, so the merge gates placed that merge nowhere, and they still do.
+
+What keeps it true is `test-shell-words-hidden-forms.sh`: 210 written forms of the four, each
 with the shells that run it, and every one run under the bash and zsh this machine has, under a
 time limit. With no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
-runs are then compared with no shell. Fifty lines of a merge behind a `cd` are run the same way
-with a stand in that records its folder: the reader must place the merge where each shell ran it
-or name a change of folder. A form a shell ran its command from that the reader neither
+runs are then compared with no shell. Sixty eight lines of a merge behind a `cd` are run the same
+way with a stand in that records its folder: the reader must place the merge where each shell ran
+it or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
-row says, where the shells are the versions measured. It also holds the records a gate refuses by
-name, the lines no shell runs and the lines that only look like these forms, the reader's
-processor time on a text four times as long (fifteen shapes), and each form at
-`no-verify-gate.sh`, `amend-force-push-gate.sh` and every merge gate.
+row says, where the shells are the versions measured. A shell at another version is named in a
+`SUITE-PART-UNMEASURED` line, and a row that compared nothing for that reason counts as no pass.
+It also holds the records a gate refuses by name, the lines no shell runs and the lines that only
+look like these forms, the reader's processor time on a text four times as long (eighteen
+shapes), and a sample of the forms at the gates: 18 at `no-verify-gate.sh` and
+`amend-force-push-gate.sh`, and 11 at every merge gate.
+
+The forms are also put together by the suite, so that a pair nobody wrote down is still run.
+Seventeen things that can stand in front of a command (a subscripted setting with and without a
+separator in it, a plain setting, each redirection, `time`, `!`, a modifier, each closing word)
+are written two at a time in front of a merge, 289 lines, and each is run under both shells: a
+merge a shell runs that the reader neither reads nor marks unreadable fails the suite. The same
+is done for a `cd` with one of them in front of it and one of sixteen things behind it or in
+front of its folder (a redirection of each kind, a pipe, `&`, `&&`, `||`), 408 lines, where the
+reader must place the merge in the folder the shell ran it in or name a change of folder. That
+covers two of the written things together. It does not cover three, or a thing not in the two
+lists. `noglob` is left out of the second list: bash has no such command, so it stays where zsh
+moves, and the reader follows the `cd` as it did before.
 
 Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
-after, counts only. Over the 140,465 distinct Bash commands in this Mac's transcripts of the last
-30 days, 57,134 hold a character the change can read differently and were read by both, with one
-in 25 of the rest (3,333) as the control on that filter, which found no difference. No record and
-no unreadable mark given before is missing. Six commands read differently: each gains one record,
-none of them a `gh`, `git` or `rtk` command that was not read already, and one of the six also
-gains a change of folder the reading does not follow and holds no such command. A seventh, which
-the reader of before raised on, is read by the crude cut with its unreadable marks. For a caller
-that keeps a word that adds as the command's name, only the seventh reads differently. Over 150,000 made up lines that
+after, counts only. Over the 142,848 distinct Bash commands in this Mac's transcripts of the last
+30 days, 58,025 hold a character the change can read differently and were read by both, with one
+in 25 of the rest (3,392) as the control on that filter, which found no difference. No record and
+no unreadable mark given before is missing. Three commands read differently: they gain six
+records between them, none of them a `gh`, `git` or `rtk` command that was not read already, and
+one of the three also gains a change of folder the reading does not follow and holds no such
+command. A fourth, which the reader of before raised on, is read by the crude cut with its
+unreadable marks. For a caller that keeps a word that adds as the command's name, only the fourth
+reads differently. Over 150,000 made up lines that
 put the forms together with wrappers, groups, subshells and each other, and 30,000 more from a
-second seed, nothing given before is missing for either caller; 5,291 and 982 of them hold a
+second seed, nothing given before is missing for either caller; 5,375 and 998 of them hold a
 merge or a push beside a `cd` the reading newly names, which the merge gates now place nowhere.
 The reader's processor time over 4,000 real commands, five alternating rounds, each command's
-least time summed: 1.220 s before and 1.311 s after (7.5% more, 0.02 ms a command).
+least time summed: 1.225 s before and 1.318 s after (7.6% more, 0.02 ms a command).
 
 Not read still, each a cause of its own: a word `env` takes for a setting that the shell does not
 (`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), zsh's
 `>!` with a blank behind it (`>! o gh pr merge 7`, where bash runs `o`), and a subscripted name
 a gate reads the plain name of (zsh takes `HUSKY[1]=0` for a change to `HUSKY`; the reader gives
-the setting as written). Not placed still: a merge behind `A[1;2]=x cd sub`, which bash moves
-for and the reader reads in the session's folder with no change of folder named, as before.
+the setting as written). Not placed where bash runs it still: a merge behind `noglob cd sub`,
+which zsh moves for and bash, having no `noglob`, does not; the reader follows the `cd`, as before.
 
 ### Gates that ask the reader which lines it is unsure of
 

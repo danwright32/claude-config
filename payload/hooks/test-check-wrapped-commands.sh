@@ -663,12 +663,6 @@ for held_cmd in "bash ./secret-build-1492.sh && git push origin private-branch-1
   esac
 done
 
-# Each reason the reader can give has a category of its own, so a new one arriving in
-# lib/shell-words.py with no category here fails this, rather than being counted as "other" for ever
-# (L96). The first eight cases above are one per reason; the last two, a script run by its path and
-# one sourced (claude-config#1623), share the script-file reason under wrappers of their own. The
-# ninth reason, a name in braces (claude-config#5128), is recorded in section 6 below, and the
-# tenth, a word in braces (claude-config#5178), in section 7.
 whys="$(python3 -c 'import re, sys; print(len(re.findall(r"^WHY_[A-Z_]+ = ", open(sys.argv[1]).read(), re.M)))' "$DIR/lib/shell-words.py")"
 check_eq "#1492 every reason the reader gives is one of the eleven categories recorded in this suite" "11" "$whys"
 redirection_category="$(python3 -B -c 'import fnmatch, importlib.util, re, sys

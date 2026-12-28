@@ -901,6 +901,7 @@ def split_operator(s, at):
 
 
 LEADING_WORDS_READ = 64
+CUTS_A_COMMAND = re.compile(r"[;&|\n]")
 MOVES_BOTH_SHELLS_BEHIND_A_SETTING = re.compile(r"(?:builtin[ \t]+)?cd(?=\s|\Z)")
 
 
@@ -918,7 +919,7 @@ def _past_leading(s, words):
 
 def _behind_subscripted_settings(text):
     kept, s = _past_leading(text, STAYS_IN_SHELL)
-    subscripted = False
+    subscripted = cut_inside = False
     with _past_subscripted_settings_and_closers():
         for _ in range(LEADING_WORDS_READ):
             setting, after = split(s, 1)
@@ -928,8 +929,9 @@ def _behind_subscripted_settings(text):
                 kept.append(s[:len(s) - len(after)].strip())
             else:
                 subscripted = True
+                cut_inside = cut_inside or bool(CUTS_A_COMMAND.search(s, 0, len(s) - len(after)))
             s = after
-    return (kept, s.lstrip()) if subscripted else None
+    return (kept, s.lstrip(), cut_inside) if subscripted else None
 
 
 def cd_target(text):
@@ -943,7 +945,7 @@ def cd_target(text):
     if "[" in text and not ADDS_NAME:
         behind = _behind_subscripted_settings(text)
         if behind is not None:
-            if not MOVES_BOTH_SHELLS_BEHIND_A_SETTING.match(behind[1]):
+            if behind[2] or not MOVES_BOTH_SHELLS_BEHIND_A_SETTING.match(behind[1]):
                 return None
             text = " ".join(behind[0] + [behind[1]])
     if ZSH_PAST:
@@ -965,8 +967,9 @@ def cd_target(text):
         i += 1
         if words[i - 1] == "--":
             break
-    # A redirect written before the directory is not the directory.
-    while i < n and re.match(r"\d*[<>]", words[i]):
+    while i < n and re.match(r"\d*[<>]|&>", words[i]):
+        if words[i].startswith("&"):
+            return None
         i += 2 if re.fullmatch(r"\d*[<>]+&?", words[i]) else 1
     return words[i] if i < n else "~"
 
@@ -1341,7 +1344,8 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     (claude-config#2076).
 
     wholes, a list, is given (cwd, text, start, end, sure) for each command the reading started a
-    second command inside of at a brace standing behind that command's name (claude-config#4597):
+    second command inside of at a brace standing behind that command's name (claude-config#4597),
+    inside a subscript or at the bar that ends a redirection (claude-config#5132):
     the command as typed, s[start:end], from its start to the separator that ends it, and
     whether the first such brace is a { every shell hands the command as a word
     (_word_in_every_shell), so that the cut there is no shell's reading. zsh ends a group at a } there and opens
@@ -1477,36 +1481,48 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     subscripts_scanned, text_and_one_more = [0], []
 
     def keep_whole_where_a_subscript_holds(f, at):
-        if not ZSH_PAST or ADDS_NAME or at < f.get("until", -1) or "[" not in s[f["start"]:at]:
+        if not ZSH_PAST or ADDS_NAME or at < f.get("until", -1):
             return
-        opens = _subscript_opens(s[f["start"]:at])
+        head, starts, further = s[f["start"]:at], f["start"], False
+        opens = _subscript_opens(head) if "[" in head else -1
+        if opens < 0 and "setting_ends" in f:
+            head, starts, further = "_" + s[f["setting_ends"]:at], f["setting_ends"] - 1, True
+            opens = _subscript_opens(head) if "[" in head else -1
         if opens < 0:
             return
         if not text_and_one_more:
             text_and_one_more.append(s + "\n")
-        opens += f["start"]
+        opens += starts
         end = _subscript_end(text_and_one_more[0], opens, n)
         subscripts_scanned[0] += (n if end < 0 else end) - opens
         if subscripts_scanned[0] > SCAN_OF_SUBSCRIPTS_PER_CHARACTER_READ * n + LONG_TEXT:
             raise unreadable()
         if end > at and (s.startswith("=", end) or s.startswith("+=", end)):
-            f["until"] = end
-            f.setdefault("typed_from", []).append((f["start"], f["cwd"]))
+            f["until"] = f["setting_ends"] = end
+            if not further:
+                f.setdefault("typed_from", []).append((f["start"], f["cwd"]))
 
-    def keep_whole_where_a_bar_ends_a_redirection(f, at):
-        if not ZSH_PAST or at < f.get("until", -1) or not _bar_ends_a_redirection(s, at):
+    def note_a_bar_that_ends_a_redirection(f, at):
+        if at < f.get("until", -1) or not _bar_ends_a_redirection(s, at):
+            return
+        f.setdefault("bars", (f.get("typed_from", [(f["start"],)])[0][0], []))[1].append(at)
+        if not ZSH_PAST:
             return
         f["until"] = at + 1
+        f.pop("setting_ends", None)
         f.setdefault("typed_from", [(f["start"], f["cwd"])])
 
     def cut(f, end, how, at_brace=False):
         taken_out = nested is not None and f.get("deep", 0) > PLACES_READ_INSIDE_ONE_ANOTHER
+        at_a_bar_of_its_own = how == "|" and f.get("bars", (0, [-1]))[1][-1] == end
+        bars = None if at_a_bar_of_its_own else f.pop("bars", None)
         if not at_brace and "whole" in f:
             at, was_in, sure = f.pop("whole")
             if not taken_out and s[at:end].strip():
                 kept.append((was_in, s[at:end], at, end, sure))
         if not at_brace and "typed_from" in f and end >= f["until"]:
             del f["until"]
+            f.pop("setting_ends", None)
             for at, was_in in f.pop("typed_from"):
                 typed = (was_in, s[at:end], at, end, False)
                 if not taken_out and s[at:end].strip() and typed[:4] not in [whole[:4] for whole in kept[-1:]]:
@@ -1533,8 +1549,9 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                           "inner": [x for x in f["inner"] if start <= x[0] and x[1] <= end],
                           "openers": [x for x in f["openers"] if start <= x[0] and x[1] <= end],
                           "how": how})
+        if bars is not None:
+            text = "".join(s[a:b] for a, b in zip([bars[0]] + [bar + 1 for bar in bars[1]], bars[1] + [end]))
         target = cd_target(text)
-        # A cd in a pipeline or sent to the background runs in a shell of its own.
         if target is not None and how not in ("|", "&"):
             f["cwd"], f["old"] = moved(f["cwd"], f["old"], target)
 
@@ -1768,9 +1785,9 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             # A comment, as this reading always took one. Where the shell reads the # inside a word
             # (after an escaped space, right after the ) of a substitution) it runs the rest of the
             # line, which comment_end has a caller that asks read too (claude-config#3464, #3481).
-            keep_whole_where_a_subscript_holds(f, i)
             end = comment_end(i, WORD_BREAKS)
             if end is not None:
+                keep_whole_where_a_subscript_holds(f, i)
                 cut(f, i, "#")
                 i = end
                 f["start"] = i
@@ -1908,7 +1925,7 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             how, width = separator
             keep_whole_where_a_subscript_holds(f, i)
             if c == "|":
-                keep_whole_where_a_bar_ends_a_redirection(f, i)
+                note_a_bar_that_ends_a_redirection(f, i)
             cut(f, i, how)
             if two in (";;", ";&") and f.get("cases") and f["cases"][-1] == "body":
                 f["cases"][-1] = "pattern"  # the branch ends, and the next pattern begins
@@ -2150,7 +2167,8 @@ def _read_the_other_ways(s, cwd, met, first_is_read=True):
 def _wholes_of(s, cwd):
     """The wholes of commands(s, cwd), which the caller has just run: what that reading kept, or,
     where the function in front of commands() answered without a reading (a remembered answer),
-    a reading of its own for a text that holds a brace."""
+    a reading of its own for a text that holds a brace, a subscripted word or a redirection that
+    ends on a bar."""
     if not ZSH_PAST:
         return []
     read, kept = _LAST_WHOLES[0]
@@ -2730,7 +2748,7 @@ def _subshell_behind_a_closer(rest):
             i = _past(rest, i)
         else:
             i += 1
-    if i >= n or rest[i + 1:i + 2] == "(" or not _zsh_opens_subshell_behind_closer(rest[:i]):
+    if i >= n or rest[i + 1:i + 2] == "(" or rest[i - 1:i] in ("<", ">", "=") or not _zsh_opens_subshell_behind_closer(rest[:i]):
         return None
     return rest[i:]
 
@@ -6899,14 +6917,17 @@ def _wrapper_strings(cut, depth=0, out=None):
     out = set() if out is None else out
     for _, t in cut:
         found = wrapped(command_rest(t)[0])
-        if found is None or found[1] is None or found[1] in out or depth >= MAX_DEPTH:
+        if found is None or found[1] is None or depth >= MAX_DEPTH:
             continue
-        out.add(found[1])
-        try:
-            inner = commands(found[1], typed=True)
-        except Unreadable:
-            inner = crude_commands(found[1])
-        _wrapper_strings(inner, depth + 1, out)
+        for string in (found[1],) + tuple(getattr(found[1], "readings", ())):
+            if string in out:
+                continue
+            out.add(string)
+            try:
+                inner = commands(string, typed=True)
+            except Unreadable:
+                inner = crude_commands(string)
+            _wrapper_strings(inner, depth + 1, out)
     return out
 
 
