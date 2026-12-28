@@ -222,8 +222,12 @@ export const bodyUnreadableRefusal = (verb: string, file: string, why: string): 
  * only once the check has failed and could not read the command (#2173), so it errs toward yes. A
  * command it says no to cannot be one the check refuses, and goes ahead as before.
  */
+const NAMES_HELPER = /merge-when-ready/i
+
 export const mayActOnPr = (command: string): boolean =>
-  /merge-when-ready/.test(command) || (/\bgh\b/.test(command) && /\bpr\b/.test(command) && /\b(?:create|edit|merge)\b/.test(command))
+  NAMES_HELPER.test(command) || (/\bgh\b/.test(command) && /\bpr\b/.test(command) && /\b(?:create|edit|merge)\b/.test(command))
+
+export const namesGhOrHelper = (command: string): boolean => /\bgh\b/.test(command) || NAMES_HELPER.test(command)
 
 /**
  * The check itself failed on a pull request command (#2173): held, as every guard's failure holds

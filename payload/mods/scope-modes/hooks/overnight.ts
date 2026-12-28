@@ -17,12 +17,6 @@ export type Look = {
 
 export type BranchPlace = { dir: string | null; repo?: string | null; remote: boolean; to?: string; replaces?: true }
 
-/**
- * One call as the mod reads it. `raw` is the Bash command as written; `ghRepo` the session's GH_REPO
- * as gh reads it (mod-kit's $.modkit.ghRepo, #961): absent when it is not set, null when it is set
- * but names no repository that can be read. `ghHost` is the session's own GH_HOST, absent when it is
- * not set. Both decide where a merge and a branch deleted through the API go, and nothing else.
- */
 export type OvernightCall = {
   tool: string
   input: Record<string, unknown>
@@ -155,13 +149,6 @@ const mktempInTemp = (args: string, tmpdirTrusted: boolean): boolean => {
   return templates.every(w => (w.includes('/') ? there(w) : tmpdirOk(base)))
 }
 const MKTEMP = /\$\(\s*mktemp\b([^)]*)\)/g
-/**
- * How the words of one Bash call read a folder in the temp folder: `$(mktemp ...)` making one
- * there, a variable every assignment of which in the line is such a mktemp, and $TMPDIR while the
- * line does not set it, each put in a word as a path under MARK. A variable set any other way
- * anywhere in the line (a second assignment, a for or a read, ${T:-x}) is left as written, so the
- * folder cannot be resolved and whatever needed it is judged as before.
- */
 export const tempWords = (raw: string): ((word: string) => string) => {
   // TMPDIR named anywhere but to expand it (an assignment, read, for, printf -v, declare, unset)
   // may change it, as for any variable below (lessons review of b0538c5).
@@ -189,6 +176,10 @@ export const tempWords = (raw: string): ((word: string) => string) => {
     return w.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)(?!\w)/g, (all, a?: string, b?: string) => (vars.has((a ?? b) as string) ? `${MARK}/${a ?? b}` : all))
   }
 }
+const plainGlobals = (words: readonly string[], g: NonNullable<Cmd['git']>): boolean => {
+  const globals = gitGlobals(words, g)
+  return globals.length === 0 || (globals.length === 2 && globals[0] === '-C')
+}
 // git told to use another repository's git folder or work tree (a global option such as the git
 // folder's, a config one, a second -C that git would add to the first, or GIT_DIR in the line) may
 // run somewhere other than the folder it names with -C or a cd, so that folder being a temp one
@@ -200,10 +191,6 @@ export const tempWords = (raw: string): ((word: string) => string) => {
 // `raw` is the call's text, asked beside it (gitEnvSpelled) as it has been since #1124: gitEnvNamed
 // reads a commit message or an echo quoting `GIT_DIR=` as naming nothing (the review of #3532), and
 // an allowance that text took away before #3398 is not given back by that reading.
-const plainGlobals = (words: readonly string[], g: NonNullable<Cmd['git']>): boolean => {
-  const globals = gitGlobals(words, g)
-  return globals.length === 0 || (globals.length === 2 && globals[0] === '-C')
-}
 const gitElsewhere = (words: readonly string[], g: NonNullable<Cmd['git']>, envNamed: boolean, raw: string): boolean => !plainGlobals(words, g) || envNamed || gitEnvSpelled(raw)
 // The repositories a push writes to, as git names them: the repository after its flags, and
 // --repo. Each a temp path, as written or relative to the folder git runs in: a remote's name or a
@@ -261,9 +248,11 @@ const branchesAmong = (refs: readonly string[]): Deletes | undefined => {
   const branches = refs.map(branchName).filter(ref => !ref.startsWith('refs/tags/'))
   return refs.length && !branches.length ? undefined : { branches }
 }
+const SEND_PACK_STDIN = 'run git send-pack with refs it reads from its standard input, which this reader does not see'
 const pushRefusal = (args: readonly string[], fed: boolean, sub = 'push'): string | Deletes | undefined => {
   const short = shortFlags(args)
   if (args.some(a => spells(a, FORCES)) || short.includes('f')) return 'force push'
+  if (sub === 'send-pack' && args.some(a => spells(a, ['--stdin']))) return SEND_PACK_STDIN
   const refs = positionalsOf(args).slice(1)
   if (refs.some(a => a.split(':').some(side => side.startsWith('+')))) return 'force push'
   const named = (written: readonly string[]): Deletes | undefined => (fed ? { branches: [] } : branchesAmong(written))
@@ -311,9 +300,32 @@ const fetchReaches = (args: readonly string[]): boolean => {
   })
 }
 const REROUTES = /^remote\.(?:.+\.)?(?:fetch|mirror)=/i
+const REROUTE_KEY = /^remote\.(?:.+\.)?(?:fetch|mirror)$/i
+const UNSPELLED_VALUE = /[$`]/
+const CONFIG_ENV = '--config-env'
+const reroutingKey = (key: string): boolean => REROUTE_KEY.test(key) || UNSPELLED_VALUE.test(key)
 const reroutedBy = (c: Cmd): boolean => {
   const globals = c.git ? gitGlobals(c.words, c.git) : []
-  return globals.some((w, i) => (globals[i - 1] === '-c' && REROUTES.test(w)) || w.startsWith('--config-env')) || (c.env ?? []).some(e => e.startsWith('GIT_CONFIG'))
+  return globals.some((w, i) => {
+    if (globals[i - 1] === '-c') return REROUTES.test(w) || reroutingKey(w.includes('=') ? w.slice(0, w.indexOf('=')) : w)
+    const named = w.startsWith(`${CONFIG_ENV}=`) ? w.slice(CONFIG_ENV.length + 1) : globals[i - 1] === CONFIG_ENV ? w : undefined
+    return named !== undefined && reroutingKey(named.includes('=') ? named.slice(0, named.lastIndexOf('=')) : named)
+  })
+}
+const CONFIG_VARIABLE = /(?<![\w$])(GIT_CONFIG\w*)=("[^"]*"|'[^']*'|[^\s;&|)]*)/g
+const CONFIG_CHANGES_NOTHING = /^GIT_CONFIG_(?:NOSYSTEM|COUNT|VALUE_\d+)$/
+const variablesReroute = (raw: string): boolean =>
+  [...raw.matchAll(CONFIG_VARIABLE)].some(m => {
+    const name = m[1] as string
+    const value = (m[2] as string).replace(/^(['"])(.*)\1$/s, '$2')
+    if (CONFIG_CHANGES_NOTHING.test(name)) return false
+    if (/^GIT_CONFIG_KEY_\d+$/.test(name)) return reroutingKey(value)
+    return value !== '' && value !== '/dev/null'
+  })
+const REMOTE_MOVES_NOTHING: ReadonlySet<string> = new Set(['show', 'get-url', 'set-url', 'set-head', 'set-branches'])
+const remoteMovesNothing = (args: readonly string[]): boolean => {
+  const verb = args.find(a => !a.startsWith('-'))
+  return verb === undefined || REMOTE_MOVES_NOTHING.has(verb)
 }
 const FETCHES: ReadonlySet<string> = new Set(['fetch', 'pull', 'remote'])
 const FED_MAY_LOSE: ReadonlySet<string> = new Set(['', 'branch', 'update-ref', 'receive-pack', ...GIT_PUSHES, ...FETCHES])
@@ -376,10 +388,6 @@ const checkoutMoves = (args: readonly string[]): boolean => {
 }
 const GIT_PUTS_BACK = new Set(['checkout', 'restore', 'rm', 'mv', 'apply', 'am'])
 
-// How a call reads the temp folder (#1124): `temp`, its words as tempWords reads them; `elsewhere`,
-// whether git was told to use another repository's git folder or work tree; `worktrees`, whether
-// any git in the line adds or moves a worktree, which can put a real repository's branches there;
-// `envNamed`, whether the call names GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR anywhere (#3398).
 type TempReading = { temp: (w: string) => string; elsewhere: boolean; worktrees: boolean; envNamed: boolean; rerouted: boolean }
 
 const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading, gone: readonly string[] | null, fed: boolean): Promise<string | undefined> => {
@@ -419,7 +427,8 @@ const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Lo
   const replaced = sub === 'branch' && !fed ? branchReplaced(args) : undefined
   if (replaced !== undefined) return (await ownBranches()) ? undefined : deleteRefusal([replaced], { ...here, replaces: true }, look, null, 'replace')
   if (sub === 'receive-pack') return (await ownBranches()) ? undefined : 'run git receive-pack, which changes branches by words on its standard input that this reader does not see'
-  if (FETCHES.has(sub) && !fed && (t.rerouted || (sub !== 'remote' && fetchReaches(args))) && !(await ownBranches())) return UNNAMED_DELETE
+  const reaches = sub === 'remote' ? t.rerouted && !remoteMovesNothing(args) : t.rerouted || fetchReaches(args)
+  if (FETCHES.has(sub) && !fed && reaches && !(await ownBranches())) return UNNAMED_DELETE
   if (fed && FED_MAY_LOSE.has(sub) && !(sub === 'branch' && listsOrRemotes(args))) return (await ownBranches()) ? undefined : fedRefusal(sub)
   if (sub === 'switch' || (sub === 'checkout' && checkoutMoves(args))) {
     if (throwaway) return undefined
@@ -522,7 +531,7 @@ const syncRefusal = (words: readonly string[], dir: string | null, call: Overnig
 }
 
 export const readableWay = (what: string): string | undefined =>
-  what === MARK_UNNAMED
+  what === MARK_UNNAMED || what === HOOKS_UNNAMED
     ? 'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
     : undefined
 
@@ -602,8 +611,17 @@ export const awakeMarkRefusal = (call: Pick<OvernightCall, 'tool' | 'input' | 'r
 
 export const HOOKS_REFUSAL = 'change a file installed in ~/.claude/hooks, where the merge helper and the gates it runs behind live'
 const HOOKS_WORD = /\.claude\/hooks(?![\w.-])/i
+const HOOKS_NAMED = /\.claude\/hooks(?![\w.-])|['"]\.claude['"]\s*[,/+]\s*['"]hooks['"]/i
+export const HOOKS_UNNAMED = 'run a command that names ~/.claude/hooks and changes files this reader cannot name'
+export const HOOK_FILE_KINDS: ReadonlySet<string> = new Set(['sh', 'py', 'txt', 'json', 'tsv', 'mjs', 'js', 'stderr', 'md', 'jsonl', 'sed', 'sha256', 'readings', 'pl'])
+const matchesNoHook = (pattern: string): boolean => {
+  const kind = /\.([A-Za-z0-9_]+)$/.exec(pattern)?.[1]
+  return kind !== undefined && !HOOK_FILE_KINDS.has(kind.toLowerCase())
+}
+const namedBesideRuns = (raw: string, scripts: readonly string[]): string =>
+  [...new Set(scripts)].filter(Boolean).reduce((text, script) => (text.split(script).length - 1 > scripts.filter(x => x === script).length ? text : text.split(script).join(' ')), raw)
 
-export const installedHooksRefusal = (call: Pick<OvernightCall, 'tool' | 'input' | 'writes' | 'cwd' | 'home'>): string | undefined => {
+export const installedHooksRefusal = (call: Pick<OvernightCall, 'tool' | 'input' | 'raw' | 'commands' | 'writes' | 'cwd' | 'home'>): string | undefined => {
   const flat = (p: string) => p.replace(/\/+$/, '').toLowerCase()
   const hooks = flat(`${call.home}/.claude/hooks`)
   const inside = (p: string) => flat(p) === hooks || flat(p).startsWith(`${hooks}/`)
@@ -613,13 +631,25 @@ export const installedHooksRefusal = (call: Pick<OvernightCall, 'tool' | 'input'
   }
   if (!runsCommand(call.tool, call.input)) return undefined
   const w = call.writes
+  const temp = tempWords(call.raw)
+  let unnamed = false
   const lands = (e: Landing): boolean => {
     const p = e.path ?? e.folder
-    if (p === undefined) return HOOKS_WORD.test(e.word)
-    return inside(p) || (e.tree === true && e.names === undefined && hooks.startsWith(`${flat(p)}/`))
+    if (p === undefined) {
+      if (HOOKS_WORD.test(e.word)) return true
+      unnamed ||= !temp(e.word).startsWith(`${MARK}/`)
+      return false
+    }
+    if (inside(p)) return true
+    return e.tree === true && hooks.startsWith(`${flat(p)}/`) && !(e.names?.length && e.names.every(matchesNoHook))
   }
-  if ([...w.files, ...w.changes].some(lands)) return HOOKS_REFUSAL
-  return w.unnamed.some(u => (u.targets ?? []).some(inside) || (u.into !== undefined && inside(u.into))) ? HOOKS_REFUSAL : undefined
+  if ([...w.files, ...w.changes, ...(w.byGit ?? [])].some(lands)) return HOOKS_REFUSAL
+  for (const u of w.unnamed) {
+    if ((u.targets ?? []).some(inside) || (u.into !== undefined && inside(u.into))) return HOOKS_REFUSAL
+    if (u.into === undefined && !u.targets) unnamed = true
+  }
+  if (w.unread?.length || call.commands.some(c => c.unread || c.verdict?.does === 'unreadable' || (c.program && 'unreadable' in c.program))) unnamed = true
+  return unnamed && HOOKS_NAMED.test(namedBesideRuns(call.raw, (w.runs ?? []).map(r => r.script))) ? HOOKS_UNNAMED : undefined
 }
 
 const lessonsWritten = (w: ModKitWrites): boolean =>
@@ -648,6 +678,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
   const temp = tempWords(call.raw)
   const worktrees = commands.some(c => c.git?.sub === 'worktree')
   const envNamed = gitEnvNamed(call.raw, [...commands])
+  const variablesHandRules = variablesReroute(call.raw)
   const settingsHanded = GIT_SETTINGS_HANDED.test(call.raw) || commands.some(c => c.git !== undefined && !plainGlobals(c.words, c.git))
   const gone = !settingsHanded && commands.every(mayShareSpare) ? commands.flatMap(c => (c.git ? (localDeletes(c.git.sub ?? '', withoutRedirects(c.git.args)) ?? []) : [])) : null
   for (const c of commands) {
@@ -673,7 +704,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
     }
     if (c.program && 'text' in c.program && c.verdict && /lessons\.md/i.test(c.program.text)) return 'write to LESSONS.md'
     if (c.git) {
-      const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed, rerouted: reroutedBy(c) }, gone, handedWords(c))
+      const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed, rerouted: variablesHandRules || reroutedBy(c) }, gone, handedWords(c))
       if (why) return why
       continue
     }
@@ -694,5 +725,5 @@ export const overnightRefusal = async (call: OvernightCall, look: Look): Promise
   if (!runsCommand(tool, input)) return connectorBan(tool, input)
   if (!call.raw.trim()) return 'run a Bash call with no command'
   if (lessonsWritten(call.writes)) return 'write to LESSONS.md'
-  return awakeMarkRefusal(call) ?? installedHooksRefusal(call) ?? commandsRefusal(await expandCommands(call.commands, call.read), call.cwd, call, look)
+  return awakeMarkRefusal(call) ?? installedHooksRefusal(call) ?? commandsRefusal(await expandCommands(call.commands, call.read, call.writes), call.cwd, call, look)
 }

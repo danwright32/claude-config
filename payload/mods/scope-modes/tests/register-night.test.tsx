@@ -1176,6 +1176,19 @@ test('a refusal with no verdict is noted with the call and whether it only read,
   expect(notes().filter(n => n.kind === 'redone')).toHaveLength(1)
 })
 
+test('a refused Monitor call is noted with whether its command only read, as a Bash one is (#5881)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, worker)
+  await start($ as never, clock)
+  const deny = (id: string, command: string) =>
+    $.classic.PermissionDenied({ tool_name: 'Monitor', tool_input: { command, description: 'x', timeout_ms: 1000 }, tool_use_id: id, reason: 'Classifier unavailable' } as never)
+  await deny('m1', 'git status')
+  await deny('m2', 'git commit -F m.txt')
+  const failed = w.appended.map(a => JSON.parse(a.line) as Record<string, unknown>).filter(n => n.kind === 'failed')
+  expect(failed[0]).toMatchObject({ tool: 'Monitor', toolUseId: 'm1', noVerdict: true, read: true })
+  expect(failed[1]).toMatchObject({ tool: 'Monitor', toolUseId: 'm2', noVerdict: true })
+  expect(failed[1]?.read).toBeUndefined()
+})
+
 test('a worker is told its prompts approve themselves and a refusal is final; a session that is not is not', withDeps, async ($, on) => {
   const { w, clock } = world(on, worker)
   await start($ as never, clock)

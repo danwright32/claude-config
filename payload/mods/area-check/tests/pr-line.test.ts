@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { AREA_DIR_ENV, READ_SCRIPT, ROTATE_BYTES, ROTATE_SCRIPT, SETTLE_MINUTES, areaFolder, mayActOnPr, rotationStamp } from '../hooks/prline.ts'
+import { AREA_DIR_ENV, READ_SCRIPT, ROTATE_BYTES, ROTATE_SCRIPT, SETTLE_MINUTES, areaFolder, mayActOnPr, namesGhOrHelper, rotationStamp } from '../hooks/prline.ts'
 import { SWEEP_MS } from '../hooks/rules.ts'
 import { APP, DIR, ERRORS, KIT, LOG, REASON, SLACK, T0, bash, decide, decidedLine, edit, ghLists, refusal, said, world, type R } from './world.ts'
 
@@ -402,6 +402,11 @@ test("a subagent's command the hooks could not check is refused, never run unjud
 test('a command could hold a pull request command when its words name gh pr create, edit or merge, or the merge helper', () => {
   for (const c of ['gh pr create --title T', 'cd x && gh pr merge 5', 'gh  pr edit 5 --body-file b.md', 'bash ~/.claude/hooks/lib/merge-when-ready.sh 5']) expect(mayActOnPr(c)).toBe(true)
   for (const c of ['gh issue create --title T', 'gh pr view 5', 'gh pr list', 'gh api repos/dan/app']) expect(mayActOnPr(c)).toBe(false)
+})
+
+test('the merge helper is the helper under any letter case of its name, to the check that failed and to the first look at a command (#5481)', () => {
+  for (const c of ['bash ~/.claude/hooks/lib/Merge-When-Ready.sh 5', 'bash ~/.claude/hooks/lib/MERGE-WHEN-READY.SH 5']) expect({ c, acts: mayActOnPr(c), looked: namesGhOrHelper(c) }).toEqual({ c, acts: true, looked: true })
+  expect([namesGhOrHelper('gh pr view 5'), namesGhOrHelper('bash ~/.claude/hooks/lib/merge-when-ready.sh 5'), namesGhOrHelper('ls -la')]).toEqual([true, true, false])
 })
 
 test('a decision with more than 1 MiB of other decisions after it is still asked for (#2143)', KIT, async ($, on) => {

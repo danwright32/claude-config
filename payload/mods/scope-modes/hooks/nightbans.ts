@@ -1,4 +1,4 @@
-import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
 import { hasFlag, type Cmd } from './nobuild.ts'
 import { asTyped, codeLines } from './inlinecode.ts'
@@ -342,14 +342,17 @@ const CLOSES: Cmd = { words: [')'] }
 
 const GIT_RUNS_SETTING = /^(?:alias\..+|pager\..+|core\.(?:pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|sequence\.editor|diff\.external|.+\.(?:textconv|cmd|command|driver|program|helper|clean|smudge|process|uploadpack|receivepack))$/
 const GIT_RUNS_VARIABLE = /^GIT_(?:EDITOR|SEQUENCE_EDITOR|PAGER|SSH_COMMAND|SSH|EXTERNAL_DIFF|ASKPASS|PROXY_COMMAND|CONFIG_VALUE_\d+)=/
+const GIT_ALSO_RUNS_VARIABLE = /^(?:EDITOR|VISUAL|PAGER)=/
 const GIT_RUNS_OPTION = /^--(?:exec|upload-pack|receive-pack|extcmd|[a-z]+(?:-[a-z]+)*-filter)$/
+const GIT_RUNS_SHORT_CLUSTER = /^-[A-Za-wyz]*x(.*)$/
 const GIT_RUNS_SHORT: ReadonlySet<string> = new Set(['rebase', 'difftool'])
 const SETS_VARIABLES: ReadonlySet<string> = new Set(['export', 'declare', 'typeset', 'local', 'readonly'])
 
 const handedToGit = (c: Cmd): string[] => {
   const out: string[] = []
-  const settings = [...(c.env ?? []), ...(SETS_VARIABLES.has(toolOf(c.words[0])) ? c.words.slice(1) : [])]
-  for (const s of settings) if (GIT_RUNS_VARIABLE.test(s)) out.push(s.slice(s.indexOf('=') + 1).replace(/^!/, ''))
+  const sets = SETS_VARIABLES.has(toolOf(c.words[0]))
+  const settings = [...(c.env ?? []), ...(sets ? c.words.slice(1) : [])]
+  for (const s of settings) if (GIT_RUNS_VARIABLE.test(s) || ((sets || c.git) && GIT_ALSO_RUNS_VARIABLE.test(s))) out.push(s.slice(s.indexOf('=') + 1).replace(/^!/, ''))
   const g = c.git
   if (!g) return out.filter(text => text.trim() !== '')
   const globals = gitGlobals(c.words, g)
@@ -364,10 +367,11 @@ const handedToGit = (c: Cmd): string[] => {
   args.forEach((a, i) => {
     const at = a.indexOf('=')
     const flag = at < 0 ? a : a.slice(0, at)
-    if (!GIT_RUNS_OPTION.test(flag) && !(flag === '-x' && GIT_RUNS_SHORT.has(g.sub ?? ''))) return
-    out.push((at < 0 ? args[i + 1] : a.slice(at + 1)) ?? '')
+    const cluster = GIT_RUNS_SHORT.has(g.sub ?? '') ? GIT_RUNS_SHORT_CLUSTER.exec(a) : null
+    if (cluster) out.push(cluster[1] || (args[i + 1] ?? ''))
+    else if (GIT_RUNS_OPTION.test(flag) || (flag === '--setup' && g.sub === 'filter-branch')) out.push((at < 0 ? args[i + 1] : a.slice(at + 1)) ?? '')
   })
-  const pastFlags = (words: readonly string[]) => words.slice(Math.max(0, words.findIndex(w => !w.startsWith('-'))))
+  const pastFlags = (words: readonly string[]) => words.slice(Math.max(0, words.findIndex((w, i) => !w.startsWith('-') && words[i - 1] !== '--config')))
   const typed = (words: readonly string[]) => (words.length === 1 ? (words[0] as string) : words.map(asTyped).join(' '))
   if (g.sub === 'bisect' && args[0] === 'run') out.push(typed(args.slice(1)))
   if (g.sub === 'submodule' && args.includes('foreach')) out.push(typed(pastFlags(args.slice(args.indexOf('foreach') + 1))))
@@ -379,43 +383,52 @@ const SCRIPT_NAME = /\.sh$/i
 const settingValue = (word: string): string => (/^[\w-]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
 const fileName = (word: string): string => (settingValue(word).replace(/\/+$/, '').split('/').pop() ?? '').toLowerCase()
 
-const SOURCES: ReadonlySet<string> = new Set(['source', '.'])
-type HelperCopies = { helper?: string; names: Set<string> }
+type HelperCopies = { helper: string; scripts: ReadonlySet<string> }
+type CallWrites = Pick<ModKitWrites, 'files' | 'runs'>
 
-const landedBeside = (c: Cmd, helperWord: string): string[] => {
-  const helperAt = c.words.indexOf(helperWord)
-  const fedIn = REDIRECT.test(c.words[helperAt - 1] ?? '')
-  return c.words
-    .map((w, i) => ({ w, i, redirected: REDIRECT.exec(w) }))
-    .filter(({ w, i }) => i > 0 && w !== helperWord && !w.startsWith('-'))
-    .filter(({ w, i, redirected }) => fedIn || i > helperAt || redirected !== null || REDIRECT.test(c.words[i - 1] ?? '') || /^[\w-]+=/.test(w))
-    .map(({ w, redirected }) => fileName(redirected ? (redirected[1] ?? '') : w))
-    .filter(Boolean)
+const flatPath = (path: string): string => path.replace(/\/+$/, '').toLowerCase()
+
+const helperCopies = async (commands: readonly Cmd[], read: (text: string) => Promise<readonly Cmd[]>, writes: CallWrites): Promise<HelperCopies | undefined> => {
+  const runsHelper = async (word: string): Promise<boolean> => SCRIPT_NAME.test(word) && (await read(asTyped(word))).some(x => x.mergeHelper && !x.mergeHelper.unreadable)
+  const firstHelper = async (words: readonly string[]): Promise<string | undefined> => {
+    for (const w of words) if (await runsHelper(settingValue(w))) return settingValue(w)
+    return undefined
+  }
+  const readByWriterOf = async (word: string): Promise<string | undefined> => {
+    for (const [at, c] of commands.entries()) {
+      if (!c.words.some(w => w === word || settingValue(w) === word)) continue
+      const fed: (readonly string[])[] = []
+      for (let k = at; k >= 0 && commands[k]?.pipedFrom; k--) fed.push(commands[k]?.pipedFrom ?? [])
+      for (const words of [c.words, ...fed]) {
+        const read = await firstHelper(words)
+        if (read !== undefined) return read
+      }
+    }
+    return undefined
+  }
+  let helper: string | undefined
+  const copies = new Set<string>()
+  for (const f of writes.files) {
+    const from = f.sources === undefined ? await readByWriterOf(f.word) : await firstHelper(f.sources)
+    if (from === undefined) continue
+    helper ??= from
+    copies.add(flatPath(f.path ?? f.word))
+  }
+  if (helper === undefined || !copies.size) return undefined
+  const names = new Set([...copies].map(fileName))
+  const ran = (writes.runs ?? []).filter(r => (r.path !== undefined ? copies.has(flatPath(r.path)) : names.has(fileName(r.script))))
+  return ran.length ? { helper, scripts: new Set(ran.map(r => r.script)) } : undefined
 }
-const ranAt = (c: Cmd, names: ReadonlySet<string>): number =>
-  c.words.findIndex((w, i) => {
-    if (!names.has(fileName(w))) return false
-    if (i === 0 || (c.script?.files ?? []).includes(w)) return true
-    return SOURCES.has(toolOf(c.words[0])) && i === c.words.findIndex((x, k) => k > 0 && !x.startsWith('-'))
-  })
 
-export const expandCommands = async (commands: readonly Cmd[], read: (text: string) => Promise<readonly Cmd[]>, depth = 0, copies: HelperCopies = { names: new Set() }): Promise<Cmd[]> => {
+export const expandCommands = async (commands: readonly Cmd[], read: (text: string) => Promise<readonly Cmd[]>, writes?: CallWrites, depth = 0, known?: HelperCopies): Promise<Cmd[]> => {
+  const copies = known ?? (writes ? await helperCopies(commands, read, writes) : undefined)
   const out: Cmd[] = []
   for (const c of commands) {
     out.push(c)
-    if (!c.mergeHelper) {
-      const at = copies.helper === undefined ? -1 : ranAt(c, copies.names)
-      if (at >= 0) {
-        const asHelper = (await read(c.words.map((w, i) => asTyped(i === at ? (copies.helper as string) : w)).join(' '))).filter(x => x.mergeHelper)
-        if (asHelper.length) out.push(OPENS, ...asHelper, CLOSES)
-      }
-      for (const w of c.words) {
-        const named = settingValue(w)
-        if (!SCRIPT_NAME.test(named) || !(await read(asTyped(named))).some(x => x.mergeHelper && !x.mergeHelper.unreadable)) continue
-        copies.helper = named
-        for (const name of landedBeside(c, w)) copies.names.add(name)
-        break
-      }
+    const at = copies && !c.mergeHelper ? c.words.findIndex(w => copies.scripts.has(w)) : -1
+    if (copies && at >= 0) {
+      const asHelper = (await read(c.words.map((w, i) => asTyped(i === at ? copies.helper : w)).join(' '))).filter(x => x.mergeHelper)
+      if (asHelper.length) out.push(OPENS, ...asHelper, CLOSES)
     }
     const request = webRequest(withoutRedirects(c.words))
     const github = request && asGhApi(request)
@@ -426,7 +439,7 @@ export const expandCommands = async (commands: readonly Cmd[], read: (text: stri
     if (wrapped !== undefined) texts.push(wrapped)
     texts.push(...handedToGit(c))
     const inside: Cmd[] = []
-    for (const text of texts) inside.push(...(await expandCommands(await read(text), read, depth + 1, copies)))
+    for (const text of texts) inside.push(...(await expandCommands(await read(text), read, writes, depth + 1, copies)))
     if (inside.length) out.push(OPENS, ...inside, CLOSES)
   }
   return out
