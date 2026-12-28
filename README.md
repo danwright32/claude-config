@@ -19191,7 +19191,18 @@ session or by the account room's Switch at the next prompt or re-read of the con
 Code keeps one credential per Mac (#1235), and from the one fact only the mod knows (when the prompt
 cache goes cold, an hour after the last main request, cleared by a compaction or `/clear`), which
 the mod writes to `~/.claude/state/status-bar/<session>.json` (never synced, deleted when the
-session ends; a file it cannot write is said once in a dim line). In the band, through mod-kit: a
+session ends; a file it cannot write is said once in a dim line). A claude.ai session handed no
+limit figures reads `5h and week limits unknown` where they sit. Under that line, in amber, `Likely
+on usage credits since 1:04 PM ET` (#4348): this session's own 5 hour or weekly figure is at 100 and
+two answers of the main conversation have arrived since the line saw it there, the time being the
+first one's. `credits.py` beside the script judges it at each refresh from the figures in Claude
+Code's JSON and the answers in the session's transcript, never an agent's and never a refusal, and
+keeps its place in `~/.claude/state/status-bar/<session>.credits.json` (deleted with the other
+file). It goes when the figure drops, its reset passes or the account changes, and a 100 whose reset
+time was held under another account before a switch starts nothing. It says `Likely` because a full
+limit with answers still arriving is evidence and not the bill, and it cannot see Fable drawing on
+credits below both limits. At 100, a transcript it cannot read or a check that did not finish is
+said there as `Usage credits unknown`, with which of the two it was. In the band, through mod-kit: a
 scope mode in bold, a failing or running PR (kept as last read, with its age, when a refresh fails;
 asked about while its checks run at the wait the one polling policy, `hooks/lib/gh-poll.sh`, gives,
 a minute that doubles to three while nothing on the PR changes and starts again on a change, and at
@@ -19241,7 +19252,7 @@ at anything else is left alone and named by `claude-sync status`.
 
 </td><td>
 
-#610, #697, #706, #772, #759, #784, #815, #1014, #1596
+#610, #697, #706, #772, #759, #784, #815, #1014, #1596, #4348
 
 </td></tr>
 <tr><td>

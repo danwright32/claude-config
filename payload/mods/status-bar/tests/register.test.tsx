@@ -1711,6 +1711,16 @@ test('a clean end deletes the session file, so no stale cache is read for it', w
   expect(files[`${DIR}/s1.json`]).toBeUndefined()
 })
 
+test('a clean end deletes what the usage credits line kept for the session, and no other session\'s (#4348)', withKit, async ($, on) => {
+  const { files, clock } = world(on)
+  await start($, clock)
+  files[`${DIR}/s1.credits.json`] = '{}'
+  files[`${DIR}/s2.credits.json`] = '{}'
+  await $.session.end({ sessionId: 's1', reason: 'exit' } as never)
+  expect(files[`${DIR}/s1.credits.json`]).toBeUndefined()
+  expect(files[`${DIR}/s2.credits.json`]).toBe('{}')
+})
+
 // The scope modes mod (#616) and away and home (#621), standing in: Bash commands become calls.
 const modes: { name: string; register: Register } = {
   name: 'modes',

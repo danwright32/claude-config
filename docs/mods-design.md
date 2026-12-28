@@ -760,9 +760,10 @@ not recorded, so another session editing that same file is not judged against it
 | Layout | The always-shown facts are one long line under the prompt (status round 1; Dan revisits it once he has lived with it, under #610). The amber items are not on it: they sit in the band above the prompt, as the rows below say. |
 | Facts always shown | Project, 5 hour limit, weekly limit, cache time left, model and effort, account and org (status round 2; the account room's nickname replaces the name and org when one is set, as Dan expected in the live check on 2026-10-05), and with no nickname the plan after them, "Dan, Pennie, Team plan" (#1156) |
 | Facts shown only when they need a look | Unpushed commits, PR and checks (failing or running), a running background job, context above 70% (status round 2) |
+| Usage credits | A second line under the status line, amber, only while it holds: "Likely on usage credits since 1:04 PM ET" (#4348, Dan on 2026-12-27, choosing "Build it on the limit figures"). What it means is said under this table. |
 | Hidden | Branch, uncommitted files, commits behind main (status round 2) |
 | Account | The session's own account, the one its limits belong to (#815, Dan 2026-10-05: "the status bar must always name the right account for the session"), superseding the picker's "whatever the login file names now". The mod reads the login file at session start into the facts file, as the account room reads it at its start, so the bar and the rename dialog name the same account; a Switch made in another session no longer changes this one's. A facts file written before #815 falls back to the login file as it stands; one whose start read failed says "account unknown". The account room's nickname for the account replaces the name and org when one is set (live check, 2026-10-05). |
-| Colour | The status line is all grey, but for a limit's share past its threshold: amber over 70% on the 5 hour limit or over 85% on the weekly, red at 100%, the number alone, judged on the share as shown (Dan, 2026-10-05, picked over amber alone and red alone); the needs-a-look items in the band are amber; the Compact button is Claude Code's own bold white (colour round, design rounds). A deliberate exception to standing rule 1: a running PR, a running job, a job kept on purpose and a scope mode label are amber though nothing needs doing yet, because Dan chose to keep work in flight in view (status round 2, colour round, kept job round) and a mode changes what Claude will do; the scope mode label shows even when nothing else is in the band (scope mode round). |
+| Colour | The status line is all grey, but for a limit's share past its threshold: amber over 70% on the 5 hour limit or over 85% on the weekly, red at 100%, the number alone, judged on the share as shown (Dan, 2026-10-05, picked over amber alone and red alone); the usage credits line under it is amber (#4348); the needs-a-look items in the band are amber; the Compact button is Claude Code's own bold white (colour round, design rounds). A deliberate exception to standing rule 1: a running PR, a running job, a job kept on purpose and a scope mode label are amber though nothing needs doing yet, because Dan chose to keep work in flight in view (status round 2, colour round, kept job round) and a mode changes what Claude will do; the scope mode label shows even when nothing else is in the band (scope mode round). |
 | Where it is drawn | The always-shown facts stay on the classic status line script below the prompt, fed by the mod. The amber items are drawn by the mod in the band above the prompt, only while something needs a look or a scope mode is on (picker, after the probe below; scope mode round). |
 | The band | Two rows when both show: the amber line, then the Compact row. Either row alone otherwise (design round). The Compact row has a line for each reason it shows (#1596): above 70% the context figure with Compact, so context shows once, and 5 minutes before the cache goes cold the time left with the advice to send any message, with Compact beside it only from 150,000 tokens of context and only when no context line already offers it. It is two lines when both reasons hold. |
 | Order of the amber line | A scope mode (NO BUILD, WINDING DOWN, AWAY) leads it in bold, since it changes what Claude will do (scope mode round). Then most urgent first: a failing or running PR, a running job, unpushed commits, so a narrow window cuts off what can wait longest (design round) |
@@ -784,6 +785,29 @@ the spec rather than chosen afresh, and open to Dan changing:
   terminal.js`) draws this same line, all in its grey and divided by `|`, whenever a round names
   no status line, and refuses a coloured segment, since a scope mode leads the band; its tests
   read the line from here (#699).
+- The usage credits line (#4348) means this session's own 5 hour or weekly figure is at 100 and two
+  answers of its main conversation have arrived since the line first saw it there; its time is the
+  first of the two. The figures are the ones Claude Code hands the status line. The answers are read
+  from the session's transcript by message id, so one answer written in several rows counts once,
+  and an agent's rows and Claude Code's own "You've hit your limit" rows never count. The rule is
+  one pure function, `judge` in `credits.py`; `statusline.sh` only feeds it. It clears when the
+  figure drops, its reset passes or the account changes. A 100 whose reset time was held under
+  another account before a switch is that account's, and starts nothing. A 99.6 reads 100% on the
+  line above and starts nothing, since the limit is not passed yet.
+  - It says "Likely" because a full limit with answers still arriving is evidence, not the bill. It
+    cannot see Fable drawing on credits below both limits, and it stays up when credits run out
+    before the limit resets.
+  - The first sign tried, a main request writing the 5 minute cache, is ruled out: since the main
+    cache was pinned to an hour (#4409) no main request writes it, credits or not.
+  - Replayed over the personal MacBook's sessions from Nov 17 to Dec 4, when that cache still marked
+    credits: 118 starts in 31 sessions, 113 followed by credits use (8 or more of the next 10
+    answers), 3 by 6 or 7 of 10, 2 wrong. It was up for 62% of the answers on credits and 10% of
+    those not. From Dec 5 it started twice, both wrong, where the replay had to take the figures of
+    another session's account; the line reads its own session's.
+- A claude.ai session handed neither figure reads "5h and week limits unknown" where they sit, in
+  the line's grey like "cache unknown" (#4348; sessions were handed none from Dec 4 to 22, #5086,
+  and the line said nothing). A session with no claude.ai login (an API key) has no such limits, and
+  the line says nothing of them.
 - The amber line's items read: "PR #636 checks failing", "1 job running", "dev server running 2h
   14m", "2 unpushed commits", divided by a dim `|` as the status line is.
 - Jobs say whose they are, what state they are in, and who acts (#784, Dan on 2026-10-05: "I dont

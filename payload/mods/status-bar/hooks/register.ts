@@ -1015,7 +1015,7 @@ export const register: Register = on => {
     // ends only the conversation, and the session's account is still the one a /login is landing.
     if (e.reason !== 'clear') ended = true
     if (home && SESSION_ID.test(e.sessionId)) {
-      await $.process.run(['rm', '-f', `${dirOf(home)}/${e.sessionId}.json`]).catch(() => undefined)
+      await $.process.run(['rm', '-f', `${dirOf(home)}/${e.sessionId}.json`, `${dirOf(home)}/${e.sessionId}.credits.json`]).catch(() => undefined)
       if (writtenId === e.sessionId) writtenId = undefined
     }
     // A /clear starts a new conversation, whose cache starts cold, and ends any turn. A Compact queued
