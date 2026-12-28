@@ -15873,7 +15873,9 @@ The switch is `.claude/drafts-until-turn.json` on a repository's default branch,
   prints `on`.
 - The opening gate (`hooks/review-before-pr-gate.sh`) reads it for a `gh pr create` that opens no
   draft, and refuses the opening where it is on or cannot be read ("The opening gate refuses a pull
-  request opened ready where the switch is on", below).
+  request opened ready where the switch is on", below). It reads it too for a `gh pr ready` that
+  marks a pull request ready for review, and refuses the marking where it is on or cannot be read
+  ("The same gate refuses a session's `gh pr ready` where the switch is on", below).
 - The merge helper reads it once a run, at the run's turn, for every pull request, since it also
   says whether the turn is shared by both Macs ("One turn to merge that both Macs share", above):
   on, it marks a draft ready at its turn, and a draft base of a stacked pull request held only by being a draft is waited for rather
@@ -15892,8 +15894,8 @@ Only a JSON object whose `enabled` is the JSON `true` is on, and one whose `enab
 off. No file (GitHub's 404) is off. A file that is there but says neither (empty, not JSON, not an
 object, no `enabled` set to true or false) is broken, and a read that failed any other way is
 unread: neither is ever read as off. The helper stops, naming which; the sorter asks Dan, saying
-which; the opening gate refuses an opening that is no draft, saying which; the sync merges nothing
-on that run.
+which; the opening gate refuses an opening that is no draft, and a `gh pr ready` that marks a pull
+request ready for review, saying which; the sync merges nothing on that run.
 
 The reader's commands. `read --repo <owner>/<name>` asks GitHub with gh (or the program
 `DRAFTS_UNTIL_TURN_GH` names in its place), as the account `GH_TOKEN` names or the active one, in

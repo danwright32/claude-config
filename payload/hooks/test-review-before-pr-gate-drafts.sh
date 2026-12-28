@@ -367,7 +367,7 @@ cat > "$FAKEBIN/git" <<EOS
 if [ -e "$WORKDIR/git-hold" ] && [ ! -e "$WORKDIR/git-holding" ]; then
   echo \$\$ > "$WORKDIR/git-holding.new"; mv "$WORKDIR/git-holding.new" "$WORKDIR/git-holding"
   t0=\$SECONDS
-  while [ -e "$WORKDIR/git-hold" ] && [ \$((SECONDS - t0)) -lt 30 ]; do /bin/sleep 0.1; done
+  while [ -e "$WORKDIR/git-hold" ] && [ \$((SECONDS - t0)) -lt "\${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
   exit 1
 fi
 exec "$REAL_GIT" "\$@"
