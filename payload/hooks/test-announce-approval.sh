@@ -2470,7 +2470,8 @@ milestones_read() {
 nodes = []
 for spec in sys.argv[1:]:
     number, title, still, desc = spec.split("|", 3)
-    nodes.append({"number": int(number), "title": title, "description": desc, "issues": {"totalCount": int(still)}})
+    still, _, closed = still.partition("/")
+    nodes.append({"number": int(number), "title": title, "description": desc, "issues": {"totalCount": int(still)}, "closed": {"totalCount": int(closed or 1)}})
 print(json.dumps({"milestones": nodes}), end="")' "$@"
 }
 owed_of() {
@@ -2491,6 +2492,11 @@ s = importlib.util.spec_from_file_location("a", sys.argv[1]); m = importlib.util
 print(m.how_to_ask_feature("acme/widget", "Hand back", 28), end="")' "$LIB")"
 check "#3805 and how to ask him is the library's own wording, naming the milestone" "$([ -n "$ask" ] && [[ "$r" == *"$ask"* ]] && echo ok || echo "$r")"
 check "#3805 a milestone with an issue still open is not finished, whatever its line says" "$([[ "$(owed_of "$EMPTY" "$(milestones_read "28|Hand back|1|$SAYS_YES")")" == "read 1 owed  announced  unread |" ]] && echo ok || echo no)"
+check "#3805 a milestone that never had an issue is not finished, whether its line or the record says yes" "$([[ "$(owed_of "$EMPTY" "$(milestones_read "28|Hand back|0/0|$SAYS_YES")")" == "read 1 owed  announced  unread |" && "$(owed_of "$WORK/store-f-record-yes-words" "$(milestones_read "28|Hand back|0/0|Rework.")")" == "read 1 owed  announced  unread |" ]] && echo ok || echo no)"
+for closed in '' ', "closed": {}' ', "closed": {"totalCount": "1"}' ', "closed": {"totalCount": true}'; do
+  r="$(owed_of "$EMPTY" '{"milestones": [{"number": 28, "title": "Hand back", "description": "Announce to agents: yes", "issues": {"totalCount": 0}'"$closed"'}]}')"
+  check "#3805 a count of closed issues that is missing or no whole number is unread [${closed:-missing}]" "$([[ "$r" == "read 0 owed  announced  unread 28|"* ]] && echo ok || echo "$r")"
+done
 check "#3805 a finished milestone nobody said yes about is not owed" "$([[ "$(owed_of "$EMPTY" "$(milestones_read "28|Hand back|0|$SAYS_NO" "29|Hand over|0|")")" == "read 2 owed  announced  unread |" ]] && echo ok || echo no)"
 r="$(owed_of "$WORK/store-f-record-yes-words" "$(milestones_read "28|Hand back|0|Rework the hand back.")")"
 check "#3805 one whose line was dropped is owed on the record's yes" "$([[ "$r" == "read 1 owed 28 "*"whose description does not say"* ]] && echo ok || echo "$r")"
@@ -2511,7 +2517,7 @@ for store in "$EMPTY" "$ANNOUNCED" "$OTHERM" "$TWICE" "$WORK/store-d-milestone" 
 done
 r="$(owed_of "$WORK/store-f-junk-c" "$(milestones_read "$DONE_YES" "29|Hand over|0|" "30|Later|2|$SAYS_YES")")"
 check "#3805 with the record unreadable a finished milestone that says yes is unread by name, and the others are counted" "$([[ "$r" == "read 3 owed  announced  unread 28,None|"*"could not be read"*"1 other milestone "* ]] && echo ok || echo "$r")"
-r="$(owed_of "$EMPTY" '{"milestones": [{"number": 27, "title": "Short"}, {"number": 28, "title": "Hand back", "description": null, "issues": {"totalCount": "0"}}, 7, {"number": 29, "title": "Hand over", "description": "Announce to agents: yes", "issues": {"totalCount": 0}}]}')"
+r="$(owed_of "$EMPTY" '{"milestones": [{"number": 27, "title": "Short"}, {"number": 28, "title": "Hand back", "description": null, "issues": {"totalCount": "0"}, "closed": {"totalCount": 1}}, 7, {"number": 29, "title": "Hand over", "description": "Announce to agents: yes", "issues": {"totalCount": 0}, "closed": {"totalCount": 1}}]}')"
 check "#3805 a milestone GitHub's answer holds short is unread, and the ones beside it are still judged" "$([[ "$r" == "read 1 owed 29 announced  unread 27,28,None|"* ]] && echo ok || echo "$r")"
 for answer in 'not json' '{}' '[]' '{"milestones": 3}'; do
   check "#3805 an answer that holds no list of milestones is unread, never none owed [$answer]" "$([[ "$(owed_of "$EMPTY" "$answer")" == "read 0 owed  announced  unread None|"* ]] && echo ok || echo no)"

@@ -5319,7 +5319,8 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
   phase 6". Chosen: a read that depends on no pull request, on every dev update run, since that skill
   is already his safety net for an announcement nobody sent. The judgment of one milestone was cut
   out of `finishes` into `_owes`, which `finishes` and the new `owed` both call, so the gate and the
-  list cannot disagree, and a suite puts the same records to both. Finished means no open issue, by
+  list cannot disagree, and a suite puts the same records to both. Finished means no open issue and
+  at least one closed (one that never had an issue would be named on every run for nothing built), by
   the same GitHub count the gate reads (`issues(states: OPEN)`): REST's `open_issues` counts pull
   requests too, so it was ruled out, and a milestone closed with issues open is not finished. It
   looks back over every milestone, and names one until it is settled, because a list that names a
@@ -5327,7 +5328,8 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
   every command a session can start, so the label hook reads his answers in before a call naming
   `gather.js`, as it does for the milestone helper; without that his `Not announcing` in a dev
   update would reach the record only at the next merge that finishes a milestone, and he would be
-  asked again. Every read that fails is said as unread and refuses nothing: the dev update holds
+  asked again. The milestones are read after every repository's changes, so an allowance stop there
+  costs no repository its update. Every read that fails is said as unread and refuses nothing: the dev update holds
   nothing back over a milestone. Ruled out: asking after each merge or at session start too, a second
   place that asks about the same milestone; and refusing the state commit until he answers, which
   would stop a post to managers over an announcement to agents.

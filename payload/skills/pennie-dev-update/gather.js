@@ -725,11 +725,10 @@ function announcementsOf(ctx, repoCfg, out, prior, byNumber, deployOf) {
   return found;
 }
 
-// ---------------------------------------------------------------- finished milestones (claude-config#3805)
-
 const MILESTONES_QUERY = 'query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { '
   + 'milestones(first: ' + PER_PAGE + ', after: $after, states: [OPEN, CLOSED], orderBy: {field: NUMBER, direction: ASC}) { '
-  + 'totalCount pageInfo { hasNextPage endCursor } nodes { number title description issues(states: OPEN) { totalCount } } } } }';
+  + 'totalCount pageInfo { hasNextPage endCursor } nodes { number title description issues(states: OPEN) { totalCount } '
+  + 'closed: issues(states: CLOSED) { totalCount } } } } }';
 
 function milestonePage(rc, after) {
   const at = rc.slug.indexOf('/');
@@ -882,9 +881,9 @@ function cmdGather(args) {
       r = { name: repoCfg.name, repo: repoCfg.repo, status: e instanceof Unreachable ? 'unreachable' : 'refused', reason: e.message,
         stateLastEnd: (ctx.state[repoCfg.repo] || {}).lastEnd || null, prs: [], heldBack: [], notes: [], announcements: null };
     }
-    r.milestones = milestonesOf(ctx, repoCfg);
     result.repos.push(r);
   });
+  repos.forEach(function (repoCfg, i) { result.repos[i].milestones = milestonesOf(ctx, repoCfg); });
 
   const text = JSON.stringify(result, null, 2) + '\n';
   if (args.out) { fs.mkdirSync(path.dirname(args.out), { recursive: true }); fs.writeFileSync(args.out, text); }

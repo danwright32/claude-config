@@ -3859,8 +3859,9 @@ session, its transcript and the picker's id, or the library could not be asked):
 an answer of his would be lost. It says so to Dan and to the session in the same words (one notice
 through `hooks/lib/hook-notice.sh`, on exit 0, the picker being already answered), with what reads
 his answer into the record for each of the two pickers it may have been (the label command for an
-approval of wording; a Bash call that runs `create-milestone.sh`, or a merge typed in that session,
-for whether a feature is announced), and that nothing is lost if it was neither.
+approval of wording; a Bash call that runs `create-milestone.sh` or the dev update's `gather.js`, or
+a merge typed in that session, for whether a feature is announced), and that nothing is lost if it
+was neither.
 
 What bounds it: one call reads back at most fifty sessions' transcripts, one pass each, and only
 while its 12 seconds last (`CHECK_SECONDS`): a call out of time stops before the next session. At
@@ -4175,8 +4176,8 @@ and counts among the fifty one call reads, until the other judge has asked.
 The command line a session can run reads the record only. The library's four verbs for this
 (`decision`, `milestone-line`, `finishes`, `owed`) are the helper's, the gate's and the dev update's
 to run from inside those scripts; a session's own Bash command running one is refused
-by the label hook, which knows only `list` and `check` as forms that read. A description or answer file handed to them is read whole or
-refused, never cut.
+by the label hook, which knows only `list` and `check` as forms that read. A description or
+answer file handed to them is read whole or refused, never cut.
 
 **The dev update names a finished milestone nobody announced (#3805).** The gate judges one pull
 request at one moment, so it never sees a last issue closed by hand, by a commit message or by a
@@ -4186,14 +4187,15 @@ announces, in pages of 100, and names each one still owed an announcement until 
 the picker to ask him. The library's `owed` judges a milestone by the gate's own rule (`_owes`, the
 one function both call): its line or the record says yes, no issue is open in it, and the record
 holds no announcement that GitHub says merged for it and no `Not announcing` of his. A milestone
-closed on GitHub with issues still open is not finished. A milestone or a page that could not be
+closed on GitHub with issues still open is not finished, and nor is one that never had an issue. A
+milestone or a page that could not be
 read is said as unread, with how many were read, and the run goes on.
 
 Known edge: a feature whose last open issue is cleanup rather than the release asks him at that
-point, and an announcement whose pull request closed no issue of the milestone, or merged in GitHub's
-own page, leaves no line naming it, so the dev update asks about that milestone. Not covered:
-a repository missing from this Mac's registry; a change made in GitHub's own page to a milestone's
-line, where the record holds no answer of his; an answer given on one Mac, which the other does not
+point, and an announcement whose pull request closed no issue of the milestone, or merged in
+GitHub's own page, leaves no line naming it, so the dev update asks about that milestone. Not
+covered: a repository missing from this Mac's registry; a change made in GitHub's own page to a
+milestone's line, where the record holds no answer of his; an answer given on one Mac, which the other does not
 know and asks for again; and a change that deserved an announcement that nobody proposed one for.
 
 `hooks/test-announce-approval.sh` holds the picker's rules, the line and the two judges,

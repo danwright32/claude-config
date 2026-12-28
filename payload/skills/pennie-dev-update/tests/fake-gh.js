@@ -18,8 +18,6 @@
 //     "jobs":    { "<run id>": [ <jobs of that run> ] },
 //     "annotations": { "<job id>": [ <check run annotations> ] },
 //     "checkRuns": { "owner/name": { "<sha>": [ <check runs on that commit> ] } },
-//     "milestones": { "owner/name": [ <milestone nodes as GitHub's GraphQL returns them> ] },
-//     "milestonesFailAfter": { "owner/name": <milestones served before every later page fails> },
 //     "signedIn": [ "<login>", ... ],
 //     "access":  { "owner/name": [ "<login>", ... ] },
 //     "issueCommands": true, "issueExit": <exit code of an issue command> }
@@ -117,7 +115,16 @@ if (args[1] === 'graphql') {
   const from = fields.after ? Number(fields.after.replace('after-', '')) : 0;
   const stop = scenario.milestonesFailAfter && scenario.milestonesFailAfter[slug];
   if (stop !== undefined && from >= stop) die(1, 'gh: this page of milestones was not served');
-  const nodes = all.slice(from, from + first);
+  if (scenario.stopAtMilestones) {
+    fs.writeFileSync(process.env.GH_ALLOWANCE_STATE_DIR + '/gh-allowance-stop.' + process.env.GHA_RUN.replace(/\./g, '_'),
+      '9999999999\tthe graphql allowance has 300 of 5000 left this hour, under the floor of 500\n');
+  }
+  const servesClosed = /closed: issues\(states: CLOSED\) \{ totalCount \}/.test(query);
+  const nodes = all.slice(from, from + first).map(function (n) {
+    const node = Object.assign({}, n);
+    if (!servesClosed) delete node.closed;
+    return node;
+  });
   const end = from + nodes.length;
   process.stdout.write(JSON.stringify({ data: { repository: { milestones: {
     totalCount: all.length, pageInfo: { hasNextPage: end < all.length, endCursor: 'after-' + end }, nodes: nodes,

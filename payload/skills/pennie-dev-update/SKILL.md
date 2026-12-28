@@ -974,7 +974,7 @@ last issue closed by hand, by a commit message, or by a merge on GitHub's page (
 So `gather.js` also reads every milestone of each repo that announces, whatever that repo's
 `status`, and gives them under `milestones`: `read` of `total`, `owed` (each with `number`, `title`,
 `why` and `how`) and `unread` (each with `why`). It is null for a repo that does not announce. A
-milestone is owed when no issue is open in it, its description or this Mac's record holds Dan's yes,
+milestone is owed when it has issues and none is open, its description or this Mac's record holds Dan's yes,
 and the record holds neither an announcement that merged for it nor his "Not announcing".
 
 - **Name every owed milestone to Dan, on every run until it is settled**, in the words of its `why`.

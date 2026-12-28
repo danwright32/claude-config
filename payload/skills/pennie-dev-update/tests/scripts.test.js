@@ -1820,8 +1820,8 @@ function draftCase(claims) {
 }
 
 const SAID_YES = 'Rework the hand back.\n\nAnnounce to agents: yes (Dan answered "Announce it" on 2026-09-01)';
-function stone(number, title, open, description) {
-  return { number: number, title: title, description: description === undefined ? SAID_YES : description, issues: { totalCount: open } };
+function stone(number, title, open, description, closed) {
+  return { number: number, title: title, description: description === undefined ? SAID_YES : description, issues: { totalCount: open }, closed: { totalCount: closed === undefined ? 1 : closed } };
 }
 function usedLine(n, milestone) {
   return { kind: 'used', repo: PET, hash: '0'.repeat(64), pr: n, closes: [{ issue: 1, repo: PET, milestone: 'M' + milestone, milestone_number: milestone }], at: '2026-10-02T12:00:00Z' };
@@ -1901,6 +1901,14 @@ function numbersIn(rows) { return JSON.stringify(nums(rows)); }
   const broken = stoneCase({ stones: [stone(1, 'M1', 0)], extra: { PATH: bin + path.delimiter + POISON + path.delimiter + process.env.PATH } });
   check(broken.g.code === 0 && broken.m && broken.m.read === 0 && broken.m.unread.length === 1 && /no such module/.test(broken.m.unread[0].why),
     'a library that gives no answer leaves its page unread, in its own words (#3805)', broken.g.all.slice(-600) + JSON.stringify(broken.m));
+}
+{
+  const empty = stoneCase({ stones: [stone(1, 'M1', 0, SAID_YES, 0), stone(2, 'M2', 0, SAID_YES, 4)] });
+  check(empty.g.code === 0 && empty.m && empty.m.read === 2 && empty.m.unread.length === 0 && numbersIn(empty.m.owed) === '[2]',
+    'a milestone that never had an issue is not named, and one whose issues are all closed is (#3805)', JSON.stringify(empty.m));
+  const stopped = stoneCase({ stones: [stone(1, 'M1', 0)], scenario: { stopAtMilestones: true } });
+  check(stopped.g.code === 0 && stopped.p.status === 'ok' && stopped.sonar && stopped.sonar.status === 'ok',
+    'an allowance stop the milestone reads cause leaves every repository\'s main result as it was (#3805)', stopped.g.err);
 }
 {
   const refused = stoneCase({ stones: [stone(1, 'M1', 0)], live: [] });

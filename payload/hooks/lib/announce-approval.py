@@ -340,9 +340,6 @@ his option's words and the date.
       {"state": "clear" | "owed" | "unread", "why", "how", "notes", "announced", "spent"}: whether
       a pull request that does not carry the label finishes a feature he said yes to announcing
       (R9). unmerged and spent are the gate's second question's (the function's own docstring).
-  owed(repo, answer, unmerged=())
-      {"read", "owed", "announced", "unread"}: the finished milestones of a repository whose
-      announcement is still owed (claude-config#3805), each judged by the gate's own _owes.
   read_answers(payload)         his answers read into the record, and what stood in the way.
 
   check(repo, digest, payload, pr=None, claim=False)
@@ -2265,10 +2262,6 @@ def _harvest_decisions(payload, notes, key=None, short=None, spent=None):
 
 
 def read_answers(payload):
-    """What the label hook asks before a Bash call that runs create-milestone.sh: his answers about
-    announcing a feature, read from this session's pickers and the noted ones into the record, where
-    the helper's own record-only question finds them. Returns what there is to say: a save that
-    failed, a transcript that could not be read, an answer that could not be checked."""
     notes = []
     _, untaken, unlooked, _, unreadable = _harvest_decisions(payload if isinstance(payload, dict) else {}, notes)
     if unreadable:
@@ -2480,9 +2473,6 @@ def _named(s):
 
 
 def _owes(entries, found, key, s, unmerged=(), short=(), untaken=()):
-    """Whether the finished milestone s (number, title, and what its line says) is still owed an
-    announcement: {"state": "clear" | "announced" | "unsure" | "owed", "announced", "waiting",
-    "said"}. The one judge of it, asked by finishes and by owed."""
     out = {"state": "clear", "announced": [], "waiting": [], "said": ""}
     held = _last_decided(entries, found, key, _feature_key(s["title"]), answers=("yes", "no"))
     if s["says"] != "yes" and (held is None or held.get("answer") != "yes"):
@@ -2700,14 +2690,6 @@ def finishes(repo, pr, answer, payload=None, unmerged=(), spent=None):
 
 
 def owed(repo, answer, unmerged=()):
-    """The dev update's question (claude-config#3805): which finished milestones of a repository
-    that announces are still owed an announcement, however their last issue closed.
-        {"read": milestones judged, "owed": [{"number", "title", "why", "how"}],
-         "announced": [{"number", "title", "pulls"}], "unread": [{"number", "title", "why"}]}
-    answer is {"milestones": [...]}, each with GitHub's number, title, description and count of
-    open issues. One that holds none is finished, and _owes judges it as it does for the merge
-    gate, from the record only. pulls and unmerged are finishes's `announced` and `unmerged`: only
-    GitHub says whether a pull request let through merged as an announcement."""
     out = {"read": 0, "owed": [], "announced": [], "unread": []}
 
     def unread(number, title, why):
@@ -2722,15 +2704,15 @@ def owed(repo, answer, unmerged=()):
     finished = []
     for m in nodes:
         m = m if isinstance(m, dict) else {}
-        number, title, said, issues = m.get("number"), m.get("title"), m.get("description"), m.get("issues")
-        count = issues.get("totalCount") if isinstance(issues, dict) else None
-        if (type(number) is not int or type(count) is not int or not _text(title) or "description" not in m
-                or not (said is None or isinstance(said, str))):
+        number, title, said = m.get("number"), m.get("title"), m.get("description")
+        still, closed = [m[k].get("totalCount") if isinstance(m.get(k), dict) else None for k in ("issues", "closed")]
+        if (type(number) is not int or type(still) is not int or type(closed) is not int or not _text(title)
+                or "description" not in m or not (said is None or isinstance(said, str))):
             unread(number if type(number) is int else None, _text(title) or "",
-                   "GitHub's answer did not hold its number, title, description and count of open issues")
+                   "GitHub's answer did not hold its number, title, description and counts of open and closed issues")
             continue
         out["read"] += 1
-        if count == 0:
+        if still == 0 and closed > 0:
             finished.append({"number": number, "title": title, "says": milestone_says(said)})
     if not finished:
         return out
