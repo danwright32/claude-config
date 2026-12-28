@@ -597,16 +597,6 @@ def write_section(areas, slug, pr, base_rid, head_rid, gh=None, home=None, link=
 AGAIN = "Try the merge again: this is a read of GitHub that failed, and no new run replaces it"
 
 
-def written_here(found, home=None):
-    m = found["manifest"]
-    if not m:
-        return False
-    try:
-        return block_digest(found["text"]) in load_block_digests(m["head_receipt"], home)
-    except v.VerificationError:
-        return False
-
-
 def judge(areas, touched, body, head, private, listings, changed_since, home=None):
     """Does this pull request's body carry the pictures its UI areas need?
 
