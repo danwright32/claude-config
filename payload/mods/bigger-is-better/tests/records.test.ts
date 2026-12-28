@@ -1,8 +1,9 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { DECISIONS, DIR_ENV, ERRORS, EVENTS, FORMAT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, READ_SCRIPT, ROTATE_BYTES, ROTATE_SCRIPT, appendArgv, lineOf, linesIn, pageMost, readArgv, readPage, readRecords, recordFolder, rotateArgv, rotationStamp } from '../hooks/records.ts'
+import { DECISIONS, DIR_ENV, ERRORS, EVENTS, FORMAT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, READ_SCRIPT, ROTATE_BYTES, ROTATE_SCRIPT, appendArgv, lineOf, linesIn, pageMost, readArgv, errorKept, readPage, readRecords, recordFolder, rotateArgv, rotationStamp, shapeOf } from '../hooks/records.ts'
 import { TWO } from './fixtures.ts'
-import { DIR, HOME, KIT, T0, ask, handed, offer, start, world, type T$ } from './world.ts'
+import { FORMAT_1_RESULT_ASKED, FORMAT_4_JUDGE } from './stored-format-4.ts'
+import { DIR, HOME, KIT, T0, ask, engine, handed, offer, start, world, type T$ } from './world.ts'
 
 test('the records are kept in a folder beside ~/.claude, never inside it', () => {
   expect(recordFolder(HOME, undefined)).toEqual({ dir: `${HOME}/.claude-bigger-is-better`, shown: '~/.claude-bigger-is-better' })
@@ -254,4 +255,119 @@ test('a read with nowhere to read from says why, and runs nothing', async () => 
   const r = reading({}, 'proof-run')
   expect(await r.read(EVENTS)).toBe('threw: CLAUDE_BIGGER_IS_BETTER_DIR names proof-run, which is not an absolute path, so the record has nowhere to go')
   expect(r.ran).toEqual([])
+})
+
+const HIS_WORDS = 'does the quokka ledger still run each tuesday'
+const PIECES = ['quokka', 'ledger', 'tuesday', 'run each']
+const TYPED_ENTRY = { ...FORMAT_4_JUDGE.parts.typed[0], words: HIS_WORDS }
+const UNREAD_OWED = { ...FORMAT_4_JUDGE, kind: 'mislaid', parts: { ...FORMAT_4_JUDGE.parts, typed: [TYPED_ENTRY] } }
+const WHOLE = JSON.stringify(UNREAD_OWED)
+const CUT_OFF = WHOLE.slice(0, WHOLE.indexOf('ledger') + 'ledger'.length)
+const nested = (depth: number, inside: unknown): unknown => (depth === 0 ? inside : { held: nested(depth - 1, inside) })
+const HOLDING: readonly (readonly [string, unknown])[] = [
+  ['a question with typed entries where its format keeps them', UNREAD_OWED],
+  ['the record beside a result with typed entries', { ...FORMAT_1_RESULT_ASKED, offer: 'o9', typed: [{ ...TYPED_ENTRY, step: 'judge' }] }],
+  ['a record cut off as text', CUT_OFF],
+  ['his words alone', HIS_WORDS],
+  ['a list of his words', [HIS_WORDS, [HIS_WORDS], { said: HIS_WORDS }]],
+  ['his words under a field no format has', { v: 4, typed: HIS_WORDS, parts: { header: HIS_WORDS, typed: { words: HIS_WORDS } } }],
+  ['his words as the name of a field', { v: 4, [HIS_WORDS]: 1, parts: { [`${HIS_WORDS}?`]: { [HIS_WORDS]: [HIS_WORDS] } } }],
+  ['his words deeper than the shape goes', nested(40, { typed: [TYPED_ENTRY] })],
+  ['his words in more fields than the shape lists', Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`f${i}`, [HIS_WORDS, { words: HIS_WORDS }]]))],
+]
+
+test('#5579: the shape of a stored value holds none of its text, wherever the text stands in it', () => {
+  for (const [what, value] of HOLDING) {
+    const shape = JSON.stringify(shapeOf(value))
+    for (const piece of PIECES) expect(`${what}: ${shape.includes(piece) ? `holds "${piece}"` : 'clean'}`).toBe(`${what}: clean`)
+  }
+  for (const [what, value] of HOLDING) expect(`${what}: ${JSON.stringify(value).includes('quokka')}`).toBe(`${what}: true`)
+})
+
+test('#5579: the shape says enough to find the fault: the names of the fields, the type of each, each length, and each number and true or false as it is', () => {
+  expect(shapeOf(UNREAD_OWED)).toEqual({
+    v: 4,
+    id: 'string of 2',
+    kind: 'string of 7',
+    subject: 'string of 23',
+    main: 'string of 6',
+    branch: 'string of 16',
+    lasting: true,
+    shown: 'string of 23',
+    at: 'string of 24',
+    session: 'string of 2',
+    headless: false,
+    offer: 'string of 2',
+    due: { at: 'string of 24', by: 'string of 5' },
+    called: 'string of 38',
+    parts: {
+      header: 'string of 6',
+      about: { kind: 'string of 6', sentence: 'string of 56', label: 'string of 20', day: 'string of 10' },
+      facts: ['string of 61', 'string of 42', 'string of 60'],
+      question: 'string of 30',
+      answers: [
+        { chose: 'string of 3', label: 'string of 14', does: 'string of 42', tells: 'string of 37' },
+        { chose: 'string of 7', label: 'string of 12', does: 'string of 56', tells: 'string of 31' },
+      ],
+      step: 'string of 5',
+      recommend: { chose: 'string of 7', why: 'string of 52', at: 'string of 24', session: 'string of 2' },
+      typed: [{ at: 'string of 24', day: 'string of 10', words: `string of ${HIS_WORDS.length}`, wording: 1, reply: { at: 'string of 24', text: 'string of 64' } }],
+      wording: 2,
+      lastAsked: { at: 'string of 24', wording: 1, session: 'string of 2' },
+    },
+  })
+  expect(shapeOf(CUT_OFF)).toBe(`string of ${CUT_OFF.length}`)
+  expect(shapeOf(null)).toBe(null)
+  expect(shapeOf([1, null, true, 'x', []])).toEqual([1, null, true, 'string of 1', []])
+})
+
+test('#5579: a field is named only where its name is one bare name, and any other is shown by its place and its length', () => {
+  expect(shapeOf({ kindOfWork: 'x', 'two words': 'x', [HIS_WORDS]: 'x', under_score: 'x', ['a'.repeat(33)]: 'x', '': 'x' })).toEqual({
+    kindOfWork: 'string of 1',
+    '(field 2, a name of 9 characters)': 'string of 1',
+    [`(field 3, a name of ${HIS_WORDS.length} characters)`]: 'string of 1',
+    '(field 4, a name of 11 characters)': 'string of 1',
+    '(field 5, a name of 33 characters)': 'string of 1',
+    '(field 6, a name of 0 characters)': 'string of 1',
+  })
+  const own = JSON.parse('{"__proto__":"x","constructor":"y"}') as unknown
+  expect(JSON.stringify(shapeOf(own))).toBe('{"(field 1, a name of 9 characters)":"string of 1","constructor":"string of 1"}')
+})
+
+test('#5579: the shape has a size limit: past its depth a record or a list is its count, and past its count the rest is a number', () => {
+  const deep = JSON.stringify(shapeOf(nested(40, { typed: [TYPED_ENTRY] })))
+  expect(deep.endsWith(`"object of 1"${'}'.repeat(8)}`)).toBe(true)
+  expect(JSON.stringify(shapeOf(nested(8, [1, 2, 3])))).toBe(`${'{"held":'.repeat(8)}"list of 3"${'}'.repeat(8)}`)
+  const wide = shapeOf(Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`f${i}`, [HIS_WORDS, { words: HIS_WORDS }]]))) as Record<string, unknown>
+  expect(Object.keys(wide).at(-1)).toMatch(/^\(and \d+ more fields\)$/)
+  expect(Object.keys(wide).length).toBeLessThan(400)
+  const long = shapeOf(Array.from({ length: 5000 }, () => HIS_WORDS)) as unknown[]
+  expect(long.at(-1)).toMatch(/^and \d+ more$/)
+  for (const [what, value] of HOLDING) expect(`${what}: ${JSON.stringify(shapeOf(value)).length < 20_000}`).toBe(`${what}: true`)
+})
+
+test('#5579: a stored value that did not read is kept in the errors file as its shape: which record, why, and no text of the value, in that line or any other the guard writes or shows', async () => {
+  const w = engine({})
+  const doing = "read what the store held as a pass for 12-faster-report in app, in its store as pass:k1, its shape kept here before a claim under Dan's pick is written over it"
+  const answered: string[] = []
+  for (const [, value] of HOLDING) answered.push(await errorKept(w.$ as never, doing, 'its kind is none a pass has', value))
+  const lines = w.errors()
+  expect(lines).toHaveLength(HOLDING.length)
+  for (const [i, [what]] of HOLDING.entries()) {
+    const line = JSON.stringify(lines[i])
+    for (const piece of PIECES) expect(`${what}: ${line.includes(piece) ? `its line holds "${piece}"` : 'clean'}`).toBe(`${what}: clean`)
+  }
+  expect([...new Set(answered)]).toEqual(['its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text'])
+  for (const [i, [, value]] of HOLDING.entries()) {
+    expect(lines[i]).toMatchObject({ kind: 'error', doing, error: 'its kind is none a pass has' })
+    expect(Object.keys(lines[i] ?? {}).sort()).toEqual(['at', 'doing', 'error', 'headless', 'kind', 'session', 'shape', 'v'])
+    expect(lines[i]?.shape).toEqual(JSON.parse(JSON.stringify(shapeOf(value))))
+  }
+  expect(lines[0]?.shape).toMatchObject({ v: 4, kind: 'string of 7', parts: { typed: [{ words: `string of ${HIS_WORDS.length}` }] } })
+  const written = JSON.stringify([w.files, w.logs])
+  for (const piece of PIECES) expect(written).not.toContain(piece)
+  expect(w.logs).toEqual([])
+  w.ctl.appendFails = ['errors.jsonl']
+  expect(await errorKept(w.$ as never, doing, 'its kind is none a pass has', UNREAD_OWED).catch((err: unknown) => String(err))).toContain('No space left on device')
+  expect(w.errors()).toHaveLength(HOLDING.length)
 })

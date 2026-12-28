@@ -428,9 +428,10 @@ export type ModKitCommand = {
    * body there and a command that only sets variables included: the shell or interpreter behind a
    * word that only runs the next command and that the reader names as the program (zsh's `-`,
    * noglob, nocorrect and repeat, coproc, `jobs -x`, `=bash`), the script after a lone `-` handed
-   * to a shell, what a shell named its own standard input is fed, and each file a shell, `source`
+   * to a shell, what a shell named its own standard input is fed, each file a shell, `source`
    * or `.` is handed, or a shell is fed on its standard input, as a process substitution that is a
-   * plain cat. Every one stands after all the commands of the call, wherever in it the reading was
+   * plain cat, and each file `source` or `.` is fed on the standard input it is handed by name
+   * (#5800). Every one stands after all the commands of the call, wherever in it the reading was
    * found (a substitution, a find -exec, a trap's text), the first readings left as they were and
    * where they were, and carries in `behind` the word it was found by. The folder each is placed
    * in, and where that folder is wrong (#5800), is said once, in the list "Where each reading is
@@ -464,6 +465,8 @@ export type ModKitCommand = {
   verdict?: ModKitCodeVerdict
   substitution?: true
   asWritten?: true
+  /** On the command standing for the redirects of a shell whose text was read as commands of their own (`bash -c "..." > f`): it runs nothing. */
+  redirectsAlone?: true
   /**
    * On a command a shell that splits an unquoted value into words runs (bash, sh, dash, ksh; never
    * zsh), for each word the places in it, quotes removed, of each $ outside quotes (#1834).
