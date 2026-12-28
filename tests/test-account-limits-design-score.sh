@@ -21,9 +21,6 @@
 # built is no score and never a match, and the verdict printed is the scorer's own. Whether the
 # build matches the design is that verdict, printed on the DESIGN SCORE line, and this suite does
 # not fail on a build that does not match yet.
-#
-# Where node, the shared Playwright or Xcode is missing the score cannot be measured, and it says so
-# on a SUITE-PART-UNMEASURED line, never counting it as passed (L411).
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
@@ -127,14 +124,39 @@ PY
 )"
 
 # --- 2. The app's side.
-# xcodebuild hands the tests every variable of its own environment named TEST_RUNNER_<name>, as <name>.
-TEST_RUNNER_DESIGN_SCORE_CAPTURE="$CAP" xcodebuild test -project "$PROJECT" -scheme AccountLimits -destination platform=macOS \
-  -only-testing:AccountLimitsCoreTests/DesignScoreAdapterTests \
-  -derivedDataPath "$OUT/derived-data" -resultBundlePath "$RUN/tests.xcresult" CODE_SIGNING_ALLOWED=NO > "$RUN/xcodebuild.log" 2>&1
-rc=$?
-summary="$(xcrun xcresulttool get test-results summary --path "$RUN/tests.xcresult" --compact 2>/dev/null)"
-passed="$(printf '%s' "$summary" | sed -n 's/.*"passedTests":\([0-9][0-9]*\),"result".*/\1/p')"
-failed="$(printf '%s' "$summary" | sed -n 's/.*"failedTests":\([0-9][0-9]*\),"finishTime".*/\1/p')"
+adapter_run(){
+  local action="$1" tests="$2" capture="$3" at="$4" plain="$5" summary
+  TEST_RUNNER_DESIGN_SCORE_CAPTURE="$capture" TEST_RUNNER_DESIGN_SCORE_DISPLAY="$at/display.txt" TEST_RUNNER_DESIGN_SCORE_PROOF_PLAIN_WINDOW="$plain" \
+    xcodebuild "$action" -project "$PROJECT" -scheme AccountLimits -destination platform=macOS -only-testing:"AccountLimitsCoreTests/DesignScoreAdapterTests$tests" \
+    -derivedDataPath "$OUT/derived-data" -resultBundlePath "$at/tests.xcresult" CODE_SIGNING_ALLOWED=NO > "$at/xcodebuild.log" 2>&1
+  rc=$?
+  summary="$(xcrun xcresulttool get test-results summary --path "$at/tests.xcresult" --compact 2>/dev/null)"
+  passed="$(printf '%s' "$summary" | sed -n 's/.*"passedTests":\([0-9][0-9]*\),"result".*/\1/p')"
+  failed="$(printf '%s' "$summary" | sed -n 's/.*"failedTests":\([0-9][0-9]*\),"finishTime".*/\1/p')"
+  undrawn="$(printf '%s' "$summary" | sed -n 's/.*"expectedFailures":\([0-9][0-9]*\),"failedTests":[0-9][0-9]*,"finishTime".*/\1/p')"
+}
+for plain in broken whole; do
+  mkdir -p "$RUN/plain-$plain"
+  cp -R "$CAP" "$RUN/plain-$plain/capture"
+done
+adapter_run test "" "$CAP" "$RUN" "${DESIGN_SCORE_PROOF_PLAIN_WINDOW:-}"
+main_rc=$rc main_passed=$passed main_failed=$failed main_undrawn=${undrawn:-0}
+if [ -n "$passed" ] && [ -n "$failed" ]; then
+  at="$RUN/plain-broken"
+  adapter_run test-without-building "/theCaptureFolderTheRunnerNamesIsFilledIn()" "$at/capture" "$at" broken
+  same "a display that pictures a plain window at no whole multiple either is not measured, neither a pass nor a failure" "exit 0, 0 passed, 0 failed, 1 not drawn" \
+    "exit $rc, $passed passed, $failed failed, $undrawn not drawn"
+  same "what is said of it names both pictures' sizes and the display's state" "1" \
+    "$(grep -c 'no whole multiple of the .* with [0-9]* display.* points in .* pixels at scale .* a plain window of 100 by 60 points pictured 182 by 110 pixels$' "$at/display.txt" 2>/dev/null)"
+  python3 "$SCORE/design_score.py" score "$at/capture" > "$at/score.txt" 2>&1
+  same "no frame is scored from a picture of no whole multiple" "exit 2, web, 0 pictures of the build" \
+    "exit $?, $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platform"])' "$at/capture/capture.json"), $(find "$at/capture" -name '*-built.png' | wc -l | tr -d ' ') pictures of the build"
+  at="$RUN/plain-whole"
+  adapter_run test-without-building "/theCaptureFolderTheRunnerNamesIsFilledIn()" "$at/capture" "$at" whole
+  same "the same picture beside a plain window of a whole multiple fails" "exit 65, 0 passed, 1 failed, 0 not drawn, nothing said to be the display's" \
+    "exit $rc, $passed passed, $failed failed, $undrawn not drawn, $([ -e "$at/display.txt" ] && echo "said to be the display's" || echo "nothing said to be the display's")"
+fi
+rc=$main_rc passed=$main_passed failed=$main_failed undrawn=$main_undrawn
 if [ -z "$passed" ] || [ -z "$failed" ]; then
   fail=$((fail + 1))
   echo "FAIL: the result bundle gave no test counts (xcodebuild exit $rc); the build's errors:"
@@ -144,10 +166,11 @@ if [ -z "$passed" ] || [ -z "$failed" ]; then
 fi
 same "xcodebuild test exits 0" "0" "$rc"
 same "no adapter test failed" "0" "$failed"
-[ $((passed + failed)) -ge "$MIN_TESTS" ] && pass=$((pass + 1)) \
-  || { fail=$((fail + 1)); echo "FAIL: only $((passed + failed)) adapter tests ran, fewer than $MIN_TESTS"; }
-echo "Adapter tests: $passed passed, $failed failed"
+[ $((passed + failed + undrawn)) -ge "$MIN_TESTS" ] && pass=$((pass + 1)) \
+  || { fail=$((fail + 1)); echo "FAIL: only $((passed + failed + undrawn)) adapter tests ran, fewer than $MIN_TESTS"; }
+echo "Adapter tests: $passed passed, $failed failed, $undrawn not measured"
 if [ "$failed" != 0 ]; then grep -E 'recorded an issue' "$RUN/xcodebuild.log" | cut -c1-600 | sed -n 1,60p; fi
+if [ "$undrawn" != 0 ]; then unmeasured "$undrawn of its adapter's tests could not be measured on this display: $(cat "$RUN/display.txt")"; fi
 # Only the helper marks a capture swiftui, so this is the adapter having filled this folder, where a
 # test that was skipped leaves the design side's own mark.
 same "the adapter filled this capture" "swiftui" "$(frames platform)"

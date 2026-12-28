@@ -82,11 +82,43 @@ public struct DesignScoreCheck: Sendable {
 public enum DesignScoreCaptureError: Error, CustomStringConvertible {
     case unreadable(String)
     case render(String)
+    case displayScale(String)
 
     public var description: String {
         switch self {
         case .unreadable(let why): return "design score capture could not be read: \(why)"
         case .render(let why): return "design score capture could not render: \(why)"
+        case .displayScale(let why): return "design score capture could not be measured on this display: \(why)"
+        }
+    }
+}
+
+struct DesignScoreDisplay: Sendable {
+    let points: CGSize
+    let pixels: CGSize
+    let scale: Double
+    let asleep: Bool
+
+    var words: String {
+        String(format: "%.0f by %.0f points in %.0f by %.0f pixels at scale %g%@",
+               points.width, points.height, pixels.width, pixels.height, scale, asleep ? ", asleep" : "")
+    }
+
+    static func words(_ displays: [DesignScoreDisplay]) -> String {
+        "\(displays.count) \(displays.count == 1 ? "display" : "displays")"
+            + (displays.isEmpty ? "" : ": " + displays.map(\.words).joined(separator: "; "))
+    }
+
+    @MainActor static func attached() -> [DesignScoreDisplay] {
+        NSScreen.screens.map { screen in
+            let scale = Double(screen.backingScaleFactor)
+            let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+            let mode = id.flatMap { CGDisplayCopyDisplayMode($0) }
+            let points = mode.map { CGSize(width: $0.width, height: $0.height) } ?? screen.frame.size
+            let pixels = mode.map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) }
+                ?? CGSize(width: points.width * scale, height: points.height * scale)
+            return DesignScoreDisplay(points: points, pixels: pixels, scale: scale,
+                                      asleep: id.map { CGDisplayIsAsleep($0) != 0 } ?? false)
         }
     }
 }
@@ -161,6 +193,49 @@ public enum DesignScoreCapture {
     /// the one the whole frame would draw.
     static var pieceMargin = 256
 
+    static var handedBack: @MainActor (CGImage) -> CGImage = { $0 }
+
+    static var plainHandedBack: @MainActor (CGImage) -> CGImage = { $0 }
+
+    struct PlainWindow {
+        let wide: Int, high: Int, pixelsWide: Int, pixelsHigh: Int
+
+        var isWholeMultiple: Bool {
+            pixelsWide >= wide && pixelsWide % wide == 0 && pixelsHigh * wide == pixelsWide * high
+        }
+
+        var words: String {
+            "a plain window of \(wide) by \(high) points pictured \(pixelsWide) by \(pixelsHigh) pixels"
+        }
+    }
+
+    static func plainWindow() throws -> PlainWindow {
+        let (wide, high) = (100, 60)
+        let window = NSWindow(contentRect: NSRect(x: -30_000, y: -30_000, width: wide, height: high),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.animationBehavior = .none
+        window.hasShadow = false
+        window.backgroundColor = .white
+        window.orderBack(nil)
+        window.displayIfNeeded()
+        CATransaction.flush()
+        guard let ask = windowServerPicture(),
+              let image = ask(.null, CGWindowListOption.optionIncludingWindow.rawValue, CGWindowID(window.windowNumber),
+                              CGWindowImageOption([.boundsIgnoreFraming, .bestResolution]).rawValue)?.takeRetainedValue() else {
+            throw DesignScoreCaptureError.render("the window server handed back no picture of a plain window")
+        }
+        let picture = plainHandedBack(image)
+        return PlainWindow(wide: wide, high: high, pixelsWide: picture.width, pixelsHigh: picture.height)
+    }
+
+    private typealias Picture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+
+    private static func windowServerPicture() -> Picture? {
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage").map { unsafeBitCast($0, to: Picture.self) }
+    }
+
     /// Pictures `view` in a window `width` by `height` points, one pixel a point, into an sRGB PNG.
     static func render(_ view: AnyView, width: Int, height: Int, to url: URL) throws {
         let name = url.lastPathComponent
@@ -209,7 +284,7 @@ public enum DesignScoreCapture {
                 // The holder counts up from its foot, the frame down from its head.
                 hosting.frame = NSRect(x: -across.start, y: shown.height - height + down.start, width: width, height: height)
                 holder.layoutSubtreeIfNeeded()
-                let drawn = try settledPicture(of: window, for: name)
+                let drawn = try handedBack(settledPicture(of: window, for: name))
                 guard look.isFront else {
                     throw DesignScoreCaptureError.render("the window for \(name) was drawn dimmed, as a window left behind, and not as the app's front window: this macOS no longer asks a window hasKeyAppearance and hasMainAppearance")
                 }
@@ -258,14 +333,9 @@ public enum DesignScoreCapture {
     /// stayed the same for `settleQuiet`, read a frame apart. A view that never stops changing (a
     /// spinner) is pictured as it stands when `settleCeiling` runs out.
     private static func settledPicture(of window: NSWindow, for name: String) throws -> CGImage {
-        // Found by name. The SDK refuses a direct call from code built for macOS 15 or later, and
-        // ScreenCaptureKit, which it names in its place, pictures nothing until a person grants
-        // screen recording, which a test run cannot ask for.
-        typealias Picture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
+        guard let picture = windowServerPicture() else {
             throw DesignScoreCaptureError.render("this macOS has no CGWindowListCreateImage to picture the window for \(name) with")
         }
-        let picture = unsafeBitCast(symbol, to: Picture.self)
         let options = CGWindowImageOption([.boundsIgnoreFraming, .bestResolution]).rawValue
         let frame: TimeInterval = 1.0 / 60
         let started = ProcessInfo.processInfo.systemUptime
@@ -301,7 +371,16 @@ public enum DesignScoreCapture {
                             across: Piece, down: Piece, for name: String) throws {
         let scale = shown.width > 0 ? drawn.width / shown.width : 0
         guard scale >= 1, drawn.width == shown.width * scale, drawn.height == shown.height * scale else {
-            throw DesignScoreCaptureError.render("the window for \(name) was pictured \(drawn.width) by \(drawn.height) pixels, no whole multiple of the \(shown.width) by \(shown.height) points it shows")
+            let attached = DesignScoreDisplay.attached()
+            let refused = "the window for \(name) was pictured \(drawn.width) by \(drawn.height) pixels, no whole multiple of the \(shown.width) by \(shown.height) points it shows, with \(DesignScoreDisplay.words(attached))"
+            let plain: PlainWindow
+            do {
+                plain = try plainWindow()
+            } catch {
+                throw DesignScoreCaptureError.render("\(refused), and no plain window to compare it with: \(error)")
+            }
+            let why = "\(refused), and \(plain.words)"
+            throw plain.isWholeMultiple ? DesignScoreCaptureError.render(why) : .displayScale(why)
         }
         guard let full = pixels(drawn.width, drawn.height),
               let from = full.data?.assumingMemoryBound(to: UInt32.self),

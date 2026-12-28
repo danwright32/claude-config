@@ -17639,7 +17639,16 @@ everywhere, and on a Mac with Playwright, Chrome and Swift it runs all three for
 runner counts and prints under the suite's line in its report (#1444). The SwiftUI one also says UNMEASURED, not FAIL, on a Mac
 whose toolchain is the command line tools alone, which have no XCTest: `score/swift-xctest.sh` reads
 that from the `swift test` attempt itself and still fails on any other compile error
-(claude-config#1400, tested by `test-swift-xctest.sh`). It also runs the whole
+(claude-config#1400, tested by `test-swift-xctest.sh`). The capture refuses a picture whose size is
+no whole multiple of the window's points, so no score is ever recorded from one. It then pictures a
+plain window of its own, one flat color with no view in it. Where that is no whole multiple either,
+the display is the reason: this suite and `tests/test-account-limits-design-score.sh` say so on that
+same `SUITE-PART-UNMEASURED` line and pass the rest. Where the plain window's picture is a whole
+multiple the fault is the capture's, and the suites fail (claude-config#5893). Both messages give
+the two windows' sizes in points and pixels and every display's size and scale; the scale a display
+reports decides nothing. `PROOF_PLAIN_WINDOW=broken` before the first suite, or
+`DESIGN_SCORE_PROOF_PLAIN_WINDOW=broken` before the second, shows what each says there, without
+touching the display. It also runs the whole
 chain: a settled file `make-settled.py` wrote, against an app drawing the same fixture in the same
 chrome, at 100%, and failing the decision when the app's heading changes. All of it took 46 seconds
 on this Mac on 2026-12-16, read once, with the SwiftUI adapter's thirteen snapshot tests in it.
