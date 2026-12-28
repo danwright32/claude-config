@@ -7911,8 +7911,11 @@ and a file whose presence is the stop (B2 to B4 hold the budget setting, the reg
 the missing library), so no row there waits on the clock, and where the 100
 seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
 `test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
-clock set past the stop before the run starts, and once across two real seconds, the one case
-that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
+clock set past the stop before the run starts, once across two real seconds, and twice across
+three, with the run's start slowed by a second and with a date that answers a second late
+(#5819: the stop is counted from one reading of the date and the shell's seconds, taken
+together, so neither brings it forward). Those three are the cases that wait on time. That
+suite also holds that nothing the stopped run was waiting on outlives
 it, and that what it started under `nohup` does. And it holds that a gate killed outright, which
 can end nothing itself, has its run ended the same way by its timer, which looks for the gate
 four times a second while it waits for the stop and then ends itself (#4359). The suites reach

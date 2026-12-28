@@ -5,10 +5,11 @@
 # killed outright has its run ended by its timer (claude-config#4359).
 #
 # The library is driven by a stand in for a gate, written below, whose run holds a child process
-# open on a file. Two cases reach the stop by the clock the library itself reads: one sets the
-# shell's clock past the stop before the run starts, so the stop is due at once, and one lets two
-# real seconds pass, the only case here that waits on time and the only one that runs the timer's
-# own wait to its moment. Every other stop is brought by a file or a signal.
+# open on a file. Four cases reach the stop by the clock the library itself reads: one sets the
+# shell's clock past the stop before the run starts, so the stop is due at once, one lets two
+# real seconds pass, and two let three pass with the run's start or the date slowed
+# (claude-config#5819). Those three are the only cases here that wait on time and that run the
+# timer's own wait to its moment. Every other stop is brought by a file or a signal.
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/suite-deadline.sh" || {
