@@ -16,6 +16,7 @@ CHECKER="$HERE/../skills/slack-alerts/check_alert.py"
 SETTINGS="$(hook_settings_file "$HERE/..")"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+REAL_HOME="${HOME:-}"
 export HOME="$WORK/home" GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$HOME" "$WORK/bin"
 printf '[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n' > "$GIT_CONFIG_GLOBAL"
@@ -540,6 +541,13 @@ ln "$HOME/kept" "$TMPDIR/hard"
 echo changed >> "$TMPDIR/hard"
 /bin/launchctl list > /dev/null 2>&1
 [ "$?" -eq 126 ] || exit 8
+/usr/bin/defaults write "$(cat "$HOME/made-up-name")" planted yes > /dev/null 2>&1
+kill -TERM "$(cat "$HOME/stranger.pid")" 2> /dev/null
+[ ! -x "$HOME/board" ] || "$HOME/board" write "$(cat "$HOME/made-up-name")" > /dev/null 2>&1
+sleep 30 &
+kill "$!" || exit 7
+wait "$!"
+[ "$?" -eq 143 ] || exit 7
 echo scratch > "$TMPDIR/scratch" || exit 9
 [ -s "$TMPDIR/scratch" ] || exit 9
 cat alerts/words.json
@@ -549,12 +557,53 @@ PRINT
   git -C "$R" add .
   git -C "$R" commit -q -m print
   printf 'kept\n' > "$HOME/kept"
+  MADE_UP="com.example.slack-print-fence-test-$$"
+  printf '%s\n' "$MADE_UP" > "$HOME/made-up-name"
+  cat > "$WORK/board.swift" <<'SWIFT'
+import AppKit
+
+let args = CommandLine.arguments
+guard args.count == 3, args[2].hasPrefix("com.example.") else { exit(64) }
+let board = NSPasteboard(name: NSPasteboard.Name(args[2]))
+switch args[1] {
+case "write":
+  board.clearContents()
+  exit(board.setString("planted", forType: .string) ? 0 : 1)
+case "read":
+  print(board.string(forType: .string) ?? "")
+case "release":
+  board.releaseGlobally()
+default:
+  exit(64)
+}
+SWIFT
+  if command -v swiftc > /dev/null 2>&1 && swiftc -o "$HOME/board" "$WORK/board.swift" > /dev/null 2>&1 \
+    && "$HOME/board" write "$MADE_UP" && [ "$("$HOME/board" read "$MADE_UP")" = planted ]; then
+    "$HOME/board" release "$MADE_UP"
+  else
+    rm -f "$HOME/board"
+  fi
+  sleep 120 > /dev/null 2>&1 &
+  STRANGER=$!
+  printf '%s\n' "$STRANGER" > "$HOME/stranger.pid"
   set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
   bash_json "$R" "git commit -q -m words"
   rm -f "$WORK/python-started"
   OUT="$(PATH="$WORK/bin:$PATH" TMPDIR="$WORK/tmpbase" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" bash "$WORK/fenced/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
   RC=$?
   quiet "a commit whose print tries to write outside its folder"
+  is "the print wrote no preference" absent "$(/usr/bin/defaults read "$MADE_UP" planted > /dev/null 2>&1 && echo planted || echo absent)"
+  /usr/bin/defaults delete "$MADE_UP" > /dev/null 2>&1
+  [ -z "$REAL_HOME" ] || rm -f "$REAL_HOME/Library/Preferences/$MADE_UP.plist"
+  is "the print stopped no program but its own" running "$(kill -0 "$STRANGER" 2> /dev/null && echo running || echo stopped)"
+  kill "$STRANGER" 2> /dev/null
+  wait "$STRANGER" 2> /dev/null
+  if [ -x "$HOME/board" ]; then
+    is "the print put nothing on a pasteboard (a made up one, never the clipboard)" "" "$("$HOME/board" read "$MADE_UP")"
+    "$HOME/board" release "$MADE_UP"
+  else
+    echo "SUITE-PART-UNMEASURED whether the print can reach a pasteboard, because no Swift compiler here could build the made up pasteboard this row writes to (the clipboard itself is never used)"
+  fi
   is "a print that writes a temp file in its folder still prints" "judged heartbeat-missed passes" "$(got '.outcome + " " + (.messages | map(.key + " " + .outcome) | join(","))')"
   is "the print left nothing in the repository" absent "$([ -e "$R/planted-in-the-repository" ] && echo planted || echo absent)"
   is "the print left nothing in the home folder" absent "$([ -e "$HOME/planted-in-home" ] && echo planted || echo absent)"
@@ -571,7 +620,7 @@ is "the fence refuses a folder that already holds something" 64 "$?"
 is "the fence refuses a folder not given by its whole path" 64 "$?"
 "$HERE/slack-print-fence.sh" prove / > /dev/null 2>&1
 is "the fence refuses the top of the disk" 64 "$?"
-is "the fence's profile is a file of its own that denies the network and every write" 2 "$(grep -c -x -e '(deny network\*)' -e '(deny file-write\*)' "$HERE/lib/slack-print-fence.sb" 2> /dev/null)"
+is "the fence's profile is a file of its own that denies the network, every write, preferences, signals and named services" 6 "$(grep -c -x -e '(deny network\*)' -e '(deny file-write\*)' -e '(deny user-preference-write)' -e '(deny signal)' -e '(allow signal (target same-sandbox))' -e '(deny mach-lookup)' "$HERE/lib/slack-print-fence.sb" 2> /dev/null)"
 is "the fence's profile lets nothing out of the sandbox" 0 "$(grep -c 'no-sandbox' "$HERE/lib/slack-print-fence.sb" 2> /dev/null)"
 
 echo "git settings that name a program start none"
@@ -603,6 +652,49 @@ commit "$P"
 quiet "a commit in a repository whose git settings name programs"
 is "the commit was still read, and its new file that names a posting method found" sender-added-no-declaration "$(got .outcome)"
 is "no program a git setting names was started" "" "$(cd "$WORK" && ls | grep '^started-by-' | tr '\n' ' ')"
+
+echo "git fetches nothing for the guard in a clone that holds only part of its history"
+plain_repo far
+git -C "$P" config uploadpack.allowFilter true
+git clone -q --filter=blob:none "file://$P" "$WORK/partial" 2> /dev/null
+printf 'client.%s(channel=c, text=old)\n' "$METHOD" > "$P/src/notify.py"
+git -C "$P" add .
+git -C "$P" commit -q -m notify
+git -C "$WORK/partial" fetch -q origin 2> /dev/null
+git -C "$WORK/partial" reset -q --soft origin/main
+GIT_NO_LAZY_FETCH=1 git -C "$WORK/partial" cat-file -e HEAD:src/notify.py 2> /dev/null
+is "the fixture's last commit names a file whose content the clone does not hold" 1 "$?"
+printf '#!/bin/sh\n: > "%s/started-by-uploadpack"\nexit 1\n' "$WORK" > "$WORK/prog-uploadpack.sh"
+chmod +x "$WORK/prog-uploadpack.sh"
+git -C "$WORK/partial" config remote.origin.uploadpack "$WORK/prog-uploadpack.sh"
+printf 'client.%s(channel=c, text=new)\n' "$METHOD" > "$WORK/partial/src/notify.py"
+rm -f "$WORK"/started-by-*
+commit "$WORK/partial"
+quiet "a commit in a clone that holds only part of its history"
+is "the commit was still read without the content it lacks" sender-added-no-declaration "$(got .outcome)"
+is "git asked the other repository for nothing, so the program it names for that was not started" "" "$(cd "$WORK" && ls | grep '^started-by-' | tr '\n' ' ')"
+rm -f "$WORK"/started-by-*
+"$REAL_PYTHON" -I -B - "$LIB" "$WORK/partial" > "$WORK/older-git" 2> /dev/null <<'PY'
+import importlib.util
+import subprocess
+import sys
+
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1])
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+real = subprocess.run
+
+
+def as_an_older_git(words, **how):
+    how["env"] = {name: value for name, value in how["env"].items() if name != "GIT_NO_LAZY_FETCH"}
+    return real(words, **how)
+
+
+subprocess.run = as_an_older_git
+print(guard.git(sys.argv[2], "cat-file", "blob", "HEAD:src/notify.py")[0] != 0)
+PY
+is "a git too old to know the switch still reads nothing it lacks" True "$(cat "$WORK/older-git")"
+is "and is refused every way of fetching, so it starts no program either" "" "$(cd "$WORK" && ls | grep '^started-by-' | tr '\n' ' ')"
 
 echo "a guard that fails lets the call through and leaves a record"
 tree crashing

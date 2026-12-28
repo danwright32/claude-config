@@ -8,3 +8,8 @@
 (deny file-write*)
 (allow file-write* (subpath (param "FENCE")))
 (allow file-write-data (literal "/dev/null"))
+(deny user-preference-write)
+(deny signal)
+(allow signal (target same-sandbox))
+(deny mach-lookup)
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.logger") (global-name "com.apple.logd") (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent"))

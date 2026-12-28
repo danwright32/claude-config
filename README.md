@@ -13751,22 +13751,40 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   the repository's conversion issue. The folders a command commits in come from
   `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
   the format of both files and what clears each reason.
-- **The print command can write only to its temp folder, and has no network.** The declaration is
-  text no gate has read, and the hook runs before any permission check, so the command runs inside
-  a macOS sandbox (`lib/slack-print-fence.sb`) that refuses every write but one empty folder made
-  for that run, given to it as `TMPDIR` and removed after, refuses the network, and refuses the
-  programs that hand work to something outside (`open`, `osascript`, `launchctl`, `crontab`,
-  `shortcuts`). Before each print the fence is shown to hold: a write outside the folder and a
-  connection are tried inside it and must both be refused, after both arrived with no fence. Where
-  it cannot be set up or shown to hold (no sandbox tool, as on Linux, or a hook already inside a
-  sandbox) nothing is run and the commit is recorded as `print-failed`. It is a second profile
-  beside `no-network-run.sh`'s because a sandbox cannot be started inside another. It can still
-  read any file, which only reaches its output, and that is never logged.
-- **Git starts no program for the guard.** The guard runs git in whatever folder a commit names,
-  and that repository's own settings can name programs git starts: on 2026-12-27 a fixture's
-  `core.fsmonitor`, a clean filter and a nested repository's `core.fsmonitor` each ran. The guard's
-  git calls now turn off `core.fsmonitor`, hooks, every filter the settings name, external diff
-  and text conversion, the pager, and the look into nested repositories.
+- **The print command runs fenced.** The declaration is text no gate has read, and the hook runs
+  before any permission check, so the command runs inside a macOS sandbox
+  (`lib/slack-print-fence.sb`). It refuses every file write but one empty folder made for that
+  run, given to it as `TMPDIR` and removed after; the network; a preference write; a signal to any
+  program the command did not start; the programs that hand work to something outside (`open`,
+  `osascript`, `launchctl`, `crontab`, `shortcuts`); and every named service of the login session,
+  which is how the pasteboard and most of what a session offers are reached, but the few an
+  ordinary program needs to look up a user, the time zone and the log and to read preferences.
+  Each was seen to get out first, on 2026-12-27: a file left in the repository, in the home
+  folder, through a link and through a hard link; a preference written with `defaults`; a `sleep`
+  the test had started, stopped; and text put on a made up named pasteboard (the clipboard itself
+  is never used by a test). A print that needs a service the fence refuses fails, and is recorded
+  as `print-failed`. Before each print the fence is shown to hold: a write outside the folder and
+  a connection are tried inside it and must both be refused, after both arrived with no fence.
+  Where it cannot be set up or shown to hold (no sandbox tool, as on Linux, or a hook already
+  inside a sandbox) nothing is run and the commit is recorded as `print-failed`. It is a second
+  profile beside `no-network-run.sh`'s because a sandbox cannot be started inside another.
+  **What it does not stop:** the command can read any file, which only reaches its output, and
+  that is never logged. And it is a fence against a careless or mistaken command, with every
+  route found so far closed; a route that is none of the above (a hardware interface, memory
+  another program shares with it) was not tried, so it is not proof against a command written to
+  get out.
+- **Git starts no program a repository's settings name, and fetches nothing, for the guard.** The
+  guard runs git in whatever folder a commit names, and that repository's own settings can name
+  programs git starts: on 2026-12-27 a fixture's `core.fsmonitor`, a clean filter and a nested
+  repository's `core.fsmonitor` each ran. The guard's git calls now turn off `core.fsmonitor`,
+  hooks, every filter the settings name, external diff and text conversion, the pager, and the
+  look into nested repositories. A clone that holds only part of its history is a second way: git
+  fetches content it lacks when asked to read it, which reaches the network and runs the program
+  the remote's settings name (seen the same day, in a fixture). The guard's git runs with
+  `GIT_NO_LAZY_FETCH=1`, which git 2.44 and later obey (this Mac has 2.51.1 and Apple's 2.54.0),
+  and with `GIT_ALLOW_PROTOCOL` empty, which refuses every way of fetching and is what stops an
+  older git. Content the clone lacks then reads as absent, so a changed file that posts can be
+  recorded as added. These are the settings found by trying; one nobody thought of is not covered.
 - **A print that fails is recorded as that** (`print-failed`, `print-unreadable`, and
   `print-timed-out` past the 60 seconds the code allows a print, which is a limit it sets and
   not a measurement), never as a failing message, and so is a checker that could not run.

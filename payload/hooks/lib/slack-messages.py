@@ -323,6 +323,7 @@ def git_alone(root, settings, asked):
     env = {name: value for name, value in os.environ.items()
            if name not in ("GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_CONFIG_PARAMETERS") and not name.startswith("GIT_CONFIG_KEY_")
            and not name.startswith("GIT_CONFIG_VALUE_") and name != "GIT_CONFIG_COUNT"}
+    env["GIT_NO_LAZY_FETCH"], env["GIT_ALLOW_PROTOCOL"] = "1", ""
     env["GIT_CONFIG_COUNT"] = str(len(settings))
     for at, (key, value) in enumerate(settings):
         env["GIT_CONFIG_KEY_%d" % at], env["GIT_CONFIG_VALUE_%d" % at] = key, value
@@ -336,7 +337,7 @@ def git(root, *asked):
         code, out = git_alone(root, STARTS_NOTHING, ("config", "-z", "--name-only", "--get-regexp", FILTER_KEYS))
         if code not in (0, 1):
             return code, b""
-        names =sorted({os.fsdecode(key)[len("filter."):].rsplit(".", 1)[0] for key in out.split(b"\0") if key})
+        names = sorted({os.fsdecode(key)[len("filter."):].rsplit(".", 1)[0] for key in out.split(b"\0") if key})
         FILTERS[root] = [("filter.%s.%s" % (name, part), "false" if part == "required" else "")
                          for name in names for part in ("clean", "smudge", "process", "required")]
     return git_alone(root, STARTS_NOTHING + FILTERS[root], asked)
