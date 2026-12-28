@@ -373,9 +373,6 @@ def compare(design, built, regions):
 
 
 def reads_problem(reads, named=os.path.basename):
-    """What keeps a list of the files a build's preview reads from being used, or None for a list of
-    paths from the repository's root. The score and the close gate both ask this one question, so
-    the gate never carries a score on a list the score would have refused. `named` words a full path."""
     if not isinstance(reads, list):
         return "it is not a list"
     if not reads:
