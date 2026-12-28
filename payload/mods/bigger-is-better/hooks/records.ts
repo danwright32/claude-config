@@ -445,15 +445,51 @@ async function keepError($: EngineInterface, doing: string, error: string): Prom
   }
 }
 
-/**
- * One line of the errors file that keeps, beside a failure to read a stored value, the value itself
- * in `replaced`, for a caller about to write over it. It answers the words saying where it went.
- * Throws where the line is not written, and says nothing itself: the caller then writes nothing
- * over the value.
- */
-export async function errorKept($: EngineInterface, doing: string, error: string, replaced: unknown): Promise<string> {
-  await append($, ERRORS, await lineFor($, 'error', { doing, error, replaced }))
-  return `it is kept in ${await errorsShown($)}`
+const SHAPE_FIELD_NAME = /^[A-Za-z][A-Za-z0-9]{0,31}$/
+const SHAPE_DEPTH = 8
+const SHAPE_PARTS = 300
+
+export const shapeOf = (value: unknown): unknown => {
+  let left = SHAPE_PARTS
+  const of = (v: unknown, depth: number): unknown => {
+    left -= 1
+    if (v === null || typeof v === 'boolean' || typeof v === 'number') return v
+    if (typeof v === 'string') return `string of ${v.length}`
+    if (Array.isArray(v)) {
+      if (depth >= SHAPE_DEPTH || left <= 0) return `list of ${v.length}`
+      const out: unknown[] = []
+      for (const [i, entry] of v.entries()) {
+        if (left <= 0) {
+          out.push(`and ${v.length - i} more`)
+          break
+        }
+        out.push(of(entry, depth + 1))
+      }
+      return out
+    }
+    if (typeof v !== 'object') return typeof v
+    const fields = Object.entries(v)
+    if (depth >= SHAPE_DEPTH || left <= 0) return `object of ${fields.length}`
+    const out: Record<string, unknown> = {}
+    for (const [i, [name, held]] of fields.entries()) {
+      if (left <= 0) {
+        out[`(and ${fields.length - i} more fields)`] = null
+        break
+      }
+      out[SHAPE_FIELD_NAME.test(name) ? name : `(field ${i + 1}, a name of ${name.length} characters)`] = of(held, depth + 1)
+    }
+    return out
+  }
+  return of(value, 0)
+}
+
+export const shapeKeptSaid = (count: number, where: string): string => `${count === 1 ? 'its shape is' : 'the shape of each is'} kept in ${where}, and none of its text`
+
+export const SHAPE_KEPT_FIRST = 'whose shape is kept in the errors file first, with none of its text'
+
+export async function errorKept($: EngineInterface, doing: string, error: string, unread: unknown): Promise<string> {
+  await append($, ERRORS, await lineFor($, 'error', { doing, error, shape: shapeOf(unread) }))
+  return shapeKeptSaid(1, await errorsShown($))
 }
 
 /** The errors file as Dan reads its path. */
@@ -606,7 +642,8 @@ export async function failed($: EngineInterface, doing: string, so: string, err:
 /**
  * One thing a line says its write took the place of:
  *
- *   pass      a live pass written over: its kind, the offer where it was a claim, and the issue
+ *   pass      a pass written over that still passed (not ended, and used within
+ *             PASS_IDLE_DAYS): its kind, the offer where it was a claim, and the issue
  *             where the write is one of a cover's
  *   unread    a pass the guard kept that did not read as one, written over or removed for a claim
  *             under Dan's pick: why it did not read, and the issue as above

@@ -14134,7 +14134,7 @@ command alone in its call, with only the options it knows. It stays silent, so a
 and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
 paused one back (each is billed), about deploying a function with its
 sign in check off or from a shell, about a connector statement it cannot read, about a run sent to a database by its address (`--db-url`), and about every other
-database. A question about a command names every
+database but a local test database (last part of this section). A question about a command names every
 write in it, those the answer covers included. `DB_STANDING_OFF=1` turns the exception off for one run. The rest of this section is what
 happens without it.
 
@@ -14213,7 +14213,8 @@ the statement and the project named) for:
 - anything it cannot classify: a missing or non text query, a payload it cannot read whose text names
   one of these tools, or `lib/sql-read-only.py` failing to load (then a select is asked about too). For
   a shell client that also means statements in a file or on its input (`-f`, a pipe, a heredoc; the
-  file is never read, since the same command can write it first), an option it does not know, a shell
+  file is not read, since the same command can write it first; a local test database, below, is the
+  exception), an option it does not know, a shell
   variable or a psql variable in a statement, and `lib/db-write-calls.py` or `lib/shell-words.py`
   failing to load. It is registered with `onFailure: "block"`, so a crash or a timeout refuses the call
   rather than letting a write through unasked.
@@ -14419,6 +14420,38 @@ The auto mode settings themselves (`autoMode` in `settings.json`, with its `soft
 `environment` lists) are per Mac: the sync carries neither, so each Mac's copy is corrected on that Mac.
 The repository lines of `environment` are written there by `hooks/lib/automode_environment.py`
 ("The repository lines are written from GitHub, and a line that goes wrong is said", below).
+
+### A local test database is not asked about
+
+Since #5861 (Dan's pick, 2026-12-27: "Stop asking for reads and writes"), `psql` run by `docker exec` in a
+throwaway Postgres container on this Mac passes with no question, reads and writes alike. An agent
+testing a migration had been stopped for each file of SQL it ran there. The hook says nothing for such
+a call, so auto mode's own check still decides. `hooks/lib/local-test-db.py` decides, and every doubt
+leaves the call to the rules above:
+
+- **Throwaway, by what Docker says of the container and never by its name.** `docker inspect` must show
+  a Postgres image, no named volume and no folder of this Mac (either would outlive it or reach out of
+  it), a network of its own, no privileged mode, and no setting that aims `psql` at another host. The
+  Docker in use must be on this Mac: `DOCKER_HOST` and the current context are both read. Docker is asked
+  only when a command holds such a run, and one that does not answer in time (`DOCKER_SECONDS`) leaves the
+  hook asking.
+- **The run stays in it.** `docker exec` with only `-i`, `-t` and `-u`, then `psql` itself, with options it
+  knows, no host but the container's own, and a plain database name.
+- **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, or a file on this Mac
+  sent to its input. The command is followed step by step (folders, variables, loops, the files its
+  heredocs write), so the text judged is the text that runs. A file asks once a program that may have
+  changed it has run earlier in the command. A pipe, and a file inside the container, always ask.
+- **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
+  a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
+  that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
+
+What this cannot see: SQL that builds such a name from pieces, a function already in the test
+database that reaches out when it is called, and a script earlier in the command that replaces the
+container with another of the same name.
+
+Of 62 database commands recorded from builders on the work MacBook, the hook asked about 45 before and
+32 after (2026-12-27). Some of the 32 name files since deleted, which ask because they cannot be read,
+so the figure is high. Suite: `test-db-write-ask-local-container.sh`.
 
 ## Connector deletes and live changes ask Dan first
 
@@ -18248,7 +18281,27 @@ which is each Mac's own: the sync carries no part of that folder. The app writes
 account room mod only reads it. A file the app cannot use hides nothing and is said on standard
 error, and the app never replaces the only copy of it, as with `list-window.json` above. A switch
 whose change could not be saved stays where it was, and the window says so under that account's
-row until a switch next saves or the window closes; the reason goes to standard error.
+row until a switch next saves, a rename or a delete is started, or the window closes; the reason
+goes to standard error.
+
+An account can be renamed or deleted in the same window, for both Macs (#5849), from the button of
+three dots on its row. The app saves neither itself: it runs the board helper with `--rename <key>
+--name <name>` or `--delete <key>`, after any run already under way. A new name goes into the
+nicknames file `/accounts rename` writes, so it shows on this Mac at once and on the other after its
+next sync, and one that looks like an email address is refused, because that file is public. A
+delete asks first, naming the account, and is refused for the account in use on that Mac. It is
+kept as a time in `readings/.deleted-<Mac>.json` in the private readings repository, one file per
+Mac that only that Mac writes. An account last seen at or before that time is on no surface of
+either Mac, and one signed in to since, on either Mac, is back. A Mac still signed in to the
+account when the other one deletes it goes on showing it, and its next recorded use there is a
+later sighting, which brings the account back on both. No reading is removed. The helper's
+exit code says what became of the change: 0, 3 and 8 mean it was saved (8 with the board not
+written, so the app runs the helper once more), and 7 that the name looked like an email address.
+The app takes anything else as not saved and says so, keeping what was typed or asked. That
+includes a run that ran out of time, which can have saved after all: the next board read that
+holds the change closes the message. A Mac whose mod is older than #5849 goes on showing a deleted
+account until it syncs. The rules live in `AccountLimitsCore/AccountEdits.swift` and in the mod's
+`hooks/store.ts` and `bin/board-core.ts`.
 
 Which accounts are shown is judged in two places, because the list has to follow a switch at once:
 `isShown` and `shownOn` in the mod's `hooks/board.ts` (the card asks `isShown` of each account, and
@@ -19998,7 +20051,13 @@ input (`bash /dev/stdin < x.sh`), handed to a shell, to `source` or to `.` as a 
 substitution that is a plain `cat` of files, or fed to a shell from one (`bash < <(cat x.sh)`),
 and run through a loop variable mod-kit leaves as written, where the whole line is read
 once more for each word the loop writes out, for the scripts it then runs (a shell's, a python or
-node script, one run by its own path or fed on standard input), while a script named by a relative
+node script, one run by its own path or fed on standard input) and, where a loop word that is an
+option makes a shell read a text, for what that text writes. Since #5800 it also reads a script
+sourced behind `builtin`, one `source` is fed on the standard input it names, the command behind
+`noglob`, `nocorrect`, `-`, `builtin` or `coproc` whatever it is, and, where it cannot tie down
+what a line runs (`eval`, a startup file, a shell fed by a group or a descriptor, `find` or
+`xargs` handing a shell a file), each shell script the line names, all checked against the
+measured list of run forms in mod-kit's tests; while a script named by a relative
 path after `cd -`,
 `cd ~-`, `cd $OLDPWD` or `popd` is refused as one the guard could not find; each is a reading
 added to the ones made before, and a script read only that way is judged for what it writes and
@@ -21000,7 +21059,7 @@ is up (`isDaytimeEt` in `hooks/sleep.ts`,
 tested at both edges in each season and on both change days). The one session whose move of the
 record succeeds opens nothing and never says the report exists (#4613, Dan's decision of
 2026-12-07: "I literally never need to read this"): its morning turn reads the whole night's report
-with the Read tool and puts to Dan, as pickers after the one picker or as steps card items, only
+with the Read tool and puts to Dan, as pickers after the morning's own or as steps card items, only
 what in it needs him and was not already put to him (a session or claim gone quiet, a limit
 reached, an overnight check that failed or did not run, work that stopped partway), and a night
 where nothing more needs him adds nothing. A limit that reached 100%, and a lasting save held for
@@ -21454,10 +21513,12 @@ transcript the kind as given, its percent used and its reset in the Mac's time (
 Claude Code handed this session a limit it does not show yet: ..."), and files nothing of it
 (#4404). A limit missing its kind name or a numeric share is skipped without a word, as the 5 hour
 and week readings skip one. Each Mac
-writes only its own file, `readings/<LocalHostName>.json` in a private GitHub repository (the
+writes only its own files, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
-file's sha so a stale write is refused, never forced), and only when a figure the card shows moved
-or its newest reading is over 10 minutes old; it reads every Mac's only while the card is up,
+file's sha so a stale write is refused, never forced), and only when a figure the card shows moved,
+the account last seen is another one or its newest reading is over 10 minutes old. The accounts
+deleted on a Mac are in its own `readings/.deleted-<LocalHostName>.json` beside it (#5849). The mod
+reads every Mac's files only while the card is up,
 keeping a good read for a minute, and keeps one figure per account and window: the one read later,
 whatever the figures say, and only two read at the same instant are judged by what they hold (the
 later reset, then the higher use; #3979, replacing #848). The readings file is version 2. A version
@@ -21481,7 +21542,8 @@ none has more room when one has room and no more of it than this account, with t
 every account with no reading yet and every account not read for 8 days ("was last seen" and the
 date). The first session on an account asks once for a
 nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the login's
-`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one.
+`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one, and
+so does the account limits app's Settings window, which can also delete an account (#5849).
 Nicknames are `mods/account-room-nicknames.json` in the payload, so both Macs share them; each entry
 carries the time it was recorded, so two Macs' answers merge entry by entry (a name beats a skip,
 the later of two names stands), and a copy the sync set aside as `.conflict-<Mac>` is merged back at
@@ -22181,7 +22243,9 @@ files read as docs and no other. The mod draws the line Dan sees for each itself
 or the reason. A pass from his answer is never replaced by one a tool wrote, and every write of a
 pass is on the store's version. A pass ends when the mod sees its pull request merge (it asks gh
 after a merge command), with its session on the default branch or a branch naming no issue, and
-after days unused, which for now is only logged (#4186). A watcher runs once each call has returned
+14 days after its last use (`PASS_IDLE_DAYS`, set by #4186): a change there is then refused as a
+new job, in words that name the days, and a new claim, exemption or dispatch is written over it. A
+watcher runs once each call has returned
 and costs the call nothing: it writes `would-have-held` to `events.jsonl` for a first change with no
 pass, reads git status after every command mod-kit's reader cannot call read only (a script, a tool,
 a git command that changes files) and logs each changed or new file with no pass once, as
@@ -22223,8 +22287,9 @@ Where GitHub does not say which branches have a merged pull request, the branche
 commit keep their passes and the line names the repository; where it does not list every open pull
 request (the list fails, or is as long as the 200 asked for), the older branches are asked about by
 name, so one with an open pull request still gets its pass, and the line names the repository. A
-Mac seeded before that rule is not seeded again and keeps the passes it was given, old and merged
-branches included: the rule takes no pass away. While that seeding is under way, for up to 10
+Mac seeded before that rule is seeded again under it (#5051): a job the rule gives a pass that
+has none gets one, and a pass the baseline gave that the rule does not give is ended. Any pass, a
+seeded one too, ends after 14 days without use. While that seeding is under way, for up to 10
 minutes, a change held only for the
 lack of a pass is let through (`let-through`, `why: baseline-seeding`). The review script
 counts those beside the ones let through while asleep ("Let through where it would have held");
@@ -22271,8 +22336,9 @@ holds 4,194,304 characters and Claude Code refuses every write past that, so the
 (`tests/test-bigger-is-better-store-keys.sh` reads the keys out of the hooks and fails for one the
 table does not cover). A record that is settled by its rule is written whole to `archive.jsonl`
 and only then removed, at the version it was read at; the words Dan typed at a question are left
-out of the archive line. What is never settled: a question Dan has not answered, a pass that
-still passes for more than one session, an offer waiting on him in a session still open, a pick
+out of the archive line. What is never settled: a question Dan has not answered, a pass for
+more than one session that nothing has marked ended (one unused for 14 days no longer passes and
+stays, #5860), an offer waiting on him in a session still open, a pick
 of the bigger version a job was claimed under whose result is not settled, a result waiting on
 him, and anything a record that stays still names. A pick of the bigger version that nothing was
 ever claimed under and that has no result is moved to the archive 90 days after Dan picked it
@@ -22356,10 +22422,10 @@ hand back both versions to the main session, with each route and when it fits, a
 put a pass on record no other way. What the claim under a design call refuses is the design tool's
 own refusal (in `design-refused`, a checkout on no branch as `detached`): where it says what was
 left undone or which call to send again, nothing was bound and the call is the design call.
-A claim written over a live claim under another offer says so in its answer, and a claim
-or a cover that replaced passes the mod could not read says that too, with where each is kept, to
-a builder as to the main session (#4768). Every line of the decisions file that says its write
-replaced something lists it under `replaced`, in one shape whichever tool wrote it. A
+A claim written over a claim under another offer that still passed says so in its answer, and a
+claim or a cover that replaced passes the mod could not read says that too, with where each is
+kept, to a builder as to the main session (#4768). Every line of the decisions file that says its
+write replaced something lists it under `replaced`, in one shape whichever tool wrote it. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
 branch merges, and a released job is sized against the version asked for. A reviewer's
@@ -22369,7 +22435,8 @@ under the `review/` that shape opens with counts as one, as does every branch th
 (Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). A dispatch record is moved
 to the archive by the daily clearing out (`hooks/settled.ts`, #5555) `KEEP_DAYS` days after it
 was recorded, or a day after its session is first seen closed. The record beside an agent's
-pass is moved `KEEP_DAYS` days after it was kept, once that pass no longer passes, and for an
+pass is moved `KEEP_DAYS` days after it was kept, once that pass has ended, been written over or
+left the store, and for an
 urgent patch once its question is answered, due or gone. Its passes need Claude Code 2.1.333
 or newer: on an older one
 none is kept, and it says once a session that this Claude Code is too old for it to judge changes
@@ -22457,13 +22524,13 @@ store that did not keep the write. Any other wording under that source is refuse
 Dan chose in the dialog is recorded. Two or more on return
 questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
-which is read back to him in a second picker before it is recorded), and each is recorded as a
-single pick is. That picker is a dialog on each of its questions: the record of an open dialog is
-written on every one before he is asked and taken off each as a single dialog's is, and the batch
-tool leaves out a question he is being asked in another session and says where. The hold is a
-`classic.Stop` hook, which runs only while the managed settings file
-keeps Claude Code's security default out of first place; without it the list at each start still
-stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away"). Since #4182
+which asks them as tick boxes, up to three to a picker, one picker after another), and each is
+recorded as a single pick is. That picker is a dialog on each of its questions: the record of an
+open dialog is written on every one before he is asked and taken off each as a single dialog's is,
+and the batch tool leaves out a question he is being asked in another session and says where. The
+hold is a `classic.Stop` hook, which runs only while the managed settings file keeps Claude Code's
+security default out of first place; without it the list at each start still stands
+(`docs/mods-design.md`, "Urgent patches and work while Dan is away"). Since #4182
 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a bigger version came
 to, for the main session only: `label` (measured, estimated or after-ship), `measured`, `number`,
 `basis`, and with after-ship the `date` it can be measured. The mod reads what was promised from the
@@ -22487,7 +22554,14 @@ asking opens with both. They reach no issue, no record file and no night note. O
 the mod shows them back to him itself: at a session start with him at the prompt, no more than once
 a week, it lists each result question he typed at with his words, the reply and how he answered,
 read from its store. The guard writes them to none of its logs, and they stay on this Mac: Claude
-Code keeps what a session start shows in that session's transcript file (#4402). Once the job has
+Code keeps what a session start shows in that session's transcript file (#4402). That holds for a
+record the mod cannot read too (#5579): what `errors.jsonl` keeps of a stored value that did not
+read is its shape (the name of each field, its type, the length of each text and list, and each
+number and true or false as it is) and none of its text, wherever in the value the text stands, a
+field's name is shown only where it is one bare name of letters and digits, and the reason a
+question is said not to read quotes nothing from the question. So such a value is written over for
+good: only its shape is kept. Lines written to `errors.jsonl` before #5579 are left as they were
+and may hold a stored value whole, under `replaced`. Once the job has
 shipped, closing the gap and rolling it back are each a new job: the session is told to make an
 offer for it and ask him before its first change, and his answer writes no pass. A hook on Bash
 holds a merge before it runs, only for a command read as merging a pull request and only where the
@@ -22508,10 +22582,11 @@ has not allowed, a pass kept for the pull request's branch or for an issue it cl
 record of an offer's claimed jobs that names that branch while its pass names another offer. One
 job's failure no longer drops another job's hold. A record a newer version of the mod wrote is
 cleared by pulling the config and starting a new session; a result that reads under no format by
-recording the result again, which writes over it once the old value is kept in `errors.jsonl`;
+recording the result again, which writes over it once the old value's shape is kept in
+`errors.jsonl`;
 an offer that reads under no format by putting the files back or by a new offer Dan picks a
 version of; a pass that reads under no format by claiming the work again under an offer Dan
-picked (the claim tool for a branch, the cover tool for an issue), which sets that pass aside in
+picked (the claim tool for a branch, the cover tool for an issue), which keeps that pass's shape in
 `errors.jsonl` and writes the new one; and a record of claimed jobs that reads under no format by
 the result of its offer, since the branch it names is judged as a job that still owes it. A job
 with no result whose offer is gone or reads under no format gets one too: the result tool keeps
@@ -22632,10 +22707,22 @@ merge is held for the pick unless a job or a record already held it, or it names
 a job is kept for and its pull request was read and judged there, and the one step is a folder
 written out, since a pick names no repository to look in. A stored offer that does not read, that
 nothing names and that may be this session's, is said as the mod's own failure and holds nothing.
-Once a merge has returned, the pull request's size is written to `events.jsonl` (`merge-size`)
-beside the size the picked version stated, for a released job and one picked as asked too. One
+Once GitHub says a pull request merged, its size is written to `events.jsonl` (`merge-size`)
+beside the size the picked version stated, for a released job and one picked as asked too. A
+pull request still open when its merge command returns (a merge queued, or one a helper finishes
+later) is kept as waiting (`merge-size-waiting`) and read again off every command's path, by
+its number, a minute on and then less often, up to every half hour (#5847). It stops waiting
+in one of four ways:
+GitHub says it merged and its size is written; GitHub says it closed; its last reading, the
+first taken a day or more after it was last kept, leaves it unsized; or more than 20 wait in
+the session and it is the oldest. Each of the last three writes `merge-unsized` and no size. A
+merged one whose size could not be written keeps waiting, and is tried again at each reading,
+until it is written or its last reading passes. It is read only while the session that ran the merge
+command is running: the wait ends with that session, no size is written then, and only its
+`merge-size-waiting` line remains (#5860). One
 past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in `decisions.jsonl`,
-and nothing is held for size until #4186 sets the bar. Each session start in a repository lists
+and nothing is held for size: #4186 left that bar logging until merges have been sized for two
+weeks. Each session start in a repository lists
 the results due after shipping whose day has passed and the bigger picks whose pull request merged
 with no result, until one is recorded
 (`docs/mods-design.md`, "Results and the merge hold"). Since #4767 a merge the hold could not see
@@ -22669,8 +22756,10 @@ it let through, questions unanswered, merges with no result, judgement time, how
 merge judgment's read of the stored offers took (an `offers-read` line in `events.jsonl` at every
 merge command, with its milliseconds, the offers it read and the picks it looked up, #4811), and
 how full the store was at its newest clearing out (the `swept` line's characters and limit, #5555).
-A count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than
-the test bar as not yet measured. The end of turn issue review carries one line about the guard,
+A count nothing writes a line for yet prints as not measured, and a pairing with fewer than 8
+picks as not yet measured. A pairing is listed for exemption only with 8 picks or more of which at
+least half of those between two versions went to the version asked for (`PAIRING_OFFER_BAR`, set
+by #4186). The end of turn issue review carries one line about the guard,
 at most once a week
 and only when something needs Dan: errors, a mod that never started, questions unanswered for over a
 day, merges with no result, exemptions past their bar, a record file that could not be read, a read
@@ -23521,8 +23610,7 @@ second sleep the same night adds ` (2)` rather than writing over the first. The 
 sleep started (anything before 9 AM ET counts as the night before). The name is fixed when the file
 is first written, by the session itself (at `/sleep`, its first prompt asleep as a worker, or its
 first minute asleep with news) or, for a session that never got to it, by the report script from its
-id and the folder its notes name (two minutes after its first note, or at the end of the night), and
-a page of the night's results a session publishes at wake is given the same name. Each report holds
+id and the folder its notes name (two minutes after its first note, or at the end of the night). Each report holds
 that session's own notes, with the parts that belong to the whole Mac (the overnight check, limits
 and usage, sessions gone quiet) repeated in every one. It exists from the first minute it has news
 and is rebuilt after every note, so it is there however the night ends. At wake it is finished: what was
@@ -23558,15 +23646,23 @@ driver times a claim, not the work, and a claim left held after its done note ke
 Done one sentence says how many finished issues took longer than the 2 hours, measured from claim
 to done note.
 
-The morning after, every row that needs Dan is asked in one picker (#4561): tick boxes for the
-merges, the held actions and the report's rows, with rows that do not fit put on a page he ticks and
-a second picker that reads the page back before anything is done. A row a fact has settled since it
+The morning after, Dan gets a short summary in the chat and pickers, and nothing else to read
+(#5123, #5035). Every row that needs him is asked in pickers of one question each, tick boxes for
+the merges, the held actions and the report's rows, up to three to a picker: his answer to one hands
+the session the next. One he closes or leaves waiting stays owed and comes back the next time he
+writes, and one he types into is asked again once what he said is answered. None ticked beside a row
+brings one question that settles which he meant. Rows an earlier morning in the same session left
+waiting are asked after the later morning's own. A parked row whose tick would only pick it up now,
+while what it waits on has not happened, is not asked: the mod names it in one line on his screen.
+`tests/test-morning-pickers.sh` runs a morning of 16 rows through picker manners' own rule and scope
+modes' own tool together, and fails where any picker of it is refused, holds two questions or loses
+a row. A row a fact has settled since it
 was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)
 is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
 or because it was already put to him or is a noted question during an interview he asked for:
 any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
 was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
-asked, and lists it under Needs a look when one session asked more than two.
+asked, and lists it under Needs a look when one session asked more than eight.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,

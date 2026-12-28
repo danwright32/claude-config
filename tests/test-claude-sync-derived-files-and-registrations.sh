@@ -272,7 +272,7 @@ em_copy="$EMHB/mods/account-room-nicknames.json.conflict-$(basename "$EMHB")"
 check "#845 no answer B gave is lost: both are in the copy its mod merges back" \
   "grep -q '\"fromB\"' '$em_copy' && grep -q '\"otherB\"' '$em_copy'"
 check "#845 and that copy is one the mod reads, by the prefix it looks for" \
-  "grep -qF \"COPY_PREFIX = 'account-room-nicknames.json.conflict-'\" '$(dirname "$SCRIPT")/payload/mods/account-room/hooks/register.tsx'"
+  "grep -qF \"COPY_PREFIX = 'account-room-nicknames.json.conflict-'\" '$(dirname "$SCRIPT")/payload/mods/account-room/hooks/nicknames-io.ts'"
 # It says the rebase settled each file, in that file's own terms, rather than staying silent about
 # it: a run that recovered must not read like one that never conflicted (L11, L98).
 check "#845 it says the rule file was merged inside the rebase" \

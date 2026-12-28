@@ -6,7 +6,7 @@
 // or interpreter runs as its program (program.ts) and judges inline code (code.ts), so a shell fed
 // its script on standard input is read as the commands it runs, as a shell's -c always was.
 import { codeVerdict, type CodeVerdict } from './code.ts'
-import { SHELLS, STDIN_NAMES, catRead, execsOf, findRoots, kindOf, languageOf, readProgram, splitsWords, type Lang, type Program, type Reading, type Script, type Stdin } from './program.ts'
+import { SHELLS, STDIN_NAMES, catRead, execsOf, findRoots, kindOf, languageOf, readProgram, splitsWords, type AlsoRead, type Lang, type Program, type Reading, type Script, type Stdin } from './program.ts'
 
 export { SHELLS }
 // NAME+=value is a setting too: the shell adds the value to what the name holds and runs the
@@ -1664,6 +1664,7 @@ export type Command = {
   followed?: (string | null)[]
   background?: true
   second?: true
+  redirectsAlone?: true
 }
 
 /**
@@ -1839,8 +1840,11 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   const { program, script, splits: emulated, also } = kind ? readProgram(words, stdin) : ({} as Reading)
   const head = pastBuiltin(words)
   const sources = words[head] === 'source' || words[head] === '.'
+  const fedBy = sources ? (words[head + 1] ?? '') : ''
+  const fedFiles = STDIN_NAMES.has(fedBy) && stdin && 'files' in stdin ? stdin.files.filter(file => !STDIN_NAMES.has(file)) : []
+  const fedSources: AlsoRead[] = fedFiles.map(file => ({ words: words.map((w, i) => (i === head + 1 ? file : w)), by: fedBy }))
   const readAlso = () => {
-    for (const a of [...(also ?? []), ...(sources ? catRead(words, head + 1) : [])]) {
+    for (const a of [...(also ?? []), ...(sources ? catRead(words, head + 1) : []), ...fedSources]) {
       const moved = a.words.length - words.length
       const after = a.after
       const fedNow = moved === 0 ? fed : after === undefined ? [] : fed.map(f => (f.word > after ? { ...f, word: f.word + moved } : f))
@@ -1859,7 +1863,7 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
     // saw). They are given as a command of their own, the shell and those redirects, so every
     // reader of redirects sees the file.
     const own = ownRedirects(words)
-    if (own.length) out.push({ words: [words[0] as string, ...own], ...carried(feed) })
+    if (own.length) out.push({ words: [words[0] as string, ...own], ...carried(feed), redirectsAlone: true })
     readAlso()
     return
   }
@@ -2757,8 +2761,11 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
   const inBackground = (e: Line[number]): Line[number] => ('sub' in e ? { sub: e.sub.map(inBackground) } : { ...e, background: true as const })
   read.forEach((r, k) => {
     const from = out.length
+    const addedFrom = added.length
     readOne(r, k)
-    if (r.background) for (let j = from; j < out.length; j++) out[j] = inBackground(out[j] as Line[number])
+    if (!r.background) return
+    for (let j = from; j < out.length; j++) out[j] = inBackground(out[j] as Line[number])
+    for (let j = addedFrom; j < added.length; j++) added[j] = inBackground(added[j] as Line[number])
   })
   for (const texts of later.reverse()) runLater(texts)
   if (subAdded.length) added.push({ sub: subAdded })
