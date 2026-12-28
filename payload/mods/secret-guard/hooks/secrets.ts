@@ -683,6 +683,7 @@ const ghJqFilter = (args: string[]): string | undefined => {
   const at = args.findIndex(a => a === '--jq' || a === '-q')
   return at >= 0 ? args[at + 1] : args.find(a => a.startsWith('--jq='))?.slice('--jq='.length)
 }
+const blankedAtTheSameLength = (text: string, mark: ' ' | '_'): string => text.replace(/[\s\S]/g, mark)
 const withJqTextMasked = (filter: string): string => {
   let masked = ''
   let inText = false
@@ -701,7 +702,7 @@ const withJqTextMasked = (filter: string): string => {
     } else if (!inText && ch === '#') {
       const lineEnd = filter.indexOf('\n', i)
       const to = lineEnd < 0 ? filter.length : lineEnd
-      masked += ' '.repeat(to - i)
+      masked += blankedAtTheSameLength(filter.slice(i, to), ' ')
       i = to - 1
     } else if (ch === '"') {
       inText = !inText
@@ -810,7 +811,7 @@ const pythonRead = (code: string): CodeRead => {
   let at = 0
   for (const span of pythonText(code)) {
     const body = code.slice(span.from, span.to)
-    const hidden = span.kind === 'comment' ? ' '.repeat(body.length) : span.kind === 'formatted' ? withItsCodeKept(body) : '_'.repeat(body.length)
+    const hidden = span.kind === 'formatted' ? withItsCodeKept(body) : blankedAtTheSameLength(body, span.kind === 'comment' ? ' ' : '_')
     masked += code.slice(at, span.from) + hidden
     if (span.kind !== 'comment') texts.push({ from: span.from, to: span.to })
     at = span.to
@@ -834,7 +835,7 @@ const nodeRead = (code: string): CodeRead => {
     const regex = token === '/' && REGEX_MAY_FOLLOW.test(last) ? NODE_REGEX.exec(code)?.[0] : undefined
     if (regex !== undefined) {
       const close = regex.lastIndexOf('/')
-      masked += `/${'_'.repeat(close - 1)}${regex.slice(close)}`
+      masked += `/${blankedAtTheSameLength(regex.slice(1, close), '_')}${regex.slice(close)}`
       last = '_'
       at += regex.length
       continue
@@ -843,7 +844,7 @@ const nodeRead = (code: string): CodeRead => {
     else if (opener === "'" || opener === '"' || opener === '`') {
       const closed = token.length > 1 && token.endsWith(opener)
       const inner = token.slice(1, closed ? -1 : undefined)
-      masked += opener + (opener === '`' ? withItsCodeKept(inner) : '_'.repeat(inner.length)) + (closed ? opener : '')
+      masked += opener + (opener === '`' ? withItsCodeKept(inner) : blankedAtTheSameLength(inner, '_')) + (closed ? opener : '')
       texts.push({ from: at + 1, to: at + 1 + inner.length })
       last = '_'
     } else {
@@ -1052,7 +1053,7 @@ const printedByCode = (c: Read, words: string[]): string | undefined => {
   const showsMoreThanFixedText = (open: number): boolean => {
     const shown = masked
       .slice(open + 1, closeOf(open))
-      .replace(rules.countInAText, count => '_'.repeat(count.length))
+      .replace(rules.countInAText, count => blankedAtTheSameLength(count, '_'))
       .replace(rules.saysHowToPrint, '')
       .replace(FIXED_TEXT, '')
     return NAMES_SOMETHING.test(shown) && !withBracketsEmptied(shown).split(',').every(part => rules.onlyCounts.test(part) || !HOLDS_A_NAME_OR_A_BRACKET.test(part))
