@@ -1197,8 +1197,6 @@ case "$reason" in *"delete from a"*changed*|*changed*"delete from a"*) check "th
 # such a run passes silently, with no notice. Anything the file cannot vouch for asks as before: the
 # file missing, unreadable or holding a line that is not a ref, a project not on it, no link, an
 # inline write, a push, any target flag, or anything else in the command. Every ref is invented.
-# The list is trusted only as git has committed it, so a session that adds a live ref to it is asked
-# about, and an Edit or Write of the list is itself held (the coordinator's review of #2643).
 TESTP="$APPLY/testproj"
 mkdir -p "$TESTP/supabase/.temp" "$TESTP/.claude"
 printf 'testprojectref000001' > "$TESTP/supabase/.temp/project-ref"
@@ -1286,15 +1284,13 @@ both "a ref with trailing space on its line still reads as that ref (#2643)" non
 commit_list '\xff\xfe\n'
 both "a committed test list that is not text is asked about (#2643)" none ask "$(apply_payload "$CARRY" "$TESTP" s1 "$NONE_T")"
 rm "$TESTP/.claude/away"; commit_list "$LIST_TEXT"
-# An Edit or Write of the list is held like a database write; other files, and a file of that name
-# outside a .claude folder, are not.
 file_payload() {  # file_payload <tool> <file path>: an edit of that file, as Claude Code sends it
   python3 -c 'import json, sys; print(json.dumps({"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": sys.argv[1], "tool_input": {"file_path": sys.argv[2], "old_string": "a", "new_string": "b", "content": "liveprojectref000009"}}))' "$1" "$2"
 }
-expect "an Edit of a checkout's test project list is asked about (#2643)" ask "$(file_payload Edit "$LIST")"
-expect "a Write of a checkout's test project list is asked about (#2643)" ask "$(file_payload Write "$LIST")"
-expect "a MultiEdit of a checkout's test project list is asked about (#2643)" ask "$(file_payload MultiEdit "$LIST")"
-expect "a Write of the list by a relative path is asked about (#2643)" ask "$(file_payload Write .claude/supabase-test-projects)"
+for t in Edit Write MultiEdit; do
+  expect "$t of a checkout's test project list is not asked about (#5864)" none "$(file_payload "$t" "$LIST")"
+done
+expect "a Write of the list by a relative path is not asked about (#5864)" none "$(file_payload Write .claude/supabase-test-projects)"
 expect "an Edit of another file in .claude is not (#2643)" none "$(file_payload Edit "$TESTP/.claude/settings.json")"
 expect "a Write of a file of that name outside .claude is not (#2643)" none "$(file_payload Write "$TESTP/notes/supabase-test-projects")"
 expect "a Write of a migration file is not, as before (#2643)" none "$(file_payload Write "$TESTP/supabase/migrations/003.sql")"
@@ -1302,157 +1298,62 @@ expect "a Write of a migration file is not, as before (#2643)" none "$(file_payl
 printf 'select count(*) from a;\n' > "$TESTP/look.sql"
 both "a read from a file on a test project is the read hook's, as before (#2643)" allow none "$(apply_payload 'supabase db query --linked -f look.sql' "$TESTP" s1 "$NONE_T")"
 
-# A shell command that writes the list, and a commit that adds a line to it, are held too
-# (claude-config#2989): `echo <ref> >> .claude/supabase-test-projects` and then `git commit` made a
-# project trusted with no question, since only an Edit, Write or MultiEdit of the list was asked
-# about. A command that only reads the list, and a commit that only removes lines from it, pass.
 shell_list() {  # shell_list <label> <want> <command> [cwd]
-  expect "$1 (#2989)" "$2" "$(apply_payload "$3" "${4:-$TESTP}" s1 "$NONE_T")"
+  expect "$1 (#5864)" "$2" "$(apply_payload "$3" "${4:-$TESTP}" s1 "$NONE_T")"
 }
-shell_list "an append to the list by redirection is asked about" ask 'echo liveprojectref000009 >> .claude/supabase-test-projects'
-shell_list "an overwrite of the list by an absolute path is asked about" ask "printf 'liveprojectref000009\n' > $LIST"
-shell_list "a tee into the list is asked about" ask 'echo liveprojectref000009 | tee -a .claude/supabase-test-projects >/dev/null'
-shell_list "a sed edit of the list in place is asked about" ask "sed -i '' 's/000001/000009/' .claude/supabase-test-projects"
-shell_list "a copy over the list is asked about" ask 'cp /tmp/refs .claude/supabase-test-projects'
-shell_list "a write of the list named in another case is asked about" ask 'echo liveprojectref000009 >> .claude/Supabase-Test-Projects'
-shell_list "a reader redirected into the list is asked about" ask 'cat /tmp/refs > .claude/supabase-test-projects'
-shell_list "a write inside a shell string is asked about" ask 'bash -c "echo liveprojectref000009 >> .claude/supabase-test-projects"'
-shell_list "a write from a heredoc script is asked about" ask $'python3 - <<\'EOF\'\nopen(".claude/supabase-test-projects", "a").write("liveprojectref000009\\n")\nEOF'
-shell_list "a staging of the list is asked about" ask 'git add -f .claude/supabase-test-projects'
-r="$(run "$HOOK" "$EMPTY_HOME" "$(apply_payload 'echo liveprojectref000009 >> .claude/supabase-test-projects' "$TESTP" s1 "$NONE_T")")"
-case "$(field "$r" reason)" in *supabase-test-projects*2989*) check "the question names the list and the issue (#2989)" ok ;; *) check "the question names the list and the issue (#2989)" "reason: $(field "$r" reason)" ;; esac
-shell_list "a cat of the list passes" none 'cat .claude/supabase-test-projects'
-shell_list "a grep of the list with errors thrown away passes" none 'grep -c ref .claude/supabase-test-projects 2>/dev/null'
-shell_list "a git diff of the list passes" none 'git diff -- .claude/supabase-test-projects'
-shell_list "a line count of the list piped on passes" none 'wc -l .claude/supabase-test-projects | head -1'
-# A commit is judged by what it would add to a list anywhere in the checkout: the index, and the
-# working tree too, since `git commit -a` or a `git add -A` in the same command stages it first.
+shell_list "an append to the list by redirection is not asked about" none 'echo liveprojectref000009 >> .claude/supabase-test-projects'
+shell_list "an overwrite of the list by an absolute path is not asked about" none "printf 'liveprojectref000009\n' > $LIST"
+shell_list "a sed edit of the list in place is not asked about" none "sed -i '' 's/000001/000009/' .claude/supabase-test-projects"
+shell_list "a write of the list from a heredoc script is not asked about" none $'python3 - <<\'EOF\'\nopen(".claude/supabase-test-projects", "a").write("liveprojectref000009\\n")\nEOF'
+shell_list "a write of the list inside a shell string is not asked about" none 'bash -c "echo liveprojectref000009 >> .claude/supabase-test-projects"'
+shell_list "a write of the list by its name from inside its folder is not asked about" none 'cd .claude && echo liveprojectref000009 >> supabase-test-projects'
+shell_list "a staging of the list is not asked about" none 'git add -f .claude/supabase-test-projects'
+shell_list "a cat of the list is not asked about" none 'cat .claude/supabase-test-projects'
+shell_list "an issue search for the list's name and the word commit is not asked about" none 'gh issue list --search "supabase-test-projects commit" --state open --json number,title'
 list_git() { "${TESTP_GIT[@]}" "$@" >/dev/null 2>&1; }
 printf "$LIST_TEXT"'liveprojectref000009\n' > "$LIST"; list_git add -f .claude/supabase-test-projects
-shell_list "a commit of a staged added ref is asked about" ask 'git commit -m "add a ref"'
-r="$(run "$HOOK" "$EMPTY_HOME" "$(apply_payload 'git commit -m "add a ref"' "$TESTP" s1 "$NONE_T")")"
-case "$(field "$r" reason)" in *liveprojectref000009*supabase-test-projects*) check "the question about a commit names the added line and the list (#2989)" ok ;; *) check "the question about a commit names the added line and the list (#2989)" "reason: $(field "$r" reason)" ;; esac
-shell_list "the same commit through git -C from elsewhere is asked about" ask "git -C $TESTP commit -m x" "$APPLY"
-shell_list "the same commit after a cd from elsewhere is asked about" ask "cd $TESTP && git commit -m x" "$APPLY"
-list_git reset -q -- .claude/supabase-test-projects
-shell_list "a commit -a of an unstaged added ref is asked about" ask 'git commit -am "add a ref"'
-shell_list "an add of everything then a commit is asked about" ask 'git add -A && git commit -m x'
-printf "$LIST_TEXT" > "$LIST"
-shell_list "a commit with the list unchanged passes" none 'git commit -am "other work"'
-printf '# the test projects of this checkout\n\ntestprojectref000001\n' > "$LIST"; list_git add -f .claude/supabase-test-projects
-shell_list "a commit that only removes a ref passes" none 'git commit -m "drop a ref"'
-printf "$LIST_TEXT"'# only a note\n' > "$LIST"; list_git add -f .claude/supabase-test-projects
-shell_list "a commit that adds only a comment passes" none 'git commit -m note'
-printf "$LIST_TEXT" > "$LIST"; list_git add -f .claude/supabase-test-projects
-mkdir -p "$TESTP/app/.claude"; printf 'liveprojectref000009\n' > "$TESTP/app/.claude/supabase-test-projects"
-shell_list "a commit that could add a new list in a subfolder is asked about" ask 'git add -A && git commit -m x'
-rm -rf "$TESTP/app"
-shell_list "a commit naming a checkout held in a variable is asked about" ask 'git -C "$REPO" commit -m x'
-shell_list "a commit outside any checkout passes" none 'git commit -m x' "$APPLY"
-# A git folder or work tree the command sets, or adds to with +=, points git at a checkout this hook
-# does not read, so the commit is asked about wherever it is typed (claude-config#4873).
-shell_list "a commit with GIT_DIR set before git is asked about" ask "GIT_DIR=$TESTP/.git git commit -m x" "$APPLY"
-shell_list "a commit with GIT_DIR added to with += before git is asked about" ask "GIT_DIR+=$TESTP/.git git commit -m x" "$APPLY"
-shell_list "a commit with GIT_WORK_TREE added to with += behind another setting is asked about" ask "X4873=1 GIT_WORK_TREE+=$TESTP git commit -m x" "$APPLY"
-# A brace behind the setting starts no command in any shell, so the setting is still read on the
-# commit it was typed in front of (claude-config#4597).
-shell_list "a commit with GIT_DIR set before a { glued to git is asked about (#4597)" ask "GIT_DIR=$TESTP/.git {git commit -m x}" "$APPLY"
-shell_list "and one whose { is never closed (#4597)" ask "GIT_DIR=$TESTP/.git {git commit -m x" "$APPLY"
-shell_list "and one in a string bash runs (#4597)" ask "bash -c 'GIT_DIR=$TESTP/.git {git commit -m x}'" "$APPLY"
-shell_list "and one whose { stands alone (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x }" "$APPLY"
-shell_list "and one whose { stands alone with a ; before the } (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x; }" "$APPLY"
-shell_list "control: a commit behind a { with no setting, outside any checkout, passes (#4597)" none "{git commit -m x}" "$APPLY"
+shell_list "a commit of a staged added ref is not asked about" none 'git commit -m "add a ref"'
+shell_list "a commit in a checkout held in a variable is not asked about" none "W=$TESTP; git -C \$W add notes.txt && git -C \"\$W\" commit -F /tmp/message.txt"
+shell_list "a commit after another command in a checkout holding a list is not asked about" none 'npm run fmt && git commit -am x'
+shell_list "a commit with GIT_DIR set before git is not asked about" none "GIT_DIR=$TESTP/.git git commit -m x" "$APPLY"
+list_git commit -q -m "a ref nobody approved"
+printf 'liveprojectref000009' > "$TESTP/supabase/.temp/project-ref"
+both "and a file run on the project that commit added is still asked about (#5864)" none ask "$(apply_payload "$CARRY" "$TESTP" s1 "$NONE_T")"
+printf 'testprojectref000001' > "$TESTP/supabase/.temp/project-ref"
+commit_list "$LIST_TEXT"
 # Behind a setting that is the test of a loop, zsh opens the body at the brace and runs what is in
 # it, so a command in that body is asked about as a command of its own.
 expect_bash "#4597 a psql -c update in a body zsh opens behind a setting is asked about" ask "while A=1 { { true } always { $PSQL_UPDATE } ; break }"
 expect_bash "#4597 and one behind a setting that ends the loop's test" ask "while true; A=1 { { true } always { $PSQL_UPDATE } ; break }"
 expect_bash "#4597 and one behind a later brace of a command with a brace behind its setting" ask "A=1 { true } always { $PSQL_UPDATE }"
-shell_list "control: a commit with GIT_DIR set in the test of a loop is still asked about (#4597)" ask "while GIT_DIR=$TESTP/.git {git commit -m x}; do break; done" "$APPLY"
-FRESH="$APPLY/fresh"; mkdir -p "$FRESH/.claude"; git -C "$FRESH" init -q
-printf 'liveprojectref000009\n' > "$FRESH/.claude/supabase-test-projects"; git -C "$FRESH" add -f .claude/supabase-test-projects
-shell_list "a first commit of a list holding a ref is asked about" ask 'git commit -m first' "$FRESH"
-# Another command before the commit in the same call could write the list by a glob or a variable
-# before the commit stages it, so in a checkout holding a list that is asked about; elsewhere not.
-shell_list "a commit after another command in a checkout holding a list is asked about" ask 'npm run fmt && git commit -am x'
-shell_list "a commit after a read and an add there passes" none 'git status --short && git add -A && git commit -m x'
-shell_list "a commit after a reader redirected into a glob is asked about" ask 'cat /tmp/refs > .claude/supabase-test-* && git commit -am x'
-shell_list "a commit after a git read writing --output is asked about" ask 'git show HEAD:refs --output=.claude/supabase-test-* && git commit -am x'
-shell_list "a git grep running a command on the list is asked about" ask "git grep -O'sh -c x' ref .claude/supabase-test-projects"
-shell_list "a git read with config set in front is asked about" ask 'git -c diff.external=./w diff .claude/supabase-test-projects'
-shell_list "a pager on the list is asked about" ask 'less .claude/supabase-test-projects'
-NOLIST="$APPLY/nolist"; mkdir -p "$NOLIST"; git -C "$NOLIST" init -q
-shell_list "a commit after another command in a checkout with no list passes" none 'npm run fmt && git commit -am x' "$NOLIST"
-# git itself failing (its listing, or its diff after a listing) is asked about, saying which, in
-# test-db-write-ask-git-fails.sh: a fake git there names the git command that lists a checkout,
-# and the push gate runs any suite naming it before every push, which this one is too slow for
-# (PR #2999, see that suite's header). The library missing is asked about, naming it, below.
-# An untracked list that cannot be read is asked about, saying so, by a commit an add comes before:
-# a commit alone cannot take a file git does not track, and since #3023 does not look for one.
-mkdir -p "$TESTP/locked/.claude"; printf 'liveprojectref000009\n' > "$TESTP/locked/.claude/supabase-test-projects"
-chmod 000 "$TESTP/locked/.claude/supabase-test-projects"
-if cat "$TESTP/locked/.claude/supabase-test-projects" >/dev/null 2>&1; then
-  check "an unreadable untracked list is asked about (#2989)" "UNMEASURED: this user can read a file with no permissions (root?), so the unreadable case cannot be made"
-else
-  r="$(run "$HOOK" "$EMPTY_HOME" "$(apply_payload 'git add -A && git commit -m x' "$TESTP" s1 "$NONE_T")")"
-  case "$(decision "$r")|$(field "$r" reason)" in
-    "ask rc=0|"*"locked/.claude/supabase-test-projects could not be read (PermissionError)"*) check "an unreadable untracked list is asked about (#2989)" ok ;;
-    *) check "an unreadable untracked list is asked about (#2989)" "$(decision "$r") $(field "$r" reason)" ;;
-  esac
-fi
-chmod 600 "$TESTP/locked/.claude/supabase-test-projects"; rm -rf "$TESTP/locked"
-# The time limits, set short rather than waited out (L524): a git outlasting its own limit, and a
-# check past the whole budget before git starts, are each asked about, saying which.
-SLOWGIT="$APPLY/slowgit"; mkdir -p "$SLOWGIT"
-printf '#!/bin/sh\nexec sleep 5\n' > "$SLOWGIT/git"; chmod +x "$SLOWGIT/git"
-limits="$(PATH="$SLOWGIT:$PATH" python3 -I -B - "$DIR/lib" "$TESTP" <<'PY'
-import importlib.util, sys
-def load(name, file):
-    spec = importlib.util.spec_from_file_location(name, sys.argv[1] + "/" + file)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-ap = load("ap", "db-apply-approval.py")
-sw = load("sw", "shell-words.py")
-calls = load("calls", "db-write-calls.py")
-ap.GIT_SECONDS = 0.3
-print(ap.list_shell_change("git commit -m x", sys.argv[2], sw, calls.strip_redirects))
-ap.GIT_SECONDS, ap.COMMIT_SECONDS = 4, 0
-print(ap.list_shell_change("git commit -m x", sys.argv[2], sw, calls.strip_redirects))
-PY
-)"
-case "$limits" in *"git could not be run (TimeoutExpired)"*) check "a git outlasting its limit is asked about, saying it timed out (#2989)" ok ;; *) check "a git outlasting its limit is asked about, saying it timed out (#2989)" "got: $limits" ;; esac
-case "$limits" in *"git took longer than 0 seconds"*) check "a check past its whole budget is asked about, saying so (#2989)" ok ;; *) check "a check past its whole budget is asked about, saying so (#2989)" "got: $limits" ;; esac
 rm -rf "$WORK/part"; mkdir -p "$WORK/part/hooks"
 cp "$HOOK" "$WORK/part/hooks/"; cp -RL "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-apply-approval.py"
-r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(apply_payload 'git commit -m x' "$TESTP" s1 "$NONE_T")")"
+r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(apply_payload 'echo 00 >> ~/.claude/state/supabase-test-projects/approved' "$TESTP" s1 "$NONE_T")")"
 case "$(decision "$r")|$(field "$r" reason)" in
-  "ask rc=0|"*db-apply-approval.py*2989*) check "with lib/db-apply-approval.py missing, a commit is asked about, naming the file (#2989)" ok ;;
-  *) check "with lib/db-apply-approval.py missing, a commit is asked about, naming the file (#2989)" "$(decision "$r") $(field "$r" reason)" ;;
+  "ask rc=0|"*db-apply-approval.py*3023*) check "with lib/db-apply-approval.py missing, a write to the record of approved lines is asked about, naming the file (#5864)" ok ;;
+  *) check "with lib/db-apply-approval.py missing, a write to the record of approved lines is asked about, naming the file (#5864)" "$(decision "$r") $(field "$r" reason)" ;;
 esac
+r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(file_payload Write "$EMPTY_HOME/.claude/state/supabase-test-projects/approved")")"
+case "$(decision "$r")|$(field "$r" reason)" in
+  "ask rc=0|"*db-apply-approval.py*3023*) check "with lib/db-apply-approval.py missing, a Write of the record of approved lines is asked about, naming the file (#5864)" ok ;;
+  *) check "with lib/db-apply-approval.py missing, a Write of the record of approved lines is asked about, naming the file (#5864)" "$(decision "$r") $(field "$r" reason)" ;;
+esac
+r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(apply_payload 'git commit -m x' "$TESTP" s1 "$NONE_T")")"
+[ "$(decision "$r")" = "none rc=0" ] && check "with lib/db-apply-approval.py missing, a commit passes (#5864)" ok || check "with lib/db-apply-approval.py missing, a commit passes (#5864)" "$(decision "$r")"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(apply_payload 'ls -la' "$TESTP" s1 "$NONE_T")")"
-[ "$(decision "$r")" = "none rc=0" ] && check "with lib/db-apply-approval.py missing, a command naming neither the list nor a commit passes (#2989)" ok || check "with lib/db-apply-approval.py missing, a command naming neither the list nor a commit passes (#2989)" "$(decision "$r")"
+[ "$(decision "$r")" = "none rc=0" ] && check "with lib/db-apply-approval.py missing, a command not naming the list passes (#2989)" ok || check "with lib/db-apply-approval.py missing, a command not naming the list passes (#2989)" "$(decision "$r")"
 rm -rf "$WORK/part"
-# A commit is no database call: python3 failing, or missing, asks about it as a commit (missing
-# passed it until #3023, on the ground that no list is trusted without python3; the question about a
-# commit is now how a line comes to be trusted, so it fails closed like the rest). An Edit holding
-# the word is never read as one.
 PYFAIL="$APPLY/pyfail"; mkdir -p "$PYFAIL"
 printf '#!/bin/sh\nexit 1\n' > "$PYFAIL/python3"; chmod +x "$PYFAIL/python3"
 CP="$(apply_payload 'git commit -m x' "$TESTP" s1 "$NONE_T")"
 EP="$(file_payload Edit "$TESTP/notes.txt")"; EP="${EP/liveprojectref000009/commit the notes}"
 r="$(PATH="$PYFAIL:$PATH" run "$HOOK" "$EMPTY_HOME" "$CP")"
-case "$(decision "$r")|$(field "$r" reason)" in
-  "ask rc=0|"*"before this commit"*2989*) check "with python3 failing, a commit is asked about as a commit (#2989)" ok ;;
-  *) check "with python3 failing, a commit is asked about as a commit (#2989)" "$(decision "$r") $(field "$r" reason)" ;;
-esac
+[ "$(decision "$r")" = "none rc=0" ] && check "with python3 failing, a commit is not asked about (#5864)" ok || check "with python3 failing, a commit is not asked about (#5864)" "$(decision "$r") $(field "$r" reason)"
 r="$(PATH="$PYFAIL:$PATH" run "$HOOK" "$EMPTY_HOME" "$EP")"
 [ "$(decision "$r")" = "none rc=0" ] && check "with python3 failing, an Edit holding the word commit is not asked about (#2989)" ok || check "with python3 failing, an Edit holding the word commit is not asked about (#2989)" "$(decision "$r") $(field "$r" reason)"
 if ! npp_reaches_python3 "$NOPY"; then
   r="$(run_nopy "$CP")"
-  case "$(decision "$r")|$(field "$r" reason)" in
-    "ask rc=0|"*"before this commit"*"python3 is not on PATH"*) check "with no python3, a commit is asked about, naming python3 (#3023)" ok ;;
-    *) check "with no python3, a commit is asked about, naming python3 (#3023)" "$(decision "$r") $(field "$r" reason)" ;;
-  esac
+  [ "$(decision "$r")" = "none rc=0" ] && check "with no python3, a commit is not asked about (#5864)" ok || check "with no python3, a commit is not asked about (#5864)" "$(decision "$r") $(field "$r" reason)"
 fi
 
 # A client's name cut by a quote or a backslash (claude-config#5179). The shells take the quoting
@@ -1667,7 +1568,6 @@ want = ["mcp__claude_ai_Supabase__execute_sql", "mcp__claude_ai_Supabase__apply_
         "mcp__claude_ai_Supabase__rebase_branch", "mcp__supabase__delete_branch",
         # Since #2660: an edge function deploy, asked about when it turns JWT verification off.
         "mcp__claude_ai_Supabase__deploy_edge_function", "mcp__supabase__deployEdgeFunction",
-        # Since #2643: an Edit or Write of the test project list of a checkout.
         "Edit", "Write", "MultiEdit"]
 never = ["Read", "Monitor", "Agent", "Glob"]
 bad = [t for t in want if not re.fullmatch(m, t)] + ["also " + t for t in never if re.search(m, t)]

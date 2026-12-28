@@ -5,18 +5,18 @@
 # The hook reads a command through lib/shell-words.py, which took a # for a comment by a rule the
 # shell does not follow, so a command on the rest of that line was left out of what the hook judged
 # (the shapes are test-shell-words-comment-start.sh's, measured against bash and zsh for
-# claude-config#3464). Three things followed, each reproduced here against the unchanged hook: a
-# database write on such a line was not asked about; a `supabase db push` Dan had applied was let
-# through with that line riding along; and a commit of an unapproved line onto a test project list
-# was not asked about. The reader now reads on where every shell does, and names the # it cannot
-# tell from a comment, but only for a caller that asks. So: a write on such a line is asked about as
+# claude-config#3464). Two things followed, each reproduced here against the unchanged hook: a
+# database write on such a line was not asked about, and a `supabase db push` Dan had applied was
+# let through with that line riding along. The rows on the record of the test project lines Dan
+# approved hold the same rule for a write there (claude-config#5864). The reader now reads on where every shell does, and names the #
+# it cannot tell from a comment, but only for a caller that asks. So: a write on such a line is asked about as
 # any other, nothing is let through unless both readings find the same one run, and what the hook
 # did with an ordinary command it still does.
 #
 # A line the reader names is refused, as a command the hook could not check, in a sentence true of
 # the mark it was named with (section 6). The reader names more than a #: a heredoc it cannot find
 # the end of, which holds none. The hook asked the reader only about a command holding a #, so a
-# write or a commit the shell runs out of such a heredoc was not asked about, each kind reproduced
+# write the shell runs out of such a heredoc was not asked about, each kind reproduced
 # here against the unchanged hook, and where it did ask it said of every mark that the command
 # held a # the reader could not tell from a comment.
 #
@@ -27,8 +27,7 @@
 # beside anything else, the hook writes the refusal itself.
 #
 # Every command here is only ever text in a payload handed to the hook: nothing a case names runs.
-# The only programs started are the hook, python3 and, for the commit cases, git in a checkout this
-# suite makes in its own temporary folder. Every project ref and path is invented.
+# The only programs started are the hook and python3. Every project ref and path is invented.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -306,58 +305,32 @@ rows += [
      WRITE_Q + " # the change Dan applied\n", proj, CHANGE_T, None, None),
 ]
 
-# ---- 4. a commit of an unapproved line onto a test project list ----------------------------------
-
-
-def git(repo, *args):
-    subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                    "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] + list(args),
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
-
-
-def new_repo(name, line=None):
-    """A checkout of its own, one commit; with line, that project ref staged onto its test list."""
-    repo = os.path.join(work, name)
-    os.makedirs(os.path.join(repo, ".claude"))
-    write(os.path.join(repo, "notes.txt"), "notes\n")
-    git(repo, "init", "-q", "-b", "main")
-    git(repo, "add", "notes.txt")
-    git(repo, "commit", "-q", "-m", "base")
-    if line is not None:
-        write(os.path.join(repo, ".claude", "supabase-test-projects"), line + "\n")
-        git(repo, "add", "-f", ".claude/supabase-test-projects")
-    return repo
-
-
-listed, clean = new_repo("listed", "unapprovedref00001"), new_repo("clean")
+# ---- 4. a write to the record of the test project lines Dan approved ------------------------------
+RECORDS = "echo 0000 >> ~/.claude/state/supabase-test-projects/approved"
+NAMED = "record of the test project lines Dan approved"
 COMMIT = "git commit -q -m list"
 for shape, before in READ_ON:
-    rows.append(("ask", "a commit of an unapproved list line on the line of a # after %s is asked about" % shape,
-                 "printf done" + before + "# c; " + COMMIT + "\n", listed, NONE_T, "unapprovedref00001", None))
+    rows.append(("ask", "a write to the record on the line of a # after %s is asked about" % shape,
+                 "printf done" + before + "# c; " + RECORDS + "\n", work, NONE_T, NAMED, None))
 rows += [
-    ("ask", "a commit of an unapproved list line on the line of a # after two lines joined mid word is asked about",
-     "printf do\\\nne\\\n# c; " + COMMIT + "\n", listed, NONE_T, "unapprovedref00001", None),
-    ("deny", "a commit on the line of a # after a word that ends in a parenthesis is refused",
-     "printf a(b)# c; " + COMMIT + "\n", listed, NONE_T, UNSURE, None),
-    ("deny", "a commit on the line of a # after a cd to a folder that ends in a parenthesis is refused",
-     "cd /tmp/a(b)# c; " + COMMIT + "\nprintf done\n", listed, NONE_T, UNSURE, None),
-    ("deny", "a commit on a # line after an unsure comment that ends in a backslash is refused",
-     "printf a(b)# c\\\n# d; " + COMMIT + "\n", listed, NONE_T, UNSURE, None),
-    # A commit in plain sight beside such a line is refused too: his answer to the question about
-    # the commit would have let whatever the line hides run with it.
-    ("deny", "a commit of an unapproved list line in plain sight beside a # that cannot be told is refused",
-     COMMIT + "\nprintf a(b)# c; printf done\n", listed, NONE_T, UNSURE, None),
-    ("ask", "(control) a commit of an unapproved list line in plain sight is asked about",
-     COMMIT, listed, NONE_T, "would commit the line unapprovedref00001", None),
-    ("ask", "(control) the same commit with a comment after it is asked about",
-     COMMIT + " # c\n", listed, NONE_T, "would commit the line unapprovedref00001", None),
-    ("none", "(control) a commit in a checkout with no list is not asked about", COMMIT, clean, NONE_T, None, None),
+    ("ask", "a write to the record on the line of a # after two lines joined mid word is asked about",
+     "printf do\\\nne\\\n# c; " + RECORDS + "\n", work, NONE_T, NAMED, None),
+    ("deny", "a write to the record on the line of a # after a word that ends in a parenthesis is refused",
+     "printf a(b)# c; " + RECORDS + "\n", work, NONE_T, UNSURE, None),
+    ("deny", "a write to the record on the line of a # after a cd to a folder that ends in a parenthesis is refused",
+     "cd /tmp/a(b)# c; " + RECORDS + "\nprintf done\n", work, NONE_T, UNSURE, None),
+    ("deny", "a write to the record on a # line after an unsure comment that ends in a backslash is refused",
+     "printf a(b)# c\\\n# d; " + RECORDS + "\n", work, NONE_T, UNSURE, None),
+    ("deny", "a write to the record in plain sight beside a # that cannot be told is refused",
+     RECORDS + "\nprintf a(b)# c; printf done\n", work, NONE_T, UNSURE, None),
+    ("ask", "(control) a write to the record in plain sight is asked about", RECORDS, work, NONE_T, NAMED, None),
+    ("ask", "(control) the same write with a comment after it is asked about",
+     RECORDS + " # c\n", work, NONE_T, NAMED, None),
+    ("none", "(control) a commit is not asked about", COMMIT, work, NONE_T, None, None),
     ("none", "(control) a commit whose message holds a # is not asked about",
-     'git commit -q -m "Count the runs (#12)"', clean, NONE_T, None, None),
-    ("none", "(control) a commit with a comment after it is not asked about",
-     COMMIT + " # c\n", clean, NONE_T, None, None),
-    ("none", "(control) a commit on the line of a # after an escaped space, in a checkout with no list, is not asked about",
-     "printf done\\ # c; " + COMMIT + "\n", clean, NONE_T, None, None),
+     'git commit -q -m "Count the runs (#12)"', work, NONE_T, None, None),
+    ("none", "a commit beside a # that cannot be told, naming neither a database nor the record, is not refused (#5864)",
+     COMMIT + "\nprintf a(b)# c; printf done\n", work, NONE_T, None, None),
 ]
 
 # ---- 6. every mark the reader names is refused, in a sentence true of that mark -------------------
@@ -410,7 +383,7 @@ def behind(hidden):
 
 marked = []
 for what, hidden, cwd, t in (("a delete", WRITES[0][1], work, None),
-                             ("a commit of an unapproved list line", COMMIT, listed, NONE_T)):
+                             ("a write to the record", RECORDS, work, NONE_T)):
     for kind, shape, command in behind(hidden):
         marked.append(("%s behind %s is refused, in the words for that mark" % (what, shape), kind, command, cwd, t))
 marked += [
@@ -433,10 +406,10 @@ rows += [
      "cat <<EOF >/dev/null\na \\\nb $(date)\nEOF\n" + R + "\n", work, None, None, None),
     ("ask", "(control) a delete in plain sight after an ordinary heredoc is asked about",
      PLAIN_DOC + WRITES[0][1] + "\n", work, None, WRITES[0][2], None),
-    ("none", "(control) a commit whose message is an ordinary heredoc, in a checkout with no list, is not asked about",
-     "git commit -q -F - <<'EOF'\nlist\nEOF\n", clean, NONE_T, None, None),
-    ("ask", "(control) a commit of an unapproved list line whose message is an ordinary heredoc is asked about",
-     "git commit -q -F - <<'EOF'\nlist\nEOF\n", listed, NONE_T, "unapprovedref00001", None),
+    ("none", "(control) a commit whose message is an ordinary heredoc is not asked about",
+     "git commit -q -F - <<'EOF'\nlist\nEOF\n", work, NONE_T, None, None),
+    ("ask", "(control) a write to the record from an ordinary heredoc is asked about",
+     "cat >> ~/.claude/state/supabase-test-projects/approved <<'EOF'\n0000\nEOF\n", work, NONE_T, NAMED, None),
 ]
 
 # The whole reason of each ordinary question, as the unchanged hook gave it.
@@ -683,8 +656,8 @@ asked("(control) beside a notice library with no hook_deny_json, a delete in pla
 refused("beside a notice library with no hook_deny_json, a delete behind a heredoc the reader cannot find the end of is "
         "refused, never passed in silence", renamed, CLOSE, work, None, SAID + (NO_BUILDER,),
         ("lib/hook-notice.sh is missing", NO_REFUSAL))
-refused("beside a notice library with no hook_deny_json, a commit of an unapproved list line behind a # that cannot be "
-        "told is refused, never passed in silence", renamed, "printf a(b)# c; " + COMMIT + "\n", listed, NONE_T,
+refused("beside a notice library with no hook_deny_json, a write to the record behind a # that cannot be "
+        "told is refused, never passed in silence", renamed, "printf a(b)# c; " + RECORDS + "\n", work, NONE_T,
         (UNSURE, "could not check", NO_BUILDER))
 refused("beside a notice library whose hook_deny_json prints nothing, the same delete is refused, never passed in silence",
         silent, CLOSE, work, None, SAID + (NO_REFUSAL,), ("lib/hook-notice.sh is missing", NO_BUILDER))
@@ -938,7 +911,7 @@ for kind, shape, command in behind(W):
     fact("the reading that asks says of %s what is true of it and of no other mark" % shape,
          got[0] is None and isinstance(got[1], str) and SAYS[kind] in got[1] and not of_another(kind, got[1])
          and HOW[kind] in (unsure_fix(got[1]) or ""), got)
-got = calls.second_reading(behind(COMMIT)[1][2], sw, listed, None, lambda: "read again")
+got = calls.second_reading(behind(RECORDS)[1][2], sw, work, None, lambda: "read again")
 fact("a costly read is told of a heredoc the reader cannot find the end of in a command holding no #",
      got[0] is None and isinstance(got[1], str) and SAYS["close"] in got[1], got)
 fact("the reader reads as it did after the readings of every mark", sw.commands is reads_as, sw.commands)
@@ -997,7 +970,7 @@ while IFS=$'\t' read -r verdict label; do
   if [ -n "$label" ]; then check "#3472 $label" "$verdict"; elif [ -n "$verdict" ]; then check "#3472 the cases program said something that is not a case" "${verdict:0:300}"; fi
 done <<< "$rows"
 # A program that stopped early checks nothing and would read as a pass (L288).
-WANT_RAN=263
+WANT_RAN=262
 [ "$ran" = "$WANT_RAN" ] && check "#3472 all $WANT_RAN cases ran" ok || check "#3472 all $WANT_RAN cases ran" "ran: ${ran:-none}; ${rows: -300}"
 
 # With no python3 on PATH nothing can be read at all, so the same command, a delete behind a
