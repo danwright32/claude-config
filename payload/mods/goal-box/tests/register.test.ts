@@ -251,6 +251,8 @@ type World = {
   open: Record<string, Gh>
   openAs?: Record<string, (nthAskOfRepo: number) => Gh>
   accounts?: string[]
+  accountList?: Gh
+  tokenReads?: Record<string, Gh>
   /** #4886: every read through the GitHub allowance floor is refused, as a stopped run's are. */
   floorStops?: boolean
   /** #4197: scope modes' record of the pull requests Dan chose to leave as they are, as its tool next writes it. */
@@ -522,7 +524,10 @@ const world = (on: On, init: Partial<World> = {}) => {
       const g = w.view(q)
       return ok(g.stdout, g.exitCode, g.stderr ?? '')
     }
+    if (a.startsWith('gh auth status') && w.accountList) return ok(w.accountList.stdout, w.accountList.exitCode, w.accountList.stderr ?? '')
     if (a.startsWith('gh auth status')) return ok('', 0, (w.accounts ?? ['danwright32']).map(n => `  Logged in to github.com account ${n} (keyring)\n`).join(''))
+    const tokenRead = argv[1] === 'auth' && argv[2] === 'token' ? w.tokenReads?.[argv[4] as string] : undefined
+    if (tokenRead) return ok(tokenRead.stdout, tokenRead.exitCode, tokenRead.stderr ?? '')
     if (a.startsWith('gh auth token')) return ok('gho_test_not_a_token\n')
     return ok('', 1, 'unexpected')
   })
@@ -1054,6 +1059,36 @@ test('the close this session card still waits when one account cannot find the r
   expect(w.pinned).toHaveLength(0)
   expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: ["could not ask GitHub whether other/x's pull requests #5 are still open (error connecting to api.github.com)"], notes: [] })
 })
+
+const HELD_UNASKED = (why: string) => `could not ask GitHub whether other/x's pull requests #5 are still open (${why})`
+const NOT_EVERY = (who: string) => `GitHub cannot find the repository as the accounts it was asked as, but not every account could be asked: ${who}`
+const NOT_ALL_ASKED: [string, Partial<World>, string][] = [
+  ["one account's token cannot be read", { accounts: TWO_ACCOUNTS, tokenReads: { 'dan-work': { exitCode: 1, stdout: '', stderr: 'no oauth token found for github.com account dan-work' } } }, NOT_EVERY('dan-work (gh could not read its token)')],
+  ["one account's token comes back empty", { accounts: TWO_ACCOUNTS, tokenReads: { 'dan-work': { exitCode: 0, stdout: '\n' } } }, NOT_EVERY('dan-work (gh gave no token for it)')],
+  ['the list of accounts cannot be read', { accountList: { exitCode: 1, stdout: '', stderr: 'error reading the keyring' } }, 'GitHub cannot find the repository as the active account, and gh could not list the accounts it is logged in to, so no other account was asked'],
+  ['the list of accounts is empty', { accountList: { exitCode: 0, stdout: '' } }, 'GitHub cannot find the repository as the active account, and gh listed no account it is logged in to, so no other account was asked'],
+]
+for (const [how, unasked, why] of NOT_ALL_ASKED) {
+  test(`a repository the accounts asked cannot find still holds the box when ${how}, naming what was not asked (#5882)`, withKit, async ($, on) => {
+    const { cards, seen } = world(on, { links: [link('other/x', 5)], openAs: { 'other/x': () => NOT_FOUND }, ...unasked })
+    await start($)
+    await says($, 'Add the goal box')
+    expect((await box($, ASKED)).deny).toBe(`No box yet: ${HELD_UNASKED(why)}.`)
+    expect(await cards()).toEqual([])
+    expect(seen.filter(l => l.includes('not counted'))).toEqual([])
+  })
+
+  test(`a repository the accounts asked cannot find still holds the close this session card when ${how} (#5882)`, withAll, async ($, on) => {
+    const { w, clock } = world(on, { links: [link('other/x', 5)], accounts: TWO_ACCOUNTS, openAs: { 'other/x': () => NOT_FOUND } })
+    await start($)
+    await says($, 'Add the goal box')
+    expect((await box($, ASKED)).deny).toBeUndefined()
+    Object.assign(w, unasked)
+    await workedAndQuiet($, clock, { box: false })
+    expect(w.pinned).toHaveLength(0)
+    expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [HELD_UNASKED(why)], notes: [] })
+  })
+}
 
 // #4886: the open pull requests of every repository the session touched are read through the
 // GitHub allowance floor, as one run, so a stop on one repository's read holds the others.

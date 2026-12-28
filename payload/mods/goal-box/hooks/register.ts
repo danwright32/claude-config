@@ -3,7 +3,7 @@ import { cutCall, cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { pickerCame } from './request.ts'
 import type { ModKitGoal } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { GoalBoxShown } from '../types/index.d.ts'
-import { DESCRIPTION, MOD, NAME, SCHEMA, TOOL, askCardText, askDoneText, askText, boxText, cardOf, cardedSince, decide, emptiedOf, leftAsIsOf, linkedIn, mergeFactsOf, mergeHolds, notCountedSays, openPrSays, openPrsOf, openStepsOf, readInput, repoNotFound, unseenByAll, waitKey, type Confirmed, type Emptied, type Holds, type LeftAsIs, type Linked, type OpenPr } from './box.ts'
+import { DESCRIPTION, MOD, NAME, SCHEMA, TOOL, askCardText, askDoneText, askText, boxText, cardOf, cardedSince, decide, emptiedOf, leftAsIsOf, linkedIn, mergeFactsOf, mergeHolds, notCountedSays, openPrSays, openPrsOf, openStepsOf, readInput, repoNotFound, unaskedSays, unseenByAll, waitKey, type Confirmed, type Emptied, type Holds, type LeftAsIs, type Linked, type OpenPr } from './box.ts'
 import { WORK_TEST_MS, alreadyShownText, answered, workRead, workTestArgv, type WorkRead } from './request.ts'
 import { REVIEWS_OFF_SUFFIX, REVIEW_STATE_MS, answeredCommand, answersMainReview, askAgainText, askOwedText, canBeTurnWork, metHeldAt, metHeldPast, metStaysHeld, namesRecordFile, notMainReviewText, promptedUnreadText, reviewKept, reviewRead, reviewStateArgv, reviewWait, shownUnreadText, waitingText, type ReviewRead, type ReviewWait } from './review.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
@@ -257,8 +257,9 @@ const openPrsNow = async ($: EngineInterface): Promise<OpenPrs> => {
     try {
       const r = await askAnyAccount(viaFloor, ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefOid', '--limit', '1000'], repoNotFound)
       if (!('stdout' in r)) {
-        if (unseenByAll(r.failures)) unseen.push(notCountedSays(repo, prs))
-        else holds.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${ghLine(r.failures.find(f => !repoNotFound(f)) ?? (r.failures[0] as GhRun))})`)
+        const other = r.failures.find(f => !repoNotFound(f))
+        if (unseenByAll(r)) unseen.push(notCountedSays(repo, prs))
+        else holds.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${other ? ghLine(other) : r.failures.length ? unaskedSays(r.accounts) : 'no account was asked'})`)
         continue
       }
       open = openPrsOf(JSON.parse(r.stdout) as unknown)

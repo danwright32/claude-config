@@ -12,19 +12,31 @@
 export type GhRun = { exitCode: number; stdout: string; stderr: string }
 export type GhRunner = (argv: string[], env?: Record<string, string>, stdin?: string) => Promise<GhRun>
 
-export const askAnyAccount = async (run: GhRunner, args: string[], tryNext: (r: GhRun) => boolean = () => true, stdin?: string): Promise<{ stdout: string } | { failures: GhRun[] }> => {
+export type GhAccountsAsked = { list: 'read' | 'unread'; named: string[]; asked: string[]; tokenUnread: string[]; tokenEmpty: string[] }
+
+export const askAnyAccount = async (run: GhRunner, args: string[], tryNext: (r: GhRun) => boolean = () => true, stdin?: string): Promise<{ stdout: string } | { failures: GhRun[]; accounts?: GhAccountsAsked }> => {
   const first = await run(['gh', ...args], undefined, stdin)
   if (first.exitCode === 0) return { stdout: first.stdout }
   const failures: GhRun[] = [first]
   if (!tryNext(first)) return { failures }
   const status = await run(['gh', 'auth', 'status'])
-  for (const a of new Set([...`${status.stdout}\n${status.stderr}`.matchAll(/account (\S+)/g)].map(m => m[1] as string))) {
+  const named = [...new Set([...`${status.stdout}\n${status.stderr}`.matchAll(/account (\S+)/g)].map(m => m[1] as string))]
+  const accounts: GhAccountsAsked = { list: status.exitCode === 0 || named.length > 0 ? 'read' : 'unread', named, asked: [], tokenUnread: [], tokenEmpty: [] }
+  for (const a of named) {
     const tok = await run(['gh', 'auth', 'token', '-u', a])
-    if (tok.exitCode !== 0 || !tok.stdout.trim()) continue
+    if (tok.exitCode !== 0) {
+      accounts.tokenUnread.push(a)
+      continue
+    }
+    if (!tok.stdout.trim()) {
+      accounts.tokenEmpty.push(a)
+      continue
+    }
     const r = await run(['gh', ...args], { GH_TOKEN: tok.stdout.trim() }, stdin)
     if (r.exitCode === 0) return { stdout: r.stdout }
+    accounts.asked.push(a)
     failures.push(r)
     if (!tryNext(r)) break
   }
-  return { failures }
+  return { failures, accounts }
 }

@@ -10273,6 +10273,10 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
   seen at a create, 144 at a merge, 13 at a view, 638 while an agent worked), so one only viewed and
   left open holds the box too, the conservative side. GitHub is asked once per repository, as each
   account gh is logged in to; a repository it cannot be asked about holds the box, saying why.
+  The one exception (#5882) is a repository GitHub says it cannot find as every account gh lists,
+  each of them asked: its pull requests hold neither the box nor the close this session card, and
+  the box names them as not counted. An account that could not be asked, or a list of accounts that
+  could not be read or names none, still holds both, naming what was not asked.
 - **Once.** A box is recorded in the session's state by a read and a versioned write, so two calls
   at once show one; a goal's box by its met record's id, a request's by how many messages Dan had
   typed (mod-kit's one reader of his own words), and a second box needs a new one.
