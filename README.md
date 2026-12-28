@@ -17005,7 +17005,11 @@ is comes from the session's own transcript, whose `environment` rows name the sc
 offered, however old, and one any live session's transcript names is kept. The whole kind is
 unmeasured when the session list cannot be read, or is empty while Claude Code runs; an `s` folder
 is when a transcript could not be read. Transcripts are read only once an `s` folder has passed the
-30 day rule: 8.6 GB of them took 94 seconds on the personal MacBook on 2026-12-28. Claude Code
+30 day rule: 8.6 GB of them took 94 seconds on the personal MacBook on 2026-12-28. The scan keeps
+what they said in `~/.claude/state/disk-clean/scratchpad-owners`, with each one's size, inode and
+times and a checksum of the whole, so the judge that runs before each removal reads only the
+transcripts that are new or changed since. A damaged file makes that judge answer unmeasured until
+the next scan writes it again. Claude Code
 deletes a transcript about 30 days after its last write, and from then on its `s` folder waits for
 the next restart, which empties `/private/tmp`.
 
@@ -18086,7 +18090,9 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   (its `environment` rows), newest first, and the path built from the project and session id only
   where the transcript names none (#5890). A folder outside this user's Claude Code temp folder,
   reached through a link, owned by somebody else or named for another session is never copied from,
-  and the session and Dan are told at session start. Agents dispatched by the session get their working folders
+  nor is a note that is itself a link, not a regular file or not this user's. Where a `handoff.md`
+  is there and refused, the session and Dan are told at session start, along with any older note
+  copied in its place. Agents dispatched by the session get their working folders
   under it, and `scratchpad-subagent-gate.sh` refuses a subagent's write into its root as it does
   the scratchpad's. It is said once per band of the line (330K, 660K, ... of work) and again after a
   compaction brings the session back under it, never on every call.

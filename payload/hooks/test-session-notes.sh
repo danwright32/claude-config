@@ -223,6 +223,54 @@ row environment "$SID" "$ROOT_REAL/s/123456789709/scratchpad" >> "$TR"
 resume
 check_eq "7 a folder a restart emptied is ordinary, so nothing is said to Dan" "" "$SYS"
 
+new_session 000000000711
+NEW="$ROOT_REAL/s/123456789711/scratchpad"; mkdir -p "$NEW"
+ln -s "$WORK/elsewhere/scratchpad/handoff.md" "$NEW/handoff.md"
+row environment "$SID" "$NEW" >> "$TR"
+resume
+check_eq "8 a note that is itself a link is never copied in" "" "$(cat "$NOTE" 2>/dev/null)"
+check "8 and that is said" "$NEW/handoff.md is a link" "$SYS"
+rm "$NEW/handoff.md"; mkdir "$NEW/handoff.md"
+resume
+check "8 a note that is not a regular file is said too" "$NEW/handoff.md is not a regular file" "$SYS"
+
+new_session 000000000712
+mkdir -p "$ROOT_REAL/s/123456789712"
+ln -s "$WORK/elsewhere/scratchpad" "$ROOT_REAL/s/123456789712/scratchpad"
+note_in "$BUILT" "The older note."
+row environment "$SID" "$BUILT" >> "$TR"
+row environment "$SID" "$ROOT_REAL/s/123456789712/scratchpad" >> "$TR"
+resume
+check_eq "8 with a newer folder refused, the older one's note is still carried" "The older note." "$(cat "$NOTE" 2>/dev/null)"
+check "8 and the session hears the newer one was refused" "s/123456789712/scratchpad is reached through a link" "$CTX"
+check "8 and which note it got" "copied there from the scratchpad ($BUILT/handoff.md)" "$CTX"
+check "8 Dan hears the refusal" "s/123456789712/scratchpad is reached through a link" "$SYS"
+check "8 and which note was copied in" "$BUILT/handoff.md" "$SYS"
+
+new_session 000000000713
+mkdir -p "$WORK/moved/scratchpad"
+row environment "$SID" "$WORK/moved/scratchpad" >> "$TR"
+row environment "$SID" "$ROOT_REAL/$KEY/0a1b2c3d-1111-2222-3333-000000000798/scratchpad" >> "$TR"
+resume
+check_eq "8 a refused folder holding no handoff.md is not put in front of Dan" "" "$SYS"
+
+owner="$(python3 - "$DIR/lib" "$ROOT_REAL/s/123456789701/scratchpad/handoff.md" 2>&1 <<'PY'
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import session_notes
+target, real = sys.argv[2], os.lstat
+class Theirs:
+    def __init__(self, st):
+        self.st_mode, self.st_uid = st.st_mode, st.st_uid + 1
+print("own:", session_notes.note_fault(target))
+os.lstat = lambda p, **k: Theirs(real(p, **k)) if p == target else real(p, **k)
+print("theirs:", session_notes.note_fault(target))
+PY
+)"
+check "8 this user's own note passes the check" "own: None" "$owner"
+check "8 a note another user owns does not" "theirs: not this user's" "$owner"
+
 owner="$(python3 - "$DIR/lib" "$ROOT_REAL/s/123456789701/scratchpad" 2>&1 <<'PY'
 import os, sys
 sys.dont_write_bytecode = True

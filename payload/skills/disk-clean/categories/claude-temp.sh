@@ -7,6 +7,7 @@ HERE="${BASH_SOURCE[0]%/*}"; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
 ROOT="$DCS_CLAUDE_TMP"
 IDS="$DCS_WORK/ct.ids"; CWDS="$DCS_WORK/ct.cwds"
 OWNERS="$DCS_WORK/ct.owners"; OWNERS_READ=""; OWN_WHY=""
+KEPT="$DCS_STATE/scratchpad-owners"; SCANNING=""
 
 read_map() {
   MAP_WHY=""
@@ -27,20 +28,46 @@ is_uuid() {
 read_owners() {
   [ -z "$OWNERS_READ" ] || return 0
   OWNERS_READ=1
-  local root="$1" projects="$HOME/.claude/projects" rows="$DCS_WORK/ct.rows" err="$DCS_WORK/ct.rows.err" rc
-  : > "$OWNERS"
-  [ -d "$projects" ] || return 0
-  find "$projects" -mindepth 2 -maxdepth 2 -name '*.jsonl' ! -type d -mtime -"$DCS_TRANSCRIPT_DAYS" \
-    -exec sh -c 'LC_ALL=C grep -F -H -- "$0" "$@"; [ $? -le 1 ]' "\"scratchpadDirectory\":\"$root/s/" {} + > "$rows" 2> "$err"; rc=$?
-  if [ -s "$err" ]; then OWN_WHY="the session transcripts could not all be read ($(awk 'NR == 1' "$err"))"; return; fi
-  if [ "$rc" -ne 0 ]; then OWN_WHY="the session transcripts could not all be read (find exited $rc)"; return; fi
-  LC_ALL=C awk -v S="$S" '
-    BEGIN { key = "\"scratchpadDirectory\":\"" }
-    { at = index($0, ".jsonl:"); id = substr($0, 1, at - 1); sub(/.*\//, "", id)
-      rest = substr($0, index($0, key) + length(key))
-      own = index($0, "\"attachment\":{\"type\":\"environment\"") && index($0, "\"sessionId\":\"" id "\"")
-      print substr(rest, 1, index(rest, "\"") - 1) S id S (own ? "own" : "other") }' "$rows" > "$OWNERS" \
-    || OWN_WHY="the session transcripts could not all be read (awk failed)"
+  local root="$1" w="$DCS_WORK/ct" rc
+  local which=( "$HOME/.claude/projects" -mindepth 2 -maxdepth 2 -name '*.jsonl' ! -type d -mtime -"$DCS_TRANSCRIPT_DAYS" )
+  : > "$OWNERS"; : > "$w.was"; : > "$w.rows"
+  [ -d "${which[0]}" ] || return 0
+  if [ -z "$SCANNING" ] && [ -e "$KEPT" ]; then
+    sed '$d' "$KEPT" > "$w.was" 2>/dev/null
+    if [ "$(awk 'END { print }' "$KEPT" 2>/dev/null)" != "end$S$(kept_sum "$w.was")" ] || [ "$(awk 'NR == 1' "$w.was")" != "owners$S$root" ]; then
+      OWN_WHY="what the scan kept of the session transcripts is damaged ($KEPT; a new scan writes it again)"; return
+    fi
+  fi
+  if stat -c '%d:%i' / >/dev/null 2>&1; then
+    find "${which[@]}" -exec stat -c "%n$S%s:%i:%.9Z:%.9Y" {} + > "$w.now" 2> "$w.err"; rc=$?
+  else
+    find "${which[@]}" -exec stat -f "%N$S%z:%i:%Fc:%Fm" {} + > "$w.now" 2> "$w.err"; rc=$?
+  fi
+  owners_read_whole "$rc" || return
+  awk -F "$S" 'FILENAME == ARGV[1] { if ($1 == "t") kept[$2 FS $3]; next } !($0 in kept) { print $1 }' "$w.was" "$w.now" > "$w.todo"
+  if [ -s "$w.todo" ]; then
+    tr '\n' '\000' < "$w.todo" | xargs -0 sh -c 'LC_ALL=C grep -F -H -- "$0" "$@"; [ $? -le 1 ]' "\"scratchpadDirectory\":\"$root/s/" > "$w.rows" 2> "$w.err"; rc=$?
+    owners_read_whole "$rc" || return
+  fi
+  { awk -F "$S" 'FILENAME == ARGV[1] { now[$0]; next } $1 == "t" && ($2 FS $3) in now { same[$2] }
+      $1 == "o" && $2 in same { print $2 FS $3 FS $4 FS $5 }' "$w.now" "$w.was" &&
+    LC_ALL=C awk -v S="$S" '
+      BEGIN { key = "\"scratchpadDirectory\":\"" }
+      { at = index($0, ".jsonl:"); id = substr($0, 1, at - 1); sub(/.*\//, "", id)
+        rest = substr($0, index($0, key) + length(key))
+        own = index($0, "\"attachment\":{\"type\":\"environment\"") && index($0, "\"sessionId\":\"" id "\"")
+        print substr($0, 1, at + 5) S substr(rest, 1, index(rest, "\"") - 1) S id S (own ? "own" : "other") }' "$w.rows"
+  } > "$OWNERS" || { OWN_WHY="the session transcripts could not all be read (awk failed)"; return; }
+  [ -n "$SCANNING" ] || return 0
+  { printf 'owners%s%s\n' "$S" "$root"; sed "s/^/t$S/" "$w.now"; sed "s/^/o$S/" "$OWNERS"; } > "$w.keep" &&
+    { cat "$w.keep" && printf 'end%s%s\n' "$S" "$(kept_sum "$w.keep")"; } > "$KEPT.$$" && mv -f "$KEPT.$$" "$KEPT" && return 0
+  rm -f "$KEPT.$$"
+  dcs_note "What the session transcripts say could not be kept in $KEPT, so each ticked scratchpad folder is slower to remove."
+}
+kept_sum() { shasum "$1" 2>/dev/null | awk 'NF == 2 { print $1; ok = 1 } END { if (!ok) print "no sum for process '"$$"'" }'; }
+owners_read_whole() {
+  if [ -s "$DCS_WORK/ct.err" ]; then OWN_WHY="the session transcripts could not all be read ($(awk 'NR == 1' "$DCS_WORK/ct.err"))"; return 1; fi
+  [ "$1" -eq 0 ] || { OWN_WHY="the session transcripts could not all be read (exit $1)"; return 1; }
 }
 shared_rules() {
   local t="$1" root="$2" u="${1##*/}" d sid tie ended=""
@@ -54,7 +81,7 @@ shared_rules() {
   read_map
   if [ -n "$MAP_WHY" ]; then V="unmeasured: $MAP_WHY"; return; fi
   if [ -n "$OWN_WHY" ]; then V="unmeasured: $OWN_WHY, so whose it is is not known"; return; fi
-  while IFS="$S" read -r d sid tie; do
+  while IFS="$S" read -r _ d sid tie; do
     [ "$d" = "$root/s/$u/scratchpad" ] || continue
     if grep -qxF -- "$sid" "$IDS"; then V="not offerable: a live session ($sid) owns it"; return; fi
     [ "$tie" != own ] || ended=1
@@ -98,7 +125,7 @@ do_scan() {
 }
 
 case "${1:-}" in
-  scan) do_scan ;;
+  scan) SCANNING=1; do_scan ;;
   judge) read_map; temp_rules "${2:-}"; echo "$V" ;;
   size) : > "$DCS_WORK/ct.whole"; [ -d "$ROOT" ] && printf '%s\n' "$ROOT" > "$DCS_WORK/ct.whole"
         dcs_size "$DCS_WORK/ct.whole" "Claude Code's temp folder, $ROOT" ;;

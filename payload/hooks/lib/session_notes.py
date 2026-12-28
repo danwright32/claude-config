@@ -121,6 +121,17 @@ def folder_fault(folder, session):
     return None
 
 
+def note_fault(note):
+    st = os.lstat(note)
+    if stat.S_ISLNK(st.st_mode):
+        return "a link"
+    if not stat.S_ISREG(st.st_mode):
+        return "not a regular file"
+    if st.st_uid != os.getuid():
+        return "not this user's"
+    return None
+
+
 def scratchpad_note(d):
     try:
         folders = named_scratchpads(d)
@@ -132,19 +143,22 @@ def scratchpad_note(d):
         folders = [built] if built else []
     refused = None
     for folder in folders:
+        note = os.path.join(folder, "handoff.md")
         try:
-            fault = folder_fault(folder, d.get("session_id"))
-        except FileNotFoundError:
+            os.lstat(note)
+            why = folder_fault(folder, d.get("session_id"))
+            if why:
+                why = "the scratchpad %s is %s, so the handoff.md there was not copied in" % (folder, why)
+            else:
+                why = note_fault(note)
+                if not why:
+                    return note, refused
+                why = "%s is %s, so it was not copied in" % (note, why)
+        except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError as err:
-            fault = "unreadable (%s)" % (err.strerror or err)
-        if fault:
-            refused = refused or ("the scratchpad %s is %s, so a handoff.md there was not copied in"
-                                  % (folder, fault))
-            continue
-        note = os.path.join(folder, "handoff.md")
-        if os.path.isfile(note):
-            return note, None
+            why = "%s could not be read (%s), so it was not copied in" % (note, err.strerror or err)
+        refused = refused or why
     return None, refused
 
 
@@ -172,8 +186,9 @@ def ensure(d, home=None):
         except FileExistsError:
             pass
         except OSError as err:
-            out["error"] = ("the scratchpad's handoff.md could not be copied in (%s), so it is still only "
-                            "in the scratchpad" % (err.strerror or err))
+            failed = ("the scratchpad's handoff.md could not be copied in (%s), so it is still only "
+                      "in the scratchpad" % (err.strerror or err))
+            out["error"] = "%s, and %s" % (out["error"], failed) if out["error"] else failed
         finally:
             try:
                 os.unlink(tmp)
@@ -211,6 +226,8 @@ def start_notice(d):
     if r["error"]:
         parts.append("But %s." % r["error"])
         system = "Session notes: %s (%s)." % (r["error"], ISSUE)
+        if r["carried"]:
+            system += " An older note, %s, was copied in." % r["carried"]
     return " ".join(parts), system
 
 

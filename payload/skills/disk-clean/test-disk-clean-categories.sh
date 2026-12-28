@@ -513,10 +513,6 @@ rm -f "$LA/browsers.json"
 run_scan --only playwright
 check "playwright: a linked library whose browsers.json cannot be read makes the category unmeasured" "$(has "$(status_of playwright)" "unmeasured: ")"
 
-# ================================================================================================
-# Claude Code temp: <slug>/<uuid> folders no live session owns, nothing in them changed or opened
-# for DCS_UNUSED_DAYS (the floor every kind keeps, #2134)
-# ================================================================================================
 fresh
 uid="$(id -u)"
 CT="$DC_TMPDIR/claude-$uid/-Users-x-Apps-proj"
@@ -606,6 +602,35 @@ chmod 000 "$TRS/$U7.jsonl"
 judge claude-temp "$CTR/s/100000000001"
 check "claude temp judge, s folders: with a transcript that cannot be read, whose it is is unmeasured" "$(has "$JUDGED" "unmeasured: the session transcripts could not all be read")"
 chmod 600 "$TRS/$U7.jsonl"
+KEPT="$STATE/scratchpad-owners"; U8=88888888-8888-4888-8888-888888888888
+run_scan --only claude-temp
+check "claude temp, kept owners: the scan keeps what the transcripts said" "$([ -s "$KEPT" ] && echo ok || echo "missing: $KEPT")"
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp, kept owners: the judge agrees with the scan" "$(eq "$JUDGED" offerable)"
+body="$(sed '$d' "$KEPT" 2>/dev/null | grep -vF "$CTR/s/100000000001/scratchpad")"
+{ printf '%s\n' "$body"; printf 'end%s%s\n' "$S" "$(printf '%s\n' "$body" | shasum | cut -d ' ' -f 1)"; } > "$KEPT"
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp, kept owners: a transcript unchanged since the scan is not read again" "$(has "$JUDGED" "not offerable: no session's transcript names it")"
+printf '\n' >> "$TRS/$U5.jsonl"
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp, kept owners: one changed since is read again, whatever was kept" "$(eq "$JUDGED" offerable)"
+run_scan --only claude-temp
+env_row "$U8" "$CTR/s/100000000001/scratchpad" > "$TRS/$U8.jsonl"
+printf '{"pid":2,"sessionId":"%s","cwd":"/x"}\n' "$U8" > "$H/.claude/sessions/2.json"
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp, kept owners: a live session whose transcript is new since the scan is seen" "$(has "$JUDGED" "not offerable: a live session ($U8)")"
+rm -f "$TRS/$U8.jsonl" "$H/.claude/sessions/2.json"
+mv "$TRS/$U5.jsonl" "$H/set-aside"
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp, kept owners: one gone since the scan ties nothing" "$(has "$JUDGED" "not offerable: no session's transcript names it")"
+mv "$H/set-aside" "$TRS/$U5.jsonl"
+printf 'x' >> "$KEPT"
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp, kept owners: a damaged file is unmeasured, never trusted" "$(has "$JUDGED" "unmeasured: what the scan kept of the session transcripts is damaged")"
+run_scan --only claude-temp
+check "claude temp, kept owners: and the next scan writes it anew" "$(eq "$(state_of "$CTR/s/100000000001")" offerable)"
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp, kept owners: so the judge can answer again" "$(eq "$JUDGED" offerable)"
 rm -f "$H/.claude/sessions/1.json"
 dc_stub ps 'echo "/usr/local/bin/claude"'
 judge claude-temp "$CTR/s/100000000001"
