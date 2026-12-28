@@ -17,7 +17,7 @@ const PLAIN = [
 ].reduce((o, [path, value]) => withPath(o, path as string, value), TWO as Record<string, unknown>)
 const ALERT = { ...PLAIN, whatItIsFor: 'alert or automated message', sentTo: 'our own Slack' }
 const both = (asked: string[], bigger: string[]) => withPath(withPath(PLAIN, 'asked.removes', asked), 'bigger.removes', bigger)
-type Kept = { state: string; picked?: Record<string, unknown> }
+type Kept = { state: string; offer: Record<string, unknown>; picked?: Record<string, unknown> }
 
 const opened = async ($: T$, on: Parameters<typeof treeWorld>[1], file: string | undefined = standing('versions')) => {
   const w = treeWorld($, on)
