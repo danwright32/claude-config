@@ -84,7 +84,8 @@ again, the retry schedule, the runbook) already has a home in the code and the r
   currency sign, a count with commas, a server's address, and an id joined to letters. In code
   (backticks or the error block) a run of digits is an id, so there only a number that starts with
   a plus, or has the 10 digit shape of a US number with or without its leading 1, is refused. An
-  address shown in the open is judged only for a number that starts with a plus.
+  address shown in the open is judged only for a number that starts with a plus or is written in
+  its 3, 3 and 4 digit groups.
 
 ## Examples
 

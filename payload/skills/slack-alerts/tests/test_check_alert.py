@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1086,31 +1087,67 @@ WRITTEN_MASKED = (
     "XXXXXX0147", f"{DOT.strip() * 6}0147", "+1 212 *** 0147", "555-0147",
 )
 NOT_A_PHONE = {
-    "a channel": "The channel <#C0123456789|field-ops> holds the replies.",
-    "a bare channel id": "The channel C0123456789 holds the replies.",
-    "a user id": "The author is U0123456789 today.",
-    "a message id": "The message is p1734567890123456 in that channel.",
-    "a message timestamp": "The message is 1734567890.123456 in that channel.",
-    "a timestamp in seconds": "The run began at 1734567890 by its log.",
-    "a timestamp in milliseconds": "The run began at 1734567890123 by its log.",
-    "a Slack date": "It ran on <!date^1734567890^{date_short}|Dec 18>.",
-    "a date and time": "The run began at 2026-12-28T04:48:47.123456Z by its log.",
-    "a date and time with a space": "The run began at 2026-12-28 04:48 by its log.",
-    "a date and a zone offset": "The log says 04:48:47 +0000 2026-12-28 for it.",
-    "a date with slashes": "The run began 12/28/2026 10:12 by its log.",
-    "two dates": "It covers 2026-12-21/2026-12-28 in all.",
-    "a run named by its time": "The run is 20261228-044847 in the log.",
-    "a dollar amount": "The refund is $2125550147.00 in all.",
-    "a dollar amount with commas": "The refund is $2,125,550,147.00 in all.",
-    "a count with commas": "The table holds 2,125,550,147 rows.",
-    "an address of a server": "The server is 192.168.100.200 today.",
-    "an id joined to letters": "The event is evt_2125550147 in the log.",
-    "an id with letters in it": "The commit is 21255501478ab in the log.",
-    "an id written as code": "The queue row is `1234567890123` today.",
-    "an id in groups written as code": "The queue row is `1234-5678-9012` today.",
-    "a bare id with a long run of digits": "Queue row 8d41c7e2-5550-4147-8612-212555014721 waits.",
-    "numbers kept apart by commas": "Orders 1038, 1042, 1047 and 1051 wait.",
+    "a link": "<https://example.com/orders/2125550147|Open order>",
+    "a channel": "<#C0123456789|field-ops>",
+    "a bare channel id": "C0123456789",
+    "a user": "<@U0123456789>",
+    "a user id": "U0123456789",
+    "a message id": "p1734567890123456",
+    "a message timestamp": "1734567890.123456",
+    "a timestamp in seconds": "1734567890",
+    "a timestamp in milliseconds": "1734567890123",
+    "a Slack date": "<!date^1734567890^{date_short}|Dec 18>",
+    "a date": "2026-12-28",
+    "a date and time": "2026-12-28T04:48:47.123456Z",
+    "a date and time with nine decimals": "2026-12-28 04:48:47.123456789",
+    "a date and time with a comma": "2026-12-28 04:48:47,123",
+    "a date and time in seconds": "2026-12-28 04:48:47",
+    "a date and time with a space": "2026-12-28 04:48",
+    "a date and a zone offset": "04:48:47 +0000 2026-12-28",
+    "a date with slashes": "12/28/2026 10:12",
+    "two dates": "2026-12-21/2026-12-28",
+    "a run named by its time": "20261228-044847",
+    "a small dollar amount": "$40",
+    "a dollar amount with cents": "$40.00",
+    "a dollar amount": "$2125550147.00",
+    "a dollar amount with commas": "$2,125,550,147.00",
+    "a count with commas": "2,125,550,147",
+    "an address of a server": "192.168.100.200",
+    "an id joined to letters": "evt_2125550147",
+    "an id with letters in it": "21255501478ab",
+    "an id written as code": "`1234567890123`",
+    "an id in groups written as code": "`1234-5678-9012`",
+    "a bare id with a long run of digits": "8d41c7e2-5550-4147-8612-212555014721",
+    "numbers kept apart by commas": "1038, 1042, 1047",
 }
+IN_AN_ANSWER = {
+    "a long id": '{"id":1234567890123}',
+    "a timestamp in an answer": '{"ts":1734567890}',
+    "a date and time in an answer": '{"at":"2026-12-28T04:48:47.123456Z"}',
+    "a decimal": '{"ratio":0.2125550147}',
+    "an id inside letters": '{"trace":"AbC2125550147xYz"}',
+    "an id of eleven digits": '{"cents":21255501470}',
+    "a table": "Week  Sent  Read\n2126  5551  0147",
+    "an address in the open": "https://example.com/runs/2125550147",
+    "an address with a query": "https://example.com:8080/runs?id=2125550147&page=2#top",
+}
+ALLOWED = {**NOT_A_PHONE, **IN_AN_ANSWER}
+SEPARATORS = {
+    "a space": " ", "a comma": ",", "a comma and a space": ", ", "a semicolon": ";", "a colon": ":", "a slash": "/",
+    "a tab": "\t", "a pipe": "|", "quote comma quote": '","', "a newline": "\n", "an equals sign": "=", "an ampersand": "&",
+}
+NUMBERS = {"with a plus": "+19175550123", "bare": "9175550123", "dashed": "917-555-0123"}
+CANNOT_BE_TOLD_APART = {
+    ("an address in the open", "a slash", "bare"),
+    ("an address with a query", "a slash", "bare"),
+}
+
+
+def places_shown(row):
+    yield alert(LEAD, f"The log holds {row} today.")
+    yield alert(LEAD, FENCE + row + FENCE)
+    if "\n" not in row:
+        yield alert(f"*Texting {row} notice*")
 
 
 REPEATED = "<https://example.com/c/{}|Open caller>"
@@ -1171,16 +1208,51 @@ class PhoneNumbers(unittest.TestCase):
                 self.assertTrue(phone_failure(alert(LEAD, FENCE + answer + FENCE)))
 
     def test_long_numbers_in_the_other_systems_answer_that_are_no_phone_number_pass(self):
-        for answer in ('{"id":1234567890123}', '{"ts":1734567890}', '{"at":"2026-12-28T04:48:47.123456Z"}',
-                       '{"ratio":0.2125550147}', '{"trace":"AbC2125550147xYz"}', '{"cents":21255501470}',
-                       "Week  Sent  Read\n2126  5551  0147", "https://example.com/runs/2125550147"):
-            with self.subTest(answer=answer):
+        for what, answer in ALLOWED.items():
+            with self.subTest(what=what):
                 self.assertEqual(phone_failure(alert(LEAD, FENCE + answer + FENCE)), "")
 
     def test_what_alerts_print_that_is_no_phone_number_passes(self):
-        for what, sentence in NOT_A_PHONE.items():
+        for what, thing in NOT_A_PHONE.items():
             with self.subTest(what=what):
-                self.assertEqual(phone_failure(alert(LEAD, sentence)), "")
+                self.assertEqual(phone_failure(alert(LEAD, f"The log holds {thing} today.")), "")
+                self.assertEqual(phone_failure(alert(LEAD, f"The log holds {thing}.")), "")
+
+    def test_nothing_allowed_takes_the_number_beside_it_along(self):
+        passed, printed = set(), []
+        for what, thing in ALLOWED.items():
+            for between, separator in SEPARATORS.items():
+                for form, number in NUMBERS.items():
+                    for row in (thing + separator + number, number + separator + thing):
+                        for text in places_shown(row):
+                            said = dict(check_alert.check(text, "alert"))
+                            if "phone-number" not in said:
+                                passed.add((what, between, form))
+                            if any("9175550123" in re.sub(r"\D", "", words) for words in said.values()):
+                                printed.append(row)
+        self.assertEqual(sorted(passed ^ CANNOT_BE_TOLD_APART), [])
+        self.assertEqual(printed, [])
+
+    def test_a_long_message_of_any_allowed_thing_is_read_in_under_a_second(self):
+        for what, thing in ALLOWED.items():
+            for joined in (thing + " ", thing + ",", thing):
+                text = (joined * (40000 // len(joined) + 1))[:40000]
+                for message in (alert(LEAD, text), alert(LEAD, FENCE + text + FENCE), alert(f"*{text}*")):
+                    with self.subTest(what=what, joined=joined[-1:], start=message[:4]):
+                        started = time.process_time()
+                        check_alert.check(message, "alert")
+                        self.assertLess(time.process_time() - started, 1)
+
+    def test_an_amount_or_a_time_stops_where_a_number_begins(self):
+        for row in ("$40,917-555-0123", "$917-555-0123", "2026-12-28 04:48:47,917-555-0123", "2026-12-28 04:48:47.9175550123",
+                    "(https://example.com/x)(917) 555-0123", "917-555-0123x12 40", "2026-12-28 9175550123",
+                    "https://example.com/x:917 555 0123", "https://example.com/x/917 555 0123", "C0123456789_917-555-0123",
+                    "C0123456789*9175550123", "2026-12-28 04:48:47,123*917 555 0123", "19175550123*04:48:47 +0000"):
+            for text in places_shown(row):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+                    said = " ".join(words for _, words in check_alert.check(text, "alert"))
+                    self.assertNotIn("9175550123", re.sub(r"\D", "", said))
 
     def test_a_links_address_passes(self):
         for link in ("<https://example.com/orders/2125550147|Open order>", "<https://example.com/c?q=1212-555-0147|Open order>"):

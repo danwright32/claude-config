@@ -155,31 +155,41 @@ CODE_PART = re.compile(r"(```.*?```|`[^`\n]+`)", re.S)
 UNSEEN = re.compile(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
 ESCAPED_PLUS = re.compile(r"%2b|\\u002b|&#43;", re.I)
 ESCAPED_SPACE = re.compile(r"\\[nrt]|%20")
-HIDDEN_ADDRESS = re.compile(r"<https?://[^|>\s]+\|")
-SHOWN_ADDRESS = re.compile(r"https?://[^\s>|]+")
+HIDDEN_ADDRESS = re.compile(r"<https?://[^|>\s\"`{}\\]+\|")
+ADDRESS_TEXT = r"[^\s<>|\"'`,;:{}\[\]()\\?&=#]"
+ADDRESS_HOST = r"[A-Za-z0-9.\-]+(?::\d{1,5}(?!\d))?"
+ADDRESS_ANSWER = r"[A-Za-z_]" + ADDRESS_TEXT + r"*(?:=" + ADDRESS_TEXT + r"*)?"
+SHOWN_ADDRESS = re.compile(
+    r"https?://" + ADDRESS_HOST + r"(?:/" + ADDRESS_TEXT + r"*)?"
+    r"(?:\?" + ADDRESS_ANSWER + r"(?:&" + ADDRESS_ANSWER + r")*)?(?:#" + ADDRESS_TEXT + r"*)?"
+)
 SLACK_REFERENCE = re.compile(
     r"<(?:(?:@[UW][A-Z0-9]+|#[CDG][A-Z0-9]+|!here|!channel|!everyone|!subteam\^[A-Z0-9]+)(?=[|>])|!date\^\d+(?=\^))"
 )
-SINGLE_STAR = re.compile(r"(?<!\*)\*(?!\*)")
 DIGIT_GAP = r"(?:(?:[^\S\n]?[./()\-\u2010-\u2015\u2212]){1,3}[^\S\n]?|[^\S\n])"
 MORE_DIGITS = r"\d(?:" + DIGIT_GAP + r"?\d){" + str(FULL_NUMBER_DIGITS - 1) + ",}"
 PLUS_NUMBER = re.compile(r"(?<!\w)\+[^\S\n]?\(?" + MORE_DIGITS)
 LONG_NUMBER = re.compile(r"(?<!\d)" + MORE_DIGITS)
-AREA_NUMBER = re.compile(
-    r"(?<!\w)(?<!\d\.)(?:1" + DIGIT_GAP + r"?)?\(?[2-9]\d\d" + DIGIT_GAP + r"?[2-9]\d\d"
-    + DIGIT_GAP + r"?\d{4}(?!\w|\.(?!0\b)\d)"
+US_SHAPE = r"\(?[2-9]\d\d" + DIGIT_GAP + r"?[2-9]\d\d" + DIGIT_GAP + r"?\d{4}"
+AREA_NUMBER = re.compile(r"(?<!\w)(?<!\d\.)(?:1" + DIGIT_GAP + r"?)?" + US_SHAPE + r"(?!\w|\.(?!0\b)\d)")
+SPLIT_NUMBER = re.compile(
+    r"(?<!\d)[2-9]\d\d(?:\)[^\S\n]?|[^\S\n]|[.\-\u2010-\u2015])[2-9]\d\d(?:[^\S\n]|[.\-\u2010-\u2015])\d{4}(?!\d)"
 )
-EXTENSION = re.compile(r"(?<=\d{4})(?:x|ext)\.? ?\d{1,6}(?!\w)", re.I)
+BEFORE_EXTENSION = re.compile(r"(?<=\d{4})(?=(?:x|ext)\.? ?\d{1,6}(?!\w))", re.I)
 YEAR_DIGITS, MONTH_DIGITS, DAY_DIGITS = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12]\d|3[01])"
-DAY_TIME = r"(?:[T ]\d\d:?\d\d(?::?\d\d(?:[.,]\d+)?)?)?"
+FRACTION = r"(?:[.,](?!" + US_SHAPE + r"(?!\d))\d{1,9}(?!\d))?"
+DAY_TIME = r"(?:(?:T\d\d:?\d\d| \d\d:\d\d)(?::?\d\d(?!\d)" + FRACTION + r")?)?"
 MOMENT = re.compile(
     r"(?<![\d+])(?:" + YEAR_DIGITS + "([-/])" + MONTH_DIGITS + r"\1" + DAY_DIGITS + DAY_TIME
     + r"|[0-3]?\d/[0-3]?\d/" + YEAR_DIGITS + DAY_TIME
     + "|" + YEAR_DIGITS + MONTH_DIGITS + DAY_DIGITS + r"-?[0-2]\d[0-5]\d[0-5]\d"
     + r"|(?<!\d[ .\-])1[6-9]\d{8}(?:\.\d{1,6}|\d{3}|\d{6})?(?![ .\-]?\d))(?!\d)"
 )
-MONEY = re.compile(r"[$\u20ac\u00a3\u00a5]\s?\d[\d,.]*")
-SERVER_ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+MONEY = re.compile(
+    r"[$\u20ac\u00a3\u00a5][^\S\n]?(?:\d{1,3}(?:,(?!" + US_SHAPE + r"(?!\d))\d{3}(?!\d))+|\d+)(?:\.\d{1,2}(?!\d))?"
+)
+OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|\d?\d)"
+SERVER_ADDRESS = re.compile(r"(?<![\d.])(?:" + OCTET + r"\.){3}" + OCTET + r"(?!\d|\.\d)")
 QUOTED_NUMBER = re.compile(
     MOMENT.pattern + "|" + SERVER_ADDRESS.pattern + "|(?i:" + RAW_ID.pattern + r")|(?P<number>(?:\+ ?)?\(?" + MORE_DIGITS + ")"
 )
@@ -204,7 +214,7 @@ def unescaped(text):
 
 
 def on_one_line(text):
-    return re.sub(r"[^\S\n]+", " ", SINGLE_STAR.sub("", text))
+    return re.sub(r"[^\S\n]+", " ", text)
 
 
 def digits_of(text):
@@ -217,10 +227,10 @@ def without_quoted_number(match):
     return f"(number ending {digits_of(match.group('number'))[-LAST_DIGITS_SHOWN:]})"
 
 
-def masked(said):
+def masked(said, number=""):
     readable = on_one_line(unescaped(said))
     hidden = QUOTED_NUMBER.sub(without_quoted_number, readable)
-    if full_number(hidden):
+    if full_number(hidden) or (number and number in digits_of(hidden)):
         return re.sub(r"\d", "*", hidden)
     return said if hidden == readable else hidden
 
@@ -231,8 +241,8 @@ def full_number(text):
         in_code = at % 2 == 1
         if not in_code:
             part = on_one_line(part)
-        part = MOMENT.sub(";", EXTENSION.sub("", RAW_ID.sub(";", part)))
-        found = PLUS_NUMBER.search(part)
+        part = MOMENT.sub(";", BEFORE_EXTENSION.sub(";", RAW_ID.sub(";", part)))
+        found = PLUS_NUMBER.search(part) or SPLIT_NUMBER.search(part)
         if not found:
             part = MONEY.sub(";", SHOWN_ADDRESS.sub(";", part))
             prose = SERVER_ADDRESS.sub(";", re.sub(r"\w+", without_id, part))
@@ -538,7 +548,7 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
             break
 
     # An exemption the record holds for this alert lifts that one rule and no other.
-    return [(rule, masked(found[rule])) for rule in RULES if rule in found and "exempt " + rule not in allowances]
+    return [(rule, masked(found[rule], number)) for rule in RULES if rule in found and "exempt " + rule not in allowances]
 
 
 def main(argv=None):
