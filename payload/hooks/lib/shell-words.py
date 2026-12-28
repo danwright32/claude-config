@@ -43,20 +43,7 @@ hook that slow is killed and the command goes unscreened.
       filter's output); see read(), read_crudely(), command_rest(), gh_path(), git_path(),
       rtk_field() and wrapped().
   shell-words.py read-lists <first record> <reading> bytes|characters   stdin: a whole command
-      the read reading a list to a field in place of a record to a command, so the shell keeps it
-      with one step for each field (claude-config#5714). It is blocks joined by 0x1c, each its
-      pieces joined by 0x1e, and every block but the first ends with the piece `end`:
-      `lists`, how many records, how many of them stand alone and are not the whole command, and
-      how many pieces the two indexes hold; then ten blocks, one for each field of read but the
-      fifth, each the field of every record and after them of those alone commands; then a block
-      of those alone commands' places, a 0 for each, a 1 for each, and the indexes; then `end`.
-      The indexes are records and readings by twice a text's length (one more for a record), a
-      piece of that and a piece of the places of the texts that long, where a list too long for
-      one length is given by the length and the number lib/push-scope.sh ps__key works out, lowest
-      number first. The first record's place and the reading's own are what the caller gives, and
-      a length is counted as it says. A reading a list cannot hold (a field with a 0x00, 0x01,
-      0x1c, 0x1e or 0x7f, or an input that is not the text it decodes to) is `records` 0x1e,
-      then what read prints, then `end`. Exits as read, and 64 for a number it cannot read.
+      the read reading, a list to a field in place of a record to a command (claude-config#5714).
   shell-words.py read-each <how many>   stdin: that many whole commands, each ended by 0x1e
       each command's read reading, in one python start. Printed first, ended by 0x1e, is one word
       for each command, a space between: x where its reading raised, else "<exit code>:<pieces>",
