@@ -36,6 +36,25 @@ MENTION = "<@U012ABCDEF>"
 # The default mention on an urgent alert and its reminder (Dan, 2026-11-17: "@here").
 HERE_MENTION = "<!here>"
 
+LEAD = "*Pull request 641 has a check stuck on pending*"
+CAUSE = "A CI re-run finished without reporting its result."
+EXPLAINED = (
+    "The export volume filled up while the copy step was still running.",
+    "Nobody was told, because the notice goes out only after the last step.",
+    "The next run starts from the copy step once the volume has room again.",
+)
+SHORT_LIST = (
+    "Invoice 1042, 9:30 AM ET, Nov 13: Ridgeway Dental and Acme Holdings Inc.",
+    "Maya Ortiz for 9:00 AM to 5:00 PM ET, Nov 14",
+    "Dr. J. P. de la Cruz, St. Mary's Clinic: none of its 12 advisors is free",
+    "priya.nolan@example.com, 1:45 PM ET, Nov 16: the invite was deleted",
+    "Introductory call with the new...",
+)
+LINKED_NAMES = tuple(
+    f"<https://example.com/pulls/{n}|Stop the nightly export from running twice when the copy step is slow>, merged"
+    for n in range(641, 645)
+)
+
 # name: (kind, urgent, the message)
 GOOD = {
     "a plain alert": ("alert", False, "\n".join([
@@ -163,14 +182,18 @@ GOOD = {
         "*1 time off request was approved but its bookings were not moved*",
         "<https://example.com/time-off?request=501|Open Maya Ortiz's request for 9:00 AM to 5:00 PM ET, Nov 7>",
     ])),
+    "a sentence on its own bullet within the limit": ("alert", False, "\n".join([LEAD, DOT + CAUSE, LINK])),
+    "a sentence on its own hyphen line within the limit": ("alert", False, "\n".join([LEAD, "- " + CAUSE, LINK])),
+    "a bullet list of short labels past 200 characters": ("alert", False, "\n".join([LEAD, *(DOT + label for label in SHORT_LIST), "and 3 more", LINK])),
+    "a hyphen list of short labels past 200 characters": ("alert", False, "\n".join([LEAD, *("- " + label for label in SHORT_LIST), "and 3 more", LINK])),
+    "a list of long linked names": ("digest", False, "\n".join([LEAD, *(DOT + name for name in LINKED_NAMES)])),
+    "label lines that each hold an id": ("alert", False, "\n".join([LEAD, *(f"{DOT}Queue row for the nightly warehouse export: {n}" for n in range(4817, 4822)), LINK])),
 }
 
 
 def alert(*lines, link=LINK):
     return "\n".join(list(lines) + ([link] if link else []))
 
-
-LEAD = "*Pull request 641 has a check stuck on pending*"
 STILL = MENTION + " *Still open after 2 hours: 6 offered times have no free advisor*"
 TOO_LONG = "A CI re-run finished without reporting its result and " + "the pull request behind it now shows a pending check " * 3 + "today."
 
@@ -183,6 +206,10 @@ BAD = [
     ("an emoji character", "alert", False, (), alert(SIREN + " " + LEAD), "emoji"),
     ("an emoji shortcode", "alert", False, (), alert(":rotating_light: " + LEAD), "emoji"),
     ("wording over 200 characters", "alert", False, (), alert(LEAD, TOO_LONG), "wording-length"),
+    ("three bullet sentences over 200 characters", "alert", False, (), alert(LEAD, *(DOT + said for said in EXPLAINED)), "wording-length"),
+    ("three hyphen sentences over 200 characters", "alert", False, (), alert(LEAD, *("- " + said for said in EXPLAINED)), "wording-length"),
+    ("bullet sentences with no full stop over 200 characters", "alert", False, (), alert(LEAD, *(DOT + said.rstrip(".") for said in EXPLAINED)), "wording-length"),
+    ("bullet sentences after a label over 200 characters", "alert", False, (), alert(LEAD, *(f"{DOT}Step {n}: {said}" for n, said in enumerate(EXPLAINED, 1))), "wording-length"),
     ("two sentences under the first line", "alert", False, (), alert(LEAD, "A CI re-run finished without reporting its result. The run was started by hand."), "sentences"),
     ("a sentence under a reminder", "reminder", True, (), alert(STILL, "The same four advisors are affected."), "sentences"),
     ("an error block over 500 characters", "alert", False, (), alert(LEAD, FENCE + "x" * 501 + FENCE), "error-block"),
@@ -315,6 +342,43 @@ class Coverage(unittest.TestCase):
         self.assertIn("200", said)
         self.assertTrue(any(ch.isdigit() for ch in said.replace("200", "")), said)
 
+    def test_the_length_failure_counts_what_the_reader_sees_and_says_bullet_sentences_count(self):
+        for mark in (DOT, "- "):
+            with self.subTest(mark=mark):
+                text = alert(LEAD, *(mark + said for said in EXPLAINED), DOT + "Queue row: 4817")
+                said = dict(check_alert.check(text, "alert")).get("wording-length", "")
+                seen = len(" ".join([LEAD.strip("*"), *EXPLAINED]))
+                self.assertIn(f"the wording is {seen} characters", said)
+                self.assertIn("bullet sentences count", said)
+
+    def test_a_bullet_sentence_is_held_to_the_limit_to_the_character(self):
+        room = check_alert.WORDING_LIMIT - len(LEAD.strip("*")) - 1
+        for spare, rules in ((0, []), (1, ["wording-length"])):
+            with self.subTest(over_by=spare):
+                sentence = "It stopped at " + "x" * (room + spare - len("It stopped at .")) + "."
+                self.assertEqual(rules_failed(alert(LEAD, DOT + sentence), "alert"), rules)
+
+    def test_which_list_lines_hold_a_sentence(self):
+        for line, holds in (
+            ("Nobody answered.", True),
+            ("Is anyone free?", True),
+            ('Order 1038: "The parcel arrived damaged."', True),
+            (f"Order 1038: {chr(0x201C)}The parcel arrived damaged.{chr(0x201D)}", True),
+            ("The disk was full. Retry by hand", True),
+            ("<https://example.com/b/1|Booking 1041> was never sent.", True),
+            ("The nightly export stopped at the copy step", True),
+            ("The nightly export stopped at the step", False),
+            ("Acme Holdings Inc.", False),
+            ("Sam W.", False),
+            ("Dr. Lee, Room 4", False),
+            ("Introductory call with...", False),
+            ("Queue row: 8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3", False),
+            *((label, False) for label in SHORT_LIST + LINKED_NAMES),
+        ):
+            for mark in (DOT, "- "):
+                with self.subTest(line=mark + line):
+                    self.assertEqual(check_alert.holds_sentence(mark + line), holds)
+
     def test_the_urgent_mention_failure_names_here_as_the_default(self):
         # Dan, 2026-11-17, asked who an urgent alert mentions: "@here". The failure says so, so the
         # fix it prompts is the default rather than a hunt for one person.
@@ -345,6 +409,11 @@ class CommandLine(unittest.TestCase):
         done = run(["--kind", "alert"], GOOD["a plain alert"][2])
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("of 200", done.stdout)
+
+    def test_the_wording_it_reports_on_a_pass_counts_a_bullet_sentence_and_not_a_label(self):
+        done = run(["--kind", "alert"], alert(LEAD, DOT + CAUSE, "- Queue row: 4817"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.strip(), f"OK: wording {len(LEAD.strip('*') + ' ' + CAUSE)} of 200 characters")
 
     def test_exits_1_and_names_the_rule_on_a_failure(self):
         done = run(["--kind", "alert"], alert("*Deploy alert*"))
@@ -902,6 +971,12 @@ class TheSkill(unittest.TestCase):
         self.assertIn(f"{check_alert.WORDING_LIMIT} characters", self.skill)
         self.assertIn(f"{check_alert.ERROR_LIMIT} characters", self.skill)
         self.assertIn(f"{check_alert.LIST_LIMIT} lines", self.skill)
+
+    def test_it_says_which_list_lines_count_toward_the_wording(self):
+        flat = " ".join(self.skill.split())
+        for words in ("a list line counts with them when it holds a sentence",
+                      f"{check_alert.RUN_ON_WORDS} or more words with no comma or colon"):
+            self.assertTrue(words in flat, f'the skill does not say "{words}"')
 
     def test_it_holds_no_long_dash(self):
         self.assertNotIn(SHORT_DASH, self.skill)
