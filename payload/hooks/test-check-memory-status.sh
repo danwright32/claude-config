@@ -486,7 +486,7 @@ run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR"
 check "#4024 nor is a word glued to the front of a link, once the link is taken out" "$([ -z "$CALLS" ] && [ "$RC" -eq 0 ] && echo ok || echo "rc $RC, calls: $CALLS")"
 d="$(mem gluedbare "- pending: #4open")"
 run "$d" ""
-check "#4024 a bare number with a word glued to it names no issue, so its line is not counted as skipped" "$(lacks "$OUT" 'skipped 1 line')"
+check "#4024 a bare number with a word glued to it names no issue, so its line is not counted as skipped" "$([ "$RC" -eq 0 ] && has "$OUT" 'nothing to check' || echo "rc $RC, out: $OUT")"
 d="$(mem gluedpunct "- https://github.com/fixture-org/glued/pull/4, open; (fixture-org/glued#5)")"
 run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR
 repos/fixture-org/glued/issues/5|0|$MERGED_PR"
@@ -495,11 +495,23 @@ check-memory-status: MEMORY.md line 1 names 2 references and holds "open"; GitHu
 d="$(mem gluedamp "- https://github.com/fixture-org/glued/pull/4&tab still open")"
 run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR"
 check "#4024 a link followed by an ampersand is taken out once, and its line is read" "$(has "$OUT" 'names fixture-org/glued#4 and holds "still open"')"
-d="$(mem crlfendlf "- fixture-org/crlf#4open then fixture-org/crlf#4")"
+d="$(mem gluedem "- __https://github.com/fixture-org/glued/pull/4__ still open
+- pending _https://github.com/fixture-org/glued/pull/5_")"
+run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR
+repos/fixture-org/glued/issues/5|0|$MERGED_PR"
+check "#4024 a link in emphasis is read, and what follows the emphasis with it" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/glued#4 and holds "still open"; GitHub reports it merged.')"
+check "#4024 and so is one whose emphasis ends the line" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/glued#5 and holds "pending"; GitHub reports it merged.')"
+d="$(mem gluedbareem "- __#4__ still open
+- pending: __PR #40__
+- #4open
+- pending: #7_x")"
+run "$d" ""
+check "#4024 a bare number in emphasis is counted as skipped, and one with a word glued to it is not" "$(has "$OUT" '(MEMORY.md lines 1, 2)')"
+d="$(mem crlfendlf "- pending fixture-org/crlf#4open then fixture-org/crlf#4")"
 run "$d" "repos/fixture-org/crlf/issues/4|0|$MERGED_PR"
 endlf_out="$OUT"; endlf_rc="$RC"; endlf_calls="$CALLS"
-check "#4024 a line whose only status word is glued to a number, with that reference at its end, is looked up nowhere with LF endings" "$([ -z "$CALLS" ] && [ "$RC" -eq 0 ] && echo ok || echo "rc $RC, calls: $CALLS")"
-d="$(mem crlfendcrlf "- fixture-org/crlf#4open then fixture-org/crlf#4${CR}")"
+check "a reference at the end of a line is looked up with LF endings" "$([ "$CALLS" = "repos/fixture-org/crlf/issues/4" ] && [ "$RC" -eq 1 ] && echo ok || echo "rc $RC, calls: $CALLS")"
+d="$(mem crlfendcrlf "- pending fixture-org/crlf#4open then fixture-org/crlf#4${CR}")"
 run "$d" "repos/fixture-org/crlf/issues/4|0|$MERGED_PR"
 check "and with a CRLF ending it makes the same calls" "$([ "$CALLS" = "$endlf_calls" ] && echo ok || echo "calls: $CALLS against $endlf_calls")"
 check "and prints the same output" "$([ "$OUT" = "$endlf_out" ] && echo ok || echo "out: $OUT against $endlf_out")"

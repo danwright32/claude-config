@@ -308,12 +308,16 @@ if [ "$(uname -s)" != Darwin ]; then
   echo "SUITE-PART-UNMEASURED whether a reader is let go wherever the keeper's close lands in its waking (#5909), because the rounds read a process's state the macOS way"
 else
   mkdir -p "$WORKDIR/rounds"
+  fifo_gate_make --unheld "$WORKDIR/u.read"
   out="$(env -u FIFO_GATE_LOG python3 -I -B -c 'import ctypes, os, runpy, select, signal, struct, sys, time
 libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
-make_pipe = getattr(os, "mkf" + "ifo")
 keeper = runpy.run_path(sys.argv[1])
 keep = keeper["keep"]
-folder, ceiling, rounds = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+folder, ceiling, rounds, made = sys.argv[2], int(sys.argv[3]) // 2, int(sys.argv[4]), sys.argv[5]
+unwaited = "the reader never waited in its open"
+base = os.path.join(folder, "base")
+os.link(made, base)
+ident = keeper["identity"](base)
 keep.__globals__["TICK"] = 0.001
 hold_back = [0.0]
 close, unlink = os.close, os.unlink
@@ -333,42 +337,138 @@ def waits(pid):
         return False
     return struct.unpack_from("i", info, 24)[0] == 3
 
-for i in range(rounds):
-    pipe, link = os.path.join(folder, "p%d" % i), os.path.join(folder, "k1-%08x.0" % i)
-    make_pipe(pipe)
-    os.link(pipe, link)
-    heard, says = os.pipe()
-    reader = os.fork()
-    if reader == 0:
+def read_to_the_end(pipe, heard, says):
+    try:
+        signal.alarm(4 * ceiling)
+        close(heard)
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        os.write(says, b"r")
         fd = os.open(pipe, os.O_RDONLY)
         while os.read(fd, 64):
             pass
-        close(fd)
-        os.write(says, b"end")
+        os.write(says, b"e")
+    finally:
         os._exit(0)
-    close(says)
-    until = time.monotonic() + ceiling
-    while not waits(reader) and time.monotonic() < until:
-        time.sleep(0)
-    hold_back[0] = (i % 120) * 0.5e-6
-    removed = []
-    os.close, os.unlink = late_close, removed.append
-    keep([[pipe, keeper["identity"](pipe), None, link]], "unheld", 0, os.getpid(), None)
-    os.close, os.unlink = close, unlink
-    for name in removed:
-        unlink(name)
-    ended = select.select([heard], [], [], ceiling)[0]
-    if not ended:
-        os.kill(reader, signal.SIGKILL)
-    os.waitpid(reader, 0)
-    close(heard)
-    if not ended or os.path.exists(link) or os.path.exists(pipe):
-        print("round %d: %s" % (i, "a name is left" if ended else "the reader was still waiting %d s after the keeper let go" % ceiling))
+
+def said(heard):
+    return os.read(heard, 1) if select.select([heard], [], [], ceiling)[0] else b""
+
+def one_round(i):
+    pipe, link = os.path.join(folder, "p%d" % i), os.path.join(folder, "k1-%08x.0" % i)
+    os.link(base, pipe)
+    os.link(base, link)
+    heard, says = os.pipe()
+    reader = os.fork()
+    if reader == 0:
+        read_to_the_end(pipe, heard, says)
+    try:
+        close(says)
+        until = time.monotonic() + ceiling
+        waited = said(heard) == b"r" and waits(reader)
+        while not waited and time.monotonic() < until and not select.select([heard], [], [], 0)[0]:
+            waited = waits(reader)
+        if not waited:
+            return unwaited
+        hold_back[0] = (i % 120) * 0.5e-6
+        removed = []
+        os.close, os.unlink = late_close, removed.append
+        try:
+            keep([[pipe, ident, None, link]], "unheld", 0, os.getpid(), None)
+        finally:
+            os.close, os.unlink = close, unlink
+        if sorted(set(removed)) != sorted([pipe, link]):
+            return "the names removed were %s" % removed
+        for name in set(removed):
+            unlink(name)
+        if said(heard) != b"e":
+            return "the reader was still waiting %d s after the keeper let go" % ceiling
+    finally:
+        try:
+            os.kill(reader, signal.SIGKILL)
+        except OSError:
+            pass
+        os.waitpid(reader, 0)
+        close(heard)
+
+for i in range(rounds):
+    wrong = one_round(i)
+    if wrong:
+        print("unmeasured" if wrong == unwaited and not os.path.exists(made) else "round %d: %s" % (i, wrong))
         break
 else:
-    print("every reader ended")' "$DIR/lib/fifo-gate-keeper.py" "$WORKDIR/rounds" "$HANG_S" 3000 2>&1)"
-  check_eq "#5909 a reader waiting in its open is let go wherever in its waking the keeper's close lands" "every reader ended" "$out"
+    print("every reader ended")' \
+    "$DIR/lib/fifo-gate-keeper.py" "$WORKDIR/rounds" "$HANG_S" 3000 "$WORKDIR/u.read" 2>&1)"
+  if [ "$out" = unmeasured ]; then
+    echo "SUITE-PART-UNMEASURED whether a reader is let go wherever the keeper's close lands in its waking (#5909), because the rounds outlasted the limit of the pipe they share"
+  else
+    check_eq "#5909 a reader waiting in its open is let go wherever in its waking the keeper's close lands" "every reader ended" "$out"
+  fi
+  rm -f "$WORKDIR/u.read"
 fi
+FIFO_GATE_FAILED=""
+mkdir -p "$WORKDIR/lingers"
+fifo_gate_make --unheld "$WORKDIR/u.read" "$WORKDIR/u.write"
+lingering(){
+  env -u FIFO_GATE_LOG python3 -I -B -c 'import os, runpy, sys
+keeper = runpy.run_path(sys.argv[1])
+folder, case = os.path.join(sys.argv[2], sys.argv[5]), sys.argv[5]
+os.mkdir(folder)
+first, second = os.path.join(folder, "first"), os.path.join(folder, "second")
+os.link(sys.argv[3], first)
+os.link(sys.argv[4], second)
+lingers = os.open(first, os.O_RDONLY | os.O_NONBLOCK)
+identity, opened, real_open, real_unlink = keeper["identity"], [], os.open, os.unlink
+
+class Clock:
+    now = 1000.0
+    at_sleep = None
+    def time(self):
+        return self.now
+    monotonic = time
+    def sleep(self, seconds):
+        self.now += seconds
+        if self.at_sleep:
+            self.at_sleep, act = None, self.at_sleep
+            act()
+
+clock = Clock()
+keeper["keep"].__globals__["time"] = clock
+if case == "sweep":
+    left = os.path.join(folder, "left")
+    os.mkdir(left)
+    with open(os.path.join(left, "k1-00000000.lock"), "wb") as fh:
+        fh.write(keeper["record_bytes"](os.getpid(), 1, [first + ".gone", first + ".gone.too"], None))
+    for name in ("k1-00000000.0", "k1-00000000.1"):
+        os.link(first, os.path.join(left, name))
+    clock.now = began = 1100.0
+    keeper["sweep"](left)
+    print("%s, %s" % ("under 2 s" if clock.now - began < 2 else "%d s" % (clock.now - began), os.listdir(left) or "nothing left"))
+elif case == "remade":
+    remade = identity(second)
+    def swap():
+        real_unlink(first)
+        os.link(second, first)
+        os.open = lambda path, *rest: opened.append(path) or real_open(path, *rest)
+    clock.at_sleep = swap
+    keeper["keep"]([[first, identity(first), None, None]], "unheld", 0, os.getpid(), None)
+    print("%s, %s" % ("never opened" if first not in opened else "opened %d times" % opened.count(first),
+                      "still there" if identity(first) == remade else "removed"))
+else:
+    removed = []
+    def unlink(path):
+        removed.append(os.path.basename(path))
+        real_unlink(path)
+    os.unlink = unlink
+    keeper["keep"]([[path, identity(path), None, None] for path in (first, second)], "unheld", 0, os.getpid(), None)
+    print(" then ".join(removed))' \
+    "$DIR/lib/fifo-gate-keeper.py" "$WORKDIR/lingers" "$WORKDIR/u.read" "$WORKDIR/u.write" "$1" 2>&1
+}
+check_eq "#5909 a make waits under 2 s in all for readers that linger at a killed keeper's pipes" "under 2 s, nothing left" "$(lingering sweep)"
+check_eq "#5909 a pipe made again at a path the keeper still looks at is never opened or removed by it" "never opened, still there" "$(lingering remade)"
+check_eq "#5909 a reader lingering at one pipe at the limit does not hold up the next" "second then first" "$(lingering limit)"
+rm -f "$WORKDIR/u.read" "$WORKDIR/u.write"
 # A keeper leaves a pipe that was removed, and whatever was put at its path since.
 fifo_gate_make "$WORKDIR/swap"
 keeper="$(keeper_of "$WORKDIR/swap")"
@@ -408,7 +508,8 @@ check_eq "#5036 after whether it was held, and the seconds it lived" "held, for 
 # =================================================================================================
 # 4d. An unheld pipe's second name (#5053). The keeper links each unheld pipe into a folder of its
 #     own, so it still reaches a wait there once the suite has removed the pipe: the wait is let go
-#     within a tick of the last other name going, and the keeper ends then, as before. A renamed
+#     within a tick of the last other name going, and the keeper ends once no reader is left at the
+#     pipe, or SETTLE_S seconds later. A renamed
 #     pipe still has a name, so it is kept to its limit. A pipe the keeper cannot link keeps the old
 #     way and says so in FIFO_GATE_LOG. A keeper killed outright leaves its names behind, and the
 #     next make lets their waits go and removes them.

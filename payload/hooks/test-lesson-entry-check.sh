@@ -456,7 +456,7 @@ silent "and it says nothing about that write" "$out"
 echo "lesson entry check: the raw payload is read once, for the two names in either order (claude-config#4972)"
 
 ODD_HOME="$WORK/a+b.c(d"
-raw_answer() { # raw_answer <CLAUDE_HOME> <with python3: yes or no>  -> the hook's exit on stdin
+raw_answer() {
   if [ "$2" = yes ]; then CLAUDE_HOME="$1" SYNC_CLONE_REGISTRY="$REG" bash "$HOOK" >/dev/null 2>&1
   else env PATH="$NOPY" CLAUDE_HOME="$1" SYNC_CLONE_REGISTRY="$WORK/reg" "$NOPY/bash" "$HOOK" >/dev/null 2>&1; fi
   echo $?
@@ -490,9 +490,9 @@ with open(named, "w") as fh:
 with open(other, "w") as fh:
     fh.write(("not json " + "x" * len(home) + "/notes ") * 20000)
 PY
-least_of_three() { # least_of_three <payload file>  -> LEAST seconds, or nothing once a run reaches the hang ceiling
+least_of_three() {
   local t0 pid
-  LEAST=""
+  LEAST=""; ANSWERS=""
   for _ in 1 2 3; do
     t0="$(python3 -c 'import time; print(time.time())')"
     env PATH="$NOPY" CLAUDE_HOME="$HOME_FIX" SYNC_CLONE_REGISTRY="$WORK/reg" "$NOPY/bash" "$HOOK" < "$1" >/dev/null 2>&1 &
@@ -500,14 +500,19 @@ least_of_three() { # least_of_three <payload file>  -> LEAST seconds, or nothing
     if ! hang_wait '! kill -0 "$pid" 2>/dev/null' 0.01; then
       kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; LEAST=""; return
     fi
-    wait "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null; ANSWERS="$ANSWERS$?"
     LEAST="$(python3 -c 'import sys, time
 took = time.time() - float(sys.argv[1])
 print("%.3f" % min([took] + [float(t) for t in sys.argv[2:] if t]))' "$t0" "$LEAST")"
   done
 }
-least_of_three "$WORK/other.txt"; other="$LEAST"
-least_of_three "$WORK/named.txt"; named="$LEAST"
+least_of_three "$WORK/other.txt"; other="$LEAST"; answers="$ANSWERS"
+least_of_three "$WORK/named.txt"; named="$LEAST"; answers="$answers$ANSWERS"
+if [ "$answers" = 000000 ]; then check "#4972 and neither long payload is taken for one about the lessons file" ok
+else check "#4972 and neither long payload is taken for one about the lessons file" "the six runs exited $answers"; fi
+got="$({ cat "$WORK/named.txt"; printf 'LESSONS.md'; } | raw_answer "$HOME_FIX" no)"
+if [ "$got" = 2 ]; then check "#4972 while the same payload ending in the lessons file is" ok
+else check "#4972 while the same payload ending in the lessons file is" "exited $got"; fi
 once="$(python3 -c 'import sys
 named, other = sys.argv[1:3]
 print("ok" if named and other and float(named) < 3 * float(other) else "naming it took %s s against %s s for a payload of the same size that does not" % (named or "over the hang ceiling", other or "over the hang ceiling"))' "$named" "$other")"

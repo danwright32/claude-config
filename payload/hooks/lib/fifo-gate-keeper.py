@@ -19,7 +19,8 @@ open waiting there return.
 A pipe's END is the limit, counted from when it was made, or its owner (the shell that made it)
 being gone, whichever comes first. At its end the keeper opens the pipe if it does not hold it,
 removes it and closes it: an open still waiting returns, a read gets end of file, a write is
-refused, and a later open finds no pipe to wait at. A pipe that is removed or replaced before its
+refused, and a later open finds no pipe to wait at. An unheld pipe with no second name is closed
+first and removed once no process has it open to read, or SETTLE_S seconds later. A pipe that is removed or replaced before its
 end leaves the keeper's care, so nothing put at that path afterwards is touched, and a keeper with
 no pipe left ends.
 
@@ -32,19 +33,12 @@ system names none, the folder is under the temp folder TMPDIR names, and a suite
 folder removes the second name too. The folder is the user's and mode 0700,
 or it is not used. When the pipe's path no longer names it and no name is left but keepers' second
 names (one pipe made twice has two), the suite has removed the pipe: the keeper opens it through
-its own second name at once, which lets every open waiting there return, and closes, so the pipe
-leaves its care within a tick, as a removed pipe always has. A pipe
+its own second name at once, which lets every open waiting there return within a tick, closes, and
+removes the name once no process has the pipe open to read, or SETTLE_S seconds later. A pipe
 renamed meanwhile still has a name, so it stays in care until its end and is let go through the
 second name then. A pipe that cannot be linked (on another device than the folder, or a folder that
 cannot be used) keeps the old way, where a wait at it once it is removed has nothing to end it, and
 the keeper writes "unlinkable" for it to FIFO_GATE_LOG.
-
-One open and close does not always let a waiting reader go (claude-config#5909). On macOS a close
-that lands while the reader is waking from its open leaves it in a read that never gets end of file.
-So after letting an unheld pipe go the keeper looks each tick, through the second name or the path
-where there is none, for a process that still has it open to read. Each look opens the pipe to write
-and closes it, which gives that reader its end of file, and the name is removed once no reader is
-left or SETTLE_S seconds have passed.
 
 The keeper removes its second names at every end it can see: the limit, the owner gone, every pipe
 gone, and TERM, INT or HUP, which end a keeper's pipes, held or unheld, as its limit would. A kill
@@ -82,6 +76,7 @@ import time
 
 TICK = 0.05
 SETTLE_S = 10
+SWEEP_S = 1
 LOCK = '.lock'
 STARTING = '.lock.tmp'
 # The only names the keeper writes in its folder, and so the only ones a sweep touches: a keeper's
@@ -223,8 +218,6 @@ def usable_folder(folder, make=True):
 
 
 def reader_left(name):
-    """Whether any process still has the pipe NAME names open to read. The look is an open to write
-    and its close, so it also gives end of file to a reader that missed it (claude-config#5909)."""
     try:
         fd = os.open(name, os.O_WRONLY | os.O_NONBLOCK)
     except OSError:
@@ -233,9 +226,10 @@ def reader_left(name):
     return True
 
 
-def settled(name, until):
-    """Removes NAME once no reader is left at its pipe, or at UNTIL, and answers whether it did."""
-    if time.monotonic() < until and reader_left(name):
+def settled(name, ident, until):
+    if identity(name) != ident:
+        return True
+    if reader_left(name) and time.monotonic() < until:
         return False
     unlink_quietly(name)
     return True
@@ -243,24 +237,21 @@ def settled(name, until):
 
 def let_go(path, ident, fd, link):
     """Ends one pipe's care: opens it, through the second name where it has one, unless it is held
-    already, which lets every open waiting at it return; removes PATH while PATH still names it;
-    then closes. Opened for both, the open never waits. Returns the names the caller is to settle,
-    each with the time to stop at. A pipe with no second name is settled here, by its path."""
-    until = time.monotonic() + SETTLE_S
+    already, which lets every open waiting at it return; removes PATH while PATH still names it,
+    unless it was opened by PATH; then closes. Opened for both, the open never waits."""
+    name = None
+    if fd is None:
+        name = link if link and identity(link) == ident else path if identity(path) == ident else None
     try:
-        if fd is None and link and identity(link) == ident:
-            fd = os.open(link, os.O_RDWR | os.O_NONBLOCK)
-        elif fd is None and identity(path) == ident:
-            os.close(os.open(path, os.O_RDWR | os.O_NONBLOCK))
-            while time.monotonic() < until and reader_left(path):
-                time.sleep(TICK)
-        if identity(path) == ident:
+        if name:
+            fd = os.open(name, os.O_RDWR | os.O_NONBLOCK)
+        if name != path and identity(path) == ident:
             os.unlink(path)
     except OSError:
         pass
     if fd is not None:
         os.close(fd)
-    return [(link, until)] if link else []
+    return [(name, ident, time.monotonic() + SETTLE_S)] if name else []
 
 
 def settle(names):
@@ -302,6 +293,7 @@ def sweep(folder):
         names = os.listdir(folder)
     except OSError:
         return
+    stop = time.monotonic() + SWEEP_S
     for name in names:
         starting = bool(STARTING_NAME.fullmatch(name))
         if not starting and not LOCK_NAME.fullmatch(name):
@@ -337,7 +329,7 @@ def sweep(folder):
                 if other_names(link, ident) and not ended:
                     left += 1
                     continue
-                settle(let_go(path or link, ident, None, link))
+                settle([(kept, same, min(until, stop)) for kept, same, until in let_go(path or link, ident, None, link)])
                 if record:
                     note('unheld', time.time() - record['began'], record['limit'], 'swept', path or link,
                          record.get('log'))

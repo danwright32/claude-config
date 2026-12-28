@@ -26,7 +26,8 @@
 # STATUS_WORDS (matched as a whole word, any case) AND a pull request or issue that names its
 # repository: `owner/repo#N` (at the start of the line or after anything
 # but a letter, digit, underscore, dot, slash or hyphen, and with its number followed by anything
-# but a letter, digit, underscore or hyphen), or a github.com pull or issues link. What an inline
+# but a letter, digit, underscore or hyphen), or a github.com pull or issues link whose number is
+# followed the same way, underscores that close emphasis aside. What an inline
 # link or an image points at, with its title, is never a reference unless it is a github.com pull
 # or issues link; the link's text is read. GitHub is asked once per distinct reference, never once
 # per line.
@@ -57,7 +58,8 @@
 #
 # A NUMBER WITH NO REPOSITORY IS NEVER GUESSED. `#N`, `PR N`, `issue N`, or `repo#N` without its
 # owner, on a status line, is skipped and said to be, with the line numbers, so a stale line there
-# is not mistaken for a checked one. Outside a link, a path tail or heading anchor leaves a bare #N
+# is not mistaken for a checked one. One with a letter or digit joined to its number (`#4open`,
+# `#7_x`) names no issue and is passed over. Outside a link, a path tail or heading anchor leaves a bare #N
 # behind, so its line is skipped too.
 #
 # VOLUME. One call per distinct reference on a status line, so a folder that copies few statuses
@@ -141,7 +143,7 @@ for f in "$FOLDER"/*.md; do
 done
 [ "${#FILES[@]}" -gt 0 ] || refuse "$FOLDER holds no MEMORY.md and no other .md file, so there was nothing to read."
 
-URL_RE='https?://(www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/(pull|issues)/([0-9]+)([^[:alnum:]_-]|$)'
+URL_RE='https?://(www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/(pull|issues)/([0-9]+)(_*([^[:alnum:]_-]|$))'
 # A short reference starts the line or follows a character that cannot be part of a path, so the
 # tail of a longer path (payload/hooks/x#5) is never taken for owner/repo#N, printed, or sent. Its
 # number ends the line or is followed by anything but a letter, digit, underscore or hyphen, so a
@@ -158,7 +160,7 @@ LINK_TARGET_RE='[]][(][^)]*[)]'
 # bracket that is not escaped, and that bracket must be followed by the colon.
 LINK_DEF_RE='^ {0,3}[[]([^]^\\]|\\.)([^]\\]|\\.)*[]]:'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
-BARE_RE="(#[0-9]+|$B(pr|pull request|issue)s? +#?[0-9]+)$E"
+BARE_RE="(#[0-9]+|$B(pr|pull request|issue)s? +#?[0-9]+)_*$E"
 BOM=$'\xef\xbb\xbf'; CR=$'\r'
 
 PAIRS=""      # "<key>|<file name>|<line number>|<status words>|<references on the line>" per pair, in reading order
@@ -178,7 +180,7 @@ status_lines=0
 lc_was_set="${LC_ALL+1}"; lc_orig="${LC_ALL-}"
 restore_locale() { if [ -n "$lc_was_set" ]; then LC_ALL="$lc_orig"; else unset LC_ALL; fi; }
 
-take_out() { # <the text matched> <the character matched after it, empty at the line's end> <what stands in its place>
+take_out() {
   if [ -n "$2" ]; then rest=${rest/"$1"/"$3"}; else rest="${rest%"$1"}$3"; fi
 }
 
@@ -204,7 +206,7 @@ for f in "${FILES[@]}"; do
     rest="$line"; refs=""
     while [[ "$rest" =~ $URL_RE ]]; do
       refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[5]}"
-      take_out "${BASH_REMATCH[0]}" "${BASH_REMATCH[6]}" "_${BASH_REMATCH[6]}"
+      take_out "${BASH_REMATCH[0]}" "${BASH_REMATCH[7]}" "_${BASH_REMATCH[6]}"
     done
     while [[ "$rest" =~ $OTHER_URL_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/_}"; done
     while [[ "$rest" =~ $LINK_TARGET_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/] }"; done
