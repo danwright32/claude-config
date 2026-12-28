@@ -133,14 +133,16 @@ inner = [r for r in records if r[6] == 1]
 row("a wrapper's string the reader cannot read: the push inside its $( ) is listed",
     "" if crude and PUSH in pushes(inner) else "crude=%r inner git commands: %r" % (crude, pushes(inner)))
 
-# The two modes a shell caller reads, each exit 3 with the push among the records.
 text = "x=$(git push origin main)" + OPEN
-for mode in ("read", "commands"):
-    p = subprocess.run([sys.executable, "-B", sw_path, mode], input=text.encode(), stdout=subprocess.PIPE,
+for mode, given in (("read", []), ("read-lists", ["0", "0", "bytes"]), ("commands", [])):
+    p = subprocess.run([sys.executable, "-B", sw_path, mode] + given, input=text.encode(), stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE)
     recs = [r for r in p.stdout.decode().split("\x1e") if r.strip("\n")]
     if mode == "read":
         found = any(r.split("\x1c")[7].startswith("git\x1dpush\x1d") for r in recs if r.count("\x1c") >= 7)
+    elif mode == "read-lists":
+        blocks = p.stdout.decode().split("\x1c")
+        found = len(blocks) == 13 and any(t.startswith("git\x1dpush\x1d") for t in blocks[7].split("\x1e"))
     else:
         found = any(r.split("\x1f", 1)[-1].strip() == "git push origin main" for r in recs)
     row("the `%s` mode: exit 3 and the push inside the $( ) among its records" % mode,
