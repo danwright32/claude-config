@@ -20311,7 +20311,7 @@ python3 "$rt20_src/lib/install-hook-libs.py" "$rt20_src/lib" "$RT20H/hooks/lib" 
 mkskill "$RT20H/skills/milestone/SKILL.md" 'a skill holding a suite'
 printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$RT20H/skills/milestone/test-ms.sh"
 printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$RT20H/hooks/test-clean.sh"
-rt20_send(){ env -u SYNC_NO_SEND_TESTS -u SYNC_NO_HOOK_TESTS CLAUDE_HOME="$RT20H" SYNC_REPO="$RT20R" SYNC_NO_NOTIFY=1 bash "$SCRIPT" send 2>&1; }
+rt20_send(){ env -u SYNC_NO_SEND_TESTS -u SYNC_NO_HOOK_TESTS CLAUDE_HOME="$RT20H" SYNC_REPO="$RT20R" SYNC_NO_NOTIFY=1 HOOK_TESTS_TIMINGS= bash "$SCRIPT" send 2>&1; }
 out_2020a="$(rt20_send)"
 dbg "#2020 first send: $out_2020a"
 check "#2020 fixture: the real tree suite is green on a clean tree, so the clean suite beside it publishes" \
