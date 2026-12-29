@@ -13822,9 +13822,10 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them, and a
   message sent as blocks or attachments with no text is judged on those words. One that gives the
   checker nothing it can judge is recorded as `cannot-be-judged`, which would have been held, with
-  why: a kind it does not know, `"mrkdwn": false`, a part of its blocks or attachments the reading
-  does not know (`part-unread`, whatever words the rest holds), blocks that hold no words beside a
-  text that does (`blocks-no-words`), or no words at all (`no-words`). A message that did not change is never judged.
+  why: a kind it does not know, `"mrkdwn": false`, blocks or attachments that hold a part the
+  reading does not know or are not the shape Slack takes (`part-unread`, whatever words the rest
+  holds), blocks that hold no words beside a text that does (`blocks-no-words`), or no words at
+  all (`no-words`). A message that did not change is never judged.
   `words-changed-no-listed-file` is recorded only where a message is new or its words differ from
   the last commit's printed file, never for the commit that first adds that file or for a mark
   added with the words unchanged. A message marked `"waiting"` in the printed file failed
@@ -13895,13 +13896,17 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   not be judged (by outcome), the commits whose changed files were not all read, and the waiting
   marks added with the words unchanged. A commit that held nothing and changed a message the checker
   could not run on is not judged either: `checker-not-run` where that was every changed message,
-  `checker-not-run-for-some` where it was not. It only reads. Where there is no
+  `checker-not-run-for-some` where it was not. Those two lines count only commits that held
+  nothing: one that would have been held for one message, with the checker not run on another,
+  stays under would have been held, and the messages line still counts every message the checker
+  did not run on. It only reads. Where there is no
   log it says so and exits 1, never a count of zero. For both MacBooks, copy the other Mac's
   folder over and name both.
 - **The switch** for the last phase is one line, `REFUSES = False` in `hooks/lib/slack-messages.py`.
   Turning it on is not the whole of that phase: the hook is registered with no `onFailure`, classed
-  as advisory in `test-gate-onfailure.sh` and listed with no row in `test-quoted-words.sh`, and
-  its own suite fails while the switch is on.
+  as advisory in `test-gate-onfailure.sh` and listed with no row in
+  `hooks/lib/quoted-words-harness.sh`, the table the `test-quoted-words*.sh` suites read, and its
+  own suite fails while the switch is on.
 
 **What it costs**, 2026-12-27, medians of five rounds of 20 runs each, turn about with a hook that
 only reads its input, at a load average of 86 falling to 50: 0.0015 seconds added to `ls -la`,

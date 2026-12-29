@@ -245,14 +245,18 @@ def typed(content):
     return isinstance(content, str) and content.lstrip().startswith("<command-") and TYPED in content
 
 
+def spellings(call):
+    return {call.encode("utf-8", errors="surrogatepass"), json.dumps(call)[1:-1].encode("ascii", errors="strict")}
+
+
 def skill_loaded(transcript):
     if not os.path.isabs(transcript):
         raise OSError("no transcript")
     named = SKILL.encode("ascii", errors="strict")
-    asked = {}
+    asked, marks = {}, set()
     with open(transcript, "rb") as held:
         for line in held:
-            if named not in line and not any(one in line for one in asked):
+            if named not in line and not any(mark in line for mark in marks):
                 continue
             if REQUEST_RECORD in line[:64]:
                 continue
@@ -273,11 +277,14 @@ def skill_loaded(transcript):
                 given = block.get("input")
                 if block.get("type") == "tool_use" and isinstance(given, dict) and isinstance(block.get("id"), str):
                     if block.get("name") == "Skill" and str(given.get("skill", "")).split(":")[-1] == SKILL:
-                        asked[block["id"].encode("utf-8", errors="surrogatepass")] = "tool"
+                        asked[block["id"]] = "tool"
                     elif block.get("name") == "Read" and str(given.get("file_path", "")).endswith(SKILL_FILE):
-                        asked[block["id"].encode("utf-8", errors="surrogatepass")] = "read"
+                        asked[block["id"]] = "read"
+                    else:
+                        continue
+                    marks.update(spellings(block["id"]))
                 elif block.get("type") == "tool_result" and not block.get("is_error"):
-                    how = asked.get(str(block.get("tool_use_id", "")).encode("utf-8", errors="surrogatepass"))
+                    how = asked.get(str(block.get("tool_use_id", "")))
                     if how:
                         return how
     return None

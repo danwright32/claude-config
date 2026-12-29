@@ -800,10 +800,14 @@ set_of "$(sent_as a-table "$GOOD" '{"blocks": [{"type": "table", "rows": []}]}')
   "$(sent_as c-typed-marks "$GOOD" '{"blocks": [{"type": "section", "text": {"type": "plain_text", "text": "*bold* as typed"}}]}')" \
   "$(sent_as d-only-a-table "" '{"blocks": [{"type": "table", "rows": []}]}')" \
   "$(sent_as e-bare-blocks "$GOOD" '{"blocks": [{"type": "divider"}]}')" \
-  "$(sent_as f-nothing "" '{"blocks": [{"type": "divider"}]}')" > "$R/alerts/words.json"
+  "$(sent_as f-nothing "" '{"blocks": [{"type": "divider"}]}')" \
+  "$(sent_as g-blocks-no-list "$GOOD" '{"blocks": {"type": "section"}}')" \
+  "$(sent_as h-attachments-no-list "$GOOD" '{"attachments": "more"}')" \
+  "$(sent_as i-block-no-object "$GOOD" '{"blocks": [null]}')" > "$R/alerts/words.json"
 commit "$R"
 quiet "a commit whose messages hold parts the reader does not know"
 is "a message with good text and one part the reader does not know is recorded as a part not read, and so is one that is only such a part" "a-table part-unread,b-old-buttons part-unread,c-typed-marks part-unread,d-only-a-table part-unread" "$(got '.messages | map(select(.key < "e") | .key + " " + .why) | join(",")')"
+is "blocks or attachments of a shape Slack does not take are a part not read too" "g-blocks-no-list part-unread,h-attachments-no-list part-unread,i-block-no-object part-unread" "$(got '.messages | map(select(.key > "g") | .key + " " + .why) | join(",")')"
 is "good text beside blocks that hold no words is told apart from both" "e-bare-blocks blocks-no-words" "$(got '.messages | map(select(.key == "e-bare-blocks") | .key + " " + .why) | join(",")')"
 is "a message with no words at all is the only one recorded as having none" "f-nothing" "$(got '.messages | map(select(.why == "no-words") | .key) | join(",")')"
 is "each of them is still one that cannot be judged, and would have been held" "cannot-be-judged true" "$(got '(.messages | map(.outcome) | unique | join(",")) + " " + (.hold | tostring)')"
@@ -944,13 +948,31 @@ PY
 edit_json "$P/src/sender.py" "value = 2" "$WORK/t-half.jsonl"
 run plain "$WORK/in.json"
 is "a transcript whose call id holds half a character is still read for the skill" "edit skill-loaded tool" "$(got '.event + " " + .outcome + " " + .skill')"
+"$REAL_PYTHON" - "$(transcript read)" "$WORK/t-half-read.jsonl" "$WORK/t-whole-read.jsonl" "$WORK/t-escaped-read.jsonl" <<'PY'
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as held:
+    rows = held.read()
+for path, call in ((sys.argv[2], "toolu_\\ud800"), (sys.argv[3], "toolu_\u00e9"), (sys.argv[4], "toolu_\\u00e9")):
+    with open(path, "w", encoding="utf-8") as out:
+        out.write(rows.replace("toolu_1", call))
+PY
+edit_json "$P/src/sender.py" "value = 2" "$WORK/t-half-read.jsonl"
+run plain "$WORK/in.json"
+is "a call id holding half a character is found in a result that does not name the skill" "edit skill-loaded read" "$(got '.event + " " + .outcome + " " + .skill')"
+edit_json "$P/src/sender.py" "value = 2" "$WORK/t-escaped-read.jsonl"
+run plain "$WORK/in.json"
+is "and so is one whose character the transcript writes as an escape" "edit skill-loaded read" "$(got '.event + " " + .outcome + " " + .skill')"
+edit_json "$P/src/sender.py" "value = 2" "$WORK/t-whole-read.jsonl"
+run plain "$WORK/in.json"
+is "and one whose character the transcript writes as it is" "edit skill-loaded read" "$(got '.event + " " + .outcome + " " + .skill')"
 repo bad-declaration
 printf '{"print": ["cat", "alerts/caf\351.json"], "files": []}\n' > "$R/.claude/slack-messages.json"
 commit "$R"
 is "a declaration with a bad byte is said to be unreadable, never run as a command nobody wrote" "declaration-unreadable UnicodeDecodeError" "$(got '.outcome + " " + .detail')"
 
 echo "refusing is off, behind one switch"
-is "the switch is named REFUSES and is off (turning it on belongs with onFailure block in the settings, the REFUSING list of test-gate-onfailure.sh and a row in test-quoted-words.sh, claude-config#5091)" 1 "$(grep -c '^REFUSES = False$' "$LIB" 2> /dev/null)"
+is "the switch is named REFUSES and is off (turning it on belongs with onFailure block in the settings, the REFUSING list of test-gate-onfailure.sh and a row in lib/quoted-words-harness.sh, claude-config#5091)" 1 "$(grep -c '^REFUSES = False$' "$LIB" 2> /dev/null)"
 is "the switch is written once" 1 "$(grep -c '^REFUSES = ' "$LIB" 2> /dev/null)"
 tree switched
 rm "$WORK/switched/hooks/lib"
