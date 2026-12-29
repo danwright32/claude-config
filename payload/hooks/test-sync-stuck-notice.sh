@@ -218,7 +218,7 @@ echo "sync stuck notice: receiving stuck is its own notice"
 # Fields as the tool writes them: since, count, and the moment it was escalated (may be empty).
 printf '%s 52 %s\n' "$(( NOW - 39600 ))" "$(( NOW - 36000 ))" > "$CLONE/.ci-red-since"
 out="$(prompt r1)"
-says "a shared repo red for eleven hours is reported" "$out" "receiving is stuck"
+says "eleven hours with no shared commit applied is reported" "$out" "receiving is stuck"
 says "with the words status uses" "$out" "failed results read: 52"
 says "and says what it means for the person" "$out" "not arriving here"
 never_says "and it is not described as sending" "$out" "sending is stuck"
@@ -268,12 +268,13 @@ out="$(prompt r2)"
 silent "and hears it once" "$out"
 rm -f "$CLONE/.shared-applied"
 
-printf '%s\treceiving\t%s\n%s\treceiving\t?\n' "$CLONE" "$RED_FIRST" "$CLONE" > "$WORK/state/claude-sync-stuck-r4.state"
+printf '%s\treceiving\t%s\n%s\treceiving\t%s\n%s\treceiving\t?\n' "$CLONE" "$RED_FIRST" "$CLONE" "$(( RED_FIRST + 3600 ))" "$CLONE" \
+  > "$WORK/state/claude-sync-stuck-r4.state"
 out="$(prompt r4)"
 silent "a told list written by the older hook gets no false message once its record is gone" "$out"
 applied_at "$(( NOW - 30 ))"
 out="$(prompt r4)"
-check "and one message, for however many stretches it was told of, once a commit is applied" \
+check "and one message for two stretches that one applied commit ended" \
   "$([ "$(grep -c 'moving again' <<< "$out")" = 1 ] && echo ok || echo "it said: ${out:0:300}")"
 rm -f "$CLONE/.shared-applied" "$WORK/state/claude-sync-stuck-r4.state"
 

@@ -16661,20 +16661,7 @@ check "#221 a remote that is not GitHub derives nothing" \
   "[ \"\$(slug_of /some/bare/repo.git)\" = 'none' ]"
 
 
-# A REPO THAT STAYS RED STOPS EVERY MAC RECEIVING, AND NOTHING SAID SO (claude-config#336).
-#
-# Refusing a red head is right and stays right. What was missing is any bound on it: the red arm
-# printed its sentence and returned, with no count, no start time and nothing on the status
-# surface, so a shared repo that stays red simply stops every Mac receiving config for as long as
-# it stays red. On 2026-09-07 that ran for seven hours across fourteen commits and was found by
-# reading the CI list by hand while looking at something else.
-#
-# The two neighbouring verdicts already have this and it is the shape copied here: `none` waits out
-# a grace period, and `unreadable` records when it started and eventually gives up (#327). The
-# difference is what happens at the end. Neither of those can be acted on by anybody, so they
-# eventually apply anyway; a red head CAN be acted on, and applying it would be lowering the gate,
-# so this escalates to the person instead and never applies (L42).
-check "#336 a red verdict starts a clock, so how long it has been red is knowable" \
+check "#336 a failed result starts a clock, so how long nothing has been applied since it is knowable" \
   "[ -s \"\$(ci_repo red)/.ci-red-since\" ]"
 check "#336 and a green head never arms it in the first place" \
   "[ ! -f \"\$(ci_repo green)/.ci-red-since\" ]"
@@ -16691,11 +16678,11 @@ _rd_first2="$(awk 'NR==1{print $1}' "$(ci_repo red)/.ci-red-since" 2>/dev/null)"
 _rd_n="$(awk 'NR==1{print $2}' "$(ci_repo red)/.ci-red-since" 2>/dev/null)"
 check "#336 a second red run keeps the first one's start time ($_rd_first then $_rd_first2)" \
   "[ -n '$_rd_first' ] && [ '$_rd_first' = '$_rd_first2' ]"
-check "#336 and counts them, so a repo red once reads differently from one red all day ($_rd_n)" \
+check "#336 and counts the failed results, so one reads differently from many ($_rd_n)" \
   "[ '${_rd_n:-0}' -ge 2 ]"
 # status is the surface built to answer this and it said nothing at all while it was happening.
 out_rdst="$(CLAUDE_HOME="$(ci_home red)" SYNC_REPO="$(ci_repo red)" SYNC_NO_NOTIFY=1 bash "$SCRIPT" status 2>&1 || true)"
-dbg "#336 status on a repo that stays red: $out_rdst"
+dbg "#336 status after two failed results: $out_rdst"
 check "#336 status says receiving is stuck, naming how many and how long" \
   "line_has \"\$out_rdst\" 'receiving is stuck' 'failed its tests (just now|(less than a minute|[0-9]+ [a-z]+) ago) .failed results read: [0-9]+.\.' 'The newest one failed its tests'"
 
@@ -16711,11 +16698,8 @@ check "#418 status names the repository the verdict came from" \
 # fallback that silently drops the repository is the defect this exists to end (L93).
 check "#418 and with a remote no slug can be derived from, it names the clone to ask from" \
   "line_has \"\$out_rdst\" 'receiving is stuck' 'cd ' 'gh run list --limit 5'"
-# Past its window it says so in different words, because "it failed this time" and "it has been
-# failing all day" need different actions and one sentence covering both hides whichever it did not
-# name (L11). It still refuses to apply: the remedy is telling somebody, never lowering the gate.
 out_rd_old="$(SYNC_CI_RED_ALERT_AFTER=0 ci_tick red failure)"
-dbg "#336 red past its window: $out_rd_old"
+dbg "#336 a stretch past its window: $out_rd_old"
 check "#336 a stretch longer than the window says so in its own words" \
   "grep -q 'no shared commit has been applied here since' <<< \"\$out_rd_old\""
 check "#418 and the failing run it points at is named by repository" \

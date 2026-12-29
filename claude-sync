@@ -14216,15 +14216,6 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
       hold_receive_stretch let-through
       return 1 ;;
     red)
-      # HOW LONG this has been going on, not just that it is (claude-config#336). Refusing a red
-      # head is right and stays right, but a refusal with no bound on it means a shared repo that
-      # stays red stops every Mac receiving config for as long as it stays red, and the only place
-      # that was said was the output of a run nobody was watching. It ran for seven hours on
-      # 2026-09-07 across fourteen commits.
-      #
-      # The clock is on the CONDITION, not on the commit: keyed per commit it would reset on every
-      # push and never reach its own window, which is the key mistake L186 describes, and a push
-      # is exactly what happens repeatedly while somebody is trying to fix the red.
       local rd_now rd_window="${SYNC_CI_RED_ALERT_AFTER:-3600}" rd_age
       rd_now="$(date +%s)"
       case "$rd_since" in ''|*[!0-9]*) rd_since="$rd_now"; rd_told="" ;; esac
@@ -14233,11 +14224,6 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
       rd_n=$(( rd_n + 1 ))
       rd_age=$(( rd_now - rd_since ))
       echo "claude-sync: the shared repo's newest commit (${sha:0:8}) FAILED its tests, so it was not applied here. Nothing is lost: it applies as soon as a green commit lands, or now if you run '$(receive_command)' yourself." >&2
-      # Past the window it is a different event and gets different words, because "it failed this
-      # time" and "it has been failing all day" need different actions from the reader and one
-      # sentence covering both hides whichever it did not name (L11). It is never applied anyway:
-      # unlike an unreadable verdict, a red one is something a person can act on, so the escape is
-      # to tell them rather than to lower the gate (L42).
       if [ "$rd_age" -ge "$rd_window" ] 2>/dev/null; then
         local rd_so_far; rd_so_far="$(receive_stretch_so_far "$rd_since" "$rd_n")"
         echo "claude-sync: $rd_so_far. Nothing on this Mac receives config until a green commit lands, so this needs fixing rather than waiting: look at the failing run with '$(ci_run_hint)'." >&2
