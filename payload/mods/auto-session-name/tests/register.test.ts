@@ -16,7 +16,7 @@ type Rename = 'set' | 'refused' | 'refused-for-mod' | 'unknown' | 'throws'
 // tests about naming itself see the name alone; 'throws' is a repository that cannot be read.
 type Repo = { root: string; remote: string | null } | null | 'throws'
 type LiveRecord = { sessionId?: string; bridgeSessionId?: string; name?: string; nameSource?: string; status?: string }
-type Connect = 'opens' | 'slow' | 'late' | 'silent' | 'canceled' | 'refused' | 'throws'
+type Connect = 'opens' | 'disconnects' | 'slow' | 'late' | 'silent' | 'canceled' | 'refused' | 'throws'
 type Account = { accountUuid: string; organizationUuid: string }
 type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean; accountFailsAt?: number; label?: string; labelFails?: boolean; connect?: Connect | Connect[] }
 
@@ -114,6 +114,7 @@ const world = (on: On, o: Opts = {}) => {
     renames: [] as { args: string; origin: unknown }[],
     connects: [] as string[],
     connected: () => {},
+    disconnect: async () => {},
     dropped: -Infinity,
     menus: 0,
     logs: [] as string[],
@@ -219,6 +220,10 @@ const world = (on: On, o: Opts = {}) => {
     const how = Array.isArray(o.connect) ? (o.connect[w.connects.length - 1] ?? 'opens') : (o.connect ?? 'opens')
     if (how === 'throws') throw new Error('remote-control is not available to plugins')
     if (how === 'canceled') return { text: '' }
+    if (how === 'disconnects') {
+      await w.disconnect()
+      return { text: '' }
+    }
     if (how === 'late') await new Promise<void>(done => (w.connected = done))
     if (how === 'silent' || how === 'late') return {}
     if (how === 'refused') return { text: 'Remote Control is turned off by your organization.' }
@@ -2470,6 +2475,36 @@ test('a connection made by hand after a disconnect by hand is not taken for the 
   drops(w)
   await looks(w)
   expect(w.connects.length).toBe(2)
+})
+
+const runsRemoteControl = ($: T) => $.command.run({ command: 'remote-control', args: '', origin: { kind: 'composer' } } as never)
+
+test('a session turned off by hand and on again is connected again when that connection is lost before any look (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (w.connects.length < 1) await oneLook(w)
+  await disconnects($, w)
+  await w.clock.advance(MENU_MS)
+  await runsRemoteControl($)
+  drops(w)
+  await w.clock.advance(MIN)
+  await w.clock.settle()
+  expect(w.connects).toEqual(['First name', '', 'First name'])
+  expect(w.logs).toEqual([])
+})
+
+test('a session turned off through /remote-control itself stays disconnected (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], connect: 'disconnects' })
+  await named($, w)
+  await looks(w)
+  w.disconnect = () => disconnects($, w)
+  await runsRemoteControl($)
+  expect((w.live as LiveRecord).bridgeSessionId).toBeUndefined()
+  await w.clock.advance(30 * MIN)
+  await w.clock.settle()
+  expect(w.connects).toEqual([''])
 })
 
 test('a connection that comes back by itself after the tries ran out is connected again when it is lost later (#5821)', withKit, async ($, on) => {
