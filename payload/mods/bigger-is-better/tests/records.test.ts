@@ -42,12 +42,12 @@ test('nothing a line is about can replace its version, kind, time, session or he
   expect(l).toEqual({ v: FORMAT, kind: 'picked', at: '2026-12-02T15:00:00.000Z', session: 's1', headless: false })
 })
 
-test('an append names the folder to make and the file to add to, and the events file rotates at 4 MB', () => {
+test('an append names the folder to make and the file to add to, and the events and errors files rotate at 4 MB', () => {
   const a = appendArgv('/x/records', DECISIONS)
   expect(a.slice(0, 2)).toEqual(['/bin/sh', '-c'])
   expect(a.slice(3)).toEqual(['bigger-is-better', '/x/records', '/x/records/decisions.jsonl'])
   expect(ROTATE_BYTES).toBe(4 * 1024 * 1024)
-  expect(rotateArgv('/x/records', 'stamp').slice(3)).toEqual(['bigger-is-better', '/x/records', 'stamp', String(4 * 1024 * 1024)])
+  for (const file of [EVENTS, ERRORS] as const) expect(rotateArgv('/x/records', 'stamp', file).slice(3)).toEqual(['bigger-is-better', '/x/records', 'stamp', String(4 * 1024 * 1024), file])
 })
 
 test('a rotated file is named for the time and the session, in characters safe in a file name', () => {
@@ -97,21 +97,45 @@ test('a line written before any start has said is marked as not known, never as 
   expect(w.decisions().map(l => l.headless)).toEqual([null])
 })
 
-test('the events file is moved aside at a start once it is over 4 MB, and the decisions file is never named', KIT, async ($, on) => {
+test('#5606: the events file and the errors file are each moved aside whole at a start once over 4 MB, and the decisions file is never named, however big', KIT, async ($, on) => {
   const w = world($, on)
   w.seedEvents(ROTATE_BYTES)
+  const errors = `${JSON.stringify({ v: 1, kind: 'error', doing: 'x'.repeat(ROTATE_BYTES) })}\n`
+  w.appended[`${DIR}/errors.jsonl`] = errors
+  w.appended[`${DIR}/decisions.jsonl`] = errors
   await start($, w)
-  const rotation = w.ran.find(a => a[2] === ROTATE_SCRIPT)
-  expect(rotation?.slice(4)).toEqual([DIR, '2026-12-02T15-00-00-000Z-s1', String(ROTATE_BYTES)])
-  expect(Object.keys(w.ctl.rotated)).toEqual([`${DIR}/rotated/2026-12-02T15-00-00-000Z-s1.events.jsonl`])
+  const rotations = w.ran.filter(a => a[2] === ROTATE_SCRIPT)
+  expect(rotations.map(a => a.slice(4))).toEqual(['errors.jsonl', 'events.jsonl'].map(file => [DIR, '2026-12-02T15-00-00-000Z-s1', String(ROTATE_BYTES), file]))
+  expect(Object.keys(w.ctl.rotated).sort()).toEqual([`${DIR}/rotated/2026-12-02T15-00-00-000Z-s1.errors.jsonl`, `${DIR}/rotated/2026-12-02T15-00-00-000Z-s1.events.jsonl`])
+  expect(w.ctl.rotated[`${DIR}/rotated/2026-12-02T15-00-00-000Z-s1.errors.jsonl`] === errors).toBe(true)
+  expect(w.errors()).toEqual([])
+  expect(w.appended[`${DIR}/decisions.jsonl`] === errors).toBe(true)
   expect(ROTATE_SCRIPT).not.toContain('decisions')
-  expect(ROTATE_SCRIPT).not.toContain('errors')
   expect(w.logs).toEqual([])
+})
+
+test('#5606: a rotation of one record file that fails says which file it was, does not stop the rotation of the other, and keeps its error in the errors file its line names', KIT, async ($, on) => {
+  const w = world($, on)
+  w.seedEvents(ROTATE_BYTES)
+  w.appended[`${DIR}/errors.jsonl`] = `${JSON.stringify({ v: 1, kind: 'error', doing: 'x'.repeat(ROTATE_BYTES) })}\n`
+  w.ctl.rotateFails = { 'events.jsonl': 'mv: rename: Permission denied' }
+  await start($, w)
+  expect(Object.keys(w.ctl.rotated)).toEqual([`${DIR}/rotated/2026-12-02T15-00-00-000Z-s1.errors.jsonl`])
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain(`${FAILED}rotate its events file (mv: rename: Permission denied)`)
+  expect(w.errors().map(l => l.doing)).toEqual(['rotate its events file'])
+  w.appended[`${DIR}/errors.jsonl`] = `${JSON.stringify({ v: 1, kind: 'error', doing: 'x'.repeat(ROTATE_BYTES) })}\n`
+  w.ctl.rotated = {}
+  w.ctl.rotateFails = { 'errors.jsonl': 'mv: rename: No space left on device' }
+  await start($, w)
+  expect(Object.keys(w.ctl.rotated)).toEqual([`${DIR}/rotated/2026-12-02T15-00-00-000Z-s1.events.jsonl`])
+  expect(w.logs.at(-1)).toContain(`${FAILED}rotate its errors file (mv: rename: No space left on device), so the file stays where it was and nothing was lost`)
+  expect(w.errors().at(-1)).toMatchObject({ kind: 'error', doing: 'rotate its errors file', error: 'mv: rename: No space left on device' })
 })
 
 test('R13: a rotation that fails says so, loses nothing and keeps its error', KIT, async ($, on) => {
   const w = world($, on)
-  w.ctl.rotateFails = 'mv: rename: Permission denied'
+  w.ctl.rotateFails = { 'events.jsonl': 'mv: rename: Permission denied' }
   await start($, w)
   expect(w.logs).toHaveLength(1)
   expect(w.logs[0]).toContain(`${FAILED}rotate its events file (mv: rename: Permission denied), so the file stays where it was and nothing was lost; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
@@ -156,7 +180,7 @@ test('with the variable unset every file is kept in the folder beside ~/.claude'
 
 test('the folder the variable names takes every write, the errors file and the rotation included, and nothing lands under HOME', KIT, async ($, on) => {
   const w = world($, on, { dir: '/tmp/proof-run' })
-  w.ctl.rotateFails = 'mv: rename: Permission denied'
+  w.ctl.rotateFails = { 'events.jsonl': 'mv: rename: Permission denied' }
   await start($, w)
   await offer($, TWO)
   expect(w.written().sort()).toEqual(['/tmp/proof-run/decisions.jsonl', '/tmp/proof-run/errors.jsonl', '/tmp/proof-run/events.jsonl'])

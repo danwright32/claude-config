@@ -490,7 +490,118 @@ check("a diff picture that could not be written is a note, by its name, on a sco
       out + json.dumps(data["notes"]))
 check("and the note does not say where the capture folder is on this Mac",
       names_no_folder(d, data, "notes"), json.dumps(data["notes"]))
-rc, out, _ = score(make("wrong-version", lambda s: s["capture"].__setitem__("version", 2)))
+
+CHECKOUT = os.path.join(T, "checkout")
+os.makedirs(CHECKOUT)
+subprocess.run(["git", "init", "-q", CHECKOUT], check=True)
+os.symlink(CHECKOUT, os.path.join(T, "linked"))
+WAYS = [("its plain path", "checkout"), ("a symlink", "linked")]
+TWO_FRAMES_BLOCKS = '<script type="application/json" id="design-frames">{"frames": []}</script>\n' * 2
+BROKEN_FRAMES_BLOCK = '<script type="application/json" id="design-frames">{ not json</script>\n'
+
+
+def says_no_place(said):
+    return T not in said and os.path.realpath(T) not in said
+
+
+def built_picture_gone(s, d):
+    s["images"]["f1"] = (rgba_image(FW, FH, LIGHT), (FW, FH), None, None)
+
+
+def built_picture_gone_by_full_path(s, d):
+    built_picture_gone(s, d)
+    s["capture"]["frames"][0]["builtImage"] = os.path.join(d, "f1-built.png")
+
+
+def built_picture_is_the_design(s, d):
+    s["capture"]["frames"][0]["builtImage"] = "settled.html"
+
+
+def drawn_in_a_page_with_a_kind(s, d):
+    s["frames"]["kind"] = "email"
+    for f in s["frames"]["frames"]:
+        f["chrome"] = "edit"
+
+
+NAMED_IN_A_REASON = [
+    ("design-gone", lambda s, d: s["capture"].__setitem__("designFile", "gone/design.html"),
+     "the design file {}gone/design.html could not be read"),
+    ("no-frames-block", lambda s, d: s.__setitem__("frames", None), "the design file {}settled.html holds no "),
+    ("two-frames-blocks", lambda s, d: s.__setitem__("raw_design", TWO_FRAMES_BLOCKS),
+     "the design file {}settled.html holds 2 design-frames blocks"),
+    ("broken-frames-block", lambda s, d: s.__setitem__("raw_design", BROKEN_FRAMES_BLOCK),
+     "the design-frames block in {}settled.html is not JSON"),
+    ("no-frames", lambda s, d: s.__setitem__("frames", {"frames": []}),
+     "the design-frames block in {}settled.html lists no frames"),
+    ("unknown-kind", lambda s, d: s["frames"].__setitem__("kind", "poster"),
+     "the design-frames block in {}settled.html names the kind "),
+    ("kind-and-page", drawn_in_a_page_with_a_kind, "the design-frames block in {}settled.html names the kind "),
+    ("no-map-block", lambda s, d: s.__setitem__("map", None), "the design file {}settled.html holds no "),
+    ("no-decisions", lambda s, d: s.__setitem__("map", {"decisions": []}),
+     "the decision-map block in {}settled.html lists no decisions"),
+    ("no-exceptions-list", lambda s, d: s.__setitem__("exceptions", {"exceptions": 1}),
+     "the design-exceptions block in {}settled.html has no "),
+    ("reads-full-path", lambda s, d: s["capture"].__setitem__("reads", [os.path.join(d, "page.tsx")]),
+     "it holds the full path of {}page.tsx, "),
+    ("reads-object", lambda s, d: s["capture"].__setitem__("reads", [{"path": os.path.join(d, "page.tsx")}]),
+     "it holds an object, which is not a path"),
+    ("reads-list", lambda s, d: s["capture"].__setitem__("reads", [[os.path.join(d, "page.tsx")]]),
+     "it holds a list, which is not a path"),
+    ("capture-broken", lambda s, d: s.__setitem__("capture", "{ not json"), "the capture {}capture.json is not JSON"),
+    ("capture-gone", lambda s, d: s.__setitem__("capture", None), "the capture {}capture.json could not be read"),
+    ("capture-of-something-else", lambda s, d: s["capture"].__setitem__("format", "something-else"),
+     "the capture {}capture.json is not a design capture"),
+    ("reads-no-file-name", lambda s, d: s["capture"].__setitem__("reads", [os.path.join(d, "page\0.tsx")]),
+     "it holds the full path of page\0.tsx, "),
+    ("picture-gone", built_picture_gone, "frame f1: {}f1-built.png: could not be read"),
+    ("picture-gone-full-path", built_picture_gone_by_full_path, "frame f1: {}f1-built.png: could not be read"),
+    ("picture-is-text", built_picture_is_the_design, "frame f1: {}settled.html: is not a PNG file"),
+]
+for way, top in WAYS:
+    for name, mutate, reason in NAMED_IN_A_REASON:
+        inside = "%s-captures/%s/" % (top, name)
+        d = os.path.join(T, top, inside)
+        rc, out, data = score(make(os.path.join(top, inside), lambda s, mutate=mutate, d=d: mutate(s, d)))
+        said = (data or {}).get("unmeasured") or []
+        check("%s, in a checkout reached by %s: the reason names the file by its path in the repository" % (name, way),
+              rc == 2 and any(reason.format(inside) in r for r in said), json.dumps(said))
+        check("%s, in a checkout reached by %s: no reason or note says where the checkout is" % (name, way),
+              bool(said) and says_no_place(json.dumps([said, data["notes"]])), json.dumps(said))
+    inside = "%s-captures/diff-not-written" % top
+    d = make(os.path.join(top, inside))
+    os.makedirs(os.path.join(d, "f1-diff.png"))
+    rc, out, data = score(d)
+    check("a diff picture not written, in a checkout reached by %s, is named by its path in the repository" % way,
+          rc == 0 and any("the diff picture %s/f1-diff.png could not be written" % inside in n for n in data["notes"])
+          and says_no_place(json.dumps(data["notes"])), json.dumps(data["notes"]))
+    rc, out = run("score", os.path.join(T, top, "nowhere", "capture"))
+    check("a capture folder that is not there, in a checkout reached by %s, is named by its path in the repository" % way,
+          rc == 2 and "the capture folder nowhere/capture is not there" in out and says_no_place(out), out)
+for name, mutate, reason in NAMED_IN_A_REASON:
+    d = os.path.join(T, "outside-" + name)
+    rc, out, data = score(make("outside-" + name, lambda s, mutate=mutate, d=d: mutate(s, d)))
+    said = (data or {}).get("unmeasured") or []
+    named = reason.replace("{}gone/", "").replace("{}", "")
+    check("%s, outside any repository: the reason names the file by its file name" % name,
+          rc == 2 and any(named in r for r in said) and says_no_place(json.dumps([said, data["notes"]])), json.dumps(said))
+d = make("checkout/scored-from-inside", lambda s: (s.__setitem__("frames", None), s["capture"].__setitem__("designFile", "design")))
+os.rename(os.path.join(d, "settled.html"), os.path.join(d, "design"))
+proc = subprocess.run([sys.executable, SCORE, "score", "."], cwd=d, capture_output=True, text=True)
+check("scored from inside the capture folder, the reason names the design once, by its path in the repository",
+      proc.returncode == 2 and "NO SCORE: the design file scored-from-inside/design holds no <script" in proc.stdout
+      and 'id="design-frames"' in proc.stdout, proc.stdout + proc.stderr)
+d = make("scored-from-inside", lambda s: s["capture"].__setitem__("designFile", "settled.html"))
+proc = subprocess.run([sys.executable, SCORE, "score", "."], cwd=d, capture_output=True, text=True)
+with open(os.path.join(d, "score.json")) as fh:
+    data = json.load(fh)
+check("scored from inside the capture folder, a design in no repository is never named as if it were in one",
+      proc.returncode == 0 and os.path.isabs(data["design"]), str(data["design"]))
+os.symlink(os.path.join(T, "elsewhere.png"), os.path.join(CHECKOUT, "drawn.png"))
+rc, out, data = score(make("checkout/picture-linked-out", lambda s: s["capture"]["frames"][0].__setitem__(
+    "builtImage", "../drawn.png")))
+check("a picture in the checkout that is a link out of it is named by its file name",
+      rc == 2 and any("frame f1: drawn.png: could not be read" in r for r in data["unmeasured"]), json.dumps(data["unmeasured"]))
+rc, out, _ = score(make("wrong-version",lambda s: s["capture"].__setitem__("version", 2)))
 check("a capture in a version the score does not read is no score", rc == 2 and "version" in out, out)
 rc, out, _ = score(make("no-frames-block", lambda s: s.__setitem__("frames", None)))
 check("a design with no frames block is no score", rc == 2 and "design-frames" in out, out)
