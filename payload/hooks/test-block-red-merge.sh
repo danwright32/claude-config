@@ -907,7 +907,7 @@ unset FIXTURE GH_CALL_LOG
 
 echo "block-red-merge: the reader the shared library needs (#475)"
 
-nopython_bin() {  # $1 = a fixture dir holding bin/gh ; prints a bin directory with no python3
+nopython_bin() {
   local out="$1/nopython" t p
   mkdir -p "$out"
   for t in bash sh git jq grep sed awk tr cat cut head sort dirname basename env uname mkdir mv rm; do

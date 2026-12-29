@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-BRM_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BRM_LIB="${BASH_SOURCE[0]%/*}"; [ "$BRM_LIB" != "${BASH_SOURCE[0]}" ] || BRM_LIB=.; BRM_LIB="$(cd "${BRM_LIB:-/}" && pwd)"
 HOOK="$(cd "$BRM_LIB/.." && pwd)/block-red-merge.sh"
 
 SLEEP_DIR="$(mktemp -d)"
@@ -54,8 +54,6 @@ case "\$*" in
     else printf '%s\n' '{"status":"ahead","ahead_by":1,"behind_by":0}'; fi
     ;;
   *"/actions/runs"*)
-    # The workflow runs for the head (#1087): GH_RUNS_JSON, or none; GH_RUNS_FAILS is a file of
-    # errors, one spent per call, so a read can fail some number of times and then answer (#1081).
     printf '%s\n' "\$*" >> "\${GH_RUNS_LOG:-/dev/null}"
     if [ -n "\${GH_RUNS_FAILS:-}" ] && [ -s "\$GH_RUNS_FAILS" ]; then
       head -1 "\$GH_RUNS_FAILS" >&2; tail -n +2 "\$GH_RUNS_FAILS" > "\$GH_RUNS_FAILS.t"; mv "\$GH_RUNS_FAILS.t" "\$GH_RUNS_FAILS"; exit 1
@@ -124,7 +122,7 @@ rollup_of() {
   local IFS=,
   printf '{"number":7,"baseRefName":"main","url":"https://github.com/acme/widget/pull/7","statusCheckRollup":[%s],"headRefOid":"%s"}' "$*" "$HEAD_SHA"
 }
-make_two_repos() {  # prints a fixture dir holding repo/ (acme/widget) and other/ (other/repo)
+make_two_repos() {
   local dir; dir=$(mktemp -d)
   mkdir -p "$dir/repo" "$dir/other" "$dir/bin" "$dir/prs" "$dir/remote"
   ( cd "$dir/repo" && git init -q && git remote add origin "https://github.com/acme/widget.git" )
@@ -158,8 +156,6 @@ case "$*" in
     if [ -f "$f" ]; then cat "$f"; exit 0; fi
     echo "GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)" >&2
     exit 1 ;;
-  # Which pull request a GraphQL merge's node is (claude-config#1181): GH_NODE_JSON, else GitHub's
-  # own answer for a node it cannot resolve.
   "api graphql"*)
     printf '%s\n' "$*" >> "${GH_NODE_LOG:-/dev/null}"
     if [ -n "${GH_NODE_FAIL:-}" ]; then printf '%s\n' "$GH_NODE_FAIL" >&2; exit 1; fi
@@ -167,8 +163,6 @@ case "$*" in
     echo "gh: Could not resolve to a node with the global id of 'PR_x'" >&2; exit 1 ;;
   "api "*)
     if [ -n "${GH_API_BROKEN:-}" ]; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi
-    # GH_API_FAILS: a file of errors, one spent per probe, so a probe can fail some number of times
-    # and then answer (#1096).
     if [ -n "${GH_API_FAILS:-}" ] && [ -s "$GH_API_FAILS" ]; then
       head -1 "$GH_API_FAILS" >&2; tail -n +2 "$GH_API_FAILS" > "$GH_API_FAILS.t"; mv "$GH_API_FAILS.t" "$GH_API_FAILS"; exit 1
     fi
@@ -184,23 +178,23 @@ SH
   chmod +x "$dir/bin/gh"
   printf '%s' "$dir"
 }
-pr_json() {  # $1 = owner/name, $2 = SUCCESS | FAILURE | none
+pr_json() {
   if [ "$2" = none ]; then
     printf '{"number":7,"baseRefName":"main","statusCheckRollup":[],"mergeable":"MERGEABLE","url":"https://github.com/%s/pull/7","headRefOid":"%s"}' "$1" "$HEAD_SHA"
   else
     printf '{"number":7,"baseRefName":"main","statusCheckRollup":[{"name":"tests","conclusion":"%s"}],"url":"https://github.com/%s/pull/7","headRefOid":"%s"}' "$2" "$1" "$HEAD_SHA"
   fi
 }
-two_repos() {  # $1 = other/repo's verdict ; sets dir, FIXTURE and GH_CALL_LOG
+two_repos() {
   dir=$(make_two_repos)
   FIXTURE="$dir"; GH_CALL_LOG="$dir/gh-calls.log"; export FIXTURE GH_CALL_LOG; : > "$GH_CALL_LOG"
   pr_json other/repo "$1" > "$dir/prs/other_repo"
 }
-asked_about() {  # $1 = a literal the gh call log must hold
+asked_about() {
   case "$(cat "$GH_CALL_LOG")" in *"$1"*) return 0 ;; *) return 1 ;; esac
 }
 PIN="--squash --match-head-commit $HEAD_SHA"
-bin_without() {  # $1 = a fixture dir holding bin/gh, $2.. = the tools to leave OUT
+bin_without() {
   local out="$1/without-$2" t p drop
   mkdir -p "$out"
   for t in bash sh git jq python3 grep sed awk tr cat cut head sort dirname basename env uname mkdir mv rm; do
@@ -214,7 +208,7 @@ bin_without() {  # $1 = a fixture dir holding bin/gh, $2.. = the tools to leave 
   printf '%s' "$out"
 }
 NOREAD_OUT=""; NOREAD_RC=0
-run_hook_on() {  # $1 = repo dir, $2 = bin dir, $3 = command ; stdout and stderr together, with rc
+run_hook_on() {
   NOREAD_OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' \
     "$(printf '%s' "$3" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
     "$(printf '%s' "$1/repo" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \

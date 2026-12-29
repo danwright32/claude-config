@@ -23,7 +23,7 @@ AHEAD='{"status":"ahead","ahead_by":2,"behind_by":0,"base_commit":{"sha":"ffffee
 SAME='{"status":"identical","ahead_by":0,"behind_by":0}'
 PINNED="gh pr merge 7 --squash --match-head-commit $HEAD_SHA"
 GH_COMPARE_LOG=""; export GH_COMPARE_LOG
-compare_dir() {  # $1 = the pull request json ; sets dir and a fresh GH_COMPARE_LOG
+compare_dir() {
   dir=$(make_repo without-tool "$1")
   GH_COMPARE_LOG="$dir/compare.log"; : > "$GH_COMPARE_LOG"
 }

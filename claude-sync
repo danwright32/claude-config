@@ -19137,21 +19137,6 @@ reap_scratch_if_due(){
   return 0
 }
 
-# ---------- the nightly full run of the hook suite (claude-config#4432) ----------
-# A receive runs only the installed suites what landed touches (hook_suite_select), so every suite is
-# run once a night by the launch agent com.claudesync.nightly-suite, which runs `nightly-suite`. It is
-# `recheck` on a schedule: every suite, under the same limit (nightly_suite_limit), recorded in
-# .hook-tests as any run is, so a suite it fails is run again by every receive until one passes it
-# (hook_suite_select carries it). The limit is far past what a whole run takes on a busy Mac
-# (DESIGN.md), since nobody waits on it.
-#
-# This script, not the job, writes the record of each run (state/nightly-suite/last-run), so a run
-# that dies without a word still leaves its outcome, and `stuck` reads that record and the agent's
-# install time to say a failed, unfinished or missed run in every session. A run is missed when no
-# run reached a verdict (passed or failed) in two days: a run the full suite slot kept from starting
-# verified nothing. A clean run says nothing anywhere, since an alert speaks only when there is
-# something to look into; a failed or unfinished one posts a notification, which is a desktop
-# notification and never Slack.
 NIGHTLY_SUITE_LABEL="com.claudesync.nightly-suite"
 NIGHTLY_SUITE_OVERDUE=172800
 NIGHTLY_SUITE_SLOW=500
@@ -19160,27 +19145,34 @@ nightly_suite_slow_limit(){
   if v="$(whole_above_zero "${SYNC_NIGHTLY_SUITE_SLOW:-}")"; then printf '%s' "$v"; else printf '%s' "$NIGHTLY_SUITE_SLOW"; fi
 }
 nightly_suite_note_slow(){
-  local dir="$1" limit found timed all slow_n said
+  local dir="$1" limit before found timed all new_n said
   limit="$(nightly_suite_slow_limit)"
+  before="$dir/slow"; [ -f "$before" ] || before=/dev/null
   found="$(awk -F'\t' -v max="$limit" '
-    $1 == "suite" { all++; t = $4; if (t !~ /^[0-9]+s$/) next; sub(/s$/, "", t); timed++; if (t + 0 > max + 0) slow[++n] = $2 "\t" t }
-    END { printf "%d\t%d\t%d\n", n, timed, all; for (i = 1; i <= n; i++) print slow[i] }' "$HOOK_TESTS_FILE" 2>/dev/null)" || found=""
-  IFS=$'\t' read -r slow_n timed all <<< "$found"
-  case "${slow_n:-x}${timed:-x}${all:-x}" in *[!0-9]*) slow_n=0; timed=0; all=0; found="" ;; esac
+    FILENAME == ARGV[1] && ARGV[1] != ARGV[2] { if (FNR > 1 && $2 ~ /^[0-9]+$/) earlier[$1] = $2; next }
+    $1 == "suite" {
+      all++; t = $4
+      if (t !~ /^[0-9]+s$/) { if ($2 in earlier) slow[++n] = $2 "\t" earlier[$2]; next }
+      sub(/s$/, "", t); timed++
+      if (t + 0 > max + 0) { slow[++n] = $2 "\t" t; fresh++ }
+    }
+    END { printf "%d\t%d\t%d\n", fresh, timed, all; for (i = 1; i <= n; i++) print slow[i] }' "$before" "$HOOK_TESTS_FILE" 2>/dev/null)" || found=""
+  IFS=$'\t' read -r new_n timed all <<< "$found"
+  case "${new_n:-x}${timed:-x}${all:-x}" in *[!0-9]*) new_n=0; timed=0; all=0; found="" ;; esac
   if ! { { printf 'at\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$limit" "$timed" "$all"; tail -n +2 <<< "$found" | LC_ALL=C sort -t "$(printf '\t')" -k2,2nr; } > "$dir/slow.$$" && mv -f "$dir/slow.$$" "$dir/slow"; } 2>/dev/null; then
     rm -f "$dir/slow.$$" 2>/dev/null || true
     notify "the nightly full run of the hook suite could not record which suites were slow in $dir"
     return 1
   fi
+  said="$(nightly_suite_slow_names "$dir/slow")"
   if [ "$timed" -eq 0 ]; then
     echo "How long each suite took could not be read from $HOOK_TESTS_FILE, so none was held to the $limit second limit."
     notify "the nightly full run of the hook suite could not tell how long any suite took, so a slow one would not be named"
-  elif [ "$slow_n" -eq 0 ]; then
+  elif [ -z "$said" ]; then
     echo "No suite took more than $limit seconds ($timed of $all timed)."
   else
-    said="$(nightly_suite_slow_names "$dir/slow")"
-    echo "Took more than $limit seconds: $said."
-    notify "the nightly full run of the hook suite found $slow_n past the $limit second limit on this Mac: $said"
+    echo "Past the $limit second limit when last timed: $said ($timed of $all timed in this run)."
+    [ "$new_n" -eq 0 ] || notify "the nightly full run of the hook suite found $new_n past the $limit second limit on this Mac. Past it when last timed: $said"
   fi
 }
 nightly_suite_slow_names(){ awk -F'\t' 'NR > 1 && $1 != "" { printf "%s%s (%s seconds)", s, $1, $2; s = ", " }' "$1" 2>/dev/null; }
@@ -19300,11 +19292,10 @@ nightly_suite_slow_record(){
   fi
   if [ "$timed" -eq 0 ]; then
     printf 'nightly-suite-slow-unmeasured\t-\t%s\t%s\n' "$when" "the nightly full run of the hook suite could not tell how long any suite took $(age_in_words "$(( now - when ))"), so a slow one would not be named. To run it again: claude-sync nightly-suite"
-    return 0
   fi
   said="$(nightly_suite_slow_names "$file")"
   [ -n "$said" ] || return 0
-  printf 'nightly-suite-slow\t-\t%s\t%s\n' "$when" "the nightly full run of the hook suite $(age_in_words "$(( now - when ))") had suites past the $limit second limit: $said. A suite that takes 600 seconds fails every pull request that runs it, so split each into suites that share one harness before it gets there"
+  printf 'nightly-suite-slow\t-\t%s\t%s\n' "$when" "the nightly full run of the hook suite $(age_in_words "$(( now - when ))") left suites past the $limit second limit when last timed: $said. A suite that takes 600 seconds fails every pull request that runs it, so split each into suites that share one harness before it gets there"
 }
 
 # Status's one line about this job.

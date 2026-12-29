@@ -2879,13 +2879,14 @@ The nightly run is `recheck` on a schedule. Both run every suite under one limit
 `SYNC_HOOK_TESTS_TIMEOUT`, since a whole run took 2,317 seconds on the personal MacBook on
 2026-11-22 and the receive's limit is `1800` (#4514). A run is recorded in `.hook-tests` as any run
 is. Its own outcome is
-`~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
+`~/.claude/state/nightly-suite/last-run`. A clean run with no slow suite says nothing anywhere. A failed run, or one that
 could not finish in its limit, posts a desktop notification (never Slack), and `claude-sync stuck`
 says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
 the per prompt sync notice. `claude-sync status` has a "nightly full suite run" line.
 
 A suite that took more than 500 seconds in the nightly run is named the same two ways, a notification
-and `claude-sync stuck`, until a nightly run finds none (#5941). Continuous integration fails a suite
+and `claude-sync stuck`, until a nightly run times it under that (#5941): a run stopped before it
+reached a slow suite keeps naming it. Continuous integration fails a suite
 past 600 seconds on a Mac's worth of work, and the nightly run, where a busy Mac shows a suite at its
 slowest, held none to anything. Nothing fails on it. The record is
 `~/.claude/state/nightly-suite/slow`, and `SYNC_NIGHTLY_SUITE_SLOW` sets another limit for one run.
