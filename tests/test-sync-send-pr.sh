@@ -793,19 +793,19 @@ check "(fixture) the sync pull request waits in line, holding no lease" "[ -n \"
 awk -v n="$n23w" -v h="$(branch_tip "$BB")" '$1 == n { $3 = "CLOSED"; $4 = h } { print }' "$GPRS" > "$GPRS.new" && mv "$GPRS.new" "$GPRS"
 o23v="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "#5948: a sync pull request closed while it waits gives up its place in line at once" \
-  "! git -C '$WB' for-each-ref refs/merge-turn/line | grep -q '_${n23w}_'" "$o23v
+  "! grep -q '_${n23w}_' <<< \"\$(line_of_b)\"" "$o23v
 $(git -C "$WB" for-each-ref refs/merge-turn)"
 check "#5948: and says so" "line_has \"\$o23v\" '#$n23w' 'gave up its place in line'" "$o23v"
 check "#5948: leaving the other Mac's lease alone" "[ \"\$(lease_holder)\" = '#9 from the other Mac' ]" "$(lease_holder)"
 run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
 n23x="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
-check "(fixture) the pull request that replaced it waits in line" "line_of_b | grep -q '_${n23x}_'" "$(git -C "$WB" for-each-ref refs/merge-turn)"
+check "(fixture) the pull request that replaced it waits in line" "grep -q '_${n23x}_' <<< \"\$(line_of_b)\"" "$(git -C "$WB" for-each-ref refs/merge-turn)"
 awk -v n="$n23x" '$1 == n { $3 = "CLOSED" } { print }' "$GPRS" > "$GPRS.new" && mv "$GPRS.new" "$GPRS"
 run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
 o23y="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 n23y="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
 check "#5948: one closed before a send saw it leaves no place under its number for the next to wait in" \
-  "[ '$n23y' != '$n23x' ] && [ \"\$(line_of_b | grep -c .)\" = 1 ] && line_of_b | grep -q '_${n23y}_'" "$o23y
+  "[ '$n23y' != '$n23x' ] && [ \"\$(line_of_b | grep -c .)\" = 1 ] && grep -q '_${n23y}_' <<< \"\$(line_of_b)\"" "$o23y
 $(git -C "$WB" for-each-ref refs/merge-turn)"
 other leave
 edit B b23c 'sent while the switch cannot be read'
