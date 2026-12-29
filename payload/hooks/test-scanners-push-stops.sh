@@ -61,15 +61,33 @@ cat > "$HANGHOOKS/scanners-before-push.sh" <<EOF
 #!/usr/bin/env bash
 trap '' TERM
 echo \$\$ > "$TMPROOT/hang.pid"
-sleep 30 &
+sleep $(( HANG_S * 2 )) > /dev/null 2>&1 &
 echo \$! > "$TMPROOT/hang-child.pid"
 wait
 EOF
 chmod +x "$HANGHOOKS/scanners-before-push.sh"
+CUTBIN="$TMPROOT/cutbin"; mkdir -p "$CUTBIN"
+cat > "$CUTBIN/perl" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = -e ] && [[ "\$2" == *'alarm \$t;'* ]]; then
+  held='BEGIN { *CORE::GLOBAL::alarm = sub { my \$t = shift; if (\$t) { my \$end = time + $HANG_S; until ((-s "$TMPROOT/hang.pid" && -s "$TMPROOT/hang-child.pid") || time >= \$end) { select(undef, undef, undef, 0.05); } system("$CUTBIN/reading"); } CORE::alarm(\$t); }; } '
+  program="\$2"; shift 2
+  exec "$REALPERL" -e "\$held\$program" "\$@"
+fi
+exec "$REALPERL" "\$@"
+EOF
+cat > "$CUTBIN/reading" <<EOF
+#!/usr/bin/env bash
+. "$DIR/lib/wall-yardstick.sh"
 wall_begin hung-gate-deadline
-oHang="$(H="$HANGHOOKS/scanners-before-push.sh" FIRE_DEADLINE=2 FIRE_DEADLINE_LOG="$TMPROOT/selftest-deadlines" \
+printf '%s %s\n' "\$WALL_T0" "\$WALL_U0" > "$TMPROOT/hang.held"
+EOF
+chmod +x "$CUTBIN/perl" "$CUTBIN/reading"
+oHang="$(PATH="$CUTBIN:$PATH" H="$HANGHOOKS/scanners-before-push.sh" FIRE_DEADLINE=2 FIRE_DEADLINE_LOG="$TMPROOT/selftest-deadlines" \
          fire "$R1889" "git push")"; cHang=$?
-wall_within 15 30; _took_rc=$?
+WALL_NAME=hung-gate-deadline; WALL_T0=""; WALL_U0=""
+[ ! -s "$TMPROOT/hang.held" ] || read -r WALL_T0 WALL_U0 < "$TMPROOT/hang.held"
+wall_within 15 $(( HANG_S * 2 )); _took_rc=$?
 [ "$cHang" -eq 124 ] && grep -q 'FIRE-DEADLINE: the gate did not return within 2 seconds' <<< "$oHang" && [ "$_took_rc" = 0 ] \
   && check "#1889 a gate call that hangs is stopped at its own deadline and says so" ok \
   || check "#1889 a gate call that hangs is stopped at its own deadline and says so" "exit=$cHang $WALL_SAID out=$oHang"
@@ -77,13 +95,15 @@ grep -q '^watchdogkill: git push$' "$TMPROOT/selftest-deadlines" 2>/dev/null \
   && check "#1889 and the call is recorded by fixture and command, for the check at the end" ok \
   || check "#1889 and the call is recorded by fixture and command, for the check at the end" "log=$(cat "$TMPROOT/selftest-deadlines" 2>/dev/null)"
 _hangpid="$(cat "$TMPROOT/hang.pid" 2>/dev/null)"; _hangchild="$(cat "$TMPROOT/hang-child.pid" 2>/dev/null)"
-if [ -z "$_hangpid" ] || [ -z "$_hangchild" ]; then
+if [ ! -s "$TMPROOT/hang.held" ]; then
+  check "#1889 and nothing the hung call started is still running" "the call's cut off was never held for the stand in, so whether its process ids came first is not known"
+elif [ -z "$_hangpid" ] || [ -z "$_hangchild" ]; then
   check "#1889 and nothing the hung call started is still running" "the stand in never recorded its process ids"
-elif kill -0 "$_hangpid" 2>/dev/null || kill -0 "$_hangchild" 2>/dev/null; then
+elif hang_wait '! kill -0 "$_hangpid" 2>/dev/null && ! kill -0 "$_hangchild" 2>/dev/null'; then
+  check "#1889 and nothing the hung call started is still running" ok
+else
   check "#1889 and nothing the hung call started is still running" "still alive: stand in $_hangpid or its child $_hangchild"
   kill -9 "$_hangpid" "$_hangchild" 2>/dev/null
-else
-  check "#1889 and nothing the hung call started is still running" ok
 fi
 
 harness_given()(

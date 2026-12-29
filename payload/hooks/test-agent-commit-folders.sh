@@ -146,6 +146,16 @@ mk "$WORK/blob.jsonl" <<'ROWS'
 ROWS
 reads "a request record repeating a call is not a call" "$WORK/blob.jsonl" a1 $'folders\n/r/wt'
 
+mk "$WORK/twice.jsonl" <<'ROWS'
+{"use": "t1", "cmd": "git -C /r/ran commit -m x", "cwd": "/r"}
+{"result": "t1"}
+{"use": "t1", "cmd": "git -C /r/ran commit -m x", "cwd": "/r"}
+{"use": "t2", "cmd": "git -C /r/refused commit --no-verify -m x", "cwd": "/r"}
+{"result": "t2", "error": true, "text": "PreToolUse:Bash hook error: REFUSED (no-verify-gate.sh)"}
+{"use": "t2", "cmd": "git -C /r/refused commit --no-verify -m x", "cwd": "/r"}
+ROWS
+reads "a call written again after its result names its folder once, and a refused one still names none" "$WORK/twice.jsonl" a1 $'folders\n/r/ran'
+
 mk "$WORK/monitor.jsonl" <<'ROWS'
 {"use": "t1", "cmd": "git -C /r/wt commit -m x", "cwd": "/r", "tool": "Read"}
 {"result": "t1"}

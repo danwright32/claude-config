@@ -22,26 +22,15 @@
 # first line that is not a comment is public, private or internal. A checkout that does not hold it
 # yet, being behind its origin, is judged by the copy on origin's default branch as last fetched. A
 # repository with no such file in either place is never asked about, so this costs every other
-# project no call and no line. The file has one reader too, lib/expected-visibility.py, which the
-# publish gate reads it through as well.
+# project no call and, unless git does not say which checkout this is, no line. The file has one
+# reader too, lib/expected-visibility.py, which the publish gate reads it through as well.
 #
 # WHAT IT SAYS. Nothing when GitHub agrees with the file (an alert posts only when there is
 # something to look into). One notice when it does not, naming the repository, what it is, what
 # that costs, and for a repository meant to be public the command to run before it turns public
 # again (lib/posted-text-scan.py). And one line when it COULD NOT TELL (gh failed, answered
-# something that is no visibility, or outlasted its bound; the file or the origin could not be
-# read), because silence here means checked and as expected, never unchecked (L98, L11).
-#
-# WHAT IT COSTS. One `gh repo view <owner/name> --json visibility` per session start, in a
-# repository that carries the file, and nothing anywhere else. Measured 2026-11-26 on the personal
-# MacBook, the hook whole as shipped, at a load average near 40: five runs with the file took 0.52
-# to 0.56 seconds, five in a repository with no file 0.13 to 0.24 (0.10 each on 2026-11-25, before
-# the file was read through lib/expected-visibility.py, which starts Python once more), and three
-# outside any repository 0.05 each.
-# Never per prompt: it is wired to
-# SessionStart only, which test-repo-visibility-notice.sh holds. The call is bounded
-# (BOUND_SECONDS, a setting, not a measurement) well inside the hook's timeout in
-# settings.hooks.json, and a call that outlasts it is said as one that could not tell.
+# something that is no visibility, or outlasted its bound; git did not say which checkout this is;
+# the file or the origin could not be read), because silence here means checked and as expected, never unchecked (L98, L11).
 #
 # REPO_VISIBILITY_BOUND_SECONDS replaces the bound, for the suite, and is read only under
 # HOOK_TESTS_RUNNING=1, so nothing in a real session's environment can hold the hook past its
@@ -61,7 +50,7 @@ HOOK_SHOWN="$(cd "$HOOK_DIR" 2>/dev/null && pwd)" || HOOK_SHOWN="$HOOK_DIR"
 # (claude-config#1944); without the library the payload is read as it came.
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && input="$(ps_clean_payload "$input")"
 
-cwd="$(printf '%s' "$input" | python3 -c '
+cwd="$(printf '%s' "$input" | python3 -I -c '
 import json, sys
 sys.stdout.reconfigure(errors="replace")
 try:
@@ -72,36 +61,23 @@ except Exception:
 ' 2>/dev/null)"
 cwd="${cwd:-${CLAUDE_PROJECT_DIR:-$PWD}}"
 
-# No repository, or one that states no expectation: nothing to check, and nothing is asked.
-top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || exit 0
-
-cannot_tell() {   # $1 = what it was about, $2 = why
+cannot_tell() {
   printf '[%s] could not tell whether %s: %s. Nothing was checked, so this is not a statement that it is.\n' "$NAME" "$1" "$2"
   exit 0
 }
 
-# The file and the origin are read by lib/expected-visibility.py, the one reader the work names
-# publish gate reads them through as well, so the two cannot come to read a declaration differently
-# (claude-config#3582). It reads the working tree's copy, and with nothing at that path the copy on
-# origin's default branch as last fetched (a checkout behind its origin may not hold the file yet:
-# this repository's primary checkout was 474 commits behind main on the night this was written, and
-# a session started there is the one that most needs telling). Both are local reads, with no
-# network in them. It prints four lines: the state, what the file says, the origin's state and the
-# repository the origin names.
 as_meant="this repository is as visible as it is meant to be"
-read_out="$(python3 -B "$HOOK_DIR/lib/expected-visibility.py" "$top" 2>/dev/null)" \
+read_out="$(python3 -B "$HOOK_DIR/lib/expected-visibility.py" "$cwd" 2>/dev/null)" \
   || cannot_tell "$as_meant" "its reader, lib/expected-visibility.py beside this hook, is missing or failed"
 { IFS= read -r state; IFS= read -r expected; IFS= read -r origin_state; IFS= read -r slug; } <<EOF
 $read_out
 EOF
 case "$state" in
-  # No repository, or one that states no expectation: nothing to check, and nothing is asked.
   none|norepo) exit 0 ;;
   stated) ;;
-  # Something at that path that cannot be read is its own cause, said as that and not as a bad value.
+  unplaced) cannot_tell "$as_meant" "git did not answer when asked which checkout this is" ;;
   unreadable) cannot_tell "$as_meant" "its .github/expected-visibility is there but could not be read" ;;
   unknown) cannot_tell "$as_meant" "the first line of its .github/expected-visibility that is not a comment is not public, private or internal" ;;
-  # git not answering is its own cause too, never a repository that states nothing.
   silent) cannot_tell "$as_meant" "git did not answer when asked for its .github/expected-visibility" ;;
   *) cannot_tell "$as_meant" "its reader, lib/expected-visibility.py beside this hook, answered something this cannot read" ;;
 esac

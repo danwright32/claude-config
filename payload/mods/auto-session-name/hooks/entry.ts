@@ -25,24 +25,34 @@ export const respaced = (name: string): string => {
   return plain.length > 1 && plain.endsWith('.') ? plain.slice(0, -1) : `${plain}.`
 }
 
-export type Gap = { account: string; looks: number; isSwitched: boolean; since?: number }
+export type Gap = { account: string; since: number }
+export type Opened = { account: string; at: number; count: number }
 export type Try = { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; isSaid?: boolean }
 
-const BY_HAND_LOOKS = 2
+const DISCONNECTED = '<local-command-stdout>Remote Control disconnected.</local-command-stdout>'
 
-export const isByHand = (gap: Gap): boolean => !gap.isSwitched && gap.looks >= BY_HAND_LOOKS
+type Appended = { agentId?: string; message: { type: string; name?: string; content: readonly { type: string; text?: unknown }[] } }
 
-export const gapAfter = (before: Gap, account: string, now: number): Gap =>
-  account === before.account ? { ...before, looks: Math.min(before.looks + 1, BY_HAND_LOOKS) } : { account, looks: 0, isSwitched: true, since: now }
+export const isDisconnectByHand = (row: Appended): boolean =>
+  !row.agentId && row.message.type === 'system' && row.message.name === 'local_command' && row.message.content.some(b => b.type === 'text' && b.text === DISCONNECTED)
+
+export const gapAfter = (before: Gap, account: string, now: number): Gap => (account === before.account ? before : { account, since: now })
 
 const SETTLE_MS = 13_000
 const AGAIN_MS = [60_000, 5 * 60_000]
+const STEADY_MS = 5 * 60_000
 
-export const isSettled = (gap: Gap, now: number): boolean => gap.since !== undefined && now - gap.since >= SETTLE_MS
+export const isSettled = (gap: Gap, now: number): boolean => now - gap.since >= SETTLE_MS
 
 export const triesOf = (tried: Try | null | undefined): number => (tried ? (tried.count ?? 1) : 0)
 
 export const isLastTry = (tried: Try): boolean => triesOf(tried) > AGAIN_MS.length
+
+export const openedAfter = (tried: Try, now: number): Opened | null =>
+  tried.outcome === 'failed' && isLastTry(tried) ? null : { account: tried.account, at: now, count: triesOf(tried) }
+
+export const lostSoon = (opened: Opened | null | undefined, account: string, now: number): Try | null =>
+  opened?.account === account && now - opened.at < STEADY_MS ? { ...opened, outcome: 'failed' } : null
 
 export const takesAnswer = (held: Try | null | undefined, tried: Try, outcome: 'connected' | 'failed'): held is Try =>
   held?.account === tried.account && triesOf(held) === triesOf(tried) && held.outcome !== 'opened' && (held.outcome !== 'failed' || outcome === 'connected')

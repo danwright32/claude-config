@@ -1562,10 +1562,10 @@ run(opts).then(function (doc) { return {doc: doc}; }, function (e) { return {thr
         ['id="section"', 'id="tab"', 'id="strong"', 'id="pad"', 'id="whole"', 'id="pic"', 'id="twin" class="twin"',
          "id=\"escaped\" class='w-[\"x{\"]'", 'id="quoted"', 'id="media"', 'id="layer"', 'id="nest"', 'id="moving"',
          'id="removed"', 'id="imported"', 'id="inline"', 'id="added"', 'id="speedy"'])
-    BORDER_IDS = re.findall(r'id="([a-z]+)"', BORDER_BODY)
 
-    def border_run(name, head, script, options):
-        write(name, """<!doctype html><html lang="en"><head><meta charset="utf-8">%s</head><body>%s
+    def border_run(name, head, script, options, body=BORDER_BODY, tag='<html lang="en">'):
+        ids = re.findall(r'\bid="([a-z]+)"', tag + body)
+        write(name, """<!doctype html>%s<head><meta charset="utf-8">%s</head><body>%s
 <script>
 var holdKey = location.pathname.slice(1);
 document.write('<iframe title="hold" src="/hold?' + holdKey + '"></iframe>');
@@ -1580,7 +1580,7 @@ function drawn(doc) {
     [["", el, null], [" b", el.querySelector("b"), null], ["::before", el, "::before"]].forEach(function (t) {
       var style = doc.defaultView.getComputedStyle(t[1], t[2]);
       [].forEach.call(style, function (p) {
-        if (p !== "background-image" && /^(border|padding|background|outline|color|content)/.test(p)) out[id + t[0] + " " + p] = style.getPropertyValue(p);
+        if (p !== "background-image" && /^(border|padding|background|outline|color|content|line-height|text-emphasis|-webkit-text-stroke)/.test(p)) out[id + t[0] + " " + p] = style.getPropertyValue(p);
       });
     });
   });
@@ -1597,8 +1597,7 @@ setTimeout(function () { say({stalled: "the capture had not settled after 30 s"}
 var run = (%s);
 window.addEventListener("DOMContentLoaded", function () {
   refused.length = 0;
-  %s
-  run(%s).then(function (doc) {
+  Promise.resolve((function () { %s })()).then(function () { return run(%s); }).then(function (doc) {
     setTimeout(function () {
       var byCapture = refused.slice(), frame = document.createElement("iframe");
       frame.onload = function () { say({doc: doc, refused: byCapture, live: drawn(document), captured: drawn(frame.contentDocument)}); };
@@ -1607,7 +1606,7 @@ window.addEventListener("DOMContentLoaded", function () {
     }, 100);
   }).catch(function (e) { say({threw: String(e && e.stack || e)}); });
 });
-</script></body></html>""" % (head, BORDER_BODY, json.dumps(BORDER_IDS), snippet, script, json.dumps(options)))
+</script></body></html>""" % (tag, head, body, json.dumps(ids), snippet, script, json.dumps(options)))
         proc = subprocess.run(["bash", HEADLESS_DOM, "--headless", "--disable-gpu", "--no-sandbox", "--dump-dom", own + name],
                               capture_output=True, text=True,
                               env=dict(os.environ, HEADLESS_DOM_CHROME=TEST_CHROME, HEADLESS_DOM_DEADLINE="60"))
@@ -1707,6 +1706,219 @@ window.addEventListener("DOMContentLoaded", function () {
     check("#5754 where the policy does not allow reading the stylesheet's source, it is never read and its rules are named",
           got.get("fetched") == [] and got.get("refused") == [] and "#section" in note and "border-top-width" in note
           and "does not allow" in note, note or shown)
+
+    def cells(*ids):
+        return "".join('<p id="%s"><b>x</b></p>' % one for one in ids)
+
+    def top_widths(got, *ids):
+        return {one: got.get("live", {}).get(one + " border-top-width") for one in ids}
+
+    def says_all_inlined(note):
+        return "NOT inlined" not in note and "inlined" in note
+
+    os.makedirs(os.path.join(T, "css", "deep"), exist_ok=True)
+    write("css/outer.css", '@import url("deep/inner.css");\n#outer { border: 2px solid rgb(1, 2, 3); }\n')
+    write("css/deep/inner.css", '#inner { border: var(--w) solid var(--line); border-left-width: 0; background: url("../../mark.svg"); }\n'
+                                "#outer { border: 8px solid rgb(8, 8, 8); }\n")
+    write("css/high.css", "#layered { border: 4px solid rgb(4, 4, 4); }\n")
+    write("css/low.css", "#layered { border: 6px solid rgb(6, 6, 6); }\n")
+    write("css/anon.css", "#anon { border: 7px solid rgb(7, 7, 7); }\n")
+    write("css/print.css", "#printed { border: 9px solid rgb(9, 9, 9); }\n")
+    write("css/screen.css", "#screened { border: 5px solid rgb(5, 5, 5); }\n")
+    write("css/unmet.css", "#unmet { border: 9px solid rgb(9, 9, 9); }\n")
+    write("css/muted.css", "#muted { border: 6px solid rgb(6, 6, 6); }\n")
+    got, shown = border_run("styles-imported.html", """<style>:root { --line: rgb(1, 2, 3); --w: 3px; }
+#printed, #unmet, #anon { border: 1px solid rgb(1, 1, 1); }</style>
+<style>@layer low, high; @import url("css/outer.css"); @import url("css/high.css") layer(high);
+@import url("css/low.css") layer(low); @import url("css/anon.css") layer; @import url("css/print.css") print;
+@import url("css/screen.css") supports(display: grid) screen and (min-width: 10px);
+@import url("css/unmet.css") supports(display: zork); @import url("css/muted.css");
+#own { border: 2px solid rgb(2, 2, 2); }</style>""",
+                            "[].forEach.call(document.styleSheets[1].cssRules, function (rule) { "
+                            "if (/muted/.test(rule.href)) rule.styleSheet.disabled = true; });", {"csp": ""},
+                            body=cells("outer", "inner", "layered", "anon", "printed", "screened", "unmet", "own", "muted"))
+    note = first_comment(got.get("doc"))
+    want = {"outer": "2px", "inner": "3px", "layered": "4px", "anon": "1px", "printed": "1px", "screened": "5px", "unmet": "1px",
+            "own": "2px"}
+    check("#5874 the live page draws what each import gives it, so an unstyled page cannot pass", top_widths(got, *want) == want,
+          repr(top_widths(got, *want)) + "\n" + shown)
+    for what, ids in (("an import in the page's second stylesheet, and one nested inside it", ("outer", "inner")),
+                      ("imports into named layers and an unnamed one", ("layered", "anon")),
+                      ("an import for screens, one for print and one whose supports() is not met", ("screened", "printed", "unmet")),
+                      ("an imported stylesheet a script set disabled on, as this Chrome draws it", ("muted",)),
+                      ("the importing stylesheet's own rules", ("own",))):
+        apart = drawn_apart(got, *ids)
+        check("#5874 the capture draws the same as the live page: " + what, bool(got.get("live")) and not apart,
+              "\n".join(apart) or shown)
+    check("#5874 no import is left in the copy, and a picture an imported stylesheet names is read from its own folder",
+          "@import" not in got.get("doc", "@import") and own + "mark.svg" in got.get("fetched", [])
+          and "../../mark.svg" not in got.get("doc", ""), note or shown)
+    check("#5874 with every import copied, the note says every stylesheet is inlined and names nothing",
+          "every stylesheet, font and image inlined" in note and "NOT inlined" not in note, note or shown)
+
+    write("css/spaced.css", "@namespace svg url(http://www.w3.org/2000/svg);\n#spaced { border: 3px solid rgb(3, 3, 3); }\n")
+    write("css/far.css", '@import url("farther.css") screen;\n#far { border: 3px solid rgb(3, 3, 3); background: url("../mark.svg"); }\n')
+    write("css/farther.css", "#farther { border: 4px solid rgb(4, 4, 4); }\n")
+    FAR = '<style>#own { color: rgb(2, 2, 2); }</style><style>@import url("%scss/far.css"); @import url("css/spaced.css");</style>' % other
+    got, shown = border_run("styles-far.html", FAR, "", {"csp": ""}, body=cells("far", "farther", "spaced"))
+    note = first_comment(got.get("doc"))
+    check("#5874 an import from another origin, whose rules the page cannot read, is copied from its source where that can be read",
+          top_widths(got, "far", "spaced") == {"far": "3px", "spaced": "3px"} and not drawn_apart(got, "far", "spaced")
+          and other + "mark.svg" in got.get("fetched", []), "\n".join(drawn_apart(got, "far", "spaced")) or shown)
+    check("#5874 and what that source imports in turn is named, never silently left out",
+          top_widths(got, "farther") == {"farther": "4px"} and "NOT inlined" in note and "farther.css" in note
+          and other + "css/far.css" in note, note or shown)
+    check("#5874 a namespace an imported stylesheet declares is named, since the joined copy cannot hold it",
+          "@namespace svg" in note and own + "css/spaced.css" in note, note or shown)
+    got, shown = border_run("styles-far-no-csp.html", FAR, "", {}, body=cells("far", "farther", "spaced"))
+    note = first_comment(got.get("doc"))
+    check("#5874 given no csp, that import is not read and is named with why, while the page's own is still copied",
+          got.get("fetched") == [] and "NOT inlined" in note and other + "css/far.css" in note and "no csp given" in note
+          and bool(got.get("live")) and not drawn_apart(got, "spaced"), note or shown)
+
+    write("css/off.css", "#linkoff { border: 9px solid rgb(9, 9, 9); }\n")
+    write("css/alternate.css", "#alternate { border: 9px solid rgb(9, 9, 9); }\n")
+    write("css/chosen.css", "#chosen { border: 5px solid rgb(5, 5, 5); }\n")
+    got, shown = border_run("styles-off.html", """<style>p { border: 1px solid rgb(1, 1, 1); }</style>
+<style>#styleoff { border: 9px solid rgb(9, 9, 9); }</style><link rel="stylesheet" href="css/off.css">
+<link rel="stylesheet" href="%scss/print.css">
+<style media="print">#printed { border: 9px solid rgb(9, 9, 9); }</style>
+<style media="screen">#screened { border: 5px solid rgb(5, 5, 5); }</style>
+<style title="Usual">#usual { border: 5px solid rgb(5, 5, 5); }</style>
+<style title="Other">#other { border: 9px solid rgb(9, 9, 9); }</style>
+<style title="Usual" media="print">#usual { border: 9px solid rgb(9, 9, 9); }</style>
+<style title="Other" media="print">#usual { border: 8px solid rgb(8, 8, 8); }</style>
+<link rel="alternate stylesheet" title="Spare" href="css/alternate.css">
+<link rel="alternate stylesheet" title="Chosen" href="css/chosen.css">""" % other, """
+  document.styleSheets[1].disabled = true; document.styleSheets[2].disabled = true; document.styleSheets[3].disabled = true;
+  var chosen = document.querySelector('link[title="Chosen"]'); chosen.disabled = true; chosen.disabled = false;
+  return new Promise(function (ready) {
+    (function look() {
+      var links = [].slice.call(document.querySelectorAll("link"));
+      var on = getComputedStyle(document.getElementById("chosen")).borderTopWidth === "5px";
+      if (on && links.every(function (link) { return link.sheet; })) ready(); else setTimeout(look, 20);
+    })();
+  });
+""", {"csp": ""}, body=cells("styleoff", "linkoff", "printed", "screened", "usual", "other", "alternate", "chosen"))
+    note = first_comment(got.get("doc"))
+    want = {"styleoff": "1px", "linkoff": "1px", "printed": "1px", "screened": "5px", "usual": "5px", "other": "1px",
+            "alternate": "1px", "chosen": "5px"}
+    check("#5874 the live page draws with only the stylesheets it has on", top_widths(got, *want) == want,
+          repr(top_widths(got, *want)) + "\n" + shown)
+    for what, ids in (("stylesheets a script switched off", ("styleoff", "linkoff")),
+                      ("a stylesheet for print beside one for screens", ("printed", "screened")),
+                      ("a titled set that is not the one in use, and an alternate stylesheet", ("other", "alternate")),
+                      ("the titled set in use, and an alternate a script switched on", ("usual", "chosen"))):
+        apart = drawn_apart(got, *ids)
+        check("#5874 the capture draws the same as the live page: " + what, bool(got.get("live")) and not apart,
+              "\n".join(apart) or shown)
+    check("#5874 the note names each stylesheet left out for being switched off, one it could not have read included",
+          says_all_inlined(note) and "every stylesheet, font" not in note
+          and all(part in note for part in (own + "css/off.css", other + "css/print.css", own + "css/alternate.css",
+                                            "an inline stylesheet (", 'titled "Other"'))
+          and "css/chosen.css" not in note, note or shown)
+    check("#5874 a titled stylesheet in use whose media does not match this window is kept inside its media, and one not in use is not",
+          re.search(r"@media print \{\s*#usual \{ border: 9px", got.get("doc", "")) is not None and 'titled "Usual"' not in note
+          and "border: 8px" not in got.get("doc", "border: 8px"), note or shown)
+    check("#5874 finding out which titled stylesheets are on leaves nothing behind in the copy",
+          "capture-chrome-on" not in got.get("doc", "capture-chrome-on"), shown)
+
+    ATTACHED = """
+  var attach = function (text, options) { var made = new CSSStyleSheet(options || {}); made.replaceSync(text); return made; };
+"""
+    got, shown = border_run("styles-attached.html", "<style>p { border: 1px solid rgb(1, 1, 1); } #both { border: 2px solid rgb(2, 2, 2); }</style>",
+                            ATTACHED + """
+  var off = attach("#attachedoff { border: 9px solid rgb(9, 9, 9); }"); off.disabled = true;
+  document.adoptedStyleSheets = [attach("#both, #attached { border: 4px solid rgb(4, 4, 4); } #attached { background: url(mark.svg); }"),
+    attach("#attachedprint { border: 9px solid rgb(9, 9, 9); }", {media: "print"}), off];
+""", {"csp": ""}, body=cells("both", "attached", "attachedprint", "attachedoff"))
+    note = first_comment(got.get("doc"))
+    want = {"both": "4px", "attached": "4px", "attachedprint": "1px", "attachedoff": "1px"}
+    apart = drawn_apart(got, *want)
+    check("#5874 the capture draws the same as the live page: stylesheets attached from script, after the page's own",
+          top_widths(got, *want) == want and not apart, "\n".join(apart) or shown)
+    check("#5874 a picture an attached stylesheet names is inlined, and one switched off is named as left out",
+          own + "mark.svg" in got.get("fetched", []) and says_all_inlined(note) and "a stylesheet attached from script" in note,
+          note or shown)
+    got, shown = border_run("styles-shadow.html", "<style>:root { --line: rgb(1, 2, 3); }</style>", ATTACHED + """
+  document.adoptedStyleSheets = [attach("#scripted { border: 1px solid var(--line); border-left-width: 0; }")];
+  document.querySelectorAll("x-card").forEach(function (host) {
+    var shade = host.attachShadow({mode: "open"}); shade.innerHTML = "<i>inside</i>";
+    shade.adoptedStyleSheets = [attach("i { border: 2px solid red; }")];
+  });
+""", {"csp": ""}, body=cells("scripted") + "<x-card></x-card><x-card></x-card>")
+    note = first_comment(got.get("doc"))
+    check("#5874 what the copy cannot carry of a shadow root, its attached stylesheets included, is named",
+          "NOT inlined" in note and "<x-card>" in note and "the open shadow root of" in note, note or shown)
+    check("#5874 a rule in an attached stylesheet that reads back empty is named, there being no source to read",
+          "#scripted" in note and "a stylesheet attached from script" in note and "border-top-width" in note, note or shown)
+
+    SIDED = "border: 1px solid var(--line); border-bottom: none"
+    FORMS = (
+        ("served", "as the server sent it, no script touching it", ' style="%s"' % SIDED, ""),
+        ("touched", "as the server sent it, a script then setting another property", ' style="%s"' % SIDED, 'el.style.color = "red";'),
+        ("scripted", "a border and then one side set by a script", "",
+         'el.style.border = "1px solid var(--line)"; el.style.borderBottom = "none";'),
+        ("spelled", "both written by a script as cssText", "", 'el.style.cssText = "%s";' % SIDED),
+        ("attribute", "both written by a script as the attribute", "", 'el.setAttribute("style", "%s");' % SIDED),
+        ("important", "an important border and side set by a script", "",
+         'el.style.setProperty("border", "1px solid var(--line)", "important"); el.style.setProperty("border-bottom", "none", "important");'),
+        ("widths", "a width for every side set through a variable, then one side", ' style="border-style: solid"',
+         'el.style.borderWidth = "var(--w)"; el.style.borderTopWidth = "1px";'),
+        ("beside", "as the server sent it, beside a picture that is inlined into the attribute",
+         ' style="background: url(mark.svg); %s"' % SIDED, ""),
+        ("tinted", "as the server sent it, a picture beside a variable and then its color set apart",
+         ' style="background: url(mark.svg) var(--tint); background-color: red"', ""),
+        ("sized", "a font through a variable, then its weight, over a child of another size", "",
+         'el.style.font = "var(--font)"; el.style.fontWeight = "700";'),
+        ("dotted", "emphasis marks through a variable, then their style, over a child of another color", "",
+         'el.style.textEmphasis = "var(--marks)"; el.style.textEmphasisStyle = "circle";'),
+        ("stroked", "a text stroke through a variable, then its width, over a child of another color", "",
+         'el.style.webkitTextStroke = "var(--stroke)"; el.style.webkitTextStrokeWidth = "2px";'),
+        ("plain", "a border with no variable and then one side", "",
+         'el.style.border = "1px solid rgb(5, 5, 5)"; el.style.borderBottom = "none";'),
+        ("whole", "one whole border through a variable", "", 'el.style.border = "1px solid var(--line)";'),
+        ("spread", "a padding and a margin through a variable, then one side", "",
+         'el.style.padding = "var(--w)"; el.style.paddingTop = "9px"; el.style.margin = "var(--auto)"; el.style.marginTop = "5px";'),
+    )
+    got, shown = border_run("styles-inline.html",
+                            "<style>:root { --line: rgb(1, 2, 3); --w: 3px; --auto: 0 auto; --tint: repeat-x; --font: 10px/2 monospace; --marks: dot; --stroke: 1px; } #sized b { font-size: 30px; } #dotted b, #stroked b { color: rgb(200, 0, 0); } p { border: 9px solid rgb(9, 9, 9); } "
+                            "#important { border: 8px solid rgb(8, 8, 8) !important; }</style>",
+                            "var el;\n" + "\n".join('el = document.getElementById("%s"); %s' % (one, run) for one, _, _, run in FORMS), {"csp": ""},
+                            body="".join('<p id="%s"%s><b>x</b></p>' % (one, attr) for one, _, attr, _ in FORMS)
+                            + '<p id="pictured" style="background: url(mark.svg)"><b>x</b></p>')
+    note = first_comment(got.get("doc"))
+    for one, what, _, _ in FORMS:
+        apart = drawn_apart(got, one)
+        check("#5874 a style attribute draws the same in the copy as on the live page: " + what,
+              one + " border-top-width" in got.get("live", {}) and not apart, "\n".join(apart) or shown)
+    spread = "".join(re.findall(r'<p id="spread"[^>]*>', got.get("doc", "")))
+    check("#5874 a margin kept that way is kept as the page has it, never as the pixels it came to at this width",
+          'margin: 5px auto 0px;">' in spread, spread or shown)
+    check("#5874 the note says which values were written into style attributes as drawn, and on how many elements",
+          says_all_inlined(note) and "style attribute of 11 elements hold" in note and "border-top-width" in note
+          and "margin-right" in note, note or shown)
+    check("#5874 a picture a style attribute names is inlined too, so the note's every image is so",
+          own + "mark.svg" in got.get("fetched", []) and "url(mark.svg)" not in got.get("doc", "url(mark.svg)"), shown)
+    tinted = "".join(re.findall(r'<p id="tinted"[^>]*>', got.get("doc", "")))
+    check("#5874 so is one written beside a variable, where the browser reads the address back empty",
+          "data:image/svg+xml" in tinted, tinted or shown)
+
+    got, shown = border_run("styles-repeated.html", "<style>#one { background: url(mark.svg); }</style>", "", {"csp": ""},
+                            body="".join('<p id="%s" style="background: url(%s)"><b>x</b></p>' % (one, name) for one, name in
+                                         (("one", "mark.svg"), ("two", "mark.svg"), ("three", "lost.svg"), ("four", "lost.svg"))))
+    note = first_comment(got.get("doc"))
+    reads = {name: got.get("fetched", []).count(own + name) for name in ("mark.svg", "lost.svg")}
+    check("#5874 a picture many elements name is read once, and one that cannot be read is named once",
+          reads == {"mark.svg": 1, "lost.svg": 1} and note.count("lost.svg") == 1, repr(reads) + "\n" + (note or shown))
+
+    got, shown = border_run("styles-root.html", "<style>:root { --line: rgb(1, 2, 3); }</style>",
+                            'document.documentElement.style.colorScheme = "light";', {"csp": ""}, body=cells("under"),
+                            tag='<html lang="en" id="root" style="%s">' % SIDED)
+    apart = [line for line in drawn_apart(got, "root") if "color-scheme" not in line]
+    check("#5874 a border on <html> itself outlasts a theme beside it being taken out of the copy",
+          top_widths(got, "root") == {"root": "1px"} and not apart and "taken out" in first_comment(got.get("doc")),
+          got.get("doc", shown)[:1500] + "\n" + "\n".join(apart))
     policed.shutdown()
     font_host.shutdown()
 

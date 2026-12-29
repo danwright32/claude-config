@@ -28,7 +28,12 @@ export type SessionsList = {
   open: SessionsRecord[]
   /** Sessions that ended cleanly or went quiet for longer than that. */
   closed: SessionsRecord[]
-  /** Records that could not be read, by file name. Never read as no session (L215). */
+  /**
+   * What could not be read. A record is named by its file, which ends in `.json`. The folder is
+   * named "the sessions folder" with why in brackets, alone and with nothing in `open` or `closed`,
+   * when HOME is not set or two listings of it in a row failed (#4785): no record is damaged then.
+   * Never read as no session (L215).
+   */
   unreadable: string[]
   /**
    * The id of the session the caller belongs to (a subagent's call its parent's), so a reader can
