@@ -83,9 +83,10 @@ export const lastingMemory = async (abs: string, home: string, inCheckout: InChe
 // about: a Write, an Edit, a shell write to a path the words name, and a program the reader reads
 // as only writing the files it names.
 export const ASK_EVERYWHERE = 'ASK_BEFORE_SAVING_EVERYWHERE'
+export const namesLessons = (files: readonly string[]): boolean => files.some(f => f.split('/').pop() === 'LESSONS.md')
 /** Whether a call naming these files as lasting memory, each as a refusal names it, is asked about at all. */
 export const askedAbout = ({ files, unnamed = false }: { files: readonly string[]; unnamed?: boolean }, everywhere: boolean): boolean =>
-  files.length > 0 && (everywhere || unnamed || files.some(f => f.split('/').pop() === 'LESSONS.md'))
+  files.length > 0 && (everywhere || unnamed || namesLessons(files))
 
 /** A path as a tool would reach it: home spelled out, relative to cwd, dot segments gone. */
 export const resolvePath = (p: string, cwd: string, home: string): string => {
@@ -1853,6 +1854,23 @@ export const askInstruction = (id: string, files: string[], guessed: string[] = 
     `If he answers ${FOR_GOOD}, send this same call again unchanged and it is saved. Until he answers, do not write it any other way.`
   )
 }
+
+export const EDIT_FIRST = 'Make the save with Edit or Write instead, on the file it changes'
+const UNASKED_BY_EDIT = 'a save to the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md made that way is not asked about'
+
+export const editFirstInstruction = (files: string[], guessed: string[], handed: string[] = [], unknown: readonly HandedUnknown[] = []): string =>
+  `Not saved yet: ${writesWhat(files, guessed, handed, unknown)}, so it does not run as it is. ` +
+  unknownRemedy(handed, unknown) +
+  `${EDIT_FIRST}: each names its file, and ${UNASKED_BY_EDIT}. ` +
+  `If it only quotes ${guessed.join(', ')} as text and writes another file, make the change with Edit or Write on that file instead, or spell out in the command the path of every file it writes, so that its words name them. ` +
+  `To delete, move or empty a lasting memory file, send the rm, the mv or the redirect as a command of its own, which is asked about as a removal. ` +
+  `Do not ask Dan about this command: a question about it is refused until an Edit or a Write to lasting memory has been sent after this refusal. ` +
+  `Only if that Edit or Write could not make the change, send this same command again, and it is refused with the question to ask him.`
+
+export const notTriedByEdit = (id: string, files: readonly string[]): string =>
+  `Not asked: the save waiting under ${id} is a command whose words do not name the file it writes, and no Edit or Write to lasting memory has been sent since it was refused, so Dan is not asked about it. ` +
+  `${EDIT_FIRST} (the command mentions ${files.join(', ')}): ${UNASKED_BY_EDIT}. ` +
+  `Only if that Edit or Write could not make the change, send the same command again, and it is refused with the question to ask him.`
 
 /**
  * What Claude is told first when a shell command writes to a memory index whose one line a For good

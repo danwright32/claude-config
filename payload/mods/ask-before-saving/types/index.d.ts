@@ -24,6 +24,7 @@ export type AskBeforeSavingQuestion = {
    * question is then the run's own, with its own two answers, and never a save's.
    */
   run?: AskBeforeSavingRun
+  editTried?: boolean
 }
 
 /**

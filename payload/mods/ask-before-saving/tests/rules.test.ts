@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
 import { againOf, approvalOf, byShellOnly, lessonsByShell, pickerOnly } from '../hooks/rules.ts'
-import { unknownRemedy, type HandedUnknown } from '../hooks/rules.ts'
+import { editFirstInstruction, notTriedByEdit, unknownRemedy, type HandedUnknown } from '../hooks/rules.ts'
 import { NO_FACTS, cannotHold, cannotName, coversFacts, entriesTouched, factNames, factsAsk, factsSaid, heldToFacts, lessonFacts, notCovered, unnamed, unshownName } from '../hooks/rules.ts'
 import { SHAPED, entryOf, without } from './lessons-shaped.ts'
 import { LESSON_SHORT_KEY, MAX_CHECK, MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SHORT, MAX_SHORT_TEXT, QUESTION_COLUMNS, addsThis, askFault, checkLine, editedFile, indexLineAdded, linksOnlyTo, memoryFileOf, readCheckLine, readShortLine, rowsAt, ruleText, shellAppended, shortLine, shownFault, unseenIn } from '../hooks/rules.ts'
@@ -2886,4 +2886,30 @@ test('sending a lapsed save again asks him, except where his standing answer set
 test('an approval he pressed keeps the name of what he pressed', () => {
   expect(approvalOf(LESSON_APPROVAL, 'you')).toBe(`The ${pressed(LESSON_APPROVAL)} you gave`)
   expect(approvalOf(LESSON_APPROVAL, 'dan')).toBe(`Dan's ${pressed(LESSON_APPROVAL)}`)
+})
+
+test('#5959: the refusal of a command that hides its target names Edit and Write as the next step, says what the command may write, and hands over no question', () => {
+  const file = '~/.claude/projects/p/memory'
+  const t = editFirstInstruction([file], [file])
+  expect(t).toContain(`Not saved yet: this may write lasting memory (${file}): its words do not name the file it writes, and they mention ${file}, so it does not run as it is.`)
+  expect(t).toContain('Make the save with Edit or Write instead, on the file it changes')
+  expect(t).toContain('a save to the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md made that way is not asked about')
+  expect(t).toContain(`If it only quotes ${file} as text and writes another file, make the change with Edit or Write on that file instead, or spell out in the command the path of every file it writes, so that its words name them.`)
+  expect(t).toContain('asked about as a removal')
+  expect(t).toContain('send this same command again')
+  expect(t).not.toContain('AskUserQuestion')
+  expect(t).not.toContain('"source"')
+  expect(t).not.toContain('Dan decides first')
+  const by: HandedUnknown[] = [{ file: '~/Apps/a/AGENTS.md', program: 'tidy', why: 'the write reader does not know tidy', remedy: 'Read it with cat instead.' }]
+  const mixed = editFirstInstruction(['~/Apps/a/CLAUDE.md', '~/Apps/a/AGENTS.md'], ['~/Apps/a/CLAUDE.md'], ['~/Apps/a/AGENTS.md'], by)
+  expect(mixed).toContain('and it hands lasting memory (~/Apps/a/AGENTS.md) to tidy, which may write it (the write reader does not know tidy), so it does not run as it is. Read it with cat instead. Make the save with Edit or Write instead')
+})
+
+test('#5959: the refusal of a picker asked before an Edit or a Write was tried says what was measured, names the files the command mentions and the same next step', () => {
+  const t = notTriedByEdit('toolu_7', ['~/.claude/projects/p/memory', '~/Apps/a/MEMORY.md'])
+  expect(t).toContain('Not asked: the save waiting under toolu_7 is a command whose words do not name the file it writes, and no Edit or Write to lasting memory has been sent since it was refused')
+  expect(t).toContain('Make the save with Edit or Write instead, on the file it changes')
+  expect(t).toContain('~/.claude/projects/p/memory, ~/Apps/a/MEMORY.md')
+  expect(t).toContain('send the same command again')
+  expect(t).not.toContain('AskUserQuestion')
 })

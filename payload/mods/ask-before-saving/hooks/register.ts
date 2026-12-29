@@ -58,6 +58,7 @@ import {
   readsAsShort,
   lessonOptions,
   lessonsFile,
+  namesLessons,
   againOf,
   approvalOf,
   pressed,
@@ -72,6 +73,8 @@ import {
   askedBeforeSave,
   asksBeforeTheSave,
   callShown,
+  editFirstInstruction,
+  notTriedByEdit,
   cannotCheck,
   rerunInGrace,
   dialogOptions,
@@ -1181,6 +1184,15 @@ const blockedBy = async ($: EngineInterface, id: string): Promise<string | undef
 }
 
 // One hook over the three tools, matched as any one of them. Named, so its catch can run it again (#2026).
+const noteEditTried = async ($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<void> => {
+  if (tool !== 'Edit' && tool !== 'Write') return
+  const waiting = (await $.state.get(pendingRef)).value ?? []
+  if (!waiting.some(q => q.editTried === false)) return
+  const { files } = await lastingTargets($, tool, input, await whereOf($))
+  if (!files.length) return
+  await update($, pendingRef, p => (p ?? []).map(q => (q.editTried === false ? { ...q, editTried: true } : q)))
+}
+
 const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($, e, next) => {
   const tool = e.tool
   const raw = e as unknown as Record<string, unknown>
@@ -1224,6 +1236,8 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
       else fromAgent.delete(key)
     }
   }
+
+  await noteEditTried($, tool, input)
 
   // Dan's own words made it permanent: saved without asking, through every other mod's checks, and
   // Claude says what it saved. And a save Dan answered For good, sent again: what became of it is
@@ -1506,6 +1520,15 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   const decided = await next(e)
   if (decided.decision === 'deny') return decided
 
+  const hidesTarget = tool === 'Bash' && !run && !byShell && targets.guessed.length > 0 && !namesLessons([...files, ...targets.guessed]) && !(await asksEverywhere($))
+  const editTried = hidesTarget && ((await $.state.get(pendingRef)).value ?? []).some(x => x.key === key && x.editTried === true)
+  if (hidesTarget && !editTried) {
+    const untried: AskBeforeSavingQuestion = { id: String(raw.tool_use_id ?? '') || `save-${++saves}`, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, editTried: false }
+    await update($, pendingRef, p => [...(p ?? []).filter(x => x.key !== key), untried])
+    const first = editFirstInstruction(files, targets.guessed, targets.handed, targets.unknown)
+    return { decision: 'deny', reason: lapsed ? `${lapsedNote(lapsed)} ${first}` : first }
+  }
+
   // Dan is asleep (#841): he is not asked tonight. The save goes to his morning report instead,
   // and nothing waits on an answer.
   // What the write takes out of the lessons file, moves or renames is said first in the note (#3343
@@ -1533,7 +1556,7 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   if (unshown !== undefined) return { decision: 'deny', reason: cannotName(display(lessonsFile(at.home), at.home), unshown) }
 
   const id = String(raw.tool_use_id ?? '') || `save-${++saves}`
-  const q: AskBeforeSavingQuestion = { id, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, ...(run ? { run: { unknown: targets.unknown } } : {}) }
+  const q: AskBeforeSavingQuestion = { id, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, ...(run ? { run: { unknown: targets.unknown } } : {}), ...(editTried ? { editTried } : {}) }
   if (run) runAsked.add(id)
   // One waiting question per save: the same save refused again replaces the one before.
   await update($, pendingRef, p => [...(p ?? []).filter(x => x.key !== key), q])
@@ -1908,6 +1931,7 @@ export const register: Register = on => {
           return { deny: `${NOT_RUN}: Ask before saving could not read Dan's answer (${message(err)}). Ask him again.` }
         }
       }
+      if (q.editTried === false) return { deny: notTriedByEdit(id, q.files) }
       const where = q.files.join(', ')
       const questions = Array.isArray(ask.questions) ? ask.questions : []
       if (questions.length !== 1 || typeof questions[0]?.question !== 'string')

@@ -19657,7 +19657,13 @@ read, a program whose own code names the file (Dan, 2026-12-03: "Keep asking on 
 handed over by xargs (`echo CLAUDE.md | xargs rm`), a script file handed the file, and a target
 the words cannot name beside a mention of it. A save the reader can name stays unasked: a Write,
 an Edit, a shell write to a path the words name, and a program read as only writing the files it
-names. A subagent's write of lasting memory is still refused and handed to the main session,
+names. A command whose words do not name the file it writes is still refused, and its first
+refusal now sends the session to make the save with Edit or Write, with no question to ask
+(#5959). The mod's own picker for that command is refused until the main session has sent an
+Edit or a Write to lasting memory after the refusal. Sent again after that, the same command is
+asked about as before, and a For good lets it run once. A command that mentions a `LESSONS.md`,
+a run, a removal and a patch whose file the reader names are asked about at once, as before.
+A subagent's write of lasting memory is still refused and handed to the main session,
 which now saves it unasked. The code that asked is left in place, by his choice, behind one
 switch (rules.ts `askedAbout`). So the rest of this row
 describes the question as that code asks it where it is still reached, and as it would ask

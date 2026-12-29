@@ -11,8 +11,8 @@ import { reasonOf, standInCore } from './mod-kit/tests/core.ts'
 // The fix round on pull request #3493 (issue #3491), pinned as the whole mod behaves. A removal of
 // lasting memory standing after a quote bash and zsh read differently (`$$'a\'b'`), or after a
 // `$'...'` string that never closes, is a command mod-kit's reader marks unread: it cannot say what
-// the shell runs from that quote on. The mod refuses the call and tells Claude to ask Dan, but in
-// the words of a SAVE ("Not saved yet: this may write lasting memory"), never the removal question
+// the shell runs from that quote on. The mod refuses the call and sends Claude to Edit or Write
+// (#5959), in the words of a SAVE ("Not saved yet: this may write lasting memory"), never the removal question
 // ("Not deleted yet"): its removal rule takes candidates only from commands the reader could read.
 // This pins that, so a change either way is seen. The wording itself belongs to the mod's hooks,
 // which pull request #3485 is changing, so nothing here asks for it to change.
@@ -29,6 +29,7 @@ const BS = '\\'
 const ASKS = 'Ask him now with AskUserQuestion'
 const NOT_DELETED = 'Not deleted yet'
 const NOT_SAVED = `Not saved yet: this may write lasting memory (${SHOWN})`
+const EDIT_FIRST = 'Make the save with Edit or Write instead'
 
 const modKit: { name: string; register: Register } = {
   name: 'mod-kit',
@@ -149,9 +150,9 @@ const refusalOf = async ($: unknown, command: string) => {
 }
 // What the refusal is: the removal question, the save question, or something else, cut short.
 const kindOf = (why: string) =>
-  why.startsWith(NOT_DELETED) && why.includes(SHOWN) && why.includes(ASKS) ? 'asked as a removal' : why.startsWith(NOT_SAVED) && why.includes(ASKS) ? 'asked as a save' : why.slice(0, 160)
+  why.startsWith(NOT_DELETED) && why.includes(SHOWN) && why.includes(ASKS) ? 'asked as a removal' : why.startsWith(NOT_SAVED) && why.includes(EDIT_FIRST) && !why.includes(ASKS) ? 'refused as a save' : why.slice(0, 160)
 
-test('#3493: a removal of lasting memory read past a quote the reader cannot settle is refused and asked about as a save, not as a removal', withKit, async ($, on) => {
+test('#3493: a removal of lasting memory read past a quote the reader cannot settle is refused as a save, not asked about as a removal', withKit, async ($, on) => {
   const w = world($, on, { [`${MEMDIR}/MEMORY.md`]: '- [note](note.md)\n', [`${MEMDIR}/note.md`]: 'a note\n' })
   const got: [string, string][] = []
   for (const command of [
@@ -166,9 +167,9 @@ test('#3493: a removal of lasting memory read past a quote the reader cannot set
     got.push([command, kindOf(await refusalOf($, command))])
   expect(got).toEqual([
     [`rm -rf ${SHOWN}`, 'asked as a removal'],
-    [`x=$$'a${BS}'b'\nrm -rf ${SHOWN} # it's`, 'asked as a save'],
-    [`p1 $$'a${BS}'b' ; rm -rf ${SHOWN} # it's`, 'asked as a save'],
-    [`echo $'a${BS}' > x.txt ; rm -rf ${SHOWN} ; echo 'b'`, 'asked as a save'],
+    [`x=$$'a${BS}'b'\nrm -rf ${SHOWN} # it's`, 'refused as a save'],
+    [`p1 $$'a${BS}'b' ; rm -rf ${SHOWN} # it's`, 'refused as a save'],
+    [`echo $'a${BS}' > x.txt ; rm -rf ${SHOWN} ; echo 'b'`, 'refused as a save'],
   ])
   expect(w.ran).toEqual([])
 })
