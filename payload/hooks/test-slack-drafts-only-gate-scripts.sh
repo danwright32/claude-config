@@ -1084,8 +1084,8 @@ if [ -n "$MODS_REPO" ] && [ "$MODS_REPO/payload/hooks" -ef "$DIR" ]; then
 else
   sw_from="$(cd "$DIR/.." && pwd)"; sw_pre=""
 fi
-BUDGET_SUITE=hooks/test-pr-opening-check.sh
-BUDGET_ROW=budget-test-pr-opening-check
+BUDGET_SUITE=hooks/test-pr-review-push.sh
+BUDGET_ROW=budget-test-pr-review-push
 BUDGET_STEPS=110000
 # The seconds a wall clock sample of the yardstick (lib/gate-yardstick.py) takes on the personal
 # MacBook, the machine the 11 second budget is set for (#4991). The note times 4 samples before
@@ -1139,13 +1139,20 @@ kill "$budget_reader" 2>/dev/null; wait "$budget_reader" 2>/dev/null
 allowed "a SLACK_GATE_TIME_LOG that opens but cannot be written leaves an allowed call allowed (#4328)"
 SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "curl -X POST https://slack.com/api/chat.postMessage -d text=hi"
 refused "a SLACK_GATE_TIME_LOG the gate cannot open leaves a send refused (#4328)"
-sw_suites=(hooks/test-context-size-notice.sh "$BUDGET_SUITE" hooks/test-shell-code-lines.sh skills/design-rounds/score/test-score-adapters.sh)
+sw_suites=(hooks/test-context-size-notice.sh hooks/test-shell-code-lines.sh skills/design-rounds/score/test-score-adapters.sh)
 sw_reviews=0
 for sw_suite in "$DIR"/test-pr-review*.sh; do
   sw_suites+=("hooks/${sw_suite##*/}")
   sw_reviews=$((sw_reviews + 1))
 done
 check "every piece of the pull request review suite is among the suites judged, ten at least (#5663)" "$([ "$sw_reviews" -ge 10 ] && echo ok || echo "$sw_reviews found")"
+sw_openings=0
+for sw_suite in "$DIR"/test-pr-opening-check*.sh; do
+  sw_suites+=("hooks/${sw_suite##*/}")
+  sw_openings=$((sw_openings + 1))
+done
+check "every piece of the opening check's suite is among the suites judged, five at least (#5941)" "$([ "$sw_openings" -ge 5 ] && echo ok || echo "$sw_openings found")"
+check "the suite the budget row judges is one of them, and judged once (#5941)" "$([ "$(printf '%s\n' "${sw_suites[@]}" | grep -c -xF "$BUDGET_SUITE")" = 1 ] && echo ok || echo "$BUDGET_SUITE is listed $(printf '%s\n' "${sw_suites[@]}" | grep -c -xF "$BUDGET_SUITE") times")"
 for sw_suite in "${sw_suites[@]}"; do
   if [ -f "$sw_from/$sw_pre$sw_suite" ]; then
     rm -f "$T/budget-time.log"
