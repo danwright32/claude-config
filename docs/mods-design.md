@@ -1256,9 +1256,18 @@ and open to his correction.
   at least 13 seconds after the one that first found the entry gone, which at a look every 15 seconds
   is the next one. Why Claude Code takes that long was not found, since its program could not be read,
   so the wait rests on those 13 readings. A failed try used to be the last one. It is now one of
-  three, and the line is said after the third. One narrow case is left: a session somebody disconnects
-  by hand within 15 seconds of its being connected this way was never seen connected, so it is tried
-  again.
+  three, and the line is said after the third.
+  The switch of 2026-12-29 showed a second way to lose the entry. Four sessions were connected by name
+  and lost it again with no message, as Dan sent the first message in each and before he answered
+  Claude Code's question about which account to use. That is read from the order of the records and was
+  not reproduced. The account had not changed since the last look, and an entry gone with no change of
+  account used to count as a disconnect by hand, so none was tried again. A disconnect by hand is now
+  the line Claude Code writes for one, "Remote Control disconnected.", which on 2.1.358 reaches a mod
+  only as a `session.append` row: `command.run` answers that mod with no text. It holds until an entry
+  is seen again. Every other lost entry is connected again, switch or not, once the turn and any open
+  dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
+  dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
+  the phone app writes that line was not measured; if it does not, that session is connected again.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
