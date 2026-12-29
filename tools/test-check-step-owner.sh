@@ -135,6 +135,134 @@ else
     || bad "a shell hooks folder that cannot be listed exits 2, naming it (rc $rc)" "$out"
 fi
 
+judge() {
+  local label="$1" dir="$2" want="$3" out rc needle missing=""
+  shift 3
+  out="$(python3 "$TOOL" "$dir" 2>&1)"; rc=$?
+  for needle in "$@"; do
+    case "$needle" in
+      !*) [[ "$out" == *"${needle#!}"* ]] && missing="$missing, printed: ${needle#!}" ;;
+      *) [[ "$out" == *"$needle"* ]] || missing="$missing, not printed: $needle" ;;
+    esac
+  done
+  [ "$rc" -eq "$want" ] && [ -z "$missing" ] && ok || bad "$label (rc $rc, wanted $want$missing)" "$out"
+}
+beside() { mkdir -p "$(dirname "$1/mods/asker/$2")"; printf '%s\n' "$3" > "$1/mods/asker/$2"; }
+
+for mode in 000 444; do
+  D="$(mk "mods-$mode" "$ASK")"
+  chmod "$mode" "$D/mods"
+  if [ -e "$D/mods/asker" ]; then
+    chmod 755 "$D/mods"
+    echo "SUITE-PART-UNMEASURED a mods folder of mode $mode, because this user can read it (as root can)"
+  else
+    out="$(python3 "$TOOL" "$D" 2>&1)"; rc=$?
+    chmod 755 "$D/mods"
+    [ "$rc" -eq 2 ] && grep -q "$D/mods" <<< "$out" && grep -q 'could not be listed (Permission denied)' <<< "$out" && ! grep -q Traceback <<< "$out" && ok \
+      || bad "a mods folder of mode $mode exits 2, naming the folder and the reason (rc $rc)" "$out"
+  fi
+done
+
+D="$(mk pieces "const SERVER = 'manual-steps'
+const ask = \`Pin it with mcp__\${SERVER}__steps.\`")"
+judge "a name put together from a constant of the same file is seen at its line" "$D" 1 'hooks/register.ts:2: asks'
+
+D="$(mk joined "const SERVER = 'manual-steps' as const
+const TOOL: string = 'mcp__' +
+  SERVER + '__steps'")"
+judge "a name joined with + over two lines is seen" "$D" 1 'hooks/register.ts:2: asks'
+
+D="$(mk imported "import { type Kind, WORD as CALLED } from './names.ts'
+const ask = \`Pin it with the \${CALLED} tool.\`")"
+beside "$D" hooks/names.ts "export const WORD = 'steps'"
+judge "a name put together from a constant of another file of the mod is seen" "$D" 1 'hooks/register.ts:2: asks'
+
+D="$(mk outside "import * as names from '../shared/index.ts'
+const ask = 'Pin it with ' + names.STEPS + ' now.'")"
+beside "$D" shared/index.ts "export * from './words.ts'"
+beside "$D" shared/words.ts "const SERVER = 'manual-steps'
+const FULL = \`mcp__\${SERVER}__steps\`
+export { FULL as STEPS }"
+judge "a constant handed on through a folder the scan does not judge is seen where it is used" "$D" 1 'hooks/register.ts:2: asks'
+
+D="$(mk kitcopy "import { STEPS } from './mod-kit/names.ts'
+const ask = \`Pin it with \${STEPS} now.\`")"
+beside "$D" hooks/mod-kit/names.ts "export const STEPS = 'mcp__manual-steps__steps'"
+judge "a constant of the mod's copy of mod-kit is seen where it is used" "$D" 1 'hooks/register.ts:2: asks'
+
+D="$(mk drawn "const x = 1")"
+beside "$D" hooks/pane.tsx "const WORD = 'steps'
+export const Pane = () => (
+  <Text>
+    Pin it with the {WORD} tool.
+  </Text>
+)"
+judge "a name put together in the text of an element is seen" "$D" 1 'hooks/pane.tsx:4: asks'
+
+D="$(mk pieceshelped "import { holderOf } from './mod-kit/stepowner.ts'
+const held = holderOf([], step)
+const SERVER = 'manual-steps'
+const ask = \`Pin it with mcp__\${SERVER}__steps.\`" yes)"
+judge "a mod that reads the helper passes with its name put together from a constant" "$D" 0 '1 surface asks'
+
+D="$(mk otherwise "const SERVER = 'manual-steps'
+const MOD = 'asker'
+const done = \`mcp__\${SERVER}__steps_done\`
+const claim = \`mcp__\${MOD}__steps\`
+const said = \`Use the \${MOD} tool.\`
+// \`mcp__\${SERVER}__steps\`
+const run = (name: string) => { const WORD = 'steps'; return WORD }
+const other = (WORD: string) => 'Use the ' + MOD + ' tool ' + WORD")"
+judge "another tool put together the same way, and a comment, ask nothing" "$D" 0 '0 surfaces ask' '!judged' '!cannot be told'
+
+D="$(mk computed "const TOOL = pick()
+const ask = \`Put it on the card with the \${TOOL} tool.\`")"
+judge "a constant whose value cannot be read ends the scan with 2, naming it" "$D" 2 'hooks/register.ts:2:' 'what TOOL holds cannot be told' 'Nothing was passed'
+
+D="$(mk halfcomputed "const SERVER = serverOf()
+const TOOL = \`mcp__\${SERVER}__steps\`")"
+judge "a full name with a constant that cannot be read in it ends the scan with 2" "$D" 2 'hooks/register.ts:2:' 'what SERVER holds cannot be told'
+
+D="$(mk elsewhere "import { TOOL } from 'some-package'
+import { WORD } from './gone.ts'
+const ask = \`Put it on the card with the \${TOOL} tool.\`
+const more = \`Put it on the card with the \${WORD} tool.\`")"
+judge "a constant imported from a package or a file that is not there ends the scan with 2" "$D" 2 'register.ts:3: what TOOL holds' 'register.ts:4: what WORD holds'
+
+D="$(mk circular "import { A } from './b.ts'
+export const B = A
+const ask = \`the \${B} tool\`")"
+beside "$D" hooks/b.ts "import { B } from './register.ts'
+export const A = B"
+judge "two constants that name each other end the scan with 2, never without end" "$D" 2 'register.ts:3: what B holds cannot be told'
+
+D="$(mk both "const TOOL = pick()
+const ask = \`Put it on the card with the \${TOOL} tool.\`
+$ASK")"
+judge "a surface found asking is still named beside a constant that cannot be read" "$D" 1 'register.ts:3: asks' 'register.ts:2: what TOOL holds cannot be told'
+
+D="$(mk running "const refuse = (name: string) => {
+  return \`the \${name} tool has no place for it\`
+}")"
+judge "a tool named by a value set only as the code runs passes, and is said to be unjudged" "$D" 0 'register.ts:2: ' 'not judged' '0 surfaces ask'
+
+D="$(mk scoped "const one = () => { const name = 'steps'; return name }
+const refuse = (name: string) => {
+  return \`the \${name} tool has no place for it\`
+}")"
+judge "a constant inside one function is not read as another function's value" "$D" 0 'register.ts:3: ' 'not judged'
+
+D="$(mk kitunread "import { STEPS } from './mod-kit/names.ts'
+const ask = \`Pin it with \${STEPS} now.\`")"
+beside "$D" hooks/mod-kit/names.ts "export const STEPS = 'mcp__manual-steps__steps'"
+chmod 000 "$D/mods/asker/hooks/mod-kit/names.ts"
+if [ -r "$D/mods/asker/hooks/mod-kit/names.ts" ]; then
+  echo "SUITE-PART-UNMEASURED an unreadable file a constant comes from, because this user can read a mode 000 file (as root can)"
+else
+  judge "a file a constant comes from that cannot be read exits 2, naming it" "$D" 2 'mod-kit/names.ts could not be read'
+fi
+chmod 644 "$D/mods/asker/hooks/mod-kit/names.ts"
+
 # 7. A payload with no mods folder is a refusal, never a pass over nothing read.
 out="$(python3 "$TOOL" "$TMP/nothing-here" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && ok || bad "a payload that is not there is refused with its own code (rc $rc)" "$out"
