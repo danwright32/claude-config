@@ -1,26 +1,4 @@
 #!/usr/bin/env bash
-#
-# slack-drafts-gate-harness.sh: the one world the suites of slack-drafts-only-gate.sh, and of its
-# rule slack_drafts_only_gate.py, run the gate in (claude-config#3575).
-#
-# Sourced, never run, after the suite has armed its own deadline (lib/suite-deadline.sh) and set
-# DIR to the hooks folder. It is the opening of test-slack-drafts-only-gate.sh moved here unchanged,
-# all of it but the shell functions: HOOK, the gate under test, refusing to go on when it is not
-# there; NUDGE; T, a throwaway folder removed when the suite exits, and the judgement cache in it;
-# and SEND_INPUT. Then sdg_harness_result, the totals, and, last, what one section set or made and a
-# section in another suite reads. The functions every case is driven through (check, payload,
-# bash_input, run_raw, run_tool, run_bash, refused, allowed and says) are not here: the gate knows a
-# shell function only where the text calling it defines it (lib/unknown-program.py, #3304), so each
-# suite holds its own copy of them as they are, and a plain run of it is judged as before.
-#
-# USE, in a suite:
-#
-#   DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-#   . "$DIR/lib/slack-drafts-gate-harness.sh" || { ...refuse to run... }
-#   <the helper functions, copied as they are>
-#   run_tool mcp__claude_ai_Slack__slack_send_message "$SEND_INPUT"
-#   refused "the connector's send tool"
-#   echo; sdg_harness_result   # last: the totals and the SUITE-RESULT line, returning 1 on a failure
 
 HOOK="$DIR/slack-drafts-only-gate.sh"
 # The gate's switched off refusal of a file run by a path it cannot work out (#2683) is switched on
@@ -55,12 +33,6 @@ sdg_harness_result() {
   [ "$fail" -eq 0 ]
 }
 
-# What follows was each set or made by one section and read by a section in another suite, and is
-# as it was there: the scripts that post and the copy of /nudge from the section on a script that
-# posts; the transcript, data and config files and the sourced helpers from the one on a file handed
-# to a script as data (#2362); POST from the one on a file written and run in the same command
-# (#2721); and the gate that holds no reading, and the checkout and claude-sync to judge, from the
-# one on the claude-sync line (#2784).
 cat > "$T/alert.py" <<'PY'
 import json, urllib.request
 req = urllib.request.Request("https://slack.com/api/chat.postMessage", data=json.dumps({"text": "hi"}).encode())
@@ -77,7 +49,88 @@ printf '%s\n' 'curl -s -X POST https://hooks.slack.com/services/T0/B0/x -d text=
 mkdir -p "$T/sv/posts/lib" "$T/sv/quiet/lib"
 cp "$T/ds/hook.conf" "$T/sv/posts/lib/x.sh"
 printf '%s\n' 'echo "hi"' > "$T/sv/quiet/lib/x.sh"
+printf '%s\n' '[{"number":2302,"title":"Refuse chat.postMessage from every session"}]' > "$T/ds/issues.json"
+printf '%s\n' 'const fs = require("fs");' 'const rows = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));' \
+  'console.log(rows.map((r) => r.title).join(", "));' > "$T/ds/titles.js"
+printf '%s\n' 'import json, sys' 'print(len(json.load(open(sys.argv[1]))))' > "$T/ds/count.py"
+printf '%s\n' 'const fs = require("fs");' 'const m = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));' \
+  'await fetch(m.url, { method: "POST", body: JSON.stringify({ text: m.text }) });' > "$T/ds/post.mjs"
+printf '%s\n' 'import json, sys, urllib.request' 'm = json.load(open(sys.argv[1]))' \
+  'urllib.request.urlopen(urllib.request.Request(m["url"], data=m["text"].encode()))' > "$T/ds/post.py"
+mkdir -p "$T/cp/sub" "$T/cp/tools" "$T/cp/bin"
+printf '%s\n' "curl -s -X POST -d text=hi https://slack.com/api/chat.postMessage" > "$T/cp/post.txt"
+printf '%s\n' "echo hello" > "$T/cp/plain.txt"
+printf '%s\n' "curl -s -X POST -d text=hi https://slack.com/api/chat.postMessage" > "$T/cp/tools/post.sh"
+printf '%s\n' "import urllib.request" "urllib.request.urlopen('https://slack.com/api/chat.postMessage')" > "$T/cp/post.txt.py"
+printf '%s\n' "curl -s -X POST -d text=hi https://slack.com/api/chat.postMessage" > "$T/cp/old.sh"
 POST="curl -s -X POST -d text=hi https://slack.com/api/chat.postMessage"
+sdg_python_runs_files() {
+  IP="$T/g3397"
+  mkdir -p "$IP"
+  printf '%s\n' 'import urllib.request' 'urllib.request.urlopen("https://slack.com/api/chat.postMessage", data=b"x")' > "$IP/posts.py"
+  printf '%s\n' 'print(1)' > "$IP/quiet.py"
+  printf '%s\n' "$POST" > "$IP/post.sh"
+  printf '%s\n' 'echo hi' > "$IP/calm.sh"
+  O="$T/g3539"
+  mkdir -p "$O/onpath"
+  cp "$IP/posts.py" "$O/posts.py"
+  cp "$IP/quiet.py" "$O/quiet.py"
+  cp "$IP/quiet.py" "$O/quietmod.py"
+  cp "$IP/post.sh" "$O/sends3539.sh"
+  cp "$IP/calm.sh" "$O/calm.sh"
+  mkdir -p "$O/dashm"
+  cp "$IP/posts.py" "$O/dashm/-m"
+  cp "$IP/quiet.py" "$O/dashm/quietmod.py"
+  cp "$IP/quiet.py" "$O/dashm/quiet.py"
+  cp "$IP/quiet.py" "$O/dashm/-quiet.py"
+  cp "$IP/posts.py" "$O/-post.py"
+  cp "$IP/quiet.py" "$O/-quiet.py"
+  cp "$IP/posts.py" "$O/doc.py"
+  cp "$IP/quiet.py" "$O/tic.py"
+  printf '%s\n' 'import runpy, sys' 'runpy.run_path(sys.argv[1])' > "$O/handed.py"
+  printf '%s\n' 'import runpy, sys' 'runpy.run_path(sys.argv[2])' > "$O/handed2.py"
+  printf '%s\n' 'python3 posts.py -m x' > "$O/run.sh"
+  printf '%s\n' 'python3 quiet.py -m x' > "$O/runcalm.sh"
+  printf '%s\n' 'fetch("https://slack.com/api/chat.postMessage", {method: "POST", body: "x"})' > "$O/post.js"
+  printf '%s\n' 'console.log(1)' > "$O/calm.js"
+  printf '%s\n' 'require "net/http"' 'Net::HTTP.post(URI("https://slack.com/api/chat.postMessage"), "x")' > "$O/post.rb"
+  printf '%s\n' 'puts 1' > "$O/calm.rb"
+  printf '%s\n' 'use LWP::UserAgent;' 'LWP::UserAgent->new->post("https://slack.com/api/chat.postMessage");' > "$O/post.pl"
+  printf '%s\n' 'print 1;' > "$O/calm.pl"
+  printf '%s\n' 'import urllib.request' 'urllib.request.urlopen("https://slack.com/api/chat.postMessage", data=b"x")' 'class Loud(Warning): pass' > "$O/onpath/warnmod.py"
+  printf '%s\n' 'class Loud(Warning): pass' > "$O/onpath/calmwarn.py"
+  H="$T/g3600"
+  mkdir -p "$H/onpath"
+  cp "$IP/posts.py" "$H/posts.py"
+  cp "$IP/quiet.py" "$H/quiet.py"
+  cp "$IP/quiet.py" "$H/quietmod.py"
+  cp "$IP/posts.py" "$H/startup3600.py"
+  cp "$IP/quiet.py" "$H/calmstart3600.py"
+  cp "$IP/posts.py" "$H/startnoext3600"
+  cp "$IP/quiet.py" "$H/calmnoext3600"
+  cp "$IP/posts.py" "$H/-post.py"
+  cp "$IP/quiet.py" "$H/-quiet.py"
+  cp "$O/onpath/warnmod.py" "$H/onpath/warnmod.py"
+  cp "$O/onpath/calmwarn.py" "$H/onpath/calmwarn.py"
+  cp "$O/onpath/warnmod.py" "$H/herewarn.py"
+  cp "$O/onpath/calmwarn.py" "$H/herecalm.py"
+  cp "$O/handed.py" "$H/handed.py"
+  cp "$IP/post.sh" "$H/sends3600.sh"
+  cp "$IP/calm.sh" "$H/calm3600.sh"
+  cp "$IP/post.sh" "$H/-sends3600.sh"
+  cp "$IP/calm.sh" "$H/-calm3600.sh"
+  cp "$IP/post.sh" "$H/-x"
+  printf '%s\n' 'bash -- "$1"' > "$H/runs3600.sh"
+  printf '%s\n' 'python3 quiet.py' > "$H/runpy3600.sh"
+  printf '%s\n' 'python3 -i quiet.py < posts.py' > "$H/runi3600.sh"
+  printf '%s\n' 'python3 -i quiet.py < quiet.py' > "$H/runicalm3600.sh"
+  for ext in js rb pl; do
+    cp "$O/post.$ext" "$H/post.$ext"
+    cp "$O/calm.$ext" "$H/calm.$ext"
+    cp "$O/post.$ext" "$H/-post.$ext"
+    cp "$O/calm.$ext" "$H/-calm.$ext"
+  done
+}
 # The gate as it was before #3255, for the checks of that change to be seen to fail on (L1): a copy
 # that holds no reading (ONCE False in slack_drafts_only_gate.py), so it parses a Python text again
 # for each reading of it. The switch found and turned, or the copy is the gate itself and every

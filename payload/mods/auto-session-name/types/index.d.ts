@@ -15,7 +15,9 @@ export type AutoSessionNameRecord = {
   replaces?: string | null
   isVerbatim?: boolean
   label?: { name: string; during: string | null } | null
-  gap?: { account: string; looks: number; isSwitched: boolean; since?: number } | null
+  gap?: { account: string; since: number } | null
+  offByHandAt?: number | null
+  opened?: { account: string; at: number; count: number } | null
   byName?: { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; isSaid?: boolean } | null
 }
 

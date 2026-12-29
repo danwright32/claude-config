@@ -92,6 +92,11 @@ record_stamp(){
   return 0
 }
 
+names_lessons_file(){
+  local LC_ALL=C
+  [[ "$1" =~ ^.*("$CLAUDE_HOME".*LESSONS\.md|LESSONS\.md.*"$CLAUDE_HOME") ]]
+}
+
 if [ "$MODE" = bash ]; then
   [ -f "$LESSONS" ] || exit 0
   now="$(lessons_stamp)" || exit 0
@@ -128,16 +133,13 @@ if ! command -v python3 >/dev/null 2>&1; then
     record_stamp
     exit 2
   fi
-  case "$payload" in
-    *"$CLAUDE_HOME"*LESSONS.md*|*LESSONS.md*"$CLAUDE_HOME"*)
-      {
-        echo "LESSON CHECK DID NOT RUN: python3 is not on PATH, and lesson-entry-check.sh reads the written file out of the tool payload with it and runs claude-sync lesson-faults over the entry. Nothing has judged the lesson just written into $CLAUDE_HOME/LESSONS.md."
-        echo "Until python3 is installed, a malformed or over length entry is invisible: absent from the generated lessons index (which the lessons core is chosen from and every PR lessons review reads), unreadable by 'claude-sync lesson', uncounted by the duplicate check and by the number minter, and it holds the WHOLE lessons file back from the next send, so every lesson written after it is stuck too."
-        echo "Check the entry by hand now, or install python3 and confirm with: claude-sync lesson-faults"
-      } >&2
-      exit 2 ;;
-  esac
-  exit 0
+  names_lessons_file "$payload" || exit 0
+  {
+    echo "LESSON CHECK DID NOT RUN: python3 is not on PATH, and lesson-entry-check.sh reads the written file out of the tool payload with it and runs claude-sync lesson-faults over the entry. Nothing has judged the lesson just written into $CLAUDE_HOME/LESSONS.md."
+    echo "Until python3 is installed, a malformed or over length entry is invisible: absent from the generated lessons index (which the lessons core is chosen from and every PR lessons review reads), unreadable by 'claude-sync lesson', uncounted by the duplicate check and by the number minter, and it holds the WHOLE lessons file back from the next send, so every lesson written after it is stuck too."
+    echo "Check the entry by hand now, or install python3 and confirm with: claude-sync lesson-faults"
+  } >&2
+  exit 2
 fi
 
 # The file this tool call wrote. A payload that names none is nothing to do with a lessons file, so
@@ -157,12 +159,9 @@ d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
 ti = d.get("tool_input") or {}
 print(ti.get("file_path") or "")
 ' 2>/dev/null)" || {
-  case "$payload" in
-    *"$CLAUDE_HOME"*LESSONS.md*|*LESSONS.md*"$CLAUDE_HOME"*)
-      echo "LESSON CHECK DID NOT RUN: lesson-entry-check.sh could not read this tool call's payload as JSON, so which file it wrote is unknown, and it names $CLAUDE_HOME/LESSONS.md. Nothing has judged what was written there. Check it with: claude-sync lesson-faults" >&2
-      exit 2 ;;
-  esac
-  exit 0
+  names_lessons_file "$payload" || exit 0
+  echo "LESSON CHECK DID NOT RUN: lesson-entry-check.sh could not read this tool call's payload as JSON, so which file it wrote is unknown, and it names $CLAUDE_HOME/LESSONS.md. Nothing has judged what was written there. Check it with: claude-sync lesson-faults" >&2
+  exit 2
 }
 fi
 [ -n "$target" ] || exit 0

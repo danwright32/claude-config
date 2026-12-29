@@ -2744,7 +2744,8 @@ what it refuses did not: `test-gh-write-aliases.sh` holds the seven forms' decis
   is the one that most needs telling. Silence means checked and as expected, so every way of not knowing
   is said as not knowing (L98). One `gh repo view` per session start, bounded at 4 seconds inside
   the hook's 10 second timeout, both settings, not measured. Since the file is read through
-  `lib/expected-visibility.py`, its git reads share one bound of 3 seconds before that, also a
+  `lib/expected-visibility.py`, its git reads, the first one that asks which checkout this is
+  included (claude-config#3765), share one bound of 3 seconds before that, also a
   setting, and the suite holds the timeout above the two bounds and 3 seconds more, read from
   where each is set, so a hook cut off mid wait cannot leave a session with no line at all.
 
@@ -5973,11 +5974,12 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
 - **The stop by the clock has rows of its own.** A row that brings the stop with a file never runs
   the line that works out the moment to stop at, so a library that counted from the wrong start,
   or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
-  stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
-  starts, where the stop is due at once, and once across two real seconds, the only case that
-  waits on time and the only one that runs the timer's wait to its moment. Both fail on a copy whose stop is
-  far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
-  names the copy).
+  stand in for a gate, in four cases. One has the shell's clock (`SECONDS`) set past the stop
+  before the run starts, where the stop is due at once. Three wait on time: one across two real
+  seconds, which runs the timer's wait to its moment, and two across three (#5819), one with a
+  start that takes a second and one with a `date` that answers a second late, where the stop must
+  not come a second early. The first two fail on a copy whose stop is far off, and the first on a
+  copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST` names the copy).
 
 Measured on 2026-12-08 at a load average of 12 to 14, nine runs each way taken in turn, twice: an
 opening that passes took a median of 0.34 s before and 0.35 s after, a push that passes 0.33 to
@@ -6317,7 +6319,8 @@ merge one untested.
   a head whose opening will be run again. The two refusals are cases of their own (`OPENS READY`,
   `SWITCH NOT READ`) and not `RECORD NOT READ`, whose sentence is about a review that could not be
   judged (L11). A draft is passed with nothing read, so `--draft` is always a way on, and the
-  switch costs a call to GitHub only for an opening that is no draft.
+  switch costs a call to GitHub only for an opening that is no draft and for a `gh pr ready` that
+  marks a pull request ready for review (#5014). A `gh pr ready --undo` or `--help` asks nothing.
 - **The gate's read of the switch runs on the gate's time.** The reader's wait for a gh call
   (`READ_SECONDS`) is longer than the time to the gate's stop (`GB_STOP`), so a gh that hung ended
   as the stop's `RECORD NOT READ`, whose sentence is about a review. The gate now hands the reader what `gb_left` says is left of the time
