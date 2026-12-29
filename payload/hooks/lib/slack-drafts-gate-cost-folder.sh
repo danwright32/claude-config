@@ -59,13 +59,13 @@ bash $probe/suites/test-slack-drafts-only-gate-cost-added-later.sh" ] && echo ok
   cat > "$probe/cost.py" <<'PY'
 import os, re, sys
 ceiling, line, cache = float(sys.argv[3]), sys.argv[5], os.environ["SLACK_GATE_CACHE_DIR"]
-with open(os.environ["EACH_SEEN"], "a") as f:
+with open(os.environ["EACH_SEEN"], "a", errors="replace") as f:
     f.write("%s\t%s\t%d\n" % (line, cache, len(os.listdir(cache))))
-open(os.path.join(cache, "kept"), "w").close()
+open(os.path.join(cache, "kept"), "w", errors="replace").close()
 if "refused" in line:
     print("the line was refused (exit 2)"); sys.exit()
 units = float(re.search(r"([0-9.]+)[.]sh$", line).group(1))
-with open(os.environ["SLACK_GATE_COST_LOG"], "a") as f:
+with open(os.environ["SLACK_GATE_COST_LOG"], "a", errors="replace") as f:
     f.write("%s %s: %.1f (1.00 s of processor time; seconds per reading 1.000)\n" % (os.environ["SLACK_GATE_COST_LABEL"], line, units))
 print("ok" if units <= ceiling else "judging it took %.1f units, past %s" % (units, ceiling))
 PY
