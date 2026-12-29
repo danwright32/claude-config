@@ -358,6 +358,74 @@ check("a close naming no issue beside a redirection is refused as naming none", 
 routes(comments=[comment(NOT_MATCHED)])
 rc, reason, out = gate("gh api repos/acme/widgets/issues/9 -X PATCH -f title=renamed")
 check("editing a Match issue's title is not a close", not reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f=state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -Fstate=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -F=state=closed",
+            "gh api -XPATCH repos/acme/widgets/issues/9 -fstate=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -ifstate=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -if=state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -if state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f$'state=closed'",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f'state=closed'",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f=state=closed -f title=renamed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -fstate_reason=not_planned",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed -f=state_reason=duplicate",
+            "bash -c 'gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed'"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, a close whose field is joined to its flag, is judged" % cmd, "below 100%" in reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/issues/9 -fstate=open",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f=state=open",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -ftitle=state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f=title=state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed_later",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -ftitle=renamed -Fbody=state=closed",
+            "gh api repos/acme/widgets/issues/9 -i",
+            "gh api repos/acme/widgets/issues/9 -iq .state"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r closes nothing and is let through" % cmd, rc == 0 and not reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -fstate_reason=completed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -f=state_reason=completed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=duplicate -Fstate_reason=completed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -if state_reason=completed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -f $'state_reason=completed'",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -f$'state_reason=completed'",
+            "gh issue close 9 --reason 'not planned' -rcompleted",
+            "gh issue close 9 --reason duplicate -r=completed",
+            "gh issue close 9 -r'not planned'",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -iq -h",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -it -h",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -ih",
+            "gh api -iq repos/acme/widgets/issues/9 -f state=closed"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, which a joined short flag excuses in no reading gh makes, is judged" % cmd, "below 100%" in reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -fstate_reason=not_planned",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=duplicate -ftitle=renamed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed -f state_reason=not_planned",
+            "gh issue close 9 --reason 'not planned' -r'not planned'",
+            "gh issue close 9 --reason duplicate -cdone"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, abandoning the design in every reading, is let through below 100%%" % cmd, rc == 0 and not reason, out)
+elsewhere = os.path.join(T, "elsewhere")
+subprocess.run(["git", "init", "-q", elsewhere], check=True, capture_output=True)
+subprocess.run(["git", "-C", elsewhere, "remote", "add", "origin", "https://github.com/other/thing.git"], check=True, capture_output=True)
+for cmd in ["gh issue close 9 -Racme/widgets",
+            "gh issue close 9 -R=acme/widgets",
+            "gh issue close -Racme/widgets 9",
+            "gh issue close 9 -R other/thing -Racme/widgets",
+            "gh issue close 9 --repo other/thing -R acme/widgets",
+            "gh issue delete 9 -Racme/widgets --yes"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd, cwd=elsewhere)
+    check("#5319 %r, run from a checkout of another repository, is judged in the repository it names" % cmd,
+          "below 100%" in reason, out)
+routes(comments=[comment(NOT_MATCHED)])
+rc, reason, out = gate("gh issue close 9 -R acme/widgets", cwd=elsewhere)
+check("#5319 the repository named apart is judged from a checkout of another repository, as it was", "below 100%" in reason, out)
 
 # 5b. Closed as not planned (Dan, 2026-10-20, claude-config#1405) or as a duplicate (Dan,
 # 2026-10-21, claude-config#1424), the design was abandoned, and that close is let through below
@@ -419,6 +487,12 @@ MS = {"number": 3, "title": "Agent capacity", "description": "Sam's page.\n\n" +
 routes(comments=[comment(NOT_MATCHED)], milestone=MS, milestone_issues=[PLAIN_ISSUE, MATCH_ISSUE])
 rc, reason, out = gate("gh api -X PATCH repos/acme/widgets/milestones/3 -f state=closed")
 check("closing the milestone below 100% is refused", "below 100%" in reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/milestones/3 -fstate=closed",
+            "gh api -X PATCH repos/acme/widgets/milestones/3 -f=state=closed"]:
+    routes(comments=[comment(NOT_MATCHED)], milestone=MS, milestone_issues=[PLAIN_ISSUE, MATCH_ISSUE])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, the milestone closed with the field joined to its flag, is refused below 100%%" % cmd,
+          "below 100%" in reason, out)
 routes(milestone=MS, milestone_issues=[PLAIN_ISSUE, dict(MATCH_ISSUE, state="closed")])
 rc, reason, out = gate("gh api -X PATCH repos/acme/widgets/milestones/3 -f state=closed")
 check("closing the milestone at 100% is let through", not reason, out)
@@ -428,6 +502,25 @@ check("a design milestone with no Match issue left is refused", "holds no Match 
 routes(milestone=MS, milestone_issues=[PLAIN_ISSUE])
 rc, reason, out = gate("gh api -X DELETE repos/acme/widgets/milestones/3")
 check("deleting a design milestone is judged as closing it", "holds no Match" in reason, out)
+for cmd in ["gh api -XDELETE repos/acme/widgets/milestones/3",
+            "gh api -X=DELETE repos/acme/widgets/milestones/3",
+            "gh api -iXDELETE repos/acme/widgets/milestones/3",
+            "gh api -iX DELETE repos/acme/widgets/milestones/3",
+            "gh api -Xdelete repos/acme/widgets/milestones/3",
+            "gh api -X GET -X DELETE repos/acme/widgets/milestones/3",
+            "gh api --method GET -XDELETE repos/acme/widgets/milestones/3",
+            "gh api -X $'DELETE' repos/acme/widgets/milestones/3",
+            "gh api repos/acme/widgets/milestones/3 -X$'DELETE'"]:
+    routes(comments=[comment(NOT_MATCHED)], milestone=MS, milestone_issues=[PLAIN_ISSUE, MATCH_ISSUE])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, a design milestone deleted below 100%% with the method joined to its flag, is refused" % cmd,
+          "below 100%" in reason, out)
+for cmd in ["gh api -XGET repos/acme/widgets/milestones/3",
+            "gh api -iXGET repos/acme/widgets/milestones/3",
+            "gh api -XPATCH repos/acme/widgets/milestones/3 -ftitle=DELETE"]:
+    routes(comments=[comment(NOT_MATCHED)], milestone=MS, milestone_issues=[PLAIN_ISSUE, MATCH_ISSUE])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r deletes and closes nothing and is let through" % cmd, rc == 0 and not reason, out)
 routes(milestone={"number": 3, "title": "Plain", "description": "no design"}, milestone_issues=[PLAIN_ISSUE])
 rc, reason, out = gate("gh api -X PATCH repos/acme/widgets/milestones/3 -f state=closed")
 check("closing a milestone with no design is let through", not reason, out)
@@ -580,13 +673,26 @@ def post():
     return proc.returncode, proc.stdout + proc.stderr
 
 
+with open(os.path.join(cap, "score.json"), "rb") as fh:
+    score_file_before = fh.read()
 post_routes()
 rc, out = post()
 posted = {c["args"][0]: c for c in calls() if c["args"][:2] in (["pr", "comment"], ["issue", "comment"])}
 check("post puts the score on the pull request and on the Match issue", rc == 0 and set(posted) == {"pr", "issue"}, out)
 check("on the Match issue by its number", "issue" in posted and posted["issue"]["args"][2] == "9", posted)
 body = posted.get("issue", {}).get("bodyFile", "")
-check("the comment carries the score file the gate reads back, unchanged", sg.read_score_comment(body) == MATCHED, body[:300])
+check("control: the score file on disk names the design by its place on this Mac",
+      os.path.isabs(MATCHED["designFile"]) and MATCHED["designFile"] != DESIGN, MATCHED["designFile"])
+check("the comment carries the score file the gate reads back, unchanged but for the design's own path",
+      sg.read_score_comment(body) == dict(MATCHED, designFile=DESIGN), body[:300])
+check("the comment names the design by its path inside the repository (claude-config#5734)",
+      (sg.read_score_comment(body) or {}).get("designFile") == DESIGN, body[-400:])
+for where in ("issue", "pr"):
+    said = posted.get(where, {}).get("bodyFile", "")
+    check("the comment on the %s nowhere holds the folder the checkout is in" % where,
+          bool(said) and not [d for d in (work, T, os.path.realpath(T)) if d in said], said[-400:])
+with open(os.path.join(cap, "score.json"), "rb") as fh:
+    check("posting leaves the score file on disk as it was", fh.read() == score_file_before)
 check("and the score as printed, both halves", "decisions  1 of 1 met (100%)" in body and "pictures" in body, body[:600])
 post_routes(milestone=False)
 rc, out = post()
@@ -611,6 +717,363 @@ proc = subprocess.run([sys.executable, SCORE, "post", os.path.join(T, "forged.js
 check("a score file that contradicts itself is never posted", proc.returncode == 2 and calls() == [], proc.stdout)
 proc = subprocess.run([sys.executable, SCORE, "post", os.path.join(cap, "score.json")], capture_output=True, text=True, env=ENV)
 check("post without --repo and --pr prints the usage, exit 2", proc.returncode == 2 and "usage" in proc.stdout.lower(), proc.stdout)
+
+ACCOUNT = "patricia-example"
+USERS_ROOT = "/" + "Users"
+HOME_ROOT = "/" + "home"
+NOBODY = "%s/%s" % (USERS_ROOT, "nobody-at-all")
+
+
+def post_score(score, name, env=None):
+    path = os.path.join(T, name)
+    with open(path, "w") as fh:
+        json.dump(score, fh)
+    post_routes()
+    proc = subprocess.run([sys.executable, SCORE, "post", path, "--repo", REPO, "--pr", "12"],
+                          capture_output=True, text=True, env=env or ENV)
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def in_a_sentence(s):
+    s["decisions"]["rows"][0]["detail"] = "the heading is drawn by /Users/%s/app/src/page.tsx, line 4" % ACCOUNT
+
+
+def in_a_note(s):
+    s["notes"] = ["checks ran", "the pictures are kept in ~/Apps/app/out"]
+
+
+def as_a_file_address(s):
+    s["build"] = "file:///Users/%s/app/out/index.html" % ACCOUNT
+
+
+def as_a_key(s):
+    s["pictures"]["frames"][0]["/private/tmp/%s/f1.png" % ACCOUNT] = 1
+
+
+def in_the_files_read(s):
+    s["reads"] = [DESIGN, "/Users/%s/app/src/page.tsx" % ACCOUNT]
+
+
+HELD_ON_THIS_MAC = [
+    ("a path inside a longer sentence, three levels down", in_a_sentence, "decisions.rows[0].detail", "root of a disk"),
+    ("a path in a home folder", in_a_note, "notes[1]", "home folder"),
+    ("a file address", as_a_file_address, "build", "file:"),
+    ("a path that is a key", as_a_key, "a key of pictures.frames[0]", "root of a disk"),
+    ("a path in the list of files read", in_the_files_read, "reads[1]", "root of a disk"),
+]
+for name, change, field, kind in HELD_ON_THIS_MAC:
+    s = variant()
+    change(s)
+    check("control: the score holding %s holds together" % name, __import__("design_score").verify_score(s)[1] == [])
+    rc, out = post_score(s, "held.json")
+    check("a score holding %s is not posted, and GitHub is not asked a thing" % name,
+          rc == 2 and "nothing posted" in out and calls() == [], out + json.dumps(calls()))
+    check("and the refusal of %s names the field (%s) and what it holds" % (name, field), field in out and kind in out, out)
+    check("and never prints the value of %s, so the account name stays off the screen" % name,
+          ACCOUNT not in out and "~/Apps" not in out, out)
+    check("and says what to do about %s" % name, "score again" in out, out)
+
+loose = os.path.join(T, "loose")
+loose_cap = os.path.join(T, "loose-capture")
+os.makedirs(loose)
+shutil.copytree(cap, loose_cap)
+os.unlink(os.path.join(loose_cap, "score.json"))
+with open(os.path.join(loose, "capacity.html"), "wb") as fh:
+    fh.write(design_html)
+with open(os.path.join(loose_cap, "capture.json")) as fh:
+    loose_capture = json.load(fh)
+loose_capture["designFile"] = os.path.join(loose, "capacity.html")
+with open(os.path.join(loose_cap, "capture.json"), "w") as fh:
+    json.dump(loose_capture, fh)
+proc = subprocess.run([sys.executable, SCORE, "score", loose_cap], capture_output=True, text=True)
+with open(os.path.join(loose_cap, "score.json")) as fh:
+    LOOSE = json.load(fh)
+check("control: a design kept outside any repository scores, and is named by its place on this Mac",
+      proc.returncode == 0 and os.path.isabs(LOOSE["design"]), proc.stdout + proc.stderr + str(LOOSE.get("design")))
+rc, out = post_score(LOOSE, "loose.json")
+check("a score of a design that is in no repository is not posted", rc == 2 and "nothing posted" in out and calls() == [], out)
+check("and the refusal says so and what to do: commit the design to the app's repository and score again",
+      "in no git repository" in out and "commit" in out and "score again" in out, out)
+check("and never prints where the design is", loose not in out and os.path.realpath(loose) not in out, out)
+
+unread_cap = os.path.join(T, "unread-capture")
+shutil.copytree(loose_cap, unread_cap)
+os.unlink(os.path.join(unread_cap, "score.json"))
+unread_design = os.path.join(work, "docs", "design", "no-blocks.html")
+with open(unread_design, "w") as fh:
+    fh.write("<!doctype html><html><body>no blocks</body></html>\n")
+with open(os.path.join(unread_cap, "capture.json"), "w") as fh:
+    json.dump(dict(loose_capture, designFile=unread_design), fh)
+proc = subprocess.run([sys.executable, SCORE, "score", unread_cap], capture_output=True, text=True)
+with open(os.path.join(unread_cap, "score.json")) as fh:
+    UNREAD = json.load(fh)
+check("control: a design the score could not read leaves a score that names its file and no path inside the repository",
+      proc.returncode == 2 and UNREAD["design"] is None and os.path.isabs(UNREAD["designFile"]), proc.stdout + str(UNREAD))
+rc, out = post_score(UNREAD, "unread.json")
+check("a score that read no design is not posted", rc == 2 and "nothing posted" in out and calls() == [], out)
+check("and the refusal says the score read no design, never that the design is in no repository, and what to do",
+      "read no design" in out and "in no git repository" not in out and "score again" in out, out)
+check("and never prints where that design is", work not in out and os.path.realpath(work) not in out, out)
+no_cap = os.path.join(work, "no-capture-read")
+os.makedirs(no_cap)
+with open(os.path.join(no_cap, "capture.json"), "w") as fh:
+    fh.write("{ not json")
+proc = subprocess.run([sys.executable, SCORE, "score", no_cap], capture_output=True, text=True)
+with open(os.path.join(no_cap, "score.json")) as fh:
+    NO_CAPTURE = json.load(fh)
+check("control: a capture that could not be read leaves a score with no design, no design file and no place on this Mac",
+      proc.returncode == 2 and NO_CAPTURE["design"] is None and NO_CAPTURE["designFile"] is None
+      and work not in json.dumps(NO_CAPTURE) and os.path.realpath(work) not in json.dumps(NO_CAPTURE),
+      proc.stdout + str(NO_CAPTURE))
+rc, out = post_score(NO_CAPTURE, "no-capture.json")
+check("a score that read no capture, so no design, is not posted either",
+      rc == 2 and "nothing posted" in out and calls() == [], out)
+check("and the refusal says the score read no design and what to do", "read no design" in out and "score again" in out, out)
+for name, score in [("no design file named", variant(design=None, designFile=None)),
+                    ("an empty design", variant(design="", designFile=None))]:
+    try:
+        sg.posted_score(score, home=NOBODY, exists=lambda path: False)
+        refused = ""
+    except sg.Unpostable as err:
+        refused = str(err)
+    check("a score with %s is refused as one that read no design" % name, "read no design" in refused, refused)
+
+UNMEASURED = os.path.join(T, "unmeasured")
+os.makedirs(os.path.join(UNMEASURED, "docs", "design"))
+subprocess.run(["git", "init", "-q", UNMEASURED], check=True)
+os.symlink(UNMEASURED, os.path.join(T, "unmeasured-link"))
+FRAMES_END = b'"width": 4}]}'
+check("control: the fixture's design holds the frames block these rows change", design_html.count(FRAMES_END) == 1)
+DESIGNS = {
+    DESIGN: design_html,
+    "docs/design/terminal.html": design_html.replace(FRAMES_END, FRAMES_END[:-1] + b', "kind": "terminal"}'),
+    "docs/design/exception.html": design_html + b'<script type="application/json" id="design-exceptions">'
+                                                b'{"exceptions": [{"id": "X1", "decision": "D1"}]}</script>\n',
+}
+for name, held in DESIGNS.items():
+    with open(os.path.join(UNMEASURED, name), "wb") as fh:
+        fh.write(held)
+
+
+def picture_gone(c, folder):
+    os.unlink(os.path.join(folder, "f1-built.png"))
+
+
+def picture_gone_by_full_path(c, folder):
+    picture_gone(c, folder)
+    c["frames"][0]["builtImage"] = os.path.join(folder, "f1-built.png")
+
+
+def picture_outside(c, folder):
+    c["frames"][0]["designImage"] = os.path.join(T, "elsewhere", "f1-design.png")
+
+
+def on_the_frame(**changes):
+    return lambda c, folder: c["frames"][0].update(changes)
+
+
+def of_design(name):
+    return lambda c, folder: c.__setitem__("designFile", os.path.join(folder, "..", "..", name))
+
+
+UNMEASURED_KINDS = [
+    ("built-picture-gone", picture_gone, "frame f1: {}/f1-built.png: could not be read"),
+    ("built-picture-gone-full-path", picture_gone_by_full_path, "frame f1: {}/f1-built.png: could not be read"),
+    ("design-picture-outside", picture_outside, "frame f1: f1-design.png: could not be read"),
+    ("picture-is-text", on_the_frame(builtImage="capture.json"), "frame f1: {}/capture.json: is not a PNG file"),
+    ("no-picture-named", on_the_frame(builtImage=None), "frame f1 names no builtImage"),
+    ("frame-not-captured", lambda c, folder: c.__setitem__("frames", []), "the design's frame f1 has no picture"),
+    ("no-frames-list", lambda c, folder: c.__setitem__("frames", None), "the capture has no "),
+    ("build-not-drawn", on_the_frame(builtError="net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3000/admin/capacity"),
+     "the build could not be drawn (net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3000/admin/capacity)"),
+    ("design-not-whole", on_the_frame(designError="the builder threw: no partner list"), "is not drawn whole"),
+    ("check-threw", on_the_frame(checks=[{"id": "D1", "ok": False, "detail": "no heading", "threw": True}]),
+     "the check for D1 threw (no heading)"),
+    ("checks-not-loaded", on_the_frame(checks=[{"id": "checks", "ok": False, "detail": "refused", "threw": True}]),
+     "nothing was checked on the built side: refused"),
+    ("design-fails-its-check", on_the_frame(designChecks=[{"id": "D1", "ok": False, "detail": "no heading"}]),
+     "the design fails its own check for D1"),
+    ("terminal-design", of_design("docs/design/terminal.html"), "the picture half of a terminal design is unmeasured"),
+    ("malformed-exception", of_design("docs/design/exception.html"), "exception X1 has no words"),
+]
+for way, top in [("its plain path", "unmeasured"), ("a symlink", "unmeasured-link")]:
+    for name, change, reason in UNMEASURED_KINDS:
+        inside = "captures/%s-%s" % (top, name)
+        folder = os.path.join(T, top, inside)
+        shutil.copytree(cap, folder)
+        os.unlink(os.path.join(folder, "score.json"))
+        with open(os.path.join(folder, "capture.json")) as fh:
+            changed = dict(json.load(fh), designFile=os.path.join(T, top, DESIGN))
+        change(changed, folder)
+        with open(os.path.join(folder, "capture.json"), "w") as fh:
+            json.dump(changed, fh)
+        scored = subprocess.run([sys.executable, SCORE, "score", folder], capture_output=True, text=True)
+        post_routes()
+        proc = subprocess.run([sys.executable, SCORE, "post", os.path.join(folder, "score.json"), "--repo", REPO, "--pr", "12"],
+                              capture_output=True, text=True, env=ENV)
+        bodies = [c.get("bodyFile", "") for c in calls() if c["args"][:2] == ["pr", "comment"]]
+        body = (bodies or [""])[0]
+        check("an unmeasured score (%s) from a checkout reached by %s is posted" % (name, way),
+              scored.returncode == 2 and len(bodies) == 1 and proc.returncode in (0, 1), scored.stdout + proc.stdout)
+        check("and its comment (%s, %s) says why it is unmeasured" % (name, way),
+              "NO SCORE: " in body and reason.format(inside) in body, scored.stdout + proc.stdout)
+        check("and its comment (%s, %s) holds no path of this Mac" % (name, way),
+              bool(body) and not [d for d in (T, os.path.realpath(T)) if d in body], scored.stdout + proc.stdout)
+
+routed = variant(build="/reports")
+routed["decisions"]["rows"][0]["detail"] = ("the link goes to /reports/weekly, as docs/design/capacity.html draws it; "
+                                            "see https://example.com%s/team/a and http://127.0.0.1:3000%s/list"
+                                            % (HOME_ROOT, USERS_ROOT))
+rc, out = post_score(routed, "routed.json")
+check("a route of the app, a path inside the repository and a web address are posted as they are",
+      rc == 0 and any(c["args"][:2] == ["pr", "comment"] for c in calls()), out)
+routed["decisions"]["rows"][0]["detail"] = ("the tab goes to %s/dashboard, the sign in comes back to /github/callback "
+                                            "and the owner's page is /root/settings." % HOME_ROOT)
+rc, out = post_score(routed, "routed.json")
+check("a route of the app whose first folder is home, github or root is posted as it is",
+      rc == 0 and any(c["args"][:2] == ["pr", "comment"] for c in calls()), out)
+rc, out = post_score(variant(build="%s/feed.xml" % HOME_ROOT), "dotted.json")
+check("a route there that holds a dot is not posted, since it cannot be told from a file on a disk",
+      rc == 2 and "nothing posted" in out and "cannot be told from a file" in out and calls() == [], out)
+check("and the refusal names the field and says to write the route as its whole web address",
+      "build holds" in out and "whole web address" in out, out)
+served = variant(build="http://127.0.0.1:5173/@fs/acct/%s/app/src/page.tsx" % ACCOUNT)
+rc, out = post_score(served, "served.json")
+check("control: a web address that holds some other folder is posted", rc == 0, out)
+rc, out = post_score(served, "served.json", env=dict(ENV, HOME="/acct/%s" % ACCOUNT))
+check("a web address that holds this Mac's own home folder is not posted",
+      rc == 2 and "nothing posted" in out and "build" in out and "home folder" in out and calls() == [], out)
+check("and the account name stays off the screen there too", ACCOUNT not in out, out)
+
+NOWHERE = {"home": NOBODY, "exists": lambda path: False}
+MEASURED_IN_REAL_SCORES = [
+    "OvationTests/CancelAndRedraftTests.swift (r3aprioryearInvoiceIsRefused, r4apaidInvoiceIsRefused) for the sentences",
+    "docs/design/invoice.html draws the Edit menu with Edit and resend for a sent invoice; #951's hosted test presses it twice",
+    "docs/design/review-send.html, the settled send and its progress",
+    "picker in session https://claude.ai/code/session_01Evy514JudCXNSG2wfzH8yd, answering: the design says",
+    "docs/design/settled/client-history.html",
+    "f1-diff.png",
+    "InvoiceScreenView of a sent invoice still owed, under InvoiceScreenView.askingSheet",
+]
+NOT_A_PLACE_ON_A_MAC = MEASURED_IN_REAL_SCORES + [
+    "/reports", "/home", "the link goes to /reports/weekly", "/admin/capacity", "/api/v1/users/42",
+    "http://127.0.0.1:3000/admin/capacity", "http://127.0.0.1:3000%s/dashboard" % HOME_ROOT,
+    "https://example.com%s/list?next=%s/a" % (USERS_ROOT, HOME_ROOT), "//cdn.example.com/lib/app.js",
+    "line-height 16px / 24px", "16px/24px",
+    "and/or", "1/2 of the width", "</div> closes it", "@/components/ui/button", "**/*.tsx", "src%s/UserRow.tsx" % USERS_ROOT,
+    "./out/f1.png", "../shared/tokens.css", "about ~5px off", "f(x)/2", "$HOME/out", "a ratio of 4:/3",
+    "%s/dashboard" % HOME_ROOT, "the tab goes to %s/dashboard." % HOME_ROOT, "%s/dashboard/settings" % HOME_ROOT,
+    "/github/callback", "(/github/callback/done)", "/root/settings", "/root",
+]
+for text in NOT_A_PLACE_ON_A_MAC:
+    got = sg.path_on_a_machine(text, **NOWHERE)
+    check("path_on_a_machine: %r is no place on a Mac" % text, got is None, got)
+A_PLACE_ON_A_MAC = {
+    "/Users/%s/app/docs/design/capacity.html" % ACCOUNT: "root of a disk",
+    "the capture /private/tmp/claude-501/cap/capture.json is not JSON (line 1)": "root of a disk",
+    "(/var/folders/ab/T/f1.png)": "root of a disk",
+    '"%s/runner/work/app/app/docs/design/x.html"' % HOME_ROOT: "cannot be told from a file",
+    "kept in %s/runner/work" % HOME_ROOT: "cannot be told from a file",
+    "%s/someone/.config/app" % HOME_ROOT: "cannot be told from a file",
+    "%s/feed.xml" % HOME_ROOT: "cannot be told from a file",
+    "/github/workspace/src": "cannot be told from a file",
+    "/github/home": "cannot be told from a file",
+    "/root/.ssh/config": "cannot be told from a file",
+    "/root/out/f1.png.": "cannot be told from a file",
+    "%s/list" % USERS_ROOT: "root of a disk",
+    "/private/reports": "root of a disk",
+    "--design=/opt/app/x.html": "root of a disk",
+    "wrote f1:/tmp/out/f1.png": "root of a disk",
+    "/Volumes/Work/app/x.html": "root of a disk",
+    "~/Apps/app/x.html": "home folder",
+    "kept in ~/Apps": "home folder",
+    "file:///tmp/x.html": "file:",
+    "opened file:/Users/%s/x.html in the browser" % ACCOUNT: "file:",
+    "FILE://localhost/x.html": "file:",
+    "C:\\Users\\%s\\app\\x.html" % ACCOUNT: "drive letter",
+    "drawn from D:/app/x.html": "drive letter",
+    "http://127.0.0.1:5173/@fs%s/app/x.ts" % NOBODY: "home folder",
+}
+for text, kind in A_PLACE_ON_A_MAC.items():
+    got = sg.path_on_a_machine(text, **NOWHERE)
+    check("path_on_a_machine: %r is %s" % (text, kind), got is not None and kind in got, got)
+asked = []
+got = sg.path_on_a_machine("(drawn from /weird/place/x.html).", home=NOBODY,
+                           exists=lambda path: asked.append(path) or path == "/weird/place/x.html")
+check("path_on_a_machine: a path under a folder no list names is one where it is on this Mac's disk",
+      got is not None and "root of a disk" in got and asked == ["/weird/place/x.html"], (got, asked))
+check("path_on_a_machine: and is none where it is not there, as a route of the app is not",
+      sg.path_on_a_machine("(drawn from /weird/place/x.html).", **NOWHERE) is None)
+import time  # noqa: E402
+
+def quickest(length, reads):
+    best = None
+    for _ in range(reads):
+        began = time.perf_counter()
+        found = sg.path_on_a_machine("a" * length, **NOWHERE)
+        took = time.perf_counter() - began
+        if found is not None:
+            return None
+        best = took if best is None else min(best, took)
+    return best
+
+
+short, long = quickest(6000, 9), quickest(120000, 3)
+check("path_on_a_machine: a run of letters 20 times as long takes under 100 times as long to read, never 400 times",
+      short is not None and long is not None and long < short * 100, (short, long))
+check("path_on_a_machine: a web address after a long run of letters is still left alone, and a path after one still refused",
+      sg.path_on_a_machine("%s http://127.0.0.1:3000%s/list" % ("a" * 50000, USERS_ROOT), **NOWHERE) is None
+      and sg.path_on_a_machine("%s %s/list" % ("a.b-c+1" * 8000, USERS_ROOT), **NOWHERE) is not None)
+for there in ("%s/dashboard/settings" % HOME_ROOT, "%s/dashboard" % HOME_ROOT):
+    asked = []
+    got = sg.path_on_a_machine("the tab goes to %s/dashboard/settings." % HOME_ROOT, home=NOBODY,
+                               exists=lambda path: asked.append(path) or path == there)
+    check("path_on_a_machine: a route shaped path under home is a place on a disk where %s is on this Mac's disk" % there,
+          got is not None and "root of a disk" in got and there in asked, (got, asked))
+
+
+def unpostable(make):
+    try:
+        make()
+    except sg.Unpostable as err:
+        return str(err)
+    return ""
+
+
+said = unpostable(lambda: sg.score_comment(variant(notes=["kept at /Users/%s/out" % ACCOUNT]), ["design-score: test"]))
+check("score_comment itself refuses a score that holds a path, whoever calls it",
+      "notes[0]" in said and ACCOUNT not in said, said)
+said = unpostable(lambda: sg.score_comment(MATCHED, ["design-score: test", "  drawn from /Users/%s/out" % ACCOUNT]))
+check("and a line of the score as printed that holds one", "line 2 of the score as printed" in said and ACCOUNT not in said, said)
+said = unpostable(lambda: sg.score_comment(MATCHED, ["design-score: test"], "Measured in ~/Apps/app."))
+check("and a note that holds one", "the note" in said and "~/Apps" not in said, said)
+check("posted_score gives a copy, and leaves the score it was handed as it was",
+      sg.posted_score(MATCHED)["designFile"] == DESIGN and os.path.isabs(MATCHED["designFile"]))
+check("posted_score leaves a score that names no design file without one",
+      "designFile" not in sg.posted_score({k: v for k, v in MATCHED.items() if k != "designFile"}))
+
+
+def comment_before_5734(score, at="2026-10-19T20:00:00Z", n=1):
+    c = comment(score, at, n)
+    c["body"] = c["body"].replace('"designFile":%s' % json.dumps(DESIGN), '"designFile":%s' % json.dumps(score["designFile"]))
+    return c
+
+
+check("control: a comment as posted before claude-config#5734 carries the score file whole, its place on the Mac included",
+      sg.read_score_comment(comment_before_5734(MATCHED)["body"]) == MATCHED
+      and sg.read_score_comment(comment(MATCHED)["body"]) != MATCHED)
+routes(comments=[comment_before_5734(MATCHED)])
+rc, reason, out = gate("gh issue close 9")
+check("the gate still closes a Match issue on a 100% score posted before claude-config#5734", rc == 0 and not reason, out)
+routes(comments=[comment(NOT_MATCHED)])
+_, reason_now, _ = gate("gh issue close 9")
+routes(comments=[comment_before_5734(NOT_MATCHED)])
+_, reason_before, out = gate("gh issue close 9")
+check("and refuses one below 100% in the same words as for a score posted now",
+      "below 100%" in reason_before and reason_before == reason_now, reason_before + "\n" + reason_now)
+routes(comments=[comment_before_5734(variant(dirty=True))])
+rc, reason, out = gate("gh issue close 9")
+check("and still refuses one drawn with uncommitted changes", "uncommitted" in reason, out)
 
 # 11. The gate's own failure refuses rather than allowing.
 # The wrapper's seam, DESIGN_SCORE_GATE_PY, points it at a judge that dies before judging.
@@ -762,7 +1225,11 @@ for label, bad in [("an empty list", []), ("a list that is not a list", "src/app
                    ("a path that is not text", ["src/app/page.tsx", 7]), ("an absolute path", ["/etc/passwd"]),
                    ("a path that climbs out of the repository", ["src/../../other/file.css"]),
                    ("an empty path", ["src/app/page.tsx", ""])]:
-    reason, said, gh = judged(CarryGh([comment(variant(commit=SCORED, reads=bad))]))
+    by_hand = comment(variant(commit=SCORED))
+    by_hand["body"] = by_hand["body"].replace('"reads":null', '"reads":%s' % json.dumps(bad, separators=(",", ":")))
+    check("control: a comment the post would not write, its list being %s, is still one the gate reads" % label,
+          sg.read_score_comment(by_hand["body"])["reads"] == bad, by_hand["body"][-300:])
+    reason, said, gh = judged(CarryGh([by_hand]))
     check("a score whose list of what its preview reads is %s is never carried" % label,
           "no score posted on it was measured on the code" in reason and said == [] and listed(gh) == [], reason)
 

@@ -2,7 +2,9 @@
 # The first filters claude-config#4570 rewrote from a glob with two working stars to one regular
 # expression anchored by ^.*: review-after-pr-nudge.sh, scratchpad-subagent-gate.sh and
 # server-skill-ask.sh. Each answers every payload as the glob it replaced did, under C and under
-# UTF-8. The nudge and the scratchpad gate, whose old globs took time in the square of the payload's
+# UTF-8, with one difference: scratchpad-subagent-gate.sh's filter also takes a payload whose
+# folder name has quotes, a backslash or a $ between its letters, which the glob sent away
+# (claude-config#5319, rows in test-scratchpad-subagent-gate.sh). The nudge and the scratchpad gate, whose old globs took time in the square of the payload's
 # size, read a large payload naming the first part many times once; server-skill-ask.sh's old glob
 # was never slow, so it has no timing row (said where its rows are). Each hook's other
 # behavior is in its own suite (the nudge's in test-review-before-pr-gate-order.sh, R24).

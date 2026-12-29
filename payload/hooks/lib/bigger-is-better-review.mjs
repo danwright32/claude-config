@@ -66,33 +66,31 @@ const whole = file => {
   }
 }
 
-const rotatedNames = () => {
+const rotatedNames = file => {
   try {
-    return readdirSync(`${dir}/rotated`).filter(name => name.endsWith(`.${EVENTS}`)).sort()
+    return readdirSync(`${dir}/rotated`).filter(name => name.endsWith(`.${file}`)).sort()
   } catch (e) {
     if (codeOf(e) === 'ENOENT') return []
     throw e
   }
 }
-// The events file and the files a rotation moved aside, oldest first. A rotation renames the events
-// file between a listing and a read, so the listing is made again after the reads, and the reads
-// stand only when the two listings agree; a file it moved meanwhile would be counted twice or not at
-// all. A file rotated before `from` holds nothing written since, and is not opened.
-const events = from => {
+const withRotated = (file, from) => {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const names = rotatedNames()
+      const names = rotatedNames(file)
       const texts = []
       for (const name of names) {
         const rotatedAt = stampTime(name)
         if (from !== undefined && rotatedAt !== null && rotatedAt < from) continue
         texts.push(readFileSync(`${dir}/rotated/${name}`, 'utf8'))
       }
-      const live = textOr(`${dir}/${EVENTS}`, null)
-      if (rotatedNames().join('\n') !== names.join('\n')) continue
+      const hasMovedAside = texts.length > 0
+      const live = textOr(`${dir}/${file}`, null)
+      const isListingUnchangedSinceTheReads = rotatedNames(file).join('\n') === names.join('\n')
+      if (!isListingUnchangedSinceTheReads) continue
       if (live === null && names.length === 0) return { state: 'missing' }
       if (live !== null) texts.push(live)
-      return { state: 'read', texts }
+      return { state: 'read', texts, hasMovedAside }
     } catch (e) {
       if (codeOf(e) === 'ENOENT') continue
       return { state: 'unreadable', why: codeOf(e) }
@@ -100,7 +98,7 @@ const events = from => {
   }
   return { state: 'unreadable', why: 'its rotated files kept moving while being read' }
 }
-const records = from => ({ decisions: whole(DECISIONS), events: events(from), errors: whole(ERRORS) })
+const records = from => ({ decisions: whole(DECISIONS), events: withRotated(EVENTS, from), errors: withRotated(ERRORS, from) })
 
 if (weekly) {
   let stamp = null

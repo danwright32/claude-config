@@ -217,13 +217,13 @@ export const bodyUnreadableRefusal = (verb: string, file: string, why: string): 
     ? `The area check refused this ${verb}: its description comes from standard input (${why}), which the area check cannot read, and files were decided on this branch. Give it with --body, with --body-file and a file, or with --body-file - fed by a heredoc.`
     : `The area check refused this ${verb}: it could not read the description file ${file} (${why}), and files were decided on this branch. Check the path, or give the description with --body.`
 
+const NAMES_HELPER = /merge-when-ready/i
+
 /**
  * Whether a command's words could hold a gh pr create, edit or merge, or the merge helper: asked
  * only once the check has failed and could not read the command (#2173), so it errs toward yes. A
  * command it says no to cannot be one the check refuses, and goes ahead as before.
  */
-const NAMES_HELPER = /merge-when-ready/i
-
 export const mayActOnPr = (command: string): boolean =>
   NAMES_HELPER.test(command) || (/\bgh\b/.test(command) && /\bpr\b/.test(command) && /\b(?:create|edit|merge)\b/.test(command))
 

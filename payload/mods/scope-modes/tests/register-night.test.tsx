@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
-import { adminEndpoints } from '../hooks/adminmerge.ts'
+import { adminEndpoints, EACH_RUN_PAGE } from '../hooks/adminmerge.ts'
 import { checkEndpoint, fileOf } from '../hooks/deploynight.ts'
 import { REST_RESUME } from '../hooks/driver.ts'
 import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, edit, isItLive, keptJob, lastModes, MIN, night, type Opts, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withJobs, withOldKit, world } from './engine-harness.tsx'
@@ -269,6 +269,18 @@ test('an admin merge overnight runs when GitHub shows its pinned commit green (#
   await start($ as never, clock)
   expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe('ran')
   expect(w.runs.filter(r => r[0] === 'gh' && r[1] === 'api' && r[2]?.startsWith('repos/o/r/')).map(r => r[2])).toEqual(adminEndpoints('o/r', 7, ADMIN_SHA, 'main'))
+})
+
+test('an admin merge overnight is judged on every check run of a head with more than 100 (#5481)', withDeps, async ($, on) => {
+  const listing = `repos/o/r/commits/${ADMIN_SHA}/check-runs?per_page=100`
+  const page = (from: number, count: number) => JSON.stringify({ total_count: 140, check_runs: Array.from({ length: count }, (_, i) => ({ name: from + i === 0 ? 'test' : `job-${from + i}`, status: 'completed', conclusion: 'success' })) })
+  const { w, clock } = world(on, {
+    ...night(MERGE_ONLY_NIGHT),
+    night: { ...adminGithub('success'), [`gh api ${listing}`]: page(0, 100), [`gh api --paginate --jq ${EACH_RUN_PAGE} ${listing}`]: `${page(0, 100)}\n${page(100, 40)}\n` },
+  })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(ADMIN_MERGE_CMD))).toBe('ran')
+  expect(w.runs.filter(r => r[0] === 'gh' && r[1] === 'api' && r.at(-1) === listing).map(r => r.length)).toEqual([3, 6])
 })
 
 test('an admin merge overnight is refused when its required check failed on the pinned commit (#2125)', withDeps, async ($, on) => {

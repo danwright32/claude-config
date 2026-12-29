@@ -3,7 +3,7 @@ import { errorText } from './mod-kit/skew.ts'
 import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
-import { accountKey, automaticTitle, gapAfter, isByHand, isInPlace, labelAfter, labelText, planFor, respaced, titleOf, type Seen } from './entry.ts'
+import { accountKey, automaticTitle, gapAfter, isDisconnectByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, lostSoon, mayTry, openedAfter, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
 
 const MOD = 'auto-session-name'
@@ -251,12 +251,14 @@ const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | 
     if (cur.claim && at - cur.claim.at < CLAIM_MS) return undefined
     if (cur.outcome !== rec.outcome || cur.pendingTitle !== rec.pendingTitle || cur.knownTitle !== rec.knownTitle || cur.isRenamedByHand !== rec.isRenamedByHand) return undefined
     isTaken = true
-    if (plan === 'none') return { ...cur, seen: now, byName: null, gap: null }
+    const opened = cur.byName?.account === now.account ? openedAfter(cur.byName, at) : cur.opened
+    if (plan === 'none') return { ...cur, seen: now, byName: null, gap: null, opened }
     return {
       ...cur,
       seen: now,
       byName: null,
       gap: null,
+      opened,
       outcome: 'waiting',
       failures: 1,
       isDue: true,
@@ -342,31 +344,58 @@ const noteLabel = async ($: EngineInterface, rec: Rec, live: Live | null): Promi
 const notConnected = ($: EngineInterface, why: string) =>
   $.ui.log(`${WHO} could not connect this session to the Claude app under its exact name (${why}), so the app may show "Chat on" and the name.`)
 
-const noteResult = async ($: EngineInterface, account: string, outcome: 'connected' | 'failed') => {
+const noteResult = async ($: EngineInterface, tried: Try, outcome: 'connected' | 'failed', why: string) => {
   const at = await $.clock.now()
-  return update($, cur => (cur?.byName?.account === account ? { ...cur, byName: { account, outcome, at } } : undefined))
+  let isNews = false
+  await update($, cur => {
+    isNews = false
+    const held = cur?.byName
+    if (!cur || !takesAnswer(held, tried, outcome)) return undefined
+    isNews = outcome === 'failed' && !held.isSaid
+    return { ...cur, byName: { ...held, outcome, at, isSaid: held.isSaid || (isNews && why !== '' && isLastTry(tried)) } }
+  })
+  if (!isNews) return
+  debug($, `try ${triesOf(tried)} to connect by name failed (${why || 'canceled'})`)
+  if (why && isLastTry(tried)) notConnected($, why)
 }
-const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, failed: Infinity }
+const noteOpened = async ($: EngineInterface) => {
+  const account = accountKey(await $.modkit.account())
+  const now = await $.clock.now()
+  const noted = await update($, cur =>
+    cur?.seen && cur.byName?.account === account
+      ? { ...cur, seen: { ...cur.seen, account }, gap: null, opened: openedAfter(cur.byName, now), byName: { ...cur.byName, outcome: cur.byName.outcome === 'failed' ? 'failed' : 'opened' } }
+      : undefined,
+  )
+  if (noted?.seen?.account === account) await remember($, noted.sessionId, { account })
+}
+const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, opened: Infinity, failed: Infinity }
 
 const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live) => {
   const account = accountKey(await $.modkit.account())
   if (!account) return
-  const before = rec.gap ?? { account: rec.seen.account, looks: 0, isSwitched: false }
-  if (isByHand(before)) return
-  const gap = gapAfter(before, account)
-  const tried = (await update($, cur => (cur?.seen?.entry === rec.seen.entry ? { ...cur, gap, byName: account === before.account ? cur.byName : null } : undefined)))?.byName
   const now = await $.clock.now()
-  if (tried && now - tried.at >= waitFor[tried.outcome]) {
-    await noteResult($, account, 'failed')
-    notConnected($, 'no connection opened')
-    return
-  }
+  const before = { account: rec.seen.account, since: now, ...rec.gap }
+  const gap = gapAfter(before, account, now)
+  let isGivenUp = false
+  const held = await update($, cur => {
+    isGivenUp = false
+    if (cur?.seen?.entry !== rec.seen.entry) return undefined
+    if (account !== before.account) return { ...cur, gap, byName: null, opened: null }
+    if (cur.byName && cur.byName.outcome !== 'opened') return { ...cur, gap }
+    const lost = lostSoon(cur.opened, account, now)
+    isGivenUp = !!lost && isLastTry(lost)
+    return { ...cur, gap, opened: null, byName: lost && { ...lost, isSaid: isGivenUp } }
+  })
+  const tried = held?.byName
+  if (tried && isGivenUp) notConnected($, `the connection was lost soon after the last of ${triesOf(tried)} tries`)
+  if (tried && now - tried.at >= waitFor[tried.outcome]) return noteResult($, tried, 'failed', 'no connection opened')
   const name = plainName(rec, live)
-  if (!gap.isSwitched || !name || (await isTurnRunning($))) return
+  if (!name || !isSettled(gap, now) || !mayTry(tried, now) || live.isWaiting || (await isTurnRunning($))) return
+  const mine: Try = { account, outcome: 'asked', at: now, count: triesOf(tried) + 1 }
   let isMine = false
   await update($, cur => {
-    isMine = cur?.seen?.entry === rec.seen.entry && !cur?.byName
-    return cur && isMine ? { ...cur, byName: { account, outcome: 'asked', at: now } } : undefined
+    isMine = cur?.seen?.entry === rec.seen.entry && mayTry(cur?.byName, now) && triesOf(cur?.byName) === triesOf(tried)
+    return cur && isMine ? { ...cur, byName: mine } : undefined
   })
   if (!isMine) return
   let why: string | undefined
@@ -375,9 +404,20 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   } catch (err) {
     why = errText(err)
   }
-  await noteResult($, account, why === undefined ? 'connected' : 'failed')
-  if (why) notConnected($, why)
-  else debug($, `/remote-control ${why === undefined ? 'answered with nothing, as it does when it connects' : 'was canceled'}`)
+  await noteResult($, mine, why === undefined ? 'connected' : 'failed', why ?? '')
+}
+
+const noteConnected = async ($: EngineInterface, entry: string) => {
+  const now = await $.clock.now()
+  await update($, cur => {
+    if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
+    return cur?.gap ? { ...cur, gap: null } : undefined
+  })
+}
+
+const forgetByHand = async ($: EngineInterface, olderThanMs: number) => {
+  const now = await $.clock.now()
+  await update($, cur => (cur?.offByHandAt && now - cur.offByHandAt >= olderThanMs ? { ...cur, offByHandAt: null } : undefined))
 }
 
 let opening: string | null = null
@@ -389,18 +429,20 @@ const look = async ($: EngineInterface) => {
     await noteLabel($, here, live)
     return noteAccount($, here)
   }
+  if (live?.entry && here.offByHandAt) await forgetByHand($, LOOK_MS)
   if (await confirm($, here, live)) return
   const noted = await noteName($, here, live)
   const rec = noted && (await noteLabel($, noted, live))
   if (!hasSeen(rec)) return
+  if (live?.entry) await noteConnected($, live.entry)
   if (!live?.entry || live.entry === rec.seen.entry) {
     opening = null
-    if (live?.entry) await update($, cur => (cur?.gap ? { ...cur, gap: null } : undefined))
-    else if (live && rec.seen.entry) await connectByName($, rec, live)
+    if (live && !live.entry && rec.seen.entry && !rec.offByHandAt) await connectByName($, rec, live)
     return
   }
   if (opening !== live.entry) {
     opening = live.entry
+    if (rec.byName) await noteOpened($)
     return
   }
   const account = accountKey(await $.modkit.account())
@@ -598,6 +640,27 @@ export const register: Register = on => {
         }
       }
     }
+  })
+
+  on('command.run', { command: 'remote-control' }, async ($, e, next) => {
+    try {
+      await forgetByHand($, 0)
+    } catch (err) {
+      $.ui.log(`${WHO} couldn't note that you turned Remote Control back on (${errText(err)}), so it may not connect this session again if that connection is lost.`)
+    }
+    return next(e)
+  })
+
+  on('session.append', { door: 'command' }, async ($, e, next) => {
+    const result = await next(e)
+    if (!isDisconnectByHand(e)) return result
+    try {
+      const now = await $.clock.now()
+      await update($, cur => (cur ? { ...cur, offByHandAt: now, gap: null, byName: null, opened: null } : undefined))
+    } catch (err) {
+      $.ui.log(`${WHO} couldn't note that you disconnected this session from the Claude app (${errText(err)}), so it may connect it again.`)
+    }
+    return result
   })
 
   on('turn.complete', async ($, e, next) => {

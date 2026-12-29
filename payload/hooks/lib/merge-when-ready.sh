@@ -1423,9 +1423,9 @@ untested_step(){
   touched_suites_pick "$ut_dir" "$ut_dir/wt" "this pull request" || ut_rc=$?
   case "$ut_rc" in
     0) ;;
-    2) ut_refuse "the files #$pr changed could not be named against the tree at $h7, so which suites name them is not known." ;;
-    3) ut_refuse "the files #$pr deleted could not be named against the tree it left $base at (${mb:0:7}), so which suites name them is not known." ;;
-    *) ut_refuse "the suites at $h7 could not be read to tell which of them name a file #$pr changed." ;;
+    2) ut_refuse "the files #$pr changed could not be named against the tree at $h7, so which suites name or reach them is not known." ;;
+    3) ut_refuse "the files #$pr deleted could not be named against the tree it left $base at (${mb:0:7}), so which suites name or reach them is not known." ;;
+    *) ut_refuse "the suites at $h7 could not be read to tell which of them name or reach a file #$pr changed." ;;
   esac
   cannot="$(cat "$ut_dir/cannot")"
   while IFS=$'\t' read -r s gone; do

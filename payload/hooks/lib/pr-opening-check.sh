@@ -46,13 +46,16 @@ SLEEP=sleep
 REVIEW="$LIB_DIR/pr-review.sh"
 now(){ date +%s; }
 clock(){ date +%s; }
+ticks(){ printf '%s' "$SECONDS"; }
+WITHOUT_OWN_SETTINGS=()
+for own_setting in "${!PR_OPENING_CHECK_@}"; do WITHOUT_OWN_SETTINGS+=(-u "$own_setting"); done
 AHEAD="$LIB_DIR/merge-ahead.sh"
 DIRECT="$LIB_DIR/ci-direct-checks.py"
 if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
   AHEAD="${PR_OPENING_CHECK_AHEAD:-$AHEAD}"
   DIRECT="${PR_OPENING_CHECK_DIRECT:-$DIRECT}"
   HOLD_LIST="${PR_OPENING_CHECK_HOLD_LIST:-$HOLD_LIST}"
-  [ -z "${PR_OPENING_CHECK_CLOCK:-}" ] || clock(){ "$PR_OPENING_CHECK_CLOCK"; }
+  [ -z "${PR_OPENING_CHECK_CLOCK:-}" ] || { clock(){ "$PR_OPENING_CHECK_CLOCK"; }; ticks(){ "$PR_OPENING_CHECK_CLOCK"; }; }
   SLEEP="${PR_OPENING_CHECK_SLEEP:-sleep}"
   [ -z "${PR_OPENING_CHECK_KILL:-}" ] || kill(){ "$PR_OPENING_CHECK_KILL" "$@"; }
   REVIEW="${PR_OPENING_CHECK_REVIEW:-$REVIEW}"
@@ -430,7 +433,7 @@ ci_until=""; ci_wait=""; ci_others=""; ci_tok=""
 ci_left(){
   ci_wait="$ci_bound"
   [ -n "$ci_until" ] || return 0
-  ci_wait=$(( ci_until - SECONDS ))
+  ci_wait=$(( ci_until - $(ticks) ))
   [ "$ci_wait" -gt 0 ]
 }
 ci_spent(){ printf 'the %s seconds this reading gives all its looks at GitHub were spent before %s' "$ci_bound" "$1"; }
@@ -729,7 +732,7 @@ if [ "$verb" = verdict ]; then
       exit 8
     fi
     [ -z "$ci_hold_note" ] || printf '%s\n' "$ci_hold_note"
-    ci_bound="$CI_VERDICT_GITHUB"; ci_until=$(( SECONDS + CI_VERDICT_GITHUB )); ci_mark_new "$top"
+    ci_bound="$CI_VERDICT_GITHUB"; ci_until=$(( $(ticks) + CI_VERDICT_GITHUB )); ci_mark_new "$top"
     ci_unread_said="$(awk -F'\t' '$1 == "unread" { printf " Which workflows the default branch holds could not be read from GitHub (%s), so no workflow of this head is counted as new on its branch.", $3 }' <<< "$ci_plan")"
     if ! ci_startable "$ci_plan"; then
       printf 'This repository has no whole repository checks (no payload/hooks/run-all-tests.sh beside payload/hooks/scanners-before-push.sh) and no pull request workflow the ahead start of the merge line can run before this opening (pull_request beside a workflow_dispatch that declares the ahead input, in .github/workflows at %s and on the default branch already), so no opening check is asked for.\n' "${ci_sha:0:7}"
@@ -1491,7 +1494,7 @@ pick_in(){
     0) ;;
     2) touched_why="the files the branch changed could not be named against the tree at $short"; return 1 ;;
     3) touched_why="the files the branch deleted could not be named against the tree it left origin/$base at"; return 1 ;;
-    *) touched_why="the suites at $short could not be read to tell which name a file the branch changed"; return 1 ;;
+    *) touched_why="the suites at $short could not be read to tell which name or reach a file the branch changed"; return 1 ;;
   esac
   while IFS=$'\t' read -r s gone; do
     [ -n "$s" ] || continue
@@ -1572,9 +1575,9 @@ touched_add(){   # $1 = the clone, $2 = the runner's listing
   touched_n="$(grep -c . "$d/added" || true)"; touched_n="${touched_n:-0}"
   cat "$work/chosen" "$d/added" | LC_ALL=C sort -u > "$d/all" && mv "$d/all" "$work/chosen" || { touched_why="the suites picked could not be added to the ones the gate lists"; return 1; }
 }
-runner_start(){   # $1 = a clone, $2 = the deal, $3 = where its output goes, $4 = where its exit goes -> sets runner_pid
+runner_start(){
   local runner="$1/payload/hooks/run-all-tests.sh"
-  (cd "$1" && in_own_group_exit "$4" env -u HOOK_TESTS_DEAL \
+  (cd "$1" && in_own_group_exit "$4" env -u HOOK_TESTS_DEAL ${WITHOUT_OWN_SETTINGS[@]+"${WITHOUT_OWN_SETTINGS[@]}"} \
     HOOK_TESTS_ROOT="$1" HOOK_TESTS_DEALT="$2" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=2 HOOK_TESTS_SLOT=0 \
     HOOK_TESTS_UNMEASURED_FILE="$2.still" bash "$runner") > "$3" 2>&1 </dev/null &
   runner_pid=$!
@@ -1806,9 +1809,7 @@ BAD
         i=$((i + 1))
         printf '%s\n' "$d_path" > "$work/direct.$i.name"
         if [ "$d_args" = 2 ]; then set -- "$base_sha" "$head"; else set -- "$base_sha"; fi
-        # Nothing is printed between this start and the wait below that reaps it by the same name:
-        # the script writes to a file of its own.
-        (cd "$wt" && in_own_group_exit "$work/direct.$i.exit" bash "$wt/$d_path" "$@") > "$work/direct.$i.out" 2>&1 </dev/null &
+        (cd "$wt" && in_own_group_exit "$work/direct.$i.exit" env ${WITHOUT_OWN_SETTINGS[@]+"${WITHOUT_OWN_SETTINGS[@]}"} bash "$wt/$d_path" "$@") > "$work/direct.$i.out" 2>&1 </dev/null &
         d_pid=$!
         printf '%s\n' "$d_pid" > "$work/direct.$i.pid"
         direct_pids="$direct_pids $d_pid"

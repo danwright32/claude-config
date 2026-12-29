@@ -1067,7 +1067,7 @@ MT__CH_NAMES=(); MT__CH_PICK=(); MT__CH_COUNT=(); MT__FILL_RUNS=0
 # given no more values than one past what the fillings read (MT_HTTP_FILLINGS): past that every
 # reading of it is refused as unread, so the rest would change nothing.
 mt__hvar_set() {  # $1 = NAME=value or NAME+=value, outer quotes already removed
-  local name="${1%%=*}" value="${1#*=}" k=0 n had=0 add=0 sep="" dq='"' sq="'"
+  local IFS=$' \t\n' name="${1%%=*}" value="${1#*=}" k had=0 add=0 sep="" dq='"' sq="'"
   case "$1" in *=*) ;; *) return 0 ;; esac
   case "$name" in *+) add=1; name="${name%+}" ;; esac
   case "$name" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 0 ;; esac
@@ -1075,10 +1075,9 @@ mt__hvar_set() {  # $1 = NAME=value or NAME+=value, outer quotes already removed
     '('*')') value="${value#\(}"; value="${value%\)}"; value="${value//$dq/}"; value="${value//$sq/}"; sep=" " ;;
   esac
   if [ "$add" -eq 1 ]; then
-    n="${#MT__HV_NAMES[@]}"
-    while [ "$k" -lt "$n" ]; do
+    ps__key "$name"
+    for k in ${MT__HV_AT[$PS__K]-}; do
       if [ "${MT__HV_NAMES[$k]}" = "$name" ]; then had=1; mt__hv_add "$name" "${MT__HV_VALS[$k]}$sep$value"; fi
-      k=$((k + 1))
     done
     [ "$had" -eq 0 ] || return 0
   fi
@@ -1179,18 +1178,17 @@ MTEOF
 # The value the filling in hand gives a name, into MT__HV_VAL; fails for a name the command never
 # sets. A name met for the first time joins the filling with its first value.
 mt__hv_pick() {  # $1 = a name
-  local k=0 n=0 want=0 seen=-1
+  local IFS=$' \t\n' k=0 n=0 want=0 seen=-1
   while [ "$k" -lt "${#MT__CH_NAMES[@]}" ]; do
     if [ "${MT__CH_NAMES[$k]}" = "$1" ]; then seen="$k"; want="${MT__CH_PICK[$k]}"; break; fi
     k=$((k + 1))
   done
-  k=0
-  while [ "$k" -lt "${#MT__HV_NAMES[@]}" ]; do
+  ps__key "$1"
+  for k in ${MT__HV_AT[$PS__K]-}; do
     if [ "${MT__HV_NAMES[$k]}" = "$1" ]; then
       if [ "$n" -eq "$want" ]; then MT__HV_VAL="${MT__HV_VALS[$k]}"; fi
       n=$((n + 1))
     fi
-    k=$((k + 1))
   done
   [ "$n" -gt 0 ] || return 1
   if [ "$seen" -lt 0 ]; then MT__CH_NAMES+=("$1"); MT__CH_PICK+=(0); MT__CH_COUNT+=("$n"); fi
@@ -1887,6 +1885,7 @@ mt__fn_scan() {
   # Whether the words a function hands on stand behind gh or git is asked only now: the
   # reader's answer for one text could drop the reading the walk above stood on, so a caller
   # that reads on from that reading asks for it again (MT__FN_READ).
+  [ "${#asks[@]}" -lt 2 ] || ps__read_each "${asks[@]}"
   k=0
   while [ "$k" -lt "${#asks[@]}" ]; do
     MT__FN_READ=1

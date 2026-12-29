@@ -76,14 +76,11 @@ WORK="$TMP/project"; mkdir -p "$WORK"
 printf 'NEXT_PUBLIC_X=1\nDATABASE_URL="postgresql://user:%s@db.example.invalid:5432/postgres"\n' "$SECRET" > "$WORK/.env.local"
 printf 'select 1;\n' > "$WORK/change.sql"
 
-# The tools the line needs, and nothing else, so psql present and absent are both decided here
-# rather than by whatever this machine or the CI runner has installed (L411).
-mkbin(){   # mkbin <dir> <tool...>
+mkbin(){
   local d="$1" t p; shift; mkdir -p "$d"
   for t in "$@"; do p="$(command -v "$t")" && ln -s "$p" "$d/$t"; done
 }
-mkbin "$TMP/bin-with" sed head tr cat
-mkbin "$TMP/bin-without" sed head tr cat
+mkdir -p "$TMP/bin-with" "$TMP/bin-without"
 cat > "$TMP/bin-with/psql" <<STUB
 #!/bin/bash
 printf '%s\n' "\$@" > "$TMP/psql-args"
@@ -116,6 +113,23 @@ rm -f "$TMP/psql-args"
 out="$(cd "$W2" && PATH="$TMP/bin-with" /bin/bash -c "$psql_line" 2>&1)"; rc=$?
 check "an env file written as export DATABASE_URL=... is read too" \
   "$([ "$rc" -eq 0 ] && grep -qx "postgresql://user:$SECRET@db.example.invalid:5432/postgres" "$TMP/psql-args" 2>/dev/null && echo ok || echo "exit $rc, said: $out, psql got: $(cat "$TMP/psql-args" 2>/dev/null)")"
+
+W5="$TMP/project-mixed"; mkdir -p "$W5"
+printf 'A="k=1"\nNEXT_DATABASE_URL=postgresql://other\n# DATABASE_URL=postgresql://old\n  export  DATABASE_URL="postgresql://user:%s@db.example.invalid:5432/postgres?sslmode=require&options=a=b"' "$SECRET" > "$W5/.env.local"
+W6="$TMP/project-lookalike"; mkdir -p "$W6"
+printf 'NEXT_DATABASE_URL=postgresql://other\nexport TEST_DATABASE_URL=postgresql://other\n# DATABASE_URL=postgresql://old\nDATABASE_URL=""\n' > "$W6/.env.local"
+for shell in bash zsh; do
+  if ! command -v "$shell" >/dev/null; then echo "SUITE-PART-UNMEASURED the psql command in $shell, because $shell is not installed here"; continue; fi
+  case "$shell" in zsh) run=("$(command -v zsh)" -f -c) ;; *) run=("$(command -v "$shell")" --norc --noprofile -c) ;; esac
+  rm -f "$TMP/psql-args"
+  out="$(cd "$W5" && PATH="$TMP/bin-with" "${run[@]}" "$psql_line" 2>&1)"; rc=$?
+  check "in $shell, a value holding equals signs, on an indented export line with no line end, reaches psql whole" \
+    "$([ "$rc" -eq 0 ] && [ "$out" = "stub psql ran" ] && grep -qxF "postgresql://user:$SECRET@db.example.invalid:5432/postgres?sslmode=require&options=a=b" "$TMP/psql-args" 2>/dev/null && echo ok || echo "exit $rc, said: $out, psql got: $(cat "$TMP/psql-args" 2>/dev/null)")"
+  rm -f "$TMP/psql-args"
+  out="$(cd "$W6" && PATH="$TMP/bin-with" "${run[@]}" "$psql_line" 2>&1)"; rc=$?
+  check "in $shell, an empty value beside names that only contain DATABASE_URL starts no psql" \
+    "$([ "$rc" -ne 0 ] && [ ! -f "$TMP/psql-args" ] && [ "$out" = "DATABASE_URL is not set in .env.local, so nothing ran" ] && echo ok || echo "exit $rc, said: $out, psql got: $(cat "$TMP/psql-args" 2>/dev/null)")"
+done
 
 # No such variable: psql must NOT run, because an empty connection argument makes psql fall back to
 # its default local database, which is a different database from the one meant (L75).

@@ -28,11 +28,10 @@ swift_xctest_missing() {
   printf "swift test could not find the XCTest module, which the toolchain at %s does not have. Install Xcode and select it with: sudo xcode-select -s /Applications/Xcode.app\n" "${dir:-an unknown developer directory}"
 }
 
-# swift_xctest_run <package dir> <log>: runs swift test in the package with the caller's environment,
-# keeps its whole output in <log>, and prints one line: `ran`, `failed`, or `unmeasured <why>`.
 swift_xctest_run() {
   local pkg="$1" log="$2" why
-  if (cd "$pkg" && swift test > "$log" 2>&1); then
+  shift 2
+  if (cd "$pkg" && swift test "$@" > "$log" 2>&1); then
     echo ran
   elif why="$(swift_xctest_missing "$log")"; then
     echo "unmeasured $why"

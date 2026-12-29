@@ -103,6 +103,12 @@ def label_of(cwd):
     return os.path.basename(cwd.split("/.claude/worktrees/")[0].rstrip("/")) or "unknown"
 
 
+def answered_in(message):
+    content = message.get("content") if isinstance(message, dict) else None
+    return [b["tool_use_id"] for b in (content if isinstance(content, list) else [])
+            if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str)]
+
+
 def read_agent(job):
     """One transcript, cut to the window. Returns a dict, or None when no line fell inside it."""
     path, since, until = job
@@ -111,6 +117,7 @@ def read_agent(job):
     usage = {}
     model = cwd = None
     open_calls = {}
+    settled = set()
     shell_s = 0.0
     calls = []
     errors = []
@@ -134,7 +141,10 @@ def read_agent(job):
             except (AttributeError, TypeError, ValueError):   # a timestamp that is not ISO text
                 bad += 1
                 continue
-            if t < since or t >= until:
+            if t < since:
+                settled.update(answered_in(d.get("message")))
+                continue
+            if t >= until:
                 continue
             if prev is not None and t - prev > IDLE_GAP_S and not open_calls:
                 segs.append((seg_start, prev))
@@ -163,7 +173,7 @@ def read_agent(job):
                     if not isinstance(m["id"], str) or not isinstance(m.get("model") or "", str) or not isinstance(out, (int, float)):
                         raise TypeError("usage, id or model of the wrong shape")
                     request = (m["id"], out, m.get("model"))
-                opened, closed = [], []
+                opened, closed = [], answered_in(m)
                 for b in content if isinstance(content, list) else []:
                     if not isinstance(b, dict):
                         continue
@@ -172,8 +182,6 @@ def read_agent(job):
                         if not isinstance(b.get("id"), str) or not isinstance(cmd, (str, type(None))):
                             raise TypeError("tool call id or command of the wrong shape")
                         opened.append((b["id"], cmd))
-                    elif b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str):
-                        closed.append(b["tool_use_id"])
                 if d.get("cwd") is not None and not isinstance(d["cwd"], str):
                     raise TypeError("working folder of the wrong shape")
             except (AttributeError, TypeError):
@@ -187,8 +195,10 @@ def read_agent(job):
                 usage[request[0]] = request[1]
                 model = request[2] or model
             for call_id, cmd in opened:
-                open_calls[call_id] = (t, cmd)
+                if call_id not in settled:
+                    open_calls.setdefault(call_id, (t, cmd))
             for call_id in closed:
+                settled.add(call_id)
                 if call_id not in open_calls:
                     continue
                 t0, cmd = open_calls.pop(call_id)

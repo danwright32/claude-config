@@ -54,35 +54,27 @@ export const APPEND_SCRIPT = 'mkdir -p "$1" && cat >> "$2"'
 /** The call that appends one line, handed on stdin, to `file` in `dir`. */
 export const appendArgv = (dir: string, file: string): string[] => ['/bin/sh', '-c', APPEND_SCRIPT, MOD, dir, `${dir}/${file}`]
 
-/** The events file is moved aside at a session start once it is over this many bytes. */
+export const ROTATED_FILES = [ERRORS, EVENTS] as const
 export const ROTATE_BYTES = 4 * 1024 * 1024
 
 /** The name a rotation gives the file it moves aside: the time and the session, so two can never share one. */
 export const rotationStamp = (atMs: number, session: string): string =>
   `${new Date(atMs).toISOString().replace(/[:.]/g, '-')}-${session.replace(/[^A-Za-z0-9-]/g, '-')}`
 
-/**
- * The rotation, one sh call. Arguments: the folder, the stamp and the size. The events file is
- * renamed whole into rotated/<stamp>.events.jsonl, so nothing is copied and nothing deleted, and a
- * line being appended as it moves lands in one file or the other. A file another session moved
- * first is no error; a rename that fails while the file is still too big is, and leaves it where
- * it was. The decisions and errors files are never named here.
- */
 export const ROTATE_SCRIPT = [
-  'd=$1; stamp=$2; max=$3',
-  'f=$d/events.jsonl; r=$d/rotated',
+  'd=$1; stamp=$2; max=$3; name=$4',
+  'f=$d/$name; r=$d/rotated',
   'big() { [ -f "$f" ] && [ "$(($(wc -c < "$f")))" -gt "$max" ]; }',
   'big || exit 0',
   'mkdir -p "$r" || exit 1',
-  'to=$r/$stamp.events.jsonl',
-  'if [ -e "$to" ]; then echo "$to already exists, so the events file was left where it is" >&2; exit 1; fi',
+  'to=$r/$stamp.$name',
+  'if [ -e "$to" ]; then echo "$to already exists, so $name was left where it is" >&2; exit 1; fi',
   'if e=$(mv "$f" "$to" 2>&1); then exit 0; fi',
   'if big; then echo "$e" >&2; exit 1; fi',
   'exit 0',
 ].join('\n')
 
-/** The call that rotates the events file in `dir`. */
-export const rotateArgv = (dir: string, stamp: string): string[] => ['/bin/sh', '-c', ROTATE_SCRIPT, MOD, dir, stamp, String(ROTATE_BYTES)]
+export const rotateArgv = (dir: string, stamp: string, file: (typeof ROTATED_FILES)[number]): string[] => ['/bin/sh', '-c', ROTATE_SCRIPT, MOD, dir, stamp, String(ROTATE_BYTES), file]
 
 /** Prints a record file whole, and nothing where there is none yet. */
 export const READ_SCRIPT = 'if [ -e "$1" ]; then cat "$1"; fi'
@@ -445,15 +437,51 @@ async function keepError($: EngineInterface, doing: string, error: string): Prom
   }
 }
 
-/**
- * One line of the errors file that keeps, beside a failure to read a stored value, the value itself
- * in `replaced`, for a caller about to write over it. It answers the words saying where it went.
- * Throws where the line is not written, and says nothing itself: the caller then writes nothing
- * over the value.
- */
-export async function errorKept($: EngineInterface, doing: string, error: string, replaced: unknown): Promise<string> {
-  await append($, ERRORS, await lineFor($, 'error', { doing, error, replaced }))
-  return `it is kept in ${await errorsShown($)}`
+const SHAPE_FIELD_NAME = /^[A-Za-z][A-Za-z0-9]{0,31}$/
+const SHAPE_DEPTH = 8
+const SHAPE_PARTS = 300
+
+export const shapeOf = (value: unknown): unknown => {
+  let left = SHAPE_PARTS
+  const of = (v: unknown, depth: number): unknown => {
+    left -= 1
+    if (v === null || typeof v === 'boolean' || typeof v === 'number') return v
+    if (typeof v === 'string') return `string of ${v.length}`
+    if (Array.isArray(v)) {
+      if (depth >= SHAPE_DEPTH || left <= 0) return `list of ${v.length}`
+      const out: unknown[] = []
+      for (const [i, entry] of v.entries()) {
+        if (left <= 0) {
+          out.push(`and ${v.length - i} more`)
+          break
+        }
+        out.push(of(entry, depth + 1))
+      }
+      return out
+    }
+    if (typeof v !== 'object') return typeof v
+    const fields = Object.entries(v)
+    if (depth >= SHAPE_DEPTH || left <= 0) return `object of ${fields.length}`
+    const out: Record<string, unknown> = {}
+    for (const [i, [name, held]] of fields.entries()) {
+      if (left <= 0) {
+        out[`(and ${fields.length - i} more fields)`] = null
+        break
+      }
+      out[SHAPE_FIELD_NAME.test(name) ? name : `(field ${i + 1}, a name of ${name.length} characters)`] = of(held, depth + 1)
+    }
+    return out
+  }
+  return of(value, 0)
+}
+
+export const shapeKeptSaid = (count: number, where: string): string => `${count === 1 ? 'its shape is' : 'the shape of each is'} kept in ${where}, and none of its text`
+
+export const SHAPE_KEPT_FIRST = 'whose shape is kept in the errors file first, with none of its text'
+
+export async function errorKept($: EngineInterface, doing: string, error: string, unread: unknown): Promise<string> {
+  await append($, ERRORS, await lineFor($, 'error', { doing, error, shape: shapeOf(unread) }))
+  return shapeKeptSaid(1, await errorsShown($))
 }
 
 /** The errors file as Dan reads its path. */
@@ -674,18 +702,19 @@ export async function event($: EngineInterface, kind: string, rest: LineRest): P
   await logged($, EVENTS, kind, rest, `write its ${kind} line`, `the line is missing from ${EVENTS} and nothing else changed`)
 }
 
-async function rotate($: EngineInterface) {
+async function rotate($: EngineInterface, file: (typeof ROTATED_FILES)[number]) {
   const { dir } = await folderOf($)
-  const { r } = await started($, rotateArgv(dir, rotationStamp(await $.clock.now(), await $.session.id())), { timeoutMs: ROTATE_MS })
+  const { r } = await started($, rotateArgv(dir, rotationStamp(await $.clock.now(), await $.session.id()), file), { timeoutMs: ROTATE_MS })
   if (r.exitCode !== 0) throw new Error(firstLine(r.stderr) || `the rotation exited ${r.exitCode}`)
 }
 
-/** The record files' own part of a session start: the line saying the mod loaded, then the rotation. */
 export async function opened($: EngineInterface, cwd: string): Promise<void> {
   await event($, 'loaded', { cwd })
-  try {
-    await rotate($)
-  } catch (err) {
-    await failed($, 'rotate its events file', 'the file stays where it was and nothing was lost', err)
+  for (const file of ROTATED_FILES) {
+    try {
+      await rotate($, file)
+    } catch (err) {
+      await failed($, `rotate its ${file.replace('.jsonl', '')} file`, 'the file stays where it was and nothing was lost', err)
+    }
   }
 }

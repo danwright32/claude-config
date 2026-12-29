@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { adminEndpoints, adminMergeNightRefusal, ghApiOf, judgeAdminMerge, pinnedOf, type GhJson } from '../hooks/adminmerge.ts'
+import { adminEndpoints, adminMergeNightRefusal, checkRunPagesOf, EACH_RUN_PAGE, ghApiOf, judgeAdminMerge, pinnedOf, type CheckRunPages, type GhJson } from '../hooks/adminmerge.ts'
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { readCommands } from './read.ts'
 import { linkRepo } from './mod-kit/hooks/repo.ts'
@@ -39,9 +39,21 @@ const apiOf = (answers: Answers, asked: string[] = []): GhJson => async endpoint
   const a = answers[endpoint]
   return a !== null && typeof a === 'object' && 'fails' in (a as Record<string, unknown>) ? { why: String((a as { fails: string }).fails) } : { json: a }
 }
-// mod-kit's own link reader, as $.modkit.linkRepo answers it.
+const LISTING = `repos/o/r/commits/${SHA}/check-runs?per_page=100`
+const listingOf = (answers: Answers, asked: string[] = []): CheckRunPages => checkRunPagesOf(async argv => {
+  expect(argv).toEqual(['gh', 'api', '--paginate', '--jq', EACH_RUN_PAGE, LISTING])
+  const api = apiOf(answers, asked)
+  let stdout = ''
+  for (let page = 1; ; page++) {
+    const answer = await api(page === 1 ? LISTING : `${LISTING}&page=${page}`)
+    if ('why' in answer) return { exitCode: 1, stdout, stderr: `${answer.why}\n`, isStdoutTruncated: false }
+    stdout += `${JSON.stringify(answer.json)}\n`
+    const total = (answer.json as { total_count?: number }).total_count ?? 0
+    if (page * 100 >= total) return { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false }
+  }
+})
 const linkRepoOf = async (link: string) => linkRepo(link)
-const judge = (command: string, answers: Answers = green(), night: unknown = NIGHT, asked: string[] = []) => judgeAdminMerge(night, gh(command), 'o/r', apiOf(answers, asked), linkRepoOf)
+const judge = (command: string, answers: Answers = green(), night: unknown = NIGHT, asked: string[] = []) => judgeAdminMerge(night, gh(command), 'o/r', apiOf(answers, asked), listingOf(answers, asked), linkRepoOf)
 
 describe('what the command must pin', () => {
   test('a squash, the full head commit and one PR number or link are pinned; anything else is refused before GitHub is asked', () => {
@@ -92,7 +104,7 @@ describe('the night must let the repository merge', () => {
       expect(no).toMatch(/^admin merge a PR in o\/r, /)
       // A command that would pass every other check is refused in the same words, and GitHub is never asked.
       const asked: string[] = []
-      expect(await judgeAdminMerge(night, gh(PINNED), 'o/r', apiOf(green(), asked), linkRepoOf)).toBe(no)
+      expect(await judgeAdminMerge(night, gh(PINNED), 'o/r', apiOf(green(), asked), listingOf(green(), asked), linkRepoOf)).toBe(no)
       expect(asked).toEqual([])
     }
   })
@@ -192,7 +204,7 @@ describe('GitHub must show the pinned commit green', () => {
 
     const asked: string[] = []
     expect(await judge(PINNED, paged([page(0, 100, 140, [passed('test')]), page(100, 40, 140, [passed('lint')])]), NIGHT, asked)).toBeUndefined()
-    expect(asked.filter(a => a.includes('check-runs'))).toEqual([first, `${first}&page=2`])
+    expect(asked.filter(a => a.includes('check-runs'))).toEqual([first, first, `${first}&page=2`])
 
     const three = paged([page(0, 100, 250, [passed('test'), passed('lint')]), page(100, 100, 250), page(200, 50, 250)])
     expect(await judge(PINNED, three)).toBeUndefined()
@@ -217,11 +229,37 @@ describe('GitHub must show the pinned commit green', () => {
     expect(await judge(PINNED, { ...green(), [first]: full(0, 140), [`${first}&page=2`]: { total_count: 140, check_runs: [] } })).toBe(notListed)
     expect(await judge(PINNED, { ...green(), [first]: full(0, 140), [`${first}&page=2`]: { message: 'odd' } })).toBe("admin merge PR #846 in o/r, whose head commit's checks could not be read")
 
-    const endless: Answers = { ...green(), [first]: full(0, 5000) }
-    for (let p = 2; p <= 60; p++) endless[`${first}&page=${p}`] = full(p * 100, 5000)
-    const asked: string[] = []
-    expect(await judge(PINNED, endless, NIGHT, asked)).toBe(notListed)
-    expect(asked.filter(a => a.includes('check-runs')).length).toBe(10)
+    const paged = (counts: number[], totals: number[]): Answers => ({
+      ...green(),
+      ...Object.fromEntries(counts.map((count, i) => [i === 0 ? first : `${first}&page=${i + 1}`, { total_count: totals[i], check_runs: full(i * 100, 0).check_runs.slice(0, count) }])),
+    })
+    expect(await judge(PINNED, paged([100, 40], [140, 140]))).toBeUndefined()
+    expect(await judge(PINNED, paged([100, 41], [140, 141]))).toBe(notListed)
+    expect(await judge(PINNED, paged([100, 39], [140, 139]))).toBe(notListed)
+    expect(await judge(PINNED, paged([100, 60, 90], [250, 250, 250]))).toBe(notListed)
+
+    const thousand = (total: number) => paged(Array.from({ length: Math.ceil(total / 100) }, () => 100), Array.from({ length: Math.ceil(total / 100) }, () => total))
+    expect(await judge(PINNED, thousand(1000))).toBeUndefined()
+    for (const total of [1001, 5000]) {
+      const asked: string[] = []
+      expect(await judge(PINNED, thousand(total), NIGHT, asked)).toBe(notListed)
+      expect(asked.filter(a => a.includes('check-runs'))).toEqual([first])
+    }
+  })
+  test('a count that changed between the first read of the check runs and the listing of them all refuses, and so does a listing cut short (#5481)', async () => {
+    const passed = (name: string) => ({ name, status: 'completed', conclusion: 'success' })
+    const page = (total: number, count: number) => ({ total_count: total, check_runs: [passed('test'), passed('lint'), ...Array.from({ length: count - 2 }, (_, i) => passed(`job-${i}`))] })
+    const answers = { ...green(), [LISTING]: page(140, 100) }
+    const judged = (stdout: string, isStdoutTruncated = false) =>
+      judgeAdminMerge(NIGHT, gh(PINNED), 'o/r', apiOf(answers), checkRunPagesOf(async () => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated })), linkRepoOf)
+    const lines = (...pages: unknown[]) => pages.map(p => `${JSON.stringify(p)}\n`).join('')
+
+    expect(await judged(lines(page(140, 100), page(140, 40)))).toBeUndefined()
+    expect(await judged(lines(page(141, 100), page(141, 41)))).toBe("admin merge PR #846 in o/r, whose head commit's checks GitHub did not list in full")
+    expect(await judged(lines(page(140, 100)))).toBe("admin merge PR #846 in o/r, whose head commit's checks GitHub did not list in full")
+    expect(await judged('')).toBe("admin merge PR #846 in o/r, whose head commit's checks GitHub did not list in full")
+    expect(await judged(lines(page(140, 100), page(140, 40)), true)).toBe('admin merge PR #846 in o/r, which GitHub could not be asked about (its answer was cut short)')
+    expect(await judged(lines(page(140, 100), {}))).toBe("admin merge PR #846 in o/r, whose head commit's checks could not be read")
   })
   test('a head with 100 check runs or fewer is asked about once, as before (#5481)', async () => {
     const first = `repos/o/r/commits/${SHA}/check-runs?per_page=100`
@@ -240,11 +278,11 @@ describe('GitHub must show the pinned commit green', () => {
   test('a link is read only through the link reader handed in, and refuses when it cannot be read exactly', async () => {
     const cmd = (link: string) => gh(`gh pr merge ${link} --admin --squash --match-head-commit ${SHA}`)
     const refused = 'admin merge a PR it does not name by number'
-    expect(await judgeAdminMerge(NIGHT, cmd('https://github.com/o/r/extra/pull/846'), 'o/r', apiOf(green()), linkRepoOf)).toBe(refused)
-    expect(await judgeAdminMerge(NIGHT, cmd('https://github.com/o/r/pull/846'), 'o/r', apiOf(green()), async () => null)).toBe(refused)
-    expect(await judgeAdminMerge(NIGHT, cmd('https://github.com/o/r/pull/846'), 'o/r', apiOf(green()), async () => { throw new Error('reader down') })).toBe(refused)
+    expect(await judgeAdminMerge(NIGHT, cmd('https://github.com/o/r/extra/pull/846'), 'o/r', apiOf(green()), listingOf(green()), linkRepoOf)).toBe(refused)
+    expect(await judgeAdminMerge(NIGHT, cmd('https://github.com/o/r/pull/846'), 'o/r', apiOf(green()), listingOf(green()), async () => null)).toBe(refused)
+    expect(await judgeAdminMerge(NIGHT, cmd('https://github.com/o/r/pull/846'), 'o/r', apiOf(green()), listingOf(green()), async () => { throw new Error('reader down') })).toBe(refused)
     const asked: string[] = []
-    expect(await judgeAdminMerge(NIGHT, cmd('https://github.com/o/r/pull/846'), 'o/r', apiOf(green(), asked), async () => 'x/y')).toBe(refused)
+    expect(await judgeAdminMerge(NIGHT, cmd('https://github.com/o/r/pull/846'), 'o/r', apiOf(green(), asked), listingOf(green(), asked), async () => 'x/y')).toBe(refused)
     expect(asked).toEqual([])
   })
 })

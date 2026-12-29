@@ -1543,13 +1543,15 @@ class _Verdict:
                 listings[commit] = [e.get("name") for e in entries if isinstance(e, dict) and e.get("type") == "file"]
         body = self.view.get("body") or ""
         found = shots.parse_block(body)
-        m, changed, unread = found["manifest"], None, []
+        m, unread = found["manifest"], []
         retry = "Try the merge again, or take the pictures again at %s: pictures taken at the head need none of these" \
                 " reads" % self.head[:7]
-        if m and m["head_sha"] != self.head:
+        out = shots.judge(areas, touched, body, self.head, private, listings, None, home=self.home)
+        not_written_here = {"screenshots-edited", "screenshots-receipt-unreadable"} & {p["kind"] for p in out["problems"]}
+        if m and m["head_sha"] != self.head and not not_written_here:
             q = _Asked(unread.append, "the pictures", m["head_sha"], retry)
             changed = self.changed_since(q, areas, touched, pr_files, final)
-        out = shots.judge(areas, touched, body, self.head, private, listings, changed, home=self.home)
+            out = shots.judge(areas, touched, body, self.head, private, listings, changed, home=self.home)
         names = ", ".join(a["name"] for a in shots.ui_areas(areas, touched))
         for why in unread:
             out["problems"].append({"kind": "screenshots-github-unreadable", "area": names, "message": why})

@@ -43,3 +43,44 @@ test('a failure tryNext says is not worth another account stops there, and every
   expect(out).toEqual({ failures: [ran(1, '', 'HTTP 403')] })
   expect(r.calls.length).toBe(1)
 })
+
+const NOT_FOUND = ran(1, '', 'GraphQL: Could not resolve to a Repository')
+const refusedAsAll = (status: GhRun, tokenOf: (account: string) => GhRun = a => ran(0, `tok-${a}\n`)) =>
+  runner(c => {
+    if (c.argv[1] === 'auth' && c.argv[2] === 'status') return status
+    if (c.argv[1] === 'auth' && c.argv[2] === 'token') return tokenOf(c.argv[4] as string)
+    return NOT_FOUND
+  })
+
+test('every account refused: the answer names the accounts gh listed and each one asked (#5882)', async () => {
+  const r = refusedAsAll(ran(0, '', STATUS))
+  expect(await askAnyAccount(r.run, ['pr', 'list'])).toEqual({
+    failures: [NOT_FOUND, NOT_FOUND, NOT_FOUND],
+    accounts: { list: 'read', named: ['dan-personal', 'dan-work'], asked: ['dan-personal', 'dan-work'], tokenUnread: [], tokenEmpty: [] },
+  })
+})
+
+test('an account whose token cannot be read, or comes back empty, is named as not asked, and no token is in the answer (#5882)', async () => {
+  const unread = refusedAsAll(ran(0, '', STATUS), a => (a === 'dan-work' ? ran(1, '', 'no oauth token found') : ran(0, `tok-${a}\n`)))
+  const out = await askAnyAccount(unread.run, ['pr', 'list'])
+  expect(out).toEqual({ failures: [NOT_FOUND, NOT_FOUND], accounts: { list: 'read', named: ['dan-personal', 'dan-work'], asked: ['dan-personal'], tokenUnread: ['dan-work'], tokenEmpty: [] } })
+  expect(JSON.stringify(out)).not.toContain('tok-')
+  const empty = refusedAsAll(ran(0, '', STATUS), a => (a === 'dan-work' ? ran(0, ' \n') : ran(0, `tok-${a}\n`)))
+  expect(await askAnyAccount(empty.run, ['pr', 'list'])).toEqual({ failures: [NOT_FOUND, NOT_FOUND], accounts: { list: 'read', named: ['dan-personal', 'dan-work'], asked: ['dan-personal'], tokenUnread: [], tokenEmpty: ['dan-work'] } })
+})
+
+test('a list of accounts that fails is told from one that is empty, and from one that names accounts as it fails (#5882)', async () => {
+  const none = { named: [], asked: [], tokenUnread: [], tokenEmpty: [] }
+  expect(await askAnyAccount(refusedAsAll(ran(1, '', 'error reading the keyring')).run, ['pr', 'list'])).toEqual({ failures: [NOT_FOUND], accounts: { list: 'unread', ...none } })
+  expect(await askAnyAccount(refusedAsAll(ran(0, '', '')).run, ['pr', 'list'])).toEqual({ failures: [NOT_FOUND], accounts: { list: 'read', ...none } })
+  expect(await askAnyAccount(refusedAsAll(ran(1, '', STATUS)).run, ['pr', 'list'])).toMatchObject({ accounts: { list: 'read', asked: ['dan-personal', 'dan-work'] } })
+})
+
+test('an account not reached because an earlier failure ended the asking is not among those asked (#5882)', async () => {
+  const r = runner(c => {
+    if (c.argv[1] === 'auth' && c.argv[2] === 'status') return ran(0, '', STATUS)
+    if (c.argv[1] === 'auth' && c.argv[2] === 'token') return ran(0, `tok-${c.argv[4]}\n`)
+    return c.env?.GH_TOKEN === 'tok-dan-personal' ? ran(1, '', 'HTTP 502') : NOT_FOUND
+  })
+  expect(await askAnyAccount(r.run, ['pr', 'list'], f => /Could not resolve/.test(f.stderr))).toMatchObject({ accounts: { named: ['dan-personal', 'dan-work'], asked: ['dan-personal'], tokenUnread: [], tokenEmpty: [] } })
+})

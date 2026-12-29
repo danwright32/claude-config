@@ -19,31 +19,75 @@ H="$DIR/scanners-before-push.sh"
 }
 
 STOP_KILL="$(wall_deadline 40)"
-R1889="$(mkrepo watchdogkill)"; add_scanner "$R1889" alpha 0; commit_all "$R1889"
-kill1889="$(wall_deadline 20)"
-wall_begin watchdog-kill
+HANG_KILL=$(( HANG_S + 40 ))
+REALPERL="$(command -v perl)"
+R1889="$(mkrepo watchdogkill)"
+cat > "$R1889/payload/hooks/test-alpha.sh" <<EOF
+#!/usr/bin/env bash
+git ls-files '*.sh' >/dev/null
+n=0
+while [ ! -s "$TMPROOT/watchdog.pid" ] && [ "\$n" -lt $(( HANG_S * 10 )) ]; do sleep 0.1; n=\$((n + 1)); done
+echo "scanner alpha ran"
+EOF
+chmod +x "$R1889/payload/hooks/test-alpha.sh"; commit_all "$R1889"
+WATCHBIN="$TMPROOT/watchbin"; mkdir -p "$WATCHBIN"
+cat > "$WATCHBIN/perl" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = -e ] && [ "\$2" = 'sleep shift; kill "USR1", shift' ]; then
+  echo \$\$ > "$TMPROOT/watchdog.pid"
+  exec "$REALPERL" -e 'my (\$left, \$pid, \$out) = @ARGV; sleep \$left; open(my \$f, ">", \$out); close \$f; kill "USR1", \$pid' "\$3" "\$4" "$TMPROOT/watchdog.sleptout"
+fi
+exec "$REALPERL" "\$@"
+EOF
+chmod +x "$WATCHBIN/perl"
 o1889="$( trap '' TERM
-          SCANNERS_STATE_DIR="$TMPROOT/watchdog-state" SCANNERS_BUDGET_SECONDS=100 FIRE_DEADLINE="$kill1889" \
-            fire "$R1889" "git push")"; c1889=$?
-wall_within 5 20; _took_rc=$?
-[ "$c1889" -eq 0 ] && [ "$_took_rc" = 0 ] \
-  && check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" ok \
-  || check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" "exit=$c1889 $WALL_SAID out=$o1889"
+          PATH="$WATCHBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/watchdog-state" SCANNERS_BUDGET_SECONDS="$HANG_S" \
+            FIRE_DEADLINE="$HANG_KILL" fire "$R1889" "git push")"; c1889=$?
+_pid1889="$(cat "$TMPROOT/watchdog.pid" 2>/dev/null)"
+_fault1889=""
+[ "$c1889" -eq 0 ] || _fault1889="it exited $c1889"
+if [ -z "$_pid1889" ]; then _fault1889="${_fault1889:+$_fault1889, and }the stand in for its watchdog was never started"
+elif kill -0 "$_pid1889" 2>/dev/null; then
+  _fault1889="${_fault1889:+$_fault1889, and }its watchdog, process $_pid1889, was left running"
+  kill -9 "$_pid1889" 2>/dev/null
+fi
+[ ! -e "$TMPROOT/watchdog.sleptout" ] || _fault1889="${_fault1889:+$_fault1889, and }it waited until its watchdog had slept out the $HANG_S second budget"
+[ -z "$_fault1889" ] \
+  && check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns without waiting it out" ok \
+  || check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns without waiting it out" "$_fault1889 out=$o1889"
 
 HANGHOOKS="$TMPROOT/hanghooks"; mkdir -p "$HANGHOOKS"
 cat > "$HANGHOOKS/scanners-before-push.sh" <<EOF
 #!/usr/bin/env bash
 trap '' TERM
 echo \$\$ > "$TMPROOT/hang.pid"
-sleep 30 &
+sleep $(( HANG_S * 2 )) > /dev/null 2>&1 &
 echo \$! > "$TMPROOT/hang-child.pid"
 wait
 EOF
 chmod +x "$HANGHOOKS/scanners-before-push.sh"
+CUTBIN="$TMPROOT/cutbin"; mkdir -p "$CUTBIN"
+cat > "$CUTBIN/perl" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = -e ] && [[ "\$2" == *'alarm \$t;'* ]]; then
+  held='BEGIN { *CORE::GLOBAL::alarm = sub { my \$t = shift; if (\$t) { my \$end = time + $HANG_S; until ((-s "$TMPROOT/hang.pid" && -s "$TMPROOT/hang-child.pid") || time >= \$end) { select(undef, undef, undef, 0.05); } system("$CUTBIN/reading"); } CORE::alarm(\$t); }; } '
+  program="\$2"; shift 2
+  exec "$REALPERL" -e "\$held\$program" "\$@"
+fi
+exec "$REALPERL" "\$@"
+EOF
+cat > "$CUTBIN/reading" <<EOF
+#!/usr/bin/env bash
+. "$DIR/lib/wall-yardstick.sh"
 wall_begin hung-gate-deadline
-oHang="$(H="$HANGHOOKS/scanners-before-push.sh" FIRE_DEADLINE=2 FIRE_DEADLINE_LOG="$TMPROOT/selftest-deadlines" \
+printf '%s %s\n' "\$WALL_T0" "\$WALL_U0" > "$TMPROOT/hang.held"
+EOF
+chmod +x "$CUTBIN/perl" "$CUTBIN/reading"
+oHang="$(PATH="$CUTBIN:$PATH" H="$HANGHOOKS/scanners-before-push.sh" FIRE_DEADLINE=2 FIRE_DEADLINE_LOG="$TMPROOT/selftest-deadlines" \
          fire "$R1889" "git push")"; cHang=$?
-wall_within 15 30; _took_rc=$?
+WALL_NAME=hung-gate-deadline; WALL_T0=""; WALL_U0=""
+[ ! -s "$TMPROOT/hang.held" ] || read -r WALL_T0 WALL_U0 < "$TMPROOT/hang.held"
+wall_within 15 $(( HANG_S * 2 )); _took_rc=$?
 [ "$cHang" -eq 124 ] && grep -q 'FIRE-DEADLINE: the gate did not return within 2 seconds' <<< "$oHang" && [ "$_took_rc" = 0 ] \
   && check "#1889 a gate call that hangs is stopped at its own deadline and says so" ok \
   || check "#1889 a gate call that hangs is stopped at its own deadline and says so" "exit=$cHang $WALL_SAID out=$oHang"
@@ -51,13 +95,15 @@ grep -q '^watchdogkill: git push$' "$TMPROOT/selftest-deadlines" 2>/dev/null \
   && check "#1889 and the call is recorded by fixture and command, for the check at the end" ok \
   || check "#1889 and the call is recorded by fixture and command, for the check at the end" "log=$(cat "$TMPROOT/selftest-deadlines" 2>/dev/null)"
 _hangpid="$(cat "$TMPROOT/hang.pid" 2>/dev/null)"; _hangchild="$(cat "$TMPROOT/hang-child.pid" 2>/dev/null)"
-if [ -z "$_hangpid" ] || [ -z "$_hangchild" ]; then
+if [ ! -s "$TMPROOT/hang.held" ]; then
+  check "#1889 and nothing the hung call started is still running" "the call's cut off was never held for the stand in, so whether its process ids came first is not known"
+elif [ -z "$_hangpid" ] || [ -z "$_hangchild" ]; then
   check "#1889 and nothing the hung call started is still running" "the stand in never recorded its process ids"
-elif kill -0 "$_hangpid" 2>/dev/null || kill -0 "$_hangchild" 2>/dev/null; then
+elif hang_wait '! kill -0 "$_hangpid" 2>/dev/null && ! kill -0 "$_hangchild" 2>/dev/null'; then
+  check "#1889 and nothing the hung call started is still running" ok
+else
   check "#1889 and nothing the hung call started is still running" "still alive: stand in $_hangpid or its child $_hangchild"
   kill -9 "$_hangpid" "$_hangchild" 2>/dev/null
-else
-  check "#1889 and nothing the hung call started is still running" ok
 fi
 
 harness_given()(
@@ -90,16 +136,39 @@ SLOWBIN="$TMPROOT/slowbin"; mkdir -p "$SLOWBIN"
 cat > "$SLOWBIN/shasum" <<EOF
 #!/usr/bin/env bash
 echo \$\$ >> "$TMPROOT/slowshim.pids"
-sleep 120
+exec sleep $(( HANG_S * 2 ))
 EOF
 chmod +x "$SLOWBIN/shasum"
+HOLDBIN="$TMPROOT/holdbin"; mkdir -p "$HOLDBIN"
+cat > "$HOLDBIN/perl" <<EOF
+#!/usr/bin/env bash
+case "\$1:\$2" in -e:*getppid*)
+  printf '%s %s\n' "\$3" "\$(date +%s)" > "$TMPROOT/hardstop.stop"
+  . "$DIR/lib/hang-wait.sh"; . "$DIR/lib/wall-yardstick.sh"
+  if hang_wait '[ -s "$TMPROOT/slowshim.pids" ]'; then
+    wall_begin hardstop-key
+    printf '%s %s\n' "\$WALL_T0" "\$WALL_U0" > "$TMPROOT/hardstop.told"
+    set -- "\$1" "\$2" "\$(date +%s)" "\$4" "\$5"
+  fi ;;
+esac
+exec "$REALPERL" "\$@"
+EOF
+chmod +x "$HOLDBIN/perl"
 R3357="$(mkrepo hardstop)"; add_scanner "$R3357" alpha 0; commit_all "$R3357"
-wall_begin hardstop-key
-o3357="$(PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS=2 \
-          SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE="$STOP_KILL" FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
+_before3357="$(date +%s)"
+o3357="$(PATH="$HOLDBIN:$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS="$HANG_S" \
+          SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE="$HANG_KILL" FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
           fire "$R3357" "git push")"; c3357=$?
-wall_within 13 40; _took3357_rc=$?
-echo "MEASURED #3357: a gate stuck working out its key, with a stop at 4 seconds, $WALL_SAID (exit $c3357)"
+_stop3357=""; _seen3357=""
+[ ! -s "$TMPROOT/hardstop.stop" ] || read -r _stop3357 _seen3357 < "$TMPROOT/hardstop.stop"
+_told3357=$(( HANG_S + 2 ))
+[ -n "$_stop3357" ] && [ "$_stop3357" -ge "$(( _before3357 + _told3357 ))" ] && [ "$_stop3357" -le "$(( _seen3357 + _told3357 ))" ] \
+  && check "#3357 the gate sets its own stop at its budget and its grace after it started" ok \
+  || check "#3357 the gate sets its own stop at its budget and its grace after it started" "stop at ${_stop3357:-nothing}, gate started between $_before3357 and ${_seen3357:-nothing}, budget and grace $_told3357 s"
+WALL_NAME=hardstop-key; WALL_T0=""; WALL_U0=""
+[ ! -s "$TMPROOT/hardstop.told" ] || read -r WALL_T0 WALL_U0 < "$TMPROOT/hardstop.told"
+wall_within 9 "$HANG_S"; _took3357_rc=$?
+echo "MEASURED #3357: a gate stuck working out its key, timed from the moment it was told to stop, $WALL_SAID (exit $c3357)"
 [ "$c3357" -eq 2 ] && [ "$_took3357_rc" = 0 ] \
   && check "#3357 a gate stuck before its scanners refuses in its own words before the registered timeout" ok \
   || check "#3357 a gate stuck before its scanners refuses in its own words before the registered timeout" "exit=$c3357 $WALL_SAID out=$o3357"
@@ -121,13 +190,17 @@ grep -q 'goes on in the background' <<< "$o3357" \
 _alive3357=""
 _pids3357="$(cat "$TMPROOT/slowshim.pids" 2>/dev/null)"
 while IFS= read -r _p; do
-  [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && { _alive3357="$_alive3357 $_p"; kill -9 "$_p" 2>/dev/null; }
+  [ -z "$_p" ] || hang_wait '! kill -0 "$_p" 2>/dev/null' || { _alive3357="$_alive3357 $_p"; kill -9 "$_p" 2>/dev/null; }
 done <<PIDS
 $_pids3357
 PIDS
-[ -s "$TMPROOT/slowshim.pids" ] && [ -z "$_alive3357" ] \
-  && check "#3357 and nothing it started before its scanners is left running" ok \
-  || check "#3357 and nothing it started before its scanners is left running" "recorded: $(tr '\n' ' ' < "$TMPROOT/slowshim.pids" 2>/dev/null) still alive:${_alive3357:- none}"
+if [ -z "$_pids3357" ]; then
+  check "#3357 and nothing it started before its scanners is left running" "the stand in for shasum never recorded its process id, so what the gate left running could not be seen (exit=$c3357)"
+else
+  [ -z "$_alive3357" ] \
+    && check "#3357 and nothing it started before its scanners is left running" ok \
+    || check "#3357 and nothing it started before its scanners is left running" "recorded: ${_pids3357//$'\n'/ } still alive:$_alive3357"
+fi
 
 cat > "$TMPROOT/slowstart.sh" <<EOF
 mkdir "$TMPROOT/slowstart.once" 2>/dev/null && sleep 3
@@ -201,7 +274,6 @@ $_pids3357
 PIDS
 
 PERLBIN="$TMPROOT/perlbin"; mkdir -p "$PERLBIN"
-REALPERL="$(command -v perl)"
 cat > "$PERLBIN/perl" <<EOF
 #!/usr/bin/env bash
 if [ "\$1" = -e ] && [ "\$2" = 'setpgrp(0, 0); exec @ARGV or exit 127' ]; then
