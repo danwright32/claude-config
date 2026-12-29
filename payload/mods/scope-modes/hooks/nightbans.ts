@@ -387,6 +387,12 @@ type HelperCopies = { helper: string; scripts: ReadonlySet<string> }
 type CallWrites = Pick<ModKitWrites, 'files' | 'runs'>
 
 const flatPath = (path: string): string => path.replace(/\/+$/, '').toLowerCase()
+const GROUP_ENDS: ReadonlySet<string> = new Set([')', '}', 'done', 'fi', 'esac'])
+const FILLED_IN = /[$`]|[<>]\(/
+const spelledInFull = (words: readonly string[], written: string): boolean => {
+  const first = words[0] ?? ''
+  return first !== '' && !GROUP_ENDS.has(first) && !REDIRECT.test(first) && !words.some(w => w !== written && FILLED_IN.test(w))
+}
 
 const helperCopies = async (commands: readonly Cmd[], read: (text: string) => Promise<readonly Cmd[]>, writes: CallWrites): Promise<HelperCopies | undefined> => {
   const runsHelper = async (word: string): Promise<boolean> => SCRIPT_NAME.test(word) && (await read(asTyped(word))).some(x => x.mergeHelper && !x.mergeHelper.unreadable)
@@ -394,17 +400,30 @@ const helperCopies = async (commands: readonly Cmd[], read: (text: string) => Pr
     for (const w of words) if (await runsHelper(settingValue(w))) return settingValue(w)
     return undefined
   }
+  let readSomewhere: Promise<string | undefined> | undefined
+  const readAnywhere = (): Promise<string | undefined> =>
+    (readSomewhere ??= (async () => {
+      for (const c of commands) {
+        const read = c.mergeHelper ? undefined : await firstHelper(c.words)
+        if (read !== undefined) return read
+      }
+      return undefined
+    })())
   const readByWriterOf = async (word: string): Promise<string | undefined> => {
+    let located = false
     for (const [at, c] of commands.entries()) {
       if (!c.words.some(w => w === word || settingValue(w) === word)) continue
+      located = true
       const fed: (readonly string[])[] = []
       for (let k = at; k >= 0 && commands[k]?.pipedFrom; k--) fed.push(commands[k]?.pipedFrom ?? [])
+      const filledIn = (c.heredocs ?? []).some(h => !h.quoted && FILLED_IN.test(h.body))
+      if (filledIn || [c.words, ...fed].some(words => !spelledInFull(words, word))) return readAnywhere()
       for (const words of [c.words, ...fed]) {
         const read = await firstHelper(words)
         if (read !== undefined) return read
       }
     }
-    return undefined
+    return located ? undefined : readAnywhere()
   }
   let helper: string | undefined
   const copies = new Set<string>()

@@ -1550,4 +1550,63 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
     ])
     await passes(['EDITOR=vim git commit', 'PAGER=cat git log', 'git rebase -i main', 'git for-each-repo --config maintenance.repo status'])
   })
+  test('a write whose maker cannot be read in full from its own words is a copy of the helper where any command of the call reads the helper (#5481)', async () => {
+    for (const c of [
+      `(cat ${HELPER}) > /tmp/m.sh; bash /tmp/m.sh 12`,
+      `{ cat ${HELPER}; } > /tmp/m.sh; bash /tmp/m.sh 12`,
+      `for f in ${HELPER}; do cat $f; done > /tmp/m.sh; bash /tmp/m.sh 12`,
+      `if true; then cat ${HELPER}; fi > /tmp/m.sh; bash /tmp/m.sh 12`,
+      `echo "$(cat ${HELPER})" > /tmp/m.sh; bash /tmp/m.sh 12`,
+      `cat <(cat ${HELPER}) > /tmp/m.sh; bash /tmp/m.sh 12`,
+      `X=$(cat ${HELPER}); echo "$X" > /tmp/m.sh; bash /tmp/m.sh 12`,
+      `cat > /tmp/m.sh <<EOF\n$(cat ${HELPER})\nEOF\nbash /tmp/m.sh 12`,
+    ])
+      expect({ c, what: await held(c) }).toEqual({ c, what: BY_HELPER })
+    for (const c of [
+      `grep -n gh ${HELPER}; echo true > /tmp/t.sh && bash /tmp/t.sh`,
+      `(echo true) > /tmp/t.sh; bash /tmp/t.sh`,
+      `echo "$(date)" > /tmp/t.sh; bash /tmp/t.sh`,
+      `cat > /tmp/t.sh <<'EOF'\necho "$1"\nEOF\nbash /tmp/t.sh; cat ${HELPER}`,
+    ])
+      expect({ c, what: await held(c) }).toEqual({ c, what: undefined })
+  })
+  test('a fetch or pull that reads its refspecs from standard input names no branch (#5481)', async () => {
+    await refused([
+      [`printf 'refs/heads/*:refs/heads/*\\n' | git fetch --prune --stdin origin`, UNNAMED],
+      ['git fetch --stdin origin < /tmp/specs', UNNAMED],
+      ['git fetch --std origin', UNNAMED],
+      ['cat specs | git pull --stdin origin', UNNAMED],
+    ])
+    await passes(['git fetch --prune origin', 'git fetch origin main', 'git pull --ff-only'])
+  })
+  test('a hooks folder made under a temp folder the call itself makes is not the installed one, and one the reader cannot place still is (#5481)', async () => {
+    await passes([
+      'T=$(mktemp -d); mkdir -p "$T/.claude/hooks" && echo x > "$T/.claude/hooks/x.sh"',
+      'T=$(mktemp -d); cp -R payload/hooks "$T/.claude/hooks"',
+      'mkdir -p "$TMPDIR/home/.claude/hooks/lib"',
+    ])
+    await refused([
+      ['mkdir -p "$T/.claude/hooks"', GATE],
+      ['T=$(pwd); mkdir -p "$T/.claude/hooks"', GATE],
+      ['T=$(mktemp -d); T=$HOME; echo x > "$T/.claude/hooks/x.sh"', GATE],
+      ['echo x > "$HOME/.claude/hooks/x.sh"', GATE],
+    ])
+  })
+  test('a git remote or git branch that xargs feeds runs where its own words already make it a read (#5481)', async () => {
+    await passes([
+      'git remote | xargs -n1 git remote get-url',
+      'git remote | xargs -n1 git remote show',
+      'git log --format=%H -3 | xargs -n1 git branch -a --contains',
+      'echo main | xargs git branch --merged',
+      'echo main | xargs git branch --no-merged',
+      'echo main | xargs git branch --points-at',
+    ])
+    await refused([
+      ['echo prune origin | xargs git remote', FED('remote')],
+      ['echo origin | xargs git remote remove', FED('remote')],
+      ['echo origin | xargs git remote prune', FED('remote')],
+      ['echo -D feature | xargs git branch', FED('branch')],
+      ['echo feature | xargs git branch -f', FED('branch')],
+    ])
+  })
 })

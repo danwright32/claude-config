@@ -282,6 +282,7 @@ const branchReplaced = (args: readonly string[]): string | undefined => {
 const REACHES_NO_BRANCH = /^refs\/(?!heads\/)[\w.-]+\//
 const FETCH_VALUED = new Set(['--depth', '--deepen', '--shallow-since', '--shallow-exclude', '--negotiation-tip', '-j', '--jobs', '--recurse-submodules-default', '--submodule-prefix', '--upload-pack', '-o', '--server-option', '--filter', '-s', '--strategy', '-X', '--strategy-option', '--refmap'])
 const fetchReaches = (args: readonly string[]): boolean => {
+  if (args.some(a => spells(a, ['--stdin']))) return true
   const prunes = args.some(a => spells(a, ['--prune'])) || shortFlags(args).includes('p')
   const maps: string[] = []
   const operands: string[] = []
@@ -331,7 +332,14 @@ const FETCHES: ReadonlySet<string> = new Set(['fetch', 'pull', 'remote'])
 const FED_MAY_LOSE: ReadonlySet<string> = new Set(['', 'branch', 'update-ref', 'receive-pack', ...GIT_PUSHES, ...FETCHES])
 const fedRefusal = (sub: string): string =>
   sub === '' ? 'run git with a subcommand xargs or find hands it, which may delete or overwrite a branch' : `run git ${sub} with words xargs or find hands it, which may delete or overwrite a branch`
-const listsOrRemotes = (args: readonly string[]): boolean => args.includes('--list') || args.includes('--remotes') || /[lr]/.test(shortFlags(args))
+const BRANCH_LIST_FILTERS = ['--contains', '--no-contains', '--merged', '--no-merged', '--points-at']
+const BRANCH_CHANGES = ['--delete', '--move', '--copy', '--force']
+const filtersOnly = (args: readonly string[]): boolean =>
+  args.some(a => spells(a, BRANCH_LIST_FILTERS)) && !/[dDmMcCf]/.test(shortFlags(args)) && !args.some(a => spells(a, BRANCH_CHANGES))
+const listsOrRemotes = (args: readonly string[]): boolean => args.includes('--list') || args.includes('--remotes') || /[lr]/.test(shortFlags(args)) || filtersOnly(args)
+const REMOTE_READS: ReadonlySet<string> = new Set(['show', 'get-url'])
+const fedReads = (sub: string, args: readonly string[]): boolean =>
+  sub === 'branch' ? listsOrRemotes(args) : sub === 'remote' && REMOTE_READS.has(args.find(a => !a.startsWith('-')) ?? '')
 const handedWords = (c: Cmd): boolean => c.xargs === true || c.found !== undefined
 const SPELLED_REF_KIND = /^refs\/[\w.-]+\//
 const unspelledRef = (args: readonly string[]): boolean => {
@@ -429,7 +437,7 @@ const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Lo
   if (sub === 'receive-pack') return (await ownBranches()) ? undefined : 'run git receive-pack, which changes branches by words on its standard input that this reader does not see'
   const reaches = sub === 'remote' ? t.rerouted && !remoteMovesNothing(args) : t.rerouted || fetchReaches(args)
   if (FETCHES.has(sub) && !fed && reaches && !(await ownBranches())) return UNNAMED_DELETE
-  if (fed && FED_MAY_LOSE.has(sub) && !(sub === 'branch' && listsOrRemotes(args))) return (await ownBranches()) ? undefined : fedRefusal(sub)
+  if (fed && FED_MAY_LOSE.has(sub) && !fedReads(sub, args)) return (await ownBranches()) ? undefined : fedRefusal(sub)
   if (sub === 'switch' || (sub === 'checkout' && checkoutMoves(args))) {
     if (throwaway) return undefined
     const untold = `run git ${sub} where it could not be told whether this is a primary checkout`
@@ -636,8 +644,9 @@ export const installedHooksRefusal = (call: Pick<OvernightCall, 'tool' | 'input'
   const lands = (e: Landing): boolean => {
     const p = e.path ?? e.folder
     if (p === undefined) {
-      if (HOOKS_WORD.test(e.word)) return true
-      unnamed ||= !temp(e.word).startsWith(`${MARK}/`)
+      const inTemp = temp(e.word).startsWith(`${MARK}/`)
+      if (HOOKS_WORD.test(e.word)) return !inTemp
+      unnamed ||= !inTemp
       return false
     }
     if (inside(p)) return true

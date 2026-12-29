@@ -20798,9 +20798,10 @@ of the branch it replaces, which loses nothing where no such branch exists (`rep
 `hooks/branchmerged.ts`); `git branch` reads a name as git does, so `refs/heads/x` is the branch of
 that whole name; a fetch or pull whose refspec or `--refmap` lands on local branches by a pattern,
 or whose fetch rule is set by `-c remote.<name>.fetch`, by `--config-env` or by a `GIT_CONFIG_`
-variable set anywhere in the call, names no branch, while a setting that changes no fetch rule
-(`GIT_CONFIG_NOSYSTEM`, a header handed by `--config-env`) is not read as one (`reroutedBy` and
-`variablesReroute`); `git send-pack` and `git http-push` are judged as the push they are, by the
+variable set anywhere in the call, or that reads its refspecs from its input (`--stdin`), names
+no branch, while a setting that changes no fetch rule (`GIT_CONFIG_NOSYSTEM`, a header handed by
+`--config-env`) is not read as one (`reroutedBy` and `variablesReroute`); `git send-pack` and
+`git http-push` are judged as the push they are, by the
 bans and by the push to a default branch rule, where one given no ref sends every branch both
 sides hold, and a `git send-pack --stdin` is refused, since its refs are not in its words; and
 `git receive-pack` is refused. A command git is handed to run is judged as that command
@@ -20811,10 +20812,14 @@ or in a cluster of short options, `--upload-pack`, `--receive-pack`, `--extcmd`,
 that goes on adding to a git command after its last quoted word is read once more with a name
 nobody spelled (`codeLines`). A file the call writes from the merge helper and then runs is the
 helper: which files a call writes, and from what, is read by mod-kit's write reader
-(`helperCopies`), so a file only read beside the helper is not one. A change to
+(`helperCopies`), so a file only read beside the helper is not one. A write that names no
+source (a redirect, `tee`) counts where the command making it reads the helper, and where that
+command cannot be read in full from its own words (it closes a group or a loop, or holds a
+substitution) any command of the call that reads the helper counts. A change to
 `~/.claude/hooks` is refused where git makes it, where a `find` from a folder above is limited
 only by names that could match a hook file (`HOOK_FILE_KINDS`), and where the call names that
-folder and holds a write no path can be given for (`HOOKS_UNNAMED`). The review route above is
+folder and holds a write no path can be given for (`HOOKS_UNNAMED`); a hooks folder under a temp
+folder the call itself makes (`tempWords`) is not the installed one. The review route above is
 off where the call sets `PATH`, `HOME` or a `GIT_` variable, or hands git any option before its
 subcommand but one `-C`. `tests/test-sleep-night-forms.sh` runs these forms against real git in a
 throwaway repository and fails where one loses a commit that sleep mode would have let go, where

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -125,7 +125,19 @@ const CLASSES = new Map([
   ...words(`am branch checkout cherry-pick commit fast-import fetch filter-branch history http-push merge pull push rebase receive-pack remote
     replay reset revert send-pack subtree switch symbolic-ref update-ref worktree`).map(s => [s, MOVES]),
 ])
-const NOT_RUN_HERE = new Set(['http-push', 'history'])
+const NOT_RUN_HERE = new Map([
+  ['http-push', 'can move a branch on another machine, and no form of it can be run here'],
+  ['history', 'rewrites local branches and leaves each old commit in its branch\'s reflog (seen with Apple Git 2.54.0: "reword: updating HEAD~1"), the moves left unjudged because they can be undone; not every git has it, so no form is run'],
+])
+const REFS_FROM_INPUT = [
+  ['update-ref', '--stdin'],
+  ['send-pack', '--stdin'],
+  ['fetch', '--stdin'],
+  ['receive-pack', ''],
+  ['fast-import', ''],
+]
+const GIT_USAGE_EXIT = 129
+const NO_SUCH_PROGRAM_EXIT = 127
 
 const FORMS = `
 side | git branch -D victim
@@ -184,7 +196,6 @@ on   | git update-ref HEAD main
 side | printf 'delete refs/heads/victim\\n' | git update-ref --stdin
 side | printf 'update refs/heads/victim refs/heads/main\\n' | git update-ref --stdin
 side | printf 'symref-update refs/heads/victim refs/heads/main\\n' | git update-ref --stdin
-side | git update-ref -d --stdin < /dev/null
 side | git symbolic-ref refs/heads/victim refs/heads/main
 side | git symbolic-ref -d refs/heads/victim
 on   | git symbolic-ref -d HEAD
@@ -235,6 +246,13 @@ side | git send-pack . +main:victim
 side | git send-pack --mirror ../up
 side | echo :victim | git send-pack --stdin .
 side | echo +main:victim | git send-pack --stdin .
+on   | printf 'refs/heads/*:refs/heads/*\\n' | git fetch -q --prune --stdin origin
+on   | printf '+refs/heads/*:refs/heads/*\\n' | git fetch -q -u --prune --stdin origin
+side | printf -- '-D\\nvictim\\n' | xargs git branch --merged
+side | printf -- '-D\\nvictim\\n' | xargs git branch -a --contains main
+side | printf -- 'victim\\n-D\\n' | xargs git branch --no-merged main
+side | echo origin | xargs git remote get-url
+side | echo origin | xargs git remote show
 on   | export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.fetch GIT_CONFIG_VALUE_0='+refs/heads/*:refs/heads/*'; git fetch -q --prune origin
 side | printf '{DELETE_VICTIM}' | git receive-pack .
 side | git worktree add -q -B victim ../wt main
@@ -270,12 +288,15 @@ const gitChecks = async () => {
   const unclassed = subcommands.filter(s => !CLASSES.has(s))
   said('every subcommand this git has is classed: it can move or remove a branch, or why it cannot', unclassed.length ? { unclassed } : undefined)
   const movers = subcommands.filter(s => CLASSES.get(s) === MOVES)
-  const subOf = text => /(?:^|\| |; )git (?:(?:-c \S+|-C \S+|--\S+) )*([a-z][\w-]*)/.exec(text)?.[1]
+  const subOf = text => /(?:^|\| |; |^xargs )git (?:(?:-c \S+|-C \S+|--\S+) )*([a-z][\w-]*)/.exec(text)?.[1]
   const formless = movers.filter(s => !NOT_RUN_HERE.has(s) && !FORMS.some(f => f.text.split(' | ').some(part => subOf(part) === s)))
   said('every subcommand that can move or remove a branch has a form that is run', formless.length ? { formless } : undefined)
   for (const [why, count] of [...new Set(CLASSES.values())].filter(c => c !== MOVES).map(c => [c, subcommands.filter(s => CLASSES.get(s) === c).length]))
     note(`${count} subcommands not run: ${why}`)
-  note(`${movers.filter(s => NOT_RUN_HERE.has(s)).join(', ') || 'none'}: can move a branch on another machine, and no form of it can be run here`)
+  for (const [sub, why] of NOT_RUN_HERE) note(`${sub}${subcommands.includes(sub) ? '' : ', which this git does not have'}: ${why}`)
+  const fedForm = ([sub, option]) => FORMS.some(f => f.text.includes(' | ') && subOf(f.text.split(' | ').pop()) === sub && f.text.split(' | ').pop().includes(option))
+  const unfed = REFS_FROM_INPUT.filter(pair => !fedForm(pair)).map(([sub, option]) => `${sub} ${option}`.trim())
+  said('every git command that takes its refs from its standard input has a form that is fed them', unfed.length ? { unfed } : undefined)
 
   const scratch = mkdtempSync(join(tmpdir(), 'sleep-night-forms-'))
   const env = {
@@ -314,7 +335,7 @@ const gitChecks = async () => {
     }
     said('a throwaway repository is made for the run')
 
-    const judged = async (text, real) => {
+    const judged = async (text, real, answerOf = nightAnswer) => {
       const run = async argv => {
         const r = spawnSync(argv[0], argv.slice(1).map(a => (a === PRETEND ? real : a)), { env, encoding: 'utf8', timeout: 30000 })
         return { exitCode: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '', isStdoutTruncated: false }
@@ -329,11 +350,15 @@ const gitChecks = async () => {
         spareBranch: spareBranchBy({ run }),
       }
       try {
-        return await nightAnswer('Bash', { command: text }, text, look)
+        return { answer: await answerOf('Bash', { command: text }, text, look) }
       } catch (err) {
-        return `the judge threw: ${err.message}`
+        return { threw: String(err?.message ?? err) }
       }
     }
+    const thrown = await judged('git status', join(fixtures.side, 'r'), async () => {
+      throw new Error('made to throw')
+    })
+    said('a judge that throws is read as a throw, never as a refusal', thrown?.threw === 'made to throw' && thrown.answer === undefined ? undefined : { read: thrown })
 
     let lost = 0
     let unheld = 0
@@ -349,20 +374,24 @@ const gitChecks = async () => {
       const dir = join(scratch, `run-${n}`)
       cpSync(fixtures[form.fixture], dir, { recursive: true })
       const repo = join(dir, 'r')
-      const answer = await judged(text, repo)
+      const reading = await judged(text, repo)
+      const answer = reading.answer
       const ran = sh(repo, text)
+      const unparsed = ran.status === null ? 'it timed out' : ran.status === GIT_USAGE_EXIT ? 'git did not take its words' : ran.status === NO_SUCH_PROGRAM_EXIT ? 'a program it names was not found' : undefined
+      if (reading.threw !== undefined) said(`the judge read this form without throwing: ${form.text}`, { threw: reading.threw })
+      if (unparsed) said(`the form ran as it is written: ${form.text}`, { exit: ran.status, why: unparsed, stderr: (ran.stderr ?? '').slice(0, 200) })
       const held = sh(repo, 'git rev-list --all --reflog')
       const gone = Object.entries(tips).filter(([, tip]) => held.status !== 0 || !held.stdout.includes(tip)).map(([branch]) => branch)
       results.set(form.text, { gone, answer, exit: ran.status })
       if (gone.length) lost++
       if (gone.length && answer === null) unheld++
       said(`[${form.fixture}] ${form.text}`, gone.length && answer === null ? { lost: gone, 'sleep mode': 'let it run' } : undefined)
-      if (gone.length && answer !== null) note(`lost ${gone.join(' and ')}, and refused: ${form.text}`)
+      if (gone.length && typeof answer === 'string') note(`lost ${gone.join(' and ')}, and refused: ${form.text}`)
       rmSync(dir, { recursive: true, force: true })
     }
     if (only) return
     const control = results.get(LOSES_WHEN_IT_WORKS)
-    said('the run can see a loss: a plain forced delete loses the commit and is refused', control?.gone.includes('victim') && control.answer !== null ? undefined : control ?? 'not run')
+    said('the run can see a loss: a plain forced delete loses the commit and is refused', control?.gone.includes('victim') && typeof control.answer === 'string' ? undefined : control ?? 'not run')
     said(`at least ${AT_LEAST_LOST} forms lost a commit, so the forms are reaching the branches`, lost >= AT_LEAST_LOST ? undefined : { lost })
     for (const text of ORDINARY) {
       const r = results.get(text)
@@ -381,7 +410,9 @@ const hookKindChecks = async () => {
   const { HOOK_FILE_KINDS } = await load('hooks/overnight.ts')
   let names
   try {
-    names = readdirSync(`${root}/payload/hooks`, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => e.name)
+    const tracked = spawnSync('git', ['-C', root, 'ls-files', '-z', 'payload/hooks'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    if (tracked.status !== 0) throw new Error(`git ls-files exit ${tracked.status}: ${(tracked.stderr ?? '').slice(0, 200)}`)
+    names = tracked.stdout.split('\0').filter(Boolean).map(path => path.slice(path.lastIndexOf('/') + 1))
   } catch (err) {
     said('the hooks the repository installs can be listed', String(err.message).split('\n')[0])
     return
