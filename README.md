@@ -2588,14 +2588,16 @@ link). A short reference starts the line or follows a character that cannot be p
 (anything but a letter, digit, underscore, dot, slash or hyphen: a space, bracket, quote,
 parenthesis, comma or colon all count), so the tail of a longer path (`payload/hooks/x#5`,
 `notes.d/x#5`) is not one. Its number ends the line or is followed by anything but a letter, digit,
-underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. Outside a link,
+underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. A link's number
+ends the same way, underscores that close emphasis aside. Outside a link,
 a status line whose only number is such a path tail or anchor is still counted as skipped (exit
 4), since what is left of it is a bare `#N`. What an inline link or an image points at (a file, a
 page, an anchor), with its title, is never a reference (`[text](target "title")`), unless it is a
 github.com pull or issues link, which is a reference wherever it stands. An inline link's text is
 read like the rest of the line. Anything else shaped like `owner/repo#N` is taken for a reference,
 printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository:
-those lines are skipped and listed by number. Status words are read with names taken out of the
+those lines are skipped and listed by number, unless a letter or digit is joined to the number
+(`#4open`, `#7_x`), which names no issue. Status words are read with names taken out of the
 line: each reference, any other link, what an inline link points at together with its title, and
 a link's text that is the `repo#N` of a reference on the line. A word anywhere else, an inline
 link's own text included, is read as a status.
@@ -3561,7 +3563,13 @@ reader names is refused as one it could not tell about.
 `test-pr-review.sh` reads every function of `lib/ai-review-common.sh` that reaches the secret or a
 read keys file and fails on one the gate does not refuse when called, and
 `test-pr-review-gate-records.sh` holds the two real commands refused on 2026-11-01 and every write
-shape. To read or edit that code, use the Read, Grep or Edit tool or a grep of a pipe; a builder that
+shape. Since claude-config#5663 the lessons review of a whole branch is tested by seven suites on one
+harness, `lib/pr-review-harness.sh`: `test-pr-review.sh` (the merge gate and the nudge),
+`-start-and-check` (the hook on a new pull request and every outcome of a check), `-base-and-left-out`
+(pushes, generated files, the base, files left out, and a start handed to a process of its own),
+`-groups` (a branch read in groups), `-history` (earlier reviews and the pull request's comments),
+`-answers` (reviews carried to a new head and findings already answered) and `-rounds` (minor
+findings, rebased heads and later rounds). To read or edit that code, use the Read, Grep or Edit tool or a grep of a pipe; a builder that
 goes round a refusal another way says so in its hand back. What is left, since the gate and the session are one user: a command that hides the name
 from the gate (a glob such as `*.secret`, an escape, a name built from pieces, a script file written
 first and then run) can still read the secret, compute a MAC and write a record, a line or an
@@ -6060,18 +6068,22 @@ A word cut by quoting is read the same way (claude-config#5179). bash and zsh ta
 backslash out of a word before they run it, so `g\it push --force origin main`, `"g"it push
 --force origin main`, `git 'pu'sh --force origin main`, `gh pr me\rge 7` and a name cut by a
 backslash and a line break each run the plain command, and a gate that left on a text test for
-a word the payload does not hold passed them. `hooks/test-quoted-words.sh` asks every hook
+a word the payload does not hold passed them. The `hooks/test-quoted-words*.sh` suites ask every hook
 registered before a Bash call a plain command it reads and then each spelling of its program
-and its subcommand: on main at bf0db2f98, 380 of the 1,017 such rows got another answer than the
-plain command's at 39 of the 41 hooks the table holds (2026-12-17). Those rows run in a folder
+and its subcommand, from the one table in `hooks/lib/quoted-words-harness.sh`, dealt between
+`test-quoted-words.sh` and the three `-rows` suites (claude-config#5663); `-flags` and `-text` hold
+the checks that are not rows of that table. A send runs a suite that names a hook it changes, and the
+table is in none of them, so each of the four names `lib/brace-pair.sh` and the hooks it asks on its
+`# send-gate:` line and fails when that line is not exactly those. On main at bf0db2f98, 380 of the 1,017 such rows got
+another answer than the plain command's at 39 of the 41 hooks the table holds (2026-12-17). Those rows run in a folder
 that is no repository, and there 374 were a pass with nothing said and 6 were main's refusal of
 a word in a dollar quote where the plain command is answered another way. In a repository main's
 merge gates answered a push by which word was cut, not by what it pushed: one whose `git` is
 cut was refused where the plain push passes (`g\it push --force origin main`), and one whose
 `push` is cut passed where the plain push is refused (`git pu\sh origin feature:main`). Each
 now gets the plain push's answer, a pass where that passes and a refusal where that is refused,
-which the suite holds in a repository of its own (on main's hooks 24 and 32 of those rows fail,
-2026-12-17).
+which `test-quoted-words-text.sh` holds in a repository of its own (on main's hooks 24 and 32 of
+those rows fail, 2026-12-17).
 `bp_holds_split` in `lib/brace-pair.sh` says which texts hold such a word: a quoted piece
 standing against a letter, a digit or a dash of the same word or against a quote that opens its
 next piece (`"g"'it'`), a backslash in front of a letter or a digit inside a word (`sqlite\3`),
@@ -6084,8 +6096,8 @@ for a word finds it. The library reads a text that opens as a payload does (a br
 and a key beginning `"tool_`) as a payload, where a backslash in front of `n`, `r`, `t` or `u` is
 JSON's own, so a gate that asks about a command it has already cut out of the payload says it
 is a command (`bp_holds_pair TEXT command`): asked bare, `{ "tool_x"; git p\ush origin main; }`
-passed with nothing said at 27 of the suite's hooks (2026-12-16), and the suite asks every hook
-such a command. A word that reads as an assignment is left as typed, since `NAME="1"`
+passed with nothing said at 27 of the hooks in the table (2026-12-16), and the four suites that deal
+the table ask every hook in it such a command. A word that reads as an assignment is left as typed, since `NAME="1"`
 written plain would be the `NAME=1` a gate takes for its override, and so is an element of a
 list an assignment holds (`NAME=(-c a="b")`), which is its value. The text tests stay, and a
 command whose text holds none of those shapes starts no reader; one that holds a shape inside a
@@ -8164,12 +8176,13 @@ the background, does this, in order:
    Naming a file does not see a suite that reads a whole folder without naming the file, so such
    a suite says so on a line that begins with `OPENING_CHECK_WHEN_CHANGED=` and the folder, from
    the root of the repository, one line for each folder, and it runs whenever the branch changes
-   or deletes a file under one of them (#5482). The 15 suites that check every mod under
+   or deletes a file under one of them (#5482). The suites that check every mod under
    `payload/mods` carry it, `tests/test-mods-shared-parts.sh` among them, which CI failed on a
    head whose opening check had passed 69 of 69 suites; `tests/test-own-call-wait.sh` carries it
    for `payload/hooks` and `payload/mods`. Together they were recorded at about 1,070 seconds on
-   this Mac, one after another, so a branch that changes a mod waits a few minutes longer at the
-   opening.
+   this Mac on 2026-12-20, one after another, before the real tree run (`tests/test-mods.sh` and
+   the `tests/test-mods-real-tree-*.sh` suites) had its present seven parts, so a branch that
+   changes a mod waits a few minutes longer at the opening.
    What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
    2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
    5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
@@ -9491,11 +9504,13 @@ Reading an old checkout is the other half, and that one is said rather than refu
   understood, never taken as no file.
   When GitHub agrees the hook says nothing; when it does not, one notice names the repository, what
   it is, what that costs and the command to run before it turns public again; when it cannot tell
-  (gh failed, answered something else or outlasted its 4 second bound, the file or the origin could
+  (gh failed, answered something else or outlasted its 4 second bound, git did not say which checkout
+  this is within the 3 seconds all of the hook's git reads share, the file or the origin could
   not be read) it says it could not tell, never that all is well. It costs one `gh repo view` per
   session start in a repository that carries the file, measured on the personal MacBook on
   2026-11-26 at 0.52 to 0.56 seconds over five runs, against 0.13 to 0.24 over five in a repository
-  with no file and 0.05 over three outside one, at a load average near 40.
+  with no file and 0.05 over three outside one, at a load average near 40. Outside a repository it
+  starts Python once more since that measurement (claude-config#3765), which was not timed.
   It is wired to SessionStart only, never to a prompt.
   Tests: `hooks/test-repo-visibility-notice.sh`.
 
@@ -11744,7 +11759,7 @@ claude-config#3575 cut the gate's own checks from one suite into six: on 2026-11
 `hooks/test-slack-drafts-only-gate.sh`, 2,633 checks, ran past the runner's 1,200 second wall limit
 on GitHub's runners, so its sections were cut, in their order and by their measured cost, into
 `test-slack-drafts-only-gate-scripts.sh` (tools, commands, scripts and the Python imports they
-reach), `-written-files` (data files, program options, files copied or written and run),
+reach), `-written-files` (program options, files copied or written and run),
 `-file-arguments` (a file handed to code, redirects, code read on input),
 `test-slack-drafts-only-gate.sh` itself (`/nudge`, an unreadable payload, the time budget, a crash,
 the wiring and the merge helper's line), `-runners` (module runners, builds, git writes, package specs) and
@@ -11755,20 +11770,33 @@ Each keeps its own copy of the helper functions a case is driven through, becaus
 a shell function only where the text calling it defines it: from a sourced file, `run_bash "<a
 command that posts>"` reads as an unknown program running that command, and the suite is refused.
 
+Since claude-config#5663 what `-written-files` held is four suites, because it took up to 661
+seconds in the timing records read on 2026-12-22: `test-slack-drafts-only-gate-data-files.sh` (files handed to a script as data),
+`-sourced-paths` (files sourced by a path built from variables, and scripts run by their own path),
+`-written-files` itself, and `-program-writes` (writes to a path that cannot be worked out, and files
+a program writes by name). The fixtures they share are in the same harness.
+
 Since claude-config#5659 the cost checks are three suites of their own, because
 `test-slack-drafts-only-gate.sh` took 686 seconds at a load of 124 on 2026-12-22, past the 600
 second suite cost ceiling: `test-slack-drafts-only-gate-cost-lessons.sh` (the limits, the counted
 work of `claude-sync` lines, the lesson cases, the reference gate replays and the slow reader),
 `-cost-sync-suite.sh` (`bash tests/test-claude-sync.sh` cold, live, slowed and warm, the cache and
-speed replays and the short budget cases) and `-cost-startup.sh` (the line that starts the drafts
-gate's suite). They share `hooks/lib/slack-drafts-gate-cost-harness.sh` (the cost helpers, `cost.py`
+speed replays and the short budget cases) and `-cost-startup.sh` (the command that starts each of
+these four suites, judged one at a time). They share `hooks/lib/slack-drafts-gate-cost-harness.sh` (the cost helpers, `cost.py`
 and the reference tree) and `hooks/lib/slack-drafts-gate-cost-notes.sh` (the printed readings and
-their checks). The startup cases judge one line running `test-slack-drafts-only-gate.sh` and the
-three cost suites, the same text the one suite held, so the limit of 17 units and its control, the
-gate as it was before #3255, measure what they did before the split: on 2026-12-22 at loads of 52
-to 82 the line read 13.3 units and the control 28.6, against 8.0 and 22.2 for
-`test-slack-drafts-only-gate.sh` alone, and the folder reading 70.0 against 8.2. The one suite had
-read 12.8, 27.2 and 78.2 that evening at a load of 110 to 150.
+their checks). Until #5901 the startup cases judged one line running
+`test-slack-drafts-only-gate.sh` and the three cost suites together, which no session runs, so the
+split itself raised the row: on GitHub's runners its first reading had a median of 12.4 units over
+56 runs of main before #5843 and 14.2 over the 32 after it. Now each suite's own command is judged
+alone, from an empty cache of its own, and the row own-suite is the dearest one's record; a cost
+suite added under the same names is judged with no list to edit. On 2026-12-28 the dearest read 6.9
+to 7.5 units on the personal MacBook over 7 rounds and the control, the gate as it was before
+#3255, 20.5 to 21.9 on the same command, at loads of 5 to 85. Its limit is 10 units on macOS, from
+those readings, and 12 on Linux, worked out: the Mac's readings of the joined line and of the one
+suite before the split, set against main's runs of the same two, put a GitHub runner 15 to 24
+percent above the Mac, so the dearest at about 8.3 to 8.9 there and the control's least near 19. A
+passing run prints every suite's reading in a note of its own, which is where to read the Linux
+figure from.
 `test-slack-drafts-gate-helper-copies.sh` holds those copies equal, naming the suite and the helper
 when two differ.
 
@@ -12997,7 +13025,14 @@ readings, mean 2.32) and 2.25 to 2.47 s after (nine readings, mean 2.36), ranges
 and 24.5 units of the yardstick both before and after.
 As of 2026-11-22 the count of past commands it newly refuses had been made on neither MacBook:
 the area check held the command that runs it on the personal MacBook.
-Suite: `test-slack-drafts-python-file-runs.sh`.
+Suites: since claude-config#5833 five on `hooks/lib/slack-drafts-gate-harness.sh`, because the single
+`test-slack-drafts-python-file-runs.sh`, 1,502 checks, took 704 seconds in a full check on 2026-12-27,
+past the 600 second suite cost ceiling: `test-slack-drafts-python-file-runs.sh` itself (files and
+modules that code given to `python3` names), `-command-line` (a folder or an archive `python3` is
+handed, and its own options), `-input` (what `python3`, node and perl run from their input after `-i`
+or `-d`), `-variables` (`PYTHONSTARTUP` and `PYTHONWARNINGS`) and `-dash-names` (scripts named with a
+leading dash, and the patterns that name them). The harness makes the files more than one of them
+reads (`sdg_python_runs_files`).
 
 Two refusals of a file left unread now read the file where what it holds is certain
 (claude-config#3395). Counted for #3218 over one Mac's records of 2026-11-08 to 11-21, a sourced
@@ -13300,7 +13335,8 @@ limit, with room for one run's scatter, so a steady rise smaller than that room 
 until one change crosses the limit and fails a pull request that did little to cause it. The rows
 are every one the drafts suites print: the cost suites' cold row and every other case of their cost
 logs, suite-live included (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
-`bash payload/hooks/test-pr-review.sh` would take on the personal MacBook, #4328) and the runners suite's two long lines rows
+`bash payload/hooks/test-pr-opening-check.sh` would take on the personal MacBook, #4328, the costliest
+suite to judge since the lessons review suite was split, #5663) and the runners suite's two long lines rows
 (#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran
 `test-slack-drafts-only-gate-cost-sync-suite.sh` still hands on the cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
@@ -13329,7 +13365,8 @@ row's own middles on a healthy main pass 0.800 more often than once in 2,000 win
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
 (three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944), and
 long-lines-outside 0.867, refit in #5428 when its limit became 1.25 of the cut timed beside it with
-no fixed seconds added, which had made a fast runner read a lower share of the same work. The budget row's line is 0.900 and is not fitted. The budget row is
+no fixed seconds added, which had made a fast runner read a lower share of the same work. The budget row's line is 0.800
+and is not fitted yet. The budget row is
 read against a yardstick (#4991): the scripts suite times the yardstick the cost cases use
 (`payload/hooks/lib/gate-yardstick.py`) by the wall clock, 4 samples before the judgement and 4
 after, and prints them with the seconds a sample takes on the personal MacBook. The row is the
@@ -13366,18 +13403,22 @@ from main's 20 runs that read this same judgement as the cold row, so their midd
 of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
-The budget row is judged by the same rule as the others, red past its fitted line of 0.583 of its
-yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), refit on 2026-12-17 by that rule from the nine
-runs of main at its 77,731 steps, f4bf52f59 back to f2eae0bd6 (#5379; first fitted at 0.540 from the
-nine runs that first carried the yardstick, #4991, Dan's choice of 2026-12-14). own-suite-folder, the line that
-starts the drafts gate's suite and its three cost suites, judged from the repository folder (where
-the gate follows each suite into what it names; when the line started one suite, it read 62.8 to
-66.2 units on the personal MacBook on 2026-12-13, about six times its 10.4 to 10.9 from
+The budget row is judged by the same rule as the others, red past the general line of 0.800 of its
+yardstick. It has judged `test-pr-opening-check.sh` since #5663, whose split left the suite it judged
+before too small to measure anything. It gets a fitted line of its own once nine runs of main have
+printed it (#5875). own-suite-folder, the dearest of the commands that
+each start `test-slack-drafts-only-gate.sh` or one cost suite, judged from the repository folder (where
+the gate follows each suite into what it names: `-cost-sync-suite` read 39.2 to 40.5 units there
+on the personal MacBook on 2026-12-28, against 4.6 to 6.1 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
-standard deviation over three, since nine runs make a single window). Those nine runs judged the
-line that started the one suite, before its cost cases were split into three more, and none of them
-judged the line of four (#4953 refits it). A row with no line yet can be
+standard deviation over three, since nine runs make a single window). Those nine runs judged one
+suite, before its cost cases were split into three more. When #5901 judged each suite alone in
+place of the joined line, its limit came down from 75 units to 63 in the proportion the Mac's
+readings of the two gave (39.6 against 47), so the share the line is held to stays where it was
+(#4953 refits it). own-suite kept its name and its line of 0.800 through that change: each run's
+share is of the limit that run printed, so the older readings in the window are never held to the
+new limit. A row with no line yet can be
 put on warn only (`WARN_ONLY` there, empty now): it is named in every answer of the second check, its
 reading printed, and once nine runs carry what it waits for it is red until its line is fitted and
 set in `ROW_LINES`, so it does not stay warn only for good. A walk whose only rows are on warn only
@@ -13432,8 +13473,9 @@ way the readings can stop is counted alike:
   tree without it, and once it is in none of the 12 the rows each push judged, kept beside the
   count, still name it: a row kept from an earlier push and judged nothing of now holds the answer
   unmeasured, never green, until it is read again. So the alarm is red 23 pushes after it stops. A row
-  taken out of the suites on purpose is let go by deleting the Actions caches named
-  `claude-config-cold-drift-main-*`, which the answer says.
+  taken out of the suites on purpose, or renamed, goes on `RETIRED` in `tools/gate-cost-rows.py` in
+  the same change, which the answer says, and is then let go once main's newest trees no longer
+  print it (#5663). A list that cannot be read lets nothing go.
 - A runner with no python3, or main's history not being readable: red on the 20th push.
 - A walk that exits non zero or runs past the time limit the workflow's step sets for it.
   `settle` is handed the walk's exit status and words it, so this too is red on the 20th push.
@@ -13871,8 +13913,8 @@ before it runs.
   table, one row a command: `wc -c $F`, `ls -t $F` and `grep -c $O` are refused, since those options
   take none. A command's name is read as the shell runs it, with a quote or a backslash inside it or
   quotes round the whole of it (`w\c -c $F` and `"wc" -c $F` are refused as `wc -c $F` is, and
-  `"echo" $F` passes as `echo $F` does); `hooks/test-quoted-words.sh` holds a row for each kind of
-  name the judge decides by. A loop word in quotes is no loop, as in zsh. After `--` no word is
+  `"echo" $F` passes as `echo $F` does); the table in `hooks/lib/quoted-words-harness.sh` holds a row
+  for each kind of name the judge decides by. A loop word in quotes is no loop, as in zsh. After `--` no word is
   read as flags, and file names there are still refused
   (`git log -- $F`). What a variable was set to is kept only as far as zsh keeps it: a function's
   `local` ends with the function, a subshell's and a substitution's assignments end with them, and
@@ -16978,7 +17020,8 @@ The confirm step says the Trash in one line, its count and total, and
 `review-check.sh --entries trash --plan <plan>` lists its entries, writing nothing, when Dan asks.
 
 `skills/disk-clean/scan.sh` is the half of that flow that removes nothing (claude-config#1806). It
-is not write free: it writes the scan record, and the review page writes itself and its nonce into
+is not write free: it writes the scan record, and `scratchpad-owners` beside it once it has read the
+session transcripts (#5890), and the review page writes itself and its nonce into
 the folder it is given, which the skill names to Dan, and with `--clear-clipboard` empties the
 clipboard first. Inside the folders it judges it changes
 nothing, which is why the worktrees kind reads with `git --no-optional-locks status`: a plain
@@ -16995,6 +17038,23 @@ Xcode build caches, build folders, Docker, Playwright browsers, Claude Code temp
 worktrees whose repository is gone, transcripts, the kinds below for what Claude Code sessions leave
 behind, runaway logs, forgotten tools and large personal files. Each module answers `scan` and
 `judge <target>`, and `disk-remove.sh` runs the same judge again just before removing anything.
+
+Claude Code keeps a session's temp files at `/private/tmp/claude-<uid>/<project>/<session id>`, and
+since 2.1.335 often puts its scratchpad at `s/<12 digits>/scratchpad` beside those, a path naming no
+session (#5890). `claude-temp.sh` offers a folder of either shape once its session is in no
+`~/.claude/sessions/*.json` and nothing in it was changed or opened in 30 days. Whose an `s` folder
+is comes from the session's own transcript, whose `environment` rows name the scratchpad
+(`attachment.snapshot.scratchpadDirectory`). So one that no transcript names is shown and never
+offered, however old, and one any live session's transcript names is kept. The whole kind is
+unmeasured when the session list cannot be read, or is empty while Claude Code runs; an `s` folder
+is when a transcript could not be read. Transcripts are read only once an `s` folder has passed the
+30 day rule: 8.6 GB of them took 94 seconds on the personal MacBook on 2026-12-28. The scan keeps
+what they said in `~/.claude/state/disk-clean/scratchpad-owners`, with each one's size, inode and
+times and a checksum of the whole, so the judge that runs before each removal reads only the
+transcripts that are new or changed since. A damaged file makes that judge answer unmeasured until
+the next scan writes it again. Claude Code
+deletes a transcript about 30 days after its last write, and from then on its `s` folder waits for
+the next restart, which empties `/private/tmp`.
 
 What a session leaves on disk, measured on the personal MacBook on 2026-11-18 (claude-config#3235),
 has a kind each. Offered, past each kind's own rule and the 30 day floor below: tool output beside
@@ -18069,7 +18129,13 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   deletes its contents after `cleanupPeriodDays`. `hooks/lib/session_notes.py` decides the folder
   for every caller; `hooks/session-notes-folder.sh` (SessionStart) makes it and tells the session,
   pointing at a `handoff.md` already there and copying one still in the scratchpad in once, never
-  over a note already in the folder. Agents dispatched by the session get their working folders
+  over a note already in the folder. The scratchpad is the one the session's own transcript names
+  (its `environment` rows), newest first, and the path built from the project and session id only
+  where the transcript names none (#5890). A folder outside this user's Claude Code temp folder,
+  reached through a link, owned by somebody else or named for another session is never copied from,
+  nor is a note that is itself a link, not a regular file or not this user's. Where a `handoff.md`
+  is there and refused, the session and Dan are told at session start, along with any older note
+  copied in its place. Agents dispatched by the session get their working folders
   under it, and `scratchpad-subagent-gate.sh` refuses a subagent's write into its root as it does
   the scratchpad's. It is said once per band of the line (330K, 660K, ... of work) and again after a
   compaction brings the session back under it, never on every call.
@@ -21427,10 +21493,11 @@ version so two copies writing at once lose nothing; a list that cannot be read i
 never as no job running. A copy goes to the session registry for the leftover judge. Each minute it
 looks at each job: one repeating a pass of up to four lines or silent ten minutes is said to Claude
 once a spell, except a command piped through `tail` or `head`, which hold its output back, and is
-judged by whether its process group still runs rather than by its silence (one whose group cannot be
-read is judged by its output, #1583), and a poll loop whose repeated pass holds an error is stopped
-by itself. A job whose command sends its standard output to a file of its own (`> log 2>&1`, read by
-mod-kit's write reader when the job is recorded, the files kept on its record as `logs`) is judged
+judged by whether its processes still run, as measured below, rather than by its silence (one whose
+processes cannot be read is judged by its output, #1583), and a poll loop whose repeated pass holds
+an error is stopped by itself. A job whose command sends its standard output to a file of its own
+(`> log 2>&1`, read by mod-kit's write reader when the job is recorded, the files kept on its record
+as `logs`) is judged
 quiet only once that file has stopped growing too, and the quiet notice names it, or says it could
 not be read; a tee, whose output reaches the output file as well, and a target the reader cannot
 name (a variable, a pattern) are judged by the output file alone, and the leftover judge counts a
@@ -21440,9 +21507,15 @@ stops, or Claude Code reports ended, is dropped at once. A job is also measured 
 process group before the reminder names it or it is counted as holding a subagent's stop, and
 dropped once that measure says it has ended, since a subagent's end notice never reaches the hook
 that drops on it and a TaskStop of an ended job is an error result (#1387); a check that cannot
-answer keeps the job. The turn end is never refused. Leftovers are judged at session start only once
-the Claude Code process that started them has gone (read from the job's process group, never from
-the registry), by one session at a time (a claim folder in `~/.claude/state/job-watcher/claims`), by
+answer keeps the job. A job traced to the session's own process group, which lasts as long as the
+session, is measured by its own processes instead: it has ended once nothing holds its output file
+or a log it writes to open (a file that is not there is held by nobody) and every process in the
+group is known to be the session's. A process there that could be the job's keeps it: one left to
+launchd, or one the session started that is not known to have started before the job's call or after
+the job was recorded (#5003). The turn end is never refused. Leftovers are judged at session start
+only once the Claude Code process that started them has gone (read from the job's process group,
+never from the registry), by one session at a time (a claim folder in
+`~/.claude/state/job-watcher/claims`), by
 Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A judge that
 gives no verdict (refused, unanswered, or an answer that is no verdict) is said in the debug log by
 model and why, so a retired first judge is not silent (#2550). Each job
@@ -21453,13 +21526,15 @@ from the in flight list sent with a subagent's stop and, for this conversation's
 status in its task notification (#1579): a job it lists or reports as completed, failed, killed or
 stopped, or one the stopping agent started that its own list leaves out, is one Claude Code has
 finished; a notification with no status (a Monitor event) says nothing of it. That word never ends a
-job, only the measure of its process group does; it changes how the job is named: one whose group
+job, only the measure of its processes does; it changes how the job is named: one whose group
 still runs is named as finished with a signal as the remedy, since TaskStop then answers "not
 running" or "No task found", and one whose group cannot be read is named as unreadable, never as
-running. The remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
-job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). The
-job's shell leads its group, so a group whose leader still runs, or that holds the Claude Code
-process, is someone else's and nothing in it is named. A group holding a process whose parent runs
+running. One in the session's own group is given no signal, only the warning never to kill it. The
+remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
+job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). In a
+group of its own the job's shell is the leader, so a group whose leader still runs, or that holds
+the Claude Code process, is someone else's and nothing in it is named. A group holding a process
+whose parent runs
 outside it (an agent's shell, a terminal) has only the job's own pids named, and a group ps cannot
 list is never advised as a whole. A job an agent left that is measured as ended is said to this
 conversation once, with Claude Code's last status for it, then never named again (#1517). A

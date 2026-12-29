@@ -1491,7 +1491,7 @@ pick_in(){
     0) ;;
     2) touched_why="the files the branch changed could not be named against the tree at $short"; return 1 ;;
     3) touched_why="the files the branch deleted could not be named against the tree it left origin/$base at"; return 1 ;;
-    *) touched_why="the suites at $short could not be read to tell which name a file the branch changed"; return 1 ;;
+    *) touched_why="the suites at $short could not be read to tell which name or reach a file the branch changed"; return 1 ;;
   esac
   while IFS=$'\t' read -r s gone; do
     [ -n "$s" ] || continue
