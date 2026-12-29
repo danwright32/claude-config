@@ -14174,6 +14174,23 @@ the weekly review counts it apart from his own picks. The session lists each und
 its reply. Remove a key, or the file, and that question comes back: a missing or unreadable file always
 means he is asked. The mods share `mod-kit/hooks/standing.ts`.
 
+The question bigger-is-better owes him after a sleep, whether to build the bigger version of a job
+built while he was gone, reads the `versions` key too (#5958; it reached him 7 times in two and a half
+days and he took the recommended answer each time). Where the job was built, the answer the session
+recommends stands for a version of the offer: stopping at what was built for the version he asked for,
+building the bigger version too for the bigger one. The guard reads the offer again from its store and
+judges that version with `standingTakes` in `hooks/standing-answers.ts`, the one test the offer tool
+itself decides by, and where it passes the answer is recorded as his standing answer's and he is shown
+one line naming the job, what was decided and the answer not taken. The recommend tool does this for
+one question and the batch tool for each row of several, so a batch asks only the rows left. He is
+still asked where that version fails the test, where the job is an alert or automated message (the
+store does not keep where an offer said its messages go), where nothing was built (that answer is his
+pick of a version) or the guard could not tell whether anything was, where the session recommends
+looking for a bigger version of a job that had none, where he typed at the question or ticks the rows
+himself, and where the offer is gone, unreadable, answered or no longer the one the question was
+worded from. Each question left to him this way writes an `owed-standing-none` line with its reason to
+the guard's events file.
+
 Every other question has to say why it needs him: picker manners refuses one whose metadata carries no
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
 sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop

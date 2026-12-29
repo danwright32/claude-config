@@ -604,6 +604,17 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    chose, the guard says that pick stands: claim the offer and build that version. Where it
    holds the other version, the guard records no pick: tell him both answers, and build nothing
    on either until he says which one stands.
+5. Under his standing answer for versions (2026-12-22) the question of a job that was built is
+   not asked where the answer you recommend stands for a version the offer tool would have taken
+   for him: stopping at what was built stands for the version he asked for, and building the
+   bigger version too stands for the bigger one. The recommend tool, and the batch tool for each
+   of its rows, records that answer as his standing answer's, shows him one line and tells you
+   what follows: do that, and list it under "Decided for you" with the answer not taken. He is
+   still asked where that version fails a condition of "Under his standing answer", where the
+   job is an alert or automated message, where nothing was built or the guard could not tell,
+   where you recommend looking for a bigger version of a job that had none, where he typed at
+   the question, where he ticks the rows himself, and where the offer is gone, unreadable,
+   answered or changed.
 
 ## The result
 

@@ -53,7 +53,8 @@ import { DECISIONS, event, headlessOf, logged, readRecords } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { reads } from './settled.ts'
 import { TRIES } from './versions.ts'
-import { byStanding, standingFor, standingSince, whoChose, type ByStanding } from './standing-answers.ts'
+import type { StandingAnswer } from './mod-kit/standing.ts'
+import { byStanding, standingFor, standingSince, standingTakes, whoChose, type ByStanding, type VersionName } from './standing-answers.ts'
 
 const BROKEN_MAX = 160
 const BROKEN_MIN_WORDS = 4
@@ -512,9 +513,12 @@ const AS_ASKED = 'asked'
  * job is named by its offer's subject; one with no subject is "the job on" its branch, and the
  * day's fact ends with what was asked for.
  */
+const subjectSaid = (offer: OfferSaid | undefined): string | undefined => (offer?.subject !== undefined && words(offer.subject) ? bare(offer.subject) : undefined)
+const jobOf = (o: Owed, offer: OfferSaid | undefined): string => subjectSaid(offer) ?? `the job on ${o.shown}`
+
 export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }): Parts => {
-  const subject = at.offer?.subject !== undefined && words(at.offer.subject) ? bare(at.offer.subject) : undefined
-  const job = subject ?? `the job on ${o.shown}`
+  const subject = subjectSaid(at.offer)
+  const job = jobOf(o, at.offer)
   const day = dayOf(Date.parse(o.at))
   const when = `on ${day}, ${THEN[o.absent ?? 'away']}${subject === undefined ? `: ${bare(o.asked ?? '')}.` : '.'}`
   const about = (what: string): Parts['about'] => ({ kind: 'happened', what, day })
@@ -1989,12 +1993,59 @@ async function takeRecommend($: EngineInterface, input: Record<string, unknown>,
   return { result: `Kept on ${id}: your recommendation of ${label}${replied ? ', with your reply to what Dan typed' : ''}. ${askSaid(back)}` }
 }
 
-async function settledResult($: EngineInterface, o: Owed): Promise<string | undefined> {
-  const recommended = o.parts?.recommend
-  if (o.parts?.step === undefined || recommended === undefined || o.parts.typed.length > 0) return undefined
-  const standing = await standingFor($, 'results')
-  if (standing === undefined) return undefined
-  const chose = recommended.chose
+type Untaken = 'typed' | 'no-standing-answer' | 'answer' | 'built-unknown' | 'offer-unread' | 'offer-answered' | 'offer-changed' | 'conditions'
+type Taken = { standing: StandingAnswer; shows: string; listed: string }
+
+const versionMeant = (o: Owed, chose: string): VersionName | undefined =>
+  o.parts === undefined || o.parts.answers.some(a => a.chose === AS_ASKED) ? undefined : chose === 'bigger' ? 'bigger' : chose === 'keep' ? 'asked' : undefined
+
+const sameJob = (o: Owed, offer: Stored['offer']): boolean => offer.asked.what === o.asked && ('bigger' in offer ? offer.bigger.what === o.bigger : o.bigger === undefined && offer.noBigger.basis === o.basis)
+
+async function releaseTaken($: EngineInterface, o: Owed, chose: string): Promise<{ job: string; version: VersionName } | { not: Untaken }> {
+  const version = versionMeant(o, chose)
+  if (version === undefined || o.offer === undefined) return { not: 'answer' }
+  if (o.parts?.facts.includes(COULD_NOT_TELL)) return { not: 'built-unknown' }
+  let stored: Stored | undefined
+  try {
+    stored = await storedOffer($, o.offer)
+  } catch (err) {
+    if (!(err instanceof OfferUnread)) throw err
+  }
+  if (stored === undefined) return { not: 'offer-unread' }
+  if (stored.state !== 'pending') return { not: 'offer-answered' }
+  if (!sameJob(o, stored.offer)) return { not: 'offer-changed' }
+  if (!standingTakes(stored.offer, version)) return { not: 'conditions' }
+  return { job: jobOf(o, saidBy(stored)), version }
+}
+
+async function standingOn($: EngineInterface, o: Owed, chose: string): Promise<Taken | undefined> {
+  const p = o.parts
+  if (p === undefined) return undefined
+  const typed = p.typed.length > 0
+  if (p.step !== undefined) {
+    const standing = typed ? undefined : await standingFor($, 'results')
+    if (standing === undefined) return undefined
+    const answer = p.answers.find(a => a.chose === chose)
+    return { standing, shows: `${answer?.label ?? chose}, for ${o.shown}: ${bare(answer?.does ?? 'it is recorded')}`, listed: '' }
+  }
+  if (o.kind !== 'released') return undefined
+  const none = async (why: Untaken): Promise<undefined> => {
+    await event($, 'owed-standing-none', { owed: o.id, why })
+    return undefined
+  }
+  if (typed) return none('typed')
+  const standing = await standingFor($, 'versions')
+  if (standing === undefined) return none('no-standing-answer')
+  const read = await step($, `read whether Dan's standing answer takes the answer recommended on ${o.id}`, 'he is asked instead', () => releaseTaken($, o, chose))
+  if ('said' in read) return undefined
+  if ('not' in read.value) return none(read.value.not)
+  const { job, version } = read.value
+  const other = p.answers.find(a => a.chose !== chose)?.label ?? 'the one not taken'
+  const decided = version === 'bigger' ? `the bigger version of ${job} is taken up as a new job, with an offer of its own first` : o.bigger !== undefined ? `the bigger version of ${job} is not built` : `no bigger version of ${job} is looked for`
+  return { standing, shows: `${decided}. Say so for the other answer, ${other}`, listed: `, with the answer not taken, ${other}` }
+}
+
+async function standingRecorded($: EngineInterface, o: Owed, chose: string, standing: StandingAnswer): Promise<Owed | undefined> {
   const held = await step($, `record what Dan's standing answer chose on ${o.id}`, 'he is asked instead', async () => {
     const at = iso(await $.clock.now())
     const session = await $.session.id()
@@ -2008,11 +2059,35 @@ async function settledResult($: EngineInterface, o: Owed): Promise<string | unde
   })
   if ('said' in held || held.value === undefined) return undefined
   await answerLine($, held.value, chose)
+  return held.value
+}
+
+async function standingSettled($: EngineInterface, o: Owed, chose: string): Promise<{ kept: Owed; listed: string } | undefined> {
+  const on = await standingOn($, o, chose)
+  if (on === undefined) return undefined
+  const kept = await standingRecorded($, o, chose, on.standing)
+  if (kept === undefined) return undefined
+  await step($, `show Dan what was decided for him on ${o.id}`, 'the answer stands, and he was not shown the line', async () => $.ui.log(`Decided for you under your standing answer: ${on.shows}. Question ${o.id}.`))
+  return { kept, listed: on.listed }
+}
+
+async function settledResult($: EngineInterface, o: Owed): Promise<string | undefined> {
+  const chose = o.parts?.recommend?.chose
+  if (o.parts === undefined || chose === undefined) return undefined
+  const settled = await standingSettled($, o, chose)
+  if (settled === undefined) return undefined
   const answer = o.parts.answers.find(a => a.chose === chose)
   const label = answer?.label ?? chose
-  await step($, `show Dan what was decided for him on ${o.id}`, 'the answer stands, and he was not shown the line', async () => $.ui.log(`Decided for you under your standing answer: ${label}, for ${o.shown}: ${bare(answer?.does ?? 'it is recorded')}. Question ${o.id}.`))
   const then = chose === 'not-met' ? 'It is recorded as partly or not met, and what happens next is a question of its own, which you recommend an answer on.' : `So ${answer?.tells ?? 'it is recorded.'}`
-  return `${whoChose(held.value.answer)} ${label}, as you recommended, so he is not asked. ${then} List it under "Decided for you" in your reply. Recorded on ${o.id}.`
+  return `${whoChose(settled.kept.answer)} ${label}, as you recommended, so he is not asked. ${then} List it under "Decided for you" in your reply${settled.listed}. Recorded on ${o.id}.`
+}
+
+const settledTold = (done: readonly { o: Owed; chose: string }[]): string => {
+  const first = done[0]
+  if (first === undefined) return ''
+  const n = done.length
+  const rows = done.map(d => `${d.o.id}: ${labelOf(d.o, d.chose)}, so ${d.o.parts?.answers.find(a => a.chose === d.chose)?.tells ?? 'it is recorded.'}`)
+  return `${whoChose(first.o.answer)} for ${many(n, 'question')}, as you recommended, so he is not asked ${n === 1 ? 'it' : 'them'}. ${rows.join(' ')} List each under "Decided for you" in your reply, with the answer not taken.`
 }
 
 // That a question built from parts is being asked now, at the wording it holds.
@@ -2430,7 +2505,9 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
   }
   const problem = batchProblem(input)
   if (problem !== undefined) return { deny: problem }
-  const made = await step($, 'word the keep or build bigger questions as one', 'nothing was asked and nothing is recorded', async (): Promise<Answer> => {
+  const settled: { o: Owed; chose: 'bigger' | 'keep' }[] = []
+  const lost = () => (settled.length ? 'nothing was asked, and what his standing answer chose stands' : 'nothing was asked and nothing is recorded')
+  const made = await step($, 'word the keep or build bigger questions as one', lost, async (): Promise<Answer> => {
     const { found, elsewhere } = await batchable($)
     const there = elsewhere.length ? ` ${leftOut(elsewhere)}` : ''
     if (elsewhere.length) await event($, 'owed-not-batched', { owed: elsewhere.map(x => x.id), why: 'asked-elsewhere' })
@@ -2445,10 +2522,19 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
     const wanted = input.bigger as string[]
     const stray = wanted.find(x => !ids.includes(x))
     if (stray !== undefined) return { deny: `"bigger" names ${stray}, which is no keep or build bigger question waiting here. ${waiting}` }
+    if (input.choose !== true)
+      for (const f of found) {
+        const chose = wanted.includes(f.row.id) ? 'bigger' : 'keep'
+        const taken = await standingSettled($, f.owed, chose)
+        if (taken !== undefined) settled.push({ o: taken.kept, chose })
+      }
+    const told = settledTold(settled)
+    const open = ids.filter(x => !settled.some(d => d.o.id === x))
+    if (!open.length) return { result: `${told} No keep or build bigger question is left to ask.${there}` }
     const now = await $.clock.now()
-    const bigger = ids.filter(x => wanted.includes(x))
-    const asked = input.choose === true ? [...bigger, ...ids.filter(x => !bigger.includes(x))].slice(0, TICK_ROWS) : ids
-    const later = ids.filter(x => !asked.includes(x))
+    const bigger = open.filter(x => wanted.includes(x))
+    const asked = input.choose === true ? [...bigger, ...open.filter(x => !bigger.includes(x))].slice(0, TICK_ROWS) : open
+    const later = open.filter(x => !asked.includes(x))
     const b = batchOf({
       id: idFor(callId, now),
       at: iso(now),
@@ -2464,7 +2550,7 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
     await event($, 'owed-batched', { batch: b.id, owed: asked, form: b.form, recommended: b.recommended })
     const source = `${OWED_SOURCE}:${b.id}`
     return {
-      result: `${GUARD_SAID} worded ${many(asked.length, 'question')} as one, batch ${b.id}: ${listOf(asked)}.${there}${later.length ? ` ${many(later.length, 'more question')} ${later.length === 1 ? 'is' : 'are'} asked after it.` : ''} Ask Dan now with AskUserQuestion and ${HANDED} ${JSON.stringify({ questions: [b.question], metadata: { source } })}`,
+      result: `${told ? `${told} ` : ''}${GUARD_SAID} worded ${many(asked.length, 'question')} as one, batch ${b.id}: ${listOf(asked)}.${there}${later.length ? ` ${many(later.length, 'more question')} ${later.length === 1 ? 'is' : 'are'} asked after it.` : ''} Ask Dan now with AskUserQuestion and ${HANDED} ${JSON.stringify({ questions: [b.question], metadata: { source } })}`,
     }
   })
   return 'said' in made ? unkept(made, AGAIN) : made.value
