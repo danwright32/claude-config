@@ -417,6 +417,10 @@ def parse_block(body):
     if any(k not in m for k in keys) or not isinstance(m["shots"], list) or m["mode"] not in ("images", "link"):
         out["errors"].append("its manifest lacks one of %s" % ", ".join(keys))
         return out
+    if not isinstance(m["head_sha"], str) or not v.SHA_RE.match(m["head_sha"]):
+        out["errors"].append("its manifest's head_sha %s is not a commit id, which is 40 characters, each of them 0 to"
+                             " 9 or a to f" % repr(m["head_sha"])[:60])
+        return out
     out["manifest"] = m
     return out
 
@@ -629,8 +633,9 @@ def judge(areas, touched, body, head, private, listings, changed_since, home=Non
             % (HEADING, _named(required)))
         return out
     if found["errors"]:
-        add("screenshots-malformed", names, "the %s block is malformed: %s. Write it again with run_session.py"
-            " screenshots" % (HEADING, "; ".join(found["errors"])))
+        add("screenshots-malformed", names, "the %s block is malformed: %s. Delete the block from the pull request's"
+            " description by hand, then write it again with run_session.py screenshots, which writes nothing"
+            " while a block it cannot read is there" % (HEADING, "; ".join(found["errors"])))
         return out
     m = found["manifest"]
     try:

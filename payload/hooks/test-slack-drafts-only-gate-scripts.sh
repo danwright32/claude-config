@@ -230,12 +230,12 @@ printf '%s\n' '#!/bin/bash' 'echo "chat.postMessage is only test data here"' "py
 run_bash "bash $T/heredoc-clean.sh"
 allowed "a script whose heredoc names no endpoint, beside a line that does"
 sdg_judged=0
-for sdg_suite in "$DIR"/test-slack-drafts-only-gate*.sh; do
+for sdg_suite in "$DIR"/test-slack-drafts-only-gate*.sh "$DIR"/test-slack-drafts-python-file-runs*.sh; do
   run_bash "bash $sdg_suite"
   allowed "running ${sdg_suite##*/} itself"
   sdg_judged=$((sdg_judged + 1))
 done
-check "the start command of each of this gate's own suites was judged, nine at least" "$([ "$sdg_judged" -ge 9 ] && echo ok || echo "$sdg_judged judged")"
+check "the start command of each of this gate's own suites was judged, seventeen at least" "$([ "$sdg_judged" -ge 17 ] && echo ok || echo "$sdg_judged judged")"
 # Every suite sources lib/suite-deadline.sh, which sources its readers from inside its functions,
 # where a global's value cannot be proved (a function runs with whatever its caller set), so it names
 # them by its own BASH_SOURCE, which the gate reads (claude-config#2465).
@@ -1026,20 +1026,6 @@ else
   echo "SUITE-PART-UNMEASURED #2654 the gate allows bash tests/test-mods.sh: $DIR is not in a claude-config checkout holding tests/test-mods.sh (the installed copy of the hooks is not), so the repository's mods suite was not judged here"
 fi
 
-# A file the script sources whose function runs its argument by eval in the caller's shell can set
-# any name each time it is called, so past that source line the gate is sure of no variable, and an
-# import placed by one is placed nowhere (claude-config#2668). lib/hang-wait.sh is such a file: its
-# two waits run their condition in the suite's own shell, and what the condition sets is kept
-# (test-hang-wait.sh pins that; a subshell there was tried in #2465 and lost what suites read
-# back). test-context-size-notice.sh, test-pr-review.sh and the design rounds' test-score-adapters.sh
-# each sourced it and then handed python a folder held in a variable. Measured through this wrapper
-# on 2026-11-10: each was allowed cut off before that source line and refused from it on, and the
-# same import with no such file sourced was allowed. The gate was applying its rule, so the suites
-# changed and the gate did not: each spells the folder from BASH_SOURCE where it hands it over,
-# which no variable carries. Both halves, each in both trees, and the control with nothing sourced.
-# Since #2538 the name is lost at the CALL, not the source: sourcing such a file binds nothing until
-# its function is called, and a call whose condition is written out binds only what that condition
-# binds. So waitvar.sh calls it with a condition held in a variable, and nocall.sh does not call it.
 sw_top='DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"'
 sw_py="python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import av_helper'"
@@ -1093,29 +1079,14 @@ allowed "the helper imported from where it is kept, by code that points a later 
 run_bash "bash $T/av/posts/tests/pointed.sh"
 refused "and the helper imported that way is judged: one that posts"
 says "that refusal names the placed helper" "av_helper.py"
-# The four suites themselves, as a session runs them. The fixtures above are shaped like them; these
-# are them, so the next change to the walk, or to a suite, that gets one refused fails here rather
-# than in a session (L48). All four are in the installed copy too, one folder shallower, and a copy
-# that lacks one says so rather than passing (L411).
 if [ -n "$MODS_REPO" ] && [ "$MODS_REPO/payload/hooks" -ef "$DIR" ]; then
   sw_from="$MODS_REPO"; sw_pre="payload/"
 else
   sw_from="$(cd "$DIR/.." && pwd)"; sw_pre=""
 fi
-# How much work judging `bash payload/hooks/test-pr-review.sh` takes, and how long. The row below
-# that judges it is decided by the gate's step clock (HOOK_TESTS_RUNNING=1 with
-# SLACK_GATE_TICK_BUDGET), never its real one, because a runner's load moves the real clock and would
-# fail changes that touch nothing the gate reads (#4721). A step is a command judged or a file read,
-# so a walk that grows until a session's judgement nears the gate's seconds still fails here, whatever
-# the load. PR_REVIEW_STEPS leaves room above the walk's step count, which the SUITE-NOTE below prints
-# on every run; a walk that grows past it is made cheaper to judge, or the ceiling is raised from a
-# new reading of that note. A control under a small step budget shows the budget is
-# live for this line. The real seconds a judgement takes still matter to a session, so the wall time
-# of the gate's process and its processor seconds are printed in a note on every run, for the walk
-# over main's runs to follow (tools/gate-cost-rows.py), and nothing here fails on them. The wall time
-# includes the gate's start, which its own clock leaves out, so the share can only read high. The
-# budget is read from the gate's own source.
-PR_REVIEW_STEPS=110000
+BUDGET_SUITE=hooks/test-pr-opening-check.sh
+BUDGET_ROW=budget-test-pr-opening-check
+BUDGET_STEPS=110000
 # The seconds a wall clock sample of the yardstick (lib/gate-yardstick.py) takes on the personal
 # MacBook, the machine the 11 second budget is set for (#4991). The note times 4 samples before
 # the judgement and 4 after, as the judgement is timed, and the walk over main's runs reads the
@@ -1168,15 +1139,21 @@ kill "$budget_reader" 2>/dev/null; wait "$budget_reader" 2>/dev/null
 allowed "a SLACK_GATE_TIME_LOG that opens but cannot be written leaves an allowed call allowed (#4328)"
 SLACK_GATE_TIME_LOG="$T/budget-time-dir" run_bash "curl -X POST https://slack.com/api/chat.postMessage -d text=hi"
 refused "a SLACK_GATE_TIME_LOG the gate cannot open leaves a send refused (#4328)"
-for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/test-shell-code-lines.sh \
-  skills/design-rounds/score/test-score-adapters.sh; do
+sw_suites=(hooks/test-context-size-notice.sh "$BUDGET_SUITE" hooks/test-shell-code-lines.sh skills/design-rounds/score/test-score-adapters.sh)
+sw_reviews=0
+for sw_suite in "$DIR"/test-pr-review*.sh; do
+  sw_suites+=("hooks/${sw_suite##*/}")
+  sw_reviews=$((sw_reviews + 1))
+done
+check "every piece of the pull request review suite is among the suites judged, ten at least (#5663)" "$([ "$sw_reviews" -ge 10 ] && echo ok || echo "$sw_reviews found")"
+for sw_suite in "${sw_suites[@]}"; do
   if [ -f "$sw_from/$sw_pre$sw_suite" ]; then
     rm -f "$T/budget-time.log"
-    if [ "$sw_suite" = hooks/test-pr-review.sh ]; then
+    if [ "$sw_suite" = "$BUDGET_SUITE" ]; then
       budget_payload="$(payload Bash "$(bash_input "cd $sw_from && bash $sw_pre$sw_suite")")"
       budget_yard="$(python3 -B "$DIR/lib/gate-yardstick.py" 4)"
       budget_began="$(python3 -c 'import time; print(time.time())')"
-      HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET="$PR_REVIEW_STEPS" SLACK_GATE_TIME_LOG="$T/budget-time.log" \
+      HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET="$BUDGET_STEPS" SLACK_GATE_TIME_LOG="$T/budget-time.log" \
         run_raw "$budget_payload"
       budget_ended="$(python3 -c 'import time; print(time.time())')"
       budget_yard="$budget_yard"$'\n'"$(python3 -B "$DIR/lib/gate-yardstick.py" 4)"
@@ -1184,20 +1161,20 @@ for sw_suite in hooks/test-context-size-notice.sh hooks/test-pr-review.sh hooks/
       run_bash "cd $sw_from && bash $sw_pre$sw_suite"
     fi
     allowed "a suite of this repository is not refused when a session runs it: bash $sw_pre$sw_suite (claude-config#2668)"
-    if [ "$sw_suite" = hooks/test-pr-review.sh ]; then
+    if [ "$sw_suite" = "$BUDGET_SUITE" ]; then
       budget_line="$(cat "$T/budget-time.log" 2>/dev/null)"
       budget_steps="$(printf '%s\n' "$budget_line" | sed -n 's/^judged in \([0-9][0-9]*\)\.000 steps of the step clock, \([0-9][0-9.]*\) s of processor time$/\1 \2/p' | tail -1)"
       if [ -n "$budget_steps" ]; then
         read -r budget_ticks budget_cpu <<< "$budget_steps"
-        if [ "$budget_ticks" -le "$PR_REVIEW_STEPS" ]; then
+        if [ "$budget_ticks" -le "$BUDGET_STEPS" ]; then
           budget_said=ok
         else
           budget_said="it took $budget_ticks steps"
         fi
-        check "judging bash $sw_pre$sw_suite takes no more than $PR_REVIEW_STEPS of the gate's steps (#4721)" "$budget_said"
+        check "judging bash $sw_pre$sw_suite takes no more than $BUDGET_STEPS of the gate's steps (#4721)" "$budget_said"
         printf 'SUITE-NOTE drafts gate steps judging bash %s: %s of the %s step ceiling (%s percent) (#4721)\n' \
-          "$sw_pre$sw_suite" "$budget_ticks" "$PR_REVIEW_STEPS" \
-          "$(awk -v s="$budget_ticks" -v b="$PR_REVIEW_STEPS" 'BEGIN { printf "%.0f", 100 * s / b }')"
+          "$sw_pre$sw_suite" "$budget_ticks" "$BUDGET_STEPS" \
+          "$(awk -v s="$budget_ticks" -v b="$BUDGET_STEPS" 'BEGIN { printf "%.0f", 100 * s / b }')"
         budget_wall="$(awk -v a="$budget_began" -v b="$budget_ended" 'BEGIN { printf "%.3f", b - a }')"
         # Only the samples go in the note, "none" where none was timed, and "no percent" where no
         # share can be worked out: tools/gate-cost-rows.py reads both as a fault and fails that run.
@@ -1222,10 +1199,18 @@ print("%.0f" % (100 * (wall / statistics.median(ys)) / (budget / mac)) if ys and
           printf '          note: %s\n' "$budget_note" > "$T/budget-note.txt"
           budget_read="$(python3 -B "$MODS_REPO/tools/gate-cost-rows.py" shares "$T/budget-note.txt" 2>&1)"
           case "$budget_read" in
-            "budget-test-pr-review"$'\t'[0-9]*$'\t'within$'\t'yardstick | "budget-test-pr-review"$'\t'[0-9]*$'\t'past$'\t'yardstick) budget_read=ok ;;
+            "$BUDGET_ROW"$'\t'[0-9]*$'\t'within$'\t'yardstick | "$BUDGET_ROW"$'\t'[0-9]*$'\t'past$'\t'yardstick) budget_read=ok ;;
             *) budget_read="the reader gave '${budget_read:0:300}'" ;;
           esac
           check "tools/gate-cost-rows.py reads the budget note as a row held to the budget (#4370)" "$budget_read"
+          if ! budget_retired="$(python3 -B "$MODS_REPO/tools/gate-cost-rows.py" retired 2>&1)"; then
+            budget_read="the list could not be read: ${budget_retired:0:300}"
+          elif grep -qxF "$BUDGET_ROW" <<< "$budget_retired"; then
+            budget_read="$BUDGET_ROW is on it"
+          else
+            budget_read=ok
+          fi
+          check "the budget row the suite prints is not on the list of retired rows (#5663)" "$budget_read"
           # The row is the seconds over the median yardstick sample timed beside them, held to the
           # budget over the MacBook's sample (#4991), so a runner's speed moves both alike. Worked
           # out here from the note's own figures and held against what the reader gave.
@@ -1242,10 +1227,10 @@ if int(m.group(3)) != 8 or len(ys) != 8:
 # The reader prints the reading and the limit to three places and divides those, so this does too.
 units, limit = "%.3f" % (float(m.group(1)) / statistics.median(ys)), "%.3f" % (float(m.group(2)) / float(m.group(5)))
 # A share read against a yardstick is marked as such (#4991), as the reader marks it.
-print("budget-test-pr-review\t%.3f\twithin\tyardstick" % (float(units) / float(limit)))
-' "$budget_note" 2>&1)"
+print("%s\t%.3f\twithin\tyardstick" % (sys.argv[2], float(units) / float(limit)))
+' "$budget_note" "$BUDGET_ROW" 2>&1)"
           case "$budget_want" in
-            "budget-test-pr-review"$'\t'*) [ "$budget_read" = "$budget_want" ] && budget_read=ok || budget_read="the reader gave '${budget_read:0:200}' where the note's figures give '$budget_want'" ;;
+            "$BUDGET_ROW"$'\t'*) [ "$budget_read" = "$budget_want" ] && budget_read=ok || budget_read="the reader gave '${budget_read:0:200}' where the note's figures give '$budget_want'" ;;
             *) budget_read="$budget_want" ;;
           esac
           check "the budget row is the judgement's seconds over the median of 8 yardstick samples timed beside it, held to the budget at the MacBook's sample (#4991)" "$budget_read"

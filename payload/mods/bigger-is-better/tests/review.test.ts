@@ -444,6 +444,12 @@ test('the weekly line counts errors, questions unanswered for over a day, merges
   )
 })
 
+test('#5606: where errors were read out of a file a rotation moved aside, the weekly line says that is where they may be', () => {
+  const lines = [rec('error', NOW - DAY, 's1', { doing: 'write its loaded line', error: 'No space left on device' })]
+  const errors: Source = { state: 'read', texts: [`${lines.join('\n')}\n`], hasMovedAside: true }
+  expect(weeklyLine({ ...CLEAN, errors }, NOW)).toBe(`${HEAD}1 error of its own, kept in ~/.claude-bigger-is-better/errors.jsonl or, once that file was moved aside, in ~/.claude-bigger-is-better/rotated.${TAIL}`)
+})
+
 test('each cause speaks by itself, and an error older than the week does not', () => {
   const errors = (at: number) => read([rec('error', at, 's1', { doing: 'write its loaded line', error: 'No space left on device' })])
   expect(weeklyLine({ ...CLEAN, errors: errors(NOW - DAY) }, NOW)).toBe(`${HEAD}1 error of its own, kept in ~/.claude-bigger-is-better/errors.jsonl.${TAIL}`)

@@ -76,11 +76,15 @@ has "the draft goes through /no-ai-tells first" "$reply" "/no-ai-tells"
 has "the draft is never sent" "$reply" "Nothing is sent"
 has "one draft per thread is allowed in one channel" "$reply" "one draft per thread"
 
-# ---- 4. a Slack list row gets its Status moved instead of a reply ----
 has "a list row gets no reply" "$reply" "gets no reply"
 has "the reason a list row cannot take a draft is recorded" "$reply" "channel_not_found"
 has "a list row's Status moves to In progress when its agent reports" "$reply" "In progress when its agent reports"
-has "a list row's Status moves to Done once approved follow ons finish" "$reply" "Done once every follow on Dan approved is finished"
+has "a list row's Status moves to Done once approved follow ons finish" "$reply" "Done only once every follow on Dan approved is finished"
+has "a list row stays at In progress while Dan's answer is open" "$reply" "In progress while Dan's answer to a proposed follow on is open"
+has "a list row with no follow on moves to Done with no question" "$reply" "Done with no question once the item is finished (its answer is in for a \`check\` or \`investigate\`, its change is live for a \`build\`) and no follow on is proposed"
+has "whoever moves a list row's date tells Dan and pins the reminder card" "$reply" "tells Dan the new date and pins the reminder card as step 8 of the \`check-later\` skill says"
+has "a list row that needs another look keeps its record id and gets a new date" "$reply" "A row that needs another look, or is parked until a later date, keeps its record id and gets a new Start Date, Status Waiting and Reminder Saved unticked"
+has "a picker about a list row is only for a change Dan must approve" "$reply" "A picker is asked only when the answer proposes a change Dan must approve"
 has "a list row's Status moves to Waiting when parked" "$reply" "Waiting when it is parked until a later date or event"
 has "the Status is moved with the list record tool" "$reply" "slack_update_list_record"
 

@@ -1,42 +1,15 @@
-"""Each session's notes folder, where a restart of the Mac cannot clear it (claude-config#2490).
-
-A session's scratchpad is /private/tmp/claude-<uid>/<project>/<session>/scratchpad, and macOS empties
-/private/tmp on restart. On 2026-11-09 a restart of the work MacBook took a session's handoff.md (the
-note it re-reads after a compaction or a crash), a guide it had built, and a background agent's
-working tree with an uncommitted fix. Everything in git survived.
-
-So the handoff note, and the working folder of every agent a session dispatches, live in
-
-    $CLAUDE_HOME/state/session-notes/<project>/<session>/
-
-- ~/.claude/state is this Mac's own: claude-sync carries only the payload's folders (hooks, skills,
-  mods and the rest) and the top level rule files, never state/, so a note naming work repositories
-  never reaches the public repository. ~/.claude/projects was the other candidate and is not synced
-  either, but Claude Code owns its layout and deletes what is in it after cleanupPeriodDays (30 days
-  on this Mac, measured 2026-11-09: the oldest transcript left was 31 days old).
-- <project> is the folder name Claude Code itself keys the session by, read from the transcript's
-  own folder (~/.claude/projects/<project>/<session>.jsonl), so it is the same key the scratchpad
-  carries, and the same from a worktree, whose cwd is a different path. With no transcript path the
-  cwd is folded the way Claude Code folds it, every character that is not a letter or a digit to -.
-
-This one module decides the folder. session-notes-folder.sh tells each session its folder at start,
-and context_size.py names the handoff note's path at the context line. The status bar's compact tool
-checks a note's path in TypeScript, which cannot import this, so it spells the root too, and
-test-session-notes.sh holds the two spellings together.
-
-Switching over: a session that wrote handoff.md in its scratchpad before this shipped has it copied
-into the notes folder once, the first time the folder is ensured, and never over a note already
-there. The scratchpad copy is left alone (L5).
-"""
-
 import json
+import mmap
 import os
 import re
 import shutil
+import stat
 import sys
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 KEY = re.compile(r"^[A-Za-z0-9._-]+$")
+SESSION_ID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+SCRATCHPAD_KEY = b'"scratchpadDirectory":"'
 ISSUE = "claude-config#2490"
 
 
@@ -45,7 +18,6 @@ def claude_home():
 
 
 def tmp_root():
-    # Where Claude Code keeps per user temp folders; moved only by tests.
     return os.environ.get("SESSION_NOTES_TMP") or "/private/tmp"
 
 
@@ -75,7 +47,50 @@ def notes_dir(d, home=None):
     return os.path.join(home or claude_home(), "state", "session-notes", key, session)
 
 
-def scratchpad_of(d):
+def scratchpad_in_row(line, session):
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(row, dict) or row.get("type") != "attachment" or row.get("sessionId") != session:
+        return None
+    attachment = row.get("attachment")
+    if not isinstance(attachment, dict) or attachment.get("type") != "environment":
+        return None
+    snapshot = attachment.get("snapshot")
+    folder = snapshot.get("scratchpadDirectory") if isinstance(snapshot, dict) else None
+    return folder if isinstance(folder, str) and folder else None
+
+
+def named_scratchpads(d):
+    session = d.get("session_id")
+    transcript = d.get("transcript_path")
+    if not is_name(session) or not isinstance(transcript, str):
+        return []
+    if os.path.basename(transcript) != session + ".jsonl":
+        return []
+    folders = []
+    try:
+        with open(transcript, "rb") as f:
+            if not os.fstat(f.fileno()).st_size:
+                return []
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as rows:
+                end = len(rows)
+                while True:
+                    at = rows.rfind(SCRATCHPAD_KEY, 0, end)
+                    if at < 0:
+                        return folders
+                    start = rows.rfind(b"\n", 0, at) + 1
+                    stop = rows.find(b"\n", at)
+                    folder = scratchpad_in_row(rows[start:stop if stop >= 0 else len(rows)], session)
+                    if folder and folder not in folders:
+                        folders.append(folder)
+                    end = start
+    except FileNotFoundError:
+        return []
+
+
+def built_scratchpad(d):
     session = d.get("session_id")
     key = project_key(d)
     if not is_name(session) or not key:
@@ -83,12 +98,71 @@ def scratchpad_of(d):
     return os.path.join(tmp_root(), "claude-%d" % os.getuid(), key, session, "scratchpad")
 
 
-def ensure(d, home=None):
-    """Make the folder and carry a scratchpad handoff note into it once.
+def folder_fault(folder, session):
+    mine = "claude-%d" % os.getuid()
+    root = os.path.realpath(tmp_root())
+    rel = None
+    for base in (tmp_root(), root):
+        top = os.path.join(base, mine) + os.sep
+        if folder.startswith(top) and os.path.normpath(folder) == folder:
+            rel = folder[len(top):]
+            break
+    if rel is None:
+        return "outside Claude Code's temp folder"
+    if any(SESSION_ID.match(part) and part != session for part in rel.split(os.sep)):
+        return "named for another session"
+    if os.path.realpath(folder) != os.path.join(root, mine, rel):
+        return "reached through a link"
+    st = os.lstat(folder)
+    if not stat.S_ISDIR(st.st_mode):
+        return "not a folder"
+    if st.st_uid != os.getuid():
+        return "not this user's"
+    return None
 
-    Returns {"dir", "note", "had_note", "carried", "error"}: carried is the scratchpad note's path
-    when it was copied, error says why the folder could not be made (None when it was).
-    """
+
+def note_fault(note):
+    st = os.lstat(note)
+    if stat.S_ISLNK(st.st_mode):
+        return "a link"
+    if not stat.S_ISREG(st.st_mode):
+        return "not a regular file"
+    if st.st_uid != os.getuid():
+        return "not this user's"
+    return None
+
+
+def scratchpad_note(d):
+    try:
+        folders = named_scratchpads(d)
+    except (OSError, ValueError) as err:
+        return None, ("the session's transcript could not be read (%s), so a handoff.md in its "
+                      "scratchpad was not looked for" % (getattr(err, "strerror", None) or err))
+    if not folders:
+        built = built_scratchpad(d)
+        folders = [built] if built else []
+    refused = None
+    for folder in folders:
+        note = os.path.join(folder, "handoff.md")
+        try:
+            os.lstat(note)
+            why = folder_fault(folder, d.get("session_id"))
+            if why:
+                why = "the scratchpad %s is %s, so the handoff.md there was not copied in" % (folder, why)
+            else:
+                why = note_fault(note)
+                if not why:
+                    return note, refused
+                why = "%s is %s, so it was not copied in" % (note, why)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as err:
+            why = "%s could not be read (%s), so it was not copied in" % (note, err.strerror or err)
+        refused = refused or why
+    return None, refused
+
+
+def ensure(d, home=None):
     out = {"dir": notes_dir(d, home), "note": None, "had_note": False, "carried": None, "error": None}
     if out["dir"] is None:
         out["error"] = "the payload names no session id and project this folder could be keyed by"
@@ -100,11 +174,10 @@ def ensure(d, home=None):
         out["error"] = err.strerror or str(err)
         return out
     out["had_note"] = os.path.isfile(out["note"])
-    old = scratchpad_of(d)
-    old_note = os.path.join(old, "handoff.md") if old else None
-    if not out["had_note"] and old_note and os.path.isfile(old_note):
-        # Copied beside it, then linked into place: a link never replaces a file, so of two runs at
-        # once only one lands, and a note written meanwhile is never overwritten.
+    old_note = None
+    if not out["had_note"]:
+        old_note, out["error"] = scratchpad_note(d)
+    if old_note:
         tmp = "%s.%d.tmp" % (out["note"], os.getpid())
         try:
             shutil.copy2(old_note, tmp)
@@ -113,7 +186,9 @@ def ensure(d, home=None):
         except FileExistsError:
             pass
         except OSError as err:
-            out["error"] = "the scratchpad's handoff.md could not be copied in (%s)" % (err.strerror or err)
+            failed = ("the scratchpad's handoff.md could not be copied in (%s), so it is still only "
+                      "in the scratchpad" % (err.strerror or err))
+            out["error"] = "%s, and %s" % (out["error"], failed) if out["error"] else failed
         finally:
             try:
                 os.unlink(tmp)
@@ -149,8 +224,10 @@ def start_notice(d):
                      "where that left off.")
     system = ""
     if r["error"]:
-        parts.append("But %s, so it is still only in the scratchpad." % r["error"])
+        parts.append("But %s." % r["error"])
         system = "Session notes: %s (%s)." % (r["error"], ISSUE)
+        if r["carried"]:
+            system += " An older note, %s, was copied in." % r["carried"]
     return " ".join(parts), system
 
 
