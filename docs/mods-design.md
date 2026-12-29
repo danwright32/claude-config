@@ -5545,10 +5545,11 @@ and how that code would behave everywhere again. What was decided at build:
   (`Targets.asked`),
   and the save question, the run question (#3811), the note under Dan's permanent words, the
   refusal while he sleeps and the refusal of an early question (#3293) all read that one answer.
-- **A command the reader could not read is still asked about.** Nothing says it is a save, and the
-  question about it is the only thing that stops a removal of lasting memory inside it, which the
+- **A command the reader could not read is still refused.** Nothing says it is a save, and the
+  refusal of it is the only thing that stops a removal of lasting memory inside it, which the
   removal's own question never sees (#3021, #3493). Letting it through would have switched off part
-  of the removal question, which he did not ask for.
+  of the removal question, which he did not ask for. Since #5959 its first refusal carries no
+  question (the last point of this list).
 - **A removal is asked about as before, and a subagent's save is refused as before.** Neither is the
   question he named. The refusal a subagent gets no longer says Dan will be asked, since the main
   session now saves unasked. A command that removes lasting memory and also saves to one of the four
@@ -5558,30 +5559,59 @@ and how that code would behave everywhere again. What was decided at build:
   the world: Claude Code's environment with `ASK_BEFORE_SAVING_EVERYWHERE` set to `1` asks about
   every place again. A test written with `asking` (`tests/asking.ts`) runs in that world, and one
   written with `test` runs the mod as it ships. Nothing on either Mac sets the variable.
-- **The memory section says only where a lesson is approved.** The sentence added for #3293, telling
-  every session to send a save and then ask, is not added any more (rules.ts `memoryNote`).
-- **A program's own code is still asked about** (Dan, 2026-12-03, in a picker: "Keep asking on
+- **The memory section says where a lesson is approved, and to save with Edit or Write.** The
+  sentence added for #3293, telling every session to send a save and then ask, is not added any
+  more (rules.ts `memoryNote`). Since #5959 one sentence is added in its place: save lasting memory
+  with Edit or Write, never with a script or a program.
+- **A program's own code is still refused** (Dan, 2026-12-03, in a picker: "Keep asking on
   program code (Recommended)"). A deletion a program does in its own code (`python3 -c "import os;
   os.remove('CLAUDE.md')"`) was only ever caught as a save, so with the question off it ran
   unasked. Where a program the reader read (inline or on standard input, any interpreter it knows)
-  names one of the four places and the reader cannot name every file it writes, the question is
-  asked as before. Where the reader does name every file it writes (`targets`, #830:
+  names one of the four places and the reader cannot name every file it writes, the program is
+  refused as before. Where the reader does name every file it writes (`targets`, #830:
   `open('CLAUDE.md','a').write(...)`), the program is a save it can read and is not asked about:
   mod-kit gives `targets` only when every write in the text is named, and a program that also
   removes, renames or truncates a file is given none (measured: a write beside an `os.remove` is
-  read as a guess and asked about). A program that only reads the file is no write at all.
+  read as a guess and refused). A program that only reads the file is no write at all.
 - **So is every other command where the reader cannot name every file it writes.** Three more
   routes were measured asked about before #4336 and unasked after it: a patch that deletes the
   file (`git apply`, `patch`), a name handed over by `xargs` (`echo CLAUDE.md | xargs rm`), and a
   script file handed the file (`python3 tidy.py CLAUDE.md`, the run question of #3811). He asked
   for the save question to go, not for a deletion of lasting memory to run unasked, so the
-  orchestrating session took the conservative reading of his pick and each is asked about again,
+  orchestrating session took the conservative reading of his pick and each is refused again,
   with a target the words cannot name beside a mention of the file (#743). One flag in
   `lastingTargets`, `unnamed`, is set by every such write that names lasting memory, whether or
   not a plain write beside it names the same file. What stays unasked is a save the reader can
   name: a Write, an Edit, a redirect, `tee`, `cp`, `sed -i`, a variable the command set, a `cd`,
   and a program read as only writing the files it names. None of the mod's existing tests of a
   plain save was asked about by the flag: the two tests it changed were a patch and a script file.
+- **A command whose words do not name the file it writes is sent to Edit or Write before Dan is
+  asked** (#5959; Dan, 2026-12-29: "I'm still getting a lot of pickers"). Each such refusal had
+  become a picker he answered yes to, for a save an Edit or a Write makes unasked. The command is
+  refused exactly as before, and only what its refusal says comes next has changed. This is the
+  refusal that says "its words do not name the file it writes" (`Targets.guessed`): a program's
+  own code, a command the reader could not read, a name handed to `xargs`, a patch given inline,
+  and a target the words cannot name beside a mention of the file. The rule, in `register.ts`
+  (`sentToEditFirst`) and `rules.ts`:
+  - The first refusal says to make the save with Edit or Write on the file it changes, and what a
+    command that is no save should do. It carries no question and no id to ask one under.
+  - The mod's own picker for the command is refused until the mod has seen the main session send
+    an Edit or a Write to lasting memory after that refusal (`editTried` on the waiting entry).
+    Any lasting memory file counts, since the mod's guess at the file is unreliable for exactly
+    these commands, and the try counts whatever becomes of it, so a save is never left with no
+    way forward (L665). A refusal says "seen", never "sent": an Edit another guard refuses first
+    never reaches this mod.
+  - After a try, the same command sent again gets the question in the words it had before, and a
+    For good lets it run once. A For good that lapses unused says so and sends the session back
+    to Edit or Write.
+  - After a Not at all or a Just this session, the same command sent again is told what he
+    answered (`declined`), and is neither asked about again nor sent to Edit or Write.
+  - Asked at once, as before: a command that mentions a `LESSONS.md` (an Edit of one is itself
+    asked about), a run, a removal, a patch file whose names the reader reads, a write beside a
+    script, and every save where `ASK_BEFORE_SAVING_EVERYWHERE` is set.
+  - While Dan is asleep the first refusal is the same and nothing is noted for his morning, since
+    nothing waits on him. A subagent's command is refused as before, in words that promise no
+    question.
 
 **Asked in Claude Code's own dialog, in plain words, and never for a subagent** (#777, Dan,
 2026-10-05: "I thought standing rule questions were going to be claude pickers, not the mod

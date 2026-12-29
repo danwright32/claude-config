@@ -6009,8 +6009,9 @@ test('#4336: beside it, a Write, an Edit, a plain shell write, a program the rea
 })
 
 // Any other command that names one of the four places where the reader cannot name every file it
-// writes is asked about too: each of these could delete the file, and before the question was
-// switched off it was the question that stopped them.
+// writes is refused too: each of these could delete the file, and before the question was
+// switched off it was the question that stopped them. A script file handed the file is asked about
+// as a run; the others are sent to Edit or Write first (#5959).
 const deletingPatch = (path: string) => `patch -p0 <<'EOF'\n--- ${path}\n+++ /dev/null\n@@ -1 +0,0 @@\n-# Rules\nEOF`
 for (const [place, path] of FOUR_PLACES)
   test(`#4336: a patch that deletes ${place} and its name handed to rm by xargs are each still refused, and a script file handed it is asked about again`, withKit, async ($, on) => {

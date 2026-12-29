@@ -73,18 +73,20 @@ export const lastingMemory = async (abs: string, home: string, inCheckout: InChe
 // Code's environment sets ASK_BEFORE_SAVING_EVERYWHERE (the name ASK_EVERYWHERE holds) to 1
 // (`everywhere` below). Nothing on either Mac sets it: it is how the tests of that code still run
 // it, and the one setting that asks again.
-// One kind of call that names another place is still asked about: one where the write reader
+// One kind of call that names another place is still refused: one where the write reader
 // cannot name every file the command writes (`unnamed`). Nothing says such a call is a save, and
-// the question is the only thing that stops a removal of lasting memory inside it, which the
+// the refusal is the only thing that stops a removal of lasting memory inside it, which the
 // removal's own question never sees. That is a command the reader could not read, a program whose
 // own code names the file (one that deletes, renames or empties it reads the same as one that
 // writes it), a patch, a name handed over by xargs, a file handed to a script file, and a target
-// the words cannot name beside a mention of the file. A save the reader can name is not asked
-// about: a Write, an Edit, a shell write to a path the words name, and a program the reader reads
-// as only writing the files it names.
+// the words cannot name beside a mention of the file. Dan is asked about it at once, except where
+// its words do not name the file it writes (`guessed`): since #5959 that one is sent to Edit or
+// Write first, and asked about only once one of those has been seen. A save the reader can name
+// is not refused: a Write, an Edit, a shell write to a path the words name, and a program the
+// reader reads as only writing the files it names.
 export const ASK_EVERYWHERE = 'ASK_BEFORE_SAVING_EVERYWHERE'
 export const namesLessons = (files: readonly string[]): boolean => files.some(f => f.split('/').pop() === 'LESSONS.md')
-/** Whether a call naming these files as lasting memory, each as a refusal names it, is asked about at all. */
+/** Whether a call naming these files as lasting memory, each as a refusal names it, is refused for Dan to decide, at once or after an Edit or a Write (#5959). */
 export const askedAbout = ({ files, unnamed = false }: { files: readonly string[]; unnamed?: boolean }, everywhere: boolean): boolean =>
   files.length > 0 && (everywhere || unnamed || namesLessons(files))
 
@@ -805,7 +807,8 @@ export const askedBeforeSave =
   `A question that is not about saving to memory offers neither ${FOR_GOOD} nor ${THIS_SESSION}.`
 // What the memory section carries (memoryNote): where a lesson entry is approved, and, only while
 // a save to the other places is asked about, to send that save before asking (#3293). With the
-// question switched off (#4336) no session is told to send a save and then ask.
+// question switched off (#4336) no session is told to send a save and then ask: it is told to save
+// with Edit or Write and never with a script (#5959).
 export const lessonNote = `A lesson entry in LESSONS.md is approved only through the durable lesson check's picker, sent every time: Dan's standing answer approves it there with no question, or he is asked.`
 export const sendFirstNote =
   `${lessonNote} ` +

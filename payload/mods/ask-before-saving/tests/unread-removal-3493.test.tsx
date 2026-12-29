@@ -148,7 +148,7 @@ const refusalOf = async ($: unknown, command: string) => {
   const r = (await ($ as { tool: { call: (e: never) => Promise<unknown> } }).tool.call({ tool_use_id: `t${++calls}`, tool: 'Bash', command } as never)) as Result
   return r.deny !== undefined || r.isError ? reasonOf(r as never, 'ask-before-saving') : ''
 }
-// What the refusal is: the removal question, the save question, or something else, cut short.
+// What the refusal is: the removal question, the save refusal, or something else, cut short.
 const kindOf = (why: string) =>
   why.startsWith(NOT_DELETED) && why.includes(SHOWN) && why.includes(ASKS) ? 'asked as a removal' : why.startsWith(NOT_SAVED) && why.includes(EDIT_FIRST) && !why.includes(ASKS) ? 'refused as a save' : why.slice(0, 160)
 

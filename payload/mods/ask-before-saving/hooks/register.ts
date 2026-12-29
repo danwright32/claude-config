@@ -155,8 +155,10 @@ import {
 // `askedAbout`): a save to the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md goes through
 // unasked, and what follows describes what a save naming a lessons file, or a command that names
 // lasting memory where the reader cannot name every file it writes (a program's own code, a patch,
-// xargs, a script file handed the file, a command it could not read), still meets. A subagent's
-// save, a removal and a lesson entry are judged as they were.
+// xargs, a script file handed the file, a command it could not read), still meets. Since #5959 a
+// command whose words do not name the file it writes is refused with Edit or Write as the next
+// step, and that question is asked only once one of those has been seen. A subagent's save, a
+// removal and a lesson entry are judged as they were.
 //
 // Claude Code's own question dialog asks (#777, after #744 decided it for every question): the write
 // is refused with an instruction to Claude to ask Dan with AskUserQuestion, naming the file and the
@@ -362,8 +364,8 @@ const patchHeredocsCut = async ($: EngineInterface, command: string, text: strin
 
 // A python program with the lasting memory its sentences name taken out (#940), where it holds text
 // read by mod-kit's one scanner (#1171). A mod-kit that cannot say (one loaded before it had the
-// member, which a reload can leave, standing rule 5) leaves the program whole, so every memory file
-// it names is asked about, the side that writes nothing unasked; said once in the transcript.
+// member, which a reload can leave, standing rule 5) leaves the program whole, so a program that
+// names a memory file is refused, the side that writes nothing unasked; said once in the transcript.
 let toldNoScanner = false
 const withoutText = async ($: EngineInterface, code: string): Promise<string> => {
   try {
@@ -371,7 +373,7 @@ const withoutText = async ($: EngineInterface, code: string): Promise<string> =>
   } catch (err) {
     if (!toldNoScanner) {
       toldNoScanner = true
-      $.ui.log(`Ask before saving could not ask mod-kit where a python program holds text (${message(err)}), so it read each program whole and asks about every memory file one names. A new session loads mod-kit again.`)
+      $.ui.log(`Ask before saving could not ask mod-kit where a python program holds text (${message(err)}), so it read each program whole and refuses every one that names a memory file. A new session loads mod-kit again.`)
     }
     return code
   }
@@ -415,7 +417,7 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
   const out = await lastingFiles(w, home, inCheckout, command, isSet, { text, guessed, handed, unknown, ran })
   // Whether the reader could not name every file the command writes to lasting memory (#4336,
   // rules.ts `askedAbout`): what such a write does to the file cannot be read, a removal included,
-  // so the call is asked about wherever the file is. Set by each write below that names lasting
+  // so the call is refused wherever the file is. Set by each write below that names lasting
   // memory, whether or not a plain write beside it names the same file.
   let unnamed = ran.length > 0
   for (const u of w.unnamed) {
@@ -1490,8 +1492,8 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
     return { decision: 'deny', reason: mine.lapsed ? `${lapsedNote(mine.lapsed)} ${ask}` : ask }
   }
   // The question before a save is switched off (#4336): only a save that names a lessons file, or
-  // a command where the reader cannot name every file it writes, is asked about, and any other goes
-  // on to the checks beneath. Nothing below is reached for it.
+  // a command where the reader cannot name every file it writes, is refused below, and any other
+  // goes on to the checks beneath. Nothing below is reached for it.
   if (!targets.asked) return next(e)
   // What the call does to the entries of the lessons file. One that adds or changes an entry is
   // covered by Dan's answer in the lesson picker or by nothing (independent review of #3320): a For
