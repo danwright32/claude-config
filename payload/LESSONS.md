@@ -3368,6 +3368,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L955. When a write goes ahead without a value because the read for it failed, record the gap where a later run will fill it: a log line repairs nothing, and the blank reads as never given.** (slate#6834, 2026-12-29)
+  NO CHECK: no scan can tell a value left blank by a failed read from one never given
+  SHORT: If a write proceeds without a value because its read failed, queue the gap for a later run to fill: a log line repairs nothing.
 - **L1048. A step that records an outcome by reading state once, when the command that asked for it returns, records nothing once that command only queues the work, so read until the outcome is final or a deadline passes, and alarm when every reading says not yet.** (claude-config#5847, 2026-12-27)
   NO CHECK: whether a read comes before a queued outcome settles depends on the route that calls it, which no scan can see
   SHORT: Read an outcome until it is final, not once when the requesting command returns: a command that only queues the work leaves every reading at not yet.
