@@ -639,7 +639,7 @@ export const register: Register = on => {
     if (!isDisconnectByHand(e)) return result
     try {
       const now = await $.clock.now()
-      await update($, cur => (cur ? { ...cur, offByHandAt: now } : undefined))
+      await update($, cur => (cur ? { ...cur, offByHandAt: now, gap: null, byName: null, opened: null } : undefined))
     } catch (err) {
       $.ui.log(`${WHO} couldn't note that you disconnected this session from the Claude app (${errText(err)}), so it may connect it again.`)
     }

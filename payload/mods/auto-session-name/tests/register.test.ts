@@ -2455,3 +2455,19 @@ test('an entry Claude Code opens and loses between two looks starts the wait aga
   expect(w.menus).toBe(0)
   expect(w.connects).toEqual(['First name'])
 })
+
+test('a connection made by hand after a disconnect by hand is not taken for the one connected by name (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (w.connects.length < 1) await oneLook(w)
+  await disconnects($, w)
+  const before = w.renames.length
+  opens(w, 'by-hand')
+  await looks(w)
+  expect(w.renames.length).toBe(before + 1)
+  drops(w)
+  await looks(w)
+  expect(w.connects.length).toBe(2)
+})
