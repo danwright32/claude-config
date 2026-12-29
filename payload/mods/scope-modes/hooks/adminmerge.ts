@@ -10,17 +10,26 @@ export type LinkRepo = (link: string) => Promise<string | null>
 /** What running a program answered, as register.ts's `run` gives it. */
 export type Ran = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: boolean }
 
-/** GitHub read as `gh api <endpoint>`, through `run`; a failure, a cut answer or one not JSON is why. */
-export const ghApiOf = (run: (argv: string[]) => Promise<Ran>): GhJson => async endpoint => {
-  const r = await run(['gh', 'api', endpoint])
+const answerOf = (r: Ran, read: (stdout: string) => unknown): { json: unknown } | { why: string } => {
   if (r.exitCode !== 0) return { why: r.stderr.trim().split('\n').pop() || `gh api exited ${r.exitCode}` }
   if (r.isStdoutTruncated) return { why: 'its answer was cut short' }
   try {
-    return { json: JSON.parse(r.stdout) as unknown }
+    return { json: read(r.stdout) }
   } catch {
     return { why: 'its answer was not JSON' }
   }
 }
+
+export const ghApiOf = (run: (argv: string[]) => Promise<Ran>): GhJson => async endpoint =>
+  answerOf(await run(['gh', 'api', endpoint]), stdout => JSON.parse(stdout) as unknown)
+
+export type CheckRunPages = (repo: string, sha: string) => Promise<{ json: unknown } | { why: string }>
+
+export const EACH_RUN_PAGE = 'try {total_count, check_runs: [.check_runs[] | {name, status, conclusion}]} catch {}'
+
+export const checkRunPagesOf = (run: (argv: string[]) => Promise<Ran>): CheckRunPages => async (repo, sha) =>
+  answerOf(await run(['gh', 'api', '--paginate', '--jq', EACH_RUN_PAGE, `repos/${repo}/commits/${sha}/check-runs?per_page=100`]), stdout =>
+    stdout.split('\n').filter(Boolean).map(line => JSON.parse(line) as unknown))
 
 const SHA = /^[0-9a-f]{40}$/i
 export const NUMBER = /^[1-9]\d{0,9}$/
@@ -134,20 +143,23 @@ const runPage = (json: unknown): { total: number; reports: Report[] } | null => 
 }
 
 const RUNS_A_PAGE = 100
-const RUN_PAGES = 10
+export const RUN_PAGES = 10
 type Asked = { json: unknown } | { refuse: string }
-const runReports = async (first: string, ask: (endpoint: string) => Promise<Asked>): Promise<Report[] | { short: true } | { refuse: string } | null> => {
+const runReports = async (firstPage: unknown, listAll: () => Promise<Asked>): Promise<Report[] | { short: true } | { refuse: string } | null> => {
+  const first = runPage(firstPage)
+  if (!first) return null
+  if (first.reports.length >= first.total) return first.reports
+  if (first.reports.length < RUNS_A_PAGE || first.total > RUN_PAGES * RUNS_A_PAGE) return { short: true }
+  const listed = await listAll()
+  if ('refuse' in listed) return listed
+  if (!Array.isArray(listed.json)) return null
   const out: Report[] = []
-  let total: number | undefined
-  for (let page = 1; page <= RUN_PAGES; page++) {
-    const answer = await ask(page === 1 ? first : `${first}&page=${page}`)
-    if ('refuse' in answer) return answer
-    const read = runPage(answer.json)
+  for (const page of listed.json) {
+    const read = runPage(page)
     if (!read) return null
-    if (total !== undefined && read.total !== total) return { short: true }
-    total = read.total
+    if (read.total !== first.total) return { short: true }
     out.push(...read.reports)
-    if (out.length >= total) return out
+    if (out.length >= first.total) return out
     if (read.reports.length < RUNS_A_PAGE) return { short: true }
   }
   return { short: true }
@@ -175,7 +187,7 @@ export const adminMergeNightRefusal = (night: unknown, repo: string): string | u
   return undefined
 }
 
-export const judgeAdminMerge = async (night: unknown, g: ModKitGh, repo: string, api: GhJson, linkRepo: LinkRepo): Promise<string | undefined> => {
+export const judgeAdminMerge = async (night: unknown, g: ModKitGh, repo: string, api: GhJson, checkRunPages: CheckRunPages, linkRepo: LinkRepo): Promise<string | undefined> => {
   const byLists = adminMergeNightRefusal(night, repo)
   if (byLists !== undefined) return byLists
 
@@ -189,10 +201,8 @@ export const judgeAdminMerge = async (night: unknown, g: ModKitGh, repo: string,
   }
 
   const pr = `admin merge PR #${p.pr} in ${repo}`
-  const ask = async (endpoint: string): Promise<{ json: unknown } | { refuse: string }> => {
-    const a = await api(endpoint)
-    return 'why' in a ? { refuse: `${pr}, which GitHub could not be asked about (${a.why})` } : a
-  }
+  const orRefuse = (a: { json: unknown } | { why: string }): Asked => ('why' in a ? { refuse: `${pr}, which GitHub could not be asked about (${a.why})` } : a)
+  const ask = async (endpoint: string): Promise<Asked> => orRefuse(await api(endpoint))
 
   const head = await ask(prEndpoint(repo, p.pr))
   if ('refuse' in head) return head.refuse
@@ -216,7 +226,9 @@ export const judgeAdminMerge = async (night: unknown, g: ModKitGh, repo: string,
   const required = [...new Set([...fromRules, ...fromProtection])]
   if (!required.length) return `${pr}, whose base branch ${base} requires no check, so there is nothing to hold an admin merge to`
 
-  const r = await runReports(runsAt, ask)
+  const runs = await ask(runsAt)
+  if ('refuse' in runs) return runs.refuse
+  const r = await runReports(runs.json, async () => orRefuse(await checkRunPages(repo, p.sha)))
   if (r && 'refuse' in r) return r.refuse
   const statuses = await ask(statusAt)
   if ('refuse' in statuses) return statuses.refuse

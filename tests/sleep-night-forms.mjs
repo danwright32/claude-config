@@ -107,9 +107,9 @@ const MOVES = 'moves'
 const words = text => text.trim().split(/\s+/)
 const CLASSES = new Map([
   ...words(`annotate archive blame bugreport cat-file check-attr check-ignore check-mailmap check-ref-format cherry column count-objects describe
-    diagnose diff diff-files diff-index diff-pairs diff-tree fast-export fmt-merge-msg for-each-ref format-patch fsck fsck-objects get-tar-commit-id grep
+    diagnose diff diff-files diff-index diff-pairs diff-tree fast-export fmt-merge-msg for-each-ref format-patch format-rev fsck fsck-objects get-tar-commit-id grep
     help interpret-trailers last-modified log ls-files ls-remote ls-tree mailinfo mailsplit merge-base merge-tree name-rev patch-id pickaxe
-    range-diff repo request-pull rev-list rev-parse shortlog show show-branch show-index show-ref status stripspace var verify-commit
+    range-diff repo request-pull rev-list rev-parse shortlog show show-branch show-index show-ref status stripspace url-parse var verify-commit
     verify-pack verify-tag version whatchanged`).map(s => [s, READS]),
   ...words(`add apply backfill bundle checkout--worker checkout-index clean clone commit-graph commit-tree config credential credential-cache
     credential-cache--daemon credential-libsecret credential-netrc credential-osxkeychain credential-store fetch-pack gc hash-object

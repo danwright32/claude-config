@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { cutCall, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/hold.ts'
 import { cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { ghApiOf, judgeAdminMerge, prEndpoint } from './adminmerge.ts'
+import { checkRunPagesOf, ghApiOf, judgeAdminMerge, prEndpoint, RUN_PAGES } from './adminmerge.ts'
 import { commitFolders, commitsRead, mayBeOwnWork, mergedAtOf, mergesRun, newestOf, NO_WORK, type OwnWork, parsed, writtenOut } from './ownwork.ts'
 import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeployStore } from './deploynight.ts'
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
@@ -1664,7 +1664,7 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
   // asleep or cannot be read, which refuses) and GitHub's answers, all in adminmerge.ts.
   const adminMerge = async (g: ModKitGh, repo: string) => {
     const reading = await sleepNow($)
-    return judgeAdminMerge(reading.state === 'asleep' ? reading.record.repos : undefined, g, repo, ghApiOf(argv => run($, argv)), link => $.modkit.linkRepo({ link }))
+    return judgeAdminMerge(reading.state === 'asleep' ? reading.record.repos : undefined, g, repo, ghApiOf(argv => run($, argv)), checkRunPagesOf(argv => run($, argv, RUN_PAGES * RUN_MS)), link => $.modkit.linkRepo({ link }))
   }
   return overnightRefusal(
     { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}), read: text => readCommands($, text), adminMerge },
