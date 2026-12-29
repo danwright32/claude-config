@@ -901,6 +901,20 @@ plainest reading of the decisions above:
   closed session's jobs are judged as before. A group whose ownership `ps` cannot read is left
   running and named as not judged. A job listed by two records (the one a /clear closed and the
   next) is judged once.
+- **Whose process group a leftover is in (#5952).** Claude Code starts some background jobs in the
+  session's own process group (#5003), so several leftovers can share one group, and ending it would
+  end them all. Reproduced on 2026-12-29 with two throwaway jobs in one group: the stop meant for the
+  stuck one ended the healthy one beside it. So each job's record says whether its group is the
+  session's own (`inSessionGroup`), measured while the session runs, when the job is recorded or by a
+  later look where it could not be read then. Only a group recorded as not the session's is ended
+  whole. In any other, a record that does not say included, the leftover's own processes alone are
+  stopped: those in the group that `lsof` shows writing its output file, and their descendants there.
+  A process that only reads the file (a `tail -f`) is not the job's. The job is not judged, and Dan's
+  line says why, when those processes cannot be read, or when a Claude Code process still runs in the
+  group, since the session may then still be open. It counts as stopped only once each process
+  signaled is gone and nothing in the group writes its output, whatever `kill` answered: a poll
+  loop's `sleep` can end by itself between the read and the signal. A process the job started that
+  outlived its shell and writes elsewhere cannot be shown to be the job's, so it is left running.
 - **One session judges a leftover.** A session claims a leftover by making a folder for it under
   `~/.claude/state/job-watcher/claims` (only one session can make it) and removes it once the job
   is judged; a second session starting meanwhile leaves that job alone and says nothing of it. A

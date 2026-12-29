@@ -21577,7 +21577,12 @@ the job was recorded (#5003). The turn end is never refused. Leftovers are judge
 only once the Claude Code process that started them has gone (read from the job's process group,
 never from the registry), by one session at a time (a claim folder in
 `~/.claude/state/job-watcher/claims`), by
-Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A judge that
+Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A stop ends the
+whole process group only when the job's record says that group is not its session's own. In a group
+that is the session's, or that the record says nothing of, other leftovers may be running too, so
+only the processes there that write the job's output file, and their descendants, are stopped. Where
+those cannot be read, or a Claude Code process still runs in the group, the job is left running and
+the line says it was not judged and why (#5952). A judge that
 gives no verdict (refused, unanswered, or an answer that is no verdict) is said in the debug log by
 model and why, so a retired first judge is not silent (#2550). Each job
 records the background agent that started it, and its reminders and notices go to that agent while

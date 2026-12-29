@@ -174,6 +174,10 @@ type Job = {
   psFailsAfterStop?: boolean
   holderGroup?: number
   startedAtMs?: Record<number, number | 'unreadable'> | 'error'
+  writers?: number[]
+  readers?: number[]
+  accessUnread?: 'error' | 'noMode'
+  endedBeforeStop?: number
 }
 /** One agent of the session as $.agent.list() names it (#759). */
 type Agent = { id: string; description: string; type: string; status: string }
@@ -279,6 +283,9 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
   const byPath = (p: string | undefined) => list.findIndex((_, i) => outOf(`job${i + 1}`) === p)
   const groupOf = (i: number) => list[i]?.pgid ?? 501 + i
   const byGroup = (g: number) => list.findIndex((_, i) => groupOf(i) === g)
+  const inGroup = (g: number) => list.filter((_, i) => groupOf(i) === g)
+  const writersOf = (i: number) => list[i]?.writers ?? [groupOf(i)]
+  const endedPids = new Set<number>()
   on('process.run', async ($, e) => {
     const [cmd, ...args] = e.argv
     if (cmd === '__modkit' && (args[0] === 'hold' || args[0] === 'release')) {
@@ -337,6 +344,12 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       if (j?.missing) return res(1, '', `lsof: status error on ${args[args.length - 1]}: No such file or directory`)
       if (!j || j.holder === 'none' || j.gone) return res(1, '')
       if (j.holder === 'error') return res(1, '', 'lsof: status error on file: Operation not permitted')
+      if (args[0] === '-F') {
+        if (j.accessUnread === 'error') return res(1, '', 'lsof: status error on file: Operation not permitted')
+        const holds = (pid: number, mode: string) => (endedPids.has(pid) ? '' : `p${pid}\nf1\na${j.accessUnread === 'noMode' ? ' ' : mode}\n`)
+        const held = [...writersOf(i).map(pid => holds(pid, 'w')), ...(j.readers ?? []).map(pid => holds(pid, 'r'))].join('')
+        return held ? ok(held) : res(1, '')
+      }
       if (j.holderGroup !== undefined) return ok(`${j.holderGroup}\n`)
       return ok(`${j.alsoHeldBy !== undefined ? `${j.alsoHeldBy}\n` : ''}${groupOf(i)}\n`)
     }
@@ -365,13 +378,19 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       return ok('')
     }
     if (cmd === '/bin/sh' && args[1]?.includes('$PPID') && o.session) return ok(`${o.session.pid} ${o.session.group}\n`)
-    const groupLives = (j: Job | undefined, group: number) => j !== undefined && (!j.gone || group === o.session?.group)
+    const groupLives = (j: Job | undefined, group: number) => j !== undefined && (inGroup(group).some(x => !x.gone) || group === o.session?.group)
     if (cmd === 'ps' && args.includes('pid=,ppid=,comm=')) {
       const i = byGroup(Number(args[args.indexOf('-g') + 1]))
       const j = list[i]
       if (!j || !groupLives(j, groupOf(i))) return res(1, '')
       if (j.owner === 'error') return res(1, '', 'ps: Operation not permitted')
-      return ok(j.members ?? `${groupOf(i)} ${j.owner ?? 1} /bin/zsh\n${groupOf(i) + 1000} ${groupOf(i)} node\n`)
+      const members = inGroup(groupOf(i)).find(x => x.members !== undefined)?.members ?? `${groupOf(i)} ${j.owner ?? 1} /bin/zsh\n${groupOf(i) + 1000} ${groupOf(i)} node\n`
+      const rows = members.split('\n').filter(row => row.trim() && !endedPids.has(Number(row.trim().split(/\s+/)[0])))
+      return rows.length ? ok(`${rows.join('\n')}\n`) : res(1, '')
+    }
+    if (cmd === 'ps' && args[0] === '-p' && args.includes('pid=')) {
+      const running = (args[1] ?? '').split(',').filter(pid => !endedPids.has(Number(pid)))
+      return running.length ? ok(`${running.join('\n')}\n`) : res(1, '')
     }
     if (cmd === '/bin/sh' && args[1]?.includes('/bin/ps -g') && o.session) {
       const j = list[byGroup(Number(args[args.length - 1]))]
@@ -397,6 +416,15 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
     }
     if (cmd === '/bin/kill') {
       w.kills.push(args)
+      const pids = args.slice(1).map(Number)
+      if (pids.every(pid => pid > 0)) {
+        const hit = list.filter((_, at) => writersOf(at).some(pid => pids.includes(pid)))
+        if (hit.some(x => x.kill === 'fails')) return res(1, '', 'kill: Operation not permitted')
+        if (hit.every(x => x.kill !== 'survives')) for (const pid of pids) endedPids.add(pid)
+        for (const x of hit) if (writersOf(list.indexOf(x)).every(pid => endedPids.has(pid))) x.gone = true
+        const missed = hit.find(x => x.endedBeforeStop !== undefined && pids.includes(x.endedBeforeStop))
+        return missed ? res(1, '', `kill: ${missed.endedBeforeStop}: No such process`) : ok('')
+      }
       const i = byGroup(-Number(args[args.length - 1]))
       const j = list[i]
       if (!j || j.kill === 'fails') return res(1, '', 'kill: Operation not permitted')
@@ -1288,7 +1316,7 @@ const SONNET = 'claude-sonnet-5-5'
 const CURL = 'until curl -sf http://localhost:3000/health; do sleep 3; done'
 const REFUSED = Array.from({ length: 30 }, () => 'curl: (7) Failed to connect to localhost port 3000: Connection refused').join('\n') + '\n'
 const closedRec = (id: string, jobs: unknown[]) => ({ v: 1, sessionId: id, cwd: '/repo', repoRoot: '/repo', startedAt: 0, lastSeen: 0, closedAt: 1000, transcriptPath: null, edits: [], extra: { jobs } })
-const leftover = (i: number, command: string, over: Record<string, unknown> = {}) => ({ id: `old${i}`, command, outputPath: outOf(`job${i}`), pgid: 500 + i, startedAt: 0, ...over })
+const leftover = (i: number, command: string, over: Record<string, unknown> = {}) => ({ id: `old${i}`, command, outputPath: outOf(`job${i}`), pgid: 500 + i, inSessionGroup: false, startedAt: 0, ...over })
 const STOP = (name: string) => JSON.stringify({ stop: true, name, reason: 'it never succeeded' })
 const KEEP_IT = (name: string) => JSON.stringify({ stop: false, name, reason: 'it is serving' })
 const judged = async (clock: { advance: (ms: number) => Promise<void> }) => clock.advance(10_000)
@@ -1531,6 +1559,127 @@ test('an output file now held by a different process group is never stopped (L10
   await judged(clock)
   expect(w.kills).toEqual([])
   expect(w.asked).toEqual([])
+})
+
+const LEFT_TOGETHER = '9210 1 /bin/zsh\n9211 9210 sleep\n9220 1 /bin/zsh\n9221 9220 node\n9230 1 caffeinate\n'
+const DEV = 'npm run dev'
+const OWN_UNREAD = 'could not read which running processes belong to which job'
+const stuckJob = (over: Partial<Job> = {}): Job => ({ tail: REFUSED, size: 9000, mtime: 3600, pgid: 9100, members: LEFT_TOGETHER, writers: [9210], ...over })
+const devServer = (): Job => ({ tail: 'listening on 3000\n', size: 18, mtime: 0, pgid: 9100, writers: [9220] })
+const sharing = (i: number, command: string, over: Record<string, unknown> = {}) => leftover(i, command, { pgid: 9100, inSessionGroup: true, ...over })
+const stopCurlOnly = (_model: string, prompt: string) => (about(prompt, CURL) ? STOP('curl loop') : KEEP_IT('dev server'))
+const judgeTogether = async ($: Parameters<typeof start>[0], on: On, jobs: Job[], records: unknown[], verdict = stopCurlOnly) => {
+  const clock = mock.clock(on, { now: 60 * MIN })
+  const w = world(on, jobs, { sessions: { closed: [closedRec('old', records)] }, verdict })
+  await start($)
+  await judged(clock)
+  return w
+}
+
+test("a stuck leftover in its closed session's own process group is stopped by its own processes, and the dev server beside it is left (#5952)", withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob(), devServer()], [sharing(1, CURL), sharing(2, DEV)])
+  expect(w.kills).toEqual([['-TERM', '9210', '9211']])
+  expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop); left 1 running (dev server).'])
+})
+
+test('a leftover whose record does not say whose group it is in is never stopped by the group (#5952)', withDeps, async ($, on) => {
+  const old = { inSessionGroup: undefined }
+  const w = await judgeTogether($, on, [stuckJob(), devServer()], [sharing(1, CURL, old), sharing(2, DEV, old)])
+  expect(w.kills).toEqual([['-TERM', '9210', '9211']])
+  expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop); left 1 running (dev server).'])
+})
+
+test('a leftover recorded as in a group of its own is ended whole, a process that writes elsewhere included (#5952)', withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob({ pgid: 501, members: '1501 1 sleep\n1502 1 node\n', writers: [1501] })], [leftover(1, CURL)])
+  expect(w.kills).toEqual([['-TERM', '-501']])
+  expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop).'])
+})
+
+const NOT_TOLD_APART: Record<string, { job: Partial<Job>; why: string }> = {
+  'lsof cannot say what writes its output': { job: { accessUnread: 'error' }, why: OWN_UNREAD },
+  'lsof does not say how its output is held': { job: { accessUnread: 'noMode' }, why: OWN_UNREAD },
+  'lsof cannot say who holds its output': { job: { holder: 'error' }, why: OWN_UNREAD },
+  'ps cannot list the group': { job: { owner: 'error' }, why: OWN_UNREAD },
+  'ps lists the group in a row it cannot read': { job: { members: `${LEFT_TOGETHER}?? 1 node\n` }, why: OWN_UNREAD },
+  'a Claude Code process still runs in the group': {
+    job: { members: `9100 1 claude\n${LEFT_TOGETHER}` },
+    why: 'a Claude Code process is still running alongside, so the session may not have ended',
+  },
+}
+for (const [when, { job, why }] of Object.entries(NOT_TOLD_APART)) {
+  test(`a leftover that may share its session's group is not judged, and says why, when ${when} (#5952)`, withDeps, async ($, on) => {
+    const w = await judgeTogether($, on, [stuckJob(job)], [sharing(1, CURL)])
+    expect(w.kills).toEqual([])
+    expect(w.asked).toEqual([])
+    expect(w.logs).toEqual([`1 leftover job not judged, left running (${shortCommand(CURL)}): ${why}.`])
+  })
+}
+
+test("a leftover sharing its session's group is not stopped when its processes cannot be read just before the stop (#5952)", withDeps, async ($, on) => {
+  const job = stuckJob()
+  const w = await judgeTogether($, on, [job], [sharing(1, CURL)], () => {
+    job.accessUnread = 'error'
+    return STOP('curl loop')
+  })
+  expect(w.asked.length).toBe(1)
+  expect(w.kills).toEqual([])
+  expect(w.logs).toEqual([`1 leftover job not judged, left running (curl loop): ${OWN_UNREAD}.`])
+})
+
+test("a process that only reads a leftover's output in the shared group is never stopped with it (#5952)", withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob({ readers: [9221] })], [sharing(1, CURL)])
+  expect(w.kills).toEqual([['-TERM', '9210', '9211']])
+})
+
+test("a leftover whose output is only read by something in the shared group has ended, and nothing is said (#5952)", withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob({ writers: [], readers: [9221] })], [sharing(1, CURL)])
+  expect(w.kills).toEqual([])
+  expect(w.asked).toEqual([])
+  expect(w.logs).toEqual([])
+})
+
+test('a leftover stopped by its own processes counts as stopped when one had already ended, and not while one still runs (#5952)', withDeps, async ($, on) => {
+  const w = await judgeTogether(
+    $,
+    on,
+    [stuckJob({ endedBeforeStop: 9211 }), { ...devServer(), tail: REFUSED, kill: 'survives' }],
+    [sharing(1, CURL), sharing(2, DEV)],
+    (_model, prompt) => STOP(about(prompt, CURL) ? 'curl loop' : 'stubborn loop'),
+  )
+  expect(w.kills).toEqual([['-TERM', '9210', '9211'], ['-TERM', '9220', '9221']])
+  expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop); 1 leftover job could not be stopped (stubborn loop).'])
+})
+
+for (const [whose, pgid, inSessionGroup] of [["its session's own", 9100, true], ['its own', 600, false]] as const) {
+  test(`a job's record says its process group is ${whose} (#5952)`, withDeps, async ($, on) => {
+    mock.clock(on, { now: 0 })
+    const w = world(on, { tail: 'running\n', size: 8, pgid }, { session: SESSION })
+    await startSessionJob($, false)
+    expect(lastRecs(w)).toEqual([expect.objectContaining({ id: 'job1', pgid, inSessionGroup })])
+  })
+
+  test(`a job first traced by a later look is recorded as in ${whose} group (#5952)`, withDeps, async ($, on) => {
+    const clock = mock.clock(on, { now: 0 })
+    const job: Job = { tail: 'running\n', size: 8, pgid, holder: 'error' }
+    const w = world(on, job, { session: SESSION })
+    await startSessionJob($, false)
+    expect(lastRecs(w)).toEqual([expect.objectContaining({ id: 'job1', pgid: null })])
+    job.holder = 'held'
+    await clock.advance(MIN + 1)
+    expect(lastRecs(w)).toEqual([expect.objectContaining({ id: 'job1', pgid, inSessionGroup })])
+  })
+}
+
+test("a job's record does not say whose group it is in until the session's own can be read, and a later look fills it in (#5952)", withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const seen: World = {}
+  const w = world(on, { tail: 'running\n', size: 8, pgid: 9100, members: SESSION_ONLY }, seen)
+  await startSessionJob($, true)
+  expect(lastRecs(w)[0]).toEqual(expect.objectContaining({ id: 'job1', pgid: 9100 }))
+  expect(lastRecs(w)[0]).not.toHaveProperty('inSessionGroup')
+  seen.session = SESSION
+  await clock.advance(MIN + 1)
+  expect(lastRecs(w)).toEqual([expect.objectContaining({ id: 'job1', pgid: 9100, inSessionGroup: true, kept: expect.objectContaining({ name: 'test run' }) })])
 })
 
 // #753: a session list that could not be asked (the registry mid reload) is not records that cannot
