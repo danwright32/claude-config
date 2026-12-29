@@ -6127,10 +6127,15 @@ flag's value that the reader leaves as typed is read where a gate judges that on
 interval of digits in a dollar quote at `check-gh-watch-interval.sh` (`--interval $'30'`) and
 a `state=closed` field in one at `design-score-gate.py` (`-f $'state=closed'`), each by asking
 the reader what the word was typed as (`dollar_words`), the interval by the flag it stands
-behind, since another word can be cut the same (`--interval $'3' -R $3`). Only that value is
-read so: a close
-reason the reader leaves as typed (`-f $'state_reason=not_planned'`) stays unread, and the
-close it stands on is judged, as on main.
+behind, since another word can be cut the same (`--interval $'3' -R $3`). What
+`design-score-gate.py` reads so can only find a close or stop one being excused (#5319): a
+field, a method (`-X $'DELETE'`), and a reason that differs from the one written apart. A close
+reason the reader leaves as typed (`-f $'state_reason=not_planned'`) still excuses nothing, and
+the close it stands on is judged, as on main. The same holds for a short flag written against
+its value or behind another in one word (`-fstate=closed`, `-XDELETE`, `-Racme/widgets`,
+`-rcompleted`, `-iq -h`): the gate reads the words as cut and as gh reads them, takes a close
+from either, and lets a command through as help or as abandoning the design only where both
+readings say so.
 `check-add-scope.sh`'s text test takes a
 `git` or an `add` quoted whole or with a backslash in front (`"git" add -A` and `\git add -A`,
 which passed it). The shared library's two questions about a commit read the same way
@@ -7923,8 +7928,11 @@ and a file whose presence is the stop (B2 to B4 hold the budget setting, the reg
 the missing library), so no row there waits on the clock, and where the 100
 seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
 `test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
-clock set past the stop before the run starts, and once across two real seconds, the one case
-that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
+clock set past the stop before the run starts, once across two real seconds, and twice across
+three, with the run's start slowed by a second and with a date that answers a second late
+(#5819: the stop is counted from one reading of the date and the shell's seconds, taken
+together, so neither brings it forward). Those three are the cases that wait on time. That
+suite also holds that nothing the stopped run was waiting on outlives
 it, and that what it started under `nohup` does. And it holds that a gate killed outright, which
 can end nothing itself, has its run ended the same way by its timer, which looks for the gate
 four times a second while it waits for the stop and then ends itself (#4359). The suites reach
@@ -17631,7 +17639,12 @@ titled "Match the settled design" is still one with no mark at all.
 2026-10-21, #1424). The gate lets through `gh issue close <n> --reason "not planned"`,
 `--reason duplicate`, `--duplicate-of <m>` and a REST close sending `state_reason=not_planned` or
 `state_reason=duplicate` on a Match issue below 100%, all judged by one predicate,
-`score_github.abandons`. Any other reason, another case (gh takes `--reason Duplicate` but closes
+`score_github.abandons`. Only a reason written apart from its flag excuses a close
+(`-f state_reason=not_planned`, `-r duplicate`, or a long flag's own `--reason=duplicate`), and
+only when no other reading of the command contradicts it: one written only against a short flag
+(`-fstate_reason=not_planned`) or only in a dollar quote excuses nothing, and one written so that
+differs from the reason written apart stops the excuse (#5319). Any other reason, another case
+(gh takes `--reason Duplicate` but closes
 as completed), two different reasons, an empty `--duplicate-of`, or a reason it cannot read (an
 `--input` file) is judged as a completed close; a GraphQL `closeIssue` is still refused, whatever
 its reason, since which issue it closes is not read. A milestone has no close reason, so a design
