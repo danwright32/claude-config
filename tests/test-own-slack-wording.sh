@@ -63,6 +63,9 @@ caught() { [ "$1" != ok ] && echo ok || echo "it passed"; }
 printf '%s\n' '## Rules' '' '- **An alert posts only when Dan has something to look into** (x).' \
   "- **$OLD_TITLE** (his words). Show him every message, and he chooses the wording by picker once the page is open." > "$WORK/old-rules.md"
 check "a rules file still holding the rule of 2026-11-30 is caught" "$(caught "$(old_rule_gone "$WORK/old-rules.md")")"
+{ cat "$WORK/old-rules.md"; yes 'a line of a long file' | head -n 100000; } > "$WORK/long-old-rules.md"
+check "the rule of 2026-11-30 at the top of a long file is caught" "$(caught "$(old_rule_gone "$WORK/long-old-rules.md")")"
+check "words at the top of a long file are read" "$(says "$WORK/long-old-rules.md" 'An alert posts only when Dan has something to look into')"
 check "a rules file without the new rule is caught" "$(caught "$(rule_placed "$WORK/old-rules.md")")"
 check "a file lacking the words asked of it is caught" "$(caught "$(says "$WORK/old-rules.md" 'check_alert.py')")"
 printf '%s\n' '## Rules' '' "$TITLE (x). Choose the wording." '' '- **An alert posts only when Dan has something to look into** (x).' > "$WORK/misplaced-rules.md"
