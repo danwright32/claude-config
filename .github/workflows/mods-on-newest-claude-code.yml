@@ -62,6 +62,7 @@ jobs:
       - name: The mods' tests on it
         env:
           BIB_PROOFS_KEEP_FAILED: ${{ runner.temp }}/proof-sessions
+          CHECK_MODS_REQUIRE_ROUTES: '1'
         run: |
           set +e
           bash tests/test-mods.sh > "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; mods_rc=$?

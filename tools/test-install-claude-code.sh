@@ -389,6 +389,18 @@ grep -q 'bash tools/install-claude-code\.sh .* --newest)"$' <<< "$dtests" && gre
   && grep -q 'bash tests/test-mods-load-engine\.sh' <<< "$dtests" \
   && check "#3297 the daily run installs the newest release and runs the real tree and the load test on it" ok \
   || check "#3297 the daily run installs the newest release and runs the real tree and the load test on it" "not found in its tests job"
+routes_step="$(awk '/^      - / { if (s ~ /bash tests\/test-mods\.sh/) printf "%s", s; s = "" } { s = s $0 "\n" } END { if (s ~ /bash tests\/test-mods\.sh/) printf "%s", s }' <<< "$dtests")"
+grep -qE "^          CHECK_MODS_REQUIRE_ROUTES:[[:space:]]*'1'[[:space:]]*$" <<< "$routes_step" && ! grep -qF 'CHECK_MODS_PUBLISHED' <<< "$routes_step" \
+  && check "#5162 the daily run requires the security default's routes to be read, so a build nobody could read fails it" ok \
+  || check "#5162 the daily run requires the security default's routes to be read, so a build nobody could read fails it" "step: $routes_step"
+cp "$LOGS/test-mods.log" "$TMPROOT/test-mods.log.kept"
+unread_line="$(grep -oE 'echo "check-mods: FAILED: no security default route was found' "$ROOT/tools/check-mods.sh" | sed 's/^echo "//')"
+printf "FAIL: every mod of part 1 of 7 in payload/mods passes Claude Code's own checks: exit=1 out=check-mods: 4 of 4 mods type checked\n%s in /x/claude, and GitHub answered HTTP 503\nSUITE-RESULT passed=0 failed=1\n" "$unread_line" > "$LOGS/test-mods.log"
+report RESULT=failure
+case "$(cat "$GH_LOG.body" 2>/dev/null)" in *'test-mods: check-mods: FAILED: no security default route was found in /x/claude, and GitHub answered HTTP 503'*)
+  check "#5162 and the issue says so in the words check-mods.sh prints" ok ;;
+  *) check "#5162 and the issue says so in the words check-mods.sh prints" "line: $unread_line body: $(cat "$GH_LOG.body" 2>/dev/null)" ;; esac
+cp "$TMPROOT/test-mods.log.kept" "$LOGS/test-mods.log"
 # The real tree is checked in parts (#3622): each suite sourcing tests/mods-real-tree.sh is a part, and
 # a part the daily run left out would leave its mods untried on the newest release with nothing red.
 # Each writes into the one test-mods.log the report reads: test-mods.sh starts it, and every other part

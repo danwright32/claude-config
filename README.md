@@ -23195,8 +23195,13 @@ in the folder passed on the build installed now writes the record. A failing par
 two parts finishing at once each write before they read so the last to read records, and a part
 killed halfway leaves only a file never read. A part run by hand joins no round. A red with no commit
 to blame then reads as Claude Code's change first: on 2026-11-18, 2.1.328 turned two secret guard
-tests red and three builders each had to show it was not theirs. `CHECK_MODS_LAST_PASSED` moves the
-record, set empty it is off, and the mods suites' harness, `tests/mods-harness.sh`, turns it off for
+tests red and three builders each had to show it was not theirs. It is said only until the mods have
+been measured on that build (#5162): a second record beside the first,
+`mods-last-passed.tsv.measured`, holds the build last checked, its date and its round, so later runs
+say instead that the mods were already checked on it and which build they last passed on. A run that
+was UNMEASURED, or whose only failures are timeouts, measured nothing about the build and leaves that
+record alone. `CHECK_MODS_LAST_PASSED` moves both
+records, set empty they are off, and the mods suites' harness, `tests/mods-harness.sh`, turns it off for
 every fixture.
 Handed one mod's own folder (`bash tools/check-mods.sh payload/mods/scope-modes`), it checks that
 mod alone, reading its dependencies from the folder holding it. A folder holding no mod at all
@@ -23216,6 +23221,10 @@ when each message has three lines (from 6 when it has two), whole messages past 
 itself still gives the count. That reaches the run's own
 output, the job log on GitHub's runner, where the kept file goes with the runner. A test's name can
 hold any word the reason looks for, so a passing row is never read as one.
+A failing test whose message is the runner's own `Error: timed out after <n> ms`, and which ran that
+long, is named on the line as a timeout with its limit (#5162). When every failure of a run is one, a
+`TIMED OUT:` line says so and the real tree's failure opens with it rather than with the note that
+Claude Code changed; the run still fails.
 `CHECK_MODS_FAILURE_OUTPUT` moves the folder, or set empty keeps nothing and the line says so.
 `tests/mods-harness.sh` points it at its own throwaway folder for every fixture of the mods suites,
 and leaves only the real tree parts' runs over the real `payload/mods` writing to the real one.
@@ -23226,7 +23235,8 @@ the user tier every mod loads in (#875): every `classic.*` event, `prompt.sectio
 and `session.redact` (#3508). Some routes carry a matcher, written as Claude Code writes it
 (#3697): `session.append{door=attachment}`, `{door=hook-context}` and `{door=compaction}`,
 `telemetry.log{to=collector}` and, since 2.1.333, `state.get{plugin=engine}`, the `state.get`
-calls whose plugin is `engine` (#4012); and `session.identity` is refused to a mod's caller and
+calls whose plugin is `engine` (#4012). Since 2.1.336 every settings event is routed or refused
+(`settings.*`, #5162), so no call of one reaches a mod; and `session.identity` is refused to a mod's caller and
 routed for every other, so no call of it reaches a mod either. A hook with a matcher is keyed by
 the part a route reads (`session.append{door=hook-context}`), and a hook hears a route unless the
 two name one field with different values, so a `session.append` hook with no door is reported for
@@ -23265,6 +23275,24 @@ compared on its own. A route the documentation names (the admin page's table of 
 run, read on 2026-11-25, and the guard's readme) that the reading does not find in any shape fails
 on a line of its own, since it means either a shape the reading does not know or a build that no
 longer routes it.
+Recent builds hold none of that as text (measured on 2.1.346, 2.1.347, 2.1.353, 2.1.357 and 2.1.358,
+#5162). Anthropic publishes the same source, tagged per release, so for a program that names the
+guard and holds no route, `check-mods.sh` downloads one file, `mods/sec-default/hooks/register.ts` of
+`github.com/anthropics/claude-code` at the installed version's own tag, and reads the routes from
+that (Dan, 2026-12-29: "Let it download the file"). Nothing is downloaded for a program that still
+holds the text. The request carries nothing of ours, the file goes to a new folder removed at the end
+of the run, and it is parsed and never run. That reading knows handlers in braces too, so it is the
+one that finds `settings.*`, and a program's own text is not held to that route. In the published
+source a handler that passes some calls on in any other way than a plain condition (`tool.offer`,
+`tool.check`, `agent.spawn` and the like) is on neither list, as before.
+A read that fails says which it was: no network, no such file at that tag (a release can ship hours
+before its tag), another answer from GitHub, a file whose shape is not known, a version that could
+not be read, or a program that does not name the guard. Each is UNMEASURED, never read as no routes
+and never answered from another version's file. `CHECK_MODS_REQUIRE_ROUTES=1`, set in the daily run
+on the newest release, makes it a failure, whose `check-mods: FAILED:` line that run's issue copies.
+No suite reaches the network: the real tree's parts set `CHECK_MODS_PUBLISHED=off`, and part 1 says
+the routes were not measured, except in that daily run, where part 1 alone reads the file. To compare
+the build on a Mac, run `bash tools/check-mods.sh payload/mods/<any mod>`.
 It also type checks each mod strictly (#758), as the mod's own `tsconfig.json` says, with the
 TypeScript compiler pinned in `tools/typescript` (#803; TypeScript 7.0.2, installed on CI before the
 suites; `TSC_BIN` overrides it, and `tsc` on the path is the last resort). A checkout without it, as

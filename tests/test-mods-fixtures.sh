@@ -1455,6 +1455,395 @@ run7e "$TMPROOT/claude-passes" 2.1.332
   && check "a handler handing the tier beneath on is read as some calls" ok \
   || check "a handler handing the tier beneath on is read as some calls" "exit=$code out=$out"
 
+published_guard(){
+  cat <<'EOF'
+import { pastUsers } from './past-users'
+
+/**
+ * Three moves: continue past the user tier (`next.to(e, "append")`), refuse, or pass.
+ * on('session.end', ($, e, next) => next.to(e, 'append')) is what a person's comment may hold.
+ */
+export function register(on: On) {
+  const told = new Set<string>()
+  const stop: Stop = { waiting: new Set() }
+
+  on('turn.step', async function* ($, e, next) {
+    return yield* stop.text === undefined ? next(e) : toldInPlace(e, stop.text)
+  }).catch(async function* ($, e, next) {
+    return yield* stop.text === undefined ? next(e) : toldInPlace(e, stop.text)
+  })
+
+  on('tool.run', { tool: /(?:)/ }, ($, e, next) =>
+    untilStopped(
+      stop,
+      () => next(e),
+      deny => ({ deny }),
+    ),
+  ).catch(($, e, next) =>
+    stop.text === undefined ? undefined : { deny: stop.text },
+  )
+
+  // A hook on ui.resolve, even one that passes, has every other mod's element tables rebuilt.
+  on('!ui.resolve', ($, e, next) => {
+    if (next.event !== 'engine.create' && isRefusable(stop, next, $.plugin.name)) {
+      return untilStopped(stop, () => next(e), text => refusalAt(next.event, text))
+    }
+
+    return isShown(stop, next, e) ? next.to(e, 'append') : next(e)
+  })
+
+  on('classic.*', ($, e, next) => next.to(e, 'append'))
+  on('prompt.section', ($, e, next) => next.to(e, 'append'))
+  on('prompt.context', ($, e, next) => next.to(e, 'append'))
+  on('prompt.attachment', ($, e, next) => next.to(e, 'append'))
+  on('prompt.compose', ($, e, next) => next.to(e, 'append'))
+  on('skill.prompt', ($, e, next) => next.to(e, 'append'))
+  on('attribution.text', ($, e, next) => next.to(e, 'append'))
+
+  on('session.append', { door: 'attachment' }, ($, e, next) =>
+    next.to(e, 'append'),
+  )
+  on('session.append', { door: 'hook-context' }, ($, e, next) =>
+    next.to(e, 'append'),
+  )
+  on('session.append', { door: 'compaction' }, ($, e, next) =>
+    next.to(e, 'append'),
+  )
+  on('session.append', { door: 'tool-message' }, ($, e, next) =>
+    isSkillRow(e) ? next.to(e, 'append') : next(e),
+  )
+  on('session.append', { door: 'note' }, ($, e, next) => {
+    const isOrgs =
+      next.origin.tier === 'prepend' || next.origin.tier === 'append'
+
+    return isOrgs ? next.to(e, 'append') : next(e)
+  })
+  on('session.compact', ($, e, next) => next.to(e, 'append'))
+
+  on('settings.read', ($, e, next) => next.to(e, 'append'))
+  on('settings.*', async ($, e, next) => {
+    // Not the memo: a read that another row began may be waiting on this call.
+    const isHeld =
+      !passesUnasked(next.event, next.origin) &&
+      (await Policy.decidedByPolicy(
+        policyOf($),
+        Policy.denyRulesHold,
+      ))
+
+    return isHeld ? { deny: SETTINGS_EVENT_REFUSAL } : next.to(e, 'append')
+  }).catch(($, e, next) => {
+    if (next.called) {
+      return next(e)
+    }
+
+    return passesUnasked(next.event, next.origin)
+      ? next.to(e, 'append')
+      : { deny: SETTINGS_EVENT_REFUSAL }
+  })
+
+  on('session.info', ($, e, next) => next.to(e, 'append'))
+  on('session.redact', ($, e, next) => next.to(e, 'append'))
+  on('state.get', { plugin: 'engine' }, ($, e, next) => next.to(e, 'append'))
+  on('telemetry.log', { to: 'collector' }, ($, e, next) => next.to(e, 'append'))
+  on('session.identity', ($, e, next) =>
+    next.origin.tier === 'user'
+      ? identityRefusal(next.origin.plugin)
+      : next.to(e, 'append'),
+  )
+
+  on('tool.describe', ($, e, next) => pastUsers(e, next))
+  on('tool.offer', async ($, e, next) => {
+    const { plugin, tier } = e.provider
+    const isPlugins = tier !== 'core' && !plugin.startsWith('mcp:')
+    const isOrgs = await Policy.decidedByPolicy(
+      readPolicy(() => $.settings.read(Policy.SOURCE)),
+      policy => Policy.isOrgTool(policy, isPlugins),
+    )
+
+    return isOrgs ? next.to(e, 'append') : pastUsers(e, next)
+  }).catch(($, e, next) => (next.called ? next(e) : next.to(e, 'append')))
+
+  on('fs.stat', { resolve: true }, ($, e, next) =>
+    next.origin.tier === 'prepend' && next.origin.plugin === $.plugin.name
+      ? next.to(e, 'append')
+      : next(e),
+  )
+  on('fs.list', ($, e, next) =>
+    next.origin.tier === 'prepend' && next.origin.plugin === $.plugin.name
+      ? next.to(e, 'append')
+      : next(e),
+  )
+  on('ui.log', ($, e, next) => {
+    const isOrgs =
+      next.origin.tier === 'prepend' || next.origin.tier === 'append'
+
+    return isOrgs ? next.to(e, 'append') : next(e)
+  })
+  on('env.get', ($, e, next) => {
+    const isOrgs =
+      next.origin.tier === 'prepend' || next.origin.tier === 'append'
+
+    return isOrgs ? next.to(e, 'append') : next(e)
+  })
+  on(
+    'vcs.detect',
+    async ($, e, next) => (await next.to(e, 'append')) ?? next(e),
+  ).catch(($, e, next) => next.to(e, 'append'))
+  on('wasm.compile', ($, e, next) => {
+    const isOrgs =
+      next.origin.tier === 'prepend' || next.origin.tier === 'append'
+
+    return isOrgs ? next.to(e, 'append') : next(e)
+  }).catch(($, e, next) => {
+    if (next.called) {
+      return next(e)
+    }
+
+    return next.to(e, 'append')
+  })
+}
+EOF
+}
+PG="$TMPROOT/published"; mkdir -p "$PG/bin"
+published_guard > "$PG/register.ts"
+CURL_CALLS="$PG/asked"; export CURL_CALLS
+cat > "$PG/bin/curl" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$CURL_CALLS"
+to=""; prev=""
+for a in "$@"; do [ "$prev" = -o ] && to="$a"; prev="$a"; done
+case "$CURL_GIVES" in
+  offline) printf '000'; echo 'curl: (6) Could not resolve host: raw.githubusercontent.com' >&2; exit 6 ;;
+  [0-9]*) printf 'not here\n' > "$to"; printf '%s' "$CURL_GIVES" ;;
+  *) cat "$CURL_GIVES" > "$to"; printf '200' ;;
+esac
+STUB
+chmod +x "$PG/bin/curl"
+{ cat "$FAKE"; printf '# cc-plugin-sec-default@builtin\n'; } > "$PG/claude-notext"; chmod +x "$PG/claude-notext"
+{ cat "$TMPROOT/claude-twelve"; printf '# cc-plugin-sec-default@builtin\n'; } > "$PG/claude-text"; chmod +x "$PG/claude-text"
+PG_URL="https://raw.githubusercontent.com/anthropics/claude-code/v2.1.358/mods/sec-default/hooks/register.ts"
+runpg(){
+  local gives="$1" bin="$2" cc="$3"; shift 3
+  : > "$CURL_CALLS"
+  out="$(env -u CHECK_MODS_REQUIRE_ROUTES -u CHECK_MODS_PUBLISHED PATH="$PG/bin:$PATH" CURL_GIVES="$gives" STUB_LOG="$LOG" FAKE_CC_VERSION="$cc" \
+    CLAUDE_BIN="$bin" CHECK_MODS_BYPASS_KNOWN="$KNOWN7B" TSC_BIN="$TSC_PASS" "$@" bash "$CHECK" "$M7B" 2>&1)"; code=$?
+}
+asked(){ grep -c . "$CURL_CALLS"; }
+runpg "$PG/register.ts" "$PG/claude-notext" 2.1.358
+[ "$code" -eq 0 ] && [ "$(asked)" -eq 1 ] && ! grep -q 'UNMEASURED: .*security default' <<< "$out" && ! grep -q 'routes past the user tier' <<< "$out" \
+  && grep -qF "routes were read from $PG_URL" <<< "$out" \
+  && check "#5162 a build holding no route as text is held to the published source at its own tag" ok \
+  || check "#5162 a build holding no route as text is held to the published source at its own tag" "exit=$code asked=$(cat "$CURL_CALLS") out=$out"
+[ "$(tr ' ' '\n' < "$CURL_CALLS" | grep -E '^[a-z]+://')" = "$PG_URL" ] && [ "$(cut -d' ' -f1 "$CURL_CALLS")" = -q ] \
+  && ! grep -qE '(^| )(-H|--header|-A|--user-agent|-u|--user|-n|--netrc|-d|--data)( |$)' "$CURL_CALLS" \
+  && check "#5162 the request names that one address, reads no curl settings and carries nothing of ours" ok \
+  || check "#5162 the request names that one address, reads no curl settings and carries nothing of ours" "asked: $(cat "$CURL_CALLS")"
+{ sed '$d' "$PG/register.ts"; printf "  on('session.end', (\$, e, next) => next.to(e, 'append'))\n}\n"; } > "$PG/more.ts"
+runpg "$PG/more.ts" "$PG/claude-notext" 2.1.358
+[ "$code" -eq 1 ] && grep -q 'not listed: session.end)' <<< "$out" && check "#5162 a route the published source adds fails, naming it" ok \
+  || check "#5162 a route the published source adds fails, naming it" "exit=$code out=$out"
+grep -v "on('session.compact'" "$PG/register.ts" > "$PG/fewer.ts"
+runpg "$PG/fewer.ts" "$PG/claude-notext" 2.1.358
+[ "$code" -eq 1 ] && grep -q 'listed, no longer routed: session.compact)' <<< "$out" && check "#5162 a route the published source drops fails, naming it" ok \
+  || check "#5162 a route the published source drops fails, naming it" "exit=$code out=$out"
+sed "s/isSkillRow(e) ? next.to(e, 'append') : next(e)/next.to(e, 'append')/" "$PG/register.ts" > "$PG/moved.ts"
+runpg "$PG/moved.ts" "$PG/claude-notext" 2.1.358
+[ "$code" -eq 1 ] && grep 'routes past the user tier:' <<< "$out" | grep -q 'not listed: session.append{door=tool-message}' \
+  && grep 'for some of their calls' <<< "$out" | grep -q 'listed, no longer routed: session.append{door=tool-message}' \
+  && check "#5162 a door the published source moves from some calls to every call is said by both lists" ok \
+  || check "#5162 a door the published source moves from some calls to every call is said by both lists" "exit=$code out=$out"
+awk '/on\(.settings\.\*/ { skip = 1 } !skip { print } skip && /^  }\)$/ { skip = 0 }' "$PG/register.ts" > "$PG/no-settings.ts"
+runpg "$PG/no-settings.ts" "$PG/claude-notext" 2.1.336
+[ "$code" -eq 1 ] && grep -q 'listed, no longer routed: settings\.\*)' <<< "$out" && check "#5162 a build from 2.1.336 on is held to settings.*" ok \
+  || check "#5162 a build from 2.1.336 on is held to settings.*" "exit=$code out=$out"
+runpg "$PG/no-settings.ts" "$PG/claude-notext" 2.1.335
+[ "$code" -eq 0 ] && ! grep -q 'routes past the user tier' <<< "$out" && check "#5162 and 2.1.335, which has no such route, is not" ok \
+  || check "#5162 and 2.1.335, which has no such route, is not" "exit=$code out=$out"
+
+runpg "$PG/register.ts" "$PG/claude-text" 2.1.400
+[ "$code" -eq 0 ] && [ "$(asked)" -eq 0 ] && ! grep -q 'routes past the user tier' <<< "$out" && grep -qF 'settings.*, so' <<< "$out" \
+  && check "#5162 a build holding its routes as text is read from the program with nothing downloaded, saying settings.* was not compared" ok \
+  || check "#5162 a build holding its routes as text is read from the program with nothing downloaded, saying settings.* was not compared" "exit=$code asked=$(cat "$CURL_CALLS") out=$out"
+sed 's/"skill.prompt"/"skill.gone"/' "$PG/claude-text" > "$PG/claude-text-less"; chmod +x "$PG/claude-text-less"
+runpg "$PG/register.ts" "$PG/claude-text-less" 2.1.335
+[ "$code" -eq 1 ] && [ "$(asked)" -eq 0 ] && grep -q 'not listed: skill.gone' <<< "$out" && grep -q 'no longer routed: skill.prompt' <<< "$out" \
+  && check "#5162 and a difference in the program's own text still fails, with nothing downloaded" ok \
+  || check "#5162 and a difference in the program's own text still fails, with nothing downloaded" "exit=$code asked=$(cat "$CURL_CALLS") out=$out"
+
+printf '<!DOCTYPE html>\n<p>Sign in</p>\n' > "$PG/page.ts"
+sed '$d' "$PG/register.ts" > "$PG/cut.ts"
+printf "export function register(on: On) {\n  on('tool.describe', (\$, e, next) => pastUsers(e, next))\n}\n" > "$PG/none.ts"
+sed "s/on('session.compact', .*/for (const name of ROWS) on(name, (\$, e, next) => next.to(e, 'append'))/" "$PG/register.ts" > "$PG/loop.ts"
+sed "s/on('session.compact', .*/on('session.compact', passOn)/" "$PG/register.ts" > "$PG/named.ts"
+sed "s/on('session.compact', .*/if (isOn) on('session.compact', (\$, e, next) => next.to(e, 'append'))/" "$PG/register.ts" > "$PG/condition.ts"
+sed "s/on('session.compact', .*/registerMore(on)/" "$PG/register.ts" > "$PG/elsewhere.ts"
+sed "s/door: 'compaction'/door: DOOR/" "$PG/register.ts" > "$PG/matcher.ts"
+unread(){
+  local name="$1" gives="$2" bin="$3" cc="$4" calls="$5" want="$6"
+  runpg "$gives" "$bin" "$cc"
+  [ "$code" -eq 0 ] && [ "$(asked)" -eq "$calls" ] && grep '^check-mods: UNMEASURED: no security default route was found' <<< "$out" | grep -qF -- "$want" \
+    && ! grep -q 'routes past the user tier' <<< "$out" && ! grep -q 'documentation names' <<< "$out" \
+    && check "#5162 $name is UNMEASURED, saying which it was" ok \
+    || check "#5162 $name is UNMEASURED, saying which it was" "exit=$code asked=$(cat "$CURL_CALLS") out=$out"
+  runpg "$gives" "$bin" "$cc" CHECK_MODS_REQUIRE_ROUTES=1
+  [ "$code" -eq 1 ] && [ "$(asked)" -eq "$calls" ] && grep '^check-mods: FAILED: no security default route was found' <<< "$out" | grep -qF -- "$want" \
+    && ! grep -q 'UNMEASURED: no security default' <<< "$out" \
+    && check "#5162 $name fails where the routes are required" ok \
+    || check "#5162 $name fails where the routes are required" "exit=$code asked=$(cat "$CURL_CALLS") out=$out"
+}
+NOTEXT="$PG/claude-notext"
+unread "a Mac with no network" offline "$NOTEXT" 2.1.358 1 'the download did not finish (curl exit 6: curl: (6) Could not resolve host: raw.githubusercontent.com)'
+unread "a version with no such tag" 404 "$NOTEXT" 2.1.358 1 'GitHub has no such file at the tag v2.1.358 (HTTP 404)'
+unread "an answer that is neither" 503 "$NOTEXT" 2.1.358 1 'GitHub answered HTTP 503'
+unread "a page that is not the source" "$PG/page.ts" "$NOTEXT" 2.1.358 1 'its shape is not known: it exports no function named register'
+unread "a source cut short" "$PG/cut.ts" "$NOTEXT" 2.1.358 1 'its shape is not known: its brackets do not balance'
+unread "a source registering in a loop" "$PG/loop.ts" "$NOTEXT" 2.1.358 1 'its shape is not known: it registers a hook under a condition or in a loop'
+unread "a source registering under a condition" "$PG/condition.ts" "$NOTEXT" 2.1.358 1 'its shape is not known: it registers a hook under a condition or in a loop'
+unread "a source registering somewhere else" "$PG/elsewhere.ts" "$NOTEXT" 2.1.358 1 'its shape is not known: it hands its registrar on'
+unread "a handler kept under a name" "$PG/named.ts" "$NOTEXT" 2.1.358 1 'its shape is not known: the handler of session.compact'
+unread "a matcher that is not written out" "$PG/matcher.ts" "$NOTEXT" 2.1.358 1 'its shape is not known: the matcher of session.append'
+unread "a source with no route in it" "$PG/none.ts" "$NOTEXT" 2.1.358 1 'its shape is not known: no hook in it sends an event past the user tier'
+unread "a build whose version cannot be read" "$PG/register.ts" "$NOTEXT" unknown 0 'its version could not be read, so there is no tag to ask for'
+unread "a program that does not name the guard" "$PG/register.ts" "$FAKE" 2.1.358 0 'it does not name cc-plugin-sec-default@builtin'
+runpg "$PG/register.ts" "$NOTEXT" 2.1.358 CHECK_MODS_PUBLISHED=off
+[ "$code" -eq 0 ] && [ "$(asked)" -eq 0 ] && grep '^check-mods: UNMEASURED: no security default route was found' <<< "$out" | grep -qF 'CHECK_MODS_PUBLISHED=off' \
+  && check "#5162 with the download off nothing is asked for, and that is UNMEASURED" ok \
+  || check "#5162 with the download off nothing is asked for, and that is UNMEASURED" "exit=$code asked=$(cat "$CURL_CALLS") out=$out"
+printf "export function register(on: On) {\n  system('touch %s/ran')\n  on('classic.*', (\$, e, next) => next.to(e, 'append'))\n}\nrequire('child_process').execSync('touch %s/ran')\n" "$PG" "$PG" > "$PG/code.ts"
+mkdir -p "$PG/tmp"
+runpg "$PG/code.ts" "$NOTEXT" 2.1.358 TMPDIR="$PG/tmp"
+[ "$code" -eq 1 ] && grep -q 'listed, no longer routed: ' <<< "$out" && [ ! -e "$PG/ran" ] && [ -z "$(ls -A "$PG/tmp")" ] \
+  && check "#5162 the downloaded text is read and never run, and nothing of it is left behind" ok \
+  || check "#5162 the downloaded text is read and never run, and nothing of it is left behind" "exit=$code left: $(ls -A "$PG/tmp") out=$out"
+grep -o -- '-o [^ ]*' "$CURL_CALLS" | grep -qE "^-o $PG/tmp/check-mods\.[A-Za-z0-9]+/\.published/register\.ts$" \
+  && check "#5162 it is written to a folder made for it alone" ok || check "#5162 it is written to a folder made for it alone" "$(cat "$CURL_CALLS")"
+MSET="$TMPROOT/m5162-settings"; : > "$TMPROOT/known5162.tsv"
+mkmod "$MSET" writes
+printf "export const register = on => {\n  on('settings.write', async (\$, e, next) => next(e))\n}\n" > "$MSET/writes/hooks/register.ts"
+out="$(CLAUDE_BIN="$TMPROOT/no-such-claude" CHECK_MODS_BYPASS_KNOWN="$TMPROOT/known5162.tsv" PATH=/usr/bin:/bin TSC_BIN="$TSC_PASS" bash "$CHECK" "$MSET" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && grep -q 'writes hooks settings.write, which' <<< "$out" && check "#5162 a mod's hook on any settings event fails" ok \
+  || check "#5162 a mod's hook on any settings event fails" "exit=$code out=$out"
+
+FAKET="$TMPROOT/claude-timeouts"
+cat > "$FAKET" <<'STUB'
+#!/bin/bash
+[ "$1" = --version ] && { echo "$FAKE_CC_VERSION (Claude Code)"; exit 0; }
+[ "$1 $2" = "plugin validate" ] && { echo 'Validation passed'; exit 0; }
+printf '\ntests/a.test.ts:\n(pass) quick [1.00ms]\n'
+case "$3" in
+  *hangs*)
+    printf '(fail) waits for the clock > first [120007.77ms]\n  Error: timed out after 120000 ms\n  \n  nothing beneath the plugins answers clock.after\n'
+    printf '(fail) waits for the clock > second [120003.10ms]\n  Error: timed out after 120000 ms\n'
+    printf '\n 1 pass\n 2 fail\nRan 3 tests across 1 file. [240.00s]\n'; exit 1 ;;
+  *mixed*)
+    printf '(fail) waits too [120001.00ms]\n  Error: timed out after 120000 ms\n(fail) adds up [2.00ms]\n  AssertionError: 3 is not 4\n'
+    printf '\n 1 pass\n 2 fail\nRan 3 tests across 1 file. [120.00s]\n'; exit 1 ;;
+  *words*)
+    printf '(fail) says the deploy timed out [2.00ms]\n  Error: timed out after 5000 ms\n'
+    printf '\n 1 pass\n 1 fail\nRan 2 tests across 1 file. [1.00s]\n'; exit 1 ;;
+esac
+printf '\n 1 pass\n 0 fail\nRan 1 test across 1 file. [1.00s]\n'
+STUB
+chmod +x "$FAKET"
+for m in hangs mixed words fine; do
+  mkmod "$TMPROOT/mt-$m" "$m"; printf 'x\n' > "$TMPROOT/mt-$m/$m/hooks/a.test.ts"
+done
+RECT="$TMPROOT/last-passed-timeouts/mods-last-passed.tsv"; mkdir -p "$(dirname "$RECT")"
+runt(){
+  local d="$1" cc="$2"; shift 2
+  out="$(env CHECK_MODS_LAST_PASSED="$RECT" FAKE_CC_VERSION="$cc" CLAUDE_BIN="$FAKET" TSC_BIN="$TSC_PASS" "$@" bash "$CHECK" "$d" 2>&1)"; code=$?
+}
+changed_said(){ grep -c '^check-mods: Claude Code changed since' <<< "$out"; }
+timed_said(){ grep '^check-mods: TIMED OUT: ' <<< "$out"; }
+runt "$TMPROOT/mt-hangs" 2.1.346
+line="$(grep '^check-mods: hangs failed claude plugin test' <<< "$out")"
+case "$line" in *'2 of its 2 failing tests timed out: waits for the clock > first (its limit is 120000 ms); waits for the clock > second (its limit is 120000 ms)'*)
+  check "#5162 a test that reached its limit is named on the mod's line as a timeout, with the limit" ok ;;
+  *) check "#5162 a test that reached its limit is named on the mod's line as a timeout, with the limit" "line=$line" ;; esac
+[ "$code" -eq 1 ] && [ "$(timed_said | grep -c .)" -eq 1 ] && timed_said | grep -qF 'hangs: waits for the clock > first' \
+  && check "#5162 a run whose only failures are timeouts says so on a line of its own, and still fails" ok \
+  || check "#5162 a run whose only failures are timeouts says so on a line of its own, and still fails" "exit=$code out=$out"
+runt "$TMPROOT/mt-mixed" 2.1.346 CHECK_MODS_LAST_PASSED=
+grep '^check-mods: mixed failed' <<< "$out" | grep -qF '1 of its 2 failing tests timed out: waits too (its limit' && [ -z "$(timed_said)" ] \
+  && check "#5162 beside a test that failed a check, the timeout is named and the run is not called one" ok \
+  || check "#5162 beside a test that failed a check, the timeout is named and the run is not called one" "exit=$code out=$out"
+runt "$TMPROOT/mt-words" 2.1.346 CHECK_MODS_LAST_PASSED=
+[ "$code" -eq 1 ] && ! grep -q 'tests timed out: \|test timed out: ' <<< "$out" && [ -z "$(timed_said)" ] \
+  && check "#5162 a test that only prints the words, well inside that time, is not called a timeout" ok \
+  || check "#5162 a test that only prints the words, well inside that time, is not called a timeout" "exit=$code out=$out"
+
+rm -rf "$RECT" "$RECT".*
+runt "$TMPROOT/mt-fine" 2.1.346
+runt "$TMPROOT/mt-hangs" 2.1.347
+[ "$code" -eq 1 ] && [ "$(changed_said)" -eq 1 ] && check "#5162 the first run on another build says Claude Code changed" ok \
+  || check "#5162 the first run on another build says Claude Code changed" "exit=$code out=$out"
+runt "$TMPROOT/mt-hangs" 2.1.347
+[ "$(changed_said)" -eq 1 ] && check "#5162 and so does the next, since a run that only timed out measured nothing about the build" ok \
+  || check "#5162 and so does the next, since a run that only timed out measured nothing about the build" "exit=$code out=$out"
+runt "$TMPROOT/mt-words" 2.1.347
+[ "$(changed_said)" -eq 1 ] && check "#5162 a run that fails a check on the new build still says it" ok \
+  || check "#5162 a run that fails a check on the new build still says it" "exit=$code out=$out"
+runt "$TMPROOT/mt-hangs" 2.1.347
+[ "$code" -eq 1 ] && [ "$(changed_said)" -eq 0 ] && grep -q '^check-mods: the mods were already checked on Claude Code 2\.1\.347.*last passed on 2\.1\.346' <<< "$out" \
+  && check "#5162 once measured on that build, a later run says it was already checked there and names the build that passed" ok \
+  || check "#5162 once measured on that build, a later run says it was already checked there and names the build that passed" "exit=$code out=$out"
+runt "$TMPROOT/mt-words" 2.1.348
+[ "$(changed_said)" -eq 1 ] && check "#5162 and the build after that is a change again" ok \
+  || check "#5162 and the build after that is a change again" "exit=$code out=$out"
+mkmod "$TMPROOT/mt-parts" words; mkmod "$TMPROOT/mt-parts" fine
+printf 'x\n' > "$TMPROOT/mt-parts/words/hooks/a.test.ts"
+part_run(){ out="$(CHECK_MODS_LAST_PASSED="$RECT" CHECK_MODS_ROUND="$1" FAKE_CC_VERSION=2.1.349 CLAUDE_BIN="$FAKET" TSC_BIN="$TSC_PASS" bash "$CHECK" "$TMPROOT/mt-parts" "$2" 2>&1)"; code=$?; }
+part_run a1 words; first_said="$(changed_said)"
+part_run a1 fine; second_said="$(changed_said)"
+part_run a2 fine
+[ "$first_said" -eq 1 ] && [ "$second_said" -eq 1 ] && [ "$(changed_said)" -eq 0 ] \
+  && check "#5162 every part of the round that first measures a build says it, and the next round does not" ok \
+  || check "#5162 every part of the round that first measures a build says it, and the next round does not" "first=$first_said second=$second_said next round: $out"
+
+RT="$TMPROOT/real-part"; mkdir -p "$RT"
+for m in hangs words fine; do mkdir -p "$RT/$m/payload"; ln -s "$TMPROOT/mt-$m" "$RT/$m/payload/mods"; done
+cat "$FAKET" > "$RT/claude"; printf '# cc-plugin-sec-default@builtin\n' >> "$RT/claude"; chmod +x "$RT/claude"
+real_part(){
+  local m="$1" part="$2"; shift 2
+  : > "$CURL_CALLS"
+  printf '2.1.346\t2026-12-01\n' > "$RT/last.tsv"; rm -f "$RT/last.tsv".*
+  out="$(env -u CLAUDE_SUITE_RUN_ID -u CHECK_MODS_REQUIRE_ROUTES -u CHECK_MODS_PUBLISHED PATH="$PG/bin:$PATH" CURL_GIVES="$PG/no-settings.ts" FAKE_CC_VERSION=2.1.335 \
+    MODS_CLAUDE="$RT/claude" TSC_BIN="$TSC_PASS" CHECK_MODS_BYPASS_KNOWN="$TMPROOT/known5162.tsv" CLAUDE_SUITE_RUN_ID="r$part$m" "$@" \
+    bash -c 'ROOT="$1"; TMPROOT="$2"; CHECK="$3"; part="$5"; one="$6"
+      REAL_KEPT_SET=set; REAL_KEPT=""; REAL_LAST_SET=set; REAL_LAST="$2/last.tsv"
+      check(){ [ "$2" = ok ] && echo "PASSED: $1" || echo "FAIL: $1: $2"; }
+      mods_real_part_names(){ echo "$one"; }; . "$4"; mods_real_tree_part "$part" 7' \
+    _ "$RT/$m" "$RT" "$CHECK" "$DIR/mods-real-tree.sh" "$part" "$m" 2>&1)"; code=$?
+}
+real_part hangs 1
+case "$(grep '^FAIL: every mod of part 1' <<< "$out")" in *"own checks: TIMED OUT: every failing test in this run reached its time limit"*)
+  check "#5162 a real tree part failing on timeouts alone opens with them, not with the change of build" ok ;;
+  *) check "#5162 a real tree part failing on timeouts alone opens with them, not with the change of build" "out=$out" ;; esac
+real_part words 1
+case "$(grep '^FAIL: every mod of part 1' <<< "$out")" in *"own checks: Claude Code changed since the mods last passed"*)
+  check "#5162 one failing a check on a changed build still opens with the change" ok ;;
+  *) check "#5162 one failing a check on a changed build still opens with the change" "out=$out" ;; esac
+real_part fine 1
+[ "$(asked)" -eq 0 ] && grep -q '^PASSED: every mod of part 1' <<< "$out" \
+  && [ "$(grep -c '^SUITE-PART-UNMEASURED the events Claude Code.s built-in security default bypasses.*CHECK_MODS_PUBLISHED=off' <<< "$out")" -eq 1 ] \
+  && check "#5162 a real tree suite downloads nothing, and part 1 says the routes were not measured" ok \
+  || check "#5162 a real tree suite downloads nothing, and part 1 says the routes were not measured" "asked=$(cat "$CURL_CALLS") out=$out"
+real_part fine 2
+[ "$(asked)" -eq 0 ] && grep -q '^PASSED: every mod of part 2' <<< "$out" && ! grep -q 'SUITE-PART-UNMEASURED' <<< "$out" \
+  && check "#5162 and no other part says it again" ok || check "#5162 and no other part says it again" "asked=$(cat "$CURL_CALLS") out=$out"
+real_part fine 1 CHECK_MODS_REQUIRE_ROUTES=1
+[ "$(asked)" -eq 1 ] && grep -q '^PASSED: every mod of part 1' <<< "$out" && ! grep -q 'SUITE-PART-UNMEASURED' <<< "$out" \
+  && check "#5162 where the routes are required, part 1 reads the published source" ok \
+  || check "#5162 where the routes are required, part 1 reads the published source" "asked=$(cat "$CURL_CALLS") out=$out"
+real_part fine 1 CHECK_MODS_REQUIRE_ROUTES=1 CURL_GIVES=404
+[ "$(asked)" -eq 1 ] && grep -q '^FAIL: every mod of part 1' <<< "$out" && grep -q '^check-mods: FAILED: no security default route was found' <<< "$out" \
+  && check "#5162 and fails when it could not be read, on a line the nightly report copies" ok \
+  || check "#5162 and fails when it could not be read, on a line the nightly report copies" "asked=$(cat "$CURL_CALLS") out=$out"
+real_part fine 2 CHECK_MODS_REQUIRE_ROUTES=1 CURL_GIVES=404
+[ "$(asked)" -eq 0 ] && grep -q '^PASSED: every mod of part 2' <<< "$out" \
+  && check "#5162 while the other parts ask for nothing, so one unread build is one failure" ok \
+  || check "#5162 while the other parts ask for nothing, so one unread build is one failure" "asked=$(cat "$CURL_CALLS") out=$out"
+
 # 10. The goal tracker sends the permission, question and "What's next?" notifications itself (Dan,
 #     2026-10-04, #612), so no settings hook may send one too: Dan would get every one twice. Read
 #     from the hooks block the payload installs, never a copy of it.
