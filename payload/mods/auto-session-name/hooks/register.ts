@@ -642,7 +642,7 @@ export const register: Register = on => {
     }
   })
 
-  on('session.append', async ($, e, next) => {
+  on('session.append', { door: 'command' }, async ($, e, next) => {
     const result = await next(e)
     if (!isDisconnectByHand(e)) return result
     try {

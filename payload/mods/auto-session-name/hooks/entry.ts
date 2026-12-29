@@ -31,10 +31,10 @@ export type Try = { account: string; outcome: 'asked' | 'connected' | 'opened' |
 
 const DISCONNECTED = '<local-command-stdout>Remote Control disconnected.</local-command-stdout>'
 
-type Appended = { door: string; agentId?: string; message: { type: string; name?: string; content: readonly { type: string; text?: unknown }[] } }
+type Appended = { agentId?: string; message: { type: string; name?: string; content: readonly { type: string; text?: unknown }[] } }
 
 export const isDisconnectByHand = (row: Appended): boolean =>
-  row.door === 'command' && !row.agentId && row.message.type === 'system' && row.message.name === 'local_command' && row.message.content.some(b => b.type === 'text' && b.text === DISCONNECTED)
+  !row.agentId && row.message.type === 'system' && row.message.name === 'local_command' && row.message.content.some(b => b.type === 'text' && b.text === DISCONNECTED)
 
 export const gapAfter = (before: Gap, account: string, now: number): Gap => (account === before.account ? before : { account, since: now })
 
