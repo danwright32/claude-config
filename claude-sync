@@ -19152,11 +19152,17 @@ nightly_suite_note_slow(){
     FILENAME == ARGV[1] && ARGV[1] != ARGV[2] { if (FNR > 1 && $2 ~ /^[0-9]+$/) earlier[$1] = $2; next }
     $1 == "suite" {
       all++; t = $4
-      if (t !~ /^[0-9]+s$/) { if ($2 in earlier) slow[++n] = $2 "\t" earlier[$2]; next }
-      sub(/s$/, "", t); timed++
-      if (t + 0 > max + 0) { slow[++n] = $2 "\t" t; fresh++ }
+      if (t ~ /^[0-9]+s$/) {
+        sub(/s$/, "", t); timed++
+        if (t + 0 > max + 0) { slow[++n] = $2 "\t" t; fresh++; next }
+        if ($3 == "ok") next
+      }
+      if ($2 in earlier) slow[++n] = $2 "\t" earlier[$2]
     }
-    END { printf "%d\t%d\t%d\n", fresh, timed, all; for (i = 1; i <= n; i++) print slow[i] }' "$before" "$HOOK_TESTS_FILE" 2>/dev/null)" || found=""
+    END {
+      if (!all) for (name in earlier) slow[++n] = name "\t" earlier[name]
+      printf "%d\t%d\t%d\n", fresh, timed, all; for (i = 1; i <= n; i++) print slow[i]
+    }' "$before" "$HOOK_TESTS_FILE" 2>/dev/null)" || found=""
   IFS=$'\t' read -r new_n timed all <<< "$found"
   case "${new_n:-x}${timed:-x}${all:-x}" in *[!0-9]*) new_n=0; timed=0; all=0; found="" ;; esac
   if ! { { printf 'at\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$limit" "$timed" "$all"; tail -n +2 <<< "$found" | LC_ALL=C sort -t "$(printf '\t')" -k2,2nr; } > "$dir/slow.$$" && mv -f "$dir/slow.$$" "$dir/slow"; } 2>/dev/null; then
