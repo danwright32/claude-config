@@ -36,8 +36,8 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PAYLOAD="$(cd "$DIR/.." && pwd)"
-REPO_ROOT="$(cd "$PAYLOAD/.." && pwd)"
 SPOOL_LIB="$DIR/lib/issue-spool.sh"
+. "$DIR/lib/checkout-of.sh" || { echo "FAIL: $DIR/lib/checkout-of.sh could not be read, so whether this is a checkout is not known"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 pass=0
 fail=0
@@ -186,12 +186,25 @@ misses="$(grep -cE "$NOTE_EXPANSION_PAT" "$clean" 2>/dev/null || true)"
   && check "the expansion pattern matches every planted old form and none of the safe ones" ok \
   || check "the expansion pattern matches every planted old form and none of the safe ones" "matched $hits of 4 planted and $misses of 3 safe"
 
-# Every file that instructs an agent: CLAUDE.md, the review docs, README, DESIGN and the spool script
-# by name, then skills, agents and commands scanned whole so a new brief is covered the day it lands (L96).
 scan_files=()
-for f in "$PAYLOAD/CLAUDE.md" "$PAYLOAD/hooks/review/"*.md "$REPO_ROOT/README.md" "$REPO_ROOT/DESIGN.md" "$SPOOL_LIB"; do
+for f in "$PAYLOAD/CLAUDE.md" "$PAYLOAD/hooks/review/"*.md "$SPOOL_LIB"; do
   [ -f "$f" ] && scan_files+=("$f")
 done
+checkout_of "$PAYLOAD"
+if [ "$checkout_is" = elsewhere ]; then
+  checkout_unmeasured "the note calls in the repository's README.md and DESIGN.md"
+elif [ "$checkout_is" != found ]; then
+  check "the repository's README.md and DESIGN.md are read for note calls" "$(checkout_unread)"
+else
+  for f in "$checkout_said/README.md" "$checkout_said/DESIGN.md"; do
+    if [ -r "$f" ] && [ -s "$f" ]; then
+      scan_files+=("$f")
+      check "the repository's ${f##*/} is read for note calls" ok
+    else
+      check "the repository's ${f##*/} is read for note calls" "$f is missing, empty or unreadable"
+    fi
+  done
+fi
 for d in "$PAYLOAD/skills" "$PAYLOAD/agents" "$PAYLOAD/commands"; do
   [ -d "$d" ] || continue
   # Read into a variable first, never through process substitution, whose child bash 3.2 never waits

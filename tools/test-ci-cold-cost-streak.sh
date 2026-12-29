@@ -571,11 +571,9 @@ n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
 # the cost trend alarm red. A row on warn only is watched until nine runs of main carry a reading of it,
 # and the second check stays green on the other rows; with nine it is red, so it cannot stay warn
 # only for good. No row is on warn only now, so the tool is run from a folder whose reader puts
-# own-suite-folder back on it with no line of its own. The real budget row, bash
-# payload/hooks/test-pr-review.sh, and the real own-suite-folder have their lines fitted and are
-# judged as every row is. The figures are the fixture's, not measured.
-pr_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
-pr_yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3")"; }
+# own-suite-folder back on it with no line of its own. The figures are the fixture's, not measured.
+pr_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-opening-check.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
+pr_yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-opening-check.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3")"; }
 # folder_row <case> <commit number> <reading>: own-suite-folder's reading of a limit of 36.0, so 25.2
 # is 0.700 of it and 39.6 is 1.100.
 folder_row(){ row "$1" "$2" "$(printf '2026-12-14T09:34:29.4688035Z           note: drafts gate costs on Linux, every case but suite-cold: own-suite-folder %s (2.10 s of processor time, unit 0.083 s, ceiling 36.0, samples %s; seconds per reading 2.100; yardstick per reading 0.0832 from 7; yardstick 7 samples 0.0832, 0.0840, 0.0851, 0.0839, 0.0845, 0.0836, 0.0848; yardstick least 0.0832, median 0.0840, greatest 0.0851) (#3170)' "$3" "$3")"; }
@@ -623,17 +621,15 @@ make_case folder-fitted "$(rep M 9)"
 readings folder-fitted 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do folder_row folder-fitted "$n" 39.6; done
 drifted "#4991 the real folder row at 1.100 of its limit on nine runs is green under its fitted line of $folder_line, judged beside the other rows and not on warn only" green "every one of the drafts gate's 2 cost rows was within its line*own-suite-folder 1.100 (line $folder_line)*suite-cold $HMID_S (line $cold_line)." folder-fitted
-# The real budget row's line is fitted: judged as every row is, red past it and green under it,
-# whether or not its notes carry the yardstick.
-pr_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review within 2>&1)"
+pr_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-opening-check within 2>&1)"
 make_case pr-under "$(rep M 9)"
 readings pr-under 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do pr_yard_row pr-under "$n" 5.500; done
-drifted "#4991 the real budget row under its fitted line of $pr_line on nine runs is green, judged beside the other rows and not on warn only" green "every one of the drafts gate's 2 cost rows was within its line*: budget-test-pr-review 0.500 (line $pr_line), suite-cold $HMID_S (line $cold_line)." pr-under
+drifted "#4991 the real budget row under its line of $pr_line on nine runs is green, judged beside the other rows and not on warn only" green "every one of the drafts gate's 2 cost rows was within its line*: budget-test-pr-opening-check 0.500 (line $pr_line), suite-cold $HMID_S (line $cold_line)." pr-under
 make_case pr-past "$(rep M 9)"
 readings pr-past 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do pr_row pr-past "$n" 13.200; done
-drifted "#4991 the real budget row past its line on nine runs read without a yardstick is red, as any row past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review: the middle one of the last 9 runs with a reading took 1.200 of its limit, past its line of $pr_line*" pr-past
+drifted "#4991 the real budget row past its line on nine runs read without a yardstick is red, as any row past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-opening-check: the middle one of the last 9 runs with a reading took 1.200 of its limit, past its line of $pr_line*" pr-past
 check "#4991 and the step's log raises no warn only warning for it" "$(! grep -q "^${WARN_MARK}" "$TMPROOT/pr-past.err" && echo ok || echo "stderr: $(grep "warn only" "$TMPROOT/pr-past.err" | cut -c1-400)")"
 
 # A newer run hands the cold line on in both records: it is one reading, not two.
@@ -901,11 +897,6 @@ case "$got" in
   *) check "#3863 a count that cannot be kept for the next push is said in the answer" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
 esac
 
-# A ROW THAT STOPS BEING PRINTED (#4370 review, Dan's pick of 2026-12-09). A row is read from the
-# newest trees alone, so once it has been missing from enough of them it is in none, and the walk
-# would answer green on the rows left. So the rows read on each push are kept beside the count, and
-# a row kept from an earlier push and in none of main's newest trees now is held unmeasured, never
-# green, push after push, until it is back or someone looks.
 WBOTH="$TMPROOT/walk-both.out"; WBOTH_RC="$(walk_kept middle "$WBOTH")"
 rec="$TMPROOT/kept-vanished.txt"; rm -f "$rec"
 both="$(settled "$WBOTH" "$WBOTH_RC" "$rec" | drift_of)"
@@ -915,7 +906,7 @@ both="$(settled "$WBOTH" "$WBOTH_RC" "$rec" | drift_of)"
 gone1="$(settled "$WGREEN" "$WGREEN_RC" "$rec" | drift_of)"
 # shellcheck disable=SC2254
 case "$gone1" in
-  "cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows was read on an earlier push to main and is in none of main's newest trees now: budget-test-stand-in."*"claude-config-cold-drift-main-"*"every one of the drafts gate's 1 cost rows was within its line"*" That is 1 push(es) to main in a row"*$'\n'"exit 0")
+  "cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows was read on an earlier push to main and is in none of main's newest trees now: budget-test-stand-in."*"add it to RETIRED in tools/gate-cost-rows.py"*"every one of the drafts gate's 1 cost rows was within its line"*" That is 1 push(es) to main in a row"*$'\n'"exit 0")
     check "#4370 a row read on an earlier push and in none of main's trees now holds a green walk unmeasured, naming it and how to let it go" ok ;;
   *) check "#4370 a row read on an earlier push and in none of main's trees now holds a green walk unmeasured, naming it and how to let it go" "answered: $(tr '\n' '|' <<< "$gone1" | cut -c1-700)" ;;
 esac
@@ -938,8 +929,25 @@ back="$(settled "$WBOTH" "$WBOTH_RC" "$rec" | drift_of)"
 rm -f "$rec"
 forgot="$(settled "$WGREEN" "$WGREEN_RC" "$rec" | drift_of)"
 [[ "$forgot" == "cost-drift=green"* ]] \
-  && check "#4370 with the kept record gone (its cache deleted, as the words say), the row is let go" ok \
-  || check "#4370 with the kept record gone (its cache deleted, as the words say), the row is let go" "answered: $(tr '\n' '|' <<< "$forgot" | cut -c1-300)"
+  && check "#4370 with the kept record gone, the row is let go" ok \
+  || check "#4370 with the kept record gone, the row is let go" "answered: $(tr '\n' '|' <<< "$forgot" | cut -c1-300)"
+
+printf 'unanswered-in-a-row=3\nanswer=unmeasured\nrows-seen=budget-test-pr-review,suite-cold\nwait-unmeasured-in-a-row=0\n' > "$rec"
+let_go="$(settled "$WGREEN" "$WGREEN_RC" "$rec" | drift_of)"
+[[ "$let_go" == "cost-drift=green"* ]] && [[ "$let_go" != *budget-test-pr-review* ]] && grep -qx 'rows-seen=suite-cold' "$rec" && grep -qx 'unanswered-in-a-row=0' "$rec" \
+  && check "#5663 a row on the retired list is let go, and the count of unanswered pushes starts over" ok \
+  || check "#5663 a row on the retired list is let go, and the count of unanswered pushes starts over" "answered: $(tr '\n' '|' <<< "$let_go" | cut -c1-300) record: $(tr '\n' '|' < "$rec")"
+printf 'unanswered-in-a-row=3\nanswer=unmeasured\nrows-seen=budget-test-pr-review,budget-test-stand-in,suite-cold\nwait-unmeasured-in-a-row=0\n' > "$rec"
+one_held="$(settled "$WGREEN" "$WGREEN_RC" "$rec" | drift_of)"
+[[ "$one_held" == "cost-drift=unmeasured"* ]] && [[ "$one_held" == *"trees now: budget-test-stand-in."* ]] && grep -qx 'rows-seen=budget-test-stand-in,suite-cold' "$rec" \
+  && check "#5663 and a row that vanished beside it without being retired is still held" ok \
+  || check "#5663 and a row that vanished beside it without being retired is still held" "answered: $(tr '\n' '|' <<< "$one_held" | cut -c1-300) record: $(tr '\n' '|' < "$rec")"
+mkdir -p "$TMPROOT/no-reader"; cp "$TOOL" "$TMPROOT/no-reader/ci-cold-cost-streak.sh"
+printf 'unanswered-in-a-row=3\nanswer=unmeasured\nrows-seen=budget-test-pr-review,suite-cold\nwait-unmeasured-in-a-row=0\n' > "$rec"
+unread="$(TOOL="$TMPROOT/no-reader/ci-cold-cost-streak.sh"; settled "$WGREEN" "$WGREEN_RC" "$rec" 2>&1 | drift_of)"
+[[ "$unread" == "cost-drift=unmeasured"* ]] && [[ "$unread" == *"trees now: budget-test-pr-review."* ]] \
+  && check "#5663 and where the retired list cannot be read no row is let go" ok \
+  || check "#5663 and where the retired list cannot be read no row is let go" "answered: $(tr '\n' '|' <<< "$unread" | cut -c1-300)"
 
 # EACH WAY THE READINGS CAN STOP turns the cost trend alarm red at the setting and not one push before, and the red
 # says what that push found and what to read.

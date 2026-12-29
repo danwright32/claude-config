@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sourced by the suites that drive the lessons review runner (test-pr-review.sh and
-# test-pr-review-push.sh), so each waits the same way before wiping its state folder between cases.
+# Sourced by the suites that drive the lessons review runner (the test-pr-review suites, through
+# lib/pr-review-harness.sh, and test-pr-review-push.sh), so each waits the same way before wiping its state folder between cases.
 #
 # A reviewer runner still going from the case before writes its answer into the NEXT case's fresh
 # state when it finishes: claude-config#1097, where section 3g2's runner, asleep 5 s, finished just

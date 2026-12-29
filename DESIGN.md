@@ -2744,7 +2744,8 @@ what it refuses did not: `test-gh-write-aliases.sh` holds the seven forms' decis
   is the one that most needs telling. Silence means checked and as expected, so every way of not knowing
   is said as not knowing (L98). One `gh repo view` per session start, bounded at 4 seconds inside
   the hook's 10 second timeout, both settings, not measured. Since the file is read through
-  `lib/expected-visibility.py`, its git reads share one bound of 3 seconds before that, also a
+  `lib/expected-visibility.py`, its git reads, the first one that asks which checkout this is
+  included (claude-config#3765), share one bound of 3 seconds before that, also a
   setting, and the suite holds the timeout above the two bounds and 3 seconds more, read from
   where each is set, so a hook cut off mid wait cannot leave a session with no line at all.
 

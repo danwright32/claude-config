@@ -52,7 +52,7 @@ import glob, os, re, sys
 hooks = sys.argv[1]
 SOURCE = '. "$DIR/lib/slack-drafts-gate-harness.sh"'
 EVERY = ["check", "payload", "bash_input", "run_raw", "run_tool", "run_bash", "refused", "allowed", "says"]
-SOME = ["run_budget", "lacks", "read_refused", "sv_env", "sv_tool"]
+SOME = ["run_budget", "lacks", "read_refused", "sv_env", "sv_tool", "run_cp", "run_at", "h_run", "h_pair"]
 
 def helpers(path):
     # name -> the definition's text: from `name() {` to the first line that is `}` or ends `; }`.
