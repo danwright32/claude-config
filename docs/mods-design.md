@@ -1263,9 +1263,13 @@ and open to his correction.
   not reproduced. The account had not changed since the last look, and an entry gone with no change of
   account used to count as a disconnect by hand, so none was tried again. A disconnect by hand is now
   the line Claude Code writes for one, "Remote Control disconnected.", which on 2.1.358 reaches a mod
-  only as a `session.append` row: `command.run` answers that mod with no text. It holds until an entry
-  is seen again. Every other lost entry is connected again, switch or not, once the turn and any open
-  dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
+  only as a `session.append` row: `command.run` answers that mod with no text. It holds until
+  `/remote-control` is run again or an entry is seen again. The look alone was not enough: at the
+  switch of 2026-12-29 one session was disconnected by hand and connected by hand 2 seconds later,
+  and that entry was gone within a second, so a look, which comes every 15 seconds, could miss it.
+  The command clears it before it runs, since a disconnect goes through the same command and writes
+  its line after. Every other lost entry is connected again, switch or not, once the turn and any
+  open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
   dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
   the phone app writes that line was not measured; if it does not, that session is connected again.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
