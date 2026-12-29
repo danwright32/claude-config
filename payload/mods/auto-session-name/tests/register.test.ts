@@ -226,6 +226,7 @@ const world = (on: On, o: Opts = {}) => {
     if (how === 'slow') await new Promise<void>(done => (w.connected = done))
     return {}
   })
+  on('session.append', ($, e, next) => next(e))
   on('classic.UserPromptSubmit', () => ({}))
   // The engine beneath prompt.submit: the prompt enters as it arrived, unless the test drops it.
   on('prompt.submit', ($, e) => (o.dropsPrompts ? { drop: 'held by a guard' } : { text: e.text }) as never)
@@ -247,6 +248,7 @@ type T = {
   command: { run: (e: never) => Promise<unknown> }
   prompt: { submit: (e: never) => Promise<unknown> }
 }
+type Appends = { session: { append: (e: never) => Promise<unknown> } }
 type World = ReturnType<typeof world>
 type Origin = { kind: string; name?: string; asUser?: true }
 const TYPED: Origin = { kind: 'composer' }
@@ -1768,6 +1770,19 @@ const drops = (w: World) => {
   w.dropped = w.clock.now()
   w.live = { ...(w.live as LiveRecord), bridgeSessionId: undefined }
 }
+const DISCONNECTED = '<local-command-stdout>Remote Control disconnected.</local-command-stdout>'
+const says = ($: T, text: string, more: Record<string, unknown> = {}) =>
+  ($ as unknown as Appends).session.append({
+    door: 'command',
+    origin: { kind: 'engine' },
+    uuid: 'u1',
+    message: { type: 'system', name: 'local_command', role: 'user', content: [{ type: 'text', text }] },
+    ...more,
+  } as never)
+const disconnects = async ($: T, w: World) => {
+  drops(w)
+  await says($, DISCONNECTED)
+}
 const switchesAway = (w: World) => {
   w.account = OTHER
   drops(w)
@@ -1873,7 +1888,7 @@ test('a session Dan disconnects right after it was connected by name stays disco
     await w.clock.advance(15_000)
     await w.clock.settle()
   }
-  drops(w)
+  await disconnects($, w)
   await looks(w)
   expect(w.connects).toEqual(['First name'])
 })
@@ -1953,7 +1968,7 @@ test('a session Dan disconnected before the switch stays disconnected (#5821)', 
   const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
   await named($, w)
   await looks(w)
-  drops(w)
+  await disconnects($, w)
   await looks(w)
   w.account = OTHER
   await looks(w)
@@ -1965,7 +1980,7 @@ test('a session Dan disconnected and connected again is connected by name at the
   const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
   await named($, w)
   await looks(w)
-  drops(w)
+  await disconnects($, w)
   await looks(w)
   opens(w, 'e2')
   await looks(w)
@@ -1979,7 +1994,7 @@ test('an entry that comes back by itself is not a disconnect by hand (#5821)', w
   await named($, w)
   await looks(w)
   drops(w)
-  await looks(w)
+  await oneLook(w)
   opens(w, 'e1')
   await looks(w)
   switchesAway(w)
@@ -2112,7 +2127,7 @@ test('a session Dan disconnects after a second try connected it stays disconnect
   expect(w.connects.length).toBe(2)
   await oneLook(w)
   await oneLook(w)
-  drops(w)
+  await disconnects($, w)
   await w.clock.advance(30 * MIN)
   await w.clock.settle()
   expect(w.connects.length).toBe(2)
@@ -2189,7 +2204,7 @@ test('a session disconnected by hand after one look saw it connected by name sta
   switchesAway(w)
   while (w.connects.length < 1) await oneLook(w)
   await oneLook(w)
-  drops(w)
+  await disconnects($, w)
   await w.clock.advance(30 * MIN)
   await w.clock.settle()
   expect(w.connects).toEqual(['First name'])
@@ -2240,7 +2255,7 @@ test('a session that connected after a failed try and was then disconnected by h
   await oneLook(w)
   opens(w, 'e2')
   await oneLook(w)
-  drops(w)
+  await disconnects($, w)
   await w.clock.advance(30 * MIN)
   await w.clock.settle()
   expect(w.connects.length).toBe(1)
@@ -2256,4 +2271,220 @@ test('the account a session was connected under by name is remembered at the fir
   drops(w)
   await looks(w)
   expect(w.store['session:s1']).toEqual({ account: 'other:org' })
+})
+
+test('a session that loses its connection at the first message after a switch is connected again when the turn ends (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  await looks(w)
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  drops(w)
+  await turnStarts($)
+  await looks(w)
+  expect(w.connects.length).toBe(1)
+  await turnEnds($)
+  await looks(w)
+  expect(w.connects).toEqual(['First name', 'First name'])
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-2')
+  expect(w.menus).toBe(0)
+  expect(w.logs).toEqual([])
+})
+
+test('a connection lost with no switch and no disconnect by hand is connected again (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  drops(w)
+  await looks(w)
+  expect(w.connects).toEqual(['First name'])
+  expect(w.menus).toBe(0)
+})
+
+test('a session disconnected by hand before any look saw it connected by name stays disconnected (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (w.connects.length < 1) await oneLook(w)
+  await disconnects($, w)
+  await w.clock.advance(30 * MIN)
+  await w.clock.settle()
+  expect(w.connects.length).toBe(1)
+  expect(w.logs).toEqual([])
+})
+
+test('a look that still finds the entry just after a disconnect by hand does not forget it (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  await w.clock.advance(LOOK - 1_000)
+  await says($, DISCONNECTED)
+  await w.clock.advance(1_000)
+  await w.clock.settle()
+  drops(w)
+  await looks(w)
+  switchesAway(w)
+  await looks(w)
+  expect(w.connects).toEqual([])
+})
+
+for (const [what, text, more] of [
+  ['the switch says it disconnected the session', '<local-command-stdout>Remote Control disconnected \u2014 signed-in claude.ai account changed</local-command-stdout>', {}],
+  ['a message quotes the line', DISCONNECTED, { door: 'prompt', origin: { kind: 'composer' }, message: { type: 'user', role: 'user', content: [{ type: 'text', text: DISCONNECTED }] } }],
+  ['the line is a row no command wrote', DISCONNECTED, { door: 'resume' }],
+  ['a subagent has the line', DISCONNECTED, { agentId: 'a1' }],
+] as const) {
+  test(`a lost connection is not by hand when ${what} (#5821)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+    await named($, w)
+    await looks(w)
+    drops(w)
+    await says($, text, more)
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+  })
+}
+
+test('a connection that keeps being lost soon after it opens is opened three times, then said once (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  drops(w)
+  for (let i = 0; i < 120; i += 1) {
+    const before = w.connects.length
+    await oneLook(w)
+    if (w.connects.length === before && (w.live as LiveRecord).bridgeSessionId) {
+      await oneLook(w)
+      drops(w)
+    }
+  }
+  expect(w.connects.length).toBe(3)
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('the connection was lost soon after the last of 3 tries')
+})
+
+test('a connection lost long after it opened starts its tries afresh (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  for (let i = 1; i <= 5; i += 1) {
+    drops(w)
+    await looks(w)
+    expect(w.connects.length).toBe(i)
+    await w.clock.advance(10 * MIN)
+    await w.clock.settle()
+  }
+  expect(w.logs).toEqual([])
+})
+
+test('each switch away and back starts the tries afresh, however soon after a connection (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  const first = w.account
+  switchesAway(w)
+  await looks(w)
+  expect(w.connects.length).toBe(1)
+  for (let i = 2; i <= 5; i += 1) {
+    w.account = first
+    drops(w)
+    await oneLook(w)
+    w.account = OTHER
+    await looks(w)
+    expect(w.connects.length).toBe(i)
+  }
+  expect(w.logs).toEqual([])
+})
+
+test('a session connected by hand after the tries ran out starts them afresh (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  drops(w)
+  for (let i = 0; i < 60; i += 1) {
+    const before = w.connects.length
+    await oneLook(w)
+    if (w.connects.length === before && (w.live as LiveRecord).bridgeSessionId) {
+      await oneLook(w)
+      drops(w)
+    }
+  }
+  expect(w.connects.length).toBe(3)
+  opens(w, 'by-hand')
+  await looks(w)
+  drops(w)
+  await looks(w)
+  expect(w.connects.length).toBe(4)
+  expect(w.logs.length).toBe(1)
+})
+
+test('a connection taken up by a message before any look saw it still counts its try (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  drops(w)
+  for (let i = 0; i < 120; i += 1) {
+    const before = w.connects.length
+    await oneLook(w)
+    if (w.connects.length > before) {
+      await $.classic.UserPromptSubmit({ prompt: 'Carry on' } as never)
+      drops(w)
+    }
+  }
+  expect(w.connects.length).toBe(3)
+  expect(w.logs.length).toBe(1)
+  expect(w.menus).toBe(0)
+})
+
+test('an entry Claude Code opens and loses between two looks starts the wait again (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  await oneLook(w)
+  opens(w, 'by-itself')
+  await oneLook(w)
+  await w.clock.advance(LOOK - 5_000)
+  drops(w)
+  await w.clock.advance(5_000)
+  await w.clock.settle()
+  expect(w.menus).toBe(0)
+  await looks(w)
+  expect(w.menus).toBe(0)
+  expect(w.connects).toEqual(['First name'])
+})
+
+test('a connection made by hand after a disconnect by hand is not taken for the one connected by name (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (w.connects.length < 1) await oneLook(w)
+  await disconnects($, w)
+  const before = w.renames.length
+  opens(w, 'by-hand')
+  await looks(w)
+  expect(w.renames.length).toBe(before + 1)
+  drops(w)
+  await looks(w)
+  expect(w.connects.length).toBe(2)
+})
+
+test('a connection that comes back by itself after the tries ran out is connected again when it is lost later (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], connect: ['canceled', 'canceled', 'canceled', 'opens'] })
+  await named($, w)
+  await looks(w)
+  drops(w)
+  await w.clock.advance(20 * MIN)
+  await w.clock.settle()
+  expect(w.connects.length).toBe(3)
+  opens(w, 'e1')
+  await w.clock.advance(20 * MIN)
+  await w.clock.settle()
+  drops(w)
+  await looks(w)
+  expect(w.connects.length).toBe(4)
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-4')
 })
