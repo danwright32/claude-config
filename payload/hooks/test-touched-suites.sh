@@ -244,6 +244,8 @@ block-red-merge.sh|test-merge-file-word-gates.sh test-merge-push-route-zsh-gates
 pr-review-gate.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
 require-changelog-tag.sh|test-merge-push-route-gates.sh test-merge-script-route.sh test-merge-script-route-lost.sh
 lib/gh-stdin-words.txt|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
+block-red-merge.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-block-red-merge-override.sh
+lib/block-red-merge-harness.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-block-red-merge-override.sh
 payload-write-gate.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
 lib/payload-write-gate-text-forms-harness.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
 PAIRS

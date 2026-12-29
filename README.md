@@ -2884,6 +2884,12 @@ could not finish in its limit, posts a desktop notification (never Slack), and `
 says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
 the per prompt sync notice. `claude-sync status` has a "nightly full suite run" line.
 
+A suite that took more than 500 seconds in the nightly run is named the same two ways, a notification
+and `claude-sync stuck`, until a nightly run finds none (#5941). Continuous integration fails a suite
+past 600 seconds on a Mac's worth of work, and the nightly run, where a busy Mac shows a suite at its
+slowest, held none to anything. Nothing fails on it. The record is
+`~/.claude/state/nightly-suite/slow`, and `SYNC_NIGHTLY_SUITE_SLOW` sets another limit for one run.
+
 - Run every suite now: `claude-sync nightly-suite`
 - Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent is
   a copy. Until it is installed, `claude-sync stuck` says so in every session on that Mac.
@@ -7344,7 +7350,13 @@ about `merge-line/` alone could not be checked. Under the override every call to
 stopped at one deadline,
 25 seconds from the hook's start (a setting, not measured, inside the hook's 180 second timeout,
 past which the harness blocks the merge), so a GitHub that never answers ends in that notice
-(`hooks/test-block-red-merge.sh`).
+(`hooks/test-block-red-merge-override.sh`).
+
+This gate's suite is three on one harness, `hooks/lib/block-red-merge-harness.sh`, since as one it
+took 559 seconds in the nightly run (claude-config#5941): `hooks/test-block-red-merge.sh` (the
+rules about checks, the pin and which repository), `-reads.sh` (the base's tip, asking again after a
+dropped connection, merges through GitHub's API) and `-override.sh` (`ALLOW_RED_MERGE=1` and the
+merge line).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
