@@ -5619,8 +5619,10 @@ and how that code would behave everywhere again. What was decided at build:
     to Edit or Write.
   - After a Not at all or a Just this session, the same command sent again is told what he
     answered (`declined`), and is neither asked about again nor sent to Edit or Write.
-  - Asked at once, as before: a command that mentions a `LESSONS.md` (an Edit of one is itself
-    asked about), a run, a removal, a patch file whose names the reader reads, a write beside a
+  - Refused with no question, as before: a shell write of `~/.claude/LESSONS.md`, and a lesson
+    entry, which goes to the lesson picker.
+  - Asked at once, as before: any other command that hides its target and mentions a `LESSONS.md`
+    (an Edit of one is itself asked about), a run, a removal, a patch file whose names the reader reads, a write beside a
     script, and every save where `ASK_BEFORE_SAVING_EVERYWHERE` is set.
   - While Dan is asleep the first refusal is the same and nothing is noted for his morning, since
     nothing waits on him. A subagent's command is refused as before, in words that promise no

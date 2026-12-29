@@ -724,7 +724,7 @@ export const runWhat = (files: string[], unknown: readonly HandedUnknown[] = [])
 /**
  * What the refusal of a subagent's save or run says of the main session, which alone may make it
  * (#777): that it asks Dan first, only where the main session's own call is asked about (#4336,
- * `asked`, as askedAbout answers it). `after` follows who may do it, `will` what the main session
+ * `asked`), which a command that hides its target is not until an Edit or a Write was tried (#5959). `after` follows who may do it, `will` what the main session
  * does with what the report carries, and `told` what the main session itself reads after "save it
  * yourself".
  */
@@ -1874,7 +1874,7 @@ export const editFirstInstruction = (files: string[], guessed: string[], handed:
   `${EDIT_FIRST}: each names its file, and ${UNASKED_BY_EDIT}. ` +
   `If the command is no save to lasting memory (it only reads or quotes ${guessed.join(', ')} and writes another file), make that change with Edit or Write on that file, or spell out in the command the path of every file it writes, so that its words name them. ` +
   `Where it has to run as a program, save the program as a script file and hand it the memory file by name: that is asked about as a run. ` +
-  `To delete, move or empty a lasting memory file, send the rm, the mv or the redirect as a command of its own, which is asked about as a removal. ` +
+  `To delete, move or empty a lasting memory file, send the rm, the mv or the truncate as a command of its own, which is asked about as a removal. ` +
   `Do not ask Dan about this command: a question about it is refused until this guard has seen an Edit or a Write to lasting memory, sent after this refusal. ${SEEN_ELSEWHERE} ` +
   `Only if that Edit or Write could not make the change, send this same command again, and it is refused with the question to ask him.`
 

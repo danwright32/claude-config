@@ -19671,7 +19671,8 @@ read, a program whose own code names the file (Dan, 2026-12-03: "Keep asking on 
 handed over by xargs (`echo CLAUDE.md | xargs rm`), a script file handed the file, and a target
 the words cannot name beside a mention of it. A save the reader can name stays unasked: a Write,
 an Edit, a shell write to a path the words name, and a program read as only writing the files it
-names. Dan is asked about each refused one at once, but for a command whose words do not name
+names. Dan is asked about each refused one at once, but for a shell write of `~/.claude/LESSONS.md`
+and a lesson entry (both above), and for a command whose words do not name
 the file it writes (the program, the unread command, the name handed to xargs, the patch given
 inline, the target the words cannot name). Its first refusal sends the session to make the save
 with Edit or Write, with no question to ask (#5959), and says what a command that is no save
@@ -19679,8 +19680,8 @@ should do. The mod's own picker for that command is refused until the mod has se
 session send an Edit or a Write to lasting memory after the refusal. Sent again after that, the
 same command is asked about as before, and a For good lets it run once. After a Not at all or a
 Just this session, the same command sent again is told what he answered and is not sent to Edit
-or Write. A command that mentions a `LESSONS.md`, a run, a removal and a patch whose file the
-reader names are asked about at once, as before. While Dan is asleep that first refusal is the
+or Write. A command that hides its target and mentions a `LESSONS.md` it may not write, a run, a
+removal and a patch whose file the reader names are asked about at once, as before. While Dan is asleep that first refusal is the
 same, and puts no line in his morning report, since nothing waits on him.
 A subagent's write of lasting memory is still refused and handed to the main session,
 which now saves it unasked. The code that asked is left in place, by his choice, behind one
@@ -19730,7 +19731,8 @@ file is in place, as it has been on both Macs since 2026-10-07 (#876; "Setting u
 hook is listed in `tools/sec-default-bypassed-hooks.tsv`). Each save asks under its own id, so a
 press answers only the save it was drawn for; a second save waits behind the first. That id is
 handed out only in the save's refusal, so from #3293 until #4336 the memory section told every
-session to send a save before asking about it (it now says only where a lesson entry is approved),
+session to send a save before asking about it (it now says where a lesson entry is approved, and to save lasting memory with Edit or Write and
+never with a script or a program, #5959),
 and a question with no save id that names a `LESSONS.md` (before #4336, any lasting memory, a file
 or the word) and offers For good or Just this session is refused before Dan reads it, since
 his answer could approve nothing and he would be asked again. Another guard's picker, a subagent's

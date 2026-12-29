@@ -5526,6 +5526,19 @@ test('a lasting memory file emptied in place by truncate or shred is asked about
   expect(w.asked).toEqual([])
 })
 
+test('#5959: every command the first refusal names for a removal is asked about as one when it is sent alone', withKit, async ($, on) => {
+  const w = world($, on, { files: KEPT })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: HIDDEN_SAVE }))
+  const sentence = /To delete, move or empty a lasting memory file, send ([^.]*) as a command of its own/.exec(refused)?.[1]
+  const sent: Record<string, string> = { rm: 'rm CLAUDE.md', mv: 'mv CLAUDE.md old.md', truncate: 'truncate -s 0 CLAUDE.md', redirect: ': > CLAUDE.md' }
+  const named = (sentence ?? '').split(/, | or /).map(word => word.replace('the ', ''))
+  expect(named.length).toBe(3)
+  const got: [string, boolean][] = []
+  for (const word of named) got.push([word, refusalOf(await call($, { tool: 'Bash', command: sent[word] ?? word })).includes(ASKS)])
+  expect(got).toEqual(named.map(word => [word, true]))
+  expect(w.ran).toEqual([])
+})
+
 test('the emptying question says the file stays and what git holds of it; Empty runs the identical call once, and approves no deletion (#3402)', withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: KEPT, git: { [`${CWD}/CLAUDE.md`]: 'clean' }, agents: ['agent-a1'] })
   const command = 'truncate -s 0 CLAUDE.md'
@@ -6011,7 +6024,8 @@ test('#4336: beside it, a Write, an Edit, a plain shell write, a program the rea
 // Any other command that names one of the four places where the reader cannot name every file it
 // writes is refused too: each of these could delete the file, and before the question was
 // switched off it was the question that stopped them. A script file handed the file is asked about
-// as a run; the others are sent to Edit or Write first (#5959).
+// as a run, and a patch file whose names the reader reads at once; the others are sent to Edit or
+// Write first (#5959).
 const deletingPatch = (path: string) => `patch -p0 <<'EOF'\n--- ${path}\n+++ /dev/null\n@@ -1 +0,0 @@\n-# Rules\nEOF`
 for (const [place, path] of FOUR_PLACES)
   test(`#4336: a patch that deletes ${place} and its name handed to rm by xargs are each still refused, and a script file handed it is asked about again`, withKit, async ($, on) => {
