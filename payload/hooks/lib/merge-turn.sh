@@ -306,8 +306,6 @@ turn_join(){   # $1 = pull request, $2 = now, $3 = "first" to join at the front,
   return 0
 }
 
-# The moment ticket $1 first held the turn, made once by whichever run first saw it hold: sets
-# turn_since. A mark naming another pid is a leftover of an earlier ticket and is replaced.
 turn_mark(){   # $1 = ticket, $2 = its pid, $3 = now
   local m="$TURN_REPO_DIR/$1.head" tmp line
   turn__slurp "$m"; line="$TURN__TEXT"
@@ -332,12 +330,21 @@ turn_holding(){
   [ -n "$TURN_TICKET" ] && [ -s "$TURN_REPO_DIR/$TURN_TICKET" ] && turn__holds "$TURN_REPO_DIR/$TURN_TICKET" "$TURN_PID"
 }
 turn_restart(){
-  local f="$TURN_REPO_DIR/$TURN_TICKET" tmp
+  local f="$TURN_REPO_DIR/$TURN_TICKET" tmp mark
   turn_holding && [ "${TURN__TEXT%% *}" != "$1" ] || return 0
+  mark="$TURN__TEXT"
+  turn__slurp "$f.held"
+  [ "${TURN__TEXT#* }" = "$TURN_PID" ] || printf '%s\n' "$mark" 2>/dev/null > "$f.held"
   tmp="$TURN_REPO_DIR/.mark.$TURN_PID.$RANDOM"
   { printf '%s %s\n' "$1" "$TURN_PID" > "$tmp" && mv -f "$tmp" "$f.head"; } 2>/dev/null || rm -f "$tmp"
-  [ -s "$f" ] || rm -f "$f.head"
+  [ -s "$f" ] || rm -f "$f.head" "$f.held"
   return 0
+}
+turn__held(){
+  local at
+  turn__slurp "$1.held"; at="${TURN__TEXT%% *}"
+  case "$at" in ''|*[!0-9]*) return 0 ;; esac
+  [ "${TURN__TEXT#* }" != "$2" ] || [ "$at" -gt "$TURN_HEAD_HELD" ] || TURN_HEAD_HELD="$at"
 }
 
 # Every ticket in line, one "<held|waits> <pid> <joined>" a line, lowest number first. Read only, and
@@ -400,7 +407,7 @@ turn_tell(){   # $1 = what about (a key), $2 = the line
 
 turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
   local now="$1" bound="$2" n f pid start startc pr fv seen_own="" head="" order pids cpids
-  TURN_MINE=0; TURN_HEAD_PR=""; TURN_HEAD_SINCE=""; TURN_HEAD_TICKET=""; TURN_AHEAD=0; TURN_WAITING=0; TURN_GONE=""; TURN_SAID=""; TURN_OVERTOOK=0
+  TURN_MINE=0; TURN_HEAD_PR=""; TURN_HEAD_SINCE=""; TURN_HEAD_HELD=""; TURN_HEAD_TICKET=""; TURN_AHEAD=0; TURN_WAITING=0; TURN_GONE=""; TURN_SAID=""; TURN_OVERTOOK=0
   order="$(turn_order)"
   # Every other run's start time in one ps, read before the loop (claude-config#2694): one for the
   # tickets carrying the fixed form (#2828), and one more only while an older ticket is in line.
@@ -421,7 +428,7 @@ turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
     [ -s "$f" ] || continue
     turn__fields "$f"; pid="$TF_pid"; start="$TF_start"; startc="$TF_startc"; pr="$TF_pr"; fv="$TF_first"
     if [ "$n" != "$TURN_TICKET" ] && ! turn_alive "$pid" "$start" "$startc"; then
-      rm -f "$f" "$f.head" "$f.updated"
+      rm -f "$f" "$f.head" "$f.held" "$f.updated"
       TURN_SAID="${TURN_SAID}#${pr:-?}'s place in line was passed over: its run (pid $pid) is no longer running."$'\n'
       continue
     fi
@@ -433,11 +440,12 @@ turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
     if [ -z "$head" ]; then
       turn_mark "$n" "$pid" "$now"
       if [ "$n" != "$TURN_TICKET" ] && [ -n "$TURN_TICKET" ] && [ $(( now - turn_since )) -ge "$bound" ]; then
-        rm -f "$f" "$f.head" "$f.updated"
+        rm -f "$f" "$f.head" "$f.held" "$f.updated"
         TURN_SAID="${TURN_SAID}#${pr:-?}'s turn ran out after $(turn_dur $(( now - turn_since ))), past the $(turn_dur "$bound") any one pull request may hold it, so it passed to the next in line."$'\n'
         continue
       fi
       head="$n"; TURN_HEAD_PR="$pr"; TURN_HEAD_SINCE="$turn_since"; TURN_HEAD_TICKET="$n"
+      TURN_HEAD_HELD="$turn_since"; turn__held "$f" "$pid"
     fi
     TURN_WAITING=$((TURN_WAITING + 1))
     if [ "$n" = "$TURN_TICKET" ]; then seen_own=1
@@ -499,7 +507,7 @@ turn_hint_read(){   # $1 = a ticket
 }
 
 turn_leave(){
-  [ -n "$TURN_TICKET" ] && [ -n "$TURN_REPO_DIR" ] && rm -f "$TURN_REPO_DIR/$TURN_TICKET" "$TURN_REPO_DIR/$TURN_TICKET.head" "$TURN_REPO_DIR/$TURN_TICKET.updated"
+  [ -n "$TURN_TICKET" ] && [ -n "$TURN_REPO_DIR" ] && rm -f "$TURN_REPO_DIR/$TURN_TICKET" "$TURN_REPO_DIR/$TURN_TICKET.head" "$TURN_REPO_DIR/$TURN_TICKET.held" "$TURN_REPO_DIR/$TURN_TICKET.updated"
   TURN_TICKET=""
   return 0
 }

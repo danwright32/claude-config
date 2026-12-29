@@ -279,6 +279,23 @@ check_has "Q3: it is a failure to write" "rc=2" "$out"
 check_has "Q3: named as its place in line" "place in line" "$out"
 check_eq "Q3: and the holder's lease stands" "#1" "$(holder_of_tip)"
 
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'eval "real_move() $(declare -f st__move | tail -n +2)"; st__move(){ real_move "$@"; return 2; }; st_take 1001 "#2" 600 3600' >/dev/null
+check_eq "Q3: (fixture) a place landed though its run was told it could not be written" "2 1" "$? $(places)"
+mac b 'st_take 1010 "#2" 600 3600'; check_eq "Q3: its run's next look, in another process, waits" "1" "$?"
+check_eq "Q3: in the place it already has, never a second one behind itself" "1" "$(places)"
+mac a 'st_leave' >/dev/null
+mac b 'st_take 1020 "#2" 600 3600'; check_eq "Q3: so it takes the turn as soon as it is free" "0" "$?"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st__move(){ return 2; }; st_take 1001 "#2" 600 3600' >/dev/null
+mac b 'st_take 1010 "#2" 600 3600'; check_eq "Q3: one whose place never landed joins at its next look" "1 1" "$? $(places)"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st_take 1001 "#2" 600 3600' >/dev/null
+mac b 'st_place_leave'; check_eq "Q3: a run that kept its place in a file gives it up from another process" "0 0" "$? $(places)"
+
 echo "Q4. two takers racing with a line standing never both hold the turn"
 both=0; wrong=0
 for i in 1 2 3 4 5 6; do

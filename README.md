@@ -15884,6 +15884,8 @@ read, giving it back only if it still names the holder's own. It is read and wri
   Macs take turns. A waiting helper renews its place every two minutes
   (`MWR_SHARED_LINE_RENEW_SECONDS`) and loses it after five without a renewal
   (`MWR_SHARED_LINE_TTL_SECONDS`), judged as a lapsed lease is; the next run to look removes it.
+  A sync pull request that is closed, conflicts with main, or no longer needs its turn gives its
+  place up at the sync's next run.
   The sync looks every ten minutes, so its place lasts 20 minutes, the most any place lasts, and a
   free turn can stand up to ten minutes until its next look. Each of these is a setting, not a
   measurement. A place that cannot be written counts as a failed read of the turn.
@@ -15894,7 +15896,7 @@ read, giving it back only if it still names the holder's own. It is read and wri
 - A run that no longer has its place in its own Mac's line gives the shared turn, or its place in
   the shared line, back at once (claude-config#5948): passed over after its hour, its place found
   gone, waiting for the branch it is stacked on, or merged. It checks for that at every look and
-  every renewal.
+  every renewal, the one just before the merge included.
 - The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) while it works, and
   once more just before the merge; a renewal that finds the lease taken over merges nothing and
   waits for the turn again. It gives the lease back when it exits, merged or stopped.

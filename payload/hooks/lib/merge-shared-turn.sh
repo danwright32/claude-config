@@ -125,6 +125,7 @@ sh_confirm(){
   local t
   [ "$sh_on" = on ] || return 0
   now_get; t="$now_r"
+  if sh_place_lost "$t"; then sh_yield; sh_gave=1; fi
   if [ -n "$ST_MY_SHA" ] && [ -z "$sh_lost" ]; then
     st_renew "$t"
     case $? in
@@ -160,7 +161,14 @@ sh_yield(){
   sh_give_back ", since #$pr no longer has its place in line on this Mac"
   sh_lost=""; sh_gave=1
 }
-sh_extra(){ [ ! -d "$SH_DIR/$slug" ] || turn_extra="$turn_extra The time it waits for the turn both Macs share is not counted."; }
+sh_extra(){
+  local since="${TURN_HEAD_SINCE:-$1}" held="${TURN_HEAD_HELD:-${TURN_HEAD_SINCE:-$1}}"
+  if [ "$held" -lt "$since" ]; then
+    turn_extra=" #${TURN_HEAD_PR:-?} has held it for $(dur $(( $1 - held ))). The time it waited for the turn both Macs share is not counted, so $(dur $(( $1 - since ))) of the $(mins "$TURN_HOLD") any one pull request may hold it has passed."
+  else
+    turn_extra=" #${TURN_HEAD_PR:-?} has held it for $(dur $(( $1 - since ))), of the $(mins "$TURN_HOLD") any one pull request may hold it."
+  fi
+}
 sh_leave(){
   [ "$sh_on" = on ] || return 0
   sh_give_back

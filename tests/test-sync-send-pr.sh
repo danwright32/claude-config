@@ -69,7 +69,7 @@ waiter(){
   ( SHARED_TURN_HOST=other-mac
     st_open acme/widgets "$WB" "$WORK/other-mac-waiter" || exit 2
     case "$1" in
-      ask) st_take "$(date +%s)" "#5 from the other Mac" 600 3600 ;;
+      ask) st_take "$(date +%s)" "#5 from the other Mac" 1200 3600 ;;
       stop) st_read "$(date +%s)" 0 && st_place_leave ;;
     esac; rc=$?
     st_close; exit "$rc" )
@@ -758,12 +758,19 @@ check "R9: once its tests pass holding the turn it merges, and gives the turn ba
 edit B b23q 'sent while a run on the other Mac is first in line'
 run B sync SYNC_SEND_ROUTE=pr >/dev/null
 n23q="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
-other take; waiter ask; other leave
+other take; waiter ask
+run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+o23l="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 HOOK_TESTS_RUNNING=1 SYNC_TURN_NOW=$(( $(date +%s) + 700 )))"
+check "#5935: once the holder's lease has lapsed, the wait names the run that goes next, never the holder that stopped" \
+  "line_has \"\$o23l\" 'goes next to #5 on other-mac' && ! grep -q '#9\|lease lapses' <<< \"\$o23l\"" "$o23l"
+other leave
 o23q="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "#5935: a sync pull request does not take a free turn ahead of a run that asked first" \
   "[ -z \"\$(lease_holder)\" ] && grep -qx '$n23q' '$WORK/drafts' && [ \"\$(spr_state_b2)\" = waiting-turn ]" "$o23q
 $(cat "$RB/.sync-pr")"
-check "#5935: and says which run goes first" "line_has \"\$o23q\" '#5, first in line for it, on other-mac'" "$o23q"
+check "#5935: and says which run goes next and when its place lapses, naming no holder and no lease" \
+  "line_has \"\$o23q\" 'goes next to #5 on other-mac' 'loses its place at' ' ET' && ! grep -q ' holds \|lease' <<< \"\$o23q\"" "$o23q"
+check "#5935: and the record says the same" "grep -q 'goes next to #5 on other-mac' '$RB/.sync-pr' && ! grep -q ' holds \|lease' '$RB/.sync-pr'" "$(cat "$RB/.sync-pr")"
 waiter stop
 other take
 check "#5935: its own place is kept between its looks, so a later run of the other Mac waits behind it" "[ -z \"\$(lease_holder)\" ]" "$(git -C "$WB" for-each-ref refs/merge-turn)"
@@ -776,6 +783,31 @@ check "#5935: then merges, leaving no lease and no place of its own" \
 $(git -C "$WB" for-each-ref refs/merge-turn)"
 other take; other leave
 check "(fixture) the line is empty again" "[ -z \"\$(git -C '$WB' for-each-ref refs/merge-turn)\" ]" "$(git -C "$WB" for-each-ref refs/merge-turn)"
+line_of_b(){ git -C "$WB" for-each-ref --format='%(refname)' refs/merge-turn/line | grep mac-B; }
+edit B b23w 'sent, then closed while it waits for the turn'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+n23w="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+other take
+run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+check "(fixture) the sync pull request waits in line, holding no lease" "[ -n \"\$(line_of_b)\" ] && [ ! -f '$RB/.sync-pr-turn' ]" "$(git -C "$WB" for-each-ref refs/merge-turn)"
+awk -v n="$n23w" -v h="$(branch_tip "$BB")" '$1 == n { $3 = "CLOSED"; $4 = h } { print }' "$GPRS" > "$GPRS.new" && mv "$GPRS.new" "$GPRS"
+o23v="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "#5948: a sync pull request closed while it waits gives up its place in line at once" \
+  "! git -C '$WB' for-each-ref refs/merge-turn/line | grep -q '_${n23w}_'" "$o23v
+$(git -C "$WB" for-each-ref refs/merge-turn)"
+check "#5948: and says so" "line_has \"\$o23v\" '#$n23w' 'gave up its place in line'" "$o23v"
+check "#5948: leaving the other Mac's lease alone" "[ \"\$(lease_holder)\" = '#9 from the other Mac' ]" "$(lease_holder)"
+run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+n23x="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+check "(fixture) the pull request that replaced it waits in line" "line_of_b | grep -q '_${n23x}_'" "$(git -C "$WB" for-each-ref refs/merge-turn)"
+awk -v n="$n23x" '$1 == n { $3 = "CLOSED" } { print }' "$GPRS" > "$GPRS.new" && mv "$GPRS.new" "$GPRS"
+run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+o23y="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+n23y="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+check "#5948: one closed before a send saw it leaves no place under its number for the next to wait in" \
+  "[ '$n23y' != '$n23x' ] && [ \"\$(line_of_b | grep -c .)\" = 1 ] && line_of_b | grep -q '_${n23y}_'" "$o23y
+$(git -C "$WB" for-each-ref refs/merge-turn)"
+other leave
 edit B b23c 'sent while the switch cannot be read'
 run B sync SYNC_SEND_ROUTE=pr >/dev/null
 ci "$(branch_tip "$BB")" success
@@ -794,6 +826,10 @@ edit B b23d 'sent as a draft, then the switch is turned off'
 run B sync SYNC_SEND_ROUTE=pr >/dev/null
 n23d="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
 check "(fixture) it opened as a draft" "grep -qx '$n23d' '$WORK/drafts'" "$(cat "$GPRS")"
+other take
+run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+other leave
+check "(fixture) it waits in line" "[ -n \"\$(line_of_b)\" ]" "$(git -C "$WB" for-each-ref refs/merge-turn)"
 rm -f "$WORK/dut"
 ci "$(branch_tip "$BB")" cancelled
 printf 'cut short\n' > "$RB/.sync-pr-turn"
@@ -801,6 +837,8 @@ o23o="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "M2: with the switch off, a draft sync pull request is marked ready, taking no turn" \
   "! grep -qx '$n23d' '$WORK/drafts' && [ -z \"\$(lease_holder)\" ] && line_has \"\$o23o\" 'marked ready'" "$o23o
 $(cat "$RB/.sync-pr")"
+check "#5948: and one waiting when the switch went off gives up its place in line" "[ -z \"\$(line_of_b)\" ] && line_has \"\$o23o\" '#$n23d' 'gave up its place in line'" "$o23o
+$(git -C "$WB" for-each-ref refs/merge-turn)"
 check "b: a lease record that cannot be read is said to be unread, never given back" \
   "line_has \"\$o23o\" 'could not be read, so nothing was given back' && ! line_has \"\$o23o\" 'Gave back the turn' && [ ! -f '$RB/.sync-pr-turn' ]" "$o23o"
 o23o1="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"

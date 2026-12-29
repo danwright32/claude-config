@@ -205,7 +205,7 @@ st__place_load(){
   [ -n "$ST_LINE_KEPT" ] && [ -z "$ST_PLACE" ] && [ -e "$ST_DIR/place" ] || return 0
   read -r name at 2>/dev/null < "$ST_DIR/place" || return 0
   st__place_parts "$name" && st__num "$at" || return 0
-  ST_PLACE="$name"; ST_PLACE_AT="$at"
+  ST_PLACE="$name"; ST_PLACE_SHA=""; ST_PLACE_AT="$at"
 }
 st_place_due(){ [ -z "$ST_PLACE" ] || [ "$1" -lt "$ST_PLACE_AT" ] || [ $(( $1 - ST_PLACE_AT )) -ge "$ST_LINE_RENEW" ]; }
 st__place_keep(){
@@ -216,7 +216,7 @@ st__place_keep(){
     [ "$ttl" -le "$ST_LINE_TTL_MAX" ] || ttl="$ST_LINE_TTL_MAX"
     case "$holder" in *#*) pr="${holder#*#}"; pr="${pr%%[!0-9]*}" ;; *) pr="" ;; esac
     ST_PLACE="$(( ST__TOP + 1 ))_${ttl}_${pr:-0}_$(( RANDOM * 1073741824 + RANDOM * 32768 + RANDOM ))_${host//[!A-Za-z0-9-]/-}"
-    ST_PLACE_SHA=""
+    ST_PLACE_SHA=""; ST_PLACE_AT=0
   fi
   st__next
   new="$(st__commit_text "$now" "$host" "a place in line for the merge turn of $ST_SLUG" "$(printf 'holder %s\nhost %s\nrenewed %s\nnonce %s' "$holder" "${host:-unknown}" "$now" "$ST_N")")" \
@@ -227,10 +227,12 @@ st__place_keep(){
     1) ST_PLACE=""; ST_PLACE_SHA=""; st__place_save; return 0 ;;
   esac
   ST_ERR="its place in line for it could not be written: $ST_ERR"
+  st__place_save
   return 2
 }
 st_place_leave(){
   local rc
+  st__place_load
   [ -n "$ST_PLACE" ] || return 0
   st__move "$ST_PLACE_SHA" "" "$ST_LINE_REF/$ST_PLACE"; rc=$?
   if [ "$rc" -eq 1 ] && [ -n "$ST__AT" ]; then
@@ -267,9 +269,6 @@ st_take(){
     esac
   fi
   st__place_keep "$1" "$2" "$3" || return 2
-  if [ -z "$ST_SHA" ] && [ "$ST_AHEAD" -gt 0 ]; then
-    ST_HOLDER="$ST_NEXT, first in line for it,"; ST_HOST="$ST_NEXT_HOST"; ST_LAPSE_AT="$ST_NEXT_LAPSE"
-  fi
   return 1
 }
 st__settle(){

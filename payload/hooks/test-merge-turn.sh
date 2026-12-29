@@ -577,8 +577,16 @@ check "#5948 so a waiter does not pass it over an hour after it first held it" "
 out="$(waiter_looks "$t_wait" 7600)"
 check "#5948 but does an hour after it started again" "#7's turn ran out after 60m" "$out"
 turn_holding; check_eq "#5948 a run passed over reads that it no longer holds it" "1" "$?"
+check_eq "#5948 and leaves no record of when it first held it" "" "$(ls "$MWR_TURN_DIR/acme/widget" | grep '\.held$')"
 turn_restart 7601
 check_eq "#5948 and starts nothing again" "no" "$([ -e "$MWR_TURN_DIR/acme/widget/$TURN_TICKET.head" ] && echo yes || echo no)"
+reset
+turn_open acme/widget; turn_join 7 1000; turn_look 1000 3600
+turn_look 1500 3600; check_eq "#5948 a holder whose hour never started again has held it since it first did" "1000 1000" "${TURN_HEAD_HELD:-} $TURN_HEAD_SINCE"
+turn_restart 2000; turn_restart 4000; turn_look 4500 3600
+check_eq "#5948 one whose hour started again is still read as holding it from when it first did, apart from that hour" "1000 4000" "${TURN_HEAD_HELD:-} $TURN_HEAD_SINCE"
+turn_leave
+check_eq "#5948 leaving takes that record with it" "" "$(ls "$MWR_TURN_DIR/acme/widget" | grep '\.held$')"
 reset
 t_old="$(other_joins acme/widget 8 1000 "$LIVE" "$LIVE_START")"
 turn_open acme/widget; turn_join 7 1001; turn_look 1002 3600

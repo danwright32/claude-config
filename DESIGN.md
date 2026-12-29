@@ -6440,6 +6440,9 @@ MacBook, while #5907 had been waiting on the personal one for over half an hour.
   its Mac's line is rewritten at each look at the shared turn, and once more when the turn is taken.
   Its form is unchanged, so a helper started before this change reads it correctly. Only a real look
   rewrites it: a run paused by a rate limit is not waiting for the shared turn, and that time counts.
+  A run that already holds the shared turn renews its lease without rewriting the mark, so a holder
+  that is stuck is still passed over. When the run first held the line is kept in a file of its own
+  beside the mark, which is what a run waiting behind it reports.
 - **One ref for each place, named by its order.** A list in one ref would make every renewal contend
   with every other. A place's name carries its order, lease time, pull request and Mac, so a reader
   learns all of it from the `ls-remote` it already makes. Two runs that join in the same moment can

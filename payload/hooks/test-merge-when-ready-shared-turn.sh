@@ -155,7 +155,8 @@ st_open acme/widget "$LEASE_REPO" "\$d" || exit 9
 st_load "\$d/held" 2>/dev/null || true
 case "\$1" in
   leave) st_leave; rm -f "\$d/ticket" ;;
-  *) st_take "\$now" "#8 on this Mac" 600 3600 && printf 'took %s\n' "\$now" >> "$ST/local-log" ;;
+  *) if st_take "\$now" "#8 on this Mac" 600 3600; then printf 'took %s\n' "\$now" >> "$ST/local-log"
+    elif declare -F turn_restart >/dev/null; then turn_restart "\$now"; fi ;;
 esac
 st_save "\$d/held"; st_close
 EOS
@@ -168,7 +169,8 @@ on_sleep "$LOCAL join"
 for i in $(seq 1 16); do on_sleep "$LOCAL 120"; done
 on_sleep "$LOCAL leave; printf '%s' '$GREEN' > \"\$ST/rollup\""
 out="$(MWR_TURN_HOLD_SECONDS=120 MWR_LINE_SECONDS=1200 run 7 --squash)"; rc=$?
-check "#5948 a run waiting behind this one takes its place on this Mac once its time is up" " 1" "$(grep '^look' "$ST/local-log")"
+passed_at="$(awk '$1 == "look" && $3 == 1 { print $2; exit }' "$ST/local-log")"
+check_eq "#5948 a run waiting behind this one takes its place on this Mac once it has held both turns for its time, 120 s" "yes" "$([ -n "$passed_at" ] && [ "$passed_at" -ge 1000120 ] && [ "$passed_at" -le 1000210 ] && echo yes || echo "no: $passed_at")"
 check "#5948 and is given the turn both Macs share, never left waiting on the run whose place it took" "took" "$(cat "$ST/local-log")"
 check "#5948 the run that lost its place says it gave that turn back" "Gave back the turn both Macs share to merge in acme/widget, since #7 no longer has its place in line on this Mac" "$out"
 check_eq "#5948 and merges once both turns come back to it" "0 1" "$rc $(count gh-calls 'pr merge')"
@@ -216,6 +218,49 @@ check "#5948 (fixture) the run could not join its Mac's line again" "Could not j
 check "#5948 a run that cannot join the line again gives the shared turn back" "since #7 no longer has its place in line on this Mac" "$out"
 check_eq "#5948 and asks for it again, behind a run of the other Mac that asked meanwhile" "yes" "$(m="$(first_merge_at)"; l="$(awk '$1 == "leave" { print $2 }' "$ST/other-log")"; [ -n "$m" ] && [ -n "$l" ] && [ "$m" -ge "$l" ] && echo yes || echo no)"
 check_eq "#5948 then merges" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+fresh "$OLD" 1 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+: > "$WORKDIR/shared-turns-not-a-folder"
+$OTHER take >/dev/null
+on_sleep "cp \"\$ST/gh-calls\" \"\$ST/calls-while-held\"; $OTHER renew >/dev/null" "$OTHER leave >/dev/null"
+out="$(MWR_MAX_POLLS=5 MWR_TURN_DIR="$WORKDIR/shared-turns-not-a-folder" run 7 --squash)"
+check "#5948 (fixture) the run could not take a place in its Mac's line" "Could not take a turn to merge in acme/widget" "$out"
+check_not "#5948 a run that cannot join its Mac's line updates nothing while the other Mac holds the shared turn" "update-branch" "$(cat "$ST/calls-while-held")"
+check "#5948 (fixture) and updates the pull request once it has that turn" "update-branch" "$(cat "$ST/gh-calls")"
+
+cat > "$WORKDIR/slow-gate.sh" <<EOS
+#!/usr/bin/env bash
+if [ ! -e "$ST/lost-at-gates" ]; then
+  : > "$ST/lost-at-gates"
+  rm -f "$MWR_TURN_DIR/acme/widget/1" "$MWR_TURN_DIR/acme/widget/1.head"
+  "$BIN/take-turn" acme/widget 9
+fi
+exec "$MWR_RED_GATE" "\$@"
+EOS
+chmod +x "$WORKDIR/slow-gate.sh"
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+out="$(MWR_MAX_POLLS=2 MWR_RED_GATE="$WORKDIR/slow-gate.sh" run 7 --squash)"; rc=$?
+check_eq "#5948 (fixture) the run lost its place on this Mac while the merge gates were asked" "yes" "$([ -e "$ST/lost-at-gates" ] && echo yes || echo no)"
+check_eq "#5948 a run that lost its place while the gates were asked merges nothing" "3 0" "$rc $(count gh-calls 'pr merge')"
+check "#5948 and says why" "Did not merge #7: it gave back the turn both Macs share to merge in acme/widget when it lost its place in line on this Mac" "$out"
+check_eq "#5948 having given that turn back" "" "$(lease_tip)"
+
+fresh "$OLD" 0 "$GREEN"; other_fresh; local_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+$OTHER take >/dev/null; $LOCAL join; $LOCAL 3600
+for i in $(seq 1 12); do on_sleep "$OTHER renew >/dev/null; $LOCAL 3600"; done
+on_sleep "$OTHER leave >/dev/null; $LOCAL 3600" "$LOCAL leave"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5948 a run waiting behind one that waits for the shared turn is told how long that one has held this Mac's turn" "yes" "$(grep -qE '#8 has held it for [3-9]m [0-9]+s\.' <<< "$out" && echo yes || echo no)"
+check "#5948 and that its wait for the shared turn is not counted toward its hour" "The time it waited for the turn both Macs share is not counted, so" "$out"
+check_eq "#5948 and merges after it" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' '{"enabled": false}' > "$ST/dut"
+mkdir -p "$MWR_SHARED_TURN_DIR/acme/widget"
+"$BIN/take-turn" acme/widget 9
+on_sleep ":" ":" "$(leave 9)"
+out="$(run 7 --squash)"; rc=$?
+check "#5948 (fixture) the run waited behind #9" "#9 has held it for" "$out"
+check_not "#5948 with drafts switched off, a folder left from before says nothing of a turn both Macs share" "both Macs share" "$out"
 
 fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 printf '8\n' > "$ST/stacked"
