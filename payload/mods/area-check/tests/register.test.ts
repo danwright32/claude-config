@@ -766,6 +766,7 @@ test('a folder write judged while an older reading stands in is held as unread, 
   const p = $.tool.call({ tool: 'Bash', tool_use_id: 'b1', command: FIND_GEN } as never)
   await w.clock.advance(DEADLINE_MS + 100)
   const why = refusal((await p) as R)
+  await w.clock.advance(3_000)
   expect(why).toContain('gen reaches every file under it')
   expect(why).toContain('cannot be listed')
   expect(w.records().find(x => x.kind === 'unread')).toMatchObject({ word: 'gen', decision: 'held' })
@@ -822,6 +823,58 @@ test('an edit judged by an older reading says on its record why the read for the
   await w.clock.advance(READ_LIMIT_MS)
   await editFor($ as never, w, BIG, 'c3', DEADLINE_MS + 100)
   expect(w.judged()[2]).toMatchObject({ path: 'src/big.ts', decision: 'held', head: 'ffff00', growthHead: SHA, growthReadFailed: `git log was still running after ${READ_LIMIT_MS} ms` })
+})
+
+const THREE_FILES = "sed -i '' 's/a/b/' src/pay/stripe.ts src/lib/slack.ts src/big.ts"
+const commandFor = async ($: { tool: { call: (e: never) => Promise<unknown> } }, w: ReturnType<typeof world>, command: string, id: string) => {
+  let ended = false
+  const p = $.tool.call({ tool: 'Bash', tool_use_id: id, command } as never).then(r => {
+    ended = true
+    return r as R
+  })
+  await w.clock.advance(DEADLINE_MS + 100)
+  const inOneWait = ended
+  for (let s = 0; s < 60 && !ended; s += 1) await w.clock.advance(1_000)
+  return { inOneWait, r: await p }
+}
+
+test('a command writing three files waits once for a growth read that has not finished, and each file is logged unread with why (#4595)', KIT, async ($, on) => {
+  const w = world($, on, { issues: [] })
+  w.ctl.logMs = 30_000
+  const { inOneWait, r } = await commandFor($ as never, w, THREE_FILES, 'b1')
+  await w.clock.advance(30_000)
+  expect(inOneWait).toBe(true)
+  expect(r.result).toBe('done')
+  expect(w.judged().map(x => x.path)).toEqual(['src/pay/stripe.ts', 'src/lib/slack.ts', 'src/big.ts'])
+  for (const x of w.judged()) expect(growthOf(x).unread).toContain('not read within 7 seconds')
+  expect(logsRun(w)).toBe(1)
+})
+
+test('a folder write judged by an earlier reading waits once for the unfinished growth read, however many files are under the folder (#4595)', KIT, async ($, on) => {
+  const w = genWorld($, on, 3)
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  await w.clock.advance(10 * 3_600_000)
+  w.ctl.logMs = 30_000
+  const { inOneWait, r } = await commandFor($ as never, w, FIND_GEN, 'b1')
+  await w.clock.advance(30_000)
+  expect(inOneWait).toBe(true)
+  expect(refusal(r)).toContain('which writes gen/f1.ts.')
+  const under = w.judged().filter(x => String(x.path).startsWith('gen/'))
+  expect(under.map(x => x.path)).toEqual(['gen/f1.ts', 'gen/f2.ts', 'gen/f3.ts'])
+  for (const x of under) expect(x).toMatchObject({ head: SHA, growthHead: SHA })
+})
+
+test("the one wait is a command's own: a file it logged unread is held for its growth by the next call, which waits for the read itself (#4595)", KIT, async ($, on) => {
+  const w = world($, on, { issues: [] })
+  w.ctl.logMs = SLOW_LOG_MS
+  const { inOneWait, r } = await commandFor($ as never, w, THREE_FILES, 'b1')
+  expect(inOneWait).toBe(true)
+  expect(r.result).toBe('done')
+  expect(Object.keys(growthOf(w.judged()[2]))).toEqual(['unread'])
+  const next = await editFor($ as never, w, BIG, 'c2', DEADLINE_MS + 100)
+  expect(refusal(next)).toContain('Rough: grew 800 lines net in 90 days')
+  expect(w.judged()[3]).toMatchObject({ path: 'src/big.ts', decision: 'held', why: ['growth'], growth: { crosses: true } })
+  expect(logsRun(w)).toBe(1)
 })
 
 test("a later edit sharing an issue read that ran out of the first edit's time reads again, within its own deadline", KIT, async ($, on) => {

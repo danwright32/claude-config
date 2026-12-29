@@ -9823,6 +9823,15 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   which one more commit seldom changes, and without the stand in every move of origin's head would
   leave edits unjudged again for as long as the read takes. The edit waits its 7 seconds for the
   newer read first so that no hold made before this change is lost.
+  A call waits for one repository's growth read once, however many files it judges (`growthWaits`,
+  kept by the call's id and the repository, and dropped when the call has been judged). Each file
+  a command names, and each file under a folder it reaches, is judged under a deadline of its own,
+  so a command waited 7 seconds for the listing and 7 more for each file while one read was still
+  running. The first file's wait is now the call's: a file judged after it has run out is judged
+  at once, by a stand in where there is one and otherwise as UNREAD (`not read within 7 seconds`),
+  never as no growth. That file is not claimed, so its next edit is judged by the read once it has
+  finished. What this gives up: a read that ends between two files of one command no longer holds
+  the later file in that command, only at the next call that edits it.
   A read that fails, or is stopped at its limit, is UNREAD with its reason, never no growth: the
   edit waiting on it says why, and so does each later edit that has no reading (`not read within 7
   seconds, and the read before it failed (...)`). An edit that joined a read which then failed

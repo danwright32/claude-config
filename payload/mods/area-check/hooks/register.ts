@@ -290,6 +290,24 @@ const READINGS_KEPT = 8
 const readings = new Map<string, Reading>()
 const growthReads = new Map<string, GrowthRead>()
 const growthFailures = new Map<string, string>()
+const growthWaits = new Map<string, Map<string, Deadline>>()
+
+const growthWait = (call: string | undefined, repo: string, d: Deadline): Deadline => {
+  const waits = call === undefined ? undefined : growthWaits.get(call)
+  if (!waits) return d
+  const wait = waits.get(repo) ?? d
+  waits.set(repo, wait)
+  return wait
+}
+
+const judgeCall = async ($: EngineInterface, tool: string, id: string, path: string | null, command: string | null, agent: string | null): Promise<{ deny: string } | typeof PASS> => {
+  growthWaits.set(id, new Map())
+  try {
+    return path ? await gate($, tool, id, path, agent) : await gateShell($, id, command as string, agent)
+  } finally {
+    growthWaits.delete(id)
+  }
+}
 
 const gitIn = async ($: EngineInterface, d: Deadline, root: string, args: string[], okCodes: number[] = [0]) => {
   const r = await runIn($, d, ['git', '-C', root, ...args])
@@ -331,7 +349,7 @@ const beginGrowthRead = ($: EngineInterface, root: string, rev: string, repo: st
   return run
 }
 
-const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBranch: string | null, repo: string): Promise<RankFacts> => {
+const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBranch: string | null, repo: string, call?: string): Promise<RankFacts> => {
   if (!defaultBranch) return { unread: 'origin names no default branch', sha: null }
   const rev = `origin/${defaultBranch}`
   let sha: string | null = null
@@ -346,7 +364,7 @@ const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBra
     try {
       for (let joined = growthReads.has(repo), tries = 0; tries < 2; tries += 1) {
         const run = growthReads.get(repo) ?? beginGrowthRead($, root, rev, repo, head, key)
-        const r = await within($, d, run.done)
+        const r = await within($, growthWait(call, repo, d), run.done)
         if ('ranked' in r && r.key === key) return r
         failure = 'unread' in r ? r.unread : failure
         if (!joined) break
@@ -547,7 +565,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
   }
   const [issues, ranked, goal, mergeBase] = await Promise.all([
     issuesFor($, repo, d),
-    ranking($, d, b.root, b.defaultBranch, repo),
+    ranking($, d, b.root, b.defaultBranch, repo, id),
     goalOf($, d),
     b.defaultBranch
       ? gitIn($, d, b.root, ['merge-base', 'HEAD', `origin/${b.defaultBranch}`]).then(s => s.trim() || null).catch(() => null)
@@ -815,7 +833,7 @@ const judgeUnread = async ($: EngineInterface, id: string, t: Extract<ShellTarge
     .catch(() => null)
   const repo = (await $.modkit.repo({ root: b.main, remote })).github
   if (!repo) return PASS
-  const [issues, ranked, goal] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo), goalOf($, d)])
+  const [issues, ranked, goal] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo, id), goalOf($, d)])
   const own = [...new Set([...b.issues, ...goal.issues])]
   // An issue list that could not be read leaves growth alone to decide, as it does for an edit.
   const holds = couldHold({ issues: issues.state === 'unread' ? [] : issues.issues, own, top: 'ranked' in ranked ? ranked.ranked.top : [], bar: barFor(repo) })
@@ -852,7 +870,7 @@ const judgeUnread = async ($: EngineInterface, id: string, t: Extract<ShellTarge
 // bounds how many of them are judged one by one, for a write marked `tree` (#2373) and a folder found
 // on the disk (#2321) alike: past it the files are not listed for judging, and the command is held
 // whole (FOLDER_JUDGE_MAX).
-const underTree = async ($: EngineInterface, path: string, max: number): Promise<{ paths: string[] } | { unread: string }> => {
+const underTree = async ($: EngineInterface, path: string, max: number, call?: string): Promise<{ paths: string[] } | { unread: string }> => {
   const d: Deadline = { at: (await $.clock.now()) + DEADLINE_MS }
   const b = await branchOf($, path)
   if (!b || 'unreadable' in b) return { paths: [] }
@@ -861,7 +879,7 @@ const underTree = async ($: EngineInterface, path: string, max: number): Promise
     .catch(() => null)
   const repo = (await $.modkit.repo({ root: b.main, remote })).github
   if (!repo) return { paths: [] }
-  const [issues, ranked] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo)])
+  const [issues, ranked] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo, call)])
   if (!('tracked' in ranked)) return { unread: `the files under it cannot be listed (${ranked.unread})` }
   if (ranked.madeAt && ranked.madeAt !== ranked.sha) return { unread: 'the files under it cannot be listed (growth was last read at another head of the default branch, and the read for this one has not finished)' }
   const rel = path === b.root ? '' : relTo(path, b.root)
@@ -1066,7 +1084,7 @@ const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget,
   }
   let under: Awaited<ReturnType<typeof underTree>>
   try {
-    under = await underTree($, at, FOLDER_JUDGE_MAX)
+    under = await underTree($, at, FOLDER_JUDGE_MAX, id)
   } catch (err) {
     return { threw: err }
   }
@@ -1601,7 +1619,7 @@ export const register: Register = on => {
     const id = typeof raw.tool_use_id === 'string' ? raw.tool_use_id : ''
     // A call with no id names nothing a decision could be taken under, so it is passed untouched.
     if ((!path && command === null) || !id) return next(e)
-    const v = path ? await gate($, e.tool, id, path, e.agentId) : await gateShell($, id, command as string, e.agentId)
+    const v = await judgeCall($, e.tool, id, path, command, e.agentId)
     if ('deny' in v) return v
     fromAgent.add(id)
     try {
@@ -1665,7 +1683,7 @@ export const register: Register = on => {
     if (!path && command === null) return next(e)
     const decided = await next(e)
     if (decided.decision === 'deny') return decided
-    const v = path ? await gate($, e.tool, id, path, null) : await gateShell($, id, command as string, null)
+    const v = await judgeCall($, e.tool, id, path, command, null)
     return 'deny' in v ? { decision: 'deny', reason: v.deny } : decided
   }).catch(($, e, next) => cutCheck('the area check', next))
 
