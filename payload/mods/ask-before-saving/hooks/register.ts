@@ -1133,14 +1133,17 @@ const takeCover = async ($: EngineInterface, tool: string, input: Record<string,
 
 // What Claude reads when the approval for the call it sent has lapsed (#764: never "unused" for one
 // it sent that another guard refused).
+const lapsedSaveNext = (x: AskBeforeSavingApproval): string =>
+  x.standing !== undefined ? againOf(x) : x.editFirst ? 'it no longer lets this command through' : 'he has to be asked again'
+
 const lapsedNote = (x: AskBeforeSavingApproval) =>
   forCommand(x)
     ? x.refused !== undefined
       ? `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
       : `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
     : x.refused !== undefined
-    ? `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
-    : `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes unused, so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
+    ? `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so ${lapsedSaveNext(x)}.`
+    : `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes unused, so ${lapsedSaveNext(x)}.`
 
 // What a subagent is told when its write would save lasting memory: refused, never asked (#777).
 const agentRefusal = ({ files, guessed, handed, unknown, asked }: Targets) =>
@@ -1537,7 +1540,7 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
     const untried: AskBeforeSavingQuestion = { id: String(raw.tool_use_id ?? '') || `save-${++saves}`, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, editTried: false }
     await update($, pendingRef, p => [...(p ?? []).filter(x => x.key !== key), untried])
     const first = editFirstInstruction(files, targets.guessed, targets.handed, targets.unknown)
-    return { decision: 'deny', reason: lapsed ? `${lapsedNote(lapsed)} ${first}` : first }
+    return { decision: 'deny', reason: lapsed ? `${lapsedNote({ ...lapsed, editFirst: true })} ${first}` : first }
   }
 
   // Dan is asleep (#841): he is not asked tonight. The save goes to his morning report instead,
@@ -2008,7 +2011,7 @@ export const register: Register = on => {
       // held to what that question named, as the lessons file stands then. His later answer about
       // the same save replaces an earlier one that did not cover it, which would otherwise lapse
       // as though he had answered and nothing was saved.
-      const made: AskBeforeSavingApproval = { id: q.id, key, files: q.files, until: now + APPROVAL_MS, asked: question }
+      const made: AskBeforeSavingApproval = { id: q.id, key, files: q.files, until: now + APPROVAL_MS, asked: question, ...(q.editTried !== undefined ? { editFirst: true as const } : {}) }
       await update($, approvalsRef, a => [...(a ?? []).filter(x => x.key !== key), made])
       lapseAfter($, APPROVAL_MS, made)
       return say(

@@ -2882,6 +2882,7 @@ test('an approval his standing answer gave is named as the standing answer, neve
 test('sending a lapsed save again asks him, except where his standing answer settles it', () => {
   expect(againOf(LESSON_APPROVAL)).toBe('sending it again asks him again')
   expect(againOf({ ...LESSON_APPROVAL, standing: '2026-12-01' })).toBe('it needs its picker sent again, which his standing answer settles without asking him')
+  expect(againOf({ id: 'q1', key: 'k', files: ['~/Apps/a/CLAUDE.md'], until: 1, editFirst: true })).toBe('sending it again is refused with Edit or Write as the next step, and he is asked only after that')
 })
 test('an approval he pressed keeps the name of what he pressed', () => {
   expect(approvalOf(LESSON_APPROVAL, 'you')).toBe(`The ${pressed(LESSON_APPROVAL)} you gave`)

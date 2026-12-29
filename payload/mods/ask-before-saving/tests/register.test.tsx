@@ -6276,3 +6276,45 @@ test("#5959: a subagent's command that hides its target is refused in words that
   expect(w.ran).toEqual([])
   expect(w.asked).toEqual([])
 })
+
+const LAPSED_NEXT = 'sending it again is refused with Edit or Write as the next step, and he is asked only after that'
+test("#5959: a For good on a command that hides its target, lapsed unused, tells Claude the command is refused with Edit or Write next, and promises no question", withKit, async ($, on) => {
+  const w = world($, on, { auto: true, files: { [`${MEMORY_FOLDER}/MEMORY.md`]: '# Memory\n' } })
+  await sent($, { tool: 'Bash', command: HIDDEN_SAVE })
+  expect(refusalOf(await call($, MEMORY_WRITE))).toBe('')
+  const asked = await sent($, { tool: 'Bash', command: HIDDEN_SAVE })
+  expect(refusalOf(await askDan($, w, asked.why, 'For good', namedIn(asked.why)))).toBe('')
+  await w.clock.advance(APPROVAL_MS)
+  expect(w.toasts.join('\n')).toContain(`The For good you gave for saving to ${HIDDEN_FILES} lapsed after 10 minutes unused`)
+  expect(notesOf(w)).toContain(`Dan's For good on saving this to ${HIDDEN_FILES} lapsed after 10 minutes unused: it no longer lets that save through, and ${LAPSED_NEXT}.`)
+  expect(notesOf(w)).not.toContain('asks him again')
+  const late = await sent($, { tool: 'Bash', command: HIDDEN_SAVE })
+  expect(late.why).toContain(EDIT_FIRST)
+  expect(late.why).not.toContain(ASKS)
+  expect(late.why).not.toContain('asked again')
+  expect(w.asked.length).toBe(1)
+  expect(w.ran.map(r => r.tool)).toEqual(['Write'])
+})
+
+test('#5959: a lapsed For good met where the command is sent again says it lapsed and sends the session to Edit or Write, and never that Dan has to be asked again', withKit, async ($, on) => {
+  let now = 0
+  on('clock.now', () => ({ value: now }) as never)
+  on('clock.after', () => {
+    throw new Error('the mod reloaded')
+  })
+  const w = world($, on, { auto: true, ownClock: true, files: { [`${MEMORY_FOLDER}/MEMORY.md`]: '# Memory\n' } })
+  await sent($, { tool: 'Bash', command: HIDDEN_SAVE })
+  expect(refusalOf(await call($, MEMORY_WRITE))).toBe('')
+  const asked = await sent($, { tool: 'Bash', command: HIDDEN_SAVE })
+  expect(refusalOf(await askDan($, w, asked.why, 'For good', namedIn(asked.why)))).toBe('')
+  now = APPROVAL_MS
+  const late = await sent($, { tool: 'Bash', command: HIDDEN_SAVE })
+  expect(late.why).toContain(`Dan's earlier For good on this save lapsed after 10 minutes unused, so it no longer lets this command through. Not saved yet: this may write lasting memory (${HIDDEN_FILES})`)
+  expect(late.why).toContain(EDIT_FIRST)
+  expect(late.why).toContain('Do not ask Dan about this command')
+  expect(late.why).not.toContain('asked again')
+  expect(late.why).not.toContain(ASKS)
+  expect(refusalOf(await pickerUnder($, w, late.id, HIDDEN_FILES))).toContain(NOT_TRIED)
+  expect(w.asked.length).toBe(1)
+  expect(w.ran.map(r => r.tool)).toEqual(['Write'])
+})

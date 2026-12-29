@@ -127,6 +127,7 @@ export type AskBeforeSavingApproval = {
    */
   lesson?: string
   standing?: string
+  editFirst?: true
   /**
    * Set beside `lesson` when the picker showed Dan that lesson's check line (#3245; Dan, 2026-11-19:
    * "Yes, cover the check line"), as he read it (rules.ts checkLine): the entry that adds this rule
