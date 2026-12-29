@@ -9660,10 +9660,10 @@ Where this differs from the entries above, this wins.
   the one every surface shows: rounded as the status line rounds it, and 0% once the limit's reset
   has passed. The line holds no reset time. A limit with no figure has no part on the line.
 - **One list of limits.** `WINDOWS` in `hooks/board.ts` (5 hour, week, Fable week) is walked by the
-  card, by the merge of two readings and by the rule for when a reading is written. The Fable week
-  never raises the card, and a session's own limits never carry one (Claude Code documents the
-  kinds `five_hour`, `seven_day` and `spend_limit` for them), so a Fable figure reaches the card
-  only from a reading that holds one, which the usage report read below (#4404) writes.
+  card, by the merge of two readings and by the rule for when a reading is written. A
+  session's own limits never carry a Fable week (Claude Code documents the kinds `five_hour`,
+  `seven_day` and `spend_limit` for them), so a Fable figure reaches the card only from the usage
+  report read below (#4404), which also made it raise the card.
 - **One judgment of room** (`judgment` and `hasRoom` in `hooks/board.ts`). The board's order and
   the card's offer ask the same question of an account: not read for more than 8 days; no figure
   at all; a limit that shows as 100%; or room, the smallest across the limits that have a figure.
@@ -9752,8 +9752,30 @@ Where this differs from the entries above, this wins.
   is not seen.
 - **A read that failed** files nothing, so the last figure stands with its own time. It is said once
   in the transcript, with why, until a read works again.
-- **What is not built.** The card has no row for this account's own Fable week, and the Fable week
-  does not raise it. Both change how the card looks and wait on Dan.
+- **What every session on the Mac sees.** What the last read found is kept beside its start time, in
+  `fable-week-<account key>.json`: the figure, why it failed, or both when a read failed after one
+  that worked. A session looks at the two files at most once a minute while it works, so it takes up
+  a figure another session read and raises its own card from it.
+- **The card's row**, added 2026-12-29 (`fableRow` in `hooks/room.ts`), is always the card's last
+  line about limits and is amber from 85% used. The Fable week raises the card at 90%. Dan, by picker
+  on 2026-12-29: "Skip the design round and use the card's existing row style", so a figure is worded
+  as the figures line words it. Each state has its own words:
+
+  | State | Row |
+  | --- | --- |
+  | Read in the last 35 minutes | "This account: 87% of Fable week used · as of 3:09 PM" |
+  | Older than that | "This account's Fable week was last read at 5 AM, 40% used then" |
+  | First read running | "This account's Fable week is being read for the first time… 12s" |
+  | Could not be read | "This account's Fable week could not be read at 7:55 AM: <why> · tried again from 8:25 AM" |
+  | Never read | "This account's Fable week has not been read yet" |
+  | Reset since the last read | "This account's Fable week reset at 7 AM and has not been read since" |
+
+  A read that failed after one that worked puts its reason after the figure, and an old figure being
+  read again says so with its seconds. A read with no outcome after 4 minutes was cut off, and says
+  that. While the week shows 100% the row shows 100% as well (#4063). The row wraps, so nothing of it
+  is lost at 80 columns.
+- **An account whose Fable week was never read** is not offered when the Fable week raised the card,
+  and the second line says it "has no Fable week reading yet and may have room".
 
 ### Accounts hidden on one Mac (#4052), built 2026-12-01
 

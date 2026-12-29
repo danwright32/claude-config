@@ -59,15 +59,15 @@ same "the command runs in the state folder, never in the project the session is 
 same "when the read started is on disk" "$T0" "$(cat "$BASE.started")"
 
 out="$(ask $((T0 + EVERY - 1)) bash "$TMPROOT/report.sh" "$RAN" 0)"
-same "inside the 30 minutes nothing is run" '{"outcome": "not-due", "last": 1791115200000} 1' "$out $(runs)"
+same "inside the 30 minutes nothing is run" '{"outcome": "not-due"} 1' "$out $(runs)"
 out="$(ask $((T0 - 5)) bash "$TMPROOT/report.sh" "$RAN" 0)"
-same "a session whose clock was read a moment before the last read started runs nothing" '{"outcome": "not-due", "last": 1791115200000} 1' "$out $(runs)"
+same "a session whose clock was read a moment before the last read started runs nothing" '{"outcome": "not-due"} 1' "$out $(runs)"
 
 out="$(ask $((T0 + EVERY)) bash "$TMPROOT/report.sh" "$RAN" 7)"
 same "30 minutes on it runs again, and a command that fails is handed back as its own code" \
   '{"outcome": "ran", "code": 7, "stdout": "a report\n", "stderr": "a word on standard error\n"} 2' "$out $(runs)"
 out="$(ask $((T0 + EVERY + 60000)) bash "$TMPROOT/report.sh" "$RAN" 0)"
-same "a read that failed is not run again before its 30 minutes are up" '{"outcome": "not-due", "last": 1791117000000} 2' "$out $(runs)"
+same "a read that failed is not run again before its 30 minutes are up" '{"outcome": "not-due"} 2' "$out $(runs)"
 
 rm -f "$RAN" "$BASE.started"
 ask "$T0" bash "$TMPROOT/held.sh" "$RAN" "$GATE" > "$TMPROOT/first" 2>&1 &
@@ -86,7 +86,7 @@ hang_wait '[ -s "$RAN" ]' || same "the holder started its read" yes no
 kill -KILL "$holder"
 wait "$holder" 2>/dev/null
 out="$(ask $((T0 + 1)) bash "$TMPROOT/report.sh" "$RAN" 0)"
-same "a claim dies with its holder: what stops the next read is the 30 minutes, not the claim" '{"outcome": "not-due", "last": 1791115200000}' "$out"
+same "a claim dies with its holder: what stops the next read is the 30 minutes, not the claim" '{"outcome": "not-due"}' "$out"
 out="$(ask $((T0 + EVERY)) true)"
 same "and 30 minutes on the next session reads, though what the holder ran is still there" '{"outcome": "ran", "code": 0, "stdout": "", "stderr": ""}' "$out"
 : > "$GATE"

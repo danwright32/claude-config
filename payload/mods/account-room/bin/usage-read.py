@@ -32,7 +32,7 @@ def read_once(base, now, every, command):
             return {"outcome": "held"}
         last = last_start(f"{base}.started")
         if last is not None and abs(now - last) < every:
-            return {"outcome": "not-due", "last": last}
+            return {"outcome": "not-due"}
         record_start(f"{base}.started", now)
         run = subprocess.run(
             command, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False

@@ -21,7 +21,7 @@ const COPY_PREFIX = 'account-room-nicknames.json.conflict-'
 const message = (err: unknown) => String((err as Error)?.message ?? err)
 export const stateDir = (home: string) => `${home}/.claude/state/account-room`
 
-const writeWhole = async (io: NicknamesIo, home: string, path: string, text: string) => {
+export const writeWhole = async (io: Pick<NicknamesIo, 'run' | 'write'>, home: string, path: string, text: string) => {
   await io.run(['mkdir', '-p', stateDir(home)])
   const mk = await io.run(['mkdir', '-p', path.slice(0, path.lastIndexOf('/'))])
   if (mk.exitCode !== 0) throw new Error(mk.stderr.trim() || `mkdir exited ${mk.exitCode}`)
