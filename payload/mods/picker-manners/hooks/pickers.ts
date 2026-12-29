@@ -95,6 +95,7 @@ const WORDED_SOURCES = [
   'db-apply',
   'db-test-project',
   'design-rounds',
+  'design-rounds-slack',
   'design-settled',
   'durable-lesson',
   'lesson-merge',
@@ -184,7 +185,7 @@ export const needsFault = (questions: readonly unknown[], metadata: unknown, sai
       recommends: marked || RECOMMENDS_IN_WORDS.test(asked),
       ...(doer === undefined ? {} : { does: { text: `${doer.label}\n${doer.description}`, taken: !marked || isRecommended(doer) } }),
       question: asked,
-      labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), reason, others: questions.length - 1, quote, said,
+      labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), reason, quote, said,
     })
     if (untrue === undefined && isRisk(needs) && doer === undefined)
       return `Nothing was asked: "${needs}" needs the answer that does it, given as "does" beside "needs", its label word for word. Where the answer you recommend does not do it, take that answer and list it under "Decided for you" in your reply.`

@@ -104,7 +104,7 @@ for words in \
   'A Slack message he sends himself, and one to a named person' \
   'the approval of a changelog announcement stays his' \
   'Everything about a message code posts that is not its wording' \
-  'asks nothing but whether such messages are right as' \
+  'No guard refuses such a picker' \
   'Dan asks to see' \
   '`"screen": "slack"`' \
   'from the values the code produces' \

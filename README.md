@@ -14179,21 +14179,12 @@ Every other question has to say why it needs him: picker manners refuses one who
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
 sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop
 questions like this and get it to just choose the recommend version without my input") the kinds are a
-short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). A design is taken as given, with one
-exception since 2026-12-29 (#5957): the wording of a message code posts only to our own Slack is the session's to
-choose. The guard refuses a question about it under design, message to people or a fact only he has, and only on
-positive evidence, never by looking for the other places words can go, a list that can never be complete. All of these
-must hold: the picker has one question; the whole question is one of two fixed forms, "These post when ... . Are all N
-right as drawn?" (after the name of the page they are drawn on, or with none) or "Is the wording of this Slack alert
-right?"; its reason line is one of the stock sentences that say only that Slack wording is his to settle; and every
-answer either approves as drawn or asks for a change. Whether it asks about wording is judged from the question's own
-words, so no reason line makes a question about a channel, a count or who is mentioned into one about wording. Any
-other sentence in the question, any other reason and any other answer bring it to him, so a message he sends himself, a
-message to a named person, and words that also reach somebody outside our own Slack stay his, and so do the wording
-questions the two forms miss. The refusal says both ways on: choose the wording, run `check_alert.py` and list it under
-"Decided for you", or, where it is his after all, ask again and say which in a sentence of its own. A row of the
-morning batch carries no answers, so this exception never refuses one. A risk (something that cannot be undone, a
-customer's record,
+short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). A design is taken as given. The
+kinds a session is shown say that the wording of a message code posts only to our own Slack is not one of them
+(2026-12-29, #5957), and that is all the mod does about it: no guard refuses a picker about such wording. One was built
+and taken out, because on 185 real pickers it caught 5 of the 31 about Slack wording, and a review found 15 questions
+that were his which it would have refused. The rule is the session's to keep.
+A risk (something that cannot be undone, a customer's record,
 looser access, new spending) is asked only where the answer the session recommends is the one that takes it: metadata `does`
 names that answer by its label (Dan, 2026-12-25, of ten questions asked that morning: "could've been
 solved automatically by just following the recommend choice"). The rest are plain rules, with no model:

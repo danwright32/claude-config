@@ -79,19 +79,7 @@ const PAST_STANDING = new RegExp(
 )
 const OTHER_SYSTEM = /\b(?:salesforce|regal|hubspot)\b/i
 
-const PAGE_NAMED = String.raw`(?:(?:page \d+, )?"[^"\n]{1,140}": https?:\/\/\S+ |the page now open in (?:google )?chrome, "[^"\n]{1,140}": )?`
-const ONE_CLAUSE = String.raw`(?:(?!\b(?:and|also|too|plus)\b)[^.?!,;:"\n]){3,140}`
-const POSTS_WHEN = String.raw`(?:these|they|both|this|it) posts? when ${ONE_CLAUSE}\. `
-const RIGHT_AS_DRAWN = String.raw`(?:are (?:all \d+|all|both|these|they)|is (?:this|it)) right as drawn\?`
-const SLACK_ALERT_WORDING = String.raw`(?:is the wording|are the words) of (?:this|the|these|each|every|all)(?: \d+)?(?: new)? slack alerts? right(?: as drawn)?\?`
-const ASKS_ONLY_POSTED_WORDING = new RegExp(`^${PAGE_NAMED}(?:${POSTS_WHEN}${RIGHT_AS_DRAWN}|${SLACK_ALERT_WORDING})$`, 'i')
-const REASON_IS_ONLY_SLACK_WORDING = /^(?:you settle the wording people read in slack|slack(?: alert)? wording is (?:yours(?: to (?:settle|approve))?|your call)|it settles how (?:these|the|this) slack alerts? reads?)\.?$/i
-const APPROVES = /^(?:approve|keep)(?: all| both| them| it)?(?: as drawn)?$|^all fine$|^(?:yes|fine|right)$/i
-const CHANGES = /^change(?: some| one| it| them)?$|^some need other words$/i
-const OWN_SLACK_WORDING =
-  "The wording of a message code posts only to our own Slack is yours to choose, and it can be changed again at any time: choose it, run the slack-alerts skill's check_alert.py on the message as the code renders it, and go on. Where this one is his after all (the words also reach somebody outside our own Slack, he sends the message himself, or you are asking something besides the wording, such as whether it posts, where, who it mentions, a number only he has or an exception to a rule), ask again and say which in a sentence of its own: this refusal is only for a question that asks nothing but whether posted messages are right as drawn."
-
-export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; others?: number; quote: unknown; said: readonly string[]; recommends: boolean; does?: { text: string; taken: boolean } }
+export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[]; recommends: boolean; does?: { text: string; taken: boolean } }
 
 const RISKS: readonly NeedsKind[] = ['cannot-be-undone', 'customer-record', 'loosens-access', 'spending']
 export const isRisk = (needs: NeedsKind): boolean => RISKS.includes(needs)
@@ -108,17 +96,9 @@ const sentAgainFault = (c: Checked): string | undefined =>
         ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
         : undefined
 
-const ownSlackWording = (c: Checked): string | undefined => {
-  const answers = c.labels.map(label => label.replace(/\(recommended\)/i, '').trim())
-  const onlyApproves = answers.some(a => APPROVES.test(a)) && answers.every(a => APPROVES.test(a) || CHANGES.test(a))
-  const asksOnlyThat = ASKS_ONLY_POSTED_WORDING.test(c.question.replace(/\s+/g, ' ').trim()) && REASON_IS_ONLY_SLACK_WORDING.test((c.reason ?? '').trim())
-  return (c.others ?? 0) === 0 && asksOnlyThat && onlyApproves ? OWN_SLACK_WORDING : undefined
-}
-
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'only-dan-knows': c =>
-    c.recommends ? 'It recommends an answer, so it is no fact only he has: take that answer.' : ownSlackWording(c),
-  design: ownSlackWording,
+    c.recommends ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
   'cannot-be-undone': c =>
     (BRANCH_GOES.test(withReason(c)) || TREE_AND_BRANCH_GO.test(withReason(c))) && WORK_IS_SAFE.test(withReason(c)) && !WORK_MAY_BE_LOST.test(withReason(c))
       ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
@@ -137,7 +117,7 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'message-to-people': c =>
     SAVES_A_DRAFT.test(c.question) && !CHOOSES_WORDING.test(c.question) && !SENDS_IT.test(withReason(c, [c.question, ...c.labels].join('\n')).replace(NOTHING_SENT, '').replace(THE_DRAFT_ITSELF, ''))
       ? 'Saving a draft sends nothing: save it, and tell him where it is.'
-      : ownSlackWording(c),
+      : undefined,
   plan: c => (/\bplans?\b/i.test(c.question) ? undefined : 'It names no plan he would be approving.'),
   'he-asked': c =>
     quotesHim(c.quote, c.said) ? undefined : `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`,

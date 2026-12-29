@@ -150,21 +150,21 @@ problem is urgent: read the rendered message once for those.
 
 ## The wording is yours to choose
 
-Dan, 2026-12-29 (claude-config#5957), of a picker that asked him to approve an alert's wording:
-"if there's a recommended/non-desctructive option, claude should just run with that without
-asking". It replaces his rule of 2026-11-30 (claude-config#3971), under which every message was
+Dan, 2026-12-29 (claude-config#5957): "I thought we updated it so that if there's a
+recommended/non-desctructive option, claude should just run with that without asking". A minute
+later he sent a picker approving an alert's wording as "example of one I just got". This rule
+replaces his rule of 2026-11-30 (claude-config#3971), under which every message was
 drawn for him before its wording merged. That rule put 58 of the 181 questions that reached him in
 two and a half days in front of him: 31 about wording, 27 asking whether the drawing was settled.
 
 So for a message code posts only to our own Slack, choose the wording yourself. Write it to this
 skill, run `check_alert.py` on the message as the code renders it, and list the message under
 "Decided for you" in your reply with the words chosen, since they can be changed again at any
-time. It gets no design round, no picker about how it reads and no "Is this design settled?". The
-picker manners mod refuses a question that asks nothing but whether such messages are right as
-drawn. It refuses nothing else, so the rule is yours to keep: the guard is not what stops a
-question about wording that it does not recognize.
+time. It gets no design round, no picker about how it reads and no "Is this design settled?". No
+guard refuses such a picker, because none could tell it from a question that is his, so the rule
+is yours to keep.
 
-Still Dan's, asked as any question for him is, in a sentence of its own that says why it is his:
+Still Dan's, asked as any question for him is, in words that say why it is his:
 
 - The wording of anything that reaches a customer, an email, a text, a screen or anybody outside
   our own Slack, such as a channel shared with another company.
