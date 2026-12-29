@@ -1,9 +1,10 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { EDITORS, hasFlag, type Cmd } from './nobuild.ts'
-import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
+import { GIT_PUSHES, gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
 import { connectorBan, expandCommands, ghBan, sendBan, serviceBan, withoutRedirects } from './nightbans.ts'
 import { awakeDirOf, sleepDir } from './sleep.ts'
 import type { Spare } from './branchmerged.ts'
+import { runsCommand } from './commandtools.ts'
 
 export type Look = {
   /** The one GitHub repository a folder's remotes name, as owner/name in lower case. */
@@ -14,14 +15,8 @@ export type Look = {
   spareBranch: (dir: string, branch: string, gone: readonly string[]) => Promise<Spare | null>
 }
 
-export type BranchPlace = { dir: string | null; repo?: string | null; remote: boolean; to?: string }
+export type BranchPlace = { dir: string | null; repo?: string | null; remote: boolean; to?: string; replaces?: true }
 
-/**
- * One call as the mod reads it. `raw` is the Bash command as written; `ghRepo` the session's GH_REPO
- * as gh reads it (mod-kit's $.modkit.ghRepo, #961): absent when it is not set, null when it is set
- * but names no repository that can be read. `ghHost` is the session's own GH_HOST, absent when it is
- * not set. Both decide where a merge and a branch deleted through the API go, and nothing else.
- */
 export type OvernightCall = {
   tool: string
   input: Record<string, unknown>
@@ -154,13 +149,6 @@ const mktempInTemp = (args: string, tmpdirTrusted: boolean): boolean => {
   return templates.every(w => (w.includes('/') ? there(w) : tmpdirOk(base)))
 }
 const MKTEMP = /\$\(\s*mktemp\b([^)]*)\)/g
-/**
- * How the words of one Bash call read a folder in the temp folder: `$(mktemp ...)` making one
- * there, a variable every assignment of which in the line is such a mktemp, and $TMPDIR while the
- * line does not set it, each put in a word as a path under MARK. A variable set any other way
- * anywhere in the line (a second assignment, a for or a read, ${T:-x}) is left as written, so the
- * folder cannot be resolved and whatever needed it is judged as before.
- */
 export const tempWords = (raw: string): ((word: string) => string) => {
   // TMPDIR named anywhere but to expand it (an assignment, read, for, printf -v, declare, unset)
   // may change it, as for any variable below (lessons review of b0538c5).
@@ -188,6 +176,10 @@ export const tempWords = (raw: string): ((word: string) => string) => {
     return w.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)(?!\w)/g, (all, a?: string, b?: string) => (vars.has((a ?? b) as string) ? `${MARK}/${a ?? b}` : all))
   }
 }
+const plainGlobals = (words: readonly string[], g: NonNullable<Cmd['git']>): boolean => {
+  const globals = gitGlobals(words, g)
+  return globals.length === 0 || (globals.length === 2 && globals[0] === '-C')
+}
 // git told to use another repository's git folder or work tree (a global option such as the git
 // folder's, a config one, a second -C that git would add to the first, or GIT_DIR in the line) may
 // run somewhere other than the folder it names with -C or a cd, so that folder being a temp one
@@ -199,11 +191,7 @@ export const tempWords = (raw: string): ((word: string) => string) => {
 // `raw` is the call's text, asked beside it (gitEnvSpelled) as it has been since #1124: gitEnvNamed
 // reads a commit message or an echo quoting `GIT_DIR=` as naming nothing (the review of #3532), and
 // an allowance that text took away before #3398 is not given back by that reading.
-const gitElsewhere = (words: readonly string[], g: NonNullable<Cmd['git']>, envNamed: boolean, raw: string): boolean => {
-  const globals = gitGlobals(words, g)
-  const plain = globals.length === 0 || (globals.length === 2 && globals[0] === '-C')
-  return !plain || envNamed || gitEnvSpelled(raw)
-}
+const gitElsewhere = (words: readonly string[], g: NonNullable<Cmd['git']>, envNamed: boolean, raw: string): boolean => !plainGlobals(words, g) || envNamed || gitEnvSpelled(raw)
 // The repositories a push writes to, as git names them: the repository after its flags, and
 // --repo. Each a temp path, as written or relative to the folder git runs in: a remote's name or a
 // URL may be GitHub, and a push naming none goes to the branch's remote.
@@ -260,13 +248,15 @@ const branchesAmong = (refs: readonly string[]): Deletes | undefined => {
   const branches = refs.map(branchName).filter(ref => !ref.startsWith('refs/tags/'))
   return refs.length && !branches.length ? undefined : { branches }
 }
-const pushRefusal = (args: readonly string[], fed: boolean): string | Deletes | undefined => {
+const SEND_PACK_STDIN = 'run git send-pack with refs it reads from its standard input, which this reader does not see'
+const pushRefusal = (args: readonly string[], fed: boolean, sub = 'push'): string | Deletes | undefined => {
   const short = shortFlags(args)
   if (args.some(a => spells(a, FORCES)) || short.includes('f')) return 'force push'
+  if (sub === 'send-pack' && args.some(a => spells(a, ['--stdin']))) return SEND_PACK_STDIN
   const refs = positionalsOf(args).slice(1)
   if (refs.some(a => a.split(':').some(side => side.startsWith('+')))) return 'force push'
   const named = (written: readonly string[]): Deletes | undefined => (fed ? { branches: [] } : branchesAmong(written))
-  if (args.some(a => spells(a, DELETES)) || short.includes('d')) return named(refs)
+  if (args.some(a => spells(a, DELETES)) || short.includes('d') || (sub === 'http-push' && short.includes('D'))) return named(refs)
   const gone = args.filter(a => a.startsWith(':'))
   return gone.length ? named(gone) : undefined
 }
@@ -277,12 +267,79 @@ const localDeletes = (sub: string, args: readonly string[]): string[] | undefine
   if (sub === 'branch') {
     const short = shortFlags(args)
     const deletes = args.some(a => spells(a, ['--delete'])) || /d/i.test(short)
-    return !deletes || short.includes('r') || args.includes('--remotes') ? undefined : args.filter(a => !a.startsWith('-')).map(branchName)
+    return !deletes || short.includes('r') || args.includes('--remotes') ? undefined : args.filter(a => !a.startsWith('-'))
   }
   if (sub !== 'update-ref' || !args.includes('-d')) return undefined
   const heads = args.filter(a => a.startsWith('refs/heads/')).map(branchName)
   return heads.length ? heads : undefined
 }
+const branchReplaced = (args: readonly string[]): string | undefined => {
+  const short = shortFlags(args)
+  const moves = /[mc]/i.test(short) || args.some(a => spells(a, ['--move', '--copy']))
+  const forced = /[MCf]/.test(short) || args.some(a => spells(a, ['--force']))
+  return moves && forced ? args.filter(a => !a.startsWith('-')).pop() : undefined
+}
+const REACHES_NO_BRANCH = /^refs\/(?!heads\/)[\w.-]+\//
+const FETCH_VALUED = new Set(['--depth', '--deepen', '--shallow-since', '--shallow-exclude', '--negotiation-tip', '-j', '--jobs', '--recurse-submodules-default', '--submodule-prefix', '--upload-pack', '-o', '--server-option', '--filter', '-s', '--strategy', '-X', '--strategy-option', '--refmap'])
+const fetchReaches = (args: readonly string[]): boolean => {
+  if (args.some(a => spells(a, ['--stdin']))) return true
+  const prunes = args.some(a => spells(a, ['--prune'])) || shortFlags(args).includes('p')
+  const maps: string[] = []
+  const operands: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string
+    if (a.startsWith('--refmap=')) maps.push(a.slice('--refmap='.length))
+    else if (FETCH_VALUED.has(a)) {
+      if (a === '--refmap') maps.push(args[i + 1] ?? '')
+      i++
+    } else if (!a.startsWith('-')) operands.push(a)
+  }
+  return [...maps, ...operands.slice(1)].some(spec => {
+    const at = spec.indexOf(':')
+    const to = at < 0 ? '' : spec.slice(at + 1).replace(/^\+/, '')
+    return to !== '' && !REACHES_NO_BRANCH.test(to) && (to.includes('*') || (prunes && UNSPELLED_BRANCH.test(to)))
+  })
+}
+const REROUTES = /^remote\.(?:.+\.)?(?:fetch|mirror)=/i
+const REROUTE_KEY = /^remote\.(?:.+\.)?(?:fetch|mirror)$/i
+const UNSPELLED_VALUE = /[$`]/
+const CONFIG_ENV = '--config-env'
+const reroutingKey = (key: string): boolean => REROUTE_KEY.test(key) || UNSPELLED_VALUE.test(key)
+const reroutedBy = (c: Cmd): boolean => {
+  const globals = c.git ? gitGlobals(c.words, c.git) : []
+  return globals.some((w, i) => {
+    if (globals[i - 1] === '-c') return REROUTES.test(w) || reroutingKey(w.includes('=') ? w.slice(0, w.indexOf('=')) : w)
+    const named = w.startsWith(`${CONFIG_ENV}=`) ? w.slice(CONFIG_ENV.length + 1) : globals[i - 1] === CONFIG_ENV ? w : undefined
+    return named !== undefined && reroutingKey(named.includes('=') ? named.slice(0, named.lastIndexOf('=')) : named)
+  })
+}
+const CONFIG_VARIABLE = /(?<![\w$])(GIT_CONFIG\w*)=("[^"]*"|'[^']*'|[^\s;&|)]*)/g
+const CONFIG_CHANGES_NOTHING = /^GIT_CONFIG_(?:NOSYSTEM|COUNT|VALUE_\d+)$/
+const variablesReroute = (raw: string): boolean =>
+  [...raw.matchAll(CONFIG_VARIABLE)].some(m => {
+    const name = m[1] as string
+    const value = (m[2] as string).replace(/^(['"])(.*)\1$/s, '$2')
+    if (CONFIG_CHANGES_NOTHING.test(name)) return false
+    if (/^GIT_CONFIG_KEY_\d+$/.test(name)) return reroutingKey(value)
+    return value !== '' && value !== '/dev/null'
+  })
+const REMOTE_MOVES_NOTHING: ReadonlySet<string> = new Set(['show', 'get-url', 'set-url', 'set-head', 'set-branches'])
+const remoteMovesNothing = (args: readonly string[]): boolean => {
+  const verb = args.find(a => !a.startsWith('-'))
+  return verb === undefined || REMOTE_MOVES_NOTHING.has(verb)
+}
+const FETCHES: ReadonlySet<string> = new Set(['fetch', 'pull', 'remote'])
+const FED_MAY_LOSE: ReadonlySet<string> = new Set(['', 'branch', 'update-ref', 'receive-pack', ...GIT_PUSHES, ...FETCHES])
+const fedRefusal = (sub: string): string =>
+  sub === '' ? 'run git with a subcommand xargs or find hands it, which may delete or overwrite a branch' : `run git ${sub} with words xargs or find hands it, which may delete or overwrite a branch`
+const BRANCH_LIST_FILTERS = ['--contains', '--no-contains', '--merged', '--no-merged', '--points-at']
+const BRANCH_CHANGES = ['--delete', '--move', '--copy', '--force']
+const filtersOnly = (args: readonly string[]): boolean =>
+  args.some(a => spells(a, BRANCH_LIST_FILTERS)) && !/[dDmMcCf]/.test(shortFlags(args)) && !args.some(a => spells(a, BRANCH_CHANGES))
+const listsOrRemotes = (args: readonly string[]): boolean => args.includes('--list') || args.includes('--remotes') || /[lr]/.test(shortFlags(args)) || filtersOnly(args)
+const REMOTE_READS: ReadonlySet<string> = new Set(['show', 'get-url'])
+const fedReads = (sub: string, args: readonly string[]): boolean =>
+  sub === 'branch' ? listsOrRemotes(args) : sub === 'remote' && REMOTE_READS.has(args.find(a => !a.startsWith('-')) ?? '')
 const handedWords = (c: Cmd): boolean => c.xargs === true || c.found !== undefined
 const SPELLED_REF_KIND = /^refs\/[\w.-]+\//
 const unspelledRef = (args: readonly string[]): boolean => {
@@ -313,8 +370,9 @@ const mayShareSpare = (c: Cmd): boolean => {
   const [program = '', ...rest] = c.words
   return PROGRAMS_BESIDE_SPARE.has(program) && !(program === 'sort' && rest.some(w => SORT_WRITES.test(w)))
 }
-const deleteRefusal = async (branches: readonly string[], at: BranchPlace, look: Look, gone: readonly string[] | null = null): Promise<string | undefined> => {
-  if (!branches.length) return 'delete branches the command does not name, and whether their work is merged could not be told'
+const UNNAMED_DELETE = 'delete branches the command does not name, and whether their work is merged could not be told'
+const deleteRefusal = async (branches: readonly string[], at: BranchPlace, look: Look, gone: readonly string[] | null = null, verb = 'delete'): Promise<string | undefined> => {
+  if (!branches.length) return UNNAMED_DELETE
   for (const branch of branches) {
     const spelled = !UNSPELLED_BRANCH.test(branch)
     const dir = gone !== null && spelled && !at.remote && REVIEW_THROWAWAY.test(branch) ? at.dir : null
@@ -322,10 +380,10 @@ const deleteRefusal = async (branches: readonly string[], at: BranchPlace, look:
     if (spare === 'spare') continue
     const merged = spelled ? await look.branchMerged(at, branch) : null
     if (merged) continue
-    if (spare === 'checked out') return `delete the branch ${branch}, which a worktree still has checked out`
-    if (spare === 'only copy') return `delete the branch ${branch}, whose last commit is on no other branch that stays`
-    if (merged === null) return `delete the branch ${branch}, and whether its work is merged could not be told`
-    return `delete the branch ${branch}, whose work is not merged`
+    if (spare === 'checked out') return `${verb} the branch ${branch}, which a worktree still has checked out`
+    if (spare === 'only copy') return `${verb} the branch ${branch}, whose last commit is on no other branch that stays`
+    if (merged === null) return `${verb} the branch ${branch}, and whether its work is merged could not be told`
+    return `${verb} the branch ${branch}, whose work is not merged`
   }
   return undefined
 }
@@ -338,11 +396,7 @@ const checkoutMoves = (args: readonly string[]): boolean => {
 }
 const GIT_PUTS_BACK = new Set(['checkout', 'restore', 'rm', 'mv', 'apply', 'am'])
 
-// How a call reads the temp folder (#1124): `temp`, its words as tempWords reads them; `elsewhere`,
-// whether git was told to use another repository's git folder or work tree; `worktrees`, whether
-// any git in the line adds or moves a worktree, which can put a real repository's branches there;
-// `envNamed`, whether the call names GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR anywhere (#3398).
-type TempReading = { temp: (w: string) => string; elsewhere: boolean; worktrees: boolean; envNamed: boolean }
+type TempReading = { temp: (w: string) => string; elsewhere: boolean; worktrees: boolean; envNamed: boolean; rerouted: boolean }
 
 const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading, gone: readonly string[] | null, fed: boolean): Promise<string | undefined> => {
   const sub = g.sub ?? ''
@@ -368,15 +422,22 @@ const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Lo
     if (where.startsWith(`${MARK}/`)) return true
     return (await look.isPrimary(where)) === true
   }
-  if (sub === 'push') {
-    const why = pushRefusal(args, fed)
-    if (!why || (!t.elsewhere && pushesToTemp(args, where, home, t.temp))) return undefined
+  if (GIT_PUSHES.has(sub)) {
+    if (!t.elsewhere && pushesToTemp(args, where, home, t.temp)) return undefined
+    const why = pushRefusal(args, fed, sub)
+    if (!why) return fed ? fedRefusal(sub) : undefined
     const to = positionalsOf(args)[0]
     return typeof why === 'string' ? why : deleteRefusal(why.branches, { dir: place.apart ? null : place.runs, remote: true, ...(to !== undefined ? { to } : {}) }, look)
   }
   const here: BranchPlace = { dir: place.apart ? null : place.runs, remote: false }
   const deleted = namesElsewhere(sub, args, fed) ? [] : localDeletes(sub, args)
   if (deleted) return (await ownBranches()) ? undefined : deleteRefusal(deleted, here, look, gone)
+  const replaced = sub === 'branch' && !fed ? branchReplaced(args) : undefined
+  if (replaced !== undefined) return (await ownBranches()) ? undefined : deleteRefusal([replaced], { ...here, replaces: true }, look, null, 'replace')
+  if (sub === 'receive-pack') return (await ownBranches()) ? undefined : 'run git receive-pack, which changes branches by words on its standard input that this reader does not see'
+  const reaches = sub === 'remote' ? t.rerouted && !remoteMovesNothing(args) : t.rerouted || fetchReaches(args)
+  if (FETCHES.has(sub) && !fed && reaches && !(await ownBranches())) return UNNAMED_DELETE
+  if (fed && FED_MAY_LOSE.has(sub) && !fedReads(sub, args)) return (await ownBranches()) ? undefined : fedRefusal(sub)
   if (sub === 'switch' || (sub === 'checkout' && checkoutMoves(args))) {
     if (throwaway) return undefined
     const untold = `run git ${sub} where it could not be told whether this is a primary checkout`
@@ -464,6 +525,7 @@ const SHELL_VALUED: ReadonlySet<string> = new Set(['-o', '+o', '-O', '+O', '--rc
 // with a flag, sudo, or a file sourced in the line. Read on the line as written, quotes included,
 // which fails closed.
 const ENV_CHANGED = /(?:^|[\s;&|(`])(?:(?:[A-Z_][A-Z0-9_]*|path)\+?=|env\s+-|sudo\b)/
+const GIT_SETTINGS_HANDED = /(?:^|[\s;&|(`])(?:(?:PATH|path|FPATH|fpath|HOME|XDG_CONFIG_HOME|GIT_[A-Z0-9_]*)\+?=|env\s+-|sudo\b)/
 export const SYNC_INSTALLS_OR_SENDS: ReadonlySet<string> = new Set(['sync', 'apply-only', 'install-autosync', 'install-schedule', 'send', 'push'])
 const syncRefusal = (words: readonly string[], dir: string | null, call: OvernightCall): string | undefined => {
   const sync = syncCall(words)
@@ -477,7 +539,7 @@ const syncRefusal = (words: readonly string[], dir: string | null, call: Overnig
 }
 
 export const readableWay = (what: string): string | undefined =>
-  what === MARK_UNNAMED
+  what === MARK_UNNAMED || what === HOOKS_UNNAMED
     ? 'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
     : undefined
 
@@ -502,7 +564,7 @@ const SLEEP_NAMED = /(?<![\w-])state\/sleep(?![\w-]|\.\w)|['"]state['"]\s*[,/+]\
 /** Whether a call's text names the sleep state folder, for the caller whose own check of the call failed. */
 export const namesSleepState = (text: string): boolean => SLEEP_NAMED.test(text)
 
-type Landing = { word: string; path?: string; folder?: string; tree?: true; mayBeFolder?: true; sources?: string[] }
+type Landing = { word: string; path?: string; folder?: string; tree?: true; names?: string[]; mayBeFolder?: true; sources?: string[] }
 
 /**
  * Why a call may not run because of the marks, or undefined: MARK_REFUSAL where a change lands on
@@ -519,7 +581,7 @@ export const awakeMarkRefusal = (call: Pick<OvernightCall, 'tool' | 'input' | 'r
     const file = String(call.input.file_path ?? call.input.notebook_path ?? '')
     return file && marked(resolveDir(file, call.cwd || null, call.home) ?? file) ? MARK_REFUSAL : undefined
   }
-  if (call.tool !== 'Bash') return undefined
+  if (!runsCommand(call.tool, call.input)) return undefined
   const w = call.writes
   // A change no path can be given for, and one that reaches everything under the sleep state folder.
   let unnamed = false
@@ -555,6 +617,50 @@ export const awakeMarkRefusal = (call: Pick<OvernightCall, 'tool' | 'input' | 'r
   return whole || (unnamed && SLEEP_NAMED.test(call.raw)) ? MARK_UNNAMED : undefined
 }
 
+export const HOOKS_REFUSAL = 'change a file installed in ~/.claude/hooks, where the merge helper and the gates it runs behind live'
+const HOOKS_WORD = /\.claude\/hooks(?![\w.-])/i
+const HOOKS_NAMED = /\.claude\/hooks(?![\w.-])|['"]\.claude['"]\s*[,/+]\s*['"]hooks['"]/i
+export const HOOKS_UNNAMED = 'run a command that names ~/.claude/hooks and changes files this reader cannot name'
+export const HOOK_FILE_KINDS: ReadonlySet<string> = new Set(['sh', 'py', 'txt', 'json', 'tsv', 'mjs', 'js', 'stderr', 'md', 'jsonl', 'sed', 'sha256', 'readings', 'pl'])
+const matchesNoHook = (pattern: string): boolean => {
+  const kind = /\.([A-Za-z0-9_]+)$/.exec(pattern)?.[1]
+  return kind !== undefined && !HOOK_FILE_KINDS.has(kind.toLowerCase())
+}
+const namedBesideRuns = (raw: string, scripts: readonly string[]): string =>
+  [...new Set(scripts)].filter(Boolean).reduce((text, script) => (text.split(script).length - 1 > scripts.filter(x => x === script).length ? text : text.split(script).join(' ')), raw)
+
+export const installedHooksRefusal = (call: Pick<OvernightCall, 'tool' | 'input' | 'raw' | 'commands' | 'writes' | 'cwd' | 'home'>): string | undefined => {
+  const flat = (p: string) => p.replace(/\/+$/, '').toLowerCase()
+  const hooks = flat(`${call.home}/.claude/hooks`)
+  const inside = (p: string) => flat(p) === hooks || flat(p).startsWith(`${hooks}/`)
+  if (EDITORS.has(call.tool)) {
+    const file = String(call.input.file_path ?? call.input.notebook_path ?? '')
+    return file && inside(resolveDir(file, call.cwd || null, call.home) ?? file) ? HOOKS_REFUSAL : undefined
+  }
+  if (!runsCommand(call.tool, call.input)) return undefined
+  const w = call.writes
+  const temp = tempWords(call.raw)
+  let unnamed = false
+  const lands = (e: Landing): boolean => {
+    const p = e.path ?? e.folder
+    if (p === undefined) {
+      const inTemp = temp(e.word).startsWith(`${MARK}/`)
+      if (HOOKS_WORD.test(e.word)) return !inTemp
+      unnamed ||= !inTemp
+      return false
+    }
+    if (inside(p)) return true
+    return e.tree === true && hooks.startsWith(`${flat(p)}/`) && !(e.names?.length && e.names.every(matchesNoHook))
+  }
+  if ([...w.files, ...w.changes, ...(w.byGit ?? [])].some(lands)) return HOOKS_REFUSAL
+  for (const u of w.unnamed) {
+    if ((u.targets ?? []).some(inside) || (u.into !== undefined && inside(u.into))) return HOOKS_REFUSAL
+    if (u.into === undefined && !u.targets) unnamed = true
+  }
+  if (w.unread?.length || call.commands.some(c => c.unread || c.verdict?.does === 'unreadable' || (c.program && 'unreadable' in c.program))) unnamed = true
+  return unnamed && HOOKS_NAMED.test(namedBesideRuns(call.raw, (w.runs ?? []).map(r => r.script))) ? HOOKS_UNNAMED : undefined
+}
+
 const lessonsWritten = (w: ModKitWrites): boolean =>
   [...w.files, ...w.changes].some(f => isLessons(f.path ?? f.word)) ||
   w.unnamed.some(u => [...u.words, ...u.inputs, ...(u.targets ?? []), ...(u.into ? [u.into] : [])].some(isLessons)) ||
@@ -581,7 +687,9 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
   const temp = tempWords(call.raw)
   const worktrees = commands.some(c => c.git?.sub === 'worktree')
   const envNamed = gitEnvNamed(call.raw, [...commands])
-  const gone = commands.every(mayShareSpare) ? commands.flatMap(c => (c.git ? (localDeletes(c.git.sub ?? '', withoutRedirects(c.git.args)) ?? []) : [])) : null
+  const variablesHandRules = variablesReroute(call.raw)
+  const settingsHanded = GIT_SETTINGS_HANDED.test(call.raw) || commands.some(c => c.git !== undefined && !plainGlobals(c.words, c.git))
+  const gone = !settingsHanded && commands.every(mayShareSpare) ? commands.flatMap(c => (c.git ? (localDeletes(c.git.sub ?? '', withoutRedirects(c.git.args)) ?? []) : [])) : null
   for (const c of commands) {
     let words = c.words
     while (['npx', 'bunx'].includes(name(words[0]))) words = words.slice(1).filter((x, i) => i > 0 || !x.startsWith('-'))
@@ -605,7 +713,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
     }
     if (c.program && 'text' in c.program && c.verdict && /lessons\.md/i.test(c.program.text)) return 'write to LESSONS.md'
     if (c.git) {
-      const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed }, gone, handedWords(c))
+      const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed, rerouted: variablesHandRules || reroutedBy(c) }, gone, handedWords(c))
       if (why) return why
       continue
     }
@@ -622,9 +730,9 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
 
 export const overnightRefusal = async (call: OvernightCall, look: Look): Promise<string | undefined> => {
   const { tool, input } = call
-  if (EDITORS.has(tool)) return isLessons(String(input.file_path ?? input.notebook_path ?? '')) ? 'write to LESSONS.md' : awakeMarkRefusal(call)
-  if (tool !== 'Bash') return connectorBan(tool, input)
+  if (EDITORS.has(tool)) return isLessons(String(input.file_path ?? input.notebook_path ?? '')) ? 'write to LESSONS.md' : (awakeMarkRefusal(call) ?? installedHooksRefusal(call))
+  if (!runsCommand(tool, input)) return connectorBan(tool, input)
   if (!call.raw.trim()) return 'run a Bash call with no command'
   if (lessonsWritten(call.writes)) return 'write to LESSONS.md'
-  return awakeMarkRefusal(call) ?? commandsRefusal(await expandCommands(call.commands, call.read), call.cwd, call, look)
+  return awakeMarkRefusal(call) ?? installedHooksRefusal(call) ?? commandsRefusal(await expandCommands(call.commands, call.read, call.writes), call.cwd, call, look)
 }
