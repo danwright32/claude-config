@@ -14177,8 +14177,9 @@ parts holds for these.
   redrawn for these four as the guard words them. The decisions that changed (D4, D8, D9, D11,
   D12, D21 and D28 to D31) keep what they said before in their reasons. The fixture marks the
   nothing built sample `closed`, and `tests/owed-asked.test.ts` holds the four samples to what
-  the guard draws for them, to the character, but for one sentence: since #5792 the guard says how
-  far a job got where two samples say it was built, and the page is redrawn only on Dan's word.
+  the guard draws for them, to the character. D29, D30 and their two samples were changed again on
+  2026-12-29, when #5792 had the guard say how far a job got: Dan chose "Change it and merge",
+  which #5792 records, and no design round was run.
 - **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of these
   questions and the write that words a record as PARTS, and the writes of a job's own record
   under a kind of their own, RECORD. No picker is listed as not moved, and a list that relists

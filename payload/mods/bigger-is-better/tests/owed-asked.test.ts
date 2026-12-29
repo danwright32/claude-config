@@ -1116,12 +1116,6 @@ test('R12, R14: a deeper fix question is not yet due in the weekly review until 
 // ---- The settled design ----
 
 const SETTLED_AT = '2026-12-03T15:00:00.000Z'
-const withDayFactOf5792 = <T extends object>(sample: T): T => {
-  const text = JSON.stringify(sample)
-  const now = text.replace(/(?:What you asked for was built|It was built as you asked) on /g, 'What you asked for is merged. It went ahead on ')
-  if (now === text) throw new Error('the settled sample no longer holds the sentence #5792 reworded')
-  return JSON.parse(now) as T
-}
 
 /** The parts the guard builds for each of the four samples, the answer its sample recommends, and the sample. */
 const settledCases = () => {
@@ -1138,8 +1132,8 @@ const settledCases = () => {
   const none: Owed = { ...RELEASED, shown: 'rename-export in app', absent: 'away', asked: 'Rename the export button to Download.', basis: 'the label is set in one place' }
   return [
     [urgentParts(URGENT_DUE, URGENT_DUE.due?.at), 'deeper', q.deeper],
-    [releasedParts(two, { built: 'merged', offer }), 'bigger', withDayFactOf5792(q.returnBigger)],
-    [releasedParts(none, { built: 'merged' }), 'look-again', withDayFactOf5792(q.returnNone)],
+    [releasedParts(two, { built: 'merged', offer }), 'bigger', q.returnBigger],
+    [releasedParts(none, { built: 'merged' }), 'look-again', q.returnNone],
     [releasedParts(two, { built: 'nothing', offer }), 'bigger', q.returnNothing],
   ] as const
 }
