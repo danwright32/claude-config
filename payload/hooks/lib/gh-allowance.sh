@@ -546,7 +546,7 @@ gha__one(){
         printf 'HTTP %s on each of %s tries\n' "$GHA_R_STATUS" "$(( tries + 1 ))" > "$(gha__fail_file)" 2>/dev/null
       fi
       [ "$rc" -ne 0 ] || [ -z "$key" ] || gha__keep "$key" "$body"
-      printf '%s' "$body"
+      printf '%s' "$body" || [ "$rc" -ne 0 ] || rc=74
     fi
     break
   done

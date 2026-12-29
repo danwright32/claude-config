@@ -19,18 +19,6 @@
 # goes to DIR/helper.said, which it leaves for the twin to read and remove; the log holds notices
 # of calls killed by a timeout too, so it is removed with the folder.
 #
-# A request comes as fields each ended by a NUL:
-#   call ID STDIN CWD N NAME... N NAME=VALUE... N WORD...
-#     STDIN is inherit (the Python process's own), null, or fifo (DIR/ID.in); CWD the folder to
-#     run in. The names are unset and the pairs exported, which turns the helper's environment into
-#     the caller's. Its output and errors go down the fifos DIR/ID.out and DIR/ID.err, which the
-#     caller has opened, so no answer is ever put in a file; what gha_checkpoint_command returned is written
-#     to DIR/ID.rc.
-#   reap PID   waits for that call to end.
-# The answers are lines on standard output: "ID pid PID" once the call is started, "ID go" once it
-# has opened its pipes, "ID cwd" when it could not go into CWD, and "pPID reaped N" with wait's
-# status. A call killed by a signal leaves no ID.rc, and wait's status says which signal.
-#
 # Job control puts each call in a process group of its own, so the twin's timeout ends gh with it,
 # and a GH_ALLOWANCE_KILL_AT kill ends that call and never the helper. When the Python process ends
 # its requests end, and any call still going is killed, since nobody will read its answer.
@@ -65,9 +53,9 @@ gha__serve_one(){
   exec 3<&-
   case "$GHA__IN" in
     null) exec </dev/null ;;
-    fifo) exec <"$GHA__DIR/$GHA__ID.in" ;;
+    file) exec <"$GHA__DIR/$GHA__ID.in" ;;
   esac
-  exec >"$GHA__DIR/$GHA__ID.out" 2>"$GHA__DIR/$GHA__ID.err"
+  exec >>"$GHA__DIR/$GHA__ID.out" 2>>"$GHA__DIR/$GHA__ID.err"
   for GHA__V in "${GHA__UNSET[@]}"; do unset -v "$GHA__V" 2>/dev/null; done
   # IFS from the environment is never the shell's, as in a bash just started.
   for GHA__V in "${GHA__SET[@]}"; do
@@ -91,7 +79,7 @@ gha__serve_said(){   # WHAT
 }
 gha__serve(){   # DIR
   local kind p
-  [ -d "${1:-}" ] || { echo "gh-allowance: serve takes the folder its calls' pipes are made in, and '${1:-}' is not one." >&2; return 64; }
+  [ -d "${1:-}" ] || { echo "gh-allowance: serve takes the folder its calls' files are made in, and '${1:-}' is not one." >&2; return 64; }
   GHA__DIR="$1"
   exec 3<&0 0<&2 4>&1 1>/dev/null 2>>"$GHA__DIR/helper.log"
   set -m

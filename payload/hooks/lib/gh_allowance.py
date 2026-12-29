@@ -44,8 +44,10 @@ rest of the process and for any shell reader it starts.
 """
 
 import atexit
+import contextlib
 import io
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -268,27 +270,20 @@ class _Helper:
     def call(self, words, env, cwd, inmode, data, timeout):
         """Runs gha_checkpoint_command WORDS in the helper: (returncode, stdout bytes, stderr bytes)."""
         limit = _limit()
-        rid, pipe, made, fds, pid, reaped, feeder = None, None, [], {}, None, False, None
+        rid, rc_path, named, fds, pid, reaped = None, None, [], {}, None, False
         try:
             try:
-                # Checked and made under the lock that marks the helper ended, and an ending lists
-                # the folder only after marking it: so it lists either before this call, which then
-                # sees the helper ended and makes nothing, or after these pipes are there, and
-                # removes them with the folder.
                 with self.cond:
                     if self.dead is None:
                         self.next += 1
                         rid = str(self.next)
-                        pipe = os.path.join(self.dir, rid)
-                        made.append(pipe + ".rc")
-                        for end in ("out", "err") + (("in",) if inmode == "fifo" else ()):
-                            os.mkfifo(pipe + "." + end, 0o600)
-                            made.append(pipe + "." + end)
-                if rid is not None:
-                    # Opened before the request, without waiting for a writer, so the call's own
-                    # open of each never waits on this process.
-                    for end in ("out", "err"):
-                        fds[end] = os.open(pipe + "." + end, os.O_RDONLY | os.O_NONBLOCK)
+                        rc_path = os.path.join(self.dir, rid + ".rc")
+                        for end in ("out", "err") + (("in",) if inmode == "file" else ()):
+                            path = os.path.join(self.dir, rid + "." + end)
+                            fds[end] = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+                            named.append(path)
+                if "in" in fds:
+                    _write(fds["in"], data)
             except OSError:
                 # The folder goes when the helper ends, which may be under way as this call starts.
                 if self.dead is not None or not os.path.isdir(self.dir):
@@ -296,9 +291,6 @@ class _Helper:
                 raise
             if rid is None:
                 raise self._failed()
-            if inmode == "fifo":
-                feeder = threading.Thread(target=_feed, args=(pipe + ".in", data), daemon=True)
-                feeder.start()
             env = {_b(k): _b(v) for k, v in env.items()}
             unset = [k for k in self.base if k not in env]
             changed = [k + b"=" + v for k, v in env.items() if self.base.get(k) != v]
@@ -319,21 +311,21 @@ class _Helper:
                 raise self._failed(None if self.dead else "did not take up a call within %g seconds" % limit)
             if "go" not in got:
                 raise PermissionError(13, "Permission denied", cwd)
-            out, err, timed_out = _drain(fds, deadline, pid, limit)
-            if timed_out:
+            _unlink(named)
+            if not _ends_by(deadline, pid, rc_path):
+                _kill(pid)
                 self._reap(pid, limit)
                 reaped = True
                 raise subprocess.TimeoutExpired(["bash", str(HELPER)] + list(words), timeout)
-            rc = _read_rc(pipe + ".rc")
-            if rc is not None and self.dead is None:
-                self._reap(pid, limit)
-                reaped = True
-            elif rc is None:
-                # No rc: the call was killed, and wait's status is 128 and the signal.
+            rc = _read_rc(rc_path)
+            if rc is None or self.dead is None:
                 status = self._reap(pid, limit)
                 reaped = True
-                rc = -(status - 128) if status > 128 else status
-            return rc, out, err
+                if rc is None:
+                    rc = _read_rc(rc_path)
+                if rc is None:
+                    rc = -(status - 128) if status > 128 else status
+            return rc, _contents(fds["out"]), _contents(fds["err"])
         finally:
             if pid is not None:
                 if not reaped:
@@ -348,14 +340,8 @@ class _Helper:
                     self.seen.pop("p%d" % pid, None)
             for fd in fds.values():
                 os.close(fd)
-            if feeder is not None:
-                _unblock(pipe + ".in")
-                feeder.join(1)
-            for path in made:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+            if rid is not None:
+                _unlink(named + [rc_path])
             with self.cond:
                 self.seen.pop(rid, None)
 
@@ -381,64 +367,53 @@ def _write(fd, data):
         view = view[os.write(fd, view):]
 
 
-def _feed(path, data):
+def _unlink(paths):
+    for path in paths:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _contents(fd):
+    size, chunks, at = os.fstat(fd).st_size, [], 0
+    while at < size:
+        chunk = os.pread(fd, size - at, at)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        at += len(chunk)
+    return b"".join(chunks)
+
+
+def _gone(pid):
     try:
-        fd = os.open(path, os.O_WRONLY)
-    except OSError:
-        return
-    try:
-        _write(fd, data)
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
     except OSError:
         pass
-    finally:
-        os.close(fd)
+    return False
 
 
-def _unblock(path):
-    # A feeder still waiting for the call to open its input is let go by a reader of our own.
+def _ends_by(deadline, pid, rc_path, sleep=time.sleep):
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-    except OSError:
-        return
-    os.close(fd)
-
-
-def _read_all(fd, chunks):
-    while True:
-        try:
-            data = os.read(fd, 65536)
-        except InterruptedError:
-            continue
-        except OSError:
-            return
-        if not data:
-            return
-        chunks.append(data)
-
-
-def _drain(fds, deadline, pid, limit):
-    """Reads both pipes to their end: (stdout, stderr, whether DEADLINE came first and the call was
-    killed). Each is read with blocking reads on a thread of its own, since on macOS neither poll
-    nor select reports the end of a fifo opened without waiting for its writer."""
-    for fd in fds.values():
-        os.set_blocking(fd, True)
-    chunks = {name: [] for name in fds}
-    readers = [threading.Thread(target=_read_all, args=(fds[name], chunks[name]), daemon=True) for name in fds]
-    for t in readers:
-        t.start()
-    timed_out = False
-    for t in readers:
-        t.join(None if deadline is None else max(0.0, deadline - time.monotonic()))
-        if t.is_alive():
-            timed_out = True
-            _kill(pid)
-            break
-    if timed_out:
-        # The call's group is gone and with it the pipes' other ends, so the reads end at once
-        # unless something it started has left the group.
-        for t in readers:
-            t.join(limit)
-    return b"".join(chunks["out"]), b"".join(chunks["err"]), timed_out
+        with contextlib.closing(select.kqueue()) as exits:
+            exits.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                         select.KQ_NOTE_EXIT)], 0)
+            left = None if deadline is None else max(0.0, deadline - time.monotonic())
+            return bool(exits.control(None, 1, left))
+    except ProcessLookupError:
+        return True
+    except (AttributeError, OSError):
+        pass
+    step = 0.001
+    while not (_gone(pid) or os.path.exists(rc_path)):
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        sleep(step)
+        step = min(step * 2, 0.02)
+    return True
 
 
 _state = {"helper": None}
@@ -536,7 +511,7 @@ def run(args, exe=None, **kw):
     if kw:
         raise TypeError("gh_allowance.run() does not pass on %s" % ", ".join(sorted(kw)))
     if given is not None or stdin == subprocess.PIPE:
-        inmode = "fifo"
+        inmode = "file"
     elif stdin is None:
         inmode = "inherit"
     elif stdin == subprocess.DEVNULL:
