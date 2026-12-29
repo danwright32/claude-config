@@ -71,11 +71,6 @@ check "what runs long moves into a comment on the issue" \
   "$(grep -qi 'moves into a comment on the issue' "$SKILL" && echo ok || echo "no rule for where the rest goes")"
 check "the read back measures the length too" \
   "$(grep -qi 'and at most 600 characters' "$SKILL" && echo ok || echo "no length check on read back")"
-# #1609, Dan 2026-10-23: the Description a cold session runs must tell it to close the loop on its
-# own row, naming the row by its record id (never a text match, which can find nothing or the wrong
-# row), moving Status to In progress when it reports and to Done only once every approved follow on
-# is finished. Read from inside step 4 and step 7, so a phrase elsewhere in the file cannot pass it,
-# and each joined into one line, so where the markdown happens to wrap cannot fail it.
 step4="$(awk '/^### 4\. /{on=1; next} /^### /{on=0} on' "$SKILL" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
 step7="$(awk '/^### 7\. /{on=1; next} /^### /{on=0} on' "$SKILL" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
 list_section="$(awk '/^## The list/{on=1; next} /^## /{on=0} on' "$SKILL" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
@@ -89,10 +84,48 @@ check "the closing part moves Status to In progress on reporting" \
   "$(grep -qF 'Status to `In progress`' <<< "$step4" && echo ok || echo "no In progress step")"
 check "the closing part moves Status to Done" \
   "$(grep -qF 'to `Done`' <<< "$step4" && echo ok || echo "no Done step")"
-check "Done waits for every follow on Dan approved" \
-  "$(grep -qi 'once every follow on I approved is finished' <<< "$step4" && echo ok || echo "no rule holding Done for approved follow ons")"
+step5="$(awk '/^### 5\. /{on=1; next} /^### /{on=0} on' "$SKILL" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
+check "step 5 sets a row whose date it moves back to Waiting, its reminder unticked, as part 7 says" \
+  "$(grep -qF 'An update that changes Start Date moves the row as step 4, part 7 says, so it also sets Status to `Waiting` and Reminder Saved to false' <<< "$step5" && echo ok || echo "step 5 does not say all three")"
+row_text="$(grep -oE '[^`]*slack_update_list_record (set|on) row <record id>[^`]*' <<< "$step4")"
+row_text="${row_text%%$'\n'*}"
+in_step4() {
+  check "$1" "$(grep -qF -- "$2" <<< "$step4" && echo ok || echo "no '$2' in step 4")"
+}
+in_row() {
+  check "$1" "$(grep -qF -- "$2" <<< "$row_text" && echo ok || echo "no '$2' in the sentence written into the row: ${row_text:-none found}")"
+}
+in_step4 "a finished row with no follow on goes to Done with no question" \
+  'With no follow on proposed, it sets Status to `Done` right after the report, with no picker'
+in_step4 "a follow on Dan approved holds the row out of Done until it is finished" \
+  'to `Done` only once every follow on Dan approved in it is finished'
+in_step4 "a picker is asked only for a change Dan must approve" \
+  'A picker is asked only when the answer proposes a change Dan must approve'
+in_step4 "a row that needs another look keeps its record id and gets a new date" \
+  'keeps its record id and gets a new Start Date, Status `Waiting` and Reminder Saved unticked'
+in_step4 "a check whose data was too thin to call counts as needing another look" \
+  'data too thin to call'
+in_row "the row itself names the tool, the row, the list and the column" \
+  'slack_update_list_record on row <record id>, list F0CB5JMEM2P, column people:'
+in_row "the row itself says In progress on reporting" 'In progress on report;'
+in_row "the row itself says Done needs no question" "else Done, don't ask,"
+in_row "the row itself holds Done while a follow on is open" \
+  'once no follow on is open'
+in_row "the row itself says no call means Waiting with a new date, never Done" \
+  'another look or no call: Waiting, new date (check-later part 7), never Done;'
+in_step4 "whoever moves the date tells Dan and pins the reminder card" \
+  'tells Dan the new date and pins the reminder card as step 8 says'
+short_facts='Due 9 AM ET. Pass: 0 failures in 7 days.'
+long_draft="Check #2220 and #2231 in lightroom-mcp-intonation: read both and #2220's comment headed Check later, 2026-10-23. $short_facts Tell me in plain words whether it passed, and comment it on #2220. Ask me with a picker before closing, deleting, rolling back or changing a setting; propose a short numbered plan for my approval before building. ${row_text/<record id>/Rec0123456789}"
+check "a draft with a long repository name, two issues and ${#short_facts} characters of parts 3 and 4 fits in 600 with the closing sentence" \
+  "$([ -n "$row_text" ] && [ "${#long_draft}" -le 600 ] && echo ok || echo "${#long_draft} characters, closing sentence: ${row_text:-none found}")"
+check "the row no longer leaves a check with no call at In progress" \
+  "$(grep -qi 'no call means it stays In progress' <<< "$step4" && echo "step 4 still says it" || echo ok)"
+mistakes="$(awk '/^## Common mistakes/{on=1; next} /^## /{on=0} on' "$SKILL" 2>/dev/null)"
+check "the mistakes table names asking which finished rows to mark Done" \
+  "$(grep -qF 'Asking Dan which finished rows to mark Done' <<< "$mistakes" && echo ok || echo "no such row in the table")"
 check "the closing part names the row by its record id" \
-  "$(grep -qi 'names the row by its record id and the list id, never by its Task' <<< "$step4" && grep -qF 'set row <record id> on list F0CB5JMEM2P' <<< "$step4" && echo ok || echo "the closing part does not name the row by its record id")"
+  "$(grep -qi 'names the row by its record id and the list id, never by its Task' <<< "$step4" && echo ok || echo "the closing part does not name the row by its record id")"
 check "a long draft keeps the closing part whole" \
   "$(grep -qi 'keeps parts 1, 5, 6 and 7 whole' <<< "$step4" && echo ok || echo "closing part not kept whole on overflow")"
 check "step 7 writes the record id back into the Description" \

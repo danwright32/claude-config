@@ -202,6 +202,13 @@ let toldUntimed = false
 const missed = new Map<string, number>()
 const SEARCH_AGAIN_MS = 60_000
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
+const WHY_MAX = 200
+const whyOf = (err: unknown) =>
+  (errText(err)
+    .split('\n')
+    .map(l => l.trim())
+    .find(Boolean) ?? 'no reason given'
+  ).slice(0, WHY_MAX)
 // Far more sessions than are ever open at once; the cap only stops growth over a long process.
 const CACHE_MAX = 200
 // What a session id looks like; anything else read from disk never goes into a path or a search.
@@ -602,12 +609,46 @@ export const register: Register = on => {
         }
         const now = await built.clock.now()
         const dir = dirOf(h)
-        let entries: Listing[] = []
+        let stopped = false
+        let timer: { cancel: () => void } | undefined
+        const sinceFirstAsked = new Promise<'expired'>(resolve => {
+          timer = built.clock.after(LIST_MS, () => {
+            stopped = true
+            resolve('expired')
+          })
+        })
+        const listingFailures: string[] = []
+        let entries: Listing[] | null = null
         try {
           entries = await built.fs.list(dir)
-        } catch {
-          out.unreadable.push('the sessions folder')
-          return out
+        } catch (err) {
+          listingFailures.push(whyOf(err))
+        }
+        const firstFailed = entries === null
+        if (!entries) {
+          if (stopped)
+            throw new Error(
+              `session-registry's first listing of the sessions folder failed (${listingFailures[0]}) and left none of the list's ${LIST_MS / 1000} seconds to list it again, so it cannot say which sessions are open`,
+            )
+          const second = built.fs.list(dir).then(
+            (got): Listing[] | null => got,
+            (err: unknown) => {
+              listingFailures.push(whyOf(err))
+              return null
+            },
+          )
+          const got = await Promise.race([second, sinceFirstAsked])
+          if (got === 'expired')
+            throw new Error(
+              `session-registry listed the sessions folder again after a first listing failed (${listingFailures[0]}), and the second did not answer before the list's ${LIST_MS / 1000} seconds were up, so it cannot say which sessions are open`,
+            )
+          if (!got) {
+            timer?.cancel()
+            out.unreadable.push(`the sessions folder (listed twice: ${[...new Set(listingFailures)].join(', then ')})`)
+            return out
+          }
+          built.ui.log(`session-registry: the first listing of the sessions folder failed (${listingFailures[0]}), and the second answered`, { to: 'debug' })
+          entries = got
         }
         const files = recordsIn(entries)
         // A closed record whose file the listing shows unchanged since it was last read is taken as
@@ -657,18 +698,17 @@ export const register: Register = on => {
         const listed = new Set(files.map(e => e.name))
         for (const name of seen.keys()) if (!listed.has(name)) seen.delete(name)
 
-        // Bounded short of the engine's 10 seconds (#911): a list that cannot finish refuses by
-        // throwing, which every reader already treats as a list it could not get (the collision
-        // guard refuses the call), never answering without the records it did not reach.
-        let stopped = false
         let read = 0
-        let timer: { cancel: () => void } | undefined
-        const expired = new Promise<'expired'>(resolve => {
-          timer = built.clock.after(LIST_MS, () => {
-            stopped = true
-            resolve('expired')
-          })
-        })
+        const expired = firstFailed
+          ? sinceFirstAsked
+          : new Promise<'expired'>(resolve => {
+              timer?.cancel()
+              stopped = false
+              timer = built.clock.after(LIST_MS, () => {
+                stopped = true
+                resolve('expired')
+              })
+            })
         const work = (async () => {
           const got = await readMany(p => built.fs.read(p).finally(() => void read++), toRead.map(n => `${dir}/${n}`), () => stopped)
           for (const ent of files) {
