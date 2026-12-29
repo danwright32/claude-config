@@ -147,7 +147,7 @@ TURN_PID=1; TURN_PID_START="$LIVE_START"
 turn_open acme/widget
 TURN_TICKET="\$(cat "\$d/ticket" 2>/dev/null)"
 case "\$1" in
-  join) turn_join 8 "\$now"; printf '%s' "\$TURN_TICKET" > "\$d/ticket"; exit 0 ;;
+  join) turn_join 8 "\$now" \${2:+"\$2"}; printf '%s' "\$TURN_TICKET" > "\$d/ticket"; exit 0 ;;
   leave) turn_leave ;;
   *) [ -n "\$TURN_TICKET" ] || exit 0; turn_look "\$now" "\$1"; printf 'look %s %s\n' "\$now" "\$TURN_MINE" >> "$ST/local-log"; [ "\$TURN_MINE" = 1 ] || exit 0 ;;
 esac
@@ -197,6 +197,32 @@ fresh "$OLD" 0 "$PENDING"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 on_sleep ":" "rm -f \"\$MWR_TURN_DIR/acme/widget/1\" \"\$MWR_TURN_DIR/acme/widget/1.head\"; \"$BIN/take-turn\" acme/widget 9" "git -C '$LEASE_REPO' for-each-ref --format='held %(refname)' refs/merge-turn/lease > \"\$ST/held-between-looks\"; echo read >> \"\$ST/held-between-looks\""
 out="$(MWR_MAX_POLLS=3 MWR_POLL_SECONDS=600 MWR_HEARTBEAT_SECONDS=60 run 7 --squash)"; rc=$?
 check_eq "#5948 a place lost between two looks gives the shared turn back at the next renewal, not the next look" "read" "$(cat "$ST/held-between-looks")"
+
+fresh "$OLD" 0 "$PENDING"; other_fresh; local_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+on_sleep ":" "rm -f \"\$MWR_TURN_DIR/acme/widget/1.head\"; $LOCAL join first; $LOCAL 3600"
+for i in 1 2 3 4; do on_sleep "ls \"\$MWR_TURN_DIR/acme/widget/1\" > \"\$ST/own-ticket\" 2>/dev/null; $LOCAL 3600"; done
+on_sleep "$LOCAL leave; printf '%s' '$GREEN' > \"\$ST/rollup\""
+out="$(run 7 --squash)"; rc=$?
+check "#5948 (fixture) another run holds this Mac's line while this run's own ticket still stands in it" "widget/1" "$(cat "$ST/own-ticket")"
+check "#5948 a run no longer at the front, its ticket still in line, lets the run at the front have the shared turn" "took" "$(cat "$ST/local-log")"
+check_eq "#5948 and merges once that run is done" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+fresh "$OLD" 0 "$PENDING"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+on_sleep ":" "$OTHER take >/dev/null; rm -rf \"\$MWR_TURN_DIR/acme/widget\"; : > \"\$MWR_TURN_DIR/acme/widget\"" "printf '%s' '$GREEN' > \"\$ST/rollup\"; $OTHER take >/dev/null"
+for i in 1 2 3; do on_sleep "$OTHER renew >/dev/null"; done
+on_sleep "$OTHER leave >/dev/null"
+out="$(run 7 --squash)"; rc=$?
+check "#5948 (fixture) the run could not join its Mac's line again" "Could not join the line to merge in acme/widget again" "$out"
+check "#5948 a run that cannot join the line again gives the shared turn back" "since #7 no longer has its place in line on this Mac" "$out"
+check_eq "#5948 and asks for it again, behind a run of the other Mac that asked meanwhile" "yes" "$(m="$(first_merge_at)"; l="$(awk '$1 == "leave" { print $2 }' "$ST/other-log")"; [ -n "$m" ] && [ -n "$l" ] && [ "$m" -ge "$l" ] && echo yes || echo no)"
+check_eq "#5948 then merges" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '8\n' > "$ST/stacked"
+out="$(run 7 --squash --delete-branch)"; rc=$?
+gave_line="$(awk '/Gave back the turn both Macs share/ && !n { n = NR } END { print n }' <<< "$out")"
+moved_line="$(awk '/Moved the pull request/ && !n { n = NR } END { print n }' <<< "$out")"
+check_eq "#5948 a run that merged gives the shared turn back before it tidies up, as it does its place on this Mac" "0 yes" "$rc $([ -n "$gave_line" ] && [ -n "$moved_line" ] && [ "$gave_line" -lt "$moved_line" ] && echo yes || echo no)"
 
 fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
 NEXT="env OTHER_RUN=next $OTHER"
