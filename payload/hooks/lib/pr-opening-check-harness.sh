@@ -5,8 +5,14 @@ OC_LIB="${BASH_SOURCE[0]%/*}"; [ "$OC_LIB" != "${BASH_SOURCE[0]}" ] || OC_LIB=.;
 . "$OC_LIB/wall-yardstick.sh" || { echo "FAIL: lib/wall-yardstick.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 CHECK="$OC_LIB/pr-opening-check.sh"
 DIRECT="$OC_LIB/ci-direct-checks.py"
-W="$(cd "$(mktemp -d)" && pwd -P)"
-case "${W%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$W'" >&2; exit 2 ;; esac
+W="$(mktemp -d)" || W=""
+[ -n "$W" ] && [ -d "$W" ] && W="$(cd "$W" && pwd -P)" || W=""
+case "${W%/}" in
+  ''|/|"${HOME%/}")
+    echo "FAIL: no throwaway folder could be made (it came back as '$W'). Refusing to run."
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 1 ;;
+esac
 trap 'rm -rf "$W"' EXIT
 
 pass=0; fail=0

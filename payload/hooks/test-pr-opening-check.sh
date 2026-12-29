@@ -540,4 +540,12 @@ settings_cleared="$(sed -n 's/^unset \(PR_OPENING_CHECK_.*\)$/\1/p' "$DIR/lib/pr
 if [ "$(grep -c . <<< "$settings_read")" -ge 15 ]; then ok; else bad "fewer than 15 settings were found in the check, so the row below compares nothing"; fi
 check_eq "these suites clear every setting the check reads before they start, so one set by hand reaches none of them" "$settings_read" "$settings_cleared"
 
+echo "with no throwaway folder to be had, these suites refuse to run and remove nothing (#5941)"
+mkdir -p "$W/no-mktemp" "$W/stand-here"; printf 'keep\n' > "$W/stand-here/kept"
+printf '#!/bin/sh\nexit 1\n' > "$W/no-mktemp/mktemp"; chmod +x "$W/no-mktemp/mktemp"
+OUT="$(cd "$W/stand-here" && PATH="$W/no-mktemp:$PATH" bash -c '. "$1"' _ "$DIR/lib/pr-opening-check-harness.sh" 2>&1)"; RC=$?
+check_eq "the suite refuses" "1" "$RC"
+check "saying no throwaway folder could be made" "no throwaway folder could be made" "$OUT"
+check_eq "and the folder it was started in is left as it was" "keep" "$(cat "$W/stand-here/kept" 2>/dev/null)"
+
 opening_result
