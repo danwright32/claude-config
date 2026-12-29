@@ -26,6 +26,7 @@ import {
 } from '../hooks/offer.ts'
 import { MAX_QUESTION_ROWS } from '../hooks/mod-kit/shown.ts'
 import { TOLD_BEFORE, tooOldLine } from '../hooks/records.ts'
+import { SENT_TO } from '../hooks/standing-answers.ts'
 import { STORE_VERSIONS_SINCE, TRIES } from '../hooks/versions.ts'
 import { NONE, NONE_QUESTION, TWO, TWO_ANSWERS, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_CHOSE, FORMAT_1_DECLINED, FORMAT_1_PICKED } from './stored-format-1.ts'
@@ -532,7 +533,7 @@ test('the call a session is handed asks under the offer own id', () => {
 
 test('the tool takes evidence before verdicts: the labels, the job, each version, the ceiling, then the reason and last the recommendation', () => {
   const top = OFFER_SCHEMA.properties
-  expect(Object.keys(top)).toEqual(['kindOfWork', 'whatItIsFor', 'replaces', 'subject', 'now', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
+  expect(Object.keys(top)).toEqual(['kindOfWork', 'whatItIsFor', 'sentTo', 'replaces', 'subject', 'now', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
   expect(Object.keys(top.asked.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls', 'gets', 'change', 'plan', 'breaks', 'noticedBy'])
   expect(Object.keys(top.bigger.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls', 'change', 'plan', 'breaks', 'noticedBy', 'ceilingBasis', 'ceilingLabel', 'promises'])
   expect(Object.keys(top.now.properties)).toEqual(['text', 'number'])
@@ -569,11 +570,12 @@ test('the fixed lists the offer tool offers are the lists of the format a new of
   const top = OFFER_SCHEMA.properties
   expect(top.kindOfWork.enum).toEqual([...currentFormat.KINDS_OF_WORK])
   expect(top.whatItIsFor.enum).toEqual([...currentFormat.WHAT_IT_IS_FOR])
+  expect(top.sentTo.enum).toEqual([...SENT_TO])
   expect(top.bigger.properties.ceilingLabel.enum).toEqual([...currentFormat.CEILING_LABELS])
   expect(top.bigger.properties.promises.properties.direction.enum).toEqual([...currentFormat.DIRECTIONS])
   expect(top.recommended.enum).toEqual([...currentFormat.RECOMMENDED])
   // A list the schema gains is held here too, or this count says it is not.
-  expect(enumsIn(OFFER_SCHEMA)).toHaveLength(5)
+  expect(enumsIn(OFFER_SCHEMA)).toHaveLength(6)
 })
 
 // ---- The tool and the dialog, through the engine ----

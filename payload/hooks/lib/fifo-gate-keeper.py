@@ -19,7 +19,8 @@ open waiting there return.
 A pipe's END is the limit, counted from when it was made, or its owner (the shell that made it)
 being gone, whichever comes first. At its end the keeper opens the pipe if it does not hold it,
 removes it and closes it: an open still waiting returns, a read gets end of file, a write is
-refused, and a later open finds no pipe to wait at. A pipe that is removed or replaced before its
+refused, and a later open finds no pipe to wait at. An unheld pipe with no second name is closed
+first and removed once no process has it open to read, or SETTLE_S seconds later. A pipe that is removed or replaced before its
 end leaves the keeper's care, so nothing put at that path afterwards is touched, and a keeper with
 no pipe left ends.
 
@@ -32,8 +33,8 @@ system names none, the folder is under the temp folder TMPDIR names, and a suite
 folder removes the second name too. The folder is the user's and mode 0700,
 or it is not used. When the pipe's path no longer names it and no name is left but keepers' second
 names (one pipe made twice has two), the suite has removed the pipe: the keeper opens it through
-its own second name at once, which lets every open waiting there return, removes the
-name and closes, so the pipe leaves its care within a tick, as a removed pipe always has. A pipe
+its own second name at once, which lets every open waiting there return within a tick, closes, and
+removes the name once no process has the pipe open to read, or SETTLE_S seconds later. A pipe
 renamed meanwhile still has a name, so it stays in care until its end and is let go through the
 second name then. A pipe that cannot be linked (on another device than the folder, or a folder that
 cannot be used) keeps the old way, where a wait at it once it is removed has nothing to end it, and
@@ -74,6 +75,8 @@ import tempfile
 import time
 
 TICK = 0.05
+SETTLE_S = 10
+SWEEP_S = 1
 LOCK = '.lock'
 STARTING = '.lock.tmp'
 # The only names the keeper writes in its folder, and so the only ones a sweep touches: a keeper's
@@ -214,23 +217,48 @@ def usable_folder(folder, make=True):
     return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
 
 
+def reader_left(name):
+    try:
+        fd = os.open(name, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
+
+
+def settled(name, ident, until):
+    if identity(name) != ident:
+        return True
+    if reader_left(name) and time.monotonic() < until:
+        return False
+    unlink_quietly(name)
+    return True
+
+
 def let_go(path, ident, fd, link):
     """Ends one pipe's care: opens it, through the second name where it has one, unless it is held
-    already, which lets every open waiting at it return; removes PATH while PATH still names it and
-    the second name; then closes. Opened for both, the open never waits."""
+    already, which lets every open waiting at it return; removes PATH while PATH still names it,
+    unless it was opened by PATH; then closes. Opened for both, the open never waits."""
+    name = None
+    if fd is None:
+        name = link if link and identity(link) == ident else path if identity(path) == ident else None
     try:
-        if fd is None:
-            where = link if link and identity(link) == ident else path if identity(path) == ident else None
-            if where:
-                fd = os.open(where, os.O_RDWR | os.O_NONBLOCK)
-        if identity(path) == ident:
+        if name:
+            fd = os.open(name, os.O_RDWR | os.O_NONBLOCK)
+        if name != path and identity(path) == ident:
             os.unlink(path)
     except OSError:
         pass
-    if link:
-        unlink_quietly(link)
     if fd is not None:
         os.close(fd)
+    return [(name, ident, time.monotonic() + SETTLE_S)] if name else []
+
+
+def settle(names):
+    while names:
+        names = [entry for entry in names if not settled(*entry)]
+        if names:
+            time.sleep(TICK)
 
 
 def record_bytes(owner, limit, paths, log):
@@ -265,6 +293,7 @@ def sweep(folder):
         names = os.listdir(folder)
     except OSError:
         return
+    stop = time.monotonic() + SWEEP_S
     for name in names:
         starting = bool(STARTING_NAME.fullmatch(name))
         if not starting and not LOCK_NAME.fullmatch(name):
@@ -300,7 +329,7 @@ def sweep(folder):
                 if other_names(link, ident) and not ended:
                     left += 1
                     continue
-                let_go(path or link, ident, None, link)
+                settle([(kept, same, min(until, stop)) for kept, same, until in let_go(path or link, ident, None, link)])
                 if record:
                     note('unheld', time.time() - record['began'], record['limit'], 'swept', path or link,
                          record.get('log'))
@@ -395,8 +424,9 @@ def gone(entry):
 def keep(kept, mode, limit, owner, lock):
     began = time.monotonic()
     ended = 'limit'
+    names = []
     try:
-        while kept:
+        while kept or names:
             if STOP['asked']:
                 raise Stopped()
             if time.monotonic() - began >= limit:
@@ -408,17 +438,21 @@ def keep(kept, mode, limit, owner, lock):
                 if gone(entry):
                     STOP['now'] = False
                     kept.remove(entry)
-                    let_go(*entry)
+                    names += let_go(*entry)
                     STOP['now'] = True
                     note(mode, time.monotonic() - began, limit, 'removed', entry[0])
+            STOP['now'] = False
+            names = [entry for entry in names if not settled(*entry)]
+            STOP['now'] = True
             time.sleep(TICK)
     except Stopped:
         ended = 'signal'
     finally:
         STOP['now'] = False
         for entry in kept:
-            let_go(*entry)
+            names += let_go(*entry)
             note(mode, time.monotonic() - began, limit, ended, entry[0])
+        settle(names)
         if lock:
             unlink_quietly(lock[1])
 

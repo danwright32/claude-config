@@ -3368,6 +3368,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L955. When a write goes ahead without a value because the read for it failed, record the gap where a later run will fill it: a log line repairs nothing, and the blank reads as never given.** (slate#6834, 2026-12-29)
+  NO CHECK: no scan can tell a value left blank by a failed read from one never given
+  SHORT: If a write proceeds without a value because its read failed, queue the gap for a later run to fill: a log line repairs nothing.
 - **L1048. A step that records an outcome by reading state once, when the command that asked for it returns, records nothing once that command only queues the work, so read until the outcome is final or a deadline passes, and alarm when every reading says not yet.** (claude-config#5847, 2026-12-27)
   NO CHECK: whether a read comes before a queued outcome settles depends on the route that calls it, which no scan can see
   SHORT: Read an outcome until it is final, not once when the requesting command returns: a command that only queues the work leaves every reading at not yet.
@@ -5965,6 +5968,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L954. On a route anyone can call, key a duplicate or rate limit on the thing it protects, never on a header the caller picks: a new value escapes it.**
+  (bidspoke#6087, 2026-12-28)
+  NO CHECK: whether a caller controls the key depends on each route's own sign in
 - **L1045. A diff a reviewer or gate judges must be made with --text, --no-ext-diff and --no-textconv; otherwise the repository under review decides what is shown, and a code file git calls binary is read by nobody.**
   (claude-config#5718, 2026-12-24)
   NO CHECK: which git diff calls feed a reviewer is a design fact no scan can see

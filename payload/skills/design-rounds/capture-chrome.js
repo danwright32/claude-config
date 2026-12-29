@@ -148,7 +148,17 @@ async (options) => {
     }
   };
   const missing = [];
-  const toData = async (url) => {
+  const leftOut = [];
+  const reasonOf = (e) => String(e && e.message ? e.message : e);
+  const once = (work) => {
+    const done = new Map();
+    return (href) => {
+      if (!done.has(href)) done.set(href, work(href));
+      return done.get(href);
+    };
+  };
+  const readText = once(async (href) => (await read(href)).text());
+  const toData = once(async (url) => {
     try {
       const res = await read(url);
       const blob = await res.blob();
@@ -159,10 +169,10 @@ async (options) => {
         r.readAsDataURL(blob);
       });
     } catch (e) {
-      missing.push(url + " (" + String(e && e.message ? e.message : e) + ")");
+      missing.push(url + " (" + reasonOf(e) + ")");
       return null;
     }
-  };
+  });
   const inlineUrls = async (css, base) => {
     const found = [...css.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)];
     let out = css;
@@ -204,22 +214,33 @@ async (options) => {
   const GROUPING = /^(?:\s|\/\*\*\/)*@(?:media|supports|layer|container|scope|starting-style)\b/i;
   const sourceRules = (text) => cutAt(text, "{").flatMap(({ before, mark }) =>
     GROUPING.test(before) ? sourceRules(mark.slice(1, -1)) : [(before + mark).trim()]);
+  const EMPTY_DECLARATION = /^\s*(-?[a-z][a-z-]*)\s*:\s*(?:!important)?\s*$/i;
+  const emptyIn = (declarations) => cutAt(declarations, ";")
+    .map(({ before }) => EMPTY_DECLARATION.exec(before)).filter(Boolean).map((m) => m[1]);
   const MAY_BE_EMPTY = /:\s*(?:!important)?\s*;/;
   const headOf = (rule) => (cutAt(rule.cssText, "{")[0] || { before: "" }).before.trim();
   const emptied = (rule, outer) => {
     if (!MAY_BE_EMPTY.test(rule.cssText)) return [];
     const name = (outer + " " + headOf(rule)).trim();
-    const properties = !rule.style ? [] : cutAt(rule.style.cssText, ";")
-      .map(({ before }) => /^\s*(-?[a-z][a-z-]*)\s*:\s*(?:!important)?\s*$/i.exec(before))
-      .filter(Boolean).map((m) => m[1]);
+    const properties = rule.style ? emptyIn(rule.style.cssText) : [];
     return (properties.length ? [{ name, properties }] : [])
       .concat([...(rule.cssRules || [])].flatMap((inner) => emptied(inner, name)));
   };
   const keptWhole = (rule) => (rule.cssRules && GROUPING.test(rule.cssText) ? [...rule.cssRules].flatMap(keptWhole) : [rule]);
-  const cssOf = async (sheet, rules) => {
+  const nameOf = (sheet) => (sheet.href || (sheet.ownerNode ? "an inline stylesheet" : "a stylesheet attached from script")) +
+    (sheet.title ? ' titled "' + sheet.title + '"' : "");
+  const originOf = (sheet) => ({
+    base: sheet.href || location.href,
+    name: nameOf(sheet),
+    source: async () => {
+      if (sheet.href) return readText(sheet.href);
+      if (sheet.ownerNode) return sheet.ownerNode.textContent;
+      throw new Error("a script wrote it");
+    },
+  });
+  const textsOf = async (rules, origin) => {
     const broken = rules.flatMap(keptWhole).filter((rule) => emptied(rule, "").length);
-    if (!broken.length) return rules.map((r) => r.cssText).join("\n");
-    const where = sheet.href || "an inline stylesheet";
+    if (!broken.length) return rules.map((r) => r.cssText);
     const written = new Map();
     for (const rule of broken) {
       const readBack = rule.cssText;
@@ -228,7 +249,7 @@ async (options) => {
     }
     let unread = "";
     try {
-      const source = sheet.href ? await (await read(sheet.href)).text() : sheet.ownerNode.textContent;
+      const source = await origin.source();
       const scratch = new CSSStyleSheet();
       for (const text of sourceRules(source.replace(COMMENTS, (all, token) => token || "/**/"))) {
         scratch.replaceSync(text + "\nafter {}");
@@ -237,7 +258,7 @@ async (options) => {
         if (same) same.sources.push(text);
       }
     } catch (e) {
-      unread = "the stylesheet's source could not be read: " + String(e && e.message ? e.message : e);
+      unread = "the stylesheet's source could not be read: " + reasonOf(e);
     }
     const repaired = new Map();
     for (const { alike, sources } of written.values()) {
@@ -257,25 +278,137 @@ async (options) => {
         ? "more than one rule in the stylesheet's source reads back the same"
         : "no rule in the stylesheet's source reads back the same, as when a script wrote it");
       for (const { name: which, properties } of emptied(rule, outer)) {
-        missing.push(("the rule " + which + " in " + where + ", read back with no value for " + properties.join(", ") +
-          " (" + why + ")").replace(/--(?=!?>)/g, "- -"));
+        missing.push("the rule " + which + " in " + origin.name + ", read back with no value for " + properties.join(", ") +
+          " (" + why + ")");
       }
       return rule.cssText;
     };
-    return rules.map((rule) => textOf(rule, "")).join("\n");
+    return rules.map((rule) => textOf(rule, ""));
+  };
+  const within = (condition, body) => (condition ? condition + " {\n" + body + "\n}" : body);
+  const forMedia = (media, body) => within(media.mediaText && media.mediaText !== "all" ? "@media " + media.mediaText : "", body);
+  const isNamespace = (rule) => rule instanceof CSSNamespaceRule;
+  const cssOf = async (rules, origin, first) => {
+    const texts = await textsOf(rules, origin);
+    const out = [];
+    for (const [nth, rule] of rules.entries()) {
+      if (rule instanceof CSSImportRule) out.push(await importedCss(rule, origin));
+      else if (!isNamespace(rule)) out.push(await inlineUrls(texts[nth], origin.base));
+      else if (first && rules.slice(0, nth).every(isNamespace)) out.push(texts[nth]);
+      else missing.push(texts[nth] + " in " + origin.name + " (it can only stand at the start of a stylesheet, and the copy joins them all into one)");
+    }
+    return out.join("\n");
+  };
+  const rulesFromSource = async (href) => {
+    const source = (await readText(href)).replace(COMMENTS, (all, token) => token || "/**/");
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(source);
+    for (const { before } of cutAt(source, ";")) {
+      if (/^(?:\s|\/\*\*\/)*@import\b/i.test(before)) {
+        missing.push(before.replace(/\/\*\*\//g, "").trim() + " in " + href + " (a stylesheet imported by one whose rules cannot be read from this page)");
+      }
+    }
+    return [...sheet.cssRules];
+  };
+  const importedCss = async (rule, origin) => {
+    const sheet = rule.styleSheet;
+    const name = (sheet && sheet.href) || rule.href + ", imported by " + origin.name;
+    let rules = [];
+    if (!sheet) missing.push(name + " (the page holds no rules for it: it did not load, or it imports itself)");
+    else {
+      try {
+        rules = [...sheet.cssRules];
+      } catch (e) {
+        try {
+          rules = await rulesFromSource(sheet.href);
+        } catch (why) {
+          missing.push(name + " (its rules cannot be read from this page, nor its source: " + reasonOf(why) + ")");
+        }
+      }
+    }
+    const body = rules.length ? await cssOf(rules, originOf(sheet), false) : "";
+    return forMedia(rule.media, within(typeof rule.layerName === "string" ? "@layer " + rule.layerName : "", body));
+  };
+  const titledOff = (sheet) => {
+    const links = sheet.ownerNode && sheet.ownerNode.relList;
+    if (!sheet.title && !(links && links.contains("alternate"))) return "";
+    const media = sheet.media.mediaText;
+    const at = sheet.insertRule("*|*:root { --capture-chrome-on: 1 !important; }", sheet.cssRules.length);
+    try {
+      if (media) sheet.media.mediaText = "all";
+      const on = getComputedStyle(document.documentElement).getPropertyValue("--capture-chrome-on").trim() === "1";
+      return on ? "" : "an alternate or titled stylesheet the page does not have in use";
+    } finally {
+      if (media) sheet.media.mediaText = media;
+      sheet.deleteRule(at);
+    }
   };
   let css = "";
-  for (const sheet of [...document.styleSheets]) {
+  for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) {
+    const origin = originOf(sheet);
+    if (sheet.disabled) {
+      leftOut.push(origin.name + " (switched off)");
+      continue;
+    }
     let rules;
     try {
       rules = [...sheet.cssRules];
     } catch (e) {
-      missing.push((sheet.href || "an inline stylesheet") + " (its rules cannot be read from this page)");
+      missing.push(origin.name + " (its rules cannot be read from this page)");
       continue;
     }
-    css += (await inlineUrls(await cssOf(sheet, rules), sheet.href || location.href)) + "\n";
+    const off = titledOff(sheet);
+    if (off) leftOut.push(origin.name + " (" + off + ")");
+    else css += forMedia(sheet.media, await cssOf(rules, origin, !css.trim() && !sheet.media.mediaText)) + "\n";
+  }
+  const shadowed = new Map();
+  for (const host of document.querySelectorAll("*")) {
+    if (host.shadowRoot) shadowed.set(host.localName, (shadowed.get(host.localName) || 0) + 1);
+  }
+  for (const [host, count] of shadowed) {
+    missing.push("the open shadow root of " + (count === 1 ? "a <" : "each of " + count + " <") + host + "> (its markup and its stylesheets)");
   }
   const root = document.documentElement.cloneNode(true);
+  const AS_WRITTEN = /^(?:margin|padding|inset|scroll|grid-template)|^(?:top|right|bottom|left|line-height)$/;
+  const INHERITED_COLOR = /^(?:text-emphasis|-webkit-text-stroke)-color$/;
+  const drawnValue = (live, name) => {
+    const written = AS_WRITTEN.test(name) && live.computedStyleMap ? live.computedStyleMap().get(name) : null;
+    const drawn = getComputedStyle(live);
+    const value = (written && String(written)) || drawn.getPropertyValue(name);
+    return INHERITED_COLOR.test(name) && value === drawn.color ? "currentcolor" : value;
+  };
+  const copies = [root, ...root.querySelectorAll("*")];
+  const styled = [document.documentElement, ...document.documentElement.querySelectorAll("*")]
+    .map((live, nth) => ({ live, copy: copies[nth] }))
+    .filter(({ live }) => live.style && live.hasAttribute("style"))
+    .map(({ live, copy }) => ({ copy, drawn: new Map(emptyIn(live.style.cssText).map((name) =>
+      [name, { value: drawnValue(live, name), priority: live.style.getPropertyPriority(name) }])) }));
+  const redrawn = new Set();
+  const redrawnOn = new Set();
+  const refillEmptied = async () => {
+    for (const { copy, drawn } of styled) {
+      for (const name of emptyIn((copy.getAttribute("style") || "") + ";").filter((one) => drawn.has(one))) {
+        copy.style.setProperty(name, await inlineUrls(drawn.get(name).value, location.href), drawn.get(name).priority);
+        redrawn.add(name);
+        redrawnOn.add(copy);
+      }
+    }
+  };
+  await refillEmptied();
+  for (const { copy, drawn } of styled) {
+    if (drawn.size && /url\(/i.test(copy.getAttribute("style"))) {
+      copy.style.setProperty("--capture-chrome-rewrite", "1");
+      copy.style.removeProperty("--capture-chrome-rewrite");
+    }
+  }
+  await refillEmptied();
+  for (const { copy } of styled) {
+    for (const { before } of cutAt(copy.style.cssText, ";")) {
+      const m = /^([^:]+):([^]*?)(?:!\s*(important)\s*)?$/i.exec(before);
+      const value = m && await inlineUrls(m[2], location.href);
+      if (m && value !== m[2]) copy.style.setProperty(m[1].trim(), value.trim(), m[3] || "");
+    }
+  }
   // The theme on <html> follows the same rule as the page it came from (claude-config#2045). A theme
   // the page's own boot script stamped there (from a stored preference, a cookie, the clock) is put
   // back as the server sent it, since the chrome is drawn with every script out and the build follows
@@ -296,7 +429,7 @@ async (options) => {
     const res = await read(location.href);
     served =new DOMParser().parseFromString(await res.text(), "text/html").documentElement;
   } catch (e) {
-    unread = String(e && e.message ? e.message : e);
+    unread = reasonOf(e);
   }
   if (served) {
     if (served.hasAttribute("data-theme")) root.setAttribute("data-theme", served.getAttribute("data-theme"));
@@ -313,6 +446,7 @@ async (options) => {
     themeNote = "; theme pinned on <html>, kept because the served page could not be read to tell whether its script set it (" +
       unread + "): " + liveMarks.join(", ");
   }
+  await refillEmptied();
   root.querySelectorAll("script, noscript, link[rel~='stylesheet'], link[rel='preload'], link[rel='modulepreload'], style").forEach((n) => n.remove());
   for (const img of root.querySelectorAll("img[src]")) {
     const src = img.getAttribute("src");
@@ -330,9 +464,16 @@ async (options) => {
       ? "; the page's content security policy REFUSED reading " + refusedByPage.join(", ") +
         ", so the csp given is not the page's whole policy, and nothing after it was read"
       : "";
-  const note = "<!-- captured from " + location.href + " at " + window.innerWidth + " wide on " + new Date().toISOString() +
-    (missing.length ? "; NOT inlined, so drawn without: " + missing.join("; ") : "; every stylesheet, font and image inlined") +
-    policyNote + themeNote + " -->";
+  const leftOutNote = leftOut.length ? "; left out, since the page does not draw with them: " + leftOut.join("; ") : "";
+  const redrawnNote = redrawnOn.size
+    ? "; the style attribute of " + redrawnOn.size + (redrawnOn.size === 1 ? " element holds" : " elements hold") +
+      " values as the page drew them, since the browser reads these back empty: " + [...redrawn].join(", ")
+    : "";
+  const note = "<!-- " + ("captured from " + location.href + " at " + window.innerWidth + " wide on " + new Date().toISOString() +
+    (missing.length ? "; NOT inlined, so drawn without: " + [...new Set(missing)].join("; ")
+      : leftOut.length ? "; every stylesheet the page draws with, and every font and image, inlined"
+        : "; every stylesheet, font and image inlined") +
+    leftOutNote + redrawnNote + policyNote + themeNote).replace(/--(?=!?>)/g, "- -") + " -->";
   const doc = "<!doctype html>\n" + note + "\n" + root.outerHTML;
   if (!saveAs) return doc;
   // The Claude in Chrome route: the page saves the capture itself, as a download, so nothing is sent

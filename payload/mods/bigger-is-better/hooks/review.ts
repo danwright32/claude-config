@@ -42,7 +42,7 @@ export const PAIRING_TOOL = 'mcp__bigger-is-better__pairing'
  * One record file as it was found: what it holds in the order written, each piece as text or as
  * lines already read from it, or why there is none.
  */
-export type Source = { state: 'read'; texts: Iterable<string | Lines> } | { state: 'missing' } | { state: 'unreadable'; why: string }
+export type Source = { state: 'read'; texts: Iterable<string | Lines>; hasMovedAside?: boolean } | { state: 'missing' } | { state: 'unreadable'; why: string }
 export type Records = { decisions: Source; events: Source; errors: Source }
 
 /** What followed a hold of a subject, in the session it was held in. */
@@ -652,7 +652,8 @@ export const weeklyLine = (records: Records, now: number, last?: number): string
     parts.push(`the mod has recorded no session start in ${days} days. If a session was started here in that time, it is not loading: check it is installed with claude-sync status`)
   for (const name of FILES) if (t.files[name].state === 'unreadable') parts.push(`its ${name} file could not be read (${t.files[name].why ?? 'no reason given'}), so what rests on it is not counted`)
   if (t.switchedOff > 0) parts.push(`${many(t.switchedOff, 'session start')} with its refusal at the first change switched off (${OFF_ENV} was set)`)
-  if (t.errors > 0) parts.push(`${many(t.errors, 'error')} of its own, kept in ${DIR_SHOWN}/${ERRORS}`)
+  const movedAside = records.errors.state === 'read' && records.errors.hasMovedAside === true ? ` or, once that file was moved aside, in ${DIR_SHOWN}/rotated` : ''
+  if (t.errors > 0) parts.push(`${many(t.errors, 'error')} of its own, kept in ${DIR_SHOWN}/${ERRORS}${movedAside}`)
   if (t.neverJudged.calls > 0) parts.push(`${many(t.neverJudged.calls, 'call')} it watched and never judged`)
   if (t.owed.overdue > 0) parts.push(`${many(t.owed.overdue, 'question')} it owes you unanswered for over a day`)
   if (t.mergesNoResult > 0) parts.push(`${many(t.mergesNoResult, 'merge')} of a bigger pick with no result recorded`)

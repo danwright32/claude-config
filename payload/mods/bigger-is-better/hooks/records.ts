@@ -54,35 +54,27 @@ export const APPEND_SCRIPT = 'mkdir -p "$1" && cat >> "$2"'
 /** The call that appends one line, handed on stdin, to `file` in `dir`. */
 export const appendArgv = (dir: string, file: string): string[] => ['/bin/sh', '-c', APPEND_SCRIPT, MOD, dir, `${dir}/${file}`]
 
-/** The events file is moved aside at a session start once it is over this many bytes. */
+export const ROTATED_FILES = [ERRORS, EVENTS] as const
 export const ROTATE_BYTES = 4 * 1024 * 1024
 
 /** The name a rotation gives the file it moves aside: the time and the session, so two can never share one. */
 export const rotationStamp = (atMs: number, session: string): string =>
   `${new Date(atMs).toISOString().replace(/[:.]/g, '-')}-${session.replace(/[^A-Za-z0-9-]/g, '-')}`
 
-/**
- * The rotation, one sh call. Arguments: the folder, the stamp and the size. The events file is
- * renamed whole into rotated/<stamp>.events.jsonl, so nothing is copied and nothing deleted, and a
- * line being appended as it moves lands in one file or the other. A file another session moved
- * first is no error; a rename that fails while the file is still too big is, and leaves it where
- * it was. The decisions and errors files are never named here.
- */
 export const ROTATE_SCRIPT = [
-  'd=$1; stamp=$2; max=$3',
-  'f=$d/events.jsonl; r=$d/rotated',
+  'd=$1; stamp=$2; max=$3; name=$4',
+  'f=$d/$name; r=$d/rotated',
   'big() { [ -f "$f" ] && [ "$(($(wc -c < "$f")))" -gt "$max" ]; }',
   'big || exit 0',
   'mkdir -p "$r" || exit 1',
-  'to=$r/$stamp.events.jsonl',
-  'if [ -e "$to" ]; then echo "$to already exists, so the events file was left where it is" >&2; exit 1; fi',
+  'to=$r/$stamp.$name',
+  'if [ -e "$to" ]; then echo "$to already exists, so $name was left where it is" >&2; exit 1; fi',
   'if e=$(mv "$f" "$to" 2>&1); then exit 0; fi',
   'if big; then echo "$e" >&2; exit 1; fi',
   'exit 0',
 ].join('\n')
 
-/** The call that rotates the events file in `dir`. */
-export const rotateArgv = (dir: string, stamp: string): string[] => ['/bin/sh', '-c', ROTATE_SCRIPT, MOD, dir, stamp, String(ROTATE_BYTES)]
+export const rotateArgv = (dir: string, stamp: string, file: (typeof ROTATED_FILES)[number]): string[] => ['/bin/sh', '-c', ROTATE_SCRIPT, MOD, dir, stamp, String(ROTATE_BYTES), file]
 
 /** Prints a record file whole, and nothing where there is none yet. */
 export const READ_SCRIPT = 'if [ -e "$1" ]; then cat "$1"; fi'
@@ -710,18 +702,19 @@ export async function event($: EngineInterface, kind: string, rest: LineRest): P
   await logged($, EVENTS, kind, rest, `write its ${kind} line`, `the line is missing from ${EVENTS} and nothing else changed`)
 }
 
-async function rotate($: EngineInterface) {
+async function rotate($: EngineInterface, file: (typeof ROTATED_FILES)[number]) {
   const { dir } = await folderOf($)
-  const { r } = await started($, rotateArgv(dir, rotationStamp(await $.clock.now(), await $.session.id())), { timeoutMs: ROTATE_MS })
+  const { r } = await started($, rotateArgv(dir, rotationStamp(await $.clock.now(), await $.session.id()), file), { timeoutMs: ROTATE_MS })
   if (r.exitCode !== 0) throw new Error(firstLine(r.stderr) || `the rotation exited ${r.exitCode}`)
 }
 
-/** The record files' own part of a session start: the line saying the mod loaded, then the rotation. */
 export async function opened($: EngineInterface, cwd: string): Promise<void> {
   await event($, 'loaded', { cwd })
-  try {
-    await rotate($)
-  } catch (err) {
-    await failed($, 'rotate its events file', 'the file stays where it was and nothing was lost', err)
+  for (const file of ROTATED_FILES) {
+    try {
+      await rotate($, file)
+    } catch (err) {
+      await failed($, `rotate its ${file.replace('.jsonl', '')} file`, 'the file stays where it was and nothing was lost', err)
+    }
   }
 }

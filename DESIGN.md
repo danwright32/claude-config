@@ -2744,7 +2744,8 @@ what it refuses did not: `test-gh-write-aliases.sh` holds the seven forms' decis
   is the one that most needs telling. Silence means checked and as expected, so every way of not knowing
   is said as not knowing (L98). One `gh repo view` per session start, bounded at 4 seconds inside
   the hook's 10 second timeout, both settings, not measured. Since the file is read through
-  `lib/expected-visibility.py`, its git reads share one bound of 3 seconds before that, also a
+  `lib/expected-visibility.py`, its git reads, the first one that asks which checkout this is
+  included (claude-config#3765), share one bound of 3 seconds before that, also a
   setting, and the suite holds the timeout above the two bounds and 3 seconds more, read from
   where each is set, so a hook cut off mid wait cannot leave a session with no line at all.
 
@@ -5312,6 +5313,28 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
   the milestone. Known edge: a feature whose last open issue is cleanup rather than the release
   asks him at that point.
 
+- **A finished milestone nobody announced is named by the dev update (#3805).** A review of #3669
+  found that a milestone's last issue can close with no pull request the gate could stop: a closing
+  keyword in a commit message, a hand on GitHub, a merge on GitHub's page, a pull request in another
+  repository, or the last issue moved elsewhere. Dan, by picker, 2026-11-26: "File it, build after
+  phase 6". Chosen: a read that depends on no pull request, on every dev update run, since that skill
+  is already his safety net for an announcement nobody sent. The judgment of one milestone was cut
+  out of `finishes` into `_owes`, which `finishes` and the new `owed` both call, so the gate and the
+  list cannot disagree, and a suite puts the same records to both. Finished means no open issue and
+  at least one closed (one that never had an issue would be named on every run for nothing built), by
+  the same GitHub count the gate reads (`issues(states: OPEN)`): REST's `open_issues` counts pull
+  requests too, so it was ruled out, and a milestone closed with issues open is not finished. It
+  looks back over every milestone, and names one until it is settled, because a list that names a
+  thing once is lost with the reply it was in. `owed` reads the record only, as #3703 holds for
+  every command a session can start, so the label hook reads his answers in before a call naming
+  `gather.js`, as it does for the milestone helper; without that his `Not announcing` in a dev
+  update would reach the record only at the next merge that finishes a milestone, and he would be
+  asked again. The milestones are read after every repository's changes, so an allowance stop there
+  costs no repository its update. Every read that fails is said as unread and refuses nothing: the dev update holds
+  nothing back over a milestone. Ruled out: asking after each merge or at session start too, a second
+  place that asks about the same milestone; and refusing the state commit until he answers, which
+  would stop a post to managers over an announcement to agents.
+
 - **The second picker joins the note path with a judge of its own (#3669 on #3789).** As first
   built, this picker's note carried its source, repository, feature and milestone, written by a
   hook that could tell what the picker asked. #3789 measured that the hook can tell nothing, so
@@ -5951,11 +5974,12 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
 - **The stop by the clock has rows of its own.** A row that brings the stop with a file never runs
   the line that works out the moment to stop at, so a library that counted from the wrong start,
   or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
-  stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
-  starts, where the stop is due at once, and once across two real seconds, the only case that
-  waits on time and the only one that runs the timer's wait to its moment. Both fail on a copy whose stop is
-  far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
-  names the copy).
+  stand in for a gate, in four cases. One has the shell's clock (`SECONDS`) set past the stop
+  before the run starts, where the stop is due at once. Three wait on time: one across two real
+  seconds, which runs the timer's wait to its moment, and two across three (#5819), one with a
+  start that takes a second and one with a `date` that answers a second late, where the stop must
+  not come a second early. The first two fail on a copy whose stop is far off, and the first on a
+  copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST` names the copy).
 
 Measured on 2026-12-08 at a load average of 12 to 14, nine runs each way taken in turn, twice: an
 opening that passes took a median of 0.34 s before and 0.35 s after, a push that passes 0.33 to
@@ -6295,7 +6319,8 @@ merge one untested.
   a head whose opening will be run again. The two refusals are cases of their own (`OPENS READY`,
   `SWITCH NOT READ`) and not `RECORD NOT READ`, whose sentence is about a review that could not be
   judged (L11). A draft is passed with nothing read, so `--draft` is always a way on, and the
-  switch costs a call to GitHub only for an opening that is no draft.
+  switch costs a call to GitHub only for an opening that is no draft and for a `gh pr ready` that
+  marks a pull request ready for review (#5014). A `gh pr ready --undo` or `--help` asks nothing.
 - **The gate's read of the switch runs on the gate's time.** The reader's wait for a gh call
   (`READ_SECONDS`) is longer than the time to the gate's stop (`GB_STOP`), so a gh that hung ended
   as the stop's `RECORD NOT READ`, whose sentence is about a review. The gate now hands the reader what `gb_left` says is left of the time

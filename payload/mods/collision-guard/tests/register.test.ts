@@ -890,6 +890,35 @@ test('a record that cannot be read stops a watched action and names it (Dan, 202
   )
 })
 
+test('a sessions folder the registry could not list stops a watched action as the folder, and never says to delete a file (#4785)', withDeps, async ($, on) => {
+  const w = world($, on, { unreadable: ['the sessions folder (listed twice: EIO: the disk did not answer)'] })
+  const r = await $.tool.call(edit('/repo/src/a.ts'))
+  expect(w.reached).not.toContain('Edit')
+  expect(refusal(r)).toBe(
+    "Blocked: Couldn't tell which other sessions are open, because the session registry could not read the sessions folder (listed twice: EIO: the disk did not answer), so this was stopped. Try again, or ask Dan.",
+  )
+  expect(refusal(r)).not.toContain('Delete')
+})
+
+test('a sessions folder that could not be listed stops a shell write too, in the same words (#4785)', withDeps, async ($, on) => {
+  const w = world($, on, { unreadable: ['the sessions folder (HOME is not set)'] })
+  const r = await $.tool.call(bash('echo x > notes.txt'))
+  expect(w.reached).not.toContain('Bash')
+  expect(refusal(r)).toBe(
+    "Blocked: Couldn't tell which other sessions are open, because the session registry could not read the sessions folder (HOME is not set), so this was stopped. Try again, or ask Dan.",
+  )
+  expect(w.edits).toEqual([])
+})
+
+test('anything named that is not a record keeps the advice to delete a file out, whatever is named beside it (#4785)', withDeps, async ($, on) => {
+  const w = world($, on, { unreadable: ['abc.json', 'the sessions folder'] })
+  const r = await $.tool.call(edit('/repo/src/a.ts'))
+  expect(w.reached).not.toContain('Edit')
+  expect(refusal(r)).toBe(
+    "Blocked: Couldn't tell which other sessions are open, because the session registry could not read abc.json, the sessions folder, so this was stopped. Try again, or ask Dan.",
+  )
+})
+
 test('a branch switch in a checkout another session works in is judged', withDeps, async ($, on) => {
   const w = world($, on, { open: [rec('them')], judge: '{"verdict":"Stop","reason":"They have uncommitted work."}' })
   const r = await $.tool.call(bash('git checkout main'))

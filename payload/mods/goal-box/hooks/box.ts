@@ -2,6 +2,7 @@ import type { ModKitCard, ModKitGoal, ModKitRun } from '../.claude-plugin/types/
 import type { GoalBoxShown } from '../types/index.d.ts'
 import type { PrAnswer } from './mod-kit/prmerged.ts'
 import { choiceFor, leftByChoice, type LeftChoice } from './mod-kit/leftasis.ts'
+import type { GhAccountsAsked } from './mod-kit/ghaccounts.ts'
 
 // The Goal accomplished box (claude-config#1563), apart from the session: what the tool takes, what
 // the box says, and whether it may be shown now. Pure, so every rule is tested without a session.
@@ -218,6 +219,29 @@ export const openPrSays = (repo: string, pr: OpenPr, left: readonly LeftAsIs[]):
     return { hold: `${name} is still open, and was pushed to after Dan chose to leave it open at ${shortCommit(d.head)} (it is now at ${shortCommit(pr.head)}): merge it, or call ${LEAVE_TOOL} again so he can choose at the new commit, then call this again` }
   }
   return { hold: `${name} is still open: merge it, close it if it is not part of this work, or, if it has to stay open after this session, call ${LEAVE_TOOL} so Dan can choose to leave it open, then call this again` }
+}
+
+export const repoNotFound = (r: { stderr: string }): boolean => /Could not resolve to a Repository/i.test(r.stderr)
+
+type AskedOfAll = { failures: readonly { stderr: string }[]; accounts?: GhAccountsAsked }
+
+export const unseenByAll = ({ failures, accounts }: AskedOfAll): boolean =>
+  accounts?.list === 'read' && accounts.named.length > 0 && accounts.named.every(a => accounts.asked.includes(a)) && failures.length > 0 && failures.every(repoNotFound)
+
+export const unaskedSays = (accounts: GhAccountsAsked | undefined): string => {
+  const noOther = (why: string) => `GitHub cannot find the repository as the active account, and ${why}, so no other account was asked`
+  if (!accounts) return noOther('the accounts gh is logged in to were not listed')
+  if (accounts.list === 'unread') return noOther('gh could not list the accounts it is logged in to')
+  if (!accounts.named.length) return noOther('gh listed no account it is logged in to')
+  const why = (a: string) => (accounts.tokenUnread.includes(a) ? 'gh could not read its token' : accounts.tokenEmpty.includes(a) ? 'gh gave no token for it' : 'it was not reached')
+  const unasked = accounts.named.filter(a => !accounts.asked.includes(a)).map(a => `${a} (${why(a)})`)
+  return `GitHub cannot find the repository as the accounts it was asked as, but not every account could be asked: ${unasked.join(', ')}`
+}
+
+export const notCountedSays = (repo: string, prs: readonly number[]): string => {
+  const names = prs.map(n => `${repo}#${n}`)
+  const named = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} are` : `${names[0]} is`
+  return `${named} not counted as still open: GitHub cannot find the repository ${repo} as any account it was asked as, so either it does not exist or no signed in account can see it.`
 }
 
 /** is it live's record of this session's merges, as its state holds it (it may not be loaded). */

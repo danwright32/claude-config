@@ -734,7 +734,7 @@ named tests/test-mod-line-builder-reader.sh "the heredoc written to a Python fil
 # The two #2600 named, the one whose shape they copy, the #2751 writer, whose file to load is
 # named by a variable, and the two #2840 writers (a load in a function the setting was not in, and a
 # program held in a variable) are among those read.
-for known in payload/hooks/lib/bundle-budget.py payload/hooks/scan-absence-needles.py payload/hooks/scan-subshell-globals.py tests/test-work-names-tree.sh tools/review-score.py tools/test-review-score.sh payload/hooks/test-pr-review.sh tests/test-mod-line-builder-reader.sh; do
+for known in payload/hooks/lib/bundle-budget.py payload/hooks/scan-absence-needles.py payload/hooks/scan-subshell-globals.py tests/test-work-names-tree.sh tools/review-score.py tools/test-review-score.sh payload/hooks/test-pr-review-answers.sh tests/test-mod-line-builder-reader.sh; do
   case "$tree" in
     *"IMPORTER $known:"*) check "#2600 $known is an importer the scan reads" ok ;;
     *) check "#2600 $known is an importer the scan reads" "it is not listed: $(printf '%s\n' "$tree" | tail -1)" ;;

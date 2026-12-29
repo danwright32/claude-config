@@ -44,10 +44,9 @@ export const sizesOf = (text: string): Sizes | undefined => {
   return { at: r.at, mod: r.mod, which: r.which, units: r.units, rows: r.rows, refused: r.refused }
 }
 
-/** The 95th percentile by nearest rank, of a list holding at least one number. */
 export const p95 = (values: readonly number[]): number => {
   const sorted = [...values].sort((a, b) => a - b)
-  return sorted[Math.max(0, Math.ceil(0.95 * sorted.length) - 1)]
+  return sorted[Math.max(0, Math.ceil(0.95 * sorted.length) - 1)] as number
 }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
@@ -80,9 +79,9 @@ const main = (): number => {
   let since: number | undefined
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
-    if (a === '--dir' && args[i + 1] !== undefined) dir = args[++i]
+    if (a === '--dir' && args[i + 1] !== undefined) dir = args[++i] as string
     else if (a === '--since' && args[i + 1] !== undefined) {
-      const day = args[++i]
+      const day = args[++i] as string
       const ms = DAY.test(day) ? Date.parse(`${day}T00:00:00Z`) : Number.NaN
       if (Number.isNaN(ms)) {
         console.error(`--since takes a day written as YYYY-MM-DD, not "${day}". Nothing was counted.`)
