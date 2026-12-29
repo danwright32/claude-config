@@ -18048,7 +18048,8 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   an agent whose type it cannot read to the same rule, and logs each decision with the agent's
   type (`docs/mods-design.md`, the area check, #5706). The suite's budget for the rendered reader
   rose from 41,250 to 42,620 bytes to hold that paragraph, set just over the 42,607 the payload
-  rendered to on 2026-12-24. It carries
+  rendered to on 2026-12-24. The rule that each machine caller gets its own credential (#4753)
+  took it to 42,910, and the builder's from 92,600 to 92,840. It carries
   every section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
   can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
   prefix that is silent when it matches nothing, since which lessons files are imported depends
