@@ -249,6 +249,7 @@ lib/block-red-merge-harness.sh|test-block-red-merge.sh test-block-red-merge-read
 lib/merge-target.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-block-red-merge-override.sh
 lib/merge-caller.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-block-red-merge-override.sh
 lib/bounded-run.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-block-red-merge-override.sh
+lib/merge-read.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-block-red-merge-override.sh
 lib/whole-number.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-block-red-merge-override.sh
 payload-write-gate.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
 lib/payload-write-gate-text-forms-harness.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
