@@ -9785,7 +9785,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   saying `refusedBeneath`.
 - **Off the edit's path.** Whether the file was there is asked before the call runs; everything else
   runs once the call has returned, so observing costs a session nothing. Every read for one file
-  runs under one deadline of 7 seconds, under 75% of a hook's 10 (L743), so the week also measures
+  runs under one deadline of 7 seconds, under 75% of a hook's 10 (L743), except the growth read,
+  which since #4595 has its own 45 second limit and which an edit waits on for 7 seconds at most,
+  so the week also measures
   whether the hold could have answered in time (`ms` on each record, and `not read within 7
   seconds` when it could not).
 - **The facts.** Issues naming the file (decision 4), matched every way `issuesNaming` reads: full
@@ -9805,8 +9807,54 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   mod-kit's `askAnyAccount` (decision 12), and kept in the mod's store per repository for an hour, a
   failed read for ten minutes; the session's own repository is read at session start, so its first
   edit rarely waits. A list at the 1,000 limit is TRUNCATED and one that could not be read UNREAD,
-  each with its reason, and the growth bar still applies. The growth ranking is kept in memory
-  under its repository, origin head sha, day and rule version (L573).
+  each with its reason, and the growth bar still applies. One growth reading is kept in memory
+  for each repository, carrying the head, day and rule version that `readingUse` checks (L573,
+  #4595); a newer head's reading replaces it.
+- **The growth read runs to its end** (#4595). The read of growth (`git log --numstat -M` over 90
+  days, the tracked files, the candidates' sizes) has a limit of its own, 45 seconds
+  (`GROWTH_READ_MS`), and no longer the 7 second deadline of the edit that started it. On
+  2026-12-27 and 28 that log took 8.8 to 9.1 seconds in this repository at a load of about 20, so
+  it was stopped at every first edit and never kept: 2,800 of 2,800 judged changes here had growth
+  unread. An edit still waits its own 7 seconds at most. The read goes on once the edit's hook has
+  returned, one read at a time for each repository, and the reading it finishes is kept in memory
+  for that repository. Measured on Claude Code 2.1.358 with a headless probe: a process started in
+  a `tool.call` hook and in a `tool.check` hook ran 14 and 40 seconds past the hook's return and
+  its result reached the mod, and one given a limit was stopped at it.
+  Which edits a kept reading judges (`readingUse` in rules.ts): its own head, on its own day and
+  rule version, at once and with no wait; another head of the same default branch, or the same
+  head on a later day, only while the read for the current head runs and has not finished inside
+  the edit's deadline, and for a day at most; another repository, another default branch or
+  another rule version, never. A reading standing in for another head can hold a file, but never
+  settles a quiet one: the edit is not claimed, its record carries `growthHead`, and the file is
+  judged again at its next edit. Where the read for the new head has failed, that record says why
+  in `growthReadFailed`. A stand in made at another head lends only its growth
+  list, since its list of tracked files is that older head's: a command reaching a whole folder is
+  held as one whose files cannot be listed, as it was before, so a file added since is not passed
+  over, and an edit's issues are matched without that list, as they were before, so a file removed
+  since cannot hide one. A stand in for the same head on a later day keeps its list, which is
+  current. The ranking is the 10 fastest growing large files over 90 days,
+  which one more commit seldom changes, and without the stand in every move of origin's head would
+  leave edits unjudged again for as long as the read takes. The edit waits its 7 seconds for the
+  newer read first so that no hold made before this change is lost.
+  A call waits for one repository's growth read once, however many files it judges (`growthWaits`,
+  kept by the call's id and the repository, and dropped when the call has been judged). Each file
+  a command names, and each file under a folder it reaches, is judged under a deadline of its own,
+  so a command waited 7 seconds for the listing and 7 more for each file while one read was still
+  running. The first file's wait is now the call's: a file judged after it has run out is judged
+  at once, by a stand in where there is one and otherwise as UNREAD (`not read within 7 seconds`),
+  never as no growth. That file is not claimed, so its next edit is judged by the read once it has
+  finished. What this gives up: a read that ends between two files of one command no longer holds
+  the later file in that command, only at the next call that edits it.
+  A read that fails, or is stopped at its limit, is UNREAD with its reason, never no growth: the
+  edit waiting on it says why, and so does each later edit that has no reading (`not read within 7
+  seconds, and the read before it failed (...)`). An edit that joined a read which then failed
+  starts one more, once, inside its own deadline, as it did before.
+  The limit sits under the 60 seconds Claude Code waits for a hook's process when a headless turn
+  ends (measured: with a child still running, the next turn and the session's exit each came 60
+  seconds after the turn's result, against 1 second with none, and no child was left once the
+  session had exited). So a headless session can end up to 45 seconds later where a read is still
+  running, and no git process outlives the session. Whether a session with a person at it waits the
+  same way between turns is not measured.
 - **The record.** `~/.claude-area-check/log.jsonl`, this Mac only, appended a line at a time so two
   sessions cannot lose each other's lines: `loaded` per session start (a week with none is the mod
   not loading, never no firings, L90), `judged` per file (decision, why, the issues shown and left

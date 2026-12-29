@@ -33,6 +33,7 @@ import {
   DEADLINE_MS,
   FOLDER_JUDGE_MAX,
   GROWTH_DAYS,
+  GROWTH_READ_MS,
   ISSUE_LIMIT,
   ISSUES_TTL_MS,
   RULE_VERSION,
@@ -48,6 +49,7 @@ import {
   parseNumstat,
   rank,
   rankingKey,
+  readingUse,
   sizeCandidates,
   toCached,
   ASK_SOURCE,
@@ -86,6 +88,7 @@ import {
   type CachedIssue,
   type Decision,
   type Held,
+  type KeptReading,
   type Question,
   type Ranked,
   type ShellRun,
@@ -97,17 +100,6 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { declinedNote, engineFacts, namedReaders, type Named } from './named.ts'
 import { COMMAND_WHAT, decidable, nextUnjudged, notJudgedProblem, passOf, proceedRecorded, proceeded, unjudgedCard, unjudgedReaderProblem, unjudgedRefusal, type Unjudged } from './unjudged.ts'
-
-// The area check (claude-config#1506), phase 2 (#1509): the HOLD. Dan, 2026-10-22: sessions build
-// in fragile areas without noticing that the area already has open structural issues, or is growing
-// fast with nothing filed against it. Phase 1 (#1508) observed for a week; its log set the bar. Now the
-// first Edit, Write, MultiEdit or NotebookEdit a session makes to each existing source or test file
-// (decisions 2 and 3), or a Bash command writing one (#2142, read by mod-kit's $.modkit.writes), is held when an open structural issue at p0 to p2 names the file (Dan's choice,
-// 2026-11-02) or the file crosses the growth bar, and the session decides with the decide tool:
-// proceed with a reason, fold a shown issue in, or restructure, which asks Dan (decision 7). The main
-// session is held at tool.check, beneath the settings hooks; a subagent at tool.call, for itself
-// (decision 8). The facts are read on the call's path under one deadline below 75% of a hook's 10
-// second budget (L743); a read past it is UNREAD, and only growth can then hold.
 
 const MOD = 'area-check'
 const judgedRef = { plugin: 'area-check', key: 'judged' } as const
@@ -195,16 +187,6 @@ const runIn = async ($: EngineInterface, d: Deadline, argv: string[], init: { en
   return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }
 }
 
-// ---- A read several edits share ----
-//
-// The issue list and the growth ranking are each read once however many edits want them at once. A
-// shared read runs under the deadline of the edit (or the session start's warm) that started it, so
-// it can fail for that one's lack of time while an edit that joined it still has some: by running out
-// (Late), by a command killed at its timeout, or by anything else. Lessons reviews of 5a4148a, 42547b6
-// and adb5a9e found that one cause at a time; it is one rule, kept here once: an edit that JOINED a
-// read which then failed, for whatever reason, starts it again, once, under its own deadline. An edit
-// that started the read itself is not retried, so in a real outage the edit that started a read pays
-// for one, and an edit that joined it for one more of its own, never further.
 const shared = async <T>(
   $: EngineInterface,
   d: Deadline,
@@ -212,7 +194,6 @@ const shared = async <T>(
   key: string,
   start: (d: Deadline) => Promise<T>,
   failed: (r: T) => boolean,
-  keep: boolean,
 ): Promise<T> => {
   const begin = () => {
     const p = start(d)
@@ -220,8 +201,7 @@ const shared = async <T>(
     const drop = () => {
       if (map.get(key) === p) map.delete(key)
     }
-    // A failed read is never kept, so the next edit reads again; a good one only where `keep` says.
-    p.then(r => (!keep || failed(r) ? drop() : undefined), drop)
+    p.then(drop, drop)
     return p
   }
   const had = map.get(key)
@@ -294,7 +274,7 @@ const issuesFor = async ($: EngineInterface, repo: string, d: Deadline): Promise
   if (fresh(cached, now)) return cached
   try {
     // What a read finds replaces whatever the cache held, a late read another edit left included.
-    return await shared($, d, inflight, repo, own => readIssues($, repo, own), r => r.state === 'unread', false)
+    return await shared($, d, inflight, repo, own => readIssues($, repo, own), r => r.state === 'unread')
   } catch (err) {
     if (!(err instanceof Late)) throw err
     const late: IssuesFacts = { at: now, state: 'unread', why: LATE }
@@ -303,11 +283,31 @@ const issuesFor = async ($: EngineInterface, repo: string, d: Deadline): Promise
   }
 }
 
-// ---- Growth: from origin's default branch, keyed on its head, the day and the rule version ----
+type Reading = KeptReading & { sha: string; ranked: Ranked; tracked: string[] }
+type RankFacts = (Reading & { madeAt?: string; readFailed?: string }) | { unread: string; sha: string | null }
+type GrowthRead = { key: string; done: Promise<Reading | { unread: string }> }
+const READINGS_KEPT = 8
+const readings = new Map<string, Reading>()
+const growthReads = new Map<string, GrowthRead>()
+const growthFailures = new Map<string, string>()
+const growthWaits = new Map<string, Map<string, Deadline>>()
 
-type RankFacts = { key: string; sha: string; ranked: Ranked; tracked: string[] } | { unread: string; sha: string | null }
-const rankings = new Map<string, Promise<RankFacts>>()
-const RANKINGS_KEPT = 8
+const growthWait = (call: string | undefined, repo: string, d: Deadline): Deadline => {
+  const waits = call === undefined ? undefined : growthWaits.get(call)
+  if (!waits) return d
+  const wait = waits.get(repo) ?? d
+  waits.set(repo, wait)
+  return wait
+}
+
+const judgeCall = async ($: EngineInterface, tool: string, id: string, path: string | null, command: string | null, agent: string | null): Promise<{ deny: string } | typeof PASS> => {
+  growthWaits.set(id, new Map())
+  try {
+    return path ? await gate($, tool, id, path, agent) : await gateShell($, id, command as string, agent)
+  } finally {
+    growthWaits.delete(id)
+  }
+}
 
 const gitIn = async ($: EngineInterface, d: Deadline, root: string, args: string[], okCodes: number[] = [0]) => {
   const r = await runIn($, d, ['git', '-C', root, ...args])
@@ -315,28 +315,69 @@ const gitIn = async ($: EngineInterface, d: Deadline, root: string, args: string
   return r.stdout
 }
 
-const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBranch: string | null, repo: string): Promise<RankFacts> => {
+const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): Promise<Reading | { unread: string }> => {
+  try {
+    const own: Deadline = { at: (await $.clock.now()) + GROWTH_READ_MS }
+    const [log, tree] = await Promise.all([
+      gitIn($, own, root, ['log', rev, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']),
+      gitIn($, own, root, ['ls-tree', '-r', '--name-only', rev]),
+    ])
+    const growth = parseNumstat(log)
+    const bar = barFor(repo)
+    const cands = sizeCandidates(growth, bar)
+    const sizes = cands.length ? parseLineCounts(await gitIn($, own, root, ['grep', '-c', '', rev, '--', ...cands], [0, 1]), rev) : {}
+    const reading: Reading = { key, repo, rev, rule: RULE_VERSION, at: await $.clock.now(), sha: head, ranked: rank(growth, sizes, bar), tracked: tree.split('\n').filter(Boolean) }
+    readings.delete(repo)
+    readings.set(repo, reading)
+    while (readings.size > READINGS_KEPT) readings.delete(readings.keys().next().value as string)
+    growthFailures.delete(repo)
+    return reading
+  } catch (err) {
+    const unread = err instanceof Late ? `not read within ${GROWTH_READ_MS / 1000} seconds` : msg(err)
+    growthFailures.set(repo, unread)
+    return { unread }
+  }
+}
+
+const beginGrowthRead = ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): GrowthRead => {
+  const run: GrowthRead = { key, done: Promise.resolve().then(() => readGrowth($, root, rev, repo, head, key)) }
+  growthReads.set(repo, run)
+  const drop = () => {
+    if (growthReads.get(repo) === run) growthReads.delete(repo)
+  }
+  run.done.then(drop, drop)
+  return run
+}
+
+const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBranch: string | null, repo: string, call?: string): Promise<RankFacts> => {
   if (!defaultBranch) return { unread: 'origin names no default branch', sha: null }
   const rev = `origin/${defaultBranch}`
   let sha: string | null = null
   try {
     sha = (await gitIn($, d, root, ['rev-parse', '--verify', `${rev}^{commit}`])).trim()
     const head = sha
-    const key = rankingKey(repo, head, await $.clock.now())
-    const make = async (own: Deadline): Promise<RankFacts> => {
-      const [log, tree] = await Promise.all([
-        gitIn($, own, root, ['log', rev, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']),
-        gitIn($, own, root, ['ls-tree', '-r', '--name-only', rev]),
-      ])
-      const growth = parseNumstat(log)
-      const bar = barFor(repo)
-      const cands = sizeCandidates(growth, bar)
-      const sizes = cands.length ? parseLineCounts(await gitIn($, own, root, ['grep', '-c', '', rev, '--', ...cands], [0, 1]), rev) : {}
-      return { key, sha: head, ranked: rank(growth, sizes, bar), tracked: tree.split('\n').filter(Boolean) }
+    const now = await $.clock.now()
+    const key = rankingKey(repo, head, now)
+    const kept = readings.get(repo)
+    if (kept && readingUse(kept, { repo, rev, sha: head, now }) === 'same') return kept
+    let failure: string | undefined
+    try {
+      for (let joined = growthReads.has(repo), tries = 0; tries < 2; tries += 1) {
+        const run = growthReads.get(repo) ?? beginGrowthRead($, root, rev, repo, head, key)
+        const r = await within($, growthWait(call, repo, d), run.done)
+        if ('ranked' in r && r.key === key) return r
+        failure = 'unread' in r ? r.unread : failure
+        if (!joined) break
+        joined = false
+      }
+    } catch (err) {
+      if (!(err instanceof Late)) throw err
+      const last = readings.get(repo)
+      const before = failure ?? growthFailures.get(repo)
+      if (last && readingUse(last, { repo, rev, sha: head, now: await $.clock.now() }) === 'stand-in') return { ...last, sha: head, madeAt: last.sha, ...(before ? { readFailed: before } : {}) }
+      return { unread: before ? `${LATE}, and the read before it failed (${before})` : LATE, sha }
     }
-    const r = await shared($, d, rankings, key, make, () => false, true)
-    while (rankings.size > RANKINGS_KEPT) rankings.delete(rankings.keys().next().value as string)
-    return r
+    return { unread: failure ?? 'the read that finished was for another head of the default branch', sha }
   } catch (err) {
     return { unread: err instanceof Late ? LATE : msg(err), sha }
   }
@@ -524,13 +565,13 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
   }
   const [issues, ranked, goal, mergeBase] = await Promise.all([
     issuesFor($, repo, d),
-    ranking($, d, b.root, b.defaultBranch, repo),
+    ranking($, d, b.root, b.defaultBranch, repo, id),
     goalOf($, d),
     b.defaultBranch
       ? gitIn($, d, b.root, ['merge-base', 'HEAD', `origin/${b.defaultBranch}`]).then(s => s.trim() || null).catch(() => null)
       : Promise.resolve(null),
   ])
-  const tracked = 'tracked' in ranked ? ranked.tracked : []
+  const tracked = 'tracked' in ranked && (!ranked.madeAt || ranked.madeAt === ranked.sha) ? ranked.tracked : []
   const bar = barFor(repo)
   const matches = issues.state === 'unread' ? [] : issuesNaming(rel, issues.issues, tracked, bar.folderMax)
   const own = [...new Set([...b.issues, ...goal.issues])]
@@ -552,6 +593,8 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
       branch: b.branch,
       mergeBase,
       head: ranked.sha,
+      ...('madeAt' in ranked && ranked.madeAt ? { growthHead: ranked.madeAt } : {}),
+      ...('readFailed' in ranked && ranked.readFailed ? { growthReadFailed: ranked.readFailed } : {}),
       ...extra,
       why: j.why,
       shown: j.shown,
@@ -569,7 +612,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
     })
 
   if (j.decision === 'quiet') {
-    const read = issues.state !== 'unread' && 'ranked' in ranked
+    const read = issues.state !== 'unread' && 'ranked' in ranked && !ranked.madeAt
     // Another edit claiming it meanwhile has logged it already.
     if (read && !(await claim($, key))) return PASS
     await record({ decision: 'quiet' })
@@ -790,7 +833,7 @@ const judgeUnread = async ($: EngineInterface, id: string, t: Extract<ShellTarge
     .catch(() => null)
   const repo = (await $.modkit.repo({ root: b.main, remote })).github
   if (!repo) return PASS
-  const [issues, ranked, goal] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo), goalOf($, d)])
+  const [issues, ranked, goal] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo, id), goalOf($, d)])
   const own = [...new Set([...b.issues, ...goal.issues])]
   // An issue list that could not be read leaves growth alone to decide, as it does for an edit.
   const holds = couldHold({ issues: issues.state === 'unread' ? [] : issues.issues, own, top: 'ranked' in ranked ? ranked.ranked.top : [], bar: barFor(repo) })
@@ -827,7 +870,7 @@ const judgeUnread = async ($: EngineInterface, id: string, t: Extract<ShellTarge
 // bounds how many of them are judged one by one, for a write marked `tree` (#2373) and a folder found
 // on the disk (#2321) alike: past it the files are not listed for judging, and the command is held
 // whole (FOLDER_JUDGE_MAX).
-const underTree = async ($: EngineInterface, path: string, max: number): Promise<{ paths: string[] } | { unread: string }> => {
+const underTree = async ($: EngineInterface, path: string, max: number, call?: string): Promise<{ paths: string[] } | { unread: string }> => {
   const d: Deadline = { at: (await $.clock.now()) + DEADLINE_MS }
   const b = await branchOf($, path)
   if (!b || 'unreadable' in b) return { paths: [] }
@@ -836,8 +879,9 @@ const underTree = async ($: EngineInterface, path: string, max: number): Promise
     .catch(() => null)
   const repo = (await $.modkit.repo({ root: b.main, remote })).github
   if (!repo) return { paths: [] }
-  const [issues, ranked] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo)])
+  const [issues, ranked] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo, call)])
   if (!('tracked' in ranked)) return { unread: `the files under it cannot be listed (${ranked.unread})` }
+  if (ranked.madeAt && ranked.madeAt !== ranked.sha) return { unread: 'the files under it cannot be listed (growth was last read at another head of the default branch, and the read for this one has not finished)' }
   const rel = path === b.root ? '' : relTo(path, b.root)
   const held = heldUnder(rel, { tracked: ranked.tracked, top: ranked.ranked.top, issues: issues.state === 'unread' ? [] : issues.issues })
   if (held.length > max) return { unread: `${held.length} files under it could be held, more than the ${max} the area check judges one by one (among them ${held.slice(0, 3).join(', ')})` }
@@ -1040,7 +1084,7 @@ const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget,
   }
   let under: Awaited<ReturnType<typeof underTree>>
   try {
-    under = await underTree($, at, FOLDER_JUDGE_MAX)
+    under = await underTree($, at, FOLDER_JUDGE_MAX, id)
   } catch (err) {
     return { threw: err }
   }
@@ -1575,7 +1619,7 @@ export const register: Register = on => {
     const id = typeof raw.tool_use_id === 'string' ? raw.tool_use_id : ''
     // A call with no id names nothing a decision could be taken under, so it is passed untouched.
     if ((!path && command === null) || !id) return next(e)
-    const v = path ? await gate($, e.tool, id, path, e.agentId) : await gateShell($, id, command as string, e.agentId)
+    const v = await judgeCall($, e.tool, id, path, command, e.agentId)
     if ('deny' in v) return v
     fromAgent.add(id)
     try {
@@ -1639,7 +1683,7 @@ export const register: Register = on => {
     if (!path && command === null) return next(e)
     const decided = await next(e)
     if (decided.decision === 'deny') return decided
-    const v = path ? await gate($, e.tool, id, path, null) : await gateShell($, id, command as string, null)
+    const v = await judgeCall($, e.tool, id, path, command, null)
     return 'deny' in v ? { decision: 'deny', reason: v.deny } : decided
   }).catch(($, e, next) => cutCheck('the area check', next))
 
