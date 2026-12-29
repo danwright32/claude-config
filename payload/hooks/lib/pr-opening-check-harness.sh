@@ -114,7 +114,7 @@ me="${BASH_SOURCE[0]}"
 if [ -f "$me.says" ]; then cat "$me.says"; exit "$(cat "$me.exit" 2>/dev/null || echo 1)"; fi
 n=0
 if [ -f "$me.names" ]; then
-  here="$(cd "$(dirname "$me")" && pwd -P)"
+  here="${me%/*}"; [ "$here" != "$me" ] || here=.; here="$(cd "${here:-/}" && pwd -P)"
   while IFS= read -r nm; do
     [ -n "$nm" ] || continue
     n=$((n + 1)); echo "FAIL: ${nm//@ROOT@/$here}"
