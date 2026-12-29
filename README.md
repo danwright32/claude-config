@@ -2884,9 +2884,9 @@ could not finish in its limit, posts a desktop notification (never Slack), and `
 says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
 the per prompt sync notice. `claude-sync status` has a "nightly full suite run" line.
 
-A suite that took more than `500` seconds in the nightly run is named the same two ways, a notification
-and `claude-sync stuck`, until it passes in a nightly run under that (#5941): a run that stopped before
-it, or that it failed or could not run in, keeps naming it. Continuous integration fails a suite
+A suite that took more than `500` seconds in the nightly run is named in a notification that night,
+and in `claude-sync stuck` until it passes in a nightly run under that (#5941): a run that stopped before
+it, or that it failed or could not run in, posts nothing new about it and leaves it in `stuck`. Continuous integration fails a suite
 past `600` seconds on a Mac's worth of work, and the nightly run, where a busy Mac shows a suite at its
 slowest, held none to anything. Nothing fails on it. The record is
 `~/.claude/state/nightly-suite/slow`, and `SYNC_NIGHTLY_SUITE_SLOW` sets another limit for one run.

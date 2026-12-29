@@ -19145,7 +19145,7 @@ nightly_suite_slow_limit(){
   if v="$(whole_above_zero "${SYNC_NIGHTLY_SUITE_SLOW:-}")"; then printf '%s' "$v"; else printf '%s' "$NIGHTLY_SUITE_SLOW"; fi
 }
 nightly_suite_note_slow(){
-  local dir="$1" limit before found timed all new_n said
+  local dir="$1" limit before found timed all new_n said read_ok=1
   limit="$(nightly_suite_slow_limit)"
   before="$dir/slow"; [ -f "$before" ] || before=/dev/null
   found="$(awk -F'\t' -v max="$limit" '
@@ -19155,16 +19155,20 @@ nightly_suite_note_slow(){
       if (t ~ /^[0-9]+s$/) {
         sub(/s$/, "", t); timed++
         if (t + 0 > max + 0) { slow[++n] = $2 "\t" t; fresh++; next }
-        if ($3 == "ok") next
+        if ($3 == "ok" || $3 == "exited 0") next
       }
       if ($2 in earlier) slow[++n] = $2 "\t" earlier[$2]
     }
     END {
       if (!all) for (name in earlier) slow[++n] = name "\t" earlier[name]
       printf "%d\t%d\t%d\n", fresh, timed, all; for (i = 1; i <= n; i++) print slow[i]
-    }' "$before" "$HOOK_TESTS_FILE" 2>/dev/null)" || found=""
+    }' "$before" "$HOOK_TESTS_FILE" 2>/dev/null)" || read_ok=0
   IFS=$'\t' read -r new_n timed all <<< "$found"
-  case "${new_n:-x}${timed:-x}${all:-x}" in *[!0-9]*) new_n=0; timed=0; all=0; found="" ;; esac
+  case "${new_n:-x}${timed:-x}${all:-x}" in *[!0-9]*) read_ok=0 ;; esac
+  if [ "$read_ok" -eq 0 ]; then
+    notify "the nightly full run of the hook suite could not work out which suites were slow, from $HOOK_TESTS_FILE and $dir/slow, so what $dir/slow said before stands"
+    return 1
+  fi
   if ! { { printf 'at\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$limit" "$timed" "$all"; tail -n +2 <<< "$found" | LC_ALL=C sort -t "$(printf '\t')" -k2,2nr; } > "$dir/slow.$$" && mv -f "$dir/slow.$$" "$dir/slow"; } 2>/dev/null; then
     rm -f "$dir/slow.$$" 2>/dev/null || true
     notify "the nightly full run of the hook suite could not record which suites were slow in $dir"
