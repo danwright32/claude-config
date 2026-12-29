@@ -79,11 +79,47 @@ own_commands_whole() {
   done
   if [ -z "$missing" ]; then echo ok; else echo "no command of its own starts$missing: '$own_commands'"; fi
 }
+own_replayed() {
+  local dearer="$1" unit="$2" d
+  shift 2
+  d="$(mktemp -d "$T/own-replay.XXXXXX")" && mkdir "$d/cache" || { echo "no folder to replay in"; return; }
+  python3 -B -c '
+import json, sys
+dearer, unit = float(sys.argv[1]), float(sys.argv[2])
+print(json.dumps({"yard": [unit] * 11, "judgements": [{"seconds": float(s) * dearer, "said": ["miss: no signing key", "stored"]} for s in sys.argv[3:]]}))
+' "$dearer" "$unit" "$@" > "$d/record.json"
+  env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING -u SLACK_GATE_COST_CHANGED SLACK_GATE_COST_SAMPLES=3 \
+    SLACK_GATE_COST_LABEL=own-suite-replay SLACK_GATE_COST_LOG="$d/cost.log" SLACK_GATE_COST_REPLAY="$d/record.json" SLACK_GATE_CACHE_DIR="$d/cache" \
+    python3 -B "$T/cost.py" "$HOOK" "$CS" "$(cost_limit own-suite Linux)" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1
+}
+own_replays() {
+  local want="$1" runner dearer unit first second third said wrong=""
+  while read -r runner dearer unit first second third; do
+    [ "$want" = past ] || dearer=1
+    said="$(own_replayed "$dearer" "$unit" "$first" "$second" "$third")"
+    case "$want:$said" in
+      within:ok|past:"judging it took"*) ;;
+      *) wrong="$wrong${wrong:+; }$runner, $dearer times its seconds: $said" ;;
+    esac
+  done
+  if [ -z "$wrong" ]; then echo ok; else echo "$wrong"; fi
+}
+own_runner_readings="EPYC-9V45 1.62 0.0769 0.699 0.682 0.668
+EPYC-9V74 1.66 0.0968 0.829 0.817 0.968
+Xeon-6975P-C 1.66 0.0864 0.733 0.736 0.735
+Xeon-6973P-C 1.56 0.0941 0.850 0.861 0.857
+EPYC-7763 1.89 0.1452 1.078 1.089 1.103"
 check "every suite the drafts gate's cost cases were dealt from, this one among them, is judged as a command of its own, never joined to another (#5659, #5901)" "$(own_commands_whole)"
 if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; then
   cost_folder_probe
   cost_times_probe
   cost_each_probe
+  check "replayed, the dearest run GitHub's runners gave the gate unchanged, 1.021, 1.062 and 0.999 s at 0.0799 s a unit on an EPYC 9V45, is within the Linux limit (#5975)" \
+    "$(own_replays within <<< "EPYC-9V45 1 0.0799 1.021 1.062 0.999")"
+  check "replayed, the cheapest run each of GitHub's five runner types gave is within the Linux limit (#5975)" \
+    "$(own_replays within <<< "$own_runner_readings")"
+  check "replayed, those same runs made dearer by 56 to 89 percent, the least that takes each past it, fail on every runner type (#5975)" \
+    "$(own_replays past <<< "$own_runner_readings")"
   own_ceiling="$(cost_limit own-suite)"
   several="$several own-suite"
   cost_each own-suite "$HOOK" "$own_ceiling" "$own_commands" -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING SLACK_GATE_COST_SAMPLES=3
