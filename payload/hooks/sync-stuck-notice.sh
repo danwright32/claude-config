@@ -325,7 +325,13 @@ while IFS= read -r clone; do
     rest="${t#"$clone$T"}"; kind="${rest%%"$T"*}"
     case "$kind" in
       sending)   say "claude-sync: sending from this Mac is moving again. The stuck stretch reported earlier in this session, in the automatic sync at $clone, has ended." ;;
-      receiving) say "claude-sync: receiving on this Mac is moving again. The stuck stretch reported earlier in this session, in the automatic sync at $clone, has ended." ;;
+      receiving)
+        if ! SYNC_REPO="$clone" SYNC_NO_NOTIFY=1 "$sync" received-since "${rest#*"$T"}" </dev/null >/dev/null 2>&1; then
+          remember "$t"
+          continue
+        fi
+        moving="claude-sync: receiving on this Mac is moving again. The stuck stretch reported earlier in this session, in the automatic sync at $clone, has ended."
+        case "$notices" in *"$moving"*) ;; *) say "$moving" ;; esac ;;
       watcher-stale) say "claude-sync: the change watcher in the automatic sync at $clone is no longer stuck on an older claude-sync. The stretch reported earlier in this session has ended." ;;
       watcher-looping) say "claude-sync: the change watcher in the automatic sync at $clone is no longer stopped for ending as soon as it started. The stretch reported earlier in this session has ended." ;;
       send-refused) say "claude-sync: sending from this Mac is no longer refused. A send from the automatic sync at $clone got past the scans that refused it earlier in this session." ;;
