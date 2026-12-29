@@ -1384,18 +1384,16 @@ class _Verdict:
             return self.answer(None, False, "refuse", text, touched)
         scope = "every area it touches (%s)" % ", ".join(touched) if touched else "no area (it changes only exempt files)"
         if mode == "block":
+            untallied = self.tally_block(passed) if self.record else ""
             if passed:
                 text = "%s: %s has a passing verification run at its head.%s" % (
                     pr, scope[0].upper() + scope[1:], self.approved_said())
-                return self.answer(mode, True, "allow", text, touched)
+                return self.answer(mode, True, "allow", text + untallied, touched, say=bool(untallied))
             text = "Refusing to merge %s until every area it touches has a passing verification run there. Judged" \
                    " against %s and its guides on %s, which this pull request cannot change:\n%s\nDeliberate" \
                    " override: ALLOW_UNVERIFIED_MERGE=1 <the same command>." % (pr, v.AREAS_PATH, self.where, "\n".join(lines))
-            return self.answer(mode, False, "refuse", text, touched)
+            return self.answer(mode, False, "refuse", text + untallied, touched, say=bool(untallied))
         held = [p for p in self.problems if p["kind"] in ("check-edit-unapproved", "check-edit-untried")]
-        # warn: a run that was attempted merges whatever else it found, said in full; a pull request that
-        # needs a run and has none attempted at its head does not (claude-config#5284). Either way
-        # the verdict is tallied by pull request.
         if passed:
             body = "%s would pass: %s has a passing verification run at its head.%s" % (pr, scope, self.approved_said())
         else:
@@ -1471,10 +1469,20 @@ class _Verdict:
             if sorted_["passing"] or sorted_["run"] or sorted_["held"] else []
         return untold, owed, unpinned, left_out if owed else []
 
+    def tally_line(self, passed, mode=None):
+        kinds = [p["kind"] for p in self.problems + ((self.shots or {}).get("problems") or [])]
+        v.tally_append(self.slug, self.number, self.head, passed, kinds, home=self.home, mode=mode)
+
+    def tally_block(self, passed):
+        try:
+            self.tally_line(passed, mode="block")
+        except (v.VerificationError, OSError, TypeError, ValueError) as e:
+            return "\nThe merge tally could not be written (%s), so this verdict counts toward nothing." % e
+        return ""
+
     def tally(self, passed):
         try:
-            kinds = [p["kind"] for p in self.problems + ((self.shots or {}).get("problems") or [])]
-            v.tally_append(self.slug, self.number, self.head, passed, kinds, home=self.home)
+            self.tally_line(passed)
             p = v.tally_progress(self.slug, home=self.home)
         except (v.VerificationError, OSError, TypeError, ValueError) as e:
             return "The warn tally could not be written (%s), so this verdict counts toward nothing." % e
@@ -1489,10 +1497,10 @@ class _Verdict:
                    said, v._points(p["rate"]), v.TALLY_WINDOW, v._points(p["last_rate"]), v.TALLY_MOVE_POINTS,
                    v.TALLY_HOLD_POINTS, v.TALLY_HOLD_DAYS, unseen)
 
-    def answer(self, mode, passed, decision, text, touched):
+    def answer(self, mode, passed, decision, text, touched, say=False):
         sh = self.shots or {"problems": [], "note": "", "mode": "warn"}
         allow_no = os.path.exists(self.path("allow-no-screenshots"))
-        say = mode == "warn"
+        say = say or mode == "warn"
         if sh["problems"]:
             say = True
             lines = "\n".join("- %s: %s" % (p["area"] or "this merge", p["message"]) for p in sh["problems"])

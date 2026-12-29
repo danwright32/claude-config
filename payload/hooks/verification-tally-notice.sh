@@ -28,7 +28,6 @@
 # Guards:
 #   agent_id in the payload     a subagent has nobody to ask; the main session's payload carries none
 #   CLAUDE_DETACHED_RUN set     a headless run has nobody to ask
-#   no tally folder             no repository has been judged in warn mode: leaves before python
 #   asleep (sleep mode)         nobody is there; it is asked after wake, with nothing marked. The
 #                               count is still started, since the gate's verdicts read it at night too
 # Each question is marked asked by verification.py at the rate and time it was asked at, so it comes
@@ -102,10 +101,10 @@ parts = []
 for d in due:
     kinds = ", ".join("%s %d" % (k, n) for k, n in sorted(d["kinds"].items(), key=lambda kv: -kv[1])) or "none"
     if d["why"] == "held":
-        seen = ("the pass rate over the last %d pull requests judged in warn mode has held at %d%% or more for %d"
+        seen = ("the pass rate over the last %d pull requests judged has held at %d%% or more for %d"
                 " days, and is %s now" % (d["prs"], v.TALLY_HOLD_POINTS, v.TALLY_HOLD_DAYS, pct(d["rate"])))
     else:
-        seen = ("the pass rate over the last %d pull requests judged in warn mode has moved from %s (when Dan was"
+        seen = ("the pass rate over the last %d pull requests judged has moved from %s (when Dan was"
                 " last asked, or when it was first measured) to %s" % (d["prs"], pct(d["last_rate"]), pct(d["rate"])))
     unseen = mc.unseen_said(d["unseen"])
     if d["kinds"].get(v.TALLY_UNSEEN):

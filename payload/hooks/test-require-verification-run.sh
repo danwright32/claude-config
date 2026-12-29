@@ -565,7 +565,18 @@ setup '{"no_record": true, "no_receipt": true}'
 out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
 expect_deny "block mode with no record" "$out" "until every area it touches has a passing verification run there"
 if says "$out" "no verification run was attempted"; then fail "block mode answered in warn mode's words: ${out:0:400}"; else pass; fi
-[ ! -e "$HOME_V/merge-tally" ] && pass || fail "block mode wrote a tally"
+said="$(jq -c '[.pr, .passed, .mode, .kinds]' "$HOME_V/merge-tally/acme/widget.jsonl" 2>/dev/null)"
+[ "$said" = '[7,false,"block",["no-record"]]' ] && pass || fail "a merge block mode refused is not one line of the tally: $said"
+setup '{}'
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+said="$(jq -c '[.pr, .passed, .mode, .kinds]' "$HOME_V/merge-tally/acme/widget.jsonl" 2>/dev/null)"
+[ -z "$out" ] && [ "$said" = '[7,true,"block",[]]' ] && pass || fail "a merge block mode allowed is not one quiet line of the tally: $said ${out:0:300}"
+setup '{}'
+mkdir -p "$HOME_V"; : > "$HOME_V/merge-tally"
+out="$(run_hook "$MERGE 7 --squash --match-head-commit $HEAD")"
+if denied "$out"; then fail "a tally that cannot be written refused the merge: ${out:0:400}"
+elif says "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)" "The merge tally could not be written"; then pass
+else fail "a tally that cannot be written was not said in block mode: ${out:0:400}"; fi
 
 echo "require-verification-run: warn mode allows, says the verdict, and tallies it by pull request"
 for pr in 1 2 3 4 5; do
