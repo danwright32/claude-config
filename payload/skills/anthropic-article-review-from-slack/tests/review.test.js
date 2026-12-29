@@ -691,6 +691,30 @@ guarded('updating an app', function appsSetUpdatesInPlace() {
     'the log example shows an accepted proposal carrying both the issue link and the draft note', '');
 })();
 
+(function plainTextCopyIsFetchedFirst() {
+  const lines = fs.readFileSync(path.resolve(__dirname, '..', 'SKILL.md'), 'utf8').split('\n');
+  const from = lines.findIndex(function (l) { return /^6\. /.test(l); });
+  const to = lines.findIndex(function (l) { return /^7\. /.test(l); });
+  const step = lines.slice(from, to).join('\n');
+  const copyAt = step.indexOf('`.md`');
+  const pageAt = step.indexOf('fetch the page itself');
+  check(copyAt !== -1 && pageAt !== -1 && copyAt < pageAt,
+    'step 6 fetches the plain text copy of a claude.dev post before the page itself', step);
+  check(/account[^.]*counts as reading in full/.test(step) && /never quoted as the article's words/.test(step),
+    'step 6 says whether a section by section account counts as reading in full, and what it cannot be used for', step);
+  const auditor = lines.filter(function (l) { return /^9\. /.test(l); }).join('\n');
+  check(/read the article in full the way step 6 does/.test(auditor),
+    'the audit agent, which quotes the article, is told to read it the same way', auditor.slice(0, 700));
+  const asking = lines.slice(lines.findIndex(function (l) { return /^11\. /.test(l); }), lines.findIndex(function (l) { return /^12\. /.test(l); }));
+  const carried = [['step 9', auditor]].concat(asking.filter(function (l) { return /issue[^.]*holding the passage/.test(l); })
+    .map(function (l, i) { return ['step 11, issue ' + (i + 1), l]; }));
+  check(carried.length === 3, 'the finding and both issues that carry a passage are found', carried.length);
+  carried.forEach(function (one) {
+    check(/no plain text copy[^.;]*heading[^.;]*fetch tool said[^.;]*labeled as its account and never in quotation marks/.test(one[1]),
+      one[0] + ' says what is carried in place of the passage where there is no plain text copy', one[1].slice(-700));
+  });
+})();
+
 fs.rmSync(SCRATCH, { recursive: true, force: true });
 console.log('SUITE-RESULT passed=' + passed + ' failed=' + failed);
 process.exit(failed === 0 ? 0 : 1);

@@ -148,9 +148,10 @@ AR_DESIGN_RECORD_RE='^[Dd][Oo][Cc][Ss]/[Dd][Ee][Ss][Ii][Gg][Nn]/[^/].*\.[Hh][Tt]
 # (~/.claude/skills) alike, and no setting points it anywhere else: one would let a caller name a
 # program that calls every page sealed, so a branch over the cap skips reading any docs/design page,
 # and a marker gating it stops nothing, since whoever sets one can set the other. A test of another
-# checker sources a copy of this lib with its stand-in beside it (test-pr-review.sh). Made absolute
-# here, by parameter expansion and builtins only (test-lib-self-locate.sh), because a caller may cd
-# before asking (the lessons advisory reads from the repository's top).
+# checker sources a copy of this lib with its stand-in beside it
+# (test-pr-review-base-and-left-out.sh). Made absolute here, by parameter expansion and builtins only
+# (test-lib-self-locate.sh), because a caller may cd before asking (the lessons advisory reads from
+# the repository's top).
 AR_COMMON_DIR="${BASH_SOURCE[0]%/*}"; [ "$AR_COMMON_DIR" != "${BASH_SOURCE[0]}" ] || AR_COMMON_DIR=.
 AR_COMMON_DIR="$(cd "${AR_COMMON_DIR:-/}" 2>/dev/null && pwd)"
 
