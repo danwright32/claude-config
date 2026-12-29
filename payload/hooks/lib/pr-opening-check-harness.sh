@@ -185,6 +185,7 @@ mkdir -p "$W/ghbin"
 cat > "$W/ghbin/gh" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_DIR/calls"
+[ ! -f "$GH_DIR/gh-takes" ] || cat "$GH_DIR/gh-takes" >> "$GH_DIR/sleeps"
 case "$1 ${2:-}" in
   "auth status") cat "$GH_DIR/auth-status" 2>/dev/null; exit 0 ;;
   "auth token") [ ! -f "$GH_DIR/token-sleep" ] || sleep "$(cat "$GH_DIR/token-sleep")"; printf 'token-of-%s\n' "$4"; exit 0 ;;

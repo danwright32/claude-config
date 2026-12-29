@@ -347,10 +347,14 @@ mk_ci ci-tokenhang; G push -q origin HEAD:feat/x 2>/dev/null
 printf 'work\n' > "$GH_DIR/only-account"
 printf 'github.com\n  Logged in to github.com account home (keyring)\n  - Active account: true\n  Logged in to github.com account work (keyring)\n  - Active account: false\n' > "$GH_DIR/auth-status"
 printf '30\n' > "$GH_DIR/token-sleep"
+printf '1\n' > "$GH_DIR/gh-takes"
 wall_begin opening-token-bound
 PR_OPENING_CHECK_CLOCK="$W/bin/vclock" PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS=5 verdict
 wall_within 12 30; token_rc=$?
-check "R2 a read of another account's token that never answers is stopped inside the verdict's bound, and named" "the read of another account's token did not answer within 5s and was stopped" "$VOUT"
+rm -f "$GH_DIR/gh-takes"
+before_token="$(awk '/^auth token/ { print NR - 1; exit }' "$GH_DIR/calls")"
+if [ "${before_token:-0}" -ge 2 ] && [ "${before_token:-0}" -le 4 ]; then ok; else bad "the calls before the token's read, a second each on the clock this row sets, leave it none of the bound of 5 or were never made (${before_token:-none}), so the row below measured nothing"; fi
+check "R2 a read of another account's token that never answers is stopped once the seconds the calls before it left are spent, and named" "the read of another account's token did not answer within $(( 5 - ${before_token:-0} ))s and was stopped" "$VOUT"
 [ "$VRC" = 4 ] && [ "$token_rc" = 0 ] && ok || bad "R2 the verdict is no pass, and its whole look at GitHub stayed inside its bound (exit $VRC, and it $WALL_SAID, for a bound of 5)"
 answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
 PR_OPENING_CHECK_CALL_SECONDS=5 ci_run
