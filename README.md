@@ -6127,10 +6127,15 @@ flag's value that the reader leaves as typed is read where a gate judges that on
 interval of digits in a dollar quote at `check-gh-watch-interval.sh` (`--interval $'30'`) and
 a `state=closed` field in one at `design-score-gate.py` (`-f $'state=closed'`), each by asking
 the reader what the word was typed as (`dollar_words`), the interval by the flag it stands
-behind, since another word can be cut the same (`--interval $'3' -R $3`). Only that value is
-read so: a close
-reason the reader leaves as typed (`-f $'state_reason=not_planned'`) stays unread, and the
-close it stands on is judged, as on main.
+behind, since another word can be cut the same (`--interval $'3' -R $3`). What
+`design-score-gate.py` reads so can only find a close or stop one being excused (#5319): a
+field, a method (`-X $'DELETE'`), and a reason that differs from the one written apart. A close
+reason the reader leaves as typed (`-f $'state_reason=not_planned'`) still excuses nothing, and
+the close it stands on is judged, as on main. The same holds for a short flag written against
+its value or behind another in one word (`-fstate=closed`, `-XDELETE`, `-Racme/widgets`,
+`-rcompleted`, `-iq -h`): the gate reads the words as cut and as gh reads them, takes a close
+from either, and lets a command through as help or as abandoning the design only where both
+readings say so.
 `check-add-scope.sh`'s text test takes a
 `git` or an `add` quoted whole or with a backslash in front (`"git" add -A` and `\git add -A`,
 which passed it). The shared library's two questions about a commit read the same way
@@ -7923,8 +7928,11 @@ and a file whose presence is the stop (B2 to B4 hold the budget setting, the reg
 the missing library), so no row there waits on the clock, and where the 100
 seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
 `test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
-clock set past the stop before the run starts, and once across two real seconds, the one case
-that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
+clock set past the stop before the run starts, once across two real seconds, and twice across
+three, with the run's start slowed by a second and with a date that answers a second late
+(#5819: the stop is counted from one reading of the date and the shell's seconds, taken
+together, so neither brings it forward). Those three are the cases that wait on time. That
+suite also holds that nothing the stopped run was waiting on outlives
 it, and that what it started under `nohup` does. And it holds that a gate killed outright, which
 can end nothing itself, has its run ended the same way by its timer, which looks for the gate
 four times a second while it waits for the stop and then ends itself (#4359). The suites reach
@@ -11783,15 +11791,22 @@ Since claude-config#5659 the cost checks are three suites of their own, because
 second suite cost ceiling: `test-slack-drafts-only-gate-cost-lessons.sh` (the limits, the counted
 work of `claude-sync` lines, the lesson cases, the reference gate replays and the slow reader),
 `-cost-sync-suite.sh` (`bash tests/test-claude-sync.sh` cold, live, slowed and warm, the cache and
-speed replays and the short budget cases) and `-cost-startup.sh` (the line that starts the drafts
-gate's suite). They share `hooks/lib/slack-drafts-gate-cost-harness.sh` (the cost helpers, `cost.py`
+speed replays and the short budget cases) and `-cost-startup.sh` (the command that starts each of
+these four suites, judged one at a time). They share `hooks/lib/slack-drafts-gate-cost-harness.sh` (the cost helpers, `cost.py`
 and the reference tree) and `hooks/lib/slack-drafts-gate-cost-notes.sh` (the printed readings and
-their checks). The startup cases judge one line running `test-slack-drafts-only-gate.sh` and the
-three cost suites, the same text the one suite held, so the limit of 17 units and its control, the
-gate as it was before #3255, measure what they did before the split: on 2026-12-22 at loads of 52
-to 82 the line read 13.3 units and the control 28.6, against 8.0 and 22.2 for
-`test-slack-drafts-only-gate.sh` alone, and the folder reading 70.0 against 8.2. The one suite had
-read 12.8, 27.2 and 78.2 that evening at a load of 110 to 150.
+their checks). Until #5901 the startup cases judged one line running
+`test-slack-drafts-only-gate.sh` and the three cost suites together, which no session runs, so the
+split itself raised the row: on GitHub's runners its first reading had a median of 12.4 units over
+56 runs of main before #5843 and 14.2 over the 32 after it. Now each suite's own command is judged
+alone, from an empty cache of its own, and the row own-suite is the dearest one's record; a cost
+suite added under the same names is judged with no list to edit. On 2026-12-28 the dearest read 6.9
+to 7.5 units on the personal MacBook over 7 rounds and the control, the gate as it was before
+#3255, 20.5 to 21.9 on the same command, at loads of 5 to 85. Its limit is 10 units on macOS, from
+those readings, and 12 on Linux, worked out: the Mac's readings of the joined line and of the one
+suite before the split, set against main's runs of the same two, put a GitHub runner 15 to 24
+percent above the Mac, so the dearest at about 8.3 to 8.9 there and the control's least near 19. A
+passing run prints every suite's reading in a note of its own, which is where to read the Linux
+figure from.
 `test-slack-drafts-gate-helper-copies.sh` holds those copies equal, naming the suite and the helper
 when two differ.
 
@@ -13401,15 +13416,19 @@ fail on it.
 The budget row is judged by the same rule as the others, red past the general line of 0.800 of its
 yardstick. It has judged `test-pr-review-push.sh` since #5941, whose split left the suite it judged
 before too small to measure anything. It gets a fitted line of its own once nine runs of main have
-printed it (#5875). own-suite-folder, the line that
-starts the drafts gate's suite and its three cost suites, judged from the repository folder (where
-the gate follows each suite into what it names; when the line started one suite, it read 62.8 to
-66.2 units on the personal MacBook on 2026-12-13, about six times its 10.4 to 10.9 from
+printed it (#5875). own-suite-folder, the dearest of the commands that
+each start `test-slack-drafts-only-gate.sh` or one cost suite, judged from the repository folder (where
+the gate follows each suite into what it names: `-cost-sync-suite` read 39.2 to 40.5 units there
+on the personal MacBook on 2026-12-28, against 4.6 to 6.1 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
-standard deviation over three, since nine runs make a single window). Those nine runs judged the
-line that started the one suite, before its cost cases were split into three more, and none of them
-judged the line of four (#4953 refits it). A row with no line yet can be
+standard deviation over three, since nine runs make a single window). Those nine runs judged one
+suite, before its cost cases were split into three more. When #5901 judged each suite alone in
+place of the joined line, its limit came down from 75 units to 63 in the proportion the Mac's
+readings of the two gave (39.6 against 47), so the share the line is held to stays where it was
+(#4953 refits it). own-suite kept its name and its line of 0.800 through that change: each run's
+share is of the limit that run printed, so the older readings in the window are never held to the
+new limit. A row with no line yet can be
 put on warn only (`WARN_ONLY` there, empty now): it is named in every answer of the second check, its
 reading printed, and once nine runs carry what it waits for it is red until its line is fitted and
 set in `ROW_LINES`, so it does not stay warn only for good. A walk whose only rows are on warn only
@@ -17622,7 +17641,12 @@ titled "Match the settled design" is still one with no mark at all.
 2026-10-21, #1424). The gate lets through `gh issue close <n> --reason "not planned"`,
 `--reason duplicate`, `--duplicate-of <m>` and a REST close sending `state_reason=not_planned` or
 `state_reason=duplicate` on a Match issue below 100%, all judged by one predicate,
-`score_github.abandons`. Any other reason, another case (gh takes `--reason Duplicate` but closes
+`score_github.abandons`. Only a reason written apart from its flag excuses a close
+(`-f state_reason=not_planned`, `-r duplicate`, or a long flag's own `--reason=duplicate`), and
+only when no other reading of the command contradicts it: one written only against a short flag
+(`-fstate_reason=not_planned`) or only in a dollar quote excuses nothing, and one written so that
+differs from the reason written apart stops the excuse (#5319). Any other reason, another case
+(gh takes `--reason Duplicate` but closes
 as completed), two different reasons, an empty `--duplicate-of`, or a reason it cannot read (an
 `--input` file) is judged as a completed close; a GraphQL `closeIssue` is still refused, whatever
 its reason, since which issue it closes is not read. A milestone has no close reason, so a design
@@ -22610,7 +22634,13 @@ that write is then tried once more, and only a
 second refusal reaches the session, saying how full the store is and which of six things
 happened (records are still moving out, another session holds the turn and since when, the
 archive file could not be written so the finished records stay, records moved out and it is
-still full, nothing in it is finished, or the clearing out failed). A clearing out that stopped
+still full, nothing in it is finished, or the clearing out failed). A clearing out writes a
+`sweep-began` line as it starts, and its `swept` line, written once it ends, carries the same
+`began`, so one that never ended is a `sweep-began` with no `swept` beside it. It saves the
+sessions it saw closed before it moves any record, so a clearing out cut off or overtaken while
+it moves them leaves that list to the next one (#5716). Where the store has no room for the list,
+records leave one set at a time until it fits, and a `swept` line whose clearing out never saved it
+says why (`listsNotSaved`). A clearing out that stopped
 early says why in its `swept` line (`cutShortBy`), and only one that ran out of the time a tool
 call has carries on after the call. The
 `swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the
@@ -22624,10 +22654,14 @@ the store is past 80% of its limit after a clearing out. A session resumed after
 archived is told no offer is stored and asks Dan again; no hold is released by a record leaving.
 The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves every file, and a value that
-is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
-`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused),
-moved aside whole into `rotated/` at a session start once it is over 4 MiB; `errors.jsonl`,
-written by a call of its own; and `archive.jsonl`, one line a record moved out of the store,
+is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated, since the
+review, a pairing's count of picks and an answer recorded late each read it whole (it is not
+small: 5.5 MB on 2026-12-21);
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused)
+and `errors.jsonl`, written by a call of its own, each
+moved aside whole into `rotated/` at a session start once it is over 4 MiB (the errors since
+#5606), where the review and the weekly line go on counting them; and `archive.jsonl`, one line
+a record moved out of the store,
 whose lines are dropped once they are a year old, but for the line of a pass that ended, which is
 kept for good because it is what stops a branch getting a fresh pass if the guard seeds its store
 again (Dan, 2026-12-21). The search for those lines reads the archive file and the copy a pruning
