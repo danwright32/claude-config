@@ -566,6 +566,26 @@ check_eq "#4772 a holder passed over for its bound loses its hint with its ticke
 printf 'not a commit\n' > "$MWR_TURN_DIR/acme/widget/$t_wait.updated"
 check_eq "#4772 a hint that is not a commit reads as none" "" "$(turn_hint_read "$t_wait")"
 
+reset
+turn_open acme/widget; turn_join 7 1000; turn_look 1000 3600
+t_wait="$(other_joins acme/widget 8 1001 "$LIVE" "$LIVE_START")"
+turn_holding; check_eq "#5948 the run holding the turn reads that it does" "0" "$?"
+turn_restart 4000
+check_eq "#5948 its hour starts again when it says so" "4000 $$" "$(cat "$MWR_TURN_DIR/acme/widget/$TURN_TICKET.head")"
+out="$(waiter_looks "$t_wait" 7599)"
+check "#5948 so a waiter does not pass it over an hour after it first held it" "said[] ahead[1] head[7]" "$out"
+out="$(waiter_looks "$t_wait" 7600)"
+check "#5948 but does an hour after it started again" "#7's turn ran out after 60m" "$out"
+turn_holding; check_eq "#5948 a run passed over reads that it no longer holds it" "1" "$?"
+turn_restart 7601
+check_eq "#5948 and starts nothing again" "no" "$([ -e "$MWR_TURN_DIR/acme/widget/$TURN_TICKET.head" ] && echo yes || echo no)"
+reset
+t_old="$(other_joins acme/widget 8 1000 "$LIVE" "$LIVE_START")"
+turn_open acme/widget; turn_join 7 1001; turn_look 1002 3600
+turn_holding; check_eq "#5948 a run waiting in line does not hold it" "1" "$?"
+turn_restart 2000
+check_eq "#5948 and cannot start the holder's hour again" "1002 $LIVE" "$(cat "$MWR_TURN_DIR/acme/widget/$t_old.head")"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

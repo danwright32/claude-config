@@ -65,6 +65,15 @@ other(){
     esac; rc=$?
     st_save "$WORK/other-mac/lease"; st_close; exit "$rc" )
 }
+waiter(){
+  ( SHARED_TURN_HOST=other-mac
+    st_open acme/widgets "$WB" "$WORK/other-mac-waiter" || exit 2
+    case "$1" in
+      ask) st_take "$(date +%s)" "#5 from the other Mac" 600 3600 ;;
+      stop) st_read "$(date +%s)" 0 && st_place_leave ;;
+    esac; rc=$?
+    st_close; exit "$rc" )
+}
 . "$HERE/../payload/hooks/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -746,6 +755,27 @@ check "c1: without the test marker the sync's injected clock is ignored, so the 
 o23m="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
 check "R9: once its tests pass holding the turn it merges, and gives the turn back" \
   "line_has \"\$o23m\" \"#$n23\" 'merged into main' && [ -z \"\$(lease_holder)\" ] && [ ! -f '$RB/.sync-pr-turn' ]" "$o23m"
+edit B b23q 'sent while a run on the other Mac is first in line'
+run B sync SYNC_SEND_ROUTE=pr >/dev/null
+n23q="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
+other take; waiter ask; other leave
+o23q="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "#5935: a sync pull request does not take a free turn ahead of a run that asked first" \
+  "[ -z \"\$(lease_holder)\" ] && grep -qx '$n23q' '$WORK/drafts' && [ \"\$(spr_state_b2)\" = waiting-turn ]" "$o23q
+$(cat "$RB/.sync-pr")"
+check "#5935: and says which run goes first" "line_has \"\$o23q\" '#5, first in line for it, on other-mac'" "$o23q"
+waiter stop
+other take
+check "#5935: its own place is kept between its looks, so a later run of the other Mac waits behind it" "[ -z \"\$(lease_holder)\" ]" "$(git -C "$WB" for-each-ref refs/merge-turn)"
+o23q2="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "#5935: and it takes the turn at its next look" "[ \"\$(lease_holder)\" = 'sync from mac-B #$n23q' ]" "$o23q2"
+ci "$(branch_tip "$BB")" success
+o23q3="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "#5935: then merges, leaving no lease and no place of its own" \
+  "line_has \"\$o23q3\" \"#$n23q\" 'merged into main' && [ -z \"\$(lease_holder)\" ] && ! git -C '$WB' for-each-ref refs/merge-turn | grep -q mac-B" "$o23q3
+$(git -C "$WB" for-each-ref refs/merge-turn)"
+other take; other leave
+check "(fixture) the line is empty again" "[ -z \"\$(git -C '$WB' for-each-ref refs/merge-turn)\" ]" "$(git -C "$WB" for-each-ref refs/merge-turn)"
 edit B b23c 'sent while the switch cannot be read'
 run B sync SYNC_SEND_ROUTE=pr >/dev/null
 ci "$(branch_tip "$BB")" success

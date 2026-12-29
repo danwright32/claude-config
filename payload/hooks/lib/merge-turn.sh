@@ -47,13 +47,6 @@
 # number is still free and still sits where the run arrived, and every reader, old or new, puts it
 # back in that order. Joining again at the back put every run that arrived after it ahead of it.
 #
-# A BOUND ON HOLDING IT (L523). A live run can still be stuck (its checks never finish, a laptop
-# asleep), so the moment a ticket first holds the turn is marked (<n>.head, made once with ln by
-# whichever run first sees it hold, so every run agrees), and a run that is WAITING passes over a
-# holder that has held it for the bound and more. The holder's own look never does: with nobody
-# waiting it goes on, and when it is passed over it finds its ticket gone (TURN_GONE) and joins again
-# at the back. The bound is the caller's setting.
-#
 # WHAT IT DOES NOT COVER. Only runs of the helper on this Mac take the turn. The other MacBook's
 # helpers, a merge typed by hand and GitHub's own merge queue never see it, so they can still merge
 # under a waiting pull request, exactly as before; the helper's waiting for main to settle still
@@ -333,6 +326,18 @@ turn_mark(){   # $1 = ticket, $2 = its pid, $3 = now
 turn__holds(){
   turn__slurp "$1.head"
   [ -n "$TURN__TEXT" ] && [ -n "$2" ] && [ "${TURN__TEXT#* }" = "$2" ]
+}
+
+turn_holding(){
+  [ -n "$TURN_TICKET" ] && [ -s "$TURN_REPO_DIR/$TURN_TICKET" ] && turn__holds "$TURN_REPO_DIR/$TURN_TICKET" "$TURN_PID"
+}
+turn_restart(){
+  local f="$TURN_REPO_DIR/$TURN_TICKET" tmp
+  turn_holding && [ "${TURN__TEXT%% *}" != "$1" ] || return 0
+  tmp="$TURN_REPO_DIR/.mark.$TURN_PID.$RANDOM"
+  { printf '%s %s\n' "$1" "$TURN_PID" > "$tmp" && mv -f "$tmp" "$f.head"; } 2>/dev/null || rm -f "$tmp"
+  [ -s "$f" ] || rm -f "$f.head"
+  return 0
 }
 
 # Every ticket in line, one "<held|waits> <pid> <joined>" a line, lowest number first. Read only, and

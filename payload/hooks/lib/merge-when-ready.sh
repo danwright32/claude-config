@@ -2405,9 +2405,8 @@ read_base_pr(){
   [ "$rc" -ne 0 ] || return 1
   mt_gh_read_class "$out" "$account"
 }
-# A place in line this run took while it was based on the default branch is given up when its base
-# turns out to be another branch, so it holds nobody up while it waits.
 leave_line_for_base(){
+  sh_yield
   [ -n "$TURN_TICKET" ] || return 0
   turn_lost "$(now)"
   turn_leave
@@ -2523,7 +2522,7 @@ tidy_worktree(){
 finish_branch(){   # $1 = the sentence saying it merged; always stops
   local said="$1" left n why mrc moved="" already="" failed="" del rrc
   merged_now=1
-  # Merged: the turn is passed on now, not after the branch and worktree are tidied (#1515).
+  sh_leave
   turn_leave
   [ -n "$want_delete" ] || stop 0 "$said."
   if [ "$(printf '%s' "$view" | jq -r '.isCrossRepository // false')" = "true" ]; then
@@ -3004,21 +3003,19 @@ turn_check(){
       clock=""
     fi
     say "#$pr's place in the line to merge in $slug is gone: a run waiting for the turn takes it over once one pull request has held it for $(mins "$TURN_HOLD"). Joining the line again.$clock${first_way:+ Its place at the front (--first) is not kept: it joins again at the back, so a pull request stuck at the front cannot take the turn again and again.}"
+    sh_yield
     TURN_TICKET=""; turn_state=""; line_polls_from="$polls"; first_way=""
     if ! turn_join "$pr" "$t"; then
-      # Going on with no turn after holding one: its deadline counts again from here (#1975).
       [ -z "$taken_at" ] || dl_from="$t"
       turn_state=off
       say "Could not join the line to merge in $slug again ($TURN_ERR), so this goes on without a turn: another helper on this Mac may merge under it."
-      return 0
+      sh_check "$t"; return
     fi
     tm_add tm_joined "$t"
     turn_look "$t" "$TURN_HOLD"
     turn_say_passed
   fi
-  # A turn this run held that is no longer its, though its place was not reported gone: the same
-  # as being passed over, for its deadline and its wait in line (claude-config#1975).
-  [ "$TURN_MINE" = 1 ] || turn_lost "$t"
+  [ "$TURN_MINE" = 1 ] || { turn_lost "$t"; sh_yield; }
   # Whether the line moved since the last look, for the budget in line (claude-config#1697).
   [ "$TURN_MINE" = 1 ] || line_note "$t" || true
   if [ "$TURN_MINE" = 1 ]; then
@@ -3048,6 +3045,7 @@ turn_check(){
   turn_state=waiting
   turn_line="Head ${head:0:7}: waiting for its turn to merge in $slug, which #${TURN_HEAD_PR:-?} holds ($TURN_AHEAD ahead of it in line)."
   turn_extra=" #${TURN_HEAD_PR:-?} has held it for $(dur $(( t - ${TURN_HEAD_SINCE:-$t} ))), of the $(mins "$TURN_HOLD") any one pull request may hold it."
+  sh_extra
   return 1
 }
 # The local check the wait for the turn runs between its sleeps (claude-config#1697, see wait_a_look):
