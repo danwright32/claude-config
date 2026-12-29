@@ -705,3 +705,178 @@ test('#5555: a store filled past its limit with finished and unfinished work of 
   expect((await ask($, waiting)).deny).toBeUndefined()
   expect((await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })).deny).toBeUndefined()
 })
+
+const began = (w: TW) => w.events().filter(l => l.kind === 'sweep-began')
+const atTheFirstArchiveWrite = (w: TW, then: () => void) => {
+  w.tctl.hangs = argv => {
+    if (!argv.includes(`${w.dir}/archive.jsonl`)) return false
+    w.tctl.hangs = undefined
+    then()
+    return false
+  }
+}
+const oneOldOfferOfAClosedSession = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
+  const w = await app($, on)
+  await answered($, w, 'o1', TWO, 'As asked')
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.ctl.sessions = open('s2', 'other')
+  return w
+}
+
+test('#5716: the sessions seen closed are saved before the first record is moved, so a clearing out whose turn is taken over while it moves records leaves them to the session that took it', KIT, async ($, on) => {
+  const w = await oneOldOfferOfAClosedSession($, on)
+  let savedBeforeTheMove: unknown
+  let takenOver: unknown
+  atTheFirstArchiveWrite(w, () => {
+    savedBeforeTheMove = structuredClone(w.store['sweep:settled'])
+    takenOver = { ...(savedBeforeTheMove as object), began: iso(w.clock.now() + 60_000), by: 'other' }
+    w.store['sweep:settled'] = structuredClone(takenOver)
+  })
+  const at = iso(w.clock.now())
+  await again($, w, 's2')
+  expect(savedBeforeTheMove).toEqual({ v: 1, closed: { s1: at }, gone: {}, began: at, by: 's2' })
+  expect(archived(w)).toEqual(['offer:o1'])
+  expect(w.store['sweep:settled']).toEqual(takenOver)
+})
+
+test('#5716: a clearing out whose turn was taken over before it saved the sessions it saw closed leaves the list of the session that took it as that session wrote it, whether that one is still at work or has finished', KIT, async ($, on) => {
+  const w = await oneOldOfferOfAClosedSession($, on)
+  const newer = { v: 1, closed: { s9: iso(w.clock.now() - HOUR) }, gone: {} }
+  const atWork = { ...newer, began: iso(w.clock.now() + 60_000), by: 'other' }
+  w.tctl.raceAtRead = { key: 'sweep:settled', value: atWork, skip: 1 }
+  await again($, w, 's2')
+  expect(w.tctl.raceAtRead).toBeUndefined()
+  expect(archived(w)).toEqual(['offer:o1'])
+  expect(w.store['sweep:settled']).toEqual(atWork)
+  expect(swept(w).at(-1)).toMatchObject({ session: 's2', listsNotSaved: 'turn-taken' })
+  await answered($, w, 'o3', TWO, 'As asked')
+  w.store['sweep:settled'] = structuredClone(newer)
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.ctl.sessions = open('s4', 'other')
+  w.tctl.raceAtRead = { key: 'sweep:settled', value: newer, skip: 2 }
+  await again($, w, 's4')
+  expect(w.tctl.raceAtRead).toBeUndefined()
+  expect(archived(w)).toEqual(['offer:o1', 'offer:o3'])
+  expect(w.store['sweep:settled']).toEqual(newer)
+})
+
+test('#5716: a clearing out begun with no room for its turn, which finds that another one has finished since and then takes the turn, keeps the list that other one saved', KIT, async ($, on) => {
+  const w = await fullOfOldOffers($, on)
+  w.ctl.storeLimit = JSON.stringify(w.store).length
+  const newer = { v: 1, closed: { s9: iso(w.clock.now()) }, gone: {} }
+  w.tctl.raceAtRead = { key: 'sweep:settled', value: newer, skip: 1 }
+  await offer($, TWO, 'new')
+  await w.clock.settle()
+  expect(w.tctl.raceAtRead).toBeUndefined()
+  expect(archived(w).filter(k => k.startsWith('offer:'))).toHaveLength(13)
+  expect(w.store['sweep:settled']).toEqual(newer)
+})
+
+const roomForTheTurnAndNoMore = (w: TW, session: string) => {
+  w.tctl.hangs = argv => {
+    const settled = w.store['sweep:settled'] as { by?: string } | undefined
+    if (!argv.includes(`${w.dir}/events.jsonl`) || settled?.by !== session) return false
+    w.tctl.hangs = undefined
+    w.ctl.storeLimit = JSON.stringify(w.store).length + 10
+    return false
+  }
+}
+
+test('#5716: where the store has room for the turn and not for the sessions seen closed, they are saved once the first record has left, so a clearing out overtaken at its next move leaves them to the session that took its turn', KIT, async ($, on) => {
+  const w = await oneOldOfferOfAClosedSession($, on)
+  oldOffers(w, 'o1', 45)
+  roomForTheTurnAndNoMore(w, 's2')
+  const limited = w.tctl.hangs
+  let moves = 0
+  let movedBeforeTheListsWereSaved = 0
+  let atTheFirstMove: unknown
+  let takenOver: unknown
+  const watched = (argv: readonly string[]) => {
+    if (w.ctl.storeLimit === undefined) limited?.(argv)
+    w.tctl.hangs = watched
+    if (!argv.includes(`${w.dir}/archive.jsonl`)) return false
+    moves += 1
+    if (moves === 1) atTheFirstMove = structuredClone(w.store['sweep:settled'])
+    if (moves !== 2) return false
+    movedBeforeTheListsWereSaved = w.archive().length
+    takenOver = { ...(w.store['sweep:settled'] as object), began: iso(w.clock.now() + 60_000), by: 'other' }
+    w.store['sweep:settled'] = structuredClone(takenOver)
+    return false
+  }
+  w.tctl.hangs = watched
+  const at = iso(w.clock.now())
+  await again($, w, 's2')
+  expect(atTheFirstMove).toMatchObject({ closed: {}, by: 's2' })
+  expect(movedBeforeTheListsWereSaved).toBe(1)
+  expect(takenOver).toMatchObject({ closed: { s1: at } })
+  expect(w.store['sweep:settled']).toEqual(takenOver)
+  expect(swept(w).at(-1)).toMatchObject({ session: 's2' })
+  expect(swept(w).at(-1)).not.toHaveProperty('listsNotSaved')
+  expect(archived(w)).toHaveLength(46)
+  expect(moves).toBeLessThan(5)
+})
+
+test('#5716: the sessions seen closed that the store never had room for are recorded as not saved in the line of the clearing out', KIT, async ($, on) => {
+  const w = await app($, on)
+  for (const session of ['s1', 'a1', 'a2', 'a3', 'a4', 'a5']) {
+    await again($, w, session)
+    await answered($, w, `o-${session}`, TWO, 'As asked')
+  }
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.ctl.sessions = open('s2')
+  w.ctl.appendFails = ['archive.jsonl']
+  roomForTheTurnAndNoMore(w, 's2')
+  await again($, w, 's2')
+  expect(w.ctl.storeLimit).toBeDefined()
+  expect(w.archive()).toEqual([])
+  expect((w.store['sweep:settled'] as { closed: object }).closed).toEqual({})
+  expect(swept(w).at(-1)).toMatchObject({ session: 's2', cutShortBy: 'archive-not-written', listsNotSaved: 'store-full' })
+})
+
+test('#5716: a session saved as seen closed that starts again while records are still being moved is not put back among the closed ones when the clearing out ends', KIT, async ($, on) => {
+  const w = await oneOldOfferOfAClosedSession($, on)
+  atTheFirstArchiveWrite(w, () => {
+    const kept = w.store['sweep:settled'] as { closed: Record<string, string> }
+    expect(Object.keys(kept.closed)).toEqual(['s1'])
+    w.store['sweep:settled'] = { ...kept, closed: {} }
+  })
+  await again($, w, 's2')
+  expect(w.tctl.hangs).toBeUndefined()
+  expect(w.store['sweep:settled']).toEqual({ v: 1, closed: {}, gone: {} })
+})
+
+test('#5716: the sessions seen closed that cannot be saved before the move are said as a failure of the guard, the records still move, and the list is saved when the clearing out ends', KIT, async ($, on) => {
+  const w = await oneOldOfferOfAClosedSession($, on)
+  const at = iso(w.clock.now())
+  w.tctl.faultsOn = 'sweep:settled'
+  w.tctl.writeFailsAt = 2
+  await again($, w, 's2')
+  expect(w.tctl.writeFailsAt).toBeUndefined()
+  expect(w.logs.join(' ')).toContain('save the sessions it has seen closed before it moves any record (the store could not be written), so they are saved only once this clearing out ends')
+  expect(archived(w)).toEqual(['offer:o1'])
+  expect(w.store['sweep:settled']).toEqual({ v: 1, closed: { s1: at }, gone: {} })
+})
+
+test('#5716: a clearing out writes a line when it starts, before any record is moved, with the start its swept line carries too, and one not due or left to another session writes none', KIT, async ($, on) => {
+  const w = await oneOldOfferOfAClosedSession($, on)
+  const before = began(w).length
+  let linesAtTheMove: unknown[] = []
+  let sweptAtTheMove = -1
+  atTheFirstArchiveWrite(w, () => {
+    linesAtTheMove = began(w).slice(before)
+    sweptAtTheMove = swept(w).length
+  })
+  const sweptBefore = swept(w).length
+  const at = iso(w.clock.now())
+  await again($, w, 's2')
+  expect(linesAtTheMove).toHaveLength(1)
+  expect(linesAtTheMove[0]).toMatchObject({ session: 's2', mode: 'start', began: at })
+  expect(sweptAtTheMove).toBe(sweptBefore)
+  expect(swept(w).at(-1)).toMatchObject({ session: 's2', mode: 'start', began: at })
+  await again($, w, 's2')
+  expect(began(w)).toHaveLength(before + 1)
+  await w.clock.advance(2 * DAY)
+  w.store['sweep:settled'] = { v: 1, closed: {}, gone: {}, began: iso(w.clock.now() - 60_000), by: 'other' }
+  await again($, w, 's2')
+  expect(began(w)).toHaveLength(before + 1)
+})
