@@ -924,9 +924,8 @@ if PATH="$nopy" bash -c 'command -v python3 >/dev/null 2>&1'; then
   fail "the bare directory still reaches a python3, so this case measures nothing"
 else pass; fi
 out=$(printf '{"tool_input":{"command":%s},"cwd":%s}' \
-  "$(printf '%s' "gh pr merge 7 --squash --match-head-commit $HEAD_SHA" \
-     | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
-  "$(printf '%s' "$dir/repo" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
+  "$(json "gh pr merge 7 --squash --match-head-commit $HEAD_SHA")" \
+  "$(json "$dir/repo")" \
   | (cd "$dir/repo" && PATH="$nopy" bash "$HOOK"))
 if denied "$out"; then pass; else
   fail "with no python3 the gate merged a pull request it could not identify: $out"; fi

@@ -79,10 +79,12 @@ EOF
   printf '%s' "$dir"
 }
 
+json() { printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.buffer.read().decode("utf-8", "replace")))'; }
+
 run_hook() {
   printf '{"tool_input":{"command":%s},"cwd":%s}' \
-    "$(printf '%s' "$2" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
-    "$(printf '%s' "$1/repo" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
+    "$(json "$2")" \
+    "$(json "$1/repo")" \
     | (cd "$1/repo" && PATH="$1/bin:$PATH" bash "$HOOK")
 }
 
@@ -111,8 +113,8 @@ holds() {
 
 run_hook_above() {
   printf '{"tool_input":{"command":%s},"cwd":%s}' \
-    "$(printf '%s' "$2" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
-    "$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
+    "$(json "$2")" \
+    "$(json "$1")" \
     | (cd "$1" && PATH="$1/bin:$PATH" bash "$HOOK")
 }
 refused_red() { denied "$1" && holds "$1" "is not green: "; }
@@ -213,8 +215,8 @@ bin_without() {
 NOREAD_OUT=""; NOREAD_RC=0
 run_hook_on() {
   NOREAD_OUT="$(printf '{"tool_input":{"command":%s},"cwd":%s}' \
-    "$(printf '%s' "$3" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
-    "$(printf '%s' "$1/repo" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
+    "$(json "$3")" \
+    "$(json "$1/repo")" \
     | (cd "$1/repo" && PATH="$2" bash "$HOOK" 2>&1))"
   NOREAD_RC=$?
 }
