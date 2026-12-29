@@ -1303,7 +1303,8 @@ a run was started at the head and is refused, with its receipt id and why, in pl
 run was attempted. An area a run cannot mend (a model check area, a guide missing on the base) and a changed
 file no area owns never ask for a run, so they merge unverified in warn as before. Refused or not,
 the verdict is added to a
-tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges
+tally under `~/.claude-verification/merge-tally/`, as a block mode verdict is with its mode, and a
+pull request counts once, by its latest verdict. The tally also holds the merges
 no hook saw, made on the GitHub website, by another tool, or with `ALLOW_UNVERIFIED_MERGE=1` at a
 head the gate had not judged (the override leaves the gate before it judges):
 `merge_check.py unseen` reads the pull requests merged into the default branch since the tally began
@@ -1311,8 +1312,8 @@ and adds each one the gate did not judge at the head that merged, once per pull 
 judges it (claude-config#5748): a pass only where its answer is `merge`, and otherwise not passed, with the
 kind `unseen-merge` beside the faults `need` named. A need that could not be read is not a pass
 either, and the next count asks again, as it does for a merge counted before any was judged. Each
-line keeps `need`'s answer and its reason. A pull request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
-would have left it. The notice hook starts that count for each repository every 6 hours, in a
+line keeps `need`'s answer and its reason. A pull request whose base commit holds no areas.json, or one in block mode, is left out, so a
+block mode merge no check judged is counted nowhere. The notice hook starts that count for each repository every 6 hours, in a
 process of its own, and an hour after a read that failed. One count of a repository runs at a
 time, held by a lock the system drops with its holder, and it reads as the active gh account or,
 where that one cannot see the repository, as another signed in one, the active account never
@@ -1320,7 +1321,7 @@ switched. A failed read of the list of merges or of an areas.json (GitHub not an
 closed pull requests than the 30 pages one count reads, the GitHub allowance kept for merges)
 adds and removes nothing; it is recorded in `<name>.unseen` beside the tally, and the verdict and
 the question then say the rate may read high, with why. `hooks/verification-tally-notice.sh`
-asks Dan in the main session whether to switch the repository to `block` only when the pass rate
+asks Dan in the main session whether to switch a repository not in block mode to `block` only when the pass rate
 over the last 50 pull requests judged has moved 10 points or more since he was last asked (or since
 the rate was first measured), or has held at 90% or more across the last 7 days, which recommends
 Switch to block; never on a count of merges alone (claude-config#5226). The numbers and the rule
