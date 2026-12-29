@@ -8638,9 +8638,11 @@ on. This decides when CI is skipped in a repository that calls it. No workflow c
 triggers and the reuse step are added to each repository by its own pull request (#5694, phase 2).
 Suite: `tools/test-ci-reuse-ahead-run.sh`.
 
-Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
-origin is a bare clone on disk, with gh and the merge line's script stand ins for the CI cases and
-one case through the real script; its H rows are the hold), `payload/hooks/test-pr-workflow-count.sh`
+Tests: five suites on `payload/hooks/lib/pr-opening-check-harness.sh` (#5941) run the command against
+fixture repositories whose origin is a bare clone on disk: `payload/hooks/test-pr-opening-check.sh`
+(records, and which suites are chosen), `-failing.sh` (failures, stopped and killed runs, the review),
+`-ci.sh` and `-ci-follow.sh` (a repository's own CI, with gh and the merge line's script stand ins and
+one case through the real script) and `-hold.sh` (the hold), `payload/hooks/test-pr-workflow-count.sh`
 (the count and the switch on, against a stand in for gh), `payload/hooks/test-merge-ahead-line-opening.sh`
 (`opening`, `declares-ahead` and `sweep --only opening`), the last two sections of
 `payload/hooks/test-review-before-pr-gate-order.sh`
@@ -13328,8 +13330,8 @@ limit, with room for one run's scatter, so a steady rise smaller than that room 
 until one change crosses the limit and fails a pull request that did little to cause it. The rows
 are every one the drafts suites print: the cost suites' cold row and every other case of their cost
 logs, suite-live included (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
-`bash payload/hooks/test-pr-opening-check.sh` would take on the personal MacBook, #4328, the costliest
-suite to judge since the lessons review suite was split, #5663) and the runners suite's two long lines rows
+`bash payload/hooks/test-pr-review-push.sh` would take on the personal MacBook, #4328, the costliest
+suite to judge since the opening check's suite was split, #5941) and the runners suite's two long lines rows
 (#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran
 `test-slack-drafts-only-gate-cost-sync-suite.sh` still hands on the cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
@@ -13397,7 +13399,7 @@ of it, and the line is fitted from those runs the way the cold row's was. A suit
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
 The budget row is judged by the same rule as the others, red past the general line of 0.800 of its
-yardstick. It has judged `test-pr-opening-check.sh` since #5663, whose split left the suite it judged
+yardstick. It has judged `test-pr-review-push.sh` since #5941, whose split left the suite it judged
 before too small to measure anything. It gets a fitted line of its own once nine runs of main have
 printed it (#5875). own-suite-folder, the line that
 starts the drafts gate's suite and its three cost suites, judged from the repository folder (where

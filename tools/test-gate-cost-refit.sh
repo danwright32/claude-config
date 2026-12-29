@@ -88,8 +88,8 @@ run(){
 cost(){ # cost <case> <reading>: a cost line whose first reading over its ceiling of 100 is the share
   printf 'cost measured (#2918): %s x: %s (1.00 s of processor time, unit 0.020 s, ceiling 100.0, samples %s)' "$1" "$2" "$2"
 }
-PLAIN='note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-opening-check.sh: 6.710 s of the 11 second budget (61 percent), 6.800 s of processor time (#4328)'
-YARD='note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-opening-check.sh: 13.200 s of the 11 second budget (120 percent), 9.000 s of processor time; yardstick 8 wall samples 0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)'
+PLAIN='note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review-push.sh: 6.710 s of the 11 second budget (61 percent), 6.800 s of processor time (#4328)'
+YARD='note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review-push.sh: 13.200 s of the 11 second budget (120 percent), 9.000 s of processor time; yardstick 8 wall samples 0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)'
 id=1000
 for pair in c13:60.0 c11:58.0 c10:62.0 c9:59.0 c8:61.0 c7:57.0 c6:60.5 c5:50.0 c4:52.0 c2:48.0 c1:51.0 c0:49.0; do
   c="${pair%%:*}"; v="${pair#*:}"; id=$((id + 1))
@@ -131,7 +131,7 @@ out="$(python3 -B "$TOOL" "$START" 2>&1)"; rc=$?
 check "refit with no row named exits 0" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
 has "every row is printed: one-lesson" "one-lesson, held within its limit, its line now 0.826" "$out"
 has "a row with fewer than nine readings gets no line" "suite-live: only 5 runs had a reading, fewer than the 9 a middle needs, so no line is fitted" "$out"
-has "a row read two ways gets no line" "budget-test-pr-opening-check: 4 of its runs were read against a yardstick and 5 were not, two different measures, so no line is fitted" "$out"
+has "a row read two ways gets no line" "budget-test-pr-review-push: 4 of its runs were read against a yardstick and 5 were not, two different measures, so no line is fitted" "$out"
 
 out="$(python3 -B "$TOOL" "$START" no-such-row 2>&1)"; rc=$?
 check "a row no run read exits 1 and says so" "$([ "$rc" = 1 ] && [[ "$out" == *"no-such-row: no run in the window read it"* ]] && echo ok || echo "exit $rc: $out")"
