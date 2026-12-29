@@ -2397,3 +2397,61 @@ test('each switch away and back starts the tries afresh, however soon after a co
   }
   expect(w.logs).toEqual([])
 })
+
+test('a session connected by hand after the tries ran out starts them afresh (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  drops(w)
+  for (let i = 0; i < 60; i += 1) {
+    const before = w.connects.length
+    await oneLook(w)
+    if (w.connects.length === before && (w.live as LiveRecord).bridgeSessionId) {
+      await oneLook(w)
+      drops(w)
+    }
+  }
+  expect(w.connects.length).toBe(3)
+  opens(w, 'by-hand')
+  await looks(w)
+  drops(w)
+  await looks(w)
+  expect(w.connects.length).toBe(4)
+  expect(w.logs.length).toBe(1)
+})
+
+test('a connection taken up by a message before any look saw it still counts its try (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  drops(w)
+  for (let i = 0; i < 120; i += 1) {
+    const before = w.connects.length
+    await oneLook(w)
+    if (w.connects.length > before) {
+      await $.classic.UserPromptSubmit({ prompt: 'Carry on' } as never)
+      drops(w)
+    }
+  }
+  expect(w.connects.length).toBe(3)
+  expect(w.logs.length).toBe(1)
+  expect(w.menus).toBe(0)
+})
+
+test('an entry Claude Code opens and loses between two looks starts the wait again (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  await oneLook(w)
+  opens(w, 'by-itself')
+  await oneLook(w)
+  await w.clock.advance(LOOK - 5_000)
+  drops(w)
+  await w.clock.advance(5_000)
+  await w.clock.settle()
+  expect(w.menus).toBe(0)
+  await looks(w)
+  expect(w.menus).toBe(0)
+  expect(w.connects).toEqual(['First name'])
+})

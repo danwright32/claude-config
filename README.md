@@ -19318,17 +19318,20 @@ says more than the computer's name.
 An account switch also closes every open session's entry, and Claude Code opens the next one only at
 that session's next message. In that gap the mod runs `/remote-control` with the session's name,
 which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
-(#5821), and leaves the name on this Mac as it was. It does this only for a session that was
-connected before the switch and has a name, and never during a turn, when the command would wait and
+(#5821), and leaves the name on this Mac as it was. It does the same for a
+connection lost with no switch, as four sessions' were at their first message after the switch of
+2026-12-29. It does this only for a session that was connected and has a name, and never during a turn, when the command would wait and
 find the session connected, or while a dialog is open, when it would queue behind it. It waits until
 the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude Code goes on
 treating the session as connected for a while, and a `/remote-control` that comes too soon opens a
 menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to 10 seconds
 after the drop opened it, and the 6 sent that day 12 to 27 seconds after one connected.
-A session whose entry two looks in a row found gone before the
-account changed was disconnected by hand, so it is left that way. mod-kit cancels a mod's
+A session disconnected by hand is left that way until it is connected
+again. That is one where Claude Code wrote "Remote Control disconnected.", the line it writes for
+"Disconnect this session" in the `/remote-control` menu. mod-kit cancels a mod's
 `/remote-control` that reaches a connected session. A try fails when the command is refused, when no
-entry is open 15 seconds after it answers, or when it has not answered in 3 minutes. It is tried
+entry is open 15 seconds after it answers, when it has not answered in 3 minutes, or when the
+connection it opened is lost within 5 minutes; one lost later starts the tries afresh. It is tried
 again a minute later and once more 5 minutes after that; when the third try fails too, one line says
 so. An entry Claude Code opens itself in the meantime is named as above.
 The name is made fresh, with one Haiku call and no retry, only

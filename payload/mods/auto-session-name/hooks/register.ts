@@ -251,12 +251,14 @@ const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | 
     if (cur.claim && at - cur.claim.at < CLAIM_MS) return undefined
     if (cur.outcome !== rec.outcome || cur.pendingTitle !== rec.pendingTitle || cur.knownTitle !== rec.knownTitle || cur.isRenamedByHand !== rec.isRenamedByHand) return undefined
     isTaken = true
-    if (plan === 'none') return { ...cur, seen: now, byName: null, gap: null }
+    const opened = cur.byName?.account === now.account ? openedAfter(cur.byName, at) : cur.opened
+    if (plan === 'none') return { ...cur, seen: now, byName: null, gap: null, opened }
     return {
       ...cur,
       seen: now,
       byName: null,
       gap: null,
+      opened,
       outcome: 'waiting',
       failures: 1,
       isDue: true,
@@ -424,10 +426,10 @@ const look = async ($: EngineInterface) => {
   const noted = await noteName($, here, live)
   const rec = noted && (await noteLabel($, noted, live))
   if (!hasSeen(rec)) return
+  if (live?.entry) await update($, cur => (cur?.gap ? { ...cur, gap: null } : undefined))
   if (!live?.entry || live.entry === rec.seen.entry) {
     opening = null
-    if (live?.entry) await update($, cur => (cur?.gap ? { ...cur, gap: null } : undefined))
-    else if (live && rec.seen.entry && !rec.offByHandAt) await connectByName($, rec, live)
+    if (live && !live.entry && rec.seen.entry && !rec.offByHandAt) await connectByName($, rec, live)
     return
   }
   if (opening !== live.entry) {
