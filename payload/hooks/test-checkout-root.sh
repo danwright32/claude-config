@@ -79,6 +79,25 @@ check_eq "a folder that does not exist is no checkout" "1" "$rc"
 out="$(bash "$HELPER" 2>&1)"; rc=$?
 check_eq "no folder given is a usage error" "2" "$rc"
 
+. "$DIR/lib/checkout-of.sh" || check_eq "#4850 lib/checkout-of.sh is there" yes no
+checkout_of "$TMPROOT/checkout/payload"
+check_eq "#4850 checkout-of.sh reads a checkout's payload as found, and names the checkout" "found $(real "$TMPROOT/checkout")" "$checkout_is $(real "$checkout_said")"
+for folder in installed/.claude dotfiles/.claude no-such-folder; do
+  checkout_of "$TMPROOT/$folder"
+  case "$checkout_is|$(checkout_unmeasured "a part")" in
+    "elsewhere|SUITE-PART-UNMEASURED a part, because checkout-root: $TMPROOT/$folder is "*) said=yes ;;
+    *) said="no: $checkout_is, $(checkout_unmeasured "a part")" ;;
+  esac
+  check_eq "#4850 checkout-of.sh reads $folder as elsewhere, an unmeasured part with checkout-root.sh's own reason" "yes" "$said"
+done
+answered="$(bash() { echo "bash: checkout-root.sh: No such file or directory" >&2; return 127; }; checkout_of "$TMPROOT/installed/.claude"; printf '%s, %s' "$checkout_is" "$(checkout_unread)")"
+check_eq "#4850 a missing checkout-root.sh is not read as no checkout, and what was said is shown" \
+  "unknown, lib/checkout-root.sh did not say whether this is a checkout, exit 127: bash: checkout-root.sh: No such file or directory" "$answered"
+answered="$(bash() { echo "something broke" >&2; return 1; }; checkout_of "$TMPROOT/installed/.claude"; printf '%s' "$checkout_is")"
+check_eq "#4850 a checkout-root.sh that fails for another reason is not read as no checkout" "unknown" "$answered"
+answered="$(bash() { return 0; }; checkout_of "$TMPROOT/installed/.claude"; printf '%s' "$checkout_is")"
+check_eq "#4850 a checkout-root.sh that succeeds and names no folder is not read as found" "unknown" "$answered"
+
 # ---- the whole tree scan suites, each copied into an unrelated repository ----
 # Before #1567 three of them took any git repository above them for this one and scanned it. Each
 # copy here sits in a home folder kept in git, holding the hooks and nothing of this repository's,

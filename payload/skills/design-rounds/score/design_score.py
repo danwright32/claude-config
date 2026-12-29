@@ -372,18 +372,20 @@ def compare(design, built, regions):
     return matched, compared, (w, h, bytes(out))
 
 
-def reads_problem(reads):
-    """What keeps a list of the files a build's preview reads from being used, or None for a list of
-    paths from the repository's root. The score and the close gate both ask this one question, so
-    the gate never carries a score on a list the score would have refused."""
+def reads_problem(reads, named=os.path.basename):
     if not isinstance(reads, list):
         return "it is not a list"
     if not reads:
         return "it names no file"
     for path in reads:
+        if isinstance(path, (dict, list)):
+            return "it holds %s, which is not a path" % ("an object" if isinstance(path, dict) else "a list")
         if not isinstance(path, str) or not path:
             return "it holds %s, which is not a path" % json.dumps(path)[:80]
-        if path.startswith("/") or any(part in ("", ".", "..") for part in path.split("/")):
+        if path.startswith("/"):
+            return ("it holds the full path of %s, and each file is named by its path from the root of the repository "
+                    "as git names it" % named(path)[:160])
+        if any(part in ("", ".", "..") for part in path.split("/")):
             return ("it holds %s, which is not a path from the root of the repository as git names it"
                     % json.dumps(path)[:160])
     return None
@@ -397,6 +399,35 @@ def _git(directory, *args):
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
+def _path_in_repository(path):
+    if "\0" in path:
+        return None
+    folder = os.path.dirname(os.path.join(os.getcwd(), path))
+    while not os.path.isdir(folder):
+        folder = os.path.dirname(folder)
+    top = _git(folder, "rev-parse", "--show-toplevel")
+    if not top:
+        return None
+    inside = os.path.relpath(os.path.realpath(path), os.path.realpath(top))
+    return None if inside.split(os.sep)[0] in (".", "..") else inside
+
+
+def _named(path):
+    return _path_in_repository(path) or os.path.basename(os.path.abspath(path))
+
+
+def _by_name(path, err):
+    return str(err).replace(path, _named(path))
+
+
+def _read_picture(folder, name):
+    path = os.path.join(folder, name)
+    try:
+        return pngio.read_png(path)
+    except pngio.PngError as err:
+        raise pngio.PngError(_by_name(path, err))
+
+
 def score_capture(folder):
     """The score of the capture in `folder`, as the dict written to score.json."""
     s = {"format": SCORE_FORMAT, "version": VERSION, "verdict": "unmeasured", "unmeasured": [],
@@ -407,17 +438,21 @@ def score_capture(folder):
          "exceptions": [], "notes": []}
     no = s["unmeasured"]
     try:
-        cap = _load_json(os.path.join(folder, "capture.json"), "the capture")
+        capture_file = os.path.join(folder, "capture.json")
+        try:
+            cap = _load_json(capture_file, "the capture")
+        except Unreadable as err:
+            raise Unreadable(_by_name(capture_file, err))
         if not isinstance(cap, dict) or cap.get("format") != CAPTURE_FORMAT:
-            raise Unreadable("%s is not a design capture (its \"format\" is not %s)"
-                             % (os.path.join(folder, "capture.json"), CAPTURE_FORMAT))
+            raise Unreadable("the capture %s is not a design capture (its \"format\" is not %s)"
+                             % (_named(capture_file), CAPTURE_FORMAT))
         if cap.get("version") != VERSION:
             raise Unreadable("the capture is version %r, and this score reads version %d"
                              % (cap.get("version"), VERSION))
         for key in ("platform", "build", "commit", "dirty", "capturedAt"):
             s[key] = cap.get(key)
         if cap.get("reads") is not None:
-            problem = reads_problem(cap["reads"])
+            problem = reads_problem(cap["reads"], _named)
             if problem:
                 raise Unreadable("the capture's \"reads\", the files the build's preview reads, cannot be used: %s"
                                  % problem)
@@ -426,15 +461,15 @@ def score_capture(folder):
         if not isinstance(design_file, str) or not design_file:
             raise Unreadable("the capture names no \"designFile\"")
         if not os.path.isabs(design_file):
-            design_file = os.path.normpath(os.path.join(folder, design_file))
+            design_file = os.path.abspath(os.path.join(folder, design_file))
         s["designFile"] = design_file
-        # The hash is of the file's bytes as committed, so the close gate can compare it with the
-        # design file GitHub holds at the scored commit.
-        raw, decisions, frames, exceptions, kind = read_design(design_file)
+        try:
+            raw, decisions, frames, exceptions, kind = read_design(design_file)
+        except Unreadable as err:
+            raise Unreadable(_by_name(design_file, err))
         s["kind"] = kind
         s["designSha256"] = hashlib.sha256(raw).hexdigest()
-        top = _git(os.path.dirname(design_file), "rev-parse", "--show-toplevel")
-        s["design"] = os.path.relpath(os.path.realpath(design_file), os.path.realpath(top)) if top else design_file
+        s["design"] = _path_in_repository(design_file) or design_file
         cframes = cap.get("frames")
         if not isinstance(cframes, list):
             raise Unreadable("the capture has no \"frames\" list")
@@ -633,8 +668,8 @@ def score_capture(folder):
                 if not isinstance(name, str) or not name:
                     raise Unreadable("frame %s names no %s" % (fid, key))
                 names.append(name)
-            dimg = pngio.read_png(os.path.join(folder, names[0]))
-            bimg = pngio.read_png(os.path.join(folder, names[1]))
+            dimg = _read_picture(folder, names[0])
+            bimg = _read_picture(folder, names[1])
         except (Unreadable, pngio.PngError) as err:
             no.append("frame %s: %s" % (fid, err))
             continue
@@ -654,10 +689,12 @@ def score_capture(folder):
             no.append("frame %s: its exceptions leave no pixel to compare" % fid)
             continue
         diff_name = "%s-diff.png" % fid
+        diff_file = os.path.join(folder, diff_name)
         try:
-            pngio.write_png(os.path.join(folder, diff_name), *diff)
+            pngio.write_png(diff_file, *diff)
         except (OSError, pngio.PngError) as err:
-            s["notes"].append("frame %s: the diff picture could not be written (%s)" % (fid, err))
+            why = (err.strerror or type(err).__name__) if isinstance(err, OSError) else _by_name(diff_file, err)
+            s["notes"].append("frame %s: the diff picture %s could not be written (%s)" % (fid, _named(diff_file), why))
             diff_name = None
         pf.update({"status": "measured", "compared": compared, "matched": matched,
                    "score": matched / compared, "diff": diff_name,
@@ -838,6 +875,11 @@ def post(score_path, repo, pr):
     if problems:
         print("design-score post: nothing posted: %s %s" % (score_path, "; ".join(problems)))
         return 2
+    try:
+        s = sg.posted_score(s)
+    except sg.Unpostable as err:
+        print("design-score post: nothing posted: %s" % err)
+        return 2
     gh = sg.GitHub()
     try:
         view = json.loads(gh.call(["pr", "view", str(pr), "--repo", repo, "--json",
@@ -856,16 +898,18 @@ def post(score_path, repo, pr):
                 % ((score.get("commit") or "no commit")[:7], head[:7], counts))
 
     notes = [elsewhere(s)]
-    body = sg.score_comment(s, render(s), notes[0])
-    # GitHub refuses a comment past its limit, and the list is the one part of a score that grows with
-    # the app. Without it the score still posts, and counts as a score with no list does.
-    if s.get("reads") and len(body.encode("utf-8", errors="replace")) > sg.COMMENT_MAX_BYTES:
-        left_out = ("The list of the %d files the build's preview reads is left out: with it this comment would be "
-                    "longer than GitHub takes, so this score counts only on the code it was measured on."
-                    % len(s["reads"]))
-        s = dict(s, reads=None)
-        notes = [elsewhere(s), left_out]
-        body = sg.score_comment(s, render(s), "\n\n".join(n for n in notes if n))
+    try:
+        body = sg.score_comment(s, render(s), notes[0])
+        if s.get("reads") and len(body.encode("utf-8", errors="replace")) > sg.COMMENT_MAX_BYTES:
+            left_out = ("The list of the %d files the build's preview reads is left out: with it this comment would be "
+                        "longer than GitHub takes, so this score counts only on the code it was measured on."
+                        % len(s["reads"]))
+            s = dict(s, reads=None)
+            notes = [elsewhere(s), left_out]
+            body = sg.score_comment(s, render(s), "\n\n".join(n for n in notes if n))
+    except sg.Unpostable as err:
+        print("design-score post: nothing posted: %s" % err)
+        return 2
     fd, body_file = tempfile.mkstemp(suffix=".md")
     with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
         fh.write(body)
@@ -920,7 +964,7 @@ def _main(argv):
             with open(os.path.join(folder, "score.json"), "w", encoding="utf-8", errors="replace") as fh:
                 json.dump(s, fh, indent=1)
         else:
-            s["unmeasured"].append("the capture folder %s is not there" % folder)
+            s["unmeasured"].append("the capture folder %s is not there" % _named(folder))
             s["verdict"] = "unmeasured"
         print("\n".join(render(s)))
         return EXIT[s["verdict"]]

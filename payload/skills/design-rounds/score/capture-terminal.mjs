@@ -36,7 +36,7 @@
 // finds it.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { LAUNCH_ARGS, designFrames, designTrouble, drawDesignFrame, findPlaywright, gitState, launchChrome, loadPlaywright, openDesign, runChecks, settle } from "./capture-web.mjs";
 
@@ -225,6 +225,14 @@ function notDrawn(trouble, screens) {
   return null;
 }
 
+export function nameInRepository(path, run = spawnSync) {
+  const top = run("git", ["-C", dirname(path), "rev-parse", "--show-toplevel"], { encoding: "utf8" });
+  const root = top.status === 0 ? String(top.stdout || "").trim() : "";
+  if (!root) return basename(path);
+  const inside = relative(realOrSame(root), realOrSame(path));
+  return !inside || inside.startsWith("..") || isAbsolute(inside) ? basename(path) : inside.split(sep).join("/");
+}
+
 /**
  * Draws every frame and writes the capture. `browser` is a Playwright browser (or a stand in with the
  * same few calls); deps.kit is mod-kit's band module and deps.gitState the build's commit.
@@ -232,6 +240,7 @@ function notDrawn(trouble, screens) {
 export async function capture(o, browser, frames, deps = {}) {
   const kit = deps.kit || (await loadKit());
   const modPath = resolve(o.mod);
+  const modName = nameInRepository(modPath);
   const screen = readModScreen(modPath);
   const declared = new Set(frames.map((f) => f.id));
   for (const id of Object.keys(screen.frames)) {
@@ -246,7 +255,7 @@ export async function capture(o, browser, frames, deps = {}) {
       const mf = screen.frames[f.id];
       let spec = null;
       if (!mf) {
-        row.builtError = `the mod's fixture ${modPath} draws no band for frame ${f.id}`;
+        row.builtError = `the mod's fixture ${modName} draws no band for frame ${f.id}`;
       } else {
         try { spec = bandSpec(mf.band, { clickable: mf.clickable }, kit); } catch (e) {
           row.builtError = `the mod's band could not be drawn in the shared terminal: ${e.message}`;
@@ -281,7 +290,7 @@ export async function capture(o, browser, frames, deps = {}) {
   const git = (deps.gitState || gitState)(resolve(o.repo || process.cwd()));
   const cap = {
     format: "design-capture", version: 1, platform: "terminal", designFile: d.design,
-    build: `${screen.mod}'s band, from ${modPath}, held to the mod by ${screen.provenBy}`, modScreen: modPath,
+    build: `${screen.mod}'s band, from ${modName}, held to the mod by ${screen.provenBy}`, modScreen: modPath,
     commit: git.commit, dirty: git.dirty, playwright: o.playwright || null,
     capturedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z"), frames: rows, notes: d.notes,
   };

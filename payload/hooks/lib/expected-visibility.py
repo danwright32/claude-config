@@ -35,7 +35,8 @@ no network in it. A copy found there is judged as the working tree's is, an empt
 
 Run as a command, for the notice, it prints four lines for the folder it is given: the state, the
 value, the origin state and the slug, each empty when it has nothing to say, and "norepo" alone
-outside a checkout. It always exits 0 once it has printed; any other exit is the reader failing.
+outside a checkout. Where git did not say which checkout this is the state is "unplaced", not
+"silent". It always exits 0 once it has printed; any other exit is the reader failing.
 """
 import os
 import re
@@ -191,7 +192,8 @@ def main(argv):
     if co is None:
         print("norepo")
         return 0
-    print("\n".join((co.state, co.value or "", co.origin_state, co.slug or "")))
+    state = "unplaced" if co.top is None else co.state
+    print("\n".join((state, co.value or "", co.origin_state, co.slug or "")))
     return 0
 
 

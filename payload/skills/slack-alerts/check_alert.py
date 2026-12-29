@@ -76,6 +76,13 @@ MORE_LINE = re.compile(r"^and \d[\d,]* more$")
 # of a list written on one line ("Maya Ortiz, Sam Whitfield and 5 more").
 HIDDEN = re.compile(r"\band (\d[\d,]*) more\b")
 LABELLED_LINE = re.compile(r"^\*[^*\n]{1,40}:\*")
+LIST_MARKS = (BULLET + " ", "- ")
+RUN_ON_WORDS = 8
+CLOSED_SENTENCE = re.compile(r"(?<![.!?\s])[.!?](?!\.|(?<=\b[Nn]o\.)\s+\S*\d)[^\w\s]*(?=$|\s+[^\w\s]*[A-Z0-9])")
+SHORT_FORM = re.compile(
+    r"(?:(?<![\w'" + chr(0x2019) + r"])[A-Za-z]|\b(?:Inc|Ltd|Co|Corp|Jr|Sr|Dr|Mr|Mrs|Ms|St|Ave|Blvd|vs|etc"
+    r"|[Aa]pprox|[Ee]xt|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec))$"
+)
 SENTENCE_END = re.compile(r"(?<=[.!?])[\"')]*\s+(?=[\"'(]*[A-Z0-9])")
 GENERIC_TITLE = re.compile(r"\b(?:alert|alerts|notification|notice|warning)$", re.I)
 RECOVERY_OPENING = re.compile(r"^Recovered: \S+(?: \S+){2,}")
@@ -148,6 +155,26 @@ def plain(text):
     text = ANY_LINK.sub("", text)
     text = ANY_MENTION.sub("", text)
     return re.sub(r"\s+", " ", text.replace("*", "").replace("`", "")).strip()
+
+
+def holds_sentence(line):
+    said = plain(line[2:])
+    if any(said[end.start()] != "." or not SHORT_FORM.search(said[:end.start()]) for end in CLOSED_SENTENCE.finditer(said)):
+        return True
+    unlinked = plain(LABELLED_LINK.sub("link", line[2:]))
+    runs = [[word for word in run.split() if any(letter.islower() for letter in word)]
+            for run in re.split(r"[,:]\s+", unlinked)]
+    return any(len(run) >= RUN_ON_WORDS for run in runs)
+
+
+def counted_wording(lead, body):
+    counted = [lead]
+    for line in body:
+        if line.startswith(LIST_MARKS):
+            counted.append(plain(line[2:]) if holds_sentence(line) else "")
+        elif not LINK_LINE.match(line) and not MORE_LINE.match(line):
+            counted.append(plain(line))
+    return " ".join(part for part in counted if part)
 
 
 class RecordError(ValueError):
@@ -295,13 +322,14 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
 
     body = lines[1:]
     links = [line for line in body if LINK_LINE.match(line)]
-    items = [line for line in body if line.startswith(BULLET + " ") or line.startswith("- ")]
+    items = [line for line in body if line.startswith(LIST_MARKS)]
     prose = [line for line in body if line not in links and line not in items and not MORE_LINE.match(line)]
     prose_plain = [plain(line) for line in prose]
 
-    wording = " ".join([lead] + [p for p in prose_plain if p])
+    wording = counted_wording(lead, body)
     if len(wording) > WORDING_LIMIT:
-        fail("wording-length", f"the wording is {len(wording)} characters; the limit is {WORDING_LIMIT} (list, code block and link not counted)")
+        fail("wording-length", f"the wording is {len(wording)} characters; the limit is {WORDING_LIMIT} "
+                               "(bullet sentences count; short list labels, code block and link do not)")
     under = " ".join(p for p in prose_plain if p).strip()
     sentences = len([s for s in SENTENCE_END.split(under) if s.strip()]) if under else 0
     if sentences > SENTENCES[kind]:
@@ -471,11 +499,8 @@ def main(argv=None):
     if failures:
         return 1
     lines = [line.strip() for line in FENCED.sub("\n", text).split("\n") if line.strip()]
-    body = [line for line in lines[1:] if not LINK_LINE.match(line) and not MORE_LINE.match(line)
-            and not line.startswith(BULLET + " ") and not line.startswith("- ")]
     lead = lines[0][LEADING_MENTIONS.match(lines[0]).end():] if LEADING_MENTIONS.match(lines[0]) else lines[0]
-    used = len(" ".join([plain(lead)] + [plain(line) for line in body]))
-    print(f"OK: wording {used} of {WORDING_LIMIT} characters")
+    print(f"OK: wording {len(counted_wording(plain(lead), lines[1:]))} of {WORDING_LIMIT} characters")
     return 0
 
 

@@ -55,6 +55,26 @@ test('a call another mod answers itself is refused before it acts when it carrie
   expect(w.reached).toEqual([])
 })
 
+const asksWithNoId: { name: string; register: Register } = {
+  name: 'manual-steps',
+  register: on => {
+    on('tool.call', async ($, e, next) => {
+      if (String(e.tool) !== 'mcp__manual-steps__steps') return next(e)
+      const refused = await $.secretGuard.screen({ tool: 'Bash', command: 'env' } as never)
+      return (refused ?? { result: 'Ran.' }) as never
+    })
+  },
+}
+
+test('a refusal with no card to draw keeps the settled sentence, since its row shows the words', { plugins: [kit, asksWithNoId] }, async ($, on) => {
+  world(on)
+  await start($)
+  const r = await $.tool.call(steps('pk_test_public', 'n1'))
+  expect(String((r as { text?: string }).text ?? (r as { deny?: string }).deny)).toBe(
+    'Blocked: this would print every environment variable. Check it without printing: test -n, its length, or gh auth status.',
+  )
+})
+
 test('a token shaped value is refused through the screen too, before the guard has read any source (#707)', { plugins: [kit, answerer] }, async ($, on) => {
   const w = world(on)
   const r = await $.tool.call(steps(GH_TOKEN, 'm3'))
