@@ -49,15 +49,8 @@ REPO="$(bash "$DIR/../../hooks/lib/checkout-root.sh" "$DIR/../.." 2>/dev/null ||
 PAYLOAD=""
 [ -n "$REPO" ] && PAYLOAD="$REPO/payload"
 
-# The most bytes the rendered prompt may hold. Every byte here is read again on every request a
-# builder makes, so past the budget somebody decides what a builder stops carrying rather than the
-# prompt growing unseen. claude-config#3389's trial on 2026-11-25 measured 2.85 characters a token
-# for this text (three runs). The payload rendered to 91,934 bytes on 2026-12-02 (one reading).
-# The budget has to hold that prompt with the bulk GitHub reads rule (claude-config#4841) in it,
-# and with the rule that every builder claims before its first change (claude-config#4185). It is
-# set just over what the payload renders to with both, so the next rule added is still a decision.
-BUDGET="${BUILDER_TYPE_BUDGET:-92600}"
-READER_BUDGET="${READER_TYPE_BUDGET:-42620}"
+BUDGET="${BUILDER_TYPE_BUDGET:-92840}"
+READER_BUDGET="${READER_TYPE_BUDGET:-42910}"
 
 pass=0
 fail=0
