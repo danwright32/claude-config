@@ -2357,7 +2357,13 @@ and nobody ran it, so edits made that day existed on one Mac only.
 is stuck" lines from, so the two cannot disagree. Once a stuck stretch has lasted past the threshold
 it is said once in the session, in status's own words and naming the clone, and when the stretch
 ends that session is told it is moving again. A count going up is the same stretch and is not said
-twice. A change watcher stuck on an older `claude-sync` because the newer one on disk is broken
+twice. A stuck receive ends only once a shared commit has been applied here, or this clone holds
+everything the shared repo has (#5746): while the newest commit's result cannot be read, is still to
+come or was canceled, the stretch stays open and says which. The session hears that receiving is
+moving again only when `claude-sync received-since` confirms it; a record that went away for any
+other reason is not said as an end, and the hook asks again at the next prompt. On 2026-12-25 a
+result that went from failed to unreadable was announced as receiving moving again while the clone
+was still a commit behind. A change watcher stuck on an older `claude-sync` because the newer one on disk is broken
 (#1569) is said at once rather than after the threshold, since no wait clears it, and its end is
 said too. So is a send refused by the secret scan, the work names scan or the home path check
 (`send-refused`, #2530, #3465): every later send meets the same content, so it never clears by
@@ -8646,9 +8652,11 @@ on. This decides when CI is skipped in a repository that calls it. No workflow c
 triggers and the reuse step are added to each repository by its own pull request (#5694, phase 2).
 Suite: `tools/test-ci-reuse-ahead-run.sh`.
 
-Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
-origin is a bare clone on disk, with gh and the merge line's script stand ins for the CI cases and
-one case through the real script; its H rows are the hold), `payload/hooks/test-pr-workflow-count.sh`
+Tests: five suites on `payload/hooks/lib/pr-opening-check-harness.sh` (#5941) run the command against
+fixture repositories whose origin is a bare clone on disk: `payload/hooks/test-pr-opening-check.sh`
+(records, and which suites are chosen), `-failing.sh` (failures, stopped and killed runs, the review),
+`-ci.sh` and `-ci-follow.sh` (a repository's own CI, with gh and the merge line's script stand ins and
+one case through the real script) and `-hold.sh` (the hold), `payload/hooks/test-pr-workflow-count.sh`
 (the count and the switch on, against a stand in for gh), `payload/hooks/test-merge-ahead-line-opening.sh`
 (`opening`, `declares-ahead` and `sweep --only opening`), the last two sections of
 `payload/hooks/test-review-before-pr-gate-order.sh`
@@ -13343,8 +13351,8 @@ limit, with room for one run's scatter, so a steady rise smaller than that room 
 until one change crosses the limit and fails a pull request that did little to cause it. The rows
 are every one the drafts suites print: the cost suites' cold row and every other case of their cost
 logs, suite-live included (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
-`bash payload/hooks/test-pr-opening-check.sh` would take on the personal MacBook, #4328, the costliest
-suite to judge since the lessons review suite was split, #5663) and the runners suite's two long lines rows
+`bash payload/hooks/test-pr-review-push.sh` would take on the personal MacBook, #4328, the costliest
+suite to judge since the opening check's suite was split, #5941) and the runners suite's two long lines rows
 (#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran
 `test-slack-drafts-only-gate-cost-sync-suite.sh` still hands on the cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
@@ -13412,7 +13420,7 @@ of it, and the line is fitted from those runs the way the cold row's was. A suit
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
 The budget row is judged by the same rule as the others, red past the general line of 0.800 of its
-yardstick. It has judged `test-pr-opening-check.sh` since #5663, whose split left the suite it judged
+yardstick. It has judged `test-pr-review-push.sh` since #5941, whose split left the suite it judged
 before too small to measure anything. It gets a fitted line of its own once nine runs of main have
 printed it (#5875). own-suite-folder, the dearest of the commands that
 each start `test-slack-drafts-only-gate.sh` or one cost suite, judged from the repository folder (where
@@ -24540,17 +24548,45 @@ tells you once rather than on every tick
 
 </td><td>
 
-absent means the shared repo's head is not red, which is the normal state and is said by saying
-nothing. It holds when the run of red verdicts started, how many there have been, and, once past its
-window, when that was first reported, so the alert is raised on the transition rather than on every
-automatic tick. The clock is on the CONDITION and not on the commit: keyed per commit it would reset
-on every push, and a push is exactly what keeps happening while somebody is fixing the red. Any
-readable verdict that is not red removes it, so the count measures the current state rather than
-growing for ever. Unlike `.ci-unreadable-since` it never expires into applying anyway: nobody can
-act on an unreadable verdict, and anybody can act on a red one, so the escape here is to tell a
-person rather than to lower the gate. Only the last field may be empty, because a blank middle
-column would be read as the one after it. A count that will not parse is reported as a record that
-could not be read, never as nothing
+absent means no red head has kept a shared commit from being applied here, which is the normal state
+and is said by saying nothing. Its first line holds when the run of red verdicts started, how many
+there have been, and, once past its window, when that was first reported, so the alert is raised on
+the transition rather than on every automatic tick. The clock is on the CONDITION and not on the
+commit: keyed per commit it would reset on every push, and a push is exactly what keeps happening
+while somebody is fixing the red. Its second line is what the last automatic pull read about the
+newest commit: `failed`, `unreadable`, `pending`, `canceled`, or `let-through` once the gate has
+cleared a commit to be applied. A record with no second line, as written before #5746, is `failed`.
+Only a failed verdict raises the count; the others leave the first line as it is and change what
+status and the notice say. An apply that took in a shared commit, or that leaves this clone holding
+everything the shared repo has, removes the record, and nothing else does. Unlike
+`.ci-unreadable-since` it never expires into applying anyway: nobody can act on an unreadable
+verdict, and anybody can act on a red one, so the escape here is to tell a person rather than to
+lower the gate. Only the last field of the first line may be empty, because a blank middle column
+would be read as the one after it. A count that will not parse is reported as a record that could
+not be read, never as nothing. Written as `.ci-red-since.new.<pid>` and moved into place
+
+</td></tr>
+<tr><td>
+
+`.shared-applied`
+
+</td><td>
+
+an apply that took in a shared commit this Mac had not applied, or that ended a stretch in
+`.ci-red-since` (#5746)
+
+</td><td>
+
+`claude-sync received-since`, which the per prompt notice asks before it says receiving is moving
+again
+
+</td><td>
+
+absent means no such apply has finished here since #5746. One line: when the last one finished, and
+the newest commit of the shared repo this clone held then. Only the time is compared, with the start
+of the stretch a session was told of. With no record, or a stretch whose start could not be read,
+the answer is yes only when this clone holds everything the shared repo has. Written as
+`.shared-applied.new.<pid>` and moved into place
 
 </td></tr>
 <tr><td>

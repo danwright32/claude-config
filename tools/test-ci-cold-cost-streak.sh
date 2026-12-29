@@ -572,8 +572,8 @@ n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
 # and the second check stays green on the other rows; with nine it is red, so it cannot stay warn
 # only for good. No row is on warn only now, so the tool is run from a folder whose reader puts
 # own-suite-folder back on it with no line of its own. The figures are the fixture's, not measured.
-pr_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-opening-check.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
-pr_yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-opening-check.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3")"; }
+pr_row(){ row "$1" "$2" "$(printf '2026-12-09T09:34:29.4688035Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review-push.sh: %s s of the 11 second budget (60 percent), 6.100 s of processor time (#4328)' "$3")"; }
+pr_yard_row(){ row "$1" "$2" "$(printf '2026-12-13T04:31:51.1413696Z           note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review-push.sh: %s s of the 11 second budget (50 percent), 5.100 s of processor time; yardstick 8 wall samples 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, 0.1000, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)' "$3")"; }
 # folder_row <case> <commit number> <reading>: own-suite-folder's reading of a limit of 36.0, so 25.2
 # is 0.700 of it and 39.6 is 1.100.
 folder_row(){ row "$1" "$2" "$(printf '2026-12-14T09:34:29.4688035Z           note: drafts gate costs on Linux, every case but suite-cold: own-suite-folder %s (2.10 s of processor time, unit 0.083 s, ceiling 36.0, samples %s; seconds per reading 2.100; yardstick per reading 0.0832 from 7; yardstick 7 samples 0.0832, 0.0840, 0.0851, 0.0839, 0.0845, 0.0836, 0.0848; yardstick least 0.0832, median 0.0840, greatest 0.0851) (#3170)' "$3" "$3")"; }
@@ -621,15 +621,15 @@ make_case folder-fitted "$(rep M 9)"
 readings folder-fitted 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do folder_row folder-fitted "$n" 39.6; done
 drifted "#4991 the real folder row at 1.100 of its limit on nine runs is green under its fitted line of $folder_line, judged beside the other rows and not on warn only" green "every one of the drafts gate's 2 cost rows was within its line*own-suite-folder 1.100 (line $folder_line)*suite-cold $HMID_S (line $cold_line)." folder-fitted
-pr_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-opening-check within 2>&1)"
+pr_line="$(python3 -B "$DIR/gate-cost-rows.py" line budget-test-pr-review-push within 2>&1)"
 make_case pr-under "$(rep M 9)"
 readings pr-under 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do pr_yard_row pr-under "$n" 5.500; done
-drifted "#4991 the real budget row under its line of $pr_line on nine runs is green, judged beside the other rows and not on warn only" green "every one of the drafts gate's 2 cost rows was within its line*: budget-test-pr-opening-check 0.500 (line $pr_line), suite-cold $HMID_S (line $cold_line)." pr-under
+drifted "#4991 the real budget row under its line of $pr_line on nine runs is green, judged beside the other rows and not on warn only" green "every one of the drafts gate's 2 cost rows was within its line*: budget-test-pr-review-push 0.500 (line $pr_line), suite-cold $HMID_S (line $cold_line)." pr-under
 make_case pr-past "$(rep M 9)"
 readings pr-past 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do pr_row pr-past "$n" 13.200; done
-drifted "#4991 the real budget row past its line on nine runs read without a yardstick is red, as any row past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-opening-check: the middle one of the last 9 runs with a reading took 1.200 of its limit, past its line of $pr_line*" pr-past
+drifted "#4991 the real budget row past its line on nine runs read without a yardstick is red, as any row past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-pr-review-push: the middle one of the last 9 runs with a reading took 1.200 of its limit, past its line of $pr_line*" pr-past
 check "#4991 and the step's log raises no warn only warning for it" "$(! grep -q "^${WARN_MARK}" "$TMPROOT/pr-past.err" && echo ok || echo "stderr: $(grep "warn only" "$TMPROOT/pr-past.err" | cut -c1-400)")"
 
 # A newer run hands the cold line on in both records: it is one reading, not two.
