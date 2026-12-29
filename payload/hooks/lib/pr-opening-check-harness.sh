@@ -166,7 +166,7 @@ YML
   rm -f "$W/review-rc" "$W/review-said" "$W/review-status" "$W/calls"
   export DIRECT_LOG="$W/$1-direct.log"; : > "$DIRECT_LOG"; : > "$DIRECT_LOG.pids"
 }
-main_moves(){   # $1 = a file, $2 = its content
+main_moves(){
   local other="$W/other.$RANDOM"
   git clone -q "$ORIGIN" "$other" 2>/dev/null
   mkdir -p "$other/$(dirname "$1")"

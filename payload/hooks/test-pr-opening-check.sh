@@ -535,6 +535,11 @@ if [ -f "$W/settings-seen" ]; then ok; else bad "the suite never ran, so the set
 check_eq "and its suites were started with none of the check's settings, the deadline included" "" "$(tr '\n' ' ' < "$W/settings-seen" 2>/dev/null)"
 if [ -f "$W/settings-direct" ]; then ok; else bad "the workflow's script never ran, so the settings it was started with were not measured"; fi
 check_eq "nor was the workflow's script" "" "$(tr '\n' ' ' < "$W/settings-direct" 2>/dev/null)"
+settings_lines="$(sed -n '/^WITHOUT_OWN_SETTINGS=()$/,/^for own_setting in /p' "$CHECK")"
+if [ "$(grep -c . <<< "$settings_lines")" = 2 ]; then ok; else bad "the two lines that gather the settings were not found in the check, so the rows below measure nothing"; fi
+settings_words(){ env -i PATH="$PATH" "$@" /bin/bash -c 'set -u; eval "$1"; printf "%s:" "${#WITHOUT_OWN_SETTINGS[@]}"; printf "[%s]" ${WITHOUT_OWN_SETTINGS[@]+"${WITHOUT_OWN_SETTINGS[@]}"}' _ "$settings_lines"; }
+check_eq "with none of its settings set, the check puts no word in front of a suite" "0:[]" "$(settings_words)"
+check_eq "and with one set, only that one is taken away" "2:[-u][PR_OPENING_CHECK_POLL_SECONDS]" "$(settings_words PR_OPENING_CHECK_POLL_SECONDS=1)"
 settings_read="$(grep -o 'PR_OPENING_CHECK_[A-Z_]*[A-Z]' "$CHECK" | LC_ALL=C sort -u)"
 settings_cleared="$(sed -n 's/^unset \(PR_OPENING_CHECK_.*\)$/\1/p' "$DIR/lib/pr-opening-check-harness.sh" | tr ' ' '\n' | LC_ALL=C sort -u)"
 if [ "$(grep -c . <<< "$settings_read")" -ge 15 ]; then ok; else bad "fewer than 15 settings were found in the check, so the row below compares nothing"; fi

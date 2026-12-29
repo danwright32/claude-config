@@ -173,7 +173,7 @@ wait(){
   builtin wait "$@"
 }
 EOS
-lose_run(){   # $1 = direct or runner, $2 = too, zero or nothing -> OUT, RC
+lose_run(){
   : > "$W/lose-exit.log"
   OUT="$(BASH_ENV="$W/lose-wait.sh" LOSE_EXIT_OF="$1" LOSE_EXIT_TOO="${2:-}" LOSE_EXIT_LOG="$W/lose-exit.log" bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
   if [ -s "$W/lose-exit.log" ]; then ok; else bad "the stand in for wait never took the $1 job's exit, so the rows after it measured an ordinary run: ${OUT:0:600}"; fi
@@ -439,7 +439,7 @@ check_eq "a group whose first process could not be looked at is not read as one 
 check_eq "and the verdict is still stopped without finishing" "5" "$VRC"
 
 echo "each group is looked at again just before it is killed, and one that changed since it was asked to end is left"
-led_group(){   # $1 = the file its first process's number is written to
+led_group(){
   ( perl -e 'setpgrp(0, 0); my $c = fork(); if (defined $c && $c == 0) { exec @ARGV or exit 127 } sleep 300' /bin/sleep 300 </dev/null >/dev/null 2>&1 & printf '%s\n' "$!" > "$1" ) </dev/null >/dev/null 2>&1
 }
 killed_count(){ grep -c -x -- "-KILL -- -$1" "$KILL_LOG" 2>/dev/null || true; }
@@ -479,7 +479,7 @@ exec "$KILL_NEXT" "$@"
 EOS
 chmod +x "$W/bin/kill-look"
 g_look(){ : > "$KILL_LOG"; VOUT="$(KILL_NEXT="$W/bin/kill-log" PR_OPENING_CHECK_KILL="$W/bin/kill-look" PR_OPENING_CHECK_SLEEP=true bash "$CHECK" verdict --dir "$REPO" --sha "$g_head" 2>&1)"; VRC=$?; }
-turn_group(){   # $1 = the file its first process's number is written to, $2 = the file its member waits for, $3 = the file the member's number is written to
+turn_group(){
   ( perl -e 'setpgrp(0, 0); my ($go, $mine) = (shift, shift); my $c = fork();
       if (defined $c && $c == 0) {
         if (open(my $f, ">", $mine)) { print $f "$$\n"; close $f }
