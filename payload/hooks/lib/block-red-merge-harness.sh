@@ -2,6 +2,9 @@
 
 BRM_LIB="${BASH_SOURCE[0]%/*}"; [ "$BRM_LIB" != "${BASH_SOURCE[0]}" ] || BRM_LIB=.; BRM_LIB="$(cd "${BRM_LIB:-/}" && pwd)"
 HOOK="$(cd "$BRM_LIB/.." && pwd)/block-red-merge.sh"
+for part in "$HOOK" "$BRM_LIB/merge-target.sh" "$BRM_LIB/merge-read.sh" "$BRM_LIB/merge-caller.sh" "$BRM_LIB/bounded-run.sh" "$BRM_LIB/whole-number.sh"; do
+  [ -f "$part" ] || { echo "FAIL: $part is missing, so the gate cannot judge a merge. Refusing to run."; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+done
 
 SLEEP_DIR="$(mktemp -d)"
 trap 'rm -rf "$SLEEP_DIR"' EXIT

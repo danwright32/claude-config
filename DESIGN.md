@@ -5555,7 +5555,8 @@ touch at receive time, plus a full run each night with a missed run alert. The c
   written by claude-sync, never the job, so a run that dies still leaves its outcome. Missed means no
   verdict (passed or failed) for two days, since a run the slot kept from starting verified nothing.
   It alerts by desktop notification and the session notice only when a run failed, could not finish
-  or was missed.
+  or was missed, when a suite took more than 500 seconds, or when how long the suites took could not
+  be read or kept (#5941).
 
 `claude-sync recheck` runs every suite under the nightly run's limit (#4514). It ran under the
 receive's `1800` seconds, which on the personal MacBook a whole run does not fit, while the give up

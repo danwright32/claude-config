@@ -21287,7 +21287,7 @@ do_install_autosync(){
   echo "Installed the process counter: launchd keeps it running, and every 20 seconds it counts the live copies of each command line and warns in the next session when one passes its threshold (hooks/lib/process_counter.py) or your processes pass half the limit. It stops nothing. Its files are in $(processes_dir)."
   # The nightly full run of the hook suite (claude-config#4432), on every Mac this installs on.
   writeplist "$NIGHTLY_SUITE_LABEL" "$(agent_arg "$NIGHTLY_SUITE_LABEL")" "$(agent_extra "$NIGHTLY_SUITE_LABEL")"
-  echo "Installed the nightly full run of the hook suite: at 3:30 each morning it runs every installed suite, since a receive runs only the ones what landed touches, and you are told only when one fails or the run cannot finish."
+  echo "Installed the nightly full run of the hook suite: at 3:30 each morning it runs every installed suite, since a receive runs only the ones what landed touches, and you are told only when one fails, the run cannot finish, one takes more than $NIGHTLY_SUITE_SLOW seconds, or how long they took could not be read or kept."
   # The nightly list of issues held only by a lapsed claim (claude-config#4598), on every Mac this installs on.
   writeplist "$LAPSED_CLAIMS_LABEL" "$(agent_arg "$LAPSED_CLAIMS_LABEL")" "$(agent_extra "$LAPSED_CLAIMS_LABEL")"
   echo "Installed the nightly list of lapsed claims: at 3:00 each morning it lists the open issues held only by another session's claim that lapsed in the last 7 days, for the morning report."
