@@ -11430,7 +11430,13 @@ due, and records only his own choice.
   handing back the exact input; an id that names no open question is refused with each question
   that waits in this repository and its call. Only a label Dan chose in the dialog is recorded:
   words he typed, an empty answer and a dialog that closed by itself record nothing, and the
-  question is still owed. His answer is written on the store's version and read back, then
+  question is still owed. The one exception is his standing answer (#5671 for a question on a
+  result, #5958 for the on return question of a job that was built): the recommend tool, and the
+  batch tool for each of its rows, records the answer recommended as the standing answer's, with
+  no dialog, where every condition of README "Standing answers" holds. A question he was asked
+  and left unanswered is never settled that way: one asked by itself holds `lastAsked`, and one
+  asked in a batch holds `askedInBatch` in the store, so a later session, which has none of the
+  batch state, still asks it. His answer is written on the store's version and read back, then
   logged as `owed-answered` with `chose` one of `patch`, `deeper`, `keep`, `bigger` or
   `look-again`, and since #4403 `asked` where nothing was built. "Start the deeper fix" and
   "Build the bigger version too" (until #4403 "Build the deeper fix" and "Build the bigger one
@@ -12884,7 +12890,9 @@ whose frames and fixture disagree.
   session's recommendation on it. `mcp__bigger-is-better__recommend`, for the main session only,
   takes `question`, `why`, `reply` and `recommend` in that order, keeps the answer recommended
   with its one line of why at the question's next wording number, and hands back the input that
-  asks him. It loads on demand, so every sentence naming it says to load it with ToolSearch.
+  asks him. Where his standing answer takes the answer recommended (#5671, #5958), it records
+  that answer, says so and hands back no input, and nothing is asked. It loads on demand, so
+  every sentence naming it says to load it with ToolSearch.
   The hook on AskUserQuestion refuses a question with no recommendation, and one whose newest
   typed entry has no reply, naming the tool, the answers and the question as it stands. The
   tool refuses a `why` or a `reply` the dialog would cut, saying how many characters its row

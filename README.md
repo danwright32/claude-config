@@ -14199,15 +14199,23 @@ asks only the rows left, and names the rows it settled even where it then fails 
 alert whose line says its messages go only to our own Slack is taken like any other job (point 1 of
 #5972). He is still asked where that version fails the test, where the line says a message goes
 anywhere else, whatever the job is for, where the offer was sent with `replaces` or took the place of
-a pick, where the line is missing, cannot be read or does not match the stored offer, where nothing
+a pick, where the line is missing, cannot be read or names another `kindOfWork` or `whatItIsFor` than
+the stored offer, where nothing
 was built (that answer is his pick of a version) or the guard could not tell whether anything was,
 where the session recommends looking for a bigger version of a job that had none, where he typed at
-the question or ticks the rows himself, where the question is a row of the batch the guard still keeps
-or the one it last ended (`owedBatch` and `owedBatchEnded` in its state: he may have been shown it
-there and left it unanswered, and no record on the row says whether he was) or a row still waiting
-its turn in a batch he ticks himself (the batch's `left`), and where the offer is
-gone, unreadable, answered or no longer the one the question was worded from. Each question
-left to him this way writes an `owed-standing-none` line with its reason to the guard's events file.
+the question, was asked it by itself and left it unanswered (its `lastAsked`), or ticks the rows
+himself, where the question is a row of the batch the guard still keeps
+or the one it last ended (`owedBatch` and `owedBatchEnded` in its state, which last one session) or
+a row still waiting its turn in a batch he ticks himself (the batch's `left`), and where the offer is
+gone, unreadable, answered or no longer the one the question was worded from. A later session holds
+none of that state, so a batch he typed at, left unanswered or let close by itself is also kept on
+each of its questions in the store (`askedInBatch`: when, in which session and batch, and `typed`
+where he typed), on the rows shown and on the rows still waiting, and the rows left waiting once he
+answered the first three of a batch he ticks himself get the same record. A question that holds it
+is asked in every later session. The record is written once the dialog's result is read, so a
+dialog whose hook was cut before that leaves none, and only the session's own state covers it. Each
+question left to him this way writes an `owed-standing-none` line with its reason to the guard's
+events file, but for the rows of a batch he ticks himself, which are never judged and write none.
 The weekly review counts these answers on a line of their own, "Questions after a sleep, on whether to
 build the bigger version too, decided by his standing answer", apart from questions on a result.
 
@@ -22842,7 +22850,9 @@ offer is said as a store that did not keep it. One that finds another offer wait
 never said as the offer stored: another session's offer written in that moment is said to have
 replaced it, with nothing of this send kept, and an offer that waited there before is said as a
 store that did not keep the write. Any other wording under that source is refused, and only a label
-Dan chose in the dialog is recorded. Two or more on return
+Dan chose in the dialog is recorded, with one exception: an answer his standing answer takes is
+recorded with no dialog, as the standing answer's and never as his, for a question on a result
+(#5671) and for an on return question of a job that was built (#5958, "Standing answers"). Two or more on return
 questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
 which asks them as tick boxes, up to three to a picker, one picker after another), and each is

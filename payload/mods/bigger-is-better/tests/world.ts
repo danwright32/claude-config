@@ -267,6 +267,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     registerFails?: boolean
     stateFails?: boolean
     stateUnread?: string[]
+    stateGone?: string[]
     stateLate?: { key: string; nth: number; until: Promise<void> }
     stateWritten?: { key: string; change: (value: unknown) => unknown }
     stateRefused?: string[]
@@ -369,6 +370,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   })
   on('state.get', async ($, e, next) => {
     if (ctl.stateUnread?.includes(e.key)) return { deny: 'the state could not be read' } as never
+    if (ctl.stateGone?.includes(e.key)) return { value: { value: undefined, version: 0 } } as never
     const late = ctl.stateLate
     if (late === undefined || late.key !== e.key) return next(e)
     late.nth -= 1

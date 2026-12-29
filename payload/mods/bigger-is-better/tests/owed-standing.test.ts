@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { BATCH_DESCRIPTION, OWED_SOURCE, RECOMMEND_DESCRIPTION } from '../hooks/owed.ts'
+import { BATCH_DESCRIPTION, OWED_SOURCE, RECOMMEND_DESCRIPTION, readOwed } from '../hooks/owed.ts'
 import { reviewLines, tally } from '../hooks/review.ts'
 import { NONE, TWO, withPath } from './fixtures.ts'
 import { APP, KIT_SCOPE_LIVE, T0, ask, batched, end, night, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -309,8 +309,9 @@ test('#5958: the batch tool settles every row his standing answer takes and asks
   const r = await batched($, { bigger: [], why: WHY })
   expect(r.deny).toBeUndefined()
   expect(said(r)).toContain(`Dan's standing answer of ${ON} chose for 3 questions, as you recommended, so he is not asked them.`)
-  expect(said(r)).toContain(`t1: ${STOP}, so the bigger version is not built.`)
-  expect(said(r)).toContain('List each under "Decided for you" in your reply, with the answer not taken.')
+  expect(said(r)).toContain(`t1: ${STOP}, with the answer not taken, ${TOO}, so the bigger version is not built.`)
+  expect(said(r)).toContain(`t3: ${STOP}, with the answer not taken, ${TOO}, so the bigger version is not built.`)
+  expect(said(r)).toContain('List each under "Decided for you" in your reply, with its answer not taken.')
   expect(said(r)).not.toContain('AskUserQuestion')
   for (const id of ['t1', 't2', 't3']) expect(kept(w, id).answer).toMatchObject({ chose: 'keep', recommended: 'keep', by: 'standing', on: ON })
   expect(answers(w).map(l => [l.owed, l.chose, l.by])).toEqual([
@@ -369,9 +370,9 @@ test('#5958: a batch refused for its why after it settled rows names the rows it
   const r = await batched($, { bigger: ['t2'], why: 'The cache\u200b already hides the wait.' })
   expect(r.deny).toContain('would not reach Dan as written')
   expect(r.deny).toContain(`Dan's standing answer of ${ON} chose for 2 questions, as you recommended, so he is not asked them.`)
-  expect(r.deny).toContain(`t1: ${STOP}, so the bigger version is not built.`)
-  expect(r.deny).toContain(`t3: ${STOP}, so the bigger version is not built.`)
-  expect(r.deny).toContain('List each under "Decided for you" in your reply, with the answer not taken.')
+  expect(r.deny).toContain(`t1: ${STOP}, with the answer not taken, ${TOO}, so the bigger version is not built.`)
+  expect(r.deny).toContain(`t3: ${STOP}, with the answer not taken, ${TOO}, so the bigger version is not built.`)
+  expect(r.deny).toContain('List each under "Decided for you" in your reply, with its answer not taken.')
   expect(r.deny).toContain('Of the 1 question left, none was asked.')
   expect(r.deny).not.toContain('Nothing was asked.')
   expect(kept(w, 't1').answer).toMatchObject({ chose: 'keep', by: 'standing' })
@@ -436,4 +437,123 @@ test('#5958: rows he chose to tick himself that wait past the first three are hi
   for (const id of ['t1', 't2', 't3', 't4', 't5']) expect(kept(w, id).answer).toBeUndefined()
   expect(decided(w)).toEqual([])
   expect(batchedBefore(w)).toEqual(['t1', 't2', 't3', 't4', 't5'])
+})
+
+const BATCH_STATE = ['owedBatch', 'owedBatchEnded']
+const row = (w: TW, id: string) => w.store[`owed:${id}`] as { askedInBatch?: { batch: string; typed?: true }; parts: { lastAsked?: unknown; recommend?: unknown } }
+const askedBefore = (w: TW, why: string) => none(w).filter(e => e.why === why).map(e => e.owed)
+
+test('#5958: a question he was asked by itself and left unanswered stays his, so a later batch call settles the other row and asks him that one', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const first = await recommend($, 't1', 'keep')
+  w.ctl.answer = undefined
+  await ask($, callIn(first))
+  expect(row(w, 't1').parts.lastAsked).toBeDefined()
+  expect(kept(w, 't1').parts.typed).toEqual([])
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: [], why: WHY })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(`Dan's standing answer of ${ON} chose for 1 question, as you recommended, so he is not asked it.`)
+  expect(said(r)).toContain('worded 1 question as one')
+  expect(kept(w, 't1').answer).toBeUndefined()
+  expect(kept(w, 't2').answer).toMatchObject({ chose: 'keep', by: 'standing' })
+  expect(decided(w)).toHaveLength(1)
+  expect(askedBefore(w, 'asked')).toEqual(['t1'])
+})
+
+test('#5958: a question he was shown by itself stays his where the session then recommends on it alone', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, TWO, { file: standing() })
+  const first = await recommend($, 't1', 'keep')
+  w.ctl.answer = undefined
+  await ask($, callIn(first))
+  const shown = row(w, 't1')
+  const { recommend: _given, ...parts } = shown.parts
+  w.store['owed:t1'] = { ...shown, parts }
+  w.tctl.standing = standing('versions')
+  const r = await recommend($, 't1', 'keep')
+  expect(r.deny).toBeUndefined()
+  expect(callIn(r).metadata).toEqual({ source: `${OWED_SOURCE}:t1` })
+  expect(said(r)).not.toContain('standing answer')
+  expect(kept(w).answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(askedBefore(w, 'asked')).toEqual(['t1'])
+})
+
+for (const [what, answer, typed] of [
+  ['typed at', 'which of these is the report page', true],
+  ['was shown and left unanswered', undefined, false],
+  ['was shown until its dialog closed by itself', 'afk', false],
+] as const) {
+  test(`#5958: the rows of a batch he ${what} are his in a later session too, which holds no record of that batch`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await night($, on, 3)
+    const first = await batched($, { bigger: [], why: WHY })
+    w.ctl.answer = answer
+    await ask($, callIn(first))
+    for (const id of ['t1', 't2', 't3']) {
+      expect(row(w, id).askedInBatch).toBeDefined()
+      expect(row(w, id).askedInBatch?.typed).toBe(typed ? true : undefined)
+      expect(kept(w, id).parts.typed).toEqual([])
+    }
+    w.ctl.stateGone = BATCH_STATE
+    w.tctl.standing = standing('versions')
+    const r = await batched($, { bigger: [], why: WHY }, 'b2')
+    expect(r.deny).toBeUndefined()
+    expect(said(r)).toContain('worded 3 questions as one')
+    expect(said(r)).not.toContain('standing answer')
+    for (const id of ['t1', 't2', 't3']) expect(kept(w, id).answer).toBeUndefined()
+    expect(decided(w)).toEqual([])
+    expect(askedBefore(w, 'asked-in-batch')).toEqual(['t1', 't2', 't3'])
+    expect(batchedBefore(w)).toEqual([])
+    const alone = await recommend($, 't2', 'keep')
+    expect(callIn(alone).metadata).toEqual({ source: `${OWED_SOURCE}:t2` })
+    expect(kept(w, 't2').answer).toBeUndefined()
+    expect(askedBefore(w, 'asked-in-batch')).toEqual(['t1', 't2', 't3', 't2'])
+  })
+}
+
+test('#5958: rows waiting past the first three of a batch he ticks himself are his in a later session too, once he answered the first three', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 5)
+  const first = await batched($, { bigger: [], why: WHY, choose: true })
+  w.ctl.answer = 'None of these: keep each as built (Recommended)'
+  const told = await ask($, callIn(first))
+  expect(said(told)).toContain('He still has 2 more questions to choose.')
+  for (const id of ['t1', 't2', 't3']) expect(kept(w, id).answer).toMatchObject({ chose: 'keep' })
+  for (const id of ['t4', 't5']) expect(row(w, id).askedInBatch).toBeDefined()
+  w.ctl.stateGone = BATCH_STATE
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: [], why: WHY }, 'b2')
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('worded 2 questions as one')
+  expect(said(r)).not.toContain('standing answer')
+  for (const id of ['t4', 't5']) expect(kept(w, id).answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(askedBefore(w, 'asked-in-batch')).toEqual(['t4', 't5'])
+})
+
+test('#5958: a stored question keeps its record of the batch he was asked it in when read, and one whose record does not read is no question', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 1)
+  const stored = w.store['owed:t1'] as Record<string, unknown>
+  const mark = { at: new Date(T0).toISOString(), session: 's1', batch: 'b1', typed: true }
+  expect(readOwed('t1', { ...stored, askedInBatch: mark })).toMatchObject({ owed: { askedInBatch: mark } })
+  expect(readOwed('t1', stored)).toMatchObject({ owed: { id: 't1' } })
+  expect((readOwed('t1', stored) as { owed: Record<string, unknown> }).owed.askedInBatch).toBeUndefined()
+  for (const bad of [{ ...mark, at: 'then' }, { ...mark, batch: '' }, { ...mark, typed: false }, 'yes'])
+    expect(readOwed('t1', { ...stored, askedInBatch: bad })).toEqual({ unread: 'it says Dan was asked it in a batch and its record of that does not read' })
+})
+
+test('#5958: where the store cannot keep that he was asked a batch, the failure is kept, and this session still holds those rows his', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const first = await batched($, { bigger: [], why: WHY })
+  w.ctl.answer = 'which of these is the report page'
+  w.ctl.setFails = true
+  await ask($, callIn(first))
+  w.ctl.setFails = false
+  for (const id of ['t1', 't2']) expect(row(w, id).askedInBatch).toBeUndefined()
+  expect(JSON.stringify(w.errors())).toContain('keep on t1 that Dan was asked it in batch')
+  expect(JSON.stringify(w.errors())).toContain('keep on t2 that Dan was asked it in batch')
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: [], why: WHY }, 'b2')
+  expect(said(r)).toContain('worded 2 questions as one')
+  for (const id of ['t1', 't2']) expect(kept(w, id).answer).toBeUndefined()
+  expect(batchedBefore(w)).toEqual(['t1', 't2'])
 })

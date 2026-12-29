@@ -570,6 +570,8 @@ in that repository. When he asks to settle one, call AskUserQuestion with
 back each question that waits. A deeper fix or on return question is asked once you have
 recommended an answer, so one still waiting on your recommendation comes with the call that gives
 it, and is asked with the input that call hands back; any other comes with the call that asks it.
+Where the call that gives your recommendation says his standing answer took the question, it
+hands back no input and nothing is asked (#5958, item 5 of "While Dan is away").
 
 ## While Dan is away
 
@@ -616,10 +618,12 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    of any kind that sends a message anywhere else is his. He is asked too where the offer was
    sent again in place of an earlier offer's pick, where that line is missing or cannot be read, where nothing was built
    or the guard could not tell, where you recommend looking for a bigger version of a job that
-   had none, where he typed at the question, where it is a row of the batch the guard still
-   keeps or last ended (he may have been shown it there and left it unanswered, or it still
-   waits its turn in a batch he ticks himself), where he ticks
-   the rows himself, and where the offer is gone, unreadable, answered or changed.
+   had none, where he typed at the question or was asked it by itself and left it unanswered,
+   where it is a row of the batch the guard still keeps or last ended (he may have been shown
+   it there and left it unanswered, or it still waits its turn in a batch he ticks himself),
+   where it is a row of a batch he typed at or left unanswered in an earlier session (the
+   guard keeps that on the question itself), where he ticks the rows himself, and where the
+   offer is gone, unreadable, answered or changed.
 
 ## The result
 
