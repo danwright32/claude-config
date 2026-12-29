@@ -229,7 +229,7 @@ ROW_LINES = {
 # make more than one window, which RUNS runs do not. No row is on it now.
 YARDSTICK = "yardstick"
 WARN_ONLY = {}
-RETIRED = ("budget-test-pr-review",)
+RETIRED = ("budget-test-pr-review", "budget-test-pr-opening-check")
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",
            "yardstick greatest", "step clock", "cache never filled")
