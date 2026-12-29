@@ -6133,10 +6133,15 @@ flag's value that the reader leaves as typed is read where a gate judges that on
 interval of digits in a dollar quote at `check-gh-watch-interval.sh` (`--interval $'30'`) and
 a `state=closed` field in one at `design-score-gate.py` (`-f $'state=closed'`), each by asking
 the reader what the word was typed as (`dollar_words`), the interval by the flag it stands
-behind, since another word can be cut the same (`--interval $'3' -R $3`). Only that value is
-read so: a close
-reason the reader leaves as typed (`-f $'state_reason=not_planned'`) stays unread, and the
-close it stands on is judged, as on main.
+behind, since another word can be cut the same (`--interval $'3' -R $3`). What
+`design-score-gate.py` reads so can only find a close or stop one being excused (#5319): a
+field, a method (`-X $'DELETE'`), and a reason that differs from the one written apart. A close
+reason the reader leaves as typed (`-f $'state_reason=not_planned'`) still excuses nothing, and
+the close it stands on is judged, as on main. The same holds for a short flag written against
+its value or behind another in one word (`-fstate=closed`, `-XDELETE`, `-Racme/widgets`,
+`-rcompleted`, `-iq -h`): the gate reads the words as cut and as gh reads them, takes a close
+from either, and lets a command through as help or as abandoning the design only where both
+readings say so.
 `check-add-scope.sh`'s text test takes a
 `git` or an `add` quoted whole or with a backslash in front (`"git" add -A` and `\git add -A`,
 which passed it). The shared library's two questions about a commit read the same way
@@ -7929,8 +7934,11 @@ and a file whose presence is the stop (B2 to B4 hold the budget setting, the reg
 the missing library), so no row there waits on the clock, and where the 100
 seconds went on 2026-12-08 is not measured. The stop by the clock itself is held by
 `test-gate-budget.sh`, which drives the library with a stand in for a gate: once with the shell's
-clock set past the stop before the run starts, and once across two real seconds, the one case
-that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
+clock set past the stop before the run starts, once across two real seconds, and twice across
+three, with the run's start slowed by a second and with a date that answers a second late
+(#5819: the stop is counted from one reading of the date and the shell's seconds, taken
+together, so neither brings it forward). Those three are the cases that wait on time. That
+suite also holds that nothing the stopped run was waiting on outlives
 it, and that what it started under `nohup` does. And it holds that a gate killed outright, which
 can end nothing itself, has its run ended the same way by its timer, which looks for the gate
 four times a second while it waits for the stop and then ends itself (#4359). The suites reach
@@ -8644,9 +8652,11 @@ on. This decides when CI is skipped in a repository that calls it. No workflow c
 triggers and the reuse step are added to each repository by its own pull request (#5694, phase 2).
 Suite: `tools/test-ci-reuse-ahead-run.sh`.
 
-Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
-origin is a bare clone on disk, with gh and the merge line's script stand ins for the CI cases and
-one case through the real script; its H rows are the hold), `payload/hooks/test-pr-workflow-count.sh`
+Tests: five suites on `payload/hooks/lib/pr-opening-check-harness.sh` (#5941) run the command against
+fixture repositories whose origin is a bare clone on disk: `payload/hooks/test-pr-opening-check.sh`
+(records, and which suites are chosen), `-failing.sh` (failures, stopped and killed runs, the review),
+`-ci.sh` and `-ci-follow.sh` (a repository's own CI, with gh and the merge line's script stand ins and
+one case through the real script) and `-hold.sh` (the hold), `payload/hooks/test-pr-workflow-count.sh`
 (the count and the switch on, against a stand in for gh), `payload/hooks/test-merge-ahead-line-opening.sh`
 (`opening`, `declares-ahead` and `sweep --only opening`), the last two sections of
 `payload/hooks/test-review-before-pr-gate-order.sh`
@@ -13341,8 +13351,8 @@ limit, with room for one run's scatter, so a steady rise smaller than that room 
 until one change crosses the limit and fails a pull request that did little to cause it. The rows
 are every one the drafts suites print: the cost suites' cold row and every other case of their cost
 logs, suite-live included (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
-`bash payload/hooks/test-pr-opening-check.sh` would take on the personal MacBook, #4328, the costliest
-suite to judge since the lessons review suite was split, #5663) and the runners suite's two long lines rows
+`bash payload/hooks/test-pr-review-push.sh` would take on the personal MacBook, #4328, the costliest
+suite to judge since the opening check's suite was split, #5941) and the runners suite's two long lines rows
 (#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran
 `test-slack-drafts-only-gate-cost-sync-suite.sh` still hands on the cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
@@ -13410,7 +13420,7 @@ of it, and the line is fitted from those runs the way the cold row's was. A suit
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
 The budget row is judged by the same rule as the others, red past the general line of 0.800 of its
-yardstick. It has judged `test-pr-opening-check.sh` since #5663, whose split left the suite it judged
+yardstick. It has judged `test-pr-review-push.sh` since #5941, whose split left the suite it judged
 before too small to measure anything. It gets a fitted line of its own once nine runs of main have
 printed it (#5875). own-suite-folder, the dearest of the commands that
 each start `test-slack-drafts-only-gate.sh` or one cost suite, judged from the repository folder (where
@@ -17637,7 +17647,12 @@ titled "Match the settled design" is still one with no mark at all.
 2026-10-21, #1424). The gate lets through `gh issue close <n> --reason "not planned"`,
 `--reason duplicate`, `--duplicate-of <m>` and a REST close sending `state_reason=not_planned` or
 `state_reason=duplicate` on a Match issue below 100%, all judged by one predicate,
-`score_github.abandons`. Any other reason, another case (gh takes `--reason Duplicate` but closes
+`score_github.abandons`. Only a reason written apart from its flag excuses a close
+(`-f state_reason=not_planned`, `-r duplicate`, or a long flag's own `--reason=duplicate`), and
+only when no other reading of the command contradicts it: one written only against a short flag
+(`-fstate_reason=not_planned`) or only in a dollar quote excuses nothing, and one written so that
+differs from the reason written apart stops the excuse (#5319). Any other reason, another case
+(gh takes `--reason Duplicate` but closes
 as completed), two different reasons, an empty `--duplicate-of`, or a reason it cannot read (an
 `--input` file) is judged as a completed close; a GraphQL `closeIssue` is still refused, whatever
 its reason, since which issue it closes is not read. A milestone has no close reason, so a design
@@ -19335,19 +19350,22 @@ says more than the computer's name.
 An account switch also closes every open session's entry, and Claude Code opens the next one only at
 that session's next message. In that gap the mod runs `/remote-control` with the session's name,
 which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
-(#5821), and leaves the name on this Mac as it was. It does this only for a session that was
-connected before the switch and has a name, and never during a turn, when the command would wait and
-find the session connected, or while a dialog is open, when it would queue behind it. It waits until
-the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude Code goes on
-treating the session as connected for a while, and a `/remote-control` that comes too soon opens a
-menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to 10 seconds
-after the drop opened it, and the 6 sent that day 12 to 27 seconds after one connected.
-A session whose entry two looks in a row found gone before the
-account changed was disconnected by hand, so it is left that way. mod-kit cancels a mod's
-`/remote-control` that reaches a connected session. A try fails when the command is refused, when no
-entry is open 15 seconds after it answers, or when it has not answered in 3 minutes. It is tried
-again a minute later and once more 5 minutes after that; when the third try fails too, one line says
-so. An entry Claude Code opens itself in the meantime is named as above.
+(#5821), and leaves the name on this Mac as it was. It does the same for a connection lost with no
+switch, as four sessions' were at their first message after the switch of 2026-12-29. It does this
+only for a session that was connected and has a name, and never during a turn, when the command
+would wait and find the session connected, or while a dialog is open, when it would queue behind it.
+It waits until the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude
+Code goes on treating the session as connected for a while, and a `/remote-control` that comes too
+soon opens a menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to
+10 seconds after the drop opened it, and the 6 sent that day 12 to 27 seconds after one connected. A
+session disconnected by hand is left that way until it is connected again. That is one where Claude
+Code wrote "Remote Control disconnected.", the line it writes for "Disconnect this session" in the
+`/remote-control` menu. mod-kit cancels a mod's `/remote-control` that reaches a connected session.
+A try fails when the command is refused, when no entry is open 15 seconds after it answers, when it
+has not answered in 3 minutes, or when the connection it opened is lost within 5 minutes; one lost
+later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;
+when the third try fails too, one line says so. An entry Claude Code opens itself in the meantime is
+named as above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
@@ -22625,7 +22643,13 @@ that write is then tried once more, and only a
 second refusal reaches the session, saying how full the store is and which of six things
 happened (records are still moving out, another session holds the turn and since when, the
 archive file could not be written so the finished records stay, records moved out and it is
-still full, nothing in it is finished, or the clearing out failed). A clearing out that stopped
+still full, nothing in it is finished, or the clearing out failed). A clearing out writes a
+`sweep-began` line as it starts, and its `swept` line, written once it ends, carries the same
+`began`, so one that never ended is a `sweep-began` with no `swept` beside it. It saves the
+sessions it saw closed before it moves any record, so a clearing out cut off or overtaken while
+it moves them leaves that list to the next one (#5716). Where the store has no room for the list,
+records leave one set at a time until it fits, and a `swept` line whose clearing out never saved it
+says why (`listsNotSaved`). A clearing out that stopped
 early says why in its `swept` line (`cutShortBy`), and only one that ran out of the time a tool
 call has carries on after the call. The
 `swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the
@@ -22639,10 +22663,14 @@ the store is past 80% of its limit after a clearing out. A session resumed after
 archived is told no offer is stored and asks Dan again; no hold is released by a record leaving.
 The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves every file, and a value that
-is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
-`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused),
-moved aside whole into `rotated/` at a session start once it is over 4 MiB; `errors.jsonl`,
-written by a call of its own; and `archive.jsonl`, one line a record moved out of the store,
+is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated, since the
+review, a pairing's count of picks and an answer recorded late each read it whole (it is not
+small: 5.5 MB on 2026-12-21);
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused)
+and `errors.jsonl`, written by a call of its own, each
+moved aside whole into `rotated/` at a session start once it is over 4 MiB (the errors since
+#5606), where the review and the weekly line go on counting them; and `archive.jsonl`, one line
+a record moved out of the store,
 whose lines are dropped once they are a year old, but for the line of a pass that ended, which is
 kept for good because it is what stops a branch getting a fresh pass if the guard seeds its store
 again (Dan, 2026-12-21). The search for those lines reads the archive file and the copy a pruning

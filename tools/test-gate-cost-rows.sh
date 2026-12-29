@@ -224,13 +224,13 @@ has "verdicts counts only the records it could judge" "$(printf 'one-lesson\t1\t
 
 check "the tool imports only os, re, statistics and sys" "$([ "$imports" = "os re statistics sys" ] && echo ok || echo "it imports: $imports")"
 
-BUDGET_NOTE='          note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-opening-check.sh: 6.710 s of the 11 second budget (61 percent), 6.800 s of processor time (#4328)'
+BUDGET_NOTE='          note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review-push.sh: 6.710 s of the 11 second budget (61 percent), 6.800 s of processor time (#4328)'
 LONG_NOTE='          note: long lines (#4427): sh_binds_outside 0.423 s against 0.402 s cutting and asking, limit 0.513 s; sh_binds 0.339 s against 0.329 s searching, limit 0.362 s'
 LONG_OLD='          note: long lines (#4427): sh_binds_outside 0.423 s against 0.402 s cutting and asking; sh_binds 0.339 s against 0.329 s searching'
 printf '%s\n%s\n' "$BUDGET_NOTE" "$LONG_NOTE" > "$WORK/other-suites.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/other-suites.txt" 2>&1)"; rc=$?
 check "#4370 rows reads the budget note and the long lines note" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
-has "#4370 the budget note is a row held to the budget it names" "$(printf 'other-suites.txt\tbudget-test-pr-opening-check\t11\t6.710\t6.710\t')" "$out"
+has "#4370 the budget note is a row held to the budget it names" "$(printf 'other-suites.txt\tbudget-test-pr-review-push\t11\t6.710\t6.710\t')" "$out"
 has "#4370 the long lines note gives the row of its first shortcut" "$(printf 'other-suites.txt\tlong-lines-outside\t0.513\t0.423\t0.423\t')" "$out"
 has "#4370 and of its second" "$(printf 'other-suites.txt\tlong-lines-binds\t0.362\t0.339\t0.339\t')" "$out"
 # Since #5428 the runners suite prints the outside figures to four places, as a cut of 0.013 s
@@ -245,43 +245,43 @@ has "#5428 an outside row printed to four places is read to four places" "$(prin
 # share of the budget the same work would take there. The fixture's figures are made up, not
 # measured, so the share is 0.500: 13.2 s over a median of 0.24 s is 55.0 units, and 11 s over 0.1
 # s is 110.0.
-YARD_NOTE='          note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-opening-check.sh: 13.200 s of the 11 second budget (120 percent), 9.000 s of processor time; yardstick 8 wall samples 0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)'
+YARD_NOTE='          note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review-push.sh: 13.200 s of the 11 second budget (120 percent), 9.000 s of processor time; yardstick 8 wall samples 0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500, at 0.1000 s a sample on the personal MacBook, so 50 percent of the budget there (#4328)'
 printf '%s\n' "$YARD_NOTE" > "$WORK/yard-note.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/yard-note.txt" 2>&1)"; rc=$?
-has "#4991 a budget note with a yardstick is a row of units of the median sample, held to the budget in the MacBook's samples" "$(printf 'yard-note.txt\tbudget-test-pr-opening-check\t110.000\t55.000\t55.000\t')" "$out"
+has "#4991 a budget note with a yardstick is a row of units of the median sample, held to the budget in the MacBook's samples" "$(printf 'yard-note.txt\tbudget-test-pr-review-push\t110.000\t55.000\t55.000\t')" "$out"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-note.txt" 2>&1)"; rc=$?
-check "#4991 its share is the judgement's units over the budget's, 55.0 of 110.0, marked as read against a yardstick" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-opening-check\t0.500\twithin\tyardstick')" ] && echo ok || echo "exit $rc: $out")"
+check "#4991 its share is the judgement's units over the budget's, 55.0 of 110.0, marked as read against a yardstick" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-review-push\t0.500\twithin\tyardstick')" ] && echo ok || echo "exit $rc: $out")"
 # The same work on a runner twice as slow: twice the seconds and every sample twice as long.
 YARD_SLOW="${YARD_NOTE/13.200 s/26.400 s}"
 YARD_SLOW="${YARD_SLOW/0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/0.4600, 0.4800, 0.5000, 0.4800, 0.5200, 0.4800, 0.4600, 0.5000}"
 printf '%s\n' "$YARD_SLOW" > "$WORK/yard-slow.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-slow.txt" 2>&1)"; rc=$?
-check "#4991 the same judgement on a runner twice as slow has the same share, so runner speed alone moves no verdict" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-opening-check\t0.500\twithin\tyardstick')" ] && echo ok || echo "exit $rc: $out")"
+check "#4991 the same judgement on a runner twice as slow has the same share, so runner speed alone moves no verdict" "$([ "$rc" = 0 ] && [ "$out" = "$(printf 'budget-test-pr-review-push\t0.500\twithin\tyardstick')" ] && echo ok || echo "exit $rc: $out")"
 # Twice the seconds on the same runner is twice the share: the yardstick cancels speed, not cost.
 printf '%s\n' "${YARD_NOTE/13.200 s/26.400 s}" > "$WORK/yard-dear.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-dear.txt" 2>&1)"
-check "#4991 a judgement twice as dear on the same runner has twice the share" "$([ "$out" = "$(printf 'budget-test-pr-opening-check\t1.000\twithin\tyardstick')" ] && echo ok || echo "$out")"
+check "#4991 a judgement twice as dear on the same runner has twice the share" "$([ "$out" = "$(printf 'budget-test-pr-review-push\t1.000\twithin\tyardstick')" ] && echo ok || echo "$out")"
 # A yardstick that cannot place a limit gives no share, never one of zero or of the raw seconds, and
 # shares exits 4 naming it, so the walk over main's runs says the reader failed on that run rather
 # than reading it as a run with one row fewer. The two notes below are what the scripts suite
 # prints when its samples' median took no time and when it timed none.
 printf '%s\n' "${YARD_NOTE/yardstick 8 wall samples/yardstick 7 wall samples}" > "$WORK/yard-count.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-count.txt" 2>&1)"; rc=$?
-check "#4991 a note whose sample count is not the samples it lists gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-opening-check"$'\t'* ]] && [[ "$out" == *"budget-test-pr-opening-check"*"says 7 yardstick samples and lists 8"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4991 a note whose sample count is not the samples it lists gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-review-push"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review-push"*"says 7 yardstick samples and lists 8"* ]] && echo ok || echo "exit $rc: $out")"
 YARD_ZERO="${YARD_NOTE/0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000}"
 printf '%s\n' "${YARD_ZERO/so 50 percent/so no percent}" > "$WORK/yard-zero.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-zero.txt" 2>&1)"; rc=$?
-check "#4991 a note whose median sample took no time, as the suite prints it, gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-opening-check"$'\t'* ]] && [[ "$out" == *"budget-test-pr-opening-check"*"no time"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4991 a note whose median sample took no time, as the suite prints it, gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-review-push"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review-push"*"no time"* ]] && echo ok || echo "exit $rc: $out")"
 YARD_NONE="${YARD_NOTE/yardstick 8 wall samples 0.2300, 0.2400, 0.2500, 0.2400, 0.2600, 0.2400, 0.2300, 0.2500/yardstick 0 wall samples none}"
 printf '%s\n' "${YARD_NONE/so 50 percent/so no percent}" > "$WORK/yard-none.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-none.txt" 2>&1)"; rc=$?
-check "#4991 a note that timed no yardstick sample, as the suite prints it, gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-opening-check"$'\t'* ]] && [[ "$out" == *"budget-test-pr-opening-check"*"no time"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4991 a note that timed no yardstick sample, as the suite prints it, gives no share, says why and exits 4" "$([ "$rc" = 4 ] && [[ "$out" != *"budget-test-pr-review-push"$'\t'* ]] && [[ "$out" == *"budget-test-pr-review-push"*"no time"* ]] && echo ok || echo "exit $rc: $out")"
 # A budget note the reader cannot read at all fails the same way and is still handed on whole, so
 # it never vanishes from a run.
 YARD_ODD="${YARD_NOTE/so 50 percent/so most of the budget}"
 printf '%s\n' "$YARD_ODD" > "$WORK/yard-odd.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/yard-odd.txt" 2>&1)"; rc=$?
-check "#4991 a budget note the reader cannot read gives no share, names the note and exits 4" "$([ "$rc" = 4 ] && [[ "$out" == *"budget-test-pr-opening-check"*"cannot be read"* ]] && [[ "$out" != *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4991 a budget note the reader cannot read gives no share, names the note and exits 4" "$([ "$rc" = 4 ] && [[ "$out" == *"budget-test-pr-review-push"*"cannot be read"* ]] && [[ "$out" != *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
 out="$(python3 -B "$TOOL" keep "$WORK/yard-odd.txt" 2>&1)"; rc=$?
 check "#4991 keep hands on a budget note it cannot read, whole, for the walk to fail on" "$([ "$rc" = 0 ] && [ "$out" = "$YARD_ODD" ] && echo ok || echo "exit $rc: $out")"
 out="$(python3 -B "$TOOL" keep "$WORK/yard-note.txt" 2>&1)"
@@ -332,8 +332,8 @@ out="$(python3 -B "$TOOL" shares "$WORK/run.txt" 2>&1)"; rc=$?
 check "#4370 shares exits 0 on a run holding cost rows" "$([ "$rc" = 0 ] && echo ok || echo "exit $rc: $out")"
 has "#4370 a row's share is its FIRST reading over its limit: 31.4 of 36.0" "$(printf 'one-lesson\t0.872\twithin')" "$out"
 has "#4370 the cold row's share is its reading over its limit: 60.4 of 77.0" "$(printf 'suite-cold\t0.784\twithin')" "$out"
-has "#4370 the budget row's share is its seconds over the budget: 6.710 of 11" "$(printf 'budget-test-pr-opening-check\t0.610\twithin')" "$out"
-check "#4991 a budget note from before the yardstick carries no mark, so it is never counted as read against one" "$(grep -q "$(printf '^budget-test-pr-opening-check\t0.610\twithin$')" <<< "$out" && echo ok || echo "$out")"
+has "#4370 the budget row's share is its seconds over the budget: 6.710 of 11" "$(printf 'budget-test-pr-review-push\t0.610\twithin')" "$out"
+check "#4991 a budget note from before the yardstick carries no mark, so it is never counted as read against one" "$(grep -q "$(printf '^budget-test-pr-review-push\t0.610\twithin$')" <<< "$out" && echo ok || echo "$out")"
 has "#4370 a control's share is read too, held past its limit" "$(printf 'slow-reader\t1.974\tpast')" "$out"
 has "#4370 a row whose cache was never filled has no share, its reading being of another case, and says so rather than being left out" "$(printf 'suite-warm\tunfilled\twithin')" "$out"
 check "#4370 a row that prints no limit has no share" "$([[ "$out" != *long-lines* ]] && echo ok || echo "$out")"
@@ -353,7 +353,7 @@ out="$(python3 -B "$TOOL" shares "$WORK/bare.log" 2>&1)"; rc=$?
 check "#4370 shares exits 1 on a run holding no cost line" "$([ "$rc" = 1 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
 { printf 'cost measured (#2918): %s\n' "$GOOD"; printf '%s\n%s\n' "$BUDGET_NOTE" "$LONG_NOTE"; } > "$WORK/marked.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/marked.txt" 2>&1)"
-check "#4370 a run whose log shows the drafts cost suites' cost lines still gives the budget row and both long lines rows" "$([[ "$out" == *"budget-test-pr-opening-check"$'\t'* ]] && [[ "$out" == *"long-lines-outside"$'\t'* ]] && [[ "$out" == *"long-lines-binds"$'\t'* ]] && echo ok || echo "$out")"
+check "#4370 a run whose log shows the drafts cost suites' cost lines still gives the budget row and both long lines rows" "$([[ "$out" == *"budget-test-pr-review-push"$'\t'* ]] && [[ "$out" == *"long-lines-outside"$'\t'* ]] && [[ "$out" == *"long-lines-binds"$'\t'* ]] && echo ok || echo "$out")"
 
 # THE ONE RULE (#4370, #4619): over the newest runs that have a reading of a row, the middle share
 # of RUNS of them against that row's line. A row held within its limit is red past its line, a
@@ -543,19 +543,19 @@ warn_tsv folder-past own-suite-folder - 0.900 0.900 0.900 0.900 1.329 1.500 1.50
 out="$(python3 -B "$TOOL" judge "$WORK/folder-past.tsv" 2>&1)"; rc=$?
 check "#4991 a middle of nine own-suite-folder shares at 1.329, past its line, is red and judge exits 1" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"own-suite-folder"$'\t'*"took 1.329 of its limit, past its line of 1.328"* ]] && echo ok || echo "exit $rc: $out")"
 
-check "#5663 the budget row has no line of its own yet and is held to the general 0.800" "$([ "$(line_of budget-test-pr-opening-check within)" = 0.800 ] && echo ok || echo "it said $(line_of budget-test-pr-opening-check within)")"
-warn_tsv budget-past budget-test-pr-opening-check yardstick 0.300 0.300 0.300 0.300 0.801 0.900 0.900 0.900 0.900
+check "#5663 the budget row has no line of its own yet and is held to the general 0.800" "$([ "$(line_of budget-test-pr-review-push within)" = 0.800 ] && echo ok || echo "it said $(line_of budget-test-pr-review-push within)")"
+warn_tsv budget-past budget-test-pr-review-push yardstick 0.300 0.300 0.300 0.300 0.801 0.900 0.900 0.900 0.900
 out="$(python3 -B "$TOOL" judge "$WORK/budget-past.tsv" 2>&1)"; rc=$?
-check "#4991 a middle of nine budget shares at 0.801, past its line, is red and judge exits 1" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-opening-check"$'\t'*"took 0.801 of its limit, past its line of 0.800"* ]] && echo ok || echo "exit $rc: $out")"
-warn_tsv budget-at budget-test-pr-opening-check yardstick 0.300 0.300 0.300 0.300 0.800 0.900 0.900 0.900 0.900
+check "#4991 a middle of nine budget shares at 0.801, past its line, is red and judge exits 1" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-review-push"$'\t'*"took 0.801 of its limit, past its line of 0.800"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv budget-at budget-test-pr-review-push yardstick 0.300 0.300 0.300 0.300 0.800 0.900 0.900 0.900 0.900
 out="$(python3 -B "$TOOL" judge "$WORK/budget-at.tsv" 2>&1)"; rc=$?
-check "#4991 a middle of 0.800, at its line, is green and judge exits 0" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"budget-test-pr-opening-check"$'\t'*"took 0.800 of its limit, at or under its line of 0.800"* ]] && echo ok || echo "exit $rc: $out")"
-warn_tsv budget-old budget-test-pr-opening-check - 0.900 0.900 0.900 0.900 0.900 0.900 0.900 0.900 0.900
+check "#4991 a middle of 0.800, at its line, is green and judge exits 0" "$([ "$rc" = 0 ] && [[ "$out" == "green"$'\t'"budget-test-pr-review-push"$'\t'*"took 0.800 of its limit, at or under its line of 0.800"* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv budget-old budget-test-pr-review-push - 0.900 0.900 0.900 0.900 0.900 0.900 0.900 0.900 0.900
 out="$(python3 -B "$TOOL" judge "$WORK/budget-old.tsv" 2>&1)"; rc=$?
-check "#4991 shares without the yardstick's mark are judged too: past its line they are red, never warn" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-opening-check"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
-warn_tsv budget-near budget-test-pr-opening-check yardstick 0.770 0.770 0.770 0.770 0.770 0.770 0.770 0.770 0.770
+check "#4991 shares without the yardstick's mark are judged too: past its line they are red, never warn" "$([ "$rc" = 1 ] && [[ "$out" == "red"$'\t'"budget-test-pr-review-push"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
+warn_tsv budget-near budget-test-pr-review-push yardstick 0.770 0.770 0.770 0.770 0.770 0.770 0.770 0.770 0.770
 out="$(python3 -B "$TOOL" room "$WORK/budget-near.tsv" 2>&1)"; rc=$?
-check "#4991 room names the budget row once its middle leaves under 5 percent of its line" "$([ "$rc" = 0 ] && [[ "$out" == "budget-test-pr-opening-check has 3.7 percent of room under its line of 0.800"* ]] && echo ok || echo "exit $rc: $out")"
+check "#4991 room names the budget row once its middle leaves under 5 percent of its line" "$([ "$rc" = 0 ] && [[ "$out" == "budget-test-pr-review-push has 3.7 percent of room under its line of 0.800"* ]] && echo ok || echo "exit $rc: $out")"
 
 # SHORT OF ROOM (#4970): room names each judged row whose middle leaves under 5 percent of room
 # against its line, one line each, by the same middle and the same line as judge. It is a report:
@@ -670,7 +670,7 @@ out="$(room_of room-bad)"; rc=$?
 check "#4970 and so is a line that is no share" "$([ "$rc" = 2 ] && [[ "$out" == *"a line that is not run, case, share and which way it is held"* ]] && echo ok || echo "exit $rc: $out")"
 
 out="$(python3 -B "$TOOL" retired 2>&1)"; rc=$?
-check "#5663 retired lists the rows a change took out of the suites on purpose, one to a line" "$([ "$rc" = 0 ] && [ "$out" = budget-test-pr-review ] && echo ok || echo "exit $rc: $out")"
+check "#5663 retired lists the rows a change took out of the suites on purpose, one to a line" "$([ "$rc" = 0 ] && [ "$out" = $'budget-test-pr-review\nbudget-test-pr-opening-check' ] && echo ok || echo "exit $rc: $out")"
 out="$(python3 -B - "$TOOL" <<'PY' 2>&1
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("rows", sys.argv[1])
@@ -688,7 +688,7 @@ for n in 1 2 3 4 5 6 7 8 9; do cp "$WORK/run.txt" "$WORK/m$n.txt"; done
 out="$(python3 -B "$TOOL" margins "$WORK"/m1.txt "$WORK"/m2.txt "$WORK"/m3.txt "$WORK"/m4.txt "$WORK"/m5.txt "$WORK"/m6.txt "$WORK"/m7.txt "$WORK"/m8.txt "$WORK"/m9.txt 2>&1)"; rc=$?
 check "#4619 margins exits 1 when a row's middle passes its line: one-lesson at 0.872 of its limit, a margin under 20 percent" "$([ "$rc" = 1 ] && [[ "$out" == *"red"$'\t'"one-lesson"$'\t'*"0.872"* ]] && echo ok || echo "exit $rc: $out")"
 has "#4619 and judges every other row of the same runs by the same rule" "$(printf 'green\tsuite-cold\t')" "$out"
-has "#4991 the budget row among them is judged as every row is: green at 0.610, under its line of 0.800" "$(printf 'green\tbudget-test-pr-opening-check\t')" "$out"
+has "#4991 the budget row among them is judged as every row is: green at 0.610, under its line of 0.800" "$(printf 'green\tbudget-test-pr-review-push\t')" "$out"
 has "#4619 a control among them is judged past its limit" "$(printf 'green\tslow-reader\t')" "$out"
 out="$(python3 -B "$TOOL" margins "$WORK/m1.txt" "$WORK/bare.log" 2>&1)"; rc=$?
 check "#4619 margins names a log holding no cost line, and is not green" "$([ "$rc" = 1 ] && [[ "$out" == *"bare.log holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
