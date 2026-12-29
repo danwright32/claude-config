@@ -56,6 +56,7 @@ gha__serve_one(){
     file) exec <"$GHA__DIR/$GHA__ID.in" ;;
   esac
   exec >>"$GHA__DIR/$GHA__ID.out" 2>>"$GHA__DIR/$GHA__ID.err"
+  /bin/rm -f -- "$GHA__DIR/$GHA__ID.out" "$GHA__DIR/$GHA__ID.err" "$GHA__DIR/$GHA__ID.in" || return 1
   for GHA__V in "${GHA__UNSET[@]}"; do unset -v "$GHA__V" 2>/dev/null; done
   # IFS from the environment is never the shell's, as in a bash just started.
   for GHA__V in "${GHA__SET[@]}"; do

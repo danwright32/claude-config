@@ -311,7 +311,6 @@ class _Helper:
                 raise self._failed(None if self.dead else "did not take up a call within %g seconds" % limit)
             if "go" not in got:
                 raise PermissionError(13, "Permission denied", cwd)
-            _unlink(named)
             if not _ends_by(deadline, pid, rc_path):
                 _kill(pid)
                 self._reap(pid, limit)

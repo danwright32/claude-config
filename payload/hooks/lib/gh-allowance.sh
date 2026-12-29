@@ -442,7 +442,6 @@ gha_read_replays(){
   gha__dotsin "$GHA_CHECKPOINT/replays"; GHA_N_REPLAYS="$GHA__DOTS"
 }
 
-# Reads back a kept answer for KEY: prints it, sets GHA_R_NEXT, 0. 1 when there is none whole.
 gha__replay(){
   local d="$GHA_CHECKPOINT/kept" body
   [ -f "$d/a.$1" ] && [ -f "$d/n.$1" ] || return 1
@@ -450,7 +449,7 @@ gha__replay(){
   GHA_R_RES=""; GHA_R_REM=""; GHA_R_LIM=""; GHA_R_RST=""; GHA_R_STATUS=""; GHA_R_RETRY=""
   GHA_R_NEXT="$(cat "$d/n.$1")"
   printf '.' >> "$GHA_CHECKPOINT/replays"; gha__wrote
-  printf '%s' "${body%$'\036'}"
+  printf '%s' "${body%$'\036'}" || return 74
 }
 # Keeps BODY and the next page link for KEY: each written whole, then renamed, the link first.
 gha__keep(){
@@ -482,7 +481,8 @@ gha__one(){
   gha__stop_path; f="$GHA__STOP.failed"; [ ! -e "$f" ] || rm -f "$f"
   if [ "$read" = 1 ] && [ "${1:-}" = api ] && gha__ckpt_ok; then
     key="$(gha__key "$@")"
-    gha__replay "$key" && return 0
+    rc=0; gha__replay "$key" || rc=$?
+    [ "$rc" -eq 1 ] || return "$rc"
   fi
   gha__numset "${GH_ALLOWANCE_RETRIES:-}" "$GHA_RETRIES_DEFAULT"; max="$GHA__N"
   gha__numset "${GH_ALLOWANCE_BACKOFF:-}" "$GHA_BACKOFF_DEFAULT"; base="$GHA__N"

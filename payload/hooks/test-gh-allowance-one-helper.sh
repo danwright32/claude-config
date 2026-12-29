@@ -69,6 +69,7 @@ case "${2:-}" in
   big/*) cat "$BIG_OUT"; cat "$BIG_ERR" >&2; exit 5 ;;
   private/*) printf 'a private answer\n'; echo "$$" > "$HOLD_PID"; exec sleep 30 ;;
   detach/*)
+    [ -z "${LEAVE_LATE:-}" ] || sleep "$LEAVE_LATE"
     python3 -B "$LEAVE_BEHIND" 2>/dev/null
     printf 'left one behind\n'
     [ "$2" != detach/hold ] || exec sleep 30 ;;
@@ -303,6 +304,17 @@ def short_limit():
         os.environ["GH_ALLOWANCE_HELPER_LIMIT"] = os.environ["SHORT_HELPER_LIMIT"]
 
 
+def hold_after_go(h, until):
+    real_wait = h._wait
+
+    def wait(key, words, by):
+        got = real_wait(key, words, by)
+        if "go" in words:
+            until.wait(float(os.environ["HANG_LIMIT"]))
+        return got
+    h._wait = wait
+
+
 if mode == "parity":
     # Each call as a command of its own, then through the served twin: the same three things.
     for words in (["api", "x"], ["api", "fail/x"], ["api", "echo/x"]):
@@ -329,7 +341,7 @@ elif mode in ("close-held", "left-behind", "left-behind-timed-out"):
     g.run(["api", "x"])
     said, held, real_close = [], [], os.close
     word, kw = {"close-held": ("echo/x", {}), "left-behind": ("detach/x", {}),
-                "left-behind-timed-out": ("detach/hold", {"timeout": 3})}[mode]
+                "left-behind-timed-out": ("detach/hold", {"timeout": 1})}[mode]
 
     def close(fd):
         if stat.S_ISFIFO(os.fstat(fd).st_mode):
@@ -347,9 +359,18 @@ elif mode in ("close-held", "left-behind", "left-behind-timed-out"):
         os.close = close
     if mode == "left-behind-timed-out":
         short_limit()
-    t = threading.Thread(target=calling, daemon=True)
-    t.start()
-    t.join(float(os.environ["HANG_LIMIT"]))
+    limit, spent, base = float(os.environ["HANG_LIMIT"]), 0, os.environ["LEFT_PID"]
+    while True:
+        os.environ["LEFT_PID"] = "%s.%d" % (base, spent)
+        t = threading.Thread(target=calling, daemon=True)
+        t.start()
+        t.join(limit)
+        spent += kw.get("timeout", 0)
+        if (mode != "left-behind-timed-out" or t.is_alive() or os.path.exists(os.environ["LEFT_PID"])
+                or spent + kw["timeout"] * 2 > limit):
+            break
+        kw["timeout"] *= 2
+        said.clear()
     os.close = real_close
     print("call ended:", not t.is_alive(), said, "closes held:", len(held))
     if mode != "close-held":
@@ -375,20 +396,26 @@ elif mode == "on-disk":
         real_send(fields)
     h._send = send
     print("folder %o" % stat.S_IMODE(os.stat(h.dir).st_mode))
+    looked = threading.Event()
+    hold_after_go(h, looked)
     t = threading.Thread(target=lambda: g.run(["api", "private/x", "-X", "POST"], input="q"), daemon=True)
     t.start()
     pid = wait_for(os.environ["HOLD_PID"])
     print("named once it has printed:", named())
+    looked.set()
     os.kill(pid, signal.SIGKILL)
     t.join(float(os.environ["HANG_LIMIT"]))
     print("named once it has ended:", named())
 elif mode in ("script-killed", "script-and-helper-killed"):
     g.run(["api", "x"])
     pids = [os.getpid()]
+    hold_after_go(g._state["helper"], threading.Event())
     if mode == "script-and-helper-killed":
         pids.append(g._state["helper"].proc.pid)
     threading.Thread(target=lambda: g.run(["api", "private/x", "-X", "POST"]), daemon=True).start()
     wait_for(os.environ["HOLD_PID"])
+    if mode == "script-and-helper-killed":
+        os.kill(pids[1], signal.SIGSTOP)
     print("held, then killed", flush=True)
     subprocess.Popen(["/bin/kill", "-KILL"] + [str(p) for p in pids])
     time.sleep(float(os.environ["HANG_LIMIT"]))
@@ -874,6 +901,12 @@ for exit_seen in "exit seen by the system" "$no_kqueue"; do
   leftover "killgroup, $exit_seen"
 done
 
+fresh; rm -f "$LEFT_PID"
+out="$(LEAVE_LATE=1.5 SHORT_HELPER_LIMIT=20 HANG_LIMIT="$HANG_S" served left-behind-timed-out)"
+check "#5933 a call timed out before it left anything behind is tried again until it has" "what it left behind still going: True" "$out"
+check "#5933 ... and that try is the one judged" "call ended: True ['TimeoutExpired']" "$out"
+leftover "left-behind-timed-out, late"
+
 fresh
 out="$(HANG_LIMIT="$HANG_S" served on-disk)"
 check "#5933 a call's folder is this user's alone" "folder 700" "$out"
@@ -902,6 +935,21 @@ rm -rf "${TMPDIR:?}"/*
 
 ( . "$LIB"; gha_gh api x ) >&- 2>/dev/null; unprinted=$?
 check_eq "#5933 a read whose answer could not be printed never ends as a success" "74" "$unprinted"
+
+fresh
+kept_said="$(
+  . "$DIR/lib/gh-allowance-checkpoint.sh"
+  gha_checkpoint_open unprintable k 2>/dev/null
+  gha_gh api x >/dev/null 2>&1; first=$?
+  gha_checkpoint_release
+  gha_checkpoint_open unprintable k 2>/dev/null
+  ( gha_gh api x ) >&- 2>/dev/null; unprinted=$?
+  again="$(gha_gh api x 2>/dev/null)"
+  printf 'first %s, unprinted %s, read back %s %s' "$first" "$unprinted" "$?" "$again"
+  gha_checkpoint_close >/dev/null 2>&1
+)"
+check_eq "#5933 a kept answer that could not be printed never ends as a success, and is still there to read back" "first 0, unprinted 74, read back 0 []" "$kept_said"
+check_eq "#5933 ... and GitHub is not asked again for it" "1" "$(asked)"
 
 fresh
 out="$(served no-signal-after-reaped)"
