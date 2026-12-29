@@ -2879,16 +2879,19 @@ The nightly run is `recheck` on a schedule. Both run every suite under one limit
 `SYNC_HOOK_TESTS_TIMEOUT`, since a whole run took 2,317 seconds on the personal MacBook on
 2026-11-22 and the receive's limit is `1800` (#4514). A run is recorded in `.hook-tests` as any run
 is. Its own outcome is
-`~/.claude/state/nightly-suite/last-run`. A clean run with no slow suite says nothing anywhere. A failed run, or one that
+`~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere when
+it could read and keep how long the suites took and none was slow. A failed run, or one that
 could not finish in its limit, posts a desktop notification (never Slack), and `claude-sync stuck`
 says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
 the per prompt sync notice. `claude-sync status` has a "nightly full suite run" line.
 
 A suite that took more than `500` seconds in the nightly run, whether it passed or not, is named in a
-notification that night, and in `claude-sync stuck` until it passes in a nightly run under that (#5941). Continuous integration fails a suite
-past `600` seconds on a Mac's worth of work, and the nightly run, where a busy Mac shows a suite at its
-slowest, held none to anything. Nothing fails on it. The record is
-`~/.claude/state/nightly-suite/slow`, and `SYNC_NIGHTLY_SUITE_SLOW` sets another limit for one run.
+notification that night, and in `claude-sync stuck` until it passes in a nightly run under that (#5941).
+Nothing fails on it: continuous integration is what fails a suite over the cost ceiling in
+`hooks/run-all-tests.sh`, and this is the notice before that. The record is
+`~/.claude/state/nightly-suite/slow`, and `SYNC_NIGHTLY_SUITE_SLOW` sets another limit for one run. A run
+that could read no suite's time posts that, and `stuck` says it too. One that could not work out or
+write the list of slow suites posts that, and leaves the list as it was.
 
 - Run every suite now: `claude-sync nightly-suite`
 - Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent is

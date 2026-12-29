@@ -19297,7 +19297,7 @@ nightly_suite_slow_record(){
   IFS=$'\t' read -r tag when limit timed all < "$file" 2>/dev/null || true
   case "${when:-x}${limit:-x}${timed:-x}${all:-x}" in *[!0-9]*) tag="" ;; esac
   if [ "$tag" != at ]; then
-    printf 'nightly-suite-slow-unreadable\t-\t-\t%s\n' "the record of which suites were slow in the nightly full run, at $file, could not be read, so a slow suite would not be named. The next nightly run rewrites it; to run it now: claude-sync nightly-suite"
+    printf 'nightly-suite-slow-unreadable\t-\t-\t%s\n' "the record of which suites were slow in the nightly full run, at $file, could not be read, so a slow suite would not be named. The next nightly run rewrites it, unless the file cannot be opened: then remove it. To run it now: claude-sync nightly-suite"
     return 0
   fi
   if [ "$timed" -eq 0 ]; then
@@ -19305,7 +19305,7 @@ nightly_suite_slow_record(){
   fi
   said="$(nightly_suite_slow_names "$file")"
   [ -n "$said" ] || return 0
-  printf 'nightly-suite-slow\t-\t%s\t%s\n' "$when" "the nightly full run of the hook suite $(age_in_words "$(( now - when ))") left suites past the $limit second limit when last timed: $said. A suite that takes 600 seconds fails every pull request that runs it, so split each into suites that share one harness before it gets there"
+  printf 'nightly-suite-slow\t-\t%s\t%s\n' "$when" "the nightly full run of the hook suite $(age_in_words "$(( now - when ))") left suites past the $limit second limit when last timed: $said. A suite that goes on growing fails the pull requests that run it, at the cost ceiling run-all-tests.sh holds each to, so split each into suites that share one harness before it gets there"
 }
 
 # Status's one line about this job.
