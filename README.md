@@ -14179,17 +14179,28 @@ built while he was gone, reads the `versions` key too (#5958; it reached him 7 t
 days and he took the recommended answer each time). Where the job was built, the answer the session
 recommends stands for a version of the offer: stopping at what was built for the version he asked for,
 building the bigger version too for the bigger one. The guard reads the offer again from its store and
-judges that version with `standingTakes` in `hooks/standing-answers.ts`, the one test the offer tool
-itself decides by, and where it passes the answer is recorded as his standing answer's and he is shown
-one line naming the job, what was decided and the answer not taken. The recommend tool does this for
-one question and the batch tool for each row of several, so a batch asks only the rows left. He is
-still asked where that version fails the test, where the job is an alert or automated message (the
-store does not keep where an offer said its messages go), where nothing was built (that answer is his
-pick of a version) or the guard could not tell whether anything was, where the session recommends
-looking for a bigger version of a job that had none, where he typed at the question or ticks the rows
-himself, and where the offer is gone, unreadable, answered or no longer the one the question was
-worded from. Each question left to him this way writes an `owed-standing-none` line with its reason to
-the guard's events file.
+judges that version with `standingTakes` in `hooks/standing-answers.ts`, the test the offer tool's own
+decision is built on. Two things the offer tool also goes by are not in the store, where an offer said
+its messages go (`sentTo`) and whether it was sent with `replaces`, so the guard reads both from the
+offer's `offered` line in `decisions.jsonl` (`offeredLines` in `hooks/records.ts`: one search for the
+lines of every offer a call needs, a whole batch's in one, never a read of the whole file). Where the
+test passes the answer is recorded as his
+standing answer's and he is shown one line naming the job, what was decided and the answer not taken.
+The recommend tool does this for one question and the batch tool for each row of several, so a batch
+asks only the rows left, and names the rows it settled even where it then fails or is refused. An
+alert whose line says its messages go only to our own Slack is taken like any other job (point 1 of
+#5972). He is still asked where that version fails the test, where the line says a message goes
+anywhere else, whatever the job is for, where the offer was sent with `replaces` or took the place of
+a pick, where the line is missing, cannot be read or does not match the stored offer, where nothing
+was built (that answer is his pick of a version) or the guard could not tell whether anything was,
+where the session recommends looking for a bigger version of a job that had none, where he typed at
+the question or ticks the rows himself, where the question is a row of the batch the guard still keeps
+or the one it last ended (`owedBatch` and `owedBatchEnded` in its state: he may have been shown it
+there and left it unanswered, and no record on the row says whether he was), and where the offer is
+gone, unreadable, answered or no longer the one the question was worded from. Each question
+left to him this way writes an `owed-standing-none` line with its reason to the guard's events file.
+The weekly review counts these answers on a line of their own, "Questions after a sleep, on whether to
+build the bigger version too, decided by his standing answer", apart from questions on a result.
 
 Every other question has to say why it needs him: picker manners refuses one whose metadata carries no
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the

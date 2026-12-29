@@ -1065,7 +1065,7 @@ export async function takeOffer($: EngineInterface, input: Record<string, unknow
     $,
     DECISIONS,
     'offered',
-    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, ...(sentTo === undefined ? {} : { sentTo }), recommended: recommendedOf(offer), shown: SHOWN_PICKER, fields: offer, rows: pickerRows(picker), ...replacedSaid(replaced) },
+    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, ...(sentTo === undefined ? {} : { sentTo }), ...(replaces === undefined ? {} : { replaces }), recommended: recommendedOf(offer), shown: SHOWN_PICKER, fields: offer, rows: pickerRows(picker), ...replacedSaid(replaced) },
     `write the decisions line for offer ${id}`,
     `the offer stands in the guard's store and is missing from ${DECISIONS}`,
   )

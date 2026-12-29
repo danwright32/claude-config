@@ -610,11 +610,15 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    bigger version too stands for the bigger one. The recommend tool, and the batch tool for each
    of its rows, records that answer as his standing answer's, shows him one line and tells you
    what follows: do that, and list it under "Decided for you" with the answer not taken. He is
-   still asked where that version fails a condition of "Under his standing answer", where the
-   job is an alert or automated message, where nothing was built or the guard could not tell,
-   where you recommend looking for a bigger version of a job that had none, where he typed at
-   the question, where he ticks the rows himself, and where the offer is gone, unreadable,
-   answered or changed.
+   still asked where that version fails a condition of "Under his standing answer", which the
+   guard judges with what the offer's own line in the decision log says of where its messages
+   go: an alert whose messages go only to our own Slack is taken like any other job, and a job
+   of any kind that sends a message anywhere else is his. He is asked too where the offer was
+   sent again in place of an earlier offer's pick, where that line is missing or cannot be read, where nothing was built
+   or the guard could not tell, where you recommend looking for a bigger version of a job that
+   had none, where he typed at the question, where it is a row of the batch the guard still
+   keeps or last ended (he may have been shown it there and left it unanswered), where he ticks
+   the rows himself, and where the offer is gone, unreadable, answered or changed.
 
 ## The result
 

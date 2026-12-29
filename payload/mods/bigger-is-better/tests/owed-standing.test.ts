@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { OWED_SOURCE } from '../hooks/owed.ts'
+import { BATCH_DESCRIPTION, OWED_SOURCE, RECOMMEND_DESCRIPTION } from '../hooks/owed.ts'
+import { reviewLines, tally } from '../hooks/review.ts'
 import { NONE, TWO, withPath } from './fixtures.ts'
 import { APP, KIT_SCOPE_LIVE, T0, ask, batched, end, night, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
@@ -27,6 +28,7 @@ const recommend = async ($: T$, id: string, chose: string, reply?: string) => to
 const kept = (w: TW, id = 't1') => w.store[`owed:${id}`] as { answer?: Answer; parts: { typed: unknown[] } }
 const answers = (w: TW) => w.decisions().filter(l => l.kind === 'owed-answered')
 const none = (w: TW) => w.events().filter(e => e.kind === 'owed-standing-none')
+const batchedBefore = (w: TW) => none(w).filter(e => e.why === 'batched').map(e => e.owed)
 const decided = (w: TW) => w.logs.filter(l => l.startsWith(DECIDED))
 const callIn = (r: R) => {
   const line = said(r)
@@ -50,6 +52,17 @@ const back = async ($: T$, on: On, input: object, at: { commits?: string[]; file
   if (at.unreadable) w.tctl.revListOutOfTime = true
   await end($, w)
   return w
+}
+const offeredAs = (w: TW, change: (line: Record<string, unknown>) => Record<string, unknown> | undefined) => {
+  const file = `${w.dir}/decisions.jsonl`
+  w.appended[file] = (w.appended[file] ?? '')
+    .split('\n')
+    .filter(Boolean)
+    .map(l => JSON.parse(l) as Record<string, unknown>)
+    .map(l => (l.kind === 'offered' ? change(l) : l))
+    .filter(l => l !== undefined)
+    .map(l => `${JSON.stringify(l)}\n`)
+    .join('')
 }
 const asksHim = (w: TW, r: R, why: string) => {
   expect(r.deny).toBeUndefined()
@@ -108,13 +121,94 @@ for (const [what, input, chose] of [
   ['its bigger version says it is not reversible', withPath(PLAIN, 'bigger.risk', 'The change is not reversible.'), 'bigger'],
   ['the job is a visual design', withPath(PLAIN, 'kindOfWork', 'visual design'), 'keep'],
   ['the job is an alert sent anywhere but our own Slack', { ...ALERT, sentTo: 'anywhere else' }, 'keep'],
-  ['the job is an alert, whose place the store does not keep', { ...ALERT, sentTo: 'our own Slack' }, 'keep'],
+  ['the job is no alert and still says it sends a message anywhere but our own Slack, with stopping recommended', { ...PLAIN, whatItIsFor: 'background job', sentTo: 'anywhere else' }, 'keep'],
+  ['the job is no alert and still says it sends a message anywhere but our own Slack, with the bigger version recommended', { ...PLAIN, whatItIsFor: 'background job', sentTo: 'anywhere else' }, 'bigger'],
   ['the version asked for, which stopping keeps, costs something new each month', withPath(PLAIN, 'asked.recurringCost', 'a paid plan'), 'keep'],
 ] as const)
   test(`#5958: Dan is still asked where ${what}`, KIT_SCOPE_LIVE, async ($, on) => {
     const w = await back($, on, input)
     asksHim(w, await recommend($, 't1', chose), 'conditions')
   })
+
+test('#5972: an alert job whose messages go only to our own Slack is settled like any other, where its offered line says so', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, { ...ALERT, sentTo: 'our own Slack' })
+  const r = await recommend($, 't1', 'keep')
+  expect(said(r)).toContain(`Dan's standing answer of ${ON} chose ${STOP}, as you recommended, so he is not asked.`)
+  expect(kept(w).answer).toMatchObject({ chose: 'keep', by: 'standing', on: ON })
+  expect(decided(w)).toHaveLength(1)
+  expect(none(w)).toEqual([])
+  expect(w.asked).toEqual([])
+})
+
+test('#5958: an offer sent with replaces is always asked at the offer tool, so the question of its job is his too', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = treeWorld($, on)
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await start($, w)
+  w.tctl.standing = standing('versions')
+  expect(said(await offer($, PLAIN, 'o1'))).toContain('send the whole offer again with replaces set to o1')
+  w.tctl.asleep = true
+  const again = await offer($, { ...PLAIN, replaces: 'o1' }, 'o2')
+  expect(again.deny).toBeUndefined()
+  expect(w.store['offer:o2']).toMatchObject({ state: 'pending' })
+  expect(w.decisions().findLast(l => l.kind === 'offered')).toMatchObject({ offer: 'o2', replaces: 'o1' })
+  expect((await tool($, RELEASE, { offer: 'o2', path: FILE })).deny).toBeUndefined()
+  w.trees[APP] = onBranch('12-faster-report', [12], { commits: BUILT })
+  w.tctl.asleep = false
+  await end($, w)
+  const r = await recommend($, 't1', 'keep')
+  expect(callIn(r).metadata).toEqual({ source: `${OWED_SOURCE}:t1` })
+  expect(said(r)).not.toContain('standing answer')
+  expect(kept(w).answer).toBeUndefined()
+  expect(answers(w)).toEqual([])
+  expect(decided(w).filter(l => l.includes('Question t1'))).toEqual([])
+  expect(none(w).map(e => [e.owed, e.why])).toEqual([['t1', 'offer-replaces']])
+})
+
+test('#5958: an offer whose offered line shows a pick it took the place of is asked, though the line names no replaces', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, PLAIN)
+  offeredAs(w, l => ({ ...l, replaced: [{ what: 'pick', offer: 'o0' }] }))
+  asksHim(w, await recommend($, 't1', 'keep'), 'offer-replaces')
+})
+
+test('#5958: he is asked where the decision log holds no offered line for the offer', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, PLAIN)
+  offeredAs(w, () => undefined)
+  asksHim(w, await recommend($, 't1', 'keep'), 'offered-line-missing')
+})
+
+test('#5958: he is asked where the offered line says its messages go somewhere outside the list', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, PLAIN)
+  offeredAs(w, l => ({ ...l, sentTo: 'a customer' }))
+  asksHim(w, await recommend($, 't1', 'keep'), 'offered-line-unread')
+})
+
+test('#5958: he is asked, and the failure is kept, where the decision log cannot be searched', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, PLAIN)
+  w.ctl.offerLinesFail = 'Permission denied'
+  const r = await recommend($, 't1', 'keep')
+  expect(callIn(r).metadata).toEqual({ source: `${OWED_SOURCE}:t1` })
+  expect(kept(w).answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(JSON.stringify(w.errors())).toContain("read whether Dan's standing answer takes the answer recommended on t1")
+  expect(JSON.stringify(w.errors())).toContain('decisions.jsonl could not be searched: Permission denied')
+})
+
+test('#5958: the weekly review counts a question after a sleep his standing answer decided apart from a question on a result', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, TWO)
+  await recommend($, 't1', 'keep')
+  const t = tally({ decisions: { state: 'read', texts: [`${w.decisions().map(l => JSON.stringify(l)).join('\n')}\n`] }, events: { state: 'missing' }, errors: { state: 'missing' } }, { pairings: [] }, { now: T0 + 60 * 60 * 1000 })
+  expect(t.standing).toMatchObject({ results: 0, afterSleep: 1 })
+  const out = reviewLines(t).join('\n')
+  expect(out).toContain('Questions after a sleep, on whether to build the bigger version too, decided by his standing answer: 1.')
+  expect(out).not.toContain('Questions on a result decided by his standing answer')
+})
+
+test('#5958: the two tools say what they do under his standing answer', () => {
+  expect(BATCH_DESCRIPTION).not.toContain('from his choice in the dialog alone')
+  expect(BATCH_DESCRIPTION).toContain('his standing answer')
+  expect(BATCH_DESCRIPTION).toContain('no input')
+  expect(RECOMMEND_DESCRIPTION).toContain('his standing answer')
+})
 
 test('#5958: with no standing answer for versions on file he is asked, though one for results is there', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await back($, on, TWO, { file: standing('results') })
@@ -252,4 +346,69 @@ test('#5958: rows Dan chose to tick himself are his, and his standing answer set
   expect(callIn(r).questions[0]?.options).toHaveLength(4)
   for (const id of ['t1', 't2', 't3']) expect(kept(w, id).answer).toBeUndefined()
   expect(decided(w)).toEqual([])
+})
+
+test('#5958: a batch reads the decision log once for all its rows, however many there are', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 8)
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: [], why: WHY })
+  expect(said(r)).toContain('chose for 8 questions')
+  expect(w.offersSought).toEqual([['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7', 'o8']])
+})
+
+test('#5958: a batch refused for its why after it settled rows names the rows it settled', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: ['t2'], why: 'The cache\u200b already hides the wait.' })
+  expect(r.deny).toContain('would not reach Dan as written')
+  expect(r.deny).toContain(`Dan's standing answer of ${ON} chose for 2 questions, as you recommended, so he is not asked them.`)
+  expect(r.deny).toContain(`t1: ${STOP}, so the bigger version is not built.`)
+  expect(r.deny).toContain(`t3: ${STOP}, so the bigger version is not built.`)
+  expect(r.deny).toContain('List each under "Decided for you" in your reply, with the answer not taken.')
+  expect(r.deny).toContain('Of the 1 question left, none was asked.')
+  expect(r.deny).not.toContain('Nothing was asked.')
+  expect(kept(w, 't1').answer).toMatchObject({ chose: 'keep', by: 'standing' })
+  expect(kept(w, 't2').answer).toBeUndefined()
+})
+
+test('#5958: a batch that fails after it settled rows says which rows his standing answer settled', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  w.tctl.standing = standing('versions')
+  w.ctl.stateFails = true
+  const r = await batched($, { bigger: ['t2'], why: WHY })
+  expect(r.deny).toContain('word the keep or build bigger questions as one')
+  expect(r.deny).toContain('what his standing answer chose on t1 and t3 stands')
+  expect(kept(w, 't3').answer).toMatchObject({ chose: 'keep', by: 'standing' })
+})
+
+test('#5958: rows he was shown in a batch and left unanswered are his, and a later batch call settles none of them', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  const first = callIn(await batched($, { bigger: [], why: WHY }))
+  w.ctl.answer = undefined
+  await ask($, first)
+  for (const id of ['t1', 't2', 't3']) expect(kept(w, id).answer).toBeUndefined()
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: [], why: WHY }, 'b2')
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('worded 3 questions as one')
+  expect(said(r)).not.toContain('standing answer')
+  expect(callIn(r).questions).toHaveLength(1)
+  for (const id of ['t1', 't2', 't3']) expect(kept(w, id).answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(batchedBefore(w)).toEqual(['t1', 't2', 't3'])
+  expect(w.offersSought).toEqual([])
+})
+
+test('#5958: a row he was shown in a batch and left unanswered is still his where the session then recommends on it alone', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const first = callIn(await batched($, { bigger: [], why: WHY }))
+  w.ctl.answer = undefined
+  await ask($, first)
+  w.tctl.standing = standing('versions')
+  const r = await recommend($, 't1', 'keep')
+  expect(callIn(r).metadata).toEqual({ source: `${OWED_SOURCE}:t1` })
+  expect(said(r)).not.toContain('standing answer')
+  expect(kept(w).answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(batchedBefore(w)).toEqual(['t1'])
 })
