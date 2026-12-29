@@ -22619,7 +22619,13 @@ that write is then tried once more, and only a
 second refusal reaches the session, saying how full the store is and which of six things
 happened (records are still moving out, another session holds the turn and since when, the
 archive file could not be written so the finished records stay, records moved out and it is
-still full, nothing in it is finished, or the clearing out failed). A clearing out that stopped
+still full, nothing in it is finished, or the clearing out failed). A clearing out writes a
+`sweep-began` line as it starts, and its `swept` line, written once it ends, carries the same
+`began`, so one that never ended is a `sweep-began` with no `swept` beside it. It saves the
+sessions it saw closed before it moves any record, so a clearing out cut off or overtaken while
+it moves them leaves that list to the next one (#5716). Where the store has no room for the list,
+records leave one set at a time until it fits, and a `swept` line whose clearing out never saved it
+says why (`listsNotSaved`). A clearing out that stopped
 early says why in its `swept` line (`cutShortBy`), and only one that ran out of the time a tool
 call has carries on after the call. The
 `swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the
@@ -22633,10 +22639,14 @@ the store is past 80% of its limit after a clearing out. A session resumed after
 archived is told no offer is stored and asks Dan again; no hold is released by a record leaving.
 The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves every file, and a value that
-is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
-`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused),
-moved aside whole into `rotated/` at a session start once it is over 4 MiB; `errors.jsonl`,
-written by a call of its own; and `archive.jsonl`, one line a record moved out of the store,
+is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated, since the
+review, a pairing's count of picks and an answer recorded late each read it whole (it is not
+small: 5.5 MB on 2026-12-21);
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused)
+and `errors.jsonl`, written by a call of its own, each
+moved aside whole into `rotated/` at a session start once it is over 4 MiB (the errors since
+#5606), where the review and the weekly line go on counting them; and `archive.jsonl`, one line
+a record moved out of the store,
 whose lines are dropped once they are a year old, but for the line of a pass that ended, which is
 kept for good because it is what stops a branch getting a fresh pass if the guard seeds its store
 again (Dan, 2026-12-21). The search for those lines reads the archive file and the copy a pruning

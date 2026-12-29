@@ -745,6 +745,88 @@ for name, score in [("no design file named", variant(design=None, designFile=Non
         refused = str(err)
     check("a score with %s is refused as one that read no design" % name, "read no design" in refused, refused)
 
+UNMEASURED = os.path.join(T, "unmeasured")
+os.makedirs(os.path.join(UNMEASURED, "docs", "design"))
+subprocess.run(["git", "init", "-q", UNMEASURED], check=True)
+os.symlink(UNMEASURED, os.path.join(T, "unmeasured-link"))
+FRAMES_END = b'"width": 4}]}'
+check("control: the fixture's design holds the frames block these rows change", design_html.count(FRAMES_END) == 1)
+DESIGNS = {
+    DESIGN: design_html,
+    "docs/design/terminal.html": design_html.replace(FRAMES_END, FRAMES_END[:-1] + b', "kind": "terminal"}'),
+    "docs/design/exception.html": design_html + b'<script type="application/json" id="design-exceptions">'
+                                                b'{"exceptions": [{"id": "X1", "decision": "D1"}]}</script>\n',
+}
+for name, held in DESIGNS.items():
+    with open(os.path.join(UNMEASURED, name), "wb") as fh:
+        fh.write(held)
+
+
+def picture_gone(c, folder):
+    os.unlink(os.path.join(folder, "f1-built.png"))
+
+
+def picture_gone_by_full_path(c, folder):
+    picture_gone(c, folder)
+    c["frames"][0]["builtImage"] = os.path.join(folder, "f1-built.png")
+
+
+def picture_outside(c, folder):
+    c["frames"][0]["designImage"] = os.path.join(T, "elsewhere", "f1-design.png")
+
+
+def on_the_frame(**changes):
+    return lambda c, folder: c["frames"][0].update(changes)
+
+
+def of_design(name):
+    return lambda c, folder: c.__setitem__("designFile", os.path.join(folder, "..", "..", name))
+
+
+UNMEASURED_KINDS = [
+    ("built-picture-gone", picture_gone, "frame f1: {}/f1-built.png: could not be read"),
+    ("built-picture-gone-full-path", picture_gone_by_full_path, "frame f1: {}/f1-built.png: could not be read"),
+    ("design-picture-outside", picture_outside, "frame f1: f1-design.png: could not be read"),
+    ("picture-is-text", on_the_frame(builtImage="capture.json"), "frame f1: {}/capture.json: is not a PNG file"),
+    ("no-picture-named", on_the_frame(builtImage=None), "frame f1 names no builtImage"),
+    ("frame-not-captured", lambda c, folder: c.__setitem__("frames", []), "the design's frame f1 has no picture"),
+    ("no-frames-list", lambda c, folder: c.__setitem__("frames", None), "the capture has no "),
+    ("build-not-drawn", on_the_frame(builtError="net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3000/admin/capacity"),
+     "the build could not be drawn (net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3000/admin/capacity)"),
+    ("design-not-whole", on_the_frame(designError="the builder threw: no partner list"), "is not drawn whole"),
+    ("check-threw", on_the_frame(checks=[{"id": "D1", "ok": False, "detail": "no heading", "threw": True}]),
+     "the check for D1 threw (no heading)"),
+    ("checks-not-loaded", on_the_frame(checks=[{"id": "checks", "ok": False, "detail": "refused", "threw": True}]),
+     "nothing was checked on the built side: refused"),
+    ("design-fails-its-check", on_the_frame(designChecks=[{"id": "D1", "ok": False, "detail": "no heading"}]),
+     "the design fails its own check for D1"),
+    ("terminal-design", of_design("docs/design/terminal.html"), "the picture half of a terminal design is unmeasured"),
+    ("malformed-exception", of_design("docs/design/exception.html"), "exception X1 has no words"),
+]
+for way, top in [("its plain path", "unmeasured"), ("a symlink", "unmeasured-link")]:
+    for name, change, reason in UNMEASURED_KINDS:
+        inside = "captures/%s-%s" % (top, name)
+        folder = os.path.join(T, top, inside)
+        shutil.copytree(cap, folder)
+        os.unlink(os.path.join(folder, "score.json"))
+        with open(os.path.join(folder, "capture.json")) as fh:
+            changed = dict(json.load(fh), designFile=os.path.join(T, top, DESIGN))
+        change(changed, folder)
+        with open(os.path.join(folder, "capture.json"), "w") as fh:
+            json.dump(changed, fh)
+        scored = subprocess.run([sys.executable, SCORE, "score", folder], capture_output=True, text=True)
+        post_routes()
+        proc = subprocess.run([sys.executable, SCORE, "post", os.path.join(folder, "score.json"), "--repo", REPO, "--pr", "12"],
+                              capture_output=True, text=True, env=ENV)
+        bodies = [c.get("bodyFile", "") for c in calls() if c["args"][:2] == ["pr", "comment"]]
+        body = (bodies or [""])[0]
+        check("an unmeasured score (%s) from a checkout reached by %s is posted" % (name, way),
+              scored.returncode == 2 and len(bodies) == 1 and proc.returncode in (0, 1), scored.stdout + proc.stdout)
+        check("and its comment (%s, %s) says why it is unmeasured" % (name, way),
+              "NO SCORE: " in body and reason.format(inside) in body, scored.stdout + proc.stdout)
+        check("and its comment (%s, %s) holds no path of this Mac" % (name, way),
+              bool(body) and not [d for d in (T, os.path.realpath(T)) if d in body], scored.stdout + proc.stdout)
+
 routed = variant(build="/reports")
 routed["decisions"]["rows"][0]["detail"] = ("the link goes to /reports/weekly, as docs/design/capacity.html draws it; "
                                             "see https://example.com%s/team/a and http://127.0.0.1:3000%s/list"
