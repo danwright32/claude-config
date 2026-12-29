@@ -13428,9 +13428,9 @@ the gate follows each suite into what it names: `-cost-sync-suite` read 39.2 to 
 on the personal MacBook on 2026-12-28, against 4.6 to 6.1 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
-standard deviation over three, since nine runs make a single window). Those nine runs judged one
-suite, before its cost cases were split into three more. When #5901 judged each suite alone in
-place of the joined line, its limit came down from 75 units to 63 in the proportion the Mac's
+standard deviation over three, since nine runs make a single window). Those nine runs judged the
+one suite that held every cost case. The cases are in four suites now, each judged alone in place
+of the joined line (#5901), and the limit came down from 75 units to 63 in the proportion the Mac's
 readings of the two gave (39.6 against 47), so the share the line is held to stays where it was
 (#4953 refits it). own-suite kept its name and its line of 0.800 through that change: each run's
 share is of the limit that run printed, so the older readings in the window are never held to the
@@ -18056,7 +18056,8 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   an agent whose type it cannot read to the same rule, and logs each decision with the agent's
   type (`docs/mods-design.md`, the area check, #5706). The suite's budget for the rendered reader
   rose from 41,250 to 42,620 bytes to hold that paragraph, set just over the 42,607 the payload
-  rendered to on 2026-12-24. It carries
+  rendered to on 2026-12-24. The rule that each machine caller gets its own credential (#4753)
+  took it to 42,910, and the builder's from 92,600 to 92,840. It carries
   every section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
   can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
   prefix that is silent when it matches nothing, since which lessons files are imported depends
