@@ -2588,14 +2588,16 @@ link). A short reference starts the line or follows a character that cannot be p
 (anything but a letter, digit, underscore, dot, slash or hyphen: a space, bracket, quote,
 parenthesis, comma or colon all count), so the tail of a longer path (`payload/hooks/x#5`,
 `notes.d/x#5`) is not one. Its number ends the line or is followed by anything but a letter, digit,
-underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. Outside a link,
+underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. A link's number
+ends the same way, underscores that close emphasis aside. Outside a link,
 a status line whose only number is such a path tail or anchor is still counted as skipped (exit
 4), since what is left of it is a bare `#N`. What an inline link or an image points at (a file, a
 page, an anchor), with its title, is never a reference (`[text](target "title")`), unless it is a
 github.com pull or issues link, which is a reference wherever it stands. An inline link's text is
 read like the rest of the line. Anything else shaped like `owner/repo#N` is taken for a reference,
 printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository:
-those lines are skipped and listed by number. Status words are read with names taken out of the
+those lines are skipped and listed by number, unless a letter or digit is joined to the number
+(`#4open`, `#7_x`), which names no issue. Status words are read with names taken out of the
 line: each reference, any other link, what an inline link points at together with its title, and
 a link's text that is the `repo#N` of a reference on the line. A word anywhere else, an inline
 link's own text included, is read as a status.
@@ -21491,10 +21493,11 @@ version so two copies writing at once lose nothing; a list that cannot be read i
 never as no job running. A copy goes to the session registry for the leftover judge. Each minute it
 looks at each job: one repeating a pass of up to four lines or silent ten minutes is said to Claude
 once a spell, except a command piped through `tail` or `head`, which hold its output back, and is
-judged by whether its process group still runs rather than by its silence (one whose group cannot be
-read is judged by its output, #1583), and a poll loop whose repeated pass holds an error is stopped
-by itself. A job whose command sends its standard output to a file of its own (`> log 2>&1`, read by
-mod-kit's write reader when the job is recorded, the files kept on its record as `logs`) is judged
+judged by whether its processes still run, as measured below, rather than by its silence (one whose
+processes cannot be read is judged by its output, #1583), and a poll loop whose repeated pass holds
+an error is stopped by itself. A job whose command sends its standard output to a file of its own
+(`> log 2>&1`, read by mod-kit's write reader when the job is recorded, the files kept on its record
+as `logs`) is judged
 quiet only once that file has stopped growing too, and the quiet notice names it, or says it could
 not be read; a tee, whose output reaches the output file as well, and a target the reader cannot
 name (a variable, a pattern) are judged by the output file alone, and the leftover judge counts a
@@ -21504,9 +21507,15 @@ stops, or Claude Code reports ended, is dropped at once. A job is also measured 
 process group before the reminder names it or it is counted as holding a subagent's stop, and
 dropped once that measure says it has ended, since a subagent's end notice never reaches the hook
 that drops on it and a TaskStop of an ended job is an error result (#1387); a check that cannot
-answer keeps the job. The turn end is never refused. Leftovers are judged at session start only once
-the Claude Code process that started them has gone (read from the job's process group, never from
-the registry), by one session at a time (a claim folder in `~/.claude/state/job-watcher/claims`), by
+answer keeps the job. A job traced to the session's own process group, which lasts as long as the
+session, is measured by its own processes instead: it has ended once nothing holds its output file
+or a log it writes to open (a file that is not there is held by nobody) and every process in the
+group is known to be the session's. A process there that could be the job's keeps it: one left to
+launchd, or one the session started that is not known to have started before the job's call or after
+the job was recorded (#5003). The turn end is never refused. Leftovers are judged at session start
+only once the Claude Code process that started them has gone (read from the job's process group,
+never from the registry), by one session at a time (a claim folder in
+`~/.claude/state/job-watcher/claims`), by
 Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A judge that
 gives no verdict (refused, unanswered, or an answer that is no verdict) is said in the debug log by
 model and why, so a retired first judge is not silent (#2550). Each job
@@ -21517,13 +21526,15 @@ from the in flight list sent with a subagent's stop and, for this conversation's
 status in its task notification (#1579): a job it lists or reports as completed, failed, killed or
 stopped, or one the stopping agent started that its own list leaves out, is one Claude Code has
 finished; a notification with no status (a Monitor event) says nothing of it. That word never ends a
-job, only the measure of its process group does; it changes how the job is named: one whose group
+job, only the measure of its processes does; it changes how the job is named: one whose group
 still runs is named as finished with a signal as the remedy, since TaskStop then answers "not
 running" or "No task found", and one whose group cannot be read is named as unreadable, never as
-running. The remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
-job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). The
-job's shell leads its group, so a group whose leader still runs, or that holds the Claude Code
-process, is someone else's and nothing in it is named. A group holding a process whose parent runs
+running. One in the session's own group is given no signal, only the warning never to kill it. The
+remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
+job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). In a
+group of its own the job's shell is the leader, so a group whose leader still runs, or that holds
+the Claude Code process, is someone else's and nothing in it is named. A group holding a process
+whose parent runs
 outside it (an agent's shell, a terminal) has only the job's own pids named, and a group ps cannot
 list is never advised as a whole. A job an agent left that is measured as ended is said to this
 conversation once, with Claude Code's last status for it, then never named again (#1517). A

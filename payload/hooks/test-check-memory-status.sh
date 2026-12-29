@@ -475,16 +475,43 @@ check "and prints the same output" "$([ "$OUT" = "$lf_out" ] && echo ok || echo 
 check "and exits the same" "$([ "$RC" -eq "$lf_rc" ] && echo ok || echo "rc $RC against $lf_rc")"
 check "and that output holds the lead for the merged pull request" "$(has "$OUT" 'MEMORY.md line 3 names fixture-org/crlf#2 and holds "pending"; GitHub reports it merged.')"
 check "and the lead for the closed issue" "$(has "$OUT" 'MEMORY.md line 4 names fixture-org/crlf#3 and holds "awaiting"; GitHub reports it closed.')"
-# The carriage return at the end is dropped, not only passed over by the patterns: a reference at the
-# end of the line is matched with the character after it, and each match is taken out of the line
-# where its text first occurs. With the carriage return kept, the match at the end would be taken out
-# there, and with it gone the same text earlier in the line, "fixture-org/crlf#4open", is taken out
-# instead, freeing "open". So a line whose reading depends on that is read the same either way.
-d="$(mem crlfendlf "- fixture-org/crlf#4open then fixture-org/crlf#4")"
+d="$(mem gluedplace "- pending fixture-org/glued#4open then fixture-org/glued#4")"
+run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR"
+check "#4024 a reference is taken out where it was matched, not at an earlier place its text occurs" "$(has "$OUT" 'names fixture-org/glued#4 and holds "pending"; GitHub reports it merged.')"
+d="$(mem gluedurl "- https://github.com/fixture-org/glued/pull/4open")"
+run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR"
+check "#4024 a status word glued to the number of a link is no status and the link names no issue" "$([ -z "$CALLS" ] && [ "$RC" -eq 0 ] && echo ok || echo "rc $RC, calls: $CALLS")"
+d="$(mem gluedfront "- openhttps://github.com/fixture-org/glued/pull/4 and openhttps://example.com/x")"
+run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR"
+check "#4024 nor is a word glued to the front of a link, once the link is taken out" "$([ -z "$CALLS" ] && [ "$RC" -eq 0 ] && echo ok || echo "rc $RC, calls: $CALLS")"
+d="$(mem gluedbare "- pending: #4open")"
+run "$d" ""
+check "#4024 a bare number with a word glued to it names no issue, so its line is not counted as skipped" "$([ "$RC" -eq 0 ] && has "$OUT" 'nothing to check' || echo "rc $RC, out: $OUT")"
+d="$(mem gluedpunct "- https://github.com/fixture-org/glued/pull/4, open; (fixture-org/glued#5)")"
+run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR
+repos/fixture-org/glued/issues/5|0|$MERGED_PR"
+check "#4024 while a link and a reference that end at punctuation are both still read" "$(has "$OUT" 'names 2 references and holds "open"; GitHub reports fixture-org/glued#4 merged.
+check-memory-status: MEMORY.md line 1 names 2 references and holds "open"; GitHub reports fixture-org/glued#5 merged.')"
+d="$(mem gluedamp "- https://github.com/fixture-org/glued/pull/4&tab still open")"
+run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR"
+check "#4024 a link followed by an ampersand is taken out once, and its line is read" "$(has "$OUT" 'names fixture-org/glued#4 and holds "still open"')"
+d="$(mem gluedem "- __https://github.com/fixture-org/glued/pull/4__ still open
+- pending _https://github.com/fixture-org/glued/pull/5_")"
+run "$d" "repos/fixture-org/glued/issues/4|0|$MERGED_PR
+repos/fixture-org/glued/issues/5|0|$MERGED_PR"
+check "#4024 a link in emphasis is read, and what follows the emphasis with it" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/glued#4 and holds "still open"; GitHub reports it merged.')"
+check "#4024 and so is one whose emphasis ends the line" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/glued#5 and holds "pending"; GitHub reports it merged.')"
+d="$(mem gluedbareem "- __#4__ still open
+- pending: __PR #40__
+- pending: #4open
+- pending: #7_x")"
+run "$d" ""
+check "#4024 a bare number in emphasis is counted as skipped, and one with a word glued to it is not" "$(has "$OUT" '(MEMORY.md lines 1, 2)')"
+d="$(mem crlfendlf "- pending fixture-org/crlf#4open then fixture-org/crlf#4")"
 run "$d" "repos/fixture-org/crlf/issues/4|0|$MERGED_PR"
 endlf_out="$OUT"; endlf_rc="$RC"; endlf_calls="$CALLS"
-check "a line whose reading depends on its last character is read with LF endings: the reference is looked up" "$([ "$CALLS" = "repos/fixture-org/crlf/issues/4" ] && echo ok || echo "calls: $CALLS")"
-d="$(mem crlfendcrlf "- fixture-org/crlf#4open then fixture-org/crlf#4${CR}")"
+check "a reference at the end of a line is looked up with LF endings" "$([ "$CALLS" = "repos/fixture-org/crlf/issues/4" ] && [ "$RC" -eq 1 ] && echo ok || echo "rc $RC, calls: $CALLS")"
+d="$(mem crlfendcrlf "- pending fixture-org/crlf#4open then fixture-org/crlf#4${CR}")"
 run "$d" "repos/fixture-org/crlf/issues/4|0|$MERGED_PR"
 check "and with a CRLF ending it makes the same calls" "$([ "$CALLS" = "$endlf_calls" ] && echo ok || echo "calls: $CALLS against $endlf_calls")"
 check "and prints the same output" "$([ "$OUT" = "$endlf_out" ] && echo ok || echo "out: $OUT against $endlf_out")"
