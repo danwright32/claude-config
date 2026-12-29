@@ -247,8 +247,10 @@ we just keep a standing one so you don't have to build it each time)". The round
 in a saved copy of the real channel: 85 MB, six hidden screenshots to find the message in it, and
 other people's names and a customer's details on the page. So the drawing of a Slack message ships
 with the tool, as the terminal does, and a message code posts to Slack is a kind of round of its own
-(claude-config#3971). The `slack-alerts` skill says when one is run: before a change that adds
-or rewords such a message merges.
+(claude-config#3971). A message only our own Slack gets has no round: its wording is the session's
+to choose (Dan, 2026-12-29, claude-config#5957). A Slack round is run only where Dan asks to see a
+message, or the message reaches people outside our own Slack, as the `slack-alerts` skill says
+under "The wording is yours to choose".
 
 ```json
 { "builder": "builder.js", "screen": "slack", "width": 1000,
@@ -361,7 +363,7 @@ is not recorded, and a picture that is missing, outside the project, not a pictu
 
 The tool also refuses a builder declaring `SlackMock` itself, and one calling it from a spec that
 did not ask for `"screen": "slack"`. `example-slack/` is a working round, of three invented wordings of one alert.
-A Slack round ends like any other, with "Is this design settled?" (below). Nothing yet holds an edit
+A Slack round that is run ends like any other, with "Is this design settled?" (below). Nothing yet holds an edit
 to a file that words a Slack message: the tool's refusal is met only when a round is built, and the
 rest is claude-config#5091.
 

@@ -1,10 +1,12 @@
+const BUT_OWN_SLACK = ', other than the wording of a message only our own Slack gets'
+
 export const NEEDS = {
   'cannot-be-undone': 'it deletes, overwrites or changes something that cannot be put back',
-  'message-to-people': 'it decides what other people are sent or shown',
+  'message-to-people': `it decides what other people are sent or shown${BUT_OWN_SLACK}`,
   'customer-record': 'it changes the record of a real customer or lead',
   'loosens-access': 'it lets somebody or something in, past a check, or see data, that could not before',
   spending: 'it adds a new cost',
-  design: 'it settles how something looks or reads to the people who use it',
+  design: `it settles how something looks or reads to the people who use it${BUT_OWN_SLACK}`,
   'only-dan-knows': 'it asks for a fact, a goal or a preference only he has',
   plan: 'it approves the plan of a piece of work before its first change',
   'he-asked': 'he asked in this session to choose this himself, with his own words given as "quote" beside "needs"',
@@ -77,6 +79,35 @@ const PAST_STANDING = new RegExp(
 )
 const OTHER_SYSTEM = /\b(?:salesforce|regal|hubspot)\b/i
 
+const POSTED = String.raw`(?:alert|message|post|notice|digest|reminder|report)s?|summar(?:y|ies)`
+const SLACK_MESSAGE = new RegExp(
+  [
+    String.raw`\bslack\s+(?:${POSTED}|wording|words)\b`,
+    String.raw`\b(?:${POSTED}|word(?:s|ed|ing)|reads?|posted|posting)\b[^.?!\n]{0,40}\b(?:in|to|on)\s+(?:our\s+(?:own\s+)?)?slack\b`,
+  ].join('|'),
+  'i',
+)
+const ASKS_WORDING = /\bword(?:s|ed|ing)\b|\breads?\s+(?:right|well|wrong|badly|clearly)\b|\b(?:how|what)\b[^.?!\n]{0,60}\b(?:reads?|says?)\b|\bas drawn\b|\bphras(?:e|ed|ing)\b/i
+const READER = String.raw`(?:leads?|vendors?|partners?|lenders?)`
+const NOT_ONLY_OUR_SLACK = new RegExp(
+  [
+    String.raw`\b(?:customers?|clients?|borrowers?|applicants?)\b`,
+    String.raw`\b(?:e-?mail\w*|sms|voicemails?|letters?|push notifications?|phone calls?|text messages?|websites?|banners?)\b`,
+    String.raw`\b(?:an?|the|this|that|these|those|each|every|its|their|our|her|his|your)\s+(?:\w+\s+)?texts?\b`,
+    String.raw`\b${READER}\s+(?:sees?|reads?|receives?|hears?|(?:is|are|was|were|will be|would be)\s+(?:sent|shown|told|texted))\b`,
+    String.raw`\b(?:sen[dt]s?|sending|shown|shows?|goes|going|visible)\s+(?:\w+\s+){0,3}?to\s+(?:(?:an?|the|each|every|our|those|these|all|any)\s+)?${READER}\b`,
+    String.raw`\b(?:page|screen|panel|window|form|site)\s+(?:says?|shows?|reads?|lists?|displays?)\b`,
+    String.raw`\b(?:shows?|shown|appears?|displayed)\s+(?:\w+\s+){0,3}?on\s+(?:the|an?|its|their|every|each)\b`,
+    String.raw`\bon\s+(?:the|an?|every|each)\s+(?:\w+\s+){0,3}?screen\b`,
+    String.raw`\bshared\s+(?:channel|with)\b|\b(?:slack connect|outside|external\w*|public|another (?:company|workspace|app))\b`,
+    String.raw`\b(?:drafts?|dms?|direct messages?)\b`,
+    String.raw`\b(?:exceptions?|exempt\w*)\b`,
+  ].join('|'),
+  'i',
+)
+const OWN_SLACK_WORDING =
+  "The wording of a message only our own Slack gets is yours to choose, and it can be changed again at any time: choose it, run the slack-alerts skill's check_alert.py on the message as the code renders it, and go on. Where any of it reaches a customer, an email, a text, a screen or anybody outside our own Slack, say where it goes and ask again."
+
 export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[]; recommends: boolean; does?: { text: string; taken: boolean } }
 
 const RISKS: readonly NeedsKind[] = ['cannot-be-undone', 'customer-record', 'loosens-access', 'spending']
@@ -94,9 +125,15 @@ const sentAgainFault = (c: Checked): string | undefined =>
         ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
         : undefined
 
+const ownSlackWording = (c: Checked): string | undefined => {
+  const asked = `${c.reason ?? ''}\n${c.question}`
+  return SLACK_MESSAGE.test(asked) && ASKS_WORDING.test(asked) && !NOT_ONLY_OUR_SLACK.test(`${c.reason ?? ''}\n${c.whole}`) ? OWN_SLACK_WORDING : undefined
+}
+
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'only-dan-knows': c =>
-    c.recommends ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
+    c.recommends ? 'It recommends an answer, so it is no fact only he has: take that answer.' : ownSlackWording(c),
+  design: ownSlackWording,
   'cannot-be-undone': c =>
     (BRANCH_GOES.test(withReason(c)) || TREE_AND_BRANCH_GO.test(withReason(c))) && WORK_IS_SAFE.test(withReason(c)) && !WORK_MAY_BE_LOST.test(withReason(c))
       ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
@@ -115,7 +152,7 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'message-to-people': c =>
     SAVES_A_DRAFT.test(c.question) && !CHOOSES_WORDING.test(c.question) && !SENDS_IT.test(withReason(c, [c.question, ...c.labels].join('\n')).replace(NOTHING_SENT, '').replace(THE_DRAFT_ITSELF, ''))
       ? 'Saving a draft sends nothing: save it, and tell him where it is.'
-      : undefined,
+      : ownSlackWording(c),
   plan: c => (/\bplans?\b/i.test(c.question) ? undefined : 'It names no plan he would be approving.'),
   'he-asked': c =>
     quotesHim(c.quote, c.said) ? undefined : `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`,

@@ -95,7 +95,6 @@ const WORDED_SOURCES = [
   'db-apply',
   'db-test-project',
   'design-rounds',
-  'design-rounds-slack',
   'design-settled',
   'durable-lesson',
   'lesson-merge',

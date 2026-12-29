@@ -201,7 +201,56 @@ describe('needsFault', () => {
     const passes = (a: Asked) => needsFault(put(a.question, a.options), { needs: a.needs, does: a.options.find(o => o.includes('(Recommended)')) ?? a.options[0] }) === undefined
     expect(ASKED.filter(a => passes(a) !== a.reaches).map(a => a.question)).toEqual([])
     const reached = ASKED.filter(passes).reduce((n, a) => n + (a.times ?? 1), 0)
-    expect(reached).toBe(30)
+    expect(reached).toBe(27)
+  })
+  const worded = (question: string, reason: string, options: readonly (readonly [string, string])[] = [['Approve as drawn (Recommended)', ''], ['Change some', '']]) => [
+    { question: `${question}\n\nNeeds you: ${reason}`, header: 'Wording', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) },
+  ]
+  const OWN_SLACK: readonly (readonly [string, string])[] = [
+    ['Is the wording of this Slack alert right?', 'this one is yours to settle.'],
+    ['These post when the nightly import stops. Are all 4 right as drawn?', 'you settle the wording people read in Slack'],
+    ['Do these eight Slack messages from the import read right? Each tab is a different message.', 'Slack alert wording is yours'],
+    ['The page now open in Chrome, "The export job stopped": which second line should tabs 1 to 3 carry?', 'you settle the wording people read in Slack'],
+    ['These post when the bot could not finish texting a lead. Are all 15 right as drawn?', 'you settle the wording people read in Slack'],
+    ['The import has two failures that would post nothing to Slack today, and the messages for them are drawn in Chrome. Are the words right?', 'Slack wording is yours to approve'],
+    ['Tabs 1 to 5 are new and mention the channel. Are the messages right?', 'it settles how these Slack messages read'],
+  ]
+  test('the wording of a message only our own Slack gets is not his to approve, and the refusal says what to do instead (#5957)', () => {
+    for (const needs of ['design', 'message-to-people', 'only-dan-knows'])
+      for (const [question, reason] of OWN_SLACK) {
+        const fault = needsFault(worded(question, reason, [['Approve as drawn', ''], ['Change some', '']]), { needs })
+        for (const words of [`"${needs}" is not true of this question`, 'only our own Slack gets', 'choose it', 'check_alert.py', '"Decided for you"']) expect(fault).toContain(words)
+      }
+    expect(needsFault(worded(...OWN_SLACK[1]), { needs: 'design' })).toContain('check_alert.py')
+  })
+  test('a wording question reaches him wherever it does not say the message goes only to our own Slack (#5957)', () => {
+    const STILL_HIS: readonly (readonly [string, string, string])[] = [
+      ['design', 'Is the wording of this Slack alert and of the email the customer gets right?', 'it settles how both read'],
+      ['message-to-people', 'Is the wording of this text to the lead right? The team also sees it in a Slack alert.', 'leads are sent this text'],
+      ['design', 'Is the wording of this Slack alert right? The channel is shared with the lender.', 'people at another company read it'],
+      ['design', 'Use this wording for the alert? The messages are drawn on the page.', 'you settle how the alert reads'],
+      ['design', 'Slack workflow connections: what should the status say when a saved address cannot be used?', 'these words show on the Connections page'],
+      ['design', 'What should the admin page say about Slack alerts that are muted?', 'it settles how the page reads'],
+      ['design', 'Should the Slack alert about repeated complaints link to those leads? A test that keeps lead details out of alerts would need an exception.', 'it settles what the alert shows'],
+      ['design', 'Is the wording of this Slack alert right? Showing the id needs an exception in the project record.', 'an exception is yours to add'],
+      ['design', 'Should the "copy is old" alert drop its link?', 'an alert with no link is yours to approve'],
+      ['message-to-people', 'Which channel should the new Slack alert post in?', 'it decides who is told about it'],
+      ['message-to-people', 'Which of these two replies should go in the Slack thread, saved as a draft?', 'it goes to a teammate under your name'],
+      ['message-to-people', 'When should a text saying the call is in 15 minutes be dropped instead of sent late?', 'leads are sent this text'],
+    ]
+    expect(STILL_HIS.filter(([needs, question, reason]) => needsFault(worded(question, reason), { needs }) !== undefined).map(([, question]) => question)).toEqual([])
+    const said = ['Show me the Slack alert wording before you merge it, I want to pick it']
+    expect(needsFault(worded(...OWN_SLACK[0]), { needs: 'he-asked', quote: 'show me the Slack alert wording before you merge it' }, said)).toBeUndefined()
+  })
+  test('no source of its own lets a Slack wording question past the reason check (#5957)', () => {
+    const asked = worded(...OWN_SLACK[1])
+    expect(needsFault(asked, { source: 'design-rounds-slack' })).toContain('does not say why it needs Dan')
+    expect(needsFault(asked, { source: 'design-rounds-slack', needs: 'design' })).toContain('check_alert.py')
+    expect(needsFault(asked, { source: 'design-settled' })).toBeUndefined()
+  })
+  test('the kinds a session is shown say that the wording of a message only our own Slack gets is not one of them (#5957)', () => {
+    for (const kind of ['design', 'message-to-people'] as const) expect(NEEDS[kind]).toContain('other than the wording of a message only our own Slack gets')
+    expect(needsFault(worded('Which day should it launch?', 'x'), {})).toContain('other than the wording of a message only our own Slack gets')
   })
   const pick = (question: string, options: readonly (readonly [string, string])[]) => [{ question: `${question}\n\nNeeds you: this one is yours to settle.`, header: 'Pick', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) }]
   test('none of the questions he was asked the morning of December 25 reaches him with no reason, or with the reason and the answer a session would give for it (#5715)', () => {
