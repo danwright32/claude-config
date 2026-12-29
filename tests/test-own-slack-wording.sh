@@ -39,16 +39,18 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/own-slack-wording.XXXXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 named() { echo "$(basename "$(dirname "$1")")/$(basename "$1")"; }
-flat() { tr '\n' ' ' < "$1" | tr -s ' '; }
+flat() { tr '\n' ' ' < "$1" | tr -s ' ' > "$WORK/flat"; }
 says() {
   [ -s "$1" ] || { echo "$(named "$1") is missing or empty"; return 0; }
-  flat "$1" | grep -qF -- "$2" && echo ok || echo "$(named "$1") lacks '$2'"
+  flat "$1" || { echo "$(named "$1") could not be read"; return 0; }
+  grep -qF -- "$2" "$WORK/flat" && echo ok || echo "$(named "$1") lacks '$2'"
 }
 old_rule_gone() {
   [ -s "$1" ] || { echo "$(named "$1") is missing or empty"; return 0; }
+  flat "$1" || { echo "$(named "$1") could not be read"; return 0; }
   local words
   for words in "${RULE_OF_2026_11_30[@]}"; do
-    flat "$1" | grep -qF -- "$words" && { echo "$(named "$1") still says '$words'"; return 0; }
+    grep -qF -- "$words" "$WORK/flat" && { echo "$(named "$1") still says '$words'"; return 0; }
   done
   echo ok
 }
@@ -63,7 +65,7 @@ caught() { [ "$1" != ok ] && echo ok || echo "it passed"; }
 printf '%s\n' '## Rules' '' '- **An alert posts only when Dan has something to look into** (x).' \
   "- **$OLD_TITLE** (his words). Show him every message, and he chooses the wording by picker once the page is open." > "$WORK/old-rules.md"
 check "a rules file still holding the rule of 2026-11-30 is caught" "$(caught "$(old_rule_gone "$WORK/old-rules.md")")"
-{ cat "$WORK/old-rules.md"; yes 'a line of a long file' | head -n 100000; } > "$WORK/long-old-rules.md"
+{ cat "$WORK/old-rules.md"; awk 'BEGIN { for (i = 0; i < 100000; i++) print "a line of a long file" }'; } > "$WORK/long-old-rules.md"
 check "the rule of 2026-11-30 at the top of a long file is caught" "$(caught "$(old_rule_gone "$WORK/long-old-rules.md")")"
 check "words at the top of a long file are read" "$(says "$WORK/long-old-rules.md" 'An alert posts only when Dan has something to look into')"
 check "a rules file without the new rule is caught" "$(caught "$(rule_placed "$WORK/old-rules.md")")"
@@ -139,7 +141,7 @@ check "the bigger-is-better skill's standing answer rests on no review that is g
 for words in \
   'a message code posts only to our own Slack is worded by the builder' \
   'claude-config#5957' \
-  'a customer, an email, a text or a screen'; do
+  'a customer, an email, a text, a screen or anybody outside our own Slack'; do
   check "the orchestrate skill says: $words" "$(says "$ORCHESTRATE" "$words")"
 done
 check "the orchestrate skill holds no sentence of the rule of 2026-11-30" "$(old_rule_gone "$ORCHESTRATE")"
