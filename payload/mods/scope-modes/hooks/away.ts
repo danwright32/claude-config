@@ -112,15 +112,6 @@ export const typedTarget = (raw: string, commands: ModKitCommand[]): string | un
   return ((attached[0] as RegExpMatchArray)[1] as string).replace(/^["']|["']$/g, '')
 }
 
-/**
- * What a Bash call would do on the Mac that needs Dan there (show a dialog, run a script it cannot
- * read, type or click into anything but a test build), as the line his held card names it by, or
- * undefined when it needs nothing of him. Each command comes with what mod-kit's reader found it
- * runs (#712): its program and what that can do, or the script file it runs, so an AppleScript fed
- * on standard input, or piped in from a file (`cat notify.scpt | osascript`, #730), is judged too.
- * `testBuild` says whether the app the call types into is a test build (typedTarget, then
- * isTestBuild, asked by the caller, since it reads the file system).
- */
 export const needsTheMac = (call: { raw: string; commands: ModKitCommand[]; testBuild?: boolean }): string | undefined => {
   for (const command of call.commands) {
     const { words, program, script: file, verdict } = command
@@ -147,12 +138,6 @@ export const needsTheMac = (call: { raw: string; commands: ModKitCommand[]; test
   return undefined
 }
 
-/**
- * What a call to a tool other than Bash would show Dan on the Mac (#702), as its held row reads, or
- * undefined: the Artifact tool's open action, which opens a page in his browser for him to read.
- * Browser automation opening a page or a tab, by Playwright or in Chrome, is testing and runs
- * (#1269), as do reading a page already open and publishing a page.
- */
 export const heldTool = (tool: string, input: Record<string, unknown>): string | undefined => {
   const url = typeof input.url === 'string' ? shown(input.url) : undefined
   if (tool === 'Artifact') return input.action === 'open' ? `Open ${url ?? 'the page'}` : undefined
