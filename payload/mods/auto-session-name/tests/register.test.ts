@@ -2472,6 +2472,35 @@ test('a connection made by hand after a disconnect by hand is not taken for the 
   expect(w.connects.length).toBe(2)
 })
 
+const runsRemoteControl = ($: T) => $.command.run({ command: 'remote-control', args: '', origin: { kind: 'composer' } } as never)
+
+test('a session turned off by hand and on again is connected again when that connection is lost before any look (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (w.connects.length < 1) await oneLook(w)
+  await disconnects($, w)
+  await w.clock.advance(MENU_MS)
+  await runsRemoteControl($)
+  drops(w)
+  await w.clock.advance(MIN)
+  await w.clock.settle()
+  expect(w.connects).toEqual(['First name', '', 'First name'])
+  expect(w.logs).toEqual([])
+})
+
+test('a session turned off through /remote-control itself stays disconnected (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], connect: 'canceled' })
+  await named($, w)
+  await looks(w)
+  await runsRemoteControl($)
+  await disconnects($, w)
+  await w.clock.advance(30 * MIN)
+  await w.clock.settle()
+  expect(w.connects).toEqual([''])
+})
+
 test('a connection that comes back by itself after the tries ran out is connected again when it is lost later (#5821)', withKit, async ($, on) => {
   const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], connect: ['canceled', 'canceled', 'canceled', 'opens'] })
   await named($, w)

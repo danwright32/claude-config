@@ -19352,9 +19352,10 @@ It waits until the second look that finds the entry gone, 15 to 30 seconds after
 Code goes on treating the session as connected for a while, and a `/remote-control` that comes too
 soon opens a menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to
 10 seconds after the drop opened it, and the 6 sent that day 12 to 27 seconds after one connected. A
-session disconnected by hand is left that way until it is connected again. That is one where Claude
-Code wrote "Remote Control disconnected.", the line it writes for "Disconnect this session" in the
-`/remote-control` menu. mod-kit cancels a mod's `/remote-control` that reaches a connected session.
+session disconnected by hand is left that way until `/remote-control` is run in it or it is
+connected again. That is one where Claude Code wrote "Remote Control disconnected.", the line it
+writes for "Disconnect this session" in the `/remote-control` menu. mod-kit cancels a mod's
+`/remote-control` that reaches a connected session.
 A try fails when the command is refused, when no entry is open 15 seconds after it answers, when it
 has not answered in 3 minutes, or when the connection it opened is lost within 5 minutes; one lost
 later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;
