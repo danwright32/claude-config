@@ -13430,8 +13430,9 @@ on the personal MacBook on 2026-12-28, against 4.6 to 6.1 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
 standard deviation over three, since nine runs make a single window). Those nine runs judged the
-one suite that held every cost case. The cases are in four suites now, each judged alone in place
-of the joined line (#5901), and the limit came down from 75 units to 63 in the proportion the Mac's
+one suite that held every cost case. The cases are in three suites of their own now, and each of the
+four commands (those three and `test-slack-drafts-only-gate.sh`) is judged alone in place of the
+joined line (#5901), and the limit came down from 75 units to 63 in the proportion the Mac's
 readings of the two gave (39.6 against 47), so the share the line is held to stays where it was
 (#4953 refits it). own-suite kept its name and its line of 0.800 through that change: each run's
 share is of the limit that run printed, so the older readings in the window are never held to the
