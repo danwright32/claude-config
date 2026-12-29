@@ -407,6 +407,14 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   await noteResult($, mine, why === undefined ? 'connected' : 'failed', why ?? '')
 }
 
+const noteConnected = async ($: EngineInterface, entry: string) => {
+  const now = await $.clock.now()
+  await update($, cur => {
+    if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
+    return cur?.gap ? { ...cur, gap: null } : undefined
+  })
+}
+
 const forgetByHand = async ($: EngineInterface) => {
   const now = await $.clock.now()
   await update($, cur => (cur?.offByHandAt && now - cur.offByHandAt >= LOOK_MS ? { ...cur, offByHandAt: null } : undefined))
@@ -426,7 +434,7 @@ const look = async ($: EngineInterface) => {
   const noted = await noteName($, here, live)
   const rec = noted && (await noteLabel($, noted, live))
   if (!hasSeen(rec)) return
-  if (live?.entry) await update($, cur => (cur?.gap ? { ...cur, gap: null } : undefined))
+  if (live?.entry) await noteConnected($, live.entry)
   if (!live?.entry || live.entry === rec.seen.entry) {
     opening = null
     if (live && !live.entry && rec.seen.entry && !rec.offByHandAt) await connectByName($, rec, live)
