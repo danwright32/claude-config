@@ -73,7 +73,9 @@ import {
   askedBeforeSave,
   asksBeforeTheSave,
   callShown,
+  answeredBefore,
   editFirstInstruction,
+  noSaveWaiting,
   notTriedByEdit,
   cannotCheck,
   rerunInGrace,
@@ -1183,7 +1185,6 @@ const blockedBy = async ($: EngineInterface, id: string): Promise<string | undef
   }
 }
 
-// One hook over the three tools, matched as any one of them. Named, so its catch can run it again (#2026).
 const noteEditTried = async ($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<void> => {
   if (tool !== 'Edit' && tool !== 'Write') return
   const waiting = (await $.state.get(pendingRef)).value ?? []
@@ -1193,6 +1194,13 @@ const noteEditTried = async ($: EngineInterface, tool: string, input: Record<str
   await update($, pendingRef, p => (p ?? []).map(q => (q.editTried === false ? { ...q, editTried: true } : q)))
 }
 
+const hidesItsTarget = (tool: string, targets: Targets, home: string): boolean =>
+  tool === 'Bash' && !isRun(tool, targets) && !shellLessons(tool, targets, home) && targets.guessed.length > 0 && !namesLessons([...targets.files, ...targets.guessed])
+
+const sentToEditFirst = async ($: EngineInterface, tool: string, targets: Targets, home: string): Promise<boolean> =>
+  hidesItsTarget(tool, targets, home) && !(await asksEverywhere($))
+
+// One hook over the three tools, matched as any one of them. Named, so its catch can run it again (#2026).
 const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($, e, next) => {
   const tool = e.tool
   const raw = e as unknown as Record<string, unknown>
@@ -1213,6 +1221,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
       const listed = (await $.agent.list()).some(a => a.id === e.agentId)
       // A run that only hands those files to a script (#3811) is refused the same, and said as a run.
       const run = isRun(tool, targets)
+      const asksDan = targets.asked && !(await sentToEditFirst($, tool, targets, at.home))
       // Claude Code's own background loop (the memory writer): the main session decides with Dan.
       if (!listed)
         await tell(
@@ -1220,9 +1229,9 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
           run
             ? runLoopNote(targets.files, targets.unknown, await savedText($, tool, input, at), targets.asked)
             : `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to save to ${where} and was refused, so nothing was saved. ` +
-                `What it would have saved: ${await savedText($, tool, input, at)}. If it is worth keeping, save it yourself${viaMain(targets.asked).told}.`,
+                `What it would have saved: ${await savedText($, tool, input, at)}. If it is worth keeping, save it yourself${viaMain(asksDan).told}.`,
         )
-      return { deny: run ? runAgentRefusal(targets.files, targets.unknown, targets.asked) : agentRefusal(targets) }
+      return { deny: run ? runAgentRefusal(targets.files, targets.unknown, targets.asked) : agentRefusal({ ...targets, asked: asksDan }) }
     }
     // Nor does a subagent remove lasting memory, move it away or empty it (#3402): refused, never asked about.
     if (gone.length) return { deny: agentRemovalRefusal(gone) }
@@ -1520,8 +1529,10 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   const decided = await next(e)
   if (decided.decision === 'deny') return decided
 
-  const hidesTarget = tool === 'Bash' && !run && !byShell && targets.guessed.length > 0 && !namesLessons([...files, ...targets.guessed]) && !(await asksEverywhere($))
-  const editTried = hidesTarget && ((await $.state.get(pendingRef)).value ?? []).some(x => x.key === key && x.editTried === true)
+  const hidesTarget = await sentToEditFirst($, tool, targets, at.home)
+  const waitingHere = hidesTarget ? ((await $.state.get(pendingRef)).value ?? []).find(x => x.key === key) : undefined
+  if (waitingHere?.declined !== undefined) return { decision: 'deny', reason: answeredBefore(waitingHere.declined, files) }
+  const editTried = waitingHere?.editTried === true
   if (hidesTarget && !editTried) {
     const untried: AskBeforeSavingQuestion = { id: String(raw.tool_use_id ?? '') || `save-${++saves}`, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, editTried: false }
     await update($, pendingRef, p => [...(p ?? []).filter(x => x.key !== key), untried])
@@ -1912,7 +1923,7 @@ export const register: Register = on => {
     const answered = async () => {
       if (e.agentId !== undefined) return { deny: 'Only the main session asks Dan about saving to lasting memory. Put the rule and the file in your final report instead.' }
       const q = ((await $.state.get(pendingRef)).value ?? []).find(x => x.id === id)
-      if (!q) return { deny: runAsked.has(id) ? runGone(id) : `No save is waiting under ${id}: it was answered already, or the session ended. Send the save again, and you will be told how to ask.` }
+      if (!q || q.declined !== undefined) return { deny: runAsked.has(id) ? runGone(id) : noSaveWaiting(id) }
       // A removal's question (#3402) is its own, in every word Dan reads and every answer he can give.
       // One that cannot be read is refused as a save's is, below, in the removal's words: nothing
       // was to be saved, so "Not saved" would say the wrong thing was kept.
@@ -1978,8 +1989,8 @@ export const register: Register = on => {
       if (chosen !== NOT_AT_ALL && chosen !== THIS_SESSION && chosen !== FOR_GOOD)
         return say(await typedSaid($, chosen, { still: `nothing was saved to ${where}`, again: 'ask him the same question again, with the same metadata' }))
 
-      // Answered: the waiting question is taken out, whatever the answer.
-      await update($, pendingRef, p => (p ?? []).filter(x => x.id !== id))
+      const declined = q.editTried === undefined ? undefined : chosen === NOT_AT_ALL ? NOT_AT_ALL : chosen === THIS_SESSION ? THIS_SESSION : undefined
+      await update($, pendingRef, p => (declined === undefined ? (p ?? []).filter(x => x.id !== id) : (p ?? []).map(x => (x.id === id ? { ...x, declined } : x))))
       if (chosen === NOT_AT_ALL) return say(`Dan answered Not at all to saving this to ${where}: nothing was saved. Do not save it.`)
       if (chosen === THIS_SESSION) {
         const rule = ruleOf(question, q.files)

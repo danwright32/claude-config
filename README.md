@@ -19647,22 +19647,28 @@ are in "An approved announcement is owed as a Slack draft until it is settled (#
 **The question before a save is switched off (#4336; Dan, 2026-12-03: "I want to disable that. it's
 getting in the way and claude can just write to memory as needed").** The main session writes to the
 memory folder, a `MEMORY.md`, a `CLAUDE.md` and an `AGENTS.md` unasked, by Write, Edit or Bash, and
-the memory section no longer tells a session to send a save and then ask about it. Still asked
-about, as before: a write that names a `LESSONS.md` (a new or changed entry in
+the memory section no longer tells a session to send a save and then ask about it. It says to
+save lasting memory with Edit or Write and never with a script (#5959). Still refused before it
+runs, as before: a write that names a `LESSONS.md` (a new or changed entry in
 `~/.claude/LESSONS.md` only in the durable lesson check's picker), a removal of lasting memory, and
 any command naming lasting memory where the write reader cannot name every file it writes, since
-the question is the only thing that stops a removal inside one: a command the reader could not
+that refusal is the only thing that stops a removal inside one: a command the reader could not
 read, a program whose own code names the file (Dan, 2026-12-03: "Keep asking on program code
-(Recommended)"; `python3 -c "import os; os.remove('CLAUDE.md')"` is asked about), a patch, a name
+(Recommended)"; `python3 -c "import os; os.remove('CLAUDE.md')"` is refused), a patch, a name
 handed over by xargs (`echo CLAUDE.md | xargs rm`), a script file handed the file, and a target
 the words cannot name beside a mention of it. A save the reader can name stays unasked: a Write,
 an Edit, a shell write to a path the words name, and a program read as only writing the files it
-names. A command whose words do not name the file it writes is still refused, and its first
-refusal now sends the session to make the save with Edit or Write, with no question to ask
-(#5959). The mod's own picker for that command is refused until the main session has sent an
-Edit or a Write to lasting memory after the refusal. Sent again after that, the same command is
-asked about as before, and a For good lets it run once. A command that mentions a `LESSONS.md`,
-a run, a removal and a patch whose file the reader names are asked about at once, as before.
+names. Dan is asked about each refused one at once, but for a command whose words do not name
+the file it writes (the program, the unread command, the name handed to xargs, the patch given
+inline, the target the words cannot name). Its first refusal sends the session to make the save
+with Edit or Write, with no question to ask (#5959), and says what a command that is no save
+should do. The mod's own picker for that command is refused until the mod has seen the main
+session send an Edit or a Write to lasting memory after the refusal. Sent again after that, the
+same command is asked about as before, and a For good lets it run once. After a Not at all or a
+Just this session, the same command sent again is told what he answered and is not sent to Edit
+or Write. A command that mentions a `LESSONS.md`, a run, a removal and a patch whose file the
+reader names are asked about at once, as before. While Dan is asleep that first refusal is the
+same, and puts no line in his morning report, since nothing waits on him.
 A subagent's write of lasting memory is still refused and handed to the main session,
 which now saves it unasked. The code that asked is left in place, by his choice, behind one
 switch (rules.ts `askedAbout`). So the rest of this row

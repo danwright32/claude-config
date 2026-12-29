@@ -25,6 +25,7 @@ export type AskBeforeSavingQuestion = {
    */
   run?: AskBeforeSavingRun
   editTried?: boolean
+  declined?: 'Not at all' | 'Just this session'
 }
 
 /**

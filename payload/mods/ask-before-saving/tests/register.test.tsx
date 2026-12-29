@@ -5884,10 +5884,13 @@ test('#4336: a save through a variable, into the memory folder by cd, and one se
   expect(w.toasts).toEqual([])
 })
 
-test('#4336: the memory section no longer tells a session to send a save and then ask Dan, and still says where a lesson entry is approved', withKit, async ($, on) => {
+test('#4336: the memory section no longer tells a session to send a save and then ask Dan, still says where a lesson entry is approved, and says to save with Edit or Write (#5959)', withKit, async ($, on) => {
   world($, on)
   const text = (await ($ as unknown as { prompt: { section: (x: never) => Promise<{ text: string | null }> } }).prompt.section({ name: 'memory', text: 'core memory' } as never)).text
-  expect(text).toBe("core memory\n\nA lesson entry in LESSONS.md is approved only through the durable lesson check's picker, sent every time: Dan's standing answer approves it there with no question, or he is asked.")
+  expect(text).toBe(
+    "core memory\n\nA lesson entry in LESSONS.md is approved only through the durable lesson check's picker, sent every time: Dan's standing answer approves it there with no question, or he is asked. " +
+      'Save lasting memory with Edit or Write, never with a script or a program: a command whose words do not name the file it writes is refused.',
+  )
 })
 
 test('#4336: a question about saving to memory that offers For good goes to Dan like any other question, and one naming a lessons file is still refused until its save is sent', withKit, async ($, on) => {
@@ -6077,7 +6080,7 @@ const HIDDEN_SAVE =
   `open(d+'MEMORY.md','a').write('- [Ask before merging](feedback_ask_before_merging.md)\\n')\nEOF`
 const HIDDEN_WORDS = 'its words do not name the file it writes'
 const HIDDEN_FILES = '~/.claude/projects/p/memory, ~/Apps/slate/MEMORY.md'
-const NOT_TRIED = 'no Edit or Write to lasting memory has been sent since it was refused'
+const NOT_TRIED = 'this guard has seen no Edit or Write to lasting memory since it refused that command'
 const MEMORY_WRITE = { tool: 'Write', file_path: `${MEMORY_FOLDER}/feedback_ask_before_merging.md`, content: 'Ask before merging.\n' }
 const sent = async ($: Caller, input: Record<string, unknown>) => {
   const r = await call($, input)
@@ -6225,6 +6228,51 @@ test('#5959: the saves beside it go where they went: a script handed the file is
   expect(hiddenLessons).toContain('so Dan decides first')
   expect(hiddenLessons).toContain(ASKS)
   expect(hiddenLessons).not.toContain(EDIT_FIRST)
+  expect(w.ran).toEqual([])
+  expect(w.asked).toEqual([])
+})
+
+for (const answer of ['Not at all', 'Just this session'])
+  test(`#5959: after Dan answers ${answer}, the same command sent again is told what he answered, is not sent to Edit or Write, and no picker for it reaches him`, withKit, async ($, on) => {
+    const w = world($, on, { files: { [`${MEMORY_FOLDER}/MEMORY.md`]: '# Memory\n' } })
+    await sent($, { tool: 'Bash', command: HIDDEN_SAVE })
+    expect(refusalOf(await call($, MEMORY_WRITE))).toBe('')
+    const asked = await sent($, { tool: 'Bash', command: HIDDEN_SAVE })
+    expect(asked.why).toContain(ASKS)
+    expect(refusalOf(await askDan($, w, asked.why, answer, namedIn(asked.why)))).toBe('')
+    expect(w.asked.length).toBe(1)
+    for (const nth of ['second', 'third']) {
+      const again = await sent($, { tool: 'Bash', command: HIDDEN_SAVE })
+      expect(`${nth}: ${again.why}`).toContain(`${nth}: Not saved: Dan answered ${answer} to this same command (${HIDDEN_FILES})`)
+      expect(again.why).toContain('Do not save it, by this command or by Edit or Write.')
+      expect(again.why).not.toContain(EDIT_FIRST)
+      expect(again.why).not.toContain(ASKS)
+      expect(refusalOf(await pickerUnder($, w, again.id, HIDDEN_FILES))).toContain(`No save is waiting under ${again.id}: `)
+    }
+    const askedId = idIn(asked.why) ?? 'missing'
+    const old = refusalOf(await pickerUnder($, w, askedId, HIDDEN_FILES))
+    expect(old).toContain(`No save is waiting under ${askedId}: it was answered already, or the session ended.`)
+    expect(old).toContain('Send the save again: where it is refused, its refusal says what to do next.')
+    expect(old).not.toContain('how to ask')
+    expect(w.asked.length).toBe(1)
+    expect(w.ran.map(r => r.tool)).toEqual(['Write'])
+  })
+
+test("#5959: a subagent's command that hides its target is refused in words that promise no question, the loop's note the same, and one that mentions a lessons file still says Dan is asked", withKit, async ($, on) => {
+  const w = world($, on, { agents: ['agent-a1'], files: { [`${MEMORY_FOLDER}/MEMORY.md`]: '# Memory\n' } })
+  const why = refusalOf(await call($, { tool: 'Bash', command: HIDDEN_SAVE, agentId: 'agent-a1' }))
+  expect(why).toContain(`Not saved: this may write lasting memory (${HIDDEN_FILES}): ${HIDDEN_WORDS}`)
+  expect(why).toContain('Only the main session may write it. ')
+  expect(why).toContain('put the rule and the file in your final report, and the main session can save it.')
+  expect(why).not.toMatch(/ask(?:s|ing)? (?:Dan|him)/i)
+  expect(notesOf(w)).toBe('')
+  expect(refusalOf(await call($, { tool: 'Bash', command: HIDDEN_SAVE, agentId: 'loop-9' }))).toContain('Only the main session may write it. ')
+  expect(notesOf(w)).toContain(`tried to save to ${HIDDEN_FILES} and was refused`)
+  expect(notesOf(w)).toContain('If it is worth keeping, save it yourself.')
+  expect(notesOf(w)).not.toContain('how to ask Dan')
+  const lessons = refusalOf(await call($, { tool: 'Bash', command: `python3 - <<'EOF'\nd = 'payload/'\nopen(d + 'LESSONS.md', 'a').write('- **L9. x**')\nEOF`, agentId: 'agent-a1' }))
+  expect(lessons).toContain('Only the main session may write it, after asking Dan; a subagent never asks him.')
+  expect(lessons).toContain('the main session will ask him')
   expect(w.ran).toEqual([])
   expect(w.asked).toEqual([])
 })

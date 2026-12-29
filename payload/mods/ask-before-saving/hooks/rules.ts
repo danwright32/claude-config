@@ -811,7 +811,8 @@ export const sendFirstNote =
   `${lessonNote} ` +
   `Before asking Dan whether to save anything else to lasting memory (the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md), ${SEND_FIRST}. ` +
   `It is refused with the one question to ask him and the metadata "source" that ties his answer to it. A question asked before the save approves nothing, so he would be asked it twice.`
-export const memoryNote = (everywhere: boolean): string => (everywhere ? sendFirstNote : lessonNote)
+export const EDIT_NOT_SCRIPT = 'Save lasting memory with Edit or Write, never with a script or a program: a command whose words do not name the file it writes is refused.'
+export const memoryNote = (everywhere: boolean): string => (everywhere ? sendFirstNote : `${lessonNote} ${EDIT_NOT_SCRIPT}`)
 
 // The durable lesson check's picker (#867). payload/hooks/durable-lesson-check.sh tells Claude to ask
 // with this `metadata.source` and the rule in `metadata.rule`; its suite holds the two to these names.
@@ -1857,20 +1858,30 @@ export const askInstruction = (id: string, files: string[], guessed: string[] = 
 
 export const EDIT_FIRST = 'Make the save with Edit or Write instead, on the file it changes'
 const UNASKED_BY_EDIT = 'a save to the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md made that way is not asked about'
+const SEEN_ELSEWHERE = 'Where another guard refuses an Edit of a CLAUDE.md or an AGENTS.md before it gets here, a Write to a file in the memory folder counts too.'
 
 export const editFirstInstruction = (files: string[], guessed: string[], handed: string[] = [], unknown: readonly HandedUnknown[] = []): string =>
   `Not saved yet: ${writesWhat(files, guessed, handed, unknown)}, so it does not run as it is. ` +
   unknownRemedy(handed, unknown) +
   `${EDIT_FIRST}: each names its file, and ${UNASKED_BY_EDIT}. ` +
-  `If it only quotes ${guessed.join(', ')} as text and writes another file, make the change with Edit or Write on that file instead, or spell out in the command the path of every file it writes, so that its words name them. ` +
+  `If the command is no save to lasting memory (it only reads or quotes ${guessed.join(', ')} and writes another file), make that change with Edit or Write on that file, or spell out in the command the path of every file it writes, so that its words name them. ` +
+  `Where it has to run as a program, save the program as a script file and hand it the memory file by name: that is asked about as a run. ` +
   `To delete, move or empty a lasting memory file, send the rm, the mv or the redirect as a command of its own, which is asked about as a removal. ` +
-  `Do not ask Dan about this command: a question about it is refused until an Edit or a Write to lasting memory has been sent after this refusal. ` +
+  `Do not ask Dan about this command: a question about it is refused until this guard has seen an Edit or a Write to lasting memory, sent after this refusal. ${SEEN_ELSEWHERE} ` +
   `Only if that Edit or Write could not make the change, send this same command again, and it is refused with the question to ask him.`
 
 export const notTriedByEdit = (id: string, files: readonly string[]): string =>
-  `Not asked: the save waiting under ${id} is a command whose words do not name the file it writes, and no Edit or Write to lasting memory has been sent since it was refused, so Dan is not asked about it. ` +
-  `${EDIT_FIRST} (the command mentions ${files.join(', ')}): ${UNASKED_BY_EDIT}. ` +
+  `Not asked: the save waiting under ${id} is a command whose words do not name the file it writes, and this guard has seen no Edit or Write to lasting memory since it refused that command, so Dan is not asked about it. ` +
+  `${EDIT_FIRST} (the command mentions ${files.join(', ')}): ${UNASKED_BY_EDIT}. ${SEEN_ELSEWHERE} ` +
   `Only if that Edit or Write could not make the change, send the same command again, and it is refused with the question to ask him.`
+
+export const answeredBefore = (answer: typeof NOT_AT_ALL | typeof THIS_SESSION, files: readonly string[]): string =>
+  `Not saved: Dan answered ${answer} to this same command (${files.join(', ')})` +
+  (answer === NOT_AT_ALL ? ', so nothing is saved. ' : ': the rule is in your system prompt for this session and is not written to lasting memory. ') +
+  `Do not save it, by this command or by Edit or Write. If he asks for it himself later, make the save with Edit or Write.`
+
+export const noSaveWaiting = (id: string): string =>
+  `No save is waiting under ${id}: it was answered already, or the session ended. Send the save again: where it is refused, its refusal says what to do next.`
 
 /**
  * What Claude is told first when a shell command writes to a memory index whose one line a For good
