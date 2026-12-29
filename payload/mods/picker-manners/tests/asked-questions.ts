@@ -39,7 +39,7 @@ export const ASKED: readonly Asked[] = [
   { times: 2, needs: 'message-to-people', question: 'When should a text saying the call is in 15 minutes be dropped instead of sent late?', options: ['After 10 minutes (Recommended)', 'Never'], reaches: true },
   { needs: 'cannot-be-undone', question: 'Delete the stored key now? Nothing reads it, and its value cannot be read back.', options: ['Delete it now (Recommended)', 'Keep it'], reaches: true },
   { needs: 'customer-record', question: 'Should I opt this lead out in Salesforce now? The name matches and the email differs.', options: ['Opt out now (Recommended)', 'Wait'], reaches: true },
-  { times: 3, needs: 'message-to-people', question: 'Is the wording of this Slack alert right?', options: ['Approve as drawn (Recommended)', 'Change it'], reaches: false },
+  { times: 3, needs: 'message-to-people', question: 'Is the wording of this Slack alert right?', options: ['Approve as drawn (Recommended)', 'Change it'], reaches: true },
   { needs: 'only-dan-knows', question: 'Should a third call at one time be refused?', options: ['Refuse both (Recommended)', 'Allow both'], reaches: false },
   { needs: 'design', question: 'Are the reworded alerts worded right?', options: ['Yes', 'Change them'], reaches: true },
   { needs: 'only-dan-knows', question: 'Should the staging site run either of these two jobs?', options: ['Run the first (Recommended)', 'Run both'], reaches: false },

@@ -201,56 +201,126 @@ describe('needsFault', () => {
     const passes = (a: Asked) => needsFault(put(a.question, a.options), { needs: a.needs, does: a.options.find(o => o.includes('(Recommended)')) ?? a.options[0] }) === undefined
     expect(ASKED.filter(a => passes(a) !== a.reaches).map(a => a.question)).toEqual([])
     const reached = ASKED.filter(passes).reduce((n, a) => n + (a.times ?? 1), 0)
-    expect(reached).toBe(27)
+    expect(reached).toBe(30)
   })
   const worded = (question: string, reason: string, options: readonly (readonly [string, string])[] = [['Approve as drawn (Recommended)', ''], ['Change some', '']]) => [
     { question: `${question}\n\nNeeds you: ${reason}`, header: 'Wording', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) },
   ]
+  const SLACK_WORDING_IS_HIS = 'you settle the wording people read in Slack'
   const OWN_SLACK: readonly (readonly [string, string])[] = [
-    ['Is the wording of this Slack alert right?', 'this one is yours to settle.'],
-    ['These post when the nightly import stops. Are all 4 right as drawn?', 'you settle the wording people read in Slack'],
-    ['Do these eight Slack messages from the import read right? Each tab is a different message.', 'Slack alert wording is yours'],
-    ['The page now open in Chrome, "The export job stopped": which second line should tabs 1 to 3 carry?', 'you settle the wording people read in Slack'],
-    ['These post when the bot could not finish texting a lead. Are all 15 right as drawn?', 'you settle the wording people read in Slack'],
-    ['The import has two failures that would post nothing to Slack today, and the messages for them are drawn in Chrome. Are the words right?', 'Slack wording is yours to approve'],
-    ['Tabs 1 to 5 are new and mention the channel. Are the messages right?', 'it settles how these Slack messages read'],
+    ['These post when the nightly import stops. Are all 4 right as drawn?', SLACK_WORDING_IS_HIS],
+    ['Page 2, "The export job stopped": https://example.com/page/2 These post when the export job stops. Are both right as drawn?', SLACK_WORDING_IS_HIS],
+    ['The page now open in Chrome, "The export job stopped": these post when the export job stops. Are all 3 right as drawn?', SLACK_WORDING_IS_HIS],
+    ['This posts when the weekly count is late or keeps failing. Is it right as drawn?', 'Slack alert wording is yours'],
+    ['Is the wording of this Slack alert right?', 'Slack wording is yours to approve.'],
+    ['Are the words of these 3 new Slack alerts right as drawn?', 'it settles how these Slack alerts read'],
   ]
-  test('the wording of a message only our own Slack gets is not his to approve, and the refusal says what to do instead (#5957)', () => {
+  test('a question that asks only whether messages code posts to our own Slack are right as drawn is not his, and the refusal says both ways on (#5957)', () => {
     for (const needs of ['design', 'message-to-people', 'only-dan-knows'])
       for (const [question, reason] of OWN_SLACK) {
-        const fault = needsFault(worded(question, reason, [['Approve as drawn', ''], ['Change some', '']]), { needs })
-        for (const words of [`"${needs}" is not true of this question`, 'only our own Slack gets', 'choose it', 'check_alert.py', '"Decided for you"']) expect(fault).toContain(words)
+        const fault = needsFault(worded(question, reason, [['Approve all as drawn', ''], ['Change some', '']]), { needs })
+        for (const words of [`"${needs}" is not true of this question`, 'a message code posts only to our own Slack', 'choose it', 'check_alert.py', 'ask again and say which in a sentence of its own', '"Decided for you"']) expect(fault).toContain(words)
       }
-    expect(needsFault(worded(...OWN_SLACK[1]), { needs: 'design' })).toContain('check_alert.py')
+    expect(needsFault(worded(...OWN_SLACK[0]), { needs: 'design' })).toContain('check_alert.py')
+    for (const labels of [['All fine (Recommended)', 'Change one'], ['Approve both as drawn (Recommended)', 'Some need other words'], ['Keep them as drawn (Recommended)', 'Change it']])
+      expect(needsFault(worded(...OWN_SLACK[0], labels.map(label => [label, ''] as const)), { needs: 'design' })).toContain('check_alert.py')
   })
-  test('a wording question reaches him wherever it does not say the message goes only to our own Slack (#5957)', () => {
-    const STILL_HIS: readonly (readonly [string, string, string])[] = [
-      ['design', 'Is the wording of this Slack alert and of the email the customer gets right?', 'it settles how both read'],
-      ['message-to-people', 'Is the wording of this text to the lead right? The team also sees it in a Slack alert.', 'leads are sent this text'],
-      ['design', 'Is the wording of this Slack alert right? The channel is shared with the lender.', 'people at another company read it'],
-      ['design', 'Use this wording for the alert? The messages are drawn on the page.', 'you settle how the alert reads'],
-      ['design', 'Slack workflow connections: what should the status say when a saved address cannot be used?', 'these words show on the Connections page'],
-      ['design', 'What should the admin page say about Slack alerts that are muted?', 'it settles how the page reads'],
-      ['design', 'Should the Slack alert about repeated complaints link to those leads? A test that keeps lead details out of alerts would need an exception.', 'it settles what the alert shows'],
-      ['design', 'Is the wording of this Slack alert right? Showing the id needs an exception in the project record.', 'an exception is yours to add'],
-      ['design', 'Should the "copy is old" alert drop its link?', 'an alert with no link is yours to approve'],
-      ['message-to-people', 'Which channel should the new Slack alert post in?', 'it decides who is told about it'],
-      ['message-to-people', 'Which of these two replies should go in the Slack thread, saved as a draft?', 'it goes to a teammate under your name'],
-      ['message-to-people', 'When should a text saying the call is in 15 minutes be dropped instead of sent late?', 'leads are sent this text'],
-    ]
-    expect(STILL_HIS.filter(([needs, question, reason]) => needsFault(worded(question, reason), { needs }) !== undefined).map(([, question]) => question)).toEqual([])
+  const PLAIN = [['Approve all as drawn', ''], ['Change some', '']] as const
+  const refusedOf = (asked: readonly (readonly [string, string, string])[]) =>
+    asked
+      .filter(([needs, question, reason]) => needsFault(worded(question, reason, PLAIN), { needs }) !== undefined || (needs !== 'only-dan-knows' && needsFault(worded(question, reason), { needs }) !== undefined))
+      .map(([, question]) => question)
+  test('a question about anything but the wording reaches him, whatever its reason line says of how the message reads (#5957 review)', () => {
+    expect(
+      refusedOf([
+        ['message-to-people', 'Which channel should the new Slack alert post in?', 'it settles what the alert says and who gets it'],
+        ['message-to-people', 'Which channel should the new Slack alert post in?', 'it decides who is told about it'],
+        ['message-to-people', 'Should the Slack alert mention the on call manager or the whole channel?', 'it decides who is paged and how the alert reads to them'],
+        ['message-to-people', 'Who should this Slack alert go to?', 'it decides who is told about the failure'],
+        ['message-to-people', 'Should the daily digest post to Slack even on a clean day?', 'you decide what the team reads in Slack each morning'],
+        ['design', 'Should this Slack alert post at all when nothing failed?', 'it settles what people are shown each day'],
+        ['design', 'Should the Slack alert post every hour or once a day?', 'it settles how often the team reads about it'],
+        ['only-dan-knows', 'At what count should the Slack alert say the queue is backed up?', 'only you know what count is too many'],
+        ['only-dan-knows', 'How many failed logins in an hour is worth a Slack alert?', 'only you know what the team would act on'],
+        ['design', 'Should this Slack alert read as urgent or as a notice?', 'it settles how urgent the alert reads to the team'],
+        ['design', 'Is the wording of this Slack alert right, and should it page the on call manager at night?', 'it settles how the alert reads and who is woken'],
+        ['design', 'These post when a week shows no handoffs. Is 1,000 right, and are all 4 right as drawn?', SLACK_WORDING_IS_HIS],
+        ['design', "Should the Slack alert show the lead's full phone number?", 'it settles what the alert says about a lead'],
+        ['design', 'Should the Slack alert about repeated complaints link to those leads? A test that keeps lead details out of alerts would need an exception.', 'it settles what the alert shows'],
+        ['design', 'Should the "copy is old" alert drop its link?', 'an alert with no link is yours to approve'],
+        ['design', 'These post when the import stops. Should they share the wording of the other alerts?', SLACK_WORDING_IS_HIS],
+        ['design', 'Are all 3 right as drawn?', 'it settles how the settings window looks'],
+        ['design', 'What should the admin page say about Slack alerts that are muted?', 'it settles how the page reads'],
+        ['design', 'Slack workflow connections: what should the status say when a saved address cannot be used?', 'these words show on the Connections page'],
+        ['message-to-people', 'When should a text saying the call is in 15 minutes be dropped instead of sent late?', 'leads are sent this text'],
+      ]),
+    ).toEqual([])
+  })
+  test('a wording question that names anywhere else the words go reaches him, in whatever words it names it (#5957 review)', () => {
+    expect(
+      refusedOf([
+        ['design', 'Is the wording of this message to the lead right? The team also sees it in a Slack alert.', 'it settles what the lead gets from us'],
+        ['message-to-people', 'Is the wording of the reminder consumers get right? The same words post to Slack for the team.', 'it decides what consumers are sent by us'],
+        ['design', "Is the wording of the bot's opening chat line right? The transcript is posted to Slack.", 'it settles how the chat reads to people using it'],
+        ['design', 'Is the wording of the Slack alert and of the message leads get right?', 'it settles how both of them read'],
+        ['message-to-people', 'The reminder was posted in Slack for review and goes out to everyone who booked on Friday. Is its wording right?', 'it decides what people who booked are sent'],
+        ['design', 'Is the wording of this Slack alert and of the notification the app sends users right?', 'it settles how both of them read'],
+        ['design', 'Is the wording of this Slack alert and of the error on the booking page right?', 'it settles how both of them read'],
+        ['design', 'Is the wording right? The Slack alert copies the line shown to the borrower.', 'it settles how both of them read'],
+        ['design', 'Is the wording of this Slack alert and of the email the customer gets right?', 'it settles how both read'],
+        ['design', 'Is the wording of this Slack alert right? It posts in the channel our vendor is in.', 'people at the vendor will read it'],
+        ['design', 'Is the wording of this Slack alert right? Guests from the lender are in that channel.', 'it settles how the alert reads to them'],
+        ['design', 'Is the wording of this Slack alert right? It posts in the partner channel.', 'it settles how the alert reads to them'],
+        ['design', 'Is the wording of this Slack alert right? It posts in a Slack Connect channel.', 'it settles how the alert reads to them'],
+        ['design', 'Is the wording of this Slack alert right?', 'guests from the lender read it in that channel'],
+        ['design', 'These post when the nightly import stops. Are all 4 right as drawn?', 'the vendor reads these in the channel we share'],
+        ['design', 'These post when the import stops. Tab 3 is what the lead gets. Are all 4 right as drawn?', SLACK_WORDING_IS_HIS],
+        ['design', 'These post when a lead opts out and the lead gets the same words. Are both right as drawn?', SLACK_WORDING_IS_HIS],
+        ['design', 'These post when a lead opts out, which the lead is also told. Are both right as drawn?', SLACK_WORDING_IS_HIS],
+        ['design', 'Is the wording of this Slack alert right? Showing the id needs an exception in the project record.', 'an exception is yours to add'],
+      ]),
+    ).toEqual([])
+  })
+  test('a Slack message he sends himself, or one to a named person, is his to word (#5957 review)', () => {
+    expect(
+      refusedOf([
+        ['message-to-people', 'Which wording should the Slack message to Sam use?', 'it goes to a teammate under your name'],
+        ['message-to-people', 'Is the wording of this Slack post for the managers right before I save it?', 'it goes out under your own name'],
+        ['message-to-people', 'Does this Slack message to the team read well? You would send it yourself.', 'it goes out under your own name'],
+        ['message-to-people', 'Which wording should the Slack message to Sam use, saved as a draft?', 'it goes to a teammate under your name'],
+        ['message-to-people', 'Is the wording of this Slack message right?', 'Slack wording is yours to approve'],
+        ['message-to-people', 'Is the wording of the announcement to agents right? It is drafted in the announcements channel once the change is live.', 'Slack wording is yours to approve'],
+        ['message-to-people', 'Which of these two replies should go in the Slack thread, saved as a draft?', 'it goes to a teammate under your name'],
+      ]),
+    ).toEqual([])
+    const announcement = [{ question: 'Approve the wording of the post for agents in the announcements channel? Save the file before you answer.', header: 'Wording', multiSelect: false, options: [{ label: 'Approve the wording' }, { label: 'Not yet' }] }]
+    expect(needsFault(announcement, { source: 'changelog-announce', repo: 'example/app', file: '/tmp/post.md' })).toBeUndefined()
+  })
+  test('answers that decide more than the wording, a second question, or his own words asking to see it all bring it to him (#5957 review)', () => {
+    const more = [['Approve all as drawn (Recommended)', ''], ['Fine, but no @here', ''], ['Change some', '']] as const
+    expect(needsFault(worded(...OWN_SLACK[0], more), { needs: 'design' })).toBeUndefined()
+    expect(needsFault(worded(...OWN_SLACK[0], [['Keep 1,000, approve all (Recommended)', ''], ['Lower the 1,000 to 50', '']]), { needs: 'design' })).toBeUndefined()
+    expect(needsFault(worded(...OWN_SLACK[0], [['Change some', ''], ['Change one', '']]), { needs: 'design' })).toBeUndefined()
+    const [slack] = worded(...OWN_SLACK[0])
+    const [email] = worded('Is the wording of the email the customer gets right?', 'customers are sent this email')
+    expect(needsFault([slack, email], { needs: 'design' })).toBeUndefined()
+    expect(needsFault([email, slack], { needs: 'design' })).toBeUndefined()
+    for (const needs of ['design', 'message-to-people'])
+      for (const [question, reason] of OWN_SLACK)
+        for (const sentence of ['They also post in the channel our vendor is in.', 'You would send these yourself.', 'Tab 2 is new.'])
+          for (const asked of [`${question} ${sentence}`, `${sentence} ${question}`]) expect(needsFault(worded(asked, reason, PLAIN), { needs })).toBeUndefined()
     const said = ['Show me the Slack alert wording before you merge it, I want to pick it']
     expect(needsFault(worded(...OWN_SLACK[0]), { needs: 'he-asked', quote: 'show me the Slack alert wording before you merge it' }, said)).toBeUndefined()
   })
-  test('no source of its own lets a Slack wording question past the reason check (#5957)', () => {
-    const asked = worded(...OWN_SLACK[1])
+  test('the source design-rounds-slack, which nothing asks under, no longer lets a question past the reason check (#5957)', () => {
+    const asked = worded(...OWN_SLACK[0])
     expect(needsFault(asked, { source: 'design-rounds-slack' })).toContain('does not say why it needs Dan')
     expect(needsFault(asked, { source: 'design-rounds-slack', needs: 'design' })).toContain('check_alert.py')
     expect(needsFault(asked, { source: 'design-settled' })).toBeUndefined()
   })
-  test('the kinds a session is shown say that the wording of a message only our own Slack gets is not one of them (#5957)', () => {
-    for (const kind of ['design', 'message-to-people'] as const) expect(NEEDS[kind]).toContain('other than the wording of a message only our own Slack gets')
-    expect(needsFault(worded('Which day should it launch?', 'x'), {})).toContain('other than the wording of a message only our own Slack gets')
+  test('the kinds a session is shown say that the wording of a message code posts only to our own Slack is not one of them (#5957)', () => {
+    for (const kind of ['design', 'message-to-people'] as const) expect(NEEDS[kind]).toContain('other than the wording of a message code posts only to our own Slack')
+    expect(needsFault(worded('Which day should it launch?', 'x'), {})).toContain('other than the wording of a message code posts only to our own Slack')
   })
   const pick = (question: string, options: readonly (readonly [string, string])[]) => [{ question: `${question}\n\nNeeds you: this one is yours to settle.`, header: 'Pick', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) }]
   test('none of the questions he was asked the morning of December 25 reaches him with no reason, or with the reason and the answer a session would give for it (#5715)', () => {

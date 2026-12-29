@@ -19,7 +19,7 @@ TABLE="$ROOT/payload/skills/orchestrate/builder-type-rules.tsv"
 RENDER="$ROOT/payload/skills/orchestrate/render-builder-type.py"
 README="$ROOT/README.md"
 
-TITLE='- **A message only our own Slack gets is worded without asking Dan**'
+TITLE='- **A message code posts only to our own Slack is worded without asking Dan**'
 OLD_TITLE='Dan sees every message code posts to Slack drawn before its wording merges'
 RULE_OF_2026_11_30=(
   "$OLD_TITLE"
@@ -82,6 +82,8 @@ for words in \
   'run `check_alert.py`' \
   'list the message under "Decided for you"' \
   'a customer, an email, a text, a screen' \
+  'a Slack message he sends himself or one to a named person' \
+  'everything about a posted message that is not its wording' \
   'a drawing he asks to see' \
   '`design-rounds`, `"screen": "slack"`' \
   'built from the values the code produces and never retyped' \
@@ -89,7 +91,7 @@ for words in \
   check "the rule says: $words" "$(says "$WORK/rule.md" "$words")"
 done
 grep -F -m 1 -- '- **Ask Dan only what needs him**' "$RULES" > "$WORK/ask.md" 2>/dev/null
-check "the list of what Dan is never asked about names it" "$(says "$WORK/ask.md" 'the wording of a message only our own Slack gets')"
+check "the list of what Dan is never asked about names it" "$(says "$WORK/ask.md" 'the wording of a message code posts only to our own Slack')"
 check "the global rules hold no sentence of the rule of 2026-11-30" "$(old_rule_gone "$RULES")"
 
 for words in \
@@ -99,6 +101,10 @@ for words in \
   'run `check_alert.py`' \
   'list the message under "Decided for you"' \
   'a customer, an email, a text, a screen' \
+  'A Slack message he sends himself, and one to a named person' \
+  'the approval of a changelog announcement stays his' \
+  'Everything about a message code posts that is not its wording' \
+  'asks nothing but whether such messages are right as' \
   'Dan asks to see' \
   '`"screen": "slack"`' \
   'from the values the code produces' \
@@ -110,7 +116,7 @@ check "the slack-alerts skill holds no sentence of the rule of 2026-11-30 (claud
 
 for words in \
   'claude-config#5957' \
-  'A message only our own Slack gets has no round' \
+  'A message code posts only to our own Slack has no round' \
   'Dan asks to see' \
   'reaches people outside our own Slack' \
   'A Slack round that is run ends like any other'; do
@@ -121,13 +127,13 @@ check "the design-rounds skill holds no sentence of the rule of 2026-11-30" "$(o
 for words in \
   'is settled only where its `sentTo` is our own Slack' \
   'claude-config#5957' \
-  'the wording of a message only our own Slack gets is the session'; do
+  'the wording of a message code posts only to our own Slack is the session'; do
   check "the bigger-is-better skill says: $words" "$(says "$BIGGER" "$words")"
 done
 check "the bigger-is-better skill's standing answer rests on no review that is gone" "$(old_rule_gone "$BIGGER")"
 
 for words in \
-  'a message only our own Slack gets is worded by the builder' \
+  'a message code posts only to our own Slack is worded by the builder' \
   'claude-config#5957' \
   'a customer, an email, a text or a screen'; do
   check "the orchestrate skill says: $words" "$(says "$ORCHESTRATE" "$words")"
@@ -135,7 +141,7 @@ done
 check "the orchestrate skill holds no sentence of the rule of 2026-11-30" "$(old_rule_gone "$ORCHESTRATE")"
 check "the README holds no sentence of the rule of 2026-11-30" "$(old_rule_gone "$README")"
 
-check "the builder's table names the rule by the title it has now" "$(says "$TABLE" 'A message only our own Slack gets is worded without asking Dan')"
+check "the builder's table names the rule by the title it has now" "$(says "$TABLE" 'A message code posts only to our own Slack is worded without asking Dan')"
 check "the builder's table holds no sentence of the rule of 2026-11-30" "$(old_rule_gone "$TABLE")"
 python3 -I "$RENDER" --strict > "$WORK/builder.md" 2> "$WORK/render-err.txt"
 rc=$?

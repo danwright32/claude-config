@@ -160,13 +160,18 @@ So for a message code posts only to our own Slack, choose the wording yourself. 
 skill, run `check_alert.py` on the message as the code renders it, and list the message under
 "Decided for you" in your reply with the words chosen, since they can be changed again at any
 time. It gets no design round, no picker about how it reads and no "Is this design settled?". The
-picker manners mod refuses a question about the wording of a message that, by the question's own
-words, goes only to our own Slack.
+picker manners mod refuses a question that asks nothing but whether such messages are right as
+drawn. It refuses nothing else, so the rule is yours to keep: the guard is not what stops a
+question about wording that it does not recognize.
 
-Still Dan's, asked as any question for him is, in words that say where the message goes:
+Still Dan's, asked as any question for him is, in a sentence of its own that says why it is his:
 
 - The wording of anything that reaches a customer, an email, a text, a screen or anybody outside
   our own Slack, such as a channel shared with another company.
+- A Slack message he sends himself, and one to a named person: those are drafts, under the Slack
+  section of the global rules, and the approval of a changelog announcement stays his too.
+- Everything about a message code posts that is not its wording: whether it posts at all, which
+  channel it posts in, who it mentions or pages, how often, and a count or limit only he has.
 - An exception to a rule about alerts: one that posts on a clean day, or one that keeps its own
   layout in the project's record.
 

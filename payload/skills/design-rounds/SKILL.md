@@ -247,8 +247,8 @@ we just keep a standing one so you don't have to build it each time)". The round
 in a saved copy of the real channel: 85 MB, six hidden screenshots to find the message in it, and
 other people's names and a customer's details on the page. So the drawing of a Slack message ships
 with the tool, as the terminal does, and a message code posts to Slack is a kind of round of its own
-(claude-config#3971). A message only our own Slack gets has no round: its wording is the session's
-to choose (Dan, 2026-12-29, claude-config#5957). A Slack round is run only where Dan asks to see a
+(claude-config#3971). A message code posts only to our own Slack has no round: its wording is the
+session's to choose (Dan, 2026-12-29, claude-config#5957). A Slack round is run only where Dan asks to see a
 message, or the message reaches people outside our own Slack, as the `slack-alerts` skill says
 under "The wording is yours to choose".
 

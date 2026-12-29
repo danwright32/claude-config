@@ -1,4 +1,4 @@
-const BUT_OWN_SLACK = ', other than the wording of a message only our own Slack gets'
+const BUT_OWN_SLACK = ', other than the wording of a message code posts only to our own Slack'
 
 export const NEEDS = {
   'cannot-be-undone': 'it deletes, overwrites or changes something that cannot be put back',
@@ -79,36 +79,19 @@ const PAST_STANDING = new RegExp(
 )
 const OTHER_SYSTEM = /\b(?:salesforce|regal|hubspot)\b/i
 
-const POSTED = String.raw`(?:alert|message|post|notice|digest|reminder|report)s?|summar(?:y|ies)`
-const SLACK_MESSAGE = new RegExp(
-  [
-    String.raw`\bslack\s+(?:${POSTED}|wording|words)\b`,
-    String.raw`\b(?:${POSTED}|word(?:s|ed|ing)|reads?|posted|posting)\b[^.?!\n]{0,40}\b(?:in|to|on)\s+(?:our\s+(?:own\s+)?)?slack\b`,
-  ].join('|'),
-  'i',
-)
-const ASKS_WORDING = /\bword(?:s|ed|ing)\b|\breads?\s+(?:right|well|wrong|badly|clearly)\b|\b(?:how|what)\b[^.?!\n]{0,60}\b(?:reads?|says?)\b|\bas drawn\b|\bphras(?:e|ed|ing)\b/i
-const READER = String.raw`(?:leads?|vendors?|partners?|lenders?)`
-const NOT_ONLY_OUR_SLACK = new RegExp(
-  [
-    String.raw`\b(?:customers?|clients?|borrowers?|applicants?)\b`,
-    String.raw`\b(?:e-?mail\w*|sms|voicemails?|letters?|push notifications?|phone calls?|text messages?|websites?|banners?)\b`,
-    String.raw`\b(?:an?|the|this|that|these|those|each|every|its|their|our|her|his|your)\s+(?:\w+\s+)?texts?\b`,
-    String.raw`\b${READER}\s+(?:sees?|reads?|receives?|hears?|(?:is|are|was|were|will be|would be)\s+(?:sent|shown|told|texted))\b`,
-    String.raw`\b(?:sen[dt]s?|sending|shown|shows?|goes|going|visible)\s+(?:\w+\s+){0,3}?to\s+(?:(?:an?|the|each|every|our|those|these|all|any)\s+)?${READER}\b`,
-    String.raw`\b(?:page|screen|panel|window|form|site)\s+(?:says?|shows?|reads?|lists?|displays?)\b`,
-    String.raw`\b(?:shows?|shown|appears?|displayed)\s+(?:\w+\s+){0,3}?on\s+(?:the|an?|its|their|every|each)\b`,
-    String.raw`\bon\s+(?:the|an?|every|each)\s+(?:\w+\s+){0,3}?screen\b`,
-    String.raw`\bshared\s+(?:channel|with)\b|\b(?:slack connect|outside|external\w*|public|another (?:company|workspace|app))\b`,
-    String.raw`\b(?:drafts?|dms?|direct messages?)\b`,
-    String.raw`\b(?:exceptions?|exempt\w*)\b`,
-  ].join('|'),
-  'i',
-)
+const PAGE_NAMED = String.raw`(?:(?:page \d+, )?"[^"\n]{1,140}": https?:\/\/\S+ |the page now open in (?:google )?chrome, "[^"\n]{1,140}": )?`
+const ONE_CLAUSE = String.raw`(?:(?!\b(?:and|also|too|plus)\b)[^.?!,;:"\n]){3,140}`
+const POSTS_WHEN = String.raw`(?:these|they|both|this|it) posts? when ${ONE_CLAUSE}\. `
+const RIGHT_AS_DRAWN = String.raw`(?:are (?:all \d+|all|both|these|they)|is (?:this|it)) right as drawn\?`
+const SLACK_ALERT_WORDING = String.raw`(?:is the wording|are the words) of (?:this|the|these|each|every|all)(?: \d+)?(?: new)? slack alerts? right(?: as drawn)?\?`
+const ASKS_ONLY_POSTED_WORDING = new RegExp(`^${PAGE_NAMED}(?:${POSTS_WHEN}${RIGHT_AS_DRAWN}|${SLACK_ALERT_WORDING})$`, 'i')
+const REASON_IS_ONLY_SLACK_WORDING = /^(?:you settle the wording people read in slack|slack(?: alert)? wording is (?:yours(?: to (?:settle|approve))?|your call)|it settles how (?:these|the|this) slack alerts? reads?)\.?$/i
+const APPROVES = /^(?:approve|keep)(?: all| both| them| it)?(?: as drawn)?$|^all fine$|^(?:yes|fine|right)$/i
+const CHANGES = /^change(?: some| one| it| them)?$|^some need other words$/i
 const OWN_SLACK_WORDING =
-  "The wording of a message only our own Slack gets is yours to choose, and it can be changed again at any time: choose it, run the slack-alerts skill's check_alert.py on the message as the code renders it, and go on. Where any of it reaches a customer, an email, a text, a screen or anybody outside our own Slack, say where it goes and ask again."
+  "The wording of a message code posts only to our own Slack is yours to choose, and it can be changed again at any time: choose it, run the slack-alerts skill's check_alert.py on the message as the code renders it, and go on. Where this one is his after all (the words also reach somebody outside our own Slack, he sends the message himself, or you are asking something besides the wording, such as whether it posts, where, who it mentions, a number only he has or an exception to a rule), ask again and say which in a sentence of its own: this refusal is only for a question that asks nothing but whether posted messages are right as drawn."
 
-export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[]; recommends: boolean; does?: { text: string; taken: boolean } }
+export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; others?: number; quote: unknown; said: readonly string[]; recommends: boolean; does?: { text: string; taken: boolean } }
 
 const RISKS: readonly NeedsKind[] = ['cannot-be-undone', 'customer-record', 'loosens-access', 'spending']
 export const isRisk = (needs: NeedsKind): boolean => RISKS.includes(needs)
@@ -126,8 +109,10 @@ const sentAgainFault = (c: Checked): string | undefined =>
         : undefined
 
 const ownSlackWording = (c: Checked): string | undefined => {
-  const asked = `${c.reason ?? ''}\n${c.question}`
-  return SLACK_MESSAGE.test(asked) && ASKS_WORDING.test(asked) && !NOT_ONLY_OUR_SLACK.test(`${c.reason ?? ''}\n${c.whole}`) ? OWN_SLACK_WORDING : undefined
+  const answers = c.labels.map(label => label.replace(/\(recommended\)/i, '').trim())
+  const onlyApproves = answers.some(a => APPROVES.test(a)) && answers.every(a => APPROVES.test(a) || CHANGES.test(a))
+  const asksOnlyThat = ASKS_ONLY_POSTED_WORDING.test(c.question.replace(/\s+/g, ' ').trim()) && REASON_IS_ONLY_SLACK_WORDING.test((c.reason ?? '').trim())
+  return (c.others ?? 0) === 0 && asksOnlyThat && onlyApproves ? OWN_SLACK_WORDING : undefined
 }
 
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
