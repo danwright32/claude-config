@@ -17820,7 +17820,8 @@ neither file, several recorded apps with none chosen in `"app"`, an app that is 
 picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
 the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
 and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
-a round is run: before a change that adds or rewords a message code posts to Slack merges.
+a round is run: when Dan asks to see a message drawn. The wording of a message code posts only to our
+own Slack is the session's to choose without asking him (#5957).
 
 **The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of
 a Slack round says what its message is (`"kind"`, `"urgent"` on an alert and on a reminder, and

@@ -26,6 +26,7 @@ RULE_OF_2026_11_30=(
   'chooses the wording by picker'
   'Show Dan the message before its wording merges'
   'before a change that adds or rewords such a message merges'
+  'before a change that adds or rewords a message code posts to Slack merges'
   "since he sees a Slack message's wording in a design round"
   'because Dan sees its wording before it merges'
 )
