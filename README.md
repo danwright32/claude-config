@@ -14196,7 +14196,8 @@ was built (that answer is his pick of a version) or the guard could not tell whe
 where the session recommends looking for a bigger version of a job that had none, where he typed at
 the question or ticks the rows himself, where the question is a row of the batch the guard still keeps
 or the one it last ended (`owedBatch` and `owedBatchEnded` in its state: he may have been shown it
-there and left it unanswered, and no record on the row says whether he was), and where the offer is
+there and left it unanswered, and no record on the row says whether he was) or a row still waiting
+its turn in a batch he ticks himself (the batch's `left`), and where the offer is
 gone, unreadable, answered or no longer the one the question was worded from. Each question
 left to him this way writes an `owed-standing-none` line with its reason to the guard's events file.
 The weekly review counts these answers on a line of their own, "Questions after a sleep, on whether to

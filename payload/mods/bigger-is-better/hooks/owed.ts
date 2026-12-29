@@ -2023,6 +2023,7 @@ async function batchedRows($: EngineInterface): Promise<ReadonlySet<string>> {
     const batch = readBatch(held)
     if (batch === undefined) throw new Error(`what the guard holds as ${what} does not read as a batch, so the rows Dan was already asked in one are not known`)
     for (const row of batch.rows) ids.add(row.id)
+    for (const id of batch.left?.ids ?? []) ids.add(id)
   }
   return ids
 }

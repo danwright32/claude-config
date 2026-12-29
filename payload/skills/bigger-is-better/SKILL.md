@@ -617,7 +617,8 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    sent again in place of an earlier offer's pick, where that line is missing or cannot be read, where nothing was built
    or the guard could not tell, where you recommend looking for a bigger version of a job that
    had none, where he typed at the question, where it is a row of the batch the guard still
-   keeps or last ended (he may have been shown it there and left it unanswered), where he ticks
+   keeps or last ended (he may have been shown it there and left it unanswered, or it still
+   waits its turn in a batch he ticks himself), where he ticks
    the rows himself, and where the offer is gone, unreadable, answered or changed.
 
 ## The result

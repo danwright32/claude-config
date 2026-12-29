@@ -140,6 +140,13 @@ test('#5972: an alert job whose messages go only to our own Slack is settled lik
   expect(w.asked).toEqual([])
 })
 
+test('#5958: an alert whose offered line does not say where its messages go is still asked, as the lines written before the field was are', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, { ...ALERT, sentTo: 'our own Slack' })
+  offeredAs(w, ({ sentTo: _sentTo, ...line }) => line)
+  expect(w.decisions().find(l => l.kind === 'offered')).not.toHaveProperty('sentTo')
+  asksHim(w, await recommend($, 't1', 'keep'), 'conditions')
+})
+
 test('#5958: an offer sent with replaces is always asked at the offer tool, so the question of its job is his too', KIT_SCOPE_LIVE, async ($, on) => {
   const w = treeWorld($, on)
   w.trees[APP] = onBranch('12-faster-report', [12])
@@ -411,4 +418,22 @@ test('#5958: a row he was shown in a batch and left unanswered is still his wher
   expect(kept(w).answer).toBeUndefined()
   expect(decided(w)).toEqual([])
   expect(batchedBefore(w)).toEqual(['t1'])
+})
+
+
+test('#5958: rows he chose to tick himself that wait past the first three are his too, and a later batch call without choose settles none of them', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 5)
+  w.tctl.standing = standing('versions')
+  const state: { kept?: unknown } = {}
+  w.ctl.stateWritten = { key: 'owedBatch', change: v => (state.kept = v) }
+  const first = await batched($, { bigger: [], why: WHY, choose: true })
+  expect(first.deny).toBeUndefined()
+  expect(state.kept).toMatchObject({ rows: [{ id: 't1' }, { id: 't2' }, { id: 't3' }], left: { ids: ['t4', 't5'] } })
+  const r = await batched($, { bigger: [], why: WHY }, 'b2')
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain('worded 5 questions as one')
+  expect(said(r)).not.toContain('standing answer')
+  for (const id of ['t1', 't2', 't3', 't4', 't5']) expect(kept(w, id).answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(batchedBefore(w)).toEqual(['t1', 't2', 't3', 't4', 't5'])
 })
