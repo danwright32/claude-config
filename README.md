@@ -14647,7 +14647,7 @@ approves a statement or migration sent through either connector, and a `supabase
 command alone in its call, with only the options it knows. A `supabase db push` is read for what it
 deletes since 2026-12-30 (#5964, under "Sleep mode"): let through when every file its dry run listed
 deletes nothing, asked about otherwise, whatever the standing answer says (a push to the database on
-this Mac, piped on or not, and one to a project on the approved test list are not read, and stay as they were). It stays silent, so auto mode's check still decides, on
+this Mac, piped on or not, is not read and stays as it was; one to a project on the approved test list is read like any other, a clean one is let through, and the list exempts only one that does not read clean, which the Apply or the standing answer decides as before). It stays silent, so auto mode's check still decides, on
 `supabase db reset`, `supabase migration down`, a branch or project deleted or paused, `run_notebook`,
 and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
 paused one back (each is billed), about deploying a function with its
@@ -14683,7 +14683,9 @@ the statement and the project named) for:
     `env`, an assignment, `docker exec`, `ssh` or `npx` is read, and a mention (a grep pattern, an
     echo, a commit message, a heredoc body, `command -v psql`) is not. Every statement in the
     command's words is judged (`-c`, `-e`, sqlite3's words after the database file).
-  - the Supabase CLI: `db query` by its statement, `db push` unless `--dry-run`, `db reset`, and
+  - the Supabase CLI: `db query` by its statement, `db push` only when it deletes data, cannot be
+    told or cannot be read (since #5964 a lone push whose files delete nothing is let through, with
+    or without the standing answer, and a `--dry-run` was never asked about), `db reset`, and
     `migration up`, `down`, `repair` and `squash`. These are the routes `/db-apply` uses.
   - `pgcli`, `pg_restore`, `dropdb`, `mongosh` and the other clients whose statements it does not
     read: whenever one runs.
@@ -14800,8 +14802,9 @@ ref per line, blank lines and lines starting with `#` ignored (Dan, 2026-11-14: 
 and a run passes silently). It fails closed: a list missing, unreadable, not text, or holding any
 other line marks nothing, and the run is asked about as before, the question saying why it is not a
 test project. An inline write, `--db-url`, `--local` and a project not on the list are asked
-about as before. A push to a listed project is not read for what it deletes (#5964): the Apply or
-the standing answer decides it, as each did before that reading. The list is trusted only as git has committed it: its bytes must be what `git show
+about as before. A push to a listed project is read for what it deletes like any other (#5964),
+and a clean one is let through with neither. The list matters only for a push whose files do not
+read clean: the Apply or the standing answer decides that one, as each did before that reading. The list is trusted only as git has committed it: its bytes must be what `git show
 HEAD:` gives for it, so an uncommitted or untracked edit (a live ref added by a shell command
 included) is asked about until it is committed. Changing the list is not itself asked about, by an
 edit, a shell command or a commit (Dan, 2026-12-27, #5864). Those questions, from #2643 and #2989,
@@ -24461,9 +24464,18 @@ dry run counts for 30 minutes, and one stamped more than two seconds ahead of th
 does not count at all. The client is sent by its name, or by its path in one of the folders the
 system and Homebrew install programs in (`/opt/homebrew/bin/supabase`, `/usr/local/bin/supabase`),
 which reads as the name does. A client run by any other path (`./node_modules/.bin/supabase`, a
-Cellar path) is read for what it deletes like any other, but a push or a dry run sent that way is
-not the whole of its command, so the push is refused with the way to send it. `--dry-run` after a
-bare `--` is no flag, so that push is a real one. Whatever the night judge
+Cellar path) is read for what it deletes like any other, but a push or a dry run sent that way
+cannot be read as the one run of its command, so the push is refused, naming the path and saying
+to send it by the client's name alone. A push whose `--workdir` starts with `~` or names no folder
+is refused too, naming the value and saying to `cd` to the folder and leave the flag out, since
+the same flag would be refused again. Only a push with something else in its command (another
+command, a pipe, a redirection, a program that starts the client, a shell variable) is told it is
+not the whole of its command. By day each of the three is asked about in the same words. `--dry-run` after a
+bare `--` is no flag, so that push is a real one. A flag of the client that takes a value
+(`--profile`, `--workdir`, `-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a
+test holds the guard's copy in `nobuild.ts` to) takes the word after it, so `supabase --profile x
+migration up` is counted as the database change it is, and a `--dry-run` or `--help` that is such
+a flag's value is neither a dry run nor a request for help. Whatever the night judge
 counts as a database change must reach a verdict here. The judge counts over the commands as the
 merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
 a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
@@ -24515,7 +24527,11 @@ push again.
   read or is a link, a folder of agent transcripts that cannot be listed or is a link, a linked
   agent transcript changed since the dry run (a link is never followed, and one left alone since
   before the dry run is passed over),
-  a statement since it that writes to `schema_migrations`, `--db-url`, `--include-seed`,
+  a statement since it that writes to `schema_migrations`, a statement file since it that writes
+  to that table or cannot be read now (the `-f` or `--file` of a `supabase db query`, and the files
+  of `psql`, `mysql`, `mariadb` and `sqlite3`, each read as it stands when the push is judged; one
+  named by a shell variable, gone, or handed to a client another program carries, `docker exec`
+  or `ssh`, counts as unread), `--db-url`, `--include-seed`,
   `--include-roles`, a different `--include-all`, a push beside another command, and `supabase
   migration up` aimed at a database that is not on this Mac.
 - Deletes nothing: the same words in a comment, a string that is stored or printed and not run, a
@@ -24527,7 +24543,8 @@ push again.
   target, either one through `npx` or `bunx` as well, a throwaway container), and a project on the
   checkout's approved test list (`.claude/supabase-test-projects`, #3023), for a push, for a
   `supabase db query` that is the whole of its command (a file or a statement typed into it) and
-  for a connector call that names the project; `psql` sent to a listed project is not exempt.
+  for a connector call that names the project (the list read is the one at the project root above
+  the folder the call is sent from, as for the other two); `psql` sent to a listed project is not exempt.
   `psql` aimed at a loopback address is not exempt,
   since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
   goes ahead.
@@ -24537,7 +24554,9 @@ push again.
   the database calls; a function that runs its text and is not on the reader's list; a trigger
   made in the same change whose function deletes, where nothing in the change sets it off (a
   later write does); anything applied to the database, by another session or by hand, between the
-  dry run and the push; a repair made after the dry run by a program that is no shell script (a
+  dry run and the push; a write to `schema_migrations` after the dry run that reaches a client
+  through its input and not a file it names (`psql < file`, a pipe, a `\i` typed into it), or from
+  a file rewritten since it ran; a repair made after the dry run by a program that is no shell script (a
   Python or Node script, a package script, `make`), and a connection file (`pooler-url`,
   `config.toml`, an env file) rewritten after it (#6051); what a package script or a script file
   pushes (a push inside a package script is still a deploy, refused where the repository only
