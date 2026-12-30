@@ -3367,6 +3367,17 @@ test('a pinned question stays through a picker that asks it and that Dan closed,
   expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
 })
 
+test('a pinned question stays through an answered picker that asks it in text Dan could not read whole (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  await asks($, `${ABOUT_THE_FILES}\n\n${'It reads names, sizes and dates only. '.repeat(80)}`)
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+  await asks($, ABOUT_THE_FILES)
+  expect(await band($)).toBeUndefined()
+})
+
 test('a pinned question stays through a refused picker and a subagent picker that ask it (#6073)', withKit, async ($, on) => {
   const { w } = world(on, { turn: afterRefusal() })
   pickers(on)

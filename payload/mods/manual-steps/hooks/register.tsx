@@ -14,6 +14,7 @@ import { apartFromTyped, onCard, typedCommands } from './typed.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
+import { askFault } from './mod-kit/shown.ts'
 
 // The manual steps card (#614), settled with Dan on 2026-10-03 (spec) and 2026-10-04 (design
 // rounds, docs/mods-design.md "Manual steps"). Claude hands steps over through the `steps` tool,
@@ -1286,6 +1287,7 @@ export const register: Register = on => {
   on('tool.call', { tool: ASK_TOOL }, async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined || r.deny !== undefined || r.isError === true || !interactive) return r
+    if (askFault(e as unknown as Record<string, unknown>) !== undefined) return r
     const answered = answeredIn(r.result)
     if (answered.length) await dropQuestions($, pinned => answered.some(asked => isAbout(pinned, asked)))
     return r

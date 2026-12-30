@@ -19170,7 +19170,9 @@ one place that counts them, 0 for every other source. The lesson and memory save
 design round guard's two questions, the area check's restructure question, sleep mode's recorded
 morning pickers (`hooks/unread.ts` in scope modes) and picker manners, for a picker whose answer it
 would write onto an issue, refuse a picker that fails (picker manners since #3321, Dan, 2026-11-21:
-"Refuse outright"; before that it asked and wrote the answer onto no issue). The database apply
+"Refuse outright"; before that it asked and wrote the answer onto no issue). Manual steps, which
+only watches pickers, refuses none: a picker that fails takes no pinned question off its card
+(#6073). The database apply
 and test project approvals, which are hooks and cannot call a mod's function, run the same check
 through `hooks/lib/picker-check.mjs` (Dan, 2026-11-21: "One check, called"): a picker that fails is
 not taken as approval, and when node cannot run the check the write is asked about again, with the
@@ -21701,7 +21703,8 @@ or when he answers a picker in the main conversation that asks it: the picker's 
 at least half of the pinned question's words of four letters or more, and at least two
 (`isAbout`). In doubt the pin stays up, since his next message takes it off. A picker he closed,
 gave no answer to or was away for, a refused one, a subagent's and one about something else take
-nothing off. Nothing is held or pinned in a session with nobody at its prompt, in sleep mode
+nothing off, and neither does one whose text he could not read whole (`askFault`, from the mod's
+copy of `hooks/shown.ts`, judged before his answer is read). Nothing is held or pinned in a session with nobody at its prompt, in sleep mode
 (`$.scopeModes.isAsleep`), in a turn that could not be read, or when the check itself fails,
 which the log says. `tools/question-hold-count.ts` counts, with the mod's own reader and check,
 the turns of the last days it would hold, and prints counts only.

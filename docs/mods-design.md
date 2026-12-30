@@ -3879,6 +3879,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   his next message takes it off anyway; taking a waiting question off is the costly mistake. A
   picker he closed, one he gave no answer to and one that closed while he was away take nothing
   off (the result's `isError`, its `answers` and its `afkTimeoutMs`, as the area check reads them).
+  Since the mod now reads a picker's answer, the picker is judged first by the one check of text
+  Dan approves in a picker (`askFault`, #3321, the mod's own copy at `hooks/mod-kit/shown.ts`): an
+  answer given over text he could not read whole takes nothing off either.
   Not built, and why: a new look for the pinned row (a design is Dan's); a question in the middle
   of a reply; taking an earlier pinned question off when the same turn ends on a reworded one (two
   rows can then stand until his next message, since dropping one that may still wait is worse).
