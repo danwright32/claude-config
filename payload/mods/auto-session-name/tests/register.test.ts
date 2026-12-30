@@ -2853,6 +2853,16 @@ for (const at of ['process', 'find', 'box', 'again'] as Step[]) {
   })
 }
 
+test('a dialog only the second look at the box shows stops the typing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  w.terminal.atStep.again = () => {
+    w.terminal.hasDialog = true
+  }
+  await w.clock.advance(10 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual([])
+})
+
 const holds = ($: T, w: World, tool: string, id: string, isAllowed: Promise<void>, done: Promise<void>) => {
   w.terminal.onCheck = () => isAllowed
   w.terminal.onTool = () => done

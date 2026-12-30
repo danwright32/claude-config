@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { asideAfter, COMMAND, FIND_SCRIPT, isDamaged, isLeft, NOTHING_ASIDE, processOf, tabOf, TYPE_SCRIPT, withoutCommand, wordsAround, type Edit } from '../hooks/typing.ts'
-import { callEnds, callStarts, typeInTab } from '../hooks/midturn.ts'
+import { callEnds, callStarts, noteTurnStart, typeInTab } from '../hooks/midturn.ts'
 
 const TTY = '/dev/ttys004'
 const edit = (e: Partial<Edit>): Edit => ({ text: '', cursor: 0, start: 0, end: 0, inputText: COMMAND, ...e })
@@ -94,8 +94,10 @@ test('sending a message leaves an earlier one set aside, with its own text (#601
 
 test('a timer that fails leaves no call held (#6015)', async () => {
   const $ = { clock: { now: async () => 0, sleep: async () => undefined, after: () => { throw new Error('no timers') } } }
+  noteTurnStart()
   const typed = await typeInTab($ as never, { tty: TTY, window: '1', index: '1' }, async () => '')
   expect(typed.outcome).toBe('not typed')
+  expect('why' in typed && typed.why).toContain('no timers')
   await callStarts('u1', 'Bash')
   callEnds('u1')
 })
