@@ -475,6 +475,27 @@ for question in merge carried; do
 done
 got="$(PATH="$OLDER:$PATH" alone "$T" patch 2>/dev/null)"; rc=$?
 unread "a git too old to say its object format" "$rc" "$got"
+SAYS="$TMPROOT/git-that-says"
+mkdir "$SAYS"
+{
+  printf '#!/bin/sh\n'
+  printf 'case "$1 $2" in\n'
+  printf '  "merge-base --is-ancestor") echo "error: Could not read 1234" >&2; exit 1 ;;\n'
+  printf '  "merge-base --all") printf "a\\000b\\n\\n"; echo "warning: an error: of no account" >&2; exit 1 ;;\n'
+  printf 'esac\n'
+  printf 'exec "%s" "$@"\n' "$REAL_GIT"
+} > "$SAYS/git"
+chmod +x "$SAYS/git"
+pg_open "$T"
+got="$(PATH="$SAYS:$PATH" pg_ask "$PG_DIR" merge-base --is-ancestor "$PUSHED" "$HEADC" 2> "$TMPROOT/said")"; rc=$?
+unread "a git that says it could not read and then exits 1" "$rc" "$got"
+same "what git says when it could not read reaches the caller" "error: Could not read 1234" "$(cat "$TMPROOT/said")"
+PATH="$SAYS:$PATH" pg_ask "$PG_DIR" merge-base --all "$PUSHED" "$HEADC" > "$TMPROOT/answer" 2> "$TMPROOT/said"
+same "git's own no stays a no when it comes with a warning" 1 $?
+same "a warning reaches the caller" "warning: an error: of no account" "$(cat "$TMPROOT/said")"
+printf 'a\0b\n\n' > "$TMPROOT/answer-wanted"
+same "an answer's bytes are handed on as they are, nulls and empty lines included" 0 "$(cmp -s "$TMPROOT/answer-wanted" "$TMPROOT/answer"; printf '%s' $?)"
+pg_close "$PG_DIR"
 same "the Mac's own git: the comparison" "$(plain "$T" patch)" "$(PATH=/usr/bin:/bin alone "$T" patch)"
 same "the Mac's own git: the merge" "$(plain "$T" merge)" "$(PATH=/usr/bin:/bin alone "$T" merge)"
 
@@ -501,6 +522,14 @@ printf '#!/bin/sh\nexec "%s" "$@"\n' "$REAL_GIT" > "$NOMKTEMP/git"
 chmod +x "$NOMKTEMP/git"
 got="$(PATH="$NOMKTEMP" alone "$T" patch 2>/dev/null)"; rc=$?
 unread "no tool to make the folder with" "$rc" "$got"
+SPOILS="$TMPROOT/mktemp-that-spoils"
+mkdir "$SPOILS"
+printf '#!/bin/sh\nmade="$("%s" "$@")" || exit 1\n: > "$made/git"\nprintf "%%s\\n" "$made"\n' "$(command -v mktemp)" > "$SPOILS/mktemp"
+chmod +x "$SPOILS/mktemp"
+said="$(PATH="$SPOILS:$PATH" alone "$T" patch 2>&1)"; rc=$?
+same "R2 a folder that cannot be written: said as unread" "$PG_UNREAD" "$rc"
+case "$said" in *"push-git: "*"could not be written"*) ok ;; *) bad "a folder that cannot be written is said as that (got [$said])" ;; esac
+case "$said" in *"could not be read"*) bad "a folder that cannot be written is not said as a repository that could not be read (got [$said])" ;; *) ok ;; esac
 same "R3 readings that failed left no folder" "" "$(ls -A "$OPENED")"
 
 SAME="$TMPROOT/untouched"

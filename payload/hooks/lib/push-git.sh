@@ -53,25 +53,28 @@ pg__fill() (
   repository="$2"
   said="$(env -i PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     git -C "$repository" rev-parse --path-format=absolute --show-object-format --absolute-git-dir --git-path objects)" || exit 1
-  { IFS= read -r format; IFS= read -r from; IFS= read -r objects; IFS= read -r more; } <<< "$said"
+  format="${said%%$'\n'*}"
+  paths="${said#*$'\n'}"
+  from="${paths%%$'\n'*}"
+  objects="${paths#*$'\n'}"
   case "$format" in sha1) width=40 ;; sha256) width=64 ;; *) exit 1 ;; esac
   case "$from" in /*) ;; *) exit 1 ;; esac
-  case "$objects" in /*) ;; *) exit 1 ;; esac
-  [ -z "$more" ] && [ -d "$from" ] && [ -d "$objects" ] || exit 1
-  mkdir "$dir/git" "$dir/git/objects" "$dir/git/objects/info" "$dir/git/refs" || exit 1
-  printf 'ref: refs/heads/none\n' > "$dir/git/HEAD" || exit 1
+  case "$objects" in *$'\n'*) exit 1 ;; /*) ;; *) exit 1 ;; esac
+  [ -d "$from" ] && [ -d "$objects" ] || exit 1
+  mkdir "$dir/git" "$dir/git/objects" "$dir/git/objects/info" "$dir/git/refs" || exit 2
+  printf 'ref: refs/heads/none\n' > "$dir/git/HEAD" || exit 2
   {
     if [ "$format" = sha1 ]; then printf '[core]\n\trepositoryformatversion = 0\n'
     else printf '[extensions]\n\tobjectformat = %s\n[core]\n\trepositoryformatversion = 1\n' "$format"; fi
     printf '\tbare = true\n\tcommitGraph = false\n'
-  } > "$dir/git/config" || exit 1
-  printf '%s\n' "$objects" > "$dir/git/objects/info/alternates" || exit 1
-  printf '%s\n' "$width" > "$dir/width" || exit 1
-  printf '%s\n' "$from" > "$dir/from"
+  } > "$dir/git/config" || exit 2
+  printf '%s\n' "$objects" > "$dir/git/objects/info/alternates" || exit 2
+  printf '%s\n' "$width" > "$dir/width" || exit 2
+  printf '%s\n' "$from" > "$dir/from" || exit 2
 )
 
 pg_open() {
-  local repository="${1:-}" made_in="${TMPDIR:-/tmp}" owner made
+  local repository="${1:-}" made_in="${TMPDIR:-/tmp}" owner made rc=0
   PG_DIR=""
   if [ -z "$repository" ]; then pg__said "no repository was named"; return "$PG_UNREAD"; fi
   made_in="$(CDPATH='' cd -- "$made_in" 2>/dev/null && pwd -P)" \
@@ -81,9 +84,13 @@ pg_open() {
   case "$owner" in ''|*[!0-9]*) pg__said "the reading shell could not be named"; return "$PG_UNREAD" ;; esac
   made="$(mktemp -d "$made_in/push-git.$owner.XXXXXX" 2>/dev/null)" && [ -d "$made" ] \
     || { pg__said "no folder could be made in $made_in"; return "$PG_UNREAD"; }
-  if ! pg__fill "$made" "$repository"; then
+  pg__fill "$made" "$repository" || rc=$?
+  if [ "$rc" -ne 0 ]; then
     rm -rf "$made"
-    pg__said "the repository at $repository could not be read"
+    case "$rc" in
+      2) pg__said "the folder made in $made_in could not be written" ;;
+      *) pg__said "the repository at $repository could not be read" ;;
+    esac
     return "$PG_UNREAD"
   fi
   PG_DIR="$made"
@@ -97,11 +104,16 @@ pg_close() {
 }
 
 pg_ask() {
-  local dir="${1:-}" rc=0
+  local dir="${1:-}" said="" rc=0
   pg__held "$dir" || return "$PG_UNREAD"
   shift
-  pg__git "$dir/git" "$@" || rc=$?
-  case "$rc" in 0|1) return "$rc" ;; *) return "$PG_UNREAD" ;; esac
+  { said="$(pg__git "$dir/git" "$@" 2>&1 >&3 3>&-)" || rc=$?; } 3>&1
+  if [ -n "$said" ]; then printf '%s\n' "$said" >&2; fi
+  case "$rc" in
+    0) return 0 ;;
+    1) case $'\n'"$said" in *$'\n'error:*|*$'\n'fatal:*) return "$PG_UNREAD" ;; esac; return 1 ;;
+    *) return "$PG_UNREAD" ;;
+  esac
 }
 
 pg_diff() {
@@ -167,12 +179,13 @@ pg_merge() {
 }
 
 pg__attribute_files_are_here() {
-  local dir="$1" commit="$2" files ids said
+  local dir="$1" commit="$2" files ids said missing
   files="$(pg_ask "$dir" ls-tree -r "$commit" < /dev/null)" || return "$PG_UNREAD"
   ids="$(LC_ALL=C sed -nE '/[	\/]\.gitattributes"?$/s/^[0-7]+ blob ([0-9a-f]+)	.*/\1/p' <<< "$files")" || return "$PG_UNREAD"
   [ -n "$ids" ] || return 0
   said="$(pg_ask "$dir" cat-file --batch 2>/dev/null <<< "$ids" | LC_ALL=C tr -d '\0'; exit "${PIPESTATUS[0]}")" || return "$PG_UNREAD"
-  if LC_ALL=C grep -Eq '^[0-9a-f]{40,64} missing$' <<< "$said"; then return "$PG_UNREAD"; fi
+  missing="$(LC_ALL=C grep -Ec '^[0-9a-f]{40,64} missing$' <<< "$said")" || :
+  [ "$missing" = 0 ] || return "$PG_UNREAD"
 }
 
 pg_attributes() {
@@ -192,7 +205,7 @@ pg__reference_id() (
     || { pg__said "$listed"; exit "$PG_UNREAD"; }
   while IFS=' ' read -r name id target; do
     case "$name" in ''|refs/*) ;; *) pg__said "$listed"; exit "$PG_UNREAD" ;; esac
-  done <<< "$listed"
+  done <<< "$listed" || exit "$PG_UNREAD"
   while IFS=' ' read -r name id target; do
     [ "$name" = "$wanted" ] || continue
     case "$name>$target" in
@@ -201,7 +214,7 @@ pg__reference_id() (
     esac
     printf '%s\n' "$id"
     exit 0
-  done <<< "$listed"
+  done <<< "$listed" || exit "$PG_UNREAD"
   exit 1
 )
 
