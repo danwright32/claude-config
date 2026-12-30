@@ -19546,12 +19546,17 @@ One record per open session on this Mac in `~/.claude/state/sessions` (never syn
 repository, files edited inside its repository or any other git checkout (by the edit tools, or
 named by a shell command, noted by the collision guard; scratch such as `/tmp`, `$TMPDIR` and the
 scratchpad is left out, as is a file in no checkout), transcript path, a beat every minute, closed
-on a clean end, dead after five quiet minutes. A record that ended over an hour ago moves at the
+on a clean end, dead after five quiet minutes unless its process is still running, as every open
+session's is just after the Mac wakes. Which processes run is read from Claude Code's own records
+(`~/.claude/sessions`) and one `ps`, only when a record is quiet, and the answer is kept for a
+minute; while it cannot be read, a quiet session counts as open and its record is not archived,
+said once in the debug log (#5990). A record that ended over an hour ago moves at the
 next session start to `~/.claude/state/sessions-archive/<the UTC day it ended>`, never deleted on
 the way, unless it still names background jobs, which the job watcher reads for its full 7 days; a
-day's folder goes once that whole day is 7 days past (#633). The list reads again only the open
-records and files the folder listing shows changed, and answers inside a limit of its own, short of
-the engine's, or refuses, which the collision guard turns into a refusal of the call (#911). A
+day's folder goes once that whole day is 7 days past (#633). The list reads again only the records
+stamped within five minutes and files the folder listing shows changed, and answers inside a limit
+of its own, short of the engine's, or refuses, which the collision guard turns into a refusal of the
+call (#911). A
 list Claude Code itself cuts off, at the limit it gives any call to another mod (10 seconds,
 measured 2026-10-05, docs/mods-design.md standing rule 4), the collision guard asks once more, and
 judges the call on the second answer as it would have on the first; a second silence refuses the
@@ -19574,14 +19579,16 @@ held, never dropped (#4476; `tools/check-mod-registry-caller.sh` fails a contrac
 or a reader that would let a list name no session). Read through
 `$.sessions` by the collision guard, the job watcher and the goal tracker, and from the shell hooks
 through `hooks/lib/session_registry.py` by the sleep queue and the merge quiz's cleanup of held
-quizzes (#1787). Records are written whole and moved into place; one that cannot be read is named,
+quizzes (#1787). That reader does not yet look at running processes: it judges a quiet session by
+the five minutes alone, until #4564. Records are written whole and moved into place; one that
+cannot be read is named,
 never read as no session. A transcript lookup that fails (a check or a search that errors or is cut
 off) gives no path and says why in the list's `transcriptUnread`, never read as not found, and is
 looked for again on the next read (#1636).
 
 </td><td>
 
-#605, #611, #612, #700, #911, #1636, #4476
+#605, #611, #612, #700, #911, #1636, #4476, #5990
 
 </td></tr>
 <tr><td>
@@ -21874,9 +21881,10 @@ refused by a prompt hook) once no main turn has run for two minutes (#734). Unfi
 kept in the mod's store under the session whose card holds them (`held:<session id>`, naming its
 project: the repository root, the main checkout's for a worktree), written by that session alone
 (#4593). Once the session registry reads that session as closed (ended, or silent past five
-minutes), its steps are held at the next session start in the project until Claude re-checks them,
-and its record is removed only after the new session's record holds them; a step kept under the
-project's own key from before is carried the same way, less any step a session still open pinned.
+minutes with no process running), its steps are held at the next session start in the project until
+Claude re-checks them, and its record is removed only after the new session's record holds them; a
+step kept under the project's own key from before is carried the same way, less any step a
+session still open pinned.
 A step belongs to the one open session whose card holds it: the steps tool refuses a step another
 open session's card holds, naming that session, and of two sessions pinning one step at the same
 moment the later is refused once both records are written; the turn end asks for no card for a step
@@ -22564,8 +22572,20 @@ and the weekly line's runner reads the same one (#2906). A relative path is refu
 written anywhere. Past 4 MiB the
 log is renamed at a session start into `rotated/<stamp>.rotating` and a new one begun; ten minutes
 later a session start copies its decision lines to `rotated/<stamp>.decisions.jsonl` and only then
-renames it to the archive `rotated/<stamp>.jsonl`. Nothing is ever deleted, and a rotation that
-fails leaves the log where it was, keeps the error, and says so in one dim line. Issues are read
+renames it to the archive `rotated/<stamp>.jsonl`. No log is ever deleted, and a rotation that
+fails leaves the log where it was, keeps the error, and says so in one dim line. The last growth
+reading of each repository is kept beside the log, in `growth/<owner>%2F<name>.json` (0.4 MB for
+this repository), so a new session's first edit is judged by it (#4595). It is on this Mac only,
+since the
+sync does not carry `~/.claude-area-check`. The next finished reading replaces it, and one not
+written for two days is removed when any other is written. One that is damaged, a day old, or of a
+commit the default branch does not hold is not used, and git is read anew. Where that read does
+not finish inside the edit's deadline and no earlier reading stands in, the edit's record says
+growth was unread and why the kept reading could not be used; where it does finish, the edit is
+judged by it and the kept one is not named.
+One over the 4,194,304 bytes a read gives back is not written, and the error kept says
+its size. Neither is one made from a git print cut at that size: it judges its own session as
+before and is kept for no other. Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it
@@ -22599,7 +22619,9 @@ Once its cooldown has passed, the end of turn issue review runs `hooks/lib/area-
 (the mod's `hooks/weekly.ts` under node) before it reads the spool. Once a week the review carries
 one line of this Mac's counts for the last 7 days (sessions loaded, first writes judged and held,
 decisions by kind, judgements with the issue list unread, edits not judged, errors), never a path,
-and a missing or unreadable log is said as that rather than as zeros. The week restarts in
+and a missing or unreadable log is said as that rather than as zeros. When more than half of the
+week's first edits, of 50 or more, were judged with the file's growth unread, one more sentence says
+so with the two counts (#4595). The week restarts in
 `~/.claude-area-check/weekly-line.stamp` only once the review carrying the line went out. A file in
 the review's own repository that five sessions proceeded past in 30 days (a reader's one time
 `proceed` does not count, #5706), whose newest judgement
