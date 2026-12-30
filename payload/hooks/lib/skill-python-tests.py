@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-"""Run every Python test file under the folders given, found from disk (claude-config#676).
-
-    python3 skill-python-tests.py <folder or test file> [<folder or test file> ...]
-
-A test file is any `test_*.py` or `*_test.py`. One named by its path runs alone, which is how each
-piece of the real skills' tests runs its share (claude-config#5435); a file named that is not shaped
-like a test is refused. Each one runs in a process of its own, with its own
-folder first on the import path and as the working directory, so two skills that each ship a
-`helper.py` never import each other's, and a test that exits or crashes cannot take the others with
-it. Inside a file it runs both shapes the skills use: unittest `TestCase` classes, and plain
-module level `test_*` functions written in the pytest style (pytest itself is not installed, here or
-on CI, so a function that asks for a pytest fixture is reported as a failure by name rather than
-skipped).
-
-Every way of running nothing is a failure, never a pass (L98): a folder that is not there, a folder
-holding no test files, a file holding no tests, a file that cannot import, and a file whose process
-ends without reporting its count.
-
-Prints one `FILE <path> passed=<n> failed=<n>` line per file, then `passed: <n>, failed: <n>` for a
-person and `PY-TESTS-RESULT passed=<n> failed=<n>` for the suite that reads it. Both count test
-methods (and plain test functions), never subTests: a method with three failing subTests is one
-failure (claude-config#1855).
-
-Exit: 0 every test passed, 1 a test failed or nothing could be run, 2 a folder or file named is
-missing, or a file named is not a test file.
-Env: SKILL_PY_TESTS_TIMEOUT  seconds one file may take before it is ended and failed (default 300).
-"""
-
 import importlib.util
 import inspect
 import os
@@ -36,6 +8,13 @@ import unittest
 
 SKIP_DIRS = {"__pycache__", "node_modules", ".git"}
 RESULT_MARK = "FILE-RESULT"
+LOAD_READER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "load-average.sh")
+READ_LOAD = """. "$1" || exit 1
+load="$(load_average_one_minute)"; cores="$(load_average_cores)"
+if load_average_busy "$load" "$cores"; then busy=yes; else busy=no; fi
+printf 'load=%s\\ncores=%s\\nbusy=%s\\n' "$load" "$cores" "$busy"
+"""
+EXIT_UNMEASURED = 3
 
 
 def is_test_file(name: str) -> bool:
@@ -137,6 +116,25 @@ def parse_result(text: str):
     return None
 
 
+def load_at_stop() -> tuple:
+    if not os.path.isfile(LOAD_READER):
+        return False, f"The load average could not be read ({LOAD_READER} is missing)"
+    try:
+        proc = subprocess.run(["bash", "-c", READ_LOAD, "read-load", LOAD_READER],
+                              capture_output=True, text=True, timeout=60, errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"The load average could not be read ({type(exc).__name__})"
+    read = dict(line.split("=", 1) for line in proc.stdout.splitlines() if "=" in line)
+    load, cores = read.get("load"), read.get("cores")
+    if not load:
+        return False, "The load average could not be read"
+    if not cores:
+        return False, f"The load average was {load}, but the core count could not be read"
+    if read.get("busy") == "yes":
+        return True, f"a load average of {load} on {cores} cores"
+    return False, f"The load average was {load} on {cores} cores, not more than the machine has cores"
+
+
 def main(argv: list) -> int:
     if len(argv) >= 2 and argv[0] == "--one":
         return run_one(os.path.abspath(argv[1]))
@@ -169,12 +167,13 @@ def main(argv: list) -> int:
             files.append(os.path.abspath(f))
         else:
             files.extend(find_test_files(os.path.abspath(f)))
-    total_pass = total_fail = 0
+    total_pass = total_fail = total_unmeasured = 0
     if not files:
         print(f"FAIL: found no test files (test_*.py or *_test.py) under {', '.join(argv)}. "
               f"Refusing to report an empty run as a pass.")
         total_fail = 1
     for path in files:
+        unmeasured = False
         try:
             proc = subprocess.run(
                 [sys.executable, "-B", os.path.abspath(__file__), "--one", path],
@@ -190,17 +189,30 @@ def main(argv: list) -> int:
                 text += f"\nFAIL: {path} reported no failures but its process exited {proc.returncode}."
                 counts = (counts[0], 1)
         except subprocess.TimeoutExpired:
-            text = f"FAIL: {path} was still running after {timeout:g}s (SKILL_PY_TESTS_TIMEOUT) and was ended."
-            counts = (0, 1)
+            unmeasured, load_said = load_at_stop()
+            if unmeasured:
+                text = (f"STOPPED, UNMEASURED: {path} was still running after {timeout:g}s (SKILL_PY_TESTS_TIMEOUT) "
+                        f"and was ended, at {load_said}, more than the machine has cores. It is neither passed nor "
+                        f"failed. Run it again on a quieter machine to judge it.")
+                counts = (0, 0)
+            else:
+                text = (f"FAIL: {path} was still running after {timeout:g}s (SKILL_PY_TESTS_TIMEOUT) and was ended.\n"
+                        f"  {load_said}, so this is not excused as load.")
+                counts = (0, 1)
         p, f = counts
         total_pass += p
         total_fail += f
-        print(f"FILE {path} passed={p} failed={f}")
-        if f:
+        total_unmeasured += unmeasured
+        print(f"FILE {path} passed={p} failed={f}{' unmeasured=1' if unmeasured else ''}")
+        if f or unmeasured:
             print(text.rstrip())
-    print(f"passed: {total_pass}, failed: {total_fail}")
-    print(f"PY-TESTS-RESULT passed={total_pass} failed={total_fail}")
-    return 0 if total_fail == 0 else 1
+    print(f"passed: {total_pass}, failed: {total_fail}"
+          + (f", stopped and unmeasured: {total_unmeasured}" if total_unmeasured else ""))
+    print(f"PY-TESTS-RESULT passed={total_pass} failed={total_fail}"
+          + (f" unmeasured={total_unmeasured}" if total_unmeasured else ""))
+    if total_fail:
+        return 1
+    return EXIT_UNMEASURED if total_unmeasured else 0
 
 
 if __name__ == "__main__":

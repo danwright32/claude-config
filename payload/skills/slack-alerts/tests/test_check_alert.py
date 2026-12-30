@@ -7,12 +7,14 @@ the shapes the standard describes, one per kind of post. The skill's own example
 the checker too, because a rule is copied through its worked example (L562). Nothing here reaches
 Slack.
 """
+import json
 import keyword
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -197,6 +199,8 @@ def alert(*lines, link=LINK):
 STILL = MENTION + " *Still open after 2 hours: 6 offered times have no free advisor*"
 TOO_LONG = "A CI re-run finished without reporting its result and " + "the pull request behind it now shows a pending check " * 3 + "today."
 
+PHONE = "+12125550147"
+
 # (what is wrong, kind, urgent, apps, the message, the rule that must fail)
 BAD = [
     ("a first line that is not bold", "alert", False, (), alert("Pull request 641 has a check stuck on pending"), "first-line-bold"),
@@ -276,6 +280,7 @@ BAD = [
     ("a long dash", "alert", False, (), alert(LEAD, f"A CI re-run finished {LONG_DASH} with no result."), "dash"),
     ("a spaced hyphen", "alert", False, (), alert(LEAD, "A CI re-run finished - with no result."), "dash"),
     ("a bare id", "alert", False, (), alert("*Order 8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3 was skipped at step 8*"), "raw-id"),
+    ("a full phone number in the first line", "alert", False, (), alert(f"*The text to {PHONE} was not sent today*"), "phone-number"),
     ("a recovery that does not open with Recovered", "recovery", False, (), "*Every offered time has a free advisor again*", "recovery-opening"),
     ("a recovery header with nothing after it", "recovery", False, (), "*Recovered*", "recovery-opening"),
     ("a reminder that does not open with Still open after", "reminder", True, (), alert(MENTION + " *6 offered times have no free advisor*"), "reminder-opening"),
@@ -562,6 +567,7 @@ BAD_RECORDS = [
     ("an exemption naming a rule that does not exist", "2026-11-18 page-watch exempt bare-urls", "bare-urls"),
     ("an exemption naming no rule", "2026-11-18 page-watch exempt", "line 1"),
     ("an exemption from saying anything at all", "2026-11-18 page-watch exempt empty", "line 1"),
+    ("an exemption from the phone number rule", "2026-11-18 page-watch exempt phone-number", "line 1"),
     ("a file that is not text", "2026-11-18 page-watch exempt bare-url\n" + chr(0) + "x", "line 2"),
     ("an exemption naming two rules", "2026-11-18 page-watch exempt bare-url link-count", "line 1"),
     ("a key the project does not post", "# a comment first\n2026-11-18 page-wacth exempt bare-url", "line 2"),
@@ -1066,6 +1072,363 @@ class TheSkill(unittest.TestCase):
                 self.assertIsNotNone(kind, "the line above the example names no kind")
                 urgent = heading.startswith("Urgent") or kind == "reminder"
                 self.assertEqual(check_alert.check(text, kind, urgent=urgent, apps=("Shop Admin",)), [])
+
+
+SPACES = (chr(0x00A0), chr(0x2009))
+ISOLATE, END_ISOLATE = chr(0x202A), chr(0x202C)
+WRITTEN_IN_FULL = (
+    PHONE, "+1 212 555 0147", "+1 (212) 555-0147", "+1.212.555.0147", "+1.2125550147", "(212) 555-0147",
+    "212-555-0147", "212.555.0147", "212 555 0147", "212/555/0147", "2125550147", "12125550147",
+    "1-212-555-0147", f"212{SHORT_DASH}555{SHORT_DASH}0147", f"212{SPACES[0]}555{SPACES[1]}0147",
+    f"{ISOLATE}+1 (212) 555-0147{END_ISOLATE}", "212-555-0147x12", "2125550147ext. 12", "*212-555-0147*",
+    "_2125550147_", "~212-555-0147~", "tel:2125550147", "to555-555-0147", "5550 1475 5501",
+)
+WRITTEN_MASKED = (
+    "ending 0147", "***-***-0147", "(***) ***-0147", "+1 *** *** 0147", "+1212555****", "xxx-xxx-0147",
+    "XXXXXX0147", f"{DOT.strip() * 6}0147", "+1 212 *** 0147", "555-0147",
+)
+NOT_A_PHONE = {
+    "a link": "<https://example.com/orders/2125550147|Open order>",
+    "a channel": "<#C0123456789|field-ops>",
+    "a bare channel id": "C0123456789",
+    "a user": "<@U0123456789>",
+    "a user id": "U0123456789",
+    "a message id": "p1734567890123456",
+    "a message timestamp": "1734567890.123456",
+    "a timestamp in seconds": "1734567890",
+    "a timestamp in milliseconds": "1734567890123",
+    "a Slack date": "<!date^1734567890^{date_short}|Dec 18>",
+    "a date": "2026-12-28",
+    "a date and time": "2026-12-28T04:48:47.123456Z",
+    "a date and time with nine decimals": "2026-12-28 04:48:47.123456789",
+    "a date and time with a comma": "2026-12-28 04:48:47,123",
+    "a date and time in seconds": "2026-12-28 04:48:47",
+    "a date and time with a space": "2026-12-28 04:48",
+    "a date and a zone offset": "04:48:47 +0000 2026-12-28",
+    "a date with slashes": "12/28/2026 10:12",
+    "two dates": "2026-12-21/2026-12-28",
+    "a run named by its time": "20261228-044847",
+    "a small dollar amount": "$40",
+    "a dollar amount with cents": "$40.00",
+    "a dollar amount": "$2125550147.00",
+    "a dollar amount with commas": "$2,125,550,147.00",
+    "a count with commas": "2,125,550,147",
+    "an address of a server": "192.168.100.200",
+    "an id joined to letters": "evt_2125550147",
+    "an id with letters in it": "21255501478ab",
+    "an id written as code": "`1234567890123`",
+    "an id in groups written as code": "`1234-5678-9012`",
+    "a bare id with a long run of digits": "8d41c7e2-5550-4147-8612-212555014721",
+    "numbers kept apart by commas": "1038, 1042, 1047",
+    "a small sum": "3+4",
+    "a sum": "100+200+3000",
+    "a sum of four digit counts": "1042+1038+1047",
+    "a sum of decimals": "250.300+4500",
+    "a sum of three digit counts": "250+300+450+275",
+    "counts added since the last run": "+1042+1038+1047",
+    "a sum that starts with a plus": "+73669+3+10+44872",
+    "a sum with spaces": "250 + 300 + 4500",
+}
+IN_AN_ANSWER = {
+    "a long id": '{"id":1234567890123}',
+    "a timestamp in an answer": '{"ts":1734567890}',
+    "a date and time in an answer": '{"at":"2026-12-28T04:48:47.123456Z"}',
+    "a decimal": '{"ratio":0.2125550147}',
+    "an id inside letters": '{"trace":"AbC2125550147xYz"}',
+    "an id of eleven digits": '{"cents":21255501470}',
+    "a table": "Week  Sent  Read\n2126  5551  0147",
+    "an address in the open": "https://example.com/runs/2125550147",
+    "an address with a query": "https://example.com:8080/runs?id=2125550147&page=2#top",
+}
+ALLOWED = {**NOT_A_PHONE, **IN_AN_ANSWER}
+SEPARATORS = {
+    "a space": " ", "a comma": ",", "a comma and a space": ", ", "a semicolon": ";", "a colon": ":", "a slash": "/",
+    "a tab": "\t", "a pipe": "|", "quote comma quote": '","', "a newline": "\n", "an equals sign": "=", "an ampersand": "&",
+}
+NUMBERS = {"with a plus": "+19175550123", "bare": "9175550123", "dashed": "917-555-0123"}
+ESCAPES = {
+    "percent": lambda text: "".join(f"%{ord(letter):02X}" for letter in text),
+    "percent, twice": lambda text: "".join(f"%25{ord(letter):02X}" for letter in text),
+    "backslash": lambda text: json.dumps(text)[1:-1],
+    "backslash, twice": lambda text: json.dumps(json.dumps(text)[1:-1])[1:-1],
+    "backslash u": lambda text: "".join(f"\\u{ord(letter):04x}" for letter in text),
+    "entity": lambda text: "".join(f"&#{ord(letter)};" for letter in text),
+}
+CANNOT_BE_TOLD_APART = {
+    (what, "a slash", "bare", way) for what in ("an address in the open", "an address with a query")
+    for way in ("as typed", *ESCAPES)
+} | {
+    (what, between, "bare", way) for what in ("an address in the open", "an address with a query")
+    for between in SEPARATORS for way in ("percent", "percent, twice")
+}
+
+
+def places_shown(row):
+    yield alert(LEAD, f"The log holds {row} today.")
+    yield alert(LEAD, FENCE + row + FENCE)
+    if "\n" not in row:
+        yield alert(f"*Texting {row} notice*")
+
+
+REPEATED = "<https://example.com/c/{}|Open caller>"
+QUOTING_A_NUMBER = [
+    ("first-line-title", alert("*Texting 212-555-0147*"), ()),
+    ("first-line-title", alert(f"*The text to {PHONE} notice*"), ()),
+    ("first-line-title", alert(f"*Texting {ISOLATE}+1 (212) 555-0147{END_ISOLATE} notice*"), ()),
+    ("app-name", alert("*212-555-0147 Desk could not send a text today*"), ("212-555-0147 Desk",)),
+    ("link-label", alert(LEAD, link="<https://example.com/c/1|Call 212-555-0147>"), ()),
+    ("link-label", alert(LEAD, link=f"<https://example.com/c/1|{PHONE}>"), ()),
+    ("link-label", alert(LEAD, link="<https://example.com/c/1|Call 212%20555%200147>"), ()),
+    ("link-repeat", alert(LEAD, REPEATED.format("2125550147"), link=REPEATED.format("2125550147/")), ()),
+    ("link-repeat", alert(LEAD, REPEATED.format("%2B12125550147"), link=REPEATED.format("%2B12125550147/")), ()),
+    ("issue-ref", alert(LEAD, "It is the same fault as #2125550147."), ()),
+]
+
+
+def phone_failure(text):
+    return dict(check_alert.check(text, "alert")).get("phone-number", "")
+
+
+class PhoneNumbers(unittest.TestCase):
+    def test_a_number_in_full_fails_however_it_is_written(self):
+        for written in WRITTEN_IN_FULL:
+            with self.subTest(written=written):
+                self.assertTrue(phone_failure(alert(LEAD, f"The text to {written} was not sent.")))
+
+    def test_a_masked_number_passes(self):
+        for written in WRITTEN_MASKED:
+            with self.subTest(written=written):
+                self.assertEqual(phone_failure(alert(LEAD, f"The text to {written} was not sent.")), "")
+
+    def test_a_full_number_fails_wherever_the_message_shows_it(self):
+        places = {
+            "the first line": alert(f"*The text to {PHONE} was not sent today*"),
+            "a sentence": alert(LEAD, f"The text to {PHONE} was not sent."),
+            "a list line": alert(LEAD, f"{DOT}Maya Ortiz, {PHONE}: no reply"),
+            "a field": alert(LEAD, f"*Phone:* {PHONE}"),
+            "a button that opens a link": alert(LEAD, f"<https://example.com/c/1|Call {PHONE}>"),
+            "the closing link": alert(LEAD, link=f"<https://example.com/c/1|Call {PHONE}>"),
+            "a link that dials": alert(LEAD, "<tel:2125550147|Call customer>"),
+            "code": alert(LEAD, f"The text to `{PHONE}` was not sent."),
+            "code with no plus": alert(LEAD, "The text to `2125550147` was not sent."),
+            "a number half in code": alert(LEAD, "The text to +1 `212-555-0147` was not sent."),
+            "a mention's fallback": alert(LEAD, f"<!date^1734567890^{{date}}|{PHONE}>"),
+            "an address the reader sees": alert(LEAD, f"https://example.com/send?to={PHONE}"),
+            "after a date": alert(LEAD, "It failed on 2026-12-28 2125550147 was the number."),
+            "an unclosed code block": alert(LEAD, FENCE + PHONE),
+        }
+        for place, text in places.items():
+            with self.subTest(place=place):
+                self.assertTrue(phone_failure(text))
+
+    def test_a_full_number_in_the_other_systems_answer_fails(self):
+        for answer in (f"The To number {PHONE} is not valid", '{"to":"2125550147"}', '{"to":"1 (212) 555-0147"}',
+                       r'{"error":"no route to\n2125550147"}', r'{"to":"\u002b12125550147"}', "To=%2B12125550147&From=1"):
+            with self.subTest(answer=answer):
+                self.assertTrue(phone_failure(alert(LEAD, FENCE + answer + FENCE)))
+
+    def test_long_numbers_in_the_other_systems_answer_that_are_no_phone_number_pass(self):
+        for what, answer in ALLOWED.items():
+            with self.subTest(what=what):
+                self.assertEqual(phone_failure(alert(LEAD, FENCE + answer + FENCE)), "")
+
+    def test_what_alerts_print_that_is_no_phone_number_passes(self):
+        for what, thing in NOT_A_PHONE.items():
+            with self.subTest(what=what):
+                self.assertEqual(phone_failure(alert(LEAD, f"The log holds {thing} today.")), "")
+                self.assertEqual(phone_failure(alert(LEAD, f"The log holds {thing}.")), "")
+
+    def pairings(self, way, escaped, places):
+        passed, printed = set(), []
+        for what, thing in ALLOWED.items():
+            for between, separator in SEPARATORS.items():
+                for form, number in NUMBERS.items():
+                    number = number.replace("+", escaped("+"))
+                    for row in (thing + escaped(separator) + number, number + escaped(separator) + thing):
+                        for text in list(places_shown(row))[:places]:
+                            said = dict(check_alert.check(text, "alert"))
+                            if "phone-number" not in said:
+                                passed.add((what, between, form, way))
+                            if any("9175550123" in re.sub(r"\D", "", words) for words in said.values()):
+                                printed.append(row)
+        self.assertEqual(sorted(passed ^ {row for row in CANNOT_BE_TOLD_APART if row[3] == way}), [])
+        self.assertEqual(printed, [])
+
+    def test_nothing_allowed_takes_the_number_beside_it_along(self):
+        self.pairings("as typed", lambda text: text, 3)
+
+    def test_no_escape_beside_a_number_hides_it(self):
+        for way, escaped in ESCAPES.items():
+            with self.subTest(way=way):
+                self.pairings(way, escaped, 2)
+
+    def test_a_long_message_of_any_allowed_thing_is_read_in_under_a_second(self):
+        for what, thing in ALLOWED.items():
+            text = ((thing + " ") * (40000 // len(thing) + 1))[:40000]
+            for message in (alert(LEAD, text), alert(LEAD, FENCE + text + FENCE)):
+                with self.subTest(what=what, in_code=FENCE in message):
+                    started = time.process_time()
+                    check_alert.check(message, "alert")
+                    self.assertLess(time.process_time() - started, 1)
+
+    def test_an_amount_or_a_time_stops_where_a_number_begins(self):
+        for row in ("$40,917-555-0123", "$917-555-0123", "2026-12-28 04:48:47,917-555-0123", "2026-12-28 04:48:47.9175550123",
+                    "(https://example.com/x)(917) 555-0123", "917-555-0123x12 40", "2026-12-28 9175550123",
+                    "https://example.com/x:917 555 0123", "https://example.com/x/917 555 0123", "C0123456789_917-555-0123",
+                    "C0123456789*9175550123", "2026-12-28 04:48:47,123*917 555 0123", "19175550123*04:48:47 +0000"):
+            for text in places_shown(row):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+                    said = " ".join(words for _, words in check_alert.check(text, "alert"))
+                    self.assertNotIn("9175550123", re.sub(r"\D", "", said))
+
+    def test_a_links_address_passes(self):
+        for address in ("https://example.com/orders/2125550147", "https://example.com/c?q=1212-555-0147",
+                        "https://example.com/reports/Q4%20calls/2125550147", "https://example.com/c?to=%2B12125550147",
+                        "https://example.com/c?to=+12125550147", "https://example.com/a\\n2125550147",
+                        "https://example.com/a\\t2125550147", "https://example.com/c?a=1&amp;to=2125550147",
+                        "https://example.com/c?next=https%3A%2F%2Fexample.com%2F2125550147"):
+            with self.subTest(address=address):
+                self.assertEqual(check_alert.check(alert(LEAD, link=f"<{address}|Open order>"), "alert"), [])
+                for shown in ("2125550147", "212%20555%200147", "%2B12125550147", "+1 212 555 0147"):
+                    self.assertTrue(phone_failure(alert(LEAD, link=f"<{address}|Call {shown}>")), shown)
+
+    def test_an_address_in_the_open_is_read_whole_with_its_escapes(self):
+        for address in ("https://example.com/reports/Q4%20calls/2125550147", "https://example.com/a%20b?id=2125550147&amp;page=2",
+                        "https:\\/\\/example.com\\/runs\\/2125550147", "next=https%3A%2F%2Fexample.com%2Fruns%2F2125550147"):
+            for text in places_shown(address):
+                with self.subTest(text=text):
+                    self.assertEqual(phone_failure(text), "")
+
+    def test_a_whole_number_in_an_address_in_the_open_fails_with_its_escapes(self):
+        for address in ("https://example.com/Q4%20calls?to=%2B12125550147", "https://example.com/c/212%20555%200147",
+                        "https://example.com/c/212%2D555%2D0147", "https://example.com/c?to=(212)%20555-0147"):
+            for text in places_shown(address):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+
+    def test_a_percent_sign_or_an_ampersand_never_takes_a_numbers_digits(self):
+        for row in ("100%9175550123", "100%917-555-0123", "%202-555-0147", "%2125550147", "&#9175550123;", "&#917-555-0123;"):
+            for text in places_shown(row):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+
+    def test_a_number_whose_spaces_are_written_as_pluses_fails(self):
+        for row in ("To=%28212%29+555-0147", "phone=212+555+0147", "To=%28212%29+555+0147", "To=%2B1+212+555+0147",
+                    "To=%2B1+%28212%29+555-0147", "to=1+212+555+0147", "to=212+5550147", "to=212-555+0147", "to=%2B12+5550+1475+01", "to=%2B12+%285550%29+1475+01",
+                    "to=%2B12+5550\u200b+1475+01",
+                    "https://example.com/c?to=212+555+0147"):
+            for text in places_shown(row):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+                    said = " ".join(words for _, words in check_alert.check(text, "alert"))
+                    self.assertNotRegex(re.sub(r"\D", "", said), "2125550147|1255501475")
+
+    def test_a_sum_in_the_shape_of_a_us_number_falls_to_refused(self):
+        self.assertTrue(phone_failure(alert(LEAD, "The log holds 250+300+4500 today.")))
+
+    def test_the_skill_names_every_rule_no_record_can_exempt(self):
+        named = "any rule but " + " and ".join(f"`{rule}`" for rule in check_alert.NEVER_EXEMPT)
+        self.assertTrue(named in " ".join(skill_text().split()), f'the skill does not say "{named}"')
+        for rule in check_alert.NEVER_EXEMPT:
+            with self.subTest(rule=rule), self.assertRaises(check_alert.RecordError):
+                recorded(f"2026-11-18 page-watch exempt {rule}")
+
+    def test_an_escaped_mark_never_makes_a_link_a_reference_or_code(self):
+        for row in ("&lt;https://example.com/a|+12125550147&gt;", "&lt;@U0123456789|2125550147&gt;", "%60 5550 1475 5501 %60",
+                    "&lt;!date^1734567890^x|2125550147&gt;"):
+            with self.subTest(row=row):
+                self.assertTrue(phone_failure(alert(LEAD, f"The log holds {row} today.")))
+
+    def test_numbers_on_lines_of_their_own_are_not_read_as_one(self):
+        self.assertEqual(phone_failure(alert(LEAD, "2125", "5501", "4747")), "")
+
+    def test_the_failure_shows_only_the_last_4_digits(self):
+        said = phone_failure(alert(LEAD, f"The text to {PHONE} was not sent."))
+        self.assertIn("0147", said)
+        self.assertNotRegex(said, r"555|\d{5}")
+
+    def test_the_command_line_fails_a_full_number_and_never_prints_it(self):
+        result = run(["--kind", "alert"], alert(LEAD, f"The text to {PHONE} was not sent."))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL phone-number", result.stdout)
+        self.assertNotIn("2125550147", result.stdout + result.stderr)
+
+    def test_no_rule_that_quotes_the_message_repeats_a_full_number(self):
+        for rule, text, apps in QUOTING_A_NUMBER:
+            with self.subTest(rule=rule, text=text):
+                said = dict(check_alert.check(text, "alert", apps=apps))
+                self.assertIn(rule, said)
+                self.assertNotIn("2125550147", re.sub(r"\D", "", " ".join(said.values())))
+                self.assertIn("ending 0147", said[rule])
+
+    def test_the_command_line_never_prints_a_number_another_rule_quotes(self):
+        for rule, text, apps in QUOTING_A_NUMBER:
+            with self.subTest(rule=rule, text=text):
+                result = run(["--kind", "alert"] + [word for app in apps for word in ("--app", app)], text)
+                self.assertIn(f"FAIL {rule}", result.stdout)
+                self.assertNotIn("2125550147", re.sub(r"\D", "", result.stdout + result.stderr))
+
+    def test_a_masked_failure_still_says_which_text_it_means(self):
+        said = dict(check_alert.check(alert(LEAD, link="<https://example.com/c/1|Call 212-555-0147>"), "alert"))
+        self.assertIn('"Call (number ending 0147)" is neither', said["link-label"])
+
+    def test_nothing_the_rule_would_refuse_is_left_in_a_failure(self):
+        text = alert("*Texting 21255501x12 47 notice*")
+        said = dict(check_alert.check(text, "alert"))
+        self.assertEqual(check_alert.full_number(said["first-line-title"]), "")
+        self.assertIn('"Texting ', said["first-line-title"])
+
+    def test_a_date_a_failure_quotes_is_left_as_written(self):
+        said = dict(check_alert.check(alert("*Report 2026-12-28 04:48:47*"), "alert"))
+        self.assertIn('"Report 2026-12-28 04:48:47" is a title', said["first-line-title"])
+
+    def test_a_number_beside_other_values_in_code_fails(self):
+        for answer in ("1042,2125550147,failed", "[1,2125550147]", "1042-2125550147", "2125550147-1042",
+                       "2125550147,1042", "row 7, 212-555-0147, failed", '{"to":2125550147.0}'):
+            for text in (alert(LEAD, FENCE + answer + FENCE), alert(LEAD, f"The answer was `{answer}` today.")):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+
+    def test_a_decimal_in_code_passes(self):
+        for answer in ("0.2125550147", "3.2125550147", "2125550147.25"):
+            with self.subTest(answer=answer):
+                self.assertEqual(phone_failure(alert(LEAD, FENCE + answer + FENCE)), "")
+
+    def test_only_a_real_slack_reference_is_left_out(self):
+        for text in (
+            alert(LEAD, FENCE + f"<!-- caller {PHONE} -->" + FENCE),
+            alert(LEAD, FENCE + f"<!doctype\ncaller {PHONE}\n>" + FENCE),
+            alert(LEAD, f"<#caller {PHONE}>"),
+            alert(LEAD, "<@2125550147>"),
+            alert(LEAD, link="<https://example.com/c/1|@2125550147>"),
+            alert(LEAD, link="<https://example.com/c/1|#2125550147>"),
+            alert(LEAD, "<!date^1734567890^Call 212-555-0147 {date}|Dec 18>"),
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(phone_failure(text))
+
+    def test_every_real_slack_reference_passes(self):
+        for reference in ("<@U2125550147>", "<@W2125550147|maya>", "<#C2125550147>", "<#C2125550147|field-ops>",
+                          "<!here>", "<!channel>", "<!everyone>", "<!here|here>", "<!subteam^S2125550147|@ops>",
+                          "<!date^2125550147^{date} at {time}^https://example.com/2125550147|Dec 18>"):
+            with self.subTest(reference=reference):
+                self.assertEqual(phone_failure(alert(LEAD, f"It went to {reference} today.")), "")
+
+    def test_no_record_can_exempt_an_alert_from_the_rule(self):
+        with self.assertRaises(check_alert.RecordError) as raised:
+            recorded("2026-11-18 page-watch exempt phone-number")
+        self.assertIn('"phone-number" is not a rule', str(raised.exception))
+        with self.assertRaises(check_alert.RecordError) as listing:
+            recorded("2026-11-18 page-watch exempt bare-urls")
+        self.assertNotIn("phone-number", str(listing.exception))
+        self.assertIn("raw-id", str(listing.exception))
+
+    def test_the_skill_states_the_line(self):
+        flat = " ".join(skill_text().split())
+        for words in ("10 or more digits", "last 4 digits", "the hidden address of an http or https link",
+                      "a number in a `tel:` link is refused"):
+            self.assertTrue(words in flat, f'the skill does not say "{words}"')
 
 
 def repeated_lines(source):

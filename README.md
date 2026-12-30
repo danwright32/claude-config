@@ -15075,7 +15075,12 @@ not sent for a skill whose folder one of its test files names, and when one piec
 recorded seconds add up past a third of the cost ceiling, naming the file to move and the piece to
 take it. So a new test file is refused until its line is added, with the seconds it took. To run
 one skill's alone: `python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`, or one
-file by its path. Beside it,
+file by its path. It exits 0 when every test passed, 1 on a failure, 2 on a path it will not run and
+3 when nothing failed but a file was left unmeasured. A file is unmeasured when it is ended at its
+limit (`SKILL_PY_TESTS_TIMEOUT`) while the load average is above the core count: it is
+named with both figures and counted neither passed nor failed, and its piece prints
+`SUITE-DEADLINE-UNMEASURED`, so the run does not pass and CI fails it. Ended at a load at or below
+the core count, or one that cannot be read, it is a failure (#5378). Beside it,
 `test-skill-integrity.sh` fails on a relative link in a skill's markdown that reaches no file and on
 a file shaped like a test that nothing runs, and `test-skill-helper-exits.sh` on a skill helper that
 can report success when it failed (claude-config#676, #677). That includes a long running process
