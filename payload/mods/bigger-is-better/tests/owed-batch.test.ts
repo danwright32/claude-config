@@ -305,6 +305,19 @@ test('more than three rows are asked as one stated answer with every row named o
   expect((await batch($, { bigger: [], why: WHY }, 'b5')).deny).toContain('No keep or build bigger question waits on Dan here')
 })
 
+test('#5792: a batch too long to list names every job on his screen before it is asked, each with how far it got', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 9)
+  await claimedOn(w, 9, { commits: [new Date(T0).toISOString()] })
+  w.tctl.lists['agent-9'] = [{ number: 39, mergedAt: new Date(T0).toISOString() }]
+  const call = callIn(await batch($, { bigger: [], why: WHY }))
+  w.ctl.answer = CHOOSE
+  await ask($, call)
+  const named = w.logs.filter(l => l.includes('the 9 jobs its question is about'))
+  expect(named).toHaveLength(1)
+  for (let k = 2; k <= 8; k++) expect(named[0]).toContain(`${k}. Making report ${k} faster (committed, not merged)`)
+  expect(named[0]).toContain('9. Making report 9 faster (merged)')
+})
+
 test('a picker of rows he chooses himself that he closes records nothing, and is asked again as tick boxes (#5123)', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 5)
   const call = callIn(await batch($, { bigger: [], why: WHY, choose: true }))
