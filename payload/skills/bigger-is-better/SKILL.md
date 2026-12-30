@@ -608,7 +608,8 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    on either until he says which one stands.
    The question says how far the job got: merged, committed but not merged, started, or that the
    guard could not tell. For a job that is only started, the answer that stops there is "Stop at
-   what you asked for", since nothing is committed yet.
+   what you asked for" where a bigger version was offered and "Leave it as asked" where none was,
+   since nothing is committed yet.
 5. Under his standing answer for versions (2026-12-22) the question of a job that was built is
    not asked where the answer you recommend stands for a version the offer tool would have taken
    for him: stopping at what was built stands for the version he asked for, and building the
