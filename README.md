@@ -14238,8 +14238,9 @@ means he is asked. The mods share `mod-kit/hooks/standing.ts`.
 
 The question bigger-is-better owes him after a sleep, whether to build the bigger version of a job
 built while he was gone, reads the `versions` key too (#5958; it reached him 7 times in two and a half
-days and he took the recommended answer each time). Where the job was built, the answer the session
-recommends stands for a version of the offer: stopping at what was built for the version he asked for,
+days and he took the recommended answer each time). Where the job was merged, committed or started, the answer the session
+recommends stands for a version of the offer: stopping there,
+however far the job got, for the version he asked for,
 building the bigger version too for the bigger one. The guard reads the offer again from its store and
 judges that version with `standingTakes` in `hooks/standing-answers.ts`, the test the offer tool's own
 decision is built on. Two things the offer tool also goes by are not in the store, where an offer said
@@ -14256,7 +14257,7 @@ anywhere else, whatever the job is for, where the offer was sent with `replaces`
 a pick, where the line is missing, cannot be read or names another `kindOfWork` or `whatItIsFor` than
 the stored offer, where nothing
 was built (that answer is his pick of a version) or the guard could not tell whether anything was,
-where the session recommends looking for a bigger version of a job that had none, where he typed at
+or whether it was merged (#5792), where the session recommends looking for a bigger version of a job that had none, where he typed at
 the question, was asked it by itself and left it unanswered (its `lastAsked`), or ticks the rows
 himself, where the question is a row of the batch the guard still keeps
 or the one it last ended (`owedBatch` and `owedBatchEnded` in its state, which last one session) or
@@ -19240,12 +19241,17 @@ One record per open session on this Mac in `~/.claude/state/sessions` (never syn
 repository, files edited inside its repository or any other git checkout (by the edit tools, or
 named by a shell command, noted by the collision guard; scratch such as `/tmp`, `$TMPDIR` and the
 scratchpad is left out, as is a file in no checkout), transcript path, a beat every minute, closed
-on a clean end, dead after five quiet minutes. A record that ended over an hour ago moves at the
+on a clean end, dead after five quiet minutes unless its process is still running, as every open
+session's is just after the Mac wakes. Which processes run is read from Claude Code's own records
+(`~/.claude/sessions`) and one `ps`, only when a record is quiet, and the answer is kept for a
+minute; while it cannot be read, a quiet session counts as open and its record is not archived,
+said once in the debug log (#5990). A record that ended over an hour ago moves at the
 next session start to `~/.claude/state/sessions-archive/<the UTC day it ended>`, never deleted on
 the way, unless it still names background jobs, which the job watcher reads for its full 7 days; a
-day's folder goes once that whole day is 7 days past (#633). The list reads again only the open
-records and files the folder listing shows changed, and answers inside a limit of its own, short of
-the engine's, or refuses, which the collision guard turns into a refusal of the call (#911). A
+day's folder goes once that whole day is 7 days past (#633). The list reads again only the records
+stamped within five minutes and files the folder listing shows changed, and answers inside a limit
+of its own, short of the engine's, or refuses, which the collision guard turns into a refusal of the
+call (#911). A
 list Claude Code itself cuts off, at the limit it gives any call to another mod (10 seconds,
 measured 2026-10-05, docs/mods-design.md standing rule 4), the collision guard asks once more, and
 judges the call on the second answer as it would have on the first; a second silence refuses the
@@ -19268,14 +19274,16 @@ held, never dropped (#4476; `tools/check-mod-registry-caller.sh` fails a contrac
 or a reader that would let a list name no session). Read through
 `$.sessions` by the collision guard, the job watcher and the goal tracker, and from the shell hooks
 through `hooks/lib/session_registry.py` by the sleep queue and the merge quiz's cleanup of held
-quizzes (#1787). Records are written whole and moved into place; one that cannot be read is named,
+quizzes (#1787). That reader does not yet look at running processes: it judges a quiet session by
+the five minutes alone, until #4564. Records are written whole and moved into place; one that
+cannot be read is named,
 never read as no session. A transcript lookup that fails (a check or a search that errors or is cut
 off) gives no path and says why in the list's `transcriptUnread`, never read as not found, and is
 looked for again on the next read (#1636).
 
 </td><td>
 
-#605, #611, #612, #700, #911, #1636, #4476
+#605, #611, #612, #700, #911, #1636, #4476, #5990
 
 </td></tr>
 <tr><td>
@@ -21597,9 +21605,10 @@ refused by a prompt hook) once no main turn has run for two minutes (#734). Unfi
 kept in the mod's store under the session whose card holds them (`held:<session id>`, naming its
 project: the repository root, the main checkout's for a worktree), written by that session alone
 (#4593). Once the session registry reads that session as closed (ended, or silent past five
-minutes), its steps are held at the next session start in the project until Claude re-checks them,
-and its record is removed only after the new session's record holds them; a step kept under the
-project's own key from before is carried the same way, less any step a session still open pinned.
+minutes with no process running), its steps are held at the next session start in the project until
+Claude re-checks them, and its record is removed only after the new session's record holds them; a
+step kept under the project's own key from before is carried the same way, less any step a
+session still open pinned.
 A step belongs to the one open session whose card holds it: the steps tool refuses a step another
 open session's card holds, naming that session, and of two sessions pinning one step at the same
 moment the later is refused once both records are written; the turn end asks for no card for a step
@@ -23051,11 +23060,12 @@ checkout's, or the branch an agent built the patch on); any other failure to ask
 time. A question that has come due also holds the turn's end, once per question in a chain of turn
 ends, where the start said somebody is at the prompt and scope modes says neither asleep nor away.
 The hold hands the session the question to ask under a `bigger-is-better-owed:<id>` source, in the
-mod's own words: keep the patch or start the deeper fix; stop at what was built or build the bigger
-version too. Since #4403 these questions are built from parts like the result questions below, out
+mod's own words: keep the patch or start the deeper fix; stop there or build the bigger version
+too. Since #4403 these questions are built from parts like the result questions below, out
 of the job's own record, and asked only with the session's recommendation. The on return question
-says what git shows was built under the release: where nothing was, it offers both versions again,
-and where the guard could not tell, it says so and never words the job as built. Since #4556 the
+says how far the release got, as git and GitHub show it: merged, committed but not merged, or
+started (#5792). Where nothing was built it offers both versions again, and where the guard could
+not tell, it says so and never words the job as any of the three. Since #4556 the
 version Dan chooses at the nothing built question is his pick, where no version of the offer takes
 anything away or deletes a file: the mod writes it to the offer, which is still waiting, with the
 write the offer's own picker uses, so the offer is not asked again and the session claims it. It is
@@ -23097,16 +23107,17 @@ replaced it, with nothing of this send kept, and an offer that waited there befo
 store that did not keep the write. Any other wording under that source is refused, and only a label
 Dan chose in the dialog is recorded, with one exception: an answer his standing answer takes is
 recorded with no dialog, as the standing answer's and never as his, for a question on a result
-(#5671) and for an on return question of a job that was built (#5958, "Standing answers"). Two or
-more on return questions due at once are asked together (#4561): `mcp__bigger-is-better__batch`
-builds one picker
+(#5671) and for an on return question of a job that is merged, committed or started (#5958,
+"Standing answers"). Two or more on return questions due at once are asked together (#4561):
+`mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
 which asks them as tick boxes, up to three to a picker, one picker after another), and each is
 recorded as a single pick is. That picker is a dialog on each of its questions: the record of an
 open dialog is written on every one before he is asked and taken off each as a single dialog's is,
-and the batch tool leaves out a question he is being asked in another session and says where. The
-hold is a `classic.Stop` hook, which runs only while the managed settings file keeps Claude Code's
-security default out of first place; without it the list at each start still stands
+and the batch tool leaves out a question he is being asked in another session and says where. A job
+nothing was built for is no row of it: its own question is handed back to be asked by itself
+(#5841). The hold is a `classic.Stop` hook, which runs only while the managed settings file keeps
+Claude Code's security default out of first place; without it the list at each start still stands
 (`docs/mods-design.md`, "Urgent patches and work while Dan is away"). Since #4182
 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a bigger version came
 to, for the main session only: `label` (measured, estimated or after-ship), `measured`, `number`,
