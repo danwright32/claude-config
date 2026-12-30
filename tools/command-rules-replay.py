@@ -46,6 +46,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOKS = os.path.join(HERE, "..", "payload", "hooks")
 sys.path.insert(0, os.path.join(HOOKS, "lib"))
+import transcript_records  # noqa: E402
 from conversation_records import conversation_records  # noqa: E402
 
 # A command is handed to the judge only when its text can hold a word a rule is about. Wider than
@@ -161,19 +162,15 @@ def main(argv):
         cutoff = datetime.datetime.fromtimestamp(cutoff_at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     except (OverflowError, OSError, ValueError):
         cutoff_at, cutoff = float("-inf"), "0001-01-01T00:00:00"
-    paths = []
-    for folder, _dirs, files in os.walk(args.root):
-        for name in files:
-            if name.endswith(".jsonl"):
-                path = os.path.join(folder, name)
-                try:
-                    if os.path.getmtime(path) >= cutoff_at:
-                        paths.append(path)
-                except OSError:
-                    pass
-    paths.sort()
+    try:
+        reading = transcript_records.read(root=args.root, days=None if cutoff_at == float("-inf") else args.days,
+                                          now=now, say=None)
+        paths, reach = sorted(reading.paths()), reading.statement(name_folders=False)
+    except transcript_records.NoRecords:
+        paths, reach = [], "there is no folder of session records where --root points"
     print("Replay of the rules of check-command-rules.sh over recorded Bash commands (claude-config#5333)")
     print("window: the last %g days, records from %s UTC on" % (args.days, cutoff))
+    print(reach)
     if not paths:
         print("no transcript changed in that window was found under the folder given, so nothing was replayed")
         return 1

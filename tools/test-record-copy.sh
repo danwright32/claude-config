@@ -92,6 +92,17 @@ out="$(run report --days 14 --kinds own)"; rc=$?
 ok "refusal: a count needing only Dan's own sessions, which reach 20 days, is not refused" "[ $rc -eq 0 ]"
 ok "report --kinds own: reports only that kind" '! has "agent records" "$out"'
 
+plant
+rec "$P/-Users-x-proj/$OWN2/subagents/agent-left.jsonl" 20
+mkdir -p "$H/state/keep-rules"
+printf '%s\tremoved\ttranscripts: subagent\t4096\t/invented/gone.jsonl\n' "2026-11-19T12:00:00-0500" "2026-11-20T12:00:00-0500" > "$H/state/keep-rules/removed.log"
+out="$(run copy --days 16 --label removed --kinds agent)"; rc=$?
+ok "#5949 removal log: an old record left behind does not stand for the ones removed, so the copy is refused" "[ $rc -eq 3 ] && has 'agent records reach back only 15.0 days' \"\$out\""
+out="$(run report --days 16 --kinds agent)"
+ok "#5949 removal log: what the cleanup removed is said" 'has "2 removed by the daily cleanup, the last on 2026-11-20" "$out"'
+out="$(run copy --days 14 --label removed --kinds agent)"; rc=$?
+ok "#5949 removal log: a window it does not cut into is still copied" "[ $rc -eq 0 ] && has 'Copied 3 record files' \"\$out\""
+
 # ---- go on anyway: the copy states the shorter window it really has ----
 plant
 before="$(tree "$P")"

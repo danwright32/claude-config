@@ -66,7 +66,6 @@ if sys.version_info < (3, 11):
 
 import argparse  # noqa: E402
 import datetime  # noqa: E402
-import glob  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -76,6 +75,7 @@ from collections import Counter, defaultdict  # noqa: E402
 sys.dont_write_bytecode = True   # no cache left in the hooks lib (#2600)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload", "hooks", "lib"))
 import context_size  # noqa: E402
+import transcript_records  # noqa: E402
 
 BASH_PAYLOAD = re.compile(r"(?<![:\w/.-])(?:[\w./~-]*/)?payload/")
 FILE_TOOLS = ("Read", "Edit", "Write", "NotebookEdit", "MultiEdit")
@@ -343,7 +343,13 @@ def main(argv):
     except ValueError:
         ap.error("--since and --until take a date and time, such as 2026-11-30T12:00:00 (read as UTC), or one ending in Z or an offset")
 
-    paths = glob.glob(os.path.join(a.root, "*", "*", "subagents", "agent-*.jsonl"))
+    try:
+        agents = transcript_records.read(root=a.root, say=None).paths("agents")
+    except transcript_records.NoRecords:
+        print("NO TRANSCRIPTS ROOT: the folder --root names is not there, is no folder, or is a link")
+        return 1
+    paths = [p for p in agents if os.path.basename(p).startswith("agent-")
+             and os.path.basename(os.path.dirname(p)) == "subagents"]
     # Every transcript is read once, before any window is applied, because the start of --since type
     # is a fact about all of them: (path, run or None when unreadable, start or None, meta).
     scanned = []
@@ -401,6 +407,7 @@ def main(argv):
     projects = sorted({r["project"] for r in rows if r["project"] != "claude-config"})
     alias = {p: "other-%d" % (i + 1) for i, p in enumerate(projects)}
     alias["claude-config"] = "claude-config"
+    print(transcript_records.read(root=a.root, since=since_at.timestamp(), say=None).statement(name_folders=False))
     print("WINDOW\tsince=%s\tuntil=%s" % (a.since, a.until))
     print("FILES\ttranscripts=%d\toutside_window=%d\tunreadable=%d\tin_window_no_requests=%d\tin_window_measured=%d\tuntyped=%d"
           % (len(paths), before, unreadable, empty, len(rows), untyped))

@@ -9,13 +9,8 @@ fewer days than it says once N passes either age, and a recount hours later read
 reaches, refuses a window longer than that, and copies the records in the window to a folder that
 outlives the session, which the count and any recount then read.
 
-The kinds are the keep rules' own: transcript_files() in keep_rules.py sorts every record, and this
-imports it rather than copying the rule (L342, L370).
-  own    Dan's own sessions: <project>/<session>.jsonl in a project folder that is not a run's
-  agent  agent records: <project>/<session>/subagents/**/agent-*.jsonl and agent-*.meta.json
-  run    worktree and temporary folder runs: every record in a project folder keyed to a worktree
-         (-claude-worktrees-) or to a run under /private/tmp or the user temp folder (run_folder)
-A record is in a window of N days when it was last written at most N days before now.
+The records, their kinds and how far back each reaches come from the reader every count uses,
+payload/hooks/lib/transcript_records.py (#5949), whose header says what each kind is.
 
 Modes, so the one that writes cannot be mistaken for the one that looks (L206):
   report --days N [--kinds own,agent,run] [--accept-shorter]
@@ -61,82 +56,27 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "payload", "hooks", "lib"))
-import keep_rules  # noqa: E402
+from keep_rules import DAY, claude_home  # noqa: E402
+from transcript_records import KEYS, NoRecords, days_text, reach_text, read, when  # noqa: E402
 
-DAY = keep_rules.DAY
-# Each kind a count can ask for, its name in what this prints, and the keep rules' kinds in it.
-KINDS = [
-    ("own", "Dan's own sessions", (keep_rules.OWN_SESSION,)),
-    ("agent", "agent records", (keep_rules.SUBAGENT_KIND,)),
-    ("run", "worktree and temporary folder runs", (keep_rules.WORKTREE_KIND, keep_rules.TMP_KIND)),
-]
 LABEL = re.compile(r"^[A-Za-z0-9._-]+$")
 GB = 1024 ** 3
-
-
-def when(t):
-    return time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(t))
 
 
 def day_of(t):
     return time.strftime("%Y-%m-%d", time.localtime(t))
 
 
-def days_text(d):
-    """A window asked for, as it was asked: 14 days, or 2.5 days."""
-    return "%d days" % d if d == int(d) else "%.1f days" % d
-
-
-def reach_text(r):
-    """How far back records really reach, always to a tenth of a day, so 8.0 never reads as a round ask."""
-    return "%.1f days" % r
-
-
-class Kind:
-    def __init__(self, key, name):
-        self.key, self.name = key, name
-        self.oldest = None   # the earliest time any record of this kind was last written
-        self.files = []      # (path, lstat) of the records in the window
-
-    def reach(self, now):
-        """How many days back this kind's records reach, or None when there are none."""
-        return None if self.oldest is None else (now - self.oldest) / DAY
-
-
 def measure(home, now, days, wanted):
-    root = os.path.join(home, "projects")
-    st = keep_rules.lst(root)
-    if st is None:
-        return None, "there is no records folder at %s, so there is nothing to count" % root
-    if stat.S_ISLNK(st.st_mode):
-        return None, "the records folder %s is a link, and a link is never followed, so nothing was counted" % root
-    if not keep_rules.is_dir(st):
-        return None, "%s is not a folder, so there is no records folder to count" % root
-    kinds = [Kind(k, n) for k, n, _ in KINDS if k in wanted]
-    of = {}
-    for k in kinds:
-        for rule_kind in next(r for key, _, r in KINDS if key == k.key):
-            of[rule_kind] = k
-    start = now - days * DAY
-    unread = []
-    for p, pst, rule_kind in keep_rules.transcript_files(root, unread):
-        k = of.get(rule_kind)
-        if k is None:
-            continue
-        if k.oldest is None or pst.st_mtime < k.oldest:
-            k.oldest = pst.st_mtime
-        if pst.st_mtime >= start:
-            k.files.append((p, pst))
+    try:
+        reading = read(root=os.path.join(home, "projects"), now=now, days=days, kinds=wanted, say=None)
+    except NoRecords as e:
+        return None, str(e)
+    unread = reading.unread
     if unread:
-        # Read as empty, a folder that cannot be listed would make every count beneath it short and
-        # say nothing, so it stops the count instead (L11).
         return None, ("%d folder(s) of records could not be read, so any count would leave out what they hold: %s"
                       % (len(unread), "; ".join(unread[:5]) + ("; and %d more" % (len(unread) - 5) if len(unread) > 5 else "")))
-    return kinds, None
-
-
-def short_kinds(kinds, now, days):
-    return [k for k in kinds if k.reach(now) is None or k.reach(now) < days]
+    return reading, None
 
 
 def refusal(short, now, days):
@@ -169,35 +109,14 @@ def refusal(short, now, days):
     return "\n".join(lines)
 
 
-def real_window(k, now, days):
-    r = k.reach(now)
-    if r is None:
-        return "there are none at all"
-    if r < days:
-        return "the window it really has is %s (%s asked)" % (reach_text(r), days_text(days)[:-len(" days")])
-    return "the window it really has is %s" % days_text(days)
-
-
-def report_text(home, kinds, now, days):
-    out = ["Session records under %s, as of %s. Window asked for: %s, from %s."
-           % (os.path.join(home, "projects"), when(now), days_text(days), when(now - days * DAY))]
-    for k in kinds:
-        if k.oldest is None:
-            out.append("  %s: none at all." % k.name)
-            continue
-        out.append("  %s: %d files in the window; the oldest was last written %s (%s back); %s."
-                   % (k.name, len(k.files), when(k.oldest), reach_text(k.reach(now)),
-                      real_window(k, now, days)))
-    return "\n".join(out)
-
-
 def make_private_dir(path):
     os.mkdir(path, 0o700)
     os.chmod(path, 0o700)
 
 
-def do_copy(home, kinds, now, days, label, keep_free):
-    total = sum(st.st_size for k in kinds for _, st in k.files)
+def do_copy(home, reading, label, keep_free):
+    kinds, now, days = reading.kinds, reading.now, reading.days
+    total = sum(r.st.st_size for k in kinds for r in k.files)
     base = os.path.join(home, "state", "record-copies")
     state = os.path.join(home, "state")
     probe = base if os.path.isdir(base) else (state if os.path.isdir(state) else home)
@@ -233,7 +152,7 @@ def do_copy(home, kinds, now, days, label, keep_free):
     by_day = {}
     copied = 0
     for k in kinds:
-        for p, st in k.files:
+        for p, st, _ in k.files:
             rel = os.path.relpath(p, root)
             to = os.path.join(work, "projects", rel)
             try:
@@ -253,12 +172,12 @@ def do_copy(home, kinds, now, days, label, keep_free):
              "Window asked for: %s, from %s to %s." % (days_text(days), when(now - days * DAY), when(now))]
     for k in kinds:
         if k.files:
-            first = min(st.st_mtime for _, st in k.files)
-            last = max(st.st_mtime for _, st in k.files)
+            first = min(r.st.st_mtime for r in k.files)
+            last = max(r.st.st_mtime for r in k.files)
             lines.append("  %s: %d files, last written %s to %s; %s."
-                         % (k.name, len(k.files), day_of(first), day_of(last), real_window(k, now, days)))
+                         % (k.name, len(k.files), day_of(first), day_of(last), reading.real_window(k)))
         else:
-            lines.append("  %s: no files in the window; %s." % (k.name, real_window(k, now, days)))
+            lines.append("  %s: no files in the window; %s." % (k.name, reading.real_window(k)))
     lines.append("Files by the day they were last written:")
     for d in sorted(by_day):
         lines.append("  %s  %d" % (d, by_day[d]))
@@ -292,7 +211,7 @@ def main(argv):
     mode = argv[1] if len(argv) > 1 else ""
     if mode not in ("report", "copy"):
         return usage("the first word is report or copy, not %r" % mode)
-    now, days, label, wanted, accept, keep_free = time.time(), None, None, [k for k, _, _ in KINDS], False, 5.0
+    now, days, label, wanted, accept, keep_free = time.time(), None, None, KEYS, False, 5.0
     i = 2
     try:
         while i < len(argv):
@@ -319,9 +238,9 @@ def main(argv):
                 label = v
             elif a == "--kinds":
                 wanted = [w.strip() for w in v.split(",") if w.strip()]
-                bad = [w for w in wanted if w not in [k for k, _, _ in KINDS]]
+                bad = [w for w in wanted if w not in KEYS]
                 if bad or not wanted:
-                    return usage("%r is not a kind of record; the kinds there are: own, agent, run" % ",".join(bad or [v]))
+                    return usage("%r is not a kind of record; the kinds there are: %s" % (",".join(bad or [v]), ", ".join(KEYS)))
             elif a == "--keep-free-gb" and mode == "copy":
                 keep_free = float(v)
                 if not math.isfinite(keep_free) or keep_free < 0:
@@ -335,14 +254,14 @@ def main(argv):
         return usage("--days is needed: the window the count reads")
     if mode == "copy" and label is None:
         return usage("copy needs --label, naming the count the copy is for (an issue number, say)")
-    home = keep_rules.claude_home()
-    kinds, why = measure(home, now, days, wanted)
-    if kinds is None:
+    home = claude_home()
+    reading, why = measure(home, now, days, wanted)
+    if reading is None:
         print("record-copy: %s. Nothing was copied." % why)
         return 1
-    short = short_kinds(kinds, now, days)
+    short = reading.short()
     if mode == "report":
-        print(report_text(home, kinds, now, days))
+        print(reading.statement())
         if short and not accept:
             print(refusal(short, now, days))
             return 3
@@ -350,7 +269,7 @@ def main(argv):
     if short and not accept:
         print(refusal(short, now, days))
         return 3
-    return do_copy(home, kinds, now, days, label, keep_free)
+    return do_copy(home, reading, label, keep_free)
 
 
 if __name__ == "__main__":

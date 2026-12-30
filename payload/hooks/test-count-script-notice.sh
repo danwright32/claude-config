@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# Tests for count-script-notice.sh and lib/count_scripts.py (claude-config#5949): a script that
+# lists ~/.claude/projects itself is met with the shared reader's name and the line to write, one
+# that takes its files from the reader or looks at one session is not, and one that cannot be read
+# is said to be unread. The hook never refuses, so every case must exit 0.
+#
+# Every script here is made up. Nothing reads the real ~/.claude.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOOK="$DIR/count-script-notice.sh"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/count-script-notice.XXXXXX")" || { echo "FAIL: could not make a scratch folder"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+trap 'rm -rf "$WORK"' EXIT
+pass=0; fail=0
+out=""; rc=0
+yes() { pass=$((pass + 1)); }
+no() { fail=$((fail + 1)); echo "FAIL: $1"; echo "  output: ${out:0:1500}"; }
+says() { if [[ "$out" == *"$2"* ]]; then yes; else no "$1"; fi; }
+quiet() { if [ "$rc" -eq 0 ] && [ -z "$out" ]; then yes; else no "$1 (exit $rc)"; fi; }
+exits() { if [ "$rc" -eq "$2" ]; then yes; else no "$1 (exit $rc)"; fi; }
+
+READER_LINE="transcript_records.read(days="
+COMMAND_LINE="transcript_records.py paths --days"
+
+cat > "$WORK/payload.py" <<'PY'
+import json, sys
+kind, path = sys.argv[1], sys.argv[2]
+if kind == "write":
+    given = {"file_path": path, "content": open(path).read()}
+elif kind == "edit":
+    given = {"file_path": path, "old_string": "x", "new_string": sys.argv[3]}
+elif kind == "multi":
+    given = {"file_path": path, "edits": [{"old_string": "x", "new_string": t} for t in sys.argv[3:]]}
+else:
+    given = {"command": open(path).read()}
+name = {"write": "Write", "edit": "Edit", "multi": "MultiEdit", "bash": "Bash"}[kind]
+print(json.dumps({"session_id": "s", "transcript_path": "/invented/.claude/projects/-x/s.jsonl", "cwd": "/invented",
+                  "hook_event_name": "PostToolUse", "tool_name": name, "tool_input": given, "tool_response": {"stdout": ""}}))
+PY
+
+tell() { out="$(python3 -I "$WORK/payload.py" "$@" | bash "$HOOK" 2>&1)"; rc=$?; }
+wrote() { cat > "$WORK/$1"; tell write "$WORK/$1"; }
+ran() { cat > "$WORK/command.txt"; tell bash "$WORK/command.txt"; }
+
+wrote glob.py <<'PY'
+import glob, os
+paths = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))
+print(len(paths))
+PY
+exits "python, glob over every project: goes ahead" 0
+says "python, glob over every project: names the shared reader's line" "$READER_LINE"
+says "and the command for any other language" "$COMMAND_LINE"
+says "and the line of the script" "line 2"
+says "and hands it to the session after the call" '"hookEventName": "PostToolUse"'
+if [[ "$out" == *systemMessage* ]]; then no "it is said to the session alone"; else yes; fi
+
+wrote pathlib.py <<'PY'
+from pathlib import Path
+root = Path.home() / ".claude" / "projects"
+for f in root.rglob("*.jsonl"):
+    print(f.stat().st_size)
+PY
+says "python, a path built in pieces and listed by a variable" "$READER_LINE"
+
+wrote walk.py <<'PY'
+import argparse, os
+ap = argparse.ArgumentParser()
+ap.add_argument("--root", default=os.path.expanduser("~/.claude/projects"))
+a = ap.parse_args()
+for folder, _, names in os.walk(a.root):
+    print(folder, len(names))
+PY
+says "python, a folder that is an option's default" "$READER_LINE"
+
+wrote count.ts <<'TS'
+import { readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+const root = join(homedir(), '.claude', 'projects')
+for (const p of readdirSync(root)) console.log(p.endsWith('.jsonl'))
+TS
+says "typescript that reads the folder" "$COMMAND_LINE"
+
+wrote count.sh <<'SH'
+#!/bin/bash
+ROOT="$HOME/.claude/projects"
+find "$ROOT" -name '*.jsonl' -mtime -30 | wc -l
+SH
+says "a shell script that lists it by a variable" "$COMMAND_LINE"
+
+ran <<'CMD'
+cat > /invented/tally.py <<'EOF'
+import os
+print(sum(len(f) for _, _, f in os.walk(os.path.expanduser("~/.claude/projects"))))
+EOF
+python3 /invented/tally.py
+CMD
+says "a script written by a heredoc" "$READER_LINE"
+says "and which file it is" "/invented/tally.py"
+
+ran <<'CMD'
+cat <<'EOF' > /invented/tally.sh
+find ~/.claude/projects -name '*.jsonl' | wc -l
+EOF
+CMD
+says "a heredoc whose file is named after its marker" "$COMMAND_LINE"
+
+ran <<'CMD'
+cd /invented && python3 - <<'PY'
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+PY
+CMD
+says "a script fed straight to python3" "$READER_LINE"
+
+wrote reader.py <<'PY'
+import os, sys
+sys.path.insert(0, os.path.expanduser("~/.claude/hooks/lib"))
+import transcript_records
+root = os.path.expanduser("~/.claude/projects")
+print(len(transcript_records.read(root=root, days=30).paths()))
+PY
+quiet "a count that takes its files from the reader is told nothing"
+
+wrote reader-command.sh <<'SH'
+python3 ~/.claude/hooks/lib/transcript_records.py paths --root ~/.claude/projects --days 30 | wc -l
+ls ~/.claude/projects | tail -1
+SH
+quiet "nor one that uses its command"
+
+wrote one-session.py <<'PY'
+import glob, os, sys
+session = sys.argv[1]
+print(glob.glob(os.path.expanduser("~/.claude/projects/*/" + session + "/subagents/*.jsonl")))
+PY
+quiet "a script that looks at one session is told nothing"
+
+wrote named-only.py <<'PY'
+import os
+print(os.path.expanduser("~/.claude/projects"), os.listdir("/invented"))
+PY
+quiet "a script that names the folder and lists another is told nothing"
+
+wrote comment.sh <<'SH'
+# find ~/.claude/projects would list every session
+echo done
+SH
+quiet "a listing in a comment is told nothing"
+
+wrote notes.md <<'MD'
+Run find ~/.claude/projects -name '*.jsonl' to see them all.
+MD
+quiet "a page of words is no script"
+
+wrote other.py <<'PY'
+import os
+print(os.listdir(os.path.expanduser("~/projects")))
+PY
+quiet "another projects folder is told nothing"
+
+ran <<'CMD'
+ls ~/.claude/projects | tail -3
+CMD
+quiet "a listing typed at the prompt is no script"
+
+ran <<'CMD'
+git commit -F - <<'EOF'
+Count the records under ~/.claude/projects with find ~/.claude/projects
+EOF
+CMD
+quiet "a commit message that names the folder is no script"
+
+cat > "$WORK/kept.py" <<'PY'
+import glob, os
+DAYS = 30
+paths = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))
+print(len(paths), DAYS)
+PY
+tell edit "$WORK/kept.py" "DAYS = 30"
+quiet "an edit elsewhere in a script that lists the folder says nothing again"
+tell edit "$WORK/kept.py" 'paths = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))'
+says "an edit that writes the listing line is met" "$READER_LINE"
+tell multi "$WORK/kept.py" "DAYS = 30" 'paths = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))'
+says "and so is one of several edits" "$READER_LINE"
+
+wrote broken.py <<'PY'
+import glob
+paths = glob.glob("~/.claude/projects/*/*.jsonl"
+print(len(paths)
+PY
+exits "a script it cannot read goes ahead" 0
+says "a script it cannot read is said to be unread" "COULD NOT BE READ"
+says "and the reader is named all the same" "$READER_LINE"
+wrote broken-other.py <<'PY'
+print("nothing about sessions"
+PY
+quiet "a script it cannot read that never names the folder is told nothing"
+
+mkdir -p "$WORK/counted"
+printf '#!/bin/sh\necho started >> "%s"\nexit 1\n' "$WORK/started" > "$WORK/counted/python3"
+chmod +x "$WORK/counted/python3"
+printf 'git status\n' > "$WORK/command.txt"
+python3 -I "$WORK/payload.py" bash "$WORK/command.txt" > "$WORK/ordinary.json"
+out="$(PATH="$WORK/counted:$PATH" bash "$HOOK" < "$WORK/ordinary.json" 2>&1)"; rc=$?
+quiet "an ordinary command, in a session whose own transcript is under the folder, is told nothing"
+if [ -e "$WORK/started" ]; then no "and starts no python"; else yes; fi
+
+out="$(printf 'not json, naming .claude and projects' | bash "$HOOK" 2>&1)"; rc=$?
+quiet "a call it cannot read: nothing to say"
+
+mkdir -p "$WORK/bin"
+for tool in bash cat sed grep tr dirname; do ln -s "$(command -v "$tool")" "$WORK/bin/$tool"; done
+python3 -I "$WORK/payload.py" write "$WORK/glob.py" > "$WORK/given.json"
+out="$(PATH="$WORK/bin" "$WORK/bin/bash" "$HOOK" < "$WORK/given.json" 2>/dev/null)"; rc=$?
+exits "without python3: goes ahead" 0
+says "without python3: says it did not run" "COUNT SCRIPT CHECK DID NOT RUN"
+
+mkdir -p "$WORK/alone"; cp "$HOOK" "$WORK/alone/"
+out="$(bash "$WORK/alone/count-script-notice.sh" < "$WORK/given.json" 2>/dev/null)"; rc=$?
+exits "without its libraries: goes ahead" 0
+says "without its libraries: says it did not run" "COUNT SCRIPT CHECK DID NOT RUN"
+
+. "$DIR/lib/settings-file.sh"
+wired="$(python3 -I - "$(hook_settings_file "$DIR/..")" <<'PY'
+import json, sys
+groups = json.load(open(sys.argv[1]))["hooks"]["PostToolUse"]
+print(" ".join(sorted(g["matcher"] for g in groups for h in g["hooks"] if h["command"].endswith("/count-script-notice.sh"))))
+PY
+)"
+out="$wired"
+if [ "$wired" = "Bash Edit|Write|MultiEdit" ]; then yes; else no "it is registered after a write and after a command"; fi
+
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

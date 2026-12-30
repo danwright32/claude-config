@@ -1047,20 +1047,54 @@ removes and `/disk-clean` offers with a tick (Dan, 2026-11-19, both recorded on 
 - Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent
   is a copy. Until it is installed, `claude-sync stuck` says so in every session on that Mac.
 
-#### Copy the records before a count (#3413)
+#### Count the records through one reader (#5949)
 
 Because this job removes agent and run transcripts at 14 days, and Claude Code removes Dan's own at
-30, a count that reads `~/.claude/projects` over "the last N days" can read fewer days than it says,
-and a recount hours later reads a different set. So a count first runs `tools/record-copy.py`:
+30, a count that lists `~/.claude/projects` itself can read fewer days than it says. Three counts in
+December said their records went back 261 days: the files that old were a plugin's logs, which sit
+beside the transcripts. So every count takes its files from `hooks/lib/transcript_records.py`, which
+is installed with the hooks and works from any repository:
+
+- In Python: put `~/.claude/hooks/lib` on `sys.path`, `import transcript_records`, then
+  `reading = transcript_records.read(days=30)` and `reading.paths()`, or `paths("sessions")` and
+  `paths("agents")` for one half.
+- From anything else: `python3 ~/.claude/hooks/lib/transcript_records.py paths --days 30` prints the
+  paths, one a line, and `window --days 30` prints only how far back the records go.
+- Both say, for Dan's own sessions, agent records, and worktree and temporary folder runs, how many
+  files are in the window, how far back that kind really reaches, how many the daily cleanup removed
+  and when it last did (from `removed.log`), and in capitals when the window asked for is longer
+  than that. The Python form prints it on standard error by itself, so a count cannot forget it.
+- Plugin logs are counted, named and left out. A transcript under a name Claude Code does not use
+  today is read and said. A folder that cannot be listed stops the command, and is in
+  `reading.unread` for a Python caller.
+
+`hooks/count-script-notice.sh` runs after every script a session writes, by a file tool or in a
+heredoc. When the script lists `~/.claude/projects` itself, it tells the session the reader's name
+and the line to write. It never refuses: of 293 past scripts naming the folder it met 235, and 11 of
+those were no count at all. It cannot see a script that is handed the folder on its command line and
+never names it. A script it cannot read goes ahead and is said to be unread. What it reads and what
+it misses are in the header of `hooks/lib/count_scripts.py`.
+
+The counting tools under `tools/` all take their files from the reader and print its lines with
+their results (`tools/lib/session-records.ts` is the TypeScript half). `tools/cache-usage.py --post`,
+`tools/lesson-citations.py` and `tools/review-before-pr-count.py`, whose output is held to a fixed
+form, give the days each kind reaches as numbers in it. Tests:
+`hooks/test-transcript-records.sh`, `hooks/test-count-script-notice.sh`.
+
+#### Copy the records before a count (#3413)
+
+A recount hours later reads a different set, since the cleanup runs every day. So a count that will
+be made again first runs `tools/record-copy.py`, which finds the records through the reader above:
 
 - `python3 tools/record-copy.py report --days 14` says, for Dan's own sessions, agent records, and
   worktree and temporary folder runs (sorted by `transcript_files` in keep_rules.py, never a copy of
-  it), how many files fall in the window and how far back the oldest one is. It writes nothing.
+  it), how many files fall in the window and how far back that kind reaches. It writes nothing.
 - `python3 tools/record-copy.py copy --days 14 --label 3230` copies the records in the window to
   `~/.claude/state/record-copies/<label>-<date and time>/projects/`, each with its own time, readable
   only by this user, and prints how many files it holds for each date. The count reads that copy.
-- Both refuse a window longer than the oldest record of a kind asked for (`--kinds own,agent,run`),
-  unless `--accept-shorter`, when they state the window each kind really has.
+- Both refuse a window longer than a kind asked for reaches (`--kinds own,agent,run`), unless
+  `--accept-shorter`, when they state the window each kind really has. A record left behind when
+  others of its age were removed does not lengthen what its kind reaches (#5949).
 - The copy lives in `~/.claude/state`, which the sync never carries, the keep rules never walk, and
   `/disk-clean` never offers. Nothing removes a copy: delete it with the `rm -rf` line it prints
   once the count is finished.
@@ -2526,7 +2560,8 @@ the reading, a Mac whose counts say its review ledger was absent or unreadable) 
 changes the length; the job passes `--lessons payload/LESSONS.md`.
 
 **How the counts travel.** Each Mac counts its own transcripts (`tools/lesson-citations.py`, whose
-header now carries `AT`, the UTC instant counted) and records them with
+header now carries `AT`, the UTC instant counted, and `REACH`, how many days back each kind of
+transcript goes, so counts over 60 days say how much of them was there, #5949) and records them with
 `claude-sync record-lesson-counts <file>`, which writes `lesson-counts/<host>.tsv` in the repo and
 commits it under the sync lock; the next sync carries it, the same way `lesson-bands/` travels. One
 file per Mac, so two Macs never conflict. It refuses counts naming another Mac, counts with no time

@@ -75,6 +75,13 @@ printf '%s\tpr\tSlate\told\t1\tL11\n' "$((now_s - 90 * 86400))" >> "$LEDGER"
 out="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>&1)"; rc=$?
 check "the run succeeds" "END" "$out"
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; }
+check "#5949 the header says how far back each kind of record reaches, so the recorded counts carry it" " REACH own_days=" "$(grep '^HOST ' <<< "$out")"
+check "#5949 and the reader's whole statement is given beside the counts" "agent records: " "$out"
+mkdir -p "$P/-Users-x-Slate/made-up-plugin"
+printf '{"invented":"log"}\n' > "$P/-Users-x-Slate/made-up-plugin/injections.jsonl"
+counts="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>/dev/null)"
+check "#5949 a plugin's log is not one of the transcripts read" "$(grep -o ' READ [0-9]* ' <<< "$out")" "$counts"
+check "#5949 the header stays the first line of the counts, where claude-sync reads it" "HOST " "${counts%%$'\n'*}"
 check "L1: two sessions of prose, three mentions, one review" $'L1\t2\t3\t1' "$(row "$out" L1)"
 check "L2: one session of prose (the claude-config session is not counted)" $'L2\t1\t1\t0' "$(row "$out" L2)"
 check_not "a lesson number in a tool call is not prose" "L3	" "$out"
@@ -109,7 +116,7 @@ check "no transcript read says so" "NOTHING READ" "$out"
 # was given, never one it reads behind the caller's back (L130).
 at_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 out="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" --now "$at_now" 2>&1)"
-check "the header carries the time the counts were taken" "AT $at_now" "${out%%$'\n'*}"
+check "the header carries the time the counts were taken" "AT $at_now" "$(grep '^HOST ' <<< "$out")"
 check "and the counts themselves are unchanged by it" $'L1\t2\t3\t1' "$(row "$out" L1)"
 # The window is measured back from that same instant: 59 days on, the ledger row an hour old is still
 # in and the one a day old has gone, which a cutoff read from the real clock would keep.

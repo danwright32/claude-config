@@ -99,6 +99,7 @@ out="$(run)"; rc=$?
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; echo "${out:0:3000}"; }
 
 check "the period is stated in ET, with its length" "2026-10-23 ET to 2026-11-04 ET (12 days, the last day not included)" "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
 check "every Bash call in the period is counted once, a resumed copy included" "Bash calls: 17" "$out"
 check "an unreadable transcript line is counted, never skipped silently" "1 transcript lines could not be read" "$out"
 check "refusals are counted against the Bash calls, a quoted refusal sentence excluded" "refused by the wrapped command gate: 8 (47.1% of Bash calls), in 7 episodes" "$out"

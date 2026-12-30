@@ -36,7 +36,6 @@ The gate's record is read through the report's own reader, so the two count the 
 """
 import argparse
 import datetime
-import glob
 import importlib.util
 import json
 import os
@@ -48,6 +47,10 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(REPO, "payload", "hooks", "lib"))
+import transcript_records  # noqa: E402
+
 DEFAULT_HOOK = os.path.join(REPO, "payload", "hooks", "check-wrapped-commands.sh")
 REPORT = os.path.join(REPO, "payload", "hooks", "lib", "wrapped-refusal-report.py")
 WINDOW = 5
@@ -110,7 +113,7 @@ def result_text(content):
     return ""
 
 
-def read_transcripts(root, since):
+def read_transcripts(paths, since):
     """Every transcript's Bash calls in order, as ids, plus each call's time and command and each
     result's (is_error, refused by this gate), keyed by tool id; the count of lines that looked
     like a call or a result and could not be read; and the counts of transcripts left out, as
@@ -118,8 +121,6 @@ def read_transcripts(root, since):
     fails partway through, is unreadable and contributes nothing, so no total holds half a file; one
     listed and then gone before it could be read (deleted, or rotated away) is gone. Neither is
     skipped silently: every total is short by whatever they held, and the report says so."""
-    paths = glob.glob(os.path.join(root, "*", "*.jsonl"))
-    paths += glob.glob(os.path.join(root, "*", "*", "subagents", "*.jsonl"))
     sequences, calls, results, bad = {}, {}, {}, 0
     files = {"read": 0, "unreadable": 0, "gone": 0}
     for p in sorted(paths):
@@ -304,10 +305,17 @@ def main(argv):
     days = round((until - since) / 86400)
     host = socket.gethostname().split(".")[0]
 
-    sequences, calls, results, bad, files = read_transcripts(a.root, since)
+    try:
+        reading = transcript_records.read(root=a.root, since=since, say=None)
+        paths, reach = reading.paths("sessions"), reading.statement(name_folders=False)
+        paths += [p for p in reading.paths("agents") if os.path.basename(os.path.dirname(p)) == "subagents"]
+    except transcript_records.NoRecords:
+        paths, reach = [], "There is no folder of session records where --root points."
+    sequences, calls, results, bad, files = read_transcripts(paths, since)
     in_period = [c for c, (ts, _) in calls.items() if ts is not None and since <= ts < until]
     print("Wrapped command refusals and what came next on %s, %s %s to %s %s (%d days, the last day not included)"
           % (host, since_day, zone, until_day, zone, days))
+    print(reach)
     print("  %d transcripts read" % files["read"])
     print("  transcripts that could not be read: %d" % files["unreadable"])
     print("  transcripts gone before they could be read (deleted or moved after being listed): %d" % files["gone"])

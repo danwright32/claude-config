@@ -22,9 +22,10 @@ between: a gap of over five minutes with no command open ends one active stretch
 next. Counting first line to last overstated running time by 43% on 2026-11-09. An agent whose
 lines in the window span under 30 seconds never really ran and is left out (`dropped_short`).
 
-Lines:
+Before the lines, how far back each kind of record really reaches, from the shared reader
+(payload/hooks/lib/transcript_records.py, claude-config#5949). Lines:
 
-    WINDOW          the window, its length in days, the cap judged and the timezone for days
+    WINDOW         the window, its length in days, the cap judged and the timezone for days
     AGENTS          agents kept, sessions, agent hours, and everything left out, each counted
     BY_DAY          agent hours per day
     BY_REPO         agents per working folder label
@@ -57,7 +58,6 @@ opened is counted in `unreadable`, and a line that is not JSON in `bad_lines`. R
 import argparse
 import bisect
 import collections
-import glob
 import json
 import os
 import re
@@ -66,6 +66,10 @@ import sys
 from datetime import datetime
 from multiprocessing import Pool
 from zoneinfo import ZoneInfo
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload", "hooks", "lib"))
+import transcript_records  # noqa: E402
 
 H = 3600.0
 IDLE_GAP_S = 300          # a longer gap with no command open is not running
@@ -310,8 +314,14 @@ def main():
     # time it is looked at (deleted since the listing, or a link to nothing) is unreadable.
     everything = []
     unreadable = 0
-    for path in (glob.glob(os.path.join(a.root, "*", "*", "subagents", "agent-*.jsonl"))
-                 + glob.glob(os.path.join(a.root, "*", "*", "subagents", "workflows", "*", "agent-*.jsonl"))):
+    try:
+        reading = transcript_records.read(root=a.root, since=since, say=None)
+    except transcript_records.NoRecords as e:
+        refuse(f"NO TRANSCRIPTS ROOT: {e}.")
+    print(reading.statement(name_folders=False))
+    for path in reading.paths("agents"):
+        if not os.path.basename(path).startswith("agent-"):
+            continue
         try:
             written = os.stat(path).st_mtime
         except OSError:

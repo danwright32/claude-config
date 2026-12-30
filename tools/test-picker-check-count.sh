@@ -71,6 +71,7 @@ printf 'not a session record\n' > "$W/projects/two/notes.txt"
 out="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "the count runs and exits 0" ok || check "the count runs and exits 0" "exit=$code out=$out"
 has "it says how many records it read, how many pickers reached the dialog and how many no guard reads" "$out" "2 session records read in $W/projects; 11 pickers of the main conversation reached the dialog, 1 of them read by no guard below."
+has "#5949 how far back each kind of record reaches is stated with the result" "$out" "agent records: "
 has "the design round guard's pickers are judged as the dialog got them, the guard's own wording, not as Claude sent them" "$out" "design round guard: 2 reached the dialog, 2 answered; refused 1, of the answered 1 (by rule, of all refused: 1 markup a surface hides)."
 has "a picker that closed while he was away reached the dialog and is not answered; a subagent's, an error and an unanswered call are not counted" "$out" "lesson picker (ask before saving): 2 reached the dialog, 1 answered; refused 1, of the answered 0 (by rule, of all refused: 1 a character he cannot see)."
 has "the database apply picker is counted by its source" "$out" "database apply approval (hook): 1 reached the dialog, 1 answered; refused 0, of the answered 0."

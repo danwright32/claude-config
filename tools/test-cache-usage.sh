@@ -70,6 +70,7 @@ out="$(run)"; rc=$?
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; echo "${out:0:2000}"; }
 
 check "the window is stated" $'WINDOW\tsince=2026-10-16T00:00:00Z\tuntil=2026-10-23T00:00:00Z' "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
 check "a main session row counts a split message once and skips the synthetic one" \
   $'SESSION\tmain\tsess1\t-proj-a\tentrypoint=cli\trequests=2\tinput=15\tcache_read=1000\tcache_write=1200\thit_rate=45.1%\tfirst_write=1000\tfirst_read=0' "$out"
 check "an assistant line with no usage is counted on its row" $'lines_without_usage=1' "$out"
@@ -329,6 +330,7 @@ absent "post: no connector name (R6)" "otterconnect" "$out"
 absent "post: no message marker (R6)" "QUOKKA" "$out"
 absent "post: no path" "$WORK" "$out"
 absent "post: no per transcript rows" $'\tk1' "$out"
+check "#5949 post: how far back each kind of record reaches is on the window line, in numbers alone" $'\town_days=' "$(grep '^WINDOW' <<< "$out")"
 check "post: totals by kind" $'WEIGHTED\tkind=cli\ttranscripts=1\trequests=4\tprompts=2\tunits=5928' "$out"
 check "post: a subagent type defined nowhere public is other" $'WEIGHTED\tkind=subagent:other\ttranscripts=1' "$out"
 check "post: a built in type keeps its name" $'WEIGHTED\tkind=subagent:Explore' "$out"

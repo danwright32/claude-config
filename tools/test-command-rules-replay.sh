@@ -76,6 +76,7 @@ run(){ out="$(python3 "$TOOL" "$@" 2>&1)"; rc=$?; }
 
 run --root "$P"
 exits "#5333 a replay of the last 30 days ends well" 0 "$rc" "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
 check "#5333 it counts each Bash call once by its id, and no other tool's" "Bash calls, once by id: 7" "$out"
 check "#5333 it says how many transcripts it read" "transcripts read: 3" "$out"
 check "#5333 it counts the line that is not JSON" "lines that were not JSON: 1" "$out"

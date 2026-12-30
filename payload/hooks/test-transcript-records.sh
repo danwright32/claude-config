@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# Tests for lib/transcript_records.py, the one reader a count over the session transcripts takes its
+# files from (claude-config#5949): the records by kind, how far back each kind really reaches, what
+# the daily cleanup log says was removed, and the plugin logs left out.
+#
+# Every case runs against a planted home in a throwaway folder with the time handed in, so nothing
+# here waits and nothing reads the real ~/.claude. Every fixture line is invented.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+READER="$DIR/lib/transcript_records.py"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/transcript-records.XXXXXX")" || { echo "FAIL: could not make a scratch folder"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+trap 'chmod -R u+rwx "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
+WORK="$(cd "$WORK" && pwd -P)"
+pass=0; fail=0
+out=""; rc=0
+yes() { pass=$((pass + 1)); }
+no() { fail=$((fail + 1)); echo "FAIL: $1"; echo "  output: ${out:0:2500}"; }
+says() { if [[ "$out" == *"$2"* ]]; then yes; else no "$1"; fi; }
+silent() { if [[ "$out" == *"$2"* ]]; then no "$1"; else yes; fi; }
+exits() { if [ "$rc" -eq "$2" ]; then yes; else no "$1 (exit $rc)"; fi; }
+same() { if [ "$2" = "$3" ]; then yes; else no "$1 (wanted: $2)"; fi; }
+
+export TZ=America/New_York
+NOON_ON_21_NOVEMBER_2026_IN_NEW_YORK=1795280400
+NOW="$NOON_ON_21_NOVEMBER_2026_IN_NEW_YORK"
+DAY=86400
+H="$WORK/home"; P="$H/projects"; LOG="$H/state/keep-rules/removed.log"
+OWN1="11111111-1111-4111-8111-111111111111"
+OWN2="22222222-2222-4222-8222-222222222222"
+RUN1="55555555-5555-4555-8555-555555555555"
+RUN2="66666666-6666-4666-8666-666666666666"
+RUNS="worktree and temporary folder runs"
+
+cat > "$WORK/age.py" <<'PY'
+import os, sys, time
+if sys.argv[1] == "age":
+    t = float(sys.argv[3])
+    os.utime(sys.argv[2], (t, t))
+else:
+    print(time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(float(sys.argv[2]))))
+PY
+cat > "$WORK/kinds.py" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import transcript_records
+r = transcript_records.read(days=14, now=float(sys.argv[2]))
+print("all", len(r.paths()), "agents", len(r.paths("agents")), "sessions", len(r.paths("sessions")))
+print(" ".join("%s=%d" % (k.key, len(k.files)) for k in r.kinds))
+print("unread", len(r.unread))
+print("older", " ".join(p.rsplit("/", 1)[1] for p in r.older()))
+print("fields", " ".join(r.reach_fields()))
+PY
+cat > "$WORK/nameless.py" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import transcript_records
+print(transcript_records.read(days=14, now=float(sys.argv[2]), say=None).statement(name_folders=False))
+PY
+cat > "$WORK/since.py" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import transcript_records
+now = float(sys.argv[2])
+print(transcript_records.read(since=now - 5 * 86400, now=now, say=None).statement())
+PY
+cat > "$WORK/missing.py" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import transcript_records
+print(len(transcript_records.read(root=sys.argv[3], now=float(sys.argv[2])).paths()))
+PY
+
+rec() { mkdir -p "$(dirname "$1")"; printf '{"invented":"%s"}\n' "$(basename "$1")" > "$1"; python3 -I "$WORK/age.py" age "$1" "$(( NOW - $2 * DAY ))"; }
+stamp() { python3 -I "$WORK/age.py" stamp "$(( NOW - $1 * DAY ))"; }
+reader() { CLAUDE_HOME="$H" python3 -I -B "$READER" "$@" --now "$NOW"; }
+script() { CLAUDE_HOME="$H" python3 -I -B "$WORK/$1.py" "$DIR/lib" "$NOW" "${2:-}"; }
+
+plant() {
+  rm -rf "$H"
+  rec "$P/-Users-x-proj/$OWN1.jsonl" 1
+  rec "$P/-Users-x-proj/$OWN2.jsonl" 29
+  rec "$P/-Users-x-proj/$OWN1/subagents/agent-a1.jsonl" 2
+  rec "$P/-Users-x-proj/$OWN1/subagents/agent-a1.meta.json" 2
+  rec "$P/-Users-x-proj/$OWN2/subagents/workflows/w1/agent-a2.jsonl" 13
+  rec "$P/-Users-x-proj/$OWN1/tool-results/r.txt" 1
+  rec "$P/-Users-x-proj/memory/MEMORY.md" 1
+  rec "$P/-Users-x-proj--claude-worktrees-w1/$RUN1.jsonl" 3
+  rec "$P/-private-tmp-abc/$RUN2.jsonl" 12
+  rec "$P/-Users-x-proj/made-up-plugin/injections.jsonl" 261
+}
+
+plant
+out="$(reader window --days 30 2>&1)"; rc=$?
+exits "window: exits 0" 0
+says "window: the sessions run at the prompt are counted" "own sessions: 2 files in the window"
+says "window: and reach 29 days" "(29.0 days back); the window it really has is 29.0 days (30 asked)"
+says "window: agent records, the agent of a workflow among them" "agent records: 3 files in the window"
+says "window: agent records reach 13 days" "the window it really has is 13.0 days (30 asked)"
+says "window: worktree and temporary folder runs" "$RUNS: 2 files in the window"
+says "window: which reach 12 days" "the window it really has is 12.0 days (30 asked)"
+says "window: says in words that the window asked for is longer than the records reach" "THE WINDOW ASKED FOR (30 days) IS LONGER THAN THE RECORDS REACH: "
+says "window: and names each kind with its reach" "own sessions 29.0 days, agent records 13.0 days, $RUNS 12.0 days"
+says "window: counts the plugin log apart, with its own age, as left out" "Left out: 1 .jsonl file that is a plugin log and no transcript, the oldest 261.0 days back"
+same "window: no line gives 261 days as the reach of a kind" 1 "$(printf '%s\n' "$out" | grep -c 261)"
+says "window: says there is no removal log to read" "No removal log at $LOG"
+out="$(reader window --days 10 2>&1)"
+silent "a window every kind reaches: never called longer" "LONGER"
+says "a window every kind reaches: said to be whole" "Every kind reaches back the 10 days asked for"
+out="$(reader window 2>&1)"
+says "no window asked for: how far each kind reaches is said all the same" "agent records: 3 files; the oldest was last written 2026-11-08"
+silent "no window asked for: none is called longer" "LONGER"
+
+out="$(reader paths --days 30 2>"$WORK/said")"; rc=$?
+exits "paths: exits 0" 0
+want="$P/-Users-x-proj--claude-worktrees-w1/$RUN1.jsonl
+$P/-Users-x-proj/$OWN1.jsonl
+$P/-Users-x-proj/$OWN2.jsonl
+$P/-private-tmp-abc/$RUN2.jsonl
+$P/-Users-x-proj/$OWN1/subagents/agent-a1.jsonl
+$P/-Users-x-proj/$OWN2/subagents/workflows/w1/agent-a2.jsonl"
+same "paths: exactly the six transcripts, main sessions first, with no plugin log, meta file or memory note" "$want" "$out"
+out="$(cat "$WORK/said")"
+says "paths: states the windows on standard error" "agent records: 3 files in the window"
+out="$(reader paths --days 5 --only sessions 2>/dev/null)"
+want="$P/-Users-x-proj--claude-worktrees-w1/$RUN1.jsonl
+$P/-Users-x-proj/$OWN1.jsonl"
+same "paths --only sessions, 5 days: the two main sessions written since" "$want" "$out"
+out="$(reader paths --only agents --kinds agent 2>/dev/null)"
+want="$P/-Users-x-proj/$OWN1/subagents/agent-a1.jsonl
+$P/-Users-x-proj/$OWN2/subagents/workflows/w1/agent-a2.jsonl"
+same "paths --only agents: the two agent transcripts" "$want" "$out"
+rec "$P/-Users-x-proj/a-name-of-another-shape.jsonl" 4
+out="$(reader paths --days 30 2>&1)"
+says "a transcript under a name no session has today is read, never dropped" "$P/-Users-x-proj/a-name-of-another-shape.jsonl"
+says "and said" "Read too: 1 file in the place of a transcript under a name Claude Code gives none"
+
+plant
+rec "$P/-Users-x-proj/$OWN1/subagents/agent-old.jsonl" 25
+mkdir -p "$H/state/keep-rules"
+{
+  printf '%s\tremoved\ttranscripts: subagent\t4096\t%s\n' "$(stamp 9)" "/invented/one.jsonl"
+  printf '%s\tremoved\ttranscripts: subagent\t4096\t%s\n' "$(stamp 2)" "/invented/two.jsonl"
+  printf '%s\tremoved\tsession notes: folder\t4096\t%s\n' "$(stamp 1)" "/invented/notes"
+  printf 'a line cut sho\n'
+  printf '%s\trun\tok\t0\t3 items\t-\n' "$(stamp 1)"
+} > "$LOG"
+printf '%s\tremoved\ttranscripts: temp folder run\t4096\t%s\n' "$(stamp 20)" "/invented/three.jsonl" > "$LOG.1"
+out="$(reader window --days 30 2>&1)"
+says "removal log: the old agent record left behind is still counted" "agent records: 4 files in the window; the oldest was last written 2026-10-27"
+says "removal log: but agent records reach 16 days, removed 2 days ago at 14 days old, not its 25" "the window it really has is 16.0 days (30 asked)"
+says "removal log: says how many were removed, when last, and what that rules out" "2 removed by the daily cleanup, the last on 2026-11-19 12:00 EST, so records last written before 2026-11-05 12:00 EST are not all here"
+says "removal log: the rotated half of the log is read too" "1 removed by the daily cleanup, the last on 2026-11-01"
+silent "removal log: a removed notes folder is no record of any kind" "3 removed"
+says "removal log: a line that cannot be read is said" "1 line of the removal log could not be read"
+says "removal log: a removal long ago does not lengthen a reach, runs still reach 12 days" "the window it really has is 12.0 days (30 asked)"
+chmod 000 "$LOG"
+out="$(reader window --days 5 2>&1)"
+chmod 600 "$LOG"
+says "removal log that cannot be opened: said, never taken for no removals" "The removal log at $LOG could not be read"
+
+plant
+out="$(script kinds 2>"$WORK/said")"
+says "import: the transcripts, and the two halves of them" "all 5 agents 2 sessions 3"
+says "import: the files by kind" "own=1 agent=3 run=2"
+says "import: the transcripts older than the window, for a count that says how many it passed over" "older $OWN2.jsonl"
+says "import: the reach of each kind as bare numbers, for a line only numbers may stand on" "fields own_days=29.0 agent_days=13.0 run_days=12.0"
+out="$(cat "$WORK/said")"
+says "import: the windows are stated with nothing asked for" "agent records: 3 files in the window"
+out="$(script since 2>"$WORK/said")"
+says "import: a since in place of days" "Window asked for: 5 days"
+same "import: a caller that prints the statement itself has it printed once" "" "$(cat "$WORK/said")"
+out="$(script missing "$WORK/not-there" 2>&1)"; rc=$?
+exits "import: a folder that is not there raises, never an empty count" 1
+says "import: and says which folder" "there is no records folder at $WORK/not-there"
+
+chmod 000 "$P/-Users-x-proj--claude-worktrees-w1"
+out="$(reader paths --days 30 2>&1)"; rc=$?
+exits "unreadable folder, command line: exits 1" 1
+says "unreadable folder, command line: says so" "could not be read"
+says "unreadable folder, command line: names it" "-Users-x-proj--claude-worktrees-w1"
+silent "unreadable folder, command line: prints no path" "$OWN1"
+out="$(script kinds 2>&1)"
+chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
+says "unreadable folder, import: handed to the caller" "unread 1"
+says "unreadable folder, import: the statement says what is missing" "1 folder of records could not be read"
+chmod 000 "$P/-Users-x-proj--claude-worktrees-w1"
+out="$(script nameless 2>&1)"
+chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
+says "a statement for a page others read: says what is missing" "1 folder of records could not be read"
+says "a statement for a page others read: and how far back each kind reaches" "agent records: 3 files in the window"
+silent "a statement for a page others read: names no folder" "$WORK"
+silent "a statement for a page others read: nor a project" "-Users-x-proj"
+rec "$P/-Users-x-proj/another-shape/subagents/agent-a9.jsonl" 1
+chmod 000 "$P/-Users-x-proj/another-shape"
+out="$(reader paths --days 30 2>&1)"; rc=$?
+chmod 755 "$P/-Users-x-proj/another-shape"
+exits "unreadable folder of a session under a name no session has today: exits 1" 1
+says "unreadable folder of a session under a name no session has today: named" "$P/-Users-x-proj/another-shape"
+chmod 000 "$P/-Users-x-proj/memory"
+out="$(reader paths --days 30 2>&1)"; rc=$?
+chmod 755 "$P/-Users-x-proj/memory"
+exits "an unreadable memory folder holds no record, so the count goes on" 0
+rm -rf "$H"; mkdir -p "$H"; ln -s "$WORK" "$P"
+out="$(reader window --days 5 2>&1)"; rc=$?
+exits "a records folder that is a link: exits 1" 1
+says "a records folder that is a link: says it is not followed" "a link is never followed"
+rm -f "$P"
+out="$(reader window --days 5 2>&1)"; rc=$?
+exits "no records folder: exits 1" 1
+says "no records folder: says so" "no records folder"
+
+plant
+bad() {
+  out="$(reader paths "$@" 2>&1)"; rc=$?
+  exits "a call it cannot read ($*): exits 2" 2
+  silent "a call it cannot read ($*): no traceback" "Traceback"
+  silent "a call it cannot read ($*): no path" "$OWN1"
+}
+bad --days 0
+bad --days nan
+bad --days inf
+bad --days x
+bad --kinds own,every
+bad --only some
+bad --what 1
+out="$(CLAUDE_HOME="$H" python3 -I -B "$READER" paths --days 5 --now 1e300 2>&1)"; rc=$?
+exits "a time no clock can show: exits 2" 2
+out="$(CLAUDE_HOME="$H" python3 -I -B "$READER" paths --days 2>&1)"; rc=$?
+exits "an option with no value: exits 2" 2
+
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

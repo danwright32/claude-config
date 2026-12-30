@@ -124,6 +124,7 @@ out="$(run --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 --runs)"; rc=
 exits "a measured window exits 0" 0 "$rc" "$out"
 
 check "the window is stated" $'WINDOW\tsince=2026-10-20T00:00:00\tuntil=2026-10-21T00:00:00' "$out"
+check "#5949 how far back the agent records reach is stated with the result" "agent records: " "$out"
 check "every transcript is accounted for, the untyped run among them" \
   $'FILES\ttranscripts=8\toutside_window=2\tunreadable=0\tin_window_no_requests=0\tin_window_measured=6\tuntyped=1' "$out"
 absent "a run starting before --since is outside" "111111" "$out"
