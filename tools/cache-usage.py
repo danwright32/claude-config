@@ -27,7 +27,8 @@ with tokens ESTIMATED as characters / 4 (labelled so; nothing here calls a token
 A transcript active in the window with no usage field at all is UNMEASURED, never zero (L90).
 Exits 1 with NO TRANSCRIPTS ROOT or NO REQUESTS IN WINDOW rather than report an empty measurement.
 
-Output is tab separated: WINDOW, RULES, SESSION rows (main and subagent), UNMEASURED rows, SUMMARY
+Output is tab separated: WINDOW, then (not with `--post`) sentences, not columns, that say how far back
+each kind of session record goes, RULES, SESSION rows (main and subagent), UNMEASURED rows, SUMMARY
 per kind (main also split by `entrypoint`: `cli` is an interactive session, `sdk-cli` a headless
 `claude -p` run), CONTEXT per kind (requests over the context line, `--context-line`, and their
 share of requests and of tokens, claude-config#1960), COMPACTIONS (main sessions compacted at least

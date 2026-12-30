@@ -895,6 +895,16 @@ for folder, _, names in os.walk(os.path.join(CLAUDE, "projects")
     print(names)
 PY
 says "nor is one that splits the path over two names passed in silence" "COULD NOT BE READ"
+wrote broken-body.sh <<'SH'
+find ~/.claude/projects -name '*.jsonl'
+python3 - <<EOF
+import os
+for folder, _, names in os.walk($ROOT/.claude/projects): print(names)
+EOF
+SH
+says "a script whose heredoc cannot be read: its own listing is still met" "lists ~/.claude/projects itself (line 1)"
+says "and the body is said to be unread, in its own language" "the Python script inside $WORK/broken-body.sh holds both .claude and projects, and it could not be read (not valid Python"
+if [[ "$out" == *"not valid shell"* ]]; then no "and the shell is not blamed"; else yes; fi
 wrote broken-other.py <<'PY'
 print("nothing about sessions"
 PY

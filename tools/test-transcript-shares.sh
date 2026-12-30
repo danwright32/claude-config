@@ -577,7 +577,7 @@ chmod 755 "$Q/-fx-locked/s9"
 
 ln -s "$P/-fx-beta" "$Q/-fx-linked"
 out="$(python3 "$TOOL" --root "$Q" --project fx-linked --project fx-io --since 2026-03-02 --until 2026-03-09 2>&1)"
-check "#5949 a project folder that is a link is named as not read" $'UNREADABLE\t'"$Q/-fx-linked"$'\ta link, which is never followed' "$out"
+check "#5949 a project folder that is a link is named as not read" $'UNREADABLE\t'"$Q/-fx-linked"$'\tfolder cannot be listed, or is a link' "$out"
 check "#5949 and the run says it is incomplete" $'END\tcomplete=no' "$out"
 rm "$Q/-fx-linked"
 

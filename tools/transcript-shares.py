@@ -488,7 +488,7 @@ def read_transcript(job, out):
 
 def find_files(root, projects, since, until):
     """(matched project count, [(path, problem or None)], files older than the window,
-    [(folder, problem)] for folders that could not be listed, whose transcripts are unknown, and the
+    [(folder, problem)] for folders that were not read, whose transcripts are unknown, and the
     statement of how far back each kind of record reaches)."""
     names = {n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n))
              and (not projects or any(p in n for p in projects))}
@@ -504,10 +504,8 @@ def find_files(root, projects, since, until):
             return e.strerror or str(e)
         return None
 
-    linked = [os.path.join(root, n) for n in names if os.path.islink(os.path.join(root, n))]
     return (len(names), [(p, problem(p)) for p in wanted(reading.paths())], len(wanted(reading.older())),
-            [(p, "folder cannot be listed") for p in wanted(reading.unread)]
-            + [(p, "a link, which is never followed") for p in linked], reading.statement(name_folders=False))
+            [(p, "folder cannot be listed, or is a link") for p in wanted(reading.unread)], reading.statement(name_folders=False))
 
 
 def home_relative(path):
@@ -614,7 +612,7 @@ def main(argv):
     out += ["UNREADABLE\t%s\t%s" % (p, err) for p, err in sorted(unreadable)]
     out += ["MALFORMED\t%s\tlines=%d" % (p, n) for p, n in malformed]
     if not found and not old:
-        out.append("NO TRANSCRIPTS: no .jsonl file in %d matching project folder(s) under %s" % (nproj, a.root))
+        out.append("NO TRANSCRIPTS: no readable transcript was found in %d matching project folder(s) under %s" % (nproj, a.root))
         print("\n".join(out))
         return 1
     if not requests:

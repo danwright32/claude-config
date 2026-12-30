@@ -145,8 +145,9 @@ class Reading:
     def log_lines(self, name_folders=True):
         out = []
         if self.log_said:
-            said = self.log_said if name_folders else self.log_said.replace(" at " + self.log, "")
-            out.append("%s, so what was removed is known only by the oldest record left." % said)
+            before, path, after = self.log_said
+            out.append("%s%s%s, so what was removed is known only by the oldest record left." % (
+                before, " at " + path if name_folders else "", after))
         if self.log_bad_lines:
             out.append("%s of the removal log could not be read." % files_text(self.log_bad_lines, "line", "lines"))
         return out
@@ -160,8 +161,8 @@ class Reading:
             if k.oldest is None:
                 line = "  %s: none at all" % k.name
             else:
-                line = "  %s: %s%s; the oldest was last written %s (%s back)%s" % (
-                    k.name, files_text(len(k.files), "file", "files"), in_hand, when(k.oldest),
+                line = "  %s: %s%s; the oldest record was last written %s (%s back)%s" % (
+                    k.name, files_text(sum(1 for r in k.files if r.part), "transcript", "transcripts"), in_hand, when(k.oldest),
                     reach_text((self.now - k.oldest) / DAY), "; " + self.real_window(k) if asked else "")
             if k.removed:
                 line += "; " + k.removals_text()
@@ -182,8 +183,10 @@ class Reading:
         out += ["  " + line for line in self.log_lines(name_folders)]
         if self.unread:
             named = "; ".join(self.unread[:5]) + ("; and %d more" % (len(self.unread) - 5) if len(self.unread) > 5 else "")
-            out.append("  %s could not be read, so what they hold is missing%s." % (
+            linked = sum(1 for path in self.unread if os.path.islink(path))
+            out.append("  %s could not be read%s, so what they hold is missing%s." % (
                 files_text(len(self.unread), "folder of records", "folders of records"),
+                " (%s of them %s never followed)" % (linked, "a link, which is" if linked == 1 else "links, which are") if linked else "",
                 ": " + named if name_folders else ""))
         return "\n".join(out)
 
@@ -213,6 +216,9 @@ def jsonl_entries(root, unread):
     for folder, dirs, names in os.walk(root, onerror=cannot_list):
         if os.path.dirname(folder) == root and "memory" in dirs:
             dirs.remove("memory")
+        if folder == root or os.path.dirname(folder) == root:
+            unread += [os.path.join(folder, name) for name in dirs if os.path.islink(os.path.join(folder, name))
+                       and (folder == root or keep_rules.SESSION_DIR.match(name))]
         for name in dirs + names:
             if name.endswith(".jsonl"):
                 path = os.path.join(folder, name)
@@ -272,7 +278,7 @@ def read_removals(reading):
         except FileNotFoundError:
             continue
         except OSError as e:
-            reading.log_said = "The removal log at %s could not be read (%s)" % (path, e.strerror or e)
+            reading.log_said = ("The removal log", path, " could not be read (%s)" % (e.strerror or type(e).__name__))
             reading.log_unread.append(path)
             found = True
             continue
@@ -289,7 +295,7 @@ def read_removals(reading):
                 k.removed += 1
                 k.last_removed = removed_at if k.last_removed is None else max(k.last_removed, removed_at)
     if not found:
-        reading.log_said = "No removal log at %s" % reading.log
+        reading.log_said = ("No removal log", reading.log, "")
 
 
 def read(root=None, days=None, since=None, until=None, kinds=None, now=None, say=sys.stderr):

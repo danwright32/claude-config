@@ -107,11 +107,11 @@ plant() {
 plant
 out="$(reader window --days 30 2>&1)"; rc=$?
 exits "window: exits 0" 0
-says "window: the sessions run at the prompt are counted" "own sessions: 2 files in the window"
+says "window: the sessions run at the prompt are counted" "own sessions: 2 transcripts in the window"
 says "window: and reach 29 days" "(29.0 days back); the window it really has is 29.0 days (30 asked)"
-says "window: agent records, the agent of a workflow among them" "agent records: 3 files in the window"
+says "window: agent records, the agent of a workflow among them" "agent records: 2 transcripts in the window"
 says "window: agent records reach 13 days" "the window it really has is 13.0 days (30 asked)"
-says "window: worktree and temporary folder runs" "$RUNS: 2 files in the window"
+says "window: worktree and temporary folder runs" "$RUNS: 2 transcripts in the window"
 says "window: which reach 12 days" "the window it really has is 12.0 days (30 asked)"
 says "window: says in words that the window asked for is longer than the records reach" "THE WINDOW ASKED FOR (30 days) IS LONGER THAN THE RECORDS REACH: "
 says "window: and names each kind with its reach" "own sessions 29.0 days, agent records 13.0 days, $RUNS 12.0 days"
@@ -122,7 +122,7 @@ out="$(reader window --days 10 2>&1)"
 silent "a window every kind reaches: never called longer" "LONGER"
 says "a window every kind reaches: said to be whole" "Every kind reaches back the 10 days asked for"
 out="$(reader window 2>&1)"
-says "no window asked for: how far each kind reaches is said all the same" "agent records: 3 files; the oldest was last written 2026-11-08"
+says "no window asked for: how far each kind reaches is said all the same" "agent records: 2 transcripts; the oldest record was last written 2026-11-08"
 silent "no window asked for: none is called longer" "LONGER"
 
 out="$(reader paths --days 30 2>"$WORK/said")"; rc=$?
@@ -135,7 +135,7 @@ $P/-Users-x-proj/$OWN1/subagents/agent-a1.jsonl
 $P/-Users-x-proj/$OWN2/subagents/workflows/w1/agent-a2.jsonl"
 same "paths: exactly the six transcripts, main sessions first, with no plugin log, meta file or memory note" "$want" "$out"
 out="$(cat "$WORK/said")"
-says "paths: states the windows on standard error" "agent records: 3 files in the window"
+says "paths: states the windows on standard error" "agent records: 2 transcripts in the window"
 out="$(reader paths --days 5 --only sessions 2>/dev/null)"
 want="$P/-Users-x-proj--claude-worktrees-w1/$RUN1.jsonl
 $P/-Users-x-proj/$OWN1.jsonl"
@@ -154,13 +154,15 @@ rec "$P/-Users-x-proj/$OWN2/subagents/workflows/w1/journal.jsonl" 20
 rec "$P/-Users-x-proj/$OWN2/subagents/model-calls/calls.jsonl" 21
 rec "$P/-Users-x-proj--claude-worktrees-w1/$RUN1/subagents/workflows/w1/journal.jsonl" 22
 rec "$P/-Users-x-proj--claude-worktrees-w1/$RUN1/subagents/agent-a5.jsonl" 3
+rec "$P/-Users-x-proj--claude-worktrees-w1/$RUN1/tool-results/r.txt" 3
 out="$(reader paths --days 30 2>"$WORK/said")"
 silent "a workflow's journal is no agent's transcript" "journal.jsonl"
 silent "nor is any other log beside the agents" "calls.jsonl"
 says "an agent of a worktree run still is one" "$RUN1/subagents/agent-a5.jsonl"
 out="$(cat "$WORK/said")"
-says "a workflow's journal does not lengthen what agent records reach" "agent records: 3 files in the window; the oldest was last written 2026-11-08"
+says "a workflow's journal does not lengthen what agent records reach" "agent records: 2 transcripts in the window; the oldest record was last written 2026-11-08"
 says "nor what worktree runs reach" "$RUNS 12.0 days"
+says "a tool result in a run's folder is no transcript, so it is not in the number" "$RUNS: 3 transcripts in the window"
 says "and all of them are counted as left out" "Left out of every count: 4 .jsonl files that are no transcripts, the oldest 261.0 days back"
 silent "and none is called a transcript under another name" "Read too"
 
@@ -168,7 +170,7 @@ plant
 out="$(script until 10,9 2>&1)"
 says "a window that ended before now: its own length and both its ends" "Window asked for: 1 day, from 2026-11-11 12:00 EST to 2026-11-12 12:00 EST."
 says "a window that ended before now: reached by every kind" "Every kind reaches back to the start of that window"
-says "a window that ended before now: what is in hand was written since it began" "agent records: 2 files last written since it began"
+says "a window that ended before now: what is in hand was written since it began" "agent records: 1 transcript last written since it began"
 out="$(script until 20,5 2>&1)"
 says "a window that ended before now, begun before the records: the part each kind has" "the window it really has is 8.0 days (15 asked)"
 says "a window that ended before now, begun before the records: said in words" "THE WINDOW ASKED FOR BEGINS BEFORE THE RECORDS DO: agent records from 2026-11-08 12:00 EST, $RUNS from 2026-11-09 12:00 EST"
@@ -187,7 +189,7 @@ mkdir -p "$H/state/keep-rules"
 } > "$LOG"
 printf '%s\tremoved\ttranscripts: temp folder run\t4096\t%s\n' "$(stamp 20)" "/invented/three.jsonl" > "$LOG.1"
 out="$(reader window --days 30 2>&1)"
-says "removal log: the old agent record left behind is still counted" "agent records: 4 files in the window; the oldest was last written 2026-10-27"
+says "removal log: the old agent record left behind is still counted" "agent records: 3 transcripts in the window; the oldest record was last written 2026-10-27"
 says "removal log: but agent records reach 16 days, removed 2 days ago at 14 days old, not its 25" "the window it really has is 16.0 days (30 asked)"
 says "removal log: says how many were removed, when last, and what that rules out" "2 removed by the daily cleanup, the last on 2026-11-19 12:00 EST, so records last written before 2026-11-05 12:00 EST are not all here"
 says "removal log: the rotated half of the log is read too" "1 removed by the daily cleanup, the last on 2026-11-01"
@@ -202,6 +204,26 @@ chmod 000 "$LOG"
 out="$(script kinds 2>/dev/null)"
 chmod 600 "$LOG"
 says "removal log that cannot be opened: said among the bare numbers too" "folders_unread=0 removal_log_unread=1"
+chmod 000 "$LOG.1"
+out="$(script nameless 2>&1)"
+chmod 600 "$LOG.1"
+says "rotated removal log that cannot be opened: a page others read says so" "The removal log could not be read"
+silent "rotated removal log that cannot be opened: and holds no piece of its name" "log.1"
+
+plant
+mkdir -p "$WORK/elsewhere/subagents"
+ln -s "$WORK/elsewhere" "$P/-Users-x-linked"
+ln -s "$WORK/elsewhere" "$P/-Users-x-proj/77777777-7777-4777-8777-777777777777"
+ln -s "$WORK/elsewhere" "$P/-Users-x-proj/$OWN1/tool-results/other"
+out="$(reader paths --days 10 2>&1)"; rc=$?
+exits "a linked project or session folder: the command gives nothing to count" 1
+says "a linked project or session folder: said, with why" "2 folders of records could not be read (2 of them links, which are never followed)"
+says "a linked project folder: named" "$P/-Users-x-linked"
+says "a linked session folder: named" "$P/-Users-x-proj/77777777-7777-4777-8777-777777777777"
+silent "a link deeper in a session's folder is no folder of records" "tool-results/other"
+out="$(script nameless 2>&1)"
+says "a linked folder, on a page others read: counted" "2 of them links"
+silent "a linked folder, on a page others read: not named" "-Users-x-linked"
 
 plant
 out="$(script kinds 2>"$WORK/said")"
@@ -210,7 +232,7 @@ says "import: the files by kind" "own=1 agent=3 run=2"
 says "import: the transcripts older than the window, for a count that says how many it passed over" "older $OWN2.jsonl"
 says "import: the reach of each kind as bare numbers, for a line only numbers may stand on" "fields own_days=29.0 agent_days=13.0 run_days=12.0 folders_unread=0 removal_log_unread=0"
 out="$(cat "$WORK/said")"
-says "import: the windows are stated with nothing asked for" "agent records: 3 files in the window"
+says "import: the windows are stated with nothing asked for" "agent records: 2 transcripts in the window"
 out="$(script since 2>"$WORK/said")"
 says "import: a since in place of days" "Window asked for: 5 days"
 same "import: a caller that prints the statement itself has it printed once" "" "$(cat "$WORK/said")"
@@ -233,7 +255,7 @@ chmod 000 "$P/-Users-x-proj--claude-worktrees-w1"
 out="$(script nameless 2>&1)"
 chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
 says "a statement for a page others read: says what is missing" "1 folder of records could not be read"
-says "a statement for a page others read: and how far back each kind reaches" "agent records: 3 files in the window"
+says "a statement for a page others read: and how far back each kind reaches" "agent records: 2 transcripts in the window"
 silent "a statement for a page others read: names no folder" "$WORK"
 silent "a statement for a page others read: nor a project" "-Users-x-proj"
 rec "$P/-Users-x-proj/another-shape/subagents/agent-a9.jsonl" 1

@@ -1069,8 +1069,8 @@ is installed with the hooks and works from any repository:
 - A `.jsonl` file that is no transcript is left out, and how many there were is said: a plugin's log,
   or a workflow's `journal.jsonl` beside its agents, where only a file named `agent-<id>.jsonl` is
   read. A main session under a name Claude Code does not use today is read and said. A folder that
-  cannot be listed stops the command, and is in `reading.unread` for a Python caller, which says it
-  or counts it.
+  cannot be listed, or a project or session folder that is a link (never followed), stops the
+  command, and is in `reading.unread` for a Python caller, which says it or counts it.
 
 `hooks/count-script-notice.sh` runs after every script a session writes, by a file tool or in a
 heredoc. When the script lists `~/.claude/projects` itself, it tells the session the reader's name
@@ -1086,8 +1086,9 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the
 - It says nothing of a script that takes its files from the reader, or of one that looks up one
   project, session or agent, one id tried in each project included.
 - It does not see a program other than those four that walks the folder by itself, such as fd, du or
-  tar, a script given as `python3 -c` or `node -e`, `pushd`, any other language, or a script that is
-  handed the folder and never names it.
+  tar, a script given as `python3 -c` or `node -e`, `pushd`, any other language, a script file whose
+  name has no ending or ends in `.mts` or `.cts`, or a script that is handed the folder and never
+  names it.
 - A path or pattern that comes from outside the script (its command line, a file) is taken for one
   session and nothing is said, and a script that walks every session and keeps one afterwards is met.
 - A script it cannot read goes ahead and is said to be unread.
@@ -1105,7 +1106,7 @@ be made again first runs `tools/record-copy.py`, which finds the records through
 
 - `python3 tools/record-copy.py report --days 14` says, for Dan's own sessions, agent records, and
   worktree and temporary folder runs (sorted by `transcript_files` in keep_rules.py, never a copy of
-  it), how many files fall in the window and how far back that kind reaches. It writes nothing.
+  it), how many transcripts fall in the window and how far back that kind reaches. It writes nothing.
 - `python3 tools/record-copy.py copy --days 14 --label 3230` copies the records in the window to
   `~/.claude/state/record-copies/<label>-<date and time>/projects/`, each with its own time, readable
   only by this user, and prints how many files it holds for each date. The count reads that copy.

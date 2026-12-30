@@ -32,6 +32,12 @@ WRITTEN_BY_TEE = re.compile(r"(?:^|[\s;&|(])tee((?:\s+[^\s<>|;&]+)+)")
 NEXT_COMMAND = re.compile(r"&&|\|\||;")
 
 
+class UnreadBodies(Exception):
+    def __init__(self, lines, bodies):
+        super().__init__()
+        self.lines, self.bodies = lines, bodies
+
+
 def may_name_folder(text):
     return ".claude" in text and "projects" in text
 
@@ -105,11 +111,23 @@ def shell_lines(text):
     reader = script_paths.ShellReader(text)
     if any(READER in path for path in reader.spelled()):
         return []
-    lines = lines_of(reader)
+    lines, unread_bodies = lines_of(reader), []
     for _name, language, body, first in fed(text, reader.bodies, reader.spans):
-        if may_name_folder(body):
-            lines += [first + line for line in LINES_OF[language](body)]
-    return sorted(set(lines))
+        if not may_name_folder(body):
+            continue
+        try:
+            found = LINES_OF[language](body)
+        except UnreadBodies as e:
+            found = e.lines
+            unread_bodies += e.bodies
+        except Unread as e:
+            found = []
+            unread_bodies.append((language, e))
+        lines += [first + line for line in found]
+    lines = sorted(set(lines))
+    if unread_bodies:
+        raise UnreadBodies(lines, unread_bodies)
+    return lines
 
 
 LINES_OF = {PYTHON: python_lines, SCRIPT: script_lines, SHELL: shell_lines}
@@ -197,15 +215,20 @@ def judged(script):
     name, language, text, wrote = script
     if not may_name_folder(text):
         return None
+    said = []
     try:
         lines = LINES_OF[language](text)
+    except UnreadBodies as e:
+        lines = e.lines
+        said = [unread("the %s script inside %s" % (body_language, name), "not valid %s: %s" % (body_language, why))
+                for body_language, why in e.bodies]
     except Unread as e:
         return unread(name, "not valid %s: %s" % (language, e))
     source = text.split("\n")
     names_folder = any(NAMED.search(t) for t in wrote)
     if not names_folder and wrote != [text]:
         lines = [n for n in lines if any(source[n - 1].strip() in t for t in wrote)]
-    return met(name, lines) if lines else None
+    return "\n\n".join(([met(name, lines)] if lines else []) + said) or None
 
 
 def notice(payload):

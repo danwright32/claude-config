@@ -75,9 +75,9 @@ before="$(tree "$WORK")"
 out="$(run report --days 7)"; rc=$?
 ok "report, 7 days: exits 0, since every kind reaches back 7 days" "[ $rc -eq 0 ]"
 ok "report: changes nothing on disk and makes no copy folder" '[ "$before" = "$(tree "$WORK")" ] && [ ! -e "$COPIES" ]'
-ok "report: Dan's own sessions, 2 in the window, the oldest 20 days back" 'has "Dan'"'"'s own sessions: 2 files in the window; the oldest was last written 2026-11-01" "$out" && has "(20.0 days back)" "$out"'
-ok "report: agent records, 2 files in the window (a transcript and its meta file), the oldest 8 days back" 'has "agent records: 2 files in the window; the oldest was last written 2026-11-13" "$out"'
-ok "report: worktree and temporary folder runs, 2 in the window, the oldest 8 days back" 'has "worktree and temporary folder runs: 2 files in the window; the oldest was last written 2026-11-13" "$out"'
+ok "report: Dan's own sessions, 2 in the window, the oldest 20 days back" 'has "Dan'"'"'s own sessions: 2 transcripts in the window; the oldest record was last written 2026-11-01" "$out" && has "(20.0 days back)" "$out"'
+ok "report: agent records, 1 transcript in the window (its meta file is none), the oldest 8 days back" 'has "agent records: 1 transcript in the window; the oldest record was last written 2026-11-13" "$out"'
+ok "report: worktree and temporary folder runs, 2 in the window, the oldest 8 days back" 'has "worktree and temporary folder runs: 2 transcripts in the window; the oldest record was last written 2026-11-13" "$out"'
 ok "report: never counts a memory file or Dan's own tool result" '! has "MEMORY" "$out" && ! has "r.txt" "$out"'
 
 # ---- the refusal: a 14 day window against records reaching 8 days ----
@@ -145,7 +145,7 @@ ok "copy: the records it copied from are untouched" '[ "$before" = "$(tree "$P")
 # A recount reads the copy, which nothing removes, and finds the same set after the originals go.
 rm -f "$P/-Users-x-proj--claude-worktrees-w1/$RUN2.jsonl"
 out2="$(CLAUDE_HOME="$DEST" python3 -B "$TOOL" report --days 14 --accept-shorter --now "$NOW" 2>&1)"; rc=$?
-ok "recount from the copy: the same counts after an original has gone" "[ $rc -eq 0 ] && has 'worktree and temporary folder runs: 3 files in the window' \"\$out2\" && has 'agent records: 3 files in the window' \"\$out2\""
+ok "recount from the copy: the same counts after an original has gone" "[ $rc -eq 0 ] && has 'worktree and temporary folder runs: 3 transcripts in the window' \"\$out2\" && has 'agent records: 2 transcripts in the window' \"\$out2\""
 
 # ---- a second copy in the same second, of the same count, never writes into the first ----
 out="$(run copy --days 14 --label c3230 --accept-shorter)"; rc=$?
@@ -177,7 +177,7 @@ plant
 chmod 000 "$P/-Users-x-proj--claude-worktrees-w1"
 out="$(run report --days 7)"; rc=$?
 ok "unreadable project folder, report: exits 1 and names the folder" "[ $rc -eq 1 ] && has 'could not be read' \"\$out\" && has '-Users-x-proj--claude-worktrees-w1' \"\$out\""
-ok "unreadable project folder, report: claims no counts" '! has "files in the window" "$out"'
+ok "unreadable project folder, report: claims no counts" '! has "transcripts in the window" "$out"'
 out="$(run copy --days 7 --label unreadfolder)"; rc=$?
 chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
 ok "unreadable project folder, copy: exits 1 and copies nothing" "[ $rc -eq 1 ] && [ ! -e '$COPIES' ] && ! has 'Copied ' \"\$out\""
