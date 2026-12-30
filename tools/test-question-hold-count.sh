@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -uo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+for need in node perl; do
+  if ! command -v "$need" >/dev/null 2>&1; then
+    echo "SUITE-UNMEASURED $need is not installed, so the count could not be run"
+    exit 0
+  fi
+done
+pass=0; fail=0
+check(){ if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
+has(){ case "$2" in *"$3"*) check "$1" ok ;; *) check "$1" "wanted: $3 / got: $2" ;; esac; }
+lacks(){ case "$2" in *"$3"*) check "$1" "must not hold: $3" ;; *) check "$1" ok ;; esac; }
+TOOL="$DIR/question-hold-count.ts"
+W="$(mktemp -d "${TMPDIR:-/tmp}/question-hold-count.XXXXXX")" || exit 1
+trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/projects/one" "$W/projects/two" "$W/sleep" "$W/nosleep" "$W/empty"
+
+DAY='2026-12-29T15:00:00.000Z'
+NIGHT='2026-12-28T06:00:00.000Z'
+prompt(){ printf '{"parentUuid":null,"isSidechain":false,"promptId":"%s","type":"user","entrypoint":"%s","message":{"role":"user","content":"do the work"},"uuid":"u"}\n' "$1" "${2:-cli}"; }
+said(){ printf '{"parentUuid":"u","isSidechain":%s,"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"text","text":"%s"}]}}\n' "${4:-false}" "${3:-$DAY}" "$2"; }
+asked(){ printf '{"parentUuid":"u","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{}}]}}\n' "$2"; }
+answered(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"He chose the first."}]},"toolUseResult":{"answers":{}}}\n' "$1" "$2"; }
+refused(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","is_error":true,"content":"The picker gives no reason that is true."}]},"toolDenialKind":"%s"}\n' "$1" "$2" "${3:-permission-rule}"; }
+feedback(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":"Stop hook feedback:\\nWrite the end of turn reflection."}}\n' "$1"; }
+interrupt(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}\n' "$1"; }
+
+{
+  prompt p1; said p1 'Both fixes are written up.\n\nDo you want me to file and build both fixes in the tools repository: the retry and the label?'
+  prompt p2; asked p2 a2; refused p2 a2; said p2 'The picker was refused.\n\nCan I list the files in `reports-inbox` once, using the \"Harbor uploads\" connection?'
+  prompt p3; said p3 'Shall I save the three rules now?'; asked p3 a3; answered p3 a3
+  prompt p4; said p4 'All three rules are saved.'
+  prompt p5; said p5 'Here is the draft for the vendor:\n\n> Could you confirm which paths the rule covers?'
+  prompt p6; said p6 'Shall I go on with the second file?'; interrupt p6
+  prompt p7; said p7 'Shall I send the second batch as well?'; feedback p7; said p7 'Reflection: nothing to add. Shall I send the second batch as well?'
+  prompt p8; said p8 'The agent is still working.'; said p8 'Should I read the other folder too?' "$DAY" true
+  prompt p9; said p9 'Shall I merge the night work now?' "$NIGHT"
+  prompt p10; said p10 'Why did it fail? The token had expired, so I renewed it and ran it again.'
+} > "$W/projects/one/s1.jsonl"
+{ prompt p1; said p1 'Both fixes are written up.'; } > "$W/projects/two/s1.jsonl"
+{ prompt h1 sdk-cli; said h1 'Shall I go on with the next file?'; } > "$W/projects/two/h1.jsonl"
+printf '{"parentUuid":null,"isSidechain":false,"promptId":"n1","type":"user","message":{"role":"user","content":"do the work"}}\n' > "$W/projects/two/n1.jsonl"
+said n1 'Shall I go on with the next file?' >> "$W/projects/two/n1.jsonl"
+printf '{"since":%s}\n' "$(node -e 'console.log(Date.parse("2026-12-28T03:00:00.000Z"))')" > "$W/sleep/$(node -e 'console.log(Date.parse("2026-12-28T11:00:00.000Z"))')-woke-n1.json"
+
+out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/sleep" 2>&1)"; code=$?
+[ "$code" -eq 0 ] && check "the count runs" ok || check "the count runs" "exit=$code: $out"
+has "records at the prompt are read, a headless one and one naming no entrypoint are passed over" "$out" "2 session records of a session at the prompt, last written in 7 days, read in $W/projects; 1 headless and 1 naming no entrypoint passed over"
+has "turns are counted once, a copy in a second record apart" "$out" "10 turns of the main conversation, 1 more kept in a second record; 10 turn ends, 1 turn interrupted"
+has "a turn that ends on a question to Dan would be held, once however many of its ends ask" "$out" "would hold 3 turns, in 1 of them after a picker was refused"
+has "a question asked in a night of sleep mode is not held" "$out" "1 turn end in sleep mode ends on a question and is left alone"
+has "a question whose picker Dan answered after it is not held" "$out" "1 ends on a question whose picker Dan answered"
+has "a reply holding a question mark that is no question to Dan at its end passes" "$out" "2 more hold a question mark and pass"
+has "the pickers the reader found are counted, so a reader that finds none is seen" "$out" "1 shown to Dan and 1 refused by a guard"
+lacks "no word of a reply is printed" "$out" "Shall I"
+lacks "and no word of a question either" "$out" "reports-inbox"
+
+out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/sleep" --where 2>&1)"
+has "where names the record and the turn of a hold" "$out" "hold s1.jsonl turn 1 end 1"
+has "and of the hold after a refused picker" "$out" "hold s1.jsonl turn 2 end 1"
+has "and the first end of a turn that asks twice" "$out" "hold s1.jsonl turn 7 end 1"
+lacks "never its second end" "$out" "hold s1.jsonl turn 7 end 2"
+has "and of a pass that holds a question mark" "$out" "pass s1.jsonl turn 5 end 1"
+has "and of the other" "$out" "pass s1.jsonl turn 10 end 1"
+lacks "where prints no word of a reply either" "$out" "Shall I"
+
+out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/nosleep" 2>&1)"
+has "with no night recorded the same question would be held" "$out" "would hold 4 turns"
+out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/missing" 2>&1)"; code=$?
+[ "$code" -eq 0 ] && check "a sleep folder that is not there is no night, and the count still runs" ok || check "a sleep folder that is not there is no night, and the count still runs" "exit=$code"
+has "and it says no night was read" "$out" "no night of sleep mode was read"
+
+out="$(node "$TOOL" --projects "$W/empty" --sleep "$W/sleep" 2>&1)"; code=$?
+[ "$code" -eq 0 ] && check "a folder with no records is counted" ok || check "a folder with no records is counted" "exit=$code"
+has "and says it read none" "$out" "0 session records of a session at the prompt"
+out="$(node "$TOOL" --projects "$W/missing" 2>&1)"; code=$?
+[ "$code" -eq 3 ] && check "a folder that cannot be read exits 3" ok || check "a folder that cannot be read exits 3" "exit=$code"
+has "and says nothing was counted" "$out" "so nothing was counted"
+out="$(node "$TOOL" --days nine 2>&1)"; code=$?
+[ "$code" -eq 2 ] && check "an argument it does not understand exits 2" ok || check "an argument it does not understand exits 2" "exit=$code"
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

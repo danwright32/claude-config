@@ -46,6 +46,8 @@ export type StepsStep = {
   isSessionOnly?: boolean
   /** Drawn with no Done (#3770): the step is done by an act that ends the session, so a press could only start a turn. */
   isNoDone?: boolean
+  /** A question a turn ended on after its picker was refused (#6073): taken off the card when Dan answers in the session. */
+  isQuestion?: boolean
   /**
    * The session that pinned it, by its id (#3770): set when the steps tool pins the step or another
    * mod adds it, and kept in the store, so a later session that carries the step in can tell it is
@@ -220,6 +222,6 @@ declare module 'claude-code' {
      * In $.state so a reload keeps them. And the pages of steps published this turn (#1811), and
      * the last time Claude's verdict finished a card's last open step (#3864).
      */
-    'manual-steps': { card: StepsCard | null; place: StepsPaneId | 'band' | null; waiting: StepsWaiting | null; runningTurn: string | null; pages: StepsPages | null; emptied: StepsEmptied | null; heldUnder: string | null; pinnedAt: number | null }
+    'manual-steps': { card: StepsCard | null; place: StepsPaneId | 'band' | null; waiting: StepsWaiting | null; runningTurn: string | null; pages: StepsPages | null; emptied: StepsEmptied | null; heldUnder: string | null; pinnedAt: number | null; asked: string | null }
   }
 }

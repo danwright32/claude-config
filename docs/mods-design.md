@@ -3841,6 +3841,32 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   band whenever no pane holds it, and a pane is always on screen (docked, or inline above the
   prompt), so a second row naming the same step would state it twice (L605). The issue asked for
   "waiting on you: <step title>" in the band; the open step's title is the line under the heading.
+- **A turn that ends on a question to Dan in plain text is held once** (#6073, built 2026-12-30).
+  Dan, 2026-12-30: "what I don't want is that I both don't get a picker and miss that it's waiting
+  on a deicision for me". It happened twice that day: once a guard refused the picker and the
+  session asked in plain text, once the session never tried a picker. The check lives in this
+  mod's turn end and not in a Stop hook of its own, for four reasons. The engine takes one
+  `classic.Stop` hook a mod, and this one already reads the whole turn once. A hold is read back
+  from the turn's own record by the prompt it answers, so it is given once a turn even in a chain
+  another Stop hook started; a shell hook that stood down on `stop_hook_active` would never see
+  the question the end of turn reflection itself ends on. The steps card is this mod's own, so the
+  pin needs no call across mods. And a session with nobody at its prompt, a subagent (whose end is
+  `classic.SubagentStop`) and a hook that is cut or throws already end the turn here.
+  What it reads is the last paragraph of the last reply (`hooks/question.ts`). Measured before it
+  held anything, with the mod's own reader and check (`tools/question-hold-count.ts`, counts
+  only) on the work MacBook on 2026-12-30, over the 254 session records of 7 days that had
+  somebody at the prompt (16,261 headless records passed over), 6,683 turns and 8,715 turn ends:
+  it would hold 143 turns, 15 of them after a guard refused a picker, asking 89 different
+  questions; 16 more turn ends asked in a night of sleep mode and are left alone. Read one by one,
+  45 of the 143 drawn at random were all questions Dan had to answer that no picker showed him (0
+  wrong holds in 45), and of 45 turn ends that hold a question mark and pass, none ended on a
+  question to him; 3 held one earlier in the reply, before a closing paragraph, which this check
+  does not read. The reader found 2,099 pickers shown to Dan and 275 refused by a guard in the
+  same turns, which is the count's own check that the field it reads (`toolDenialKind` on the
+  picker's result) is still there.
+  Not built, and why: a pin where no picker was refused (the issue asks for the pin only there, so
+  a turn held once that ends on its question again, with no picker tried, ends unpinned); a new
+  look for the pinned row (a design is Dan's); a question in the middle of a reply.
 
 ### The band, shared by every mod
 

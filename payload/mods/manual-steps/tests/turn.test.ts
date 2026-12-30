@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { PAGE_MARK } from '../hooks/page.ts'
-import { FAR_BYTES, FAR_MS, OUT_BYTES, PROSE_MARK, REFUSED_MARK, TURN_BYTES, TURN_TIMEOUT_MS, UNREAD_MARK, refusalAsk, turnAt, turnIn, unreadStep, type TurnAt, type TurnRun } from '../hooks/turn.ts'
+import { ASK_TOOL, FAR_BYTES, FAR_MS, OUT_BYTES, PROSE_MARK, QUESTION_MARK, REFUSED_MARK, TURN_BYTES, TURN_TIMEOUT_MS, UNREAD_MARK, refusalAsk, turnAt, turnIn, turnOf, turnRead, unreadStep, type TurnAt, type TurnRun } from '../hooks/turn.ts'
 
 // #1608: every message Claude wrote since the turn began, read from the tail of the transcript, so a
 // step handed over in an earlier message of the turn is judged as well as the last one. The reader
@@ -409,5 +409,51 @@ describe('what the turn\'s end asks about refused calls (#3860)', () => {
     const words = unreadStep()
     expect(words.match(/say exactly: "([^"]+)"$/)?.[1]).toBe('No refused call left you anything to do.')
     expect(words).not.toContain('Nothing from the refusal')
+  })
+})
+
+describe('what the question check is handed (#6073)', () => {
+  const T = '/t.jsonl'
+  const printed = [user('p1'), said('Shall I save the rules now?')].join('\n')
+  const run = (stdout: string, asked: string[][] = []): TurnRun => async argv => {
+    asked.push([...argv])
+    return { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false }
+  }
+
+  test('turnRead hands back what the reader printed, so the question check and the steps check read one run', async () => {
+    const asked: string[][] = []
+    const r = await turnRead(T, run(printed, asked))
+    expect(r).toEqual({ state: 'printed', out: printed })
+    expect(asked).toHaveLength(1)
+    expect(turnOf(r)).toEqual(await turnAt(T, run(printed)))
+  })
+
+  test('turnRead says why a transcript could not be read, as turnAt does, and turnOf passes that on', async () => {
+    const gone: TurnRun = async () => ({ exitCode: 2, stdout: '', stderr: `${T}: No such file or directory\n`, isStdoutTruncated: false })
+    const r = await turnRead(T, gone)
+    expect(r).toEqual({ state: 'unreadable', why: `${T}: No such file or directory`, isUnfinished: false })
+    expect(turnOf(r)).toEqual(r)
+    expect(await turnRead('', run(printed))).toEqual({ state: 'unreadable', why: 'no transcript was given', isUnfinished: false })
+  })
+
+  test("the reader's program looks for the question dialog's calls, the hold given for a question, an interrupted turn and each refusal's kind", async () => {
+    const asked: string[][] = []
+    await turnRead(T, run(printed, asked))
+    const program = asked[0]?.[3] ?? ''
+    expect(ASK_TOOL).toBe('AskUserQuestion')
+    expect(program).toContain(`"name":"${ASK_TOOL}"`)
+    expect(program).toContain(QUESTION_MARK)
+    expect(program).toContain('"isAsking":true')
+    expect(program).toContain('"isAsked":true')
+    expect(program).toContain('"isHook":true')
+    expect(program).toContain('"isInterrupt":true')
+    expect(program).toContain('"denial":"')
+  })
+
+  test('the hold given for a question is no mark of the steps checks, so it never stops a step left in prose being asked about', async () => {
+    const asked: string[][] = []
+    await turnRead(T, run(printed, asked))
+    expect(asked[0]?.slice(10)).not.toContain(QUESTION_MARK)
+    expect(QUESTION_MARK).not.toMatch(/["{}\\]/)
   })
 })

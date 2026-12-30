@@ -22,6 +22,8 @@ export const UNREAD_MARK = 'Manual steps could not read this whole turn'
  * refused after it.
  */
 const MARKS = [PROSE_MARK, PAGE_MARK, REFUSED_MARK, UNREAD_MARK]
+export const QUESTION_MARK = 'Your reply ends on a question to Dan in plain text'
+export const ASK_TOOL = 'AskUserQuestion'
 
 // #3842: a call the permission check refused, read from Claude Code's own record of its result and
 // never from words. The record of a refused call carries `toolDenialKind`, measured on 2026-11-27
@@ -152,6 +154,8 @@ const TURN_READ = [
   '      if ($win) { $ids{$id} = 1; $turn = $id; } elsif (!defined $turn) { $turn = $id; } elsif ($id ne $turn) { $bound = 1; }',
   '    }',
   '    my $res = $l =~ /"tool_use_id":"([^"]*)"/ ? qq(,"resultOf":"$1","isError":) . (index($l, q{"is_error":true}) >= 0 ? "true" : "false") : "";',
+  '    my $dk = $res ne "" ? index($l, q{"toolDenialKind":"}) : -1;',
+  '    my $den = $dk >= 0 && substr($l, $dk + 18, 48) =~ /^([a-z-]+)"/ ? qq(,"denial":"$1") : "";',
   `    if (index($l, q{"toolDenialKind":"${REFUSED_KIND}"}) >= 0) {`,
   `      return $l if length($l) <= ${REFUSED_BYTES};`,
   '      my %v = top($l);',
@@ -163,15 +167,21 @@ const TURN_READ = [
   '      }',
   '    }',
   '    my $pid = defined $id ? qq(,"promptId":"$id") : "";',
-  '    my $ours = index($l, q{"content":"Stop hook feedback:}) >= 0 && grep({ index($l, $_) >= 0 } @marks) ? "true" : "false";',
-  '    return qq({"type":"user"$pid,"isOurs":$ours$res}\n);',
+  '    my $isHook = index($l, q{"content":"Stop hook feedback:}) >= 0;',
+  '    my $ours = $isHook && grep({ index($l, $_) >= 0 } @marks) ? "true" : "false";',
+  `    my $hook = $isHook ? q(,"isHook":true) . (index($l, q{${QUESTION_MARK}}) >= 0 ? q(,"isAsked":true) : "") : "";`,
+  '    my $int = index($l, q{"text":"[Request interrupted by user}) >= 0 ? q(,"isInterrupt":true) : "";',
+  '    return qq({"type":"user"$pid,"isOurs":$ours$res$den$hook$int}\n);',
   '  }',
   '  return undef if index($l, q{"type":"assistant"}) < 0;',
   '  return $l if $win && index($l, q{"type":"text"}) >= 0;',
-  '  return undef unless index($l, q{"type":"tool_use"}) >= 0 && index($l, qq{"name":"$tool"}) >= 0;',
+  '  return undef unless index($l, q{"type":"tool_use"}) >= 0;',
+  '  my $pin = index($l, qq{"name":"$tool"}) >= 0;',
+  `  my $ask = index($l, q{"name":"${ASK_TOOL}"}) >= 0;`,
+  '  return undef unless $pin || $ask;',
   '  my $side = index($l, q{"isSidechain":true}) >= 0 ? "true" : "false";',
   '  my $calls = join(",", map { qq("$_") } $l =~ /"id":"([^"]*)"/g);',
-  '  return qq({"type":"assistant","isSidechain":$side,"isPinning":true,"callIds":[$calls]}\n);',
+  '  return qq({"type":"assistant","isSidechain":$side) . ($pin ? q(,"isPinning":true) : "") . ($ask ? q(,"isAsking":true) : "") . qq(,"callIds":[$calls]}\n);',
   '}',
   'sub stopped { return qq({"type":"reader","isCutShort":true,"at":"$_[0]"}\n); }',
   'my (@win, @back, $stopped);',
@@ -240,23 +250,40 @@ export type TurnRead = {
   stoppedAt: string | null
 }
 
-type Block = { type?: unknown; name?: unknown; id?: unknown; tool_use_id?: unknown; is_error?: unknown }
-type Rec = {
+export type Block = { type?: unknown; name?: unknown; id?: unknown; tool_use_id?: unknown; is_error?: unknown }
+export type Rec = {
   type?: unknown
   promptId?: unknown
   isOurs?: unknown
   isSidechain?: unknown
   isPinning?: unknown
+  isAsking?: unknown
   callIds?: unknown
   resultOf?: unknown
   isError?: unknown
+  denial?: unknown
+  isHook?: unknown
+  isAsked?: unknown
+  isInterrupt?: unknown
   isCutShort?: unknown
   at?: unknown
   toolDenialKind?: unknown
+  timestamp?: unknown
   message?: { content?: unknown }
 }
 
-const blocksOf = (r: Rec): Block[] => {
+export const recordsIn = (out: string): Rec[] =>
+  out.split('\n').flatMap(line => {
+    if (!line.trim()) return []
+    try {
+      const o: unknown = JSON.parse(line)
+      return o && typeof o === 'object' ? [o as Rec] : []
+    } catch {
+      return []
+    }
+  })
+
+export const blocksOf = (r: Rec): Block[] => {
   const c = r.message?.content
   return Array.isArray(c) ? c.filter((b): b is Block => Boolean(b) && typeof b === 'object') : []
 }
@@ -280,7 +307,7 @@ const failedIds = (r: Rec): string[] => {
   return blocksOf(r).flatMap(b => (b.type === 'tool_result' && b.is_error === true && typeof b.tool_use_id === 'string' ? [b.tool_use_id] : []))
 }
 
-const textOf = (r: Rec): string | null => {
+export const textOf = (r: Rec): string | null => {
   const c = r.message?.content
   if (!Array.isArray(c)) return null
   const parts = c.flatMap(b => (b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string' ? [(b as { text: string }).text] : []))
@@ -293,16 +320,7 @@ const textOf = (r: Rec): string | null => {
  * with no steps tool call after them and all of them.
  */
 export const turnIn = (out: string): TurnRead => {
-  const recs: Rec[] = []
-  for (const line of out.split('\n')) {
-    if (!line.trim()) continue
-    try {
-      const o: unknown = JSON.parse(line)
-      if (o && typeof o === 'object') recs.push(o as Rec)
-    } catch {
-      // A line that does not parse is no record. The reader prints whole lines only.
-    }
-  }
+  const recs = recordsIn(out)
   let promptId: string | null = null
   let isOurs = false
   const texts: string[] = []
@@ -398,7 +416,14 @@ export type TurnRun = (argv: string[]) => Promise<{ exitCode: number; stdout: st
 export type TurnAt = ({ state: 'read' } & TurnRead) | { state: 'unreadable'; why: string; isUnfinished: boolean }
 
 /** The turn now ending in the transcript at this path, its records found by the perl `run` starts. */
-export const turnAt = async (transcript: string, run: TurnRun): Promise<TurnAt> => {
+export const turnAt = async (transcript: string, run: TurnRun): Promise<TurnAt> => turnOf(await turnRead(transcript, run))
+
+export type TurnUnreadable = { state: 'unreadable'; why: string; isUnfinished: boolean }
+export type TurnPrinted = { state: 'printed'; out: string } | TurnUnreadable
+
+export const turnOf = (printed: TurnPrinted): TurnAt => (printed.state === 'printed' ? { state: 'read', ...turnIn(printed.out) } : printed)
+
+export const turnRead = async (transcript: string, run: TurnRun): Promise<TurnPrinted> => {
   if (!transcript) return { state: 'unreadable', why: 'no transcript was given', isUnfinished: false }
   let r: Awaited<ReturnType<TurnRun>>
   try {
@@ -413,7 +438,7 @@ export const turnAt = async (transcript: string, run: TurnRun): Promise<TurnAt> 
   if (r.exitCode !== 0) return { state: 'unreadable', why: r.stderr.trim() || `the transcript reader exited ${r.exitCode}`, isUnfinished: !r.stderr.startsWith(`${transcript}: `) }
   // Cut short, it lost the turn's last records, which are what it is read for.
   if (r.isStdoutTruncated) return { state: 'unreadable', why: 'the transcript reader printed more than could be read whole', isUnfinished: true }
-  return { state: 'read', ...turnIn(r.stdout) }
+  return { state: 'printed', out: r.stdout }
 }
 
 /** What the turn's end asks about calls the permission check refused. */

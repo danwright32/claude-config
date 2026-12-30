@@ -21679,6 +21679,26 @@ answers both). A turn read part of the way is told that once, and again only whe
 the first telling is itself further back than the reader got. A read that did not finish cannot
 look for that record, so it is told once per chain of turn ends (`stop_hook_active`), which can
 be more than once a turn. A transcript that is not there still names no refusal.
+The same turn end holds a turn that ends on a question to Dan in plain text (#6073,
+`hooks/question.ts`), so a question he was shown no picker for cannot scroll past him. It reads
+the last paragraph of the last reply: a question that ends it, or one opening with words put to
+him ("Do you want me to", "Shall I", "Can I") with at most 250 characters after it. A question
+inside a code block, a quoted line or quotation marks, one an earlier paragraph asks, an offer
+("say so if you want X") and a question whose picker Dan answered or closed after it was written
+are passed. The turn is held once, by the prompt it answers, read from the turn's own record (the
+hold begins with its own mark, `QUESTION_MARK`, which is no mark of the steps checks, so neither
+hold stands in for the other) and kept in the session's state as well, so a record that never
+shows the hold cannot hold the turn twice. The hold names the two ways on: take the
+recommendation and list it under "Decided for you" with how to reverse it, or ask in a picker
+with a reason that is true. A turn that ends again with a picker refused by a guard in it (the
+picker's result carries `toolDenialKind`, which the reader now prints) has the question pinned on
+the steps card, as the row any added step is, for this session alone; where no picker was
+refused the turn ends and nothing is pinned. The pinned question is taken off the card, never
+marked done, when Dan sends a message (`$.modkit.isDans`) or answers a picker in the main
+conversation. Nothing is held or pinned in a session with nobody at its prompt, in sleep mode
+(`$.scopeModes.isAsleep`), in a turn that could not be read, or when the check itself fails,
+which the log says. `tools/question-hold-count.ts` counts, with the mod's own reader and check,
+the turns of the last days it would hold, and prints counts only.
 A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do
@@ -21697,7 +21717,7 @@ not judged. Behaviour in `docs/mods-design.md`, "Manual steps behaviour".
 </td><td>
 
 #614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1824, #1955, #3652,
-#3842, #3860
+#3842, #3860, #6073
 
 </td></tr>
 <tr><td>
