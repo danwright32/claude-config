@@ -157,7 +157,7 @@ mkdir -p "$H/state"; printf 'in the way\n' > "$COPIES"
 out="$(run copy --days 7 --label blocked)"; rc=$?
 ok "copy folder cannot be made: exits 1" "[ $rc -eq 1 ]"
 ok "copy folder cannot be made: says so and names the folder" 'has "could not make" "$out" && has "$COPIES" "$out"'
-ok "copy folder cannot be made: counts nothing and claims no copy" '! has "Copied " "$out" && ! has "files in the window" "$out" && ! has "rm -rf" "$out"'
+ok "copy folder cannot be made: counts nothing and claims no copy" '! has "Copied " "$out" && ! has "transcripts in the window" "$out" && ! has "files, last written" "$out" && ! has "rm -rf" "$out"'
 rm -f "$COPIES"; mkdir -p "$COPIES"; chmod 500 "$COPIES"
 out="$(run copy --days 7 --label readonly)"; rc=$?
 chmod 700 "$COPIES"

@@ -1061,7 +1061,7 @@ is installed with the hooks and works from any repository:
 - From anything else: `python3 ~/.claude/hooks/lib/transcript_records.py paths --days 30` prints the
   paths, one a line, and `window --days 30` prints only how far back the records go.
 - Both say, for Dan's own sessions, agent records, and worktree and temporary folder runs, how many
-  files are in the window, how far back that kind really reaches, how many the daily cleanup removed
+  transcripts are in the window, how far back that kind really reaches, how many the daily cleanup removed
   and when it last did (from `removed.log`), and in capitals when the window asked for is longer
   than that. The Python form prints it on standard error by itself, so a count cannot forget it.
 - A window that ended before now is asked for with both its ends (`since` and `until`, as seconds),
@@ -1081,14 +1081,17 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the
 - It meets a script that lists the folder, or anything under it that spans sessions, however the path
   is spelled: whole, joined, split over names, from a working folder, or by an option such as
   `root_dir` or `cwd`. In Python and JavaScript that is any call that walks, reads or globs a folder,
-  and a shell command either runs. In shell it is find, ls, rg or `grep -r` on it, or a `*` the shell
-  opens itself, in any command or loop. JavaScript is read only when it names `.jsonl`.
+  and a shell command either runs whose own words name the folder. In shell it is find, ls, rg or
+  `grep -r` on it, or a `*` the shell opens itself, in any command or loop. JavaScript is read only
+  when it names `.jsonl`.
 - It says nothing of a script that takes its files from the reader, or of one that looks up one
   project, session or agent, one id tried in each project included.
 - It does not see a program other than those four that walks the folder by itself, such as fd, du or
   tar, a script given as `python3 -c` or `node -e`, `pushd`, any other language, a script file whose
   name has no ending or ends in `.mts` or `.cts`, or a script that is handed the folder and never
-  names it.
+  names it. Nor does it see a shell command that a Python or JavaScript script runs in the folder
+  without naming it (by `cwd`, or after `os.chdir`), or one written as a list that hands a shell its
+  text (`["bash", "-c", "find ..."]`).
 - A path or pattern that comes from outside the script (its command line, a file) is taken for one
   session and nothing is said, and a script that walks every session and keeps one afterwards is met.
 - A script it cannot read goes ahead and is said to be unread.
