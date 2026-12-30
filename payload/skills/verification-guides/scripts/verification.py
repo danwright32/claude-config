@@ -20,7 +20,7 @@ the major version it knows and ignores keys it does not, so an additive change n
                           a person to read; a copy that differs is refused, never read (#5370)
   verification-rendered/1 <home>/kept/<id>/rendered.jsonl, one line per record `record render`
                           wrote, so the merge check can refuse a record edited after render (#1572)
-  verification-tally/1    <home>/merge-tally/<owner>/<name>.jsonl, the merge check's warn tally (#1529)
+  verification-tally/1    <home>/merge-tally/<owner>/<name>.jsonl, the merge check's tally, in warn and block mode (#1529)
   verification-screenshots/1  the `## Screenshots` block of a PR body, read by screenshots.py beside
                           this file, which owns that one format (#2516); its `screens`, `seeds` and
                           `screenshots` keys in areas.json are validated here with the rest
@@ -1530,9 +1530,6 @@ def load_drives(receipt_id, home=None):
     return calls
 
 
-# ---------------------------------------------------------------------------------------------
-# the warn tally (claude-config#1529)
-
 TALLY_SCHEMA = "verification-tally/1"
 TALLY_ASKED_SCHEMA = "verification-tally-asked/1"
 TALLY_UNSEEN = "unseen-merge"
@@ -1566,9 +1563,7 @@ def tally_file(slug, home=None):
     return os.path.join(tally_dir(home), owner, name + ".jsonl")
 
 
-def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None, need=None, rejudges=False):
-    """One judgment. `merged_at` is GitHub's time of the merge, given for a merge no hook saw: `at`
-    stays the time the line was written, so the lines are in the order every reader walks them."""
+def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None, need=None, rejudges=False, mode=None):
     path = tally_file(slug, home)
     entry = {"schema": TALLY_SCHEMA, "repo": slug, "pr": int(pr), "head_sha": head_sha,
              "at": utc_now(), "passed": bool(passed), "kinds": sorted(set(kinds))}
@@ -1578,9 +1573,10 @@ def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None, n
         entry["need"] = need
     if rejudges:
         entry["rejudges"] = True
+    if mode is not None:
+        entry["mode"] = mode
     line = json.dumps(entry) + "\n"
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    # One write to a file opened for append, so two merges judged at once never interleave a line.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
         os.write(fd, line.encode("ascii", "strict"))
@@ -1730,8 +1726,6 @@ def _judge(slug, home, now):
     if rate is not None and last["rate"] is not None:
         if abs(_points(rate) - _points(last["rate"])) >= TALLY_MOVE_POINTS:
             why = "moved"
-        # A held rate asks again only once something has been judged since the last ask: a
-        # repository switched to block adds nothing to its warn tally, and nor does a quiet one.
         elif (last["at"] is None or (last["at"] <= now - TALLY_HOLD_DAYS * 86400
                                      and any(t > last["at"] for t, _e in events))) \
                 and _held_since(events, now - TALLY_HOLD_DAYS * 86400):
@@ -1840,7 +1834,6 @@ def tally_unseen_next(slug, home=None, now=None):
 
 
 def tally_repos(home=None):
-    """Every repository that has a warn tally, as owner/name."""
     root = tally_dir(home)
     out = []
     for owner in sorted(os.listdir(root)) if os.path.isdir(root) else []:
@@ -1861,17 +1854,12 @@ def tally_progress(slug, home=None, now=None):
             "unseen": tally_unseen_state(slug, home, now)}
 
 
+def _switched_to_block(events):
+    judged_by_the_gate = [e for _t, e in events if e.get("merged_at") is None]
+    return bool(judged_by_the_gate) and judged_by_the_gate[-1].get("mode") == "block"
+
+
 def tally_due(home=None, mark=False, now=None):
-    """Every repository whose pass rate has moved, or held high, since Dan was last asked.
-
-    With `mark`, records each one as asked at its current rate and time, so the next question waits
-    for the rate to move again (or a whole week held after it) rather than repeating on every tool
-    call.
-
-    Each carries `unseen` (tally_unseen_state). A repository whose count of the merges no hook saw
-    is running is left out until it ends, at most TALLY_UNSEEN_RUN_S later, so the question is put
-    on a rate that holds them; one whose merges are uncounted is asked about with that said.
-    """
     now = time.time() if now is None else now
     due = []
     for slug in tally_repos(home):
@@ -1879,7 +1867,7 @@ def tally_due(home=None, mark=False, now=None):
             s, window, rate, last, why = _judge(slug, home, now)
         except VerificationError:
             continue
-        if why is None:
+        if why is None or _switched_to_block(s["events"]):
             continue
         unseen = tally_unseen_state(slug, home, now)
         if unseen["state"] == "counting":

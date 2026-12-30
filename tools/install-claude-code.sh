@@ -75,4 +75,14 @@ else
   fi
   say "installed Claude Code $version into $folder."
 fi
+if [ "$mode" = --newest ]; then
+  rm -f "$folder/released"
+  released="$("$NPM" view "$PACKAGE" time --json --offline 2>/dev/null | tr -d '[:space:]' \
+    | grep -oE "\"${version//./\\.}\":\"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z\"" | head -n 1 | cut -d'"' -f4)"
+  if [ -n "$released" ] && printf '%s %s\n' "$version" "$released" > "$folder/released"; then
+    say "$version was released at $released."
+  else
+    say "what npm already holds about $PACKAGE does not say when $version was released, or it could not be written to $folder/released, so its age is not known."
+  fi
+fi
 printf '%s\n' "$bin"
