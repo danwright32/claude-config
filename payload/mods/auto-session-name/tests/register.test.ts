@@ -2720,7 +2720,6 @@ const withPane = { plugins: [modKit, paneMod] }
 const opensPane = ($: T, how = '') => says($, `pane opens ${how}`)
 const closesPane = ($: T) => says($, 'pane closes')
 const drawsPane = ($: T, isFocused: boolean, surface = 'terminal') => draws($, 'Pane', { title: 'Question', isFocused }, { plugin: 'another-mod', requestId: 'question', surface })
-const drawsBand = ($: T, isFocused: boolean, surface = 'terminal') => draws($, 'AbovePrompt', { isFocused, isWorking: true, hasSurvey: false }, { surface, requestId: 'above-prompt' })
 const SECOND = 1_000
 const RECONNECT = '/remote-control'
 const edits = ($: T, w: World, inputText: string, more: Record<string, unknown> = {}) => {
@@ -3485,16 +3484,6 @@ for (const [what, takes] of [
     })
   }
 }
-
-test('nothing is typed while the band has the keyboard, and it is once the prompt has it again (#6015)', withKit, async ($, on) => {
-  const w = await isBusy($, on)
-  await drawsBand($, true)
-  await drawsBand($, false, 'mobile')
-  await untilStopped(w)
-  await drawsBand($, false)
-  await untilTyped(w)
-  expect(w.terminal.typed).toEqual(['empty'])
-})
 
 test('a pane that takes the keyboard after the last look stops the typing (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)

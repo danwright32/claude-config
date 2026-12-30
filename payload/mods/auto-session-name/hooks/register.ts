@@ -759,11 +759,6 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.surface === 'terminal') noteSite(e.requestId, 'isFocused' in e.props && e.props.isFocused === true)
-    return next(e)
-  })
-
   on('ui.open', async ($, e, next) => {
     if (!e.focus) return next(e)
     await untilTyped()
