@@ -22,6 +22,7 @@ which is not judged); 1 a surface asks without it, each named with its file and 
 has no mods folder to read, or a file in it could not be read, or a folder could not be listed, or a
 tool's name is put together from a constant whose text cannot be read, each named with its line.
 """
+import errno
 import os
 import re
 import stat
@@ -33,7 +34,8 @@ import ts_texts
 
 FULL_NAME = 'mcp__manual-steps__steps'
 UNTOLD = f'[{ts_texts.UNREAD}{ts_texts.RUNTIME}]'
-PARTLY_READ = re.compile(rf'(?:[\w-]|{UNTOLD})*{UNTOLD}(?:[\w-]|{UNTOLD})*')
+SPELT = rf'[\w\-{ts_texts.UNREAD}{ts_texts.RUNTIME}]'
+PARTLY_READ = re.compile(rf'(?<!{SPELT}){SPELT}*{UNTOLD}{SPELT}*')
 CALLED_A_TOOL = re.compile(r"""[`'"*]{0,3} tool\b""", re.I)
 
 ASK = re.compile(r"mcp__manual-steps__steps\b(?!_done)|\bthe (?:manual )?steps tool\b|\bmanual steps tool\b", re.I)
@@ -135,6 +137,15 @@ def unlistable(err):
     sys.exit(2)
 
 
+def is_folder(path):
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except OSError as err:
+        if err.errno in (errno.ENOENT, errno.ELOOP):
+            return False
+        unlistable(err)
+
+
 def mod_sources(mod_dir):
     hooks = os.path.join(mod_dir, 'hooks')
     for top, dirs, files in os.walk(hooks, onerror=unlistable):
@@ -159,12 +170,13 @@ def main():
     unjudged = []
     reader = ts_texts.Reader(read)
     try:
-        found = [(mod, os.stat(os.path.join(mods, mod)).st_mode) for mod in sorted(os.listdir(mods))]
+        found = sorted(os.listdir(mods))
     except OSError as err:
-        err.filename = mods
         unlistable(err)
-    for mod in (mod for mod, mode in found if stat.S_ISDIR(mode)):
+    for mod in found:
         mod_dir = os.path.join(mods, mod)
+        if not is_folder(mod_dir):
+            continue
         asks = []
         names = []
         code = []

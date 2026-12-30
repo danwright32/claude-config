@@ -12,10 +12,20 @@ UNREAD = "\0"
 RUNTIME = "\1"
 
 Piece = namedtuple("Piece", "text at source")
-Declared = namedtuple("Declared", "word at after block")
+Declared = namedtuple("Declared", "word at after scope")
 
 NAME = r"[A-Za-z_$][\w$]*"
-DECLARES = re.compile(rf"(?<![\w$.])(const|let|var|enum|function|class)\s+({NAME})")
+DECLARES = re.compile(rf"(?<![\w$.])(?<![\w$]as )(?:(const|let|var)(?=\s*[\[{{]|\s+[A-Za-z_$])|(enum|function|class)\s+({NAME}))")
+OPENS_OR_COMMA = re.compile(r"[,(\[{]")
+KEYED = re.compile(rf"\s*(?:{NAME})?\s*:")
+MODIFIER = re.compile(r"(?:public|private|protected|readonly|override)\s+(?=[A-Za-z_$])")
+LONE_PARAMETER = re.compile(rf"(?<![\w$.])({NAME})\s*=>")
+STARTS_PARAMETERS = re.compile(rf"\(\s*(?:\)|\.\.\.|[{{\[]|{NAME}\s*[?:,)])")
+ANGLE = re.compile(r"=>|[<>;]")
+LAST_WORD =re.compile(r"[\w$]+$")
+TAKES_A_BLOCK = {"if", "while", "for", "await", "switch", "with"}
+NO_NAME = ts.EXPRESSION_KEYWORDS | {"async", "default"}
+TYPE_WORDS = {"keyof", "typeof", "readonly", "unique", "infer", "asserts", "is", "extends", "new"}
 ASSIGNED = re.compile(r"\s*(?::[^=;]*)?=(?![=>])")
 IMPORTS = re.compile(r"""(?<![\w$.])import\s+(?!type\b)([^;'"]*?)\s*from\s*(['"])([^'"\n]+)\2""")
 EXPORTS_NAMES = re.compile(r"""(?<![\w$.])export\s*\{([^}]*)\}(?:\s*from\s*(['"])([^'"\n]+)\2)?""")
@@ -32,9 +42,9 @@ def value_of(pieces):
 def _names_in(clause):
     for part in clause.split(","):
         part = part.strip()
-        if part and not part.startswith("type "):
-            own, _, given = part.partition(" as ")
-            yield own.strip(), (given or own).strip()
+        if part and not re.match(r"type\s", part):
+            named = re.split(r"\s+as\s+", part)
+            yield named[0], named[-1]
 
 
 class Source:
@@ -42,12 +52,17 @@ class Source:
         self.reader = reader
         self.path = path
         self.text = text
-        self.scan = ts._Scan(text, ts.is_jsx(path))
+        self.scan = ts.Scan(text, ts.is_jsx(path))
         self.scan.code(0)
         self.kind = self.scan.kind
-        self.code = "".join(c if self.kind[i] == ts.CODE or c == "\n" else " " for i, c in enumerate(text))
+        self.code = "".join(c if self.kind[i] == ts.CODE else " " for i, c in enumerate(text))
+        self.uncommented = "".join(" " if self.kind[i] == ts.COMMENT else c for i, c in enumerate(text))
         self._read_blocks()
-        self._read_names()
+        self.declared = {}
+        self.constant_starts = set()
+        self._read_declarations()
+        self._read_parameters()
+        self._read_imports()
 
     def _read_blocks(self):
         self.brace_at, self.block_after, self.opened_by = [], [], {}
@@ -72,19 +87,181 @@ class Source:
         i = bisect.bisect_left(self.brace_at, at)
         return self.block_after[i - 1] if i else ()
 
-    def _read_names(self):
-        self.declared, self.imported, self.handed_on, self.all_from = {}, {}, {}, []
-        self.constant_starts = set()
+    def _parts(self, a, b):
+        i = a
+        while True:
+            m = OPENS_OR_COMMA.search(self.code, i, b)
+            if not m:
+                yield a, b
+                return
+            if m.group() == ",":
+                yield a, m.start()
+                a = i = m.end()
+            else:
+                i = min(self.closed_by.get(m.start(), b), b)
+
+    def _bound(self, a, b):
+        i = self.past_blank(a)
+        if self.code.startswith("...", i):
+            i = self.past_blank(i + 3)
+        m = MODIFIER.match(self.code, i, b)
+        while m:
+            i = m.end()
+            m = MODIFIER.match(self.code, i, b)
+        if i >= b:
+            return
+        if self.code[i] in "[{":
+            for p, q in self._parts(i + 1, self.closed_by.get(i, b + 1) - 1):
+                if self.code[i] == "{":
+                    p = self.past_blank(p)
+                    computed = self.closed_by.get(p, q) if self.code[p : p + 1] == "[" else p
+                    key = KEYED.match(self.code, computed, q)
+                    p = key.end() if key else p
+                yield from self._bound(p, q)
+            return
+        m = ts.IDENT.match(self.code, i, b)
+        if m:
+            yield i, m.group()
+
+    def _before(self, i):
+        i -= 1
+        while i >= 0 and (self.kind[i] == ts.COMMENT or (self.kind[i] == ts.CODE and self.text[i].isspace())):
+            i -= 1
+        return i
+
+    def _word_before(self, i):
+        b = self._before(i) + 1
+        m = LAST_WORD.search(self.code, max(0, b - 40), b)
+        return m.group() if m else ""
+
+    def _statement_end(self, i):
+        end = ts.statement_end(self.code, i, self.kind)
+        return len(self.code) if end is None else end
+
+    def _body_end(self, i):
+        i = self.past_blank(i)
+        if self.code[i : i + 1] == "{":
+            return self.closed_by.get(i, len(self.code))
+        return next(self._parts(i, self._statement_end(i)))[1]
+
+    def _declare(self, word, name, at, after, scope):
+        self.declared.setdefault(name, []).append(Declared(word, at, after, scope))
+
+    def _read_declarations(self):
         for m in DECLARES.finditer(self.code):
+            opened = self._before(m.start())
             blocks = self.blocks_at(m.start())
-            assigned = ASSIGNED.match(self.code, m.end())
-            after = assigned.end() if assigned and m.group(1) == "const" else None
-            self.declared.setdefault(m.group(2), []).append(Declared(m.group(1), m.start(), after, blocks[-1] if blocks else None))
-            if after is not None and not blocks:
-                self.constant_starts.add(self.past_blank(after))
-        for m in IMPORTS.finditer(self.text):
-            if self.kind[m.start()] != ts.CODE:
+            if self.code[opened : opened + 1] == "(" and self._word_before(opened) in ("for", "await"):
+                scope = (opened, self._body_end(self.closed_by.get(opened, len(self.code))))
+            else:
+                scope = (blocks[-1], self.closed_by.get(blocks[-1], len(self.code))) if blocks else None
+            if m.group(2):
+                self._declare(m.group(2), m.group(3), m.start(), None, scope)
+            else:
+                self._read_list(m.group(1), m.end(), scope)
+
+    def _read_list(self, word, a, scope):
+        end = self._statement_end(self.past_blank(a))
+        for n, (p, q) in enumerate(self._parts(a, end)):
+            p = self.past_blank(p)
+            if self.code[p : p + 1] in ("[", "{"):
+                for at, name in self._bound(p, q):
+                    self._declare(word, name, at, None, scope)
                 continue
+            m = ts.IDENT.match(self.code, p, q)
+            if not m:
+                continue
+            assigned = ASSIGNED.match(self.code, m.end(), end) if word == "const" else None
+            if n and word == "const" and not assigned:
+                continue
+            after = assigned.end() if assigned else None
+            self._declare(word, m.group(), p, after, scope)
+            if after is not None and scope is None:
+                self.constant_starts.add(self.past_blank(after))
+
+    def _read_parameters(self):
+        for a, end in self.closed_by.items():
+            body_end = self._function_end(a, end) if self.code[a] == "(" else None
+            if body_end is not None:
+                for p, q in self._parts(a + 1, end - 1):
+                    for at, name in self._bound(p, q):
+                        self._declare("parameter", name, at, None, (a, body_end))
+        for m in LONE_PARAMETER.finditer(self.code):
+            self._declare("parameter", m.group(1), m.start(), None, (m.start(), self._body_end(m.end())))
+
+    def _function_end(self, a, end):
+        after = self.past_blank(end)
+        if self.code.startswith("=>", after):
+            return self._body_end(after + 2)
+        before, word = self._before(a), self._word_before(a)
+        if word in TAKES_A_BLOCK or before < 0:
+            return None
+        mark = self.code[before]
+        is_named = bool(word) and word not in NO_NAME or mark in "]>*" or self.kind[before] == ts.STRING
+        if self.code[after : after + 1] == "{":
+            return self.closed_by.get(after, len(self.code)) if is_named else None
+        if self.code[after : after + 1] == ":" and mark != "?":
+            return self._typed_body_end(after + 1, is_named, not is_named or mark == ">")
+        return None
+
+    def _typed_body_end(self, i, is_method, is_arrow):
+        is_due, is_function_type = True, False
+        while True:
+            i = self.past_blank(i)
+            if i >= len(self.code):
+                return None
+            c = self.code[i]
+            if self.kind[i] == ts.STRING and is_due:
+                while i < len(self.code) and self.kind[i] == ts.STRING:
+                    i += 1
+                is_due = False
+            elif self.code.startswith("=>", i):
+                if not is_function_type:
+                    return self._body_end(i + 2) if is_arrow else None
+                i += 2
+                is_due, is_function_type = True, False
+            elif c == "{" and not is_due:
+                return self.closed_by.get(i, len(self.code)) if is_method else None
+            elif c == "[" or (c in "({" and is_due):
+                is_function_type = bool(STARTS_PARAMETERS.match(self.code, i))
+                i = self.closed_by.get(i, len(self.code))
+                is_due = False
+            elif c in "|&.":
+                i += 1
+                is_due, is_function_type = True, False
+            elif c == "<":
+                i = self._past_angles(i)
+            else:
+                m = ts.IDENT.match(self.code, i)
+                if not m or not (is_due or m.group() in ("is", "extends")):
+                    return None
+                i = m.end()
+                is_due, is_function_type = m.group() in TYPE_WORDS, False
+
+    def _past_angles(self, i):
+        depth = 0
+        for m in ANGLE.finditer(self.code, i):
+            if m.group() == ";":
+                break
+            depth += {"<": 1, ">": -1}.get(m.group(), 0)
+            if depth == 0:
+                return m.end()
+        return len(self.code)
+
+    def _in_code(self, pattern):
+        at = 0
+        while True:
+            m = pattern.search(self.uncommented, at)
+            if not m:
+                return
+            is_code = self.kind[m.start()] == ts.CODE
+            if is_code:
+                yield m
+            at = m.end() if is_code else m.start() + 1
+
+    def _read_imports(self):
+        self.imported, self.handed_on = {}, {}
+        for m in self._in_code(IMPORTS):
             clause, spec = m.group(1), m.group(3)
             braces = re.search(r"\{([^}]*)\}", clause)
             for own, given in _names_in(braces.group(1)) if braces else ():
@@ -95,11 +272,10 @@ class Source:
             default = re.match(NAME, clause)
             if default:
                 self.imported[default.group()] = (spec, "default")
-        for m in EXPORTS_NAMES.finditer(self.text):
-            if self.kind[m.start()] == ts.CODE:
-                for own, given in _names_in(m.group(1)):
-                    self.handed_on[given] = (m.group(3), own)
-        self.all_from = [m.group(2) for m in EXPORTS_ALL.finditer(self.text) if self.kind[m.start()] == ts.CODE]
+        for m in self._in_code(EXPORTS_NAMES):
+            for own, given in _names_in(m.group(1)):
+                self.handed_on[given] = (m.group(3), own)
+        self.all_from = [m.group(2) for m in self._in_code(EXPORTS_ALL)]
 
     def line_of(self, at):
         return self.text.count("\n", 0, at) + 1
@@ -109,24 +285,23 @@ class Source:
             i += 1
         return i
 
+    def declaration(self, name, at):
+        near = [d for d in self.declared.get(name, ()) if d.scope is None or (at is not None and d.scope[0] <= at < d.scope[1])]
+        return max(near, key=lambda d: -1 if d.scope is None else d.scope[0], default=None)
+
     def constant(self, name, at, seen):
-        blocks = self.blocks_at(at) if at is not None else ()
-        near = [d for d in self.declared.get(name, ()) if d.block is None or d.block in blocks]
-        if not near:
+        d = self.declaration(name, at)
+        if d is None:
             return None
-        d = max(near, key=lambda d: -1 if d.block is None else d.block)
-        untold = UNREAD if d.block is None else RUNTIME
-        if d.word == "enum":
-            return untold
+        untold = UNREAD if d.scope is None and d.word in ("const", "enum") else RUNTIME
         if d.after is None:
-            return RUNTIME
+            return untold
         key = (self.path, d.at)
         if key in self.reader.values:
             return self.reader.values[key]
         if key in seen:
             return untold
-        end = ts._statement_end(self.code, d.after, self.kind)
-        value = value_of(self.inside(d.after, len(self.text) if end is None else end, seen | {key}, is_list=True))
+        value = value_of(self.inside(d.after, self._statement_end(d.after), seen | {key}, is_list=True))
         value = value.replace(RUNTIME, untold)
         self.reader.values[key] = value
         return value
@@ -158,7 +333,8 @@ class Source:
         if value is not None:
             if not members:
                 return value
-            return UNREAD if any(d.block is None and (d.after is not None or d.word == "enum") for d in self.declared[name]) else RUNTIME
+            d = self.declaration(name, at)
+            return UNREAD if d.scope is None and d.word in ("const", "enum") else RUNTIME
         if name not in self.imported:
             return RUNTIME
         spec, own = self.imported[name]
@@ -171,7 +347,7 @@ class Source:
         for m in ts.JS_ESCAPE.finditer(self.text, a, b):
             if m.start() > i:
                 out.append(Piece(self.text[i : m.start()], i, None))
-            out.append(Piece(ts._js_text(f"'{m.group()}'"), m.start(), None))
+            out.append(Piece(ts.js_text(f"'{m.group()}'"), m.start(), None))
             i = m.end()
         if b > i:
             out.append(Piece(self.text[i:b], i, None))

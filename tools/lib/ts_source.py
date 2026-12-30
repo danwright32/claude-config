@@ -77,7 +77,7 @@ def is_jsx(path):
     return path.endswith((".tsx", ".jsx"))
 
 
-class _Scan:
+class Scan:
     def __init__(self, text, jsx):
         self.t = text
         self.n = len(text)
@@ -267,7 +267,7 @@ class _Scan:
 
 def kinds(text, jsx=False):
     """For each character of text, what it is: CODE, STRING, COMMENT, REGEX or TEXT (JSX text)."""
-    s = _Scan(text, jsx)
+    s = Scan(text, jsx)
     s.code(0)
     return s.kind
 
@@ -462,7 +462,7 @@ def function_span(code, name, kind):
         if arrow and c != "{" and (not c.isspace() or kind[i] in OPERANDS):
             # An expression body, read whole to the end of its statement, a bracketed one included
             # however it ends, the file's end among them (#739); a string is one too.
-            end = _statement_end(code, i, kind)
+            end = statement_end(code, i, kind)
             return None if end is None else (m.start(), end)
         if c == "<":
             angles += 1
@@ -494,7 +494,7 @@ def function_span(code, name, kind):
     return None
 
 
-def _statement_end(code, i, kind):
+def statement_end(code, i, kind):
     """In code, where the expression starting at i ends: at a ; outside its brackets, at a line break
     there unless the statement goes on past it, at a bracket closing one it stands inside, or at the
     end of the file. Each bracket in it is read whole, so a call spread over lines is one expression;
@@ -739,7 +739,7 @@ JS_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F
 JS_ESCAPED = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
 
 
-def _js_text(literal):
+def js_text(literal):
     """What a string literal with no ${} holds, its quotes off and its escapes undone."""
 
     def undo(m):
@@ -769,7 +769,7 @@ def _text_at(text, kind, a, b, consts):
                 return None
             j += 1
             literal = text[i:j]
-            parts.append(_js_text(literal))
+            parts.append(js_text(literal))
             i = j
         else:
             if kind[i] == CODE and not text[i].isspace():

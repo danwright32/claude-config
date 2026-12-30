@@ -263,7 +263,131 @@ else
 fi
 chmod 644 "$D/mods/asker/hooks/mod-kit/names.ts"
 
-# 7. A payload with no mods folder is a refusal, never a pass over nothing read.
+for remark in "// the card" "// the card's own word" "/* the word; kept */"; do
+  D="$(mk "remark-$((pass + fail))" "import {
+  $remark
+  WORD,
+} from './names.ts'
+const ask = () => \`Pin it with the \${WORD} tool.\`")"
+  beside "$D" hooks/names.ts "export const WORD = 'steps'"
+  judge "a constant imported in a list holding the comment $remark is seen" "$D" 1 'hooks/register.ts:5: asks'
+done
+
+D="$(mk remarkunread "import {
+  // the card's word; kept
+  WORD,
+} from './names.ts'
+const ask = () => \`Pin it with the \${WORD} tool.\`")"
+beside "$D" hooks/names.ts "export const WORD = pick()"
+judge "a constant that cannot be read, imported in a list holding a comment, ends the scan with 2" "$D" 2 'register.ts:5: what WORD holds cannot be told'
+
+D="$(mk remarkexport "import { WORD } from './names.ts'
+const ask = \`Pin it with the \${WORD} tool.\`")"
+beside "$D" hooks/names.ts "const OWN = 'steps'
+export {
+  // the card's word; kept
+  OWN as WORD,
+}"
+judge "a constant exported in a list holding a comment is seen" "$D" 1 'hooks/register.ts:2: asks'
+
+D="$(mk quotedimport "const sample = \`an import of
+the card\`
+import { WORD } from './names.ts'
+const ask = \`Pin it with the \${WORD} tool.\`")"
+beside "$D" hooks/names.ts "export const WORD = 'steps'"
+judge "an import after a text that holds the word import is read" "$D" 1 'hooks/register.ts:4: asks'
+
+D="$(mk listed "const MOD = 'asker', WORD = 'steps'
+const ask = () => \`Pin it with the \${WORD} tool.\`")"
+judge "the second constant of one declaration is seen" "$D" 1 'hooks/register.ts:2: asks'
+
+D="$(mk listedlong "const SEEN: Map<string, Kind> = new Map(),
+  LIST = [1, 2],
+  WORD: Extract<Kind, 'steps'> = 'steps'
+const ask = \`Pin it with the \${WORD} tool.\`")"
+judge "the last constant of a declaration over several lines is seen past the commas in its types and values" "$D" 1 'hooks/register.ts:4: asks'
+
+D="$(mk listedunread "const MOD = 'asker', WORD = pick()
+const ask = () => \`Pin it with the \${WORD} tool.\`")"
+judge "the second constant of one declaration, where it cannot be read, ends the scan with 2" "$D" 2 'register.ts:2: what WORD holds cannot be told'
+
+D="$(mk shadowed "const name = 'steps'
+const a = (name: string) => \`the \${name} tool\`
+const b = name => \`the \${name} tool\`
+const c = ({ name }: Kind): string => \`the \${name} tool\`
+const d = ([, name = 'x']: string[]) => \`the \${name} tool\`
+const e = ({ is: { of: name }, ...rest }: Kind) => \`the \${name} tool\`
+const f = (list: Map<string, Kind>, ...name: string[]) => \`the \${name} tool\`
+function g(name: string): string { return \`the \${name} tool\` }
+const h = { say(name: string): { text: string } { return { text: \`the \${name} tool\` } } }
+const i = async (name: string): Promise<() => string> => () => \`the \${name} tool\`
+const j = () => { try { run() } catch (name) { return \`the \${name} tool\` } }
+const k = () => { const { name } = pick(); return \`the \${name} tool\` }
+const l = () => { for (const name of list) say(\`the \${name} tool\`) }
+const m = (name: Kind) => \`the \${name.text} tool\`
+const n = (name: string) => \`first
+the \${name} tool\`")"
+judge "a parameter or an unpacked name is never read as the file's constant of the same name" "$D" 0 '0 surfaces ask' '!asks' '!cannot be told' \
+  register.ts:{2,3,4,5,6,7,8,9,10,11,12,13,14,16}:' names a tool by a value set only as the code runs'
+
+D="$(mk unshadowed "const name = 'steps'
+const a = list.map(name => name.id, \`the \${name} tool\`)
+const b = ok ? use(name) : other => \`the \${name} tool\`
+const c = () => { if (name) { return \`the \${name} tool\` } }
+const d = (name: string) => name
+const e = \`the \${name} tool\`
+for (const name of list) say(name)
+const f = \`the \${name} tool\`")"
+judge "the file's constant is still read where no parameter of its name is in reach" "$D" 1 register.ts:{2,3,4,6,8}:' asks' '!not judged'
+
+D="$(mk unpacked "const { WORD } = names
+const ask = () => \`Pin it with the \${WORD} tool.\`")"
+judge "a constant of the file unpacked from another value ends the scan with 2" "$D" 2 'register.ts:2: what WORD holds cannot be told'
+
+D="$(mk dangling "$ASK")"
+ln -s "$D/gone" "$D/mods/dangling"
+ln -s "$D/mods/loop" "$D/mods/loop"
+judge "a link under mods that leads nowhere is passed over, and the rest is judged" "$D" 1 'mods/asker/hooks/register.ts:1: asks' '!could not be listed'
+
+D="$(mk unentered "$ASK")"
+mkdir -p "$D/closed/inner"
+ln -s "$D/closed/inner" "$D/mods/linked"
+chmod 000 "$D/closed"
+if [ -e "$D/mods/linked" ]; then
+  echo "SUITE-PART-UNMEASURED a link into a folder that cannot be entered, because this user can enter it (as root can)"
+else
+  judge "a link under mods into a folder that cannot be entered exits 2, naming the link" "$D" 2 'mods/linked could not be listed (Permission denied)'
+fi
+chmod 755 "$D/closed"
+
+out="$(python3 -I -B - "$TOOL" 2>&1 <<'PY'
+import importlib.util
+import sys
+import time
+
+spec = importlib.util.spec_from_file_location("scan", sys.argv[1])
+scan = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scan)
+
+
+def cost(text):
+    took = []
+    for _ in range(5):
+        began = time.process_time()
+        for _ in range(20):
+            assert not list(scan.could_name_the_tool(text))
+        took.append(time.process_time() - began)
+    return min(took)
+
+
+words = "abcdefg " * 500
+print("ratio", round(cost("a" * len(words)) / cost(words), 1))
+PY
+)"; rc=$?
+ratio="${out#ratio }"
+[ "$rc" -eq 0 ] && [ "${ratio%.*}" -lt 25 ] 2>/dev/null && ok || bad "one long word costs about what the same length of short words does, never the square of it (rc $rc)" "$out"
+
+# 7.A payload with no mods folder is a refusal, never a pass over nothing read.
 out="$(python3 "$TOOL" "$TMP/nothing-here" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && ok || bad "a payload that is not there is refused with its own code (rc $rc)" "$out"
 

@@ -2517,7 +2517,7 @@ fi
 # Each mod scan depends on the shared source reader only through names it documents as public, never
 # a private _helper whose signature can move under it (#756: #739 changed _definition's while #744's
 # branch was open, and the resulting TypeError surfaced only after a rebase).
-priv="$(grep -n -E 'from ts_source import .*\b_[A-Za-z]|ts_source\._[A-Za-z]' "$ROOT"/tools/*.sh "$ROOT"/tools/*.py "$ROOT"/tests/*.sh 2>/dev/null | grep -v "^$ROOT/tests/test-mods-fixtures.sh:.*priv=")"
+priv="$(grep -n -E 'from ts_source import .*\b_[A-Za-z]|\bts(_source)?\._[A-Za-z]' "$ROOT"/tools/*.sh "$ROOT"/tools/*.py "$ROOT"/tools/lib/*.py "$ROOT"/tests/*.sh 2>/dev/null | grep -v "^$ROOT/tests/test-mods-fixtures.sh:.*priv=")"
 [ -z "$priv" ] && check "no scan imports a private helper of tools/lib/ts_source.py" ok \
   || check "no scan imports a private helper of tools/lib/ts_source.py" "$priv"
 fc="$(python3 -B - "$ROOT/tools/lib" <<'PY'
