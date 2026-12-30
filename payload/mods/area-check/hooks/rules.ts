@@ -894,6 +894,7 @@ export type Held = {
   shown: Match[]
   issues: { state: 'read' | 'truncated' } | { state: 'unread'; why: string }
   growth: (FileGrowth & { crosses: boolean }) | { unread: string }
+  growthHead?: string
   /** A Bash command whose file cannot be named (#2142): `rel` is its word, `key` the command's claim. */
   unread?: { why: string; key: string }
   // The branch and merge base the edit was held on (#1510), kept in its version 3 decision; absent in entries held before them.
@@ -999,7 +1000,8 @@ const growthLine = (h: Held): string | undefined => {
   if ('unread' in g) return `Its growth could not be read (${g.unread}).`
   const size = g.size === null ? '' : `, about ${g.size} lines now`
   const fixes = g.fixes ? `, ${g.fixes} commit titles saying fix` : ''
-  return `Rough: ${g.net >= 0 ? 'grew' : 'shrank'} ${Math.abs(g.net)} lines net in ${GROWTH_DAYS} days${size}${fixes}.`
+  const older = h.growthHead ? ` (read at commit ${h.growthHead.slice(0, 9)}, not the newest)` : ''
+  return `Rough: ${g.net >= 0 ? 'grew' : 'shrank'} ${Math.abs(g.net)} lines net in ${GROWTH_DAYS} days${size}${fixes}${older}.`
 }
 
 /**

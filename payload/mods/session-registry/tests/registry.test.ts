@@ -64,6 +64,7 @@ type WorldOpts = {
   cwd?: () => string
   // A read of a file that is there and fails, by path, for as long as the path is named here.
   readFails?: Record<string, string>
+  ps?: Record<number, string> | { deny: string } | { exitCode: number; stdout: string } | { hangs: (limitMs: number) => Promise<void> }
 }
 const world = (on: On, opts: WorldOpts = {}) => {
   const files: Record<string, string> = { ...(opts.files ?? {}) }
@@ -75,6 +76,7 @@ const world = (on: On, opts: WorldOpts = {}) => {
   const writes: string[] = []
   const reads: string[] = []
   const finds: string[] = []
+  const asksOfPs: string[][] = []
   // Each command run and the timeout it was given, so a bound can be asserted (#802).
   const bounds: [string, number | undefined][] = []
   mock.env(on, { HOME: `${'/Users'}/x` })
@@ -217,6 +219,20 @@ const world = (on: On, opts: WorldOpts = {}) => {
       return missing ? { value: { exitCode: 1, stdout: '', stderr: missing, isStdoutTruncated: false, isStderrTruncated: false } } : ok()
     }
     if (cmd === 'git') return ok('/repo\n')
+    if (e.argv.includes('/bin/ps')) {
+      asksOfPs.push(e.argv as string[])
+      const ps = opts.ps ?? {}
+      if ('hangs' in ps) {
+        const limit = (e.init as { timeoutMs: number }).timeoutMs
+        await ps.hangs(limit)
+        return { deny: `ps did not answer within ${limit / 1000} seconds` } as never
+      }
+      if ('deny' in ps) return { deny: ps.deny } as never
+      if ('exitCode' in ps) return { value: { ...ps, stderr: 'ps: it failed', isStdoutTruncated: false, isStderrTruncated: false } } as never
+      const started: Record<number, string> = { 1: 'Wed Dec 31 00:00:00 1969', ...ps }
+      const wanted = String(e.argv[e.argv.length - 1]).split(',').map(Number)
+      return ok(wanted.filter(pid => pid in started).map(pid => `${String(pid).padStart(5)} ${started[pid]}    \n`).join(''))
+    }
     if (cmd === 'find' && a) {
       finds.push(rest[rest.indexOf('-name') + 1] as string)
       const ff = opts.findFails
@@ -247,7 +263,7 @@ const world = (on: On, opts: WorldOpts = {}) => {
   // A file written by someone other than the registry (its owner in another session, or the test).
   const touch = put
   const failList = (p: string, ...whys: string[]) => void (listFailures[p] = [...(listFailures[p] ?? []), ...whys])
-  return { files, writes, reads, finds, lists, exists, logs, removed, bounds, clock, own, touch, hang: (p: string) => void (hangs = p), vanish: (p: string) => void (vanishing = p), unhang: () => unhang(), hangReached, hold, gateReached, release: () => gate.release(), failList, holdList, hangList: (p: string) => void (listHangs = p), unhangList: () => unhangList(), listHangReached }
+  return { files, writes, reads, finds, asksOfPs, lists, exists, logs, removed, bounds, clock, own, touch, hang: (p: string) => void (hangs = p), vanish: (p: string) => void (vanishing = p), unhang: () => unhang(), hangReached, hold, gateReached, release: () => gate.release(), failList, holdList, hangList: (p: string) => void (listHangs = p), unhangList: () => unhangList(), listHangReached }
 }
 
 const start = ($: { session: { start: (e: never) => Promise<unknown> } }) =>
@@ -376,7 +392,6 @@ test("a reload of the mod keeps this session's record: its start, its edits and 
   expect(own.closedAt).toBeNull()
 })
 
-// Quiet ten minutes, past the five that count as closed, but too recent for the cleanup to archive.
 const QUIET_RECORD = JSON.stringify({ v: 1, sessionId: 's1', cwd: '/repo/app', repoRoot: '/repo', startedAt: 80 * MIN, lastSeen: 90 * MIN, closedAt: null, transcriptPath: null, edits: ['/repo/old.ts'], extra: {} })
 for (const [what, text] of [
   ['a damaged record', '{ not a record'],
@@ -1306,8 +1321,6 @@ test("a mod whose start failed goes on with this session's record at the next ca
   expect(ids(l.open)).toEqual(['s1'])
   await call($, 'edit /repo/b.ts')
   expect(w.own()).toMatchObject({ startedAt: 10 * MIN, edits: ['/repo/a.ts', '/repo/b.ts'] })
-  // The beat the failed start never began: one write a minute, and the record still open past the
-  // five minutes a record nobody stamps is counted closed after.
   const before = w.writes.length
   await w.clock.advance(MIN + 1)
   expect(w.writes.length - before).toBe(1)
@@ -1559,4 +1572,298 @@ test('a second listing that never answers is ended 8 seconds after the first was
   await w.clock.advance(5_001)
   second.release()
   expect(await pending).toBe(SECOND_TIMED_OUT)
+})
+
+const PROCESSES = `${'/Users'}/x/.claude/sessions`
+const BEGAN = 'Thu Jan  1 00:10:00 1970'
+const BEGAN_AGAIN = 'Thu Jan  1 01:39:00 1970'
+const processOf = (sessionId: string, over: Record<string, unknown> = {}) => JSON.stringify({ sessionId, procStart: 'Thu Jan 1 00:10:00 1970', kind: 'interactive', ...over })
+const looksOf = (w: { lists: string[] }) => w.lists.filter(p => p === PROCESSES).length
+const quietRecords = {
+  [`${DIR}/brief.json`]: recOf('brief', { lastSeen: NOW - 30 * MIN }),
+  [`${DIR}/long.json`]: recOf('long', { lastSeen: NOW - 2 * HOUR }),
+  [`${DIR}/week.json`]: recOf('week', { lastSeen: NOW - 8 * DAY }),
+}
+const quietProcesses = { [`${PROCESSES}/41.json`]: processOf('brief'), [`${PROCESSES}/42.json`]: processOf('long'), [`${PROCESSES}/43.json`]: processOf('week') }
+const whereIs = (w: { files: Record<string, string> }, id: string) =>
+  `${DIR}/${id}.json` in w.files ? 'sessions' : Object.keys(w.files).some(p => p.startsWith(`${ARCH}/`) && p.endsWith(`/${id}.json`)) ? 'archive' : 'nowhere'
+
+test('just after the Mac wakes, a session still running is listed open and its record is not archived, however long it slept (#5990)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { ...quietRecords, ...quietProcesses }, ps: { 41: BEGAN, 42: BEGAN, 43: BEGAN } })
+  await start($)
+  expect(['brief', 'long', 'week'].map(id => whereIs(w, id))).toEqual(['sessions', 'sessions', 'sessions'])
+  const l = await listed($)
+  expect(ids(l.open)).toEqual(['brief', 'long', 's1', 'week'])
+  expect(ids(l.closed)).toEqual([])
+  expect(l.unreadable).toEqual([])
+})
+
+test('a session found open by its running process has its transcript looked up like any other open one (#5990)', withConsumer, async ($, on) => {
+  const transcript = `${'/Users'}/x/.claude/projects/-repo/brief.jsonl`
+  world(on, { files: { ...quietRecords, ...quietProcesses, [transcript]: '{}' }, ps: { 41: BEGAN } })
+  const brief = (await listed($)).open.find(r => r.sessionId === 'brief') as unknown as { transcriptPath: string | null } | undefined
+  expect(brief?.transcriptPath).toBe(transcript)
+})
+
+for (const [what, files, ps] of [
+  ['no process record', {}, {}],
+  ['a process record whose process is gone', quietProcesses, {}],
+  ['a process number now used by another program', quietProcesses, { 41: BEGAN_AGAIN, 42: BEGAN_AGAIN, 43: BEGAN_AGAIN }],
+  ['a damaged process record whose process is gone', { [`${PROCESSES}/41.json`]: '{ half', [`${PROCESSES}/42.json`]: '{ half' }, {}],
+] as const) {
+  test(`a quiet session with ${what} is closed, and archived once an hour has passed, as before (#5990)`, withConsumer, async ($, on) => {
+    const w = world(on, { files: { ...quietRecords, ...files }, ps })
+    await start($)
+    expect(whereIs(w, 'brief')).toBe('sessions')
+    expect(whereIs(w, 'long')).toBe('archive')
+    expect(whereIs(w, 'week')).toBe('nowhere')
+    const l = await listed($)
+    expect(ids(l.open)).toEqual(['s1'])
+    expect(ids(l.closed)).toEqual(['brief'])
+    expect(w.logs.filter(t => t.includes('process'))).toEqual([])
+  })
+}
+
+test('a session that closed cleanly stays closed and is archived though its process still runs (#5990)', withConsumer, async ($, on) => {
+  const w = world(on, {
+    files: {
+      [`${DIR}/brief.json`]: recOf('brief', { lastSeen: NOW - 30 * MIN, closedAt: NOW - 30 * MIN }),
+      [`${DIR}/long.json`]: recOf('long', { lastSeen: NOW - 2 * HOUR, closedAt: NOW - 2 * HOUR }),
+      ...quietProcesses,
+    },
+    ps: { 41: BEGAN, 42: BEGAN },
+  })
+  await start($)
+  expect(whereIs(w, 'long')).toBe('archive')
+  const l = await listed($)
+  expect(ids(l.open)).toEqual(['s1'])
+  expect(ids(l.closed)).toEqual(['brief'])
+})
+
+const running = { 41: BEGAN, 42: BEGAN, 43: BEGAN }
+const TOLD = 'session-registry: which quiet sessions are still running could not be told'
+for (const [what, over, why] of [
+  ['a running process whose record is damaged', { files: { ...quietProcesses, [`${PROCESSES}/42.json`]: '{ half' }, ps: running }, '42.json names no session'],
+  ['a running process whose record holds no session id', { files: { ...quietProcesses, [`${PROCESSES}/42.json`]: '{"procStart":"Thu Jan 1 00:10:00 1970"}' }, ps: running }, '42.json names no session'],
+  ['a running process whose record cannot be read', { files: quietProcesses, ps: running, readFails: { [`${PROCESSES}/42.json`]: 'EIO: the disk did not answer' } }, '42.json could not be read'],
+  ['a ps that fails', { files: quietProcesses, ps: { exitCode: 1, stdout: '' } }, 'ps did not say which processes run'],
+  ['a ps that is refused', { files: quietProcesses, ps: { deny: 'ps did not answer within 5 seconds' } }, 'ps did not say which processes run'],
+  ['a ps that answers without the one process that always runs', { files: quietProcesses, ps: { exitCode: 0, stdout: '' } }, 'ps did not say which processes run'],
+] as const) {
+  test(`with ${what}, no quiet session is archived or called closed, and the debug log says why once (#5990)`, withConsumer, async ($, on) => {
+    const { files, ...rest } = over
+    const w = world(on, { files: { ...quietRecords, ...files }, ...rest } as WorldOpts)
+    await start($)
+    expect(['brief', 'long', 'week'].map(id => whereIs(w, id))).toEqual(['sessions', 'sessions', 'sessions'])
+    expect(ids((await listed($)).open)).toEqual(['brief', 'long', 's1', 'week'])
+    const told = w.logs.filter(t => t.startsWith(TOLD))
+    expect(told.length).toBe(1)
+    expect(told[0]).toContain(why)
+  })
+}
+
+test("with the folder of Claude Code's process records unreadable, no quiet session is archived or called closed, and one that closed cleanly still is (#5990)", withConsumer, async ($, on) => {
+  const w = world(on, { files: { ...quietRecords, [`${DIR}/shut.json`]: recOf('shut', { closedAt: NOW - 2 * HOUR, lastSeen: NOW - 2 * HOUR }) } })
+  w.failList(PROCESSES, 'ENOENT: no such folder', 'ENOENT: no such folder')
+  await start($)
+  expect(['brief', 'long', 'week', 'shut'].map(id => whereIs(w, id))).toEqual(['sessions', 'sessions', 'sessions', 'archive'])
+  expect(ids((await listed($)).open)).toEqual(['brief', 'long', 's1', 'week'])
+  expect(w.logs.filter(t => t.startsWith(TOLD) && t.includes(`${PROCESSES} could not be listed`)).length).toBe(1)
+  expect(w.asksOfPs).toEqual([])
+})
+
+for (const [what, over, ps] of [
+  ['its record names no start', { procStart: undefined }, running],
+  ['its record names a start in no form known', { procStart: 1767000000 }, running],
+  ['ps gives a start in no form known', {}, { 41: 'jeu. 1 janv. 00:10:00 1970', 42: 'jeu. 1 janv. 00:10:00 1970' }],
+] as const) {
+  test(`a session whose process runs is open and not archived where ${what} (#5990)`, withConsumer, async ($, on) => {
+    const w = world(on, { files: { ...quietRecords, [`${PROCESSES}/41.json`]: processOf('brief', over), [`${PROCESSES}/42.json`]: processOf('long', over) }, ps })
+    await start($)
+    expect(whereIs(w, 'long')).toBe('sessions')
+    expect(ids((await listed($)).open)).toEqual(['brief', 'long', 's1'])
+  })
+}
+
+test('a process that ended between the listing and the read of its record leaves nothing in doubt (#5990)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { ...quietRecords, [`${PROCESSES}/42.json`]: processOf('long') }, ps: running })
+  w.vanish(`${PROCESSES}/42.json`)
+  await start($)
+  expect(whereIs(w, 'long')).toBe('archive')
+  expect(w.logs.filter(t => t.startsWith(TOLD))).toEqual([])
+})
+
+test('a look at the running processes that never answers holds a start no longer than its own limit, and archives no quiet session (#5990)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { ...quietRecords, ...quietProcesses }, ps: running })
+  w.hangList(PROCESSES)
+  const starting = start($)
+  await w.listHangReached
+  await w.clock.advance(5_001)
+  await starting
+  w.unhangList()
+  expect(whereIs(w, 'long')).toBe('sessions')
+  expect(w.logs.filter(t => t.startsWith(TOLD) && t.includes('no answer within 5 seconds')).length).toBe(1)
+})
+
+test('a ps that never answers is cut off before the look is, so the debug log says it was ps, also where the listing before it was slow (#5990)', withConsumer, async ($, on) => {
+  let reached = (_limitMs: number) => undefined as void
+  const limitOfPs = new Promise<number>(resolve => (reached = resolve))
+  let cutOff = () => undefined as void
+  const isCutOff = new Promise<void>(resolve => (cutOff = resolve))
+  const hangs = (limitMs: number) => {
+    reached(limitMs)
+    return isCutOff
+  }
+  const w = world(on, { files: { ...quietRecords, ...quietProcesses }, ps: { hangs } })
+  const listing = w.holdList(PROCESSES)
+  const starting = start($)
+  await listing.reached
+  await w.clock.advance(900)
+  listing.release()
+  await w.clock.advance(await limitOfPs)
+  cutOff()
+  await starting
+  expect(whereIs(w, 'long')).toBe('sessions')
+  expect(w.logs.filter(t => t.startsWith(TOLD)).map(t => t.includes('ps did not say which processes run'))).toEqual([true])
+})
+
+const OWN_UNLOADED = { [`${DIR}/s1.json`]: QUIET_RECORD, [`${DIR}/slow.json`]: recOf('slow', { lastSeen: NOW - MIN }), [`${PROCESSES}/41.json`]: processOf('s1') }
+
+test("a list from a mod loaded afresh has one 8 seconds for the look at its own quiet record and for its reads, so it refuses in its own words before Claude Code's 10 (#5990)", withConsumer, async ($, on) => {
+  const w = world(on, { files: OWN_UNLOADED, ps: running })
+  w.hangList(PROCESSES)
+  w.hang(`${DIR}/slow.json`)
+  const pending = call($, 'list')
+  await w.listHangReached
+  await w.clock.advance(5_001)
+  await w.hangReached
+  await w.clock.advance(3_000)
+  w.unhang()
+  expect(await pending).toMatch(/^list failed: session-registry read \d of 2 session records within 8 seconds/)
+  w.unhangList()
+})
+
+test('a list from a mod loaded afresh whose look and reads end inside the one 8 seconds still answers (#5990)', withConsumer, async ($, on) => {
+  const w = world(on, { files: OWN_UNLOADED, ps: running })
+  w.hangList(PROCESSES)
+  w.hang(`${DIR}/slow.json`)
+  const pending = call($, 'list')
+  await w.listHangReached
+  await w.clock.advance(5_001)
+  await w.hangReached
+  await w.clock.advance(2_900)
+  w.unhang()
+  expect(ids((JSON.parse(await pending) as Listed).open)).toEqual(['s1', 'slow'])
+  w.unhangList()
+})
+
+test('a list from a mod loaded afresh that cannot read its own record in 8 seconds says that is what it was waiting for (#5990)', withConsumer, async ($, on) => {
+  const w = world(on, { files: OWN_UNLOADED, ps: running })
+  w.hang(`${DIR}/s1.json`)
+  const pending = call($, 'list')
+  await w.hangReached
+  await w.clock.advance(8_001)
+  w.unhang()
+  expect(await pending).toBe("list failed: session-registry could not go on with this session's own record within 8 seconds, so it gives no list")
+})
+
+test('a list cut off while it asks which quiet sessions still run says that is what it was waiting for (#5990)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { [`${DIR}/brief.json`]: quietRecords[`${DIR}/brief.json`] as string, ...quietProcesses }, ps: running })
+  w.hang(`${DIR}/brief.json`)
+  w.hangList(PROCESSES)
+  const pending = call($, 'list')
+  await w.hangReached
+  await w.clock.advance(4_000)
+  w.unhang()
+  await w.listHangReached
+  await w.clock.advance(4_001)
+  expect(await pending).toBe('list failed: session-registry read all 1 session records but could not tell which quiet sessions are still running within 8 seconds')
+  w.unhangList()
+})
+
+test('no look at the running processes is made while every open record was stamped within five minutes (#5990)', withConsumer, async ($, on) => {
+  const files: Record<string, string> = { ...quietProcesses }
+  for (let i = 0; i < 40; i++) files[`${DIR}/o${i}.json`] = recOf(`o${i}`, { lastSeen: NOW - 4 * MIN })
+  for (let i = 0; i < 40; i++) files[`${DIR}/c${i}.json`] = recOf(`c${i}`, { closedAt: NOW - 2 * HOUR, lastSeen: NOW - 2 * HOUR })
+  const w = world(on, { files, ps: running })
+  await start($)
+  await listed($)
+  expect(looksOf(w)).toBe(0)
+  expect(w.asksOfPs).toEqual([])
+})
+
+test('one ps answers for every quiet session at once, a list within the minute asks nothing again, and the beat never asks (#5990)', withConsumer, async ($, on) => {
+  const files: Record<string, string> = {}
+  const ps: Record<number, string> = {}
+  for (let i = 0; i < 40; i++) {
+    files[`${DIR}/q${i}.json`] = recOf(`q${i}`, { lastSeen: NOW - 2 * HOUR })
+    files[`${PROCESSES}/${100 + i}.json`] = processOf(`q${i}`)
+    ps[100 + i] = BEGAN
+  }
+  const w = world(on, { files, ps })
+  await start($)
+  for (let i = 0; i < 5; i++) expect((await listed($)).open.length).toBe(41)
+  expect(looksOf(w)).toBe(1)
+  expect(w.asksOfPs).toEqual([['/usr/bin/env', 'LC_ALL=C', 'TZ=UTC0', '/bin/ps', '-o', 'pid=,lstart=', '-p', ['1', ...Object.keys(ps)].join(',')]])
+  await w.clock.advance(3 * MIN)
+  expect(looksOf(w)).toBe(1)
+  await listed($)
+  expect(looksOf(w)).toBe(2)
+})
+
+const sleeper: { name: string; register: Register } = {
+  name: 'sleeper',
+  register: on => {
+    let sleptFor = 0
+    on('command.run', { command: 'sleep-two-hours' }, async ($, e, next) => {
+      sleptFor += 2 * 60 * 60_000
+      return next(e)
+    })
+    on('clock.now',async ($, e, next) => ({ value: ((await next(e)) as unknown as { value: number }).value + sleptFor }) as never)
+  },
+}
+test("a start fired again just after the Mac wakes goes on with this session's own record, which the module still holds (#5990)", { plugins: [secDefault, consumer, sleeper] }, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await call($, 'edit /repo/a.ts')
+  await call($, 'extra job-1')
+  await run($, 'sleep-two-hours')
+  await start($)
+  expect(w.own()).toMatchObject({ startedAt: 100 * MIN, lastSeen: 100 * MIN + 2 * HOUR, edits: ['/repo/a.ts'], extra: { jobs: ['job-1'] }, closedAt: null })
+})
+
+const OWN_QUIET = { [`${DIR}/s1.json`]: QUIET_RECORD }
+test("a mod loaded afresh just after the Mac wakes goes on with this session's own quiet record, whose process has run since before its last stamp (#5990)", withConsumer, async ($, on) => {
+  const w = world(on, { files: { ...OWN_QUIET, [`${PROCESSES}/41.json`]: processOf('s1') }, ps: running })
+  await start($)
+  expect(w.own()).toMatchObject({ startedAt: 80 * MIN, lastSeen: 100 * MIN, edits: ['/repo/old.ts'] })
+})
+
+test('a session resumed after a crash, whose process began after the last stamp, still starts a record of its own (#5990, #1703)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { ...OWN_QUIET, [`${PROCESSES}/41.json`]: processOf('s1', { procStart: BEGAN_AGAIN }) }, ps: { 41: BEGAN_AGAIN } })
+  await start($)
+  expect(w.own()).toMatchObject({ startedAt: 100 * MIN, edits: [] })
+})
+
+test('a session resumed over an hour after a crash has the crashed record archived before its own is made, never written over (#5990)', withConsumer, async ($, on) => {
+  const crashed = recOf('s1', { lastSeen: NOW - 2 * HOUR, edits: ['/repo/old.ts'] })
+  const w = world(on, { files: { [`${DIR}/s1.json`]: crashed, [`${PROCESSES}/41.json`]: processOf('s1', { procStart: BEGAN_AGAIN }) }, ps: { 41: BEGAN_AGAIN } })
+  await start($)
+  expect(w.files[`${ARCH}/1969-12-31/s1.json`]).toBe(crashed)
+  expect(w.own()).toMatchObject({ startedAt: 100 * MIN, edits: [] })
+})
+
+test("a call to a mod whose start failed just after the Mac wakes goes on with this session's own quiet record (#5990, #4476)", withConsumer, async ($, on) => {
+  let id = noId
+  const w = world(on, { files: { ...OWN_QUIET, [`${PROCESSES}/41.json`]: processOf('s1') }, id: () => id(), ps: running })
+  await tried($)
+  id = () => 's1'
+  await call($, 'edit /repo/b.ts')
+  expect(w.own()).toMatchObject({ startedAt: 80 * MIN, edits: ['/repo/old.ts', '/repo/b.ts'] })
+})
+
+test("this session's own quiet record is not written over while what is running cannot be read (#5990)", withConsumer, async ($, on) => {
+  const w = world(on, { files: { ...OWN_QUIET, [`${PROCESSES}/41.json`]: '{ half' }, ps: running })
+  await start($)
+  expect(w.own()).toMatchObject({ startedAt: 80 * MIN, edits: ['/repo/old.ts'] })
 })

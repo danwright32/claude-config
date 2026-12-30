@@ -606,6 +606,12 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    chose, the guard says that pick stands: claim the offer and build that version. Where it
    holds the other version, the guard records no pick: tell him both answers, and build nothing
    on either until he says which one stands.
+   The question says how far the job got: merged, committed but not merged, started, or that the
+   guard could not tell. Started covers three cases: some work is not committed yet, the job merged
+   and a file was changed on its branch afterwards, or an agent took the job and its branch holds
+   nothing yet. That last one is never asked as a job nothing was built for. For a started job, the
+   answer that stops there is "Stop at what you asked for" where a bigger version was offered and
+   "Leave it as asked" where none was.
 5. Under his standing answer for versions (2026-12-22) the question of a job that was built is
    not asked where the answer you recommend stands for a version the offer tool would have taken
    for him: stopping at what was built stands for the version he asked for, and building the
@@ -617,7 +623,7 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    go: an alert whose messages go only to our own Slack is taken like any other job, and a job
    of any kind that sends a message anywhere else is his. He is asked too where the offer was
    sent again in place of an earlier offer's pick, where that line is missing or cannot be read, where nothing was built
-   or the guard could not tell, where you recommend looking for a bigger version of a job that
+   or the guard could not tell whether it was built or merged, where you recommend looking for a bigger version of a job that
    had none, where he typed at the question or was asked it by itself and left it unanswered,
    where it is a row of the batch the guard still keeps or last ended (he may have been shown
    it there and left it unanswered, or it still waits its turn in a batch he ticks himself),

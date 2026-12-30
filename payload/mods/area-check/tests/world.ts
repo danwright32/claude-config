@@ -7,6 +7,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { DEADLINE_MS, DECIDE_TOOL } from '../hooks/rules.ts'
 import { READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/prline.ts'
+import { KEEP_SCRIPT, KEPT_NONE, LOOK_SCRIPT } from '../hooks/kept.ts'
 
 // The world the area check's tests run in, shared by every test file: mod-kit, the session
 // registry and scope modes standing in, and the commands the mod runs answered here.
@@ -91,6 +92,7 @@ export const NAMED_TEXTS = 'tools/check-mods.sh tools/lib/pinned-compiler.sh pay
 // program it runs. tests/test-area-check-shared-parts-read-only.sh holds the code's own list to it.
 export const SCAN_TEXTS = 'tools/check-mod-shared-parts.sh tools/lib/ts_source.py'
 export const TRACKED = ['src/big.ts', 'src/lib/slack.ts', 'src/pay/stripe.ts', 'docs/x.md', 'README.md'].join('\n')
+export const ENGINE_KEEPS = 4_194_304
 export type Issue = { number: number; title: string; body: string; labels: { name: string }[] }
 export const ISSUES: Issue[] = [
   { number: 41, title: 'Split the slack client', body: 'src/lib/slack.ts:10-80 does three jobs', labels: [{ name: 'tech-debt' }, { name: 'priority-p2' }] },
@@ -138,6 +140,12 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     logMs?: number
     logsRunning: number
     logsPeak: number
+    kept: Record<string, string>
+    keepFails?: string
+    lookFails?: string
+    lookMs?: number
+    unrelated: string[]
+    isShallow?: boolean
     logLimits: (number | undefined)[]
     // mod-kit's shell reader failing (#2142), and the default branch's 90 days in place of NUMSTAT.
     writesThrows?: boolean
@@ -213,6 +221,8 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     sha: SHA,
     logsRunning: 0,
     logsPeak: 0,
+    kept: {},
+    unrelated: [],
     logLimits: [],
     goal: init.goal ?? null,
   }
@@ -302,7 +312,12 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     const stdin = e.init?.stdin ?? ''
     const env = e.init?.env
     const timeoutMs = e.init?.timeoutMs
-    const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
+    const answer = (r: Run) => {
+      const bytes = r.stdout.length * 3 > ENGINE_KEEPS ? new TextEncoder().encode(r.stdout) : undefined
+      const cut = bytes !== undefined && bytes.length > ENGINE_KEEPS
+      const stdout = cut ? new TextDecoder().decode(bytes.slice(0, ENGINE_KEEPS)) : r.stdout
+      return { value: { ...r, stdout, isStdoutTruncated: cut, isStderrTruncated: false } } as never
+    }
     const line = argv.join(' ')
     if (argv[0] === '__modkit') {
       const input = JSON.parse(argv[2] as string)
@@ -404,6 +419,22 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
       }
       return answer(ok(''))
     }
+    if (argv[0] === '/bin/sh' && argv[2] === LOOK_SCRIPT) {
+      if (ctl.lookMs !== undefined) {
+        const ms = Math.min(ctl.lookMs, timeoutMs ?? Infinity)
+        await clock.sleep(ms)
+        if (ms < ctl.lookMs) return { deny: `sh was still running after ${ms} ms` } as never
+      }
+      if (ctl.lookFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.lookFails })
+      const text = ctl.kept[argv[4] as string]
+      return answer(text === undefined ? { exitCode: KEPT_NONE, stdout: '', stderr: '' } : ok(text))
+    }
+    if (argv[0] === '/bin/sh' && argv[2] === KEEP_SCRIPT) {
+      if (ctl.keepFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.keepFails })
+      if (new TextEncoder().encode(stdin).length !== Number(argv[6])) return answer({ exitCode: 1, stdout: '', stderr: 'the bytes that arrived are not the bytes it was told of' })
+      ctl.kept[`${argv[4]}/${argv[5]}`] = stdin
+      return answer(ok(''))
+    }
     if (argv[0] === '/bin/sh') {
       if (ctl.logFails && argv[argv.length - 1] === log) return answer({ exitCode: 1, stdout: '', stderr: 'No space left on device' })
       const file = argv[argv.length - 1] as string
@@ -420,7 +451,10 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
         const base = ctl.bases[argv[4] as string]
         return answer(base ? ok(`${base}\n`) : { exitCode: 128, stdout: '', stderr: `fatal: Not a valid object name ${argv[4]}` })
       }
-      if (sub === 'log origin/main --since=90.days --numstat -M --format=%x1e%s' && ctl.logMs !== undefined) {
+      if (argv[3] === 'merge-base' && argv[4] === '--is-ancestor') return answer({ exitCode: ctl.unrelated.includes(argv[5] as string) ? 1 : 0, stdout: '', stderr: '' })
+      if (sub === 'rev-parse --is-shallow-repository') return answer(ok(`${ctl.isShallow ?? false}\n`))
+      const isGrowthLog = GROWTH_LOG.test(sub)
+      if (isGrowthLog && ctl.logMs !== undefined) {
         const answered = ctl.numstat ?? NUMSTAT
         ctl.logLimits.push(timeoutMs)
         ctl.logsRunning += 1
@@ -436,15 +470,15 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
           ctl.logsRunning -= 1
         }
       }
-      if (sub === 'log origin/main --since=90.days --numstat -M --format=%x1e%s') {
+      if (isGrowthLog) {
         if (ctl.slowLogOnce) {
           ctl.slowLogOnce = false
           await clock.sleep(DEADLINE_MS + 500)
         }
         return answer(ok(ctl.numstat ?? NUMSTAT))
       }
-      if (sub === 'ls-tree -r --name-only origin/main') return answer(ok((ctl.tracked ?? TRACKED) + '\n'))
-      if (sub.startsWith('grep -c  origin/main -- ')) return answer(ok(ctl.lines ?? 'origin/main:src/big.ts:2400\n'))
+      if (argv[3] === 'ls-tree') return answer(ok((ctl.tracked ?? TRACKED) + '\n'))
+      if (argv[3] === 'grep') return answer(ok((ctl.lines ?? 'origin/main:src/big.ts:2400\n').replace(/^origin\/main:/gm, `${argv[6]}:`)))
     }
     if (argv[0] === 'gh' && argv[1] === 'issue' && argv[2] === 'list') {
       const r = ctl.gh(env)
@@ -473,7 +507,15 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   return { clock, ctl, ran, logs, passed, limits, store, files, records, judged, written, cards, asked, notes, holds, tools, toolDescriptions }
 }
 
-export type T$ = { tool: { call: (e: never) => Promise<unknown> }; session: { start: (e: never) => Promise<unknown> }; prompt: { submit: (e: never) => Promise<unknown> } }
+const GROWTH_LOG = /^log \S+ --since=90\.days --numstat -M --format=%x1e%s$/
+export const growthReadLines = (w: ReturnType<typeof world>) => w.ran.filter(l => [' --since=90.days --numstat ', ' ls-tree ', ' grep -c '].some(s => l.includes(s)))
+export const logsRun = (w: ReturnType<typeof world>) => w.ran.filter(l => l.includes(' --since=90.days --numstat ')).length
+export const editFor = async ($: { tool: { call: (e: never) => Promise<unknown> } }, w: ReturnType<typeof world>, path: string, id: string, ms: number) => {
+  const p = $.tool.call({ tool: 'Edit', tool_use_id: id, file_path: path, old_string: 'a', new_string: 'b' } as never)
+  await w.clock.advance(ms)
+  return (await p) as R
+}
+export type T$ ={ tool: { call: (e: never) => Promise<unknown> }; session: { start: (e: never) => Promise<unknown> }; prompt: { submit: (e: never) => Promise<unknown> } }
 export type R = { result?: unknown; deny?: string; isError?: boolean; text?: string; context?: string[] }
 export const edit = async ($: T$, w: ReturnType<typeof world>, path: string, extra: object = {}, id = 'c1') => {
   const r = await $.tool.call({ tool: 'Edit', tool_use_id: id, file_path: path, old_string: 'a', new_string: 'b', ...extra } as never)
