@@ -2015,14 +2015,17 @@ def remember_readings(mod):
     # is kept apart for inside the reader's as_typed(), where a word cut by quoting stays as typed.
     plain_every, everys = mod.every_command, {}
 
-    def every_command(s, cwd="", scripts=None, feed=True):
+    def every_command(s, cwd="", scripts=None, feed=True, ways_left_untried=None):
         if scripts is not None:
-            return plain_every(s, cwd, scripts, feed)
+            return plain_every(s, cwd, scripts, feed, ways_left_untried)
         key = (s, cwd, feed, bool(getattr(mod, "_AS_TYPED", 0)))
         got = everys.get(key)
         if got is None:
-            got = everys[key] = tuple(plain_every(s, cwd, None, feed))
-        return list(got)
+            untried = []
+            got = everys[key] = tuple(plain_every(s, cwd, None, feed, untried)), any(untried)
+        if ways_left_untried is not None:
+            ways_left_untried.append(got[1])
+        return list(got[0])
 
     mod.commands, mod.command_rest, mod.cd_target, mod.first_word = commands, command_rest, cd_target, first_word
     mod.every_command = every_command
@@ -3711,11 +3714,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
         Under a command sh_placed wrote out (placing), a file found clean is not read again where it
         is read the same way: a suite runs one hook by a variable hundreds of times, and each of those
-        is now a read of the hook and of everything it runs and sources (claude-config#2678). The same
-        way is the file, whether it is sourced, the word, label and directory it is read by, the
-        depth, the program, where the Python it starts looks for imports and what it is handed, and
-        what the texts around the reading say of the programs it runs by name (exact_context in
-        lib/exact-output.py: a function or an alias of a program's name, or PATH named).
+        is now a read of the hook and of everything it runs and sources (claude-config#2678).
         What a sourced file exports is kept with it and put back, since that reaches the commands
         after it. Nothing is kept while an earlier command of this call has written a file
         (made_from), since what a file reads as then depends on that write. Every reading under such
@@ -6847,11 +6846,12 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             # it (headed_filled in lib/sh-walk-shapes.py, claude-config#3252), while the reader's
             # commands for that string, which that reading stands in for, are passed over.
             headed = None
+            untried = []
+            walked = self.sw.every_command(s, cwd, feed="builtin", ways_left_untried=untried)
+            if any(untried):
+                self.shell["crude"] = True
             rough_text, rough_under = bool(self.shell.get("crude")), None
-            # What a shell is handed on its input, or in a file s writes, is read by this walk (fed,
-            # note_writes, script), with the rules of a script and not of a typed command. The walk
-            # does not look behind `builtin`, so the reader gives what such a command is handed.
-            for d, text, wrapper, why, wdepth in self.sw.every_command(s, cwd, feed="builtin"):
+            for d, text, wrapper, why, wdepth in walked:
                 if headed is not None:
                     if wdepth > headed:
                         continue

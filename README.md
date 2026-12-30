@@ -12764,14 +12764,21 @@ A text the shared reader gives up on (a quote left open, in a heredoc fed to a s
 file, a sourced file, a string handed to `bash -c` or `eval`, or the command itself) is cut crudely
 into whatever may be a command, words inside quotes included. A write among those may be words a
 shell only prints, so it never takes the place of what the gate noted before (claude-config#3878).
+A text with more ways to read it than the reader tries (six words such as `v0==(true)`) is cut the
+same way beside its plain reading, so every command in it is treated as such a text's.
 A file written there may hold what it was noted to hold, what is written, or something the gate
 could not read; a folder copied there has every file under it unread; and a `PYTHONPATH` exported there is
 one the gate could not read, so an import Python would look for on it is refused as a check that
 could not be made, while an import found beside the script is read as before. The same holds for
 a script on disk that such a text runs or sources, since the words that run it may be quoted.
 What such a text writes, copies or moves onto, moves away, removes or makes a folder is touched
-from then on, and so is a path above or below it. A note is set in one place (`note_set`), always
-with the write written last as the first thing the path may hold. What the
+from then on, and so is a path above or below it. A removal by a pattern touches only the paths the
+pattern matches, and what is below those, never a folder above them. The removals followed are those
+of `rm`, `rmdir`, `unlink` and `mv`. A file named to `git rm`, `git mv` or `find -delete` counts as
+one that program may have written, and one they remove without its name (`git rm 'c*.sh'`,
+`git -C dir rm run.sh`) is not followed. A note is set in one place (`note_set`), with the write
+written last as the first thing the path may hold, except a copy that may not land there (`beside`,
+`doubt`), which is only added to what the path may hold. What the
 path held before is gone for certain only where the text is read whole and neither the target nor
 the source of a copy is touched; anywhere else it stays one more thing the path may hold, and the
 target is then touched too. Those things are never read as one text, where a held file with no
@@ -12786,8 +12793,9 @@ happened as it is written, which is how the gate read a call before it kept thos
 that judgement refuses is refused, in its words. Only a call it allows, in which it met such a
 text (`rough_met`, set by `read_roughly`, the one function that answers for such a text), is
 judged again with the notes, so the notes can refuse a call and can never allow one. A call with
-no such text is judged once, as before; one with such a text that is allowed is judged at least
-twice, inside the same time limit. A
+no such text is judged once, as before. One that is allowed, and in which such a text writes,
+copies, moves, removes or exports something, is judged at least twice, inside the same time limit;
+one whose such text only runs `bash calm.sh` is judged once. A
 file that only may be there (`noted_beside`, a copy to a folder that may be a file) is listed
 with nothing picked in one place: where perl is handed a pattern, such a file's name is judged
 beside the names the pattern matches, or beside the pattern as written where it matches nothing

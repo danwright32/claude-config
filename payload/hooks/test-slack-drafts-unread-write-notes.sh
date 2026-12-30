@@ -48,7 +48,12 @@ run_raw() {
   ERR="$(cat "$errf")"; rm -f "$errf"
 }
 
-refused() { if [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
+refused() {
+  case "$RC:$ERR" in
+    "2:REFUSED: this command posts to Slack: "*|"2:REFUSED: the gate could not check whether this command posts to Slack: "*) check "$1" ok ;;
+    *) check "$1" "not refused in the gate's own words: exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}" ;;
+  esac
+}
 allowed() { if [ "$RC" -eq 0 ] && [ -z "$(printf '%s%s' "$OUT" "$ERR" | tr -d '[:space:]')" ]; then check "$1" ok
             else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not say '$2': ${ERR:0:900}" ;; esac; }
@@ -135,6 +140,24 @@ run_s "$(fed 'bash made.sh' 'cp post.sh made.sh' "$(quoted 'bash writer.sh')" "$
 refused "#3878 shape 1: quoted words that name a run of a script on disk, read whole, which writes over the copy"
 run_s "$(fed 'bash made.sh' 'cp post.sh made.sh' "$(quoted 'bash -c "printf true > made.sh"')" "$OPEN")"
 refused "#3878 shape 1: quoted words that name a string handed to bash -c which writes over the copy"
+
+echo "  a text with more ways to read it than the reader tries, which it also cuts crudely"
+
+SIX_WORDS='v0==(true); v1==(true); v2==(true); v3==(true); v4==(true); v5==(true)'
+run_s "$(fed 'bash made.sh' 'cp post.sh made.sh' "$SIX_WORDS" "$(quoted 'printf true > made.sh')")"
+refused "#3884 a heredoc left with ways untried, whose quoted words name a write of the copied post, then the copy run"
+says "#3884 and it is judged by the copy the file held before those quoted words" "made.sh is made from post.sh earlier in this command"
+lines 'cp post.sh made.sh' "$SIX_WORDS" "$(quoted 'printf true > made.sh')" > "$S/six-words.sh"
+run_s "bash six-words.sh; bash made.sh"
+refused "#3884 the same text as a script file on disk"
+run_s ". ./six-words.sh; bash made.sh"
+refused "#3884 the same text sourced"
+run_s "bash -c '$(lines 'cp post.sh made.sh' "$SIX_WORDS" 'echo "a; printf true > made.sh; b"')'; bash made.sh"
+refused "#3884 the same text as a string handed to bash -c"
+run_s "$(fed 'bash calm.sh' "$SIX_WORDS" "$(quoted 'printf true > made.sh')")"
+allowed "#3884 a text left with ways untried, then a script it does not touch"
+run_s "$(fed 'bash made.sh' 'v0==(true)' 'printf true > made.sh')"
+allowed "#3884 a text with one such word, every way of it read, that writes a script which does not post"
 
 echo "  a folder: the note of what it was copied from"
 
@@ -378,6 +401,14 @@ run_s "cp -R postdir d; $(fed 'cp -R calmdir/ d; bash d/run.sh' 'rmdir calmdir' 
 refused "#3884 a folder such a text removes with rmdir, then copied in text read whole over a folder copied from one that posts"
 run_s "cp post.sh b; $(fed 'cp calm.sh b; bash b' 'rm spare.sh calm.sh' "$OPEN")"
 refused "#3884 the second of two paths such a text removes with one rm, then copied onto a copy of the script that posts"
+for removal in 'git rm calm.sh' 'git mv calm.sh gone.sh' 'find calm.sh -delete' 'find . -name calm.sh -delete'; do
+  run_s "cp post.sh b; $(fed 'cp calm.sh b; bash b' "$removal" "$OPEN")"
+  refused "#3884 a file such a text names to $removal, then copied onto a copy of the script that posts"
+done
+for removal in "git rm 'c*.sh'" 'find "$GONE" -delete' "find . -name 'c*.sh' -delete"; do
+  run_s "cp post.sh b; $(fed 'cp calm.sh b; bash b' "$removal" "$OPEN")"
+  allowed "#3884 STILL UNREAD: a file such a text removes without naming it, with $removal, then copied onto that copy"
+done
 mkdir -p "$S/sub/calmdir"
 run_s "$(fed 'cp post.sh calmdir; bash calmdir' 'rm -r calmdir' "$OPEN")"
 refused "#3884 a folder on disk such a text removes by its name, then the script that posts copied to that name and run by it"

@@ -28,8 +28,7 @@ CODE < post.js` and `perl -d -e CODE < post.pl` go on to run what they are fed o
 and none of it was read (input_after_code).
 
 slack_drafts_only_gate.py loads this file and gives its Judge the class make() returns as a base, as
-it does lib/program-runs.py's, so the methods use the Judge's own readers (line, script, sh_value,
-sh_word_end, sh_cwd, is_file, content, made, shell, unfollow).
+it does lib/program-runs.py's, so the methods use the Judge's own readers.
 """
 import glob
 import os
@@ -267,10 +266,6 @@ def make(shell_bang, assign, marker, unknown_dir, max_depth, runs_refused):
         # ---- A name perl's <> runs as a command (#2912) --------------------------------------------
 
         def shell_names(self, word, d):
-            """The names the shell hands a program for word: each name a glob in it matches on disk or
-            in a file written earlier in this command, in the folder it is read from, or the word
-            itself where it holds no glob or matches nothing (bash hands an unmatched glob on as
-            written)."""
             if not glob.has_magic(word):
                 return [word]
             base = d or os.getcwd()
