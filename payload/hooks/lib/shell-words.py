@@ -6260,6 +6260,7 @@ ADDS_TO_A_NAME = re.compile(r"[^\W\d]\w*\+=")
 CLOSES_A_BODY = re.compile(r"[^!-~]*\}")
 OWN_WORDS = re.compile(r"\$\{?[@*]|\$\{?\d")
 NAME_HELD = re.compile(r"\w+")
+NAMED_PROGRAM = re.compile(r"\$\{?[^\W\d]")
 
 
 def _made_subcommand(field):
@@ -6270,7 +6271,9 @@ def _about_names(row, _):
     return "F:" in row[10] or row[5].startswith("alias")
 
 
-def _about_functions(row, _):
+def _about_functions(row, known):
+    if not known[1]:
+        return False
     text, words, rest, field, wrap, moves = row[1], row[2], row[5], row[7], row[8], row[10]
     if "F:" in moves or "V:" in moves or CLOSES_A_BODY.match(text) or _made_subcommand(field):
         return True
@@ -6298,7 +6301,8 @@ def _about_values(row, _):
     return bool(row[6]) or row[5].lstrip().startswith(SETS_NAMES) or ADDS_TO_A_NAME.match(row[5]) is not None
 
 
-def _about_programs(row, programs):
+def _about_programs(row, known):
+    programs = known[0]
     return bool(programs) and not programs.isdisjoint(NAME_HELD.findall(row[6] + "\x1f" + row[2]))
 
 
@@ -6319,14 +6323,14 @@ def _programs_named_by_a_variable(rows):
     for row in rows:
         words = row[2].split("\x1f")
         at = int(row[9]) if row[9].isdigit() else 0
-        if at < len(words) and words[at].startswith("$"):
+        if at < len(words) and NAMED_PROGRAM.match(words[at]):
             names.update(NAME_HELD.findall(words[at]))
     return names
 
 
 def places_of(rows, first):
-    programs = _programs_named_by_a_variable(rows)
-    lists = [[k for k, row in enumerate(rows, first) if about(row, programs)] for about in PLACES_FOR]
+    known = (_programs_named_by_a_variable(rows), any("F:" in row[10] for row in rows))
+    lists = [[k for k, row in enumerate(rows, first) if about(row, known)] for about in PLACES_FOR]
     return ([str(len(some)) for some in lists] + [str(sum(some)) for some in lists]
             + [" ".join(map(str, some)) for some in lists] + ["end"])
 

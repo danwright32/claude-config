@@ -28,13 +28,13 @@ steps_of() {
   wc -c < "$WORK/steps" | tr -d ' '
 }
 long_script() {
-  local i out=""
+  local i n out=""
   out+='run() { "$@"; }; say() { echo "$1"; }'$'\n'"X=echo; \$X hello \"\$1\""$'\n'
   out+="trap 'rm -f x' EXIT; git status; A=1 B=2 ls; gh pr view 7; say push"$'\n'
-  for i in $(seq 1 "$1"); do out+="ls dir$((i % 7)) file$(printf '%03d' "$i")"$'\n'; done
-  printf '%s' "$out"
+  for ((i = 1; i <= $1; i++)); do n=$((1000 + i)); out+="ls dir$((i % 7)) file${n#1}"$'\n'; done
+  SCRIPT="${out%$'\n'}"
 }
-short="$(long_script 60)"; long="$(long_script 660)"
+long_script 60; short="$SCRIPT"; long_script 660; long="$SCRIPT"
 walks() {
   case "$1" in
     names) MT__FN_NAMES_OF=""; mt__fn_names ;;
@@ -66,16 +66,18 @@ done
 echo "merge-reader-places: a list that is rightly empty sends no walk back over every command (#5926)"
 
 plain_after() {
-  local i out="$2"$'\n'
-  for i in $(seq 1 "$1"); do out+="ls dir$((i % 7)) file$(printf '%03d' "$i")"$'\n'; done
-  printf '%s' "$out"
+  local i n out="$2"$'\n'
+  for ((i = 1; i <= $1; i++)); do n=$((1000 + i)); out+="ls dir$((i % 7)) file${n#1}"$'\n'; done
+  SCRIPT="${out%$'\n'}"
 }
+held_texts=()
 while IFS='|' read -r walk what; do
-  what="$(printf '%b' "$what")"
-  a="$(plain_after 60 "$what")"; b="$(plain_after 660 "$what")"
+  held_texts+=("$what"); what="$(printf '%b' "$what")"
+  plain_after 60 "$what"; a="$SCRIPT"; plain_after 660 "$what"; b="$SCRIPT"
+  case "$walk" in subcommands) asks=git ;; requests) asks=gh ;; *) asks="$walk" ;; esac
   ps__forget
-  ps__read "$a"; few="$(steps_of walks "$walk" "$a")"
-  ps__read "$b"; more="$(steps_of walks "$walk" "$b")"
+  ps__read "$a"; few="$(steps_of walks "$asks" "$a")"
+  ps__read "$b"; more="$(steps_of walks "$asks" "$b")"
   ps__read "$b"; ps__places "$walk"; unasked="${#PS__PLACES[@]}"
   if [ "${PS__M_COUNT[$PS__HIT]}" -gt 660 ] && [ "$few" -gt 5 ]; then pass; else fail "control: [$what] was read as ${PS__M_COUNT[$PS__HIT]} commands, and its walk for $walk counted $few steps"; fi
   if [ "$unasked" = 0 ]; then pass; else fail "the walk for $walk was sent over $unasked commands of a script that holds none it is about: [$what]"; fi
@@ -83,7 +85,16 @@ while IFS='|' read -r walk what; do
 done <<'ROWS'
 names|$PY x.py; ${RUN} a; ls alias
 values|curl localhost:80; git config --local a b; ls export; echo a+=b; ./local x
+values|-export A; :local b; @declare c; a,b+=c; 1a+=b; ls\0040readonly
 hidden|bootstrap a; ls trap; echo push; git log a; echo {a,b}
+functions|git log "$1"; ./tool.sh "$@"; rtk ls "$2"
+functions|echo "$1"; { ls; }; git $A x; $X a; "$@"; ${1} b
+pushes|git log "$A"; rtk legit $B; echo '$C'; A=pus ls h
+unplaced|git log; rtk legit x; bash tool.sh; echo 'known only as it runs'; ls brace
+programs|A=1; ls "$dir"; B=2 ls; export C=3; sudo ls $D
+programs|"$@" x; $(which ls) a; $1 b
+subcommands|ls git; rtk legit; echo 'git log'; GIT log; echo push
+requests|ls gh; rtk high; echo 'gh pr view'; echo merge
 ROWS
 
 echo "merge-reader-places: an emptied list is caught wherever the reading holds what the walk is about (#5926)"
@@ -103,6 +114,7 @@ emptied() {
 for at in UTF-8 C; do
   was_all="${LC_ALL-}"; [ "$at" != C ] || { LC_ALL=C; export LC_ALL; }
   while IFS='|' read -r walk what; do
+    [ "$at" = C ] || held_texts+=("$what")
     emptied "$walk" "$(printf '%b' "$what")"
   done <<'ROWS'
 names|ls; f() { ls; }; ls
@@ -126,18 +138,120 @@ hidden|ls; trap 'git push' EXIT
 hidden|trap 'ls\ngit push' EXIT; ls
 hidden|ls; git {status,log}
 hidden|git \0044{SUB} x; ls
+functions|ls; f() { "\0044@"; }; ls
+functions|ls; f() ( ls ); { ls; }; git \0044A; ls
+functions|f() { git "\00441"; }; ls; ls
 programs|ls; \0044X push
 programs|X=echo; ls; \0044{X} push
+programs|ls; sudo "\0044X" push
+programs|ls; A=1 env "\0044"X push
+programs|ls; nohup \0044{X:-a} b
+programs|ls; \0044\0303\0251 push
 pushes|ls; echo push
 pushes|ls; A=push
 pushes|ls; git \0044A
 unplaced|ls; GIT log
 unplaced|ls; trap ls EXIT
+unplaced|ls; bash -c "\0044X"
+unplaced|ls; git p origin
+unplaced|ls; g{i,\0044X}t push
 subcommands|ls; git log
 requests|ls; gh pr view
 ROWS
   if [ -n "$was_all" ]; then LC_ALL="$was_all"; else unset LC_ALL; fi
 done
+
+echo "merge-reader-places: each check of an empty list asks what the reader's rule asks, no more and no less (#5926)"
+
+while IFS= read -r what; do held_texts+=("$what"); done <<'TEXTS'
+ls; $X; ls
+ls; "$X"y a; '$X' a; \\\\$X a
+ls; "$@" a; $1 a; ${1} b; $$ a; $? b
+ls; " $X" a; "" $X; {$X a
+ls; A=1 { $X a; }; ls
+if $X; then ls; fi; ! ls
+case $A in b) ls c;; esac
+xargs $X; ls
+command "$X" a; ls
+$"X" a; ls
+ls; $'X' a
+eval "$X"; ls
+eval "ls $X"; sh -c "ls $X"
+sh -c '$X a'; ls
+trapush a; ls
+traps push; ls
+builtin trap ls EXIT; ls
+ls; trapeze; ls trap
+rtk trap a; ls
+rtk git log; ls
+rtk gh pr list; ls
+/usr/bin/gh pr list; ls
+sudo git status; ls
+git; ls
+git log {a,b}; ls
+git "$@" a; ls
+git `ls` a; ls
+git "a b"; ls
+git --odd x; ls
+xargs git; ls
+GIT; ls
+g{i,o}t log; ls
+{git,ls} log; ls
+. ./trap.sh; ls
+source a.sh; ls
+./push.sh a; ls
+exported a; ls
+"export" A; ls
+\\export A; ls
+(export A); ls
+{ local a; }; ls
+if export A; then ls; fi
+\t\0013export A; ls
+A[0]+=1; ls
+A+=(b); ls
+a.b+=c; a-b+=c; a+b+=c
+"a"+=b; ls
+a+==b; +=b; ls
+\0303\0251=3; ls
+\0303\0240+=x; ls
+echo \0303\0251+=x; ls
+ls; echo {a,b}; { ls; }
+function f { ls; }; ls
+f() { ls; }; g() { git "$1"; }; alias a=b
+f() if true; then "$@"; fi; ls
+}; ls
+ls }; ls {
+echo F: V:; ls
+cd "$1"; ls
+echo "a\nexport B"; ls
+echo 'a\n$X b'; ls
+TEXTS
+swept=0; swept_held=0; swept_bare=0
+was_all="${LC_ALL-}"
+ps__forget; ps__read "echo a first reading"
+for what in "${held_texts[@]}"; do
+  what="$(printf '%b' "$what")"; off=""
+  ps__read "$what"
+  placed="${PS__M_PLACES[$PS__HIT]-}"
+  if [ -z "$placed" ]; then fail "control: [$what] was read with no places"; continue; fi
+  for at in UTF-8 C; do
+    [ "$at" != C ] || { LC_ALL=C; export LC_ALL; }
+    for walk in names functions hidden pushes unplaced values programs subcommands requests; do
+      PS__M_PLACES[$PS__HIT]="$placed"; ps__places "$walk"; listed="${#PS__PLACES[@]}"
+      PS__M_PLACES[$PS__HIT]="$no_places"; ps__places "$walk"; swept=$((swept + 1))
+      if [ "$listed" = 0 ]; then
+        swept_bare=$((swept_bare + 1)); [ "${#PS__PLACES[@]}" = 0 ] || off+=" $walk in $at (the reader lists none, and the check walks all)"
+      else
+        swept_held=$((swept_held + 1)); [ "${#PS__PLACES[@]}" = "${PS__M_COUNT[$PS__HIT]}" ] || off+=" $walk in $at (the reader lists $listed, and the check believes none)"
+      fi
+    done
+    if [ -n "$was_all" ]; then LC_ALL="$was_all"; else unset LC_ALL; fi
+  done
+  PS__M_PLACES[$PS__HIT]="$placed"
+  if [ -z "$off" ]; then pass; else fail "[$what] is judged otherwise by the check than by the reader's rule:$off"; fi
+done
+if [ "$swept" -gt 1500 ] && [ "$swept_held" -gt 300 ] && [ "$swept_bare" -gt 300 ]; then pass
+else fail "control: only $swept lists were compared, $swept_held of them holding a command and $swept_bare holding none"; fi
 
 echo "merge-reader-places: a script's file is read once, for the functions it defines and for its pushes (#5926)"
 

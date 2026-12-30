@@ -1254,55 +1254,56 @@ ps__places_whole() {
   done
 }
 
+PS__SIGNS=$']!"#$%&\'()*+,./:;<=>?@[\\^`{|}~'
+PS__NAME_LETTER="[^${PS__SIGNS}"$' \t\n\r\f\v\x1c\x1d\x1e\x1f-]'
+PS__NAME_START="[^]0123456789${PS__NAME_LETTER#???}"
+PS__SETS_A_NAME=$'\x1e'"([^${PS__SIGNS}[:alnum:]_"$'\x1e-]*(export|declare|local|readonly|typeset)|'"${PS__NAME_START}${PS__NAME_LETTER}*[+]=)"
+PS__NAMED_PROGRAM=$'\x1e[ \t\n]*["\'\\\n]*[$]["\'\\\n]*[{]?["\'\\\n]*'"${PS__NAME_START}"
+PS__TRAPS_A_PUSH=$'\x1etra(p[^\x1e]*)?push'
+PS__GIT_BRACE=$'\x1egit\x1d[^\x1e]*[{]'
+PS__GIT_MADE=$'\x1egit\x1d[^\x1d\x1e]*[$`]'
+PS__GIT_UNPLACED=$'\x1e(capitals\x1d|git\x1d[^\x1d\x1e]*\x1d[^\x1d\x1e])'
+PS__RUN_UNREAD=$'\x1e(brace\x1d|[^\x1e]*\x1dits command is a variable or a substitution, known only as it runs\x1e)'
 ps__places_missed() {
-  local IFS=$'\x1e' held re
+  local IFS=$'\x1e' held=$'\x1e'
   case "$1" in
     names)
-      held="${PS__R_MOVE[*]:$2:$3}"
-      case "$held" in *F:*) return 0 ;; esac
-      held=$'\x1e'"${PS__R_CMD[*]:$2:$3}"
+      case "${PS__R_MOVE[*]:$2:$3}" in *F:*) return 0 ;; esac
+      held+="${PS__R_CMD[*]:$2:$3}"
       case "$held" in *$'\x1e'alias*) return 0 ;; esac
       return 1 ;;
     functions)
-      held="${PS__R_MOVE[*]:$2:$3}"
-      case "$held" in *F:*|*V:*) return 0 ;; esac
-      held="${PS__R_WORDS[*]:$2:$3}"
-      case "$held" in *'$@'*|*'$*'*|*'${@'*|*'${*'*|*'$'[0-9]*|*'${'[0-9]*) return 0 ;; esac
-      held="${PS__R_TOOL[*]:$2:$3}"; re=$'git\x1d[^\x1d]*[$`]'
-      [[ "$held" =~ $re ]]; return ;;
+      case "${PS__R_MOVE[*]:$2:$3}" in *F:*) return 0 ;; esac
+      return 1 ;;
     hidden)
-      held=$'\x1e'"${PS__R_CMD[*]:$2:$3}"; re=$'\x1etrap[^\x1e]*push'
-      [[ "$held" =~ $re ]] && return 0
-      held=$'\x1e'"${PS__R_TOOL[*]:$2:$3}"; re=$'\x1egit\x1d[^\x1e]*[{]'
-      [[ "$held" =~ $re ]]; return ;;
+      held+="${PS__R_CMD[*]:$2:$3}"
+      [[ "$held" =~ $PS__TRAPS_A_PUSH ]] && return 0
+      held=$'\x1e'"${PS__R_TOOL[*]:$2:$3}"
+      [[ "$held" =~ $PS__GIT_BRACE ]]; return ;;
     pushes)
-      held="${PS__R_WORDS[*]:$2:$3}"$'\x1e'"${PS__R_ASSIGNS[*]:$2:$3}"
-      case "$held" in *push*) return 0 ;; esac
-      held="${PS__R_TOOL[*]:$2:$3}"; re=$'git\x1d[^\x1d]*[$`]'
-      [[ "$held" =~ $re ]]; return ;;
+      case "${PS__R_WORDS[*]:$2:$3}"$'\x1e'"${PS__R_ASSIGNS[*]:$2:$3}" in *push*) return 0 ;; esac
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      [[ "$held" =~ $PS__GIT_MADE ]]; return ;;
     unplaced)
-      held="${PS__R_CMD[*]:$2:$3}"$'\x1e'"${PS__R_WRAP[*]:$2:$3}"
-      case "$held" in *trap*|*brace$'\x1d'*|*'known only as it runs'*) return 0 ;; esac
-      held="${PS__R_TOOL[*]:$2:$3}"; re=$'capitals\x1d|git\x1d[^\x1d]*\x1d[^\x1d]'
-      [[ "$held" =~ $re ]]; return ;;
-    values|programs)
-      held="${PS__R_ASSIGNS[*]:$2:$3}"
-      case "$held" in *[!$'\x1e\x7f']*) return 0 ;; esac
-      if [ "$1" = programs ]; then
-        held=$'\x1e'"${PS__R_WORDS[*]:$2:$3}"
-        case "$held" in *[$'\x1e\x1f']'$'*) return 0 ;; esac
-        return 1
-      fi
-      held=$'\x1e'"${PS__R_CMD[*]:$2:$3}"
-      re=$'\x1e([^[:alnum:]./~$"\'_\x1e]*(export|declare|local|readonly|typeset)|[^[:space:]./~$"\'(=+\x1e]+[+]=)'
-      [[ "$held" =~ $re ]]; return ;;
+      case "${PS__R_CMD[*]:$2:$3}" in *trap*) return 0 ;; esac
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      [[ "$held" =~ $PS__GIT_UNPLACED ]] && return 0
+      held=$'\x1e'"${PS__R_WRAP[*]:$2:$3}"$'\x1e'
+      [[ "$held" =~ $PS__RUN_UNREAD ]]; return ;;
+    values)
+      case "${PS__R_ASSIGNS[*]:$2:$3}" in *[!$'\x1e\x7f']*) return 0 ;; esac
+      held+="${PS__R_CMD[*]:$2:$3}"
+      [[ "$held" =~ $PS__SETS_A_NAME ]]; return ;;
+    programs)
+      held+="${PS__R_WORDS[*]:$2:$3}"$'\x1e'"${PS__R_CMD[*]:$2:$3}"
+      [[ "$held" =~ $PS__NAMED_PROGRAM ]]; return ;;
     subcommands)
-      held="${PS__R_TOOL[*]:$2:$3}"
-      case "$held" in *git$'\x1d'*) return 0 ;; esac
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      case "$held" in *$'\x1e'git$'\x1d'*) return 0 ;; esac
       return 1 ;;
     requests)
-      held="${PS__R_TOOL[*]:$2:$3}"
-      case "$held" in *gh$'\x1d'*) return 0 ;; esac
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      case "$held" in *$'\x1e'gh$'\x1d'*) return 0 ;; esac
       return 1 ;;
   esac
   return 1
