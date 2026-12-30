@@ -983,6 +983,7 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   judged check-zsh-builtins.sh        Bash "$(bash_call "zsh -c 'log show --last 1m'")" '{}' refuse
   judged check-zsh-words.sh           Bash "$(bash_call "zsh -c 'G=\"git -C /x/y\"; \$G status'")" '{}' refuse
   judged check-command-rules.sh       Bash "$(bash_call 'gh auth switch')" '{}' refuse
+  judged superseded-rerun-gate.sh     Bash "$(bash_call 'gh run rerun 5')" '{}' refuse
   judged check-screenshot-window.sh   Bash "$(bash_call 'screencapture -x /tmp/shot.png')" '{}' refuse
   judged check-wrapped-commands.sh    Bash "$(bash_call 'eval $CMD && git status')" '{}' refuse
   judged stacked-branch-delete-gate.sh Bash "$(bash_call 'git push origin :feat/x')" '{}' refuse
@@ -1479,6 +1480,7 @@ declare_advisory_pre(){ printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5"; 
   declare_advisory_pre lessons-advisory.sh Bash '{"command": "git push origin feature"}' - "hands Claude the lessons a push matches and never refuses (its header: WHY ADVISORY AND NOT A GATE)"
   declare_advisory_pre read-only-query-allow.sh Bash '{"command": "select 1"}' - "approves a read only query or says nothing, and never refuses; a payload it cannot read goes to the usual permission check (#2343)"
   declare_advisory_pre review-after-pr-nudge.sh Agent '{"prompt": "REVIEWS BRANCH: feat/x", "description": "Review"}' "gh pr list" "tells the session a review agent started after its branch's pull request opened, and never refuses the Agent call (#4358)"
+  declare_advisory_pre slack-message-gate.sh Bash '{"command": "git commit -q -m words"}' - "records the edit or commit it would have held and never refuses while it only records; a payload that names a commit and is not whole JSON goes ahead and is recorded as the guard's own failure, and one that names no tool, or whose command is not text, goes ahead with no record (#5091)"
 } > "$WORK/advisory-pre"
 # The matchers a hook is registered under, one a line.
 pre_matchers(){ # pre_matchers <settings> <hook file name>
