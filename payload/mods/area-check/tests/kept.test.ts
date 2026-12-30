@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { KEPT_LOOK_MS, keptName, keptText, readKept, type GrowthReading } from '../hooks/kept.ts'
-import { DEADLINE_MS, RULE_VERSION, rankingKey } from '../hooks/rules.ts'
+import { DEADLINE_MS, GROWTH_READ_MS, RULE_VERSION, rankingKey } from '../hooks/rules.ts'
 import { weeklyLine } from '../hooks/weekly.ts'
 import { APP, DIR, ENGINE_KEEPS, ERRORS, KIT, SHA, SLACK, T0, TRACKED, editFor, growthReadLines, logsRun, refusal, world } from './world.ts'
 
@@ -266,10 +266,54 @@ test('a reading an earlier session kept still judges while the print of history 
   await editFor($ as never, w, SLACK, 'c2', DEADLINE_MS + 100)
   expect(w.judged()[1]).toMatchObject({ path: 'src/lib/slack.ts', head: NEXT, growthHead: SHA, growthKept: new Date(READ_AT).toISOString() })
   await w.clock.advance(3_000)
-  await editFor($ as never, w, STRIPE, 'c3', DEADLINE_MS + 100)
-  expect(w.judged()[2]).toMatchObject({ path: 'src/pay/stripe.ts', head: NEXT, growthHead: SHA, growthReadFailed: cutPrint('log') })
-  expect(Object.keys(growthOf(w.judged()[2]))).not.toContain('unread')
+  await editFor($ as never, w, STRIPE, 'c3', 100)
+  expect(w.judged()[2]).toMatchObject({ path: 'src/pay/stripe.ts', head: NEXT, growth: { unread: cutPrint('log') } })
+  expect(logsRun(w)).toBe(1)
+  w.ctl.sha = 'eeee00'
+  await editFor($ as never, w, STRIPE, 'c4', DEADLINE_MS + 100)
+  expect(w.judged()[3]).toMatchObject({ path: 'src/pay/stripe.ts', head: 'eeee00', growthHead: SHA, growthReadFailed: cutPrint('log') })
+  expect(Object.keys(growthOf(w.judged()[3]))).not.toContain('unread')
+  expect(logsRun(w)).toBe(2)
   expect(readBack(w.ctl.kept[FILE])).toMatchObject({ sha: SHA })
+})
+
+test('a print of history cut once is not read again for that commit that day, and a new commit or a new day is read again', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.numstat = logOf(ENGINE_KEEPS + 1)
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  expect(growthOf(w.judged()[0]).unread).toBe(cutPrint('log'))
+  const gitReads = growthReadLines(w).length
+  const again = await editFor($ as never, w, SLACK, 'c2', 100)
+  expect(refusal(again)).toContain(`Its growth could not be read (${cutPrint('log')}).`)
+  expect(w.judged()[1]).toMatchObject({ path: 'src/lib/slack.ts', head: SHA, growth: { unread: cutPrint('log') } })
+  expect(growthReadLines(w).length).toBe(gitReads)
+  expect(logsRun(w)).toBe(1)
+  w.ctl.sha = NEXT
+  await editFor($ as never, w, BIG, 'c3', 100)
+  expect(w.judged()[2]).toMatchObject({ path: 'src/big.ts', head: NEXT, growth: { unread: cutPrint('log') } })
+  expect(logsRun(w)).toBe(2)
+  await editFor($ as never, w, BIG, 'c4', 100)
+  expect(logsRun(w)).toBe(2)
+  await w.clock.advance(24 * HOUR_MS)
+  await editFor($ as never, w, BIG, 'c5', 100)
+  expect(w.judged()[4]).toMatchObject({ path: 'src/big.ts', head: NEXT, growth: { unread: cutPrint('log') } })
+  expect(logsRun(w)).toBe(3)
+})
+
+test('a growth read that failed any other way is read again by the next edit: only a cut print is remembered', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = GROWTH_READ_MS + 20_000
+  await editFor($ as never, w, STRIPE, 'c1', DEADLINE_MS + 100)
+  await w.clock.advance(GROWTH_READ_MS)
+  expect(logsRun(w)).toBe(1)
+  await editFor($ as never, w, BIG, 'c2', DEADLINE_MS + 100)
+  expect(growthOf(w.judged()[1]).unread).toContain(`the read before it failed (git log was still running after ${GROWTH_READ_MS} ms)`)
+  expect(logsRun(w)).toBe(2)
+  w.ctl.logMs = undefined
+  await w.clock.advance(GROWTH_READ_MS)
+  const r = await editFor($ as never, w, BIG, 'c3', 100)
+  expect(refusal(r)).toContain('Rough: grew 800 lines net in 90 days')
+  expect(logsRun(w)).toBe(3)
 })
 
 test('a kept reading longer than a read gives back leaves growth unread as too large to read, never as not whole', KIT, async ($, on) => {

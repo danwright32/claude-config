@@ -22293,8 +22293,11 @@ growth was unread and why the kept reading could not be used; where it does fini
 judged by it and the kept one is not named.
 One over the 4,194,304 bytes a read gives back is not written, and the error kept says
 its size. A git print cut at that size is a read that failed (#6053): no reading is made from
-part of a history or a list of files, and the edit's record and its hold say growth could not be
-read and name the print. Issues are read
+part of a history or a list of files. Growth is then unread wherever no earlier reading stands in:
+the edit's record and its hold say it could not be read and name the print, and for that commit
+that day git is not read again. An earlier reading stands in only for an edit that ran out of time
+waiting on a read, as before: it judges that edit, and the record names the read that failed.
+Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it

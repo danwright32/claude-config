@@ -10116,10 +10116,18 @@ observing half, so it has no surface of its own: no card, no question, nothing d
     the repository's.
   - **What is too large.** One read gives back the first 4,194,304 bytes of a file and marks the
     rest cut. A reading over that is not written, and `errors.jsonl` holds its size; a kept file
-    found over it is UNREAD as too large to read, where it read as a file cut short. A reading made
-    from a git print that was cut (the history, the list of files or the line counts) is not
-    written either, and `errors.jsonl` names the print. It still judges the session that made it,
-    as it did: calling it unread would let through edits that are held today.
+    found over it is UNREAD as too large to read, where it read as a file cut short. A git print
+    that was cut (the history, the list of files or the line counts) is a read that failed (#6053,
+    reversing what #4595 left as it was): no reading is made from it, so none is written and
+    nothing goes to `errors.jsonl`. It is recorded where any failed read is: the edit's `judged`
+    line holds growth as unread with the print named, and a hold says so. The cut is remembered
+    for that repository, commit and day, so a later edit is unread at once and git is not read
+    again; every other failure is still read again. An earlier reading stands in only for an edit
+    that ran out of time waiting on a read, and its record names the read that failed. Unread lets
+    through an edit that only its growth would have held, and that is accepted: part of a history
+    read as the whole is a wrong number that reads as a measurement, where unread says what was
+    not measured. The other holds still stand: a file an open issue names is held, and so is a
+    write to a folder whose files could not be listed.
   - **What it changes, estimated from this Mac's log.** From 2026-12-12 to 12-29, 24 of the 55 first
     edits a new or reloaded session made in a repository were judged with growth unread. All 24 came
     within a day of an earlier edit in the same repository, so each would have found a kept reading.

@@ -112,6 +112,7 @@ const LATE = `not read within ${DEADLINE_MS / 1000} seconds`
 const APPEND_MS = 5_000
 
 class Late extends Error {}
+class Cut extends Error {}
 type Deadline = { at: number }
 
 const msg = (err: unknown) => errorText(err, MOD)
@@ -288,7 +289,7 @@ type GrowthRead = { key: string; done: Promise<Reading | { unread: string }> }
 const READINGS_KEPT = 8
 const readings = new Map<string, Reading>()
 const growthReads = new Map<string, GrowthRead>()
-const growthFailures = new Map<string, string>()
+const growthFailures = new Map<string, { why: string; cutAt?: string }>()
 const keptFaults = new Map<string, string>()
 const heldBy = new Map<string, boolean>()
 const growthWaits = new Map<string, Map<string, Deadline>>()
@@ -313,7 +314,7 @@ const judgeCall = async ($: EngineInterface, tool: string, id: string, path: str
 const gitIn = async ($: EngineInterface, d: Deadline, root: string, args: string[], okCodes: number[] = [0]) => {
   const r = await runIn($, d, ['git', '-C', root, ...args])
   if (!okCodes.includes(r.exitCode)) throw new Error(`git ${args[0]} failed: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
-  if (r.isStdoutTruncated) throw new Error(`git ${args[0]} printed more than the ${KEPT_READ_BYTES} bytes a read gives back`)
+  if (r.isStdoutTruncated) throw new Cut(`git ${args[0]} printed more than the ${KEPT_READ_BYTES} bytes a read gives back`)
   return r.stdout
 }
 
@@ -388,7 +389,7 @@ const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: s
     return reading
   } catch (err) {
     const unread = err instanceof Late ? `not read within ${GROWTH_READ_MS / 1000} seconds` : msg(err)
-    growthFailures.set(repo, unread)
+    growthFailures.set(repo, { why: unread, ...(err instanceof Cut ? { cutAt: key } : {}) })
     return { unread }
   }
 }
@@ -415,6 +416,8 @@ const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBra
     const kept = readings.get(repo)
     const use = readingUse(kept, { repo, rev, sha: head, now })
     if (kept && use === 'same') return kept
+    const known = growthFailures.get(repo)
+    if (known?.cutAt === key) return { unread: known.why, sha }
     const askWhetherHeld = (r: Reading) => {
       if (r.sha !== head) void branchHolds($, d, root, head, r.sha).catch(() => false)
     }
@@ -433,7 +436,7 @@ const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBra
     } catch (err) {
       if (!(err instanceof Late)) throw err
       const last = readings.get(repo)
-      const before = failure ?? growthFailures.get(repo)
+      const before = failure ?? growthFailures.get(repo)?.why
       const mayStandIn = last && readingUse(last, { repo, rev, sha: head, now: await $.clock.now() }) === 'stand-in'
       if (mayStandIn && (last.sha === head || heldBy.get(`${head} ${last.sha}`))) return { ...last, sha: head, madeAt: last.sha, ...(before ? { readFailed: before } : {}) }
       const fault = keptFaults.get(repo)
