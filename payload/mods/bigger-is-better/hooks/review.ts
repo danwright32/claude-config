@@ -2,7 +2,7 @@ import { among } from './kept-values.ts'
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR, isFields } from './offer-format-4.ts'
 import { pairingName, samePairing, type KindOfWork, type Pairing, type PairingsRead, type WhatItIsFor } from './pairings-format-1.ts'
 import { DIR_SHOWN, ERRORS, FORMAT, linesIn, type Lines } from './records.ts'
-import { costKindsKept, type CostKinds } from './standing-answers.ts'
+import { costKindsKept, type CostKinds, type VersionName } from './standing-answers.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** The days the weekly line looks back over. */
@@ -66,7 +66,7 @@ export type PairTally = {
   noResult: number
 }
 export type Tallies = {
-  standing: { count: number; machineTime: number; bigger: number; met: number; short: number; results: number; afterSleep: number }
+  standing: { count: number; machineTime: number; bigger: number; met: number; short: number; results: number; afterSleep: number; afterSleepMachineTime: number }
   since: number | undefined
   now: number
   files: Record<keyof Records, { state: Source['state']; why?: string; lines: number; unread: number }>
@@ -162,7 +162,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let loaded = 0
   let switchedOff = 0
   let standingResults = 0
-  let standingAfterSleep = 0
+  const standingAfterSleep: { offer: string | undefined; stoodFor: VersionName }[] = []
   const letThrough = { asleep: 0, seeding: 0, other: 0 }
   let crossed = 0
   let errors = 0
@@ -251,7 +251,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       const advised = text(l.recommended)
       if (l.by === 'standing') {
         if (inWindow(t) && l.step !== undefined) standingResults += 1
-        else if (inWindow(t)) standingAfterSleep += 1
+        else if (inWindow(t)) standingAfterSleep.push({ offer, stoodFor: l.chose === 'bigger' ? 'bigger' : 'asked' })
       } else if (advised !== undefined && inWindow(t)) {
         const followed = text(l.chose) === advised
         recommended.answered += 1
@@ -388,7 +388,17 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     if (inWindow(pick.t)) offeredAgain += 1
   }
 
-  const standing: Tallies['standing'] = { count: 0, machineTime: 0, bigger: 0, met: 0, short: 0, results: standingResults, afterSleep: standingAfterSleep }
+  const costsMachineTime = (offer: string | undefined, version: VersionName): boolean => offer !== undefined && costKindsOf.get(offer)?.[version] === 'machine time'
+  const standing: Tallies['standing'] = {
+    count: 0,
+    machineTime: 0,
+    bigger: 0,
+    met: 0,
+    short: 0,
+    results: standingResults,
+    afterSleep: standingAfterSleep.length,
+    afterSleepMachineTime: standingAfterSleep.filter(settled => costsMachineTime(settled.offer, settled.stoodFor)).length,
+  }
   const pairs = new Map<string, PairTally>()
   const pairOf = (k: KindOfWork, f: WhatItIsFor): PairTally => {
     const key = pairKey(k, f)
@@ -403,7 +413,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     if (!inWindow(pick.t)) continue
     if (pick.standing) {
       standing.count += 1
-      if (costKindsOf.get(offer)?.[pick.picked === 'bigger' ? 'bigger' : 'asked'] === 'machine time') standing.machineTime += 1
+      if (costsMachineTime(offer, pick.picked === 'bigger' ? 'bigger' : 'asked')) standing.machineTime += 1
       if (pick.picked === 'bigger') {
         const verdict = results.get(offer)?.verdict
         standing.bigger += 1
@@ -494,6 +504,7 @@ const betweenTwo = (p: PairTally): number => p.asked + p.bigger
 export const isOfferedForExemption = (p: PairTally): boolean => picksOf(p) >= PAIRING_OFFER_BAR.picks && betweenTwo(p) > 0 && p.asked >= PAIRING_OFFER_BAR.askedShare * betweenTwo(p)
 
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
+const machineTimeAmong = (n: number) => (n > 0 ? `, ${n} of them for a version whose recurring cost is machine time` : '')
 // A day in US Eastern time, as YYYY-MM-DD.
 const day = (ms: number): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms))
 /** The moment a day written as 2026-12-03 starts in US Eastern time, which is how the review prints its days; undefined for text that is no such day. */
@@ -570,9 +581,9 @@ export const reviewLines = (t: Tallies): string[] => {
   }
   if (t.unlabeled > 0) out.push(`  ${many(t.unlabeled, 'answer')} carried a label outside the two lists, or no pick, and ${t.unlabeled === 1 ? 'is' : 'are'} in no pairing.`)
   if (t.standing.count > 0)
-    out.push(`  Decided by his standing answer: ${t.standing.count}${t.standing.machineTime > 0 ? `, ${t.standing.machineTime} of them for a version whose recurring cost is machine time` : ''}. Of ${many(t.standing.bigger, 'bigger one')}: ceiling met ${t.standing.met}, short ${t.standing.short}, no verdict yet ${t.standing.bigger - t.standing.met - t.standing.short}.`)
+    out.push(`  Decided by his standing answer: ${t.standing.count}${machineTimeAmong(t.standing.machineTime)}. Of ${many(t.standing.bigger, 'bigger one')}: ceiling met ${t.standing.met}, short ${t.standing.short}, no verdict yet ${t.standing.bigger - t.standing.met - t.standing.short}.`)
   if (t.standing.results > 0) out.push(`  Questions on a result decided by his standing answer: ${t.standing.results}.`)
-  if (t.standing.afterSleep > 0) out.push(`  Questions after a sleep, on whether to build the bigger version too, decided by his standing answer: ${t.standing.afterSleep}.`)
+  if (t.standing.afterSleep > 0) out.push(`  Questions after a sleep, on whether to build the bigger version too, decided by his standing answer: ${t.standing.afterSleep}${machineTimeAmong(t.standing.afterSleepMachineTime)}.`)
   out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}, ${many(t.offeredAgain, 'pick')} whose job was offered again.`)
 
   out.push('', 'Exemptions')

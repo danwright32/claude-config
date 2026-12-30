@@ -165,6 +165,26 @@ for (const [chose, version, label] of [
     expect(w.asked).toEqual([])
   })
 
+for (const [chose, version] of [
+  ['bigger', 'bigger'],
+  ['keep', 'asked'],
+] as const)
+  test(`#6071: the weekly review counts an answer settled after a sleep for the ${version} version whose recurring cost is machine time`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await back($, on, costing(CHECKS, 'machine time', version))
+    await recommend($, 't1', chose)
+    const t = tally({ decisions: { state: 'read', texts: [`${w.decisions().map(l => JSON.stringify(l)).join('\n')}\n`] }, events: { state: 'missing' }, errors: { state: 'missing' } }, { pairings: [] }, { now: T0 + 60 * 60 * 1000 })
+    expect(t.standing).toMatchObject({ afterSleep: 1, afterSleepMachineTime: 1 })
+    expect(reviewLines(t).join('\n')).toContain('Questions after a sleep, on whether to build the bigger version too, decided by his standing answer: 1, 1 of them for a version whose recurring cost is machine time.')
+  })
+
+test('#6071: an answer settled after a sleep for the version that costs nothing is not counted as machine time, whatever the other version costs', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, costing(CHECKS, 'machine time', 'asked'))
+  await recommend($, 't1', 'bigger')
+  const t = tally({ decisions: { state: 'read', texts: [`${w.decisions().map(l => JSON.stringify(l)).join('\n')}\n`] }, events: { state: 'missing' }, errors: { state: 'missing' } }, { pairings: [] }, { now: T0 + 60 * 60 * 1000 })
+  expect(t.standing).toMatchObject({ afterSleep: 1, afterSleepMachineTime: 0 })
+  expect(reviewLines(t).join('\n')).toContain('decided by his standing answer: 1.')
+})
+
 for (const [what, input, chose] of [
   ['the cost of its bigger version is new spending', costing('A few more minutes of checks billed by the minute', 'new spending'), 'bigger'],
   ['the cost of its bigger version is upkeep a person must do', costing('A list somebody must keep current', 'upkeep'), 'bigger'],

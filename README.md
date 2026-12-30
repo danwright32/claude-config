@@ -14234,18 +14234,37 @@ time of a machine, a check or a model on something already paid for whatever its
 must keep doing). A cost of none and a cost of machine time are taken, and he is still asked about new
 spending and upkeep. The offer tool refuses an offer whose cost has no kind, a kind outside the list,
 or a kind and a cost that disagree ("none" beside a named cost, or a kind beside "none"), so a cost is
-never taken for want of a label. A label alone is not believed either: a cost labeled machine time
-whose words name a price, a bill, a paid service, billed minutes or work for a person is asked about
-(`NAMES_A_PRICE` and `NEEDS_A_PERSON` in `hooks/standing-answers.ts`, measured through `standingTakes`
-on 2026-12-30 against the 266 cost lines on record that were not "none": 80 of the 228 distinct ones
-are asked about whatever their label, and the line he was asked about is not one of them). What the
-words cannot see is a paid service named by its product name alone, or work for a person worded as
-plain time, so the session's label is what holds there. The kind is kept beside the offer, never in it, as `costKinds` on the offer's
-`offered` line: no stored offer changes shape, and an offer stored before this, whose line has no
-kinds, is judged as it always was, taken only where its cost is "none". The line Dan is shown for a
-version taken with a cost reads "Its recurring cost is machine time already paid for:" and the cost in
-the session's words, and the weekly review counts those decisions on their own, so the cases this rule
-lets through are read by somebody.
+never taken for want of a label. A label alone is not believed either. A cost labeled machine time is
+taken only where its words also say it is machine time (`saysMachineTime` in
+`hooks/standing-answers.ts`): an amount of time beside a word for machine work (a run, a check, a
+test, a job, CI, a push, this Mac), a machine's time by name ("check time", "test time") or a count
+of machine work (runs, checks, readings, reads, jobs, tests, queries, hooks, scans). Every part of the
+cost has to be that or a plain qualifier of it (`onlyMachineTime`), so a second thing added after a
+comma, an "and", a "plus" or a "with" is asked about, and so is a time said to be of something that is
+no machine ("five minutes of a nurse"). Anything else asks. On top of that the words are read for what
+says otherwise (`NAMES_A_PRICE`, `NEEDS_A_PERSON`): a currency in symbols or words, an amount by the
+month, quarter or year, a bill, a fee, a seat, a paid, hosted or metered service, a plan or tier
+change, a bigger or extra machine, storage, credits, tokens, an API, usage, a warehouse or another
+service kind charged by use, checks on a private repository or counted in Actions, runner or workflow
+minutes, a person or a role doing the work, an alert, and work worded as keeping, updating,
+rotating, renewing, pasting, approving, watching or reviewing something. A "no charge" or a "free" with a condition in the same
+clause ("this year", "for the first", "until", "up to", "for now") counts as a price
+(`limitedNoCharge`). A "no charge" with no condition, "on a plan already paid for" and a test, page or
+table whose name holds a price word ("the pricing page test") are not prices. Measured through
+`standingTakes` on 2026-12-30 against the 266 cost lines on record that were not "none": 144 of the
+228 distinct ones are asked about whatever their label, the line he was asked about is not one of
+them, and each of the 84 that pass was read by hand, none of them upkeep or a charge by use. What the
+words cannot tell apart passes on the session's label: check or CI minutes that name no private
+repository and no billed runner, since the words do not say whether they are billed; a count of reads
+or queries against a named outside service, since the words do not say whether that service charges
+by use; and work by a person the check has no word for, worded as a time beside a machine word
+("Priya skims each failed run for 5 minutes"). The kind is kept beside the offer, never in it, as
+`costKinds` on the offer's `offered` line: no stored offer changes shape, and an offer stored before
+this, whose line has no kinds, is judged as it always was, taken only where its cost is "none". The
+line Dan is shown for a version taken at the offer with a cost reads "Its recurring cost is machine
+time already paid for:" and the cost in the session's words. The weekly review counts the decisions
+his standing answer made for a version that costs machine time, the ones made at the offer and the
+ones made after a sleep each on its own line, and prints a count only where it is above zero.
 
 An offer of an alert or automated message
 has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other

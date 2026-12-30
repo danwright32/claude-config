@@ -77,7 +77,7 @@ const versionProperties = (v: string) => ({
     description:
       `What kind of cost that is, needed beside any cost but "none": "machine time" where it is only more time of a machine, a check or a model on something already paid for whatever its use, such as this Mac or a plan with no charge by use; ` +
       `"new spending" where anything adds to a bill, such as a paid service, a higher plan or checks billed by the minute; "upkeep" where a person must keep doing something. ` +
-      `A cost of more than one kind is the first of new spending, upkeep and machine time that it is, and a cost of machine time names no price, no paid service and no work for a person. It is kept beside the offer, never in it.`,
+      `A cost of more than one kind is the first of new spending, upkeep and machine time that it is, and a cost of machine time says the amount of time or the count of runs, checks or readings it is and nothing else: no price, no paid service, no plan change and no work for a person. It is kept beside the offer, never in it.`,
   },
   safetyControls: words(`The security, permission, compliance or data safety controls ${v} touches; "none touched" when it touches none.`),
 })

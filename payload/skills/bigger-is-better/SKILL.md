@@ -250,9 +250,12 @@ recommended choice on nondestructive actions", of an offer put to him for three 
 A cost of more than one kind is the first of new spending, upkeep and machine time that it is. A
 cost of "none" needs no kind, and takes only none where one is said. The guard refuses an offer
 whose cost has no kind, a kind outside the list, or a kind and a cost that disagree. Word a cost of
-machine time as the time it is and name no price, no paid service and no work for a person in it:
-one that does is asked of Dan whatever its kind says. The kind is kept beside the offer, never in
-it, so he reads the cost in your words and no label.
+machine time as what it is and nothing else: an amount of time or a count of runs, checks or
+readings, with the machine work it belongs to (a run, a check, a test, CI, this Mac), such as
+"About 3 min of check time per gate run". A cost of that kind whose words do not say so is asked of
+Dan whatever its kind says, and so is one that also names a price, a paid service, a plan change,
+an alert, a person doing something, or a second thing after a comma or an "and". The kind is kept
+beside the offer, never in it, so he reads the cost in your words and no label.
 
 Two versions reach Dan as facts that compare them: Takes away (only when one takes something
 away), Deletes (only when one lists a file it deletes), Risk, Recurring cost and You get, and under
