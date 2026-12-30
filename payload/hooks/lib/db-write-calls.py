@@ -801,13 +801,14 @@ def _shell_client(prog, words, judge):
 
 
 def _supabase_words(words, valued):
-    """One Supabase CLI run's words as (the words that are no flag, each flag as (name, whether it
-    was written with =, its value)). A flag in `valued` written without = takes the next word."""
     path, flags = [], []
     i, n = 1, len(words)
     while i < n:
         w = words[i]
         i += 1
+        if w == "--":
+            path.extend(words[i:])
+            break
         if not w.startswith("-") or w == "-":
             path.append(w)
             continue
@@ -909,12 +910,27 @@ def _supabase_state(path):
              "not be told", None)]
 
 
+PROJECT_CONFIG = os.path.join("supabase", "config.toml")
+WORKDIR_ENV = "SUPABASE_WORKDIR"
+
+
+def _project_root(start):
+    start = os.path.normpath(start)
+    at = start
+    while True:
+        if os.path.exists(os.path.join(at, PROJECT_CONFIG)):
+            return at
+        up = os.path.dirname(at)
+        if up == at:
+            return start
+        at = up
+
+
 def _workdir(here, flags):
-    """The directory a plain Supabase run works in: its last --workdir, read against here, or
-    here itself; None when that cannot be told."""
     given = [value for name, _, value in flags if name == "--workdir"]
     if not given:
-        return here
+        named = os.environ.get(WORKDIR_ENV)
+        return os.path.normpath(os.path.join(here, named)) if named else _project_root(here)
     w = given[-1]
     if not w or "$" in w or "`" in w or w.startswith("~"):
         return None
@@ -922,14 +938,14 @@ def _workdir(here, flags):
 
 
 def read_statement_file(here, name, flags):
-    """(the text of a `db query -f` file, None), or (None, the clause saying why it could not be
-    read). Read only for a plain Supabase run, where nothing in the command writes it first, and
-    for a run in a local test database, where local-test-db.py follows what the command writes."""
     if not name or "$" in name or "`" in name:
         return None, "its name is filled in only as the command runs"
     if not os.path.isabs(name):
         if any(n == "--workdir" for n, _, _ in flags):
             return None, "it is named relative to a --workdir, which this hook does not resolve"
+        if _workdir(here, flags) != os.path.normpath(here):
+            return None, ("it is named relative to a directory that is not the project's own, and which of the "
+                          "two the CLI reads it from is not something this hook resolves")
         name = os.path.join(here, name)
     try:
         if not stat.S_ISREG(os.stat(name).st_mode):
@@ -970,9 +986,8 @@ def _file_statements(name, files, here, flags, judge):
 
 
 def _supabase_db(path, files, dry, judge, here=None, flags=()):
-    """The findings for the db or migration subcommand among a Supabase CLI run's words."""
     at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
-    if at is None or at + 1 >= len(path):
+    if at is None or at + 1 >= len(path) or path[0] == "inspect":
         return []
     group, sub, rest = path[at], path[at + 1], path[at + 2:]
     name = "supabase " + ("db" if group == "db" else "migration") + " " + sub
@@ -1042,15 +1057,12 @@ def _line(command, judge, sw, depth, plain=None, cwd=""):
     out, throwaway = [], None
     for _, text, wrapper, why, _ in sw.every_command(command):
         if why:
-            # A string handed to a shell or eval that cannot be read (`eval "$RUNNER psql ..."`) is
-            # asked about when it names a client in its own words. A client inside a substitution
-            # is a command of its own, read below (`eval "$(supabase status -o env)"`, 10 of the
-            # calls measured), and a script file is given its arguments as data (`bash
-            # issue-spool.sh note . "psql was slow"`), its own commands being in the file.
-            if not sw.script_file(why) and CLIENT_WORD.search(sw.bare(text)):
+            named = sw.script_file(why)
+            if named is None and CLIENT_WORD.search(sw.bare(text)):
                 out.append((UNREAD_COMMAND + " this hook cannot read (" + why
                             + "), so the call could not be classified as read only", None))
-            continue
+            if named is None or wrapper != "direct" or _base(named) not in CLIENTS:
+                continue
         passed = []
         rest = sw.command_rest(text, passed)[0]
         # `command -v psql` asks whether psql is installed and runs nothing.

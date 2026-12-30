@@ -525,7 +525,8 @@ def push_verdict(workdir, flags, session_id, transcript_path, agent_id, calls, s
         return UNKNOWN, "it carries --linked written as off, so where it goes is not something this reader can tell"
     try:
         files, why, settles = ap.pending_push(workdir, _flag_on(flags, "--include-all"), session_id, transcript_path,
-                                              agent_id, lambda c, w: calls.dry_push_run(c, sw, w))
+                                              agent_id, lambda c, w: calls.dry_push_run(c, sw, w),
+                                              lambda c, w: [t for _, t, _, _, _ in sw.every_command(c, w, scripts=[])])
     except Exception as e:
         files, why, settles = None, "the session's dry runs could not be read (" + type(e).__name__ + ")", False
     if files is None:
@@ -573,9 +574,10 @@ def _refuse(what, why, deletes, retry=False):
 
 
 PASS = {"verdict": "pass"}
+COUNTED_AS_A_CHANGE = ("push", "migration up")
 
 
-def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, ap):
+def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, ap, reached):
     judged = {}
 
     def judge(q):
@@ -590,6 +592,7 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
         if how is not None:
             return _refuse("run a database command", f[0] + ". " + how, False, True)
         if calls.is_applicable(f) and f.file is None:
+            reached.append(f)
             verdict, why = push_verdict(f.workdir, f.flags, session_id, transcript_path, agent_id, calls, sw, ap)
             if verdict in (DELETES, UNKNOWN):
                 return _refuse("run supabase db push", why, verdict == DELETES, verdict == UNKNOWN and DRY_HINT in why)
@@ -597,6 +600,8 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
         client = calls.night_client(f)
         if client is None or (client == "unread" and not NIGHT_PROGRAMS.search(command)):
             continue
+        if client in COUNTED_AS_A_CHANGE:
+            reached.append(f)
         if local is None:
             local = calls.supabase_runs_local(command, sw, cwd)
         if local:
@@ -629,6 +634,17 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
 
 
 def night(payload):
+    reached = []
+    answer = _night(payload, reached)
+    counted = payload.get("database")
+    if answer["verdict"] == "pass" and counted and not reached:
+        return _refuse("run a database command", "the guard counts it as a database change ("
+                       + " ".join(str(counted).split())[:120] + "), and the reader of what it deletes found no "
+                       "such command in it to judge", False)
+    return answer
+
+
+def _night(payload, reached):
     tool, ti = payload.get("tool"), payload.get("input")
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
     session_id, transcript_path, agent_id = payload.get("session_id"), payload.get("transcript_path"), payload.get("agent_id")
@@ -671,7 +687,7 @@ def night(payload):
         return PASS
     ap = _load("db_apply_approval_shared", "db-apply-approval.py")
     for text in readings:
-        answer = _night_bash(text, cwd, session_id, transcript_path, agent_id, calls, sw, ap)
+        answer = _night_bash(text, cwd, session_id, transcript_path, agent_id, calls, sw, ap, reached)
         if answer["verdict"] != "pass":
             return answer
     return PASS

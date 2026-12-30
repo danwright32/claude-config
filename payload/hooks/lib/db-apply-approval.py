@@ -404,11 +404,11 @@ def _result_text(content):
     return None
 
 
-def _walk(transcript_path, session_id, source, word, whole=False, undone=None):
+def _walk(transcript_path, session_id, source, word, whole=False, ran=None):
     found, asked, dries, dry_sent = [], {}, [], {}
     with open(transcript_path, "rb") as f:
         for raw in f:
-            use = b"AskUserQuestion" in raw or b"dry-run" in raw or (undone is not None and UNDOES_A_DRY_RUN_BYTES.search(raw))
+            use = b"AskUserQuestion" in raw or b"dry-run" in raw or (ran is not None and (b'"Bash"' in raw or APPLIED_TABLE_BYTES in raw))
             waiting = list(asked) + list(dry_sent)
             if not use and not (waiting and b"tool_result" in raw and any(k in raw for k in waiting)):
                 continue
@@ -439,9 +439,13 @@ def _walk(transcript_path, session_id, source, word, whole=False, undone=None):
                     if (isinstance(uid, str) and uid and isinstance(command, str) and "dry-run" in command
                             and sent is not None and isinstance(e.get("cwd"), str)):
                         dry_sent[uid.encode("utf-8", "surrogatepass")] = (sent, e["cwd"], command)
-                    if (undone is not None and isinstance(command, str) and "supabase" in command
-                            and UNDOES_A_DRY_RUN.search(command)):
-                        undone.append((sent, command))
+                    if ran is not None and isinstance(command, str):
+                        ran.append((sent, e.get("cwd"), command, True))
+                elif item.get("type") == "tool_use" and ran is not None:
+                    ti = item.get("input")
+                    query = ti.get("query") if isinstance(ti, dict) else None
+                    if isinstance(query, str):
+                        ran.append((_stamp_ns(e.get("timestamp")), e.get("cwd"), query, False))
                 elif item.get("type") == "tool_result" and isinstance(item.get("tool_use_id"), str):
                     key = item["tool_use_id"].encode("utf-8", "surrogatepass")
                     dry = dry_sent.pop(key, None)
@@ -450,8 +454,6 @@ def _walk(transcript_path, session_id, source, word, whole=False, undone=None):
                     pair = asked.pop(key, None)
                     result = e.get("toolUseResult")
                     if pair is not None and _answered(pair[0], result, item.get("is_error"), word):
-                        # Judged as the dialog got it: with the questions the result hands back,
-                        # when it hands any, since a hook can reword what the session sent.
                         shown = result.get("questions")
                         got = dict(pair[0], questions=shown) if isinstance(shown, list) and shown else pair[0]
                         found.append((got, got if whole else (pair[0]["metadata"], pair[1])))
@@ -527,7 +529,12 @@ def _changed_since(folder, names, sent):
 
 
 UNDOES_A_DRY_RUN = re.compile(r"\bmigrations?[\s\\]+(?:repair|down)\b|\bdb[\s\\]+reset\b")
-UNDOES_A_DRY_RUN_BYTES = re.compile(rb"\bmigrations?[\s\\n]+(?:repair|down)\b|\bdb[\s\\n]+reset\b")
+APPLIED_TABLE = "schema_migrations"
+APPLIED_TABLE_BYTES = APPLIED_TABLE.encode()
+WRITES_ROWS = re.compile(r"\b(?:delete|update|insert|truncate|drop|alter|merge|copy)\b", re.I)
+DRY_RUN_MINUTES = 30
+DRY_RUN_NS = DRY_RUN_MINUTES * 60 * 10 ** 9
+AGENT_FILE = re.compile(r"agent-[A-Za-z0-9_-]{1,80}\.jsonl")
 PLAIN_SQL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,250}\.sql")
 AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 DRY_LIST_HEAD = "Would push these migrations:"
@@ -568,15 +575,59 @@ def _dry_list(text):
     return names
 
 
-def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dry_run):
+def _unsettles(command, is_shell, cwd, texts_run):
+    shown = " ".join(command.split())[:80]
+    if APPLIED_TABLE in command and WRITES_ROWS.search(command):
+        return "a command that can change " + APPLIED_TABLE + ", the table of applied migrations (" + shown + "),"
+    if not is_shell:
+        return None
+    if "supabase" in command and UNDOES_A_DRY_RUN.search(command):
+        return "a command that can change which migrations are pending (" + shown + ")"
+    if texts_run is None:
+        return None
+    try:
+        texts = texts_run(command, cwd if isinstance(cwd, str) else "")
+    except Exception as e:
+        return "a command that could not be read (" + type(e).__name__ + ": " + shown + ")"
+    for text in texts:
+        if ("supabase" in text and UNDOES_A_DRY_RUN.search(text)) or (APPLIED_TABLE in text and WRITES_ROWS.search(text)):
+            return ("a command that can change which migrations are pending (" + " ".join(text.split())[:80]
+                    + ", run by " + shown + ")")
+    return None
+
+
+def _other_agents(transcript_path, walked, sent):
+    if not isinstance(transcript_path, str) or not transcript_path.endswith(".jsonl"):
+        return [], None
+    folder = os.path.join(transcript_path[:-len(".jsonl")], "subagents")
+    try:
+        names = sorted(os.listdir(folder))
+    except (FileNotFoundError, NotADirectoryError):
+        return [], None
+    except OSError as e:
+        return [], "the transcripts of this session's agents could not be listed (" + type(e).__name__ + ")"
+    out = []
+    for n in names:
+        path = os.path.join(folder, n)
+        if not AGENT_FILE.fullmatch(n) or path in walked:
+            continue
+        try:
+            if os.stat(path).st_mtime_ns >= sent:
+                out.append(path)
+        except OSError as e:
+            return [], "the transcript of one of this session's agents could not be read (" + type(e).__name__ + ")"
+    return out, None
+
+
+def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dry_run, texts_run=None, now_ns=None):
     paths = [transcript_path]
     if (isinstance(agent_id, str) and AGENT_ID.fullmatch(agent_id) and isinstance(transcript_path, str)
             and transcript_path.endswith(".jsonl")):
         paths.append(os.path.join(transcript_path[:-len(".jsonl")], "subagents", "agent-" + agent_id + ".jsonl"))
-    dries, undone = [], []
+    dries, ran = [], []
     for k, path in enumerate(paths):
         try:
-            dries.extend(_walk(path, session_id, SOURCE, APPLY, undone=undone)[1])
+            dries.extend(_walk(path, session_id, SOURCE, APPLY, ran=ran)[1])
         except (OSError, TypeError, ValueError) as e:
             if k == 0:
                 return None, "this session's transcript could not be read (" + type(e).__name__ + ")", False
@@ -591,10 +642,24 @@ def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dr
         return None, ("this session's last dry run of it was sent " + ("with" if dry_all else "without")
                       + " --include-all and the push is sent " + ("with" if include_all else "without")
                       + " it, so the two do not send the same files"), True
-    later = [command for at, command in undone if at is None or at >= sent]
-    if later:
-        return None, ("a command that can change which migrations are pending ("
-                      + " ".join(later[0].split())[:80] + ") was sent after the dry run"), True
+    age = (time.time_ns() if now_ns is None else now_ns) - sent
+    if age > DRY_RUN_NS:
+        return None, ("this session's last dry run of it is older than " + str(DRY_RUN_MINUTES)
+                      + " minutes, and what is pending can have changed since"), True
+    others, why = _other_agents(transcript_path, paths, sent)
+    if why is not None:
+        return None, why, False
+    for path in others:
+        try:
+            _walk(path, session_id, SOURCE, APPLY, ran=ran)
+        except (OSError, TypeError, ValueError) as e:
+            return None, "the transcript of one of this session's agents could not be read (" + type(e).__name__ + ")", False
+    for at, cwd, command, is_shell in ran:
+        if at is not None and at < sent:
+            continue
+        unsettled = _unsettles(command, is_shell, cwd, texts_run)
+        if unsettled is not None:
+            return None, unsettled + " was sent after the dry run", True
     names = _dry_list(text)
     if names is None:
         return None, "the list its last dry run printed could not be read", True
@@ -602,9 +667,7 @@ def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dr
     try:
         present = sorted(n for n in os.listdir(folder) if n.endswith(".sql"))
     except OSError as e:
-        if names:
-            return None, "supabase/migrations could not be read (" + type(e).__name__ + ")", False
-        present = []
+        return None, "supabase/migrations could not be read (" + type(e).__name__ + ")", False
     missing = [n for n in names if n not in present]
     if missing:
         return None, missing[0][:120] + ", which the dry run lists, is not in supabase/migrations", True

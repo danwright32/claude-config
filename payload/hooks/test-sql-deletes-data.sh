@@ -348,8 +348,10 @@ print("\n".join(out))
 PY
 }
 night() {
-  python3 -c 'import json, sys
+  python3 -c 'import json, os, sys
 p = {"tool": sys.argv[1], "input": json.loads(sys.argv[2]), "cwd": sys.argv[3], "session_id": "s1", "transcript_path": sys.argv[4]}
+if os.environ.get("DATABASE_SAID"):
+    p["database"] = os.environ["DATABASE_SAID"]
 if len(sys.argv) > 5 and sys.argv[5]:
     p["agent_id"] = sys.argv[5]
 print(json.dumps(p))' "$@" | (cd "$WORK" && env -u CLAUDE_HOME HOME="$HOME_A" python3 -I -B "${READER:-$LIB}" night) | python3 -c '
@@ -498,6 +500,117 @@ run "a delete sent through another client is not this reader's to refuse" "$PASS
 run "a command that only names psql in a message goes ahead" "$PASSES" "git commit -m 'psql was slow, supabase too'"
 run "a command naming no database client goes ahead" "$PASSES" "ls -la && rm -rf build"
 run "a quoted program name is read as the shell runs it" 'refuse|True|*' "'psql' -c 'delete from runs'"
+
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 002_note.sql 003_drop.sql)"
+sends "a push by a path to the CLI in node_modules is refused, saying to send it whole" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "./node_modules/.bin/supabase db push"
+sends "a push by a path with no dot before it is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "node_modules/.bin/supabase db push"
+sends "a push by a CLI in the folder is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "./supabase db push"
+sends "a push by a CLI under the home folder is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "~/bin/supabase db push"
+sends "a push by a CLI in a Cellar folder is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "/opt/homebrew/Cellar/supabase/2.50.0/bin/supabase db push"
+run "a delete sent with supabase db query by a path to the CLI is refused" 'refuse|True|False|run a statement with db query|*deletes data*' "./node_modules/.bin/supabase db query 'delete from runs' --linked"
+run "supabase migration down by a path to the CLI is refused as deleting" 'refuse|True|False|run supabase migration down|*' "node_modules/.bin/supabase migration down --linked"
+run "a delete sent with psql by its full path is refused" 'refuse|True|False|run a statement with psql|*deletes data*' "/opt/homebrew/opt/libpq/bin/psql -c 'delete from runs'"
+run "a delete sent with a psql in the folder is refused" 'refuse|True|*' "./psql -c 'delete from runs'"
+run "a read sent with psql by its full path goes ahead" "$PASSES" "/opt/homebrew/opt/libpq/bin/psql -c 'select 1'"
+run "a dry run by a path to the CLI goes ahead, being no push" "$PASSES" "./node_modules/.bin/supabase db push --dry-run"
+run "a script handed a client's name as an argument goes ahead" "$PASSES" "bash ./notes.sh psql 'was slow'"
+run "a script whose name only ends in a client's name is not read as the client" "$PASSES" "./run-psql -c 'delete from runs'"
+talk "$T" s1 cmd="./node_modules/.bin/supabase db push --dry-run" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a dry run by a path to the CLI is no dry run" 'refuse|False|True|*|*no dry run*' "$T"
+
+SAID='apply database changes with supabase db push'
+DATABASE_SAID="$SAID" run "a call the guard counts as a database change, in which the reader finds nothing to judge, is refused" 'refuse|False|False|run a database command|*found no*' "ls -la"
+DATABASE_SAID="$SAID" run "the same where a client is only named in an argument" 'refuse|False|False|run a database command|*found no*' "echo supabase db push"
+DATABASE_SAID="$SAID" run "a push the guard counts and the reader judges as going to this Mac goes ahead" "$PASSES" "supabase db push --local"
+DATABASE_SAID="$SAID" run "a migration up the guard counts and the reader judges goes ahead" "$PASSES" "supabase migration up"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+DATABASE_SAID="$SAID" sends "a push the guard counts and the reader reads as deleting nothing goes ahead" "$PASSES" "$T"
+
+run "a push with --dry-run after a bare -- is a push" 'refuse|False|True|run supabase db push|*no dry run*' "supabase db push -- --dry-run"
+talk "$T" s1 cmd="supabase db push -- --dry-run" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a dry run with --dry-run after a bare -- is no dry run" 'refuse|False|True|*|*no dry run*' "$T"
+run "a push with --local after a bare -- does not go to this Mac" 'refuse|False|*' "supabase db push -- --local"
+run "a delete with --local after a bare -- does not go to this Mac" 'refuse|*' "supabase db query 'delete from runs' -- --local"
+
+run "supabase inspect db, which only reads, goes ahead" "$PASSES" "supabase inspect db bloat --linked"
+run "supabase inspect db table-stats goes ahead" "$PASSES" "supabase inspect db table-stats --linked"
+run "supabase inspect db after a --workdir goes ahead" "$PASSES" "supabase --workdir $PROJ inspect db locks --linked"
+
+MONO="$WORK/mono"
+mkdir -p "$MONO/supabase/migrations" "$MONO/supabase/.temp" "$MONO/apps/web" "$WORK/noproject/deep"
+printf 'project_id = "mono"\n' > "$MONO/supabase/config.toml"
+printf 'exampleprojectref000' > "$MONO/supabase/.temp/project-ref"
+printf 'create table a (id int);\n' > "$MONO/supabase/migrations/001_first.sql"
+talk "$T" s1 cmd="$DRY" cwd="$MONO/apps/web" at=600 out="$(dry_out 001_first.sql)"
+sends "a push from a folder under the project is judged in the project the CLI walks up to" "$PASSES" "$T" "supabase db push" "$MONO/apps/web"
+sends "and so is the same push sent from the project's own folder" "$PASSES" "$T" "supabase db push" "$MONO"
+talk "$T" s1 cmd="$DRY" cwd="$MONO/apps/web" at=-600 out="$(dry_out)"
+printf 'drop table a;\n' > "$MONO/supabase/migrations/003_drop.sql"
+sends "a file added after an empty dry run is seen from a folder under the project" 'refuse|False|True|*|*003_drop.sql*after the dry run*' "$T" "supabase db push" "$MONO/apps/web"
+talk "$T" s1 cmd="$DRY" cwd="$WORK/noproject/deep" at=600 out="$(dry_out)"
+sends "a push whose migrations folder cannot be found cannot be told, even after an empty dry run" 'refuse|False|*|*|*supabase/migrations could not be read*' "$T" "supabase db push" "$WORK/noproject/deep"
+talk "$T" s1 cmd="$DRY" cwd="$MONO" at=600 out="$(dry_out 003_drop.sql)"
+(cd "$WORK" && printf '%s' "$(python3 -c 'import json, sys; print(json.dumps({"tool": "Bash", "input": {"command": "supabase db push"}, "cwd": sys.argv[1], "session_id": "s1", "transcript_path": sys.argv[2]}))' "$PROJ" "$T")" | env -u CLAUDE_HOME HOME="$HOME_A" SUPABASE_WORKDIR="$MONO" python3 -I -B "$LIB" night) > "$WORK/env.out"
+case "$(cat "$WORK/env.out")" in *'"verdict": "refuse"'*003_drop.sql*"Statement: drop table a"*) check "a push is judged in the folder SUPABASE_WORKDIR names" ok ;; *) check "a push is judged in the folder SUPABASE_WORKDIR names" "got: $(head -c 300 "$WORK/env.out")" ;; esac
+run "a file named relative to a folder under the project cannot be told" 'refuse|False|False|*' "supabase db query --linked -f read.sql" "$MONO/apps/web"
+
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="supabase db query \"delete from supabase_migrations.schema_migrations where version = '003'\" --linked" thenat=601
+sends "a statement on the table of applied migrations sent after the dry run makes it stale" 'refuse|False|True|*|*schema_migrations*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="psql -c 'select 1 from runs'" thenat=601
+sends "another statement sent after the dry run does not (the control)" "$PASSES" "$T"
+mkdir -p "$PROJ/scripts"
+printf '#!/bin/bash\nsupabase migration repair --status reverted "$1"\n' > "$PROJ/scripts/unapply.sh"
+printf '#!/bin/bash\necho hello\n' > "$PROJ/scripts/hello.sh"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="bash scripts/unapply.sh 003" thenat=601
+sends "a script that repairs the applied migrations, run after the dry run, makes it stale" 'refuse|False|True|*|*scripts/unapply.sh*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="cd scripts && ./unapply.sh 003" thenat=601
+sends "the same script run after a cd makes it stale too" 'refuse|False|True|*|*unapply.sh*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="bash scripts/hello.sh" thenat=601
+sends "a script that repairs nothing does not (the control)" "$PASSES" "$T"
+talk "$T" s1 cmd="bash scripts/unapply.sh 003" cwd="$PROJ" at=590 out="done"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" mode=a
+sends "a repairing script run before the dry run does not make it stale" "$PASSES" "$T"
+OTHER_AGENT="$WORK/t/subagents"
+talk "$WORK/t.jsonl" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a push after a dry run with no repair by any agent goes ahead (the control for the next)" "$PASSES" "$WORK/t.jsonl"
+written_later() { python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() + 1200,) * 2)' "$1"; }
+talk "$OTHER_AGENT/agent-repairs.jsonl" s1 cmd="supabase migration repair --status reverted 003 --linked" cwd="$PROJ" at=500 out="ok"
+written_later "$OTHER_AGENT/agent-repairs.jsonl"
+sends "a repair sent by a subagent before the session's dry run does not make it stale" "$PASSES" "$WORK/t.jsonl"
+talk "$OTHER_AGENT/agent-repairs.jsonl" s1 cmd="supabase migration repair --status reverted 003 --linked" cwd="$PROJ" at=700 out="ok"
+written_later "$OTHER_AGENT/agent-repairs.jsonl"
+sends "a repair sent by a subagent after the session's dry run makes it stale" 'refuse|False|True|*|*repair*after the dry run*' "$WORK/t.jsonl"
+rm -f "$OTHER_AGENT/agent-repairs.jsonl"
+cp "$NONE_T" "$WORK/t.jsonl"
+
+cat > "$WORK/age-cases.py" <<'PY'
+import datetime
+import importlib.util
+import json
+import sys
+spec = importlib.util.spec_from_file_location("sd", sys.argv[1])
+sd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sd)
+calls, sw, ap = sd._load("c", "db-write-calls.py"), sd._load("s", "shell-words.py"), sd._load("a", "db-apply-approval.py")
+proj, transcript = sys.argv[2:4]
+read = lambda c, w: calls.dry_push_run(c, sw, w)
+stamp = datetime.datetime.now(datetime.timezone.utc)
+out = "\n".join(["Would push these migrations:", " \u2022 001_first.sql", json.dumps({"upToDate": False, "dryRun": True, "migrations": ["001_first.sql"], "seeds": [], "roles": [], "message": "Finished supabase db push."})])
+with open(transcript, "w") as f:
+    f.write(json.dumps({"type": "assistant", "sessionId": "s1", "timestamp": stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "cwd": proj, "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_dry1", "name": "Bash", "input": {"command": "supabase db push --dry-run"}}]}}) + "\n")
+    f.write(json.dumps({"type": "user", "sessionId": "s1", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_dry1", "content": out, "is_error": False}]}}) + "\n")
+sent = int(stamp.timestamp() * 1e9)
+minute = 60 * 10 ** 9
+files, why, settles = ap.pending_push(proj, False, "s1", transcript, None, read, now_ns=sent + 29 * minute)
+print("a dry run 29 minutes old still counts\t" + ("ok" if files is not None else "refused: " + str(why)))
+files, why, settles = ap.pending_push(proj, False, "s1", transcript, None, read, now_ns=sent + 31 * minute)
+print("a dry run 31 minutes old no longer counts, and a new one settles it\t" + ("ok" if files is None and "older than 30 minutes" in str(why) and settles else "got: " + str((files, why, settles))))
+PY
+age_cases=0
+while IFS=$'\t' read -r label result; do
+  [ -n "$label" ] && { check "$label" "$result"; age_cases=$((age_cases + 1)); }
+done < <(cd "$WORK" && env -u CLAUDE_HOME HOME="$HOME_A" python3 -I -B "$WORK/age-cases.py" "$LIB" "$PROJ" "$T" 2>&1)
+[ "$age_cases" -eq 2 ] && check "both cases of a dry run's age were run" ok || check "both cases of a dry run's age were run" "ran $age_cases"
 
 SQL=mcp__claude_ai_Supabase__execute_sql
 MIG=mcp__claude_ai_Supabase__apply_migration
