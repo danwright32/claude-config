@@ -13,42 +13,6 @@ const GIT_MS = 2_000
 
 type Run = NonNullable<ModKitWrites['runs']>[number]
 
-/**
- * `bash tools/check-mods.sh <mods folder>` in a checkout of this repository (#3022, signed off by Dan,
- * 2026-11-16). It reads every mod in the folder, copies each to a folder it makes under the temporary
- * folder, and runs the type check and `claude plugin validate` and `test` on it. Its text holds what
- * the reader cannot place (values named by variables, the claude command taken from the environment,
- * libraries that keep failure logs under ~/.cache and link the pinned compiler into the ignored
- * tools/typescript/node_modules), so it was held on every run for the held files under the folder.
- *
- * `texts` is the script and every file it sources, each from the root of the checkout. A run is let
- * through only while none of them has changed since the checkout left the default branch, where
- * tests/test-area-check-check-mods-read-only.sh runs them before every merge: over a throwaway
- * checkout, it is red when a run changes a file git tracks there or adds one git does not ignore,
- * and red when a text sources a file this list lacks.
- *
- * `byValue` is every variable a program the texts run is named by, which only the environment sets
- * (#3154): the compiler (TSC_BIN), claude three times (CLAUDE_BIN), the load average's command
- * (LOAD_AVERAGE_CMD) and the pinned compiler's two test hooks. No list of texts can hold what those
- * programs are, so a command naming one before the script is held for it by name (byValueNamed). The
- * same suite names each of the seven commands by file, line and variable, and is red when one changes
- * or its variable is missing here.
- *
- * `mods` lets the folder be followed by names of mods in it (#3856), the form that checks only those
- * (`bash tools/check-mods.sh <mods folder> <mod> [<mod> ...]`). A name is no path the script opens:
- * it reads `<folder>/<name>`, and refuses, before it checks anything, a name holding a slash,
- * starting with a dot or that is no mod there. Every word after the script is judged as typed
- * (typedAfter), so a word the reader of commands leaves out or works out is no name either, and
- * neither is one written with a quote, which that reading does not read. Such a
- * run writes what a whole folder's run writes, less the record of the build the mods last passed
- * on. With CHECK_MODS_ROUND already in the environment a run that passes also writes under the home
- * folder's state, and nothing in the checkout: it adds its round's file beside that record
- * (`<record>.rounds/<round>/`), removes the folders of other rounds there more than a day old, and,
- * once its round names every mod of the folder, writes the record and removes its own round's
- * folder; CHECK_MODS_LAST_PASSED in the environment too moves the record and the rounds with it. No
- * command can set either, since no setting given in the command is let through. The same suite runs
- * the real script in that form, with and without a round, and is red when the checkout changes.
- */
 export const CHECK_MODS = {
   repo: 'danwright32/claude-config',
   script: 'tools/check-mods.sh',
