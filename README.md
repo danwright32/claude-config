@@ -18001,7 +18001,11 @@ fallback for a session where no line arrived.
   overlapped, and the days a usage limit reached an agent. It prints counts and working folder
   names only, never command text, and refuses with a named reason (exit 1) rather than print an
   empty report. `AT_CAP` is an upper bound on what the cap cost: a session at the cap with nothing
-  queued reads the same as one with work waiting.
+  queued reads the same as one with work waiting. A transcript's records are read in time order,
+  and a message queued for an agent never counts as the agent running, since it carries the time it
+  was queued, often before the agent started (#6003). A stretch that still ends before it starts is
+  said as `NEGATIVE RUNNING TIME` with a count and exit 1. Readings taken before #6003 used the
+  order of the file, so their running times and agents at once are not comparable with later ones.
 - Tests: `hooks/test-agent-cap.sh`, which also scans the payload's documents and fails on one that
   writes a cap out by hand (seen failing on planted copies first),
   `skills/production-ready/test-production-audit.sh` for the workflow's ceiling, and
