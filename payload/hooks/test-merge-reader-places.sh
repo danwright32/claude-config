@@ -20,6 +20,23 @@ mpr_gates
 MERGE="gh pr me""rge"
 PUSH="git pu""sh"
 
+had_all="${LC_ALL+set}"; was_all="${LC_ALL-}"
+in_locale() {
+  local letter=$'\xc3\xa9' name
+  if [ "$1" = C ]; then LC_ALL=C; export LC_ALL; [ "${#letter}" = 2 ]; return; fi
+  for name in en_US.UTF-8 C.UTF-8; do
+    LC_ALL="$name"; export LC_ALL
+    [ "${#letter}" != 1 ] || return 0
+  done
+  return 1
+}
+locale_back() {
+  if [ -n "$had_all" ]; then LC_ALL="$was_all"; export LC_ALL; else unset LC_ALL; fi
+}
+locale_held() {
+  if in_locale "$1"; then pass; else fail "control: the $1 locale did not take effect, so what follows is not asked in it"; fi
+}
+
 echo "merge-reader-places: a walk is over the commands it is about, not every command (#5926)"
 
 steps_of() {
@@ -112,7 +129,7 @@ emptied() {
   else fail "the emptied list for $1 was believed for [$2]: ${#PS__PLACES[@]} of ${PS__M_COUNT[$PS__HIT]} commands walked"; fi
 }
 for at in UTF-8 C; do
-  was_all="${LC_ALL-}"; [ "$at" != C ] || { LC_ALL=C; export LC_ALL; }
+  locale_held "$at"
   while IFS='|' read -r walk what; do
     [ "$at" = C ] || held_texts+=("$what")
     emptied "$walk" "$(printf '%b' "$what")"
@@ -158,7 +175,7 @@ unplaced|ls; g{i,\0044X}t push
 subcommands|ls; git log
 requests|ls; gh pr view
 ROWS
-  if [ -n "$was_all" ]; then LC_ALL="$was_all"; else unset LC_ALL; fi
+  locale_back
 done
 
 echo "merge-reader-places: each check of an empty list asks what the reader's rule asks, no more and no less (#5926)"
@@ -227,7 +244,6 @@ echo "a\nexport B"; ls
 echo 'a\n$X b'; ls
 TEXTS
 swept=0; swept_held=0; swept_bare=0
-was_all="${LC_ALL-}"
 ps__forget; ps__read "echo a first reading"
 for what in "${held_texts[@]}"; do
   what="$(printf '%b' "$what")"; off=""
@@ -235,7 +251,7 @@ for what in "${held_texts[@]}"; do
   placed="${PS__M_PLACES[$PS__HIT]-}"
   if [ -z "$placed" ]; then fail "control: [$what] was read with no places"; continue; fi
   for at in UTF-8 C; do
-    [ "$at" != C ] || { LC_ALL=C; export LC_ALL; }
+    in_locale "$at" || off+=" (the $at locale did not take effect)"
     for walk in names functions hidden pushes unplaced values programs subcommands requests; do
       PS__M_PLACES[$PS__HIT]="$placed"; ps__places "$walk"; listed="${#PS__PLACES[@]}"
       PS__M_PLACES[$PS__HIT]="$no_places"; ps__places "$walk"; swept=$((swept + 1))
@@ -245,7 +261,7 @@ for what in "${held_texts[@]}"; do
         swept_held=$((swept_held + 1)); [ "${#PS__PLACES[@]}" = "${PS__M_COUNT[$PS__HIT]}" ] || off+=" $walk in $at (the reader lists $listed, and the check believes none)"
       fi
     done
-    if [ -n "$was_all" ]; then LC_ALL="$was_all"; else unset LC_ALL; fi
+    locale_back
   done
   PS__M_PLACES[$PS__HIT]="$placed"
   if [ -z "$off" ]; then pass; else fail "[$what] is judged otherwise by the check than by the reader's rule:$off"; fi
@@ -295,20 +311,24 @@ echo "merge-reader-places: every walk answers as it does over every command (#59
 
 answers() {
   local t="$1" walk rc
+  if [ "$3" = whole ]; then
+    ps__places() {
+      local k="${PS__M_FIRST[$PS__HIT]}" end
+      end=$((k + PS__M_COUNT[PS__HIT])); PS__PLACES=()
+      while [ "$k" -lt "$end" ]; do PS__PLACES[${#PS__PLACES[@]}]="$k"; k=$((k + 1)); done
+    }
+  fi
   MT_SESSION_DIR="$FEAT"; MT__FN_FILE_DEFS=" "; MT__PUSH_WHOLE="$t"; MT__PUSH_SCRIPT="$2"
   ps__read "$t"; rc=$?
   printf 'read %s\n' "$rc"
   [ "$rc" != 1 ] || return 0
-  [ "$3" = placed ] || PS__M_PLACES=()
   for walk in names functions; do MT__FN_NAMES_OF=""; walks "$walk" "$t"; ps__read "$t" || :; done
   printf 'names [%s] alias %s defs [%s] hands [%s] read %s\n' "$MT__FN_NAMES" "$MT__FN_ALIAS" "$MT__FN_DEFS" "$MT__FN_HANDS" "$MT__FN_READ"
   for walk in '$X' '${Y}' '"$X"' echo; do
-    [ "$3" = placed ] || PS__M_PLACES=()
     MT__FN_NAMES_OF=""; mt__handed_inert "$walk"; printf 'inert %s %s\n' "$walk" "$?"
   done
   for walk in hidden pushes unplaced values git gh; do
     ps__read "$t" || :
-    [ "$3" = placed ] || PS__M_PLACES=()
     MT__PUSH_FRONT=""; MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
     walks "$walk" "$t"; rc=$?
     printf '%s %s [%s] [%s] [%s]\n' "$walk" "$rc" "$MT__PUSH_FRONT" "$MT_ROUTE_KIND" "$MT_ROUTE_WHY"
@@ -324,6 +344,7 @@ alike() {
   if [ -s "$WORK/whole" ] && cmp -s "$WORK/placed" "$WORK/whole"; then pass
   else fail "[$1] was answered otherwise than by a walk over every command: $(diff "$WORK/placed" "$WORK/whole" | cut -c1-300 | head -4)"; fi
 }
+locale_held UTF-8
 alike "$short"
 alike "f() { \"\$@\"; }; f $PUSH origin main" 1
 alike "f() { git \"\$1\" origin; }; f push"
@@ -353,11 +374,10 @@ alike "echo 'open; $PUSH; f() { \"\$@\"; }"
 alike $'echo \x1c a; f() { "$@"; }; f push'
 alike "# only a comment that names push"
 alike "$long"$'\n'"trap '$PUSH' EXIT" 1
-was_all="${LC_ALL-}"
-LC_ALL=C; export LC_ALL
+locale_held C
 alike $'echo caf\xc3\xa9 push; caf\xc3\xa9() { "$@"; }; caf\xc3\xa9 git push; \xc3\xa9+=4'
 alike $'f() {\n  echo a\n}\n\xc2\xa0}\n"$@"; f push; X=echo; $X caf\xc3\xa9 push'
-if [ -n "$was_all" ]; then LC_ALL="$was_all"; else unset LC_ALL; fi
+locale_back
 if [ "$answered" -gt 25 ]; then pass; else fail "control: only $answered commands were compared"; fi
 
 echo "merge-reader-places: a reader whose places are missing or damaged changes no answer (#5926)"
@@ -383,7 +403,8 @@ if __name__ != "__main__":
     exec(compile(open(whole, encoding="utf-8").read(), whole, "exec"))
 else:
     how = open(os.path.join(here, "how")).read().strip()
-    got = subprocess.run([sys.executable, "-B", whole] + sys.argv[1:], stdin=sys.stdin.buffer, stdout=subprocess.PIPE)
+    fed = sys.stdin.buffer.read()
+    got = subprocess.run([sys.executable, "-B", whole] + sys.argv[1:], input=fed, stdout=subprocess.PIPE)
     said = got.stdout
     pieces = said.split(b"\x1c")
     if sys.argv[1:2] == ["read-lists"] and how != "whole" and len(pieces) == 14:
@@ -418,6 +439,9 @@ else:
                 elif how == "none":
                     held = []
                     lists[k] = lists[walks + k] = b"0"
+                elif how == "inside" and len(held) > 1 and not fed.startswith(b'trap "'):
+                    held = held[:-1]
+                    lists[k], lists[walks + k] = b"%d" % len(held), b"%d" % sum(map(int, held))
                 elif how == "swapped":
                     lists[k], lists[walks + k] = lists[walks + k], lists[k] + b"1"
                 lists[2 * walks + k] = b" ".join(held)
@@ -431,7 +455,7 @@ first_kept="echo a first reading, so no place of the next is nought"
 broken_answers() {
   printf '%s\n' "$1" > "$BROKEN/hooks/lib/how"
   ( cd "$FEAT" && PS_SHELL_WORDS="$BROKEN/hooks/lib/shell-words.py"
-    ps__forget; ps__read "$first_kept"; answers "$2" 1 placed ) 2>&1
+    ps__forget; ps__read "$first_kept"; answers "$2" 1 "${3:-placed}" ) 2>&1
 }
 count=0
 while IFS= read -r line; do
@@ -452,6 +476,11 @@ trap '$PUSH origin HEAD:main' EXIT; X=echo; \$X push
 echo() { "\$@"; }; X=echo; \$X $PUSH; $MERGE 7; A=push; git \$A
 GIT push origin; git p origin; alias echo=sh; $PUSH origin main
 LINES
+line='trap "trap ls EXIT; GIT push origin" EXIT'
+whole="$(broken_answers whole "$line" whole)"
+if [ "$(broken_answers whole "$line")" = "$whole" ]; then pass; else fail "[$line] was answered otherwise than by a walk over every command"; fi
+if [ "$(broken_answers inside "$line" whole)" = "$whole" ]; then pass; else fail "control: the walk over every command believed a wrong list for a text it read on its way, so it can hide a fault it shares: [$line]"; fi
+if [ "$(broken_answers inside "$line")" != "$whole" ]; then pass; else fail "control: a wrong list for a text read inside a walk changed no answer, so the row above shows nothing: [$line]"; fi
 if [ "$count" -gt 50 ]; then pass; else fail "control: a damaged reader was asked $count times"; fi
 
 printf '%s\n' '#!/bin/bash' 'g() { "$@"; }' "g $MERGE 7 --squash" > "$FEAT/handed-ship.sh"
