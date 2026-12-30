@@ -168,5 +168,5 @@ if [ "$o_owed" -gt 0 ]; then
   owed_said="$owed_said ($(printf '%s' "$owed_issues" | sed 's/ /, /g'): $(printf '%s' "$owed_names" | sort | paste -sd, - | sed 's/,/, /g'))"
 fi
 echo "check-mod-guard-catch: $((o_own + o_pass + o_owed + o_none)) hooks that can refuse before a tool call, at a submitted message, a turn's end, a subagent's end, a permission prompt or a refused permission read: $o_own ending in a catch of the mod's own, $o_pass declared to pass when cut, $owed_said, $o_none with none of those."
-echo "check-mod-guard-catch: $n mods checked in $dir, $hooks tool.call and tool.check hooks read, $bare not ending in a shared catch. Hooks per mod:${tally:- none}"
+echo "check-mod-guard-catch: $n mods checked in $dir, $hooks tool.call, tool.check and tool.run hooks read, $bare not ending in a shared catch. Hooks per mod:${tally:- none}"
 exit "$failed"

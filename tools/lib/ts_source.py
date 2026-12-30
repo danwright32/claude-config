@@ -904,19 +904,15 @@ def unanswered_readers(mod):
 # unjudged. So each such registration ends in one of the catches mod-kit's hooks/hold.ts builds,
 # spelled as that file's header shows, and this reads the registrations to hold them to it.
 GUARD_CATCH = {"tool.call": ("cutCall", "cutOwn"), "tool.check": ("cutCheck",), "tool.run": ("a catch hooks/hold.ts does not have for that event yet",)}
-# A site whose answer also decides whether a call runs, with no shared catch that refuses there
-# written for it yet. A tool.run hook that only watches needs none and ends in watchesOnly (#6015).
+# A site whose answer also decides whether a call runs, with no shared catch written for it yet.
 GUARD_UNBUILT = ("tool.run", "tool.judge")
 CATCH_OPEN = re.compile(r"\s*\.\s*catch\s*\(")
 CATCH_KIT = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*(cutCall|cutCheck|cutOwn)\s*\(")
 CATCH_WATCH = re.compile(r"\s*watchesOnly\s*\)")
-# The one shape of a tool.run hook that is read as only watching: it answers next(e) itself, and
-# before that it at most hands the call's id, a string, to a function of the mod's own. Read on
-# code_only's text, where the event and a type it is cast to are blanks.
 _NOT_A_CALL = r"(?:next|if|while|for|switch|with|return|await|yield|throw|typeof|void|delete|new|do|else|catch|function)"
 RUN_WATCHES = re.compile(
     r"\(\s+(?:as\s+)?,\s*(?:async\s*)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*"
-    r"(?:next\s*\(\s*e\s*\)|\{\s*(?:(?!%s\b)[A-Za-z_$][\w$]*\s*\(\s*e\s*\.\s*tool_use_id\s*\)\s*[;\n]\s*)*return\s+next\s*\(\s*e\s*\)\s*;?\s*\})\s*,?\s*\)" % _NOT_A_CALL
+    r"(?:next\s*\(\s*e\s*\)|\{\s*(?:(?!%s\b)[A-Za-z_$][\w$]*\s*\(\s*e\s*\.\s*tool_use_id\s*\)[ \t\r]*[;\n]\s*)*return\s+next\s*\(\s*e\s*\)\s*;?\s*\})\s*,?\s*\)" % _NOT_A_CALL
 )
 # An answer that refuses or asks, as a hook's own lines spell it: a deny or a decision it builds.
 REFUSES = re.compile(r"\bdeny\s*:|\bdecision\s*:|\{\s*(?:deny|decision)\s*[,}]")
@@ -1013,8 +1009,6 @@ def _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold):
 
 
 def _watches_the_run(code, m, event):
-    """Whether a registration is a tool.run hook that ends in watchesOnly: None when it is not, else
-    whether its handler is read as one that only watches (RUN_WATCHES)."""
     end = closing(code, m.end() - 1)
     caught = CATCH_OPEN.match(code, end) if event == "tool.run" and end is not None else None
     if not caught or not CATCH_WATCH.match(code, caught.end()):
@@ -1059,7 +1053,8 @@ def guard_catches(mod, kit_hold=None):
                 continue
             if event in GUARD_UNBUILT and not watches:
                 read["none of them"] += 1
-                found.append(f"{at}\ta {event} hook decides whether a call runs, and hooks/hold.ts has no catch for that event yet: add one there, with its test, before registering this")
+                watcher = "; one that only watches ends in .catch(watchesOnly), imported from ./mod-kit/hold.ts" if event == "tool.run" else ""
+                found.append(f"{at}\ta {event} hook decides whether a call runs, and hooks/hold.ts has no catch for that event yet: add one there, with its test, before registering this{watcher}")
                 continue
             if event in OTHER_EVENTS:
                 ends, why = _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold)

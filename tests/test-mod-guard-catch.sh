@@ -102,7 +102,7 @@ printf "on('tool.call', async (\$, e, next) => next(e))\n" > "$OK/clean/tests/st
 printf "on('tool.call', async (\$, e, next) => next(e))\n" > "$OK/clean/hooks/register.test.ts"
 run "$OK"
 [ "$code" -eq 0 ] && check "tool hooks ending in the four shared catches pass" ok || check "tool hooks ending in the four shared catches pass" "exit $code: $out"
-has "3 mods checked in $OK, 7 tool.call and tool.check hooks read, 0 not ending in a shared catch. Hooks per mod: clean=7" \
+has "3 mods checked in $OK, 7 tool.call, tool.check and tool.run hooks read, 0 not ending in a shared catch. Hooks per mod: clean=7" \
   && check "and the mods, the hooks read and the hooks per mod are counted" ok || check "and the mods, the hooks read and the hooks per mod are counted" "$out"
 
 # 2. Each way a tool hook is without the shared catch fails, named with its mod, file and line.
@@ -252,6 +252,7 @@ fails_with no-copy "and no such file is beside it" "a mod with no copy of hold.t
 fails_with stale-copy "is not mod-kit's hooks/hold.ts byte for byte" "a mod whose hold.ts is not mod-kit's fails"
 named judges | grep -F "register.ts:3:" | grep -qF "a tool.judge hook decides whether a call runs" && check "a tool.judge hook fails, since no shared catch is written for it" ok || check "a tool.judge hook fails, since no shared catch is written for it" "$(named judges)"
 named judges | grep -F "register.ts:4:" | grep -qF "a tool.run hook decides whether a call runs" && check "and a tool.run hook" ok || check "and a tool.run hook" "$(named judges)"
+named judges | grep -F "register.ts:4:" | grep -qF ".catch(watchesOnly)" && check "and is told how one that only watches ends" ok || check "and is told how one that only watches ends" "$(named judges)"
 RUN_UNREAD="is declared watchesOnly and is not read as one that only watches"
 while IFS='|' read -r line what; do
   named run-unread | grep -F "register.ts:$line:" | grep -qF "$RUN_UNREAD" && check "a tool.run hook $what fails, though it ends in watchesOnly" ok || check "a tool.run hook $what fails, though it ends in watchesOnly" "$(named run-unread)"
@@ -277,8 +278,19 @@ fails_with named-event "its event is not a plain string, so whether it is a tool
 fails_with member "the tool.call hook has no catch" "a hook registered through a member call is read as a hook"
 fails_with unclosed "could not be read to its end" "a registration that never closes fails, never passed unread"
 fails_with second-file "/hooks/more.tsx:3: the tool.check hook has no catch" "a hook in another file of the mod is found, named with that file and line"
-has "24 mods checked in $BAD, 38 tool.call and tool.check hooks read, 38 not ending in a shared catch" \
+has "24 mods checked in $BAD, 38 tool.call, tool.check and tool.run hooks read, 38 not ending in a shared catch" \
   && check "and the count says how many hooks do not end in a shared catch" ok || check "and the count says how many hooks do not end in a shared catch" "$(printf '%s\n' "$out" | tail -n 1)"
+LONG="$TMP/long"; mkkit "$LONG"
+{
+  printf "import { watchesOnly } from './mod-kit/hold.ts'\nexport const register = on => {\n  on('tool.run', async (\$, e, next) => {\n"
+  for _ in $(seq 17); do printf '    noted(e.tool_use_id)\n\n\n'; done
+  printf '    return next(other)\n  }).catch(watchesOnly)\n}\n'
+} | mkmod "$LONG" long-handler
+since=$SECONDS
+long="$(bash "$CHECK" "$LONG" 2>&1)"
+took=$((SECONDS - since))
+[ "$took" -lt 20 ] && check "a long handler with blank lines in it is read in under 20 seconds" ok || check "a long handler with blank lines in it is read in under 20 seconds" "it took $took"
+printf '%s\n' "$long" | grep -F "long-handler's hook at" | grep -qF "$RUN_UNREAD" && check "and it fails for what it returns" ok || check "and it fails for what it returns" "$long"
 named mod-kit | grep -q . && check "the mod-kit fixture, which registers no tool hook, is not named" "$(named mod-kit)" || check "the mod-kit fixture, which registers no tool hook, is not named" ok
 
 # 2b. Hooks on an event that is not a tool call (#3655, #4043): the classic check before a tool
