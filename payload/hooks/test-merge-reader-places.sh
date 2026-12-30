@@ -63,6 +63,82 @@ for walk in names functions programs hidden pushes unplaced values git gh tools;
   if [ "$more" -le "$((few + 30))" ]; then pass; else fail "the walk for $walk took $more steps over a script of 600 more plain commands, where it took $few without them"; fi
 done
 
+echo "merge-reader-places: a list that is rightly empty sends no walk back over every command (#5926)"
+
+plain_after() {
+  local i out="$2"$'\n'
+  for i in $(seq 1 "$1"); do out+="ls dir$((i % 7)) file$(printf '%03d' "$i")"$'\n'; done
+  printf '%s' "$out"
+}
+while IFS='|' read -r walk what; do
+  what="$(printf '%b' "$what")"
+  a="$(plain_after 60 "$what")"; b="$(plain_after 660 "$what")"
+  ps__forget
+  ps__read "$a"; few="$(steps_of walks "$walk" "$a")"
+  ps__read "$b"; more="$(steps_of walks "$walk" "$b")"
+  ps__read "$b"; ps__places "$walk"; unasked="${#PS__PLACES[@]}"
+  if [ "${PS__M_COUNT[$PS__HIT]}" -gt 660 ] && [ "$few" -gt 5 ]; then pass; else fail "control: [$what] was read as ${PS__M_COUNT[$PS__HIT]} commands, and its walk for $walk counted $few steps"; fi
+  if [ "$unasked" = 0 ]; then pass; else fail "the walk for $walk was sent over $unasked commands of a script that holds none it is about: [$what]"; fi
+  if [ "$more" -le "$((few + 30))" ]; then pass; else fail "the walk for $walk took $more steps over 600 more plain commands behind [$what], where it took $few without them"; fi
+done <<'ROWS'
+names|$PY x.py; ${RUN} a; ls alias
+values|curl localhost:80; git config --local a b; ls export; echo a+=b; ./local x
+hidden|bootstrap a; ls trap; echo push; git log a; echo {a,b}
+ROWS
+
+echo "merge-reader-places: an emptied list is caught wherever the reading holds what the walk is about (#5926)"
+
+no_places=""; for i in $(seq 1 27); do no_places+=$'\x1e'; done; no_places+=end
+emptied() {
+  local listed
+  ps__forget; ps__read "echo a first reading"; ps__read "$2"
+  ps__places "$1"; listed="${#PS__PLACES[@]}"
+  if [ -n "${PS__M_PLACES[$PS__HIT]-}" ] && [ "$listed" -gt 0 ] && [ "$listed" -lt "${PS__M_COUNT[$PS__HIT]}" ]; then pass
+  else fail "control: the reader listed $listed of ${PS__M_COUNT[$PS__HIT]} commands for $1 in [$2], so emptying its list shows nothing"; fi
+  PS__M_PLACES[$PS__HIT]="$no_places"
+  ps__places "$1"
+  if [ "${#PS__PLACES[@]}" = "${PS__M_COUNT[$PS__HIT]}" ]; then pass
+  else fail "the emptied list for $1 was believed for [$2]: ${#PS__PLACES[@]} of ${PS__M_COUNT[$PS__HIT]} commands walked"; fi
+}
+for at in UTF-8 C; do
+  was_all="${LC_ALL-}"; [ "$at" != C ] || { LC_ALL=C; export LC_ALL; }
+  while IFS='|' read -r walk what; do
+    emptied "$walk" "$(printf '%b' "$what")"
+  done <<'ROWS'
+names|ls; f() { ls; }; ls
+names|f() { ls; }; ls
+names|ls; alias a=b
+names|alias a=b; ls
+names|ls; caf\0303\0251() ( ls ); ls
+values|ls; A=1
+values|A=1 ls; ls
+values|ls; export A
+values|declare -x A; ls
+values|ls; local a
+values|ls; readonly a
+values|ls; typeset a
+values|ls; A+=x
+values|_a1+=x; ls
+values|ls; \0303\0251+=x
+values|ls; \0302\0240export A
+values|ls; \0343\0200\0200local A
+hidden|ls; trap 'git push' EXIT
+hidden|trap 'ls\ngit push' EXIT; ls
+hidden|ls; git {status,log}
+hidden|git \0044{SUB} x; ls
+programs|ls; \0044X push
+programs|X=echo; ls; \0044{X} push
+pushes|ls; echo push
+pushes|ls; A=push
+pushes|ls; git \0044A
+unplaced|ls; GIT log
+unplaced|ls; trap ls EXIT
+subcommands|ls; git log
+requests|ls; gh pr view
+ROWS
+  if [ -n "$was_all" ]; then LC_ALL="$was_all"; else unset LC_ALL; fi
+done
+
 echo "merge-reader-places: a script's file is read once, for the functions it defines and for its pushes (#5926)"
 
 REAL_PYTHON="$(command -v python3)"

@@ -44,8 +44,6 @@ hook that slow is killed and the command goes unscreened.
       rtk_field() and wrapped().
   shell-words.py read-lists <first record> <reading> bytes|characters [places ['<lengths>']]   stdin: a whole command
       the read reading, a list to a field in place of a record to a command (claude-config#5714).
-      With places, also which records each walk of lib/merge-target.sh is about (PLACES_FOR), and
-      the lengths named are filed by number however short their list is (claude-config#5926).
   shell-words.py read-each <how many>   stdin: that many whole commands, each ended by 0x1e
       each command's read reading, in one python start. Printed first, ended by 0x1e, is one word
       for each command, a space between: x where its reading raised, else "<exit code>:<pieces>",
