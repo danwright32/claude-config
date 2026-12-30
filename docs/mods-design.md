@@ -1272,6 +1272,14 @@ and open to his correction.
   open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
   dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
   the phone app writes that line was not measured; if it does not, that session is connected again.
+  At the next switch that day, with this on, 14 sessions lost their entry in the middle of a turn or
+  with a dialog open. The mod connected 9 of them, 5 to 45 seconds after a turn of theirs ended, and
+  Dan connected 5 by hand. Four of those 5 were still in the turn the switch found them in. The fifth
+  had no turn running for 4 minutes and was never tried. This mod noted a turn's end only after every
+  mod beneath it had finished its own work at that end, so one that was slow or failed left the turn
+  read as running. A test reproduces that; that it is what held the fifth was not proven. The end is
+  now noted first. A command Dan types connects a session during a turn, and a mod's own waits for
+  the turn's end (#6015).
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what

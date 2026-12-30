@@ -115,6 +115,7 @@ const world = (on: On, o: Opts = {}) => {
     connects: [] as string[],
     connected: () => {},
     disconnect: async () => {},
+    turnEnd: undefined as (() => unknown) | undefined,
     dropped: -Infinity,
     menus: 0,
     logs: [] as string[],
@@ -236,7 +237,7 @@ const world = (on: On, o: Opts = {}) => {
   // The engine beneath prompt.submit: the prompt enters as it arrived, unless the test drops it.
   on('prompt.submit', ($, e) => (o.dropsPrompts ? { drop: 'held by a guard' } : { text: e.text }) as never)
   on('classic.SessionStart', () => ({}))
-  on('turn.complete', ($, e) => ({ text: e.answer }))
+  on('turn.complete', ($, e) => (w.turnEnd ? w.turnEnd() : { text: e.answer }) as never)
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('ui.log', ($, e) => {
     ;(e.to === 'debug' ? w.debug : w.logs).push(e.text)
@@ -2295,6 +2296,39 @@ test('a session that loses its connection at the first message after a switch is
   expect((w.live as LiveRecord).bridgeSessionId).toBe('named-2')
   expect(w.menus).toBe(0)
   expect(w.logs).toEqual([])
+})
+
+const failsAtTurnEnd = () => {
+  throw new Error('another mod failed')
+}
+for (const [how, turnEnd] of [
+  ['never finishes', () => new Promise<never>(() => {})],
+  ['fails', failsAtTurnEnd],
+] as const)
+  test(`a session is connected again after a turn when another mod's work at its end ${how} (#5821)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+    await named($, w)
+    await looks(w)
+    await turnStarts($)
+    switchesAway(w)
+    await looks(w)
+    expect(w.connects).toEqual([])
+    w.turnEnd = turnEnd
+    void turnEnds($).catch(() => {})
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+    expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  })
+
+test('a subagent ending its work does not end the main turn (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  await turnStarts($)
+  switchesAway(w)
+  await turnEnds($, 'agent-1')
+  await looks(w)
+  expect(w.connects).toEqual([])
 })
 
 test('a connection lost with no switch and no disconnect by hand is connected again (#5821)', withKit, async ($, on) => {
