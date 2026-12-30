@@ -117,7 +117,7 @@ pg_names() {
   pg__held "$dir" || return "$PG_UNREAD"
   pg__ids "$dir" "$from" "$to" || return "$PG_UNREAD"
   shift 3
-  pg_ask "$dir" diff --name-only -z "$from" "$to" "$@"
+  pg_ask "$dir" diff --no-renames --name-only -z "$from" "$to" "$@"
 }
 
 pg_name_lines() (
@@ -212,10 +212,12 @@ pg_commit() {
   case "$name" in
     *[[:space:][:cntrl:]~^:?*\[\\]*|*..*|*'@{'*|*//*|*/) pg__said "'$name' is not a full reference name"; return "$PG_UNREAD" ;;
     HEAD)
-      id="$(pg__git "$from" rev-parse --verify --quiet HEAD)" || {
-        target="$(pg__git "$from" symbolic-ref --quiet HEAD)" || return "$PG_UNREAD"
-        id="$(pg__reference_id "$from" "$target")" || rc=$?
-      } ;;
+      target="$(pg__git "$from" symbolic-ref --quiet HEAD)" || rc=$?
+      case "$rc" in
+        0) id="$(pg__reference_id "$from" "$target")" || rc=$? ;;
+        1) rc=0; id="$(pg__git "$from" show-ref --verify --hash HEAD)" || return "$PG_UNREAD" ;;
+        *) return "$PG_UNREAD" ;;
+      esac ;;
     refs/*) id="$(pg__reference_id "$from" "$name")" || rc=$? ;;
     *) pg__said "'$name' is not a full reference name"; return "$PG_UNREAD" ;;
   esac

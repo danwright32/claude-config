@@ -33,6 +33,24 @@ unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONF
 unset GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS
 unset GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR GIT_NAMESPACE GIT_ATTR_SOURCE
 unset GIT_EXTERNAL_DIFF GIT_DIFF_OPTS GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+unset GIT_TEMPLATE_DIR GIT_DEFAULT_REF_FORMAT GIT_DEFAULT_HASH GIT_DEFAULT_BRANCH GIT_EXEC_PATH GIT_INDEX_VERSION
+unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_ATTR_GLOBAL GIT_ATTR_SYSTEM GIT_ATTR_NOSYSTEM
+unset GIT_CONFIG_KEY_0 GIT_CONFIG_KEY_1 GIT_CONFIG_KEY_2 GIT_CONFIG_KEY_3 GIT_CONFIG_KEY_4
+unset GIT_CONFIG_VALUE_0 GIT_CONFIG_VALUE_1 GIT_CONFIG_VALUE_2 GIT_CONFIG_VALUE_3 GIT_CONFIG_VALUE_4
+unset GIT_EDITOR GIT_SEQUENCE_EDITOR GIT_PAGER GIT_PAGER_IN_USE GIT_ASKPASS GIT_TERMINAL_PROMPT GIT_MERGE_AUTOEDIT
+unset GIT_SSH GIT_SSH_COMMAND GIT_SSH_VARIANT GIT_PROXY_COMMAND GIT_PROTOCOL GIT_PROTOCOL_FROM_USER GIT_ALLOW_PROTOCOL
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
+unset GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_OPTIONAL_LOCKS GIT_NO_LAZY_FETCH GIT_QUARANTINE_PATH
+unset GIT_REF_PARANOIA GIT_COMMIT_GRAPH_PARANOIA GIT_REFLOG_ACTION GIT_MERGE_VERBOSITY GIT_USER_AGENT GIT_ADVICE
+unset GIT_PUSH_OPTION_COUNT GIT_EXTERNAL_DIFF_TRUST_EXIT_CODE GIT_DIFF_PATH_COUNTER GIT_DIFF_PATH_TOTAL
+unset GIT_TRACE GIT_TRACE_SETUP GIT_TRACE_PACKET GIT_TRACE_PERFORMANCE GIT_TRACE_REFS GIT_TRACE_SHALLOW
+unset GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF GIT_TRACE2_PARENT_SID GIT_TRACE2_PARENT_NAME
+STILL_SET="$(compgen -v GIT_)"
+if [ -n "$STILL_SET" ]; then
+  echo "FAIL: this suite was started with a git variable it does not clear, so its repositories would not be the ones it means to build: ${STILL_SET//$'\n'/ }. Clear it, or add its name to the lists above."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z'
@@ -254,6 +272,20 @@ same "origin/HEAD pointed at a remote branch that has gone is said as absent" "1
 git -C "$R" symbolic-ref HEAD refs/heads/unborn
 got="$(alone "$R" ref HEAD)"; rc=$?
 same "HEAD on a branch with no commit is said as absent" "1:" "$rc:$got"
+for beside in refs/tags/HEAD refs/heads/HEAD; do
+  git -C "$R" update-ref "$beside" "$MAIN"
+  same "fixture: plain git answers HEAD on a branch with no commit from $beside" "$MAIN" \
+    "$(git -C "$R" rev-parse --verify --quiet HEAD 2>/dev/null)"
+  got="$(alone "$R" ref HEAD)"; rc=$?
+  same "HEAD on a branch with no commit, beside $beside, is said as absent" "1:" "$rc:$got"
+  git -C "$R" update-ref -d "$beside"
+done
+git -C "$R" update-ref refs/tags/HEAD "$MAIN"
+printf 'not an id\n' > "$R/.git/refs/heads/unborn"
+got="$(alone "$R" ref HEAD)"; rc=$?
+unread "HEAD on a branch whose file is broken, beside refs/tags/HEAD" "$rc" "$got"
+printf '%s\n' "$PUSHED" > "$R/.git/HEAD"
+same "HEAD on no branch, beside refs/tags/HEAD, is its own commit" "$PUSHED" "$(alone "$R" ref HEAD)"
 printf '%s\n' "$(printf '%s' "$HEADC" | tr '0-9a-f' '1')" > "$R/.git/refs/heads/dangling"
 got="$(alone "$R" ref refs/heads/dangling)"; rc=$?
 unread "a reference to a commit that is not here" "$rc" "$got"
@@ -328,6 +360,22 @@ unread "a question asked with nothing open" "$rc" "$got"
 mkdir "$TMPROOT/kept"
 pg_close "$TMPROOT/kept" 2>/dev/null; rc=$?
 same "closing a folder the reader did not make is refused" "$PG_UNREAD:kept" "$rc:$([ -d "$TMPROOT/kept" ] && printf kept)"
+
+MOVES="$TMPROOT/moves"
+cp -R "$T" "$MOVES"
+git -C "$MOVES" mv bad.sh moved.sh
+git -C "$MOVES" commit -qm "a moved file"
+MOVED="$(git -C "$MOVES" rev-parse HEAD)"
+pg_open "$MOVES"
+same "a moved file is listed under both its names" "bad.sh|moved.sh|" "$(pg_names "$PG_DIR" "$HEADC" "$MOVED" | tr '\0' '|')"
+same "a moved file, one name a line, is listed under both its names" "bad.sh${NL}moved.sh" "$(pg_name_lines "$PG_DIR" "$HEADC" "$MOVED")"
+same "a moved file, asked only for what is there now, is listed where it is, as main's gates list it" \
+  "moved.sh|$(git -C "$MOVES" diff --name-only --diff-filter=ACMR "$HEADC" "$MOVED")" \
+  "$(pg_names "$PG_DIR" "$HEADC" "$MOVED" --diff-filter=ACMR | tr '\0' '|')moved.sh"
+same "a moved file, asked for with -M, is listed under its new name alone" "moved.sh|" "$(pg_names "$PG_DIR" "$HEADC" "$MOVED" -M | tr '\0' '|')"
+same "a moved file's two names as a pair" "R100|bad.sh|moved.sh|" "$(pg_ask "$PG_DIR" diff -M --name-status -z "$HEADC" "$MOVED" | tr '\0' '|')"
+case "$(pg_diff "$PG_DIR" "$HEADC" "$MOVED")" in *'rename to moved.sh'*) ok ;; *) bad "a comparison shows a moved file as a rename unless it is told otherwise" ;; esac
+pg_close "$PG_DIR"
 
 RULES="$TMPROOT/committed-rules"
 cp -R "$T" "$RULES"
