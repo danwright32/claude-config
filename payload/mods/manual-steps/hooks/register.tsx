@@ -1380,7 +1380,7 @@ export const register: Register = on => {
       else if (p.action === 'copy-link') await pressCopy($, i, 'url', e.surface)
       else await pressDone($, i)
     }
-    return { value: { asks: true } }
+    return { value: { isAnswered: true } }
   })
 
   on('command.run', { command: 'steps' }, async $ => {
