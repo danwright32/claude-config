@@ -2885,10 +2885,19 @@ The nightly run is `recheck` on a schedule. Both run every suite under one limit
 `SYNC_HOOK_TESTS_TIMEOUT`, since a whole run took 2,317 seconds on the personal MacBook on
 2026-11-22 and the receive's limit is `1800` (#4514). A run is recorded in `.hook-tests` as any run
 is. Its own outcome is
-`~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
+`~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere when
+it could read and keep how long the suites took and none was slow. A failed run, or one that
 could not finish in its limit, posts a desktop notification (never Slack), and `claude-sync stuck`
 says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
 the per prompt sync notice. `claude-sync status` has a "nightly full suite run" line.
+
+A suite that took more than `500` seconds in the nightly run, whether it passed or not, is named in a
+notification that night, and in `claude-sync stuck` until it passes in a nightly run under that (#5941).
+Nothing fails on it: continuous integration is what fails a suite over the cost ceiling in
+`hooks/run-all-tests.sh`, and this is the notice before that. The record is
+`~/.claude/state/nightly-suite/slow`, and `SYNC_NIGHTLY_SUITE_SLOW` sets another limit for one run. A run
+that could read no suite's time posts that, and `stuck` says it too. One that could not work out or
+write the list of slow suites posts that, and leaves the list as it was.
 
 - Run every suite now: `claude-sync nightly-suite`
 - Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent is
@@ -7355,7 +7364,13 @@ about `merge-line/` alone could not be checked. Under the override every call to
 stopped at one deadline,
 25 seconds from the hook's start (a setting, not measured, inside the hook's 180 second timeout,
 past which the harness blocks the merge), so a GitHub that never answers ends in that notice
-(`hooks/test-block-red-merge.sh`).
+(`hooks/test-block-red-merge-override.sh`).
+
+This gate's suite is three on one harness, `hooks/lib/block-red-merge-harness.sh`, since as one it
+took 559 seconds in the nightly run of 2026-12-29 (claude-config#5941): `hooks/test-block-red-merge.sh` (the
+rules about checks, the pin and which repository), `-reads.sh` (the base's tip, asking again after a
+dropped connection, merges through GitHub's API) and `-override.sh` (`ALLOW_RED_MERGE=1` and the
+merge line).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
