@@ -6839,7 +6839,8 @@ tickets under this Mac's own state (`~/.claude/state/merge-turns/<owner>/<name>/
 each claimed with `ln` so two runs racing never take the same place. A ticket names its run's pid and
 start time, so one whose run has gone (or whose pid was reused) is passed over at once, and a run
 waiting passes over a holder that has held the turn for an hour (`MWR_TURN_HOLD_SECONDS`, a
-setting), which then joins the line again; the turn is asked again just before the gates, so a run
+setting; time it spends waiting for the turn both Macs share is not counted, because each look at
+that turn starts its hour again), which then joins the line again; the turn is asked again just before the gates, so a run
 that lost it never merges under the one that has it. Different repositories have different queues.
 It orders only this Mac's helpers: the other MacBook's, a typed merge and GitHub's merge queue never
 see it, and settling still answers those. Where drafts wait for their turn, the run holding it also
@@ -13451,8 +13452,9 @@ on the personal MacBook on 2026-12-28, against 4.6 to 6.1 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
 standard deviation over three, since nine runs make a single window). Those nine runs judged the
-one suite that held every cost case. The cases are in four suites now, each judged alone in place
-of the joined line (#5901), and the limit came down from 75 units to 63 in the proportion the Mac's
+one suite that held every cost case. The cases are in three suites of their own now, and each of the
+four commands (those three and `test-slack-drafts-only-gate.sh`) is judged alone in place of the
+joined line (#5901), and the limit came down from 75 units to 63 in the proportion the Mac's
 readings of the two gave (39.6 against 47), so the share the line is held to stays where it was
 (#4953 refits it). own-suite kept its name and its line of 0.800 through that change: each run's
 share is of the limit that run printed, so the older readings in the window are never held to the
@@ -15987,6 +15989,27 @@ read, giving it back only if it still names the holder's own. It is read and wri
   both. While another holds it, the helper says who, on which Mac, how long, and when the lease
   lapses, as working (renewed lately) or stalled (not renewed for half its lease time), and the
   heartbeat says it is still waiting between.
+- Runs on both Macs take it in the order they asked (claude-config#5935). A run that finds the turn
+  held writes its place as a ref of its own under `refs/merge-turn/line/`, read in the same
+  `ls-remote` as the lease, and a free turn is taken only by the run whose place is first. A run
+  that lets go has no place, so it cannot take the turn again ahead of a run already waiting. Only
+  the run at the front of its own Mac's line asks, so with pull requests waiting on both Macs the
+  Macs take turns. A waiting helper renews its place every two minutes
+  (`MWR_SHARED_LINE_RENEW_SECONDS`) and loses it after five without a renewal
+  (`MWR_SHARED_LINE_TTL_SECONDS`), judged as a lapsed lease is; the next run to look removes it.
+  A sync pull request that is closed, conflicts with main, or no longer needs its turn gives its
+  place up at the sync's next run.
+  The sync looks every ten minutes, so its place lasts 20 minutes, the most any place lasts, and a
+  free turn can stand up to ten minutes until its next look. Each of these is a setting,
+  not a measurement. A place that cannot be written counts as a failed read of the turn.
+- A Mac whose scripts are from before the line reads only the lease, which has not changed. No two
+  merges hold the turn at once, but that Mac takes a free turn without looking at the line, and
+  the other cannot see it waiting, so until both have updated, the turn goes to whichever looks
+  first, as it did before.
+- A run that no longer has its place in its own Mac's line gives the shared turn, or its place in
+  the shared line, back at once (claude-config#5948): passed over after its hour, its place found
+  gone, waiting for the branch it is stacked on, or merged. It checks for that at every look and
+  every renewal, the one just before the merge included.
 - The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) while it works, and
   once more just before the merge; a renewal that finds the lease taken over merges nothing and
   waits for the turn again. It gives the lease back when it exits, merged or stopped.
@@ -16024,8 +16047,10 @@ read, giving it back only if it still names the holder's own. It is read and wri
   and marks a draft ready, and the skipped suite read just after is waited past as above.
 
 Each Mac keeps what it has seen of the lease in `~/.claude/state/merge-turns-shared/<owner>/<name>/`
-(never synced). To see who holds the turn: `git ls-remote https://github.com/<owner>/<name>.git
-refs/merge-turn/lease`, and the commit's message names the holder. Not measured before shipping:
+(never synced). To see who holds the turn and who waits: `git ls-remote
+https://github.com/<owner>/<name>.git 'refs/merge-turn/*'`. The lease's commit message names the
+holder, and each place is named by its order, how many seconds it lasts, its pull request, a random
+number and its Mac. Not measured before shipping:
 the real count of runs per pull request, which is measured once enough pull requests have merged
 under it.
 
