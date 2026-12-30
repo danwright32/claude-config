@@ -9789,8 +9789,9 @@ Where this differs from the entries above, this wins.
   is not seen.
 - **A read that failed** files nothing, so the last figure stands with its own time. It is said once
   in the transcript, with why, until a read works again. Why is the error in the run's own output
-  (measured 2026-12-29 on 2.1.358: a run with no sign in exits 1, says "Not logged in" there and
-  nothing on standard error), else the last line of standard error. A failure of
+  when there is one, else the last line of standard error. Measured 2026-12-29 on 2.1.358 with no
+  sign in: an ordinary prompt exits 1, says "Not logged in" in its output and nothing on standard
+  error, while `/usage` exits 0 with no usage report, and the row says that. A failure of
   `run-with-limit.sh` itself is said as that program's, and a run it reports as having left a process
   behind is judged by the code Claude Code ended with.
 - **What every session on the Mac sees.** What the last read found is kept beside its start time, in
