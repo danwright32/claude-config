@@ -201,7 +201,9 @@ such a program fails only in CI. One whose size the text does not tell, such as 
 counted in the suite's output with the reason: 938 of 11,358 on 2026-12-29, when the largest
 measured was 30,934 bytes. It neither measures nor counts an awk, jq, sed or `deno eval` program
 handed over from a Python, JavaScript or TypeScript source, nor anything in a Markdown, JSON or
-Swift file. The remedy is to hand the program over in a file, on standard input or on a descriptor.
+Swift file. After a program a variable names it reads `-e`, `-c` and a run of option letters that
+ends in c (`"$SH" -euc`), and no run that ends in e (`"$PERL" -ne '...'`), which reads the same as
+the `-ne` of a test. The remedy is to hand the program over in a file, on standard input or on a descriptor.
 There is no list of files let off.
 
 A suite runs at the opening check only when a line of it begins with `OPENING_CHECK_ONLY=` and

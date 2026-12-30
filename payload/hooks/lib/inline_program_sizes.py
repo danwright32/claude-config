@@ -15,12 +15,13 @@ DEPTH = 40
 SHELL_NAMES = rb"bash|sh|zsh|dash|ksh"
 GAP = rb"(?:[ \t]|\\\n)+"
 OPTION = rb"(?:" + GAP + rb"(?:-(?:[A-Za-z]*o|[WX])" + GAP + rb"[\w:]+|-[A-Za-z0-9][\w:=.,/-]*|--[a-z][\w-]*(?:=[^ \t\n]*)?))*?"
-SPACE = rb"[ \t]+(?:\\\n[ \t]*)?"
+GLUED = rb"(?=['\"][^ \t\n'\")\]};,|&.:*])"
+SPACE = rb"(?:[ \t]+(?:\\\n[ \t]*)?|" + GLUED + rb")"
 EVAL = GAP + rb"-[A-Za-z0-9]*[eE]" + SPACE
 FILTERS = (b"awk", b"jq", b"sed")
 HANDED = [(name, before, re.compile(name + rest)) for name, before, rest in (
     (b"python", (b"",), rb"3?(?:\.\d+)?\"?" + OPTION + GAP + rb"-[A-Za-z]*c" + SPACE),
-    (b"sh", (b"ba", b"da", b"z", b"k", b""), rb"\"?" + OPTION + GAP + rb"-[a-z]*c" + SPACE),
+    (b"sh", (b"ba", b"da", b"z", b"k", b""), rb"\"?" + OPTION + GAP + rb"-[a-z]*c[a-z]*" + SPACE),
     (b"perl", (b"",), rb"\"?" + OPTION + EVAL),
     (b"ruby", (b"",), rb"\"?" + OPTION + EVAL),
     (b"osascript", (b"",), rb"\"?" + OPTION + EVAL),
@@ -32,10 +33,10 @@ HANDED = [(name, before, re.compile(name + rest)) for name, before, rest in (
     (b"sed", (b"",), rb"(?=[ \t])"),
 )]
 BETWEEN = re.compile(rb"(?:[ \t]|\\\n)*")
-LATER = re.compile(rb"(?:" + GAP + rb"-[A-Za-z0-9]+(?:[ \t]+(?:''|\"\"))?)*?" + GAP + rb"-[A-Za-z0-9]*[eE]" + GAP)
+LATER = re.compile(rb"(?:" + GAP + rb"-[A-Za-z0-9]+(?:[ \t]+(?:''|\"\"))?)*?" + GAP + rb"-[A-Za-z0-9]*[eE](?:" + GAP + rb"|" + GLUED + rb")")
 MANY = (b"perl", b"ruby", b"osascript", b"sed")
 SUFFIX = re.compile(rb"(?:\.[\w.-]*)?\Z")
-HANDED_BY_VARIABLE = re.compile(rb"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*[^}\n]{0,200}\})\"?" + OPTION + GAP + rb"-[ce]" + SPACE)
+HANDED_BY_VARIABLE = re.compile(rb"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*[^}\n]{0,200}\})\"?" + OPTION + GAP + rb"-(?:(?!exec\b)[abefhiklmnprstuvxBCEHPTdIOqS]*c|e)" + SPACE)
 FILTER_TAKES = {b"-F": 1, b"-v": 1, b"--arg": 2, b"--argjson": 2, b"--slurpfile": 2, b"--rawfile": 2, b"--indent": 1, b"-L": 1}
 FILTER_FROM_FILE = (b"-f", b"--from-file")
 PROGRAM_BEHIND_E = (b"awk", b"sed")
@@ -308,6 +309,8 @@ class Tree:
                 return None
             if text == b"-e" and name in PROGRAM_BEHIND_E:
                 return BETWEEN.match(b, end).end()
+            if name in PROGRAM_BEHIND_E and b[i:i + 2] == b"-e" and re.compile(GLUED).match(b, i + 2):
+                return i + 2
             if not text.startswith(b"-"):
                 return i
             end = stepped_over(b, i)
@@ -316,7 +319,7 @@ class Tree:
             if re.match(rb"-[A-Za-z]*i\Z", text):
                 gap = re.compile(GAP).match(b, end)
                 suffix, past = word(b, gap.end()) if gap else (None, end)
-                if suffix is not None and past > gap.end() and SUFFIX.match(suffix):
+                if suffix is not None and past > gap.end() and (name == b"awk" or SUFFIX.match(suffix)):
                     end = past
             for _ in range(FILTER_TAKES.get(text, 0)):
                 end = stepped_over(b, BETWEEN.match(b, end).end())
@@ -350,19 +353,19 @@ class Tree:
                 calls.append((m.start(), m.group().split()[0].decode("ascii", "replace"), m.end()))
         return sorted(calls)
 
-    def code_calls(self, b, is_code):
+    def code_calls(self, b, hash_comments):
         calls = {}
         for flag in CODE_FLAG.finditer(b):
             for m in CODE_HANDED.finditer(b, max(0, flag.start() - CODE_BEFORE_FLAG), flag.end() + CODE_AFTER_FLAG):
                 line = b.rfind(b"\n", 0, m.start()) + 1
-                if b[line:m.start()].lstrip().startswith(b"//") or not is_code and CODE_COMMENT.match(b, line):
+                if b[line:m.start()].lstrip().startswith(b"//") or hash_comments and CODE_COMMENT.match(b, line):
                     continue
                 calls[m.start()] = ((m.group("who") or m.group("exe")).decode("ascii", "replace"), m.end())
         return [(start, who, at) for start, (who, at) in sorted(calls.items())]
 
     def handed(self, path):
         b, is_code = self.files[path], path.endswith(CODE)
-        for start, who, at in self.code_calls(b, is_code):
+        for start, who, at in self.code_calls(b, not is_code or path.endswith(".py")):
             yield b.count(b"\n", 0, start) + 1, who, self.code_expression(path, at, DEPTH)
         if not is_code:
             for start, who, at in self.shell_calls(b):

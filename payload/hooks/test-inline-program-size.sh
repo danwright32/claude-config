@@ -59,6 +59,11 @@ files = {
     "option-untold.sh": "awk -v n=%s '%s' file\n" % ("$" + "(wc -l < f", over),
     "continued.sh": "python3 -I \\\n  -c '%s'\nbash \\\n  -c '%s'\nperl \\\n  -e '%s'\n\"$PY\" -B \\\n  -c '%s'\nsed -e \\\n  '%s' file\njq --arg name \\\n  \"$value\" '%s'\nawk -v \\\n  n=1 '%s' file\nsed -i \\\n  .bak '%s' file\n" % ((over,) * 8),
     "many-flags.py": "subprocess.run(['python3', %s'run.py'])\nsubprocess.run(['git', '-c', 'a=b', 'log'])\nsubprocess.run(['python3', '--isolated', '-c', '%s'])\n" % ("'--a', " * 40, over),
+    "after-c.sh": "sh -ce '%s'\nbash -cx '%s'\nzsh -cl '%s'\n" % ((over,) * 3),
+    "glued.sh": "python3 -c'%s'\nperl -pe'%s'\nbash -c\"%s\"\nperl -e'a' -e'%s'\nsed -e'%s' file\n" % ((over,) * 5),
+    "cluster.sh": "\"$SH\" -euc '%s'\n\"$PY\" -Ic '%s'\n\"$BASH\" -lc '%s'\nfind \"$DIR\" -exec true '%s' \\;\n[ \"$n\" -ne '%s' ]\n" % ((over,) * 5),
+    "commented.py": "# subprocess.run(['python3', '-c', '%s'])\nsubprocess.run(['python3', '-c', 'pass'])\n" % over,
+    "awk-include.sh": "awk -i inplace '%s' file\ngawk -i inplace -v a=b '%s' file\n" % (over, over),
     "run.sh": "HELD='%s'\n" % over,
     "asks.sh": "run_it() { python3 -c \"$HELD\"; }\n",
     "names.sh": ". \"$DIR/run.sh\"\npython3 -c \"$HELD\"\n",
@@ -102,6 +107,12 @@ eq "past an option's value that a command prints, unquoted, glued to the option 
   "option-prints.sh:1 option-prints.sh:2 option-prints.sh:3 option-prints.sh:4 option-prints.sh:5 option-prints.sh:6 option-prints.sh:7 option-prints.sh:8 " "$(lines_of OVER "$(fixture option-prints.sh)")"
 eq "past a backslash and a line break before an option of python3, the program flag of bash and of perl, the flag behind a program a variable names, the program sed -e brings, the value of jq --arg and of awk -v, and the suffix sed -i takes" \
   "continued.sh:1 continued.sh:3 continued.sh:5 continued.sh:7 continued.sh:9 continued.sh:11 continued.sh:13 continued.sh:15 " "$(lines_of OVER "$(fixture continued.sh)")"
+eq "to a shell whose options go on after the c" "after-c.sh:1 after-c.sh:2 after-c.sh:3 " "$(lines_of OVER "$(fixture after-c.sh)")"
+eq "glued to its flag, for python3, perl, bash in double quotes, a later -e and sed -e" \
+  "glued.sh:1 glued.sh:2 glued.sh:3 glued.sh:4 glued.sh:5 " "$(lines_of OVER "$(fixture glued.sh)")"
+eq "behind a run of options that ends in c after a program a variable names, and never behind the -exec of find or the -ne of a test" \
+  "cluster.sh:1 cluster.sh:2 cluster.sh:3 " "$(lines_of OVER "$(fixture cluster.sh)")"
+eq "past the word awk -i takes, alone and before another option" "awk-include.sh:1 awk-include.sh:2 " "$(lines_of OVER "$(fixture awk-include.sh)")"
 printf 'many-flags.py\n' > "$T/list"
 bounded="$(python3 -I -B -c 'import subprocess, sys
 try:
@@ -116,6 +127,7 @@ eq "in two literals with a comment between them" "parts.py:1 " "$(lines_of OVER 
 
 echo "inline-program-size: a program handed over any other way is not a finding (#5221)"
 eq "nor is the value after a commented literal, which is measured alone" "READ files=1 programs=1 largest=1 at=note.py:3 unmeasured=0" "$(fixture note.py)"
+eq "nor a call in a # comment of a Python file, where the call after it is measured" "READ files=1 programs=1 largest=4 at=commented.py:2 unmeasured=0" "$(fixture commented.py)"
 eq "nor a value in a file only a word of this one resembles, which is unmeasured" "UNMEASURED asks.sh:1: python3: HELD is given no value in this file or one it names" "$(fixture asks.sh run.sh | grep '^UNMEASURED ')"
 eq "nor one in a file that is no program" "READ files=0 programs=0" "$(fixture notes.txt | sed -n 's/^\(READ files=[0-9]* programs=[0-9]*\).*/\1/p')"
 out="$(fixture not-handed.sh)"
