@@ -128,8 +128,86 @@ test('a question that does not say why it needs Dan never reaches the dialog', K
   expect(w.reachedEngine).toEqual([])
 })
 
-const HE_ASKED = { ...QUESTION, question: `${QUESTION.question}\n\nNeeds you: you said you would choose this.` }
+const HE_ASKED = { ...QUESTION, question: "Which retention should I pick for a closed session's record?\n\nNeeds you: you said you would choose this." }
 const quoting = (quote: string) => ({ metadata: { needs: 'he-asked', quote } })
+
+test('words he typed that are not about the choice do not get a question asked as his (#5960)', KIT, async ($, on) => {
+  const w = world(on)
+  await type($ as never, 'From now on stop putting approvals on a card and ask me in a picker.')
+  await type($ as never, 'Go ahead, but let me pick the retention.')
+  const said = refused(await ask($ as never, HE_ASKED, quoting('stop putting approvals on a card and ask me in a picker')))
+  expect(said).toContain('not about this choice')
+  expect(said).toContain('ask it under that kind')
+  expect(w.reachedEngine).toEqual([])
+  expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+const PINNED = { ...QUESTION, question: 'Should the retention you pick skip pinned sessions?\n\nNeeds you: you said you would choose this.', options: [{ label: 'Skip them' }, { label: 'Include them' }] }
+
+test('one quote serves one question: once he chose an answer under it, a different question is refused and the same one is asked again (#5960)', KIT, async ($, on) => {
+  const his: { answer?: string } = { answer: '7 days' }
+  const w = world(on, his)
+  await type($ as never, 'Go ahead, but let me pick the retention.')
+  expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  const said = refused(await ask($ as never, PINNED, quoting('let me pick the retention')))
+  expect(said).toContain('One quote serves one question')
+  expect(said).toContain('taken by another one ("which retention should i pick for a closed sessions record")')
+  expect(refused(await ask($ as never, PINNED, quoting('pick the retention')))).toContain('One quote serves one question')
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+  expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  await type($ as never, 'And let me pick whether the retention skips pinned sessions.')
+  his.answer = 'Skip them'
+  expect((await ask($ as never, PINNED, quoting('let me pick whether the retention skips pinned sessions'))).deny).toBeUndefined()
+  expect(w.reachedEngine.length).toBe(3)
+})
+
+test('a quote is not spent by a question he typed at, talked past or was away for (#5960)', KIT, async ($, on) => {
+  const his: { answer?: string; response?: string; away?: true } = { answer: 'what does 7 days cost us?' }
+  const w = world(on, his)
+  await type($ as never, 'Go ahead, but let me pick the retention.')
+  await ask($ as never, HE_ASKED, quoting('let me pick the retention'))
+  delete his.answer
+  his.response = 'explain the options first'
+  await ask($ as never, HE_ASKED, quoting('let me pick the retention'))
+  delete his.response
+  his.away = true
+  await ask($ as never, HE_ASKED, quoting('let me pick the retention'))
+  delete his.away
+  expect((await ask($ as never, PINNED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  expect(w.reachedEngine.length).toBe(4)
+})
+
+test('a spent quote that could not be kept still lets the question through, and he is told once (#5960)', KIT, async ($, on) => {
+  const w = world(on, { answer: '7 days' })
+  on('state.set', async ($, e, next) => ((e as { key?: string }).key === 'quoted' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await type($ as never, 'Go ahead, but let me pick the retention.')
+  for (let i = 0; i < 2; i++) expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).result?.answers).toEqual({ [HE_ASKED.question]: '7 days' })
+  expect(w.logs.filter(l => l.includes('could not keep which question your words were quoted for')).length).toBe(1)
+})
+
+const HIS = { question: 'Delete the stored recordings? There is no backup.\n\nNeeds you: the recordings cannot be put back.', header: 'Delete', multiSelect: false, options: [{ label: 'Yes (Recommended)' }, { label: 'No' }] }
+const NOT_HIS = { ...HIS, question: 'Run the new version once on the empty test group? No one is called.\n\nNeeds you: this cannot be taken back.' }
+const DELETES = { metadata: { needs: 'cannot-be-undone', does: 'Yes (Recommended)' } }
+
+test('a question whose own words say nobody is called is not asked as one that cannot be undone, and a delete with no way back is (#5960)', KIT, async ($, on) => {
+  const w = world(on)
+  expect(refused(await ask($ as never, NOT_HIS, DELETES))).toContain('The question itself says "No one is called"')
+  expect(w.reachedEngine).toEqual([])
+  expect((await ask($ as never, HIS, DELETES)).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('a call of two questions says which one is not his, and never names the one that is (#5960)', KIT, async ($, on) => {
+  const w = world(on)
+  const said = refused(await ask($ as never, HIS, { ...DELETES, questions: [HIS, NOT_HIS] })) ?? ''
+  expect(said).toMatch(/^Ask one question per call: Dan answers pickers one at a time\./)
+  expect(said).toContain('Of the 2 questions here, 1 is not to be asked as written, and the other one passed this check.')
+  expect(said).toContain('Question 2 ("Run the new version once on the empty test group? No one...")')
+  expect(said).not.toContain('Question 1 (')
+  expect(refused(await ask($ as never, HIS, { ...DELETES, questions: [HIS, HIS] }))).toBe('Ask one question per call: Dan answers pickers one at a time.')
+  expect(w.reachedEngine).toEqual([])
+})
 
 test('a question he said he would settle is asked only on words he typed in this session (#5715)', KIT, async ($, on) => {
   const w = world(on)
@@ -169,9 +247,9 @@ test('words he typed at a question count as his, and an answer he picked does no
   his.answer = 'keep it for 7 days, 1 day'
   await ask($ as never, { ...labeled, multiSelect: true })
   expect(refused(await ask($ as never, HE_ASKED, quoting('7 days, 1 day')))).toContain('"quote"')
-  his.answer = 'not now, ask me again before launch'
+  his.answer = 'not now, let me pick the retention before launch'
   await ask($ as never, labeled)
-  expect(refused(await ask($ as never, HE_ASKED, quoting('ask me again before launch')))).toBeUndefined()
+  expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention before launch')))).toBeUndefined()
 })
 
 test('a message that could not be kept still goes on, and he is told once (#5715)', KIT, async ($, on) => {
@@ -335,7 +413,7 @@ test('an interview still asks one question at a time (#5715)', KIT, async ($, on
 test('more than one question in a call is refused, and so is none (one question per call)', KIT, async ($, on) => {
   const w = world(on)
   const two = (await $.tool.call({ tool: 'AskUserQuestion', questions: [QUESTION, QUESTION] } as never)) as Answered
-  expect(refused(two)).toBe('Ask one question per call: Dan answers pickers one at a time.')
+  expect(refused(two)).toMatch(/^Ask one question per call: Dan answers pickers one at a time\. None of the 2 questions here is one to ask as written\./)
   const none = (await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)) as Answered
   expect(refused(none)).toBe('Ask one question per call: Dan answers pickers one at a time.')
   expect(w.reachedEngine).toEqual([])

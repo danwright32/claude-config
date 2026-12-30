@@ -14214,7 +14214,40 @@ solved automatically by just following the recommend choice"). The rest are plai
 a fact only he has recommends no answer, a branch GitHub can restore or whose work is already elsewhere
 is no deletion, a guard that ran out of time, a check left as strict as it was and a command that only
 reads let nobody in, and "he asked to choose this himself" quotes three words or more he typed in that
-session. A "(Recommended)" label, or leaving it off,
+session.
+
+Since #5960 that quote also has to be about the choice, and it serves one question. It is about the
+choice where it shares two words or more that are not common ones with the question and its answers. The
+"Needs you:" line and anything the question puts in double quotes are left out of that count, so
+repeating his words there is no way past. Once he has chosen an answer to a question asked under a
+quote, a different question under the same words, or under words that overlap them in the message he
+typed, is refused. The same question asked again is not, and a question he typed at, dismissed or left
+unanswered spends nothing, so asking it again in better words still reaches him. Which question a quote
+served is kept in the mod's own state for the session (`quoted`, beside `said`) and never on disk. A later
+session has neither, so a quote from an earlier session matches nothing he typed there and is refused
+until he says it again. A refused quote tells the session to ask under the kind that is true of the
+question where one is, and to settle it only where none is, so a question that is his for another reason
+is never kept from him by this rule.
+
+"Cannot be undone" is refused where the question's own words say otherwise (`harmlessFault`): the
+question, or the answer that does it, says plainly that nothing is sent, called, charged, saved or
+changed, or that it can be put back, and nothing else stands against that. Anything in the question, its
+"Needs you:" line or any answer that names a call, a message, a person, money, a delete, stored data or
+another act of that weight keeps the question his, and so do words that say there is no way back and a
+question that describes more than one step. A delete is never settled by this rule, only by the branch
+rule above. A statement that is hedged, conditional or about the past counts for nothing. Where the
+words are mixed or unclear he is asked. The refusal quotes the words it relied on and tells the session
+to ask, in words that name it, about anything else there that cannot be put back. Measured on the 86
+questions asked under these two kinds in the 14 days to 2026-12-29, with the code's own check: of the 41
+"cannot be undone" questions it refuses none, because each one that called a step harmless also named a
+call or a post, or said itself that it could not be taken back. Of the 45 "he asked" questions, 18
+carried no quote, which the rule of #5715 refuses already. Of the 27 that carried one it refuses 20
+whose quote was not about the choice and 3 under a quote that had served another question (counting
+each earlier question as answered), and still asks 4.
+
+Every question of a call is judged by its own words. A call of several questions is still refused whole,
+since he answers one at a time, and the refusal names each question whose reason fails, with its fault,
+and says that the others passed. A "(Recommended)" label, or leaving it off,
 gets no other kind of question through. A question sent with its answers already filled in is refused,
 since Dan never sees it and its words would be kept as his. The
 end of turn issue review files its issues without a picker. What the check cannot see is a reason that is

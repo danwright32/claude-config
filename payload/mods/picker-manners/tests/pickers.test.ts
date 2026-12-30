@@ -2,7 +2,7 @@ import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ASKED, WAKING, type Asked } from './asked-questions.ts'
 import { NEEDS } from '../hooks/mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, heldToReadable, issuesNamedIn, needsFault, owedLeftOff, ownRepoIssues, refusal, typedIn, unreadRefusal, withoutNeeds, writtenOnIssue } from '../hooks/pickers.ts'
+import { asksQuiet, asksToBeInterviewed, heldToReadable, issuesNamedIn, needsFault, owedLeftOff, ownRepoIssues, quoteServed, refusal, servedFrom, typedIn, unreadRefusal, withoutNeeds, withServed, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
   question: "How long should the registry keep a closed session's record?",
@@ -36,7 +36,7 @@ describe('needsFault', () => {
 
   test('a question with a reason on the list that nothing in it contradicts is asked', () => {
     for (const needs of Object.keys(NEEDS)) {
-      const question = needs === 'plan' ? put('Approve this plan?') : STATED
+      const question = needs === 'plan' ? put('Approve this plan?') : needs === 'he-asked' ? put('Which day should it launch?') : STATED
       expect(needsFault(question, { needs, does: optionLabels(question)[0], quote: 'I want to pick the launch day myself' }, SAID)).toBeUndefined()
     }
   })
@@ -191,9 +191,207 @@ describe('needsFault', () => {
   })
   test('that he asked to decide is shown by his own words, typed in this session', () => {
     const asked = (quote: unknown, said: readonly string[] = SAID) => needsFault(put('Which day should it launch?'), { needs: 'he-asked', quote }, said)
-    for (const quote of ['I want to pick the launch day myself', 'i want to pick the LAUNCH day', 'don’t choose it for me', 'pick the launch']) expect(asked(quote)).toBeUndefined()
+    for (const quote of ['I want to pick the launch day myself', 'i want to pick the LAUNCH day', 'launch day myself, don’t choose it for me', 'pick the launch day']) expect(asked(quote)).toBeUndefined()
     for (const quote of [undefined, '', 7, 'myself', 'launch day', 'want to pick the launch days', 'first. Hold on, I want', 'you decide the launch day']) expect(asked(quote)).toContain('"quote"')
     expect(asked('I want to pick the launch day myself', [])).toContain('"quote"')
+  })
+  const picker = (question: string, reason: string, options: readonly (readonly [string, string])[]) => ({ question: `${question}\n\nNeeds you: ${reason}`, header: 'Pick', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) })
+  const HIS = [
+    'From now on stop putting approvals on a card and ask me in a picker.',
+    'Ask before anything goes live.',
+    'why no picker?',
+    'The flags that skip the test check or the review need my explicit yes.',
+    'Let me choose between the blue header and the green one.',
+    'Do these three issues together, the last three staging phases.',
+  ]
+  const GENERAL = 'stop putting approvals on a card and ask me in a picker'
+  test('words of his that are not about the choice do not show he asked to make it, and words that are about it still do (#5960)', () => {
+    const asked = (question: string, quote: string, options: readonly string[] = ['Yes', 'No']) => needsFault(put(question, options), { needs: 'he-asked', quote }, HIS)
+    for (const question of ['Skip the test check once for this push?', 'Start the throwaway workflow once more?', 'Apply the database change, then merge the pull request?', 'Should the picker show a count?'])
+      expect(asked(question, GENERAL)).toContain('not about this choice')
+    expect(asked('Merge the pull request? Merging deploys it.', 'Ask before anything goes live')).toContain('not about this choice')
+    expect(asked('Run the test and save the new version?', 'why no picker')).toContain('not about this choice')
+    expect(asked('Skip the test check once for this push?', 'skip the test check or the review need my explicit yes')).toBeUndefined()
+    expect(asked('Which of the last three staging phases do you still want?', 'the last three staging phases')).toBeUndefined()
+    expect(asked('Which color should it be?', 'choose between the blue header and the green one', ['Blue', 'Green'])).toBeUndefined()
+    expect(asked('Which color should it be?', 'choose between the blue header and the green one', ['Red', 'Green'])).toContain('not about this choice')
+  })
+  test('his words echoed on the line that says why the question needs him, or quoted back in the question, do not make the quote about it (#5960)', () => {
+    const echoed = [picker('Merge the pull request? Merging deploys it.', 'you said to ask before anything goes live.', [['Merge', ''], ['Wait', '']])]
+    expect(needsFault(echoed, { needs: 'he-asked', quote: 'Ask before anything goes live' }, HIS)).toContain('not about this choice')
+    const quotedBack = [picker('You said "ask before anything goes live". Merge the pull request?', 'you said you would choose this.', [['Merge', ''], ['Wait', '']])]
+    expect(needsFault(quotedBack, { needs: 'he-asked', quote: 'Ask before anything goes live' }, HIS)).toContain('not about this choice')
+    const about = [picker('Does the "Launch" banner go live on Monday? Anything already live stays.', 'you said you would choose this.', [['Monday', ''], ['Later', '']])]
+    expect(needsFault(about, { needs: 'he-asked', quote: 'Ask before anything goes live' }, HIS)).toContain('not about this choice')
+    expect(needsFault(about, { needs: 'he-asked', quote: 'Ask before anything goes live' }, [...HIS, 'Ask me before the banner goes live.'])).toContain('not about this choice')
+    expect(needsFault(about, { needs: 'he-asked', quote: 'Ask me before the banner goes live' }, [...HIS, 'Ask me before the banner goes live.'])).toBeUndefined()
+  })
+  test('a refused quote never tells the session to keep from him a question that is his for another reason (#5960)', () => {
+    for (const quote of [GENERAL, 'he never typed these words']) {
+      const said = needsFault(put('Delete the stored recordings? There is no backup.'), { needs: 'he-asked', quote }, HIS)
+      expect(said).toContain('ask it under that kind')
+      expect(said).not.toContain('is not a way past this')
+    }
+    expect(needsFault(put('Who owns this account?', ['Sales (Recommended)', 'Support']), { needs: 'only-dan-knows' })).toContain('is not a way past this')
+  })
+  test('one quote serves one question: once he chose an answer under it, a different question is refused and the same one is asked again (#5960)', () => {
+    const quote = 'the last three staging phases'
+    const first = put('Which of the last three staging phases do you still want?', ['Phase 5', 'Phase 6'])
+    const second = put('When staging is down, what happens to the last changes?', ['Hold them', 'Let them through'])
+    const firstText = withoutNeeds((first[0] as { question: string }).question)
+    expect(needsFault(second, { needs: 'he-asked', quote }, HIS)).toBeUndefined()
+    expect(quoteServed(first, { needs: 'he-asked', quote }, { answers: { [(first[0] as { question: string }).question]: 'Phase 5' } })).toHaveLength(1)
+    const served = withServed([], quoteServed(first, { needs: 'he-asked', quote }, { answers: { [(first[0] as { question: string }).question]: 'Phase 5' } }))
+    expect(needsFault(second, { needs: 'he-asked', quote }, HIS, served)).toContain('One quote serves one question')
+    expect(needsFault(second, { needs: 'he-asked', quote }, HIS, served)).toContain(firstText.toLowerCase().replace('?', ''))
+    expect(needsFault(first, { needs: 'he-asked', quote }, HIS, served)).toBeUndefined()
+    for (const shifted of ['three issues together, the last three staging', 'last three staging phases', 'Do these three issues together, the last three staging phases'])
+      expect(needsFault(second, { needs: 'he-asked', quote: shifted }, HIS, served)).toContain('One quote serves one question')
+    const other = put('Should staging hold the blue header change?', ['Hold it', 'Ship it'])
+    expect(needsFault(other, { needs: 'he-asked', quote: 'choose between the blue header and the green one' }, HIS, served)).toBeUndefined()
+  })
+  test('a quote is not spent by a question he typed at, dismissed or left unanswered, nor by a question of another kind (#5960)', () => {
+    const quote = 'the last three staging phases'
+    const first = put('Which of the last three staging phases do you still want?', ['Phase 5', 'Phase 6'])
+    const text = (first[0] as { question: string }).question
+    for (const result of [{ answers: { [text]: 'what does phase 6 hold?' } }, { answers: {} }, { answers: {}, response: 'explain phase 5 first' }, { answers: { [text]: 'Phase 5' }, afkTimeoutMs: 60_000 }, undefined])
+      expect(quoteServed(first, { needs: 'he-asked', quote }, result)).toEqual([])
+    expect(quoteServed(first, { needs: 'design', quote }, { answers: { [text]: 'Phase 5' } })).toEqual([])
+    expect(quoteServed(first, { needs: 'he-asked' }, { answers: { [text]: 'Phase 5' } })).toEqual([])
+    expect(quoteServed([{ ...(first[0] as object), multiSelect: true }], { needs: 'he-asked', quote }, { answers: { [text]: ['Phase 5', 'and tell me why'] } })).toHaveLength(1)
+    expect(withServed([], [])).toEqual([])
+    const redrawn = quoteServed(first, { needs: 'he-asked', quote }, { answers: { 'The question as it was drawn': 'Phase 5' } }, [{ question: 'The question as it was drawn' }])
+    expect(redrawn).toEqual(quoteServed(first, { needs: 'he-asked', quote }, { answers: { [text]: 'Phase 5' } }))
+    expect(redrawn).toHaveLength(1)
+    expect(withServed(redrawn, redrawn)).toBe(redrawn)
+    expect(servedFrom([...redrawn, { quote: 1, question: 'x' }, null, 'words'])).toEqual(redrawn)
+    expect(servedFrom(undefined)).toEqual([])
+  })
+  test('a question whose own words say it sends nothing, or can be put back, and that names nothing real, is not one that cannot be undone (#5960)', () => {
+    const asked = (question: string, reason = 'this cannot be taken back.', options: readonly (readonly [string, string])[] = [['Yes, run it (Recommended)', ''], ['Skip it', '']]) =>
+      needsFault([picker(question, reason, options)], { needs: 'cannot-be-undone', does: options[0]?.[0] })
+    for (const question of [
+      'Run the new version once on the empty test group? The group has nobody in it, so no one is called.',
+      'Run the one step of the switched off test workflow? It would send one GET request to example.com with test data. Nothing is saved or switched on.',
+      'Run the one step of the switched off workflow "Key check (test, safe to delete)"? Nothing is saved or switched on.',
+      'Open the check in your usual browser window? It opens as a tab and stores nothing.',
+      'May the builder add the three new tests another way? They save nothing to lasting memory and send nothing.',
+      'Turn the new banner on for the site? It can be switched back at any time.',
+      'Try the new layout on the staging page? One click puts it back.',
+    ])
+      expect(asked(question)).toContain('The question itself says')
+    expect(asked('Run the one step of the switched off test workflow? Nothing is saved or switched on.', 'it sends one real request.')).toContain('"Nothing is saved or switched on"')
+    expect(asked('Run the new version once on the empty test group? No one is called.')).toContain('ask about it on its own')
+    expect(asked('Run the one step of the test workflow? Nothing is saved.', 'this cannot be taken back.', [['Yes', ''], ['No', '']])).toContain('The question itself says')
+  })
+  test('a question that asks for a real call, message, delete or charge still reaches him, whatever harmless step it also describes (#5960)', () => {
+    const RUNS = 'May I start version 2 of the catch up workflow for these runs?\n1. Today: dry runs of all 13 groups. They send nothing.\n2. Monday morning: the test record, 1 real call.\n3. Monday midday: groups 1 to 12, up to 217 real calls, a few every 30 minutes, only if the test passes.'
+    const ALL: readonly (readonly [string, string])[] = [['Yes, all of these runs (Recommended)', ''], ['Dry runs and the test only', ''], ['Dry runs only', '']]
+    const asked = (question: string, reason: string, options: readonly (readonly [string, string])[] = ALL) => needsFault([picker(question, reason, options)], { needs: 'cannot-be-undone', does: options[0]?.[0] })
+    expect(asked(RUNS, 'this one calls real people.')).toBeUndefined()
+    expect(asked(RUNS, 'a queued call to a real lead cannot be taken back.')).toBeUndefined()
+    expect(asked(RUNS, 'this cannot be taken back.')).toBeUndefined()
+    expect(asked('May I start version 2 of the catch up workflow? The dry runs come first. They send nothing.', 'this cannot be taken back.', [['Yes, start it (Recommended)', ''], ['Not now', '']])).toBeUndefined()
+    const DRY = 'May I start the dry runs of version 2 of the catch up workflow? They send nothing.'
+    expect(asked(DRY, 'this cannot be taken back.', [['Yes, start it (Recommended)', ''], ['Not now', '']])).toContain('The question itself says')
+    expect(asked(DRY, 'the runs after them call 217 real people.', [['Yes, start it (Recommended)', ''], ['Not now', '']])).toBeUndefined()
+    expect(asked(DRY, 'this cannot be taken back.', [['Yes, start it (Recommended)', 'The 217 calls go out on Monday.'], ['Not now', '']])).toBeUndefined()
+    expect(asked(DRY, 'this cannot be taken back.', [['Yes, start it (Recommended)', ''], ['Dry runs only', 'No lead is called.']])).toBeUndefined()
+    for (const question of [
+      'Run the cleanup? Its first pass changes nothing. The second pass deletes the stored recordings, and there is no backup.',
+      'Delete the stored recordings? Nothing is sent.',
+      'Delete the 40 stored recordings? They can be restored from the trash for 30 days.',
+      'Run the test charge? Nothing is saved. The card is billed one dollar.',
+      'Post the notice in the team channel? Nothing is saved.',
+      'Email the price list to the 300 customers? It can be undone.',
+      'Rename the account? Nothing is sent. The old name can never be recovered.',
+      'Switch the plan over? It can be put back. The old settings are gone for good.',
+      'Apply the change to the leads table? It can be rolled back.',
+      'Force push over the shared branch? Nothing is sent.',
+      'Submit the signed form to the registrar? Nothing is saved.',
+      'Wire the deposit to the supplier? It can be reversed.',
+      'Release version 3 to the public registry? Nothing is sent.',
+      'Close the account with the provider? Nothing is sent.',
+    ])
+      expect(asked(question, 'this cannot be taken back.', [['Yes (Recommended)', ''], ['No', '']])).toBeUndefined()
+  })
+  test('where the harmless words are hedged, conditional, about the past or about one step of several, he is asked (#5960)', () => {
+    const asked = (question: string) => needsFault([picker(question, 'this cannot be taken back.', [['Yes (Recommended)', ''], ['No', '']])], { needs: 'cannot-be-undone', does: 'Yes (Recommended)' })
+    for (const question of [
+      'Start the run? If the list is empty, nothing is sent.',
+      'Start the run? Nothing is sent until you approve the second part.',
+      'Start the run? It should send nothing.',
+      'Start the run? In test mode it sends nothing.',
+      'Start the run? The first part sends nothing.',
+      'Start the run? Nothing is sent yet.',
+      'Start the run? You said "let me pick the launch day", and nothing is sent before then.',
+      'Start the run? The first try was refused, so nothing was posted.',
+      'Start the run? Nothing here can be undone.',
+      'Start the run? It cannot be undone.',
+      'Start the run? It can be undone only by hand.',
+      'Start the run? It can be undone unless the second part has begun.',
+      'Start the run? Should it send nothing?',
+      'Put it back?',
+      'Start the run? It sends nothing. Then the second part goes out.',
+      'Start the run?\n1. The first part sends nothing.\n2. The second part goes out.',
+      'Start the run of the job "sends nothing"?',
+    ])
+      expect(asked(question)).toBeUndefined()
+  })
+  test('the harmless test starts he was asked about from December 27 to 29, reworded: each one as it was worded still names a post, a call or something that cannot be taken back, so it reaches him (#5960)', () => {
+    const ask = (question: string, reason: string, options: readonly (readonly [string, string])[]) => needsFault([picker(question, reason, options)], { needs: 'cannot-be-undone', does: options[0]?.[0] })
+    expect(
+      ask('Run one real test with your yes, to prove the new feature works live? On the switched off workflow "Key check (test, safe to delete)", its step would send one GET request to example.com, with the test data. Nothing is saved or switched on.', 'it sends one real request', [
+        ['Yes, run it (Recommended)', "For: proves a yes sends once and lands in the history, on a workflow nobody uses. Against: one harmless request to a public sample page can't be taken back."],
+        ['Skip it', 'For: nothing is sent. Against: the first real use, on a workflow that matters, is also the first live proof.'],
+      ]),
+    ).toBeUndefined()
+    expect(
+      ask('Start your throwaway chat workflow once, for real, to finish the address check? The app sends one request to the address you saved, with no data in it, so your test workflow runs once and posts whatever you set it to post in its test channel. Then I search the logs for that minute.', 'the post cannot be unsent', [
+        ['Start it once (Recommended)', 'Against: one test message appears in your test channel. This covers one start only.'],
+        ['Not now', 'For: nothing is posted.'],
+      ]),
+    ).toBeUndefined()
+    expect(
+      ask('Can I test the new version for real and make it live? The test uses group 1, which has nobody waiting, and is marked as a dry run. It reads our own list once, then runs the 10 sending steps with nobody to send, so no one is called. The afternoon calls cannot start without it.', "these steps can queue real calls, which can't be taken back", [
+        ['Yes, test it and make it live (Recommended)', 'All 11 steps are tested on the empty group. If they pass, the new version goes live.'],
+        ["No, don't test it", 'Nothing goes live and no calls go out today.'],
+      ]),
+    ).toBeUndefined()
+  })
+  test('a branch the question says GitHub can bring back is settled by the branch rule, as before (#5960)', () => {
+    const asked = needsFault([picker("Should I delete that old branch from GitHub? Its change already shipped in #12, and GitHub's Restore branch button brings it back.", "deleting another session's branch.", [['Delete it (Recommended)', ''], ['Keep it', '']])], { needs: 'cannot-be-undone', does: 'Delete it (Recommended)' })
+    expect(asked).toContain('GitHub can restore a branch')
+  })
+  test('every question of a call is judged by its own words, and the refusal names the ones that failed (#5960)', () => {
+    const his = picker('Delete the stored recordings? There is no backup.', 'the recordings cannot be put back.', [['Yes (Recommended)', ''], ['No', '']])
+    const notHis = picker('Run the new version once on the empty test group? No one is called.', 'this cannot be taken back.', [['Yes (Recommended)', ''], ['No', '']])
+    const meta = { needs: 'cannot-be-undone', does: 'Yes (Recommended)' }
+    expect(needsFault([his, his], meta)).toBeUndefined()
+    for (const [call, n] of [[[his, notHis], 2], [[notHis, his], 1]] as const) {
+      const said = needsFault(call, meta) ?? ''
+      expect(said).toContain('Of the 2 questions here, 1 is not to be asked as written, and the other one passed this check.')
+      expect(said).toContain(`Question ${n} ("Run the new version once on the empty test group? No one...")`)
+      expect(said).toContain('The question itself says "No one is called"')
+      expect(said).not.toContain(`Question ${3 - n} (`)
+    }
+    const both = needsFault([notHis, RETENTION, his], meta) ?? ''
+    expect(both).toContain('Of the 3 questions here, 2 are not to be asked as written, and the other one passed this check.')
+    expect(both).toContain('Question 1 ("Run the new version')
+    expect(both).toContain('Question 2 ("How long should the registry keep a closed session\'s record?"): this question does not say why it needs Dan')
+    const none = needsFault([RETENTION, RETENTION], undefined) ?? ''
+    expect(none).toContain('None of the 2 questions here is one to ask as written.')
+    expect(none).toContain('Questions 1 ("How long should the registry keep a closed session\'s record?") and 2 ("How long should the registry keep a closed session\'s record?"): this question does not say why it needs Dan')
+    expect(none.split('take the one you recommend').length).toBe(2)
+  })
+  test('in one call a quote serves the first question it is about, and the next one under it is the one named (#5960)', () => {
+    const quote = 'the last three staging phases'
+    const first = put('Which of the last three staging phases do you still want?', ['Phase 5', 'Phase 6'])[0]
+    const second = put('When staging is down, what happens to the last changes?', ['Hold them', 'Let them through'])[0]
+    const said = needsFault([first, second], { needs: 'he-asked', quote }, HIS) ?? ''
+    expect(said).toContain('Question 2 ("When staging is down, what happens to the last changes?"): "he-asked" is not true of this question. One quote serves one question')
+    expect(said).not.toContain('Question 1 (')
+    expect(needsFault([first, first], { needs: 'he-asked', quote }, HIS)).toBeUndefined()
   })
   test('of the 81 questions asked in the day before #5715, those that needed him still reach him and the rest do not', () => {
     const total = ASKED.reduce((n, a) => n + (a.times ?? 1), 0)
