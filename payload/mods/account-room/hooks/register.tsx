@@ -658,16 +658,16 @@ const hear = ($: EngineInterface, kind: 'first' | 'next' | 'row' | 'end', agentI
   }).catch(err => once($, 'hear-failed', `Account room: a step of a turn could not be heard, so its figures are not recorded: ${message(err)}`))
 }
 
-const isStillOn = async ($: EngineInterface, s: AccountRoomSession, era: number): Promise<boolean> => {
+const isStillOn = async ($: EngineInterface, s: AccountRoomSession, era: number, leftUndone: string): Promise<boolean> => {
   let acct: ModKitAccount | null
   try {
     acct = await $.modkit.account()
   } catch (err) {
-    $.ui.log(`account-room: mod-kit could not read the login file, so a rate limit reading was not recorded: ${message(err)}`, { to: 'debug' })
+    $.ui.log(`account-room: mod-kit could not read the login file, so ${leftUndone}: ${message(err)}`, { to: 'debug' })
     return false
   }
   if (acct === null) {
-    $.ui.log('account-room: ~/.claude.json could not be read, so a rate limit reading was not recorded', { to: 'debug' })
+    $.ui.log(`account-room: ~/.claude.json could not be read, so ${leftUndone}`, { to: 'debug' })
     return false
   }
   const named = typeof acct.accountUuid === 'string' && typeof acct.organizationUuid === 'string' ? await accountKey(acct.accountUuid, acct.organizationUuid) : ''
@@ -694,7 +694,7 @@ const readFable = async ($: EngineInterface) => {
     return
   }
   const { era } = loops
-  if (!(await isStillOn($, s, era))) return
+  if (!(await isStillOn($, s, era, 'the usage report was not asked for'))) return
   ownFable.set(s.id, { startedAt: now })
   const reading = readUsage({ run: (argv, init) => $.process.run(argv, init) }, s.home, s.id, now)
   await recompute($).catch(err => once($, 'fable-draw', `Account room: the card could not be drawn while the Fable week is read: ${message(err)}`))
@@ -705,7 +705,7 @@ const readFable = async ($: EngineInterface) => {
     return
   }
   if (ended) return
-  const isSame = await isStillOn($, s, era)
+  const isSame = await isStillOn($, s, era, 'what the usage report answered was not used')
   const last = kept.outcome?.read
   const outcome: FableOutcome =
     got.kind === 'read' && isSame
@@ -716,11 +716,10 @@ const readFable = async ($: EngineInterface) => {
     once($, 'fable-save', `Account room: what the last read of the Fable week found could not be kept, so other sessions do not see it: ${message(err)}`),
   )
   if (got.kind === 'read' && isSame) {
-    noted.delete('fable-read')
     await drawBeside($, started(record($, s, readingOf(got.read))))
     return
   }
-  if (got.kind === 'failed' && isSame) once($, 'fable-read', `Account room: the Fable week could not be read, so its figure is not updated: ${got.why}. It is read again after 30 minutes.`)
+  if (got.kind === 'failed' && isSame) once($, `fable-read:${s.id}:${last?.at}`, `Account room: the Fable week could not be read, so its figure is not updated: ${got.why}. It is read again after 30 minutes.`)
   await recompute($)
 }
 
@@ -734,19 +733,11 @@ const lookAtFable = ($: EngineInterface) => {
     })
 }
 
-/**
- * Limits seen to change while every request under way was this account's: this session's reading,
- * this Mac's file, the card. Filed only when they differ from what the session already holds, and
- * only once a look at the login file made now still names the session's account, so the requests
- * went between two looks that agree (#3979). A file naming another account moves the session's
- * record to it and files these limits under neither; one that cannot be read files nothing.
- */
 const takeIn = async ($: EngineInterface, reading: Reading, era: number) => {
   const s = (await $.state.get(sessionRef)).value
   if (!s || loops.era !== era) return
   if (!moved((await $.state.get(readingRef)).value ?? undefined, reading)) return
-  if (!(await isStillOn($, s, era))) return
-  // Limit by limit, so a response reporting one window keeps the other (L510).
+  if (!(await isStillOn($, s, era, 'a rate limit reading was not recorded'))) return
   await serialLive(async () => {
     await $.state.set(readingRef, combine((await $.state.get(readingRef)).value ?? undefined, reading) as Reading)
   })

@@ -22069,9 +22069,11 @@ under the home folder's state, and nothing in the checkout: it adds its round's 
 `mods-last-passed.tsv.rounds/<round>/`, removes the folders of other rounds there more than a day
 old, and, once its round names every mod of the folder, writes the record itself and removes its
 own round's folder (with `CHECK_MODS_LAST_PASSED` in the environment too, the record and the
-rounds are where that names). A whole folder's run, and a part of a round, also writes
-`mods-last-passed.tsv.measured` beside that record (#5162), passing or failing, the first time
-Claude Code answered on that build for every mod the run names, timeouts not counted as an answer.
+rounds are where that names). A part of a round for whose mods Claude Code answered, passing or
+failing, adds a second file there naming them. A whole folder's run, and the part that completes its
+round's answers, also writes `mods-last-passed.tsv.measured` beside that record (#5162), the first
+time Claude Code answered on that build for every mod of the folder, a run that failed on timeouts
+alone not counted as an answer.
 For a build that holds no routes as text, any run also downloads the guard's published source into
 its temporary folder. No command can give a round or move the record, since any setting in
 front of the script holds the run. Only `tools/check-mods.sh` takes names; the other script let
@@ -23345,8 +23347,8 @@ runner's report: "Claude Code changed since the mods last passed on this Mac". T
 each check only some mods, so none writes it from its own pass: each part of one run of
 `run-all-tests.sh` joins that run's round (`CHECK_MODS_ROUND`, from the run id), leaves a file
 naming the mods it passed and the build, and reads the round's files; the part that finds every mod
-in the folder passed on the build installed now writes the record. A failing part leaves no file,
-two parts finishing at once each write before they read so the last to read records, and a part
+in the folder passed on the build installed now writes the record. A failing part leaves no such
+file, two parts finishing at once each write before they read so the last to read records, and a part
 killed halfway leaves only a file never read. A part run by hand joins no round. A red with no commit
 to blame then reads as Claude Code's change first: on 2026-11-18, 2.1.328 turned two secret guard
 tests red and three builders each had to show it was not theirs. It is said only until the mods have
@@ -23355,7 +23357,10 @@ been measured on that build (#5162): a second record beside the first,
 say instead that the mods were already checked on it and which build they last passed on. It is
 written only when Claude Code's own validate and tests answered for every mod of the run. A run that
 was UNMEASURED, that never asked about one of its mods, or whose tests failed on timeouts alone
-leaves it as it was, whatever else failed beside them. `CHECK_MODS_LAST_PASSED` moves both
+leaves it as it was, whatever else failed beside them. In a round no part writes it for itself: each
+leaves a file naming the mods Claude Code answered for, and the record is written once those files
+name every mod in the folder, so a part that never got an answer keeps the build unrecorded.
+`CHECK_MODS_LAST_PASSED` moves both
 records, set empty they are off, and the mods suites' harness, `tests/mods-harness.sh`, turns it off for
 every fixture.
 Handed one mod's own folder (`bash tools/check-mods.sh payload/mods/scope-modes`), it checks that

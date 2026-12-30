@@ -1793,12 +1793,31 @@ runt "$TMPROOT/mt-words" 2.1.348
 mkmod "$TMPROOT/mt-parts" words; mkmod "$TMPROOT/mt-parts" fine
 printf 'x\n' > "$TMPROOT/mt-parts/words/hooks/a.test.ts"
 part_run(){ out="$(CHECK_MODS_LAST_PASSED="$RECT" CHECK_MODS_ROUND="$1" FAKE_CC_VERSION=2.1.349 CLAUDE_BIN="$FAKET" TSC_BIN="$TSC_PASS" bash "$CHECK" "$TMPROOT/mt-parts" "$2" 2>&1)"; code=$?; }
-part_run a1 words; first_said="$(changed_said)"
+measured_on(){ cut -f1 "$RECT.measured" 2>/dev/null; }
+part_run a1 words; first_said="$(changed_said)"; first_on="$(measured_on)"
 part_run a1 fine; second_said="$(changed_said)"
+[ "$first_on" != 2.1.349 ] && [ "$(measured_on)" = 2.1.349 ] \
+  && check "#5162 a round records the build as checked once its parts together have an answer for every mod, one that failed included" ok \
+  || check "#5162 a round records the build as checked once its parts together have an answer for every mod, one that failed included" "after the first part: $first_on, after the last: $(measured_on)"
 part_run a2 fine
 [ "$first_said" -eq 1 ] && [ "$second_said" -eq 1 ] && [ "$(changed_said)" -eq 0 ] \
   && check "#5162 every part of the round that first measures a build says it, and the next round does not" ok \
   || check "#5162 every part of the round that first measures a build says it, and the next round does not" "first=$first_said second=$second_said next round: $out"
+mkmod "$TMPROOT/mt-short" words; mkmod "$TMPROOT/mt-short" fine; mkmod "$TMPROOT/mt-short" hangs
+printf 'x\n' > "$TMPROOT/mt-short/words/hooks/a.test.ts"; printf 'x\n' > "$TMPROOT/mt-short/hangs/hooks/a.test.ts"
+short_part(){
+  local on="$1" named="$2"; shift 2
+  out="$(env CHECK_MODS_LAST_PASSED="$RECT" CHECK_MODS_ROUND="s$on" FAKE_CC_VERSION="$on" CLAUDE_BIN="$FAKET" TSC_BIN="$TSC_PASS" "$@" bash "$CHECK" "$TMPROOT/mt-short" "$named" 2>&1)"; code=$?
+}
+round_short(){
+  local name="$1" on="$2"
+  [ "$(measured_on)" != "$on" ] && check "#5162 a round with $name does not record the build as checked" ok \
+    || check "#5162 a round with $name does not record the build as checked" "record=$(cat "$RECT.measured" 2>/dev/null) out=$out"
+}
+short_part 2.1.352 words; short_part 2.1.352 fine
+round_short "a part that never ran" 2.1.352
+short_part 2.1.353 words; short_part 2.1.353 fine; short_part 2.1.353 hangs
+round_short "a part whose tests only timed out" 2.1.353
 
 OFFC="$TMPROOT/claude-off"
 printf '#!/bin/bash\n[ "$1" = --version ] && { echo "$FAKE_CC_VERSION (Claude Code)"; exit 0; }\necho "hooks modules are turned off here (disableAllHooks)"; exit 1\n' > "$OFFC"; chmod +x "$OFFC"
@@ -1846,7 +1865,7 @@ cat "$FAKET" > "$RT/claude"; printf '# cc-plugin-sec-default@builtin\n' >> "$RT/
 real_part(){
   local m="$1" part="$2"; shift 2
   : > "$CURL_CALLS"
-  printf '2.1.346\t2026-12-01\n' > "$RT/last.tsv"; rm -f "$RT/last.tsv".*
+  printf '2.1.346\t2026-12-01\n' > "$RT/last.tsv"; rm -rf "$RT/last.tsv".*
   out="$(env -u CLAUDE_SUITE_RUN_ID -u CHECK_MODS_REQUIRE_ROUTES -u CHECK_MODS_PUBLISHED PATH="$PG/bin:$PATH" CURL_GIVES="$PG/no-settings.ts" FAKE_CC_VERSION=2.1.335 \
     MODS_CLAUDE="$RT/claude" TSC_BIN="$TSC_PASS" CHECK_MODS_BYPASS_KNOWN="$TMPROOT/known5162.tsv" CLAUDE_SUITE_RUN_ID="r$part$m" "$@" \
     bash -c 'ROOT="$1"; TMPROOT="$2"; CHECK="$3"; part="$5"; one="$6"

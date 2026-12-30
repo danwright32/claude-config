@@ -246,6 +246,59 @@ D="$(mk running "const refuse = (name: string) => {
 }")"
 judge "a tool named by a value set only as the code runs passes, and is said to be unjudged" "$D" 0 'register.ts:2: ' 'not judged' '0 surfaces ask'
 
+while IFS= read -r operand; do
+  D="$(mk "operand-$((pass + fail))" "const refuse = async (given: Kind) => 'the ' + $operand + ' tool has no place for it'")"
+  judge "a tool named by $operand in a chain of + is said to be unjudged, by that whole text" "$D" 0 "register.ts:1: names a tool by a value set only as the code runs ($operand), so it was not judged." '0 surfaces ask'
+  D="$(mk "past-$((pass + fail))" "const ask = async (given: Kind) => 'say ' + $operand + ' with mcp__manual-' + 'steps__steps'")"
+  judge "a name put together past $operand in a chain of + is seen" "$D" 1 'register.ts:1: asks'
+done <<'OPERANDS'
+await nameOf(given)
+await given.names.get('a + b')
+!given
+-1
+- -given.count
+~given.bits
+typeof given
+void given
+new Name()
+new Name<Map<string, Kind>>(given)
+new given.Name('x').text
+given.count * 2
+given.count ** -2 / 3
+given.#own
+given?.name
+given?.[0]?.name
+nameOf<Kind>(given)
+String.raw`${given}`
+/a+b/g.source
+[given, 'b'].join('')
+{ a: given }.a
+given.count++
+OPERANDS
+
+D="$(mk operandlines "const refuse = async (given: Kind) =>
+  'the ' +
+  // the name; and + more
+  given.names
+    .get('x')
+    .text +
+  ' tool has no place for it'")"
+judge "an operand that goes on over lines is read whole" "$D" 0 "register.ts:4: names a tool by a value set only as the code runs (given.names .get('x') .text), so it was not judged."
+
+D="$(mk operandends "const a = (given: Kind) => ('first ' + !given ? ' tool' : 'x')
+const b = (given: Kind) => ['first ' + -1, ' tool']
+const c = (given: Kind) => { const d = 'first ' + !given
+  const e = 'one' + new Kind()
+  ;[' tool'].map(say) }
+const f = (given: Kind) => 'first ' + typeof given === ' tool'
+const g = (given: Kind) => 'first ' + -given < 1 + ' tool'
+const h = (given: Kind) => 'first ' + !given && ' tool'")"
+judge "a chain ends where its expression does, and takes in nothing past it" "$D" 0 '0 surfaces ask' '!not judged'
+
+D="$(mk operandunclosed "const a = 'the ' + !given(
+const b = 'x'")"
+judge "an operand that never closes ends the chain, and the scan still ends" "$D" 0 '0 surfaces ask'
+
 D="$(mk scoped "const one = () => { const name = 'steps'; return name }
 const refuse = (name: string) => {
   return \`the \${name} tool has no place for it\`

@@ -9854,7 +9854,8 @@ Where this differs from the entries above, this wins.
   changed back, throws the read away. A login changed and changed back that mod-kit never raised
   is not seen.
 - **A read that failed** files nothing, so the last figure stands with its own time. It is said once
-  in the transcript, with why, until a read works again. Why is the error in the run's own output
+  in the transcript for each account, with why, until a read of that account works again in this
+  session or another. Why is the error in the run's own output
   when there is one, else the last line of standard error. Measured 2026-12-29 on 2.1.358 with no
   sign in: an ordinary prompt exits 1, says "Not logged in" in its output and nothing on standard
   error, while `/usage` exits 0 with no usage report, and the row says that. A failure of

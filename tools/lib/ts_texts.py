@@ -31,6 +31,9 @@ IMPORTS = re.compile(r"""(?<![\w$.])import\s+(?!type\b)([^;'"]*?)\s*from\s*(['"]
 EXPORTS_NAMES = re.compile(r"""(?<![\w$.])export\s*\{([^}]*)\}(?:\s*from\s*(['"])([^'"\n]+)\2)?""")
 EXPORTS_ALL = re.compile(r"""(?<![\w$.])export\s*\*\s*from\s*(['"])([^'"\n]+)\1""")
 MEMBER = re.compile(rf"(?:\?\.|\.)({NAME})")
+MEMBER_NAME = re.compile(rf"\??\.\s*#?{NAME}")
+TIMES = re.compile(r"(?:\*\*?|/|%)(?!=)")
+PREFIX_WORDS = {"await", "typeof", "void", "delete", "new"}
 TYPED_AFTER = re.compile(r"\s*(?:(?:as|satisfies)\b[^?:+(,]*)?$")
 JSX_BREAK = re.compile(r"\s*\n\s*")
 
@@ -430,14 +433,70 @@ class Source:
         starts = [i]
         while True:
             j = self.past_blank(end)
-            if self.code[j : j + 1] != "+" or self.code[j + 1 : j + 2] in ("+", "="):
+            if not self._adds(j):
                 return pieces, end, starts
             j = self.past_blank(j + 1)
-            more = self.operand(j, seen)
-            if more is None:
-                return pieces + [Piece(RUNTIME, j, self.text[j : j + 1])], j, starts
             starts.append(j)
+            more = self.operand(j, seen)
+            if more and self._adds(self.past_blank(more[1])):
+                pieces, end = pieces + more[0], more[1]
+                continue
+            whole_end = self._operand_end(j)
+            if more is None or more[1] < whole_end:
+                more = [Piece(RUNTIME, j, self.text[j : max(whole_end, j + 1)])], whole_end
             pieces, end = pieces + more[0], more[1]
+
+    def _adds(self, i):
+        return self.code[i : i + 1] == "+" and self.code[i + 1 : i + 2] not in ("+", "=")
+
+    def _operand_end(self, i):
+        end, is_due = i, True
+        while True:
+            start = self.past_blank(end)
+            if start >= len(self.code):
+                return end
+            c, kind = self.code[start], self.kind[start]
+            past = None
+            if is_due:
+                m = ts.IDENT.match(self.code, start) or ts.NUMBER.match(self.code, start)
+                if c in "!~+-" or (m and m.group() in PREFIX_WORDS):
+                    end = m.end() if m else start + 1
+                    continue
+                if kind == ts.STRING:
+                    past = self.scan.template(start) if self.text[start] == "`" else self.scan.string(start)
+                elif kind == ts.REGEX:
+                    past = self.scan.regex(start)
+                elif c in "([{":
+                    past = self.closed_by.get(start)
+                elif m and m.group() not in ts.EXPRESSION_KEYWORDS:
+                    past = m.end()
+                is_due = False
+            else:
+                is_beside = "\n" not in self.text[end:start]
+                m = MEMBER_NAME.match(self.code, start)
+                times = TIMES.match(self.code, start)
+                if m:
+                    past = m.end()
+                elif times:
+                    past, is_due = times.end(), True
+                elif c == "?" and self.code[start + 1 : start + 3] in (".(", ".["):
+                    past = self.closed_by.get(start + 2)
+                elif not is_beside:
+                    return end
+                elif c in "([":
+                    past = self.closed_by.get(start)
+                elif kind == ts.STRING and self.text[start] == "`":
+                    past = self.scan.template(start)
+                elif self.code.startswith(("++", "--"), start):
+                    past = start + 2
+                elif c == "!" and self.code[start + 1 : start + 2] != "=":
+                    past = start + 1
+                elif c == "<":
+                    typed = self._past_angles(start)
+                    past = typed if self.text[typed : typed + 1] in ("(", "`") else None
+            if past is None:
+                return end
+            end = past
 
     def inside(self, a, b, seen, is_list=False):
         a = self.past_blank(a)

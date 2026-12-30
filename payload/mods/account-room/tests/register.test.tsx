@@ -2152,6 +2152,75 @@ test('a read that cannot even be started is still not tried again for 30 minutes
 const fableFile = async (end: 'started' | 'json') => `${HOME}/.claude/state/account-room/fable-week-${await accountKey('acct-home', 'org-1')}.${end}`
 const fableRowOf = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).find(t => /^This account: |^This account's Fable week (?!resets first)/.test(t.text))
 
+const fableFailures = (transcript: string[]) => transcript.filter(t => t.startsWith('Account room: the Fable week could not be read'))
+
+test('after a login to another account, that account\'s failed Fable read is said too (#4404)', withRaiser, async ($, on) => {
+  const { w, clock, transcript } = world(on, await atHome())
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  const reads = usageReader(w, () => ({ code: 124, stdout: '' }))
+  await start($, clock)
+  await turnStart($, clock)
+  expect(fableFailures(transcript)).toHaveLength(1)
+  await raiseLogin($, clock, acct('acct-work', 'work@example.com'))
+  await row($, clock, 'tool-result')
+  expect(reads.at).toHaveLength(2)
+  expect(fableFailures(transcript)).toHaveLength(2)
+  await clock.advance(30 * MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toHaveLength(3)
+  expect(fableFailures(transcript)).toHaveLength(2)
+})
+
+test('a failed Fable read is said again once a read in another session has worked since (#4404)', withKit, async ($, on) => {
+  const { w, clock, transcript } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 124, stdout: '' }))
+  await start($, clock)
+  await turnStart($, clock)
+  expect(fableFailures(transcript)).toHaveLength(1)
+  const other = T0 + 30 * MIN
+  await clock.advance(31 * MIN)
+  w.files[await fableFile('started')] = String(other)
+  w.files[await fableFile('json')] = JSON.stringify({ v: 1, startedAt: other, read: { used: 41, resetsAt: T0 + DAY, at: other } })
+  await clock.advance(29 * MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toEqual([T0, T0 + 60 * MIN])
+  expect(fableFailures(transcript)).toHaveLength(2)
+})
+
+const UNREAD_LOGIN = '{"oauthAcc'
+const loginLines = (logs: string[]) => logs.filter(l => l.includes('~/.claude.json could not be read, so '))
+
+test('a login file that cannot be read before a Fable read is logged as the usage report never asked for (#4404)', withKit, async ($, on) => {
+  const { w, clock, logs } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(40) }))
+  await start($, clock)
+  w.files[LOGIN] = UNREAD_LOGIN
+  await turnStart($, clock)
+  expect(reads.at).toEqual([])
+  expect(loginLines(logs)).toEqual(['account-room: ~/.claude.json could not be read, so the usage report was not asked for'])
+})
+
+test('a login file that cannot be read after a Fable read is logged as that report left out (#4404)', withKit, async ($, on) => {
+  const { w, clock, logs } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(40) }), true)
+  await start($, clock)
+  await turnStart($, clock)
+  w.files[LOGIN] = UNREAD_LOGIN
+  reads.finish[0]?.()
+  await clock.settle()
+  expect(loginLines(logs)).toEqual(['account-room: ~/.claude.json could not be read, so what the usage report answered was not used'])
+})
+
+test('a login file that cannot be read when a rate limit reading comes is logged as that reading not recorded (#4404)', withKit, async ($, on) => {
+  const { w, clock, logs } = world(on, await atHome())
+  usageReader(w, () => ({ code: 0, stdout: usageReport(40) }))
+  await start($, clock)
+  await turnStart($, clock)
+  w.files[LOGIN] = UNREAD_LOGIN
+  await measure($, clock, limits(60, 50))
+  expect(loginLines(logs)).toEqual(['account-room: ~/.claude.json could not be read, so a rate limit reading was not recorded'])
+})
+
 test('a session that finds the Fable week read 10 minutes ago by another reads it 30 minutes after that read (#4404)', withKit, async ($, on) => {
   const { w, clock } = world(on, await atHome())
   const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(1) }))

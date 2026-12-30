@@ -1523,7 +1523,7 @@ const judgeClaimed = async ($: EngineInterface, job: Leftover, group: number, no
   if (!own && refused !== undefined) return { kind: 'stopFailed', name: v.name, why: refused, session: job.session }
   await $.clock.sleep(STOP_SETTLE_MS)
   const notEnded = own ? await whyOwnNotEnded($, job.outputPath, group, own.pids) : (await hasEnded($, group)) ? undefined : STILL_RUNNING
-  if (notEnded !== undefined) return { kind: 'stopFailed', name: v.name, why: refused ?? notEnded, session: job.session }
+  if (notEnded !== undefined) return { kind: 'stopFailed', name: v.name, why: refused === undefined ? notEnded : `${notEnded} (${refused})`, session: job.session }
   return { kind: 'stopped', name: v.name, session: job.session }
 }
 

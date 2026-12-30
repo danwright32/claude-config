@@ -1651,7 +1651,9 @@ test('a leftover stopped by its own processes counts as stopped when one had alr
 
 const AFTER_STOP: Record<string, { job: Partial<Job>; why: string }> = {
   'it still runs': { job: { kill: 'survives' }, why: 'it was still running after the stop signal' },
-  'the stop is refused and it still runs': { job: { kill: 'fails' }, why: 'kill: Operation not permitted' },
+  'the stop is refused and it still runs': { job: { kill: 'fails' }, why: 'it was still running after the stop signal (kill: Operation not permitted)' },
+  'one had already ended and the other still runs': { job: { endedBeforeStop: 9211, kill: 'survives' }, why: 'it was still running after the stop signal (kill: 9211: No such process)' },
+  'one had already ended and ps cannot say whether the other did': { job: { endedBeforeStop: 9211, onceSignaled: { psFails: true } }, why: 'whether it ended after the stop signal could not be read (kill: 9211: No such process)' },
   'ps cannot say whether it ended': { job: { onceSignaled: { psFails: true } }, why: 'whether it ended after the stop signal could not be read' },
   'ps cannot list what is left of it': { job: { onceSignaled: { owner: 'error' } }, why: 'whether it ended after the stop signal could not be read' },
 }

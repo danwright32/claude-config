@@ -197,42 +197,31 @@ last_measured_write(){
   echo "check-mods: this run could not be recorded in $LAST_MEASURED as the build the mods were last checked on." >&2
   return 1
 }
-# A PART'S PASS, PUT TOGETHER WITH THE REST OF ITS ROUND (#3622). The record above still says one
-# thing: every mod in the folder passed on that build on this Mac. A part checks only some, so it never
-# writes the record from its own pass. It leaves the mods it passed and the build in a file of its
-# round (CHECK_MODS_ROUND, the run the parts belong to), written whole and then moved into place, and
-# then reads every file of the round: when they name every mod now in the folder, all on the build
-# installed now, the round is one whole pass and the record is written, by last_passed_write as a
-# whole run writes it. A failing or unmeasured part leaves no file, so its round never records.
-# There is no lock to be left held by a part that dies (L409): each part writes its own file before it
-# reads the others, so of two finishing at once the one reading last sees both, and if both do, both
-# move the same line into place. A part killed before its file is moved in leaves only a file named
-# .writing.*, which is never read. A round that never completed is removed after a day by the next
-# part to write one.
-round_pass_write(){   # $1 = build
-  local rounds="$LAST_PASSED.rounds" rd tmp passed missing m
-  [ -n "$LAST_PASSED" ] && [ -n "${1:-}" ] && [ -n "$round" ] || return 0
+round_covers_folder(){
+  local kind="$1" build="$2" unsaid="$3" rounds="$LAST_PASSED.rounds" rd tmp="" covered m
+  [ -n "$LAST_PASSED" ] && [ -n "$build" ] && [ -n "$round" ] || return 1
   rd="$rounds/$round"
-  if ! mkdir -p "$rd" 2>/dev/null || ! tmp="$(mktemp "$rd/.writing.XXXXXX" 2>/dev/null)"; then
-    echo "check-mods: the pass above could not be recorded in round $round in $rounds, so this round will not record the build the mods last passed on." >&2
+  if ! { mkdir -p "$rd" 2>/dev/null && tmp="$(mktemp "$rd/.writing.XXXXXX" 2>/dev/null)" \
+    && printf '%s\n' "${mods[@]}" | sed 's#.*/##' | awk -v b="$build" '{ print b "\t" $0 }' > "$tmp" && mv -f "$tmp" "$rd/$kind.${tmp##*.}"; }; then
+    [ -z "$tmp" ] || rm -f "$tmp"
+    echo "check-mods: $unsaid" >&2
     return 1
   fi
   find "$rounds" -mindepth 1 -maxdepth 1 -type d ! -name "$round" -mtime +0 -exec rm -rf {} + 2>/dev/null
-  if ! { printf '%s\n' "${mods[@]}" | sed 's#.*/##' | awk -v b="$1" '{ print b "\t" $0 }' > "$tmp" && mv -f "$tmp" "$rd/part.${tmp##*.}"; }; then
-    rm -f "$tmp"
-    echo "check-mods: the pass above could not be recorded in round $round in $rounds, so this round will not record the build the mods last passed on." >&2
-    return 1
-  fi
-  passed="$(find "$rd" -mindepth 1 -maxdepth 1 -type f -name 'part.*' 2>/dev/null | grep -E '/part\.[A-Za-z0-9]{6}$' \
-    | while IFS= read -r f; do cat "$f" 2>/dev/null; done | awk -F'\t' -v b="$1" '$1 == b { print $2 }' | LC_ALL=C sort -u)"
-  missing=0
+  covered="$(find "$rd" -mindepth 1 -maxdepth 1 -type f -name "$kind.*" 2>/dev/null | grep -E "/$kind\.[A-Za-z0-9]{6}\$" \
+    | while IFS= read -r f; do cat "$f" 2>/dev/null; done | awk -F'\t' -v b="$build" '$1 == b { print $2 }' | LC_ALL=C sort -u)"
   for m in "${folder_mods[@]}"; do
-    printf '%s\n' "$passed" | grep -qxF "$m" || { missing=1; break; }
+    grep -qxF "$m" <<< "$covered" || return 1
   done
-  [ "$missing" -eq 0 ] || return 0
+}
+round_answered_write(){
+  round_covers_folder answered "$1" "what Claude Code answered above could not be recorded in round $round in $LAST_PASSED.rounds, so this round will not record the build the mods were last checked on." || return 0
+  last_measured_write "$1"
+}
+round_pass_write(){
+  round_covers_folder part "$1" "the pass above could not be recorded in round $round in $LAST_PASSED.rounds, so this round will not record the build the mods last passed on." || return 0
   last_passed_write "$1" || return 1
-  rm -rf "$rd" 2>/dev/null
-  return 0
+  rm -rf "$LAST_PASSED.rounds/$round" 2>/dev/null
 }
 # The note is said by a whole folder's run, and by a part of a round, whose round is a whole one.
 { [ "$whole_folder" -eq 1 ] || [ -n "$round" ]; } && last_passed_note "$cc_now"
@@ -1298,8 +1287,12 @@ echo "check-mods: $scope"
 if [ -n "$cc_now" ] && [ -n "$pinned_build" ] && [ "$cc_now" != "$pinned_build" ]; then
   echo "check-mods: the pinned type files are from Claude Code $pinned_build, not the $cc_now installed here, which changes no verdict above. To type check against $cc_now's own, run bash tools/refresh-claude-code-types.sh once a mod has loaded on it, then run tests/test-mods.sh and commit the result."
 fi
-if { [ "$whole_folder" -eq 1 ] || [ -n "$round" ]; } && [ "$unmeasured" -eq 0 ] && [ "$answered" -eq "$n" ] && { [ -z "$timed_mods" ] || [ "$refused" -eq 1 ]; }; then
-  last_measured_write "$cc_now" || true
+if [ "$unmeasured" -eq 0 ] && [ "$answered" -eq "$n" ] && { [ -z "$timed_mods" ] || [ "$refused" -eq 1 ]; }; then
+  if [ "$whole_folder" -eq 1 ]; then
+    last_measured_write "$cc_now" || true
+  elif [ -n "$round" ]; then
+    round_answered_write "$cc_now" || true
+  fi
 fi
 if [ -n "$timed_mods" ] && [ "$failed" -eq 0 ]; then
   echo "check-mods: TIMED OUT: every failing test in this run reached its time limit, and nothing else failed, so no check here came out wrong: $timed_mods ($(load_average_note)). Look first at how busy the machine was and at what the test waits for, before the Claude Code version or a commit."
