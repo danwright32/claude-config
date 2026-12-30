@@ -15,13 +15,14 @@ DEPTH = 40
 SHELL_NAMES = rb"bash|sh|zsh|dash|ksh"
 GAP = rb"(?:[ \t]|\\\n)+"
 OPTION = rb"(?:" + GAP + rb"(?:-(?:[A-Za-z]*o|[WX])" + GAP + rb"[\w:]+|-[A-Za-z0-9][\w:=.,/-]*|--[a-z][\w-]*(?:=[^ \t\n]*)?))*?"
-GLUED = rb"(?=['\"][^ \t\n'\")\]};,|&.:*])"
+GLUED = rb"(?=['\"][^'\")\]};,|&.:*])"
+BLANKS = (b" ", b"\t", b"\n")
 SPACE = rb"(?:[ \t]+(?:\\\n[ \t]*)?|" + GLUED + rb")"
 EVAL = GAP + rb"-[A-Za-z0-9]*[eE]" + SPACE
 FILTERS = (b"awk", b"jq", b"sed")
 HANDED = [(name, before, re.compile(name + rest)) for name, before, rest in (
     (b"python", (b"",), rb"3?(?:\.\d+)?\"?" + OPTION + GAP + rb"-[A-Za-z]*c" + SPACE),
-    (b"sh", (b"ba", b"da", b"z", b"k", b""), rb"\"?" + OPTION + GAP + rb"-[a-z]*c[a-z]*" + SPACE),
+    (b"sh", (b"ba", b"da", b"z", b"k", b""), rb"\"?" + OPTION + GAP + rb"-[A-Za-z]*c[A-Za-z]*" + SPACE),
     (b"perl", (b"",), rb"\"?" + OPTION + EVAL),
     (b"ruby", (b"",), rb"\"?" + OPTION + EVAL),
     (b"osascript", (b"",), rb"\"?" + OPTION + EVAL),
@@ -39,7 +40,7 @@ SUFFIX = re.compile(rb"(?:\.[\w.-]*)?\Z")
 HANDED_BY_VARIABLE = re.compile(rb"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*[^}\n]{0,200}\})\"?" + OPTION + GAP + rb"-(?:(?!exec\b)[abefhiklmnprstuvxBCEHPTdIOqS]*c|e)" + SPACE)
 FILTER_TAKES = {b"-F": 1, b"-v": 1, b"--arg": 2, b"--argjson": 2, b"--slurpfile": 2, b"--rawfile": 2, b"--indent": 1, b"-L": 1}
 FILTER_FROM_FILE = (b"-f", b"--from-file")
-PROGRAM_BEHIND_E = (b"awk", b"sed")
+PROGRAM_BEHIND_E = {b"awk": re.compile(rb"-[bcCghMnNOPrsStV]*e" + GLUED), b"sed": re.compile(rb"-[Eanrsuz]*e" + GLUED)}
 STEP_WINDOW = 8192
 UNTOLD = -1
 BEFORE_A_NAME = re.compile(rb"[\w.-]")
@@ -79,6 +80,22 @@ class Size:
 
 def largest(sizes):
     return Size(max(s.n for s in sizes), next((s.why for s in sizes if s.why), None))
+
+
+def opens_a_string(b, at):
+    if b[at - 1:at] in BLANKS or b[at + 1:at + 2] not in BLANKS:
+        return True
+    quote, i = None, b.rfind(b"\n", 0, at) + 1
+    while i < at:
+        c = b[i:i + 1]
+        if c == b"\\" and quote != b"'":
+            i += 1
+        elif c == quote:
+            quote = None
+        elif quote is None and c in (b"'", b'"'):
+            quote = c
+        i += 1
+    return quote is None
 
 
 def stepped_over(b, i):
@@ -309,8 +326,9 @@ class Tree:
                 return None
             if text == b"-e" and name in PROGRAM_BEHIND_E:
                 return BETWEEN.match(b, end).end()
-            if name in PROGRAM_BEHIND_E and b[i:i + 2] == b"-e" and re.compile(GLUED).match(b, i + 2):
-                return i + 2
+            glued = name in PROGRAM_BEHIND_E and PROGRAM_BEHIND_E[name].match(b, i)
+            if glued and opens_a_string(b, glued.end()):
+                return glued.end()
             if not text.startswith(b"-"):
                 return i
             end = stepped_over(b, i)
@@ -331,7 +349,7 @@ class Tree:
         found = [(start, at)]
         while True:
             m = LATER.match(b, word(b, at)[1])
-            if not m:
+            if not m or not opens_a_string(b, m.end()):
                 return found
             at = m.end()
             found.append((m.start() + len(m.group().rstrip(b" \t\\\n")) - 1, at))
@@ -344,12 +362,13 @@ class Tree:
                 start = m.start() - len(before)
                 if start and BEFORE_A_NAME.match(b, start - 1) or _on_comment_line(b, start):
                     continue
-                at = self.filter_program(b, m.end(), name) if name in FILTERS else m.end()
+                at = self.filter_program(b, m.end(), name) if name in FILTERS else m.end() if opens_a_string(b, m.end()) else None
                 if at is not None:
                     who = PROGRAM_NAME.match(b, start).group().decode("ascii", "replace")
                     calls += [(flag, who, begins) for flag, begins in (self.later(b, at, start) if name in MANY and at != UNTOLD else [(start, at)])]
+        begun = {begins for _, _, begins in calls}
         for m in HANDED_BY_VARIABLE.finditer(b):
-            if not _on_comment_line(b, m.start()):
+            if m.end() not in begun and opens_a_string(b, m.end()) and not _on_comment_line(b, m.start()):
                 calls.append((m.start(), m.group().split()[0].decode("ascii", "replace"), m.end()))
         return sorted(calls)
 

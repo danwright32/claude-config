@@ -198,7 +198,7 @@ and those a Python, JavaScript or TypeScript source hands over in a list of word
 variable to its value, and fails naming the file, the line and the size when one is over 96 KiB.
 Linux refuses to start a program given an argument of 131,072 bytes or more and macOS does not, so
 such a program fails only in CI. One whose size the text does not tell, such as `bash -c "$1"`, is
-counted in the suite's output with the reason: 938 of 11,358 on 2026-12-29, when the largest
+counted in the suite's output with the reason: 935 of 11,589 on 2026-12-30, when the largest
 measured was 30,934 bytes. It neither measures nor counts an awk, jq, sed or `deno eval` program
 handed over from a Python, JavaScript or TypeScript source, nor anything in a Markdown, JSON or
 Swift file. After a program a variable names it reads `-e`, `-c` and a run of option letters that

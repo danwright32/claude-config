@@ -64,6 +64,10 @@ files = {
     "cluster.sh": "\"$SH\" -euc '%s'\n\"$PY\" -Ic '%s'\n\"$BASH\" -lc '%s'\nfind \"$DIR\" -exec true '%s' \\;\n[ \"$n\" -ne '%s' ]\n" % ((over,) * 5),
     "commented.py": "# subprocess.run(['python3', '-c', '%s'])\nsubprocess.run(['python3', '-c', 'pass'])\n" % over,
     "awk-include.sh": "awk -i inplace '%s' file\ngawk -i inplace -v a=b '%s' file\n" % (over, over),
+    "named-variable.sh": "\"$sh\" -c '%s'\n$bash -euc '%s'\n\"$node\" -e '%s'\n" % ((over,) * 3),
+    "cluster-e.sh": "sed -ne'%s' file\nsed -Ee'%s' file\nsed -ie'x' '%s' file\n" % ((over,) * 3),
+    "glued-blank.sh": "bash -c'\n%s'\nperl -ne' %s' file\necho \"the row for bash -c\" '%s'\necho 'the row for perl -e' \"%s\"\n" % ((over,) * 4),
+    "upper-cluster.sh": "bash -Ec '%s'\nbash -Eeuc '%s'\nzsh -cE '%s'\n" % ((over,) * 3),
     "run.sh": "HELD='%s'\n" % over,
     "asks.sh": "run_it() { python3 -c \"$HELD\"; }\n",
     "names.sh": ". \"$DIR/run.sh\"\npython3 -c \"$HELD\"\n",
@@ -113,6 +117,15 @@ eq "glued to its flag, for python3, perl, bash in double quotes, a later -e and 
 eq "behind a run of options that ends in c after a program a variable names, and never behind the -exec of find or the -ne of a test" \
   "cluster.sh:1 cluster.sh:2 cluster.sh:3 " "$(lines_of OVER "$(fixture cluster.sh)")"
 eq "past the word awk -i takes, alone and before another option" "awk-include.sh:1 awk-include.sh:2 " "$(lines_of OVER "$(fixture awk-include.sh)")"
+eq "once, behind a variable in small letters that is named like a shell or like node" \
+  "named-variable.sh:1 named-variable.sh:2 named-variable.sh:3 " "$(lines_of OVER "$(fixture named-variable.sh)")"
+eq "glued to a run of sed options that ends in e, and past a suffix glued to sed -i that begins with e" \
+  "cluster-e.sh:1 cluster-e.sh:2 cluster-e.sh:3 " "$(lines_of OVER "$(fixture cluster-e.sh)")"
+blank="$(fixture glued-blank.sh)"
+eq "glued to its flag where it starts on the next line or with a blank" "glued-blank.sh:1 glued-blank.sh:3 " "$(lines_of OVER "$blank")"
+eq "and a quote that closes a string ending in the flag opens no program" "READ files=1 programs=2 unmeasured=0" "$(printf '%s\n' "$blank" | tail -1 | sed 's/ largest=.* un/ un/')"
+eq "behind a shell's run of options that holds capital letters, before the c and after it" \
+  "upper-cluster.sh:1 upper-cluster.sh:2 upper-cluster.sh:3 " "$(lines_of OVER "$(fixture upper-cluster.sh)")"
 printf 'many-flags.py\n' > "$T/list"
 bounded="$(python3 -I -B -c 'import subprocess, sys
 try:
@@ -170,7 +183,7 @@ eq "none is over" "" "$(printf '%s\n' "$tree" | grep '^OVER ')"
 eq "every file was read" "" "$(printf '%s\n' "$tree" | grep '^UNREAD ')"
 read_line="$(printf '%s\n' "$tree" | tail -1)"
 programs="$(printf '%s\n' "$read_line" | sed -n 's/^READ files=[0-9]* programs=\([0-9]*\) .*/\1/p')"
-if [ "${programs:-0}" -ge 5000 ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAIL: the scan read ${programs:-no} programs in $ROOT, where 11,358 were read on 2026-12-29, so it is not reading the repository: ${read_line:0:300}"; fi
+if [ "${programs:-0}" -ge 5000 ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAIL: the scan read ${programs:-no} programs in $ROOT, where 11,589 were read on 2026-12-30, so it is not reading the repository: ${read_line:0:300}"; fi
 echo "inline-program-size: $read_line"
 echo "inline-program-size: the unmeasured ones above, by why (python3 -I -B payload/hooks/lib/inline_program_sizes.py <root> <list file> $LIMIT names each):"
 printf '%s\n' "$tree" | sed -n -E 's/^UNMEASURED [^ ]+ [^ ]+ //p' | sed -E 's/^[^ ]+ is (given|read|added|made) /a variable is \1 /' | sort | uniq -c | sort -rn
