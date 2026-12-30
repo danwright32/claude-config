@@ -750,7 +750,7 @@ ps__runs_git_sub() {   # $1 = command, $2 = the git subcommand
   case "$cmd" in *"$sub"*) ;; *) ps__may_build "$cmd" || return 1 ;; esac
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
-    ps__places git
+    ps__places subcommands
     for i in ${PS__PLACES[@]+"${PS__PLACES[@]}"}; do
       case "${PS__R_TEXT[$i]}" in
         *"$sub"*) ps_runs_at git "$i" "$sub" && return 0 ;;
@@ -1285,9 +1285,13 @@ ps__places_missed() {
       held="${PS__R_CMD[*]:$2:$3}"
       case "$held" in *export*|*declare*|*local*|*readonly*|*typeset*|*+=*) return 0 ;; esac
       return 1 ;;
-    git|gh)
+    subcommands)
       held="${PS__R_TOOL[*]:$2:$3}"
-      case "$held" in *"$1"$'\x1d'*) return 0 ;; esac
+      case "$held" in *git$'\x1d'*) return 0 ;; esac
+      return 1 ;;
+    requests)
+      held="${PS__R_TOOL[*]:$2:$3}"
+      case "$held" in *gh$'\x1d'*) return 0 ;; esac
       return 1 ;;
   esac
   return 1
@@ -1300,7 +1304,7 @@ ps__places() {
   PS__PLACES=()
   places="${PS__M_PLACES[$PS__HIT]-}"
   case "${places:+$1}" in
-    names) walk=0 ;; functions) walk=1 ;; hidden) walk=2 ;; pushes) walk=3 ;; unplaced) walk=4 ;; values) walk=5 ;; programs) walk=6 ;; git) walk=7 ;; gh) walk=8 ;;
+    names) walk=0 ;; functions) walk=1 ;; hidden) walk=2 ;; pushes) walk=3 ;; unplaced) walk=4 ;; values) walk=5 ;; programs) walk=6 ;; subcommands) walk=7 ;; requests) walk=8 ;;
   esac
   if [ -n "$walk" ]; then
     cut=($places); places="${cut[$((PS__WALKS * 2 + walk))]}"

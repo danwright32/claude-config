@@ -664,7 +664,7 @@ mt__is_pr_merge_read() {  # $1 = command
   mt__gh_read_on "$1" || return 1
   local i api=0 seg
   if ps__read "$1" || [ "$?" -eq 3 ]; then
-    ps__places gh
+    ps__places requests
     for i in ${PS__PLACES[@]+"${PS__PLACES[@]}"}; do
       ps_runs_at gh "$i" pr merge && return 0
       [ "$PS_RUN_SUB" = api ] && api=1

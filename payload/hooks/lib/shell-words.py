@@ -6304,16 +6304,16 @@ def _about_programs(row, programs):
     return bool(programs) and not programs.isdisjoint(NAME_HELD.findall(row[6] + "\x1f" + row[2]))
 
 
-def _about_git(row, _):
+def _about_subcommands(row, _):
     return row[7].startswith("git\x1d")
 
 
-def _about_gh(row, _):
+def _about_requests(row, _):
     return row[7].startswith("gh\x1d")
 
 
 PLACES_FOR = (_about_names, _about_functions, _about_hidden, _about_pushes, _about_unplaced, _about_values,
-              _about_programs, _about_git, _about_gh)
+              _about_programs, _about_subcommands, _about_requests)
 
 
 def _programs_named_by_a_variable(rows):
