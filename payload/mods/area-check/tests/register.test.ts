@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ANSWER_MS, DEADLINE_MS, DECIDE_TOOL, ISSUE_LIMIT, ISSUES_TTL_MS, RULE_VERSION, SWEEP_MS, UNREAD_TTL_MS, rankingKey, readingUse } from '../hooks/rules.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { RETRY_WINDOW_MS } from '../hooks/unjudged.ts'
-import { APP, ERRORS, HOME, ISSUES, KIT, LOG, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, decide, edit, ghLists, refusal, said, world, type Issue, type R } from './world.ts'
+import { APP, ERRORS, HOME, ISSUES, KIT, LOG, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, decide, edit, editFor, ghLists, growthReadLines, logsRun, refusal, said, world, type Issue, type R } from './world.ts'
 
 // What mod-kit's reader of a shell command ($.modkit.writes) answered for each command these tests
 // send, measured from the real reader with cwd /w/app (#2142). The world answers $.modkit.writes
@@ -601,7 +601,7 @@ test("every read on the edit's path runs under one deadline below 75% of the bud
   const p = $.tool.call({ tool: 'Edit', tool_use_id: 'c1', file_path: SLACK, old_string: 'a', new_string: 'b' } as never)
   await w.clock.advance(DEADLINE_MS + 2000)
   expect(((await p) as R).result).toBe('done')
-  const ofGrowthRead = (l: string) => [' log origin/main ', ' ls-tree ', ' grep -c '].some(s => l.includes(s))
+  const ofGrowthRead = (l: string) => growthReadLines(w).includes(l)
   expect(Math.max(...w.limits.filter(([l]) => !ofGrowthRead(l)).map(([, ms]) => ms))).toBeLessThanOrEqual(DEADLINE_MS)
   expect(w.limits.filter(([l]) => ofGrowthRead(l)).length).toBe(3)
   expect(Math.max(...w.limits.filter(([l]) => ofGrowthRead(l)).map(([, ms]) => ms))).toBeLessThanOrEqual(READ_LIMIT_MS)
@@ -610,13 +610,12 @@ test("every read on the edit's path runs under one deadline below 75% of the bud
 
 test('the ranking is reused for the same origin head on the same day, and made again when the head moves', KIT, async ($, on) => {
   const w = world($, on)
-  const numstats = () => w.ran.filter(l => l.includes(' log origin/main ')).length
   await edit($ as never, w, `${APP}/src/lib/slack.ts`)
   await edit($ as never, w, `${APP}/src/big.ts`)
-  expect(numstats()).toBe(1)
+  expect(logsRun(w)).toBe(1)
   w.ctl.sha = 'ffff00'
   await edit($ as never, w, `${APP}/src/pay/stripe.ts`)
-  expect(numstats()).toBe(2)
+  expect(logsRun(w)).toBe(2)
 })
 
 test("a later edit sharing a growth read the first edit ran out of time for is judged by it once it finishes, within its own deadline", KIT, async ($, on) => {
@@ -638,13 +637,7 @@ const DAY_MS = 24 * 3_600_000
 const BIG = `${APP}/src/big.ts`
 const STRIPE = `${APP}/src/pay/stripe.ts`
 const QUIET_NUMSTAT = ['\x1eSmall change', '10\t2\tsrc/big.ts'].join('\n')
-const logsRun = (w: ReturnType<typeof world>) => w.ran.filter(l => l.includes(' log origin/main ')).length
 const growthOf = (record: Record<string, unknown> | undefined) => (record?.growth ?? {}) as { unread?: string }
-const editFor = async ($: { tool: { call: (e: never) => Promise<unknown> } }, w: ReturnType<typeof world>, path: string, id: string, ms: number) => {
-  const p = $.tool.call({ tool: 'Edit', tool_use_id: id, file_path: path, old_string: 'a', new_string: 'b' } as never)
-  await w.clock.advance(ms)
-  return (await p) as R
-}
 
 test("a growth read slower than an edit's deadline runs to its end and judges the next edit (#4595)", KIT, async ($, on) => {
   const w = world($, on)

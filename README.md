@@ -22280,8 +22280,20 @@ and the weekly line's runner reads the same one (#2906). A relative path is refu
 written anywhere. Past 4 MiB the
 log is renamed at a session start into `rotated/<stamp>.rotating` and a new one begun; ten minutes
 later a session start copies its decision lines to `rotated/<stamp>.decisions.jsonl` and only then
-renames it to the archive `rotated/<stamp>.jsonl`. Nothing is ever deleted, and a rotation that
-fails leaves the log where it was, keeps the error, and says so in one dim line. Issues are read
+renames it to the archive `rotated/<stamp>.jsonl`. No log is ever deleted, and a rotation that
+fails leaves the log where it was, keeps the error, and says so in one dim line. The last growth
+reading of each repository is kept beside the log, in `growth/<owner>%2F<name>.json` (0.4 MB for
+this repository), so a new session's first edit is judged by it (#4595). It is on this Mac only,
+since the
+sync does not carry `~/.claude-area-check`. The next finished reading replaces it, and one not
+written for two days is removed when any other is written. One that is damaged, a day old, or of a
+commit the default branch does not hold is not used, and git is read anew. Where that read does
+not finish inside the edit's deadline and no earlier reading stands in, the edit's record says
+growth was unread and why the kept reading could not be used; where it does finish, the edit is
+judged by it and the kept one is not named.
+One over the 4,194,304 bytes a read gives back is not written, and the error kept says
+its size. Neither is one made from a git print cut at that size: it judges its own session as
+before and is kept for no other. Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it
@@ -22315,7 +22327,9 @@ Once its cooldown has passed, the end of turn issue review runs `hooks/lib/area-
 (the mod's `hooks/weekly.ts` under node) before it reads the spool. Once a week the review carries
 one line of this Mac's counts for the last 7 days (sessions loaded, first writes judged and held,
 decisions by kind, judgements with the issue list unread, edits not judged, errors), never a path,
-and a missing or unreadable log is said as that rather than as zeros. The week restarts in
+and a missing or unreadable log is said as that rather than as zeros. When more than half of the
+week's first edits, of 50 or more, were judged with the file's growth unread, one more sentence says
+so with the two counts (#4595). The week restarts in
 `~/.claude-area-check/weekly-line.stamp` only once the review carrying the line went out. A file in
 the review's own repository that five sessions proceeded past in 30 days (a reader's one time
 `proceed` does not count, #5706), whose newest judgement
