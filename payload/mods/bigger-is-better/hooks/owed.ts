@@ -443,7 +443,6 @@ const labelOf = (o: Owed, chose: string): string =>
 
 // ---- The question a job's own record asks ----
 
-/** How far a release got, as git and GitHub answer: `unknown` where whether anything was built could not be read, `merge-unknown` where work was found and whether it merged could not. */
 export type Built = 'merged' | 'committed' | 'started' | 'nothing' | 'unknown' | 'merge-unknown'
 /**
  * What a release's question takes from its stored offer: the job's subject, each fact of its two
@@ -517,15 +516,6 @@ const AS_ASKED = 'asked'
 const subjectSaid = (offer: OfferSaid | undefined): string | undefined => (offer?.subject !== undefined && words(offer.subject) ? bare(offer.subject) : undefined)
 const jobOf = (o: Owed, offer: OfferSaid | undefined): string => subjectSaid(offer) ?? `the job on ${o.shown}`
 
-/**
- * The on return question of a release's record, by how far it got. Merged, committed or started, it
- * says which and asks about the bigger version that was kept, or whether to look for one. Nothing built, it says
- * so and offers what was offered as a choice still to make: while the offer waits and removes
- * nothing, an answer that names a version is recorded on it as his pick. Where whether anything
- * was built, or whether it merged, could not be read, it says the guard could not tell. The
- * job is named by its offer's subject; one with no subject is "the job on" its branch, and the
- * day's fact ends with what was asked for.
- */
 export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }): Parts => {
   const subject = subjectSaid(at.offer)
   const job = jobOf(o, at.offer)

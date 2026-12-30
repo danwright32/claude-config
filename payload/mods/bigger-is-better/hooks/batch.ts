@@ -16,7 +16,6 @@ export const CHOOSE = 'Choose which myself'
 const REACHED = { merged: 'merged', committed: 'committed, not merged', started: 'started, not committed', unknown: 'how far it got is not known' } as const
 export type Reached = keyof typeof REACHED
 
-/** One question of the batch: its id, the wording number it stood at, the job in the offer's words, what its bigger version gets and how far the job got. */
 export type BatchRow = { id: string; wording: number; job: string; gets: string; reached: Reached }
 export type LeftRows = { ids: string[]; bigger: string[] }
 export type Batch = { v: Format; id: string; at: string; session: string; form: 'ticks' | 'stated'; rows: BatchRow[]; recommended: string[]; left?: LeftRows; settles?: string[]; why: string; question: MorningQuestion }
