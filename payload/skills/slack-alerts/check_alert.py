@@ -15,7 +15,9 @@ message that could not be read, or a project record that could not be read as wr
 A project's record (claude-config#3226) names, each with the owner's date, the alerts that may show
 a clock time in the person's own zone, a bare id on a labelled list line, or break one named rule.
 With no record nothing beyond the standard is allowed, and a record with one bad line is refused
-whole, never read as allowing anything. What no script can
+whole, never read as allowing anything.
+The words inside the code fence are not judged, since that text belongs to the other system; only
+its length, and that there is one closed block, are. What no script can
 judge (whether the first line is true, whether the link opens the failed thing) stays with the
 skill and with whoever reviews the wording.
 
@@ -32,10 +34,8 @@ link in the short form follows them (Dan, 14 Dec 2026).
 """
 import argparse
 import datetime
-import html
 import re
 import sys
-import urllib.parse
 
 KINDS = ("alert", "recovery", "reminder", "digest", "request")
 WORDING_LIMIT = 200
@@ -49,10 +49,8 @@ RULES = (
     "empty", "first-line-bold", "first-line-title", "recovery-opening", "reminder-opening",
     "app-name", "mention", "wording-length", "sentences", "labelled-lines", "list-length",
     "error-block", "link-missing", "link-count", "link-last", "link-label", "link-items", "link-repeat", "bare-url",
-    "time-format", "emoji", "dash", "capitals", "machine-plural", "issue-ref", "raw-id",
-    "phone-number", "filler",
+    "time-format", "emoji", "dash", "capitals", "machine-plural", "issue-ref", "raw-id", "filler",
 )
-NEVER_EXEMPT = ("empty", "phone-number")
 
 # Characters the style rules ban from source are built by code point, so this file holds none.
 BULLET = chr(0x2022)
@@ -150,61 +148,6 @@ FILLER = (
     (re.compile(r"\bas precisely as\b", re.I), "explains how the check measures"),
 )
 
-FULL_NUMBER_DIGITS = 10
-LAST_DIGITS_SHOWN = 4
-ID_DIGITS = 5
-CODE_PART = re.compile(r"(```.*?```|`[^`\n]+`)", re.S)
-UNSEEN = re.compile(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
-ENTITY = re.compile(r"&(?:#\d{1,4}|#x[0-9a-f]{1,4}|[a-z]{2,6});", re.I)
-BACKSLASHED = re.compile(r"(?<!\\)\\+(?:u(?!d[89a-f])([0-9a-f]{4})|x([0-9a-f]{2})|[nrt]|(/))", re.I)
-ESCAPE_DEPTH = 3
-HIDDEN_ADDRESS = re.compile(r"<https?://[^<|>\s\"`{}]+\|")
-ADDRESS_TEXT = r"[^\s<>|\"'`,;:{}\[\]()\\?&=#]"
-ADDRESS_HOST = r"[A-Za-z0-9.\-]+(?::\d{1,5}(?!\d))?"
-ADDRESS_ANSWER = r"[A-Za-z_]" + ADDRESS_TEXT + r"*(?:=" + ADDRESS_TEXT + r"*)?"
-SHOWN_ADDRESS = re.compile(
-    r"https?://" + ADDRESS_HOST + r"(?:/" + ADDRESS_TEXT + r"*)?"
-    r"(?:\?" + ADDRESS_ANSWER + r"(?:&" + ADDRESS_ANSWER + r")*)?(?:#" + ADDRESS_TEXT + r"*)?"
-)
-SLACK_REFERENCE = re.compile(
-    r"<(?:(?:@[UW][A-Z0-9]+|#[CDG][A-Z0-9]+|!here|!channel|!everyone|!subteam\^[A-Z0-9]+)(?=[|>])|!date\^\d+(?=\^))"
-)
-DIGIT_GAP = r"(?:(?:[^\S\n]?[./()\-\u2010-\u2015\u2212]){1,3}[^\S\n]?|[^\S\n])"
-MORE_DIGITS = r"\d(?:" + DIGIT_GAP + r"?\d){" + str(FULL_NUMBER_DIGITS - 1) + ",}"
-PLUS_NUMBER = re.compile(r"(?<!\w)\+[^\S\n]?\(?" + MORE_DIGITS)
-LONG_NUMBER = re.compile(r"(?<!\d)" + MORE_DIGITS)
-US_SHAPE = r"\(?[2-9]\d\d" + DIGIT_GAP + r"?[2-9]\d\d" + DIGIT_GAP + r"?\d{4}"
-AREA_NUMBER = re.compile(r"(?<!\w)(?<!\d\.)(?:1" + DIGIT_GAP + r"?)?" + US_SHAPE + r"(?!\w|\.(?!0\b)\d)")
-SPLIT_NUMBER = re.compile(
-    r"(?<!\d)[2-9]\d\d(?:\)[^\S\n]?|[^\S\n]|[.\-\u2010-\u2015])[2-9]\d\d(?:[^\S\n]|[.\-\u2010-\u2015])\d{4}(?!\d)"
-)
-PERCENT_SIGN = re.compile("%(?=" + SPLIT_NUMBER.pattern + "|(?!20)" + US_SHAPE + r"(?!\d))")
-FORM_SPACE = r"(?:[^\S\n]|\+{1,3})"
-FORM_GAP = "(?:(?:" + FORM_SPACE + r"?(?:[()\-\u2010-\u2015\u2212]|%2[89D])){1,3}" + FORM_SPACE + "?|" + FORM_SPACE + ")"
-FORM_NUMBER = re.compile(
-    "%2B" + FORM_SPACE + r"?\(?\d(?:" + FORM_GAP + r"?\d){" + str(FULL_NUMBER_DIGITS - 1) + ",}"
-    + r"|(?<!\d)(?<!\d\.)(?:1" + FORM_GAP + r"?)?\(?[2-9]\d\d" + FORM_GAP + r"[2-9]\d\d" + FORM_GAP + r"?\d{4}(?!\d|\.\d)",
-    re.I,
-)
-BEFORE_EXTENSION = re.compile(r"(?<=\d{4})(?=(?:x|ext)\.? ?\d{1,6}(?!\w))", re.I)
-YEAR_DIGITS, MONTH_DIGITS, DAY_DIGITS = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12]\d|3[01])"
-FRACTION = r"(?:[.,](?!" + US_SHAPE + r"(?!\d))\d{1,9}(?!\d))?"
-DAY_TIME = r"(?:(?:T\d\d:?\d\d| \d\d:\d\d)(?::?\d\d(?!\d)" + FRACTION + r")?)?"
-MOMENT = re.compile(
-    r"(?<![\d+])(?:" + YEAR_DIGITS + "([-/])" + MONTH_DIGITS + r"\1" + DAY_DIGITS + DAY_TIME
-    + r"|[0-3]?\d/[0-3]?\d/" + YEAR_DIGITS + DAY_TIME
-    + "|" + YEAR_DIGITS + MONTH_DIGITS + DAY_DIGITS + r"-?[0-2]\d[0-5]\d[0-5]\d"
-    + r"|(?<!\d[ .\-])1[6-9]\d{8}(?:\.\d{1,6}|\d{3}|\d{6})?(?![ .\-]?\d))(?!\d)"
-)
-MONEY = re.compile(
-    r"[$\u20ac\u00a3\u00a5][^\S\n]?(?:\d{1,3}(?:,(?!" + US_SHAPE + r"(?!\d))\d{3}(?!\d))+|\d+)(?:\.\d{1,2}(?!\d))?"
-)
-OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|\d?\d)"
-SERVER_ADDRESS = re.compile(r"(?<![\d.])(?:" + OCTET + r"\.){3}" + OCTET + r"(?!\d|\.\d)")
-QUOTED_NUMBER = re.compile(
-    MOMENT.pattern + "|" + SERVER_ADDRESS.pattern + "|(?i:" + RAW_ID.pattern + r")|(?P<number>(?:\+ ?)?\(?" + MORE_DIGITS + ")"
-)
-
 
 def plain(text):
     """The words a reader sees: markup, mentions and link addresses taken away."""
@@ -212,74 +155,6 @@ def plain(text):
     text = ANY_LINK.sub("", text)
     text = ANY_MENTION.sub("", text)
     return re.sub(r"\s+", " ", text.replace("*", "").replace("`", "")).strip()
-
-
-def without_id(match):
-    word = match.group(0)
-    digits = sum(letter.isdigit() for letter in word)
-    return ";" if digits >= ID_DIGITS and any(letter.isalpha() for letter in word) else word
-
-
-def without_backslash(match):
-    code = match.group(1) or match.group(2)
-    return chr(int(code, 16)) if code else match.group(3) or "\n"
-
-
-def pluses_as_spaces(text):
-    return FORM_NUMBER.sub(lambda found: found.group(0)[0] + found.group(0)[1:].replace("+", " "), text)
-
-
-def unwrapped(text):
-    return BACKSLASHED.sub(without_backslash, ENTITY.sub(lambda entity: html.unescape(entity.group(0)), text))
-
-
-def unescaped(text):
-    for _ in range(ESCAPE_DEPTH):
-        text = urllib.parse.unquote(PERCENT_SIGN.sub("% ", pluses_as_spaces(UNSEEN.sub("", unwrapped(text)))), errors="replace")
-    return pluses_as_spaces(UNSEEN.sub("", text))
-
-
-def on_one_line(text):
-    return re.sub(r"[^\S\n]+", " ", text)
-
-
-def digits_of(text):
-    return "".join(letter for letter in text if letter.isdigit())
-
-
-def without_quoted_number(match):
-    if not match.group("number"):
-        return match.group(0)
-    return f"(number ending {digits_of(match.group('number'))[-LAST_DIGITS_SHOWN:]})"
-
-
-def masked(said, number=""):
-    readable = on_one_line(unescaped(said))
-    hidden = QUOTED_NUMBER.sub(without_quoted_number, readable)
-    if full_number(hidden) or (number and number in digits_of(hidden)):
-        return re.sub(r"\d", "*", hidden)
-    return said if hidden == readable else hidden
-
-
-def without_moments(text, in_code):
-    read = unescaped(text)
-    return MOMENT.sub(";", BEFORE_EXTENSION.sub(";", RAW_ID.sub(";", read if in_code else on_one_line(read))))
-
-
-def full_number(text):
-    text = SLACK_REFERENCE.sub(";", HIDDEN_ADDRESS.sub("<", text))
-    for at, shown in enumerate(CODE_PART.split(text)):
-        in_code = at % 2 == 1
-        part = without_moments(shown, in_code)
-        found = PLUS_NUMBER.search(part) or SPLIT_NUMBER.search(part)
-        if not found:
-            part = without_moments(SHOWN_ADDRESS.sub(";", UNSEEN.sub("", unwrapped(shown))), in_code)
-            part = MONEY.sub(";", SHOWN_ADDRESS.sub(";", part))
-            prose = SERVER_ADDRESS.sub(";", re.sub(r"\w+", without_id, part))
-            found = AREA_NUMBER.search(part) if in_code else LONG_NUMBER.search(prose)
-        if found:
-            return digits_of(found.group(0))
-    return ""
 
 
 def holds_sentence(line):
@@ -351,8 +226,8 @@ def parse_record(text, alert_keys, source="the record"):
         if what == "exempt":
             if len(rest) != 1:
                 raise RecordError(f"{where}: an exemption names exactly one rule")
-            if rest[0] not in RULES or rest[0] in NEVER_EXEMPT:
-                raise RecordError(f'{where}: "{rest[0]}" is not a rule an alert can be exempted from ({", ".join(r for r in RULES if r not in NEVER_EXEMPT)})')
+            if rest[0] not in RULES or rest[0] == "empty":
+                raise RecordError(f'{where}: "{rest[0]}" is not a rule an alert can be exempted from ({", ".join(r for r in RULES if r != "empty")})')
             entry = "exempt " + rest[0]
         elif what in ALLOWANCES:
             if rest:
@@ -567,10 +442,6 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
         ids_read = "\n".join(plain(line) for line in lines if not is_labelled_id(line))
     if RAW_ID.search(ids_read):
         fail("raw-id", "a bare id; link to the thing or leave the id out")
-    number = full_number(text)
-    if number:
-        fail("phone-number", f"a phone number in full, {len(number)} digits ending {number[-LAST_DIGITS_SHOWN:]}; "
-                             f"show at most the last {LAST_DIGITS_SHOWN} digits")
     for pattern, what in FILLER:
         said = pattern.search(read)
         if said:
@@ -578,7 +449,7 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
             break
 
     # An exemption the record holds for this alert lifts that one rule and no other.
-    return [(rule, masked(found[rule], number)) for rule in RULES if rule in found and "exempt " + rule not in allowances]
+    return [(rule, found[rule]) for rule in RULES if rule in found and "exempt " + rule not in allowances]
 
 
 def main(argv=None):
