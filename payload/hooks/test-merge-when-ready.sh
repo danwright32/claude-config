@@ -690,9 +690,6 @@ fresh "$OLD" 0 "$GREEN"
 out="$(MWR_RED_GATE="$DIR/block-red-merge.sh" run 7 --repo acme/widget --squash)"; rc=$?
 check_eq "#851 the real gate lets a green, up to date, pinned merge through the helper" "0" "$rc"
 
-# The gate's behind refusal naming this helper is asserted on the real refusal, in
-# test-block-red-merge.sh, rather than by reading its source here (L135).
-
 # =================================================================================================
 # 7. Its default pace (claude-config#1014). Every look reads the pull request through GitHub's
 #    GraphQL allowance, which every session on the Mac shares, so with no MWR_POLL_SECONDS of its own
