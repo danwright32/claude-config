@@ -9291,7 +9291,9 @@ Three gates close the three parts of that, all reading commands through one libr
 - `no-verify-gate.sh` (PreToolUse, Bash) refuses an AGENT's git command that skips the repository's
   own git hooks: `--no-verify` on any git subcommand, commit's `-n`, `-c core.hooksPath=...`, and
   `HUSKY=0` and the other hook managers' switches, behind rtk, env, an if or a `bash -c` string, and
-  inside a rebase's `--exec`. Words that only mention one are not one. Since claude-config#2135 it
+  inside a rebase's `--exec`. Words that only mention one are not one. Since claude-config#5269 a
+  command whose program's name the shell makes as the line runs (`$X commit --no-verify`) is judged
+  by its other words, as `amend-force-push-gate.sh` below says. Since claude-config#2135 it
   also refuses an agent's `git config` that changes `core.hooksPath` in any scope and either
   spelling (set, `--add`, `--replace-all`, `--unset`, the `core` section removed or renamed, or
   `--edit`), and matches the key in any case; reading it is not refused. An agent never writes the
@@ -9323,6 +9325,12 @@ Three gates close the three parts of that, all reading commands through one libr
   agent was stopped: 2 of 2 hung, for 1,241 and 10,469 seconds, while 418 heredoc commits through
   `-F -` never did. The reading is the library's `stdin-device`, so a message or heredoc body naming
   the path, a non git command such as `python3 /dev/stdin`, and the main session are untouched.
+  Since claude-config#5269 it reads a program's name made as the line runs as the rule on skipped
+  hooks does, so `"${G[@]}" commit -F /dev/stdin`, `$SUDO git commit -F /dev/stdin` and
+  `$SHELL -c 'git commit -F /dev/stdin'` are refused too, and `"$PY" /dev/stdin` and
+  `"${G[@]}" commit -F -` are not. Counted on 2026-12-30 over 30 days of this Mac's commands: 97
+  distinct commands name the device path, none behind such a name, and the reading before and
+  the one after give the same answer on all 97.
   This rule alone did not stop the live hang: Claude Code raises that permission prompt BEFORE the
   PreToolUse hooks, so after it was installed a worktree subagent's `-F /dev/stdin` commit hung again
   with no hook run on it at all (checked 2026-10-26). The live hang is answered at the permission
@@ -9416,6 +9424,36 @@ A fourth gate reads the same library for a different thing an agent does to its 
   normally." The reading is the library's `rewrite-refusal`, so a message, an echo or a grep naming
   the flags, `--fixup`, `--no-force`, and the main session are untouched. A payload it cannot read
   is refused when it names an amend or a force, as `no-verify-gate.sh` does with a skip.
+  Since claude-config#5269 this gate and `no-verify-gate.sh` also judge a command whose program's
+  name the shell makes as the line runs: a variable, a substitution, an array or a pattern, alone
+  or as the last part of a path (`$X`, `"${G[@]}"`, `$(which git)`, `$DIR/$X`, `/usr/bin/gi?`).
+  Nobody can read which program such a word names before the line runs, so the library reads the
+  command again: with git standing where the word is, and with the word as a program that runs
+  words behind it. Those words are read from the first one behind the name (`$SUDO git push
+  --force`), from each of the first three written out as git (`$SUDO -u me git push --force`,
+  `$TIMEOUT 30 git push --force`, `$A $B $C $D git push --force`), and as the string of a shell
+  behind each of the first three `-c` (`$SHELL -c 'git push --force'`). `X=git; $X push --force
+  origin main`, `"${G[@]}" commit --amend` and `$(which git) commit --no-verify` are refused,
+  saying which word could not be read and to write git out. The reading as git counts only where
+  the other words place one of git's own subcommands behind options git has, a value written as a
+  bare substitution included (`$X -C $(pwd) push --force`), or where braces the shell expands
+  stand in the subcommand (`$X pu{s,s}h --force`), so `"${G[@]}" show`, `$X push origin main`,
+  `"$PY" tool.py --no-verify`, `"$PY" "${SCRIPT}" --no-verify`, `"$RM" -f push` and `$SHELL -c
+  'npm test'` go through. A
+  word in braces that cannot be worked out is refused behind such a name where it may make a
+  flag: it starts with a `-`, a `+` or the brace, or holds a `+` behind push (`$X push
+  --forc{e..e} origin main`). One that cannot (`"${G[@]}" add f{1..3}.txt`, `"${G[@]}" push origin
+  v{1..3}`) goes through, as it does with git written out. If this reading itself fails, the
+  command is refused, never judged by its words alone. It costs this: a program that is not git
+  behind such a name is refused when its words read as one of these (`"$DOCKER" push -f img`,
+  `"$GREP" -c 'git push --force' notes.txt`). Not judged: a variable that holds more than the
+  program's name (`G=(git push); "${G[@]}" --force origin main`, or a whole command in one
+  variable), a variable read as git behind another variable's options (`$SUDO -u me $X push
+  --force`) or behind more than two variables, a heredoc fed to a shell behind a variable, a
+  variable among git's own words (`git push $F origin main`), a function or an alias that
+  stands for git, and a force push behind a bare substitution that holds a blank (`$X -C $(git
+  rev-parse --show-toplevel) push --force`), which the force push gate lets through with git
+  written out as well.
 
 And a fifth reads it for what an agent's command prints:
 
@@ -9683,7 +9721,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-eight PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Fifty PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -10162,6 +10200,20 @@ claude-config, one list of the pull requests based on it
 </td></tr>
 <tr><td>
 
+`superseded-rerun-gate.sh` (#5210)
+
+</td><td>
+
+2026-12-28: a median of 0.004 seconds a call on `ls -la` and 0.012 on `git push -u origin
+feature/x`, 20 runs one after another on the personal MacBook at a load average of 17 to 20, timed
+from outside, since a command that holds no `rerun` or `rerequest`, no pair of braces and no word
+cut by quoting leaves before python starts; 0.100 on `grep -n rerun notes.txt` and 0.122 on `echo gh run rerun
+100`, which the judge reads twice and passes without asking GitHub. A real rerun adds GitHub's own
+answers, two reads for a run and three for a job, and was not timed through the real gh
+
+</td></tr>
+<tr><td>
+
 `check-closing-merge.sh` (#1550)
 
 </td><td>
@@ -10402,6 +10454,22 @@ average 5 to 7; it reads every Bash call and every file edit, and one naming nei
 `changelog/announce` label nor the record of approved wording leaves after reading its input, before
 loading anything. Since #3703 that first test also looks for the file name of the library that
 writes the record, one more pattern in the same test, and the hook was not timed again
+
+</td></tr>
+<tr><td>
+
+`slack-message-gate.sh` (#5091)
+
+</td><td>
+
+2026-12-27: a median of 0.0014 seconds added to `git status --short`, which leaves the hook where a
+plain `git push` does, and 0.0015 to `ls -la`: five rounds of 20 runs each, turn about with a hook
+that only reads its input, at a load average of 86 falling to 50. A command that does not name both
+git and commit as words leaves before python starts. One that names both and commits nothing added
+0.126 seconds in the same readings, and a commit in a repository that declares no messages 0.160.
+A second reading the same day at a load of 50 to 62, after the guard's git calls were told to
+start no program, gave 0.205 and 0.237: the load moved both, and the gap between them, which is
+what the git calls cost, was 0.032 against 0.035 before. The hook only records and refuses nothing, and was not timed through `tools/time-push-gates.sh`
 
 </td></tr>
 </tbody>
@@ -13840,6 +13908,161 @@ now sources `lib/merge-read.sh`, the half of the merge reading that asks GitHub 
 steps. `test-merge-helper-sources.sh` fails when the helper sources the reader of commands again,
 or calls a reading the file it sources does not define.
 
+## Slack: what a message edit would have been held for (#5091)
+
+Dan wants every change to a message code posts to Slack held until it passes the `slack-alerts`
+checker. A first guard guessed from source code which text reaches Slack, and it was deleted on
+2026-11-17 after 22 issues of wrong holds and 13 of misses (his words, 2026-11-12: "the slack guard
+is far too strict. I'd much rather an alert get posted to slack that I didn't approve than deal
+with stopping every 2 seconds to approve wording that nobody will ever see"). The second guard is
+built in four phases, and this is the first: `hooks/slack-message-gate.sh` **records only**. It
+refuses nothing and says nothing about any message, on every Mac and in every repository. What it would have held,
+and why, goes to a log, and the counts from both MacBooks are what Dan decides the later phases on.
+
+- **At an edit** (Edit, Write, MultiEdit, NotebookEdit) it asks one thing: has this session, or
+  this agent, loaded the `slack-alerts` skill. It asks only about a file the repository lists in
+  `.claude/slack-messages.json`, or a file that names a Slack posting method or address and is
+  neither a test nor a document. The pattern for that is the drafts gate's own `MARKER`, read from
+  `slack_drafts_only_gate.py`. It never searches the repository and follows no import. An agent is
+  judged by its own transcript, and the skill counts as loaded by the Skill tool, by
+  `/slack-alerts` typed, or by a read of the skill's file.
+- **At a `git commit`** in a repository that declares its messages, it prints only where the
+  commit changes a file the declaration lists, the declaration, the printed file, or a file that
+  names a posting method. Any other commit is recorded as `no-listed-file-changed` and nothing is
+  run. Where it prints, it runs the repository's print
+  command behind `hooks/slack-print-fence.sh`, compares what that prints with the
+  `.claude/slack-messages.printed.json` of the last commit, and runs `check_alert.py` on each
+  message whose payload, kind or urgency changed. It judges through the reading the round tool
+  uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them, and a
+  message sent as blocks or attachments with no text is judged on those words. One that gives the
+  checker nothing it can judge is recorded as `cannot-be-judged`, which would have been held, with
+  why: a kind it does not know, `"mrkdwn": false`, blocks or attachments that hold a part the
+  reading does not know or are not the shape Slack takes (`part-unread`, whatever words the rest
+  holds), blocks that hold no words beside a text that does (`blocks-no-words`), or no words at
+  all (`no-words`). A message that did not change is never judged.
+  `words-changed-no-listed-file` is recorded only where a message is new or its words differ from
+  the last commit's printed file, never for the commit that first adds that file or for a mark
+  added with the words unchanged. A message marked `"waiting"` in the printed file failed
+  before the repository declared its messages: one that changes and still fails is recorded with
+  the repository's conversion issue. The folders a command commits in come from
+  `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
+  the format of both files and what clears each reason.
+- **The print command runs fenced.** The declaration is text no gate has read, and the hook runs
+  before any permission check, so the command runs inside a macOS sandbox
+  (its profile is text inside `slack-print-fence.sh`, handed to `sandbox-exec` with `-p`, so
+  there is no profile file to go missing). It refuses every file write but one empty folder made
+  for that
+  run, given to it as `TMPDIR` and removed after; the network; a preference write; a signal to any
+  program the command did not start; the programs that hand work to something outside (`open`,
+  `osascript`, `launchctl`, `crontab`, `shortcuts`); and every named service of the login session,
+  which is how the pasteboard and most of what a session offers are reached, but the few an
+  ordinary program needs to look up a user, the time zone and the log and to read preferences.
+  Each was seen to get out first, on 2026-12-27: a file left in the repository, in the home
+  folder, through a link and through a hard link; a preference written with `defaults`; a `sleep`
+  the test had started, stopped; and text put on a made up named pasteboard (the clipboard itself
+  is never used by a test). A print that needs a service the fence refuses fails, and is recorded
+  as `print-failed`. Before each print the fence is shown to hold: a write outside the folder and
+  a connection are tried inside it and must both be refused, after both arrived with no fence.
+  Where it cannot be set up or shown to hold (no sandbox tool, as on Linux, or a hook already
+  inside a sandbox) nothing is run and the commit is recorded as `fence-failed`, the guard's own
+  fault, which holds nothing and is counted apart as not judged. It is a second
+  profile beside `no-network-run.sh`'s because a sandbox cannot be started inside another.
+  The print is handed six settings by name and no other the session holds: `PATH`, `HOME`,
+  `LANG`, `LC_ALL`, `LC_CTYPE` and the `TMPDIR` above. So a key or token kept in the session's
+  environment cannot be printed as a message key and reach the log, and a print that needs
+  another setting fails or prints without it.
+  **What it does not stop:** the command can read any file, which only reaches its output, and
+  nothing from the output is logged but each message's key: up to 64 letters, digits, dots,
+  underscores, colons and hyphens as the command wrote them, so whatever it puts in a key is in
+  the log. And it is a fence against a careless or mistaken command, with every
+  route found so far closed; a route that is none of the above (a hardware interface, memory
+  another program shares with it) was not tried, so it is not proof against a command written to
+  get out.
+- **Git starts no program a repository's settings name, and fetches nothing, for the guard.** The
+  guard runs git in whatever folder a commit names, and that repository's own settings can name
+  programs git starts: on 2026-12-27 a fixture's `core.fsmonitor`, a clean filter and a nested
+  repository's `core.fsmonitor` each ran. The guard's git calls now turn off `core.fsmonitor`,
+  hooks, every filter the settings name, external diff and text conversion, the pager, and the
+  look into nested repositories. A clone that holds only part of its history is a second way: git
+  fetches content it lacks when asked to read it, which reaches the network and runs the program
+  the remote's settings name (seen the same day, in a fixture). The guard's git runs with
+  `GIT_NO_LAZY_FETCH=1`, which git 2.44 and later obey (this Mac has 2.51.1 and Apple's 2.54.0),
+  and with `GIT_ALLOW_PROTOCOL` empty, which refuses every way of fetching and is what stops an
+  older git. Content the clone lacks then reads as absent, so a changed file that posts can be
+  recorded as added. These are the settings found by trying; one nobody thought of is not covered.
+- **A print that fails is recorded as that** (`print-failed`, `print-unreadable`, and
+  `print-timed-out` past the 60 seconds the code allows a print, which is a limit it sets and
+  not a measurement), never as a failing message, and so is a checker that could not run. A
+  print's own background children are stopped when it ends. A print that writes more than 8 MB
+  is stopped as it passes that, read every hundredth of a second while it runs, and recorded as
+  `print-unreadable`; a print can still fill its own temporary folder for its 60 seconds.
+- **A declaration taken away, a mark put on and a printed file left behind are recorded.** A
+  commit that removes `.claude/slack-messages.json` from a repository whose last commit held it
+  is recorded as `declaration-removed`, which would have been held: after it nothing in that
+  repository is judged. A message that gains the `"waiting"` mark is recorded with the reason
+  `waiting-mark-added` whether or not its words changed with it and whatever the checker says
+  of it, never for the commit that first adds the printed file. Each judged commit also records
+  `stale`: whether the printed file in the working tree differs from what the print command
+  printed, or is not there. It is a fact beside the outcome and holds nothing by itself.
+- **The guard's own failure lets the call through and is recorded**: `crashed`, `no-python` and
+  `timed-out`. The code stops itself after 8 seconds for an edit and 100 for a commit, inside the
+  10 and 120 its registration declares: limits it sets, not a measurement of anything. The
+  fence's proof is allowed 15 of the commit's seconds and the print 60, and a print is started
+  only with both still ahead of it, so a print inside its own time is never cut short by the
+  guard's. A fence that could not be set up or shown to hold is the guard's fault too:
+  `fence-failed`, which holds nothing. Each judged call writes a `began` line before its work, so
+  a run killed outright is counted as one that did not finish. The one thing the guard ever says
+  is that it could not write its own record or count an edit (the log folder could not be made,
+  or the log or the count of edits could not be written): one notice on that call, which still
+  goes ahead and, where the log can be written, is still judged, since otherwise the counts are
+  short and nothing says so.
+- **The log** is `~/.claude/state/slack-message-gate/log.jsonl`, one JSON object a line, with
+  `edits-seen` beside it, which grows by one byte for every edit the hook saw. A line holds the
+  time, the Mac, the session, the agent, the repository's folder name, each message's key, the
+  rules it failed and the outcome. It holds no word of any message, no path and no command, since
+  a message can carry a customer's name. It is not synced, and nothing trims it.
+- **The counts**: `python3 tools/count-slack-edits.py [folder ...]` prints, for each log and for
+  all of them together, the edits seen and judged, the edits and commits that would have been
+  held by reason, the repositories, and the guard's own failures. It counts as judged only what
+  was judged, and says apart the commits with nothing to judge, the edits and commits that could
+  not be judged (by outcome), the commits whose changed files were not all read, the commits
+  judged with the printed file out of date, and the waiting
+  marks added with the words unchanged. A commit that held nothing and changed a message the checker
+  could not run on is not judged either: `checker-not-run` where that was every changed message,
+  `checker-not-run-for-some` where it was not. Those two lines count only commits that held
+  nothing: one that would have been held for one message, with the checker not run on another,
+  stays under would have been held, and the messages line still counts every message the checker
+  did not run on. It only reads. Where there is no
+  log it says so and exits 1, never a count of zero. For both MacBooks, copy the other Mac's
+  folder over and name both.
+- **The switch** for the last phase is one line, `REFUSES = False` in `hooks/lib/slack-messages.py`.
+  Turning it on is not the whole of that phase: the hook is registered with no `onFailure`, classed
+  as advisory in `test-gate-onfailure.sh` and listed with no row in
+  `hooks/lib/quoted-words-harness.sh`, the table the `test-quoted-words*.sh` suites read, and its
+  own suite fails while the switch is on.
+
+**What it costs**, 2026-12-27, medians of five rounds of 20 runs each, turn about with a hook that
+only reads its input, at a load average of 86 falling to 50: 0.0015 seconds added to `ls -la`,
+0.006 to an ordinary edit, 0.041 to a write of 500 KB, and 0.069 to an edit of a file that names a
+posting method, which starts python. An ordinary command and an ordinary edit start no python. The
+print a declared repository runs at a commit is not timed, since no repository declares one yet.
+
+**What a repository adds** is the two files, in the later phases: none has them yet, so today the
+commit half records only whether a commit changed a file that names a posting method. Four
+files here name a posting method and word no alert (the drafts gate's two files, its harness and
+`nudge.py`). No exemption is recorded for them, so an edit to one is logged like any other.
+
+**Not covered**: a commit is judged from the working tree, not from what is staged, since a print
+command reads files. It is judged as the tree stands before the command runs, so what the same
+command changes first (`python3 gen.py && git commit -am x`) is not seen. A commit whose folder cannot be told (a variable, a substitution) is recorded
+as `folder-untold` and not judged. A commit spelled with quotes inside the word leaves no record,
+and neither does one whose program is named only as the line runs (`$X commit`,
+`"${G[@]}" commit`, `$SUDO git commit`).
+In a repository that declares nothing, a file that posts and was moved is one that changed only
+where git already sees the move (`git mv`, or both halves staged). One moved without git and not
+staged yet, like any untracked file that posts, is recorded as `sender-added-no-declaration`.
+Tests: `hooks/test-slack-message-gate.sh` and `tools/test-count-slack-edits.sh`.
+
 ## Slack drafts are compared with what Dan sent
 
 Sessions save each Slack message as a draft and Dan edits it before he sends it. A measurement on
@@ -14125,6 +14348,88 @@ a gate refuses them before they run.
   is a probe this issue's own work ran. A sixth recorded mistake, `-r scripts`, ran in a worktree
   folder that has since been removed, so the replay cannot ask whether `scripts` was there; the
   hook asks while the folder exists. The personal MacBook's transcripts were not measured.
+
+## A rerun of a deploy run that a newer deploy superseded is refused
+
+`gh run rerun` of a deploy run deploys that run's own commit, not the branch's newest one. On
+2026-12-15 a session reran the failed step of a deploy run in a work repository after two later
+deploys on its main branch had succeeded, which put older code back live and took two merged
+changes off it (claude-config#5210). `hooks/superseded-rerun-gate.sh`, on every Bash call, with its
+judge `hooks/superseded_rerun_gate.py`, refuses such a rerun before it runs and says to start a
+fresh deploy on that branch instead. It applies in every project and keeps no list of
+repositories: it asks GitHub about the run the command names.
+
+- **What it reads.** `gh run rerun <run id>`, with or without `--failed` or `--debug`; `--job <job
+  id>`, whose run GitHub is asked to name; `-R`, `--repo` and `GH_REPO`, written on the command, by
+  `env` or exported earlier in the call; a `cd` in front, since gh finds the repository from the
+  folder; and `gh api` with a POST (written, or implied by a field) to
+  `.../actions/runs/<id>/rerun`, `.../rerun-failed-jobs` or `.../actions/jobs/<id>/rerun`, and to
+  `.../check-runs/<id>/rerequest` and `.../check-suites/<id>/rerequest`, which rerun the same jobs
+  by another address (a job's check run carries the job's id, and GitHub names a check suite's
+  run; both read on this repository on 2026-12-28). Flags are read as gh reads them: a value glued
+  to its short flag (`-Ro/r`, `-j700`, `-XPOST`), a cluster of short flags letter by letter (`-iX
+  POST`), a flag written in front of the subcommand (`gh -X POST api ...`) and a run behind `--`. The
+  command is read word by word through `lib/shell-words.py`, twice, as `check-command-rules.sh`
+  reads its own, so a mention (an echo, a grep pattern, a commit message, a heredoc no shell
+  reads) passes, and so does a read of the same address, `--help`, `gh run view` and `gh workflow
+  run`.
+- **What counts.** A deploy workflow is any whose name holds "deploy", in any case. A newer run is
+  one of the same workflow on the same branch with a higher run number. The run number is the
+  field because a rerun keeps it: GitHub gives a rerun the same id, run number and creation time
+  and moves only its attempt and its start time, so the start time would put a rerun of an old run
+  after the runs that superseded it (measured on this repository's runs on 2026-12-28). The rerun
+  is refused when a newer run has succeeded, or is still queued, waiting or running, since a rerun
+  that lands after that one would undo it just the same. Newer runs that all failed or were
+  canceled supersede nothing, and neither does a run on another branch or of another workflow.
+  Both choices are Dan's to reverse: the word is `DEPLOY` in the judge, and the test for a run in
+  progress is one line of `superseded()`.
+- **What it asks GitHub.** Only reads, and only for a real rerun: `gh run view` for the run, then
+  `gh run list` for the newest 100 runs of that workflow on that branch, and where all 100 are
+  newer and none has succeeded or is in progress, one more list for the newest success. A job is
+  one more read, of the job. A check run or a check suite is first read for its app, then, where
+  GitHub Actions owns it, once more for its job or its runs. They run in the folder, and
+  with the `GH_REPO` and `GH_HOST`, the command itself would run with, and as the account it would
+  run as: `GH_TOKEN=$(gh auth token -u <account>)` on the command (or `GITHUB_TOKEN`, which gh
+  reads second) is read as `stacked-branch-delete-gate.sh` reads it, by the one account form
+  `lib/shell-words.py` holds, and that account's token is fetched for the reads; a token written
+  out is handed to them as it is; with neither, they run as the account gh is using in the
+  session. A token's value is never said: it is taken out of anything gh prints before a refusal
+  quotes it, the fresh deploy a refusal names carries the account form and never a written token,
+  and the gate writes no file.
+- **The fresh deploy it names** is written to run as printed: `gh workflow run <workflow id> --ref
+  <branch>` with the branch quoted for the shell, and the same `-R`, `GH_REPO`, `GH_HOST`, account
+  form and `cd` the rerun was written with.
+- **When it cannot tell.** A rerun that names no run (gh would ask at its own prompt), or gives its
+  run, job, repository or method as a variable or a substitution, is refused in words that say
+  which. So is a `gh api` post, in a command that names a rerun anywhere, whose whole address or
+  the part where the rerun would stand comes from a variable or a substitution; an address whose
+  written part shows another place (a comment on an issue, say) passes, and so does a read. So is one whose `GH_TOKEN` is written any other way than the account form or a plain
+  value (an account exported earlier in the call without quotes among them, which the reader cuts
+  into words, while a quoted export of the account form is read), one that adds to a setting with `+=`, and one that comes after `GH_REPO`, `GH_HOST` or a
+  token is set on a line of its own or exported with no value, since whether gh is given it cannot
+  be told; each names the setting and never its value. When GitHub cannot be read (gh fails, is missing, answers with something that is no run,
+  or does not answer within 20 seconds in all, inside the hook's limit of 30, both limits the
+  code sets and not a measurement), the rerun is
+  refused, saying it was not judged, never let through unchecked. That holds for a run that is no
+  deploy too, since which workflow a run belongs to is itself GitHub's to say. With python3, the
+  judge or the reader missing, or a payload nothing can parse, a Bash call whose text names gh
+  and a rerun is refused the same way, and anything else passes.
+- **What it leaves alone.** A rerun of the newest deploy run, of a run nothing newer superseded,
+  and of any run of a workflow not named for deploying. A check run or a check suite asked for
+  again is read first, and passes when another app than GitHub Actions owns it, or when no run
+  belongs to it. A deploy started by a version tag or a release is compared only with runs of the
+  same tag, since GitHub gives the tag where a branch would be: rerunning one tag's deploy after
+  a later tag has deployed is not caught. A `rerequestCheckSuite` mutation written into a `gh api
+  graphql` call is refused as one the gate cannot judge, and one read from a file is not seen. A
+  rerun written inside a script file the command runs (`bash redeploy.sh`, or `./land.sh` holding
+  `gh run rerun <id>`) is not read, so it goes through unjudged. A
+  rerun behind a `cd` to a folder that cannot be read, or is not there, is refused unless it names
+  its repository. A deploy started on an old commit, and a
+  deploy command run from a checkout behind its branch, are not looked for. There is no override:
+  the fresh deploy the refusal names is the way on.
+
+Tests: `payload/hooks/test-superseded-rerun-gate.sh`, against a stand in gh that records every
+call and fails the suite on one that writes.
 
 ## Read only queries are approved without asking
 
@@ -18018,7 +18323,9 @@ hands the drawing the texts it judged as `SlackMock.checked`, frozen, so `screen
 any text a builder draws that was not judged. `test-slack-round.sh` and `tests/settled_tests.py` hold
 it, and the three wordings of `example-slack/` each pass. This is the drawing only: nothing yet holds an edit to a
 file that words a Slack message, a push or a merge, which are the later phases of #5091, and the tool
-reads the tab's copy of the message, so it cannot tell that the code posts the same text.
+reads the tab's copy of the message, so it cannot tell that the code posts the same text. A guard
+records each such edit and commit it would have held and holds none ("Slack: what a message edit
+would have been held for" above).
 
 **A mod's design is settled in the shared terminal** (#1413). A Claude Code mod's rounds are drawn in
 the shared terminal (`"screen": "terminal"`), which is itself a mod's chrome, and so is its settled
