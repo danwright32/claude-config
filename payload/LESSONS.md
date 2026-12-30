@@ -5990,6 +5990,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   (claude-config#5108, 2026-12-13)
   NO CHECK: whether a caller can set the marker depends on how the guard is reached, which no static check can see.
   SHORT: Read a test switch's marker from somewhere the guarded caller cannot set, or any program reaching the guard turns on every test seam behind it.
+- **L956. Never start a tool holding a secret from inside an untrusted checkout, since npx and tools like it run a copy committed there instead of yours.**
+  (bidspoke#6178, 2026-12-30)
+  NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as bidspoke#6178
 - **L912. A CI job that runs a pull request's own code must hold no write permission, because anything that code runs acts with the token; put writes in a separate job that runs none of it and takes the first job's output as an artifact.**
   (new-agent-onboarding#1159, 2026-12-10)
   NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as new-agent-onboarding#1159
