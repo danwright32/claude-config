@@ -14019,7 +14019,9 @@ files here name a posting method and word no alert (the drafts gate's two files,
 
 **Not covered**: a commit is judged from the working tree, not from what is staged, since a print
 command reads files. A commit whose folder cannot be told (a variable, a substitution) is recorded
-as `folder-untold` and not judged. A commit spelled with quotes inside the word leaves no record.
+as `folder-untold` and not judged. A commit spelled with quotes inside the word leaves no record,
+and neither does one whose program is named only as the line runs (`$X commit`,
+`"${G[@]}" commit`, `$SUDO git commit`).
 In a repository that declares nothing, a file that posts and was moved is one that changed only
 where git already sees the move (`git mv`, or both halves staged). One moved without git and not
 staged yet, like any untracked file that posts, is recorded as `sender-added-no-declaration`.
