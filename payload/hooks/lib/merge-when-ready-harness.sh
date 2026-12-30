@@ -463,6 +463,7 @@ case "$*" in
   # artifacts have expired.
   "run download"*)
     fail_read download
+    if [ -s "$ST/on-download" ]; then s="$(cat "$ST/on-download")"; : > "$ST/on-download"; eval "$s" >/dev/null; fi
     id="$(printf '%s\n' "$*" | awk '{ print $3 }')"
     dir="$(printf '%s\n' "$*" | sed -nE 's/.*--dir ([^ ]+).*/\1/p')"
     [ -d "$ST/artifacts-$id" ] || { echo "no valid artifacts found to download" >&2; exit 1; }
@@ -777,6 +778,39 @@ GATE_HOME="$WORKDIR/gate-home"
 mkdir -p "$GATE_HOME/.claude" && ln -s "$DIR" "$GATE_HOME/.claude/hooks"
 present(){ jq -nc --arg c "$1" --arg d "$REPO" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' | HOME="$GATE_HOME" bash "$DIR/pr-review-gate.sh" 2>&1; }
 count(){ if [ -f "$ST/$1" ]; then grep -c -- "$2" "$ST/$1"; else echo 0; fi; }
+
+DUT_ON='{"enabled": true}'
+mwr_other_mac(){
+  LEASE_REPO="$1"
+  cat > "$WORKDIR/other.sh" <<EOS
+#!/usr/bin/env bash
+. "$DIR/lib/shared-turn.sh"
+SHARED_TURN_HOST=other-mac
+dir="$WORKDIR/other-mac\${OTHER_RUN:+/\$OTHER_RUN}"
+st_open acme/widget "$LEASE_REPO" "\$dir" || exit 9
+st_load "\$dir/held" 2>/dev/null || true
+now=\$(cat "$ST/clock")
+case "\$1" in
+  take) st_take "\$now" "\${2:-#9 from the other Mac}" 600 3600; rc=\$? ;;
+  renew) st_renew "\$now"; rc=\$? ;;
+  steal) st_read "\$now" 0; ST_MY_HOLDER="\${2:-#9 from the other Mac}"; ST_MY_TTL=600; ST_MY_SINCE="\$now"; ST_MY_KEY="stolen.\$now"
+    n="\$(st__commit "\$now")"; st__move "\$ST_SHA" "\$n"; rc=\$?; [ "\$rc" -ne 0 ] || { ST_MY_SHA="\$n"; ST_RENEWED="\$now"; } ;;
+  leave) st_leave; rc=\$? ;;
+esac
+printf '%s %s %s\n' "\${OTHER_RUN:+\$OTHER_RUN-}\$1" "\$now" "\$rc" >> "$ST/other-log"
+st_save "\$dir/held"; st_close
+exit "\$rc"
+EOS
+  chmod +x "$WORKDIR/other.sh"
+  OTHER="bash $WORKDIR/other.sh"
+}
+other_fresh(){ rm -rf "$WORKDIR/other-mac"; }
+other_got(){ awk -v w="$1" '$1 == w { printf "%s%s", s, $3; s = " " }' "$ST/other-log" 2>/dev/null; }
+lease_tip(){ git -C "$LEASE_REPO" rev-parse -q --verify refs/merge-turn/lease 2>/dev/null || true; }
+lease_holder(){ local t; t="$(lease_tip)"; [ -n "$t" ] && git -C "$LEASE_REPO" cat-file commit "$t" | sed -n 's/^holder //p'; }
+on_sleep(){ printf '%s\n' "$@" >> "$ST/on-sleep"; }
+first_merge_at(){ head -1 "$ST/merge-times" 2>/dev/null; }
+clock_on(){ printf 'c=$(cat "$ST/clock"); printf "%%s" $(( c + %s )) > "$ST/clock"' "$1"; }
 
 # GitHub's own words for two answers several suites give the helper: its "Something went wrong" to a
 # merge (claude-config#2289, section 8) and its rate limit refusal (claude-config#1482, section 21).

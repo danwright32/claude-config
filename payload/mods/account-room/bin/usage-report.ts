@@ -16,19 +16,27 @@ const SCOPED_MODEL: Readonly<Record<string, UsageWindow>> = { Fable: 'fable' }
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-/** The one usage report in Claude Code's stream-json output, read into windows and problems. */
-export const usageReportOf = (text: string): { ok: true; value: UsageReport } | { ok: false; why: string } => {
-  const reports: unknown[] = []
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue
-    let event: unknown
+const eventsIn = (text: string): Record<string, unknown>[] =>
+  text.split('\n').flatMap(line => {
+    if (!line.trim()) return []
     try {
-      event = JSON.parse(line)
+      const event: unknown = JSON.parse(line)
+      return isObject(event) ? [event] : []
     } catch {
-      continue
+      return []
     }
-    if (isObject(event) && event.type === 'assistant' && own(event, 'usage_report')) reports.push(event.usage_report)
-  }
+  })
+
+export const streamErrorOf = (text: string): string | undefined => {
+  const failed = eventsIn(text).filter(e => e.type === 'result' && e.is_error === true).pop()
+  if (!failed) return undefined
+  const { result, errors } = failed
+  const words = typeof result === 'string' ? result : Array.isArray(errors) ? errors.filter(e => typeof e === 'string').join('; ') : ''
+  return words.trim().replace(/\s+/g, ' ') || undefined
+}
+
+export const usageReportOf = (text: string): { ok: true; value: UsageReport } | { ok: false; why: string } => {
+  const reports = eventsIn(text).flatMap(e => (e.type === 'assistant' && own(e, 'usage_report') ? [e.usage_report] : []))
   if (reports.length === 0) return { ok: false, why: 'the output holds no usage report' }
   if (reports.length > 1) return { ok: false, why: `the output holds ${reports.length} usage reports, so which one is current cannot be told` }
   const report = reports[0]

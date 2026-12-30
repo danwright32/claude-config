@@ -253,25 +253,25 @@ export type Outcome = { kind: 'stopped' | 'left' | 'unjudged' | 'stopFailed'; na
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 
-// The one line Dan sees, or undefined when there is nothing to say. Each kind of outcome has words
-// of its own (L11): a job left on a verdict, a job left because nothing could judge it, and a stop
-// that failed are three different things. The settled line is "Stopped 1 leftover job from a
-// closed session (...); left 1 running (...)"; the other three are the bare fact (Dan, 2026-10-04).
 export const leftoverLine = (outcomes: Outcome[], unreadable: string[]): string | undefined => {
   const sessions = new Set(outcomes.map(o => o.session)).size
   const parts: string[] = []
   const lead = (n: number) => `${n} leftover ${plural(n, 'job', 'jobs')} from ${plural(sessions, 'a closed session', 'closed sessions')}`
   const jobs = (n: number) => `${n} leftover ${plural(n, 'job', 'jobs')}`
-  const add = (kind: Outcome['kind'], first: (n: number, names: string) => string, later: (n: number, names: string) => string) => {
-    const of = outcomes.filter(o => o.kind === kind)
+  const say = (of: Outcome[], first: (n: number, names: string) => string, later: (n: number, names: string) => string) => {
     if (!of.length) return
     const names = of.map(o => o.name).join(', ')
     parts.push(parts.length ? later(of.length, names) : first(of.length, names))
   }
+  const add = (kind: Outcome['kind'], first: (n: number, names: string) => string, later: (n: number, names: string) => string) => say(outcomes.filter(o => o.kind === kind), first, later)
   add('stopped', (n, x) => `Stopped ${lead(n)} (${x})`, (n, x) => `stopped ${n} (${x})`)
   add('left', (n, x) => `Left ${lead(n)} running (${x})`, (n, x) => `left ${n} running (${x})`)
-  const notJudged = (n: number, x: string) => `${jobs(n)} not judged, left running (${x})`
-  add('unjudged', notJudged, notJudged)
+  const unjudged = outcomes.filter(o => o.kind === 'unjudged')
+  const reasons = new Set(unjudged.flatMap(o => (o.why === undefined ? [] : [o.why])))
+  for (const why of [undefined, ...reasons]) {
+    const notJudged = (n: number, x: string) => `${jobs(n)} not judged, left running (${x})${why === undefined ? '' : `: ${why}`}`
+    say(unjudged.filter(o => o.why === why), notJudged, notJudged)
+  }
   const notStopped = (n: number, x: string) => `${jobs(n)} could not be stopped (${x})`
   add('stopFailed', notStopped, notStopped)
   // What could not be read is named (#753, L11): a record by its file, whose jobs alone went

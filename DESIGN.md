@@ -2010,8 +2010,8 @@ live watcher appends to it throughout a run, and an append is the one change tha
 A suite that starts `run-all-tests.sh` against fixture suites hands those runs a config folder of
 their own (#1970): it sources `lib/fixture-runner-home.sh` and calls `fixture_runner_home` once,
 before its first launch, which plants every store the runner reads from `CLAUDE_HOME` (each with a
-little content, so a fixture run still compares real files) and points `CLAUDE_HOME` and the Mac
-store seams under a throwaway directory. Before it, the fixture runs in `test-run-all-tests.sh` (151
+little content, so a fixture run still compares real files) and points `CLAUDE_HOME`, the Mac store
+seams and the suite timing store under a throwaway directory. Before it, the fixture runs in `test-run-all-tests.sh` (151
 of them in one traced full run on 2026-10-31, and no other suite's) bracketed the real `~/.claude`,
 and a suite run on its own, the way builders run one, has no enclosing run to leave them to, so a
 sync install or a settings save landing in one fixture run's window failed an unrelated case. What
@@ -6369,7 +6369,8 @@ every merge helper and by both Macs' syncs.
   first sight, kept per Mac so a later run on the same Mac keeps it. No time the other Mac wrote is
   compared with this Mac's clock, so clock drift between the Macs changes nothing; the cost is that
   a reader that starts late waits a whole lease time from its first look. The holder renews every
-  minute, a tenth of its ten minute lease, so only a Mac that stopped loses it.
+  minute, a tenth of its ten minute lease, so only a Mac that stopped loses it, or a run in one
+  step longer than the lease (#6032).
 - **After this Mac's turn, before the update.** The local queue still orders the runs of one Mac
   (fair, first come), and only its holder asks GitHub, so a line of waiters on one Mac costs one
   reader of the lease. Taken before the update and the ready, so neither Mac updates or starts a run
@@ -6422,11 +6423,63 @@ every merge helper and by both Macs' syncs.
   defined in the test file itself, where the gates that read what a command runs can follow its
   path. Reading the switch at every run's turn added 11 process starts to every path the starts
   suite measures (208 before, 219 after on bash 3.2), so its ceiling went from 217 to 228.
-- **What it does not do.** There is no queue across the Macs: when the lease is given back, whichever
-  Mac's holder looks first takes it, each looking every half minute to a minute. The sync looks only
-  every ten minutes, so on a busy day it can lose the turn to helpers again and again; its record
-  says `waiting-turn` and `claude-sync stuck` reports it after two hours. A typed merge still
-  ignores it. The merge line is unchanged, and still starts no ahead test on a draft.
+- **What it does not do.** A typed merge still ignores it. The merge line is unchanged, and still
+  starts no ahead test on a draft.
+
+### A line both Macs read, and a shared turn that never outlives a run's place (#5948, #5935)
+
+On 2026-12-28 at 3:47 AM ET, #5907 had waited 74 minutes for the lease, got it, and was passed over
+in its own Mac's line about 7 minutes later, because the hour a run may hold that line counted the
+wait. It went to the back and kept renewing the lease, while #5910 held the line and waited for the
+lease. Neither could move. The same morning the lease went from #5908 to #5912, both on the work
+MacBook, while #5907 had been waiting on the personal one for over half an hour.
+
+- **One rule for every way a place is lost.** Read in the code before the fix, the hour was not the
+  only route. A run also kept the lease while it waited for the branch it is stacked on, while a
+  rate limit pause kept it from looking at its own line, when it could not join the line again, and
+  while it tidied up after its merge. So the lease is given back wherever the place is given up, and
+  each renewal first checks that the place is still held.
+- **The hour starts again, rather than a second clock.** The mark that says when a run began to hold
+  its Mac's line is rewritten at each look at the shared turn, and once more when the turn is taken.
+  Its form is unchanged, so a helper started before this change reads it correctly. Only a real look
+  rewrites it: a run paused by a rate limit is not waiting for the shared turn, and that time counts.
+  A run that already holds the shared turn renews its lease without rewriting the mark, so a holder
+  that is stuck is still passed over. When the run first held the line is kept in a file of its own
+  beside the mark, which is what a run waiting behind it reports.
+- **One ref for each place, named by its order.** A list in one ref would make every renewal contend
+  with every other. A place's name carries its order, lease time, pull request and Mac, so a reader
+  learns all of it from the `ls-remote` it already makes. Two runs that join in the same moment can
+  share an order, and a random number in the name breaks the tie the same way on both Macs.
+- **The lease alone decides who merges.** The line only says who may ask for it, so a wrong or
+  missing place costs time and never lets two runs merge at once. That is also why the scripts from
+  before the line keep working beside these.
+- **The cost.** Measured on 2026-12-29 over 50 minutes of waiting at the default pace, on a renewing
+  holder: 104 git calls before (54 `ls-remote`, 50 `fetch`) and 129 after, the 25 more being pushes
+  that renew the place. That is 2.1 calls a minute before and 2.6 after. The calls to GitHub's API did not
+  change.
+
+### A helper that is working keeps the shared turn (#6032)
+
+On 2026-12-29 the helper merging #6017 ran 21 suites on its own Mac for 10m 41s, with the load near
+200, and the other Mac's helper took the shared turn over meanwhile. It renewed the lease only from
+`rest`, the way it sleeps between looks at GitHub, and the loop that watches the suites sleeps by
+itself. The line it printed said the Mac was most likely asleep, and the power log showed no sleep.
+
+- **Renewed wherever the helper spends time, by the helper itself.** The suites loop renews on each
+  pass, `phase_local`, which every merge gate passes through, does as each piece of local work
+  starts, and so does each step that gets the suites ready. All ask `sh_tick`. It first checks this
+  Mac's own line and gives the shared turn back at once if the run's place there is lost. Otherwise
+  it renews the lease, or the run's place in the shared line, and tries no more than once a minute.
+- **No process of its own keeps the lease.** One that renewed for as long as the helper lived would
+  cover a step of any length, but a helper stuck for good would then hold both Macs. So one step
+  that alone lasts longer than the lease still loses the turn.
+- **Suites stop with the turn.** Their pass could not lead to a merge, since the head is judged again
+  once the turn is back, and they would slow the Mac while the other run merges.
+- **A failed renewal waits a minute for its next try.** The suites loop looks far more
+  often than that, so three failures in a row could otherwise come from one short outage and stop
+  the run.
+- **The message says what was read.** Whether another lease stands, and how long since this run's
+  own last renewal. Why it went that long is not something the helper can see.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 
@@ -7024,10 +7077,10 @@ question came about 77 times with nothing able to change its answer.
   gives no rate, so a new repository is not asked on a handful of merges), Dan is asked when the
   rate has moved 10 points or more since he was last asked, or has held at 90% or more at every
   judgment across the last 7 days; that one recommends Switch to block, and comes at most once a
-  week while it holds, and only when a pull request has been judged since the last ask: a
-  repository switched to block adds nothing to its warn tally, and without that it was asked to
-  switch again every week for ever. 50, 10 and 90% over 7 days were chosen, not measured. Never asked, the rate
-  is compared with the rate when the window first filled. The mark of the last ask holds the rate
+  week while it holds, and only when a pull request has been judged since the last ask. A
+  repository in block mode goes on being tallied and is not asked to switch (#5954). Its mode is that
+  of the pull request merged last, whoever judged it. 50, 10
+  and 90% over 7 days were chosen, not measured. Never asked, the rate is compared with the rate when the window first filled. The mark of the last ask holds the rate
   and time; the older mark, a count alone, is read as the rate the tally showed at the mark's own
   modification time. On a copy of the real tally on 2026-12-15 the rate was 32% and the last ask
   read back as 32%, so nothing is asked until it moves; `tally due` took 0.07 to 0.08 seconds, five
@@ -7072,7 +7125,8 @@ was a rate over the merges a hook happened to see.
   used to merge on that. It now refuses, as `need` refuses to answer on the same three kinds.
 - **The refusal is tallied.** Warn appends its verdict whether it lets the merge go ahead or holds
   it, as it did for every merge before, keyed by pull request, so a pull request refused and then
-  merged after its run is one entry holding its last verdict.
+  merged after its run is one entry holding its last verdict. Block mode does the same, with its
+  mode on the line (#5954).
 - **The end of turn check names the step.** `session-open-prs.py` hands a session its merge
   command with `merge_check.py need` before it, for a repository whose base branch holds
   `.claude/verification/areas.json`, which the sorter reads (one more read for each open pull
@@ -7086,8 +7140,8 @@ was a rate over the merges a hook happened to see.
   tally is read again after the listing: the gate writes its line before the merge it judges, so a
   line for any merged pull request is in by then, and a pull request is never counted twice (the
   tally is keyed by it, and a line the gate writes later is its verdict). A pull request whose
-  base commit held no areas.json, or one in block mode, is left out, as the gate would have left
-  it. Every read is made before anything is appended.
+  base commit held no areas.json is left out, one in block mode is counted with its mode, and one
+  that does not read is not a pass (#5954). The list is read whole before anything is appended.
 - **It is judged where it can be (#5748).** Until then every unseen merge counted as not passed,
   though its run may have passed. Each is now judged by the rule `need` uses, the ones counted
   before included. One that cannot be read counts as not passed, and so does one whose reworded

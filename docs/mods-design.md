@@ -757,13 +757,14 @@ not recorded, so another session editing that same file is not judged against it
 
 | Surface | Decision |
 | --- | --- |
-| Layout | The always-shown facts are one long line under the prompt (status round 1; Dan revisits it once he has lived with it, under #610). The amber items are not on it: they sit in the band above the prompt, as the rows below say. |
+| Layout | The always-shown facts are one long line under the prompt (status round 1; Dan revisits it once he has lived with it, under #610). The amber items are not on it: they sit in the band above the prompt, as the rows below say, except the usage credits line, which the status line script draws under it, below the prompt (#4348). |
 | Facts always shown | Project, 5 hour limit, weekly limit, cache time left, model and effort, account and org (status round 2; the account room's nickname replaces the name and org when one is set, as Dan expected in the live check on 2026-10-05), and with no nickname the plan after them, "Dan, Pennie, Team plan" (#1156) |
 | Facts shown only when they need a look | Unpushed commits, PR and checks (failing or running), a running background job, context above 70% (status round 2) |
+| Usage credits | A second line under the status line, amber, only while it holds: "Likely on usage credits since 1:04 PM ET" (#4348, Dan on 2026-12-27, choosing "Build it on the limit figures"). What it means is said under this table. |
 | Hidden | Branch, uncommitted files, commits behind main (status round 2) |
 | Account | The session's own account, the one its limits belong to (#815, Dan 2026-10-05: "the status bar must always name the right account for the session"), superseding the picker's "whatever the login file names now". The mod reads the login file at session start into the facts file, as the account room reads it at its start, so the bar and the rename dialog name the same account; a Switch made in another session no longer changes this one's. A facts file written before #815 falls back to the login file as it stands; one whose start read failed says "account unknown". The account room's nickname for the account replaces the name and org when one is set (live check, 2026-10-05). |
-| Colour | The status line is all grey, but for a limit's share past its threshold: amber over 70% on the 5 hour limit or over 85% on the weekly, red at 100%, the number alone, judged on the share as shown (Dan, 2026-10-05, picked over amber alone and red alone); the needs-a-look items in the band are amber; the Compact button is Claude Code's own bold white (colour round, design rounds). A deliberate exception to standing rule 1: a running PR, a running job, a job kept on purpose and a scope mode label are amber though nothing needs doing yet, because Dan chose to keep work in flight in view (status round 2, colour round, kept job round) and a mode changes what Claude will do; the scope mode label shows even when nothing else is in the band (scope mode round). |
-| Where it is drawn | The always-shown facts stay on the classic status line script below the prompt, fed by the mod. The amber items are drawn by the mod in the band above the prompt, only while something needs a look or a scope mode is on (picker, after the probe below; scope mode round). |
+| Colour | The status line is all grey, but for a limit's share past its threshold: amber over 70% on the 5 hour limit or over 85% on the weekly, red at 100%, the number alone, judged on the share as shown (Dan, 2026-10-05, picked over amber alone and red alone); the usage credits line under it is amber (#4348); the needs-a-look items in the band are amber; the Compact button is Claude Code's own bold white (colour round, design rounds). A deliberate exception to standing rule 1: a running PR, a running job, a job kept on purpose and a scope mode label are amber though nothing needs doing yet, because Dan chose to keep work in flight in view (status round 2, colour round, kept job round) and a mode changes what Claude will do; the scope mode label shows even when nothing else is in the band (scope mode round). |
+| Where it is drawn | The always-shown facts stay on the classic status line script below the prompt, fed by the mod, and the same script draws the amber usage credits line under them (#4348). The other amber items are drawn by the mod in the band above the prompt, only while something needs a look or a scope mode is on (picker, after the probe below; scope mode round). |
 | The band | Two rows when both show: the amber line, then the Compact row. Either row alone otherwise (design round). The Compact row has a line for each reason it shows (#1596): above 70% the context figure with Compact, so context shows once, and 5 minutes before the cache goes cold the time left with the advice to send any message, with Compact beside it only from 150,000 tokens of context and only when no context line already offers it. It is two lines when both reasons hold. |
 | Order of the amber line | A scope mode (NO BUILD, WINDING DOWN, AWAY) leads it in bold, since it changes what Claude will do (scope mode round). Then most urgent first: a failing or running PR, a running job, unpushed commits, so a narrow window cuts off what can wait longest (design round) |
 | Compact button | Claude Code's default button, `[ Compact ]` in bold white, pressed by clicking or ctrl+x tab then Enter (design round, styles copied from a live probe) |
@@ -784,6 +785,29 @@ the spec rather than chosen afresh, and open to Dan changing:
   terminal.js`) draws this same line, all in its grey and divided by `|`, whenever a round names
   no status line, and refuses a coloured segment, since a scope mode leads the band; its tests
   read the line from here (#699).
+- The usage credits line (#4348) means this session's own 5 hour or weekly figure is at 100 and two
+  answers of its main conversation have arrived since the line first saw it there; its time is the
+  first of the two. The figures are the ones Claude Code hands the status line. The answers are read
+  from the session's transcript by message id, so one answer written in several rows counts once,
+  and an agent's rows and Claude Code's own "You've hit your limit" rows never count. The rule is
+  one pure function, `judge` in `credits.py`; `statusline.sh` only feeds it. It clears when the
+  figure drops, its reset passes or the account changes. A 100 whose reset time was held under
+  another account before a switch is that account's, and starts nothing. A 99.6 reads 100% on the
+  line above and starts nothing, since the limit is not passed yet.
+  - It says "Likely" because a full limit with answers still arriving is evidence, not the bill. It
+    cannot see Fable drawing on credits below both limits, and it stays up when credits run out
+    before the limit resets.
+  - The first sign tried, a main request writing the 5 minute cache, is ruled out: since the main
+    cache was pinned to an hour (#4409) no main request writes it, credits or not.
+  - Replayed over the personal MacBook's sessions from Nov 17 to Dec 4, when that cache still marked
+    credits: 118 starts in 31 sessions, 113 followed by credits use (8 or more of the next 10
+    answers), 3 by 6 or 7 of 10, 2 wrong. It was up for 62% of the answers on credits and 10% of
+    those not. From Dec 5 it started twice, both wrong, where the replay had to take the figures of
+    another session's account; the line reads its own session's.
+- A claude.ai session handed neither figure reads "5h and week limits unknown" where they sit, in
+  the line's grey like "cache unknown" (#4348; sessions were handed none from Dec 4 to 22, #5086,
+  and the line said nothing). A session with no claude.ai login (an API key) has no such limits, and
+  the line says nothing of them.
 - The amber line's items read: "PR #636 checks failing", "1 job running", "dev server running 2h
   14m", "2 unpushed commits", divided by a dim `|` as the status line is.
 - Jobs say whose they are, what state they are in, and who acts (#784, Dan on 2026-10-05: "I dont
@@ -901,6 +925,20 @@ plainest reading of the decisions above:
   closed session's jobs are judged as before. A group whose ownership `ps` cannot read is left
   running and named as not judged. A job listed by two records (the one a /clear closed and the
   next) is judged once.
+- **Whose process group a leftover is in (#5952).** Claude Code starts some background jobs in the
+  session's own process group (#5003), so several leftovers can share one group, and ending it would
+  end them all. Reproduced on 2026-12-29 with two throwaway jobs in one group: the stop meant for the
+  stuck one ended the healthy one beside it. So each job's record says whether its group is the
+  session's own (`inSessionGroup`), measured while the session runs, when the job is recorded or by a
+  later look where it could not be read then. Only a group recorded as not the session's is ended
+  whole. In any other, a record that does not say included, the leftover's own processes alone are
+  stopped: those in the group that `lsof` shows writing its output file, and their descendants there.
+  A process that only reads the file (a `tail -f`) is not the job's. The job is not judged, and Dan's
+  line says why, when those processes cannot be read, or when a Claude Code process still runs in the
+  group, since the session may then still be open. It counts as stopped only once each process
+  signaled is gone and nothing in the group writes its output, whatever `kill` answered: a poll
+  loop's `sleep` can end by itself between the read and the signal. A process the job started that
+  outlived its shell and writes elsewhere cannot be shown to be the job's, so it is left running.
 - **One session judges a leftover.** A session claims a leftover by making a folder for it under
   `~/.claude/state/job-watcher/claims` (only one session can make it) and removes it once the job
   is judged; a second session starting meanwhile leaves that job alone and says nothing of it. A
@@ -2918,7 +2956,7 @@ filing itself and says which it left (#5715).
   eight, a file cannot be read, or the record of a night that may be the one before cannot be read
   (`last_morning` in `hooks/lib/sleep-report.py`). Since #5715 (Dan, 2026-12-24) a row is asked only
   where it carries `needs`, a reason on the short list picker manners holds every question to
-  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. A risk is asked only on a row the session recommends ticking, save a 3.n question, whose two answers may either of them take it. Every other row but
+  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. Those include the one of #5960: a "he asked" row's quote has to be about the row. One quote may still serve several rows of one morning, since the rows are judged without the record of what a quote has served. A risk is asked only on a row the session recommends ticking, save a 3.n question, whose two answers may either of them take it. Every other row but
   one already put to Dan, which is asked again, is settled by the tool on the session's own `recommend`: the tool says which to do now and which to leave, and
   the session lists each under "Decided for you". A 3.n question settled this way carries `answer`, one
   of its noted choices or, where it was noted with none, what the session settled on; it is recorded with
@@ -9376,7 +9414,28 @@ needed an interactive check first); Dan chose to stay with the dialog.
 What picker manners does:
 
 - One question per call (CLAUDE.md) is enforced: a call with more, or with none, is refused, by
-  name, to Claude, with no exception (#5123). A call under the morning's source
+  name, to Claude, with no exception (#5123). Since #5960 the refusal of a call with several also
+  judges every question's reason by its own words (`eachFault` in `hooks/pickers.ts`) and names each
+  one that fails, with its fault, saying the others passed. Before that only the first question was
+  ever read, and a call of several never reached the reason check at all. An interview that is
+  running and a call under the morning's source get the plain refusal, as before.
+- A reason has to be true of its question (`untrueReason` in `mod-kit/hooks/needsdan.ts`; README,
+  "Every other question has to say why it needs him"). Since #5960, after a count of the questions
+  asked in 14 days, "he asked" needs a quote that is about the choice (two shared words that are not
+  common ones, the first sentence of the "Needs you:" line and double quoted spans left out), and one quote serves one
+  question, save words that ask to choose each one, which are never used up. The record of which
+  question a quote served is written by the hook only after Dan chose an answer under a reason that
+  passed, into the mod's own `$.state` under `quoted`, beside `said`: one session, never on disk. A
+  question he typed at, dismissed or left unanswered writes nothing, so asking it again, reworded or
+  not, is never refused for it. A later session starts with neither list, so a quote from an earlier
+  session fails the older rule (words he typed in this session) and is refused until he says it
+  again. Where the record cannot be written he is told once in a dim line and the question is asked:
+  the side that asks him. A second rule, refusing "cannot be undone" where the question says nothing
+  is sent or that it can be put back, was built and taken out before the merge. It refused none of the
+  41 real questions of that kind, and it told a real act from a harmless one by a list of words, which
+  missed "empty", "prune" and a deletion named in quotes. A real act let through unasked cannot be put
+  back, and a harmless question asked costs him one click (L648).
+- A call under the morning's source
   (`scope-modes-morning:<id>`) needs no reason of its own, since scope modes checked each row's, and is
   asked only where it is, to the letter, the one that mod keeps in its own state: any other is refused
   saying its rows are still owed and how to be handed the right one.
@@ -9527,6 +9586,9 @@ the spec rather than chosen afresh, and open to Dan changing:
   reason, and that `/accounts rename` answers it now, since a pane Dan asks for opens at any width.
 - When the triggering limit is both (95% 5 hour and 90% weekly at once), an account must have more
   room on both. "Most weekly room" ties are broken by the most 5 hour room, then the newest reading.
+  Which limit raised the card decides who qualifies and never the order, for the Fable week (#4404)
+  as for the 5 hour limit: #659 says "Among those that qualify, the one with the most weekly room
+  wins".
 - Nicknames are shared through the claude-sync payload, in `mods/account-room-nicknames.json`: the
   mods tree is mirrored, and a file beside the mod folders (not in one) is not watched for hot
   reload and is named by no mod list. The repository is public, so the file is keyed by a hash of
@@ -9560,7 +9622,10 @@ the spec rather than chosen afresh, and open to Dan changing:
   stale write is refused rather than overwriting; a refused write reads the file again and merges,
   up to three times, never forcing. The file is rewritten only when a figure moved as the card shows
   it (the whole percent used, or a reset time), an account is new or changed, the account last seen
-  is another one (#5849), or its newest reading is more than 10 minutes old, so the same figures measured again cost no GitHub call. The whole
+  is another one (#5849), or a limit was read again and the file's reading of it is more than 10
+  minutes old, each limit judged by its own time (#4404), so the same 5 hour and week figures
+  measured again cost no GitHub call. A Fable week read again is newer whatever its figure, so each
+  read, at most two an hour, can add a write. The whole
   percent, rather than the tenth the engine reports, keeps writes near one per point of use: a 5
   hour window used from empty to full is about a hundred writes per Mac on that account, against a
   thousand at the tenth, plus at most six an hour from the 10 minute rule, which also bounds how
@@ -9724,16 +9789,17 @@ Where this differs from the entries above, this wins.
   the one every surface shows: rounded as the status line rounds it, and 0% once the limit's reset
   has passed. The line holds no reset time. A limit with no figure has no part on the line.
 - **One list of limits.** `WINDOWS` in `hooks/board.ts` (5 hour, week, Fable week) is walked by the
-  card, by the merge of two readings and by the rule for when a reading is written. The Fable week
-  never raises the card, and a session's own limits never carry one (Claude Code documents the
-  kinds `five_hour`, `seven_day` and `spend_limit` for them), so a Fable figure reaches the card
-  only from a reading that holds one. Nothing writes one yet: the lookups that will are not built.
+  card, by the merge of two readings and by the rule for when a reading is written. A
+  session's own limits never carry a Fable week (Claude Code documents the kinds `five_hour`,
+  `seven_day` and `spend_limit` for them), so a Fable figure reaches the card only from the usage
+  report read below (#4404), which also made it raise the card.
 - **One judgment of room** (`judgment` and `hasRoom` in `hooks/board.ts`). The board's order and
   the card's offer ask the same question of an account: not read for more than 8 days; no figure
   at all; a limit that shows as 100%; or room, the smallest across the limits that have a figure.
   The card offers only an account with room by that judgment, and asks one thing more of it: more
-  room than the account in use on each limit that raised the card. A limit with no figure is not
-  judged, so until a Fable figure exists the card offers on the 5 hour and the week alone.
+  room than the account in use on each limit that raised the card. A limit with no figure is left
+  out of the judgment of room. So an account whose Fable week was never read is offered on the 5 hour
+  and the week alone while the Fable week did not raise the card, and is not offered when it did.
 - **The board's order with a limit never read** (`rank` and `order` in `hooks/board.ts`). An
   account with a limit that has no figure is still "a limit never read": it says so, and it sits
   below every account with room on every limit and above the accounts at a limit. Inside that
@@ -9741,9 +9807,9 @@ Where this differs from the entries above, this wins.
   weekly reset first, then the most room first, then name. Room and the use first flag are judged
   on the limits that were read, so an account whose week resets within 24 hours under half used is
   flagged even when another of its limits has no figure, and it leads its own group and is not
-  lifted into the one above. An account with no figure at all is never flagged. Nothing reads a
-  Fable week yet, so until the lookups exist every account read in the last 8 days and at no limit
-  is in that group, shown with the Fable week never read, and ranked most room first.
+  lifted into the one above. An account with no figure at all is never flagged. An account's Fable
+  week is read only while a session works on it (#4404 below), so one not used since that shipped is
+  in that group, shown with the Fable week never read.
 - **The no room card's wording**, none of it drawn in a design round and all of it open to Dan
   changing. The lead says "No other account has room" only when no other account has room by that
   judgment. When one has room and no more of it than this account, it says "No other account has
@@ -9791,6 +9857,64 @@ Where this differs from the entries above, this wins.
 - **What it does not do.** Nothing of such a limit is filed, shown on the card, or written to any
   file: the mod keeps no log file of its own, so the transcript is the one record. Which kinds
   sessions report decides the next step of #4404.
+
+### The Fable week, read from Claude Code's usage report (#4404), built 2026-12-27
+
+- **What fills it.** `readUsage` in `hooks/fable-week.ts` runs `claude -p /usage` headless and takes
+  the Fable week from its report through `bin/usage-report.ts`. Only that limit is filed, dated by
+  when the read started, in this Mac's readings, which the card's figures line, the board and the
+  account limits app already read.
+- **How often.** At a turn's start and after a tool's result, in a session with a screen, and at
+  most once in 30 minutes for each account on the Mac. No session working means no read, and one
+  tool call longer than 30 minutes waits for the next step. `bin/usage-read.py` holds a file lock for
+  the whole read, which ends with the process that holds it, and writes when the read started to
+  `~/.claude/state/account-room/fable-week-<account key>.started` before it runs anything. So two
+  sessions due together make one read, and a read that failed or died also waits its 30 minutes.
+- **The run loads nothing of this setup.** `--safe-mode` alone still loaded the mods, which come from
+  `CLAUDE_CODE_PLUGIN_DIRS`, so the run drops that variable and passes `--setting-sources ''` as
+  well. Measured on Claude Code 2.1.358 on 2026-12-27: no hook, no MCP server and none of these mods,
+  no tokens and no cost, no session file, and 15 to 40 seconds on a busy Mac.
+- **Its limit.** `run-with-limit.sh` ends its whole process group after 3 minutes. No prompt, turn or
+  tool call waits for it.
+- **Whose figure it is.** The report names no account, so the login file is looked at before and
+  after the read, as for a reply's figures (#3979), and a change of account in between, even one
+  changed back, throws the read away. A login changed and changed back that mod-kit never raised
+  is not seen.
+- **A read that failed** files nothing, so the last figure stands with its own time. It is said once
+  in the transcript for each account, with why, until a read of that account works again in this
+  session or another. Why is the error in the run's own output
+  when there is one, else the last line of standard error. Measured 2026-12-29 on 2.1.358 with no
+  sign in: an ordinary prompt exits 1, says "Not logged in" in its output and nothing on standard
+  error, while `/usage` exits 0 with no usage report, and the row says that. A failure of
+  `run-with-limit.sh` itself is said as that program's, and a run it reports as having left a process
+  behind is judged by the code Claude Code ended with.
+- **What every session on the Mac sees.** What the last read found is kept beside its start time, in
+  `fable-week-<account key>.json`: the figure, why it failed, or both when a read failed after one
+  that worked. A session looks at the two files at most once a minute while it works, so it takes up
+  a figure another session read and raises its own card from it.
+- **The card's row**, added 2026-12-29 (`fableRow` in `hooks/room.ts`), is always the card's last
+  line about limits and is amber from 85% used. The Fable week raises the card at 90%. Dan, by picker
+  on 2026-12-29: "Skip the design round and use the card's existing row style", so a figure is worded
+  as the figures line words it. Each state has its own words:
+
+  | State | Row |
+  | --- | --- |
+  | Read in the last 35 minutes | "This account: 87% of Fable week used · as of 3:09 PM" |
+  | Older than that | "This account's Fable week was last read at 5 AM, 40% used then" |
+  | First read running | "This account's Fable week is being read for the first time… 12s" |
+  | Could not be read | "This account's Fable week could not be read at 7:55 AM: <why> · tried again from 8:25 AM" |
+  | Never read | "This account's Fable week has not been read yet" |
+  | The kept files cannot be read back | "This account's Fable week is not known: what the last read found could not be read back (<why>)" |
+  | Reset since the last read | "This account's Fable week reset at 7 AM and has not been read since" |
+
+  A read that failed after one that worked puts its reason after the figure, and an old figure being
+  read again says so with its seconds. A read with no outcome after 4 minutes was cut off, and says
+  that. While the week shows 100% the row shows 100% as well (#4063). The row wraps, so nothing of it
+  is lost at 80 columns.
+- **An account whose Fable week was never read** is not offered when the Fable week raised the card.
+  The second line says it "has no Fable week reading yet and may have room" where it could be offered
+  but for that: it has room by the one judgment, and more than this account on every limit that
+  raised the card and has a figure there (`unjudgedOn` in `hooks/room.ts`).
 
 ### Accounts hidden on one Mac (#4052), built 2026-12-01
 
