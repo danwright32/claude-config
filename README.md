@@ -21893,14 +21893,15 @@ the card is not offered. The Fable week comes from Claude Code's own usage repor
 (`claude -p /usage`, which spends no tokens), read while a session with a screen works and at most
 once in 30 minutes for each account on a Mac, however many sessions are open (`hooks/fable-week.ts`,
 `bin/usage-read.py`, #4404). The card's last line about limits gives this account's own Fable week,
-amber from 85% used, and says when it was read, that a first read is running, or why it could not be read. A read
-that fails is tried again after 30 minutes. With no account to offer, the card says no other account
-has room, or that none has more room when one has room and no more of it than this account, with the
-soonest reset, every account with no reading yet (at all, or for a limit that raised the card) and
-every account not read for 8 days ("was last seen" and the date). The first session on an account asks once for a
-nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the login's
-`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one, and
-so does the account limits app's Settings window, which can also delete an account (#5849).
+amber from 85% used, and says when it was read, that a first read is running, or why it could not be
+read. A read that fails is tried again after 30 minutes. With no account to offer, the card says no
+other account has room, or that none has more room when one has room and no more of it than this
+account, with the soonest reset, every account with no reading yet (at all, or for a limit that
+raised the card) and every account not read for 8 days ("was last seen" and the date). The first
+session on an account
+asks once for a nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the
+login's `organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes
+one, and so does the account limits app's Settings window, which can also delete an account (#5849).
 Nicknames are `mods/account-room-nicknames.json` in the payload, so both Macs share them; each entry
 carries the time it was recorded, so two Macs' answers merge entry by entry (a name beats a skip,
 the later of two names stands), and a copy the sync set aside as `.conflict-<Mac>` is merged back at
