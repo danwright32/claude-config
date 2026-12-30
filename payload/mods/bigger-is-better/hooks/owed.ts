@@ -2922,8 +2922,6 @@ const leftTold = (b: Batch): string[] => {
   ]
 }
 
-// What the session is told of the rows that hold Dan's answer: each bigger version he chose by its
-// name, how many are left as they stand, and the questions it is recorded on.
 const batchTold = (b: Batch, done: readonly { o: Owed; chose: string }[]): string[] => {
   const names = new Map(namedRows(b).map(p => [p.key, p.label]))
   const bigger = done.filter(d => d.chose === 'bigger')

@@ -171,7 +171,7 @@ const released = async ($: T$, on: Parameters<typeof treeWorld>[1], input: objec
 }
 const BUILT = [iso(T0)]
 
-test('R1, R2, R3, R4: back after a job was built with a bigger version kept, Dan is asked one question that opens with the job and the day it was built, with what the bigger version risks, costs and gets, once the session recommends', KIT_SCOPE_LIVE, async ($, on) => {
+test('R1, R2, R3, R4: back after a job was built with a bigger version kept, Dan is asked one question that opens with the job, how far it got and the day it went ahead, with what the bigger version risks, costs and gets, once the session recommends', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await released($, on, TWO, BUILT)
   const held = await end($, w)
   expect(held.block).toContain(NEEDS)
