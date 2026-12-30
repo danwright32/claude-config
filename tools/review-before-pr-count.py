@@ -387,8 +387,6 @@ def count_records(paths, ra, parser):
 
 
 def read_records(records, since, hooks):
-    """The records last written since then, from the shared reader of the hooks folder the guard's
-    own reading comes from."""
     sys.dont_write_bytecode = True
     sys.path.insert(0, os.path.join(hooks, "lib"))
     try:
@@ -408,7 +406,6 @@ REACHES = {"own": "sessions run at the prompt", "agent": "agent records", "run":
 
 
 def print_reach(reading):
-    """How far back the records go, as counts under fixed labels: no folder's name is printed."""
     for kind in reading.kinds:
         reach = kind.reach(reading.now)
         if reach is None:

@@ -1070,10 +1070,19 @@ is installed with the hooks and works from any repository:
 
 `hooks/count-script-notice.sh` runs after every script a session writes, by a file tool or in a
 heredoc. When the script lists `~/.claude/projects` itself, it tells the session the reader's name
-and the line to write. It never refuses: of 293 past scripts naming the folder it met 235, and 11 of
-those were no count at all. It cannot see a script that is handed the folder on its command line and
-never names it. A script it cannot read goes ahead and is said to be unread. What it reads and what
-it misses are in the header of `hooks/lib/count_scripts.py`.
+and the line to write. It never refuses: of 293 past scripts naming the folder it meets 234, and 10 of
+those are no count at all. `hooks/lib/count_scripts.py` holds the rule:
+
+- It meets a Python script that calls glob, rglob, iterdir, os.walk, os.listdir or os.scandir on the
+  folder or anything under it, a JavaScript or TypeScript one that names the folder and `.jsonl` and
+  reads a folder, and a shell one with find, ls, rg or `grep -r` on it.
+- It says nothing of a script that takes its files from the reader, or of one whose path names one
+  project, session or agent. In JavaScript and TypeScript that is seen only where the path is spelled
+  in one place. Stars that span every session are met, whatever the path ends in.
+- It cannot see a script that is handed the folder on its command line and never names it, one that
+  gets its list from another script, `python3 -c`, or any other language. A pattern it cannot spell at
+  all, handed to glob from a variable, is taken for one session and nothing is said.
+- A script it cannot read goes ahead and is said to be unread.
 
 The counting tools under `tools/` all take their files from the reader and print its lines with
 their results (`tools/lib/session-records.ts` is the TypeScript half). `tools/cache-usage.py --post`,

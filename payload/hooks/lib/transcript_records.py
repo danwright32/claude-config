@@ -1,44 +1,4 @@
 #!/usr/bin/env python3
-"""The one reader a count over the session transcripts takes its files from (claude-config#5949).
-
-    sys.dont_write_bytecode = True  # no __pycache__ left in the installed lib folder
-    sys.path.insert(0, os.path.expanduser("~/.claude/hooks/lib"))
-    import transcript_records
-    reading = transcript_records.read(days=30)   # says on stderr how far back each kind reaches
-    for path in reading.paths(): ...             # or paths("sessions"), paths("agents")
-
-    python3 ~/.claude/hooks/lib/transcript_records.py window --days 30
-    python3 ~/.claude/hooks/lib/transcript_records.py paths --days 30 [--only sessions|agents]
-
-A script that lists ~/.claude/projects itself gives the age of the oldest file it finds as its
-window. Three December counts said 261 days that way: the files that old were a plugin's logs, and
-the transcripts reached 30 days at the prompt and 14 for everything else. So this gives the
-transcripts alone, by kind, and says for each kind how far back it really reaches.
-
-The kinds are the keep rules' own (keep_rules.transcript_files), so a record is sorted by the rule
-that removes it:
-  own    sessions run at the prompt
-  agent  agent records, in an own session's folder, each agent-*.jsonl and its agent-*.meta.json
-  run    every record of a session run in a worktree or a temporary folder, its agents' included
-A record is in a window of N days when it was last written at most N days before now.
-
-HOW FAR A KIND REACHES is the nearer of two readings: the oldest record of it that is here, and what
-the daily cleanup says it removed (state/keep-rules/removed.log beside the records folder, and the
-.1 it rotates to). A record left behind when others of its age went proves nothing about them, so
-records older than the last removal less the age the cleanup removes at are not all here.
-
-A .jsonl file in the place of a transcript whose name Claude Code gives none is read and said, so a
-change of names never empties a count in silence. Any other .jsonl file under the folder is a
-plugin's log: it is counted, said and left out.
-
-read() writes the statement to stderr by itself, so a count cannot forget it. A caller that prints
-it with its own results passes say=None and prints reading.statement(). A folder that cannot be
-listed is in reading.unread and in the statement; the command line stops there, exit 1, with no path
-printed. CLAUDE_HOME names the config folder (default ~/.claude), --root or root= another records
-folder, and --now or now= the time in seconds since the epoch, so a test sets the clock.
-Exit codes: 0 done, 1 failed (said why), 2 not a valid call.
-"""
-
 import sys
 
 sys.dont_write_bytecode = True
@@ -65,11 +25,10 @@ PARTS = ("all", "sessions", "agents")
 YEAR_3000 = 32503680000
 
 Record = namedtuple("Record", "path st part")
-Record.__doc__ = 'part is "sessions" or "agents" for a transcript, and None for any other file of a record.'
 
 
 class NoRecords(Exception):
-    """There is no records folder to read, and the message says why."""
+    pass
 
 
 def when(t):
@@ -77,12 +36,10 @@ def when(t):
 
 
 def days_text(d):
-    """A window asked for, as it was asked: 14 days, or 2.5 days."""
     return "%d days" % d if d == int(d) else "%.1f days" % d
 
 
 def reach_text(r):
-    """How far back records really reach, always to a tenth of a day, so 8.0 never reads as a round ask."""
     return "%.1f days" % r
 
 
@@ -100,15 +57,22 @@ class Kind:
         self.removed, self.last_removed = 0, None
 
     def whole_from(self):
-        """The time from which every record of this kind is here, or None when there are none."""
         if self.oldest is None or self.last_removed is None:
             return self.oldest
         return max(self.oldest, self.last_removed - keep_rules.TRANSCRIPT_DAYS * DAY)
 
     def reach(self, now):
-        """How many days back this kind's records reach, or None when there are none."""
         t = self.whole_from()
         return None if t is None else max(0.0, (now - t) / DAY)
+
+    def removals_text(self):
+        return "%d removed by the daily cleanup, the last on %s, so records last written before %s are not all here" % (
+            self.removed, when(self.last_removed), when(self.last_removed - keep_rules.TRANSCRIPT_DAYS * DAY))
+
+    def what_ends_the_reach(self):
+        if self.whole_from() == self.oldest:
+            return "the oldest was last written %s" % when(self.oldest)
+        return self.removals_text()
 
 
 class Reading:
@@ -124,11 +88,9 @@ class Reading:
         self.log_bad_lines = 0
 
     def paths(self, only="all"):
-        """The transcripts in the window, main sessions first and then agents, each by path."""
         return self.in_order((r for k in self.kinds for r in k.files + k.no_plain_files), only)
 
     def older(self, only="all"):
-        """The transcripts last written before the window, for a count that says how many it passed over."""
         return self.in_order((r for k in self.kinds for r in k.older), only)
 
     def in_order(self, records, only):
@@ -138,12 +100,10 @@ class Reading:
         return [r.path for r in sorted(got, key=lambda r: (r.part == "agents", r.path))]
 
     def reach_fields(self):
-        """How far back each kind reaches as name=number, for a line only numbers may stand on."""
         reaches = [(k.key, k.reach(self.now)) for k in self.kinds]
         return ["%s_days=%s" % (key, "n/a" if r is None else "%.1f" % r) for key, r in reaches]
 
     def short(self):
-        """The kinds that do not reach back the window asked for."""
         if self.days is None:
             return []
         return [k for k in self.kinds if k.reach(self.now) is None or k.reach(self.now) < self.days]
@@ -157,8 +117,6 @@ class Reading:
         return "the window it really has is %s" % days_text(self.days)
 
     def statement(self, name_folders=True):
-        """How far back each kind reaches, what is missing and what was left out, for a person. With
-        name_folders False it holds no path, for a result others read."""
         asked = self.days is not None
         out = ["Session records%s, as of %s. %s" % (
             " under " + self.root if name_folders else "", when(self.now),
@@ -171,8 +129,7 @@ class Reading:
                     k.name, files_text(len(k.files), "file", "files"), " in the window" if asked else "", when(k.oldest),
                     reach_text((self.now - k.oldest) / DAY), "; " + self.real_window(k) if asked else "")
             if k.removed:
-                line += "; %d removed by the daily cleanup, the last on %s, so records last written before %s are not all here" % (
-                    k.removed, when(k.last_removed), when(k.last_removed - keep_rules.TRANSCRIPT_DAYS * DAY))
+                line += "; " + k.removals_text()
             out.append(line + ".")
         short = self.short()
         if short:
@@ -203,8 +160,6 @@ class Reading:
 
 
 def part_of(parts):
-    """Which part a .jsonl file is by its place under the records folder: a session's own transcript,
-    an agent's, or None."""
     if len(parts) == 2:
         return "sessions"
     if len(parts) > 3 and "subagents" in parts[2:-1]:
@@ -213,8 +168,6 @@ def part_of(parts):
 
 
 def last_written(path, st):
-    """A link or a folder where a transcript should be is given its target's time, or None when that
-    cannot be read, so the count that opens it is the one to say it could not."""
     if stat.S_ISREG(st.st_mode):
         return st.st_mtime
     try:
@@ -224,8 +177,6 @@ def last_written(path, st):
 
 
 def jsonl_entries(root, unread):
-    """(path, lstat) for everything named *.jsonl under root, whatever it is, following no link. A
-    folder that cannot be listed is added to unread; a project's memory folder holds no record."""
     def cannot_list(e):
         if e.filename not in unread:
             unread.append(e.filename)
@@ -305,8 +256,6 @@ def read_removals(reading):
 
 
 def read(root=None, days=None, since=None, kinds=None, now=None, say=sys.stderr):
-    """The records under root, those last written in the last `days` (or since a time) in hand.
-    Raises NoRecords when there is no records folder there."""
     root = os.path.join(keep_rules.claude_home(), "projects") if root is None else os.path.abspath(root)
     now = time.time() if now is None else now
     if since is not None:

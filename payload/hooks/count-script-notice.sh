@@ -1,18 +1,5 @@
 #!/usr/bin/env bash
-#
-# count-script-notice.sh
-# Claude Code PostToolUse(Bash|Edit|Write|MultiEdit) hook: tells the session when the script it
-# just wrote lists ~/.claude/projects itself, and gives the line that takes the files from the
-# shared reader, lib/transcript_records.py, which states with every count how far back each kind of
-# session record really reaches (claude-config#5949).
-#
-# THE RULE, what it was measured on, why it tells and never refuses, and what it cannot see are in
-# lib/count_scripts.py, which decides everything. This file only starts it on a call that names the
-# folder in what it was given. Every other call costs a test in bash: the payload names the session's
-# own transcript, which is under the folder too, so only what follows "tool_input" is tested.
-#
-# It never refuses and always exits 0. When it cannot run it says so, since silence would read as a
-# script with nothing wrong in it. It speaks to the session alone.
+# Claude Code PostToolUse(Bash|Edit|Write|MultiEdit) hook
 
 set -uo pipefail
 

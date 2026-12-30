@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Tests for count-script-notice.sh and lib/count_scripts.py (claude-config#5949): a script that
-# lists ~/.claude/projects itself is met with the shared reader's name and the line to write, one
-# that takes its files from the reader or looks at one session is not, and one that cannot be read
-# is said to be unread. The hook never refuses, so every case must exit 0.
-#
-# Every script here is made up. Nothing reads the real ~/.claude.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -154,6 +148,133 @@ echo done
 SH
 quiet "a listing in a comment is told nothing"
 
+wrote deep.ts <<'TS'
+import { globSync } from 'node:fs'
+console.log(globSync(process.env.HOME + '/.claude/projects/**/*.jsonl').length)
+TS
+says "typescript, a glob over every folder, whose stars look like a comment" "$COMMAND_LINE"
+
+wrote pattern.ts <<'TS'
+import { globSync } from 'node:fs'
+const pattern = '*/*.jsonl'
+const root = process.env.HOME + '/.claude/projects'
+console.log(globSync(pattern, { cwd: root }).length)
+/* the end */
+TS
+says "typescript, a pattern whose stars open no comment before a later one closes" "$COMMAND_LINE"
+
+wrote template.ts <<'TS'
+import { globSync } from 'node:fs'
+console.log(globSync(`${process.env.HOME}/.claude/projects/**/*.jsonl`).length)
+TS
+says "typescript, the same glob in a template" "$COMMAND_LINE"
+
+wrote comment.ts <<'TS'
+import { readdirSync } from 'node:fs'
+// it doesn't read '.claude/projects', whose files are .jsonl
+/* nor '.claude/projects' here */
+console.log(readdirSync('/invented'))
+TS
+quiet "typescript that names the folder only in comments is told nothing"
+
+wrote helper.py <<'PY'
+import os
+ROOT = os.path.expanduser("~/.claude/projects")
+def walk(root):
+    for folder, _, names in os.walk(root):
+        yield from (os.path.join(folder, n) for n in names)
+print(len(list(walk(ROOT))))
+PY
+says "python, a helper named like the call it wraps" "$READER_LINE"
+says "and the line is the real listing's" "line 4"
+
+wrote helper-glob.py <<'PY'
+from pathlib import Path
+def rglob(root):
+    return list(root.rglob("*.jsonl"))
+print(len(rglob(Path.home() / ".claude" / "projects")))
+PY
+says "python, a helper named rglob" "$READER_LINE"
+
+wrote suffix.py <<'PY'
+import glob, os
+SUFFIX = ".jsonl"
+print(len(glob.glob(os.path.expanduser(f"~/.claude/projects/*/*{SUFFIX}"))))
+PY
+says "python, stars over every session with an ending this cannot spell" "$READER_LINE"
+
+wrote session-prefix.py <<'PY'
+import glob, os, sys
+print(glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sys.argv[1]}*.jsonl")))
+PY
+quiet "python, the start of one session's id is told nothing"
+
+wrote session-anywhere.py <<'PY'
+import glob, os, sys
+print(glob.glob(os.path.expanduser(f"~/.claude/projects/**/{sys.argv[1]}/subagents/*.jsonl"), recursive=True))
+PY
+quiet "python, one session's folder at any depth is told nothing"
+
+wrote one-agent.py <<'PY'
+import glob, os, sys
+print(glob.glob(os.path.expanduser(f"~/.claude/projects/*/*/subagents/agent-{sys.argv[1]}*.jsonl")))
+PY
+quiet "python, one agent's record in any session is told nothing"
+
+wrote one-session.sh <<'SH'
+SID="$1"
+find "$HOME/.claude/projects/-Users-x-proj/$SID" -name '*.jsonl'
+ls ~/.claude/projects/-Users-x-proj/11111111-1111-4111-8111-111111111111/subagents
+SH
+quiet "a shell script that looks at one session is told nothing"
+
+wrote every-project.sh <<'SH'
+ENDING=jsonl
+ls ~/.claude/projects/*/*."$ENDING" | wc -l
+SH
+says "a shell script whose stars span every session" "$COMMAND_LINE"
+
+wrote one-session.ts <<'TS'
+import { readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+const [project, session] = process.argv.slice(2)
+const agents = join(homedir(), '.claude', 'projects', project, session, 'subagents')
+const same = `${homedir()}/.claude/projects/${project}/${session}/subagents`
+console.log(readdirSync(agents).concat(readdirSync(same)).filter((n) => n.endsWith('.jsonl')))
+TS
+quiet "typescript that looks at one session is told nothing"
+
+wrote callback.ts <<'TS'
+import { glob } from 'node:fs'
+const done = (err: unknown, files: string[]) => console.log(files.length)
+glob(process.env.HOME + '/.claude/projects/*/*.jsonl', done)
+TS
+says "typescript, a listing handed something after the path" "$COMMAND_LINE"
+
+ran <<'CMD'
+tee /invented/tally.py <<'EOF' > /dev/null
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+EOF
+CMD
+says "a script written by tee" "/invented/tally.py"
+
+ran <<'CMD'
+cat <<'EOF' 2>/dev/null > /invented/second.py
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+EOF
+CMD
+says "a script written by the second redirect of its line" "/invented/second.py"
+
+ran <<'CMD'
+python3 /invented/other.py && cat > /invented/notes.txt <<'EOF'
+It lists ~/.claude/projects for every session.
+EOF
+CMD
+quiet "a page of words beside a command that runs python is no script"
+
 wrote notes.md <<'MD'
 Run find ~/.claude/projects -name '*.jsonl' to see them all.
 MD
@@ -225,7 +346,7 @@ says "without python3: says it did not run" "COUNT SCRIPT CHECK DID NOT RUN"
 mkdir -p "$WORK/alone"; cp "$HOOK" "$WORK/alone/"
 out="$(bash "$WORK/alone/count-script-notice.sh" < "$WORK/given.json" 2>/dev/null)"; rc=$?
 exits "without its libraries: goes ahead" 0
-says "without its libraries: says it did not run" "COUNT SCRIPT CHECK DID NOT RUN"
+says "without its libraries: says it did not run, and which one is missing" "COUNT SCRIPT CHECK DID NOT RUN: lib/count_scripts.py is missing"
 
 . "$DIR/lib/settings-file.sh"
 wired="$(python3 -I - "$(hook_settings_file "$DIR/..")" <<'PY'

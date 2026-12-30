@@ -1,48 +1,4 @@
 #!/usr/bin/env python3
-"""Run this before any count that reads the session records under ~/.claude/projects (claude-config#3413).
-
-Why: the daily keep rules job (payload/hooks/lib/keep_rules.py, #3235) removes agent records and
-worktree and temp folder run records (/private/tmp and the user temp folder) once last written more than its TRANSCRIPT_DAYS ago, and
-Claude Code removes Dan's own after 30 days. A count that says "the last N days" therefore reads
-fewer days than it says once N passes either age, and a recount hours later reads a different set
-(#3230 read 4,545 files and then 4,275, L487). So this says how far back each kind of record really
-reaches, refuses a window longer than that, and copies the records in the window to a folder that
-outlives the session, which the count and any recount then read.
-
-The records, their kinds and how far back each reaches come from the reader every count uses,
-payload/hooks/lib/transcript_records.py (#5949), whose header says what each kind is.
-
-Modes, so the one that writes cannot be mistaken for the one that looks (L206):
-  report --days N [--kinds own,agent,run] [--accept-shorter]
-      Per kind, the files in the window and the oldest record present. Writes nothing.
-  copy --days N --label NAME [--kinds own,agent,run] [--accept-shorter] [--keep-free-gb G]
-      Copies the records in the window to ~/.claude/state/record-copies/<NAME>-<YYYYMMDD-HHMMSS>/,
-      under projects/ at the paths they had, each with its own time, the folders readable only by
-      this user (0700) and the files too (0600). Then prints how many files and which dates the
-      copy holds, and writes the same to COPY.txt beside them. Point the count's reader at
-      <copy>/projects, or run this script's report with CLAUDE_HOME=<copy> and --accept-shorter to
-      recount (the copy holds only the window, so its oldest record is never further back than it).
-Both refuse (exit 3, nothing copied) when the window asked for reaches further back than the oldest
-record of a kind asked for, unless --accept-shorter, when they go on and state the window each kind
-really has. copy also refuses when the copy would leave under G GB free on the disk (default 5).
-
-WHERE THE COPY LIVES, and why there (#3413): ~/.claude/state/record-copies.
-  - The session notes folder is not a place for it: keep_rules.py removes the bulky folders and tar
-    files of an ended session's notes.
-  - Nothing removes anything under state/ but its own folder: keep_rules.py walks only
-    state/session-notes and projects/; disk-clean offers nothing in state/ besides session notes
-    folders the keep rules list (categories/claude-records.sh) and disk-remove.sh refuses the rest.
-  - The config sync never carries state/: it mirrors hooks, agents, commands, audits, mods and
-    skills plus the top level rule files (MIRROR_DIRS in claude-sync, lib/synced-trees.sh).
-  The records hold everything typed in every session, so the copy is kept to this user.
-  Nothing here, or anywhere else, removes a copy. When the count is finished, delete it with the
-  rm -rf line this prints; whether copies should go by themselves is Dan's decision (L9).
-
-Time is handed in with --now (seconds since the epoch), so a test sets the clock rather than waiting
-for it. CLAUDE_HOME names the config folder (default ~/.claude), as for keep_rules.py.
-Exit codes: 0 done, 1 failed (said why), 2 not a valid call, 3 refused (said why, nothing copied).
-"""
-
 import sys
 
 sys.dont_write_bytecode = True
@@ -85,19 +41,16 @@ def refusal(short, now, days):
         if k.oldest is None:
             lines.append("Refused: there are no %s at all, so a count of them would read nothing." % k.name)
         else:
-            lines.append("Refused: the window asked for is %s, but %s reach back only %s (the oldest was last "
-                         "written %s), so a count over %s would silently read %s of them."
-                         % (days_text(days), k.name, reach_text(k.reach(now)), when(k.oldest),
+            lines.append("Refused: the window asked for is %s, but %s reach back only %s (%s), so a count over %s "
+                         "would silently read %s of them."
+                         % (days_text(days), k.name, reach_text(k.reach(now)), k.what_ends_the_reach(),
                             days_text(days), reach_text(k.reach(now))))
     reaches = [k.reach(now) for k in short if k.oldest is not None]
     empty = [k for k in short if k.oldest is None]
-    # One way that would pass on its own: a shorter window AND leaving out every kind with none.
     narrower = []
     if reaches:
         r = min(reaches)
-        # Rounded DOWN, so the window advised is one the records really reach; under a tenth of a day
-        # there is no window --days accepts that they reach, so none is advised.
-        tenths = math.floor(r * 10) / 10
+        tenths =math.floor(r * 10) / 10
         if r >= 1:
             narrower.append("ask for %d days or fewer" % int(r))
         elif tenths > 0:

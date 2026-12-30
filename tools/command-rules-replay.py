@@ -1,34 +1,4 @@
 #!/usr/bin/env python3
-"""Replay the Bash commands recorded in session transcripts through the rules of
-check-command-rules.sh (claude-config#5333), and print what the check would have refused.
-
-    python3 tools/command-rules-replay.py [--root DIR] [--days N] [--hook PATH] [--sample N]
-                                          [--examples N]
-
-It prints tallies only, never a command's text or a path, so the output of a run on either Mac can
-be posted. --examples N adds up to N recorded commands for each rule, for reading on that Mac and
-not for posting: a recorded command can name a repository, a person or a file.
-
-What it reads: every *.jsonl under --root (default ~/.claude/projects) changed in the last --days
-days (default 30), and in those every Bash tool call of an assistant record no older than that.
-Records are read through payload/hooks/lib/conversation_records.py, which leaves out the records
-Claude Code writes that repeat earlier calls. A call is counted once by its id, whichever
-transcripts hold it, and is the main session's or an agent's as the first of them says.
-
-How it judges: by payload/hooks/command_rules_gate.py's verdict(), in the folder the record says
-the command ran in. Only a command whose text holds one of the words a rule is about is handed to
-the judge, so a command that spells such a word with a quote or a backslash inside it is not
-replayed, though the hook reads it. A value rg's -r was given is refused when it is there in that
-folder today, so a folder removed since the command ran is not found.
-
-Every command the judge refuses is then put to the hook itself, as Claude Code would put it, and
-so is every command the judge could not read, since the hook's crude reading decides those, and
-one in --sample (default 500) of the commands the judge passed, chosen by the call's id. The hook
-and the judge must agree: where the hook refuses fewer of the judge's refusals, refuses a sampled
-command the judge passed, or fails, the replay says DISAGREE and exits 1. A command the judge could
-not read has no answer of the judge's to agree with, so those are only counted. It also exits 1 when it found no transcript or no
-Bash call, since nothing replayed is not a clean result. A flag it does not know is exit 2.
-"""
 import argparse
 import concurrent.futures
 import datetime

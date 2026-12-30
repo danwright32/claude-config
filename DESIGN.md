@@ -493,8 +493,8 @@ worktree and /private/tmp folders plus 5.1 GB of subagent transcripts):
   ones that went with its age. The counting tools under `tools/` use it.
 - **The check on a script that lists the folder itself tells and never refuses (#5949).** A refusal
   was to be built only if no harmless past script would have been stopped. Of 293 past scripts that
-  name the folder, the rule meets 235, and 11 of those are no count: copies of installed libraries,
-  a test fixture, searches for one record. Refusing would need those told apart, which the text of a
+  name the folder, the rule meets 234, and 10 of those are no count: copies of installed libraries
+  and searches for one record. Refusing would need those told apart, which the text of a
   script does not do, or an exemption for each. `hooks/lib/count_scripts.py` holds the rule.
 
 ### Keeping the test runner's boundary at one directory

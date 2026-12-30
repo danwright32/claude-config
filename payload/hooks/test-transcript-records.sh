@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Tests for lib/transcript_records.py, the one reader a count over the session transcripts takes its
-# files from (claude-config#5949): the records by kind, how far back each kind really reaches, what
-# the daily cleanup log says was removed, and the plugin logs left out.
-#
-# Every case runs against a planted home in a throwaway folder with the time handed in, so nothing
-# here waits and nothing reads the real ~/.claude. Every fixture line is invented.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

@@ -1,27 +1,4 @@
 #!/usr/bin/env python3
-"""Which script just written lists ~/.claude/projects itself (claude-config#5949).
-
-    count_scripts.py < <a PostToolUse payload>
-
-Prints what count-script-notice.sh tells the session, or nothing, and exits 0. The script is the
-file an Edit, Write or MultiEdit just changed, or one a Bash command wrote or ran from a heredoc.
-
-WHAT IS MET. A Python script that calls glob, rglob, iterdir, os.walk, os.listdir or os.scandir on
-the folder or anything under it, the path followed through variables, joins, option defaults and
-the script's own functions; a JavaScript or TypeScript one that names the folder and .jsonl and
-reads a folder; a shell one with find, ls, rg or grep -r on it. A script that takes its files from
-transcript_records is not, nor one that lists a single session's own folder, nor an edit that
-writes neither a listing line nor the folder's name.
-
-WHY IT ONLY TELLS. Of 293 past scripts naming the folder, this rule met 235, and 11 of those were
-no count: copies of an installed library, a test fixture, a search for one refusal. A refusal would
-have stopped them for nothing.
-
-WHAT IT CANNOT SEE. A script handed the folder on its command line and never naming it, one that
-gets its list from another script, a path no line of the script spells out, `python3 -c`, and any
-other language. A script that does not parse goes ahead and is said to be unread.
-"""
-
 import sys
 
 sys.dont_write_bytecode = True
@@ -37,6 +14,8 @@ NAMED = re.compile(r"\.claude\W{1,12}projects\b")
 READER = "transcript_records"
 UNKNOWN = "\0"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-")
+UNKNOWN_BEFORE_ANY_STAR = re.compile(r"[^*?\[]*" + UNKNOWN)
+PROJECT_AND_SESSION = 2
 WALKS = {"walk", "listdir", "scandir", "fwalk"}
 GLOBS = {"glob", "iglob", "rglob", "iterdir"}
 SAME_PATH = {"expanduser", "str", "Path", "realpath", "abspath", "escape", "expandvars", "fspath", "normpath",
@@ -51,8 +30,13 @@ RUNNERS = [(re.compile(r"(?:^|[\s/;&|(])python3?(?:\.\d+)?(?=\s|$)"), PYTHON),
            (re.compile(r"(?:^|[\s/;&|(])(?:node|tsx|bun|deno)(?=\s|$)"), SCRIPT),
            (re.compile(r"(?:^|[\s/;&|(])(?:bash|sh|zsh)(?=\s|$)"), SHELL)]
 WRITTEN_TO = re.compile(r">>?\s*['\"]?([^\s'\"<>|;&]+)")
+WRITTEN_BY_TEE = re.compile(r"(?:^|[\s;&|(])tee((?:\s+[^\s<>|;&]+)+)")
+NEXT_COMMAND = re.compile(r"&&|\|\||;")
 
-SCRIPT_COMMENT = re.compile(r"/\*.*?\*/|(?m:(?:^|(?<=\s))//[^\n]*)", re.S)
+SCRIPT_TEXT = r"""(?P<text>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"""
+SCRIPT_COMMENT = re.compile(SCRIPT_TEXT + r"|/\*.*?\*/|(?m:(?:^|(?<=\s))//[^\n]*)", re.S)
+SCRIPT_JOINS = re.compile(r"\b(?:join|resolve)\((?:[^()]|\(\))*$")
+SCRIPT_NEXT_PART = re.compile(r"""\s*([,+])\s*(?:(['"`])([^'"`\n]*)\2|[\w.$\[\]]+)""")
 SCRIPT_FOLDER = re.compile(r"""\.claude(?:/|['"`]\s*,\s*['"`])projects(?=['"`/])""")
 SCRIPT_LISTS = re.compile(r"\b(?:readdir|readdirSync|opendir|opendirSync|glob|globSync|scandir)\s*\(|\bnew\s+(?:Bun\.)?Glob\b")
 SHELL_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#[^\n]*")
@@ -61,7 +45,7 @@ SHELL_LISTS = re.compile(r"\b(?:find|ls|rg|grep\s+-[a-zA-Z]*[rR][a-zA-Z]*)\s[^\n
 
 
 class Unread(Exception):
-    """The script could not be read as its language, and the message says why."""
+    pass
 
 
 def dotted(node):
@@ -79,9 +63,13 @@ def called(call):
     return call.func.id if isinstance(call.func, ast.Name) else ""
 
 
-class PathReader:
-    """The paths a Python script can spell for each name, and the calls that list one of them."""
+def on_itself(call):
+    if isinstance(call.func, ast.Attribute):
+        return isinstance(call.func.value, ast.Name) and call.func.value.id in ("self", "cls")
+    return isinstance(call.func, ast.Name)
 
+
+class PathReader:
     def __init__(self, tree):
         self.nodes = list(ast.walk(tree))
         self.texts_of, self.being_read = {}, set()
@@ -151,7 +139,6 @@ class PathReader:
         return out
 
     def text(self, node):
-        """Every text the expression can be, with UNKNOWN for a part this cannot spell."""
         if isinstance(node, ast.Constant):
             return {node.value} if isinstance(node.value, str) else {UNKNOWN}
         if isinstance(node, ast.JoinedStr):
@@ -204,9 +191,8 @@ class PathReader:
         return {UNKNOWN}
 
     def listed(self, call):
-        """Every path the call can list, or none for a call that lists nothing."""
         name = called(call)
-        if name in self.functions:
+        if name in self.functions and on_itself(call):
             return set()
         if name in WALKS:
             return self.text(call.args[0]) if call.args else set()
@@ -230,8 +216,11 @@ class PathReader:
 
 
 def one_session(below):
-    """The path below the folder names a session, in full or by something the script was given."""
-    return UNKNOWN in below or SESSION_ID.search(below) is not None
+    if SESSION_ID.search(below):
+        return True
+    parts = [part for part in below.split("/") if part]
+    could_be_one = parts if "**" in parts else parts[:PROJECT_AND_SESSION] + parts[-1:]
+    return any(UNKNOWN_BEFORE_ANY_STAR.match(part) for part in could_be_one)
 
 
 def takes_from_reader(tree):
@@ -254,16 +243,34 @@ def python_lines(text):
 
 
 def without(comment, text):
-    return comment.sub(lambda found: "\n" * found.group(0).count("\n"), text)
+    def kept(found):
+        return found.groupdict().get("text") or "\n" * found.group(0).count("\n")
+
+    return comment.sub(kept, text)
 
 
 def line_at(text, place):
     return text.count("\n", 0, place) + 1
 
 
+def script_below(code, folder):
+    rest = re.compile(r"[^'\"`\n]*").match(code, folder.end())
+    below = re.sub(r"\$\{[^}]*\}", UNKNOWN, rest.group(0))
+    joins = SCRIPT_JOINS.search(code, max(0, folder.start() - 200), folder.start()) is not None
+    place = rest.end() + 1
+    while True:
+        part = SCRIPT_NEXT_PART.match(code, place)
+        if part is None or (part.group(1) == "," and not joins):
+            return below
+        below += ("/" if part.group(1) == "," else "") + (UNKNOWN if part.group(2) is None else part.group(3))
+        place = part.end()
+
+
 def script_lines(text):
     code = without(SCRIPT_COMMENT, text)
-    if READER in code or ".jsonl" not in code or not SCRIPT_FOLDER.search(code):
+    if READER in code or ".jsonl" not in code:
+        return []
+    if all(one_session(script_below(code, folder)) for folder in SCRIPT_FOLDER.finditer(code)):
         return []
     return [line_at(code, found.start()) for found in SCRIPT_LISTS.finditer(code)][:1]
 
@@ -273,15 +280,19 @@ def shell_lines(text):
     if READER in code:
         return []
     names = "".join(r"|\$\{?%s\b" % name for name in SHELL_VARIABLE.findall(code))
-    folder = re.compile(r"\.claude/projects(?=[\s\"'/}]|$)" + names)
-    return [line_at(code, found.start()) for found in SHELL_LISTS.finditer(code) if folder.search(found.group(0))]
+    folder = re.compile(r"(?:\.claude/projects(?=[\s\"'/}]|$)%s)([^\s|;&)]*)" % names)
+
+    def below(found):
+        return re.sub(r"\$(?:\{[^}]*\}|\w+)", UNKNOWN, re.sub(r"^\}|[\"']", "", found.group(1)))
+
+    return [line_at(code, found.start()) for found in SHELL_LISTS.finditer(code)
+            if any(not one_session(below(named)) for named in folder.finditer(found.group(0)))]
 
 
 LINES_OF = {PYTHON: python_lines, SCRIPT: script_lines, SHELL: shell_lines}
 
 
 def edited_file(tool, given):
-    """(what to call the script, its language, its text, the texts this call wrote), or None."""
     path = given.get("file_path")
     language = BY_ENDING.get(os.path.splitext(path)[1].lower()) if isinstance(path, str) else None
     if language is None:
@@ -306,9 +317,18 @@ def shell_words():
     return module
 
 
+def script_written_by(line):
+    written = [found.group(1) for found in WRITTEN_TO.finditer(line)]
+    for found in WRITTEN_BY_TEE.finditer(line):
+        written += [word.strip("'\"") for word in found.group(1).split()]
+    for path in written:
+        language = BY_ENDING.get(os.path.splitext(path)[1].lower())
+        if language is not None:
+            return path, language
+    return None
+
+
 def fed_scripts(command):
-    """The scripts a command holds in its heredocs, each as edited_file gives one. A heredoc is a
-    script when it is written to a script's file or handed to an interpreter."""
     words = shell_words()
     bodies, spans = [], []
     try:
@@ -316,11 +336,10 @@ def fed_scripts(command):
     except words.Unreadable as e:
         raise Unread(str(e) or "the shell reader could not follow it")
     for (_quoted, before, body), (opener, _start, _end) in zip(bodies, spans):
-        line = before + command[opener:].split("\n", 1)[0]
-        to = WRITTEN_TO.search(line)
-        language = BY_ENDING.get(os.path.splitext(to.group(1))[1].lower()) if to else None
-        if language is not None:
-            yield to.group(1), language, body, [body]
+        line = NEXT_COMMAND.split(before)[-1] + NEXT_COMMAND.split(command[opener:].split("\n", 1)[0])[0]
+        written = script_written_by(line)
+        if written is not None:
+            yield written + (body, [body])
             continue
         for runner, runs in RUNNERS:
             if runner.search(line):
