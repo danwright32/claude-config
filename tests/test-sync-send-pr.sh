@@ -759,7 +759,9 @@ edit B b23q 'sent while a run on the other Mac is first in line'
 run B sync SYNC_SEND_ROUTE=pr >/dev/null
 n23q="$(awk -F '\t' 'NR == 1 { print $1 }' "$RB/.sync-pr")"
 other take; waiter ask
-run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 >/dev/null
+o23h="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0)"
+check "#5935: while the holder's lease runs, the wait names the holder and when its lease lapses" \
+  "line_has \"\$o23h\" '#9 from the other Mac on other-mac holds' 'lease lapses at' ' ET'" "$o23h"
 o23l="$(run B sync SYNC_SEND_ROUTE=pr SYNC_PR_ASK_EVERY=0 HOOK_TESTS_RUNNING=1 SYNC_TURN_NOW=$(( $(date +%s) + 700 )))"
 check "#5935: once the holder's lease has lapsed, the wait names the run that goes next, never the holder that stopped" \
   "line_has \"\$o23l\" 'goes next to #5 on other-mac' && ! grep -q '#9\|lease lapses' <<< \"\$o23l\"" "$o23l"

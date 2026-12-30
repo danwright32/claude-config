@@ -15904,8 +15904,8 @@ read, giving it back only if it still names the holder's own. It is read and wri
   A sync pull request that is closed, conflicts with main, or no longer needs its turn gives its
   place up at the sync's next run.
   The sync looks every ten minutes, so its place lasts 20 minutes, the most any place lasts, and a
-  free turn can stand up to ten minutes until its next look. Each of these is a setting, not a
-  measurement. A place that cannot be written counts as a failed read of the turn.
+  free turn can stand up to ten minutes until its next look. Each of these is a setting,
+  not a measurement. A place that cannot be written counts as a failed read of the turn.
 - A Mac whose scripts are from before the line reads only the lease, which has not changed. No two
   merges hold the turn at once, but that Mac takes a free turn without looking at the line, and
   the other cannot see it waiting, so until both have updated, the turn goes to whichever looks

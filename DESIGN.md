@@ -6451,9 +6451,9 @@ MacBook, while #5907 had been waiting on the personal one for over half an hour.
 - **The lease alone decides who merges.** The line only says who may ask for it, so a wrong or
   missing place costs time and never lets two runs merge at once. That is also why the scripts from
   before the line keep working beside these.
-- **The cost.** Measured over 50 minutes of waiting at the default pace, on a renewing holder: 104
-  git calls before (54 `ls-remote`, 50 `fetch`) and 129 after, the 25 more being pushes that renew
-  the place. That is 2.1 calls a minute before and 2.6 after. The calls to GitHub's API did not
+- **The cost.** Measured on 2026-12-29 over 50 minutes of waiting at the default pace, on a renewing
+  holder: 104 git calls before (54 `ls-remote`, 50 `fetch`) and 129 after, the 25 more being pushes
+  that renew the place. That is 2.1 calls a minute before and 2.6 after. The calls to GitHub's API did not
   change.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
