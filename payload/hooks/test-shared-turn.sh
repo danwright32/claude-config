@@ -296,6 +296,34 @@ mac a 'st_take 1000 "#1" 600 3600' >/dev/null
 mac b 'st_take 1001 "#2" 600 3600' >/dev/null
 mac b 'st_place_leave'; check_eq "Q3: a run that kept its place in a file gives it up from another process" "0 0" "$? $(places)"
 
+places_of(){ git -C "$REMOTE" for-each-ref --format='%(refname:lstrip=3)' refs/merge-turn/line 2>/dev/null | cut -d_ -f3 | tr '\n' ' '; }
+fail_moves='eval "real_move() $(declare -f st__move | tail -n +2)"; left=$FAILS; st__move(){ [ "$left" -le 0 ] || { left=$((left - 1)); ST_ERR="GitHub did not answer"; return 2; }; real_move "$@"; }'
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st_take 1001 "#2" 600 3600' >/dev/null
+check_eq "Q3: (fixture) a place stands for pull request 2" "2 " "$(places_of)"
+FAILS=1 mac b "$fail_moves"'; st_place_leave && exit 5; st_take 1200 "sync from mac b #3" 600 3600'
+check_eq "Q3: (#6032) a place an earlier pull request could not give up is never renewed for the next one in the same run" "1 3 " "$? $(places_of)"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st_take 1001 "#2" 600 3600' >/dev/null
+out="$(FAILS=9 mac b "$fail_moves"'; st_take 1200 "#3" 600 3600; echo "rc=$? $ST_ERR"')"
+check_has "Q3: (#6032) one that still cannot be given up is a failure to write" "rc=2" "$out"
+check_has "Q3: (#6032) naming the pull request it was for" "the place in line of #2" "$out"
+check_eq "Q3: (#6032) and is not taken for the new one" "2 " "$(places_of)"
+mac b 'st_take 1210 "#3" 600 3600'; check_eq "Q3: (#6032) the next run gives it up and joins with its own" "1 3 " "$? $(places_of)"
+
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'ST_LINE_TTL=300; st_take 1000 "#2" 600 3600; first="$ST_PLACE"
+  for t in 1119 1130 1260 1390; do st_place_renew "$t" "#2" || exit 6; [ "$t" != 1119 ] || [ "$ST_PLACE_AT" = 1000 ] || exit 7; done
+  [ "$ST_PLACE" = "$first" ] && [ "$ST_PLACE_AT" = 1390 ]'
+check_eq "Q3: (#6032) a place is renewed with no look at the turn, each time one is due and never before" "0" "$?"
+mac b 'st_place_renew 5000 "#2" && [ -n "$ST_PLACE" ]'; check_eq "Q3: (#6032) a run with no place in hand renews none" "1" "$?"
+mac b 'eval "real_move() $(declare -f st__move | tail -n +2)"; st_read 1400 0; p="$ST_PLACE"; st__move(){ real_move "$@"; return 2; }; st_place_renew 1520 "#2"; r1=$?
+  st__move(){ real_move "$@"; }; st_place_renew 1530 "#2"; echo "$r1 $? $([ "$ST_PLACE" = "$p" ] && echo kept)"' > "$WORK/renew-out"
+check_eq "Q3: (#6032) a renewal that landed though the run was told it failed costs it no place" "2 0 kept" "$(cat "$WORK/renew-out")"
+
 echo "Q4. two takers racing with a line standing never both hold the turn"
 both=0; wrong=0
 for i in 1 2 3 4 5 6; do

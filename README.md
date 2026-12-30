@@ -10879,8 +10879,8 @@ what one reading holds beside the tests (three quarters of a reading, 45,000 byt
 are large too, and more when they are small), a file whole in one part where it fits. Each part
 is judged as a push of its own, in its own process, 16 at once in waves
 (`REQUIRE_TESTS_PARTS_AT_ONCE` can lower that, never raise it): its first reading holds that part
-beside the first of the tests, and its further readings hold it beside the rest of them, up to the
-same 40 for each part, the parts of one wave sharing the 16 at once. The
+beside the first of the tests (which come first is below, #5817), and its further readings hold it
+beside the rest of them, up to the same 40 for each part, the parts of one wave sharing the 16 at once. The
 judge of a part is told which part it holds and to judge only the changes shown in it. The push
 passes only when every part passed, and that pass is written to the record of passed pushes like
 any other, with `code read in N parts` in the ledger. A part the judge calls untested refuses the
@@ -10923,6 +10923,31 @@ parts of 30,000 bytes, on 86,184 bytes of code and 69,206 of tests: 4 parts, 12 
 seconds both times it was run, against 13 and 15 seconds for the three readings the gate made
 before; it sent 586 KB where it sent 172 KB and cost $0.45 and $0.69 where it cost $0.14 and
 $0.20.
+
+When the tests do not all fit one reading, each part of the code is first shown the changed tests
+that name it, then the rest in path order (#5817); code read whole counts as one part.
+`hooks/lib/tests-in-order.py` decides, from the diffs the gate already holds. A test names a part
+when its diff, its own path included, holds as a whole word the name of a file changed in the part,
+with its ending or without, or the name of a function the part changes. In a part that continues a
+file, a change ahead of the first function belongs to the last one the repeated lines at its top
+show. A file name that is one plain word (`run`, `index`, `commands`) counts only with its ending,
+or where the test file itself is named after it (`run.test.js` for `run.js`, or for a file named
+`run` with no ending). A function name that is one plain word (`main`) never counts. Two diffs of one test file, committed and not yet committed, move
+together in their own order. Tests pushed earlier on the branch are put in order
+the same way, each run of tests under a heading that says which push carried it. The order never
+decides a verdict: every test change is still read beside a part before that part is refused as
+untested, and where the ordering fails or hands back less than it was given, the tests are read in
+path order, which the gate's record and a refusal both say, with why. Tests that fit one reading are
+sent as before, and nothing is started to order them. Measured on 2026-12-30 on 75 pushes this
+Mac's record held from 2026-12-07 to 2026-12-29, each rebuilt as a push of its whole branch and run
+through both gates with a stand in judge: 194 parts had their tests cut, and 170 of those held a
+change whose test is known without asking the order (from the commit that made it, or from a suite
+named after the file). For 135 of the 170 the first reading lacked such a test in path order, and
+for 118 in the new order, so about one second reading in eight goes away and most stay: in 162
+parts the tests that name the part are themselves more than the first reading has room for, 4.8
+times as much at the median. On the largest of those pushes (470,402 bytes of tests in 24 files)
+the ordering took 25 to 31 ms a part, 22 of them Python starting (medians of seven runs). 25 of the
+194 parts continue a file; reading the functions in those moved no first reading in these pushes.
 
 A Python file whose only change REMOVES comment lines or blank lines needs no test, and since
 #5703 the gate takes it out of the push before anything is judged, whether or not the push carries
@@ -11078,7 +11103,8 @@ all seven 747 at load averages of 30 to 97, and 90 and 466 at load averages of 1
 the Mac's load more than the gate: the seven make about 170 gate runs between them, and one run of a
 small tested push took 1.62 seconds on main's gate and 1.65 on this one (means of six runs each,
 measured 2026-12-24 at a load average near 30). The cases of #5703 itself are in
-`test-require-tests-before-push-code.sh`. The helpers that check a reading was not shown
+`test-require-tests-before-push-code.sh`, and those of the order the tests are shown in (#5817) in
+`test-require-tests-push-order.sh`, on the same harness. The helpers that check a reading was not shown
 something (`unshown` in the harness, `in_no_call` in the merged suite) search every reading's log:
 parts are read at once, so the first log is whichever part wrote first. The split left the first
 suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
@@ -11302,7 +11328,9 @@ The test judge counts the tests a branch pushed earlier, not only those in the p
 2026-11-03 a work branch pushed its failing database tests first and its migration and code in two
 later pushes, and the gate refused both as untested. Now every test file the branch changed since
 it left the default branch (their merge base), and this push does not carry, is listed to the judge
-under its own heading with its diff after the push's own tests, and counts as a test for the push.
+under its own heading and counts as a test for the push. Its diff comes after the push's own tests
+when they all fit one reading; when they do not, the tests that name the code come first, whichever
+push carried them (#5817).
 The changes judged are still only the push's, so the judge still has to find a test that would fail
 if each were reverted. The zero test refusal, made without a model, now needs no test in the push
 and none earlier on the branch. When the merge base cannot be worked out (no default branch known,
@@ -11366,12 +11394,13 @@ test at all, refused with no judge asked), `pass` and `block` (the judge's verdi
 change beside a change called untested, could not read every part of the code, whether for the
 cap on parts, its own split failing or a part's reading failing or timing out, or could not have
 a comment push with no test read). In front of the gate's own detail the line says what the gate
-read less of: `no note on the commit subjects (why)` when the judge read the subjects with no
+read less of: `tests shown in path order (why)` when the ordering of the tests failed (#5817), then
+`no note on the commit subjects (why)` when the judge read the subjects with no
 note (#3901), then `range started at the head of <base>` for a stacked range (#3444), then
 `range started after <commit>, passed on an earlier push of this branch` (#4555). The detail is
-cut at 400 characters, and these go in front so the cut takes from the gate's own detail first,
-the no note words first of all: behind them a stacked start with a very long branch name loses
-its end before they do. They say where the range started, never that it was judged, since an
+cut at 400 characters, and these go in front so the cut takes from the gate's own detail first:
+behind the first two a stacked start with a very long branch name loses
+its end before they do. The last two say where the range started, never that it was judged, since an
 override, a fail open or an empty push records the same words and judged nothing, and
 `pc_base_judged` reads the outcome and the tree columns, never this text. One kind of line is
 written the other way round since #5703: a refusal for running out of time keeps its why first,
@@ -16000,13 +16029,18 @@ read, giving it back only if it still names the holder's own. It is read and wri
   that lets go has no place, so it cannot take the turn again ahead of a run already waiting. Only
   the run at the front of its own Mac's line asks, so with pull requests waiting on both Macs the
   Macs take turns. A waiting helper renews its place every two minutes
-  (`MWR_SHARED_LINE_RENEW_SECONDS`) and loses it after five without a renewal
+  (`MWR_SHARED_LINE_RENEW_SECONDS`), paused for GitHub's rate limit or not (claude-config#6032), and
+  loses it after five without a renewal
   (`MWR_SHARED_LINE_TTL_SECONDS`), judged as a lapsed lease is; the next run to look removes it.
+  A place is for one pull request: a run that finds one left behind for another gives it up and
+  joins the line with its own, and until it has given it up it takes no turn.
   A sync pull request that is closed, conflicts with main, or no longer needs its turn gives its
   place up at the sync's next run.
   The sync looks every ten minutes, so its place lasts 20 minutes, the most any place lasts, and a
   free turn can stand up to ten minutes until its next look. Each of these is a setting,
-  not a measurement. A place that cannot be written counts as a failed read of the turn.
+  not a measurement. A place that cannot be written at a look counts as a failed try to read or
+  write the turn. One the helper cannot renew between looks, as in a rate limit pause, is said once
+  and tried again a minute later, and counts toward no stop.
 - A Mac whose scripts are from before the line reads only the lease, which has not changed. No two
   merges hold the turn at once, but that Mac takes a free turn without looking at the line, and
   the other cannot see it waiting, so until both have updated, the turn goes to whichever looks
@@ -16015,17 +16049,23 @@ read, giving it back only if it still names the holder's own. It is read and wri
   the shared line, back at once (claude-config#5948): passed over after its hour, its place found
   gone, waiting for the branch it is stacked on, or merged. It checks for that at every look and
   every renewal, the one just before the merge included.
-- The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) while it works, and
-  once more just before the merge; a renewal that finds the lease taken over merges nothing and
-  waits for the turn again. It gives the lease back when it exits, merged or stopped.
+- The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) in every wait, the
+  suites it runs on this Mac for what the checks left untested included. Once a minute has passed it
+  also renews before each merge gate, and before it downloads the list of those suites, clones the
+  branch, picks them and deals them (claude-config#6032). It renews
+  once more just before the merge. A renewal that finds the lease gone merges nothing and
+  waits for the turn again, saying whether another holder has it and how long the run had gone
+  without renewing. Suites running then are stopped at once, count as no pass, and run again once
+  the turn is held. No separate process renews the lease, so a helper stuck in one step still loses
+  the turn when the lease ends. It gives the lease back when it exits, merged or stopped.
 - A lease stops counting once its holder stops renewing it: each Mac judges that on its own clock,
   from when it first saw the lease unchanged, after the lease's time (`MWR_SHARED_TURN_TTL_SECONDS`,
   ten minutes, for the helper). So a Mac that sleeps holding the turn holds the other up for at
   most that long, and the two Macs' clocks never need to agree. A holder renewing for longer than
   an hour (`MWR_TURN_HOLD_SECONDS`) is passed over, as on one Mac.
 - A lease that cannot be read or written is never read as free: the helper tries again at its next
-  look, and three failures in a row (`MWR_SHARED_TURN_TRIES`) stop it, saying why, with nothing
-  merged. Every git call is stopped after 30 seconds (`SHARED_TURN_GIT_SECONDS`, a setting and
+  look, or a minute later where it was renewing a lease it holds, and three failures in a row
+  (`MWR_SHARED_TURN_TRIES`) stop it, saying why, with nothing merged. Every git call is stopped after 30 seconds (`SHARED_TURN_GIT_SECONDS`, a setting and
   not a measurement).
 - Where the switch is off or missing nothing changes and no lease is read. The switch is read once
   a run, at the run's turn, for every pull request (phase 3 read it only for a draft). A read of it
