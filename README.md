@@ -14018,7 +14018,8 @@ files here name a posting method and word no alert (the drafts gate's two files,
 `nudge.py`). No exemption is recorded for them, so an edit to one is logged like any other.
 
 **Not covered**: a commit is judged from the working tree, not from what is staged, since a print
-command reads files. A commit whose folder cannot be told (a variable, a substitution) is recorded
+command reads files. It is judged as the tree stands before the command runs, so what the same
+command changes first (`python3 gen.py && git commit -am x`) is not seen. A commit whose folder cannot be told (a variable, a substitution) is recorded
 as `folder-untold` and not judged. A commit spelled with quotes inside the word leaves no record,
 and neither does one whose program is named only as the line runs (`$X commit`,
 `"${G[@]}" commit`, `$SUDO git commit`).

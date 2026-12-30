@@ -261,7 +261,6 @@ agent_allowed "#4597 an echo of a force push behind repeat" 'repeat 3 echo "neve
 agent_allowed "#4597 an echo of a force push behind coproc" 'coproc echo "never git push --force"'
 agent_allowed "#4597 a plain push whose option's value is a {, in a group" '{ git push -o { origin feature; }'
 
-# ---------------------------------------------------------------------------------------------
 echo "a program's name made as the line runs is judged by the command's other words (claude-config#5269)"
 agent_refused "#5269 push --force behind a variable set on the line" 'X=git; $X push --force origin main'
 says "#5269 the refusal says to write git out" "write git out"
