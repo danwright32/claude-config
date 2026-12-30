@@ -310,10 +310,10 @@ const judgeCall = async ($: EngineInterface, tool: string, id: string, path: str
   }
 }
 
-const gitIn = async ($: EngineInterface, d: Deadline, root: string, args: string[], okCodes: number[] = [0], cut?: string[]) => {
+const gitIn = async ($: EngineInterface, d: Deadline, root: string, args: string[], okCodes: number[] = [0]) => {
   const r = await runIn($, d, ['git', '-C', root, ...args])
   if (!okCodes.includes(r.exitCode)) throw new Error(`git ${args[0]} failed: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
-  if (r.isStdoutTruncated) cut?.push(`git ${args[0]}`)
+  if (r.isStdoutTruncated) throw new Error(`git ${args[0]} printed more than the ${KEPT_READ_BYTES} bytes a read gives back`)
   return r.stdout
 }
 
@@ -359,8 +359,7 @@ const lookKept = async ($: EngineInterface, root: string, rev: string, repo: str
   }
 }
 
-const keepReading = async ($: EngineInterface, root: string, reading: Reading, cut: string[]) => {
-  if (cut.length) throw new Error(`the growth reading could not be kept: ${cut.join(' and ')} printed more than the ${KEPT_READ_BYTES} bytes a read gives back, so the reading is of part of it`)
+const keepReading = async ($: EngineInterface, root: string, reading: Reading) => {
   const d: Deadline = { at: (await $.clock.now()) + APPEND_MS }
   const { dir } = await folderOf($, 'the growth reading has nowhere to be kept')
   if ((await gitIn($, d, root, ['rev-parse', '--is-shallow-repository'])).trim() !== 'false') return
@@ -374,19 +373,18 @@ const keepReading = async ($: EngineInterface, root: string, reading: Reading, c
 const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): Promise<Reading | { unread: string }> => {
   try {
     const own: Deadline = { at: (await $.clock.now()) + GROWTH_READ_MS }
-    const cut: string[] = []
     const [log, tree] = await Promise.all([
-      gitIn($, own, root, ['log', head, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s'], [0], cut),
-      gitIn($, own, root, ['ls-tree', '-r', '--name-only', head], [0], cut),
+      gitIn($, own, root, ['log', head, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']),
+      gitIn($, own, root, ['ls-tree', '-r', '--name-only', head]),
     ])
     const growth = parseNumstat(log)
     const bar = barFor(repo)
     const cands = sizeCandidates(growth, bar)
-    const sizes = cands.length ? parseLineCounts(await gitIn($, own, root, ['grep', '-c', '', head, '--', ...cands], [0, 1], cut), head) : {}
+    const sizes = cands.length ? parseLineCounts(await gitIn($, own, root, ['grep', '-c', '', head, '--', ...cands], [0, 1]), head) : {}
     const reading: Reading = { key, repo, rev, rule: RULE_VERSION, at: await $.clock.now(), sha: head, ranked: rank(growth, sizes, bar), tracked: tree.split('\n').filter(Boolean) }
     holdReading(reading)
     growthFailures.delete(repo)
-    $.clock.after(0, () => void keepReading($, root, reading, cut).catch(err => failed($, root, err, 'unkept')))
+    $.clock.after(0, () => void keepReading($, root, reading).catch(err => failed($, root, err, 'unkept')))
     return reading
   } catch (err) {
     const unread = err instanceof Late ? `not read within ${GROWTH_READ_MS / 1000} seconds` : msg(err)

@@ -22292,8 +22292,9 @@ not finish inside the edit's deadline and no earlier reading stands in, the edit
 growth was unread and why the kept reading could not be used; where it does finish, the edit is
 judged by it and the kept one is not named.
 One over the 4,194,304 bytes a read gives back is not written, and the error kept says
-its size. Neither is one made from a git print cut at that size: it judges its own session as
-before and is kept for no other. Issues are read
+its size. A git print cut at that size is a read that failed (#6053): no reading is made from
+part of a history or a list of files, and the edit's record and its hold say growth could not be
+read and name the print. Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it
