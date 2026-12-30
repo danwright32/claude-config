@@ -265,6 +265,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     registerFails?: boolean
     stateFails?: boolean
     stateUnread?: string[]
+    stateUnkept?: string[]
     stateLate?: { key: string; nth: number; until: Promise<void> }
     stateWritten?: { key: string; change: (value: unknown) => unknown }
     stateRefused?: string[]
@@ -350,7 +351,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     (ctl.tools === null ? { deny: 'the tools could not be listed' } : { value: (ctl.tools ?? ['Bash', 'Read', 'AskUserQuestion', 'Artifact']).map(name => ({ name, description: '', mcp: name.startsWith('mcp__') })) }) as never,
   )
   on('state.set', async ($, e, next) => {
-    if (ctl.stateFails) return { deny: 'the state could not be kept' } as never
+    if (ctl.stateFails || ctl.stateUnkept?.includes(e.key)) return { deny: 'the state could not be kept' } as never
     const versioned = (e as { ifVersion?: number }).ifVersion
     if (versioned !== undefined && ctl.stateRefused?.includes(e.key)) return { value: { isSet: false, version: versioned } } as never
     const raced = ctl.stateRaced
@@ -638,10 +639,9 @@ export const engine = (store: Record<string, unknown> = {}, state: Record<string
  * A checkout as the tests keep it. `gitdir` is set for a linked worktree, whose `.git` is a file. `commits` holds when each commit on its branch was made.
  * `rebasing` is the branch a rebase in progress is rebasing, on a checkout whose HEAD holds a commit: mod-kit answers that branch, with `issues` as its issues.
  * `reftable` is a checkout whose refs are kept in tables: its HEAD file holds a fixed stand-in whatever `head` says the checkout is on.
- * `onMain` says every commit on its branch is on the remote's default branch too, and `noOriginHead` that git keeps no name for that branch.
  * `made` is when git made a linked worktree, in milliseconds, MADE where a test gives none: one made again at the same path has another.
  */
-export type Tree = { main: string; head: string; gitdir?: string; made?: number; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string; reftable?: true; onMain?: true; noOriginHead?: true }
+export type Tree = { main: string; head: string; gitdir?: string; made?: number; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string; reftable?: true; onMain?: true; noOriginHead?: true; fromMain?: string[]; mergesOfMain?: string[] }
 
 /** When git made a linked worktree a test gives no time for. */
 export const MADE = 1_797_000_000_000
@@ -744,6 +744,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     statusFailsIn?: string[]
     worktreesFail?: boolean
     revListOutOfTime?: boolean
+    changedAt?: Record<string, number>
     mergesLand?: boolean
     goneOnMerge?: string[]
     prsHere?: Record<string, string>
@@ -807,6 +808,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   on('fs.stat', ($, e) => {
     if (tctl.statFails?.includes(e.path)) return { deny: `EACCES: permission denied, stat '${e.path}'` } as never
     for (const t of Object.values(trees)) if (t.gitdir !== undefined && e.path === `${t.gitdir}/commondir`) return { value: { kind: 'file', size: 6, mtimeMs: t.made ?? MADE, isLink: false } } as never
+    const changed = tctl.changedAt?.[e.path]
+    if (changed !== undefined) return { value: { kind: 'file', size: 6, mtimeMs: changed, isLink: false } } as never
     return { deny: `ENOENT: no such file or directory, stat '${e.path}'` } as never
   })
   on('fs.read', ($, e) => {
@@ -1021,11 +1024,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const since = Date.parse((argv.find(a => a.startsWith('--since=')) ?? '').slice('--since='.length))
         const on = beside.find(([, o]) => o.head.trim() === `ref: ${ref}`)
         if (on === undefined || Number.isNaN(since)) return answer({ exitCode: 128, stdout: '', stderr: `fatal: bad revision '${ref}'` })
-        if (argv.includes('^refs/remotes/origin/HEAD')) {
-          if (on[1].noOriginHead) return answer({ exitCode: 128, stdout: '', stderr: "fatal: bad revision '^refs/remotes/origin/HEAD'" })
-          if (on[1].onMain) return answer(ok(''))
-        }
-        return answer(ok((on[1].commits ?? []).some(at => Date.parse(at) >= since) ? '1111111111111111111111111111111111111111\n' : ''))
+        const { commits = [], fromMain = [], mergesOfMain = [], onMain, noOriginHead } = on[1]
+        const apart = argv.includes('^refs/remotes/origin/HEAD')
+        if (apart && noOriginHead) return answer({ exitCode: 128, stdout: '', stderr: "fatal: bad revision '^refs/remotes/origin/HEAD'" })
+        const held = [...(apart && onMain ? [] : commits), ...(apart ? [] : fromMain), ...(argv.includes('--no-merges') ? [] : mergesOfMain)]
+        return answer(ok(held.some(at => Date.parse(at) >= since) ? '1111111111111111111111111111111111111111\n' : ''))
       }
       if (argv.includes('for-each-ref')) {
         const listed = tctl.aheadOf?.[t.main] ?? []
@@ -1051,6 +1054,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const first = tctl.reflogFirst?.[branch]
         if (typeof first === 'string') return answer({ exitCode: 128, stdout: '', stderr: first })
         if (first === null) return answer(ok(''))
+        if (argv.includes('--format=%gd %gs')) {
+          const on = beside.find(([, o]) => o.head.trim() === `ref: refs/heads/${branch}`)?.[1]
+          const moves = [...(on?.commits ?? []).map(at => [at, 'commit: work']), ...(on?.fromMain ?? []).map(at => [at, 'merge origin/main: Fast-forward'])] as [string, string][]
+          return answer(ok([...moves.map(([at, did]) => `${branch}@{${Math.floor(Date.parse(at) / 1000)}} ${did}\n`), `${branch}@{${Math.floor(T0 / 1000)}} branch: Created from main\n`].join('')))
+        }
         const entry = (at: number) => `${branch}@{${Math.floor(at / 1000)}}\n`
         return answer(ok(first === undefined ? entry(tip) : first < tip ? `${entry(tip)}${entry(first)}` : entry(first)))
       }

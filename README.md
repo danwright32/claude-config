@@ -22770,8 +22770,8 @@ checkout's, or the branch an agent built the patch on); any other failure to ask
 time. A question that has come due also holds the turn's end, once per question in a chain of turn
 ends, where the start said somebody is at the prompt and scope modes says neither asleep nor away.
 The hold hands the session the question to ask under a `bigger-is-better-owed:<id>` source, in the
-mod's own words: keep the patch or start the deeper fix; stop at what was built or build the bigger
-version too. Since #4403 these questions are built from parts like the result questions below, out
+mod's own words: keep the patch or start the deeper fix; stop there or build the bigger version
+too. Since #4403 these questions are built from parts like the result questions below, out
 of the job's own record, and asked only with the session's recommendation. The on return question
 says how far the release got, as git and GitHub show it: merged, committed but not merged, or
 started (#5792). Where nothing was built it offers both versions again, and where the guard could

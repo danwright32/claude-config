@@ -151,6 +151,60 @@ test('#5841: a question Dan typed at, and one he was shown whose job now holds n
   expect(beside).toContain('"question": "t3"')
 })
 
+test('#5841: a job whose branch only took in a default branch that moved after the release is no row of the batch', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  untouched(w, 3)
+  w.trees[`${APP}/.claude/worktrees/quiet-3`] = onBranch('quiet-3', [], { fromMain: [new Date(T0 + 1000).toISOString()] })
+  const made = await batch($, { bigger: [], why: WHY })
+  expect(JSON.stringify(callIn(made))).not.toContain('report 3')
+  expect(said(made)).toContain('t3 is not in this batch')
+})
+
+test('#5841: with more than five jobs left out of the batch, the session is handed the question of every one', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 9)
+  const left = [2, 3, 4, 5, 6, 7, 8, 9]
+  for (const k of left) untouched(w, k)
+  const beside = said(await batch($, { bigger: [], why: WHY }))
+  expect(left.filter(k => !beside.includes(`"question": "t${k}"`))).toEqual([])
+  expect(left.filter(k => !beside.includes(`No version of making report ${k} faster was built: build which?`))).toEqual([])
+  expect(beside).not.toContain('handed over once')
+})
+
+test('#5792: a turn end and a batch call each ask GitHub about at most eight jobs, the rest read as not known, and the next one asks about those', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 20)
+  const commits = [new Date(T0).toISOString()]
+  for (let k = 2; k <= 20; k++) await claimedOn(w, k, { commits })
+  const asks = () => w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list').length
+  const unknown = async (id: string) => {
+    expect((await batch($, { bigger: [], why: WHY }, id)).deny).toBeUndefined()
+    return Object.entries(w.store).filter(([key, held]) => key.startsWith('owed:t') && JSON.stringify(held).includes('The guard could not tell whether it was merged.')).length
+  }
+  let before = asks()
+  await end($, w)
+  expect(asks() - before).toBe(8)
+  before = asks()
+  expect(await unknown('b1')).toBe(3)
+  expect(asks() - before).toBe(8)
+  before = asks()
+  expect(await unknown('b2')).toBe(0)
+  expect(asks() - before).toBe(3)
+})
+
+test('#5792: a batch asked after GitHub\'s answers have aged is asked as it was worded, and asks GitHub nothing more', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  const commits = [new Date(T0).toISOString()]
+  for (const k of [2, 3]) {
+    await claimedOn(w, k, { commits })
+    w.tctl.lists[`agent-${k}`] = [{ number: 30 + k, mergedAt: new Date(T0).toISOString() }]
+  }
+  const call = callIn(await batch($, { bigger: [], why: WHY }))
+  await w.clock.advance(60 * 60 * 1000)
+  const asks = w.counts.gh.length
+  w.ctl.answer = 'None of these: leave each as it stands (Recommended)'
+  expect((await ask($, call)).deny).toBeUndefined()
+  expect(w.counts.gh.length).toBe(asks)
+})
+
 test('words Dan typed, no answer, the dialog closing by itself and a row ticked beside None record nothing, and every row is still owed', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 3)
   const call = callIn(await batch($, { bigger: [], why: WHY }))

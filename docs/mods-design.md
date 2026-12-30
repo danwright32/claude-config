@@ -14022,24 +14022,31 @@ parts holds for these.
   the release, or on the job's own branch where none was. Until #5792 any work at all was worded
   as built. Now it answers one of six:
   - **merged:** GitHub lists a pull request of the branch merged since the release
-    (`branchMerged` in `hooks/merged.ts`). It is asked only where git found work or could not
-    read the branch, which is what a merged and deleted branch looks like.
-  - **committed:** a commit on the branch since the release
-    (`git rev-list -n 1 --since=<the release's time> <branch>`), at least one of which is not on
-    the remote's default branch, and no merged pull request.
-  - **started:** a checkout of the branch with a changed file and no commit, or a branch an agent
-    claimed with nothing on it yet.
-  - **merge-unknown:** work was found, and GitHub did not answer, or git could not compare the
-    branch with the remote's default branch, or every commit is already on that branch with no
-    pull request to say how.
+    (`branchMerged` in `hooks/merged.ts`), and the branch holds no work later than the last of
+    them. It is asked only where git found work or could not read the branch, which is what a
+    merged and deleted branch looks like.
+  - **committed:** a commit of the branch's own since the release, or since its last merge: one
+    that is no merge commit and is not on the remote's default branch
+    (`git rev-list -n 1 --no-merges --since=<the time> ^refs/remotes/origin/HEAD <branch>`).
+  - **started:** no such commit, and a checkout of the branch with a changed file, or a branch an
+    agent claimed with nothing on it yet. After a merge, only a file changed later than it counts.
+  - **merge-unknown:** there may be work, and GitHub was not asked or did not answer, or git could
+    not compare the branch with the remote's default branch, or a changed file has no time to set
+    beside a merge, or every commit is already on the default branch with no pull request to say
+    how, and the branch's reflog shows commits made on it or cannot be read.
   - **unknown:** git does not answer or the branch is gone, and no merged pull request is found.
-  - **nothing.**
+  - **nothing:** also a branch that only took in a default branch that moved after the release.
 
   With several branches the job is said to be as far as the least far of those that hold work, so
-  merged means each of them is. GitHub's answer is kept two minutes for a branch, and a failure
-  two minutes for the repository, so one outage costs one wait and not one for each question. A
-  failure leaves a `released-merge-unread` line in `events.jsonl`, and the question itself says it
-  could not tell. Until Dan is first shown the question it is measured again each time it is
+  merged means each of them is. Where one cannot be read and another holds work, it is
+  merge-unknown. GitHub's answer is kept two minutes for a branch, and a failure two minutes for
+  the repository, so one outage costs one wait and not one for each question. A failure leaves a
+  `released-merge-unread` line in `events.jsonl`, and the question itself says it could not tell.
+  An answer that could not be kept is used all the same and leaves a `released-merge-unkept` line.
+  One turn end, session start or batch call asks GitHub at most eight times (`MERGE_ASKS`). Past
+  that a branch is read from its last answer, however old, and is merge-unknown where it has none.
+  Asking Dan a batch checks its words again without asking GitHub.
+  Until Dan is first shown the question it is measured again each time it is
   about to be held for, noted, asked, recommended on or listed, and worded again where its
   words changed, at a new wording number and without its recommendation; a recommendation sent
   for the older words is refused with the question as it now stands.
@@ -14215,7 +14222,8 @@ asked in another session is left out of the batch, and each row holds this sessi
 dialog is open ("One dialog on a question or an offer at a time", below).
 
 Since #5841 a job nothing was built for is no row of it. Every other due question of a release
-waiting there is handed back beside the batch, or beside its refusal, to be asked by itself: one
+waiting there is handed back beside the batch, or beside its refusal, to be asked by itself, each
+with its own call however many there are: one
 whose job had nothing built, one whose offer held no bigger version, and one Dan typed at that has
 no reply yet. The question put to Dan says nothing of them, the session's answer names them, and
 one `owed-not-batched` line in `events.jsonl` holds their ids. How far a job got is measured as the

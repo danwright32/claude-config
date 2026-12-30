@@ -832,6 +832,78 @@ test('#5792: GitHub is asked once for a job while its question is worded, recomm
   expect(asks()).toBe(2)
 })
 
+const LATER = [iso(T0 + HOUR)]
+const NOTHING_BUILT = 'No version of making the report page faster was built: build which?'
+for (const [how, moved] of [['fast forwarded to it', { fromMain: LATER }], ['with it merged in', { fromMain: LATER, mergesOfMain: LATER }]] as const)
+  test(`#5792: commits that came from a default branch that moved after the release are no work of the job: ${how}, a changed file reads as started and a clean checkout as nothing built`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await released($, on, TWO, [], { ...moved, status: ' M src/report.ts' })
+    expect((await worded($, w)).text).toContain(wentAhead('What you asked for is started but not committed.'))
+    w.trees[APP] = onBranch(JOB_BRANCH, [12], moved)
+    expect((await worded($, w, 'asked')).text[0]).toBe(NOTHING_BUILT)
+    w.trees[APP] = onBranch(JOB_BRANCH, [12], { ...moved, commits: BUILT })
+    expect((await worded($, w)).text).toContain(wentAhead('What you asked for is committed but not merged.'))
+  })
+
+test('#5792: where commits stand on the default branch and git does not say where they were made, or GitHub does not answer, the job is never said to have nothing built', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO, [], { fromMain: LATER })
+  for (const reflog of [null, 'fatal: unable to read the reflog']) {
+    w.tctl.reflogFirst = { [JOB_BRANCH]: reflog }
+    expect((await worded($, w)).text).toContain('The guard could not tell whether it was merged.')
+  }
+  w.tctl.reflogFirst = {}
+  await w.clock.advance(HOUR)
+  w.tctl.lists[JOB_BRANCH] = 'HTTP 502'
+  expect((await worded($, w)).text).toContain('The guard could not tell whether it was merged.')
+})
+
+test('#5792: a branch that cannot be read never hides work found on another: the question says the guard could not tell whether it was merged', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO)
+  await claimedBy(w, 'agent-a')
+  delete w.trees[`${APP}/.claude/worktrees/agent-a`]
+  expect((await worded($, w)).text).toContain(COULD_NOT_TELL)
+  await claimedBy(w, 'agent-b', { commits: BUILT })
+  const now = (await worded($, w)).text
+  expect(now).toContain('The guard could not tell whether it was merged.')
+  expect(now).not.toContain(COULD_NOT_TELL)
+})
+
+test('#5792: a merged pull request with work on the branch since is not said to be merged: a later commit reads as committed, a file changed later as started, and one changed before the merge or a merge of the default branch as merged', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO, [...BUILT, iso(T0 + 2 * HOUR)])
+  w.tctl.lists[JOB_BRANCH] = MERGED_PR
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is committed but not merged.'))
+  const file = `${APP}/src/report.ts`
+  w.trees[APP] = onBranch(JOB_BRANCH, [12], { commits: BUILT, status: ' M src/report.ts' })
+  for (const [at, says] of [
+    [T0 + 2 * HOUR, wentAhead('What you asked for is started but not committed.')],
+    [T0, wentAhead('What you asked for is merged.')],
+    [undefined, 'The guard could not tell whether it was merged.'],
+  ] as const) {
+    w.tctl.changedAt = at === undefined ? {} : { [file]: at }
+    expect((await worded($, w)).text).toContain(says)
+  }
+  const since = [iso(T0 + 2 * HOUR)]
+  w.trees[APP] = onBranch(JOB_BRANCH, [12], { commits: BUILT, fromMain: since, mergesOfMain: since })
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is merged.'))
+})
+
+test('#5792: GitHub\'s answer is used where it could not be kept for the next question, and that failure is never logged as GitHub not answering', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO, BUILT)
+  w.tctl.lists[JOB_BRANCH] = MERGED_PR
+  w.ctl.stateUnkept = ['owedMerges']
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is merged.'))
+  expect(lines(w, 'released-merge-unread')).toEqual([])
+  expect(lines(w, 'released-merge-unkept')[0]).toMatchObject({ main: APP, branch: JOB_BRANCH })
+})
+
+test('the release tool says the question asks about the bigger version, and never that the job was built', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on, JOB_BRANCH, [12])
+  w.tctl.asleep = true
+  await offer($, TWO, 'o1')
+  const told = said(await tool($, RELEASE, { offer: 'o1', path: FILE }))
+  expect(told).toContain('as question t1, whether to go on to a bigger version.')
+  expect(told).not.toContain('was built')
+})
+
 // ---- The list at a session start ----
 
 /** A later session in the same checkout and the same store, and what its start logged. */

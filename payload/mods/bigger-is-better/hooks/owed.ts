@@ -616,8 +616,6 @@ export const RECOMMEND_TOOL = `mcp__${MOD}__recommend`
 export const BATCH_TOOL = `mcp__${MOD}__batch`
 
 const BIGGER_OF = 'The bigger version of '
-// A question the batch holds: a released one, due, built from parts with exactly the two answers
-// that build the bigger version or keep what was built, and no typed words waiting on a reply.
 const batchRowOf = (o: Owed): Omit<BatchRow, 'reached'> | undefined => {
   const p = o.parts
   if (o.kind !== 'released' || o.answer !== undefined || o.due === undefined || p === undefined) return undefined
@@ -654,14 +652,13 @@ export const askSaid = (o: Owed): string => {
   return want === undefined ? `Ask him now with AskUserQuestion and exactly this input: ${callFor(o)}` : recommendFirst(o, want)
 }
 
-// Each question with the call that asks it, the call on a line of its own, or what it needs first.
-const callsFor = (list: readonly Owed[], nowMs: number): string =>
+const callsFor = (list: readonly Owed[], nowMs: number, most = LISTED_MAX): string =>
   [
-    ...list.slice(0, LISTED_MAX).map((o, i) => {
+    ...list.slice(0, most).map((o, i) => {
       const want = wants(o)
       return `${i + 1}. ${named(o, nowMs)}:\n${!hasWords(o) ? UNWORDED : want === undefined ? JSON.stringify(askInput(o.id, pickerOf(o))) : recommendFirst(o, want)}`
     }),
-    ...(list.length > LISTED_MAX ? [`And ${list.length - LISTED_MAX} more, handed over once these are answered.`] : []),
+    ...(list.length > most ? [`And ${list.length - most} more, handed over once these are answered.`] : []),
   ].join('\n')
 // What stands under a listed question the guard could not put into words, which it has said in a line of its own.
 const UNWORDED = 'It could not be put into words, so it is not asked now. It is asked once it can be.'
@@ -1060,12 +1057,34 @@ export async function releaseAbsence($: EngineInterface): Promise<{ absent: Excl
 
 const gitAt = ($: EngineInterface, main: string, ...args: string[]) => ran($, ['git', '--no-optional-locks', '-C', main, ...args], { timeoutMs: GIT_MS })
 
-async function workOn($: EngineInterface, main: string, ref: string, at: string): Promise<'committed' | 'started' | 'nothing' | 'unknown'> {
-  const since = await gitAt($, main, 'rev-list', '-n', '1', `--since=${at}`, ref, '--')
-  if (since.exitCode !== 0) return 'unknown'
-  if (since.stdout.trim() !== '') return 'committed'
+type Work = 'committed' | 'started' | 'on-default' | 'unplaced' | 'nothing' | 'gone' | 'unknown'
+
+async function changedSince($: EngineInterface, root: string, paths: readonly string[], fromMs: number): Promise<'started' | 'unplaced' | 'nothing'> {
+  let isUndated = false
+  for (const path of paths) {
+    try {
+      if ((await $.fs.stat(`${root}/${path}`)).mtimeMs >= fromMs) return 'started'
+    } catch {
+      isUndated = true
+    }
+  }
+  return isUndated ? 'unplaced' : 'nothing'
+}
+
+async function workOn($: EngineInterface, main: string, ref: string, at: string, changedFromMs?: number): Promise<Work> {
+  const newest = ['rev-list', '-n', '1', '--no-merges', `--since=${at}`]
+  const commitSince = (revisions: readonly string[]) => ran($, ['git', '--no-optional-locks', '-C', main, ...newest, ...revisions, '--'], { timeoutMs: GIT_MS })
+  const any = await commitSince([ref])
+  if (any.exitCode !== 0) return (await gitAt($, main, 'show-ref', '--verify', '--quiet', ref)).exitCode === 1 ? 'gone' : 'unknown'
+  const hasCommits = any.stdout.trim() !== ''
+  if (hasCommits) {
+    const own = await commitSince(['^refs/remotes/origin/HEAD', ref])
+    if (own.exitCode !== 0) return 'unplaced'
+    if (own.stdout.trim() !== '') return 'committed'
+  }
   const trees = await gitAt($, main, 'worktree', 'list', '--porcelain')
   if (trees.exitCode !== 0) return 'unknown'
+  let isUndated = false
   for (const tree of trees.stdout.split('\n\n')) {
     const said = tree.split('\n')
     if (!said.includes(`branch ${ref}`)) continue
@@ -1073,55 +1092,90 @@ async function workOn($: EngineInterface, main: string, ref: string, at: string)
     if (root === undefined) return 'unknown'
     const status = await statusRun($, root, GIT_MS, (argv, init) => ran($, argv, init))
     if (status.exitCode !== 0) return 'unknown'
-    if (statusFiles(status.stdout).length > 0) return 'started'
+    const paths = statusFiles(status.stdout).map(f => f.path)
+    if (!paths.length) continue
+    const changed = changedFromMs === undefined ? 'started' : await changedSince($, root, paths, changedFromMs)
+    if (changed === 'started') return 'started'
+    if (changed === 'unplaced') isUndated = true
   }
-  return 'nothing'
+  if (isUndated) return 'unplaced'
+  return hasCommits ? 'on-default' : 'nothing'
+}
+
+async function mayHaveCommittedOn($: EngineInterface, main: string, ref: string, at: string): Promise<boolean> {
+  const log = await gitAt($, main, 'reflog', 'show', '--date=unix', '--format=%gd %gs', ref)
+  if (log.exitCode !== 0 || log.stdout.trim() === '') return true
+  const from = Math.floor(Date.parse(at) / 1000)
+  return log.stdout.split('\n').some(line => {
+    const made = /@\{(\d+)\} (?:commit(?! \(merge\))|cherry-pick|revert|am)\b/.exec(line)
+    return made !== null && Number(made[1]) >= from
+  })
 }
 
 const MERGE_KEPT_MS = 2 * 60 * 1000
+const MERGE_ASKS = 8
+type MergeAsks = { left: number }
+const mergeAsks = (): MergeAsks => ({ left: MERGE_ASKS })
 const mergesRef = { plugin: 'bigger-is-better', key: 'owedMerges' } as const
 
-async function mergedSince($: EngineInterface, main: string, branch: string, at: string): Promise<boolean | undefined> {
+async function lastMerge($: EngineInterface, main: string, branch: string, at: string, asks: MergeAsks): Promise<number | 'none' | 'unread'> {
   const now = await $.clock.now()
-  const kept = Object.fromEntries(Object.entries((await $.state.get(mergesRef)).value ?? {}).filter(([, x]) => now - x.at < MERGE_KEPT_MS))
+  const kept = (await $.state.get(mergesRef)).value ?? {}
   const mine = JSON.stringify([main, branch, at])
-  const held = kept[mine] ?? kept[main]
-  if (held !== undefined) return held.merged ?? undefined
+  const fresh = [kept[mine], kept[main]].find(x => x !== undefined && now - x.at < MERGE_KEPT_MS)
+  if (fresh !== undefined) return fresh.merged
+  if (asks.left <= 0) return kept[mine]?.merged ?? 'unread'
+  asks.left -= 1
+  let merged: number | 'none' | 'unread'
   try {
-    const merged = (await branchMerged($, main, branch, Date.parse(at))).length > 0
-    await $.state.set(mergesRef, { ...kept, [mine]: { at: now, merged } })
-    return merged
+    merged = (await branchMerged($, main, branch, Date.parse(at))).at(-1)?.at ?? 'none'
   } catch (err) {
+    merged = 'unread'
     await event($, 'released-merge-unread', { main, branch, error: clip(msg(err)) })
-    await $.state.set(mergesRef, { ...kept, [main]: { at: now, merged: null } })
-    return undefined
   }
+  try {
+    await $.state.set(mergesRef, { ...kept, [merged === 'unread' ? main : mine]: { at: now, merged } })
+  } catch (err) {
+    await event($, 'released-merge-unkept', { main, branch, error: clip(msg(err)) })
+  }
+  return merged
 }
 
-async function reachedOn($: EngineInterface, main: string, branch: string, at: string): Promise<Built> {
+async function sinceMerge($: EngineInterface, main: string, ref: string, mergedMs: number): Promise<Built> {
+  const from = (Math.floor(mergedMs / 1000) + 1) * 1000
+  const later = await workOn($, main, ref, new Date(from).toISOString(), from)
+  if (later === 'committed' || later === 'started') return later
+  return later === 'unplaced' || later === 'unknown' ? 'merge-unknown' : 'merged'
+}
+
+async function reachedOn($: EngineInterface, main: string, branch: string, at: string, asks: MergeAsks): Promise<Built> {
   const ref = `refs/heads/${branch}`
   const work = await workOn($, main, ref, at)
   if (work === 'nothing') return 'nothing'
-  const merged = await mergedSince($, main, branch, at)
-  if (merged === true) return 'merged'
-  if (work === 'unknown') return 'unknown'
-  if (merged === undefined) return 'merge-unknown'
-  if (work === 'started') return 'started'
-  const apart = await gitAt($, main, 'rev-list', '-n', '1', `--since=${at}`, '^refs/remotes/origin/HEAD', ref, '--')
-  return apart.exitCode === 0 && apart.stdout.trim() !== '' ? 'committed' : 'merge-unknown'
+  const merged = await lastMerge($, main, branch, at, asks)
+  if (typeof merged === 'number') return sinceMerge($, main, ref, merged)
+  if (work === 'unknown' || work === 'gone') return 'unknown'
+  if (merged === 'unread' || work === 'unplaced') return 'merge-unknown'
+  if (work === 'on-default') return (await mayHaveCommittedOn($, main, ref, at)) ? 'merge-unknown' : 'nothing'
+  return work
 }
 
-const LEAST_FIRST = ['unknown', 'merge-unknown', 'started', 'committed', 'merged'] as const
+const LEAST_FIRST = ['merge-unknown', 'started', 'committed', 'merged'] as const
 
-async function builtUnder($: EngineInterface, o: Owed): Promise<Built> {
-  const read = await step($, `read whether anything was built for ${clip(o.shown)}`, 'its question says the guard could not tell', async (): Promise<Built> => {
-    const handed = o.offer === undefined ? [] : (await handedReleased($, o.offer)).handed
-    const places: { main: string; branch: string | null }[] = handed.length > 0 ? handed : [o]
-    const reached = new Set<Built>()
-    for (const { main, branch } of places) reached.add(branch === null ? 'unknown' : await reachedOn($, main, branch, o.at))
-    return LEAST_FIRST.find(r => reached.has(r)) ?? (handed.length > 0 ? 'started' : 'nothing')
-  })
-  return 'said' in read ? 'unknown' : read.value
+async function builtUnder($: EngineInterface, o: Owed, asks: MergeAsks = mergeAsks()): Promise<Built> {
+  const reading = <T>(read: () => Promise<T>) => step($, `read whether anything was built for ${clip(o.shown)}`, 'its question says the guard could not tell', read)
+  const listed = await reading(async () => (o.offer === undefined ? [] : (await handedReleased($, o.offer)).handed))
+  if ('said' in listed) return 'unknown'
+  const handed = listed.value
+  const places: { main: string; branch: string | null }[] = handed.length > 0 ? handed : [o]
+  const reached = new Set<Built>()
+  for (const { main, branch } of places) {
+    const read = branch === null ? undefined : await reading(() => reachedOn($, main, branch, o.at, asks))
+    reached.add(read === undefined || 'said' in read ? 'unknown' : read.value)
+  }
+  const least = LEAST_FIRST.find(r => reached.has(r))
+  if (reached.has('unknown')) return least === undefined ? 'unknown' : 'merge-unknown'
+  return least ?? (handed.length > 0 ? 'started' : 'nothing')
 }
 
 // What a release's question takes from its offer, where the store still holds one that reads.
@@ -1143,9 +1197,9 @@ const saidBy = (stored: Stored): OfferSaid => {
 }
 
 // The words the record of a job asks in as things stand now, and what a list calls it.
-async function wordsNow($: EngineInterface, o: Owed): Promise<{ called: string; parts: Parts }> {
+async function wordsNow($: EngineInterface, o: Owed, asks?: MergeAsks): Promise<{ called: string; parts: Parts }> {
   if (o.kind === 'urgent') return { called: urgentCalled(o), parts: urgentParts(o) }
-  const built = await builtUnder($, o)
+  const built = await builtUnder($, o, asks)
   const offer = await offerSaid($, o.offer)
   return { called: releasedCalled(o, built), parts: releasedParts(o, { built, ...(offer !== undefined ? { offer } : {}) }) }
 }
@@ -1173,9 +1227,9 @@ const toWord = (o: Owed): boolean =>
 // The question of a job's record put into words in place, under the same id, in one write over the
 // version it was read at, and read back. `wrote` says whether this call changed its words. Every
 // other question is answered as it is. Throws where it cannot be worded or the store does not keep it.
-async function ownWorded($: EngineInterface, o: Owed): Promise<{ owed: Owed; wrote: boolean }> {
+async function ownWorded($: EngineInterface, o: Owed, asks?: MergeAsks): Promise<{ owed: Owed; wrote: boolean }> {
   if (!toWord(o)) return { owed: o, wrote: false }
-  const now = await wordsNow($, o)
+  const now = await wordsNow($, o, asks)
   const next = await changedOwed($, o.id, was => (toWord(was) ? wordedAs(was, now.called, now.parts) : undefined))
   const back = (await owedAt($, o.id)).owed
   if (next === undefined) return { owed: back ?? o, wrote: false }
@@ -1187,8 +1241,8 @@ async function ownWorded($: EngineInterface, o: Owed): Promise<{ owed: Owed; wro
 
 // ownWorded where a failure is said and the question handed back as it was, in no words to ask it
 // in where it had none. Never throws.
-async function wordedOr($: EngineInterface, o: Owed): Promise<Owed> {
-  const s = await step($, `word the question on ${o.id} from its record`, 'it is not asked until it can be', () => ownWorded($, o))
+async function wordedOr($: EngineInterface, o: Owed, asks?: MergeAsks): Promise<Owed> {
+  const s = await step($, `word the question on ${o.id} from its record`, 'it is not asked until it can be', () => ownWorded($, o, asks))
   return 'said' in s ? o : s.value.owed
 }
 
@@ -1509,9 +1563,9 @@ const stateIn = (kept: unknown): BiggerIsBetterOwed => {
 }
 
 // One due question handed to the morning report, once. Never throws.
-async function noted($: EngineInterface, held: Owed): Promise<void> {
+async function noted($: EngineInterface, held: Owed, asks: MergeAsks): Promise<void> {
   if (held.noted !== undefined) return
-  const o = await wordedOr($, held)
+  const o = await wordedOr($, held, asks)
   if (!hasWords(o)) return
   await step($, `note the question on ${o.id} for the morning report`, 'it is asked at a later turn end or session start instead', async () => {
     const { text, options } = recordedText(o)
@@ -1560,12 +1614,13 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
     const waiting = fresh.filter(o => o.due === undefined && o.remoteless === undefined)
     const remoteless = fresh.filter(o => o.due === undefined && o.remoteless !== undefined)
     let said = false
+    const asks = mergeAsks()
     if ((await scopeSays($, 'isAsleep')) === true) {
-      for (const o of due) await noted($, o)
+      for (const o of due) await noted($, o, asks)
     } else if ((await headlessOf($)) === false && (await scopeSays($, 'isAway')) !== true) {
       const repo = base(here ?? '')
       const listed: Owed[] = []
-      for (const [i, o] of due.entries()) listed.push(o.kind === 'released' && i < LISTED_MAX ? await wordedOr($, o) : o)
+      for (const [i, o] of due.entries()) listed.push(o.kind === 'released' && i < LISTED_MAX ? await wordedOr($, o, asks) : o)
       if (listed.length) await $.ui.log(`${GUARD_SAID} has ${many(listed.length, 'question')} waiting on you in ${repo}: ${some(listed.map(o => named(o, now)))}. The session asks at the end of its first turn.`)
       if (waiting.length)
         await $.ui.log(
@@ -1629,8 +1684,9 @@ async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promi
   let held = before
   let block: string | undefined
   if (due.length) {
+    const asks = mergeAsks()
     if (await asleep()) {
-      for (const o of due) await noted($, o)
+      for (const o of due) await noted($, o, asks)
     } else if ((await headlessOf($)) === false && (await scopeSays($, 'isAway')) !== true) {
       // One that cannot be put into words is not held for: its failure was said, and it is tried again at the next turn end.
       // Neither is one Dan is being asked in another session, whose dialog here would be refused:
@@ -1643,7 +1699,7 @@ async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promi
           elsewhere.push(o.id)
           continue
         }
-        const w = await wordedOr($, o)
+        const w = await wordedOr($, o, asks)
         if (hasWords(w)) hold.push(w)
       }
       if (elsewhere.length) await event($, 'owed-not-held', { owed: elsewhere, why: 'asked-elsewhere' })
@@ -1661,7 +1717,6 @@ async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promi
     }
   }
   await $.state.set(owedRef, { held, sought: soughtAt })
-  // GitHub is asked off the turn end's own path, one question after another.
   if (seek.length)
     $.clock.after(0, () => {
       void (async () => {
@@ -1894,7 +1949,7 @@ async function takeRelease($: EngineInterface, input: Record<string, unknown>, c
     `the release stands in the guard's store and is missing from ${DECISIONS}`,
   )
   return {
-    result: `Released for ${subject.shown} ${ABSENT_NOW[absent].replace('you are', 'Dan is')}: build the version Dan asked for (${bare(asked)}) and nothing of the bigger one. This is no pick of his: offer ${offer} still waits, and the guard asks him on his return, as question ${id}, whether to keep what was built.`,
+    result: `Released for ${subject.shown} ${ABSENT_NOW[absent].replace('you are', 'Dan is')}: build the version Dan asked for (${bare(asked)}) and nothing of the bigger one. This is no pick of his: offer ${offer} still waits, and the guard asks him on his return, as question ${id}, whether to go on to a bigger version.`,
   }
 }
 
@@ -2116,7 +2171,8 @@ async function readied($: EngineInterface, e: Record<string, unknown>, id: strin
     const here = await mainAt($, await $.session.cwd())
     const open = (await allOwed($)).owed.filter(o => o.answer === undefined && (o.session === session || o.main === here))
     const listed: Owed[] = []
-    for (const o of open.slice(0, LISTED_MAX)) listed.push(await wordedOr($, o))
+    const asks = mergeAsks()
+    for (const o of open.slice(0, LISTED_MAX)) listed.push(await wordedOr($, o, asks))
     const how = 'What waits here, each asked by calling AskUserQuestion with exactly the input on the line under it'
     const waits = open.length
       ? `${how}${listed.some(o => wants(o) !== undefined) ? `. ${OR_RECOMMEND}` : ':'}\n${callsFor([...listed, ...open.slice(LISTED_MAX)], await $.clock.now())}`
@@ -2426,9 +2482,10 @@ async function batchable($: EngineInterface): Promise<{ found: { owed: Owed; row
   const found: { owed: Owed; row: BatchRow }[] = []
   const alone: Owed[] = []
   const elsewhere: { id: string; asking: Asking }[] = []
-  const waiting = (await allOwed($)).owed.filter(o => o.answer === undefined && o.kind === 'released' && (o.session === session || o.main === here))
+  const asks = mergeAsks()
+  const waiting =(await allOwed($)).owed.filter(o => o.answer === undefined && o.kind === 'released' && (o.session === session || o.main === here))
   for (const o of waiting.sort((a, b) => a.at.localeCompare(b.at))) {
-    const worded = await wordedOr($, await passDue($, o))
+    const worded = await wordedOr($, await passDue($, o), asks)
     if (worded.due === undefined || worded.answer !== undefined) continue
     if (worded.asking !== undefined && (await askedElsewhere($, worded, own, now, 'it is asked here like one nobody is asking'))) {
       elsewhere.push({ id: worded.id, asking: worded.asking })
@@ -2436,7 +2493,7 @@ async function batchable($: EngineInterface): Promise<{ found: { owed: Owed; row
     }
     const row = batchRowOf(worded)
     if (row !== undefined && found.length === BATCH_MAX) continue
-    const built = row === undefined ? 'nothing' : await builtUnder($, worded)
+    const built = row === undefined ? 'nothing' : await builtUnder($, worded, asks)
     if (row === undefined || built === 'nothing') alone.push(worded)
     else found.push({ owed: worded, row: { ...row, reached: built === 'merge-unknown' ? 'unknown' : built } })
   }
@@ -2446,7 +2503,7 @@ async function batchable($: EngineInterface): Promise<{ found: { owed: Owed; row
 const besideBatch = (alone: readonly Owed[], nowMs: number): string => {
   if (!alone.length) return ''
   const one = alone.length === 1
-  return `\n${listOf(alone.map(o => o.id))} ${one ? 'is' : 'are'} not in this batch, and Dan is still owed an answer on ${one ? 'it' : 'each'}. Ask him ${one ? 'it by itself' : 'each by itself, one at a time'}: call AskUserQuestion with exactly the input on the line under it and nothing beside it.${alone.some(o => wants(o) !== undefined) ? ` ${OR_RECOMMEND}` : ''}\n${callsFor(alone, nowMs)}`
+  return `\n${listOf(alone.map(o => o.id))} ${one ? 'is' : 'are'} not in this batch, and Dan is still owed an answer on ${one ? 'it' : 'each'}. Ask him ${one ? 'it by itself' : 'each by itself, one at a time'}: call AskUserQuestion with exactly the input on the line under it and nothing beside it.${alone.some(o => wants(o) !== undefined) ? ` ${OR_RECOMMEND}` : ''}\n${callsFor(alone, nowMs, alone.length)}`
 }
 
 // What the session is told of the questions left out of a batch: where Dan is being asked each.
@@ -2800,7 +2857,7 @@ async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: 
     const changed: string[] = []
     for (const row of b.rows) {
       const held = (await owedAt($, row.id)).owed
-      const now = held === undefined || held.answer !== undefined ? undefined : await wordedOr($, held)
+      const now = held === undefined || held.answer !== undefined ? undefined : await wordedOr($, held, { left: 0 })
       if (now?.parts?.wording !== row.wording || batchRowOf(now) === undefined) changed.push(row.id)
     }
     return changed
