@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
+if [ "${TEST_PUSH_GIT_INTERRUPTS:-}" != default ]; then
+  export TEST_PUSH_GIT_INTERRUPTS=default
+  exec perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "bash could not be started: $!\n"' bash "$0"
+fi
+unset TEST_PUSH_GIT_INTERRUPTS
+
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -296,6 +302,41 @@ printf 'not an id\n' > "$R/.git/refs/heads/broken"
 got="$(alone "$R" ref refs/heads/broken)"; rc=$?
 unread "a reference whose file is broken" "$rc" "$got"
 
+CASES="$TMPROOT/cases"
+cp -R "$T" "$CASES"
+git -C "$CASES" symbolic-ref HEAD refs/heads/FEAT
+if [ -e "$CASES/.git/refs/heads/FEAT" ]; then
+  same "fixture: plain git resolves HEAD on a branch named in another case" "$HEADC" "$(git -C "$CASES" rev-parse --verify --quiet HEAD)"
+  same "HEAD on a branch named in another case is that branch's commit" "$HEADC" "$(alone "$CASES" ref HEAD)"
+  same "a branch named in full in another case is its commit" "$HEADC" "$(alone "$CASES" ref refs/heads/FEAT)"
+  got="$(alone "$CASES" ref refs/remotes/ORIGIN/main)"; rc=$?
+  unread "a remote's branch named in another case" "$rc" "$got"
+  cp -R "$CASES" "$CASES-broken"
+  printf 'not an id\n' > "$CASES-broken/.git/refs/heads/feat"
+  got="$(alone "$CASES-broken" ref HEAD)"; rc=$?
+  unread "HEAD on a branch named in another case, whose file is broken" "$rc" "$got"
+  printf '%s\n' "$(printf '%s' "$HEADC" | tr '0-9a-f' '1')" > "$CASES-broken/.git/refs/heads/feat"
+  got="$(alone "$CASES-broken" ref HEAD)"; rc=$?
+  unread "HEAD on a branch named in another case, whose commit is not here" "$rc" "$got"
+else
+  echo "UNMEASURED: this disk tells FEAT from feat, so a branch named in another case was not read"
+fi
+git -C "$CASES" pack-refs --all --prune
+same "fixture: no branch file is left once references are packed" "" "$(find "$CASES/.git/refs/heads" -type f)"
+same "fixture: plain git finds no commit for HEAD on a packed branch named in another case" "" "$(git -C "$CASES" rev-parse --verify --quiet HEAD)"
+got="$(alone "$CASES" ref HEAD)"; rc=$?
+same "HEAD on a packed branch named in another case is said as absent, as plain git says" "1:" "$rc:$got"
+same "a packed branch named in full is its commit" "$HEADC" "$(alone "$CASES" ref refs/heads/feat)"
+if git clone -q --ref-format=reftable --branch feat "$T" "$TMPROOT/tables" 2>/dev/null; then
+  same "a repository that keeps references in tables: HEAD" "$HEADC" "$(alone "$TMPROOT/tables" ref HEAD)"
+  git -C "$TMPROOT/tables" symbolic-ref HEAD refs/heads/FEAT
+  same "fixture: plain git finds no commit for HEAD on a branch in a table named in another case" "" "$(git -C "$TMPROOT/tables" rev-parse --verify --quiet HEAD)"
+  got="$(alone "$TMPROOT/tables" ref HEAD)"; rc=$?
+  same "HEAD on a branch in a table named in another case is said as absent, as plain git says" "1:" "$rc:$got"
+else
+  echo "UNMEASURED: this git makes no repository that keeps references in tables, so none was read"
+fi
+
 O="$TMPROOT/odd"
 cp -R "$T" "$O"
 E_ACUTE=$'\303\251'
@@ -323,8 +364,9 @@ WANT_LINES="$(printf '%s\n' '"\"ends\".py\""' 'back\slash.py' "caf$E_ACUTE.py" '
 same "#3955 one name a line: only a name a line cannot carry stays in quotes" "$WANT_LINES" "$LINES"
 NOT_UTF8="$(printf 'plain.py\0bad\377.py\0esc\033.py\0' | pg_lines_from_names)"
 same "a name that is not UTF-8, or holds a control byte, stays in quotes on its line" "plain.py$NL\"bad\\377.py\"$NL\"esc\\033.py\"" "$NOT_UTF8"
-got="$(pg_open "$T" && { pg_name_lines "$PG_DIR" "$PUSHED" "${HEADC%?}0" 2>/dev/null; rc=$?; pg_close "$PG_DIR"; exit "$rc"; })"; rc=$?
-if [ "${HEADC%?}0" = "$HEADC" ]; then ok; else unread "one name a line, from a commit that is not there" "$rc" "$got"; fi
+zeros="$(printf '%s' "$HEADC" | tr '0-9a-f' '0')"
+got="$(pg_open "$T" && { pg_name_lines "$PG_DIR" "$PUSHED" "$zeros" 2>/dev/null; rc=$?; pg_close "$PG_DIR"; exit "$rc"; })"; rc=$?
+unread "one name a line, from a commit that is not there" "$rc" "$got"
 
 pg_open "$T"
 same "options and paths are handed on: only the path asked for" "note.txt" "$(pg_names "$PG_DIR" "$PUSHED" "$HEADC" --diff-filter=A -- . | tr -d '\0')"
@@ -345,7 +387,6 @@ got="$(pg_merge "$PG_DIR" "$PUSHED" HEAD 2>/dev/null)"; rc=$?
 unread "a merge given a name" "$rc" "$got"
 got="$(pg_attributes "$PG_DIR" HEAD merge 2>/dev/null </dev/null)"; rc=$?
 unread "attributes of a name" "$rc" "$got"
-zeros="$(printf '%s' "$HEADC" | tr '0-9a-f' '0')"
 got="$(pg_diff "$PG_DIR" "$zeros" "$HEADC" 2>/dev/null)"; rc=$?
 unread "a comparison with a commit that is not there" "$rc" "$got"
 got="$(pg_diff "$PG_DIR" "$zeros" "$zeros" 2>/dev/null)"; rc=$?
@@ -578,7 +619,19 @@ ready() {
   while [ ! -e "$TMPROOT/ready" ] && [ "$tries" -gt 0 ]; do tries=$((tries - 1)); sleep 0.1; done
   [ -e "$TMPROOT/ready" ]
 }
-mkfifo "$TMPROOT/never" "$TMPROOT/go"
+ended() {
+  local row_named="$1" reader="$2" tries=300
+  while kill -0 "$reader" 2>/dev/null && [ "$tries" -gt 0 ]; do tries=$((tries - 1)); sleep 0.1; done
+  if kill -0 "$reader" 2>/dev/null; then
+    bad "$row_named (still running after 30 seconds, so it was killed)"
+    kill -s KILL -- "-$reader" 2>/dev/null
+    kill -s KILL "$reader" 2>/dev/null
+  else
+    ok
+  fi
+  wait "$reader"
+} 2>/dev/null
+mkfifo "$TMPROOT/never"
 for how in KILL TERM HUP INT; do
   rm -f "$TMPROOT/ready"
   set -m
@@ -587,7 +640,7 @@ for how in KILL TERM HUP INT; do
   set +m
   ready
   kill -s "$how" -- "-$held" 2>/dev/null
-  wait "$held" 2>/dev/null
+  ended "fixture: $how ends a reading" "$held"
   differs "fixture: a reading ended by $how had its folder" "" "$(ls -A "$OPENED")"
   same "R3 the next reading answers after one ended by $how" "$MAIN" "$(alone "$T" main)"
   same "R3 a reading ended by $how leaves no folder once another has run" "" "$(ls -A "$OPENED")"
@@ -609,7 +662,7 @@ for wait_for in 0 0.01 0.02 0.03 0.04 0.05 0.07 0.09 0.12 0.15 0.2 0.3; do
   set +m
   sleep "$wait_for"
   kill -s KILL -- "-$held" 2>/dev/null
-  wait "$held" 2>/dev/null
+  ended "fixture: readings killed after $wait_for seconds end" "$held"
 done
 alone "$T" main >/dev/null
 same "R3 readings killed at any moment leave no folder once another has run" "" "$(ls -A "$OPENED")"
@@ -619,7 +672,7 @@ rm -f "$TMPROOT/ready"
   pg_open "$T"
   printf '%s\n' "$PG_DIR" > "$TMPROOT/live"
   : > "$TMPROOT/ready"
-  IFS= read -r _ < "$TMPROOT/go"
+  while [ ! -e "$TMPROOT/go" ]; do sleep 0.1; done
   pg_diff "$PG_DIR" "$PUSHED" "$HEADC"
   pg_close "$PG_DIR"
 ) > "$TMPROOT/live-said" 2>&1 &
@@ -631,8 +684,8 @@ same "R3 the cleanup leaves the folder a live reading is using" there "$([ -d "$
 same "R3 the cleanup leaves a folder whose reader cannot be asked about" there "$([ -d "$OPENED/push-git.1.aaaaaa" ] && printf there)"
 same "R3 the cleanup leaves a folder that names no reader" there "$([ -d "$OPENED/push-git.notes.aaaaaa" ] && printf there)"
 rmdir "$OPENED/push-git.1.aaaaaa" "$OPENED/push-git.notes.aaaaaa"
-printf 'go\n' > "$TMPROOT/go"
-wait "$held"
+: > "$TMPROOT/go"
+ended "fixture: the live reading ends once it is told to go on" "$held"
 same "R3 the live reading still answers after others have cleaned up" "$(plain "$T" patch)" "$(cat "$TMPROOT/live-said")"
 
 (

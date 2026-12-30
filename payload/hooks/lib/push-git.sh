@@ -215,7 +215,13 @@ pg__reference_id() (
     printf '%s\n' "$id"
     exit 0
   done <<< "$listed" || exit "$PG_UNREAD"
-  exit 1
+  rc=0
+  pg__git "$repository_git" show-ref --verify --quiet "$wanted" || rc=$?
+  case "$rc>$wanted" in
+    '1>'*) exit 1 ;;
+    '0>refs/heads/'*) pg__git "$repository_git" show-ref --verify --hash "$wanted" || exit "$PG_UNREAD" ;;
+    *) pg__said "$wanted is not listed under that name, and could not be read"; exit "$PG_UNREAD" ;;
+  esac
 )
 
 pg_commit() {
