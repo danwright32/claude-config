@@ -22,7 +22,7 @@ MODIFIER = re.compile(r"(?:public|private|protected|readonly|override)\s+(?=[A-Z
 LONE_PARAMETER = re.compile(rf"(?<![\w$.])({NAME})\s*=>")
 STARTS_PARAMETERS = re.compile(rf"\(\s*(?:\)|\.\.\.|[{{\[]|{NAME}\s*[?:,)])")
 ANGLE = re.compile(r"=>|[<>;]")
-LAST_WORD =re.compile(r"[\w$]+$")
+LAST_WORD = re.compile(r"[\w$]+$")
 TAKES_A_BLOCK = {"if", "while", "for", "await", "switch", "with"}
 NO_NAME = ts.EXPRESSION_KEYWORDS | {"async", "default"}
 TYPE_WORDS = {"keyof", "typeof", "readonly", "unique", "infer", "asserts", "is", "extends", "new"}
