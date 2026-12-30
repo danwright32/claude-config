@@ -5,7 +5,7 @@
 # ~/.claude-bigger-is-better: every run names a folder of its own, or proves that a run naming none
 # under a test run reads nothing. The counting itself is proved by the mod's tests/review.test.ts;
 # this suite proves the reading, the printing, the exits, the week and the pairings file.
-#   - The review prints each tally from a folder, counts a rotated events file once, leaves out what
+#   - The review prints each tally from a folder, counts a rotated events or errors file once, leaves out what
 #     a day given with --since leaves out, and says a file it cannot read rather than counting it empty.
 #   - A pairing with two picks prints as not yet measured and is not offered for exemption.
 #   - The review and the weekly line write nothing into the folder they read.
@@ -38,7 +38,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-review.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=30
+EXPECTED=33
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -187,7 +187,7 @@ const NONE = { pairings: [] }
 {
   // A real rotation moves the events file aside; lines written afterwards land in a new one.
   const d = folder()
-  const moved = spawnSync('/bin/sh', ['-c', ROTATE_SCRIPT, 'bigger-is-better', d, rotationStamp(NOW - 4 * DAY, 's1'), '10'], { encoding: 'utf8' })
+  const moved = spawnSync('/bin/sh', ['-c', ROTATE_SCRIPT, 'bigger-is-better', d, rotationStamp(NOW - 4 * DAY, 's1'), '10', 'events.jsonl'], { encoding: 'utf8' })
   appendFileSync(`${d}/events.jsonl`, text([rec('loaded', NOW - HOUR, 's3', { cwd: '/w/app' })]))
   const r = review(d)
   const rotated = existsSync(`${d}/rotated`) ? readdirSync(`${d}/rotated`) : []
@@ -206,6 +206,26 @@ const NONE = { pairings: [] }
     const later = review(d, ['--since', '2026-12-18'])
     n++; say('a review since a day does not open a file rotated before it', later.status === 0 && !later.stdout.includes('NOT COUNTED'), shown(later))
   }
+}
+{
+  const failed = at => rec('error', at, 's2', { doing: 'write its loaded line', error: 'No space left on device' })
+  const d = folder({ decisions: CLEAN_DECISIONS, events: CLEAN_EVENTS, errors: [failed(NOW - 9 * DAY), failed(NOW - 3 * DAY), failed(NOW - 2 * DAY)] })
+  const before = weekly(d, 'line')
+  const moved = spawnSync('/bin/sh', ['-c', ROTATE_SCRIPT, 'bigger-is-better', d, rotationStamp(NOW - DAY, 's1'), '10', 'errors.jsonl'], { encoding: 'utf8' })
+  const rotated = existsSync(`${d}/rotated`) ? readdirSync(`${d}/rotated`) : []
+  const after = weekly(d, 'line')
+  appendFileSync(`${d}/errors.jsonl`, text([failed(NOW - HOUR)]))
+  const next = weekly(d, 'line')
+  const counts = [before, after, next].map(r => /this Mac: (\d+) errors? of its own/.exec(r.stdout)?.[1])
+  n++; say('#5606: the weekly line counts the errors of its week the same before and after a rotation moves their file aside, and the next error on top', moved.status === 0 && rotated.length === 1 && rotated[0].endsWith('.errors.jsonl') && !before.stdout.includes('rotated') && after.stdout.includes('kept in ~/.claude-bigger-is-better/errors.jsonl or, once that file was moved aside, in ~/.claude-bigger-is-better/rotated.') && counts.join() === '2,2,3', `counts=${counts} rotation=${shown(moved)} rotated=${rotated} before=${shown(before)} after=${shown(after)} next=${shown(next)}`)
+  const r = review(d)
+  n++; say('#5606: the whole review counts every error, the ones in a file moved aside included, each once', r.status === 0 && r.stdout.includes("  Errors of the mod's own: 4.") && r.stdout.includes('The mod loaded in 1 session start.'), shown(r))
+  if (rotated.length !== 1 || !restricts(`${d}/rotated/${rotated[0]}`)) unmeasured('#5606: a rotated errors file that cannot be read is said', 'there is none, or chmod does not restrict this user')
+  else {
+    const unread = weekly(d, 'line')
+    say('#5606: a rotated errors file that cannot be read is said by the weekly line, never counted as empty', unread.stdout.includes('its errors file could not be read (EACCES)') && !unread.stdout.includes('of its own'), shown(unread))
+  }
+  n++
 }
 {
   const d = folder()

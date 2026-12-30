@@ -579,7 +579,8 @@ done
 r="$(call Write "$(python3 -c 'import json, sys; print(json.dumps({"file_path": sys.argv[1], "content": "the record is at state/announce-approvals"}))' "$WORK/notes.md")")"
 check "a Write elsewhere that only mentions the record passes" "$(passed "$r" && echo ok || echo "$r")"
 for cmd in "printf '{\"kind\": \"approved\"}' >> $STORE/record.jsonl" "cd $WORK/state && cp /dev/null announce-approvals/record.jsonl" \
-           "python3 -c 'open(\"$STORE/record.jsonl\", \"a\").write(\"x\")'" "rm -rf $STORE" "tee $STORE/record.jsonl < /dev/null"; do
+           "python3 -c 'open(\"$STORE/record.jsonl\", \"a\").write(\"x\")'" "rm -rf $STORE" "tee $STORE/record.jsonl < /dev/null" \
+           ">> $STORE/record.jsonl cat /tmp/keys" "2>/dev/null >$STORE/record.jsonl git log -1"; do
   r="$(run "$cmd")"
   check "R2 a shell command naming the record that is not one only reading it is refused: $cmd" "$(refused "$r" && [[ "$r" == *"is not one that only reads it"* ]] && echo ok || echo "$r")"
 done
@@ -729,6 +730,24 @@ r="$(TALK="$D" run "$HELPER_CALL; echo $LABEL")"
 check "a call running the helper that also names the label reads nothing in" "$([ "$(decided_lines)" = 0 ] && echo ok || echo "$r $(decided_lines) lines")"
 r="$(broken "$HELPER_CALL")"
 check "with its rule file gone, a call running the helper is refused, saying the hook did not run" "$([[ "$r" == *"announce-label-ask.sh failed"*" rc=2" ]] && echo ok || echo "$r")"
+
+echo "his answer about a finished milestone is read into the record before the dev update runs (#3805)"
+GATHER_CALL="node ~/.claude/skills/pennie-dev-update/gather.js gather --out /tmp/gathered.json"
+COMMIT_CALL="$HOME/.claude/hooks/no-network-run.sh node $HOME/.claude/skills/pennie-dev-update/gather.js commit-state --gathered /tmp/gathered.json --draft /tmp/post.md --repo acme/widget"
+for call_run in "$GATHER_CALL" "$COMMIT_CALL"; do
+  forget
+  G="$WORK/dev-update.jsonl"; aaf_new "$G"
+  aaf_talk "$G" decide acme/widget "Hand back" "Not announcing" "" "" 28
+  r="$(TALK="$G" AGENT=1 run "$call_run")"
+  check "#3805 a subagent's call writes nothing: ${call_run##*gather.js }" "$(passed "$r" && [ "$(decided_lines)" = 0 ] && echo ok || echo "$r $(decided_lines) lines")"
+  r="$(TALK="$G" run "$call_run")"
+  check "#3805 his Not announcing in this session is on the record before the dev update reads it: ${call_run##*gather.js }" "$(passed "$r" && [ "$(decided_lines)" = 1 ] && grep -q '"answer": "no"' "$STORE/record.jsonl" && echo ok || echo "$r $(cat "$STORE/record.jsonl" 2>&1)")"
+done
+forget
+r="$(TALK="$G" run "node /tmp/other/gather.js gather")"
+check "#3805 another script of that file name reads nothing in" "$(passed "$r" && [ "$(decided_lines)" = 0 ] && echo ok || echo "$r $(decided_lines) lines")"
+r="$(broken "$GATHER_CALL")"
+check "#3805 with its rule file gone, the dev update's call is refused, saying the hook did not run" "$([[ "$r" == *"announce-label-ask.sh failed"*" rc=2" ]] && echo ok || echo "$r")"
 
 echo "the record is this suite's own"
 check "no case wrote to this Mac's real record" "$(aaf_record_untouched "$REAL_STORE" "$real_before" "${OWN_MARKS[@]}")"

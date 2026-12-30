@@ -3,7 +3,7 @@ import { cutCall, cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { pickerCame } from './request.ts'
 import type { ModKitGoal } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { GoalBoxShown } from '../types/index.d.ts'
-import { DESCRIPTION, MOD, NAME, SCHEMA, TOOL, askCardText, askDoneText, askText, boxText, cardOf, cardedSince, decide, emptiedOf, leftAsIsOf, linkedIn, mergeFactsOf, mergeHolds, openPrSays, openPrsOf, openStepsOf, readInput, waitKey, type Confirmed, type Emptied, type Holds, type LeftAsIs, type Linked, type OpenPr } from './box.ts'
+import { DESCRIPTION, MOD, NAME, SCHEMA, TOOL, askCardText, askDoneText, askText, boxText, cardOf, cardedSince, decide, emptiedOf, leftAsIsOf, linkedIn, mergeFactsOf, mergeHolds, notCountedSays, openPrSays, openPrsOf, openStepsOf, readInput, repoNotFound, unaskedSays, unseenByAll, waitKey, type Confirmed, type Emptied, type Holds, type LeftAsIs, type Linked, type OpenPr } from './box.ts'
 import { WORK_TEST_MS, alreadyShownText, answered, workRead, workTestArgv, type WorkRead } from './request.ts'
 import { REVIEWS_OFF_SUFFIX, REVIEW_STATE_MS, answeredCommand, answersMainReview, askAgainText, askOwedText, canBeTurnWork, metHeldAt, metHeldPast, metStaysHeld, namesRecordFile, notMainReviewText, promptedUnreadText, reviewKept, reviewRead, reviewStateArgv, reviewWait, shownUnreadText, waitingText, type ReviewRead, type ReviewWait } from './review.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
@@ -221,7 +221,6 @@ const linkedNow = async ($: EngineInterface): Promise<Linked[] | { why: string }
 }
 
 const ghLine = (r: GhRun) => r.stderr.trim().split('\n')[0] || `gh exited ${r.exitCode}`
-const notFound = (r: GhRun) => /Could not resolve to a Repository/i.test(r.stderr)
 
 /**
  * The pull requests Dan chose to leave as they are, from scope modes' own record (#4197). Another
@@ -237,32 +236,30 @@ const leftNow = async ($: EngineInterface): Promise<LeftAsIs[]> => {
   }
 }
 
-/**
- * The pull requests this session touched that GitHub says are still open: `holds`, those that hold
- * the box, or why GitHub could not say; and `left`, those Dan chose to leave open on the commit they
- * are on now, which hold the box no longer (#4197).
- */
-const openPrsNow = async ($: EngineInterface): Promise<{ holds: Holds; left: string[] }> => {
+type OpenPrs = { holds: Holds; left: string[]; unseen: string[] }
+
+const openPrsNow = async ($: EngineInterface): Promise<OpenPrs> => {
   const linked = await linkedNow($)
-  if (!Array.isArray(linked)) return { holds: [`the pull requests this session touched could not be read (${linked.why}), so whether one is still open is not known`], left: [] }
+  if (!Array.isArray(linked)) return { holds: [`the pull requests this session touched could not be read (${linked.why}), so whether one is still open is not known`], left: [], unseen: [] }
   const byRepo = new Map<string, number[]>()
   for (const l of linked) byRepo.set(l.repo, [...(byRepo.get(l.repo) ?? []), l.pr])
   const home = await $.env.get('HOME')
-  if (!home) return { holds: ["HOME is not set, so the GitHub allowance floor's library cannot be found and whether this session's pull requests are still open is not known"], left: [] }
-  // One run of the GitHub allowance floor for every repository's read: a stop on one holds the rest.
+  if (!home) return { holds: ["HOME is not set, so the GitHub allowance floor's library cannot be found and whether this session's pull requests are still open is not known"], left: [], unseen: [] }
   const viaFloor = throughAllowance(allowanceRun(allowanceLib(home), 'goal-box', await $.clock.now()), (argv: string[], env?: Record<string, string>, stdin?: string) =>
     $.process.run(argv, { timeoutMs: 20_000, ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}) }))
   const holds: Holds = []
   const left: string[] = []
+  const unseen: string[] = []
   const choices = await leftNow($)
   for (const [repo, prs] of byRepo) {
     const named = prs.map(n => `#${n}`).join(', ')
     let open: OpenPr[]
     try {
-      // As each account gh is logged in to: Dan's work repositories are visible only to his work account.
-      const r = await askAnyAccount(viaFloor, ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefOid', '--limit', '1000'], notFound)
+      const r = await askAnyAccount(viaFloor, ['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefOid', '--limit', '1000'], repoNotFound)
       if (!('stdout' in r)) {
-        holds.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${ghLine(r.failures.find(f => !notFound(f)) ?? (r.failures[0] as GhRun))})`)
+        const other = r.failures.find(f => !repoNotFound(f))
+        if (unseenByAll(r)) unseen.push(notCountedSays(repo, prs))
+        else holds.push(`could not ask GitHub whether ${repo}'s pull requests ${named} are still open (${other ? ghLine(other) : r.failures.length ? unaskedSays(r.accounts) : 'no account was asked'})`)
         continue
       }
       open = openPrsOf(JSON.parse(r.stdout) as unknown)
@@ -278,7 +275,7 @@ const openPrsNow = async ($: EngineInterface): Promise<{ holds: Holds; left: str
       else holds.push(says.hold)
     }
   }
-  return { holds, left }
+  return { holds, left, unseen }
 }
 
 /** The session's agents as Claude Code lists them, or why they could not be listed. */
@@ -290,13 +287,14 @@ const agentsNow = async ($: EngineInterface): Promise<Reading<unknown>> => {
   }
 }
 
-/**
- * What holds the box (#1563, #1818): the box's kinds in mod-kit's one list of what is in flight
- * (hooks/mod-kit/inflight.ts, #3770), so the agents it counts are the ones every other reader
- * counts: the session's own still working, never one a plugin started.
- */
-const boxHolds = async ($: EngineInterface): Promise<Holds> =>
-  inflightHolds({ agents: await agentsNow($), merges: { value: await mergeHoldsNow($) }, prs: { value: (await openPrsNow($)).holds } }, BOX_KINDS).map(h => h.text)
+const boxReading = async ($: EngineInterface): Promise<{ holds: Holds; unseen: string[] }> => {
+  const agents = await agentsNow($)
+  const merges = { value: await mergeHoldsNow($) }
+  const prs = await openPrsNow($)
+  return { holds: inflightHolds({ agents, merges, prs: { value: prs.holds } }, BOX_KINDS).map(h => h.text), unseen: prs.unseen }
+}
+
+const boxHolds = async ($: EngineInterface): Promise<Holds> => (await boxReading($)).holds
 
 /**
  * A background merge, asked of GitHub by the box itself (#1818): is it live asks again only at a turn
@@ -408,7 +406,7 @@ type BoxPrompt = {
   about?: string
 }
 /** A call for the box that every other rule would show. */
-type BoxCall = { entry: GoalBoxShown; shown: GoalBoxShown[]; toolUseId: string; goal: string; shipped: string[] }
+type BoxCall = { entry: GoalBoxShown; shown: GoalBoxShown[]; toolUseId: string; goal: string; shipped: string[]; unseen: string[] }
 /** `held` by the review, `waits` for a later turn end, `lost` the claim to another turn end, or why it did not enter. */
 type PromptLeft = 'held' | 'waits' | 'lost' | 'sent' | { failed: string }
 type BoxLeft = { deny: string } | { result: string; text: string; context: string[] }
@@ -449,6 +447,10 @@ async function leave($: EngineInterface, q: BoxPrompt | BoxCall): Promise<Prompt
       } catch (err) {
         $.ui.log(`That the Goal accomplished box was shown without waiting could not be kept for the close card's reasons file (${errorText(err, MOD)}).`)
       }
+    }
+    for (const said of q.unseen) {
+      context.push(said)
+      $.ui.log(said)
     }
     const text = boxText(q.goal, q.shipped)
     try {
@@ -1299,14 +1301,17 @@ const closeReasons = async ($: EngineInterface, seq: number): Promise<{ reasons:
   const stop = (await $.state.get(closeStopRef)).value
   const answer = (await $.state.get(closeAnswerRef)).value
   const noStop = "this turn's stop was not recorded"
+  const agents = await agentsNow($)
+  const jobs = await readingOf(() => ($ as unknown as { jobs: { list: () => Promise<unknown> } }).jobs.list())
+  const merges = { value: await mergeHoldsNow($) }
+  const prs = await openPrsNow($)
   const facts: InflightFacts = {
-    agents: await agentsNow($),
+    agents,
     tasks: stop?.seq === seq ? { value: stop.tasks } : { unread: noStop },
     crons: stop?.seq === seq ? { value: stop.crons } : { unread: noStop },
-    jobs: await readingOf(() => ($ as unknown as { jobs: { list: () => Promise<unknown> } }).jobs.list()),
-    merges: { value: await mergeHoldsNow($) },
-    // The card counts every pull request still open, one Dan chose to leave open included (#4197).
-    prs: { value: await openPrsNow($).then(p => [...p.holds, ...p.left]) },
+    jobs,
+    merges,
+    prs: { value: [...prs.holds, ...prs.left] },
     goal: { value: await goalNow($) },
     // Another mod's state, read as unknown (L50: the shared list holds each to its shape). Only a
     // step this session pinned holds the card (#3770), so the list is handed this session's id; one
@@ -1321,7 +1326,7 @@ const closeReasons = async ($: EngineInterface, seq: number): Promise<{ reasons:
   // #3843: this request's box was shown over a reading of the end of turn review that failed. Only
   // a note: it decides nothing here, and is kept where a later session can read why.
   const unread = (await $.state.get(reviewUnreadRef)).value
-  const notes = [...(unread && unread.prompts >= prompts ? [unread.text] : []), ...processes.notes]
+  const notes = [...(unread && unread.prompts >= prompts ? [unread.text] : []), ...prs.unseen, ...processes.notes]
   return { reasons: [...inflightHolds(facts, INFLIGHT_KINDS).map(h => h.text), ...(left ? [leftBehindReason(left)] : []), ...processes.holds], seen: { notes, attached: processes.attached } }
 }
 
@@ -1555,7 +1560,7 @@ export const register: Register = on => {
     const input = readInput(toolArgs(x))
     if ('refusal' in input) return { deny: `No box: ${input.refusal}.` }
     const goal = await goalNow($)
-    const holds = await boxHolds($)
+    const { holds, unseen } = await boxReading($)
     const shown = (await $.state.get(shownRef)).value ?? []
     const prompts = (await $.state.get(promptsRef)).value ?? 0
     // #3843: the met goals of this mod's own list go before the one Claude Code's record names.
@@ -1563,7 +1568,7 @@ export const register: Register = on => {
     if ('refuse' in d) return { deny: `No box yet: ${d.refuse.join('; ')}.` }
     const entry: GoalBoxShown = { key: d.show.key, kind: d.show.kind, at: await $.clock.now(), prompts }
     // #3843: a box that would show waits for the turn's end of turn review (review.ts).
-    return leave($, { entry, shown, toolUseId: String(toolUseId), goal: d.show.goal, shipped: input.shipped })
+    return leave($, { entry, shown, toolUseId: String(toolUseId), goal: d.show.goal, shipped: input.shipped, unseen })
   }).catch(($, e, next) => cutOwn('the goal box', next))
 
   // #3770: a turn of the main conversation starting, of any origin, takes the close card down and

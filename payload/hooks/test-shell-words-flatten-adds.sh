@@ -106,8 +106,6 @@ def old_text(s):
 
 
 def held(text):
-    """A count of every record read mode gives a hook for a flattened text, each with every field
-    it prints but the blanks in front of the command's text."""
     out, _ = sw.read(text)
     count = {}
     for line in out.split("\x1e"):

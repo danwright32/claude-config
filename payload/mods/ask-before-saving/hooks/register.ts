@@ -58,6 +58,7 @@ import {
   readsAsShort,
   lessonOptions,
   lessonsFile,
+  namesLessons,
   againOf,
   approvalOf,
   pressed,
@@ -72,6 +73,10 @@ import {
   askedBeforeSave,
   asksBeforeTheSave,
   callShown,
+  answeredBefore,
+  editFirstInstruction,
+  noSaveWaiting,
+  notTriedByEdit,
   cannotCheck,
   rerunInGrace,
   dialogOptions,
@@ -150,8 +155,10 @@ import {
 // `askedAbout`): a save to the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md goes through
 // unasked, and what follows describes what a save naming a lessons file, or a command that names
 // lasting memory where the reader cannot name every file it writes (a program's own code, a patch,
-// xargs, a script file handed the file, a command it could not read), still meets. A subagent's
-// save, a removal and a lesson entry are judged as they were.
+// xargs, a script file handed the file, a command it could not read), still meets. Since #5959 a
+// command whose words do not name the file it writes is refused with Edit or Write as the next
+// step, and that question is asked only once one of those has been seen. A subagent's save, a
+// removal and a lesson entry are judged as they were.
 //
 // Claude Code's own question dialog asks (#777, after #744 decided it for every question): the write
 // is refused with an instruction to Claude to ask Dan with AskUserQuestion, naming the file and the
@@ -357,8 +364,8 @@ const patchHeredocsCut = async ($: EngineInterface, command: string, text: strin
 
 // A python program with the lasting memory its sentences name taken out (#940), where it holds text
 // read by mod-kit's one scanner (#1171). A mod-kit that cannot say (one loaded before it had the
-// member, which a reload can leave, standing rule 5) leaves the program whole, so every memory file
-// it names is asked about, the side that writes nothing unasked; said once in the transcript.
+// member, which a reload can leave, standing rule 5) leaves the program whole, so a program that
+// names a memory file is refused, the side that writes nothing unasked; said once in the transcript.
 let toldNoScanner = false
 const withoutText = async ($: EngineInterface, code: string): Promise<string> => {
   try {
@@ -366,7 +373,7 @@ const withoutText = async ($: EngineInterface, code: string): Promise<string> =>
   } catch (err) {
     if (!toldNoScanner) {
       toldNoScanner = true
-      $.ui.log(`Ask before saving could not ask mod-kit where a python program holds text (${message(err)}), so it read each program whole and asks about every memory file one names. A new session loads mod-kit again.`)
+      $.ui.log(`Ask before saving could not ask mod-kit where a python program holds text (${message(err)}), so it read each program whole and refuses every one that names a memory file. A new session loads mod-kit again.`)
     }
     return code
   }
@@ -410,7 +417,7 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
   const out = await lastingFiles(w, home, inCheckout, command, isSet, { text, guessed, handed, unknown, ran })
   // Whether the reader could not name every file the command writes to lasting memory (#4336,
   // rules.ts `askedAbout`): what such a write does to the file cannot be read, a removal included,
-  // so the call is asked about wherever the file is. Set by each write below that names lasting
+  // so the call is refused wherever the file is. Set by each write below that names lasting
   // memory, whether or not a plain write beside it names the same file.
   let unnamed = ran.length > 0
   for (const u of w.unnamed) {
@@ -460,7 +467,7 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
   // whose text the shell expands, a word rtk's proxy splits) runs what its words do not say, so its
   // words were read as writing nothing: `eval "printf ... >> AGENTS.md"` saved unasked. Guessed at
   // as a program the reader read is, from the lasting memory its words name, a bare name placed in
-  // the folder mod-kit says it runs in and asked about where that cannot be followed.
+  // the folder mod-kit says it runs in, and refused where that cannot be followed (#5959).
   for (const u of w.unread ?? [])
     for (const m of await mentioned(u.words.join('\n'), home, inCheckout, isSet, u.folder, command)) {
       unnamed = true
@@ -1128,14 +1135,17 @@ const takeCover = async ($: EngineInterface, tool: string, input: Record<string,
 
 // What Claude reads when the approval for the call it sent has lapsed (#764: never "unused" for one
 // it sent that another guard refused).
+const lapsedSaveNext = (x: AskBeforeSavingApproval): string =>
+  x.standing !== undefined ? againOf(x) : x.editFirst ? 'it no longer lets this command through' : 'he has to be asked again'
+
 const lapsedNote = (x: AskBeforeSavingApproval) =>
   forCommand(x)
     ? x.refused !== undefined
       ? `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
       : `${approvalOf(x, 'earlier')} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
     : x.refused !== undefined
-    ? `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
-    : `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes unused, so ${x.standing !== undefined ? againOf(x) : 'he has to be asked again'}.`
+    ? `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so ${lapsedSaveNext(x)}.`
+    : `${approvalOf(x, 'earlier')} on this save lapsed after ${MINUTES} minutes unused, so ${lapsedSaveNext(x)}.`
 
 // What a subagent is told when its write would save lasting memory: refused, never asked (#777).
 const agentRefusal = ({ files, guessed, handed, unknown, asked }: Targets) =>
@@ -1180,6 +1190,21 @@ const blockedBy = async ($: EngineInterface, id: string): Promise<string | undef
   }
 }
 
+const noteEditTried = async ($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<void> => {
+  if (tool !== 'Edit' && tool !== 'Write') return
+  const waiting = (await $.state.get(pendingRef)).value ?? []
+  if (!waiting.some(q => q.editTried === false)) return
+  const { files } = await lastingTargets($, tool, input, await whereOf($))
+  if (!files.length) return
+  await update($, pendingRef, p => (p ?? []).map(q => (q.editTried === false ? { ...q, editTried: true } : q)))
+}
+
+const hidesItsTarget = (tool: string, targets: Targets, home: string): boolean =>
+  tool === 'Bash' && !isRun(tool, targets) && !shellLessons(tool, targets, home) && targets.guessed.length > 0 && !namesLessons([...targets.files, ...targets.guessed])
+
+const sentToEditFirst = async ($: EngineInterface, tool: string, targets: Targets, home: string): Promise<boolean> =>
+  hidesItsTarget(tool, targets, home) && !(await asksEverywhere($))
+
 // One hook over the three tools, matched as any one of them. Named, so its catch can run it again (#2026).
 const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($, e, next) => {
   const tool = e.tool
@@ -1201,6 +1226,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
       const listed = (await $.agent.list()).some(a => a.id === e.agentId)
       // A run that only hands those files to a script (#3811) is refused the same, and said as a run.
       const run = isRun(tool, targets)
+      const asksDan = targets.asked && !(await sentToEditFirst($, tool, targets, at.home))
       // Claude Code's own background loop (the memory writer): the main session decides with Dan.
       if (!listed)
         await tell(
@@ -1208,9 +1234,9 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
           run
             ? runLoopNote(targets.files, targets.unknown, await savedText($, tool, input, at), targets.asked)
             : `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to save to ${where} and was refused, so nothing was saved. ` +
-                `What it would have saved: ${await savedText($, tool, input, at)}. If it is worth keeping, save it yourself${viaMain(targets.asked).told}.`,
+                `What it would have saved: ${await savedText($, tool, input, at)}. If it is worth keeping, save it yourself${viaMain(asksDan).told}.`,
         )
-      return { deny: run ? runAgentRefusal(targets.files, targets.unknown, targets.asked) : agentRefusal(targets) }
+      return { deny: run ? runAgentRefusal(targets.files, targets.unknown, targets.asked) : agentRefusal({ ...targets, asked: asksDan }) }
     }
     // Nor does a subagent remove lasting memory, move it away or empty it (#3402): refused, never asked about.
     if (gone.length) return { deny: agentRemovalRefusal(gone) }
@@ -1224,6 +1250,8 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
       else fromAgent.delete(key)
     }
   }
+
+  await noteEditTried($, tool, input)
 
   // Dan's own words made it permanent: saved without asking, through every other mod's checks, and
   // Claude says what it saved. And a save Dan answered For good, sent again: what became of it is
@@ -1464,8 +1492,8 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
     return { decision: 'deny', reason: mine.lapsed ? `${lapsedNote(mine.lapsed)} ${ask}` : ask }
   }
   // The question before a save is switched off (#4336): only a save that names a lessons file, or
-  // a command where the reader cannot name every file it writes, is asked about, and any other goes
-  // on to the checks beneath. Nothing below is reached for it.
+  // a command where the reader cannot name every file it writes, is refused below, and any other
+  // goes on to the checks beneath. Nothing below is reached for it.
   if (!targets.asked) return next(e)
   // What the call does to the entries of the lessons file. One that adds or changes an entry is
   // covered by Dan's answer in the lesson picker or by nothing (independent review of #3320): a For
@@ -1506,6 +1534,17 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   const decided = await next(e)
   if (decided.decision === 'deny') return decided
 
+  const hidesTarget = await sentToEditFirst($, tool, targets, at.home)
+  const waitingHere = hidesTarget ? ((await $.state.get(pendingRef)).value ?? []).find(x => x.key === key) : undefined
+  if (waitingHere?.declined !== undefined) return { decision: 'deny', reason: answeredBefore(waitingHere.declined, files) }
+  const editTried = waitingHere?.editTried === true
+  if (hidesTarget && !editTried) {
+    const untried: AskBeforeSavingQuestion = { id: String(raw.tool_use_id ?? '') || `save-${++saves}`, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, editTried: false }
+    await update($, pendingRef, p => [...(p ?? []).filter(x => x.key !== key), untried])
+    const first = editFirstInstruction(files, targets.guessed, targets.handed, targets.unknown)
+    return { decision: 'deny', reason: lapsed ? `${lapsedNote({ ...lapsed, editFirst: true })} ${first}` : first }
+  }
+
   // Dan is asleep (#841): he is not asked tonight. The save goes to his morning report instead,
   // and nothing waits on an answer.
   // What the write takes out of the lessons file, moves or renames is said first in the note (#3343
@@ -1533,7 +1572,7 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   if (unshown !== undefined) return { decision: 'deny', reason: cannotName(display(lessonsFile(at.home), at.home), unshown) }
 
   const id = String(raw.tool_use_id ?? '') || `save-${++saves}`
-  const q: AskBeforeSavingQuestion = { id, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, ...(run ? { run: { unknown: targets.unknown } } : {}) }
+  const q: AskBeforeSavingQuestion = { id, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, ...(run ? { run: { unknown: targets.unknown } } : {}), ...(editTried ? { editTried } : {}) }
   if (run) runAsked.add(id)
   // One waiting question per save: the same save refused again replaces the one before.
   await update($, pendingRef, p => [...(p ?? []).filter(x => x.key !== key), q])
@@ -1889,7 +1928,7 @@ export const register: Register = on => {
     const answered = async () => {
       if (e.agentId !== undefined) return { deny: 'Only the main session asks Dan about saving to lasting memory. Put the rule and the file in your final report instead.' }
       const q = ((await $.state.get(pendingRef)).value ?? []).find(x => x.id === id)
-      if (!q) return { deny: runAsked.has(id) ? runGone(id) : `No save is waiting under ${id}: it was answered already, or the session ended. Send the save again, and you will be told how to ask.` }
+      if (!q || q.declined !== undefined) return { deny: runAsked.has(id) ? runGone(id) : noSaveWaiting(id) }
       // A removal's question (#3402) is its own, in every word Dan reads and every answer he can give.
       // One that cannot be read is refused as a save's is, below, in the removal's words: nothing
       // was to be saved, so "Not saved" would say the wrong thing was kept.
@@ -1908,6 +1947,7 @@ export const register: Register = on => {
           return { deny: `${NOT_RUN}: Ask before saving could not read Dan's answer (${message(err)}). Ask him again.` }
         }
       }
+      if (q.editTried === false) return { deny: notTriedByEdit(id, q.files) }
       const where = q.files.join(', ')
       const questions = Array.isArray(ask.questions) ? ask.questions : []
       if (questions.length !== 1 || typeof questions[0]?.question !== 'string')
@@ -1954,8 +1994,8 @@ export const register: Register = on => {
       if (chosen !== NOT_AT_ALL && chosen !== THIS_SESSION && chosen !== FOR_GOOD)
         return say(await typedSaid($, chosen, { still: `nothing was saved to ${where}`, again: 'ask him the same question again, with the same metadata' }))
 
-      // Answered: the waiting question is taken out, whatever the answer.
-      await update($, pendingRef, p => (p ?? []).filter(x => x.id !== id))
+      const declined = q.editTried === undefined ? undefined : chosen === NOT_AT_ALL ? NOT_AT_ALL : chosen === THIS_SESSION ? THIS_SESSION : undefined
+      await update($, pendingRef, p => (declined === undefined ? (p ?? []).filter(x => x.id !== id) : (p ?? []).map(x => (x.id === id ? { ...x, declined } : x))))
       if (chosen === NOT_AT_ALL) return say(`Dan answered Not at all to saving this to ${where}: nothing was saved. Do not save it.`)
       if (chosen === THIS_SESSION) {
         const rule = ruleOf(question, q.files)
@@ -1973,7 +2013,7 @@ export const register: Register = on => {
       // held to what that question named, as the lessons file stands then. His later answer about
       // the same save replaces an earlier one that did not cover it, which would otherwise lapse
       // as though he had answered and nothing was saved.
-      const made: AskBeforeSavingApproval = { id: q.id, key, files: q.files, until: now + APPROVAL_MS, asked: question }
+      const made: AskBeforeSavingApproval = { id: q.id, key, files: q.files, until: now + APPROVAL_MS, asked: question, ...(q.editTried !== undefined ? { editFirst: true as const } : {}) }
       await update($, approvalsRef, a => [...(a ?? []).filter(x => x.key !== key), made])
       lapseAfter($, APPROVAL_MS, made)
       return say(

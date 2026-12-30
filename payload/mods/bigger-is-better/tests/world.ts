@@ -4,7 +4,7 @@ import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { BASELINE_KEY, BASELINE_RULE, PROJECTS_FILE } from '../hooks/baseline.ts'
-import { APPEND_SCRIPT, ARCHIVE_ENDED_SCRIPT, ARCHIVE_PRUNE_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, REAL_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, ARCHIVE_ENDED_SCRIPT, ARCHIVE_PRUNE_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, OFFER_LINES_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, REAL_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
 import { SESSION_RECORDS_SCRIPT } from '../hooks/unguarded.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
@@ -229,6 +229,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const pages: Record<string, string> = {}
   const marksSought: string[] = []
   const ran: string[][] = []
+  const offersSought: string[][] = []
   const asked: Sent[] = []
   const tools: { name: string; description: string; inputSchema: unknown; isDeferred: unknown }[] = []
   const typed: Record<string, unknown>[] = []
@@ -249,6 +250,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     sessions?: unknown[]
     sessionsFail?: string
     seenFails?: string
+    offerLinesFail?: string
     getFails?: boolean
     readOfAnyKindFailsAt?: number
     setFails?: boolean
@@ -258,13 +260,14 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     archivePruneFails?: string
     onArchivePrune?: () => void
     archiveSearchFails?: string
-    rotateFails?: string
+    rotateFails?: Record<string, string>
     rotated: Record<string, string>
     screenRefuses?: string
     typedFails?: boolean
     registerFails?: boolean
     stateFails?: boolean
     stateUnread?: string[]
+    stateGone?: string[]
     stateLate?: { key: string; nth: number; until: Promise<void> }
     stateWritten?: { key: string; change: (value: unknown) => unknown }
     stateRefused?: string[]
@@ -367,6 +370,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   })
   on('state.get', async ($, e, next) => {
     if (ctl.stateUnread?.includes(e.key)) return { deny: 'the state could not be read' } as never
+    if (ctl.stateGone?.includes(e.key)) return { value: { value: undefined, version: 0 } } as never
     const late = ctl.stateLate
     if (late === undefined || late.key !== e.key) return next(e)
     late.nth -= 1
@@ -420,6 +424,20 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       if (ctl.sessionsFail !== undefined) return answer({ exitCode: 1, stdout: '', stderr: ctl.sessionsFail })
       return answer(ok((ctl.sessions ?? []).map(s => (typeof s === 'string' ? s : JSON.stringify(s)) + '\n').join('')))
     }
+    if (argv[0] === '/bin/sh' && argv[2] === OFFER_LINES_SCRIPT) {
+      if (ctl.offerLinesFail !== undefined) return answer({ exitCode: 1, stdout: '', stderr: ctl.offerLinesFail })
+      offersSought.push(argv.slice(5))
+      const marks = argv.slice(5).map(id => `"offer":"${id}"`)
+      return answer(
+        ok(
+          (appended[argv[4] as string] ?? '')
+            .split('\n')
+            .filter(l => marks.some(mark => l.includes(mark)))
+            .map(l => `${l}\n`)
+            .join(''),
+        ),
+      )
+    }
     if (argv[0] === '/bin/sh' && argv[2] === SEEN_SCRIPT) {
       if (ctl.seenFails !== undefined) return answer({ exitCode: 1, stdout: '', stderr: ctl.seenFails })
       const folder = argv[4] as string
@@ -437,10 +455,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       return answer(ok(''))
     }
     if (argv[0] === '/bin/sh' && argv[2] === ROTATE_SCRIPT) {
-      if (ctl.rotateFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.rotateFails })
-      const file = `${argv[4]}/events.jsonl`
+      const fails = ctl.rotateFails?.[argv[7] as string]
+      if (fails !== undefined) return answer({ exitCode: 1, stdout: '', stderr: fails })
+      const file = `${argv[4]}/${argv[7]}`
       if (utf8.encode(appended[file] ?? '').length > Number(argv[6])) {
-        ctl.rotated[`${argv[4]}/rotated/${argv[5]}.events.jsonl`] = appended[file] as string
+        ctl.rotated[`${argv[4]}/rotated/${argv[5]}.${argv[7]}`] = appended[file] as string
         appended[file] = ''
       }
       return answer(ok(''))
@@ -516,7 +535,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, marksSought, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, archive, written, seedEvents, dir }
+  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, marksSought, offersSought, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, archive, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -1186,7 +1205,10 @@ export const night = async ($: T$, on: On, n: number) => {
   await end($, w)
   const first = w.store['owed:t1'] as { parts: { about: { what: string } } }
   const made = w.store['offer:o1'] as { offer: Record<string, unknown> }
+  const file = `${w.dir}/decisions.jsonl`
+  const line = w.decisions().find(l => l.kind === 'offered' && l.offer === 'o1')
   for (let k = 2; k <= n; k++) {
+    w.appended[file] = `${w.appended[file] ?? ''}${JSON.stringify({ ...line, offer: `o${k}` })}\n`
     w.store[`offer:o${k}`] = { ...made, id: `o${k}`, offer: { ...made.offer, subject: `making report ${k} faster` } }
     w.store[`owed:t${k}`] = { ...first, id: `t${k}`, offer: `o${k}`, parts: { ...first.parts, about: { ...first.parts.about, what: `The bigger version of making report ${k} faster` } } }
   }
