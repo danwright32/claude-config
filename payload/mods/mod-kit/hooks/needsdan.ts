@@ -59,7 +59,7 @@ const sameQuote = (a: string, b: string, said: readonly string[]): boolean => {
 const EACH_ONE = /\b(?:each|every\w*|all|any\w*|always|whenever|both|from now on)\b/
 const takenBy = (c: Checked): Served | undefined => {
   const now = servedBy(c.quote, c.question)
-  return now === undefined || EACH_ONE.test(now.quote) ? undefined : (c.served ?? []).find(s => s.question !== now.question && sameQuote(s.quote, now.quote, c.said))
+  return now === undefined || EACH_ONE.test(now.quote) ? undefined : (c.served ?? []).find(s => s.question !== now.question && !EACH_ONE.test(s.quote) && sameQuote(s.quote, now.quote, c.said))
 }
 const QUESTION_SHOWN = 80
 const shown = (text: string): string => (text.length > QUESTION_SHOWN ? `${text.slice(0, QUESTION_SHOWN - 3).trimEnd()}...` : text)

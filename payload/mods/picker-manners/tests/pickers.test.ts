@@ -256,6 +256,10 @@ describe('needsFault', () => {
     const text = (first[0] as { question: string }).question
     for (const result of [{ answers: { [text]: 'what does phase 6 hold?' } }, { answers: {} }, { answers: {}, response: 'explain phase 5 first' }, { answers: { [text]: 'Phase 5' }, afkTimeoutMs: 60_000 }, undefined])
       expect(quoteServed(first, { needs: 'he-asked', quote }, result)).toEqual([])
+    const plain = put('Keep the last three staging phases?', ['Yes', 'No'])
+    const plainText = (plain[0] as { question: string }).question
+    expect(quoteServed(plain, { needs: 'he-asked', quote }, { answers: { [plainText]: 'Yes, but what does it cost?' } })).toEqual([])
+    expect(quoteServed(plain, { needs: 'he-asked', quote }, { answers: { [plainText]: 'Yes' } })).toHaveLength(1)
     expect(quoteServed(first, { needs: 'design', quote }, { answers: { [text]: 'Phase 5' } })).toEqual([])
     expect(quoteServed(first, { needs: 'he-asked' }, { answers: { [text]: 'Phase 5' } })).toEqual([])
     expect(quoteServed([{ ...(first[0] as object), multiSelect: true }], { needs: 'he-asked', quote }, { answers: { [text]: ['Phase 5', 'and tell me why'] } })).toHaveLength(1)
@@ -280,6 +284,9 @@ describe('needsFault', () => {
     for (const quote of ['Ask me about each launch banner', 'pick every launch banner myself', 'From now on let me choose the launch banner']) expect(after(quote)).toBeUndefined()
     expect(after('Let me choose the launch banner')).toContain('One quote serves one question')
     expect(after('Let me choose the launch banner')).toContain('to choose each one')
+    const each = { needs: 'he-asked', quote: 'Ask me about each launch banner before it changes' }
+    const servedEach = withServed([], quoteServed(first, each, { answers: { [(first[0] as { question: string }).question]: 'Blue' } }))
+    expect(needsFault(second, { needs: 'he-asked', quote: 'launch banner before it changes' }, said, servedEach)).toBeUndefined()
     expect(needsFault([first[0], second[0]], { needs: 'he-asked', quote: 'Ask me about each launch banner' }, said)).toBeUndefined()
     expect(needsFault(put('Merge the report fix?'), { needs: 'he-asked', quote: 'Ask me about each launch banner' }, said)).toContain('not about this choice')
   })

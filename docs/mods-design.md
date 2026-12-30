@@ -9343,7 +9343,7 @@ What picker manners does:
 - A reason has to be true of its question (`untrueReason` in `mod-kit/hooks/needsdan.ts`; README,
   "Every other question has to say why it needs him"). Since #5960, after a count of the questions
   asked in 14 days, "he asked" needs a quote that is about the choice (two shared words that are not
-  common ones, the "Needs you:" line and double quoted spans left out), and one quote serves one
+  common ones, the first sentence of the "Needs you:" line and double quoted spans left out), and one quote serves one
   question, save words that ask to choose each one, which are never used up. The record of which
   question a quote served is written by the hook only after Dan chose an answer under a reason that
   passed, into the mod's own `$.state` under `quoted`, beside `said`: one session, never on disk. A

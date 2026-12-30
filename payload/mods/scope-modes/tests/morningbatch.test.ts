@@ -175,6 +175,9 @@ test('a row whose reason is not on the short list, or is not true of it, is not 
   const his = { said: ['No, let me pick the date.'], interview: false }
   expect(ok({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date', says: 'Pick the launch date' })] }, offers('7.1'), his).rows).toHaveLength(1)
   expect(problem({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date', says: 'Merge the report fix' })] }, offers('7.1'), his)).toContain('row 7.1: "he-asked" is not true of it. His words given as "quote" are not about this choice')
+  const refused = problem({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date', says: 'Merge the report fix' })] }, offers('7.1'), his)
+  expect(refused).toContain('Where another kind is true of it, give that one')
+  expect(problem({ rows: [row('7.1', { needs: 'only-dan-knows' })] }, offers('7.1'))).not.toContain('Where another kind is true of it')
 })
 
 test('while an interview he asked for is running, every question noted overnight is still his (#5715)', () => {

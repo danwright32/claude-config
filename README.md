@@ -14218,8 +14218,8 @@ session.
 
 Since #5960 that quote also has to be about the choice, and it serves one question. It is about the
 choice where it shares two words or more that are not common ones with the question and its answers. The
-"Needs you:" line and anything the question puts in double quotes are left out of that count, so
-repeating his words there is no way past. Once he has chosen an answer to a question asked under a
+first sentence of the "Needs you:" line and anything the question puts in double quotes are left out of
+that count, so repeating his words there is no way past. Once he has chosen an answer to a question asked under a
 quote, a different question under the same words, or under words that overlap them in the message he
 typed, is refused. The same question asked again is not, and a question he typed at, dismissed or left
 unanswered spends nothing, so asking it again in better words still reaches him. Words that ask to

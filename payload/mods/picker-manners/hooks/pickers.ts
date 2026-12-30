@@ -259,7 +259,7 @@ export const quoteServed = (questions: readonly unknown[], metadata: unknown, re
     const question = String((one as { question?: unknown } | undefined)?.question ?? '')
     const labels = optionsOf(one).map(o => o.label).filter(label => label !== '')
     const given = answers?.[String((askedAs[i] as { question?: unknown } | undefined)?.question ?? '')]
-    const chose = (Array.isArray(given) ? given : [given]).some(answer => typeof answer === 'string' && labels.some(label => `, ${answer}, `.includes(`, ${label}, `)))
+    const chose = (Array.isArray(given) ? given : [given]).some(answer => typeof answer === 'string' && labels.some(label => ((one as { multiSelect?: unknown }).multiSelect === true ? `, ${answer}, `.includes(`, ${label}, `) : answer === label)))
     const serves = chose ? servedBy(quote, withoutNeeds(question)) : undefined
     return serves === undefined ? [] : [serves]
   })
