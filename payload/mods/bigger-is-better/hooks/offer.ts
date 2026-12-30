@@ -1007,11 +1007,6 @@ async function settledFor($: EngineInterface, id: string, offer: Offer, agent: s
   }
 }
 
-/**
- * An offer checked and stored under `id`, with its decisions line. `replaces` is the offer whose
- * pick this one is made in place of, already checked by the caller: its record is kept once the
- * offer is stored, and the decisions line lists the pick only where that record was kept.
- */
 export async function takeOffer($: EngineInterface, input: Record<string, unknown>, id: string, agent: string | null, replaces?: string, sentTo?: SentTo, costKinds?: CostKinds): Promise<Taken> {
   // Refused at the first step that can answer, before anything is stored.
   const problem = offerProblem(input)

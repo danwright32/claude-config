@@ -556,7 +556,6 @@ const unkindedCostsAsNewSpending = (input: object): object => ({
   ...('asked' in input ? { asked: unkindedCostAsNewSpending(input.asked) } : {}),
   ...('bigger' in input ? { bigger: unkindedCostAsNewSpending(input.bigger) } : {}),
 })
-/** An offer as Claude sends it. */
 export const offer = async ($: T$, input: object, id = 'o1', extra: object = {}) => (await $.tool.call({ tool: OFFER_TOOL, tool_use_id: id, ...unkindedCostsAsNewSpending(input), ...extra } as never)) as R
 /** The call an accepted offer hands the session, read out of the tool's answer as a session reads it. */
 export const handed = (r: R): { questions: Record<string, unknown>[]; metadata: { source: string } } => {
