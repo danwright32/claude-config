@@ -363,9 +363,11 @@ is not recorded, and a picture that is missing, outside the project, not a pictu
 
 The tool also refuses a builder declaring `SlackMock` itself, and one calling it from a spec that
 did not ask for `"screen": "slack"`. `example-slack/` is a working round, of three invented wordings of one alert.
-A Slack round that is run ends like any other, with "Is this design settled?" (below). Nothing yet holds an edit
-to a file that words a Slack message: the tool's refusal is met only when a round is built, and the
-rest is claude-config#5091.
+A Slack round that is run ends like any other, with "Is this design settled?" (below). Nothing yet
+holds an edit to a file that words a Slack message, or a commit of one: the tool's refusal is met only
+when a round is built. A guard now records, and only records, each such edit and commit it would have
+held, and the `slack-alerts` skill says what it records and what a repository adds for it
+(claude-config#5091).
 
 ## When there is nothing to render
 
