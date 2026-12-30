@@ -118,7 +118,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     "$(own_replays within <<< "EPYC-9V45 1 0.0799 1.021 1.062 0.999")"
   check "replayed, the cheapest run each of GitHub's five runner types gave is within the Linux limit (#5975)" \
     "$(own_replays within <<< "$own_runner_readings")"
-  check "replayed, those same runs made dearer by 56 to 89 percent, the least that takes each past it, fail on every runner type (#5975)" \
+  check "replayed, those same runs made dearer by 56 to 89 percent, close to the least that takes each past it, fail on every runner type (#5975)" \
     "$(own_replays past <<< "$own_runner_readings")"
   own_ceiling="$(cost_limit own-suite)"
   several="$several own-suite"
