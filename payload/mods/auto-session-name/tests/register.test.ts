@@ -2302,7 +2302,7 @@ const failsAtTurnEnd = () => {
   throw new Error('another mod failed')
 }
 for (const [how, turnEnd] of [
-  ['never finishes', () => new Promise<never>(() => {})],
+  ['never finishes', () => never()],
   ['fails', failsAtTurnEnd],
 ] as const)
   test(`a session is connected again after a turn when another mod's work at its end ${how} (#5821)`, withKit, async ($, on) => {
