@@ -73,23 +73,26 @@ const claimedOn = async (w: TW, k: number, tree: object) => {
   w.trees[`${APP}/.claude/worktrees/${branch}`] = onBranch(branch, [], tree)
 }
 
-test('#5792: each row of a batch says how far its own job got when the batch is made: merged, committed, started, or not known where GitHub did not answer', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await night($, on, 4)
+test("#5792: each row of a batch says how far its own job got when the batch is made: merged, committed, started, or not known where another released job shares the branch that holds commits, or GitHub did not answer", KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 5)
   const commits = [new Date(T0).toISOString()]
   await claimedOn(w, 2, { commits })
   w.tctl.lists['agent-2'] = [{ number: 31, mergedAt: new Date(T0).toISOString() }]
+  untouched(w, 3)
   await claimedOn(w, 3, { status: ' M src/report.ts' })
-  await claimedOn(w, 4, { commits })
-  w.tctl.lists['agent-4'] = 'HTTP 502'
+  await claimedOn(w, 4, { status: ' M src/report.ts' })
+  await claimedOn(w, 5, { commits })
+  w.tctl.lists['agent-5'] = 'HTTP 502'
   const lines = String(callIn(await batch($, { bigger: [], why: WHY })).questions[0]?.question).split('\n')
-  expect(lines.slice(0, 5)).toEqual([
-    '4 jobs went ahead as you asked while you were gone, each with a bigger version on offer:',
+  expect(lines.slice(0, 6)).toEqual([
+    '5 jobs went ahead as you asked while you were gone, each with a bigger version on offer:',
     '1. Making the report page faster (committed, not merged)',
     '2. Making report 2 faster (merged)',
     '3. Making report 3 faster (started, not committed)',
     '4. Making report 4 faster (how far it got is not known)',
+    '5. Making report 5 faster (how far it got is not known)',
   ])
-  expect(lines.at(-1)).toBe('Recommended: leave all 4 as they stand. Each was a small fix.')
+  expect(lines.at(-1)).toBe('Recommended: leave all 5 as they stand. Each was a small fix.')
 })
 
 const untouched = (w: TW, k: number) => {

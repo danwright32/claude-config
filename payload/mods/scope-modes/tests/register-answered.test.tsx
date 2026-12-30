@@ -493,6 +493,33 @@ test('a session opened before the night was shared out looks again until it is, 
   for (const text of ['Round totals up?', 'exampleco/ledger#5']) expect([text, w.prompts.filter(p => p.includes(text)).length]).toEqual([text, 1])
 })
 
+for (const isShared of [true, false])
+  test(`the rows of an older night wait while the latest one is not shared out, so ${isShared ? 'both are asked once it is' : 'they are asked alone once this session stops looking'}, each once (#4931)`, withDeps, async ($, on) => {
+    const older = `${T0 - 10 * MIN}-s7`
+    const latest = `${T0 - 2 * MIN}-s9`
+    const rowsOfNight = (generation: string, text: string) => JSON.stringify({ v: 1, generation, final: true, rows: [{ section: 'parked', text, by: null, repo: 'exampleco/ledger' }] })
+    const { w, clock } = world(on, {
+      remote: LEDGER,
+      files: {
+        [`${SLEEP}/notes/${older}.jsonl`]: '\n',
+        [`${SLEEP}/notes/${older}.needs.json`]: rowsOfNight(older, 'Failed exampleco/ledger#4: an older red run'),
+        [`${SLEEP}/offered/${older}/_rows`]: 's3',
+        [`${SLEEP}/notes/${latest}.jsonl`]: '\n',
+        [`${SLEEP}/notes/${latest}.needs.json`]: rowsOfNight(latest, 'Failed exampleco/ledger#5: the latest red run'),
+      },
+    })
+    const asked = (text: string) => w.prompts.filter(p => p.includes(text)).length
+    const minutes = async (n: number) => {
+      for (let i = 0; i < n; i++) await clock.advance(MIN)
+      await clock.settle()
+    }
+    await start($ as never, clock)
+    await minutes(2)
+    if (isShared) w.files[`${SLEEP}/offered/${latest}/_rows`] = 's3'
+    await minutes(isShared ? 3 : 22)
+    expect([asked('ledger#4'), asked('ledger#5')]).toEqual([1, isShared ? 1 : 0])
+  })
+
 test('a night nobody ever shares out is looked at for only so long by a session opened after it (#4931)', withDeps, async ($, on) => {
   const generation = `${T0 - 2 * MIN}-s9`
   const { w, clock } = world(on, { remote: LEDGER, files: { [`${SLEEP}/notes/${generation}.jsonl`]: 'not json\n' } })

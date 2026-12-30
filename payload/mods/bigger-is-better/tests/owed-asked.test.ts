@@ -812,9 +812,52 @@ test('#5792: a job an agent claimed and has nothing to show for is only started,
   w.tctl.lists['agent-b'] = MERGED_PR
   expect((await worded($, w)).text).toContain(wentAhead('What you asked for is merged.'))
   await w.clock.advance(HOUR)
-  await claimedBy(w, 'agent-a', { commits: BUILT })
+  await claimedBy(w, 'agent-a', { commits: [...BUILT, iso(T0 + 2 * HOUR)] })
   expect((await worded($, w)).text).toContain(wentAhead('What you asked for is committed but not merged.'))
 })
+
+for (const [what, tree] of [['has nothing to show for', {}], ['left only a changed file on', { status: ' M src/report.ts' }]] as const)
+  test(`#5792: a job an agent claimed and ${what}, finished on the job's own branch, is said to be committed there, and merged once that branch is`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await released($, on, TWO, BUILT)
+    await claimedBy(w, 'agent-a', tree)
+    const committed = await worded($, w)
+    expect(committed.text).toContain(wentAhead('What you asked for is committed but not merged.'))
+    expect(committed.labels).toEqual(['Stop at what was built (Recommended)', 'Build the bigger version too'])
+    await w.clock.advance(HOUR)
+    w.tctl.lists[JOB_BRANCH] = MERGED_PR
+    const text = (await worded($, w)).text
+    if ('status' in tree) expect(text).toContain('The guard could not tell whether it was merged.')
+    else expect(text).toContain(wentAhead('What you asked for is merged.'))
+  })
+
+test("#5792: a changed file on the job's own branch takes nothing from what its agents committed or merged", KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO, [], { status: ' M notes.md' })
+  await claimedBy(w, 'agent-a', { commits: BUILT })
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is committed but not merged.'))
+  await w.clock.advance(HOUR)
+  w.tctl.lists['agent-a'] = MERGED_PR
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is merged.'))
+})
+
+const TAKEN_IN = 'a'.repeat(40)
+const MERGED_AT_HEAD = [{ ...MERGED_PR[0], headRefOid: TAKEN_IN }]
+const UNSURE = 'The guard could not tell whether it was merged.'
+for (const [how, tree, lists, contained, says] of [
+  ['its tip is in what that branch merged, by a squash', {}, MERGED_AT_HEAD, ['agent-a'], wentAhead('What you asked for is merged.')],
+  ['its tip is in what that branch merged, by a merge commit', { onMain: true }, MERGED_AT_HEAD, ['agent-a'], wentAhead('What you asked for is merged.')],
+  ['its tip is not in what that branch merged', {}, MERGED_AT_HEAD, [], UNSURE],
+  ['git does not hold what that branch merged', {}, MERGED_AT_HEAD, undefined, UNSURE],
+  ['GitHub does not say what that branch merged', {}, MERGED_PR, ['agent-a'], UNSURE],
+  ['its tip is a commit made after that merge', { later: true }, MERGED_AT_HEAD, [], wentAhead('What you asked for is committed but not merged.')],
+] as const)
+  test(`#5792: an agent's branch with no pull request of its own, taken into the job's branch that merged, is never said to be unmerged for work on main: ${how}`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await released($, on, TWO, BUILT)
+    const { later, ...on_ } = { later: false, ...tree }
+    await claimedBy(w, 'agent-a', { ...on_, commits: later ? [...BUILT, iso(T0 + 2 * HOUR)] : BUILT })
+    w.tctl.lists[JOB_BRANCH] = [...lists]
+    if (contained !== undefined) w.tctl.contained = { [TAKEN_IN]: [...contained] }
+    expect((await worded($, w)).text).toContain(says)
+  })
 
 test('#5792: GitHub is asked once for a job while its question is worded, recommended on and held for, and once for a repository while it does not answer', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await released($, on, TWO, BUILT)

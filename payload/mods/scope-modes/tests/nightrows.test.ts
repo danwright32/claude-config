@@ -92,6 +92,8 @@ describe('each night row goes to one session: one open in its repository, or the
     const wake = await n.taken('wake', ROWS, { whole: true })
     expect(wake.out).toEqual([0, 1, 2, 3, 4, 5])
     expect(wake.left).toEqual([])
+    const later = (id: string, repo: string) => n.taken(id, ROWS, { waker: false, seats: [{ id, repo }], later: { repo, rest: true } })
+    for (const repo of ['o/one', 'o/two', 'o/three']) expect([repo, (await later('opened-after', repo)).out]).toEqual([repo, []])
   })
 
   const leftRow = (repo: string | null, text: string, by: string | null = null): LeftRow => ({ by, repo, text })

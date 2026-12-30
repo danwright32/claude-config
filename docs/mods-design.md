@@ -479,7 +479,7 @@ request in it.
 Whose call it is (#4383, built 2026-12-04). The guard took "another session" to be every open
 record whose id differs from the registry's `selfId`. A registry module that has not finished
 starting (a fresh load, standing rule 6) answers `selfId` null while this session's own record
-still reads open for up to five minutes, and one whose start failed answers null for good. Every
+still reads open (for as long as its process runs, since #5990), and one whose start failed answers null for good. Every
 record then differed, this session's own included, so a builder's edit was refused as colliding
 with its own parent session, which was named as the other session and could not be told.
 Reproduced in the harness: with `selfId` null the judge was told "Other session me". So the guard
@@ -1121,8 +1121,9 @@ actions, since it may belong to a live session (pickers).
 No stamp is written while the Mac sleeps, so for about a minute after it wakes every live session's
 last stamp is old. The registry judged by that stamp alone, so every session read as closed, and one
 starting in that minute archived the others' records. A record is now open when it is not closed and
-was stamped within five minutes, or its process is still running. This is the rule #4564 gives the
-shell hooks' reader, `hooks/lib/session_registry.py`.
+was stamped within five minutes, or its process is still running. #5990 changed the mod only: the
+shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #4564, and before that
+change it judges by the five minutes alone.
 
 - **How a running process is told.** Claude Code keeps `~/.claude/sessions/<pid>.json` for each
   process, holding its `sessionId` and `procStart`, the start as `ps` words it in UTC. One `ps` asks
@@ -2118,8 +2119,9 @@ changing it:
   `unstarted`, written only by `next` when the worktree could not be made just now) and
   the ones before it are the history the attempts count is read from (L27). An entry with no start
   time is dated by its file (L409).
-- A claim whose session has ended, has been silent five minutes (the registry's own rule) or was
-  never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
+- A claim whose session has ended, has gone quiet by the shell reader's rule
+  (`hooks/lib/session_registry.py`: silent five minutes, and with #4564 no process still running) or
+  was never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
   the claim held (L215), and a missing registry refuses the queue. A damaged registry record
   changed in the last five minutes refuses the queue, since it may be a live session's; an older
   one is ignored, as the registry's own prune treats it.
@@ -2818,7 +2820,9 @@ filing itself and says which it left (#5715).
   relevant should show up in a picker"; design rounds: see the PR). `SUMMARY_ASK`, sent only to the
   workers and offering no pickers, is gone. Each session's minute remembers the night while asleep
   (`nightSeen` in its state: the generation, whether it worked, whether it ended sleep and so offers the lessons too) and,
-  once the record is gone, submits its own morning (`morningOf`, then `morningPrompt`): its summary
+  once the record is gone and, in a session that did not end sleep, the night's report is finished or
+  the wait for it is given up (#4931, below), submits its own morning (`morningOf`, then
+  `morningPrompt`): its summary
   if it worked, what it held (#1284), each question it noted (`by` itself, read from the notes by
   `proposalsIn`, numbered 3.n) and each merge, deploy or push the night's lists refused in it
   (kept with its reason, 4.n), those that need him asked as rows of the morning's pickers (#4561,
@@ -2865,14 +2869,15 @@ filing itself and says which it left (#5715).
     the report, takes what no other session is there to take, and says the report is unfinished.
   - Where the report is finished after that, the session that finished it hands over every row itself,
     whatever is claimed, and says some may have been asked already: a row lost is worse than one
-    asked twice.
+    asked twice. It claims each row nobody had, so no session opened later asks one a second time.
 - Rows nobody claimed, because the session
   they were left to closed first, are taken by the next session started in that repository; a row about
   no repository only once the night is a day old, so a session at its first minute never takes it from
   the one that ended sleep. A session opened before the night was shared out (`_rows` not there yet)
   counts as open to the one sharing it, so it looks again each minute until `_rows` is there, 20 looks
   at most and only for the latest night while that is under a day old; what it took on one look it
-  never offers on the next. A session whose own morning is still owed looks at no earlier night until
+  never offers on the next. Until then, or until its last look, it takes no report row of an older
+  night either, since a session that holds such rows reads no more of them. A session whose own morning is still owed looks at no earlier night until
   that morning has gone in, so it never offers that night's rows as an earlier night's. An earlier
   night's `needs.json` that cannot be read is said once for the repository (`_unread_<repository>`
   beside the claims): with whatever else that session is offered, or on screen where that is nothing.
@@ -11670,7 +11675,7 @@ due, and records only his own choice.
   that waits in this repository and its call. Only a label Dan chose in the dialog is recorded:
   words he typed, an empty answer and a dialog that closed by itself record nothing, and the
   question is still owed. The one exception is his standing answer (#5671 for a question on a
-  result, #5958 for the on return question of a job that was built): the recommend tool, and the
+  result, #5958 for the on return question of a job that is merged, committed or started): the recommend tool, and the
   batch tool for each of its rows, records the answer recommended as the standing answer's, with
   no dialog, where every condition of README "Standing answers" holds. A question he was asked
   and left unanswered is not settled that way: one asked by itself holds `lastAsked`, and one
@@ -14264,7 +14269,7 @@ parts holds for these.
   One asked before the patch was seen to merge is worded again when it is, at a new wording
   number and without its recommendation.
 - **How far a release got is measured** (`builtUnder`), on each branch an agent was handed under
-  the release, or on the job's own branch where none was. Until #5792 any work at all was worded
+  the release and on the job's own branch. Until #5792 any work at all was worded
   as built. Now it answers one of six:
   - **merged:** GitHub lists a pull request of the branch merged since the release
     (`branchMerged` in `hooks/merged.ts`), and the branch holds no work later than the last of
@@ -14282,9 +14287,19 @@ parts holds for these.
   - **unknown:** git does not answer or the branch is gone, and no merged pull request is found.
   - **nothing:** also a branch that only took in a default branch that moved after the release.
 
-  With several branches the job is said to be as far as the least far of those that hold work, so
-  merged means each of them is. Where one cannot be read and another holds work, it is
-  merge-unknown. GitHub's answer is kept two minutes for a branch, and a failure two minutes for
+  With several branches (`together`), committed on any of them is committed, and merged means each
+  that holds work is. Where one cannot be read and another holds work, or one merged and another
+  holds only changed files, it is merge-unknown. Started is said only where none shows more.
+  - **The job's own branch beside the agents'** (`besideAgents`): changed files on it say nothing of
+    the job, since the session that released it works there too. Where another released job shares
+    that branch, its commits cannot be told apart: they add nothing to what an agent committed or
+    merged, and where no agent did either the job is merge-unknown, never started.
+  - **An agent's branch taken into another of the job's branches that merged** (`takenInto`) is
+    merged where its tip is in the last commit that pull request held (`headRefOid`, by
+    `git merge-base --is-ancestor`). Where that is not so or cannot be read it is merge-unknown,
+    since a squash or a cherry pick leaves no such trace. A commit made after that merge is committed.
+
+  GitHub's answer is kept two minutes for a branch, and a failure two minutes for
   the repository, so one outage costs one wait and not one for each question. A failure leaves a
   `released-merge-unread` line in `events.jsonl`, and the question itself says it could not tell.
   An answer that could not be kept is used all the same and leaves a `released-merge-unkept` line.

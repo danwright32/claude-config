@@ -2800,7 +2800,7 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     const what = `${yours} ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), so it is not recorded`
     $.ui.toast(settled ? `${what}, and the session tries again.` : `${what} as answered and is asked again.`)
     if (settled) return { said: [`${what}: name row ${n} to this tool again.`], kept: false }
-    const again = q.options?.length === 2 ? `Call ${MORNING_TOOL} again with row ${n}, and ask with the input it hands back.` : `Ask ${n} again in its own AskUserQuestion picker, with ${n} at the start of the question.`
+    const again = q.options?.length === 2 ? `Call ${MORNING_TOOL} again with row ${n}, and ask with the input it hands back.` : `Ask ${n} again in its own AskUserQuestion picker, its question opening with exactly these words, since his answer is recorded only for them: "${n} ${q.text}".`
     return { told: [`${what} as answered and is asked again.`], said: [`${what} as answered and is asked again.`], again, kept: false }
   }
   if (settled) {
@@ -2928,7 +2928,10 @@ const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> 
   const quietMine: NightQuestion[] = []
   const needsUnread: UnreadNight[] = []
   const nowhere = new Set<string>()
-  let found: 'done' | 'not shared yet' = 'done'
+  const wasShared = async (generation: string) => $.fs.exists(`${await offeredDir($, generation)}/${SPLIT_BY_REPOSITORY}`).catch(() => false)
+  const newest = nights.find(name => startOf(name) === latest && now - latest <= REST_MS)
+  const found = newest !== undefined && !(await wasShared(newest.slice(0, -'.jsonl'.length))) ? 'not shared yet' : 'done'
+  const keepsRowsBack = found === 'not shared yet' && backlogLooks + 1 < LOOKS_FOR_SHARING
   for (const name of nights) {
     const generation = name.slice(0, -'.jsonl'.length)
     const at = startOf(name)
@@ -2949,15 +2952,14 @@ const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> 
     }
     const mineHere = read.issues.filter(i => repoKey(i.repo) === mine)
     const offered = await offeredDir($, generation)
-    const wasSplit = await $.fs.exists(`${offered}/${SPLIT_BY_REPOSITORY}`).catch(() => false)
-    if (!wasSplit && at === latest && now - at <= REST_MS) found = 'not shared yet'
+    const wasSplit = await wasShared(generation)
     const askedBefore = !wasSplit && (await $.fs.exists(`${offered}/${keyFile(mine)}`).catch(() => false))
     const asks = [...read.questions, ...(at === latest ? [] : read.skipped.map(unskipped))]
     seats ??= await nightSeats($, self)
     if (seats && !askedBefore) {
       const rows = rowTaker(rowIo($), { generation, self, waker: false, seats, later: { repo: mine, rest: now - at > REST_MS } })
       for (const q of asks) if (await rows.takes('asks', q)) questions.push(q)
-      const needs = !wasSplit || holdsRows ? null : await needsOfNight($, generation)
+      const needs = !wasSplit || holdsRows || keepsRowsBack ? null : await needsOfNight($, generation)
       if (needs !== null && 'unread' in needs) {
         const said = await claimNight($, generation, unreadRowsKey(mine))
         if (said !== 'taken' && said !== 'own') needsUnread.push({ why: needs.unread, report: nightReportOf(p.home, generation) })

@@ -86,15 +86,15 @@ export const rowTaker = (io: RowIo, o: Taking) => {
   }
   const takes = async (kind: RowKind, r: NightRow): Promise<boolean> => {
     if (!o.later && o.generation !== null) await (marked ??= io.claim(o.generation, SPLIT_BY_REPOSITORY))
-    if (o.whole && kind === 'rows') return true
+    const isWhole = o.whole === true && kind === 'rows'
     const row: RowPlace = { by: r.by, repo: r.repo ?? (r.cwd ? await io.repoOf(r.cwd) : null) }
     const waker = o.waker || (o.later?.rest === true && row.repo === null)
     const here = o.later === undefined || row.repo === null || repoKey(row.repo) === repoKey(o.later.repo)
-    let mine = here && handsOver(row, { self: o.self, waker, seats: o.seats })
+    let mine = isWhole || (here && handsOver(row, { self: o.self, waker, seats: o.seats }))
     if (mine && o.generation !== null) {
       const key = rowsKey(kind, row)
       if (!claims.has(key)) claims.set(key, claim(o.generation, key))
-      mine = (await claims.get(key)) === true
+      mine = (await claims.get(key)) === true || isWhole
     }
     if (mine) taken.push({ ...row, text: r.text })
     else if (r.skipped === undefined) left.push({ ...row, text: r.text })

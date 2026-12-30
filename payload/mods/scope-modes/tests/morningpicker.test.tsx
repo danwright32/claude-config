@@ -625,7 +625,7 @@ test('an answer to a question asked in its own picker whose post fails is asked 
   const question = { question: asked, header: 'Flag', multiSelect: false, options: ['Keep it', 'Drop it', 'Rename it'].map(label => ({ label, description: 'x' })) }
   const said = (await askPicker($, { questions: [question], metadata: { needs: 'only-dan-knows' } } as never, 'q1')).context?.join('\n')
   expect(said).toContain('is not recorded as answered and is asked again')
-  expect(said).toContain('Ask 3.1 again in its own AskUserQuestion picker')
+  expect(said).toContain('Ask 3.1 again in its own AskUserQuestion picker, its question opening with exactly these words, since his answer is recorded only for them: "3.1 Keep the old flag?"')
   expect(said).not.toContain('Call mcp__scope-modes__morning_picker again')
 })
 

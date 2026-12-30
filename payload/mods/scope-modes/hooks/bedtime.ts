@@ -439,10 +439,6 @@ export type Settled = { repo: string; issue: number; text: string; line?: string
 /** A settled item's `line`: the whole item, spacing collapsed, where it says more than its words. */
 export const lineBeyond = (words: string, item: string): string | undefined => (sameText(item) === sameText(words) ? undefined : sameText(item))
 
-/**
- * The night summary's sentences about the lines settled without asking: which were checked off and
- * why, the decided ones first, and each that could not be, which is still not asked.
- */
 export const settledSaid = (settled: readonly Settled[]): string[] => {
   const named = (s: Settled) => `${s.repo}#${s.issue}, "${s.line ?? s.text}"${s.how === 'decided' ? '' : ` (answered${s.date ? ` ${s.date}` : ''}: ${s.answer})`}`
   const why = (how: Settled['how'], many: boolean) =>

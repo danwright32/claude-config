@@ -769,6 +769,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     prsOnMerge?: Record<string, Record<string, unknown> | string>
     aheadOf?: Record<string, (string | { branch: string; tip: number | string })[] | string>
     heads?: Record<string, string[]>
+    contained?: Record<string, string[]>
     reflogFirst?: Record<string, number | null | string>
     sshHosts?: Record<string, string | null>
     projects?: string
@@ -1059,6 +1060,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
           return `${format.replace('%(committerdate:unix)', seconds).replace('%(refname:short)', branch)}\n`
         }
         return answer(ok(listed.map(line).join('')))
+      }
+      if (argv.includes('merge-base')) {
+        const [ref, head] = argv.slice(-2) as [string, string]
+        const within = tctl.contained?.[head]
+        if (!argv.includes('--is-ancestor') || within === undefined || !beside.some(([, o]) => o.head.trim() === `ref: ${ref}`)) return answer({ exitCode: 128, stdout: '', stderr: `fatal: Not a valid commit name ${within === undefined ? head : ref}` })
+        return answer({ exitCode: within.includes(ref.replace('refs/heads/', '')) ? 0 : 1, stdout: '', stderr: '' })
       }
       if (argv.includes('show-ref')) {
         const ahead = tctl.aheadOf?.[t.main]
