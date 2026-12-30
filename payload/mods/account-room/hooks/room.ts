@@ -191,23 +191,27 @@ const GAP = { text: '  ' }
 const SPACE = { text: ' ' }
 const SEP = ' · '
 
-/**
- * The figures line: each limit that has a figure as the percent used every surface shows, then the
- * clock time the oldest of them was read, so the line never dates a figure later than it was read.
- */
+const oldestShown = (a: Account, now: number): number | undefined => {
+  const readAts = WINDOWS.flatMap(w => showing(a.reading, w, now)?.readAt ?? [])
+  return readAts.length ? Math.min(...readAts) : undefined
+}
+
 const figures = (a: Account, now: number, offset: Offset): string => {
-  const r = a.reading
-  if (!r) return ''
-  const parts: string[] = []
-  let oldest: number | undefined
-  for (const w of WINDOWS) {
-    const s = showing(r, w, now)
-    if (!s) continue
-    parts.push(`${s.used}% of ${LABEL[w]} used`)
-    oldest = Math.min(oldest ?? Infinity, s.readAt)
-  }
+  const parts = WINDOWS.flatMap(w => {
+    const s = showing(a.reading, w, now)
+    return s ? [`${s.used}% of ${LABEL[w]} used`] : []
+  })
+  const oldest = oldestShown(a, now)
   if (oldest !== undefined) parts.push(`as of ${clockText(oldest, now, offset)}`)
   return parts.join(SEP)
+}
+
+export const verdictTimes = (v: Verdict, now: number): number[] => {
+  if (v.kind === 'room') {
+    const at = oldestShown(v.best, now)
+    return at === undefined ? [] : [at]
+  }
+  return v.kind === 'no-room' ? [...(v.soonest ? [v.soonest.at] : []), ...v.stale.map(s => s.since)] : []
 }
 
 const secondsSince = (since: number, now: number): string => `${Math.max(0, Math.floor((now - since) / 1000))}s`

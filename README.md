@@ -21920,7 +21920,8 @@ and week readings skip one. Each Mac
 writes only its own files, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
 file's sha so a stale write is refused, never forced), and only when a figure the card shows moved,
-the account last seen is another one or its newest reading is over 10 minutes old. The accounts
+the account last seen is another one, or a limit was read again and the reading of it in the file is
+over 10 minutes old (each limit by its own time, #4404). The accounts
 deleted on a Mac are in its own `readings/.deleted-<LocalHostName>.json` beside it (#5849). The mod
 reads every Mac's files only while the card is up,
 keeping a good read for a minute, and keeps one figure per account and window: the one read later,
@@ -21949,9 +21950,9 @@ once in 30 minutes for each account on a Mac, however many sessions are open (`h
 amber from 85% used, and says when it was read, that a first read is running, or why it could not be
 read. A read that fails is tried again after 30 minutes. With no account to offer, the card says no
 other account has room, or that none has more room when one has room and no more of it than this
-account, with the soonest reset, every account with no reading yet (at all, or for a limit that
-raised the card) and every account not read for 8 days ("was last seen" and the date). The first
-session on an account
+account, with the soonest reset, every account with no reading at all, every account that would be
+offered if a limit that raised the card had been read for it, and every account not read
+for 8 days ("was last seen" and the date). The first session on an account
 asks once for a nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the
 login's `organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes
 one, and so does the account limits app's Settings window, which can also delete an account (#5849).

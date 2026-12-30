@@ -360,6 +360,13 @@ D="$(mk listedlong "const SEEN: Map<string, Kind> = new Map(),
 const ask = \`Pin it with the \${WORD} tool.\`")"
 judge "the last constant of a declaration over several lines is seen past the commas in its types and values" "$D" 1 'hooks/register.ts:4: asks'
 
+D="$(mk asconst "import { WORD } from './words.ts'
+const MOD = 'asker' as const
+WORD.trim()
+const ask = () => \`Pin it with the \${WORD} tool.\`")"
+beside "$D" hooks/words.ts "export const WORD = 'steps'"
+judge "a line after as const that starts with an imported name declares nothing" "$D" 1 'hooks/register.ts:4: asks' '!cannot be told'
+
 D="$(mk listedunread "const MOD = 'asker', WORD = pick()
 const ask = () => \`Pin it with the \${WORD} tool.\`")"
 judge "the second constant of one declaration, where it cannot be read, ends the scan with 2" "$D" 2 'register.ts:2: what WORD holds cannot be told'

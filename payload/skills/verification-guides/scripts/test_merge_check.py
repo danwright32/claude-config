@@ -2283,6 +2283,18 @@ class Tally(unittest.TestCase):
         self.judged(1, 1.0, merged_at=iso(T0), need={"decision": "merge", "why": ""})
         self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
 
+    def test_the_mode_is_that_of_the_last_merge_whoever_judged_it(self):
+        self.judged(50, 0.3)
+        self.judged(50, 0.6)
+        self.assertEqual([d["why"] for d in v.tally_due(home=self.home, now=self.t)], ["moved"])
+        last = self.t
+        self.judged(1, 1.0, merged_at=iso(last), mode="block", need={"decision": "merge", "why": ""})
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+        self.judged(1, 1.0, merged_at=iso(T0), need={"decision": "merge", "why": ""})
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+        self.judged(1, 1.0, merged_at=iso(last + 60), need={"decision": "merge", "why": ""})
+        self.assertEqual([d["why"] for d in v.tally_due(home=self.home, now=self.t)], ["moved"])
+
     def test_a_repository_back_in_warn_mode_is_asked_again(self):
         self.judged(50, 0.3)
         self.judged(50, 0.6, mode="block")

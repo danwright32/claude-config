@@ -2363,6 +2363,42 @@ test('every time the Fable row gives reads in the offset in force then, on eithe
   await ui.unmount()
 })
 
+test('a Fable week read again with the same figure is saved with its new time, though the 5 hour and week were saved a minute before (#4404)', withKit, async ($, on) => {
+  const { w, clock, puts } = world(on, await atHome())
+  usageReader(w, () => ({ code: 0, stdout: usageReport(27) }))
+  await start($, clock)
+  await turnStart($, clock)
+  await clock.advance(29 * MIN)
+  await measure($, clock, limits(40, 50))
+  const writes = readingsPuts(puts)
+  await clock.advance(MIN)
+  await row($, clock, 'tool-result')
+  expect(readingsPuts(puts)).toBe(writes + 1)
+  const saved = savedIn(w).accounts[await accountKey('acct-home', 'org-1')]?.reading as { takenAt: number; fable: { takenAt?: number } }
+  expect(saved.fable.takenAt ?? saved.takenAt).toBe(T0 + 30 * MIN)
+})
+
+const workReadAt = async (takenAt: number, resetsAt: number) =>
+  JSON.stringify({
+    v: 2,
+    mac: 'Dans-MacBook-Pro',
+    accounts: { [await accountKey('acct-work', 'org-1')]: { email: 'work@example.com', org: 'Acme', seenAt: takenAt, reading: { takenAt, five: { used: 12, resetsAt }, week: { used: 30, resetsAt } } } },
+  })
+
+test('the time the offered account was read, and the time an account was last seen, read in the offset in force then, on either side of a clock change (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome({ [OTHER]: await workReadAt(DAYLIGHT_TIME_ENDS - 20 * MIN, DAYLIGHT_TIME_ENDS + DAY) }))
+  await start($, clock)
+  await clock.advance(DAYLIGHT_TIME_ENDS + 5 * MIN - T0)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(96, 50, DAYLIGHT_TIME_ENDS + 2 * HOUR, DAYLIGHT_TIME_ENDS + DAY))
+  expect(await shown(ui)).toContain('12% of 5 hour used · 30% of week used · as of 1:40 AM')
+  w.files[OTHER] = await workReadAt(DAYLIGHT_TIME_ENDS - 9 * DAY, DAYLIGHT_TIME_ENDS - 8 * DAY)
+  await clock.advance(2 * MIN)
+  await measure($, clock, limits(97, 50, DAYLIGHT_TIME_ENDS + 2 * HOUR, DAYLIGHT_TIME_ENDS + DAY))
+  expect(await shown(ui)).toContain('Work was last seen Oct 23, 2 AM and may have room')
+  await ui.unmount()
+})
+
 test('a session with no screen reads no usage report (#4404)', withKit, async ($, on) => {
   const { w, clock } = world(on, await atHome())
   const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(27) }))

@@ -12,7 +12,7 @@ import { macName, readEveryMac, writeMacFile } from './readings-io.ts'
 import type { ReadingsIo } from './readings-io.ts'
 import { accountMoved, expire, holding, loopEnded, noLoops, replyArrived, requestAhead } from './replies.ts'
 import type { Loops } from './replies.ts'
-import { card, fableTimes, fromRateLimits, nameOf, notShown, notShownLine, triggered, verdict } from './room.ts'
+import { card, fableTimes, fromRateLimits, nameOf, notShown, notShownLine, triggered, verdict, verdictTimes } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
 import { isShown } from './board.ts'
 import { accountKey, combine, hiddenPath, isWorthWriting, merge, moved, nicknamesPath, parseHidden, withAccount, withSighting } from './store.ts'
@@ -297,9 +297,7 @@ const tickFable = async ($: EngineInterface) => {
 }
 
 const offsetsFor = async ($: EngineInterface, v: Verdict, fable: FableRead, now: number): Promise<Offset> => {
-  const instants = new Set<number>([now])
-  if (v.kind === 'room') for (const l of [v.best.reading?.five, v.best.reading?.week]) if (l?.resetsAt) instants.add(l.resetsAt)
-  if (v.kind === 'no-room' && v.soonest) instants.add(v.soonest.at)
+  const instants = new Set<number>([now, ...verdictTimes(v, now)])
   if (v.kind !== 'none') for (const at of fableTimes(v.here, fable, now)) instants.add(at)
   const known = new Map<number, number | null>()
   for (const at of instants) known.set(at, await offsetOf($, at === now ? undefined : at))

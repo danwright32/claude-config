@@ -962,14 +962,14 @@ routes_in_source(){
     }
     sub how_of {
       my ($named, $from, $to) = @_;
-      my ($async, $many, $names, $rest) = said($from, $to) =~ /^(async ?)?(?:function(\*)?(?:[\w\$]+)?)?[(]([\w\$,]*)[)](?:=>)?(.+)$/s
+      my ($async, $many, $names, $rest) = said($from, $to) =~ /^(async ?)?(?:function(\*)?(?: ?[\w\$]+)?)?[(]([\w\$,]*)[)](?:=>)?(.+)$/s
         or unknown("the handler of $named is not written out where it is registered");
       my (undef, $event, $next) = split /,/, $names;
       return "" unless defined $next;
       my $past = "$next.to($event,\"append\")";
       my $plain;
       if ($rest !~ /^\{/) { $plain = $rest }
-      elsif ($rest =~ /^\{(const .+[^\w\$])?return\b ?(.+)\}$/s) {
+      elsif ($rest =~ /^\{(const .+[^\w\$])?return\b ?(.+?);?\}$/s) {
         my ($before, $answer) = ($1 // "", $2);
         $plain = $answer unless "$before$answer" =~ /\b(?:return|if|for|while|switch|try|throw|await)\b/ || hands_on($before, $next);
       }

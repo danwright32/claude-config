@@ -7054,7 +7054,8 @@ question came about 77 times with nothing able to change its answer.
   rate has moved 10 points or more since he was last asked, or has held at 90% or more at every
   judgment across the last 7 days; that one recommends Switch to block, and comes at most once a
   week while it holds, and only when a pull request has been judged since the last ask. A
-  repository in block mode goes on being tallied and is not asked to switch (#5954). 50, 10
+  repository in block mode goes on being tallied and is not asked to switch (#5954). Its mode is that
+  of the pull request merged last, whoever judged it. 50, 10
   and 90% over 7 days were chosen, not measured. Never asked, the rate is compared with the rate when the window first filled. The mark of the last ask holds the rate
   and time; the older mark, a count alone, is read as the rate the tally showed at the mark's own
   modification time. On a copy of the real tally on 2026-12-15 the rate was 32% and the last ask

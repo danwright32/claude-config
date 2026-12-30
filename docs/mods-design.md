@@ -9586,6 +9586,9 @@ the spec rather than chosen afresh, and open to Dan changing:
   reason, and that `/accounts rename` answers it now, since a pane Dan asks for opens at any width.
 - When the triggering limit is both (95% 5 hour and 90% weekly at once), an account must have more
   room on both. "Most weekly room" ties are broken by the most 5 hour room, then the newest reading.
+  Which limit raised the card decides who qualifies and never the order, for the Fable week (#4404)
+  as for the 5 hour limit: #659 says "Among those that qualify, the one with the most weekly room
+  wins".
 - Nicknames are shared through the claude-sync payload, in `mods/account-room-nicknames.json`: the
   mods tree is mirrored, and a file beside the mod folders (not in one) is not watched for hot
   reload and is named by no mod list. The repository is public, so the file is keyed by a hash of
@@ -9619,7 +9622,10 @@ the spec rather than chosen afresh, and open to Dan changing:
   stale write is refused rather than overwriting; a refused write reads the file again and merges,
   up to three times, never forcing. The file is rewritten only when a figure moved as the card shows
   it (the whole percent used, or a reset time), an account is new or changed, the account last seen
-  is another one (#5849), or its newest reading is more than 10 minutes old, so the same figures measured again cost no GitHub call. The whole
+  is another one (#5849), or a limit was read again and the file's reading of it is more than 10
+  minutes old, each limit judged by its own time (#4404), so the same 5 hour and week figures
+  measured again cost no GitHub call. A Fable week read again is newer whatever its figure, so each
+  read, at most two an hour, can add a write. The whole
   percent, rather than the tenth the engine reports, keeps writes near one per point of use: a 5
   hour window used from empty to full is about a hundred writes per Mac on that account, against a
   thousand at the tenth, plus at most six an hour from the 10 minute rule, which also bounds how
@@ -9905,8 +9911,10 @@ Where this differs from the entries above, this wins.
   read again says so with its seconds. A read with no outcome after 4 minutes was cut off, and says
   that. While the week shows 100% the row shows 100% as well (#4063). The row wraps, so nothing of it
   is lost at 80 columns.
-- **An account whose Fable week was never read** is not offered when the Fable week raised the card,
-  and the second line says it "has no Fable week reading yet and may have room".
+- **An account whose Fable week was never read** is not offered when the Fable week raised the card.
+  The second line says it "has no Fable week reading yet and may have room" where it could be offered
+  but for that: it has room by the one judgment, and more than this account on every limit that
+  raised the card and has a figure there (`unjudgedOn` in `hooks/room.ts`).
 
 ### Accounts hidden on one Mac (#4052), built 2026-12-01
 

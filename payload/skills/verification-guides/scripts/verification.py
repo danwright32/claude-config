@@ -1855,8 +1855,8 @@ def tally_progress(slug, home=None, now=None):
 
 
 def _switched_to_block(events):
-    judged_by_the_gate = [e for _t, e in events if e.get("merged_at") is None]
-    return bool(judged_by_the_gate) and judged_by_the_gate[-1].get("mode") == "block"
+    by_merge = sorted(events, key=lambda event: _utc_seconds(event[1].get("merged_at")) or event[0])
+    return bool(by_merge) and by_merge[-1][1].get("mode") == "block"
 
 
 def tally_due(home=None, mark=False, now=None):

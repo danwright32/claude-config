@@ -59,8 +59,6 @@
 # enforced here instead.
 #
 # Set DRY_RUN=1 to print what would happen without writing to GitHub.
-# Prints: CATEGORY-LABEL-CREATED <name> per label it had to make, MILESTONE <url> (or
-# MILESTONE-EXISTS ...), then ISSUE <url> per issue, or WOULD-CREATE-* lines in dry run.
 #
 # Callers reach this only after the user has previewed and approved the plan, so it
 # passes --create-approved. It still aborts without filing anything when the helper

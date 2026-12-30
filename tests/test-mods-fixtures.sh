@@ -1670,6 +1670,15 @@ runpg "$PG/register.ts" "$PG/claude-text-less" 2.1.335
   && check "#5162 and a difference in the program's own text still fails, with nothing downloaded" ok \
   || check "#5162 and a difference in the program's own text still fails, with nothing downloaded" "exit=$code asked=$(cat "$CURL_CALLS") out=$out"
 
+sed "s/on('session.compact', .*/on('session.compact', function guard(\$, e, next) { return next.to(e, 'append') })/" "$PG/register.ts" > "$PG/named-function.ts"
+sed "s/isSkillRow(e) ? next.to(e, 'append') : next(e),/{ return isPlain(e) ? next(e) : next.to(e, 'append'); },/" "$PG/register.ts" > "$PG/semicolon.ts"
+for shape in "named-function:a handler written as a named function" "semicolon:an answer ending in a semicolon"; do
+  runpg "$PG/${shape%%:*}.ts" "$PG/claude-notext" 2.1.358
+  ! cmp -s "$PG/register.ts" "$PG/${shape%%:*}.ts" && [ "$code" -eq 0 ] && ! grep -q 'UNMEASURED: .*security default' <<< "$out" && ! grep -q 'routes past the user tier' <<< "$out" \
+    && check "#5162 ${shape#*:} is read as the same route" ok \
+    || check "#5162 ${shape#*:} is read as the same route" "exit=$code out=$out"
+done
+
 printf '<!DOCTYPE html>\n<p>Sign in</p>\n' > "$PG/page.ts"
 sed '$d' "$PG/register.ts" > "$PG/cut.ts"
 printf "export function register(on: On) {\n  on('tool.describe', (\$, e, next) => pastUsers(e, next))\n}\n" > "$PG/none.ts"

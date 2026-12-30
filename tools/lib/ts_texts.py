@@ -15,7 +15,7 @@ Piece = namedtuple("Piece", "text at source")
 Declared = namedtuple("Declared", "word at after scope")
 
 NAME = r"[A-Za-z_$][\w$]*"
-DECLARES = re.compile(rf"(?<![\w$.])(?<![\w$]as )(?:(const|let|var)(?=\s*[\[{{]|\s+[A-Za-z_$])|(enum|function|class)\s+({NAME}))")
+DECLARES = re.compile(rf"(?<![\w$.])(?<!\bas )(?:(const|let|var)(?=\s*[\[{{]|\s+[A-Za-z_$])|(enum|function|class)\s+({NAME}))")
 OPENS_OR_COMMA = re.compile(r"[,(\[{]")
 KEYED = re.compile(rf"\s*(?:{NAME})?\s*:")
 MODIFIER = re.compile(r"(?:public|private|protected|readonly|override)\s+(?=[A-Za-z_$])")

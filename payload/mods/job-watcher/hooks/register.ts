@@ -463,9 +463,6 @@ const publishSafely = async ($: EngineInterface, list: JobList) => {
   }
 }
 
-// Every process group holding a job's output file open: the job's own, and any reader (a tail -f).
-// The one classifier of who holds the file: lsof exits 1 and prints nothing at all when nobody does,
-// and any other failure says nothing either way.
 const groupsHolding = async ($: EngineInterface, outputPath: string): Promise<number[] | 'nobody' | 'unknown'> => {
   let r
   try {

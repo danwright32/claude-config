@@ -8,16 +8,6 @@ import { whileHeld } from './mod-kit/held.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { answeredLook, failedLook, nextWaitMs, pollLib, takeLook, type Poll } from './mod-kit/ghpoll.ts'
 
-// The status bar (#610), settled with Dan on 2026-10-04 (docs/mods-design.md "Status bar (#610)").
-//
-// Two surfaces, because a probe showed a mod's own status line is drawn as an amber warning notice:
-// - the always-shown facts stay on the classic status line under the prompt, drawn by
-//   statusline.sh beside this file, which reads what only this mod knows (when the prompt cache
-//   goes cold) from one small file per session that this mod writes;
-// - what needs a look (a scope mode, a failing or running PR, jobs, unpushed commits) is the
-//   line in the band above the prompt, amber with work only going along in lavender, and the Compact row under it, both published through
-//   mod-kit, which draws the band once for every mod.
-
 const MIN = 60_000
 const HOUR = 60 * MIN
 // The prompt cache lives an hour from the last request (the spec's "1 hour prompt cache").
