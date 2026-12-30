@@ -16,6 +16,19 @@ test('a merge written in inline code, or run by a wrapper the reader does not lo
   expect(await call($ as never, bash('echo gh pr merge 12 --squash', 'w5'))).toBe('ran')
 })
 
+const monitor = (command: string, id: string) => ({ tool: 'Monitor', command, description: 'watch', timeout_ms: 60000, tool_use_id: id }) as never
+
+test('a command handed to the Monitor tool is held overnight as the Bash tool running it is, by the bans and by the night lists (#5481)', withDeps, async ($, on) => {
+  const { clock } = world(on, CLOSED)
+  await start($ as never, clock)
+  expect(await call($ as never, monitor('git push --force origin fix-1', 'm2'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not force push\./)
+  expect(await call($ as never, monitor('gh pr merge 12 --squash', 'm3'))).toMatch(/^Blocked overnight: this would merge a PR, and o\/r is closed tonight/)
+  expect(await call($ as never, monitor('while true; do gh pr merge 12 --squash && break; sleep 60; done', 'm4'))).toMatch(/^Blocked overnight: this would merge a PR, and o\/r is closed tonight/)
+  expect(await call($ as never, monitor('gh pr checks 12 --watch', 'm5'))).toMatch(/^Monitor started/)
+  expect(await call($ as never, monitor('tail -f /tmp/build.log', 'm6'))).toMatch(/^Monitor started/)
+  expect(await call($ as never, { tool: 'Monitor', ws: { url: 'wss://example.com/feed' }, description: 'feed', timeout_ms: 60000, tool_use_id: 'm7' } as never)).toMatch(/^Monitor started/)
+})
+
 const TIP = 'a'.repeat(40)
 const HOLDERS = `git -C /repo for-each-ref --contains=${TIP} --format=%(refname) refs/heads/ refs/remotes/`
 const DELETE = 'git branch -D review/5-1-throwaway'
