@@ -1131,17 +1131,20 @@ type MergeAsks = { left: number }
 const mergeAsks = (): MergeAsks => ({ left: MERGE_ASKS })
 const mergesRef = { plugin: 'bigger-is-better', key: 'owedMerges' } as const
 
-async function lastMerge($: EngineInterface, main: string, branch: string, at: string, asks: MergeAsks): Promise<number | 'none' | 'unread'> {
+type BranchMerge = { at: number; head?: string }
+
+async function lastMerge($: EngineInterface, main: string, branch: string, asks: MergeAsks): Promise<BranchMerge | 'none' | 'unread'> {
   const now = await $.clock.now()
   const kept = (await $.state.get(mergesRef)).value ?? {}
-  const mine = JSON.stringify([main, branch, at])
+  const mine = JSON.stringify([main, branch])
   const fresh = [kept[mine], kept[main]].find(x => x !== undefined && now - x.at < MERGE_KEPT_MS)
   if (fresh !== undefined) return fresh.merged
   if (asks.left <= 0) return kept[mine]?.merged ?? 'unread'
   asks.left -= 1
-  let merged: number | 'none' | 'unread'
+  let merged: BranchMerge | 'none' | 'unread'
   try {
-    merged = (await branchMerged($, main, branch, Date.parse(at))).at(-1)?.at ?? 'none'
+    const last = (await branchMerged($, main, branch, 0)).at(-1)
+    merged = last === undefined ? 'none' : { at: last.at, ...(last.head !== undefined ? { head: last.head } : {}) }
   } catch (err) {
     merged = 'unread'
     await event($, 'released-merge-unread', { main, branch, error: clip(msg(err)) })
@@ -1161,34 +1164,77 @@ async function sinceMerge($: EngineInterface, main: string, ref: string, mergedM
   return later === 'unplaced' || later === 'unknown' ? 'merge-unknown' : 'merged'
 }
 
-async function reachedOn($: EngineInterface, main: string, branch: string, at: string, asks: MergeAsks): Promise<Built> {
+type Place = { main: string; branch: string | null }
+type Reached = { built: Built; merge?: BranchMerge }
+const samePlace = (a: Place, b: Place): boolean => a.main === b.main && a.branch === b.branch
+
+async function reachedOn($: EngineInterface, main: string, branch: string, at: string, asks: MergeAsks): Promise<Reached> {
   const ref = `refs/heads/${branch}`
   const work = await workOn($, main, ref, at)
-  if (work === 'nothing') return 'nothing'
-  const merged = await lastMerge($, main, branch, at, asks)
-  if (typeof merged === 'number') return sinceMerge($, main, ref, merged)
-  if (work === 'unknown' || work === 'gone') return 'unknown'
-  if (merged === 'unread' || work === 'unplaced') return 'merge-unknown'
-  if (work === 'on-default') return (await mayHaveCommittedOn($, main, ref, at)) ? 'merge-unknown' : 'nothing'
-  return work
+  if (work === 'nothing') return { built: 'nothing' }
+  const last = await lastMerge($, main, branch, asks)
+  if (typeof last === 'object' && last.at >= Date.parse(at)) return { built: await sinceMerge($, main, ref, last.at), merge: last }
+  if (work === 'unknown' || work === 'gone') return { built: 'unknown' }
+  if (last === 'unread' || work === 'unplaced') return { built: 'merge-unknown' }
+  if (work === 'on-default') return { built: (await mayHaveCommittedOn($, main, ref, at)) ? 'merge-unknown' : 'nothing' }
+  return { built: work }
 }
 
-const LEAST_FIRST = ['merge-unknown', 'started', 'committed', 'merged'] as const
+async function takenInto($: EngineInterface, main: string, branch: string, built: 'committed' | 'merge-unknown', merges: readonly BranchMerge[]): Promise<Built> {
+  const ref = `refs/heads/${branch}`
+  for (const { at, head } of merges)
+    if (head !== undefined && (await gitAt($, main, 'merge-base', '--is-ancestor', ref, head)).exitCode === 0) return sinceMerge($, main, ref, at)
+  const isLater = built === 'committed' && (await sinceMerge($, main, ref, Math.max(...merges.map(m => m.at)))) === 'committed'
+  return isLater ? 'committed' : 'merge-unknown'
+}
+
+const together = (reached: readonly Built[]): Built => {
+  const has = (b: Built) => reached.includes(b)
+  if (has('unknown')) return reached.every(b => b === 'unknown' || b === 'nothing') ? 'unknown' : 'merge-unknown'
+  if (has('merge-unknown') || (has('merged') && has('started') && !has('committed'))) return 'merge-unknown'
+  return (['committed', 'merged', 'started'] as const).find(has) ?? 'nothing'
+}
+
+const besideAgents = (own: Built, isShared: boolean, agents: Built): Built => {
+  if (own === 'started') return 'nothing'
+  if (!isShared || own === 'nothing') return own
+  if (agents === 'committed' || agents === 'merged') return 'nothing'
+  return own === 'unknown' ? 'unknown' : 'merge-unknown'
+}
 
 async function builtUnder($: EngineInterface, o: Owed, asks: MergeAsks = mergeAsks()): Promise<Built> {
   const reading = <T>(read: () => Promise<T>) => step($, `read whether anything was built for ${clip(o.shown)}`, 'its question says the guard could not tell', read)
+  const reachedAt = async ({ main, branch }: Place): Promise<Reached> => {
+    const read = branch === null ? undefined : await reading(() => reachedOn($, main, branch, o.at, asks))
+    return read === undefined || 'said' in read ? { built: 'unknown' } : read.value
+  }
   const listed = await reading(async () => (o.offer === undefined ? [] : (await handedReleased($, o.offer)).handed))
   if ('said' in listed) return 'unknown'
   const handed = listed.value
-  const places: { main: string; branch: string | null }[] = handed.length > 0 ? handed : [o]
-  const reached = new Set<Built>()
-  for (const { main, branch } of places) {
-    const read = branch === null ? undefined : await reading(() => reachedOn($, main, branch, o.at, asks))
-    reached.add(read === undefined || 'said' in read ? 'unknown' : read.value)
+  if (handed.length === 0) return (await reachedAt(o)).built
+
+  const read: (Place & Reached)[] = []
+  for (const { main, branch } of handed) read.push({ main, branch, ...(await reachedAt({ main, branch })) })
+  const hasOwn = o.branch !== null && !handed.some(h => samePlace(h, o))
+  const sharing = hasOwn ? await reading(async () => (await allOwed($)).owed.some(x => x.id !== o.id && x.kind === 'released' && samePlace(x, o))) : { value: false }
+  if ('said' in sharing) return 'unknown'
+  const isShared = sharing.value
+  if (hasOwn && !(isShared && together(read.map(r => r.built)) === 'merged')) read.push({ main: o.main, branch: o.branch, ...(await reachedAt(o)) })
+
+  const settled: Built[] = []
+  for (const r of read) {
+    const { main, branch, built } = r
+    const merges = read.flatMap(x => (x !== r && x.main === main && x.merge !== undefined ? [x.merge] : []))
+    if (branch === null || merges.length === 0 || (built !== 'committed' && built !== 'merge-unknown')) settled.push(built)
+    else {
+      const taken = await reading(() => takenInto($, main, branch, built, merges))
+      settled.push('said' in taken ? 'merge-unknown' : taken.value)
+    }
   }
-  const least = LEAST_FIRST.find(r => reached.has(r))
-  if (reached.has('unknown')) return least === undefined ? 'unknown' : 'merge-unknown'
-  return least ?? (handed.length > 0 ? 'started' : 'nothing')
+  const agents = settled.slice(0, handed.length)
+  const own = settled.slice(handed.length).map(b => besideAgents(b, isShared, together(agents)))
+  const built = together([...agents, ...own])
+  return built === 'nothing' ? 'started' : built
 }
 
 // What a release's question takes from its offer, where the store still holds one that reads.
@@ -2726,7 +2772,7 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
       ...(input.choose === true ? { left: { ids: later, bigger: bigger.filter(x => later.includes(x)) } } : {}),
     })
     const unread = askFault({ questions: [b.question] })
-    if (unread !== undefined) return { deny: `${told ? `${told} ` : ''}${unread.what} would not reach Dan as written: ${unread.fault}. ${told ? `Of the ${many(open.length, 'question')} left, none was asked` : 'Nothing was asked'}. Give a shorter "why".` }
+    if (unread !== undefined) return { deny: `${told ? `${told} ` : ''}${unread.what} would not reach Dan as written: ${unread.fault}. ${told ? `Of the ${many(open.length, 'question')} left, none was asked` : 'Nothing was asked'}. Give a shorter "why".${beside}` }
     await $.state.set(batchRef, b)
     await event($, 'owed-batched', { batch: b.id, owed: asked, form: b.form, recommended: b.recommended })
     const source = `${OWED_SOURCE}:${b.id}`

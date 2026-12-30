@@ -769,6 +769,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     prsOnMerge?: Record<string, Record<string, unknown> | string>
     aheadOf?: Record<string, (string | { branch: string; tip: number | string })[] | string>
     heads?: Record<string, string[]>
+    contained?: Record<string, string[]>
     reflogFirst?: Record<string, number | null | string>
     sshHosts?: Record<string, string | null>
     projects?: string
@@ -1060,6 +1061,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         }
         return answer(ok(listed.map(line).join('')))
       }
+      if (argv.includes('merge-base')) {
+        const [ref, head] = argv.slice(-2) as [string, string]
+        const within = tctl.contained?.[head]
+        if (!argv.includes('--is-ancestor') || within === undefined || !beside.some(([, o]) => o.head.trim() === `ref: ${ref}`)) return answer({ exitCode: 128, stdout: '', stderr: `fatal: Not a valid commit name ${within === undefined ? head : ref}` })
+        return answer({ exitCode: within.includes(ref.replace('refs/heads/', '')) ? 0 : 1, stdout: '', stderr: '' })
+      }
       if (argv.includes('show-ref')) {
         const ahead = tctl.aheadOf?.[t.main]
         const heads = tctl.heads?.[t.main] ?? (Array.isArray(ahead) ? ahead.map(b => (typeof b === 'string' ? b : b.branch)) : [])
@@ -1203,6 +1210,13 @@ export const end = async ($: T$, w: TW) => {
 
 /** A call of the batch tool, which words the keep or build bigger questions waiting as one. */
 export const batched = async ($: T$, input: object, id = 'b1', extra: object = {}) => (await $.tool.call({ tool: 'mcp__bigger-is-better__batch', tool_use_id: id, ...input, ...extra } as never)) as R
+
+type KeptBatch = { rows: Record<string, unknown>[]; question: { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] } }
+export const batchInFormat1 = (kept: unknown, question: string) => {
+  const b = kept as KeptBatch
+  const options = b.question.options.map(o => ({ label: o.label.replace('leave each as it stands', 'keep each as built'), description: o.description.replace(/^.*?You get: /, 'You get: ') }))
+  return { ...b, v: 1, rows: b.rows.map(({ reached: _, ...r }) => r), question: { ...b.question, question, options } }
+}
 
 /** A night that built `n` jobs as asked, each with a bigger version kept: one released through the tools, the rest kept as that one was. */
 export const night = async ($: T$, on: On, n: number) => {

@@ -11667,7 +11667,7 @@ due, and records only his own choice.
   that waits in this repository and its call. Only a label Dan chose in the dialog is recorded:
   words he typed, an empty answer and a dialog that closed by itself record nothing, and the
   question is still owed. The one exception is his standing answer (#5671 for a question on a
-  result, #5958 for the on return question of a job that was built): the recommend tool, and the
+  result, #5958 for the on return question of a job that is merged, committed or started): the recommend tool, and the
   batch tool for each of its rows, records the answer recommended as the standing answer's, with
   no dialog, where every condition of README "Standing answers" holds. A question he was asked
   and left unanswered is not settled that way: one asked by itself holds `lastAsked`, and one
@@ -14261,7 +14261,7 @@ parts holds for these.
   One asked before the patch was seen to merge is worded again when it is, at a new wording
   number and without its recommendation.
 - **How far a release got is measured** (`builtUnder`), on each branch an agent was handed under
-  the release, or on the job's own branch where none was. Until #5792 any work at all was worded
+  the release and on the job's own branch. Until #5792 any work at all was worded
   as built. Now it answers one of six:
   - **merged:** GitHub lists a pull request of the branch merged since the release
     (`branchMerged` in `hooks/merged.ts`), and the branch holds no work later than the last of
@@ -14279,9 +14279,19 @@ parts holds for these.
   - **unknown:** git does not answer or the branch is gone, and no merged pull request is found.
   - **nothing:** also a branch that only took in a default branch that moved after the release.
 
-  With several branches the job is said to be as far as the least far of those that hold work, so
-  merged means each of them is. Where one cannot be read and another holds work, it is
-  merge-unknown. GitHub's answer is kept two minutes for a branch, and a failure two minutes for
+  With several branches (`together`), committed on any of them is committed, and merged means each
+  that holds work is. Where one cannot be read and another holds work, or one merged and another
+  holds only changed files, it is merge-unknown. Started is said only where none shows more.
+  - **The job's own branch beside the agents'** (`besideAgents`): changed files on it say nothing of
+    the job, since the session that released it works there too. Where another released job shares
+    that branch, its commits cannot be told apart: they add nothing to what an agent committed or
+    merged, and where no agent did either the job is merge-unknown, never started.
+  - **An agent's branch taken into another of the job's branches that merged** (`takenInto`) is
+    merged where its tip is in the last commit that pull request held (`headRefOid`, by
+    `git merge-base --is-ancestor`). Where that is not so or cannot be read it is merge-unknown,
+    since a squash or a cherry pick leaves no such trace. A commit made after that merge is committed.
+
+  GitHub's answer is kept two minutes for a branch, and a failure two minutes for
   the repository, so one outage costs one wait and not one for each question. A failure leaves a
   `released-merge-unread` line in `events.jsonl`, and the question itself says it could not tell.
   An answer that could not be kept is used all the same and leaves a `released-merge-unkept` line.
@@ -14473,6 +14483,9 @@ batch is made, so a row whose words were kept from an earlier reading is left ou
 such a question was dropped from the answer with no word of it. Such a job is never settled with the
 rows his standing answer takes (#5958): it is handed back even where every row was settled. A row
 whose merge the guard could not tell is asked, not settled (`merge-unknown` in `owed-standing-none`).
+A batch now keeps how far each job got and is kept as format 2. One a session still holds in format 1
+from before an update is read in the words Dan was asked in, each row's job as not known, so his
+answer to it is recorded and its rows still count as asked.
 
 Since #4644 a hook cut after a batch's dialog closed answers row by row (`unfinishedBatch` in
 `hooks/owed.ts`). Until then the catch read the store

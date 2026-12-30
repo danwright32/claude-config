@@ -4,7 +4,7 @@ import { CHOOSE } from '../hooks/batch.ts'
 import { NONE_OF_THEM, TICKED_ONLY } from '../hooks/mod-kit/morningpicker.ts'
 import { OWED_SOURCE } from '../hooks/owed.ts'
 import { handedKey } from '../hooks/handed.ts'
-import { APP, KIT_SCOPE_LIVE, T0, ask, batched as batch, end, night, onBranch, said, type R, type TW } from './world.ts'
+import { APP, KIT_SCOPE_LIVE, T0, ask, batchInFormat1, batched as batch, end, night, onBranch, said, type R, type TW } from './world.ts'
 
 const BATCH = 'mcp__bigger-is-better__batch'
 const WHY = 'Each was a small fix.'
@@ -73,23 +73,26 @@ const claimedOn = async (w: TW, k: number, tree: object) => {
   w.trees[`${APP}/.claude/worktrees/${branch}`] = onBranch(branch, [], tree)
 }
 
-test('#5792: each row of a batch says how far its own job got when the batch is made: merged, committed, started, or not known where GitHub did not answer', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await night($, on, 4)
+test("#5792: each row of a batch says how far its own job got when the batch is made: merged, committed, started, or not known where another released job shares the branch that holds commits, or GitHub did not answer", KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 5)
   const commits = [new Date(T0).toISOString()]
   await claimedOn(w, 2, { commits })
   w.tctl.lists['agent-2'] = [{ number: 31, mergedAt: new Date(T0).toISOString() }]
+  untouched(w, 3)
   await claimedOn(w, 3, { status: ' M src/report.ts' })
-  await claimedOn(w, 4, { commits })
-  w.tctl.lists['agent-4'] = 'HTTP 502'
+  await claimedOn(w, 4, { status: ' M src/report.ts' })
+  await claimedOn(w, 5, { commits })
+  w.tctl.lists['agent-5'] = 'HTTP 502'
   const lines = String(callIn(await batch($, { bigger: [], why: WHY })).questions[0]?.question).split('\n')
-  expect(lines.slice(0, 5)).toEqual([
-    '4 jobs went ahead as you asked while you were gone, each with a bigger version on offer:',
+  expect(lines.slice(0, 6)).toEqual([
+    '5 jobs went ahead as you asked while you were gone, each with a bigger version on offer:',
     '1. Making the report page faster (committed, not merged)',
     '2. Making report 2 faster (merged)',
     '3. Making report 3 faster (started, not committed)',
     '4. Making report 4 faster (how far it got is not known)',
+    '5. Making report 5 faster (how far it got is not known)',
   ])
-  expect(lines.at(-1)).toBe('Recommended: leave all 4 as they stand. Each was a small fix.')
+  expect(lines.at(-1)).toBe('Recommended: leave all 5 as they stand. Each was a small fix.')
 })
 
 const untouched = (w: TW, k: number) => {
@@ -149,6 +152,36 @@ test('#5841: a question Dan typed at, and one he was shown whose job now holds n
   expect(beside).toContain('t2 and t3 are not in this batch')
   expect(beside).toContain('"question": "t2"')
   expect(beside).toContain('"question": "t3"')
+})
+
+test('#5841: a batch whose reason could not be drawn is refused with the questions left out of it still handed over', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  untouched(w, 3)
+  const refused = (await batch($, { bigger: [], why: 'Each was a <b>small</b> fix.' })).deny
+  expect(refused).toContain('Give a shorter "why".')
+  expect(refused).toContain('t3 is not in this batch')
+  expect(refused).toContain('"question": "t3"')
+})
+
+test('a batch asked in the words of the format before is recorded from his answer', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const asked = '2 jobs were built as you asked while you were gone, each with a bigger version on offer. Tick each bigger version to build next. One left unticked is kept as built.\n\nRecommended: tick Making report 2 faster. Each was a small fix.'
+  const questions: Question[] = []
+  w.ctl.stateWritten = {
+    key: 'owedBatch',
+    change: v => {
+      const before = batchInFormat1(v, asked)
+      questions.push(before.question)
+      return before
+    },
+  }
+  const call = callIn(await batch($, { bigger: ['t2'], why: WHY }))
+  w.ctl.answer = 'Making report 2 faster (Recommended)'
+  const told = await ask($, { ...call, questions })
+  expect(told.deny).toBeUndefined()
+  expect(said(told)).toContain('Recorded on t1 and t2.')
+  expect(kept(w, 't1').answer).toMatchObject({ chose: 'keep' })
+  expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger' })
 })
 
 test('#5841: a job whose branch only took in a default branch that moved after the release is no row of the batch', KIT_SCOPE_LIVE, async ($, on) => {
@@ -270,6 +303,19 @@ test('more than three rows are asked as one stated answer with every row named o
   expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger', recommended: 'keep' })
   expect(kept(w, 't5').answer).toMatchObject({ chose: 'keep', recommended: 'bigger' })
   expect((await batch($, { bigger: [], why: WHY }, 'b5')).deny).toContain('No keep or build bigger question waits on Dan here')
+})
+
+test('#5792: a batch too long to list names every job on his screen before it is asked, each with how far it got', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 9)
+  await claimedOn(w, 9, { commits: [new Date(T0).toISOString()] })
+  w.tctl.lists['agent-9'] = [{ number: 39, mergedAt: new Date(T0).toISOString() }]
+  const call = callIn(await batch($, { bigger: [], why: WHY }))
+  w.ctl.answer = CHOOSE
+  await ask($, call)
+  const named = w.logs.filter(l => l.includes('the 9 jobs its question is about'))
+  expect(named).toHaveLength(1)
+  for (let k = 2; k <= 8; k++) expect(named[0]).toContain(`${k}. Making report ${k} faster (committed, not merged)`)
+  expect(named[0]).toContain('9. Making report 9 faster (merged)')
 })
 
 test('a picker of rows he chooses himself that he closes records nothing, and is asked again as tick boxes (#5123)', KIT_SCOPE_LIVE, async ($, on) => {

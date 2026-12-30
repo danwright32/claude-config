@@ -14239,7 +14239,8 @@ means he is asked. The mods share `mod-kit/hooks/standing.ts`.
 The question bigger-is-better owes him after a sleep, whether to build the bigger version of a job
 built while he was gone, reads the `versions` key too (#5958; it reached him 7 times in two and a half
 days and he took the recommended answer each time). Where the job was merged, committed or started, the answer the session
-recommends stands for a version of the offer: stopping at what was built for the version he asked for,
+recommends stands for a version of the offer: stopping there,
+however far the job got, for the version he asked for,
 building the bigger version too for the bigger one. The guard reads the offer again from its store and
 judges that version with `standingTakes` in `hooks/standing-answers.ts`, the test the offer tool's own
 decision is built on. Two things the offer tool also goes by are not in the store, where an offer said
@@ -23069,9 +23070,9 @@ replaced it, with nothing of this send kept, and an offer that waited there befo
 store that did not keep the write. Any other wording under that source is refused, and only a label
 Dan chose in the dialog is recorded, with one exception: an answer his standing answer takes is
 recorded with no dialog, as the standing answer's and never as his, for a question on a result
-(#5671) and for an on return question of a job that was built (#5958, "Standing answers"). Two or
-more on return questions due at once are asked together (#4561): `mcp__bigger-is-better__batch`
-builds one picker
+(#5671) and for an on return question of a job that is merged, committed or started (#5958,
+"Standing answers"). Two or more on return questions due at once are asked together (#4561):
+`mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
 which asks them as tick boxes, up to three to a picker, one picker after another), and each is
 recorded as a single pick is. That picker is a dialog on each of its questions: the record of an
