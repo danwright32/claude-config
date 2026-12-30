@@ -30,6 +30,7 @@ import {
   closedSentence,
   isListed,
   judgeNight,
+  judgeNightChange,
   listedRepos,
   HOLD_MERGES,
   markerText,
@@ -57,7 +58,7 @@ import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, prima
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, namesPush, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
-import { asksReader, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, type DatabaseRefusal } from './nightdatabase.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
@@ -1673,18 +1674,29 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
     lookOf($),
   )
 }
-const nightDatabaseRefusal = async ($: EngineInterface, tool: string, input: Record<string, unknown>, agentId: unknown, read?: Cmd[]): Promise<DatabaseRefusal | undefined> => {
+const senderFolder = async ($: EngineInterface, agentId: unknown): Promise<{ agent: string | undefined; cwd: string }> => {
+  const agent = typeof agentId === 'string' && agentId ? agentId : undefined
+  const at = agent === undefined ? await $.session.cwd() : ((await $.agent.list()) as readonly { id: string; cwd?: unknown }[]).find(x => x.id === agent)?.cwd
+  return { agent, cwd: typeof at === 'string' ? at : '' }
+}
+const connectorListRefusal = async ($: EngineInterface, night: unknown, tool: string, input: Record<string, unknown>, agentId: unknown): Promise<ReturnType<typeof judgeNightChange>> => {
+  const change = connectorChange(tool, input)
+  if (change === undefined) return undefined
+  const { cwd } = await senderFolder($, agentId)
+  return judgeNightChange(night, change, cwd ? ((await folderRepo($, cwd)) ?? undefined) : undefined)
+}
+const nightDatabaseRefusal = async ($: EngineInterface, tool: string, input: Record<string, unknown>, agentId: unknown, expanded?: Cmd[]): Promise<DatabaseRefusal | undefined> => {
   try {
+    const unread = unreadChange(tool)
+    if (unread) return unread
     const raw = commandOf(tool, input)
-    const commands = raw ? (read ?? (await readCommands($, raw))) : []
+    const commands = raw ? (expanded ?? (await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw)))) : []
     if (!asksReader(tool, raw, commands)) return undefined
     const odd = otherCase(commands)
     if (odd) return odd
     const self = await $.session.id()
     const transcript = (await ownTranscript($, self)).path ?? (await $.sessions.list()).open.find(o => o.sessionId === self)?.transcriptPath ?? null
-    const agent = typeof agentId === 'string' && agentId ? agentId : undefined
-    const at = agent === undefined ? await $.session.cwd() : ((await $.agent.list()) as readonly { id: string; cwd?: unknown }[]).find(x => x.id === agent)?.cwd
-    const cwd = typeof at === 'string' ? at : ''
+    const { agent, cwd } = await senderFolder($, agentId)
     const home = (await $.env.get('HOME')) ?? ''
     return readAnswer(await run($, readerArgv(home), READER_MS, undefined, readerPayload({ tool, raw, args: toolArgs(input), cwd, session: self, transcript, agent, commands })))
   } catch (err) {
@@ -5962,7 +5974,7 @@ const lessonApproval = async ($: EngineInterface, tool: string, input: Record<st
 
 // What the modes on make of one tool call: the refusal to answer it with, or undefined to let it run,
 // or the cleanup answers (#1051) it runs on, which are used up once it has run (useCleanups).
-type Judged = { tool: string; input: Record<string, unknown>; toolUseId: string; scope: ScopeModesScope | null; away: boolean; asleep: boolean }
+type Judged = { tool: string; input: Record<string, unknown>; toolUseId: string; scope: ScopeModesScope | null; away: boolean; asleep: boolean; expanded?: Cmd[] }
 type Verdict = { deny: string } | { cleanups: ScopeModesCleanup[] } | undefined
 const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   const { tool, input, toolUseId, scope, away, asleep } = j
@@ -6067,7 +6079,7 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
       await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Dan is asleep, so this would not ${what}.`, safeWay: 'Claude leaves it for the morning and carries on.' })
       return { deny: overnightDeny(what, kept) }
     }
-    const database = await nightDatabaseRefusal($, tool, input, input.agentId, commands)
+    const database = await nightDatabaseRefusal($, tool, input, input.agentId, j.expanded)
     if (database) {
       const kept = !database.retry && (await keepBanned($, tool, input, raw, database.what))
       await $.modkit.blocked({ toolUseId, ...databaseCard(database) })
@@ -6944,10 +6956,30 @@ export const register: Register = on => {
     // unjudged. A check that throws refuses, as below (L42).
     // The merges this call makes where a merge deploys, for the stop after a failed deploy below.
     let pinned: PinnedMerge[] = []
+    let expanded: Cmd[] | undefined
+    if (sleeping.state === 'asleep' && !raw) {
+      let closed: Awaited<ReturnType<typeof connectorListRefusal>>
+      try {
+        closed = await connectorListRefusal($, sleeping.record.repos, tool, input, input.agentId)
+      } catch (err) {
+        closed = { deny: `Blocked overnight: whether tonight's lists let this database change through could not be checked (${msg(err)}), so it did not run. Leave it for the morning and note it.`, what: 'run a call the check could not judge', why: msg(err) }
+      }
+      if (closed) {
+        await noteFirstMet($, sleeping.record, closed)
+        try {
+          await keepForWake($, { label: closed.what, call: `${tool} ${JSON.stringify(toolArgs(input))}`, why: closed.why })
+        } catch (err) {
+          $.ui.log(`scope-modes: a database change held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+        }
+        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${closed.what}: ${closed.why}.`, safeWay: 'Claude leaves it for the morning report.' })
+        return { deny: closed.deny }
+      }
+    }
     if (sleeping.state === 'asleep' && raw) {
       let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
-        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw)), raw))
+        expanded = await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw))
+        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, expanded, raw))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is
@@ -7037,7 +7069,7 @@ export const register: Register = on => {
     // the one exception (#1495, below).
     let verdict: Verdict
     try {
-      verdict = await judge($, { tool, input, toolUseId, scope, away, asleep })
+      verdict = await judge($, { tool, input, toolUseId, scope, away, asleep, ...(expanded ? { expanded } : {}) })
     } catch (err) {
       const news = skewNews(err, MOD)
       if (news) $.ui.toast(news)

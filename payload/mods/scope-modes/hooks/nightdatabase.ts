@@ -1,4 +1,5 @@
-import { databaseChange, type Cmd } from './nobuild.ts'
+import { CLOSES, OPENS } from './nightbans.ts'
+import { databaseChange, dbToolRefusal, type Cmd } from './nobuild.ts'
 
 export const READER_MS = 7_000
 
@@ -7,21 +8,62 @@ const PROGRAM = /^(?:supabase|psql)$/
 const PROGRAM_ANY_CASE = /^(?:supabase|psql)$/i
 const SERVER = /supabase/i
 const NIGHT_TOOLS = new Set(['execute_sql', 'apply_migration'])
+const UNREAD = ' and those are not in the call for the reader of what it deletes to read'
+const UNREAD_TOOLS: Record<string, { what: string; does: string }> = {
+  merge_branch: { what: 'merge a database branch with merge_branch', does: 'it applies the migrations of a branch to its production project,' },
+  rebase_branch: { what: 'rebase a database branch with rebase_branch', does: "it runs production's newer migrations on a branch," },
+  run_notebook: { what: 'run a saved notebook with run_notebook', does: 'it runs the statements saved in a notebook,' },
+}
 const KEPT = ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.'
 
 export type DatabaseRefusal = { what: string; why: string; deletes: boolean; retry: boolean }
 
 const base = (w: string | undefined) => (w ?? '').split('/').pop() ?? ''
 
+const serverTool = (tool: string): string | undefined => {
+  if (!tool.startsWith('mcp__')) return undefined
+  const cut = tool.lastIndexOf('__')
+  return SERVER.test(tool.slice(0, cut)) ? tool.slice(cut + 2) : undefined
+}
+
 export const asksReader = (tool: string, raw: string, commands: readonly Cmd[]): boolean => {
-  if (tool.startsWith('mcp__')) {
-    const cut = tool.lastIndexOf('__')
-    return SERVER.test(tool.slice(0, cut)) && NIGHT_TOOLS.has(tool.slice(cut + 2))
-  }
+  if (tool.startsWith('mcp__')) return NIGHT_TOOLS.has(serverTool(tool) ?? '')
   return raw !== '' && (CLIENT.test(raw) || commands.some(c => c.words.some(w => CLIENT.test(w))))
 }
 
-const countedChange = (commands: readonly Cmd[]): string | undefined => commands.map(c => databaseChange(c.words)).find(what => what !== undefined)
+export const unreadChange = (tool: string): DatabaseRefusal | undefined => {
+  const unread = UNREAD_TOOLS[serverTool(tool) ?? '']
+  return unread === undefined ? undefined : { what: unread.what, why: `${unread.does}${UNREAD}`, deletes: false, retry: false }
+}
+
+export const connectorChange = (tool: string, input: Record<string, unknown>): string | undefined => {
+  const name = serverTool(tool)
+  if (name === 'apply_migration') return 'apply a migration with apply_migration'
+  if (name === 'execute_sql') return dbToolRefusal(tool, input) === 'reads' ? undefined : 'change a database with execute_sql'
+  return undefined
+}
+
+const countedChanges = (commands: readonly Cmd[]): string[] => {
+  const counted: string[] = []
+  const inside: boolean[] = [false]
+  const latest: boolean[] = [false]
+  for (const c of commands) {
+    if (c === OPENS) {
+      inside.push(inside.at(-1) === true || latest.at(-1) === true)
+      latest.push(false)
+    } else if (c === CLOSES) {
+      if (inside.length > 1) {
+        inside.pop()
+        latest.pop()
+      }
+    } else {
+      const what = databaseChange(c.words)
+      latest[latest.length - 1] = what !== undefined
+      if (what !== undefined && inside.at(-1) !== true) counted.push(what)
+    }
+  }
+  return counted
+}
 
 export const otherCase = (commands: readonly Cmd[]): DatabaseRefusal | undefined => {
   const typed = commands.map(c => base(c.words[0])).find(p => PROGRAM_ANY_CASE.test(p) && !PROGRAM.test(p))
@@ -31,7 +73,7 @@ export const otherCase = (commands: readonly Cmd[]): DatabaseRefusal | undefined
 export const readerArgv = (home: string): string[] => ['python3', '-I', '-B', '-S', `${home}/.claude/hooks/lib/sql-deletes-data.py`, 'night']
 
 export const readerPayload = (call: { tool: string; raw: string; args: Record<string, unknown>; cwd: string; session: string; transcript: string | null; agent: string | undefined; commands: readonly Cmd[] }): string => {
-  const database = call.raw ? countedChange(call.commands) : undefined
+  const database = call.raw ? countedChanges(call.commands) : []
   return JSON.stringify({
     tool: call.tool,
     input: call.raw ? { command: call.raw } : call.args,
@@ -39,7 +81,7 @@ export const readerPayload = (call: { tool: string; raw: string; args: Record<st
     session_id: call.session,
     transcript_path: call.transcript,
     ...(call.agent !== undefined ? { agent_id: call.agent } : {}),
-    ...(database !== undefined ? { database } : {}),
+    ...(database.length ? { database } : {}),
   })
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { asksReader, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload } from '../hooks/nightdatabase.ts'
+import { expandCommands } from '../hooks/nightbans.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
 import { readCommands } from './read.ts'
 
 const asks = (tool: string, raw = '') => asksReader(tool, raw, raw ? readCommands(raw) : [])
@@ -58,22 +59,60 @@ describe('what is handed to the reader (#5964)', () => {
 describe('a call the night judge counts as a database change always reaches the reader, which is told so (#5964)', () => {
   const sent = (raw: string) => {
     const commands = readCommands(raw)
-    return { asked: asksReader('Bash', raw, commands), database: (JSON.parse(readerPayload({ tool: 'Bash', raw, args: { command: raw }, cwd: '/repo', session: 's1', transcript: null, agent: undefined, commands })) as { database?: string }).database }
+    return { asked: asksReader('Bash', raw, commands), database: (JSON.parse(readerPayload({ tool: 'Bash', raw, args: { command: raw }, cwd: '/repo', session: 's1', transcript: null, agent: undefined, commands })) as { database?: string[] }).database }
   }
   test('a push or a migration up, by name, by a path, through npx, and with words after a bare --', () => {
     for (const c of ['supabase db push', 'cd app && supabase db push --linked', './node_modules/.bin/supabase db push', '/opt/homebrew/Cellar/supabase/2.50.0/bin/supabase db push', 'npx supabase db push', 'supabase db push -- --dry-run'])
-      expect({ c, ...sent(c) }).toEqual({ c, asked: true, database: 'apply database changes with supabase db push' })
-    expect(sent('supabase migration up')).toEqual({ asked: true, database: 'apply database changes with supabase migration up' })
+      expect({ c, ...sent(c) }).toEqual({ c, asked: true, database: ['apply database changes with supabase db push'] })
+    expect(sent('supabase migration up')).toEqual({ asked: true, database: ['apply database changes with supabase migration up'] })
   })
   test('a dry run, a read and a statement are asked about without being counted as one', () => {
     for (const c of ['supabase db push --dry-run', 'supabase migration list', `psql "$URL" -c 'delete from t'`, 'supabase inspect db bloat --linked']) expect({ c, ...sent(c) }).toEqual({ c, asked: true, database: undefined })
   })
   test('a push asked only for its help is asked about without being counted, and one whose help word follows a bare -- is counted', () => {
     for (const c of ['supabase db push --help', 'supabase db push -h', 'supabase migration up --help', 'npx supabase db push --help']) expect({ c, ...sent(c) }).toEqual({ c, asked: true, database: undefined })
-    expect(sent('supabase db push -- --help')).toEqual({ asked: true, database: 'apply database changes with supabase db push' })
+    expect(sent('supabase db push -- --help')).toEqual({ asked: true, database: ['apply database changes with supabase db push'] })
+  })
+  const carried = async (raw: string) => {
+    const commands = await expandCommands(readCommands(raw), async text => readCommands(text))
+    return { asked: asksReader('Bash', raw, commands), odd: otherCase(commands)?.why, database: (JSON.parse(readerPayload({ tool: 'Bash', raw, args: { command: raw }, cwd: '/repo', session: 's1', transcript: null, agent: undefined, commands })) as { database?: string[] }).database }
+  }
+  const PUSH = 'apply database changes with supabase db push'
+  test('a push inside another command is counted from the commands as the merge judge reads them, once each', async () => {
+    for (const c of ['chronic supabase db push', 'timeout 60 supabase db push', 'bash -c "supabase db push"', `bash -c 'sup"a"base db push'`, 'pnpm supabase db push', 'chronic timeout 60 supabase db push'])
+      expect({ c, ...(await carried(c)) }).toEqual({ c, asked: true, odd: undefined, database: [PUSH] })
+    expect((await carried('npx supabase db push')).database).toEqual([PUSH])
+    expect((await carried('chronic npx supabase db push')).database).toEqual([PUSH])
+    expect((await carried('supabase db push && chronic supabase db push')).database).toEqual([PUSH, PUSH])
+    expect((await carried('supabase migration up --local && chronic supabase db push')).database).toEqual(['apply database changes with supabase migration up', PUSH])
+    expect((await carried('chronic supabase db push --dry-run')).database).toBeUndefined()
   })
   test('a tool that is no command is never counted as one', () => {
     expect(JSON.parse(readerPayload({ tool: 'mcp__claude_ai_Supabase__execute_sql', raw: '', args: { query: 'select 1' }, cwd: '/repo', session: 's1', transcript: null, agent: undefined, commands: [] }))).not.toHaveProperty('database')
+  })
+})
+
+describe('a connector tool whose statements are not in the call cannot be told, and is refused with no reader (#5964)', () => {
+  test('a branch merged or rebased, and a saved notebook run, on any Supabase server', () => {
+    expect(unreadChange('mcp__claude_ai_Supabase__merge_branch')).toEqual({ what: 'merge a database branch with merge_branch', why: 'it applies the migrations of a branch to its production project, and those are not in the call for the reader of what it deletes to read', deletes: false, retry: false })
+    expect(unreadChange('mcp__claude_ai_Supabase__rebase_branch')).toEqual({ what: 'rebase a database branch with rebase_branch', why: "it runs production's newer migrations on a branch, and those are not in the call for the reader of what it deletes to read", deletes: false, retry: false })
+    expect(unreadChange('mcp__plugin_supabase_supabase__run_notebook')).toEqual({ what: 'run a saved notebook with run_notebook', why: 'it runs the statements saved in a notebook, and those are not in the call for the reader of what it deletes to read', deletes: false, retry: false })
+  })
+  test('no other tool, and no other server', () => {
+    for (const tool of ['mcp__claude_ai_Supabase__execute_sql', 'mcp__claude_ai_Supabase__apply_migration', 'mcp__claude_ai_Supabase__list_branches', 'mcp__claude_ai_Supabase__get_notebook', 'mcp__neon__merge_branch', 'Bash']) expect({ tool, refused: unreadChange(tool) }).toEqual({ tool, refused: undefined })
+  })
+})
+
+describe("which connector calls are a database change the night's repository lists decide (#5964)", () => {
+  test('a migration always, and a statement unless it only reads', () => {
+    expect(connectorChange('mcp__claude_ai_Supabase__apply_migration', { name: 'x', query: 'create table t (id int)' })).toBe('apply a migration with apply_migration')
+    expect(connectorChange('mcp__claude_ai_Supabase__apply_migration', { name: 'x', query: 'select 1' })).toBe('apply a migration with apply_migration')
+    for (const query of ['update t set a = 1', 'insert into t values (1)', 'create table t (id int)', 'with d as (delete from t returning *) select * from d', 5]) expect({ query, what: connectorChange('mcp__claude_ai_Supabase__execute_sql', { query }) }).toEqual({ query, what: 'change a database with execute_sql' })
+    expect(connectorChange('mcp__claude_ai_Supabase__execute_sql', {})).toBe('change a database with execute_sql')
+    for (const query of ['select 1', 'select * from t where a = 1', 'explain select 1']) expect({ query, what: connectorChange('mcp__claude_ai_Supabase__execute_sql', { query }) }).toEqual({ query, what: undefined })
+  })
+  test('no other tool, and no other server', () => {
+    for (const tool of ['mcp__claude_ai_Supabase__list_tables', 'mcp__claude_ai_Supabase__merge_branch', 'mcp__claude_ai_Snowflake__execute_sql', 'mcp__claude_ai_Slack__slack_send_message_draft', 'Bash', 'Edit']) expect({ tool, what: connectorChange(tool, { query: 'update t set a = 1' }) }).toEqual({ tool, what: undefined })
   })
 })
 
@@ -91,7 +130,7 @@ describe('the reader answer, read so that anything but a clear pass refuses (#59
     expect(answer(JSON.stringify({ verdict: 'refuse', deletes: false, what: 'run supabase db push', why: 'no dry run', retry: true }))?.retry).toBe(true)
   })
   test('a reader that is missing, has no python3, fails or runs out of time refuses, and says which', () => {
-    expect(answer('', 2, `python3: can't open file '/Users/x/.claude/hooks/lib/sql-deletes-data.py': [Errno 2] No such file or directory\n`)).toEqual(readerFailed(`python3: can't open file '/Users/x/.claude/hooks/lib/sql-deletes-data.py': [Errno 2] No such file or directory`))
+    expect(answer('', 2, `python3: can't open file '~/.claude/hooks/lib/sql-deletes-data.py': [Errno 2] No such file or directory\n`)).toEqual(readerFailed(`python3: can't open file '~/.claude/hooks/lib/sql-deletes-data.py': [Errno 2] No such file or directory`))
     expect(answer('', -1, 'spawn python3 ENOENT')).toEqual(readerFailed('spawn python3 ENOENT'))
     expect(answer('', 1, '')).toEqual(readerFailed('it ended with exit code 1'))
     expect(readerFailed('x')).toEqual({ what: 'run a database command', why: 'the reader of what it deletes could not run (x), so whether it deletes data cannot be told', deletes: false, retry: false })

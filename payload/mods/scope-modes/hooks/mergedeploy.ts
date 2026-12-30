@@ -562,13 +562,27 @@ export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | nul
     if (why) {
       // Where the merge itself is allowed and only its form is not, the refusal has named the two
       // forms, so what follows is to send one of them, not to leave the PR for the morning.
-      const next = needsPinnedForm(act, policy)
-        ? 'Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.'
-        : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`
-      return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}` }
+      return refused(act, repo, policy, why)
     }
   }
   return undefined
+}
+
+function refused(act: Act, repo: string | undefined, policy: Policy, why: string): { deny: string; what: string; repo?: string; why: string } {
+  const next =
+    act.kind === 'database'
+      ? 'Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.'
+      : needsPinnedForm(act, policy)
+        ? 'Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.'
+        : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`
+  return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}` }
+}
+
+export const judgeNightChange = (night: unknown, what: string, repo: string | undefined): { deny: string; what: string; repo?: string; why: string } | undefined => {
+  const act: Act = { kind: 'database', what }
+  const policy = policyOf(night, repo)
+  const why = refusalOf(act, policy)
+  return why ? refused(act, repo, policy, why) : undefined
 }
 
 // Each act a call makes that this phase judges, with the repository it reaches, tonight's policy

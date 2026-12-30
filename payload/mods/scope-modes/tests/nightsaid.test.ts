@@ -1,8 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { overnightRules } from '../hooks/driver.ts'
-import { dirsOf, judgeNight, nightRepos, readRepoLists } from '../hooks/mergedeploy.ts'
-import { asksReader, readAnswer } from '../hooks/nightdatabase.ts'
+import { dirsOf, judgeNight, judgeNightChange, nightRepos, readRepoLists } from '../hooks/mergedeploy.ts'
+import { asksReader, connectorChange, readAnswer, unreadChange } from '../hooks/nightdatabase.ts'
 import { NIGHT_GOES_AHEAD, NIGHT_LATEST, NIGHT_REFUSED, nightSaid } from '../hooks/nightsaid.ts'
 import { NEVER_ASKED, overnightRefusal, type Look } from '../hooks/overnight.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
@@ -39,21 +39,31 @@ const everyJudge = async (sent: Sent, reader = READER_PASSES, night = NIGHT): Pr
     command,
   )
   if (over) return over.deny
+  const change = command ? undefined : connectorChange(tool, input)
+  const closed = change === undefined ? undefined : judgeNightChange(night, change, 'o/r')
+  if (closed) return closed.deny
   const banned = await overnightRefusal({ tool, input, raw: command, commands, writes: command ? commandWrites(command, WORKTREE, HOME) : { files: [], changes: [], unnamed: [] }, cwd: WORKTREE, home: HOME, read: async text => readCommands(text) }, look)
   if (banned) return banned
+  const unread = unreadChange(tool)
+  if (unread) return unread.why
   return asksReader(tool, command, commands) ? readAnswer(reader)?.why : undefined
 }
 
 const GOES: Record<string, Sent[]> = {
   merge: [{ command: 'bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash' }, { command: 'gh pr merge 7 --squash' }],
-  database: [{ command: 'supabase db push' }, { command: 'supabase migration up' }, { tool: 'mcp__claude_ai_Supabase__apply_migration', input: { name: 'x', query: 'create table t (id int)' } }],
+  database: [
+    { command: 'supabase db push' },
+    { command: 'supabase migration up' },
+    { tool: 'mcp__claude_ai_Supabase__apply_migration', input: { name: 'x', query: 'create table t (id int)' } },
+    { tool: 'mcp__claude_ai_Supabase__execute_sql', input: { query: 'update t set a = 1' } },
+  ],
   issues: [{ command: 'gh issue edit 5 --add-label bug' }, { command: 'gh issue comment 5 --body hi' }, { command: 'gh run rerun 9 --failed' }],
   branch: [{ command: 'git push origin --delete shipped' }, { command: 'git branch -D shipped' }],
   drafts: [{ tool: 'mcp__claude_ai_Slack__slack_send_message_draft', input: { channel_id: 'C1', message: 'hi' } }],
 }
 
 const REFUSED: Record<string, { sent: Sent; why: RegExp; reader?: typeof READER_PASSES }[]> = {
-  message: [{ sent: { tool: 'mcp__claude_ai_Slack__slack_send_message', input: { channel_id: 'C1', message: 'hi' } }, why: /./ }],
+  message: [{ sent: { tool: 'mcp__claude_ai_Slack__slack_send_message', input: { channel_id: 'C1', message: 'hi' } }, why: /^use mcp__claude_ai_Slack__slack_send_message, which reaches people$/ }],
   force: [
     { sent: { command: 'git push --force origin fix-5964' }, why: /force push/ },
     { sent: { command: 'git branch -D unmerged' }, why: /not merged|unmerged/ },
@@ -68,6 +78,8 @@ const REFUSED: Record<string, { sent: Sent; why: RegExp; reader?: typeof READER_
     { sent: { command: 'supabase db push' }, why: /deletes data/, reader: READER_REFUSES },
     { sent: { command: `psql "$URL" -c 'delete from t'` }, why: /deletes data/, reader: READER_REFUSES },
     { sent: { tool: 'mcp__claude_ai_Supabase__execute_sql', input: { query: 'drop table t' } }, why: /deletes data/, reader: READER_REFUSES },
+    { sent: { tool: 'mcp__claude_ai_Supabase__merge_branch', input: { branch_id: 'b1' } }, why: /those are not in the call for the reader of what it deletes to read/ },
+    { sent: { tool: 'mcp__claude_ai_Supabase__rebase_branch', input: { branch_id: 'b1' } }, why: /those are not in the call for the reader of what it deletes to read/ },
   ],
   question: [{ sent: { asks: 'AskUserQuestion' }, why: /nothing is asked/ }],
 }
@@ -88,13 +100,17 @@ describe('what every session is told at night, from one list (#5964)', () => {
   })
   test('a database change goes ahead only where the repository allows one, as its line says (#5964)', async () => {
     expect(NIGHT_GOES_AHEAD.find(l => l.key === 'database')?.says).toMatch(/^a database change that deletes nothing, where the repository allows one \(/)
-    const pushes = (GOES.database ?? []).filter(sent => 'command' in sent)
-    expect(pushes.length).toBe(2)
-    for (const sent of pushes) {
+    const changes = GOES.database ?? []
+    expect(changes.map(sent => ('command' in sent ? sent.command : 'tool' in sent ? sent.tool.split('__').pop() : ''))).toEqual(['supabase db push', 'supabase migration up', 'apply_migration', 'execute_sql'])
+    for (const sent of changes) {
       expect({ sent, refused: await everyJudge(sent, READER_PASSES, NIGHT) }).toEqual({ sent, refused: undefined })
       expect(await everyJudge(sent, READER_PASSES, WAITS)).toMatch(/and the before bed question about o\/r was not answered, so tonight it neither merges nor deploys/)
       expect(await everyJudge(sent, READER_PASSES, ON_NO_LIST)).toMatch(/and o\/r is on neither list in .*, so tonight it neither merges nor deploys/)
     }
+  })
+  test('a statement through the connector that only reads is no database change, and runs wherever the session is (#5964)', async () => {
+    const reads: Sent = { tool: 'mcp__claude_ai_Supabase__execute_sql', input: { query: 'select count(*) from t' } }
+    for (const night of [NIGHT, WAITS, ON_NO_LIST]) expect(await everyJudge(reads, READER_PASSES, night)).toBeUndefined()
   })
   test('the text names every line, and says that what Dan said most recently decides', () => {
     const said = nightSaid()

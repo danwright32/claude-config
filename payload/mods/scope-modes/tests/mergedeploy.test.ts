@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, pinnedFormOf, policyOf, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
+import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, judgeNightChange, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, pinnedFormOf, policyOf, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { Cmd } from '../hooks/nobuild.ts'
 import { API_MERGE_CASES } from './api-merge-cases.ts'
@@ -927,9 +927,26 @@ describe('what a command does, by effect', () => {
     expect(judge('supabase migration up', 'o/r')).toBeUndefined()
     expect(judge('supabase db push --dry-run', 'o/unlisted')).toBeUndefined()
     expect(judge('supabase db push', 'o/unlisted')?.deny).toMatch(/^Blocked overnight: this would apply database changes with supabase db push, and o\/unlisted is on neither list/)
+    expect(judge('supabase db push', 'o/unlisted')?.deny).toMatch(/so tonight it neither merges nor deploys\. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work\.$/)
+    expect(judge('supabase db push', 'o/unlisted')?.deny).not.toMatch(/PR/)
+    expect(judge('gh pr merge 5 --squash', 'o/unlisted')?.deny).toMatch(/Leave the green PR open and write a note for the morning report/)
     expect(judge('supabase functions deploy hello', 'o/r')?.deny).toMatch(/^Blocked overnight: this would deploy with supabase, and o\/r may merge overnight but never deploy/)
     expect(judge('supabase db reset', 'o/r')?.deny).toMatch(/may merge overnight but never deploy/)
     expect(judge('supabase secrets set A=b', 'o/r')?.deny).toMatch(/may merge overnight but never deploy/)
+  })
+  test("a database change a connector makes is held to the same lists, by the repository of the folder it is sent from (#5964)", () => {
+    const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false }, { repo: 'o/live', mergeDeploys: true }], mayDeploy: ['o/open'] })), [{ repo: 'o/waits', why: 'the before bed question about o/waits was not answered' }])
+    const what = 'apply a migration with apply_migration'
+    expect(['o/r', 'o/live', 'o/open'].map(repo => judgeNightChange(night, what, repo))).toEqual([undefined, undefined, undefined])
+    expect(judgeNightChange(night, what, 'o/unlisted')).toEqual({
+      what,
+      repo: 'o/unlisted',
+      why: 'o/unlisted is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys',
+      deny: 'Blocked overnight: this would apply a migration with apply_migration, and o/unlisted is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.',
+    })
+    expect(judgeNightChange(night, what, 'o/waits')?.why).toBe('the before bed question about o/waits was not answered, so tonight it neither merges nor deploys')
+    expect(judgeNightChange(night, what, undefined)?.why).toBe('which repository this reaches could not be told, so tonight it neither merges nor deploys')
+    expect(judgeNightChange(undefined, what, 'o/r')?.why).toMatch(/carries no merge and deploy lists/)
   })
   // #2124: a wrangler command that only reads (the live Worker's deployments and versions, its
   // logs, its help) is not a deploy, and every command that changes a Worker, or that the list

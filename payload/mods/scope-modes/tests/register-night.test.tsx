@@ -5,6 +5,7 @@ import type {} from '../types/index.d.ts'
 import { adminEndpoints, EACH_RUN_PAGE } from '../hooks/adminmerge.ts'
 import { checkEndpoint, fileOf } from '../hooks/deploynight.ts'
 import { REST_RESUME } from '../hooks/driver.ts'
+import { RUNS_ANOTHER } from '../hooks/nightbans.ts'
 import { NIGHT_LATEST, nightSaid } from '../hooks/nightsaid.ts'
 import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, edit, isItLive, keptJob, lastModes, MIN, night, type Opts, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withJobs, withOldKit, world } from './engine-harness.tsx'
 import { merged, leave, openPr, recordOf, LISTS_PATH, listsFile, stateWrites, reloadedWith, asRegExp, marker, worker, asleepWorker, kinds, stopFailure, BREAKER, stopWith, turnStart } from './register-shared.ts'
@@ -538,7 +539,7 @@ const READER_PASSES = '{"verdict": "pass"}\n'
 const readerRefuses = (what: string, why: string, deletes: boolean, retry = false) => `${JSON.stringify({ verdict: 'refuse', deletes, what, why, retry })}\n`
 const DATABASE_CALLS = ['supabase db push', 'cd /repo && supabase db push --linked', 'supabase migration up', `psql "$URL" -c 'update t set a = 1'`]
 const MIGRATION = { tool: 'mcp__claude_ai_Supabase__apply_migration', name: 'x', query: 'create table t (id int)', tool_use_id: 'm1' }
-const asked = (w: { readerAsked: string[] }) => w.readerAsked.map(p => JSON.parse(p) as { tool: string; input: Record<string, unknown>; cwd: string; session_id: string; transcript_path: string | null; agent_id?: string; database?: string })
+const asked = (w: { readerAsked: string[] }) => w.readerAsked.map(p => JSON.parse(p) as { tool: string; input: Record<string, unknown>; cwd: string; session_id: string; transcript_path: string | null; agent_id?: string; database?: string[] })
 
 test('asleep where the repository only merges, a database change the reader of deletes passes goes through every night judge, at the call and at its permission prompt (#5964)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: READER_PASSES }, agents: [{ id: 'a1', status: 'running', cwd: '/repo/.claude/worktrees/w' }] })
@@ -561,13 +562,150 @@ test('asleep, the reader of deletes is told which calls the night judge counted 
   const sends = ['supabase db push', './node_modules/.bin/supabase db push', 'supabase migration up', 'supabase db push -- --dry-run', 'supabase db push --dry-run', `psql "$URL" -c 'update t set a = 1'`]
   for (const [n, c] of sends.entries()) expect({ c, said: await call($ as never, bash(c, `p${n}`)) }).toEqual({ c, said: 'ran' })
   expect(asked(w).map(p => [p.input.command, p.database])).toEqual([
-    ['supabase db push', 'apply database changes with supabase db push'],
-    ['./node_modules/.bin/supabase db push', 'apply database changes with supabase db push'],
-    ['supabase migration up', 'apply database changes with supabase migration up'],
-    ['supabase db push -- --dry-run', 'apply database changes with supabase db push'],
+    ['supabase db push', [PUSH_COUNTED]],
+    ['./node_modules/.bin/supabase db push', [PUSH_COUNTED]],
+    ['supabase migration up', ['apply database changes with supabase migration up']],
+    ['supabase db push -- --dry-run', [PUSH_COUNTED]],
     ['supabase db push --dry-run', undefined],
     [`psql "$URL" -c 'update t set a = 1'`, undefined],
   ])
+})
+
+const PUSH_COUNTED = 'apply database changes with supabase db push'
+const CARRIED_PUSHES = [
+  'rtk supabase db push',
+  'timeout 60 supabase db push',
+  'nohup supabase db push',
+  'nice supabase db push',
+  'time supabase db push',
+  'command supabase db push',
+  'builtin supabase db push',
+  'exec supabase db push',
+  'eval supabase db push',
+  'eval "supabase db push"',
+  'noglob supabase db push',
+  'nocorrect supabase db push',
+  'chronic supabase db push',
+  'unbuffer supabase db push',
+  'stdbuf -oL supabase db push',
+  'caffeinate -i supabase db push',
+  'script -q /dev/null supabase db push',
+  'xargs supabase db push',
+  'find . -maxdepth 0 -exec supabase db push \\;',
+  'op run -- supabase db push',
+  'mise exec -- supabase db push',
+  'doppler run -- supabase db push',
+  'bun x supabase db push',
+  'uv run supabase db push',
+  `python3 -c "import os; os.system('supabase db push')"`,
+  `python -c "import os; os.system('supabase db push')"`,
+  `node -e "require('child_process').execSync('supabase db push')"`,
+  'bash -c "supabase db push"',
+  `sh -c 'sup"a"base db push'`,
+  "bash <<'EOF'\nsupabase db push\nEOF",
+  'env A=1 supabase db push',
+  'pnpm exec supabase db push',
+  'yarn supabase db push',
+  'npm exec -- supabase db push',
+  `git -c alias.p='!supabase db push' p`,
+  'GIT_EDITOR="supabase db push" git commit',
+  'git rebase --exec "supabase db push" main',
+  'git bisect run supabase db push',
+  'git submodule foreach supabase db push',
+  '( supabase db push )',
+  'if true; then supabase db push; fi',
+  'chronic timeout 60 supabase db push',
+]
+
+test('asleep, a database push inside any command the night knows to run another is one the merge judge refuses where the repository is closed (#5964)', withDeps, async ($, on) => {
+  for (const name of RUNS_ANOTHER) expect({ name, tried: CARRIED_PUSHES.some(c => new RegExp(`^${name} `).test(c)) }).toEqual({ name, tried: true })
+  const closed = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], closed: [] }), night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, closed.clock)
+  for (const [n, c] of CARRIED_PUSHES.entries()) expect({ c, said: String(await call($ as never, bash(c, `x${n}`))).slice(0, 86) }).toEqual({ c, said: `Blocked overnight: this would ${PUSH_COUNTED}, and o/r is` })
+  expect(closed.w.readerAsked).toEqual([])
+})
+
+test('asleep where the repository only merges, a database push inside another command is counted for the reader of deletes, at the call and at its permission prompt (#5964)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  for (const [n, c] of CARRIED_PUSHES.entries()) {
+    const before = w.readerAsked.length
+    const said = await call($ as never, bash(c, `y${n}`))
+    expect({ c, at: 'the call', said, asked: w.readerAsked.length - before, told: asked(w).at(-1)?.database, of: asked(w).at(-1)?.input.command }).toEqual({ c, at: 'the call', said: 'ran', asked: 1, told: [PUSH_COUNTED], of: c })
+    await permission($ as never, 'Bash', { command: c })
+    expect({ c, at: 'its prompt', asked: w.readerAsked.length - before, told: asked(w).at(-1)?.database, of: asked(w).at(-1)?.input.command }).toEqual({ c, at: 'its prompt', asked: 2, told: [PUSH_COUNTED], of: c })
+  }
+  await call($ as never, bash('supabase migration up --local && chronic supabase db push', 'z1'))
+  expect(asked(w).at(-1)?.database).toEqual(['apply database changes with supabase migration up', PUSH_COUNTED])
+  await call($ as never, bash('npx supabase db push', 'z2'))
+  expect(asked(w).at(-1)?.database).toEqual([PUSH_COUNTED])
+  await call($ as never, bash('echo supabase db push', 'z3'))
+  expect(asked(w).at(-1)).toMatchObject({ input: { command: 'echo supabase db push' } })
+  expect(asked(w).at(-1)?.database).toBeUndefined()
+})
+
+const UNREAD_TOOLS = [
+  ['merge_branch', 'merge a database branch with merge_branch'],
+  ['rebase_branch', 'rebase a database branch with rebase_branch'],
+  ['run_notebook', 'run a saved notebook with run_notebook'],
+] as const
+
+test('asleep, a branch merged or rebased and a saved notebook run through the connector are refused as changes that cannot be told, at the call and at its permission prompt, with no reader asked (#5964)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  for (const [name, what] of UNREAD_TOOLS) {
+    const tool = `mcp__claude_ai_Supabase__${name}`
+    expect({ name, said: await call($ as never, { tool, branch_id: 'b1', tool_use_id: `u-${name}` } as never) }).toEqual({
+      name,
+      said: expect.stringMatching(asRegExp(`Refused: sleep mode is on, and this did not ${what}: `)),
+    })
+    const prompt = await permission($ as never, tool, { branch_id: 'b1' })
+    expect({ name, behavior: prompt.decision?.behavior }).toEqual({ name, behavior: 'deny' })
+    expect(prompt.decision?.message).toMatch(/those are not in the call for the reader of what it deletes to read\. A database change that cannot be told to delete nothing waits for Dan\./)
+  }
+  expect(await call($ as never, { tool: 'mcp__claude_ai_Supabase__list_branches', tool_use_id: 'u-list' } as never)).toBe('ran')
+  expect(w.readerAsked).toEqual([])
+})
+
+const WRITES = { tool: 'mcp__claude_ai_Supabase__execute_sql', query: 'update t set a = 1', tool_use_id: 'w1' }
+const READS = { tool: 'mcp__claude_ai_Supabase__execute_sql', query: 'select count(*) from t', tool_use_id: 'w2' }
+
+test("asleep, a migration or a statement that writes through the connector is held to the night's lists as a push is and kept for the morning, and a statement that only reads is not (#5964)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const closed = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], closed: [] }), night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, closed.clock)
+  expect(await call($ as never, MIGRATION as never)).toBe(
+    'Blocked overnight: this would apply a migration with apply_migration, and o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.',
+  )
+  expect(await call($ as never, WRITES as never)).toMatch(/^Blocked overnight: this would change a database with execute_sql, and o\/r is on neither list in mods\/sleep-repos\.local\.json/)
+  expect(closed.w.readerAsked).toEqual([])
+  expect(((s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as { label: string; call: string; why?: string }[]).map(h => [h.label, h.call.split(' ')[0], h.why])).toEqual([
+    ['apply a migration with apply_migration', MIGRATION.tool, 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys'],
+    ['change a database with execute_sql', WRITES.tool, 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys'],
+  ])
+  expect(await call($ as never, READS as never)).toBe('ran')
+  expect(closed.w.readerAsked.length).toBe(1)
+  expect(await call($ as never, bash('supabase db push', 'w3'))).toMatch(/so tonight it neither merges nor deploys\. Leave the database change unapplied and write a note for the morning report/)
+})
+
+test("asleep, a connector change an agent sends is held to the lists by the repository of the agent's own folder (#5964)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    ...night(MERGE_ONLY_NIGHT),
+    night: { [DELETES_READER]: READER_PASSES },
+    agents: [
+      { id: 'a1', status: 'running', cwd: '/elsewhere' },
+      { id: 'a2', status: 'running', cwd: '/nowhere' },
+      { id: 'a3', status: 'running', cwd: '/repo/.claude/worktrees/w' },
+    ],
+    origins: { '/elsewhere': 'git@github.com:o/unlisted.git', '/repo/.claude/worktrees/w': 'git@github.com:o/r.git' },
+  })
+  await start($ as never, clock)
+  expect(await call($ as never, { ...MIGRATION, agentId: 'a1' } as never)).toMatch(/^Blocked overnight: this would apply a migration with apply_migration, and o\/unlisted is on neither list/)
+  expect(await call($ as never, { ...MIGRATION, tool_use_id: 'm2', agentId: 'a2' } as never)).toMatch(/^Blocked overnight: this would apply a migration with apply_migration, and which repository this reaches could not be told/)
+  expect(w.readerAsked).toEqual([])
+  expect(await call($ as never, { ...MIGRATION, tool_use_id: 'm3', agentId: 'a3' } as never)).toBe('ran')
+  expect(await call($ as never, { ...MIGRATION, tool_use_id: 'm4' } as never)).toBe('ran')
+  expect(w.readerAsked.length).toBe(2)
 })
 
 test('asleep, a dry run goes ahead in any repository, and a call that names no database client starts no reader of deletes (#5964)', withDeps, async ($, on) => {
@@ -582,7 +720,7 @@ test('asleep, a dry run goes ahead in any repository, and a call that names no d
   expect(w.runs.filter(r => r[0] === 'python3' && r.includes('night')).length).toBe(1)
 })
 
-test('asleep, a database change in a repository closed tonight is refused before any reader is asked, and a function deploy stays refused where the repository only merges (#5964)', withDeps, async ($, on) => {
+test('asleep, a database change in a repository closed tonight is refused before any reader is asked (#5964)', withDeps, async ($, on) => {
   const closed = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], closed: [] }), night: { [DELETES_READER]: READER_PASSES } })
   await start($ as never, closed.clock)
   expect(await call($ as never, bash('supabase db push'))).toMatch(asRegExp('Blocked overnight: this would apply database changes with supabase db push, and o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys.'))

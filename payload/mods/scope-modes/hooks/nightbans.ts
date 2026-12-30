@@ -306,7 +306,7 @@ const BIN_PATH = /(?:^|\/)\.?bin\/[^/]+$/
 const INLINE_CODE_FLAG = /^-\w*[ce]$/
 const SHELL_SCRIPT = /[^/]\.sh$/
 const NESTING = 3
-const RUNS_ANOTHER = ['rtk', 'timeout', 'nohup', 'nice', 'time', 'command', 'builtin', 'exec', 'eval', 'noglob', 'nocorrect', 'chronic', 'unbuffer', 'stdbuf', 'caffeinate', 'script', 'xargs', 'find', 'op', 'mise', 'doppler', 'bun', 'uv', 'python3?', 'node']
+export const RUNS_ANOTHER = ['rtk', 'timeout', 'nohup', 'nice', 'time', 'command', 'builtin', 'exec', 'eval', 'noglob', 'nocorrect', 'chronic', 'unbuffer', 'stdbuf', 'caffeinate', 'script', 'xargs', 'find', 'op', 'mise', 'doppler', 'bun', 'uv', 'python3?', 'node']
 
 const RUNS = new RegExp(`^(?:\\S*/)?(?:git|gh|${GH_THROUGH_ALLOWANCE}|curl|wget|cd|env|sudo|${RUNS_ANOTHER.join('|')}|bash|sh|zsh|npx|bunx|pnpm|yarn|npm|claude-sync|[^\\s/]+\\.sh|${[...SERVICE_CLIS, ...MAILERS].join('|')})\\s`)
 
@@ -341,8 +341,8 @@ const wrappedCommand = (c: Cmd): string | undefined => {
 
 const PYTHON = /^python[\d.]*$/
 const takesText = (program: string): boolean => ['gh', GH_THROUGH_ALLOWANCE, 'git', 'curl', 'wget', ...SERVICE_CLIS, ...MAILERS].includes(toolOf(program))
-const OPENS: Cmd = { words: ['('] }
-const CLOSES: Cmd = { words: [')'] }
+export const OPENS: Cmd = { words: ['('] }
+export const CLOSES: Cmd = { words: [')'] }
 
 const GIT_RUNS_SETTING = /^(?:alias\..+|pager\..+|core\.(?:pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|sequence\.editor|diff\.external|.+\.(?:textconv|cmd|command|driver|program|helper|clean|smudge|process|uploadpack|receivepack))$/
 const GIT_RUNS_VARIABLE = /^GIT_(?:EDITOR|SEQUENCE_EDITOR|PAGER|SSH_COMMAND|SSH|EXTERNAL_DIFF|ASKPASS|PROXY_COMMAND|CONFIG_VALUE_\d+)=/
