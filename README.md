@@ -10930,9 +10930,9 @@ that name it, then the rest in path order (#5817); code read whole counts as one
 when its diff, its own path included, holds as a whole word the name of a file changed in the part,
 with its ending or without, or the name of a function the part changes. In a part that continues a
 file, a change ahead of the first function belongs to the last one the repeated lines at its top
-show. A name that is one plain word (`run`, `main`, `index`, `commands`) counts only with its
-ending, or where the test file itself is named after it (`run.test.js` for `run.js`, or for a file
-named `run` with no ending). Two diffs of one test file, committed and not yet committed, move
+show. A file name that is one plain word (`run`, `index`, `commands`) counts only with its ending,
+or where the test file itself is named after it (`run.test.js` for `run.js`, or for a file named
+`run` with no ending). A function name that is one plain word (`main`) never counts. Two diffs of one test file, committed and not yet committed, move
 together in their own order. Tests pushed earlier on the branch are put in order
 the same way, each run of tests under a heading that says which push carried it. The order never
 decides a verdict: every test change is still read beside a part before that part is refused as
