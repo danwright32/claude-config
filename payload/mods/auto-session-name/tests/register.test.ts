@@ -302,7 +302,7 @@ const world = (on: On, o: Opts = {}) => {
     if (w.terminal.hasDialog) return { isFilled: false, refusal: 'dialog', text: '', cursor: 0 } as never
     const { text, cursor } = w.terminal.box
     if (e.mode === 'append') w.terminal.box = { text: text + e.text, cursor: text.length + e.text.length }
-    else if (e.mode === 'insert') w.terminal.box = { text: text.slice(0, cursor) + e.text + text.slice(cursor), cursor: cursor + e.text.length }
+    else if (e.mode === 'insert') w.terminal.box = { text: text.slice(0, cursor) + e.text + text.slice(cursor), cursor: e.cursor ?? cursor + e.text.length }
     else w.terminal.box = { text: e.text, cursor: e.cursor ?? e.text.length }
     return { isFilled: true, ...w.terminal.box } as never
   })
@@ -2702,7 +2702,7 @@ const takesTyping = ($: T, w: World) => {
     await edits($, w, RECONNECT)
     await runs($, 'remote-control')
     if (how === 'draft') {
-      w.terminal.box = kept
+      w.terminal.box = { text: kept.text, cursor: kept.text.length }
       await changes($, 'engine', kept.text)
     }
   }
@@ -2740,6 +2740,21 @@ test('a half typed message is set aside first and is back afterwards (#6015)', w
   expect(w.terminal.typed).toEqual(['draft'])
   expect(w.terminal.box).toEqual(draft)
   expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  expect(w.logs).toEqual([])
+})
+
+test('a half typed message that came back is left alone once Dan types on in it (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { box: { text: 'half typed', cursor: 4 } })
+  const typing = w.terminal.onType
+  w.terminal.onType = async how => {
+    await typing(how)
+    w.terminal.box = { text: 'half typed on', cursor: 13 }
+  }
+  await looks(w)
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual(['draft'])
+  expect(w.terminal.box).toEqual({ text: 'half typed on', cursor: 13 })
   expect(w.logs).toEqual([])
 })
 

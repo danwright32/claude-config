@@ -261,8 +261,14 @@ async function clearCommand($: EngineInterface, was: Watch): Promise<void> {
   if (was.edit && holdsCommand(box.text)) await fill($, withoutCommand(box.text, was.edit))
 }
 
+async function returnCursor($: EngineInterface, draft: Box): Promise<void> {
+  const box = await $.prompt.read()
+  const isUntouched = box.text === draft.text && box.cursor === box.text.length
+  if (isUntouched && box.cursor !== draft.cursor) await $.prompt.fill({ text: '', mode: 'insert', cursor: draft.cursor })
+}
+
 async function checkDraft($: EngineInterface, draft: Box): Promise<void> {
-  if (await sleepUntil($, BACK_MS, async () => (await $.prompt.read()).text.includes(draft.text))) return
+  if (await sleepUntil($, BACK_MS, async () => (await $.prompt.read()).text.includes(draft.text))) return returnCursor($, draft)
   await noteBox($, { kind: 'cleared', text: draft.text })
   $.ui.log(`${WHO} set your half typed message aside to reconnect this session, and it has not come back by itself. Press Ctrl+S in the empty prompt box to bring it back.`)
 }
