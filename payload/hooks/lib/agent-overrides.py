@@ -651,10 +651,21 @@ def stdin_device_reads(s):
     measured on 2026-10-26, a worktree subagent's commit naming the device path waited on a Claude Code
     permission prompt nobody could answer (2 of 2, for 1,241 and 10,469 seconds), while 418 commits
     through `-F -` never did (claude-config#1765)."""
+    return ["%s: %s" % (what, text) for what, text, _persistent in _stdin_device_findings(s)]
+
+
+def _no_braces_count(_sub):
+    return False
+
+
+def _stdin_device_findings(s, depth=0, names=0):
     found = []
-    for text, _pairs, words in _commands(s):
+    unread = []
+    for text, _pairs, words, rest in _commands_as_written(s):
+        first = text.strip().split("\n")[0]
         reading = sw.git_read(words)
         if reading is None:
+            unread.append((first, rest))
             continue
         sub, _front, after = reading
         i = 0
@@ -663,15 +674,18 @@ def stdin_device_reads(s):
             if w == "--":
                 i += 1
                 continue
-            # A message's value is its text, so `-m /dev/stdin` names nothing git opens.
             if w in ("-m", "--message") or (w.startswith("-") and not w.startswith("--") and len(w) > 2
                                             and w.endswith("m") and "/" not in w):
                 i += 2
                 continue
             if _names_stdin_device(w):
-                found.append("git %s reading %s: %s" % (sub or "", w, text.strip().split("\n")[0]))
+                found.append(("git %s reading %s" % (sub or "", w), first, False))
                 break
             i += 1
+    for first, rest in unread:
+        for what, _text, _persistent in _by_other_words(rest, depth, names, _stdin_device_findings,
+                                                        _no_braces_count, found):
+            found.append((what, first, False))
     return found
 
 

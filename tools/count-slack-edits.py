@@ -63,6 +63,8 @@ class Counts:
         self.torn = 0
         self.short = 0
         self.marks = 0
+        self.stale = 0
+        self.stale_held = 0
 
     def read(self, folder):
         self.logs += 1
@@ -125,6 +127,9 @@ class Counts:
             else:
                 self.unjudged[event][outcome] += 1
             return
+        if event == "commit" and row.get("stale") is True:
+            self.stale += 1
+            self.stale_held += 1 if held else 0
         if isinstance(row.get("repo"), str):
             self.repos[row["repo"]] += 1
             self.repo_holds[row["repo"]] += 1 if held else 0
@@ -143,7 +148,7 @@ class Counts:
         self.logs += other.logs
         self.uncounted += other.uncounted
         self.seen += other.seen
-        for name in ("unread", "refusing", "refused", "torn", "short", "marks"):
+        for name in ("unread", "refusing", "refused", "torn", "short", "marks", "stale", "stale_held"):
             setattr(self, name, getattr(self, name) + getattr(other, name))
         self.macs |= other.macs
         self.stamps += other.stamps
@@ -194,6 +199,8 @@ class Counts:
         out.append("  Commits not judged: %d" % sum(self.unjudged["commit"].values()))
         out += listed(self.unjudged["commit"])
         out.append("  Commits with changed files left unread: %d" % self.short)
+        out.append("  Commits judged with the printed file out of date: %d (%d would have been held)"
+                   % (self.stale, self.stale_held))
         out.append("  Messages whose words changed: %d" % sum(self.messages.values()))
         out += listed(self.messages)
         out.append("  Waiting marks added with the words unchanged: %d" % self.marks)

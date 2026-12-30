@@ -825,7 +825,7 @@ commit "$R"
 is "a waiting mark added with the words unchanged is held for the mark alone" "waiting-mark-added" "$(got '.reasons | join(",")')"
 is "and its row says the words did not change" "heartbeat-missed false" "$(got '.messages | map(.key + " " + (.changed | tostring)) | join(",")')"
 is "and the record keeps no count of changed files, which nothing reads" false "$(got 'has("changed")')"
-is "a commit's record carries no field that nothing reads" false "$(got 'has("stale") or has("candidates")')"
+is "a commit's record carries no field that nothing reads" false "$(got 'has("candidates")')"
 printf 'not the messages\n' > "$R/.claude/slack-messages.printed.json"
 printf 'beat = 3\n' > "$R/alerts/heartbeat.py"
 commit "$R"
@@ -870,7 +870,12 @@ try:
     late = "ended"
 except subprocess.TimeoutExpired:
     late = "cut"
-print("%s %d %s" % ("waitid" if hasattr(os, "waitid") else "kqueue", ended, late))
+try:
+    guard.fenced_run(["sh", "-c", "sleep %s" % sys.argv[2]], 20, full=lambda: True)
+    full = "ran on"
+except guard.TooLong:
+    full = "stopped"
+print("%s %d %s %s" % ("waitid" if hasattr(os, "waitid") else "kqueue", ended, late, full))
 PY
 }
 BY_WAITID="" BY_KQUEUE=""
@@ -888,9 +893,9 @@ for way in waitid kqueue; do
     echo "SUITE-PART-UNMEASURED how a run is waited for by $way, because no python3 here waits that way"
     continue
   fi
-  is "a run waited for by $way gives its exit code, and one past its time is cut" "$way 3 cut" "$(waited "$python" "$pause")"
+  is "a run waited for by $way gives its exit code, one past its time is cut, and one that has written too much is stopped" "$way 3 cut stopped" "$(waited "$python" "$pause")"
   left="$(pgrep -f "sleep $pause" | tr '\n' ' ')"
-  is "and by $way nothing either run started is left" "" "$left"
+  is "and by $way nothing any of the runs started is left" "" "$left"
   for pid in $left; do kill "$pid" 2> /dev/null; done
 done
 
@@ -970,6 +975,97 @@ repo bad-declaration
 printf '{"print": ["cat", "alerts/caf\351.json"], "files": []}\n' > "$R/.claude/slack-messages.json"
 commit "$R"
 is "a declaration with a bad byte is said to be unreadable, never run as a command nobody wrote" "declaration-unreadable UnicodeDecodeError" "$(got '.outcome + " " + .detail')"
+
+echo "a declaration taken away, a mark put on and a printed file left behind are each recorded"
+repo undeclared
+rm "$R/.claude/slack-messages.json"
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R"
+quiet "a commit that takes the declaration away"
+is "a commit that takes the declaration away is recorded as that, and would have been held" "declaration-removed true declaration-removed" "$(got '.outcome + " " + (.hold | tostring) + " " + (.reasons | join(","))')"
+git -C "$R" commit -q -a -m "no declaration"
+printf 'notes = 3\n' > "$R/other.py"
+commit "$R"
+is "once the last commit holds no declaration, a commit there has nothing to check" nothing-to-check "$(got .outcome)"
+repo marked-unchecked
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+set_of "$(msg heartbeat-missed alert false "$BAD" | marked)" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+commit "$R" "git commit -q -m words" unskilled
+is "a mark newly put on a changed message is recorded where the checker never ran" "heartbeat-missed checker-not-run true" "$(got '.messages | map(.key + " " + .outcome + " " + (.marked | tostring)) | join(",")')"
+is "and the commit would have been held for the mark" "true waiting-mark-added" "$(got '(.hold | tostring) + " " + (.reasons | join(","))')"
+repo marked-unjudged
+set_of "$(msg heartbeat-missed tide false "$GOOD")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+set_of "$(msg heartbeat-missed tide false "$GOOD" | marked)" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+commit "$R"
+is "a mark newly put on a message that cannot be judged is a reason beside that one" "heartbeat-missed cannot-be-judged true cannot-be-judged,waiting-mark-added" "$(got '(.messages | map(.key + " " + .outcome + " " + (.marked | tostring)) | join(",")) + " " + (.reasons | join(","))')"
+repo lagging
+set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R"
+is "a commit whose printed file was not printed again is judged, and said to be out of date" "judged true heartbeat-missed passes false" "$(got '.outcome + " " + (.stale | tostring) + " " + (.messages | map(.key + " " + .outcome + " " + (.marked | tostring)) | join(","))')"
+set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+commit "$R"
+is "one printed again is not out of date, whatever its waiting marks" "judged false" "$(got '.outcome + " " + (.stale | tostring)')"
+rm "$R/.claude/slack-messages.printed.json"
+commit "$R"
+is "a printed file that is gone while the print holds messages is out of date too" true "$(got .stale)"
+repo current
+printf 'beat = 2\n' > "$R/alerts/heartbeat.py"
+commit "$R"
+is "a commit that changes no message, with its printed file current, is not out of date" "no-message-changed false" "$(got '.outcome + " " + (.stale | tostring)')"
+
+echo "a print that never stops writing is stopped while it runs"
+repo flooding
+FLOOD="flood-$$"
+jq --arg name "$FLOOD" '.print = ["sh", "-c", "while :; do head -c 2097152 /dev/zero; sleep 0.1; done", $name]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+bash_json "$R" "git commit -q -m words"
+OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" SLACK_MESSAGE_GATE_PRINT_SECONDS=15 bash "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+RC=$?
+quiet "a commit whose print never stops writing"
+is "a print that never stops writing is stopped as it passes the most a print may hold, not at its time limit" "print-unreadable too-long" "$(got '.outcome + " " + .detail')"
+left="$(pgrep -f "$FLOOD" | tr '\n' ' ')"
+is "and nothing of it is left writing" "" "$left"
+for pid in $left; do kill "$pid" 2> /dev/null; done
+
+echo "a record that is not there, and changes git cannot list, are recorded as that"
+repo recorded
+jq '.record = "alerts/record.md"' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+printf 'what the alerts here may do beyond the standard\n' > "$R/alerts/record.md"
+printf '{"messages": []}\n' > "$R/alerts/words.json"
+commit "$R"
+is "a print that holds no message, in a repository that keeps a record, is a commit that changed no message" no-message-changed "$(got .outcome)"
+git -C "$R" checkout -q -- alerts/words.json
+jq '.record = "alerts/no-such-record.md"' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+commit "$R"
+is "a record the declaration names and the repository does not hold is recorded as that, and holds nothing" "record-unreadable false" "$(got '.outcome + " " + (.hold | tostring)')"
+repo unlisted
+printf 'not an index\n' > "$R/.git/index"
+commit "$R"
+quiet "a commit whose changes git cannot list"
+is "a commit whose changes git cannot list is recorded as that, and holds nothing" "changes-unread false" "$(got '.outcome + " " + (.hold | tostring)')"
+
+echo "the skill names every record the code writes"
+unnamed="$("$REAL_PYTHON" -I -B - "$LIB" "$HOOK" "$HERE/../skills/slack-alerts/SKILL.md" <<'PY'
+import re
+import sys
+
+code, hook, skill = (open(path, encoding="utf-8").read() for path in sys.argv[1:4])
+written = set(re.findall(r'outcome="([a-z-]+)"', code))
+written.update(re.findall(r'Fault\("(print-[a-z-]+)"', code))
+written.update(re.findall(r'guard_failed ([a-z-]+)', hook))
+for line in code.splitlines():
+    if re.search(r'outcome|reasons|^\s+return \(?"', line):
+        written.update(re.findall(r'"([a-z]+(?:-[a-z]+)+)"', line))
+print("%d %s" % (len(written), " ".join(sorted(name for name in written if "`%s`" % name not in skill))))
+PY
+)"
+case "${unnamed%% *}" in
+  ''|*[!0-9]*|[0-9]|1[0-9]|2[0-9]) check "the records the code writes were found in it" "found ${unnamed%% *}, and it writes more than 29" ;;
+  *) check "the records the code writes were found in it" ok ;;
+esac
+is "each record the code writes is named in the skill" "" "${unnamed#* }"
 
 echo "refusing is off, behind one switch"
 is "the switch is named REFUSES and is off (turning it on belongs with onFailure block in the settings, the REFUSING list of test-gate-onfailure.sh and a row in lib/quoted-words-harness.sh, claude-config#5091)" 1 "$(grep -c '^REFUSES = False$' "$LIB" 2> /dev/null)"

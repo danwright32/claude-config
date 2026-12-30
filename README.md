@@ -9325,6 +9325,12 @@ Three gates close the three parts of that, all reading commands through one libr
   agent was stopped: 2 of 2 hung, for 1,241 and 10,469 seconds, while 418 heredoc commits through
   `-F -` never did. The reading is the library's `stdin-device`, so a message or heredoc body naming
   the path, a non git command such as `python3 /dev/stdin`, and the main session are untouched.
+  Since claude-config#5269 it reads a program's name made as the line runs as the rule on skipped
+  hooks does, so `"${G[@]}" commit -F /dev/stdin`, `$SUDO git commit -F /dev/stdin` and
+  `$SHELL -c 'git commit -F /dev/stdin'` are refused too, and `"$PY" /dev/stdin` and
+  `"${G[@]}" commit -F -` are not. Counted on 2026-12-30 over 30 days of this Mac's commands: 97
+  distinct commands name the device path, none behind such a name, and the reading before and
+  the one after give the same answer on all 97.
   This rule alone did not stop the live hang: Claude Code raises that permission prompt BEFORE the
   PreToolUse hooks, so after it was installed a worktree subagent's `-F /dev/stdin` commit hung again
   with no hook run on it at all (checked 2026-10-26). The live hang is answered at the permission
@@ -9715,7 +9721,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-nine PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Fifty PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -13891,7 +13897,10 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   `slack_drafts_only_gate.py`. It never searches the repository and follows no import. An agent is
   judged by its own transcript, and the skill counts as loaded by the Skill tool, by
   `/slack-alerts` typed, or by a read of the skill's file.
-- **At a `git commit`** in a repository that declares its messages, it runs the repository's print
+- **At a `git commit`** in a repository that declares its messages, it prints only where the
+  commit changes a file the declaration lists, the declaration, the printed file, or a file that
+  names a posting method. Any other commit is recorded as `no-listed-file-changed` and nothing is
+  run. Where it prints, it runs the repository's print
   command behind `hooks/slack-print-fence.sh`, compares what that prints with the
   `.claude/slack-messages.printed.json` of the last commit, and runs `check_alert.py` on each
   message whose payload, kind or urgency changed. It judges through the reading the round tool
@@ -13928,7 +13937,9 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   fault, which holds nothing and is counted apart as not judged. It is a second
   profile beside `no-network-run.sh`'s because a sandbox cannot be started inside another.
   **What it does not stop:** the command can read any file, which only reaches its output, and
-  that is never logged. And it is a fence against a careless or mistaken command, with every
+  nothing from the output is logged but each message's key: up to 64 letters, digits, dots,
+  underscores, colons and hyphens as the command wrote them, so whatever it puts in a key is in
+  the log. And it is a fence against a careless or mistaken command, with every
   route found so far closed; a route that is none of the above (a hardware interface, memory
   another program shares with it) was not tried, so it is not proof against a command written to
   get out.
@@ -13947,7 +13958,17 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
 - **A print that fails is recorded as that** (`print-failed`, `print-unreadable`, and
   `print-timed-out` past the 60 seconds the code allows a print, which is a limit it sets and
   not a measurement), never as a failing message, and so is a checker that could not run. A
-  print's own background children are stopped when it ends.
+  print's own background children are stopped when it ends. A print that writes more than 8 MB
+  is stopped as it passes that, read every hundredth of a second while it runs, and recorded as
+  `print-unreadable`; a print can still fill its own temporary folder for its 60 seconds.
+- **A declaration taken away, a mark put on and a printed file left behind are recorded.** A
+  commit that removes `.claude/slack-messages.json` from a repository whose last commit held it
+  is recorded as `declaration-removed`, which would have been held: after it nothing in that
+  repository is judged. A message that gains the `"waiting"` mark is recorded with the reason
+  `waiting-mark-added` whether or not its words changed with it and whatever the checker says
+  of it, never for the commit that first adds the printed file. Each judged commit also records
+  `stale`: whether the printed file in the working tree differs from what the print command
+  printed, or is not there. It is a fact beside the outcome and holds nothing by itself.
 - **The guard's own failure lets the call through and is recorded**: `crashed`, `no-python` and
   `timed-out`. The code stops itself after 8 seconds for an edit and 100 for a commit, inside the
   10 and 120 its registration declares: limits it sets, not a measurement of anything. The
@@ -13969,7 +13990,8 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   all of them together, the edits seen and judged, the edits and commits that would have been
   held by reason, the repositories, and the guard's own failures. It counts as judged only what
   was judged, and says apart the commits with nothing to judge, the edits and commits that could
-  not be judged (by outcome), the commits whose changed files were not all read, and the waiting
+  not be judged (by outcome), the commits whose changed files were not all read, the commits
+  judged with the printed file out of date, and the waiting
   marks added with the words unchanged. A commit that held nothing and changed a message the checker
   could not run on is not judged either: `checker-not-run` where that was every changed message,
   `checker-not-run-for-some` where it was not. Those two lines count only commits that held

@@ -181,6 +181,24 @@ says "the messages of all four are counted" "  Messages whose words changed: 7"
 says "and so are the ones the checker never judged" "    checker-not-run: 4"
 says "the repository's count of judged leaves the two out" "  Repositories (would have been held of judged): quay 1 of 2"
 
+echo "a commit judged against a printed file that is out of date is said apart"
+E="$WORK/lagging"
+mkdir -p "$E"
+{
+  row 2026-12-30T04:00:00Z mac-two commit s1 '{"repo": "quay", "outcome": "judged", "hold": true, "reasons": ["fails-checker"], "stale": true, "messages": [{"key": "a", "outcome": "fails-checker", "rules": ["link-missing"], "changed": true, "marked": false}]}'
+  row 2026-12-30T04:01:00Z mac-two commit s2 '{"repo": "quay", "outcome": "no-message-changed", "hold": false, "reasons": [], "stale": true, "messages": []}'
+  row 2026-12-30T04:02:00Z mac-two commit s3 '{"repo": "quay", "outcome": "judged", "hold": false, "reasons": [], "stale": false, "messages": [{"key": "a", "outcome": "passes", "rules": [], "changed": true, "marked": false}]}'
+  row 2026-12-30T04:03:00Z mac-two commit s4 '{"repo": "quay", "outcome": "declaration-removed", "hold": true, "reasons": ["declaration-removed"]}'
+  row 2026-12-30T04:04:00Z mac-two commit s5 '{"repo": "quay", "outcome": "judged", "hold": true, "reasons": ["waiting-mark-added"], "stale": false, "messages": [{"key": "a", "outcome": "checker-not-run", "rules": [], "changed": true, "marked": true}]}'
+} > "$E/log.jsonl"
+count "$E"
+says "the commits judged with the printed file out of date are counted, with how many of them would have been held" "  Commits judged with the printed file out of date: 2 (1 would have been held)"
+says "a commit that takes the declaration away is counted under its own reason" "    declaration-removed: 1"
+says "a commit held for a new mark where the checker never ran is one that would have been held" "  Commits that would have been held: 3"
+says "and is not one of the commits not judged" "  Commits not judged: 0"
+count "$D"
+says "a log with no such commit says none" "  Commits judged with the printed file out of date: 0 (0 would have been held)"
+
 echo "the tool only reads"
 before="$(cd "$A" && ls -la && cksum ./*)"
 count "$A"

@@ -478,7 +478,30 @@ printf 'not json' > "$WORK/in.json"
 judge_exit 4 "a payload that is not JSON"
 printf '{"tool_name": "Bash", "tool_input": {"command": ["gh", "run", "rerun", "100"]}}' > "$WORK/in.json"
 judge_exit 4 "a command sent as a list"
-[ ! -e "$DIR/lib/__pycache__" ] && [ ! -e "$DIR/__pycache__" ] && ok || bad "running the judge left bytecode beside the hooks"
+
+echo "the judge leaves no bytecode beside the hooks, by its own line and not by the suite's setting"
+OWN_LINE='sys.dont_write_bytecode = True'
+judge_from_a_copy(){
+  local copy="$WORK/$1" how="$2"
+  mkdir -p "$copy/lib"
+  cp "$DIR/lib/shell-words.py" "$DIR/lib/unsure-reading.py" "$copy/lib/"
+  if [ "$how" = without-its-line ]; then
+    grep -v -x -F -- "$OWN_LINE" "$JUDGE" > "$copy/superseded_rerun_gate.py"
+  else
+    cp "$JUDGE" "$copy/superseded_rerun_gate.py"
+  fi
+  OUT="$(cd "$REPO" && env -u GH_REPO -u GH_HOST -u PYTHONDONTWRITEBYTECODE PATH="$BIN:$PATH" FAKE_GH_DIR="$FX" "$REAL_PY" "$copy/superseded_rerun_gate.py" < "$WORK/in.json" 2>&1)"; RC=$?
+  LEFT="$(find "$copy" -name '__pycache__' | wc -l | tr -d ' ')"
+}
+scenario success
+payload_for "gh run rerun 100" "$REPO" > "$WORK/in.json"
+judge_from_a_copy judge-as-written as-written
+if [ "$RC" -eq 3 ]; then ok; else bad "the judge run from a copy of the hooks, with bytecode allowed: expected exit 3, got $RC: ${OUT:0:300}"; fi
+if [ "$LEFT" -eq 0 ]; then ok; else bad "running the judge left bytecode beside the hooks ($LEFT folders of it)"; fi
+judge_from_a_copy judge-without-its-line without-its-line
+if cmp -s "$JUDGE" "$WORK/judge-without-its-line/superseded_rerun_gate.py"; then bad "the judge holds no line reading '$OWN_LINE', so the control took nothing out"; else ok; fi
+if [ "$RC" -eq 3 ]; then ok; else bad "the judge with its own line taken out: expected exit 3, got $RC: ${OUT:0:300}"; fi
+if [ "$LEFT" -gt 0 ]; then ok; else bad "the judge with its own line taken out left no bytecode either, so the check above cannot fail"; fi
 
 echo "registered once on Bash, blocking on failure"
 . "$DIR/lib/settings-file.sh"

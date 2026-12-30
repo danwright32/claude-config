@@ -301,24 +301,38 @@ judged, waiting or not. What it records as something it would have held:
 | `fails-checker` | a message that changed fails the standard | reword it until the checker passes |
 | `waiting-still-fails` | a waiting message changed and still fails, recorded with the conversion issue | bring a message you change up to the standard in the same change |
 | `waiting-mark-kept` | a waiting message changed and now passes, and still carries the mark | take `"waiting"` off it |
-| `waiting-mark-added` | a message carries the mark and the last commit did not hold it as waiting | take the mark off and reword the message |
+| `waiting-mark-added` | a message carries the mark and the last commit's printed file did not hold it as waiting, with its words changed or not and whatever the checker says of it. The commit that first adds the printed file records nothing for a marked message | take the mark off and reword the message |
 | `cannot-be-judged` | a message that changed gives the checker nothing it can judge, recorded with why: `kind` (its kind is none of alert, recovery, reminder, digest, request), `mrkdwn-off` (its payload sets `"mrkdwn": false`), `part-unread` (its blocks or attachments hold a part the reading does not know, such as a table block, an attachment's `actions`, or a `plain_text` object holding markup, or are not the shape Slack takes, such as `blocks` or `attachments` that is not a list, or a block that is not an object, whatever words the rest holds), `blocks-no-words` (its text or attachments hold words and its blocks, which Slack shows in place of the text, hold none), `no-words` (no text, and no words in its blocks or attachments), `other` (the reading refused it for a reason this list does not name; none is known today) | give it a kind from the list; take `"mrkdwn": false` out; send `blocks` and `attachments` as lists of objects, and the part as a section, header, context, actions or rich text block, with markup as `mrkdwn`; put the words in the blocks or drop the blocks; or send words |
 | `words-changed-no-listed-file` | a message is new or its words differ from the last commit's printed file, and no changed file is listed in `files`. Never the commit that first adds the printed file, and never a mark added with the words unchanged | add the file that words them to `files` |
-| `print-failed`, `print-timed-out`, `print-unreadable` | the print command ended with an error, ran past its 60 seconds, or printed something that is not the format above | fix the print command |
+| `print-failed`, `print-timed-out`, `print-unreadable` | the print command ended with an error, ran past its 60 seconds, or printed something that is not the format above or more than 8 MB (it is stopped as it passes that) | fix the print command |
 | `sender-added-no-declaration` | a repository with no declaration gained a file that names a posting method (one git sees as moved is not a new one) | add the two files above |
 | `declaration-unreadable` | the commit changes the declaration and it cannot be read | fix the declaration |
+| `declaration-removed` | the commit takes away the declaration the last commit held, so nothing in the repository is judged after it | keep the declaration while any code there posts to Slack |
 
 A print that failed is recorded as a print that failed, never as a failing message, and so is a
-checker that could not run (`checker-not-run`, which holds nothing, and a commit that held nothing
-and changed such a message is counted as not judged). Some records are the guard's
-own fault or a file it could not read, hold nothing, and are counted apart as not judged:
-`fence-failed` (the fence around the print could not be set up or shown to hold, so the print was
-not run: nothing in the repository clears that), `printed-unreadable` and
-`last-printed-unreadable` (the printed file in the folder, or the last commit's, is not the
-format above: write it again from the print command). The log keeps the
-repository's folder name, the message's key, the rules it failed and the outcome. It keeps no word
-of any message, no path and no command. The guard's own crash or time out lets the call through
-and is recorded as that.
+checker that could not run. Every other record holds nothing:
+
+| Recorded | What happened | What clears it |
+|---|---|---|
+| `skill-loaded`, `judged` (each changed message as `passes`), `no-message-changed`, `sender-changed-no-declaration` | judged, and nothing to hold: the skill was loaded, each changed message passes, the print matches the last commit's printed file, or a repository with no declaration changed a file that already named a posting method | nothing to clear |
+| `nothing-to-check`, `no-listed-file-changed` | nothing to judge, counted apart: no declaration and no changed file that names a posting method, or a declaration and no changed file that is listed, names a posting method or is one of the two files, so the print was not run | nothing to clear |
+| `checker-not-run` | the checker could not be loaded or run on a changed message; a commit that held nothing and changed such a message is counted as not judged | run `claude-sync pull`, which installs the checker and the reading it uses |
+| `transcript-unreadable` | at an edit, the session's or agent's own transcript could not be read, so whether the skill was loaded is not known | nothing in the repository clears it |
+| `fence-failed` | the fence around the print could not be set up or shown to hold, so the print was not run | nothing in the repository clears it |
+| `printed-unreadable`, `last-printed-unreadable` | the printed file in the folder, or the last commit's, is not the format above | write it again from the print command |
+| `record-unreadable` | the `record` the declaration names is not in the repository, is outside it, or cannot be read as the project's record, so no message was judged | name the record's real path in `record`, or leave `record` out where there is none |
+| `declaration-unreadable`, holding nothing | the declaration cannot be read and the commit does not change it | fix the declaration |
+| `changes-unread` | git could not list what the commit changes (a damaged index, for one) | repair the repository until `git status` works |
+| `folder-untold` | the folder the commit runs in is made as the line runs (a variable, a substitution) | name the folder in the command |
+| `not-a-repository` | the folder the commit names is in no git repository | nothing to clear |
+| `crashed`, `no-python`, `timed-out` | the guard's own failure: it raised, python3 is not on the path, or it ran past its own limit. The call goes through | nothing in the repository clears it |
+
+The rows from `checker-not-run` to `not-a-repository` are counted apart as not judged, and the
+last row as the guard's own failures. A judged commit also
+records `stale`: whether the printed file in the folder differs from what the print command
+printed, or is not there. It holds nothing; print again and commit the result to clear it. The
+log keeps the repository's folder name, the message's key, the rules it failed and the outcome.
+It keeps no word of any message, no path and no command.
 
 Read the counts with `python3 tools/count-slack-edits.py` from a checkout of claude-config. It
 reads `~/.claude/state/slack-message-gate/` and changes nothing. That folder is on one Mac and is

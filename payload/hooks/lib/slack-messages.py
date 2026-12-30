@@ -25,6 +25,7 @@ COMMIT_SECONDS = 100
 PRINT_SECONDS = 60
 FENCE_PROBE_SECONDS = 2
 PROOF_SECONDS = FENCE_PROBE_SECONDS * 7 + 1
+WAIT_STEP = 0.01
 SECONDS_SETTING = "SLACK_MESSAGE_GATE_SECONDS"
 PRINT_SECONDS_SETTING = "SLACK_MESSAGE_GATE_PRINT_SECONDS"
 LOG_SETTING = "SLACK_MESSAGE_GATE_LOG_DIR"
@@ -73,6 +74,10 @@ class PrintFault(Exception):
         super().__init__(outcome)
         self.outcome = outcome
         self.detail = detail
+
+
+class TooLong(Exception):
+    pass
 
 
 def limit(setting, most):
@@ -224,6 +229,10 @@ def read_messages(text):
 
 def words(entry):
     return json.dumps([entry["kind"], entry["urgent"], entry["payload"]], sort_keys=True)
+
+
+def worded(messages):
+    return {key: words(entry) for key, entry in messages.items()}
 
 
 def own_transcript(payload):
@@ -402,28 +411,41 @@ def changed_senders(root, changed, senders):
     return named, unread
 
 
-def ended_unreaped(pid, seconds):
+def never():
+    return False
+
+
+def ended_unreaped(pid, seconds, full):
     ends = time.monotonic() + seconds
+
+    def still_running():
+        if full():
+            raise TooLong()
+        return time.monotonic() < ends
+
     if hasattr(os, "waitid"):
         while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
-            if time.monotonic() >= ends:
+            if not still_running():
                 return False
-            time.sleep(0.01)
+            time.sleep(WAIT_STEP)
         return True
     watch = select.kqueue()
     try:
         watch.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0)
-        return bool(watch.control(None, 1, seconds))
+        while not watch.control(None, 1, WAIT_STEP):
+            if not still_running():
+                return False
+        return True
     except ProcessLookupError:
         return True
     finally:
         watch.close()
 
 
-def fenced_run(words, seconds, **how):
+def fenced_run(words, seconds, full=never, **how):
     ran = subprocess.Popen(words, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, **how)
     try:
-        if not ended_unreaped(ran.pid, seconds):
+        if not ended_unreaped(ran.pid, seconds, full):
             raise subprocess.TimeoutExpired(words, seconds)
     finally:
         try:
@@ -453,12 +475,15 @@ def printed_now(root, command):
             raise FenceFault("fence-%d" % proved if proved > 0 else "fence-signal")
         with tempfile.TemporaryFile() as out:
             try:
-                code = fenced_run([fence, "run", folder] + command, seconds, stdout=out, cwd=root,
+                code = fenced_run([fence, "run", folder] + command, seconds,
+                                  full=lambda: os.fstat(out.fileno()).st_size > PRINT_MAX, stdout=out, cwd=root,
                                   env=dict(os.environ, TMPDIR=folder))
             except OSError:
                 raise PrintFault("print-failed", "not-started")
             except subprocess.TimeoutExpired:
                 raise PrintFault("print-timed-out")
+            except TooLong:
+                raise PrintFault("print-unreadable", "too-long")
             if code:
                 raise PrintFault("print-failed", "exit-%d" % code if code > 0 else "signal-%d" % -code)
             out.seek(0)
@@ -541,7 +566,7 @@ def judged(root, declaration, fresh, last, marks):
     frame = design_rounds()
     keys = sorted(fresh)
     record = None
-    if frame is not None and declaration["record"]:
+    if frame is not None and declaration["record"] and keys:
         try:
             record, keys = frame._slack_record({"record": declaration["record"], "alertKeys": keys}, root)
         except frame.ChromeError:
@@ -551,15 +576,17 @@ def judged(root, declaration, fresh, last, marks):
     for key in sorted(fresh):
         entry, before = fresh[key], (last or {}).get(key)
         was_waiting, now_waiting = bool(before and before["waiting"]), bool(marks.get(key, {}).get("waiting"))
+        marked = now_waiting and not was_waiting
         if before is not None and words(before) == words(entry):
-            if now_waiting and not was_waiting:
+            if marked:
                 rows.append({"key": key, "outcome": "waiting-mark-added", "rules": [], "new": False, "waiting": False,
-                             "changed": False})
+                             "changed": False, "marked": True})
             continue
         if last is None and now_waiting:
             continue
         found, rules, why = verdict(frame, key, entry, app, record, keys)
-        row = {"key": key, "rules": rules, "new": before is None, "waiting": was_waiting, "changed": True}
+        row = {"key": key, "rules": rules, "new": before is None, "waiting": was_waiting, "changed": True,
+               "marked": marked}
         if why:
             row["why"] = why
         if found == "passes" and now_waiting:
@@ -592,6 +619,10 @@ def commit(folder, log):
     if unread:
         said["unread"] = unread
     if not os.path.isfile(os.path.join(root, DECLARATION)):
+        if has_head and git(root, "cat-file", "-e", "HEAD:" + DECLARATION)[0] == 0:
+            reasons = ["declaration-removed"]
+            log.write("commit", outcome=reasons[0], hold=True, reasons=reasons, **said)
+            return reasons
         moved = moved_from(root) if has_head and sending else {}
         added = [name for name in sending
                  if not has_head or not senders.named_in(at_head(root, moved.get(name, name)) or "")]
@@ -640,11 +671,12 @@ def commit(folder, log):
     except Unreadable:
         log.write("commit", outcome="record-unreadable", hold=False, reasons=[], messages=[], **said)
         return []
-    reasons = sorted({row["outcome"] for row in rows if row["outcome"] in HOLDING})
+    reasons = sorted({row["outcome"] for row in rows if row["outcome"] in HOLDING}
+                     | {"waiting-mark-added" for row in rows if row["marked"]})
     if last is not None and not listed and any(row["changed"] for row in rows):
         reasons.append("words-changed-no-listed-file")
     log.write("commit", outcome="judged" if rows else "no-message-changed", hold=bool(reasons), reasons=reasons,
-              messages=rows, **said)
+              messages=rows, stale=worded(fresh) != worded(marks), **said)
     return reasons
 
 

@@ -1319,6 +1319,37 @@ EOF' 10
 stdin_says "a heredoc body naming it is not one" 'git commit -F - <<EOF
 used to be -F /dev/stdin
 EOF' 10
+stdin_says "git behind a variable (claude-config#5269)" 'X=git; $X commit -F /dev/stdin <<EOF
+x
+EOF' 0
+stdin_says "git behind an array" '"${G[@]}" commit -q -F /dev/stdin' 0
+stdin_says "git behind a substitution, the value glued on" '$(which git) commit -F/dev/fd/0' 0
+stdin_says "git behind a variable, with an option of its own" '$X -C /tmp/wt commit --file=/dev/stdin' 0
+stdin_says "git written out behind a variable" '$SUDO git commit -F /dev/stdin' 0
+stdin_says "git in a shell string behind a variable" '$SHELL -c "git commit -F /dev/stdin"' 0
+out="$(printf '%s' '"${G[@]}" commit -F /dev/stdin' | python3 "$LIB" stdin-device 2>&1)"
+case "$out" in
+  *'reading "${G[@]}" as git'*) check "the finding says which word was read as git" ok ;;
+  *) check "the finding says which word was read as git" "$out" ;;
+esac
+stdin_says "a variable's program reading the path as its script is not one" '"$PY" /dev/stdin <<EOF
+print(1)
+EOF' 10
+stdin_says "a variable's program handed the path behind a script is not one" '"$PY" tool.py /dev/stdin' 10
+stdin_says "git behind a variable with the path as a message is not one" '$X commit -m "/dev/stdin"' 10
+stdin_says "git behind an array reading -F - is not one" '"${G[@]}" commit -F - <<EOF
+x
+EOF' 10
+stdin_says "git behind an array reading a file is not one" '"${G[@]}" commit -F /tmp/msg.txt' 10
+run_hook "$NV_GATE" "$(bash_payload '"${G[@]}" commit -q -F /dev/stdin <<EOF
+x
+EOF' a1b2c3d4)"
+refused "an agent's commit from the device path behind an array is refused by the gate"
+says "and is told the file fix" "-F <file>"
+run_hook "$NV_GATE" "$(bash_payload '"${G[@]}" commit -q -F /dev/stdin <<EOF
+x
+EOF')"
+allowed "the main session's goes through"
 
 # ---------------------------------------------------------------------------------------------
 echo "no-verify-gate.sh: an agent's git command reading /dev/stdin is refused at once (claude-config#1765)"
