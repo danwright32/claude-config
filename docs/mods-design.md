@@ -939,8 +939,9 @@ plainest reading of the decisions above:
   line says why, when those processes cannot be read, or when a Claude Code process still runs in the
   group, since the session may then still be open. It is not judged either, with no reason given,
   when another process in the group writes a log the job recorded (#6021). It counts as stopped only
-  once each process signaled is gone and nothing in the group writes its output, whatever `kill` answered: a poll
-  loop's `sleep` can end by itself between the read and the signal. A process the job started that
+  once each process signaled is gone and nothing in the group writes its output or a log it recorded,
+  whatever `kill` answered: a poll loop's `sleep` can end by itself between the read and the signal.
+  A process the job started that
   outlived its shell and writes elsewhere cannot be shown to be the job's, so it is left running.
 - **One session judges a leftover.** A session claims a leftover by making a folder for it under
   `~/.claude/state/job-watcher/claims` (only one session can make it) and removes it once the job
