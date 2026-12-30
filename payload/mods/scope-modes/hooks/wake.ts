@@ -69,7 +69,6 @@ export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: 
       // when bedtime began.
       const skippedAt = whenOf(n.skippedAt)
       const skipped = n.why === SKIPPED_AT_BEDTIME ? { skipped: { at: skippedAt ?? whenOf(n.at), exact: skippedAt !== null } } : {}
-      // One another guard noted as its own is asked through that guard, which records the answer only from its own picker (#4561).
       const guard = str(n.guard)
       if (guard !== null && str(n.owed) !== null) {
         guarded.push({ guard, id: str(n.owed) as string, by: where.by, repo: where.repo, cwd: where.cwd })
@@ -384,7 +383,7 @@ export const morningPrompt = (o: {
   if (waits) {
     const one = waits === 1
     out.push(
-      `${waits} keep or build bigger question${one ? '' : 's'} of the bigger is better guard ${one ? 'was' : 'were'} noted by a session that has closed, in the folder${waitsIn.size === 1 ? '' : 's'} numbered 12.n in the block below. The guard records an answer only from its own picker and asks ${one ? 'it' : 'each'} in a session working there, so never ask ${one ? 'it' : 'one'} here: tell Dan in one line of your summary that ${one ? 'it waits' : 'they wait'} there.`,
+      `${waits} keep or build bigger question${one ? '' : 's'} of the bigger is better guard ${one ? 'was' : 'were'} noted by a session that has closed, in the folder${waitsIn.size === 1 ? '' : 's'} numbered 12.n in the block below. The guard records an answer from its own picker, or from his standing answer with no picker, and settles ${one ? 'it' : 'each'} in a session working there, so never ask ${one ? 'it' : 'one'} here: tell Dan in one line of your summary that ${one ? 'it waits' : 'they wait'} there.`,
     )
     data.push(...[...waitsIn].map(([at, n], k) => `12.${k + 1} ${at}: ${n} question${n === 1 ? '' : 's'}`))
   }
@@ -400,7 +399,7 @@ export const morningPrompt = (o: {
     )
   if (guardOwed > 0)
     out.push(
-      `${guardOwed} of the night's questions ${guardOwed === 1 ? 'is' : 'are'} the bigger is better guard's own, which records an answer only from its own picker, so ${guardOwed === 1 ? 'it is' : 'they are'} not in the block below: ${rowsAsked ? "after this morning's pickers" : 'after a short summary of the night in the chat'}, call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and ask him with AskUserQuestion and exactly the input it hands back.`,
+      `${guardOwed} of the night's questions ${guardOwed === 1 ? 'is' : 'are'} the bigger is better guard's own, which records an answer from its own picker, or from his standing answer with no picker, so ${guardOwed === 1 ? 'it is' : 'they are'} not in the block below: ${rowsAsked ? "after this morning's pickers" : 'after a short summary of the night in the chat'}, call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and ask him with AskUserQuestion and exactly the input it hands back, where it hands one back: the rows his standing answer took are not asked.`,
     )
   const KEEP =
     'Everything from the night that Dan has to answer, decide or approve is put to him as a picker, never left only in the report. A picker that comes back unanswered (dismissed, closed by itself or refused) is not dropped: keep that item and put it to him again the next time he writes in this session.'
