@@ -39,7 +39,6 @@ FETCHES = {"curl", "wget", "scp", "rsync", "dd"}
 GIT_REPLACES_FILES = {"checkout", "restore", "reset", "stash", "switch", "pull", "merge", "rebase", "cherry-pick",
                       "revert", "am", "apply"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
-GIVEN_A_LINE = re.compile(r"-[a-z]*c[a-z]*\Z")
 OUTPUT = re.compile(r"[0-9]*(?:>|>>|>\||<>|&>|&>>)\Z")
 DESCRIPTOR = re.compile(r"[0-9]*>&\Z")
 
@@ -409,9 +408,11 @@ class Walk:
         return any(os.path.basename(w) in programs for w in words)
 
     def a_shell_is_given_lines(self, words, redirects, heredoc, piped):
-        return self.names_one_of(words, SHELLS) and (
-            piped or heredoc is not None or any(op == "<<<" for op, _ in redirects)
-            or any(GIVEN_A_LINE.match(w) for w in words))
+        at = next((i for i, w in enumerate(words) if os.path.basename(w) in SHELLS), None)
+        if at is None:
+            return False
+        a_script = at + 1 < len(words) and self.is_known_file(words[at + 1])
+        return not a_script or piped or heredoc is not None or any(op == "<<<" for op, _ in redirects)
 
     def note_program(self, words, redirects, heredoc, piped):
         self.a_program_ran = True

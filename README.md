@@ -14658,8 +14658,8 @@ leaves the call to the rules above:
   still asks when the earlier steps' own words, a heredoc of theirs or a file they are given holds
   anything on the list below; when the file is copied over from one it cannot read, or written by a
   redirect or `tee`; after a fetch, a `dd` or a git command that replaces files (`checkout`, `restore`,
-  `pull`); after a step whose words are known only as it runs, or a line handed to a shell (`bash -c`), since
-  neither can be read in full; and when it is not there yet.
+  `pull`); after a step that does more than read and whose words are known only as it runs, or a shell run
+  on anything but a script file that is there, since neither can be read in full; and when it is not there yet.
 - **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
   a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
   that list asks even where it is harmless, such as a query that looks for the `dblink` extension.

@@ -280,7 +280,7 @@ passes("the reported command of 2026-12-30, a count and an edit in place before 
        "grep -n \"^## ('security'\" -A9 refusals.txt | cut -c1-300\ncd " + work + "/sql; T=delete.sql\n"
        "sed -i '' \"s|SET kind = 'manual' WHERE r.id = v_run;|SET kind = 'manual', by = '0'::uuid WHERE r.id = v_run;|\" $T\n"
        + I + "-f - < $T; echo \"test exit $?\"; git status --short")
-passes("a file run after a program whose words are filled in as it runs", "ls -la | awk '{print $5,$9}'" + THEN)
+passes("a file run after a program whose quoted words hold a dollar sign", "ls -la | awk '{print $5,$9}'" + THEN)
 passes("a file run after a harmless file is copied over it", "cp " + work + "/sql/harmless.sql " + delete + THEN)
 passes("a file run after a program is given a file that is not text", "python3 count.py " + work + "/sql/binary.dat" + THEN)
 passes("a file run after a program's output is kept in another file", "python3 count.py | tee " + work + "/sql/out.txt" + THEN)
@@ -323,6 +323,9 @@ asks("another version of it checked out inside a quoted command", "bash -c \"git
 asks("a file run after a line is handed to a shell among its options", "bash -ec 'python3 build.py'" + THEN)
 passes("a file run after a harmless script run by a shell", "bash " + work + "/sql/harmless.sql" + THEN)
 asks("a file run after a script reaching out run by a shell", "bash " + script + THEN)
+asks("a file run after a line is handed to a shell among options in capitals", "bash -Ec 'python3 build.py'" + THEN)
+asks("a file run after a shell is given an option with a value", "bash -o pipefail -c 'python3 build.py'" + THEN)
+asks("a file run after a shell is given a script that is not there", "bash none.sh" + THEN)
 asks("a script named through the home folder", "python3 ~/scripts/unsafe-edit.py" + THEN)
 asks("a script named by a pattern", "python3 " + work + "/sql/unsafe*.py" + THEN)
 passes("a file listed by a pattern first, its errors thrown away", "ls " + work + "/sql/*.sql 2>/dev/null" + THEN)
