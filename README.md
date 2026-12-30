@@ -14319,10 +14319,12 @@ keeps little of what tools return: only the words around a sentence that says a 
 the words of the person who said yes", `YES_NEEDED` in `mod-kit/hooks/needsdan.ts`), twenty words either
 side, four such places a result and forty in all, in the mod's own state for the session (`toolSaid`) and
 never on disk. A whole result is never kept. Nothing is kept from a tool that only reads (Read, Grep, Glob,
-a web fetch or search, a skill), from an agent's report, from a question, where the words were already in
+a web fetch or search, a skill, a connected server's tool whose name says it reads), from an agent's report, from a question, where the words were already in
 the call that got them, or from a shell command that only prints what is stored or runs code written in
 the call itself (`onlyPrints` in `hooks/pickers.ts`, over mod-kit's reading of the command: `cat`, `grep`,
-`gh issue view`, `git show`, `python3 -c`). On the 131 questions refused in the week before it, that last
+`gh issue view`, `git show`, `python3 -c`). A `git` or `gh` command counts as a read only in the forms
+`GIT_READS`, `GIT_LISTS` and `GH_READS` name, read by mod-kit's own readers, so a refusal of any other form
+(`git reset`, `gh workflow run`) is kept, and an interpreter's `-c` or `-e` counts only before its script. On the 131 questions refused in the week before it, that last
 rule and the four words below took the questions a session could have got through on words it had only
 read from 77 to 14, of which 6 were the real case. The quote has to hold the sentence that says a yes is needed, and what the tool said
 around it has to share four words that are not common ones with the question and its answers, counted

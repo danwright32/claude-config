@@ -3,7 +3,7 @@ import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
 import { interviewRunning } from './mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, eachFault, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, PREFILLED, prefilled, quoteServed, refusal, servedFrom, startsJob, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, withoutNeeds, withOwnCall, withSaid, withServed, withToolSaid, type OwnCall } from './pickers.ts'
+import { asksQuiet, asksToBeInterviewed, eachFault, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, PREFILLED, prefilled, programOf, quoteServed, refusal, servedFrom, startsJob, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, withoutNeeds, withOwnCall, withSaid, withServed, withToolSaid, type OwnCall, type RanCommand } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -98,7 +98,12 @@ const heardFrom = async ($: EngineInterface, call: OwnCall | undefined, content:
   const heard = toolWordsFrom(call, content)
   if (heard.length === 0 || call?.command === undefined) return heard
   try {
-    return onlyPrints(await $.modkit.commands({ command: call.command })) ? [] : heard
+    const ran: RanCommand[] = []
+    for (const words of await $.modkit.commands({ command: call.command })) {
+      const program = programOf(words)
+      ran.push({ words, ...(program === 'git' ? { git: await $.modkit.git({ words }) } : program === 'gh' ? { gh: await $.modkit.gh({ words }) } : {}) })
+    }
+    return onlyPrints(ran) ? [] : heard
   } catch (err) {
     if (!toldCommandUnread) {
       toldCommandUnread = true

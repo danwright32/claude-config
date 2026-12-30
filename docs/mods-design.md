@@ -9464,7 +9464,8 @@ What picker manners does:
   two `session.append` hooks keep each call's own words until its result comes back, in memory only,
   and from the result only the few words around a place that says a person's yes is needed
   (`yesNeededIn`), never where the call itself held them or where the shell command only printed what
-  is stored (`onlyPrints`, asked of `$.modkit.commands`), into `$.state` under `toolSaid`, forty at
+  is stored (`onlyPrints`, asked of `$.modkit.commands`, with `$.modkit.git` and `$.modkit.gh` reading
+  those two programs, so only their reading forms count), into `$.state` under `toolSaid`, forty at
   most. The words are taken out once he has chosen an answer under them (`toolWordsSpent`). README,
   "Since #6058 there is a tenth kind", has the bounds and what is not kept.
 - A reason has to be true of its question (`untrueReason` in `mod-kit/hooks/needsdan.ts`; README,

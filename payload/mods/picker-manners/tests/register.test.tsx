@@ -43,7 +43,9 @@ const modKit: { name: string; register: Register } = {
         return JSON.parse(r.stdout) as boolean
       }
       const commands = async (input: unknown) => [String((input as { command?: unknown }).command ?? '').split(' ')]
-      const modkit: Record<string, unknown> = { isDans, commands }
+      const git = async ({ words }: { words: string[] }) => ({ sub: words[1], args: words.slice(2), dir: undefined })
+      const gh = async ({ words }: { words: string[] }) => ({ sub: words[1], act: words[2], flags: [], positionals: words.slice(3), unreadable: false })
+      const modkit: Record<string, unknown> = { isDans, commands, git, gh }
       // #1299: a mod-kit loaded before it had a member, named by a plugin in the fold,
       // kit-lacks-<member in kebab case>, since this plugin runs apart from the test's module; the
       // call site then throws in the mod itself, as the runtime words it.
@@ -285,6 +287,17 @@ test("the tool's words are taken under the rules' own words for the kind, and fr
   await toolSays($ as never, 'mcp__shipit__save', { workflow: 'harbor-intake' }, [{ type: 'text', text: TOOL_SAID }], { refused: true })
   expect((await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first', "a step a tool or check will not take without a person's own yes"))).deny).toBeUndefined()
   expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('what git or gh said is kept from a step it would not take, and not from a read of what is stored (#6058)', KIT, async ($, on) => {
+  const w = world(on, { answer: 'Run the test' })
+  for (const command of ['git show main:notes.md', 'gh issue view 12']) await toolSays($ as never, 'Bash', { command }, TOOL_SAID)
+  expect(refused(await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first')))).toContain('No tool or check returned those words')
+  for (const command of ['git reset --hard', 'gh workflow run release.yml']) {
+    await toolSays($ as never, 'Bash', { command }, TOOL_SAID)
+    expect((await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first'))).deny).toBeUndefined()
+  }
+  expect(w.reachedEngine.length).toBe(2)
 })
 
 test('one piece of proof serves one question: once he chose an answer, the same words ask nothing more until a tool says them again (#6058)', KIT, async ($, on) => {

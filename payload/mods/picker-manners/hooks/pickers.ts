@@ -290,18 +290,84 @@ export const quoteServed = (questions: readonly unknown[], metadata: unknown, re
 export const toolWordsSpent = (toolSaid: readonly string[], questions: readonly unknown[], metadata: unknown, result: unknown, askedAs: readonly unknown[] = questions): readonly string[] =>
   choseUnder('tool-asked', questions, metadata, result, askedAs).reduce((kept, { one, quote }) => withoutToolWords(kept, quote, wholeOf(one).whole), toolSaid)
 
-const READS_ONLY = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'WebFetch', 'WebSearch', 'ToolSearch', 'Skill', 'Agent', 'Task', 'SendMessage', 'AskUserQuestion', 'TodoWrite'])
+const READS_ONLY = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'WebFetch', 'WebSearch', 'ToolSearch', 'Skill', 'Agent', 'Task', 'SendMessage', 'AskUserQuestion', 'TodoWrite', 'TaskOutput', 'TaskGet', 'TaskList', 'BashOutput', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool', 'ListMcpResourcesTool', 'ReadNotifications', 'ListAgents'])
+const READ_VERBS = new Set(['get', 'list', 'fetch', 'read', 'search', 'find', 'lookup', 'describe', 'query', 'view'])
+const CHANGE_VERBS = new Set(
+  'and or then create update upsert insert add delete remove set reset send write edit save run execute invoke upload publish deploy apply merge cancel pause move rename assign post put patch restore close start stop approve reject grant revoke enable disable submit trigger'.split(' '),
+)
+const onlyReads = (tool: string): boolean => {
+  if (READS_ONLY.has(tool)) return true
+  if (!tool.startsWith('mcp__')) return false
+  const said = (tool.split('__').at(-1) ?? '').replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean)
+  return said.slice(0, 2).some(word => READ_VERBS.has(word)) && !said.some(word => CHANGE_VERBS.has(word))
+}
 const OWN_WORDS_LONGEST = 20_000
 const OWN_CALLS_WAITING = 200
 const TOOL_SAID_KEPT = 40
 const PRINTS = new Set(
   'cat head tail sed grep egrep fgrep rg awk less more bat jq cut sort uniq wc tr nl tac strings echo printf ls find diff cmp column fold fmt date uptime ps sysctl lsof pwd which whoami du df stat file basename dirname env printenv uname hostname id seq'.split(' '),
 )
-const SHELL_WORDS = new Set('cd for do done if then else elif fi while until case esac [ [[ test true false : sleep export { } ( )'.split(' '))
-const RUNS_OWN_CODE = new Set('python python3 node ruby perl bash sh zsh'.split(' '))
-const GIT_CHANGES = new Set('push commit merge rebase pull am cherry-pick revert tag'.split(' '))
-const GH_CHANGES = new Set('merge create edit close reopen review comment delete'.split(' '))
-const ownCode = (word: string): boolean => word === '-c' || word === '-e' || word === '-' || word === '--version' || word.startsWith('<<')
+const SHELL_WORDS = new Set(
+  'cd pushd popd dirs for do done if then else elif fi while until case esac [ [[ test true false : sleep export set unset shopt setopt unsetopt read exit return shift local declare typeset readonly let trap wait break continue umask ulimit { } ( )'.split(' '),
+)
+type Interpreter = { code: RegExp; takesValue: ReadonlySet<string>; runsNamed?: string }
+const PYTHON: Interpreter = { code: /^-[A-Za-z]*c$/, takesValue: new Set(['-W', '-X']), runsNamed: '-m' }
+const PERL: Interpreter = { code: /^-[A-LN-Za-ln-z0-9]*[eE]$/, takesValue: new Set(['-I']) }
+const SHELL: Interpreter = { code: /^-[a-z]*c$/, takesValue: new Set(['-o', '+o', '-O', '+O']) }
+const INTERPRETERS: ReadonlyMap<string, Interpreter> = new Map([
+  ['python', PYTHON],
+  ['node', { code: /^(?:-e|-p|-pe|--eval(?:=.*)?|--print(?:=.*)?)$/s, takesValue: new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions']) }],
+  ['perl', PERL],
+  ['ruby', PERL],
+  ['bash', SHELL],
+  ['sh', SHELL],
+  ['zsh', SHELL],
+])
+const runsOwnCode = ({ code, takesValue, runsNamed }: Interpreter, words: readonly string[]): boolean => {
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i] as string
+    if (word === '-' || word === '--version' || word.startsWith('<<') || code.test(word)) return true
+    if (/^&?\d*(?:<(?!<)|>)/.test(word)) {
+      if (/[<>&|]$/.test(word)) i++
+      continue
+    }
+    if (word === runsNamed || !/^[-+]/.test(word)) return false
+    if (takesValue.has(word)) i++
+  }
+  return false
+}
+
+const GIT_READS = new Set('show log diff status cat-file blame grep ls-files ls-tree ls-remote rev-parse rev-list merge-base describe shortlog diff-tree diff-index name-rev for-each-ref show-ref check-ignore count-objects fetch help version var'.split(' '))
+const GIT_LISTS: ReadonlyMap<string, { bare: boolean; lists: RegExp; changes?: RegExp }> = new Map([
+  ['branch', { bare: true, lists: /^(?:-[avrl]+|--(?:show-current|list|all|remotes|verbose|contains|no-contains|merged|no-merged)(?:=.*)?)$/, changes: /^(?:-[a-zA-Z]*[dDmMcCfu]|--(?:delete|move|copy|force|edit|set|unset))/ }],
+  ['tag', { bare: true, lists: /^(?:-l|-n\d*|--(?:list|contains|merged|points-at)(?:=.*)?)$/, changes: /^(?:-[adsuf]|--(?:delete|annotate|sign|force))/ }],
+  ['worktree', { bare: false, lists: /^list$/ }],
+  ['stash', { bare: false, lists: /^(?:list|show)$/ }],
+  ['remote', { bare: true, lists: /^(?:-v|--verbose|show|get-url)$/, changes: /^(?:add|remove|rm|rename|set-)/ }],
+  ['config', { bare: false, lists: /^(?:-l|--list|--get.*|get|list)$/ }],
+  ['reflog', { bare: true, lists: /^show$/ }],
+])
+const GH_READS = new Set(['view', 'list', 'status', 'diff', 'checks', 'watch'])
+
+export type RanCommand = {
+  words: readonly string[]
+  git?: { sub: string | undefined; args: readonly string[] } | undefined
+  gh?: { sub: string; act: string; unreadable: boolean; api?: { method: string; endpoint?: string | undefined; query: string | null } } | undefined
+}
+export const programOf = (words: readonly string[]): string => (words[0] ?? '').split('/').at(-1) ?? ''
+
+const gitReads = ({ sub = '', args }: NonNullable<RanCommand['git']>): boolean => {
+  if (GIT_READS.has(sub)) return true
+  const list = GIT_LISTS.get(sub)
+  if (list === undefined) return false
+  return args[0] === undefined ? list.bare : list.lists.test(args[0]) && !args.some(arg => list.changes?.test(arg) === true)
+}
+const ghReads = ({ sub, act, unreadable, api }: NonNullable<RanCommand['gh']>): boolean => {
+  if (unreadable) return false
+  if (sub !== 'api') return sub === 'search' || GH_READS.has(act)
+  if (api === undefined) return false
+  return api.method === 'GET' || api.method === 'HEAD' || (api.endpoint === 'graphql' && api.query !== null && !/\bmutation\b/i.test(api.query))
+}
 
 export type OwnCall = { tool: string; words: string; whole: boolean; command?: string }
 
@@ -312,12 +378,13 @@ export const ownCall = (tool: unknown, input: unknown): OwnCall => {
   return { tool: String(tool ?? ''), words: words.slice(0, OWN_WORDS_LONGEST), whole, ...(whole && typeof command === 'string' ? { command } : {}) }
 }
 
-export const onlyPrints = (commands: readonly (readonly string[])[]): boolean =>
-  commands.every(([program = '', ...rest]) => {
-    const name = program.split('/').at(-1) ?? ''
-    if (name === 'git') return !rest.some(word => GIT_CHANGES.has(word))
-    if (name === 'gh') return !rest.some(word => GH_CHANGES.has(word))
-    return PRINTS.has(name) || SHELL_WORDS.has(name) || (RUNS_OWN_CODE.has(name) && rest.some(ownCode))
+export const onlyPrints = (commands: readonly RanCommand[]): boolean =>
+  commands.every(({ words, git, gh }) => {
+    const name = programOf(words)
+    if (name === 'git') return git !== undefined && gitReads(git)
+    if (name === 'gh') return gh !== undefined && ghReads(gh)
+    const interpreter = INTERPRETERS.get(name.replace(/[\d.]+$/, ''))
+    return PRINTS.has(name) || SHELL_WORDS.has(name) || (interpreter !== undefined && runsOwnCode(interpreter, words.slice(1)))
   })
 
 export const withOwnCall = (calls: Map<string, OwnCall>, id: string, call: OwnCall): void => {
@@ -332,7 +399,7 @@ const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map(block => (typeof (block as { text?: unknown } | null)?.text === 'string' ? (block as { text: string }).text : '')).join('\n') : ''
 
 export const toolWordsFrom = (call: OwnCall | undefined, content: unknown): string[] =>
-  call === undefined || !call.whole || READS_ONLY.has(call.tool) ? [] : yesNeededIn(textOf(content), call.words)
+  call === undefined || !call.whole || onlyReads(call.tool) ? [] : yesNeededIn(textOf(content), call.words)
 
 export const withToolSaid = (toolSaid: readonly string[], more: readonly string[]): readonly string[] => (more.length === 0 ? toolSaid : [...toolSaid, ...more].slice(-TOOL_SAID_KEPT))
 

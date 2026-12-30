@@ -160,17 +160,28 @@ export const yesNeededIn = (text: string, ...own: readonly string[]): string[] =
   const scanned = text.length > 2 * SCANNED_EACH_END ? `${text.slice(0, SCANNED_EACH_END)}\n${text.slice(-SCANNED_EACH_END)}` : text
   const plain = plainWords(scanned)
   const words = plain.split(' ')
-  const kept: [number, number][] = []
+  const kept: { from: number; to: number; saysFrom: number; saysTo: number }[] = []
   let [read, wordsBefore] = [0, 0]
   for (const { at, says } of yesNeededAt(plain)) {
     for (; read < at; read++) if (plain[read] === ' ') wordsBefore++
     if (own.some(sent => ` ${sent} `.includes(` ${says} `))) continue
     const [from, to] = [wordsBefore, wordsBefore + says.split(' ').length - 1]
     const last = kept.at(-1)
-    if (last !== undefined && to < last[0] + WINDOW_WORDS_MAX && from - AROUND <= last[1]) last[1] = Math.min(Math.max(last[1], to + AROUND), last[0] + WINDOW_WORDS_MAX - 1)
-    else if (kept.length < WINDOWS_A_RESULT) kept.push([Math.max(0, from - AROUND), to + AROUND])
+    if (last !== undefined && to < last.from + WINDOW_WORDS_MAX && from - AROUND <= last.to) {
+      last.to = Math.min(Math.max(last.to, to + AROUND), last.from + WINDOW_WORDS_MAX - 1)
+      last.saysTo = to
+    } else if (kept.length < WINDOWS_A_RESULT) kept.push({ from: Math.max(0, from - AROUND), to: to + AROUND, saysFrom: from, saysTo: to })
   }
-  return kept.map(([from, to]) => words.slice(from, to + 1).join(' ').slice(0, WINDOW_LONGEST).trim())
+  return kept.map(({ from, to, saysFrom, saysTo }) => {
+    const [before, says, after] = [words.slice(from, saysFrom), words.slice(saysFrom, saysTo + 1), words.slice(saysTo + 1, to + 1)]
+    let size = [...before, ...says, ...after].join(' ').length
+    while (size > WINDOW_LONGEST && before.length + after.length > 0) {
+      const [first, last] = [before[0]?.length ?? -1, after.at(-1)?.length ?? -1]
+      const dropped = first > last || (first === last && before.length >= after.length) ? before.shift() : after.pop()
+      size -= (dropped?.length ?? 0) + 1
+    }
+    return [...before, ...says, ...after].join(' ').slice(0, WINDOW_LONGEST).trim()
+  })
 }
 
 const heldIn = (toolSaid: readonly string[], quote: unknown): string[] => {
