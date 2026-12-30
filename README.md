@@ -14955,19 +14955,32 @@ leaves the call to the rules above:
   knows, no host but the container's own, and a plain database name.
 - **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, or a file on this Mac
   sent to its input. The command is followed step by step (folders, variables, loops, the files its
-  heredocs write), so the text judged is the text that runs. A file asks once a program that may have
-  changed it has run earlier in the command. A pipe, and a file inside the container, always ask.
+  heredocs write), so the text judged is the text that runs. A pipe, and a file inside the container,
+  always ask.
+- **A file is judged as it is on disk, even after a program that may have changed it** (#6057, Dan,
+  2026-12-30: "It should just approve"). Until then any earlier `sed -i` or script made the hook ask. It
+  still asks when the earlier steps' own words, a heredoc of theirs or a file they are given holds
+  anything on the list below; when one of those files cannot be read (not text, too large, or written
+  earlier in the command by a program); when the file is copied over from one that is not there, or written by a
+  redirect or `tee`; after a fetch, a `dd` or a git command that replaces files (`checkout`, `restore`,
+  `pull`); after a step that does more than read and whose words are known only as it runs, or a shell run
+  on anything but a script file that is there, since neither can be read in full; and when it is not there yet.
 - **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
   a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
   that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
 
 What this cannot see: SQL that builds such a name from pieces, a function already in the test
-database that reaches out when it is called, and a script earlier in the command that replaces the
-container with another of the same name.
+database that reaches out when it is called, a script earlier in the command that replaces the
+container with another of the same name, and a script that puts such SQL into the file without the name
+standing in the command or in the script's own text. When the hook does ask about a run in a container
+that the command writes out itself, not inside a line handed to a shell, the question says which of these
+rules it failed.
 
 Of 62 database commands recorded from builders on the work MacBook, the hook asked about 45 before and
 32 after (2026-12-27). Some of the 32 name files since deleted, which ask because they cannot be read,
-so the figure is high. Suite: `test-db-write-ask-local-container.sh`.
+so the figure is high. Of 52 such commands recorded from then to 2026-12-30, 13 asked, 4 of them only for
+an earlier step, and those 4 now pass (replayed as if each container qualified and each file was
+harmless). Suite: `test-db-write-ask-local-container.sh`.
 
 ## Connector deletes and live changes ask Dan first
 
