@@ -11488,8 +11488,9 @@ due, and records only his own choice.
   no dialog, where every condition of README "Standing answers" holds. A question he was asked
   and left unanswered is not settled that way: one asked by itself holds `lastAsked`, and one
   asked in a batch holds `askedInBatch` in the store, so a later session, which has none of the
-  batch state, still asks it. The exception is a batch whose hook was cut before it wrote that
-  record: it leaves no `askedInBatch`, so a later session can settle its rows (#6010). His answer is written on the store's version and read back, then
+  batch state, still asks it. The exceptions are a batch whose hook was cut before it wrote that
+  record (#6010) and a write of it that failed, which is said as a failure: either leaves no
+  `askedInBatch`, so a later session can settle its rows. His answer is written on the store's version and read back, then
   logged as `owed-answered` with `chose` one of `patch`, `deeper`, `keep`, `bigger` or
   `look-again`, and since #4403 `asked` where nothing was built. "Start the deeper fix" and
   "Build the bigger version too" (until #4403 "Build the deeper fix" and "Build the bigger one
