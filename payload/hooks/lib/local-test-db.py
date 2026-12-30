@@ -35,7 +35,9 @@ ONLY_READS = {"grep", "egrep", "fgrep", "rg", "head", "tail", "cut", "wc", "tr",
               "stat", "mkdir", "exit"}
 GIT_ONLY_READS = {"status", "log", "diff", "show", "rev-list", "rev-parse", "fetch"}
 COPIES = {"cp", "mv", "ln", "ditto"}
-FETCHES = {"curl", "wget", "scp", "rsync"}
+FETCHES = {"curl", "wget", "scp", "rsync", "dd"}
+GIT_REPLACES_FILES = {"checkout", "restore", "reset", "stash", "switch", "pull", "merge", "rebase", "cherry-pick",
+                      "revert", "am", "apply"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 WRITES_NOTHING = re.compile(r"[0-9]*>&[0-9-]|&?[0-9]*>\s*/dev/null")
 REPLACES_A_FILE = re.compile(r">|\b(?:tee|" + "|".join(sorted(COPIES | FETCHES)) + r")\b")
@@ -93,7 +95,8 @@ def reaches_out(text):
 CANNOT_FOLLOW = "another step in the command cannot be followed, or could change which container or folder it runs in"
 NOT_LOCAL = "its container is gone, or is not clearly a local test database"
 NAMES_ANOTHER_HOST = "it names another host or connection, or has an option this hook cannot follow"
-NOT_READABLE = "the statements it is given could not be read as they will run"
+NOT_READABLE = "part of the run, or of the statements it is given, could not be read as it will run"
+NOT_PLAIN = "it is not a plain docker exec of psql, or runs where this hook does not follow it"
 STATEMENTS_REACH_OUT = "its statements reach another database or run a program"
 EARLIER_STEP = ("an earlier step may put text into its file that reaches another database or that this hook "
                 "cannot read")
@@ -304,7 +307,7 @@ class Walk:
         if heredoc is not None:
             self.said.append(heredoc[2])
         if text is None:
-            return self.command_in_part(raw, in_pipeline, heredoc)
+            return self.command_in_part(raw, in_pipeline, heredoc, piped)
         redirects = []
         try:
             words = self.words.shell_split(self.reader.strip_redirects(text, redirects))
@@ -315,7 +318,7 @@ class Walk:
             return False
         redirects = [(op, target[0]) for op, target in redirects]
         if not words:
-            self.note_files(words, redirects, heredoc)
+            self.note_files(words, redirects, heredoc, piped)
             return True
         if in_pipeline and self.sets_the_shell(words) or not self.shell_stays_known(
                 words, conditional, uses_a_value="$" in raw):
@@ -325,13 +328,13 @@ class Walk:
             why = NOT_READABLE if piped else self.why_not_throwaway(words, redirects, heredoc)
             self.verdicts[raw.strip()] = self.verdicts.get(raw.strip()) or why
             stayed_inside = why is None
-        self.note_files(words, redirects, heredoc, stayed_inside=stayed_inside)
+        self.note_files(words, redirects, heredoc, piped, stayed_inside)
         return True
 
     def sets_the_shell(self, words):
         return words[0] in ("cd", "set") or all(self.words.ASSIGNMENT.match(w) for w in words)
 
-    def command_in_part(self, raw, in_pipeline, heredoc):
+    def command_in_part(self, raw, in_pipeline, heredoc, piped):
         try:
             redirects = []
             words = self.words.shell_split(self.reader.strip_redirects(raw, redirects))
@@ -357,7 +360,7 @@ class Walk:
         if not self.only_reads(words):
             if self.names_one_of(words, COPIES | {"tee"}):
                 self.any_file_may_have_changed = True
-            self.note_program(words, redirects, heredoc)
+            self.note_program(words, redirects, heredoc, piped)
         return True
 
     def shell_stays_known(self, words, conditional, uses_a_value=False):
@@ -390,7 +393,7 @@ class Walk:
     def names_docker(self, words):
         return any(CONTAINER_PROGRAM.search(w) for w in words)
 
-    def note_files(self, words, redirects, heredoc, stayed_inside=False):
+    def note_files(self, words, redirects, heredoc, piped, stayed_inside=False):
         outputs = [target for op, target in redirects if writes_a_file(op, target)]
         texts = None
         if words == ["cat"] and heredoc is not None and len(redirects) == 2 and [
@@ -403,21 +406,23 @@ class Walk:
             elif path != "/dev/null":
                 self.written.setdefault(same_file_key(path), []).append(texts)
         if words and not stayed_inside and not self.only_reads(words):
-            self.note_program(words, redirects, heredoc)
+            self.note_program(words, redirects, heredoc, piped)
 
     def names_one_of(self, words, programs):
         return any(os.path.basename(w) in programs for w in words)
 
-    def a_shell_replaces_a_file(self, words, heredoc):
+    def a_shell_replaces_a_file(self, words, redirects, heredoc, piped):
         if not self.names_one_of(words, SHELLS):
             return False
-        given = " ".join(words) + "\n" + (heredoc[2] if heredoc is not None else "")
-        return bool(REPLACES_A_FILE.search(WRITES_NOTHING.sub(" ", given)))
+        given = "\n".join([" ".join(words)] + [target for op, target in redirects if op == "<<<"]
+                          + ([heredoc[2]] if heredoc is not None else []))
+        return piped or bool(REPLACES_A_FILE.search(WRITES_NOTHING.sub(" ", given)))
 
-    def note_program(self, words, redirects, heredoc):
+    def note_program(self, words, redirects, heredoc, piped):
         self.a_program_ran = True
         if (self.names_one_of(words, FETCHES) or words[:2] == ["docker", "cp"]
-                or self.a_shell_replaces_a_file(words, heredoc)):
+                or self.names_one_of(words, {"git"}) and GIT_REPLACES_FILES & set(words)
+                or self.a_shell_replaces_a_file(words, redirects, heredoc, piped)):
             self.any_file_may_have_changed = True
             return
         named = [w for w in words[1:] if not w.startswith("-")]
@@ -432,7 +437,8 @@ class Walk:
         if copies and not all(self.is_known_file(w) for w in self.copied(words)):
             self.any_file_may_have_changed = True
             return
-        for name in named + [target for op, target in redirects if op == "<"]:
+        script = [] if copies else words[:1]
+        for name in script + named + [target for op, target in redirects if op == "<"]:
             texts = self.file_texts(name) if self.is_known_file(name) else []
             if texts is None and copies or any(reaches_out(t) for t in texts or []):
                 self.any_file_may_have_changed = True
@@ -531,6 +537,6 @@ class Walk:
 
 def why_not_in_throwaway(tree, reader, words, containers, cwd):
     if tree is None or not cwd.startswith("/"):
-        return {}
+        return {}, CANNOT_FOLLOW
     walk = Walk(reader, words, containers, cwd)
-    return walk.verdicts if walk.run(tree) else {}
+    return (walk.verdicts, NOT_PLAIN) if walk.run(tree) else ({}, CANNOT_FOLLOW)

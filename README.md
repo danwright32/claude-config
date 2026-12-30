@@ -14656,8 +14656,9 @@ leaves the call to the rules above:
 - **A file is judged as it is on disk, even after a program that may have changed it** (#6057, Dan,
   2026-12-30: "It should just approve"). Until then any earlier `sed -i` or script made the hook ask. It
   still asks when the earlier steps' own words, a heredoc of theirs or a file they are given holds
-  anything on the list below; when the file is copied over from one it cannot read, fetched, or written
-  by a redirect or `tee`, in a `bash -c` string too; and when it is not there yet.
+  anything on the list below; when the file is copied over from one it cannot read, or written by a
+  redirect or `tee`, in a line handed to a shell too; after a fetch, a `dd` or a git command that replaces
+  files (`checkout`, `restore`, `pull`); and when it is not there yet.
 - **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
   a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
   that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
