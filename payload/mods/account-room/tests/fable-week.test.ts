@@ -102,6 +102,47 @@ test('a claim another session holds, and a read not yet due, are no read and no 
   for (const outcome of ['held', 'not-due']) expect(await readUsage(io({ exitCode: 0, stdout: JSON.stringify({ outcome }), stderr: '' }).it, HOME, 'acct', NOW)).toEqual({ kind: 'not-ours' })
 })
 
+const failedResult = (more: Record<string, unknown>) => JSON.stringify({ type: 'result', subtype: 'success', is_error: true, ...more })
+const whyFailed = async (code: number, stdout: string, stderr = '') => {
+  const r = await readUsage(io(ran(code, stdout, stderr)).it, HOME, 'acct', NOW)
+  return r.kind === 'failed' ? r.why : r.kind
+}
+
+test("a failed run is explained by the stream's own error, and by standard error only when the stream has none", async () => {
+  const refused = failedResult({ result: 'Not logged in · Please run /login' })
+  expect(await whyFailed(1, `{"type":"system"}\n${refused}\n`)).toBe('Claude Code exited 1: Not logged in · Please run /login')
+  expect(await whyFailed(1, refused, 'a warning\n')).toBe('Claude Code exited 1: Not logged in · Please run /login')
+  expect(await whyFailed(1, failedResult({ subtype: 'error_during_execution', errors: ['no network', 'gave up'] }))).toBe('Claude Code exited 1: no network; gave up')
+  expect(await whyFailed(1, failedResult({ result: 'two\nlines' }))).toBe('Claude Code exited 1: two lines')
+  expect(await whyFailed(0, refused)).toBe('Claude Code answered with an error: Not logged in · Please run /login')
+  expect(await whyFailed(1, failedResult({ is_error: false, result: 'fine' }), 'no network\n')).toBe('Claude Code exited 1: no network')
+  expect(await whyFailed(1, failedResult({}))).toBe('Claude Code exited 1: it gave no reason')
+  expect(await whyFailed(1, failedResult({ result: `bad gho_${'a'.repeat(36)}\nmore` }))).toBe('Claude Code exited 1: its words were withheld because they held a GitHub token')
+})
+
+const RUNNER = 'run-with-limit: '
+const leftBehind = (ended: string) =>
+  `${RUNNER}the command ended in time (${ended}) and left a process running, which was stopped: its whole process group (id 41) ended at TERM. This run fails with 123: env -u X claude\n`
+
+test("the time limit runner's own codes are never said to be Claude Code's", async () => {
+  expect(await whyFailed(125, '', `${RUNNER}nothing was run: python3 could not be started: env -u X claude\n`)).toBe('the program that keeps its time limit failed: nothing was run: python3 could not be started')
+  expect(await whyFailed(125, '', 'its own words\n')).toBe('Claude Code exited 125: its own words')
+  expect(await whyFailed(123, '', 'its own words\n')).toBe('Claude Code exited 123: its own words')
+  expect(await whyFailed(123, '', `no network\n${leftBehind('exit code 1')}`)).toBe('Claude Code exited 1: no network')
+  expect(await whyFailed(123, '', leftBehind('signal 9'))).toBe('Claude Code exited 137: it gave no reason')
+})
+
+test('a whole report is used when Claude Code ended well and only left a process behind', async () => {
+  expect(await readUsage(io(ran(123, report(limits), leftBehind('exit code 0'))).it, HOME, 'acct', NOW)).toMatchObject({ kind: 'read', read: { used: 87 } })
+})
+
+test('kept files that cannot be read back are never taken for a Fable week nobody has read', async () => {
+  const noStart = await loadFable(io(new Error('not run'), { [`${BASE}.json`]: '{' }).it, HOME, 'acct')
+  expect(fableRead(noStart, NOW)).toEqual({ kind: 'unreadable', why: expect.stringContaining('not readable JSON') })
+  const refused = await loadFable({ read: async () => { throw new Error('EACCES: permission denied') } }, HOME, 'acct')
+  expect(fableRead(refused, NOW)).toEqual({ kind: 'unreadable', why: 'EACCES: permission denied' })
+})
+
 test('each way a read fails says what was found', async () => {
   const why = async (answer: Parameters<typeof io>[0]) => {
     const r = await readUsage(io(answer).it, HOME, 'acct', NOW)
@@ -112,7 +153,7 @@ test('each way a read fails says what was found', async () => {
   expect(await why({ exitCode: 0, stdout: 'nonsense', stderr: '' })).toBe('the usage report could not be asked for: its answer was not understood')
   expect(await why(ran(124, ''))).toBe('Claude Code did not answer within 3 minutes')
   expect(await why(ran(1, '', 'Invalid API key\n'))).toBe('Claude Code exited 1: Invalid API key')
-  expect(await why(ran(1, ''))).toBe('Claude Code exited 1: no output')
+  expect(await why(ran(1, ''))).toBe('Claude Code exited 1: it gave no reason')
   expect(await why(ran(0, 'not a report'))).toBe('the output holds no usage report')
   expect(await why(ran(0, report(limits.slice(0, 1))))).toBe('the usage report gives no Fable week')
   expect(await why(ran(0, report([...limits.slice(0, 1), { ...limits[1], percent: 'lots' }])))).toBe('the usage report gives no Fable week (the weekly_scoped limit has a percent that is not a number from 0 to 100)')

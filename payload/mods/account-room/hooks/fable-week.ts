@@ -1,4 +1,4 @@
-import { usageReportOf } from '../bin/usage-report.ts'
+import { streamErrorOf, usageReportOf } from '../bin/usage-report.ts'
 import { stateDir } from './nicknames-io.ts'
 import type { Run } from './readings-io.ts'
 import type { Reading } from './room.ts'
@@ -16,7 +16,7 @@ export const OLD_MS = READ_EVERY_MS + OVER_MS + LOOK_EVERY_MS
 export type FableFigure = { used: number; resetsAt: number | null; at: number }
 export type FableOutcome = { startedAt: number; read?: FableFigure; failed?: string }
 export type FableKept = { startedAt?: number; outcome?: FableOutcome; unreadable?: string }
-export type FableRead = { kind: 'never' } | { kind: 'reading'; since: number } | { kind: 'read' } | { kind: 'failed'; at: number; why: string }
+export type FableRead = { kind: 'never' } | { kind: 'reading'; since: number } | { kind: 'read' } | { kind: 'failed'; at: number; why: string } | { kind: 'unreadable'; why: string }
 
 export type FableIo = {
   run: (argv: readonly string[], init: { timeoutMs: number }) => Promise<Run>
@@ -77,14 +77,15 @@ export const readingOf = (f: FableFigure): Reading => ({ takenAt: f.at, fable: {
 export const isDue =(kept: FableKept, now: number): boolean =>
   [kept.startedAt, kept.outcome?.startedAt].every(at => at === undefined || Math.abs(now - at) >= READ_EVERY_MS)
 
+export const notReadBack = (why: string) => `what the last read found could not be read back (${why})`
+
 export const fableRead = (kept: FableKept, now: number): FableRead => {
   const { startedAt, outcome } = kept
   if (startedAt !== undefined && startedAt > (outcome?.startedAt ?? -Infinity)) {
-    if (Math.abs(now - startedAt) <= OVER_MS &&kept.unreadable === undefined) return { kind: 'reading', since: startedAt }
-    const why = kept.unreadable === undefined ? 'the read was cut off before it finished' : `what the last read found could not be read back (${kept.unreadable})`
-    return { kind: 'failed', at: startedAt, why }
+    if (Math.abs(now - startedAt) <= OVER_MS && kept.unreadable === undefined) return { kind: 'reading', since: startedAt }
+    return { kind: 'failed', at: startedAt, why: kept.unreadable === undefined ? 'the read was cut off before it finished' : notReadBack(kept.unreadable) }
   }
-  if (!outcome) return { kind: 'never' }
+  if (!outcome) return kept.unreadable === undefined ? { kind: 'never' } : { kind: 'unreadable', why: kept.unreadable }
   return outcome.failed === undefined ? { kind: 'read' } : { kind: 'failed', at: outcome.startedAt, why: outcome.failed }
 }
 
@@ -97,18 +98,36 @@ export const readCommand = (home: string, id: string, now: number): string[] => 
   ...['--output-format', 'stream-json', '--verbose', '-p', '/usage'],
 ]
 
-const lastLine = (text: string): string => {
-  const line = text.trim().split('\n').pop()?.trim() ?? ''
-  const held = signInIn(line)
+const short = (words: string): string => {
+  const held = signInIn(words)
   if (held) return `its words were withheld because they held ${held}`
-  return line.length > 120 ? `${line.slice(0, 120)}...` : line || 'no output'
+  return words.length > 120 ? `${words.slice(0, 120)}...` : words || 'it gave no reason'
 }
+const lastLine = (text: string): string => short(text.trim().split('\n').pop()?.trim() ?? '')
 
+const LEFT_RUNNING = 123
 const LIMIT_REACHED = 124
+const NOTHING_RUN = 125
+const RUNNER_SAYS = 'run-with-limit: '
+
+type Ended = { code: number; stderr: string } | { runnerFailed: string }
+const endedOf = (code: number, stderr: string): Ended => {
+  const lines = stderr.split('\n')
+  const said = lines.filter(l => l.startsWith(RUNNER_SAYS)).pop()?.slice(RUNNER_SAYS.length)
+  const own = lines.filter(l => !l.startsWith(RUNNER_SAYS)).join('\n')
+  if (said === undefined || (code !== LEFT_RUNNING && code !== NOTHING_RUN)) return { code, stderr: own }
+  const ended = code === LEFT_RUNNING ? /^the command ended in time \((exit code|signal) (\d+)\)/.exec(said) : null
+  if (!ended) return { runnerFailed: said.split(': env ')[0] ?? said }
+  return { code: Number(ended[2]) + (ended[1] === 'signal' ? 128 : 0), stderr: own }
+}
 
 const figureOf = (code: number, stdout: string, stderr: string, now: number): FableFigure | string => {
   if (code === LIMIT_REACHED) return `Claude Code did not answer within ${READ_LIMIT_S / 60} minutes`
-  if (code !== 0) return `Claude Code exited ${code}: ${lastLine(stderr)}`
+  const ended = endedOf(code, stderr)
+  if ('runnerFailed' in ended) return `the program that keeps its time limit failed: ${short(ended.runnerFailed)}`
+  const error = streamErrorOf(stdout)
+  if (ended.code !== 0) return `Claude Code exited ${ended.code}: ${error === undefined ? lastLine(ended.stderr) : short(error)}`
+  if (error !== undefined) return `Claude Code answered with an error: ${short(error)}`
   const report = usageReportOf(stdout)
   if (!report.ok) return report.why
   const { limits, problems } = report.value

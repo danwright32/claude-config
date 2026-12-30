@@ -12,33 +12,11 @@ import { macName, readEveryMac, writeMacFile } from './readings-io.ts'
 import type { ReadingsIo } from './readings-io.ts'
 import { accountMoved, expire, holding, loopEnded, noLoops, replyArrived, requestAhead } from './replies.ts'
 import type { Loops } from './replies.ts'
-import { card, fromRateLimits, nameOf, notShown, notShownLine, triggered, verdict } from './room.ts'
+import { card, fableTimes, fromRateLimits, nameOf, notShown, notShownLine, triggered, verdict } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
 import { isShown } from './board.ts'
 import { accountKey, combine, hiddenPath, isWorthWriting, merge, moved, nicknamesPath, parseHidden, withAccount, withSighting } from './store.ts'
 import type { MacFile } from './store.ts'
-
-// The account room (#659). Behaviour agreed with Dan on 2026-10-04 (the issue); the look and every
-// sentence settled in design rounds the same day (docs/mods-design.md "Account room (#659)").
-//
-// - A rate limit figure is recorded under the account and org the session is on only when it is
-//   known to be that account's own (#3979): the limits were seen to change between two steps of a
-//   turn whose requests all went after the session last saw its account (replies.ts), and the
-//   login file still names that account afterwards. The session's account is read at its start and
-//   moved when mod-kit raises a login (a /login here, or one made elsewhere and seen at the next
-//   prompt, #1235, L175), or when that later look finds another. Figures go to this Mac's readings
-//   file in the private readings repository on GitHub (#750).
-// - When this account reaches 95% on the 5 hour limit, or 90% weekly or of the Fable week, a boxed card in the band names
-//   the account with the most room, from every Mac's readings, with Switch and Dismiss.
-// - Switch signs claude.ai out in the browser (signOut below, route still to be proven), then
-//   opens the sign in page with that account's email filled in.
-// - The first session on an account not seen before asks once for a nickname; /accounts rename or
-//   the account limits app changes one later. Nicknames live in the claude-sync payload, so both Macs share them.
-//
-// The one recorder of rate limits: the status bar draws its 5 hour and weekly figures from Claude
-// Code's status line JSON in statusline.sh and records nothing. This mod reads the limits Claude
-// Code holds ($.session.usage) at each step of a turn, never at a measurement or a reply row, whose
-// place among a reply's events is not known.
 
 const MOD = 'account-room'
 const PANE = 'account-room-nickname'
@@ -289,7 +267,7 @@ const recompute = async ($: EngineInterface) => {
     const v = verdict(here, others, now)
     lastBest = v.kind === 'room' ? v.best : undefined
     const fable = fableRead(kept, now)
-    shown = { verdict: v, offset: await offsetsFor($, v, now), unavailable, fable }
+    shown = { verdict: v, offset: await offsetsFor($, v, fable, now), unavailable, fable }
     if (fable.kind !== 'reading' || ended) stopFableTicker()
     else fableTicker ??= $.clock.every(1000, () => void tickFable($))
     await draw($, phase, now)
@@ -318,12 +296,11 @@ const tickFable = async ($: EngineInterface) => {
   }
 }
 
-/** The offset in force at every instant the card shows, plus now, read once per pass. */
-const offsetsFor = async ($: EngineInterface, v: Verdict, now: number): Promise<Offset> => {
+const offsetsFor = async ($: EngineInterface, v: Verdict, fable: FableRead, now: number): Promise<Offset> => {
   const instants = new Set<number>([now])
   if (v.kind === 'room') for (const l of [v.best.reading?.five, v.best.reading?.week]) if (l?.resetsAt) instants.add(l.resetsAt)
   if (v.kind === 'no-room' && v.soonest) instants.add(v.soonest.at)
-  if (v.kind !== 'none' && v.here.reading?.fable?.resetsAt) instants.add(v.here.reading.fable.resetsAt)
+  if (v.kind !== 'none') for (const at of fableTimes(v.here, fable, now)) instants.add(at)
   const known = new Map<number, number | null>()
   for (const at of instants) known.set(at, await offsetOf($, at === now ? undefined : at))
   return at => (known.has(at) ? (known.get(at) as number | null) : (known.get(now) ?? null))
@@ -776,13 +753,6 @@ const takeIn = async ($: EngineInterface, reading: Reading, era: number) => {
   await drawBeside($, started(record($, s, reading)))
 }
 
-/**
- * The card drawn while this Mac's write to GitHub runs on its own queue, and drawn again once the
- * write lands, so a slow or hung GitHub never holds back the card's first appearance; what the write
- * did (a save that failed, or one that cleared an earlier failure) shows on the redraw (#758). Every
- * reading that changes the live figures comes through here, so a pass that found the account turned
- * low while it read leaves the card to this one, which starts at once rather than after the write.
- */
 const drawBeside = async ($: EngineInterface, write: Promise<void>) => {
   await recompute($)
   try {

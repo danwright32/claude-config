@@ -178,6 +178,7 @@ type Job = {
   readers?: number[]
   accessUnread?: 'error' | 'noMode'
   endedBeforeStop?: number
+  onceSignaled?: Partial<Job>
 }
 /** One agent of the session as $.agent.list() names it (#759). */
 type Agent = { id: string; description: string; type: string; status: string }
@@ -389,7 +390,9 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       return rows.length ? ok(`${rows.join('\n')}\n`) : res(1, '')
     }
     if (cmd === 'ps' && args[0] === '-p' && args.includes('pid=')) {
-      const running = (args[1] ?? '').split(',').filter(pid => !endedPids.has(Number(pid)))
+      const asked = (args[1] ?? '').split(',').map(Number)
+      if (list.some((x, at) => x.psFails && writersOf(at).some(pid => asked.includes(pid)))) return res(1, '', 'ps: Operation not permitted')
+      const running = asked.filter(pid => !endedPids.has(pid))
       return running.length ? ok(`${running.join('\n')}\n`) : res(1, '')
     }
     if (cmd === '/bin/sh' && args[1]?.includes('/bin/ps -g') && o.session) {
@@ -422,6 +425,7 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
         if (hit.some(x => x.kill === 'fails')) return res(1, '', 'kill: Operation not permitted')
         if (hit.every(x => x.kill !== 'survives')) for (const pid of pids) endedPids.add(pid)
         for (const x of hit) if (writersOf(list.indexOf(x)).every(pid => endedPids.has(pid))) x.gone = true
+        for (const x of hit) Object.assign(x, x.onceSignaled)
         const missed = hit.find(x => x.endedBeforeStop !== undefined && pids.includes(x.endedBeforeStop))
         return missed ? res(1, '', `kill: ${missed.endedBeforeStop}: No such process`) : ok('')
       }
@@ -1306,11 +1310,6 @@ test('a keep whose registry write fails still keeps the job, and Claude is told 
   expect(contextOf(r)).toContain('could not record')
 })
 
-// Leftover jobs at session start (Dan, 2026-10-04): jobs still alive whose session has closed are
-// judged by Haiku, then Sonnet when Haiku gives no usable verdict, with no question to Dan; neither
-// able, the job is left running. Stopped by the traced process group, never by command text
-// (L1011). Dan sees one dim line afterwards.
-// #2550: the current Haiku, never a dated id that is retired out from under the watcher.
 const HAIKU = 'claude-haiku-5-5'
 const SONNET = 'claude-sonnet-5-5'
 const CURL = 'until curl -sf http://localhost:3000/health; do sleep 3; done'
@@ -1649,6 +1648,19 @@ test('a leftover stopped by its own processes counts as stopped when one had alr
   expect(w.kills).toEqual([['-TERM', '9210', '9211'], ['-TERM', '9220', '9221']])
   expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop); 1 leftover job could not be stopped (stubborn loop).'])
 })
+
+const AFTER_STOP: Record<string, { job: Partial<Job>; why: string }> = {
+  'it still runs': { job: { kill: 'survives' }, why: 'it was still running after the stop signal' },
+  'the stop is refused and it still runs': { job: { kill: 'fails' }, why: 'kill: Operation not permitted' },
+  'ps cannot say whether it ended': { job: { onceSignaled: { psFails: true } }, why: 'whether it ended after the stop signal could not be read' },
+  'ps cannot list what is left of it': { job: { onceSignaled: { owner: 'error' } }, why: 'whether it ended after the stop signal could not be read' },
+}
+for (const [when, { job, why }] of Object.entries(AFTER_STOP)) {
+  test(`a leftover stopped by its own processes is recorded with what was found when ${when} (#5952)`, withDeps, async ($, on) => {
+    const w = await judgeTogether($, on, [stuckJob(job), devServer()], [sharing(1, CURL), sharing(2, DEV)])
+    expect(w.debug.filter(l => l.includes('could not stop leftover job'))).toEqual([`job-watcher: could not stop leftover job curl loop: ${why}`])
+  })
+}
 
 for (const [whose, pgid, inSessionGroup] of [["its session's own", 9100, true], ['its own', 600, false]] as const) {
   test(`a job's record says its process group is ${whose} (#5952)`, withDeps, async ($, on) => {

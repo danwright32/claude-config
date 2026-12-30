@@ -587,10 +587,14 @@ const ownProcesses = async ($: EngineInterface, outputPath: string, group: numbe
   const own = withDescendants(roots, members)
   return { pids: members.filter(m => own.has(m.pid)).map(m => m.pid) }
 }
-const ownHaveEnded = async ($: EngineInterface, outputPath: string, group: number, pids: number[]): Promise<boolean> => {
-  if ((await anyRuns($, ['-p', pids.join(',')])) !== false) return false
+const STILL_RUNNING = 'it was still running after the stop signal'
+const END_UNREAD = 'whether it ended after the stop signal could not be read'
+const whyOwnNotEnded = async ($: EngineInterface, outputPath: string, group: number, pids: number[]): Promise<string | undefined> => {
+  const isRunning = await anyRuns($, ['-p', pids.join(',')])
+  if (isRunning !== false) return isRunning ? STILL_RUNNING : END_UNREAD
   const left = await ownProcesses($, outputPath, group)
-  return 'pids' in left && !left.pids.length
+  if ('unjudged' in left) return END_UNREAD
+  return left.pids.length ? STILL_RUNNING : undefined
 }
 
 type SessionProcess = { pid: number; group: number }
@@ -1518,8 +1522,8 @@ const judgeClaimed = async ($: EngineInterface, job: Leftover, group: number, no
   const refused = killed.exitCode === 0 ? undefined : killed.stderr.trim() || `kill exited ${killed.exitCode}`
   if (!own && refused !== undefined) return { kind: 'stopFailed', name: v.name, why: refused, session: job.session }
   await $.clock.sleep(STOP_SETTLE_MS)
-  const isOver = own ? await ownHaveEnded($, job.outputPath, group, own.pids) : await hasEnded($, group)
-  if (!isOver) return { kind: 'stopFailed', name: v.name, why: refused ?? 'it was still running after the stop signal', session: job.session }
+  const notEnded = own ? await whyOwnNotEnded($, job.outputPath, group, own.pids) : (await hasEnded($, group)) ? undefined : STILL_RUNNING
+  if (notEnded !== undefined) return { kind: 'stopFailed', name: v.name, why: refused ?? notEnded, session: job.session }
   return { kind: 'stopped', name: v.name, session: job.session }
 }
 

@@ -9788,7 +9788,11 @@ Where this differs from the entries above, this wins.
   changed back, throws the read away. A login changed and changed back that mod-kit never raised
   is not seen.
 - **A read that failed** files nothing, so the last figure stands with its own time. It is said once
-  in the transcript, with why, until a read works again.
+  in the transcript, with why, until a read works again. Why is the error in the run's own output
+  (measured 2026-12-29 on 2.1.358: a run with no sign in exits 1, says "Not logged in" there and
+  nothing on standard error), else the last line of standard error. A failure of
+  `run-with-limit.sh` itself is said as that program's, and a run it reports as having left a process
+  behind is judged by the code Claude Code ended with.
 - **What every session on the Mac sees.** What the last read found is kept beside its start time, in
   `fable-week-<account key>.json`: the figure, why it failed, or both when a read failed after one
   that worked. A session looks at the two files at most once a minute while it works, so it takes up
@@ -9805,6 +9809,7 @@ Where this differs from the entries above, this wins.
   | First read running | "This account's Fable week is being read for the first time… 12s" |
   | Could not be read | "This account's Fable week could not be read at 7:55 AM: <why> · tried again from 8:25 AM" |
   | Never read | "This account's Fable week has not been read yet" |
+  | The kept files cannot be read back | "This account's Fable week is not known: what the last read found could not be read back (<why>)" |
   | Reset since the last read | "This account's Fable week reset at 7 AM and has not been read since" |
 
   A read that failed after one that worked puts its reason after the figure, and an old figure being

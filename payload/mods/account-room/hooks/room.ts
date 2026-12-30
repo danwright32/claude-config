@@ -1,7 +1,7 @@
 import type { AccountRoomLimit, AccountRoomPhase, AccountRoomReading, AccountRoomStop } from '../types/index.d.ts'
 import { WINDOWS, effective, hasRoom, judgment, nameOf, showing, shownOf } from './board.ts'
 import type { WindowKey } from './board.ts'
-import { OLD_MS, READ_EVERY_MS } from './fable-week.ts'
+import { OLD_MS, READ_EVERY_MS, notReadBack } from './fable-week.ts'
 import type { FableRead } from './fable-week.ts'
 
 // The account room's judgments (#659), pure so each is tested on its own. Behaviour is the spec
@@ -113,14 +113,6 @@ const unjudgedOn = (a: Account, here: Reading, on: readonly Which[], now: number
   return [{ account: a, limit }]
 }
 
-/**
- * What the card says: nothing below the trigger; else the qualifying account with the most weekly
- * room (then the most 5 hour room, then the newest reading); else that none qualifies, with the
- * soonest reset, every account with no reading yet and every account not read for too long to
- * judge, so a missing or an old reading never reads as a full account (L622). `withRoom` holds the
- * accounts that have room by the judgment the board ranks with and did not qualify, so the card
- * never says an account lacks room that the board shows with it.
- */
 export const verdict = (here: Account, others: readonly Account[], now: number): Verdict => {
   const on = triggered(here.reading, now)
   if (!on.length || !here.reading) return { kind: 'none' }
@@ -220,15 +212,23 @@ const figures = (a: Account, now: number, offset: Offset): string => {
 
 const secondsSince = (since: number, now: number): string => `${Math.max(0, Math.floor((now - since) / 1000))}s`
 
+export const fableTimes = (here: Account, read: FableRead, now: number): number[] => {
+  const readAt = showing(here.reading, 'fable', now)?.readAt
+  const resetsAt = here.reading?.fable?.resetsAt
+  return [...(readAt === undefined ? [] : [readAt]), ...(typeof resetsAt === 'number' ? [resetsAt] : []), ...(read.kind === 'failed' ? [read.at, read.at + READ_EVERY_MS] : [])]
+}
+
 const fableRow = (here: Account, read: FableRead, now: number, offset: Offset): Part[] => {
   const at = (when: number) => clockText(when, now, offset)
   const mine = "This account's Fable week"
   const row = (text: string, isAmber = false): Part[] => [{ text, wrap: true, ...(isAmber ? { color: AMBER } : {}) }]
   const failed = read.kind === 'failed' ? `could not be read at ${at(read.at)}: ${read.why}${SEP}tried again from ${at(read.at + READ_EVERY_MS)}` : ''
+  const lost = read.kind === 'unreadable' ? notReadBack(read.why) : ''
   const limit = here.reading?.fable
   const shown = showing(here.reading, 'fable', now)
   if (!limit || !shown) {
     if (read.kind === 'reading') return row(`${mine} is being read for the first time… ${secondsSince(read.since, now)}`)
+    if (lost) return row(`${mine} is not known: ${lost}`)
     return row(failed ? `${mine} ${failed}` : `${mine} has not been read yet`)
   }
   const isAmber = shown.used >= FABLE_AMBER_AT
@@ -237,7 +237,7 @@ const fableRow = (here: Account, read: FableRead, now: number, offset: Offset): 
   if (isFilledByWeek) return row(figure, isAmber)
   const hasReset = limit.resetsAt !== null && limit.resetsAt <= now
   const isOld = hasReset || now - shown.readAt > OLD_MS
-  const again = failed || (read.kind === 'reading' && isOld ? `being read again… ${secondsSince(read.since, now)}` : '')
+  const again = failed || lost || (read.kind === 'reading' && isOld ? `being read again… ${secondsSince(read.since, now)}` : '')
   const tail = again ? `${SEP}${again}` : ''
   if (hasReset) return row(`${mine} reset at ${at(limit.resetsAt as number)} and has not been read since${tail}`)
   if (isOld) return row(`${mine} was last read at ${at(shown.readAt)}, ${shown.used}% used then${tail}`, isAmber)
@@ -262,12 +262,6 @@ export const STOPPED: Record<AccountRoomStop, string> = {
   interrupted: 'A reload cut Switch off before the sign out was confirmed. Nothing else was changed.',
 }
 
-/**
- * The boxed card in the band (design rounds 1 to 3 and the wording rounds): an amber lead line with
- * its buttons, then one line of figures or of the soonest reset. While Switch works the lead itself
- * is the progress with elapsed seconds and the buttons go; a Switch stopped at the sign out turns it
- * red, saying why (STOPPED).
- */
 export const card = (f: { verdict: Verdict; phase: Phase; now: number; offset: Offset; unavailable: readonly Unavailable[]; unsaved?: Unsaved; fable?: FableRead }): Card => {
   const v = f.verdict
   const lines: Part[][] = []

@@ -95,7 +95,7 @@ test('a saved reading whose reset has passed counts as 0% for that limit', () =>
   expect(effective(undefined, NOW)).toBeUndefined()
 })
 
-test('the trigger is 95% on the 5 hour limit or 90% on the weekly one, and not below', () => {
+test('the 5 hour limit raises the card at 95% and the weekly one at 90%, and neither below', () => {
   expect(triggered(reading(95, 10), NOW)).toEqual(['five'])
   expect(triggered(reading(94.9, 10), NOW)).toEqual([])
   expect(triggered(reading(10, 90), NOW)).toEqual(['week'])
@@ -152,6 +152,12 @@ test('a Fable week being read for the first time, one that could not be read and
   expect(fableRow({ kind: 'reading', since: NOW - 12_400 }).said).toBe("This account's Fable week is being read for the first time… 12s")
   expect(fableRow({ kind: 'failed', at: NOW - 5 * MIN, why: 'Claude Code did not answer within 3 minutes' }).said).toBe("This account's Fable week could not be read at 7:55 AM: Claude Code did not answer within 3 minutes · tried again from 8:25 AM")
   expect(fableRow({ kind: 'never' }).said).toBe("This account's Fable week has not been read yet")
+})
+
+test('a Fable week whose last read cannot be read back says so and why, beside a figure or without one (#4404)', () => {
+  const lost: FableRead = { kind: 'unreadable', why: 'EACCES: permission denied' }
+  expect(fableRow(lost).said).toBe("This account's Fable week is not known: what the last read found could not be read back (EACCES: permission denied)")
+  expect(fableRow(lost, { used: 40, resetsAt: NOW + DAY, takenAt: NOW - 10 * MIN }).said).toBe('This account: 40% of Fable week used · as of 7:50 AM · what the last read found could not be read back (EACCES: permission denied)')
 })
 
 test('an old figure says when it was read in place of standing as the figure now, with what stopped a newer one (#4404)', () => {

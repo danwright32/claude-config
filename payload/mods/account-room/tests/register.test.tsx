@@ -187,6 +187,7 @@ const HOUR = 60 * MIN
 const DAY = 24 * HOUR
 // Sunday 2026-10-04 12:00 UTC, 8 AM in New York.
 const T0 = Date.UTC(2026, 9, 4, 12, 0)
+const DAYLIGHT_TIME_ENDS = Date.UTC(2026, 10, 1, 6, 0)
 const HOME = `${'/Users'}/x`
 const LOGIN = `${HOME}/.claude.json`
 // Files in the readings repository are kept beside the Mac's own files under this prefix, which no
@@ -429,9 +430,7 @@ const world = (on: On, init: Partial<World> = {}) => {
     }
     if (cmd === 'python3' && String(rest[1]).endsWith('/usage-read.py')) return r(w.usageRead ? await w.usageRead([...e.argv]) : ok(JSON.stringify({ outcome: 'not-due', last: clock.now() })))
     if (cmd === 'scutil') return r(ok('Daniels-MacBook-Pro-2\n'))
-    // The offset at an instant: daylight time ends in New York on 1 November 2026.
-    if (cmd === 'date' && rest[0] === '-r') return r(ok(Number(rest[1]) * 1000 >= Date.UTC(2026, 10, 1, 6, 0) ? '-0500\n' : '-0400\n'))
-    if (cmd === 'date') return r(ok('-0400\n'))
+    if (cmd === 'date') return r(ok((rest[0] === '-r' ? Number(rest[1]) * 1000 : clock.now()) >= DAYLIGHT_TIME_ENDS ? '-0500\n' : '-0400\n'))
     if (cmd === '/bin/sh' && rest[1] === 'LOGOUT') return r(w.logout)
     if (cmd === '/bin/sh' && rest[1] === 'CHECK') {
       w.checkTimeoutMs = e.init?.timeoutMs
@@ -2280,6 +2279,19 @@ test('a read thrown away because the sign in changed is kept as one that failed,
   reads.finish[0]?.()
   await clock.settle()
   expect(JSON.parse(w.files[await fableFile('json')] as string)).toEqual({ v: 1, startedAt: T0, failed: 'this account could not be confirmed as still signed in after it' })
+})
+
+test('every time the Fable row gives reads in the offset in force then, on either side of a clock change (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  await start($, clock)
+  await clock.advance(DAYLIGHT_TIME_ENDS + 5 * MIN - T0)
+  const ui = await mountBand($ as never)
+  const failedAt = DAYLIGHT_TIME_ENDS - 20 * MIN
+  w.files[await fableFile('started')] = String(failedAt)
+  w.files[await fableFile('json')] = JSON.stringify({ v: 1, startedAt: failedAt, read: { used: 93, resetsAt: DAYLIGHT_TIME_ENDS + DAY, at: failedAt - 30 * MIN }, failed: 'no network' })
+  await turnStart($, clock)
+  expect((await fableRowOf(ui))?.text).toBe("This account's Fable week was last read at 1:10 AM, 93% used then · could not be read at 1:40 AM: no network · tried again from 1:10 AM")
+  await ui.unmount()
 })
 
 test('a session with no screen reads no usage report (#4404)', withKit, async ($, on) => {
