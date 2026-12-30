@@ -230,10 +230,8 @@
 # times in all a merge GitHub answers "Something went wrong" is tried, claude-config#2289) and
 # MWR_MERGE_RETRY_SECONDS (120: the wait between; settings, not measurements), MWR_GATE_READ_BUDGET_SECONDS (90: the read budget handed to
 # the gates it asks, see ask_gate), MWR_GATE_TIMEOUT_TRIES (4: how many times in all a gate that ran out of its own time
-# is asked, claude-config#2558) and MWR_GATE_TIMEOUT_RETRY_SECONDS (30: the wait between; settings, not measurements), MWR_TURN_DIR (~/.claude/state/merge-turns: where the repositories' turns are kept)
-# and MWR_TURN_HOLD_SECONDS (3600: how long one pull request may hold the turn while another waits
-# for it, room for a check run of 15 to 30 minutes, a review and one update; a setting, not a
-# measurement), MWR_POOL_LIMIT (20: the concurrent jobs the account's plan allows on GitHub hosted
+# is asked, claude-config#2558) and MWR_GATE_TIMEOUT_RETRY_SECONDS (30: the wait between; settings, not measurements), MWR_TURN_DIR (~/.claude/state/merge-turns: where the repositories' turns are kept),
+# MWR_POOL_LIMIT (20: the concurrent jobs the account's plan allows on GitHub hosted
 # runners, the Free plan's figure, claude-config#2714, see pool_note), MWR_POOL_WAIT_SECONDS (60: how
 # long a job must have waited for a runner before it is said) and MWR_POOL_LOOKBACK_SECONDS (7200: how
 # far before a waiting job the runs counted as holding runners may have been created; settings, not
@@ -708,12 +706,9 @@ merged_now=""
 load_note(){ local n; n="$(load_window_note "$(now)")"; [ -z "$n" ] || say "$n"; }
 stop(){ say "$2"; [ "$1" = 0 ] || load_note; [ -z "$merged_now" ] || { merged_now=""; tidy_worktree || true; }; exit "$1"; }
 
-# The phase this run publishes (claude-config#1676, see the trap above). phase_local before local
-# work; rest, the one way this run sleeps, publishes waiting for exactly that sleep, or local while
-# its lessons review runs in the background (review_busy), since that review is local work too.
 review_busy=""; last_status=""; head=""
-phase_local(){ local t; now_get; t="$now_r"; mp_set local "$1" "$t" "" || true; }
-rest(){   # $1 = seconds
+phase_local(){ local t; now_get; t="$now_r"; mp_set local "$1" "$t" "" || true; sh_tick; }
+rest(){
   local t; now_get; t="$now_r"
   if [ -n "$review_busy" ]; then
     mp_set local "the lessons review of ${head:0:7} is running" "$t" "" || true
@@ -1439,6 +1434,7 @@ untested_step(){
   # Both runs name the clone as the tree they read (HOOK_TESTS_ROOT), so neither is taken for a whole
   # run of some other repository: not queued for this Mac's full run slot, and not refused as one run
   # of the whole repository inside another.
+  sh_tick
   if ! (cd "$ut_dir/wt" && HOOK_TESTS_ROOT="$ut_dir/wt" HOOK_TESTS_DEAL=1 HOOK_TESTS_SLOT=0 bash "$runner") > "$ut_dir/deal.all" 2> "$ut_dir/deal.err" </dev/null; then
     ut_refuse "the suites could not be started on this Mac: $runner could not deal them ($(tail -n 3 "$ut_dir/deal.err" | tr '\n' ' ' | cut -c1-300))."
   fi
@@ -1446,6 +1442,7 @@ untested_step(){
     END { exit (got == length(mine)) ? 0 : 3 }' "$ut_dir/chosen" "$ut_dir/deal.all" > "$ut_dir/deal" \
     || ut_refuse "the suites could not be started on this Mac: $runner's deal does not hold every suite chosen ($(printf '%s' "$chosen_list" | tr '\n' ' '))."
   phase_local "running the suites the checks left untested at $h7"
+  sh_ours || { ut_cleanup; return 1; }
   say "Running on this Mac the $(ut_plural "$k" suite) the checks left a part of untested that this change touches, at $h7: $said_list. They may take up to $(span "$UT_MAX") (MWR_UNTESTED_MAX_SECONDS); nothing merges until they pass."
   # In a process group of its own (L321), so a stop takes every suite it started with it.
   (cd "$ut_dir/wt" && exec perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' env -u HOOK_TESTS_DEAL \
@@ -1459,6 +1456,12 @@ untested_step(){
     if [ $(( t - started )) -ge "$UT_MAX" ]; then
       ut_stop_runner
       ut_refuse "the suites the checks left untested ($said_list) were still running after $(dur $(( t - started ))), the bound MWR_UNTESTED_MAX_SECONDS sets, so they were stopped, and not one is counted as passed."
+    fi
+    sh_tick
+    if ! sh_ours; then
+      ut_cleanup
+      say "Stopped the suites the checks left untested at $h7 after $(dur $(( t - started ))): #$pr no longer holds the turn both Macs share to merge in $slug, so it could not have merged on their result. Not one is counted as passed; they run again once it holds the turn."
+      return 1
     fi
     if [ $(( t - said )) -ge "$HEARTBEAT" ]; then
       finished="$(grep -c -E '^  (ok|FAIL|NOT RUN|UNMEASURED) ' "$ut_dir/run.out" 2>/dev/null || true)"
@@ -2547,40 +2550,6 @@ tip_seen=""; tip_moved_at=""
 # The last update this run made (claude-config#1500): the head it was made to, when, and whether a
 # compare has answered since. See head_is_tip and not_caught_up.
 updated_from=""; updated_at=0; catching_up=""
-# WHICH CLOCK BOUNDS A WAIT (claude-config#1604). The deadline used to run from the helper's start,
-# and the turn was taken whatever was left of it. On 2026-10-23 about 20 helpers queued in one
-# repository: each spent most of its three hours in line, took the turn, updated its pull request
-# onto main (restarting checks of 10 to 20 minutes) and ran out with them still running, exit 3,
-# nothing merged. Three turns in a row went that way, and nothing of that session's merged for about
-# three hours. So the deadline, MWR_DEADLINE_SECONDS, now counts from the moment this run first took
-# the turn (taken_at), and the time before it, in line or before the first look took a place, has a
-# budget of its own, MWR_LINE_SECONDS. That budget and the deadline added together are what
-# is-it-live's window is held to (test-merge-when-ready-turn.sh); since #1697 the line budget restarts
-# whenever the line moves, and since #2351 nothing else ends a moving line (below). A run passed over and back in line
-# keeps the deadline it has not yet held, which no longer runs while it waits (#1975, below).
-# A run that could take no turn at all goes on as before #1515, on its deadline from its start.
-#
-# THE LINE BUDGET FOLLOWS THE LINE (claude-config#1697). A fixed three hours in line ran out on
-# 2026-10-24 with Slate's line of about 15 pull requests still moving at about 20 minutes a merge:
-# #4148, #4164 and #4177 each stopped, exit 3, nothing merged, and were queued again by hand at the
-# back, each restart costing polls of its own. So MWR_LINE_SECONDS now counts only time in which
-# nothing ahead advanced: the line moves when the turn passes to another ticket or one ahead of this
-# run leaves (line_note), and each move starts the budget again, so a run keeps its place while the
-# line moves and stops only once it has stood still that long, which is a holder stuck past the
-# point a waiter passes it over (MWR_TURN_HOLD_SECONDS, one hour) or the queue itself not working.
-# #1697 also put a nine hour ceiling on the whole wait, which #2351 removed (below).
-#
-# ONE RULE FOR A RUN WAITING IN LINE, HOWEVER OFTEN IT HAS HELD THE TURN (claude-config#1975). On
-# 2026-10-30 #1962 took the turn, held it the hour a waiter allows, was passed over and joined the
-# line again, and stopped at 181m saying in the same second that it kept its place because the line
-# still moved and that it was out of time at the end of its 180m deadline from taking the turn. The
-# deadline went on counting through its wait in line, so the line rule, which is what decides for a
-# run in line, never got to. Now the deadline counts only time this run holds the turn (dl_used for
-# the holds that are over, dl_from for the one under way), and every wait in line, the first or one
-# after being passed over, is decided by the line rule alone, its time in line being the run's time
-# less the time it held the turn. A run passed over takes the turn back with the deadline it has not
-# held, so it is weighed (turn_weigh) on that and not on the time it waited. Time holding the turn is
-# still at most the deadline.
 taken_at=""; dl_used=0; dl_from=""
 line_from="$t0"; line_seen_ticket=""; line_seen_ahead=0; line_moved_at=""; line_long_said=""
 line_polls_from=0; polls_spared=0
@@ -2600,7 +2569,7 @@ turn_lost(){   # $1 = now
   line_from="$1"; line_moved_at=""; line_seen_ticket=""; line_seen_ahead=0; line_polls_from="$polls"
 }
 budget_left(){   # sets BUDGET_LEFT (seconds) and BUDGET_SAID (which budget, in words)
-  local t; now_get; t="$now_r"
+  local t why="so the holder is stuck or the line is not working"; now_get; t="$now_r"
   if [ -n "$dl_from" ]; then
     BUDGET_LEFT=$(( DEADLINE - dl_used - (t - dl_from) )); BUDGET_SAID="its $(span "$DEADLINE") deadline from taking the turn"
     [ "$dl_used" -eq 0 ] || BUDGET_SAID="$BUDGET_SAID, counted only while it held the turn"
@@ -2610,7 +2579,8 @@ budget_left(){   # sets BUDGET_LEFT (seconds) and BUDGET_SAID (which budget, in 
     # In line only the line standing still counts (claude-config#2351: no ceiling while it moves).
     BUDGET_LEFT=$(( LINE - (t - ${line_moved_at:-$line_from}) ))
     if [ -n "$line_seen_ticket" ]; then
-      BUDGET_SAID="its $(span "$LINE") in line with the line standing still: nothing ahead of it in line has moved for $(span "$LINE") (MWR_LINE_SECONDS), so the holder is stuck or the line is not working"
+      ! sh_head_waited || why="so the holder may still be waiting for the turn both Macs share, or be stuck, or the line is not working"
+      BUDGET_SAID="its $(span "$LINE") in line with the line standing still: nothing ahead of it in line has moved for $(span "$LINE") (MWR_LINE_SECONDS), $why"
     else
       BUDGET_SAID="its $(span "$LINE") before taking a place in line for a turn (MWR_LINE_SECONDS)"
     fi

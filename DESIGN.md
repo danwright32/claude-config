@@ -6457,6 +6457,27 @@ MacBook, while #5907 had been waiting on the personal one for over half an hour.
   that renew the place. That is 2.1 calls a minute before and 2.6 after. The calls to GitHub's API did not
   change.
 
+### A helper that is working keeps the shared turn (#6032)
+
+On 2026-12-29 the helper merging #6017 ran 21 suites on its own Mac for 10m 41s, with the load near
+200, and the other Mac's helper took the shared turn over meanwhile. It renewed the lease only from
+`rest`, the way it sleeps between looks at GitHub, and the loop that watches the suites sleeps by
+itself. The line it printed said the Mac was most likely asleep, and the power log showed no sleep.
+
+- **Renewed wherever the helper spends time, by the helper itself.** The suites loop renews on each
+  pass, and `phase_local`, which every merge gate passes through, does as each piece of local work
+  starts. Both ask `sh_tick`, which does nothing until a minute has passed since the last renewal.
+- **No process of its own keeps the lease.** One that renewed for as long as the helper lived would
+  cover a step of any length, but a helper stuck for good would then hold both Macs. So one step
+  that alone lasts longer than the lease still loses the turn.
+- **Suites stop with the turn.** Their pass could not lead to a merge, since the head is judged again
+  once the turn is back, and they would slow the Mac while the other run merges.
+- **A failed renewal waits a minute for its next try.** The suites loop looks far more
+  often than that, so three failures in a row could otherwise come from one short outage and stop
+  the run.
+- **The message says what was read.** Whether another lease stands, and how long since this run's
+  own last renewal. Why it went that long is not something the helper can see.
+
 ## An override word lifts one rule, held by one table and a scan (#4867)
 
 `ALLOW_RED_MERGE=1` is the word for the rules about a pull request's checks. Until #4867

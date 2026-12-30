@@ -28,12 +28,6 @@
 # this version reads the line in number order, so its ticket (one without "order 2") is never
 # passed: a run at the front stays behind it, and the two never both believe the turn is theirs.
 #
-# WHEN ITS HOLDER DIES (L409). A file lock outlives the process holding it, so a ticket names its
-# run's pid and that process's start time. A ticket whose pid the system says is not running, or is
-# running with another start time (the pid was reused), is passed over at once and removed, and
-# whoever removed it says so. Liveness is judged dead only on that positive evidence: a pid that
-# cannot be read either way is taken as alive, and the bound below ends it.
-#
 # ONE FORM OF A START TIME (claude-config#2828). ps prints a start time in the time zone and language
 # of the process READING it, so a run started under TZ=UTC0 (or another locale) and read by a run in
 # the Mac's own zone looked like a reused pid: its ticket was removed and it lost its place. A ticket

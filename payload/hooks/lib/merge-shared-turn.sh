@@ -9,7 +9,7 @@ num_or_get "${MWR_SHARED_LINE_TTL_SECONDS:-}" 300; ST_LINE_TTL="$num_r"
 num_or_get "${MWR_SHARED_LINE_RENEW_SECONDS:-}" 120; ST_LINE_RENEW="$num_r"
 ST_LINE_KEPT=""
 SH_DIR="${MWR_SHARED_TURN_DIR:-$HOME/.claude/state/merge-turns-shared}"
-sh_on=""; sh_fails=0; sh_lost=""; sh_key=""; sh_state=""; sh_now=""; sh_gave=""
+sh_on=""; sh_fails=0; sh_lost=""; sh_key=""; sh_state=""; sh_now=""; sh_gave=""; sh_tried=0; sh_unplaced=""
 
 sh_switch(){
   case "$sh_on" in on) return 0 ;; off) return 1 ;; esac
@@ -87,8 +87,8 @@ sh_check(){
     0) sh_fails=0; sh_gave=""; sh_took "$t"; return 0 ;;
     1) sh_fails=0; sh_waiting "$t"; return 1 ;;
   esac
-  sh_failed read
-  sh_wait "Head ${head:0:7}: the turn both Macs share to merge in $slug could not be read (try $sh_fails of $SH_TRIES): $ST_ERR. Trying again at the next look." ""
+  sh_failed "read or written"
+  sh_wait "Head ${head:0:7}: the turn both Macs share to merge in $slug could not be read or written (try $sh_fails of $SH_TRIES): $ST_ERR. Trying again at the next look." ""
   return 1
 }
 sh_moved(){
@@ -105,21 +105,37 @@ sh_place_lost(){
   turn_look "$1" "$TURN_HOLD"; turn_say_passed
   [ "$TURN_MINE" != 1 ]
 }
+sh_gone(){
+  local who="another holder has it"
+  [ -n "$ST_TIP" ] || who="its lease is no longer on GitHub"
+  sh_gone_said="$who. This run had last renewed it $(dur $(( $1 - ST_RENEWED ))) before, and a lease lasts $(mins "$SH_TTL") without a renewal"
+}
 sh_renew_due(){
-  [ $(( $1 - ST_RENEWED )) -ge "$SH_RENEW" ] || return 0
+  [ $(( $1 - ST_RENEWED )) -ge "$SH_RENEW" ] && [ $(( $1 - sh_tried )) -ge "$SH_RENEW" ] || return 0
+  sh_tried="$1"
   st_renew "$1"
   case $? in
     0) sh_fails=0 ;;
-    1) sh_lost=1
-       say "The turn both Macs share to merge in $slug is no longer #$pr's: another holder took its lease over, most likely because this Mac did not renew it for its lease time (asleep). #$pr merges nothing until it holds the turn again, and waits for it now." ;;
+    1) sh_lost=1; sh_gone "$1"
+       say "The turn both Macs share to merge in $slug is no longer #$pr's: $sh_gone_said. #$pr merges nothing until it holds the turn again, and waits for it now." ;;
     *) sh_failed renewed ;;
   esac
 }
+sh_keep_place(){
+  st_place_due "$1" && [ $(( $1 - sh_tried )) -ge "$SH_RENEW" ] || return 0
+  sh_tried="$1"
+  if st_place_renew "$1" "#$pr${branch:+ ($branch)}"; then sh_unplaced=""; return 0; fi
+  [ -z "$sh_unplaced" ] || return 0
+  sh_unplaced=1
+  say "Could not renew #$pr's place in line for the turn both Macs share to merge in $slug ($ST_ERR). It tries again every $(mins "$SH_RENEW") while it waits; a place lapses $(mins "$ST_LINE_TTL") after its last renewal, and then #$pr joins the line again at the back."
+}
 sh_tick(){
   local t
-  [ -n "$ST_MY_SHA" ] || return 0
+  [ "$sh_on" = on ] && [ -n "$ST_MY_SHA$ST_PLACE" ] || return 0
   now_get; t="$now_r"
-  if sh_place_lost "$t"; then sh_yield; else sh_renew_due "$t"; fi
+  if sh_place_lost "$t"; then sh_yield
+  elif [ -n "$ST_MY_SHA" ]; then sh_renew_due "$t"
+  else sh_keep_place "$t"; fi
 }
 sh_confirm(){
   local t
@@ -137,8 +153,12 @@ sh_confirm(){
     say "Did not merge #$pr: it gave back the turn both Macs share to merge in $slug when it lost its place in line on this Mac. It waits for both again."
     return 1
   fi
-  sh_lost=1
-  say "Did not merge #$pr: the turn both Macs share to merge in $slug is no longer its own, as the renewal just before the merge found (another holder took its lease over). It waits for the turn again."
+  if [ -n "$sh_lost" ]; then
+    say "Did not merge #$pr: it no longer holds the turn both Macs share to merge in $slug. It waits for the turn again."
+    return 1
+  fi
+  sh_lost=1; sh_gone "$t"
+  say "Did not merge #$pr: the turn both Macs share to merge in $slug is no longer its own, as the renewal just before the merge found: $sh_gone_said. It waits for the turn again."
   return 1
 }
 sh_give_back(){
@@ -161,9 +181,10 @@ sh_yield(){
   sh_give_back ", since #$pr no longer has its place in line on this Mac"
   sh_lost=""; sh_gave=1
 }
+sh_head_waited(){ [ -n "${TURN_HEAD_SINCE:-}" ] && [ "${TURN_HEAD_HELD:-$TURN_HEAD_SINCE}" -lt "$TURN_HEAD_SINCE" ]; }
 sh_extra(){
   local since="${TURN_HEAD_SINCE:-$1}" held="${TURN_HEAD_HELD:-${TURN_HEAD_SINCE:-$1}}"
-  if [ "$held" -lt "$since" ]; then
+  if sh_head_waited; then
     turn_extra=" #${TURN_HEAD_PR:-?} has held it for $(dur $(( $1 - held ))). The time it waited for the turn both Macs share is not counted, so $(dur $(( $1 - since ))) of the $(mins "$TURN_HOLD") any one pull request may hold it has passed."
   else
     turn_extra=" #${TURN_HEAD_PR:-?} has held it for $(dur $(( $1 - since ))), of the $(mins "$TURN_HOLD") any one pull request may hold it."
@@ -173,4 +194,5 @@ sh_leave(){
   [ "$sh_on" = on ] || return 0
   sh_give_back
   st_close
+  sh_on=off
 }

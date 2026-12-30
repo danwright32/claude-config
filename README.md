@@ -15995,8 +15995,11 @@ read, giving it back only if it still names the holder's own. It is read and wri
   that lets go has no place, so it cannot take the turn again ahead of a run already waiting. Only
   the run at the front of its own Mac's line asks, so with pull requests waiting on both Macs the
   Macs take turns. A waiting helper renews its place every two minutes
-  (`MWR_SHARED_LINE_RENEW_SECONDS`) and loses it after five without a renewal
+  (`MWR_SHARED_LINE_RENEW_SECONDS`), paused for GitHub's rate limit or not (claude-config#6032), and
+  loses it after five without a renewal
   (`MWR_SHARED_LINE_TTL_SECONDS`), judged as a lapsed lease is; the next run to look removes it.
+  A place is for one pull request: a run that finds one left behind for another gives it up and
+  joins the line with its own, and until it has given it up it takes no turn.
   A sync pull request that is closed, conflicts with main, or no longer needs its turn gives its
   place up at the sync's next run.
   The sync looks every ten minutes, so its place lasts 20 minutes, the most any place lasts, and a
@@ -16010,17 +16013,22 @@ read, giving it back only if it still names the holder's own. It is read and wri
   the shared line, back at once (claude-config#5948): passed over after its hour, its place found
   gone, waiting for the branch it is stacked on, or merged. It checks for that at every look and
   every renewal, the one just before the merge included.
-- The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) while it works, and
-  once more just before the merge; a renewal that finds the lease taken over merges nothing and
-  waits for the turn again. It gives the lease back when it exits, merged or stopped.
+- The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) in every wait, the
+  suites it runs on this Mac for what the checks left untested included, and before each merge gate
+  it asks and before it picks those suites once a minute has passed (claude-config#6032). It renews
+  once more just before the merge. A renewal that finds the lease gone merges nothing and
+  waits for the turn again, saying whether another holder has it and how long the run had gone
+  without renewing. Suites running then are stopped at once, count as no pass, and run again once
+  the turn is held. No separate process renews the lease, so a helper stuck in one step still loses
+  the turn when the lease ends. It gives the lease back when it exits, merged or stopped.
 - A lease stops counting once its holder stops renewing it: each Mac judges that on its own clock,
   from when it first saw the lease unchanged, after the lease's time (`MWR_SHARED_TURN_TTL_SECONDS`,
   ten minutes, for the helper). So a Mac that sleeps holding the turn holds the other up for at
   most that long, and the two Macs' clocks never need to agree. A holder renewing for longer than
   an hour (`MWR_TURN_HOLD_SECONDS`) is passed over, as on one Mac.
 - A lease that cannot be read or written is never read as free: the helper tries again at its next
-  look, and three failures in a row (`MWR_SHARED_TURN_TRIES`) stop it, saying why, with nothing
-  merged. Every git call is stopped after 30 seconds (`SHARED_TURN_GIT_SECONDS`, a setting and
+  look, or a minute later where it was renewing a lease it holds, and three failures in a row
+  (`MWR_SHARED_TURN_TRIES`) stop it, saying why, with nothing merged. Every git call is stopped after 30 seconds (`SHARED_TURN_GIT_SECONDS`, a setting and
   not a measurement).
 - Where the switch is off or missing nothing changes and no lease is read. The switch is read once
   a run, at the run's turn, for every pull request (phase 3 read it only for a draft). A read of it
