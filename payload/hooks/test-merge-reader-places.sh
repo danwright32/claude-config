@@ -114,6 +114,7 @@ pushes|git log "$A"; rtk legit $B; echo '$C'; A=pus ls h
 unplaced|git log; rtk legit x; bash tool.sh; echo 'known only as it runs'; ls brace
 programs|A=1; ls "$dir"; B=2 ls; export C=3; sudo ls $D
 programs|"$@" x; $(which ls) a; $1 b
+programs|" $X" a; sudo " $X" b
 subcommands|ls git; rtk legit; echo 'git log'; GIT log; echo push
 requests|ls gh; rtk high; echo 'gh pr view'; echo merge
 routes|A=1; export B=2; C=3 ls; echo 'gh pr merge 7'; git log "$1"; ls bash; ls "$X"
@@ -303,25 +304,77 @@ ls run merge; ls
 ls run merger; ls
 ls a/run merge; ls
 sh a.sh gh; ls
+ls; \0303\0251curl b
+ls; a\0302\0240curl b; \0302\0240curl b
+ls; echo a\0303\0251gh
+ls; '' gh; echo '' curl
+ls; '/pulls/' '`a`' '/merge'
+ls; echo /merge/pulls/$A
+ls; ./su a; ./gh b
+ls; echo a/gh/b
+ls; sudo " $X" a
+ls; '"$X"' a
+ls; sudo '"$X"' a; "'$X'" b
+ls; "'$X'" a
+ls; sudo "'$X'" a
+ls; \\"$X a; \\'$X b
+ls; sudo \\"$X a
+ls; ""$X a
+ls; ''"$X" a; sudo ''"$X" b
+ls; sudo "a"$X b
+ls; "$"{X} a
+ls; "$"'X' a; $\\X b
+ls; $"$X" a
+ls; ${!X} a; "$ X" b
+ls; '\n$X' a; "\n$X" b
+ls; sudo \\\n$X a
+ls; "$'X'" a
+ls; \0303\0251export A
+ls; \0342\0200\0224export A
+ls; \0342\0200\0224+=x
+ls; \0302\0262+=x
+ls; \0303\0251$X a
+ls; \0302\0240$X a
+ls; \0302\0240alias a=b
+ls; $\0342\0200\0224 a
+ls; $\0302\0262 a
+ls; sudo "$"{X} a
+ls; sudo "$"'X' a; sudo $\\X b
+ls; sudo $"$X" a
+ls; sudo $''$X a
+ls; sudo "\n$X" a
+ls; sudo -u b env A=1 "$X" a
+ls; sudo ${X} a
 TEXTS
 for name in $MT_INTERPRETERS eval source; do held_texts+=("ls; arch a/$name b"); done
 for name in $MT_HTTP_CLIENTS npm; do held_texts+=("ls; arch a/$name"); done
-swept=0; swept_held=0; swept_bare=0
+wider_than_the_rule='values|ls; \0342\0200\0224+=x
+programs|ls; $\0342\0200\0224 a
+'
+swept=0; swept_held=0; swept_bare=0; excepted=0
 ps__forget; ps__read "echo a first reading"
 for what in "${held_texts[@]}"; do
-  what="$(printf '%b' "$what")"; off=""
+  written="$what"; what="$(printf '%b' "$what")"; off=""
   ps__read "$what"
   placed="${PS__M_PLACES[$PS__HIT]-}"
   if [ -z "$placed" ]; then fail "control: [$what] was read with no places"; continue; fi
+  IFS=$'\x1e' read -r -d '' -a counts <<< "$placed" || :
   for at in UTF-8 C; do
     in_locale "$at" || off+=" (the $at locale did not take effect)"
+    k=0
     for walk in names functions hidden pushes unplaced values programs subcommands requests routes; do
-      PS__M_PLACES[$PS__HIT]="$placed"; ps__places "$walk"; listed="${#PS__PLACES[@]}"
+      listed="${counts[$k]}"; k=$((k + 1))
       PS__M_PLACES[$PS__HIT]="$no_places"; ps__places "$walk"; swept=$((swept + 1))
       if [ "$listed" = 0 ]; then
-        swept_bare=$((swept_bare + 1)); [ "${#PS__PLACES[@]}" = 0 ] || off+=" $walk in $at (the reader lists none, and the check walks all)"
+        swept_bare=$((swept_bare + 1)); [ "${#PS__PLACES[@]}" != 0 ] || continue
+        case $'\n'"$wider_than_the_rule" in
+          *$'\n'"$walk|$written"$'\n'*) excepted=$((excepted + 1)) ;;
+          *) off+=" $walk in $at (the reader lists none, and the check walks all)" ;;
+        esac
       else
         swept_held=$((swept_held + 1)); [ "${#PS__PLACES[@]}" = "${PS__M_COUNT[$PS__HIT]}" ] || off+=" $walk in $at (the reader lists $listed, and the check believes none)"
+        PS__M_PLACES[$PS__HIT]="$placed"; ps__places "$walk"
+        [ "${#PS__PLACES[@]}" = "$listed" ] || off+=" $walk in $at (the reader counts $listed, and the walk is given ${#PS__PLACES[@]})"
       fi
     done
     locale_back
@@ -335,6 +388,7 @@ for name in $MT_INTERPRETERS eval source $MT_HTTP_CLIENTS npm; do
 done
 if [ "$swept" -gt 1500 ] && [ "$swept_held" -gt 300 ] && [ "$swept_bare" -gt 300 ]; then pass
 else fail "control: only $swept lists were compared, $swept_held of them holding a command and $swept_bare holding none"; fi
+if [ "$excepted" = 4 ]; then pass; else fail "$excepted checks were wider than their rule where the test allows it, and 4 are named: two texts, in two locales"; fi
 
 echo "merge-reader-places: a script's file is read once, for the functions it defines and for its pushes (#5926)"
 
@@ -516,7 +570,8 @@ if __name__ != "__main__":
 else:
     how = open(os.path.join(here, "how")).read().strip()
     fed = sys.stdin.buffer.read()
-    got = subprocess.run([sys.executable, "-B", whole] + sys.argv[1:], input=fed, stdout=subprocess.PIPE)
+    asks = sys.argv[1:6] if how == "unnumbered" else sys.argv[1:]
+    got = subprocess.run([sys.executable, "-B", whole] + asks, input=fed, stdout=subprocess.PIPE)
     said = got.stdout
     pieces = said.split(b"\x1c")
     if sys.argv[1:2] == ["read-lists"] and how != "whole" and len(pieces) == 14:
@@ -594,6 +649,33 @@ if [ "$(broken_answers whole "$line")" = "$whole" ]; then pass; else fail "[$lin
 if [ "$(broken_answers inside "$line" whole)" = "$whole" ]; then pass; else fail "control: the walk over every command believed a wrong list for a text it read on its way, so it can hide a fault it shares: [$line]"; fi
 if [ "$(broken_answers inside "$line")" != "$whole" ]; then pass; else fail "control: a wrong list for a text read inside a walk changed no answer, so the row above shows nothing: [$line]"; fi
 if [ "$count" -gt 50 ]; then pass; else fail "control: a damaged reader was asked $count times"; fi
+
+echo "merge-reader-places: a later reading files a length already filed by number that way too, never one text at a time (#5926)"
+
+later=""
+for ((i = 801; i <= 860; i++)); do later+="ls dir$((i % 7)) file$i"$'\n'; done
+later="${later%$'\n'}"
+filed_one_by_one() {
+  printf '%s\n' "$1" > "$BROKEN/hooks/lib/how"
+  : > "$WORK/one-by-one"; : > "$WORK/found"
+  (
+    cd "$FEAT" && PS_SHELL_WORDS="$BROKEN/hooks/lib/shell-words.py"
+    one="ls dir3 file801"
+    ps__forget; ps__read "$long"
+    printf 'keyed %s' "${PS__M_KEYED[$((${#one} * 2 + 1))]-}" > "$WORK/found"
+    set -T; trap '[ "${FUNCNAME[0]-}" != ps__file_each ] || printf x >&9' DEBUG
+    ps__read "$later"
+    trap - DEBUG; set +T
+    for one in "ls dir3 file801" "ls dir6 file860"; do
+      ps__held "$one" && [ "${PS__R_TEXT[${PS__M_FIRST[$PS__HIT]}]}" = "$one" ] && printf ' found' >> "$WORK/found"
+    done
+  ) 9>> "$WORK/one-by-one"
+  FILED="$(wc -c < "$WORK/one-by-one" | tr -d ' ') $(cat "$WORK/found")"
+}
+filed_one_by_one whole
+if [ "$FILED" = "0 keyed 1 found found" ]; then pass; else fail "the second script's commands were filed one at a time, or not found again: [$FILED], not [0 keyed 1 found found]"; fi
+filed_one_by_one unnumbered
+if [ "${FILED%% *}" -gt 50 ] && [ "${FILED#* }" = "keyed 1 found found" ]; then pass; else fail "control: a reader told nothing of the lengths filed by number should leave bash to file each text: [$FILED]"; fi
 
 printf '%s\n' '#!/bin/bash' 'g() { "$@"; }' "g $MERGE 7 --squash" > "$FEAT/handed-ship.sh"
 printf '%s\n' '#!/bin/bash' "$MERGE 7 --squash" > "$FEAT/plain-ship.sh"
