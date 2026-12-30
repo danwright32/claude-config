@@ -1047,7 +1047,7 @@ quiet "a commit whose changes git cannot list"
 is "a commit whose changes git cannot list is recorded as that, and holds nothing" "changes-unread false" "$(got '.outcome + " " + (.hold | tostring)')"
 
 echo "the skill names every record the code writes"
-unnamed="$("$REAL_PYTHON" -I -B - "$LIB" "$HOOK" "$HERE/../skills/slack-alerts/SKILL.md" <<'PY'
+IFS= read -r -d '' names_written <<'PY' || true
 import re
 import sys
 
@@ -1060,7 +1060,7 @@ for line in code.splitlines():
         written.update(re.findall(r'"([a-z]+(?:-[a-z]+)+)"', line))
 print("%d %s" % (len(written), " ".join(sorted(name for name in written if "`%s`" % name not in skill))))
 PY
-)"
+unnamed="$("$REAL_PYTHON" -I -B -c "$names_written" "$LIB" "$HOOK" "$HERE/../skills/slack-alerts/SKILL.md" < /dev/null)"
 case "${unnamed%% *}" in
   ''|*[!0-9]*|[0-9]|1[0-9]|2[0-9]) check "the records the code writes were found in it" "found ${unnamed%% *}, and it writes more than 29" ;;
   *) check "the records the code writes were found in it" ok ;;

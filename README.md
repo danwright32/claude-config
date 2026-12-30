@@ -14370,7 +14370,8 @@ repositories: it asks GitHub about the run the command names.
   into words, while a quoted export of the account form is read), one that adds to a setting with `+=`, and one that comes after `GH_REPO`, `GH_HOST` or a
   token is set on a line of its own or exported with no value, since whether gh is given it cannot
   be told; each names the setting and never its value. When GitHub cannot be read (gh fails, is missing, answers with something that is no run,
-  or does not answer within 20 seconds in all, inside the hook's limit of 30), the rerun is
+  or does not answer within 20 seconds in all, inside the hook's limit of 30, both limits the
+  code sets and not a measurement), the rerun is
   refused, saying it was not judged, never let through unchecked. That holds for a run that is no
   deploy too, since which workflow a run belongs to is itself GitHub's to say. With python3, the
   judge or the reader missing, or a payload nothing can parse, a Bash call whose text names gh

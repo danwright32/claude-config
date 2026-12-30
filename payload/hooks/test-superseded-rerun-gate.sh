@@ -9,6 +9,12 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$DIR/lib/wall-yardstick.sh" ] || {
+  echo "FAIL: $(basename "$0"): lib/wall-yardstick.sh is missing, so this suite cannot time what it waits for. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+. "$DIR/lib/wall-yardstick.sh"
 HOOK="$DIR/superseded-rerun-gate.sh"
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
@@ -426,10 +432,9 @@ if [ "$RC" -eq 2 ] && [[ "$OUT" == *"GitHub could not be read"* ]]; then ok; els
 echo "GitHub slow: the gate refuses in its own words inside its time limit"
 scenario newest
 printf '8\n' > "$FX/slow"
-started=$SECONDS
+wall_begin gh-slow
 SECONDS_GIVEN=1 refused "RULE 3 gh slow" "gh run rerun 100" "did not answer" "not judged"
-took=$((SECONDS - started))
-if [ "$took" -le 6 ]; then ok; else bad "GitHub slow: the refusal took $took seconds with a limit of 1, so the gate waited for gh"; fi
+if wall_within 4 8; then ok; else bad "GitHub slow: with a limit of 1 second and a gh that answers after 8, the refusal $WALL_SAID, so the gate waited for gh"; fi
 scenario newest
 passed "the same rerun once gh answers" "gh run rerun 100"
 

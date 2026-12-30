@@ -415,6 +415,7 @@ cat > "$FAIL5269/failing-reading.py" <<'PY'
 import importlib.util
 import sys
 
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("agent_overrides", sys.argv[1])
 lib = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lib)
