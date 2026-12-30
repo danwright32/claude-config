@@ -93,27 +93,6 @@
 # place in line (lib/merge-in-line.sh, claude-config#2403). Waiting changes only
 # WHEN an update is made; what merges is still exactly the head every gate judged, as above.
 #
-# ONE HELPER PER REPOSITORY AT A TIME, IN TURN (claude-config#1515). Settling answers a base that
-# moves; it did not stop the helpers themselves moving it. On 2026-10-22 PET #1885 sat here about 112
-# minutes: its checks take about 23, and four other pull requests from parallel agents merged under
-# it, each putting it behind main and restarting them, until the main session told the other agents
-# to hold. So a run now takes the repository's turn (lib/merge-turn.sh, a queue under this Mac's own
-# state) at its first look, once the checks that need no wait have passed, and holds it through the
-# update, the checks, the review and the merge, giving it up once the merge lands or at any stop.
-# Another run waits for it, and says so as its own state, naming the holder and how long it has held
-# it, never as a wait on checks. A holder whose run has gone is passed over at once; one that has held
-# the turn for MWR_TURN_HOLD_SECONDS is passed over by a run waiting for it, and joins the line again,
-# so a stuck pull request cannot starve the rest either. The turn is asked again just before the
-# gates, so a run that lost it never merges under the one that has it. It orders only this Mac's
-# helpers: the other MacBook's, a typed merge and GitHub's merge queue never see it, and settling
-# still answers those. It decides the order of merges, never whether one is right, so a run that
-# cannot take a turn says so and goes on as before, and every gate judges every merge. A turn is
-# never taken that the run cannot finish (claude-config#1604): its deadline counts from the turn, the
-# wait in line has a budget of its own, and the turn is not taken when the time it would leave is
-# shorter than the repository's recent check runs took (see turn_weigh). A run passed over is
-# decided by that line budget alone while it waits again, and its deadline counts only while it
-# holds the turn (claude-config#1975, see budget_left).
-#
 # WHAT IT REFUSES TO CARRY. Only the merge method is passed to gh, and --delete-branch is carried
 # out here once the merge has landed: the open pull requests based on the branch are moved onto the
 # merged one's base first, so deleting it closes none of them (claude-config#1337). Anything
@@ -1423,9 +1402,9 @@ untested_step(){
   touched_suites_pick "$ut_dir" "$ut_dir/wt" "this pull request" || ut_rc=$?
   case "$ut_rc" in
     0) ;;
-    2) ut_refuse "the files #$pr changed could not be named against the tree at $h7, so which suites name them is not known." ;;
-    3) ut_refuse "the files #$pr deleted could not be named against the tree it left $base at (${mb:0:7}), so which suites name them is not known." ;;
-    *) ut_refuse "the suites at $h7 could not be read to tell which of them name a file #$pr changed." ;;
+    2) ut_refuse "the files #$pr changed could not be named against the tree at $h7, so which suites name or reach them is not known." ;;
+    3) ut_refuse "the files #$pr deleted could not be named against the tree it left $base at (${mb:0:7}), so which suites name or reach them is not known." ;;
+    *) ut_refuse "the suites at $h7 could not be read to tell which of them name or reach a file #$pr changed." ;;
   esac
   cannot="$(cat "$ut_dir/cannot")"
   while IFS=$'\t' read -r s gone; do
@@ -2405,9 +2384,8 @@ read_base_pr(){
   [ "$rc" -ne 0 ] || return 1
   mt_gh_read_class "$out" "$account"
 }
-# A place in line this run took while it was based on the default branch is given up when its base
-# turns out to be another branch, so it holds nobody up while it waits.
 leave_line_for_base(){
+  sh_yield
   [ -n "$TURN_TICKET" ] || return 0
   turn_lost "$(now)"
   turn_leave
@@ -2523,7 +2501,7 @@ tidy_worktree(){
 finish_branch(){   # $1 = the sentence saying it merged; always stops
   local said="$1" left n why mrc moved="" already="" failed="" del rrc
   merged_now=1
-  # Merged: the turn is passed on now, not after the branch and worktree are tidied (#1515).
+  sh_leave
   turn_leave
   [ -n "$want_delete" ] || stop 0 "$said."
   if [ "$(printf '%s' "$view" | jq -r '.isCrossRepository // false')" = "true" ]; then
@@ -2603,23 +2581,6 @@ updated_from=""; updated_at=0; catching_up=""
 # less the time it held the turn. A run passed over takes the turn back with the deadline it has not
 # held, so it is weighed (turn_weigh) on that and not on the time it waited. Time holding the turn is
 # still at most the deadline.
-#
-# A LINE THAT KEEPS MOVING NEVER ENDS A RUN (claude-config#2351). The nine hour ceiling #1697 put on
-# the whole wait counted from the run's start, so it ended runs a healthy line was still carrying
-# forward: on 2026-11-06 it ended 11 of them 1 to 3 places from the front, the p0 #2319 among them,
-# and each ran again at the back behind about 20 others, so the pull requests that had waited longest
-# merged last. The reason given for it, a line moving for ever without reaching this run, cannot happen
-# within one wait: numbers only grow (lib/merge-turn.sh), so only a run started with --first joins
-# ahead of a ticket (claude-config#2474), and the line can move only as many times as there were
-# tickets ahead when it joined plus those a person sent to the front since. The waits themselves are
-# bounded too, since a run is passed over only after holding the turn MWR_TURN_HOLD_SECONDS, which
-# the deadline counts. So the ceiling is gone, and the line standing still for MWR_LINE_SECONDS is
-# what ends a wait. The count of looks follows the same rule (L704): the looks taken in line up to
-# each move, or up to taking the turn, are spared (polls_spared), so the looks it counts against
-# MWR_MAX_POLLS are those of the stretch the line stood still plus those it held the turn for. The
-# cost is that a run behind a very long moving line has no fixed longest, which is-it-live's window
-# (WAIT_MS, 24 hours) cannot cover past about 24 pull requests each holding the turn its full hour, so
-# past it is-it-live asks whether this run still holds a place in line (lib/merge-in-line.sh, #2403).
 taken_at=""; dl_used=0; dl_from=""
 line_from="$t0"; line_seen_ticket=""; line_seen_ahead=0; line_moved_at=""; line_long_said=""
 line_polls_from=0; polls_spared=0
@@ -2988,7 +2949,7 @@ turn_check(){
     if ! turn_join "$pr" "$t" ${first_way:+"$first_way"}; then
       turn_state=off
       say "Could not take a turn to merge in $slug ($TURN_ERR), so this goes on without one, as it did before claude-config#1515: another helper on this Mac may merge under it."
-      return 0
+      sh_check "$t"; return
     fi
     tm_add tm_joined "$t"
     line_polls_from="$polls"
@@ -3004,21 +2965,19 @@ turn_check(){
       clock=""
     fi
     say "#$pr's place in the line to merge in $slug is gone: a run waiting for the turn takes it over once one pull request has held it for $(mins "$TURN_HOLD"). Joining the line again.$clock${first_way:+ Its place at the front (--first) is not kept: it joins again at the back, so a pull request stuck at the front cannot take the turn again and again.}"
+    sh_yield
     TURN_TICKET=""; turn_state=""; line_polls_from="$polls"; first_way=""
     if ! turn_join "$pr" "$t"; then
-      # Going on with no turn after holding one: its deadline counts again from here (#1975).
       [ -z "$taken_at" ] || dl_from="$t"
       turn_state=off
       say "Could not join the line to merge in $slug again ($TURN_ERR), so this goes on without a turn: another helper on this Mac may merge under it."
-      return 0
+      sh_check "$t"; return
     fi
     tm_add tm_joined "$t"
     turn_look "$t" "$TURN_HOLD"
     turn_say_passed
   fi
-  # A turn this run held that is no longer its, though its place was not reported gone: the same
-  # as being passed over, for its deadline and its wait in line (claude-config#1975).
-  [ "$TURN_MINE" = 1 ] || turn_lost "$t"
+  [ "$TURN_MINE" = 1 ] || { turn_lost "$t"; sh_yield; }
   # Whether the line moved since the last look, for the budget in line (claude-config#1697).
   [ "$TURN_MINE" = 1 ] || line_note "$t" || true
   if [ "$TURN_MINE" = 1 ]; then
@@ -3047,14 +3006,9 @@ turn_check(){
   [ -n "$turn_waited_from" ] || turn_waited_from="$t"
   turn_state=waiting
   turn_line="Head ${head:0:7}: waiting for its turn to merge in $slug, which #${TURN_HEAD_PR:-?} holds ($TURN_AHEAD ahead of it in line)."
-  turn_extra=" #${TURN_HEAD_PR:-?} has held it for $(dur $(( t - ${TURN_HEAD_SINCE:-$t} ))), of the $(mins "$TURN_HOLD") any one pull request may hold it."
+  sh_extra "$t"
   return 1
 }
-# The local check the wait for the turn runs between its sleeps (claude-config#1697, see wait_a_look):
-# reads the queue on this Mac, never GitHub, and ends the wait when the turn is this run's, its place
-# is gone, or the line moved, so the line is said again as it now stands, from the queue
-# (claude-config#2715), and when the heartbeat is due, so it is said with how long the holder has held
-# the turn by then (claude-config#1515), which the wait's own heartbeat does not know.
 turn_moved(){
   local t; now_get; t="$now_r"
   turn_look "$t" "$TURN_HOLD"

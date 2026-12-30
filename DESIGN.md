@@ -2744,7 +2744,8 @@ what it refuses did not: `test-gh-write-aliases.sh` holds the seven forms' decis
   is the one that most needs telling. Silence means checked and as expected, so every way of not knowing
   is said as not knowing (L98). One `gh repo view` per session start, bounded at 4 seconds inside
   the hook's 10 second timeout, both settings, not measured. Since the file is read through
-  `lib/expected-visibility.py`, its git reads share one bound of 3 seconds before that, also a
+  `lib/expected-visibility.py`, its git reads, the first one that asks which checkout this is
+  included (claude-config#3765), share one bound of 3 seconds before that, also a
   setting, and the suite holds the timeout above the two bounds and 3 seconds more, read from
   where each is set, so a hook cut off mid wait cannot leave a session with no line at all.
 
@@ -5554,7 +5555,8 @@ touch at receive time, plus a full run each night with a missed run alert. The c
   written by claude-sync, never the job, so a run that dies still leaves its outcome. Missed means no
   verdict (passed or failed) for two days, since a run the slot kept from starting verified nothing.
   It alerts by desktop notification and the session notice only when a run failed, could not finish
-  or was missed.
+  or was missed, when a suite took more than `500` seconds, or when no suite's time could be read
+  (#5941). A list of slow suites that could not be worked out or written is a notification alone.
 
 `claude-sync recheck` runs every suite under the nightly run's limit (#4514). It ran under the
 receive's `1800` seconds, which on the personal MacBook a whole run does not fit, while the give up
@@ -5973,11 +5975,12 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
 - **The stop by the clock has rows of its own.** A row that brings the stop with a file never runs
   the line that works out the moment to stop at, so a library that counted from the wrong start,
   or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
-  stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
-  starts, where the stop is due at once, and once across two real seconds, the only case that
-  waits on time and the only one that runs the timer's wait to its moment. Both fail on a copy whose stop is
-  far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
-  names the copy).
+  stand in for a gate, in four cases. One has the shell's clock (`SECONDS`) set past the stop
+  before the run starts, where the stop is due at once. Three wait on time: one across two real
+  seconds, which runs the timer's wait to its moment, and two across three (#5819), one with a
+  start that takes a second and one with a `date` that answers a second late, where the stop must
+  not come a second early. The first two fail on a copy whose stop is far off, and the first on a
+  copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST` names the copy).
 
 Measured on 2026-12-08 at a load average of 12 to 14, nine runs each way taken in turn, twice: an
 opening that passes took a median of 0.34 s before and 0.35 s after, a push that passes 0.33 to
@@ -6419,11 +6422,40 @@ every merge helper and by both Macs' syncs.
   defined in the test file itself, where the gates that read what a command runs can follow its
   path. Reading the switch at every run's turn added 11 process starts to every path the starts
   suite measures (208 before, 219 after on bash 3.2), so its ceiling went from 217 to 228.
-- **What it does not do.** There is no queue across the Macs: when the lease is given back, whichever
-  Mac's holder looks first takes it, each looking every half minute to a minute. The sync looks only
-  every ten minutes, so on a busy day it can lose the turn to helpers again and again; its record
-  says `waiting-turn` and `claude-sync stuck` reports it after two hours. A typed merge still
-  ignores it. The merge line is unchanged, and still starts no ahead test on a draft.
+- **What it does not do.** A typed merge still ignores it. The merge line is unchanged, and still
+  starts no ahead test on a draft.
+
+### A line both Macs read, and a shared turn that never outlives a run's place (#5948, #5935)
+
+On 2026-12-28 at 3:47 AM ET, #5907 had waited 74 minutes for the lease, got it, and was passed over
+in its own Mac's line about 7 minutes later, because the hour a run may hold that line counted the
+wait. It went to the back and kept renewing the lease, while #5910 held the line and waited for the
+lease. Neither could move. The same morning the lease went from #5908 to #5912, both on the work
+MacBook, while #5907 had been waiting on the personal one for over half an hour.
+
+- **One rule for every way a place is lost.** Read in the code before the fix, the hour was not the
+  only route. A run also kept the lease while it waited for the branch it is stacked on, while a
+  rate limit pause kept it from looking at its own line, when it could not join the line again, and
+  while it tidied up after its merge. So the lease is given back wherever the place is given up, and
+  each renewal first checks that the place is still held.
+- **The hour starts again, rather than a second clock.** The mark that says when a run began to hold
+  its Mac's line is rewritten at each look at the shared turn, and once more when the turn is taken.
+  Its form is unchanged, so a helper started before this change reads it correctly. Only a real look
+  rewrites it: a run paused by a rate limit is not waiting for the shared turn, and that time counts.
+  A run that already holds the shared turn renews its lease without rewriting the mark, so a holder
+  that is stuck is still passed over. When the run first held the line is kept in a file of its own
+  beside the mark, which is what a run waiting behind it reports.
+- **One ref for each place, named by its order.** A list in one ref would make every renewal contend
+  with every other. A place's name carries its order, lease time, pull request and Mac, so a reader
+  learns all of it from the `ls-remote` it already makes. Two runs that join in the same moment can
+  share an order, and a random number in the name breaks the tie the same way on both Macs.
+- **The lease alone decides who merges.** The line only says who may ask for it, so a wrong or
+  missing place costs time and never lets two runs merge at once. That is also why the scripts from
+  before the line keep working beside these.
+- **The cost.** Measured on 2026-12-29 over 50 minutes of waiting at the default pace, on a renewing
+  holder: 104 git calls before (54 `ls-remote`, 50 `fetch`) and 129 after, the 25 more being pushes
+  that renew the place. That is 2.1 calls a minute before and 2.6 after. The calls to GitHub's API did not
+  change.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 

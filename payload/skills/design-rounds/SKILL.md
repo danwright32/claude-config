@@ -247,8 +247,10 @@ we just keep a standing one so you don't have to build it each time)". The round
 in a saved copy of the real channel: 85 MB, six hidden screenshots to find the message in it, and
 other people's names and a customer's details on the page. So the drawing of a Slack message ships
 with the tool, as the terminal does, and a message code posts to Slack is a kind of round of its own
-(claude-config#3971). The `slack-alerts` skill says when one is run: before a change that adds
-or rewords such a message merges.
+(claude-config#3971). A message code posts only to our own Slack has no round: its wording is the
+session's to choose (Dan, 2026-12-29, claude-config#5957). A Slack round is run only where Dan asks to see a
+message, or the message reaches people outside our own Slack, as the `slack-alerts` skill says
+under "The wording is yours to choose".
 
 ```json
 { "builder": "builder.js", "screen": "slack", "width": 1000,
@@ -361,7 +363,7 @@ is not recorded, and a picture that is missing, outside the project, not a pictu
 
 The tool also refuses a builder declaring `SlackMock` itself, and one calling it from a spec that
 did not ask for `"screen": "slack"`. `example-slack/` is a working round, of three invented wordings of one alert.
-A Slack round ends like any other, with "Is this design settled?" (below). Nothing yet holds an edit
+A Slack round that is run ends like any other, with "Is this design settled?" (below). Nothing yet holds an edit
 to a file that words a Slack message: the tool's refusal is met only when a round is built, and the
 rest is claude-config#5091.
 
@@ -484,10 +486,14 @@ outside the part being decided can never reach 100%.
 So capture the chrome before round one, in the main session (a subagent never drives the browser):
 open the product's page at the width the round is drawn at, signed in as the person the screen is
 for, and run `capture-chrome.js` (beside this skill) by whichever route the session's browser tools
-give it. It makes the page one self contained document, every stylesheet, font and image inlined and
-every script taken out, and names anything it could not inline in its first comment. That includes a
-style rule the browser reads back with empty values and whose source it could not read or match, which
-is drawn without those values, often a border (claude-config#5754).
+give it. It makes the page one self contained document, every stylesheet the page draws with and every
+font and image inlined and every script taken out, and names anything it could not inline in its first
+comment. That includes a style rule the browser reads back with empty values and whose source it could
+not read or match, which is drawn without those values, often a border (claude-config#5754), and the
+open shadow root of any element that has one, which is not copied. A closed shadow root is not copied
+either and cannot be detected, so the comment never names one. The comment also names each stylesheet
+left out because the page has it switched off, and says when an element's own `style` holds values as
+the page drew them, which do not follow a theme (claude-config#5874).
 
 **First, read the page's content security policy and pass it as `csp`** (claude-config#2894). The
 capture reads fonts, images and the page's own markup with `fetch`, which the policy governs, and a read

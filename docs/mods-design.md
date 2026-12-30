@@ -1256,9 +1256,31 @@ and open to his correction.
   at least 13 seconds after the one that first found the entry gone, which at a look every 15 seconds
   is the next one. Why Claude Code takes that long was not found, since its program could not be read,
   so the wait rests on those 13 readings. A failed try used to be the last one. It is now one of
-  three, and the line is said after the third. One narrow case is left: a session somebody disconnects
-  by hand within 15 seconds of its being connected this way was never seen connected, so it is tried
-  again.
+  three, and the line is said after the third.
+  The switch of 2026-12-29 showed a second way to lose the entry. Four sessions were connected by name
+  and lost it again with no message, as Dan sent the first message in each and before he answered
+  Claude Code's question about which account to use. That is read from the order of the records and was
+  not reproduced. The account had not changed since the last look, and an entry gone with no change of
+  account used to count as a disconnect by hand, so none was tried again. A disconnect by hand is now
+  the line Claude Code writes for one, "Remote Control disconnected.", which on 2.1.358 reaches a mod
+  only as a `session.append` row: `command.run` answers that mod with no text. It holds until
+  `/remote-control` is run again or an entry is seen again. The look alone was not enough: at the
+  switch of 2026-12-29 one session was disconnected by hand and connected by hand 2 seconds later,
+  and that entry was gone within a second, so a look, which comes every 15 seconds, could miss it.
+  The command clears it before it runs, since a disconnect goes through the same command and writes
+  its line after. Every other lost entry is connected again, switch or not, once the turn and any
+  open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
+  dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
+  the phone app writes that line was not measured; if it does not, that session is connected again.
+  At the next switch that day, with this on, 14 sessions lost their entry in the middle of a turn or
+  with a dialog open. The mod connected 9 of them, 5 to 45 seconds after a turn of theirs ended, and
+  Dan connected 5 by hand. Four of those 5 were still in the turn the switch found them in. The fifth
+  had no turn running for 4 minutes and was never tried. This mod noted a turn's end only after every
+  mod beneath it had finished its own work at that end, so one that was slow or failed left the turn
+  read as running. A test reproduces that; that it is what held the fifth was not proven. The end is
+  now noted first, and so is a turn's start, which a slow mod could otherwise leave unnoted while the
+  turn ran. A command Dan types connects a session during a turn, and a mod's own waits for the
+  turn's end (#6015).
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
@@ -2248,8 +2270,11 @@ the ban list knowing that an action it does not name is approved.
      it (a runner, a wrapper, a shell string, `xargs`, `find -exec`), not `unread`, no inline
      `program`. A plain `rtk` in front is allowed, since `rtk-rewrite.sh` writes it before git in a
      main session, and `rtk proxy` is not. Anything else turns this off for the whole call and the
-     branch is judged as every branch is, which is all a false match costs. So two review branches on one commit go
-     together only when a third branch that stays holds it, or their work is merged.
+     branch is judged as every branch is, which is all a false match costs. So does a call that
+     sets `PATH`, `HOME` or a `GIT_` variable, or hands git any option before its subcommand other
+     than one `-C` (`settingsHanded`), since each can change which git runs or what it reads. So
+     two review branches on one commit go together only when a third branch that stays holds
+     it, or their work is merged.
      Who made it is not read, since nothing records it and those two proofs already mean no
      commit is lost. Its copy on GitHub is judged as any branch is. Beside this (#4465), a delete
      that takes names from outside its words is refused as one that names no branch: a
@@ -2259,7 +2284,23 @@ the ban list knowing that an action it does not name is approved.
      substitution or a pattern, unless it spells its kind first (`refs/tags/$T`). Until then
      those forms ran unjudged, or judged only by the names in their words, but for two refused
      already: a `git branch -d` or deleting push that `xargs` feeds and that writes no name, and the
-     `find` form of either. Still judged by the
+     `find` form of either. Since #5852 and #5481 the same judge reads a forced rename or copy
+     (`branchReplaced`) as a delete of the branch it replaces, a fetch or pull that lands on local
+     branches by a pattern (`fetchReaches`, `reroutedBy`) as a delete that names no branch,
+     `git send-pack` and `git http-push` as a push, a git command `xargs` or `find` hands its
+     words as refused where those words could delete (`fedRefusal`), and a command git is handed
+     to run as that command (`handedToGit` in `hooks/nightbans.ts`). The command of a call comes
+     from `hooks/commandtools.ts`, which names every tool that runs one (Bash and Monitor), and
+     since #5881 every mode asks it: `noBuildRefusal`, winding down's `newWork` and
+     `filesWritten`, `readsOnly` and `callKey` in `hooks/refusals.ts`, and the write and
+     permission denied handlers in `hooks/register.ts`. A change landing in `~/.claude/hooks` is
+     refused (`installedHooksRefusal`), and so is a call that names that folder and holds a
+     write no path can be given for. The merge helper is matched in any letter case (mod-kit's
+     `gh.ts`, and area-check's `namesGhOrHelper`), a file the same call writes from the helper and
+     then runs is read as the helper (`helperCopies`, from mod-kit's write reader, which
+     `expandCommands` is handed), and the admin merge judge reads check runs page by page
+     (`runReports` in `hooks/adminmerge.ts`). `tests/test-sleep-night-forms.sh` holds the forms
+     to real git and the tools to the pinned types. Still judged by the
      names in its words alone: a delete with a wrapper between `xargs` and git
      (`xargs chronic git branch -D ...`), or one `parallel` feeds.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
@@ -2877,7 +2918,7 @@ filing itself and says which it left (#5715).
   eight, a file cannot be read, or the record of a night that may be the one before cannot be read
   (`last_morning` in `hooks/lib/sleep-report.py`). Since #5715 (Dan, 2026-12-24) a row is asked only
   where it carries `needs`, a reason on the short list picker manners holds every question to
-  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. A risk is asked only on a row the session recommends ticking, save a 3.n question, whose two answers may either of them take it. Every other row but
+  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. Those include the one of #5960: a "he asked" row's quote has to be about the row. One quote may still serve several rows of one morning, since the rows are judged without the record of what a quote has served. A risk is asked only on a row the session recommends ticking, save a 3.n question, whose two answers may either of them take it. Every other row but
   one already put to Dan, which is asked again, is settled by the tool on the session's own `recommend`: the tool says which to do now and which to leave, and
   the session lists each under "Decided for you". A 3.n question settled this way carries `answer`, one
   of its noted choices or, where it was noted with none, what the session settled on; it is recorded with
@@ -5545,10 +5586,11 @@ and how that code would behave everywhere again. What was decided at build:
   (`Targets.asked`),
   and the save question, the run question (#3811), the note under Dan's permanent words, the
   refusal while he sleeps and the refusal of an early question (#3293) all read that one answer.
-- **A command the reader could not read is still asked about.** Nothing says it is a save, and the
-  question about it is the only thing that stops a removal of lasting memory inside it, which the
+- **A command the reader could not read is still refused.** Nothing says it is a save, and the
+  refusal of it is the only thing that stops a removal of lasting memory inside it, which the
   removal's own question never sees (#3021, #3493). Letting it through would have switched off part
-  of the removal question, which he did not ask for.
+  of the removal question, which he did not ask for. Since #5959 its first refusal carries no
+  question (the last point of this list).
 - **A removal is asked about as before, and a subagent's save is refused as before.** Neither is the
   question he named. The refusal a subagent gets no longer says Dan will be asked, since the main
   session now saves unasked. A command that removes lasting memory and also saves to one of the four
@@ -5558,30 +5600,61 @@ and how that code would behave everywhere again. What was decided at build:
   the world: Claude Code's environment with `ASK_BEFORE_SAVING_EVERYWHERE` set to `1` asks about
   every place again. A test written with `asking` (`tests/asking.ts`) runs in that world, and one
   written with `test` runs the mod as it ships. Nothing on either Mac sets the variable.
-- **The memory section says only where a lesson is approved.** The sentence added for #3293, telling
-  every session to send a save and then ask, is not added any more (rules.ts `memoryNote`).
-- **A program's own code is still asked about** (Dan, 2026-12-03, in a picker: "Keep asking on
+- **The memory section says where a lesson is approved, and to save with Edit or Write.** The
+  sentence added for #3293, telling every session to send a save and then ask, is not added any
+  more (rules.ts `memoryNote`). Since #5959 one sentence is added in its place: save lasting memory
+  with Edit or Write, never with a script or a program.
+- **A program's own code is still refused** (Dan, 2026-12-03, in a picker: "Keep asking on
   program code (Recommended)"). A deletion a program does in its own code (`python3 -c "import os;
   os.remove('CLAUDE.md')"`) was only ever caught as a save, so with the question off it ran
   unasked. Where a program the reader read (inline or on standard input, any interpreter it knows)
-  names one of the four places and the reader cannot name every file it writes, the question is
-  asked as before. Where the reader does name every file it writes (`targets`, #830:
+  names one of the four places and the reader cannot name every file it writes, the program is
+  refused as before. Where the reader does name every file it writes (`targets`, #830:
   `open('CLAUDE.md','a').write(...)`), the program is a save it can read and is not asked about:
   mod-kit gives `targets` only when every write in the text is named, and a program that also
   removes, renames or truncates a file is given none (measured: a write beside an `os.remove` is
-  read as a guess and asked about). A program that only reads the file is no write at all.
+  read as a guess and refused). A program that only reads the file is no write at all.
 - **So is every other command where the reader cannot name every file it writes.** Three more
   routes were measured asked about before #4336 and unasked after it: a patch that deletes the
   file (`git apply`, `patch`), a name handed over by `xargs` (`echo CLAUDE.md | xargs rm`), and a
   script file handed the file (`python3 tidy.py CLAUDE.md`, the run question of #3811). He asked
   for the save question to go, not for a deletion of lasting memory to run unasked, so the
-  orchestrating session took the conservative reading of his pick and each is asked about again,
+  orchestrating session took the conservative reading of his pick and each is refused again,
   with a target the words cannot name beside a mention of the file (#743). One flag in
   `lastingTargets`, `unnamed`, is set by every such write that names lasting memory, whether or
   not a plain write beside it names the same file. What stays unasked is a save the reader can
   name: a Write, an Edit, a redirect, `tee`, `cp`, `sed -i`, a variable the command set, a `cd`,
   and a program read as only writing the files it names. None of the mod's existing tests of a
   plain save was asked about by the flag: the two tests it changed were a patch and a script file.
+- **A command whose words do not name the file it writes is sent to Edit or Write before Dan is
+  asked** (#5959; Dan, 2026-12-29: "I'm still getting a lot of pickers"). Each such refusal had
+  become a picker he answered yes to, for a save an Edit or a Write makes unasked. The command is
+  refused exactly as before, and only what its refusal says comes next has changed. This is the
+  refusal that says "its words do not name the file it writes" (`Targets.guessed`): a program's
+  own code, a command the reader could not read, a name handed to `xargs`, a patch given inline,
+  and a target the words cannot name beside a mention of the file. The rule, in `register.ts`
+  (`sentToEditFirst`) and `rules.ts`:
+  - The first refusal says to make the save with Edit or Write on the file it changes, and what a
+    command that is no save should do. It carries no question and no id to ask one under.
+  - The mod's own picker for the command is refused until the mod has seen the main session send
+    an Edit or a Write to lasting memory after that refusal (`editTried` on the waiting entry).
+    Any lasting memory file counts, since the mod's guess at the file is unreliable for exactly
+    these commands, and the try counts whatever becomes of it, so a save is never left with no
+    way forward (L665). A refusal says "seen", never "sent": an Edit another guard refuses first
+    never reaches this mod.
+  - After a try, the same command sent again gets the question in the words it had before, and a
+    For good lets it run once. A For good that lapses unused says so and sends the session back
+    to Edit or Write.
+  - After a Not at all or a Just this session, the same command sent again is told what he
+    answered (`declined`), and is neither asked about again nor sent to Edit or Write.
+  - Refused with no question, as before: a shell write of `~/.claude/LESSONS.md`, and a lesson
+    entry, which goes to the lesson picker.
+  - Asked at once, as before: any other command that hides its target and mentions a `LESSONS.md`
+    (an Edit of one is itself asked about), a run, a removal, a patch file whose names the reader reads, a write beside a
+    script, and every save where `ASK_BEFORE_SAVING_EVERYWHERE` is set.
+  - While Dan is asleep the first refusal is the same and nothing is noted for his morning, since
+    nothing waits on him. A subagent's command is refused as before, in words that promise no
+    question.
 
 **Asked in Claude Code's own dialog, in plain words, and never for a subagent** (#777, Dan,
 2026-10-05: "I thought standing rule questions were going to be claude pickers, not the mod
@@ -9303,7 +9376,28 @@ needed an interactive check first); Dan chose to stay with the dialog.
 What picker manners does:
 
 - One question per call (CLAUDE.md) is enforced: a call with more, or with none, is refused, by
-  name, to Claude, with no exception (#5123). A call under the morning's source
+  name, to Claude, with no exception (#5123). Since #5960 the refusal of a call with several also
+  judges every question's reason by its own words (`eachFault` in `hooks/pickers.ts`) and names each
+  one that fails, with its fault, saying the others passed. Before that only the first question was
+  ever read, and a call of several never reached the reason check at all. An interview that is
+  running and a call under the morning's source get the plain refusal, as before.
+- A reason has to be true of its question (`untrueReason` in `mod-kit/hooks/needsdan.ts`; README,
+  "Every other question has to say why it needs him"). Since #5960, after a count of the questions
+  asked in 14 days, "he asked" needs a quote that is about the choice (two shared words that are not
+  common ones, the first sentence of the "Needs you:" line and double quoted spans left out), and one quote serves one
+  question, save words that ask to choose each one, which are never used up. The record of which
+  question a quote served is written by the hook only after Dan chose an answer under a reason that
+  passed, into the mod's own `$.state` under `quoted`, beside `said`: one session, never on disk. A
+  question he typed at, dismissed or left unanswered writes nothing, so asking it again, reworded or
+  not, is never refused for it. A later session starts with neither list, so a quote from an earlier
+  session fails the older rule (words he typed in this session) and is refused until he says it
+  again. Where the record cannot be written he is told once in a dim line and the question is asked:
+  the side that asks him. A second rule, refusing "cannot be undone" where the question says nothing
+  is sent or that it can be put back, was built and taken out before the merge. It refused none of the
+  41 real questions of that kind, and it told a real act from a harmless one by a list of words, which
+  missed "empty", "prune" and a deletion named in quotes. A real act let through unasked cannot be put
+  back, and a harmless question asked costs him one click (L648).
+- A call under the morning's source
   (`scope-modes-morning:<id>`) needs no reason of its own, since scope modes checked each row's, and is
   asked only where it is, to the letter, the one that mod keeps in its own state: any other is refused
   saying its rows are still owed and how to be handed the right one.
@@ -9772,7 +9866,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   saying `refusedBeneath`.
 - **Off the edit's path.** Whether the file was there is asked before the call runs; everything else
   runs once the call has returned, so observing costs a session nothing. Every read for one file
-  runs under one deadline of 7 seconds, under 75% of a hook's 10 (L743), so the week also measures
+  runs under one deadline of 7 seconds, under 75% of a hook's 10 (L743), except the growth read,
+  which since #4595 has its own 45 second limit and which an edit waits on for 7 seconds at most,
+  so the week also measures
   whether the hold could have answered in time (`ms` on each record, and `not read within 7
   seconds` when it could not).
 - **The facts.** Issues naming the file (decision 4), matched every way `issuesNaming` reads: full
@@ -9792,8 +9888,54 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   mod-kit's `askAnyAccount` (decision 12), and kept in the mod's store per repository for an hour, a
   failed read for ten minutes; the session's own repository is read at session start, so its first
   edit rarely waits. A list at the 1,000 limit is TRUNCATED and one that could not be read UNREAD,
-  each with its reason, and the growth bar still applies. The growth ranking is kept in memory
-  under its repository, origin head sha, day and rule version (L573).
+  each with its reason, and the growth bar still applies. One growth reading is kept in memory
+  for each repository, carrying the head, day and rule version that `readingUse` checks (L573,
+  #4595); a newer head's reading replaces it.
+- **The growth read runs to its end** (#4595). The read of growth (`git log --numstat -M` over 90
+  days, the tracked files, the candidates' sizes) has a limit of its own, 45 seconds
+  (`GROWTH_READ_MS`), and no longer the 7 second deadline of the edit that started it. On
+  2026-12-27 and 28 that log took 8.8 to 9.1 seconds in this repository at a load of about 20, so
+  it was stopped at every first edit and never kept: 2,800 of 2,800 judged changes here had growth
+  unread. An edit still waits its own 7 seconds at most. The read goes on once the edit's hook has
+  returned, one read at a time for each repository, and the reading it finishes is kept in memory
+  for that repository. Measured on Claude Code 2.1.358 with a headless probe: a process started in
+  a `tool.call` hook and in a `tool.check` hook ran 14 and 40 seconds past the hook's return and
+  its result reached the mod, and one given a limit was stopped at it.
+  Which edits a kept reading judges (`readingUse` in rules.ts): its own head, on its own day and
+  rule version, at once and with no wait; another head of the same default branch, or the same
+  head on a later day, only while the read for the current head runs and has not finished inside
+  the edit's deadline, and for a day at most; another repository, another default branch or
+  another rule version, never. A reading standing in for another head can hold a file, but never
+  settles a quiet one: the edit is not claimed, its record carries `growthHead`, and the file is
+  judged again at its next edit. Where the read for the new head has failed, that record says why
+  in `growthReadFailed`. A stand in made at another head lends only its growth
+  list, since its list of tracked files is that older head's: a command reaching a whole folder is
+  held as one whose files cannot be listed, as it was before, so a file added since is not passed
+  over, and an edit's issues are matched without that list, as they were before, so a file removed
+  since cannot hide one. A stand in for the same head on a later day keeps its list, which is
+  current. The ranking is the 10 fastest growing large files over 90 days,
+  which one more commit seldom changes, and without the stand in every move of origin's head would
+  leave edits unjudged again for as long as the read takes. The edit waits its 7 seconds for the
+  newer read first so that no hold made before this change is lost.
+  A call waits for one repository's growth read once, however many files it judges (`growthWaits`,
+  kept by the call's id and the repository, and dropped when the call has been judged). Each file
+  a command names, and each file under a folder it reaches, is judged under a deadline of its own,
+  so a command waited 7 seconds for the listing and 7 more for each file while one read was still
+  running. The first file's wait is now the call's: a file judged after it has run out is judged
+  at once, by a stand in where there is one and otherwise as UNREAD (`not read within 7 seconds`),
+  never as no growth. That file is not claimed, so its next edit is judged by the read once it has
+  finished. What this gives up: a read that ends between two files of one command no longer holds
+  the later file in that command, only at the next call that edits it.
+  A read that fails, or is stopped at its limit, is UNREAD with its reason, never no growth: the
+  edit waiting on it says why, and so does each later edit that has no reading (`not read within 7
+  seconds, and the read before it failed (...)`). An edit that joined a read which then failed
+  starts one more, once, inside its own deadline, as it did before.
+  The limit sits under the 60 seconds Claude Code waits for a hook's process when a headless turn
+  ends (measured: with a child still running, the next turn and the session's exit each came 60
+  seconds after the turn's result, against 1 second with none, and no child was left once the
+  session had exited). So a headless session can end up to 45 seconds later where a read is still
+  running, and no git process outlives the session. Whether a session with a person at it waits the
+  same way between turns is not measured.
 - **The record.** `~/.claude-area-check/log.jsonl`, this Mac only, appended a line at a time so two
   sessions cannot lose each other's lines: `loaded` per session start (a week with none is the mod
   not loading, never no firings, L90), `judged` per file (decision, why, the issues shown and left
@@ -10570,11 +10712,15 @@ milestone.
   claim: the offer is closed as `declined`, a state of its own and never a pick, so no later
   phase can read it as permission to build.
 - **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`,
-  `explained`) is never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`,
-  `publish-refused`, `unanswered`) is renamed
+  `explained`) is never rotated: the review, `partsNow` in `hooks/pairings.ts` and the late
+  answers in `hooks/offer.ts` and `hooks/owed.ts` read it whole. `events.jsonl` (`loaded`,
+  `refused`, `picker-refused`, `publish-refused`, `unanswered`) is renamed
   whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
   nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
-  line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
+  line that cannot be written still leaves its error on record, and is renamed the same way into
+  `rotated/<time>-<session>.errors.jsonl` (#5606: it had reached 26 MB). It goes first, so the
+  error of a failed rotation of the events file lands in the errors file its line names. No age
+  is set at which a rotated errors file is dropped. Every line carries `v`, `kind`,
   `at`, `session` and `headless`, which is null where no session start has said, a different
   fact from false. `CLAUDE_BIGGER_IS_BETTER_DIR` moves all three; a value that is not an absolute
   path is refused, never resolved against the engine's folder and never replaced by the real
@@ -11417,7 +11563,15 @@ due, and records only his own choice.
   handing back the exact input; an id that names no open question is refused with each question
   that waits in this repository and its call. Only a label Dan chose in the dialog is recorded:
   words he typed, an empty answer and a dialog that closed by itself record nothing, and the
-  question is still owed. His answer is written on the store's version and read back, then
+  question is still owed. The one exception is his standing answer (#5671 for a question on a
+  result, #5958 for the on return question of a job that was built): the recommend tool, and the
+  batch tool for each of its rows, records the answer recommended as the standing answer's, with
+  no dialog, where every condition of README "Standing answers" holds. A question he was asked
+  and left unanswered is not settled that way: one asked by itself holds `lastAsked`, and one
+  asked in a batch holds `askedInBatch` in the store, so a later session, which has none of the
+  batch state, still asks it. The exceptions are a batch whose hook was cut before it wrote that
+  record (#6010) and a write of it that failed, which is said as a failure: either leaves no
+  `askedInBatch`, so a later session can settle its rows. His answer is written on the store's version and read back, then
   logged as `owed-answered` with `chose` one of `patch`, `deeper`, `keep`, `bigger` or
   `look-again`, and since #4403 `asked` where nothing was built. "Start the deeper fix" and
   "Build the bigger version too" (until #4403 "Build the deeper fix" and "Build the bigger one
@@ -11738,8 +11892,8 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
 - **The review is a script that prints tallies and writes no file.** It is run by hand, or by a
   session Dan asks: `node --experimental-strip-types --no-warnings
   ~/.claude/hooks/lib/bigger-is-better-review.mjs`, with `--since YYYY-MM-DD` to count from a day
-  on, days being US Eastern ones. It reads the three record files, every rotated events file
-  included, and hands them to `tally` and `reviewLines` in `hooks/review.ts`, a pure module the
+  on, days being US Eastern ones. It reads the three record files, every rotated events
+  and errors file included, and hands them to `tally` and `reviewLines` in `hooks/review.ts`, a pure module the
   mod's tests and the pairing tool count with too, so the script and the mod cannot count two
   ways. It exits 1 when a record file or the pairings file could not be read, and 2 when it
   could not start. Nothing it prints holds a path, a branch, a repository, a session or words a
@@ -12871,7 +13025,9 @@ whose frames and fixture disagree.
   session's recommendation on it. `mcp__bigger-is-better__recommend`, for the main session only,
   takes `question`, `why`, `reply` and `recommend` in that order, keeps the answer recommended
   with its one line of why at the question's next wording number, and hands back the input that
-  asks him. It loads on demand, so every sentence naming it says to load it with ToolSearch.
+  asks him. Where his standing answer takes the answer recommended (#5671, #5958), it records
+  that answer, says so and hands back no input, and nothing is asked. It loads on demand, so
+  every sentence naming it says to load it with ToolSearch.
   The hook on AskUserQuestion refuses a question with no recommendation, and one whose newest
   typed entry has no reply, naming the tool, the answers and the question as it stands. The
   tool refuses a `why` or a `reply` the dialog would cut, saying how many characters its row
@@ -15127,7 +15283,16 @@ bigger version of the fix, and that archived records stay readable for one year.
   out at a time, by a lease on `sweep:settled` that lapses after 30 minutes, or at once where
   the session holding it is not in a list of open sessions that can be believed. The lease is
   given up by a versioned write, only where the record is still that run's to write, so a lease
-  another session took after a run overran is left as that session wrote it. The words Dan typed
+  another session took after a run overran is left as that session wrote it. The sessions seen
+  closed and the folders seen gone, kept in the same record, are saved as soon as the records are
+  judged, before any is moved (#5716), by the same versioned write under the same check of whose
+  turn it is. Until then they were saved only as the lease was given up, so a run on 2026-12-23
+  that took 32 minutes lost its turn at 30 and its list with it. A save the store refuses for
+  size is tried again after each set of records that leaves, and until it lands the sets leave
+  one at a time, whether the run held its lease from the start or got one once there was room.
+  Where another run has saved its own list by then, that list stays. A run that ends with its
+  lists never saved says why in its `swept` line (`listsNotSaved`: `store-full`, `turn-taken` or
+  `failed`). The words Dan typed
   at a question are left out of its archive line, and `archive.jsonl` is pruned once a day of
   lines over `ARCHIVE_KEEP_DAYS` (365) old and of any typed words an older line holds. The line
   of a pass that ended is never pruned (Dan, 2026-12-21: "Keep them for good").
@@ -15170,7 +15335,8 @@ bigger version of the fix, and that archived records stay readable for one year.
 - **Said to Dan.** A session is told once when the store is past 80% of its limit after a
   clearing out (`STORE_WARN_SHARE`), in place of the 3 MiB line. Each clearing out writes a
   `swept` line with its mode, what it moved by kind, what it could not read, the characters and
-  keys left and how long it took; the review prints the newest whole one as how full the store
+  keys left and how long it took, and a `sweep-began` line as it starts, with the same `began`
+  time, so one that never ended is on record (#5716); the review prints the newest whole one as how full the store
   is. The weekly Slack line is unchanged.
 - **The baseline.** A branch whose pass ended and was archived must get no fresh pass when a Mac
   is seeded again, so the seeder searches `archive.jsonl` for ended passes where a branch holds

@@ -3,7 +3,7 @@ import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
 import { interviewRunning } from './mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, owedLeftOff, ownRepoIssues, PREFILLED, prefilled, refusal,startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
+import { asksQuiet, asksToBeInterviewed, eachFault, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, owedLeftOff, ownRepoIssues, PREFILLED, prefilled, quoteServed, refusal, servedFrom, startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid, withServed } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -35,6 +35,7 @@ import { morningId, sameCall } from './mod-kit/morningpicker.ts'
 const quietRef = { plugin: 'picker-manners', key: 'quiet' } as const
 
 const saidRef = { plugin: 'picker-manners', key: 'said' } as const
+const quotedRef = { plugin: 'picker-manners', key: 'quoted' } as const
 const interviewRef = { plugin: 'picker-manners', key: 'interview' } as const
 const interviewAtRef = { plugin: 'picker-manners', key: 'interviewAt' } as const
 const INTERVIEW_OVER = 'The interview he asked for is taken as over, after three hours without an answer from him. If it is not finished, load its skill again; if this question is still refused then, ask him in one line to type its command again.'
@@ -76,6 +77,21 @@ const keepSaid = async ($: EngineInterface, text: string): Promise<void> => {
     if (toldNotKept) return
     toldNotKept = true
     $.ui.log(`Picker manners could not keep what you typed (${errorText(err, 'picker-manners')}), so a question that quotes you may be refused in this session.`)
+  }
+}
+
+let toldNotServed = false
+const keepServed = async ($: EngineInterface, judged: readonly unknown[], asked: readonly unknown[], metadata: unknown, r: unknown): Promise<void> => {
+  const more = quoteServed(judged, metadata, (r as { result?: unknown }).result, asked)
+  if (more.length === 0) return
+  try {
+    const served = servedFrom((await $.state.get(quotedRef)).value)
+    const now = withServed(served, more)
+    if (now !== served) await $.state.set(quotedRef, now)
+  } catch (err) {
+    if (toldNotServed) return
+    toldNotServed = true
+    $.ui.log(`Picker manners could not keep which question your words were quoted for (${errorText(err, 'picker-manners')}), so the same words may get a second question asked in this session.`)
   }
 }
 
@@ -233,6 +249,13 @@ const ownDialog = async ($: EngineInterface, call: Record<string, unknown>): Pro
   return false
 }
 
+const withEachReason = async ($: EngineInterface, call: Record<string, unknown>, why: string): Promise<string> => {
+  const metadata = call.metadata as { source?: unknown } | undefined
+  if (morningId(metadata?.source) !== undefined || (await interviewNow($)) === 'running' || (await ownDialog($, call))) return why
+  const faults = eachFault((call.questions as readonly unknown[] | undefined) ?? [], metadata, (await $.state.get(saidRef)).value ?? [], servedFrom((await $.state.get(quotedRef)).value))
+  return faults === undefined ? why : `${why} ${faults}`
+}
+
 const morningFault = async ($: EngineInterface, call: Record<string, unknown>): Promise<string | undefined> => {
   try {
     return sameCall((await $.state.get({ plugin: 'scope-modes', key: 'morningPicker' } as never)).value, call) ? undefined : MORNING_CHANGED
@@ -268,7 +291,7 @@ export const register: Register = on => {
       quiet: (await $.state.get(quietRef)).value ?? false,
       source: (e.metadata as { source?: string } | undefined)?.source,
     })
-    if (why) return { deny: why }
+    if (why) return { deny: (e.questions ?? []).length > 1 ? await withEachReason($, e as unknown as Record<string, unknown>, why) : why }
     if (prefilled((e as { answers?: unknown }).answers)) return { deny: PREFILLED }
     if (morningId((e.metadata as { source?: unknown } | undefined)?.source) !== undefined) {
       const fault = await morningFault($, e as unknown as Record<string, unknown>)
@@ -321,7 +344,7 @@ export const register: Register = on => {
       }
     }
     const interview = await interviewNow($)
-    const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [])
+    const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [], servedFrom((await $.state.get(quotedRef)).value))
     if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
       if (interview !== 'over') return { deny: unstated }
       await setInterview($, false)
@@ -329,6 +352,7 @@ export const register: Register = on => {
     }
     const r = await next(sent)
     if (interview === 'running' && !r.deny && heAnswered(r)) await interviewHeard($)
+    if (interview !== 'running' && unstated === undefined && !r.deny) await keepServed($, e.questions ?? [], sent.questions ?? [], e.metadata, r)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).

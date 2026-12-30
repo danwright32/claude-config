@@ -42,7 +42,7 @@ export const PAIRING_TOOL = 'mcp__bigger-is-better__pairing'
  * One record file as it was found: what it holds in the order written, each piece as text or as
  * lines already read from it, or why there is none.
  */
-export type Source = { state: 'read'; texts: Iterable<string | Lines> } | { state: 'missing' } | { state: 'unreadable'; why: string }
+export type Source = { state: 'read'; texts: Iterable<string | Lines>; hasMovedAside?: boolean } | { state: 'missing' } | { state: 'unreadable'; why: string }
 export type Records = { decisions: Source; events: Source; errors: Source }
 
 /** What followed a hold of a subject, in the session it was held in. */
@@ -65,7 +65,7 @@ export type PairTally = {
   noResult: number
 }
 export type Tallies = {
-  standing: { count: number; bigger: number; met: number; short: number; results: number }
+  standing: { count: number; bigger: number; met: number; short: number; results: number; afterSleep: number }
   since: number | undefined
   now: number
   files: Record<keyof Records, { state: Source['state']; why?: string; lines: number; unread: number }>
@@ -160,6 +160,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let loaded = 0
   let switchedOff = 0
   let standingResults = 0
+  let standingAfterSleep = 0
   const letThrough = { asleep: 0, seeding: 0, other: 0 }
   let crossed = 0
   let errors = 0
@@ -245,7 +246,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (id !== undefined) answered.add(id)
       const advised = text(l.recommended)
       if (l.by === 'standing') {
-        if (inWindow(t)) standingResults += 1
+        if (inWindow(t) && l.step !== undefined) standingResults += 1
+        else if (inWindow(t)) standingAfterSleep += 1
       } else if (advised !== undefined && inWindow(t)) {
         const followed = text(l.chose) === advised
         recommended.answered += 1
@@ -382,7 +384,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     if (inWindow(pick.t)) offeredAgain += 1
   }
 
-  const standing: Tallies['standing'] = { count: 0, bigger: 0, met: 0, short: 0, results: standingResults }
+  const standing: Tallies['standing'] = { count: 0, bigger: 0, met: 0, short: 0, results: standingResults, afterSleep: standingAfterSleep }
   const pairs = new Map<string, PairTally>()
   const pairOf = (k: KindOfWork, f: WhatItIsFor): PairTally => {
     const key = pairKey(k, f)
@@ -565,6 +567,7 @@ export const reviewLines = (t: Tallies): string[] => {
   if (t.standing.count > 0)
     out.push(`  Decided by his standing answer: ${t.standing.count}. Of ${many(t.standing.bigger, 'bigger one')}: ceiling met ${t.standing.met}, short ${t.standing.short}, no verdict yet ${t.standing.bigger - t.standing.met - t.standing.short}.`)
   if (t.standing.results > 0) out.push(`  Questions on a result decided by his standing answer: ${t.standing.results}.`)
+  if (t.standing.afterSleep > 0) out.push(`  Questions after a sleep, on whether to build the bigger version too, decided by his standing answer: ${t.standing.afterSleep}.`)
   out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}, ${many(t.offeredAgain, 'pick')} whose job was offered again.`)
 
   out.push('', 'Exemptions')
@@ -652,7 +655,8 @@ export const weeklyLine = (records: Records, now: number, last?: number): string
     parts.push(`the mod has recorded no session start in ${days} days. If a session was started here in that time, it is not loading: check it is installed with claude-sync status`)
   for (const name of FILES) if (t.files[name].state === 'unreadable') parts.push(`its ${name} file could not be read (${t.files[name].why ?? 'no reason given'}), so what rests on it is not counted`)
   if (t.switchedOff > 0) parts.push(`${many(t.switchedOff, 'session start')} with its refusal at the first change switched off (${OFF_ENV} was set)`)
-  if (t.errors > 0) parts.push(`${many(t.errors, 'error')} of its own, kept in ${DIR_SHOWN}/${ERRORS}`)
+  const movedAside = records.errors.state === 'read' && records.errors.hasMovedAside === true ? ` or, once that file was moved aside, in ${DIR_SHOWN}/rotated` : ''
+  if (t.errors > 0) parts.push(`${many(t.errors, 'error')} of its own, kept in ${DIR_SHOWN}/${ERRORS}${movedAside}`)
   if (t.neverJudged.calls > 0) parts.push(`${many(t.neverJudged.calls, 'call')} it watched and never judged`)
   if (t.owed.overdue > 0) parts.push(`${many(t.owed.overdue, 'question')} it owes you unanswered for over a day`)
   if (t.mergesNoResult > 0) parts.push(`${many(t.mergesNoResult, 'merge')} of a bigger pick with no result recorded`)

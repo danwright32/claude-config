@@ -183,7 +183,7 @@ test('R6: words Dan typed are cut on a whole character, so one of two code units
 test('a call whose source names no question is told how each waiting question is asked: by the input under it, or by a recommendation first where the line under it asks for one', KIT, async ($, on) => {
   const w = await seeded($, on)
   const unknown = { questions: [askedPicker(partsOf(BARE))], metadata: { source: 'bigger-is-better-owed:r9' } }
-  const OR_FIRST = 'Where the line under one asks for your recommendation first, give that, then ask with the input it hands back.'
+  const OR_FIRST = 'Where the line under one asks for your recommendation first, give that, then ask only where it hands an input back: where his standing answer took the question, it says so and hands back none.'
   const bare = await ask($, unknown)
   expect(bare.deny).toContain('This source names no question the bigger is better guard owes Dan. What waits here, each asked by calling AskUserQuestion with exactly the input on the line under it.')
   expect(bare.deny).toContain(`${OR_FIRST}\n1. `)

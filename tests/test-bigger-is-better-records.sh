@@ -21,7 +21,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=27
+EXPECTED=29
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -48,7 +48,7 @@ const append = (h, set, file, rest) => {
   return { dir: f.dir, r: run(appendArgv(f.dir, file), JSON.stringify(lineOf('offered', Date.UTC(2026, 11, 2, 15, 0, 0), 's1', false, rest)) + '\n') }
 }
 // The rotation with a bound a test can reach without writing megabytes; the last check runs the mod's own.
-const rotate = (dir, stamp, max) => run(['/bin/sh', '-c', ROTATE_SCRIPT, 'bigger-is-better', dir, stamp, String(max)])
+const rotate = (dir, stamp, max) => run(['/bin/sh', '-c', ROTATE_SCRIPT, 'bigger-is-better', dir, stamp, String(max), EVENTS])
 // A file that is not there reads as a marker, and a line that is no JSON stays in the list as one,
 // so the check reading it fails by its own name with evidence, where a throw would end the run and
 // lose every verdict.
@@ -185,7 +185,18 @@ const seeded = () => {
   const big = filled(5000)
   for (const f of [DECISIONS, ERRORS, EVENTS]) writeFileSync(`${d}/${f}`, big)
   const r = rotate(d, 'stamp', 100)
-  say('the decisions and errors files are never moved, however big', r.status === 0 && text(`${d}/${DECISIONS}`) === big && text(`${d}/${ERRORS}`) === big && tree(d) === 'decisions.jsonl,errors.jsonl,rotated,rotated/stamp.events.jsonl', `status=${r.status} tree=${tree(d)}`)
+  say('a rotation of the events file moves neither the decisions file nor the errors file, however big', r.status === 0 && text(`${d}/${DECISIONS}`) === big && text(`${d}/${ERRORS}`) === big && tree(d) === 'decisions.jsonl,errors.jsonl,rotated,rotated/stamp.events.jsonl', `status=${r.status} tree=${tree(d)}`)
+}
+{
+  n++
+  const d = seeded()
+  const body = filled(ROTATE_BYTES + 1)
+  for (const f of [DECISIONS, ERRORS, EVENTS]) writeFileSync(`${d}/${f}`, body)
+  const both = [EVENTS, ERRORS].map(f => run(rotateArgv(d, 'stamp', f)))
+  append(d.slice(0, -'/.claude-bigger-is-better'.length), undefined, ERRORS, { offer: 'after' })
+  const kept = lines(`${d}/${ERRORS}`)
+  const whole = [EVENTS, ERRORS].every(f => text(`${d}/rotated/stamp.${f}`) === body)
+  say('#5606: the errors file is moved aside whole beside the events file of the same start, the next error begins a new one, and the decisions file stays', both.every(r => r.status === 0) && whole && kept.length === 1 && kept[0].offer === 'after' && text(`${d}/${DECISIONS}`) === body && tree(d) === 'decisions.jsonl,errors.jsonl,rotated,rotated/stamp.errors.jsonl,rotated/stamp.events.jsonl', `status=${both.map(r => r.status)} err=${both.map(r => r.stderr)} whole=${whole} kept=${kept.length} tree=${tree(d)}`)
 }
 {
   n++
@@ -213,13 +224,16 @@ const seeded = () => {
 }
 {
   n++
-  const d = seeded()
-  writeFileSync(`${d}/${EVENTS}`, filled(ROTATE_BYTES))
-  const under = run(rotateArgv(d, 'first'))
-  const stayed = tree(d) === 'events.jsonl'
-  writeFileSync(`${d}/${EVENTS}`, filled(ROTATE_BYTES + 1))
-  const over = run(rotateArgv(d, 'second'))
-  say("the mod's own call rotates at 4 MiB: a file of exactly that is left, and one byte more is moved", ROTATE_BYTES === 4 * 1024 * 1024 && under.status === 0 && stayed && over.status === 0 && tree(d) === 'rotated,rotated/second.events.jsonl', `bound=${ROTATE_BYTES} under=${under.status} stayed=${stayed} over=${over.status} tree=${tree(d)}`)
+  const at = [EVENTS, ERRORS].map(f => {
+    const d = seeded()
+    writeFileSync(`${d}/${f}`, filled(ROTATE_BYTES))
+    const under = run(rotateArgv(d, 'first', f))
+    const stayed = tree(d) === f
+    writeFileSync(`${d}/${f}`, filled(ROTATE_BYTES + 1))
+    const over = run(rotateArgv(d, 'second', f))
+    return { ok: under.status === 0 && stayed && over.status === 0 && tree(d) === `rotated,rotated/second.${f}`, seen: `${f} under=${under.status} stayed=${stayed} over=${over.status} tree=${tree(d)}` }
+  })
+  say("the mod's own call rotates the events file and the errors file at 4 MiB: a file of exactly that is left, and one byte more is moved", ROTATE_BYTES === 4 * 1024 * 1024 && at.every(a => a.ok), `bound=${ROTATE_BYTES} ${at.map(a => a.seen).join(' ')}`)
 }
 {
   n++
@@ -484,6 +498,35 @@ const seeded = () => {
   say('the pruning of the archive file never drops the line of a pass that had ended, however old, still drops a line as old of a pass that had not ended and of an offer, and the search finds that ended pass afterwards',
     pruned.status === 0 && pruned.stdout.trim() === '2' && after.length === 2 && after[0] === endedOld && after[1] === recent && found.status === 0 && found.stdout === 'pass:0a1b2c\n',
     `pruned=${pruned.status}:${pruned.stdout.trim()}:${(pruned.stderr ?? '').trim().slice(0, 160)} lines=${after.length}:${after.map(l => l.slice(0, 90)).join(' | ')} found=${found.status}:${JSON.stringify(found.stdout)}`)
+}
+{
+  n++
+  const h = home()
+  const d = `${h}/.claude-bigger-is-better`
+  const none = run(R.offerLinesArgv(d, ['o1']))
+  const made = tree(h)
+  append(h, undefined, DECISIONS, { offer: 'o1', kindOfWork: 'bug fix' })
+  append(h, undefined, DECISIONS, { offer: 'o10' })
+  append(h, undefined, DECISIONS, { owed: 't1', question: 'the "offer":"o1" of last night' })
+  append(h, undefined, DECISIONS, { offer: 'o1', replaces: 'o0' })
+  append(h, undefined, DECISIONS, { offer: 'o2' })
+  append(h, undefined, DECISIONS, { offer: 'o3' })
+  const before = text(`${d}/${DECISIONS}`)
+  const found = run(R.offerLinesArgv(d, ['o1']))
+  const several = run(R.offerLinesArgv(d, ['o3', 'o9', 'o1']))
+  const three = linesIn(several.stdout).lines.map(l => l.offer).join(',')
+  const got = linesIn(found.stdout).lines.filter(l => l.offer === 'o1')
+  const other = run(R.offerLinesArgv(d, ['o9']))
+  const literal = run(R.offerLinesArgv(d, ['o.']))
+  if (isRoot) unmeasured("the search for an offer's lines", 'running as root, which no file mode refuses')
+  else {
+    chmodSync(`${d}/${DECISIONS}`, 0o000)
+    const refused = run(R.offerLinesArgv(d, ['o1']))
+    chmodSync(`${d}/${DECISIONS}`, 0o644)
+    say("the search for offers' lines hands back each line naming one of them and no other offer's, oldest first, for one offer or several in one call, nothing for a file not there or an offer never named, reads the id as plain text, changes nothing, and fails saying why on a file it cannot read",
+      none.status === 0 && none.stdout === '' && made === '' && found.status === 0 && got.length === 2 && got[0].kindOfWork === 'bug fix' && got[1].replaces === 'o0' && !found.stdout.includes('"o10"') && several.status === 0 && three === 'o1,o1,o3' && other.status === 0 && other.stdout === '' && literal.status === 0 && literal.stdout === '' && text(`${d}/${DECISIONS}`) === before && refused.status !== 0 && refused.stdout === '' && refused.stderr.trim() !== '',
+      `none=${none.status} "${none.stdout}" made=${made} several=${several.status}:${three} found=${found.status} got=${got.length} out=${found.stdout.slice(0, 300)} other=${other.status} "${other.stdout}" literal=${literal.status} "${literal.stdout.slice(0, 80)}" refused=${refused.status} "${(refused.stderr ?? '').trim().slice(0, 120)}"`)
+  }
 }
 console.log(`DONE\t${n}`)
 JS

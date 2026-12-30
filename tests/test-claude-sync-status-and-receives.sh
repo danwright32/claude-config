@@ -337,11 +337,15 @@ dbg "#1535 status with every cause present: $out_ml3"
 check "#1535 a held watcher is named as a cause" \
   "line_has \"\$out_ml3\" 'likely cause' 'held'"
 check "#1535 a shared repo failing its tests is named as a cause" \
-  "line_has \"\$out_ml3\" 'likely cause' 'failed its tests'"
+  "line_has \"\$out_ml3\" 'likely cause' 'failed its tests' 'failed results read: 3' && ! line_has \"\$out_ml3\" 'likely cause' 'in a row'"
 check "#1535 an installed watcher that is not running is named as a cause" \
   "line_has \"\$out_ml3\" 'likely cause' 'watcher is installed but not running'"
 check "#1535 and a cause that is no longer true is no longer named" \
   "! line_has \"\$out_ml3\" 'likely cause' 'neither launch agent is installed'"
+printf '%s 3\nunreadable\n' "$(( $(date +%s) - 7200 ))" > "$MLR/.ci-red-since"
+out_ml3u="$(env SYNC_NO_NOTIFY=1 $(mlenv) bash "$SCRIPT" status 2>&1 || true)"
+check "#5746 a stuck receive whose newest result cannot be read is a cause, and is not called failed tests in a row" \
+  "line_has \"\$out_ml3u\" 'likely cause' 'no shared commit has been applied here since' && ! line_has \"\$out_ml3u\" 'likely cause' 'in a row'"
 rm -f "$WORK/modlag-hold" "$MLR/.ci-red-since"
 # Once this Mac receives, the line goes away.
 env SYNC_NO_NOTIFY=1 $(mlenv) bash "$SCRIPT" pull >/dev/null 2>&1

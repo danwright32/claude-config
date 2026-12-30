@@ -127,11 +127,25 @@ gb__said_stopped() {
   GB_SAID="$GB_NAME stopped itself ${GB_WAITED}s after it started, while it was $GB_PHASE. It stops no later than ${GB_STOP}s into the ${GB_LIMIT}s Claude Code gives it, so that it answers in its own words: ended at that limit, it would say nothing of why."
 }
 
+gb__read_clocks() {
+  local asked_at tries=0
+  GB__NOW=""; GB__BEGAN=""
+  while [ "$tries" -lt 3 ]; do
+    asked_at="$SECONDS"
+    GB__NOW="$(date +%s 2>/dev/null)" || GB__NOW=""
+    GB__BEGAN="$SECONDS"
+    case "$GB__NOW" in ''|*[!0-9]*) GB__NOW=""; return 0 ;; esac
+    [ "$asked_at" = "$GB__BEGAN" ] && return 0
+    tries=$((tries + 1))
+  done
+  return 0
+}
+
 gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the function that refuses at the stop
   local run="$1" at_stop="$2" body="" timer="" rc now end
   GB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gate-budget.XXXXXXXX" 2>/dev/null)" || GB_DIR=""
-  now="$(date +%s 2>/dev/null)" || now=""
-  case "$now" in ''|*[!0-9]*) now="" ;; esac
+  gb__read_clocks
+  now="$GB__NOW"
   if [ -z "$GB_DIR" ] || [ ! -d "$GB_DIR" ] || [ -z "$now" ] || ! command -v perl >/dev/null 2>&1 \
     || ! declare -F og_start og_wait og_said og_restore >/dev/null 2>&1; then
     [ -n "$GB_DIR" ] && [ -d "$GB_DIR" ] && rm -rf "$GB_DIR"
@@ -173,7 +187,7 @@ gb_supervise() {   # $1 = the function that is the rest of the gate  $2 = the fu
   # ends itself. The run is signalled only while its process id still leads a process group, which
   # the run's shell does for as long as it lives, so a number that has since gone to some other
   # process is all but never one this reaches.
-  end=$(( now - SECONDS + GB_STOP ))
+  end=$(( now - GB__BEGAN + GB_STOP ))
   perl -e 'my ($end, $pid, $when, $run) = @ARGV;
     sub gate_gone { return 0 if getppid() == $pid;
       if (getpgrp($run) == $run) { kill("KILL", $run); kill("-HUP", $run); kill("-CONT", $run) }
