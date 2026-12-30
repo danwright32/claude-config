@@ -90,7 +90,11 @@ printf '{"pid":' > "$PROCS/$alive.json"
 eq "a running process whose record cannot be read, which may be this session's" "" "$(ended silent)"
 case "$(claim silent)" in "unknown	it has been silent for 20 minutes, and the record of the running process $alive names no session this reader can tell: /"*"/conf/sessions/$alive.json is not JSON ("*")") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: its claim is not unknown naming that record's file and what is wrong with it: $(claim silent)" ;; esac
 chmod 000 "$PROCS/$alive.json"
-case "$(claim silent)" in *"/conf/sessions/$alive.json could not be opened (Permission denied)") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: a record that may not be opened is not said as that, apart from one that is not JSON: $(claim silent)" ;; esac
+if [ -r "$PROCS/$alive.json" ]; then
+  echo "SUITE-PART-UNMEASURED a record that may not be opened, because this user can read a file with no permissions (running as root?)"
+else
+  case "$(claim silent)" in *"/conf/sessions/$alive.json could not be opened (Permission denied)") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: a record that may not be opened is not said as that, apart from one that is not JSON: $(claim silent)" ;; esac
+fi
 chmod 600 "$PROCS/$alive.json"
 printf '{"pid":%s,"sessionId":"not an id"}' "$alive" > "$PROCS/$alive.json"
 case "$(claim silent)" in *"/conf/sessions/$alive.json holds no session id this reader accepts") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: a record with no session id is not said as that: $(claim silent)" ;; esac
