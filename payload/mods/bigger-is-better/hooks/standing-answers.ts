@@ -64,97 +64,114 @@ export const COST_KIND = 'recurringCostKind'
 
 const COST_KIND_SAID = `what kind of cost that is, one of: ${COST_KINDS.join('; ')}`
 
-const MACHINE_WORK = 'runs?|checks?|readings?|reads?|jobs?|tests?|suites?|hooks?|scans?|sweeps?|crons?|quer(?:y|ies)|builds?|agents?'
-const ONE_OF_MACHINE_WORK = 'run|check|reading|read|job|test|suite|hook|scan|sweep|cron|query|build|agent'
-const BETWEEN = "(?:(?!(?:for|the|of|on|to|in|with|and|or|at|by|from|that|which|when|whose|per|as|is|are)\\b)[\\w'-]+\\s+){0,3}?"
-const NOT_DONE_TO = '(?!\\s+(?:the|this|that|these|those|it|them|what|whether|how)\\b)'
+const END = "(?![\\w'-])"
+const UNIT = `(?:ms|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|s|h)${END}`
+const DIGITS = '\\d[\\d,.]*(?:\\s+(?:to|or)\\s+\\d[\\d,.]*)?'
+const COUNT_WORD = `(?:a few|a couple of|a little|half an?|a second|a third|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|few|several|some)${END}`
+const ABOUT = '(?:(?:about|roughly|around|up to|at most|at least|well under|just under|under|over|less than|nearly|only|usually)\\s+)?'
+const MORE = '(?:(?:more|extra|additional|another)\\s+)?'
+const TIME = `${ABOUT}(?:${DIGITS}\\s*|${COUNT_WORD}\\s+)?${MORE}${UNIT}(?:\\s+or two${END})?(?:\\s+(?:more|extra|longer|added)${END})?`
+const PERIOD = `(?:day|night|hour|minute|week|weekday|morning|evening|month|release)${END}`
 
-const AMOUNT_OF_TIME =
-  /\d\s?(?:ms|s|secs?|mins?|h|hrs?|second)\b|\b(?:milliseconds?|seconds|minutes?|mins?|hours?)\b|\bsecond(?=$|[,;.)]|\s+(?:or|per|each|every|more|longer|of|on|an?|at)\b)/i
+const WORK = `(?:test files?|test cases?|runs?|checks?|readings?|reads?|jobs?|tests?|suites?|hooks?|scans?|sweeps?|crons?|quer(?:y|ies)|builds?|gates?|ci)${END}`
+const OCCASION = `(?:pull requests?|tool calls?|hand backs?|session starts?|deploys?|push(?:es)?|merges?|commits?|prs?|prompts?|offers?|sessions?|turns?)${END}`
 
-const BY_A_MACHINE = new RegExp(
-  `\\b(?:(?:${MACHINE_WORK})\\b${NOT_DONE_TO}|(?:ci|mac|machine|processor|cpu|launchd|model|lint(?:ing)?|compil(?:e|ing)|rebuil[dt]s?|push(?:es)?|merges?|pull requests?|prs?|deploys?|commits?|prompts?|tool calls?|hand backs?|sessions?)\\b)`,
-  'i',
-)
+const JOINS_WORDS =
+  'a|an|the|this|that|these|those|it|its|their|each|every|per|for|to|of|on|in|at|by|as|with|from|into|onto|over|under|past|beyond|against|through|via|about|and|or|plus|but|not|no|is|are|was|be|who|whoever|whose|which|when|whenever|where|while|until|once|if|then|than|after|before|since|because|so'
+const MONEY_WORDS = 'free|paid|unpaid|prepaid|billed|billable|metered|priced|purchased|bought|rented|leased|licensed|charged|chargeable|costly|expensive|premium|usage'
+const PLAN_WORDS = 'plans?|tiers?|pro|enterprise|business|scale|upgraded|dedicated|private|hosted|managed|cloud|larger|bigger|faster|higher|gpu|spot|reserved|on-demand'
+const PERSON_WORDS =
+  'manual|manually|human|persons?|people|staff|team|qa|support|someone|somebody|anyone|dan|engineers?|operators?|managers?|teammates?|reviewers?|developers?|designers?|analysts?|clients?|customers?|owners?|admins?|authors?|maintainers?|interns?|contractors?|vendors?|on-call|oncall|your|our|my|his|her'
 
-const TIME_OF = /(?:\d\s?(?:ms|s|secs?|mins?|h|hrs?)|\b(?:milliseconds?|seconds?|minutes?|mins?|hours?))\s+(?:(?:more|extra|added)\s+)?of\s+((?:(?!(?:per|on|in|for|each|every|at)\b)[\w'-]+\s*){1,5})/gi
+const NAME_WORD = `(?!(?:${JOINS_WORDS}|${MONEY_WORDS}|${PLAN_WORDS}|${PERSON_WORDS})${END})(?![\\w./-]*'s${END})[a-z][\\w./-]*${END}`
+const NAMED = `(?:${NAME_WORD}\\s+){0,2}${WORK}`
+const ON_AN_OCCASION = `(?:${NAME_WORD}\\s+){0,2}${OCCASION}`
+const OF_A_MACHINE = '(?:check|ci|test|build|push|machine|processor|cpu|run|suite|job|browser|database)'
+const MACHINE_TIME = `(?:${NAME_WORD}\\s+){0,2}${OF_A_MACHINE}\\s+time${END}`
 
-const TIME_TO_DO = /(?:\d\s?(?:ms|s|secs?|mins?|h|hrs?)|\b(?:milliseconds?|seconds?|minutes?|mins?|hours?))\s+(?:(?:more|extra)\s+)?to\s+(?!(?:run|build|test|check|scan|deploy|lint|compile|finish|start|each|every)\b)\w/i
+const PLAN_KEPT = `(?:on|within|inside|under)\\s+(?:the|an?|our|this|that)\\s+(?:(?:same|existing|current)\\s+)?plan\\s+(?:(?:that|which)\\s+)?(?:(?:we|it|they|(?:these|the|those|this)\\s+(?:checks|sessions|runs|jobs|tests|readings|reviews|suites|work))\\s+)?(?:(?:is|are)\\s+)?already\\s+(?:paid for|pay for|pays for|uses?|used|in use)${END}`
 
-const TIME_OF_A_MACHINE = /\b(?:checks?|ci|tests?|build|push|machine|processor|cpu|run|suite|job|database|browser) time\b/i
+type Piece = { reads: RegExp; namesMachineWork: boolean }
 
-const COUNT_OF_MACHINE_WORK = new RegExp(
-  `\\b(?:(?:an?|one|another)\\s+${BETWEEN}(?:${ONE_OF_MACHINE_WORK})|(?:\\d[\\d,.]*|two|three|four|five|six|seven|eight|nine|ten|twelve|dozen|few|several|some|more|fewer|extra|additional|nightly|daily|hourly|weekly|scheduled)\\s+${BETWEEN}(?:${MACHINE_WORK}))\\b${NOT_DONE_TO}`,
-  'i',
-)
+const piece = (source: string, namesMachineWork: boolean): Piece => ({ reads: new RegExp(`\\s*(?:${source})`, 'iy'), namesMachineWork })
 
-const ofAMachine = (text: string): boolean => TIME_OF_A_MACHINE.test(text) || BY_A_MACHINE.test(text)
-
-const saysMachineTime = (cost: string): boolean =>
-  (TIME_OF_A_MACHINE.test(cost) || COUNT_OF_MACHINE_WORK.test(cost) || (AMOUNT_OF_TIME.test(cost) && BY_A_MACHINE.test(cost))) && [...cost.matchAll(TIME_OF)].every(time => ofAMachine(time[0])) && !TIME_TO_DO.test(cost)
-
-const CLAUSES = /[,;()]/
-const PARTS = /[,;()]|\s+(?:and|plus|with|but)\s+/i
-const ONLY_QUALIFIES = /^(?:where|when|until|on|in|for|per|each|every|like|usually|estimated|measured|under|inside|within|as|while|once|if|at|over|of)\b/i
-const NAMES_A_THING = /^(?:an?|one|another|the|some|more|two|three|its|their)\b/i
-
-const onlyMachineTime = (read: string): boolean =>
-  read.split(PARTS).every(said => {
-    const part = said.trim()
-    if (ONLY_QUALIFIES.test(part) || AMOUNT_OF_TIME.test(part) || TIME_OF_A_MACHINE.test(part) || COUNT_OF_MACHINE_WORK.test(part)) return true
-    return part.split(/\s+/).length <= 2 && !NAMES_A_THING.test(part)
-  })
-
-const NO_CHARGE =
-  /\b(?:(?:at )?no|without(?: any)?|zero|free of)\s+(?:(?:new|extra|added|more|further|additional)\s+)?(?:paid \w+|bills?|billing|charges?|fees?|costs?|money|spend(?:ing)?|pric(?:e|ing)|subscriptions?)(?:\s+(?:by|per|for)\s+use)?\b|\b(?:nothing|not|never)\s+(?:(?:is|are)\s+)?(?:billed|charged|metered)\b/gi
-
-const without = (text: string, said: RegExp): string => text.replace(said, ' ')
-
-const FREE = /\bfree\b/i
-
-const LIMITS_A_NO_CHARGE =
-  /\b(?:this (?:year|month|week|quarter)|for now|right now|now|yet|so far|today|currently|at first|initially|for the first|first \d+|until|till|up to|unless|except|beyond|while|during|as long as|then|after|afterwards|later|to us|for us|if|once|when)\b/i
-
-const limitedNoCharge = (cost: string): boolean => cost.split(CLAUSES).some(clause => (FREE.test(clause) || without(clause, NO_CHARGE) !== clause) && LIMITS_A_NO_CHARGE.test(clause))
-
-const PLAN_KEPT =
-  /\b(?:(?:within|inside|under|on)\s+)?(?:the|a|our|its|this|that)\s+(?:(?:existing|current|same)\s+)?(?:plan|subscription)\b[^.;]{0,40}?\balready\s+(?:paid(?:\s+for)?|pa(?:y|ys)\s+for|uses?|used|in use|ha(?:ve|s)|covers?|includes?)\b|\b(?:within|inside|under|on)\s+(?:the|our|its|this)\s+(?:(?:existing|current|same)\s+)?plan\b/gi
-
-const NAMED_IN_THE_CODE =
-  /\b(?:the|per|each|every)\s+(?:(?!(?:paid|billed|billable|metered|hosted|licensed|purchased|rented|manual|manually|hand|on|of|for|to|in|at|a|an|the|and|or|per|by|from|with)\b)[\w-]+\s+){1,4}?(?:tests?|fixtures?|scan|page|table|guard|card|screen)\b/gi
-
-const NAMES_A_PRICE = [
-  /[$\u20ac\u00a3\u00a5\u00a2]|\d\s?c\b|\bat\s+[\d.,]+\s+[a-z]+\s+(?:each|apiece|an?|per)\b/i,
-  /\b(?:usd|eur|gbp|cad|aud|inr|jpy|dollars?|cents?|bucks?|euros?|pounds?|pence|penn(?:y|ies)|quid|yen|rupees?|francs?|pesos?|kron[ae]r?)\b/i,
-  /\b(?:month(?:ly)?|year(?:ly)?|annual(?:ly)?|annum|quarter(?:ly)?)\b/i,
-  /\b(?:costs?|bill(?:s|ed|ing|able)?|invoic(?:e[sd]?|ing)|subscri(?:be[sd]?|ptions?)|pric(?:e[sd]?|ing)|fees?|charg(?:e[sd]?|ing)|metered|overages?|purchas(?:e[sd]?|ing)|bu(?:y|ys|ying)|bought|licen[sc](?:e[sd]?|ing)|pay[- ]as[- ]you[- ]go|seats?|spend(?:s|ing)?|paid (?!for\b)\w+|pa(?:y|ys|ying))\b/i,
-  /\b(?:plans?|tiers?|upgrad\w+|downgrad\w+|quotas?|add[- ]ons?|trials?|rent(?:s|al|ed|ing)?|leas(?:e[sd]?|ing)|storage|bandwidth|egress|capacity|compute|hosted|hosting|providers?|vendors?|included|private repo(?:s|sitory|sitories)?)\b/i,
-  /\b(?:larger|bigger|higher|faster|wider|second|third|fourth|fifth|another|extra|additional|new|more)\s+(?:[\w-]+\s+)?(?:runners?|instances?|servers?|machines?|databases?|nodes?|workers?|box(?:es)?|cores?|gpus?|replicas?|clusters?|monitors?|domains?|accounts?)\b(?!\s+(?:runs?|jobs?|checks?|reads?|quer(?:y|ies)|time)\b)/i,
-  /\b(?:usage|(?:by|per) use|scal(?:es?|ing) with|grows? with|apis?|tokens?|credits?|free (?:for|until|till|up to|while|tier|trial)|at (?:the|its|an?) (?:\w+ )?rates?|warehouses?|snowflake|bigquery|redshift|lambda|invocations?|sms|lookups?|pulls|pull(?!\s+requests?\b))\b/i,
-  /\b(?:runner|actions|github|ci|hosted|billable|workflow|windows|macos|linux)[- ](?:min(?:ute)?s?|hours?)\b|\b(?:min(?:ute)?s?|hours?) of (?:actions|runners?|workflows?)\b/i,
+const STARTS_A_PART: readonly Piece[] = [
+  piece(`${TIME}(?:\\s+of\\s+(?:${MACHINE_TIME}|${NAMED}|cpu${END}|processor${END})|\\s+${MACHINE_TIME}|\\s+ci${END})`, true),
+  piece(`${ABOUT}(?:${DIGITS}|${COUNT_WORD})\\s+${MORE}${OF_A_MACHINE}\\s+${UNIT}`, true),
+  piece(TIME, false),
+  piece(`${ABOUT}(?:${DIGITS}|${COUNT_WORD})\\s+${MORE}${NAMED}`, true),
+  piece(`(?:a little|some)\\s+${MORE}${MACHINE_TIME}`, true),
+  piece(`(?:slightly|a little|somewhat)\\s+(?:longer|slower)\\s+${NAMED}`, true),
+  piece(`(?:the|that|this)\\s+${NAMED}\\s+takes\\s+${TIME}`, true),
+  piece(`(?:at\\s+)?no\\s+(?:(?:new|extra|added|more)\\s+)?(?:costs?|charges?|bills?|money|fees?|spending|paid service)${END}(?:\\s+by use${END})?|free of charge${END}|nothing\\s+(?:is\\s+)?billed${END}|none${END}`, false),
+  piece(PLAN_KEPT, false),
+  piece(`estimated${END}|measured${END}`, false),
 ]
 
-const NEEDS_A_PERSON = [
-  /\b(?:some(?:one|body)|any(?:one|body)|person|people|humans?|dan|you|your|he|she|his|her)\b/i,
-  /\b(?:engineers?|operators?|managers?|teammates?|reviewers?|developers?|maintainers?|owners?|admins?|staff|team|designers?|analysts?|clients?|customers?|on[- ]call)\b/i,
-  /\b[\w-]+'s time\b|\bops (?:time|team|staff)\b|\b(?:for|by) ops\b/i,
-  /\b(?:upkeep|maintenance|maintain(?:s|ed|ing)?|keep(?:ing)?|by hand|hand (?!backs?\b|offs?\b|overs?\b)\w+|manual(?:ly)?|renew\w*|rotat\w+|approv\w+|sign(?:s|ed|ing)? off|sign[- ]ins?|triag\w+|pastes?|must|ha(?:s|ve) to|needs? to|requires?|alerts?|paged?|pager)\b/i,
-  /(?<!\b(?:model|claude)\s)\bto (?:review|approve|watch|write|read|confirm|answer|update|fix|pick|flip|rerun|restart|say|raise|swap|copy)\b/i,
-  /\b(?:read|watch|review|answer|confirm|approve|fix|update|swap|cop(?:y|ie)|write|flip|pick|raise|rerun|restart)s?\s+(?:the|it|them|this|that|these|those|what|how|whether)\b|\blooks?\s+(?:at|over|through|into)\b/i,
-  /\b(?:watch|check|review|monitor|inspect|babysitt|look|answer|confirm|updat|fix|copy|past|swapp|writ|edit|rerunn|restart|refresh)ing\b|\breading\s+(?!(?:per|on|an?|each|every|of|for|in|at|by|and|or|with|from|through)\b)\w/i,
-  /\b(?:updated|refreshed|rewritten|edited|changed|swapped) (?:when|whenever|as|by|each|every)\b|\b(?:reviews?|audits?|calls?|meetings?) (?:of|with)\b/i,
+const QUALIFIES_A_PART: readonly Piece[] = [
+  piece(`(?:per|each|every|(?:on|for|in|at)\\s+(?:each|every))\\s+(?:${NAMED}|${ON_AN_OCCASION})|an?\\s+(?:${WORK}|${OCCASION})`, true),
+  piece(`on\\s+(?:the|this|a)\\s+public\\s+repo(?:sitory)?${END}`, false),
+  piece(`(?:per|each|every|an?)\\s+${PERIOD}|every\\s+\\d+\\s+(?:seconds|minutes|hours)${END}`, false),
+  piece(`(?:each|every)\\s+time\\s+(?:it\\s+runs${END}|(?:the|that|this|an?)\\s+(?:${NAME_WORD}\\s+){1,3}(?:runs|is run|is rebuilt)${END})`, true),
+  piece(`(?:added\\s+)?(?:to|in|inside|within|of|during)\\s+(?:the|an?|each|every|this|that)\\s+(?:(?:existing|same)\\s+)?${NAMED}|of\\s+(?:this|the)\\s+mac${END}`, true),
+  piece(`(?:on|for)\\s+(?:the|an?|this|that)\\s+(?:(?:existing|same)\\s+)?${NAMED}|on\\s+(?:this|the)\\s+mac${END}`, false),
+  piece(`of\\s+${TIME}`, false),
+  piece(`(?:until|while)\\s+(?:it|this|that)\\s+(?:is|stays)\\s+(?:switched\\s+)?(?:on|off|live|enabled)${END}`, false),
+  piece(`(?:over|under|above)\\s+\\d[\\d,.]*\\s*(?:kb|mb|gb|lines|files|bytes)${END}`, false),
+  piece(PLAN_KEPT, false),
+  piece(`(?:each|together|in all)${END}`, false),
 ]
 
-const machineTimeAlone = (cost: string): boolean => {
-  if (!saysMachineTime(cost) || limitedNoCharge(cost)) return false
-  const read = without(without(without(cost, NO_CHARGE), PLAN_KEPT), NAMED_IN_THE_CODE)
-  return onlyMachineTime(read) && ![...NAMES_A_PRICE, ...NEEDS_A_PERSON].some(said => said.test(read))
+const longest = (pieces: readonly Piece[], part: string, from: number): { to: number; namesMachineWork: boolean } | undefined => {
+  let best: { to: number; namesMachineWork: boolean } | undefined
+  for (const { reads, namesMachineWork } of pieces) {
+    reads.lastIndex = from
+    if (reads.exec(part) === null) continue
+    const to = reads.lastIndex
+    if (to > from && (best === undefined || to > best.to || (to === best.to && namesMachineWork))) best = { to, namesMachineWork }
+  }
+  return best
 }
+
+const readPart = (part: string): { unread: string; namesMachineWork: boolean } => {
+  let at = 0
+  let namesMachineWork = false
+  for (let pieces = STARTS_A_PART; ; pieces = QUALIFIES_A_PART) {
+    const read = longest(pieces, part, at)
+    if (read === undefined) break
+    at = read.to
+    namesMachineWork ||= read.namesMachineWork
+  }
+  return { unread: part.slice(at).trim(), namesMachineWork }
+}
+
+const PARTS_OF_A_COST = /,(?!\d{3}(?!\d))|[;()]| (?:and|plus|with|but) /i
+const MACHINE_TIME_LONGEST = 300
+
+export const notMachineTime = (cost: string): string[] => {
+  const said = cost.replace(/\s+/g, ' ').trim().replace(/\.$/, '')
+  if (said.length > MACHINE_TIME_LONGEST) return [`${shownAs(said)} (a cost of machine time is said in at most ${MACHINE_TIME_LONGEST} characters)`]
+  const parts = said
+    .split(PARTS_OF_A_COST)
+    .map(part => part.trim())
+    .filter(part => part !== '')
+    .map(readPart)
+  const unread = parts.filter(part => part.unread !== '').map(part => `"${part.unread}"`)
+  if (unread.length > 0) return unread
+  return parts.some(part => part.namesMachineWork) ? [] : [`"${said}" (it names no machine work)`]
+}
+
+const allOf = (said: readonly string[]): string => (said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`)
+
+const notMachineTimeSaid = (costPath: string, unread: readonly string[]): string =>
+  `"${costPath}" is labeled machine time and does not read as machine time alone, for these words of it: ${allOf(unread)}. ` +
+  'Either word it as the amount of time or the count of runs, checks or readings it is, such as "About 3 min of check time per gate run", ' +
+  'or say its true kind, "new spending" or "upkeep", which Dan is then asked about. Never leave a cost out, or word it as less than it is, to get past this'
 
 const costTaken = (cost: string, kind: CostKind | undefined): boolean => {
   const none = saysNone(cost, 'none')
   if (kind === undefined || kind === 'none') return none
-  return kind === 'machine time' && !none && machineTimeAlone(cost)
+  return kind === 'machine time' && !none && notMachineTime(cost).length === 0
 }
 
 const SHOWN_MOST = 60
@@ -183,6 +200,7 @@ export const readCostKinds = (input: Record<string, unknown>): { offer: Record<s
     else if (kind === undefined) problems.push(`it is missing "${path}" (beside the cost in "${costPath}", ${COST_KIND_SAID})`)
     else if (kind === 'none' && !saysNone(cost, 'none')) problems.push(`"${path}" is "none" and "${costPath}" names a cost: write that cost as "none" alone, or say ${COST_KIND_SAID}`)
     else if (kind !== 'none' && saysNone(cost, 'none')) problems.push(`"${path}" is "${kind}" and "${costPath}" says there is none: name the cost there, or say ${COST_KIND_SAID}`)
+    else if (kind === 'machine time' && notMachineTime(cost).length > 0) problems.push(notMachineTimeSaid(costPath, notMachineTime(cost)))
     else costKinds[name] = kind
   }
   return { offer, costKinds, problems }

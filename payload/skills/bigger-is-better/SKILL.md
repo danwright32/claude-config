@@ -251,11 +251,15 @@ A cost of more than one kind is the first of new spending, upkeep and machine ti
 cost of "none" needs no kind, and takes only none where one is said. The guard refuses an offer
 whose cost has no kind, a kind outside the list, or a kind and a cost that disagree. Word a cost of
 machine time as what it is and nothing else: an amount of time or a count of runs, checks or
-readings, with the machine work it belongs to (a run, a check, a test, CI, this Mac), such as
-"About 3 min of check time per gate run". A cost of that kind whose words do not say so is asked of
-Dan whatever its kind says, and so is one that also names a price, a paid service, a plan change,
-an alert, a person doing something, or a second thing after a comma or an "and". The kind is kept
-beside the offer, never in it, so he reads the cost in your words and no label.
+readings, with the machine work it belongs to (a run, a check, a test, CI) and how often (per run,
+per push, each night), such as "About 3 min of check time per gate run". The guard reads every part
+of that cost whole and refuses the offer when any word is left over: a price, a paid service, a
+bigger machine, a plan not said to be already paid for, a person doing something, or a second thing
+after a comma or an "and", however short. The refusal quotes the words it could not read. Then
+either word the cost as the time or the count it is, or say its true kind, new spending or upkeep,
+which Dan is then asked about. Never leave a cost out, or word it as less than it is, to get past
+the refusal. The kind is kept beside the offer, never in it, so he reads the cost in your words and
+no label.
 
 Two versions reach Dan as facts that compare them: Takes away (only when one takes something
 away), Deletes (only when one lists a file it deletes), Risk, Recurring cost and You get, and under

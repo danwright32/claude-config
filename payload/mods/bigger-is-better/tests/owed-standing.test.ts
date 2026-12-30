@@ -188,12 +188,19 @@ test('#6071: an answer settled after a sleep for the version that costs nothing 
 for (const [what, input, chose] of [
   ['the cost of its bigger version is new spending', costing('A few more minutes of checks billed by the minute', 'new spending'), 'bigger'],
   ['the cost of its bigger version is upkeep a person must do', costing('A list somebody must keep current', 'upkeep'), 'bigger'],
-  ['the cost of its bigger version is labeled machine time and names a price', costing('About 3 min of checks, about $2 a month', 'machine time'), 'bigger'],
   ['the cost of the version asked for, which stopping keeps, is new spending', costing('A few more minutes of checks billed by the minute', 'new spending', 'asked'), 'keep'],
 ] as const)
   test(`#6071: Dan is still asked where ${what}`, KIT_SCOPE_LIVE, async ($, on) => {
     const w = await back($, on, input)
     asksHim(w, await recommend($, 't1', chose), 'conditions')
+  })
+
+for (const cost of ['About 3 min of checks, about $2 a month', 'One more scheduled job to monitor', 'About 4 min of CI per push on the 8 core runner'])
+  test(`#6071: Dan is still asked where an offer already on record says machine time for a cost that does not read as machine time: ${cost}`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await back($, on, costing(cost, 'new spending'))
+    offeredAs(w, line => ({ ...line, costKinds: { asked: 'none', bigger: 'machine time' } }))
+    expect(w.decisions().find(l => l.kind === 'offered')).toMatchObject({ costKinds: { bigger: 'machine time' } })
+    asksHim(w, await recommend($, 't1', 'bigger'), 'conditions')
   })
 
 test('#6071: an offer whose offered line says no kind for a cost, as the lines written before the field was do, is still asked about', KIT_SCOPE_LIVE, async ($, on) => {

@@ -341,6 +341,8 @@ for (const [kind, cost] of [
   ['new spending', 'A few more minutes of checks billed by the minute'],
   ['new spending', 'One more scheduled job on the hosting plan'],
   ['upkeep', 'A list somebody must keep current'],
+  ['upkeep', 'One more scheduled job to monitor'],
+  ['new spending', 'About 4 min of CI per push on the 8 core runner'],
 ] as const)
   test(`#6071: Dan is still asked where the cost of the recommended version is ${kind}: ${cost}`, KIT, async ($, on) => {
     const w = await opened($, on)
@@ -369,14 +371,46 @@ for (const cost of [
   '20 euros a month',
   'No fee this year',
   'One more monitor on the dashboard service',
+  'One more scheduled job to babysit',
+  'Two minutes per failed build for the author',
+  'About 20 more runs a day against the budget',
+  'One more nightly job, extra RAM',
 ])
-  test(`#6071: Dan is still asked where a cost labeled machine time names a price, a paid service or work for a person, or says no machine time: ${cost}`, KIT, async ($, on) => {
+  test(`#6071: an offer whose cost is labeled machine time and does not read as machine time goes back to the session, nothing is stored and Dan is not asked: ${cost}`, KIT, async ($, on) => {
     const w = await opened($, on)
-    const r = await offer($, costing(cost, 'machine time'))
-    expect(r.deny).toBeUndefined()
-    expect(kept(w).state).toBe('pending')
-    expect(handed(r).metadata.source).toBe('bigger-is-better:o1')
+    const r = await tool($, OFFER_TOOL, { tool_use_id: 'o1', ...costing(cost, 'machine time') })
+    expect(r.deny).toContain('"bigger.recurringCost" is labeled machine time and does not read as machine time alone')
+    expect(r.deny).toContain('Nothing was stored')
+    expect(w.store['offer:o1']).toBeUndefined()
+    expect(w.events().filter(l => l.kind === 'refused')).toMatchObject([{ offer: 'o1', why: 'cost-kind' }])
+    expect(w.decisions()).toEqual([])
+    expect(w.asked).toEqual([])
   })
+
+for (const [cost, unread] of [
+  ['One more scheduled job to monitor', '"to monitor"'],
+  ['About 4 min of CI per push on the 8 core runner', '"on the 8 core runner"'],
+  ['One more nightly job, extra RAM', '"extra RAM"'],
+  ['About 40 more builds a week on the plan above ours', '"on the plan above ours"'],
+  ['One more check per release plus QA sign-off, and a pager rule', '"QA sign-off" and "a pager rule"'],
+  ['A dedicated test database', '"A dedicated test database"'],
+  ['Two hours a week', '"Two hours a week" (it names no machine work)'],
+] as const)
+  test(`#6071: the refusal of a cost labeled machine time says which of its words do not read as machine time and the two ways on, and never to leave the cost out: ${cost}`, KIT, async ($, on) => {
+    await opened($, on)
+    const r = await tool($, OFFER_TOOL, { tool_use_id: 'o1', ...costing(cost, 'machine time') })
+    expect(r.deny).toContain(`these words of it: ${unread}.`)
+    expect(r.deny).toContain('word it as the amount of time or the count of runs, checks or readings it is, such as "About 3 min of check time per gate run"')
+    expect(r.deny).toContain('say its true kind, "new spending" or "upkeep", which Dan is then asked about')
+    expect(r.deny).toContain('Never leave a cost out, or word it as less than it is, to get past this')
+  })
+
+test('#6071: a cost labeled machine time on the version asked for is read the same way as one on the bigger version', KIT, async ($, on) => {
+  const w = await opened($, on)
+  const r = await tool($, OFFER_TOOL, { tool_use_id: 'o1', ...costing('One more scheduled job to monitor', 'machine time', 'asked') })
+  expect(r.deny).toContain('"asked.recurringCost" is labeled machine time and does not read as machine time alone, for these words of it: "to monitor".')
+  expect(w.store['offer:o1']).toBeUndefined()
+})
 
 for (const cost of [
   'A few more model readings, on a plan already paid for',
@@ -499,8 +533,6 @@ test('#6071: a cost labeled machine time is taken where its words say an amount 
       'One more hourly job on the existing cron',
       'About 90 ms more on each tool call for the path check',
       'A nightly scan of about 4 minutes',
-      'One more review agent per merge, on the plan already paid for',
-      'About 20 s more for the model to review each diff',
     ]),
   ).toEqual([])
 })
@@ -558,7 +590,7 @@ test('#6071: a cost labeled machine time that adds a second thing to its machine
 
 test('#6071: a time that is not said to be of a machine is not machine time, whatever machine word stands elsewhere in the cost', () => {
   expect(taken(['Five minutes of a nurse per failed run', 'A second pair of eyes on each merge', 'One nightly job, and ten minutes to tidy up after it', 'Ten minutes of tidying after each run'])).toEqual([])
-  expect(asked(['An hourly sweep of the queue, a second or two', 'Half a minute of CPU each night', 'About 6 minutes more for the weekly full suite', 'A few seconds added to each CI run', 'A few seconds of lint and test time per push'])).toEqual([])
+  expect(asked(['Half a minute of CPU each night', 'About 6 minutes more per full suite run', 'A few seconds added to each CI run', 'A few seconds of test time per push'])).toEqual([])
 })
 
 test('#6071: a cost labeled machine time that names a service charged by use is asked about', () => {
@@ -662,7 +694,6 @@ test('#6071: a no charge with no condition, and a plan already paid for, are not
       'One more check per push, at no cost',
       'One hourly check, no paid service',
       'A few more model readings on a plan already paid for',
-      'About 1 min of GitHub checks per pull request on the public repository, where checks are free',
     ]),
   ).toEqual([])
 })
@@ -672,14 +703,149 @@ test('#6071: a test, page or table whose name holds a price word is not a price 
     asked([
       'About 5 s more each time the pricing page test runs',
       'About 2 s more per billing page test',
-      'About 4 s more per test of the seats table',
       'About 6 s per run of the license header scan',
       'About 8 s more per merge for the spending guard test',
       'The fee table test takes 3 s longer',
-      'About 2 s more each time the refund fee table test runs',
     ]),
   ).toEqual([])
   expect(taken(['About 2 s more per run of the paid scan', 'One more seat on the pricing page test account', 'About 6 s per run, and a fee per seat on the pricing page'])).toEqual([])
+})
+
+test('#6071: each part of a cost labeled machine time is read whole, so words left over after its time or its count mean it is not machine time', () => {
+  expect(
+    taken([
+      'One more scheduled job to monitor',
+      'One more nightly job to debug when it breaks',
+      'A few more flaky tests to chase',
+      'One more check to remember before each release',
+      'About 5 minutes after each failed run to rebaseline the snapshots',
+      'Two minutes per failed build for the author',
+      'A minute per failed run for whoever merged',
+      'About 4 min of CI per push on the 8 core runner',
+      'About 2 more minutes per build on the 4x machine',
+      'One nightly job on its own small server',
+      'One read replica for the nightly job',
+      'A dedicated test database',
+      'About 20 more runs a day against the budget',
+      'About 20 more runs a day on the premium model',
+      'About 40 more build minutes a week, over the free allowance',
+      'About 50 more build minutes a week from the prepaid pack',
+      'About 6 more minutes per build past the free limit',
+      'A few more model runs per pull request, each costing a little',
+      'A few more model runs per pull request, cheap but not free',
+      'About 3 min of checks per push, free, while the repo stays public',
+      'One more hourly job to keep an eye on',
+      'About 30 s per push on the fast lane runners',
+      'Three more tests for the intern to maintain',
+      'About 2 min per build beyond what the allowance covers',
+      'One more nightly job in the queue we share with billing',
+      'Ten minutes a week tuning the threshold of the check',
+      'Priya skims each failed run for 5 minutes',
+      'About 20 s more for the model to review each diff',
+    ]),
+  ).toEqual([])
+})
+
+test('#6071: a short second part of a cost labeled machine time gets no pass for being short', () => {
+  expect(
+    taken([
+      'One more nightly job, extra RAM',
+      'One more nightly job and extra RAM',
+      'One more nightly job with extra RAM',
+      'One more check per release plus QA sign-off',
+      'One more hourly check plus runbook updates',
+      'One nightly job plus weekly cleanup',
+      'One more nightly job, bigger disk',
+      'One more nightly job and Sentry',
+      'One more nightly job, Pro',
+      'One more nightly job plus overtime',
+      'One more nightly job, free',
+    ]),
+  ).toEqual([])
+})
+
+test('#6071: the words about a plan are set aside only where they say the plan is already paid for or already used by this work', () => {
+  expect(
+    taken([
+      'About 40 more builds a week on the plan above ours',
+      'One more nightly job on the plan we would move to',
+      'One more nightly job within the plan for bigger teams',
+      'One more nightly job under our plan',
+      'One more nightly job on our plan B',
+      'One more nightly job on the plan',
+      'One more nightly job on the plan above ours, which we already have',
+      'One more nightly job on the plan a bigger team already uses',
+    ]),
+  ).toEqual([])
+  expect(
+    asked([
+      'A few more model readings on a plan already paid for',
+      'Three more readings per pull request on the plan we already pay for',
+      'A few more Claude readings on each pull request over 150 KB, on the plan these checks already use',
+      'One more reading per merge, on the plan already paid for',
+    ]),
+  ).toEqual([])
+})
+
+test('#6071: a name for a thing is read only directly before a word for machine work, and a money, plan or person word there is not a name', () => {
+  expect(asked(['About 3 min of check time per money gate run until it is on', 'About 2 s more per billing page test', 'One more lessons index build per merge', 'About 1 minute more per DB replay run'])).toEqual([])
+  expect(
+    taken([
+      'One paid check per merge',
+      'About 2 hours for each manual test',
+      'One more hosted scan per push',
+      'About 5 minutes of QA checks per release build',
+      'One more premium model run per pull request',
+      'One more dedicated runner job per push',
+      'About 3 min of check time per money gate run for the money team',
+      'About 2 s more each time the refund fee table test runs',
+      'One more seats table row count check per push',
+      'One more 4x build per push',
+      'One more pull request a week',
+      'One more deploy a week',
+    ]),
+  ).toEqual([])
+})
+
+test('#6071: a part of a cost labeled machine time reads as machine time with the qualifiers of the fixed set after its time or its count', () => {
+  expect(
+    asked([
+      'About 10 more seconds of CI per pull request on the public repository',
+      'Slightly longer test runs, about 4 s',
+      'A third reading per pull request',
+      'A few more readings on each pull request over 150 KB',
+      'One more job in the nightly cron, about a minute',
+      'About 8 s more per session start, measured',
+      'Up to 2 minutes more per full suite run',
+      'An hourly sync check, a few seconds each',
+      'About 10 more build minutes per push',
+      'A few CI minutes per merge',
+      'none (a few seconds of build time)',
+    ]),
+  ).toEqual([])
+  expect(
+    taken([
+      'About 10 more seconds of CI per pull request on the private repository',
+      'About 3 min of check time per money gate run until the trial ends',
+      'A few more readings on each pull request over 150 dollars',
+      'About 8 s more per session start, billed',
+      'none (a seat on the plan)',
+    ]),
+  ).toEqual([])
+})
+
+test('#6071: a cost labeled machine time that runs past 300 characters is not read, and the refusal says how long one may be', KIT, async ($, on) => {
+  const cost = `About 3 s per run${', one more check per push'.repeat(12)}`
+  expect(cost.length).toBeGreaterThan(300)
+  expect(taken([cost])).toEqual([])
+  await opened($, on)
+  const r = await tool($, OFFER_TOOL, { tool_use_id: 'o1', ...costing(cost, 'machine time') })
+  expect(r.deny).toContain('a cost of machine time is said in at most 300 characters')
+})
+
+test('#6071: a cost labeled machine time whose every part is a time and which names no machine work is not machine time', () => {
+  expect(taken(['Two hours a week', 'An hour a week on the nightly job', 'Ten minutes a week for the weekly full suite', 'Two hours a week on this Mac', 'About 10 minutes each morning', 'A few minutes a day, under an hour a week'])).toEqual([])
+  expect(asked(['One more nightly job, about 2 minutes', 'Two more test files, about 6 s per run', 'About 40 s more per push'])).toEqual([])
 })
 
 const offeredLine = (id: string, costKinds: object) =>
