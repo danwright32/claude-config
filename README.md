@@ -21762,8 +21762,8 @@ four ways: at its timeout, so a message could reach Claude, by the user, or left
 stopped, read from its own words opening the result or from the task its result names (#1302); not
 Monitor tasks, which end at their own timeout. Each is recorded with its process group, traced
 from the processes writing its output file, never from one that only reads it (Claude Code reads
-every job's) and never by command text. One that writes neither its output file nor a log it
-recorded has ended, and is dropped. A job stays untraced, and is looked at again each minute, only
+every job's) and never by command text. An untraced one that nothing writes, output or
+log, has ended, and is dropped. A job stays untraced, and is looked at again each minute, only
 while something writes one of them and gives no usable group (only a log is written, two groups
 write the output, or the group is the session's own or cannot be told from it), or while what
 writes one cannot be read (#6004). They go into one list the engine holds in
@@ -21807,7 +21807,8 @@ Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim l
 looked for at its output file and at every log it recorded, and has ended only when each could be
 read and nothing writes any; where one is not there, only when its process group has ended too, or
 it was never traced to one. One
-whose writers could not be read, or are in a group it was not traced to, is said to be not judged
+whose writers could not be read, or are in a group it was not traced to, is said to be not judged,
+unless every one of those groups belongs to a running Claude Code process, when nothing is said
 (#6021). A stop ends the
 whole process group only when the job's record says that group is not its session's own. In a group
 that is the session's, or that the record says nothing of, other leftovers may be running too, so

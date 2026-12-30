@@ -1655,7 +1655,32 @@ test("a leftover sharing its session's group is not stopped when its processes c
   expect(w.logs).toEqual([`1 leftover job not judged, left running (curl loop): ${OWN_UNREAD}.`])
 })
 
-test("a process that only reads a leftover's output in the shared group is never stopped with it (#5952)", withDeps, async ($, on) => {
+const WRITTEN_ELSEWHERE: Partial<Job> = { writers: [777], writerGroups: { 777: 777 } }
+test("a leftover sharing its session's group whose output is written from another group is not judged, with no word of a failed read (#6021)", withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob(WRITTEN_ELSEWHERE)], [sharing(1, CURL)])
+  expect(w.asked).toEqual([])
+  expect(w.kills).toEqual([])
+  expect(w.logs).toEqual([`1 leftover job not judged, left running (${shortCommand(CURL)}).`])
+})
+
+test("a leftover sharing its session's group whose output turns out to be written from another group once judged is not stopped, with no word of a failed read (#6021)", withDeps, async ($, on) => {
+  const job = stuckJob()
+  const w = await judgeTogether($, on, [job], [sharing(1, CURL)], () => {
+    Object.assign(job, WRITTEN_ELSEWHERE)
+    return STOP('curl loop')
+  })
+  expect(w.asked.length).toBe(1)
+  expect(w.kills).toEqual([])
+  expect(w.logs).toEqual(['1 leftover job not judged, left running (curl loop).'])
+})
+
+test("a leftover sharing its session's group whose output is written from a group ps cannot read says the read failed (#6021)", withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob(WRITTEN_ELSEWHERE), { tail: '', size: 0, pgid: 777, owner: 'error' }], [sharing(1, CURL)])
+  expect(w.kills).toEqual([])
+  expect(w.logs).toEqual([`1 leftover job not judged, left running (${shortCommand(CURL)}): ${OWN_UNREAD}.`])
+})
+
+test("a process that only reads a leftover's output in the shared group is never stopped with it (#5952)",withDeps, async ($, on) => {
   const w = await judgeTogether($, on, [stuckJob({ readers: [9221] })], [sharing(1, CURL)])
   expect(w.kills).toEqual([['-TERM', '9210', '9211']])
 })
@@ -1962,7 +1987,7 @@ test('the turn end is never refused, kept job or not', withDeps, async ($, on) =
 })
 
 // Lessons review of #634, third round (reviews of e95e15b and 7d36474).
-test('an untraced leftover is reported, never stopped, whatever holds its output file (L1011)', withDeps, async ($, on) => {
+test('an untraced leftover is reported, never stopped, whatever writes its output file (L1011)', withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 60 * MIN })
   const w = world(on, { tail: REFUSED, size: 9000 }, {
     sessions: { closed: [closedRec('old', [leftover(1, CURL, { pgid: null })])] },

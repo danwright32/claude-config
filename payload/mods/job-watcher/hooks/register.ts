@@ -1437,7 +1437,7 @@ const promptFor = (job: Job, runMs: number, tail: string, state: string) =>
     'stop is true or false; name is a few words naming the job, like dev server or curl loop repeating connection refused; reason is one short sentence.',
   ].join('\n')
 
-const leftoverStanding = async ($: EngineInterface, job: Leftover): Promise<'running' | 'not a leftover' | 'unjudged'> => {
+const leftoverStanding = async ($: EngineInterface, job: Leftover): Promise<'running' | 'not a leftover' | 'unread' | 'written elsewhere'> => {
   const { groups, gap } = await whoWrites($, job)
   if (job.pgid !== null && groups.includes(job.pgid)) return 'running'
   const traced = job.pgid === null ? [] : [job.pgid]
@@ -1445,8 +1445,15 @@ const leftoverStanding = async ($: EngineInterface, job: Leftover): Promise<'run
   if (writesNothing && (!gap || job.pgid === null || (await hasEnded($, job.pgid)))) return 'not a leftover'
   const owners = gap === 'unknown' ? [...groups, ...traced] : groups.length ? groups : traced
   const owned = await Promise.all(owners.map(g => ownedByRunning($, g)))
-  return owned.length && owned.every(o => o === true) ? 'not a leftover' : 'unjudged'
+  if (owned.length && owned.every(o => o === true)) return 'not a leftover'
+  return gap === 'unknown' || !groups.length || owned.includes('unknown') ? 'unread' : 'written elsewhere'
 }
+const unjudgedAs = (job: Leftover, name: string, standing: 'unread' | 'written elsewhere'): Outcome => ({
+  kind: 'unjudged',
+  name,
+  ...(standing === 'unread' && mayShareGroup(job) ? { why: OWN_UNREAD } : {}),
+  session: job.session,
+})
 
 const judgeOne = async ($: EngineInterface, job: Leftover, now: number, claims: string | undefined): Promise<Outcome | undefined> => {
   const short = shortCommand(job.command)
@@ -1455,11 +1462,10 @@ const judgeOne = async ($: EngineInterface, job: Leftover, now: number, claims: 
   if (standing === 'not a leftover') return undefined
   if (job.pgid === null) return unjudged
   const group = job.pgid
-  const unread: Outcome = mayShareGroup(job) ? { ...unjudged, why: OWN_UNREAD } : unjudged
-  if (standing === 'unjudged') return unread
+  if (standing !== 'running') return unjudgedAs(job, short, standing)
   const owner = await ownedByRunning($, group)
   if (owner === true) return undefined
-  if (owner === 'unknown') return unread
+  if (owner === 'unknown') return unjudgedAs(job, short, 'unread')
   const held = await claim($, claims, job, now)
   if (held === 'taken') return undefined
   if (held === 'unknown') return unjudged
@@ -1472,10 +1478,9 @@ const judgeOne = async ($: EngineInterface, job: Leftover, now: number, claims: 
 
 const judgeClaimed = async ($: EngineInterface, job: Leftover, group: number, now: number): Promise<Outcome | undefined> => {
   const short = shortCommand(job.command)
-  const why = mayShareGroup(job) ? { why: OWN_UNREAD } : {}
   const held = await leftoverStanding($, job)
   if (held === 'not a leftover') return undefined
-  if (held === 'unjudged') return { kind: 'unjudged', name: short, ...why, session: job.session }
+  if (held !== 'running') return unjudgedAs(job, short, held)
   if ((await ownedByRunning($, group)) === true) return undefined
   if (mayShareGroup(job)) {
     const own = await ownProcesses($, job, group)
@@ -1510,7 +1515,7 @@ const judgeClaimed = async ($: EngineInterface, job: Leftover, group: number, no
   if (!v.stop || !stuck) return { kind: 'left', name: v.name, session: job.session }
   const still = await leftoverStanding($, job)
   if (still === 'not a leftover') return undefined
-  if (still === 'unjudged') return { kind: 'unjudged', name: v.name, ...why, session: job.session }
+  if (still !== 'running') return unjudgedAs(job, v.name, still)
   const own = mayShareGroup(job) ? await ownProcesses($, job, group) : undefined
   if (own && 'unjudged' in own) return { kind: 'unjudged', name: v.name, why: own.unjudged, session: job.session }
   if (own && !own.pids.length) return undefined

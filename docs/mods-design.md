@@ -929,13 +929,15 @@ plainest reading of the decisions above:
 - **Whose process group a leftover is in (#5952).** Claude Code starts some background jobs in the
   session's own process group (#5003), so several leftovers can share one group, and ending it would
   end them all. Reproduced on 2026-12-29 with two throwaway jobs in one group: the stop meant for the
-  stuck one ended the healthy one beside it. So each job's record says whether its group is the
-  session's own (`inSessionGroup`), measured while the session runs, when the job is recorded or by a
-  later look where it could not be read then. Only a group recorded as not the session's is ended
-  whole. In any other, a record that does not say included, the leftover's own processes alone are
+  stuck one ended the healthy one beside it. So a job's record says whether its group is the
+  session's own (`inSessionGroup`), and only a group recorded as not the session's is ended whole.
+  Since #6004 a job written from the session's own group is recorded as untraced, and an untraced
+  leftover is never stopped, so any other group, or a record that does not say, comes only from an
+  earlier copy. There the leftover's own processes alone are
   stopped: those in the group that `lsof` shows writing its output file, and their descendants there.
   A process that only reads the file (a `tail -f`) is not the job's. The job is not judged, and Dan's
-  line says why, when those processes cannot be read, or when a Claude Code process still runs in the
+  line says why, when those processes cannot be read, when another process in the group writes a log
+  the job recorded (#6021), or when a Claude Code process still runs in the
   group, since the session may then still be open. It counts as stopped only once each process
   signaled is gone and nothing in the group writes its output, whatever `kill` answered: a poll
   loop's `sleep` can end by itself between the read and the signal. A process the job started that
@@ -963,8 +965,8 @@ plainest reading of the decisions above:
   the in flight list (`background_tasks`, the whole session's work, each with a status). A job the
   list names takes that status; a job the stopping agent started that its own list leaves out reads
   as no longer known; another's job left out, or a list that cannot be read, says nothing. That
-  word never ends a job: only the measure of its process group (or of who holds its output file)
-  does, as before. Measured on 2.1.309 (2026-10-23): Claude Code reports a job completed as soon as
+  word never ends a job: only the measure of its process group (or of who writes its output
+  file or a log it recorded) does, as before. Measured on 2.1.309 (2026-10-23): Claude Code reports a job completed as soon as
   its shell exits, while a process the shell started runs on in the job's group holding its output
   file, and TaskStop then answers "is not running (status: completed)", or "No task found with ID"
   for an id it no longer knows. So a job Claude Code has finished whose group still runs is named
