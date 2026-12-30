@@ -608,16 +608,17 @@ def _agent_files(transcript_path):
     while folders:
         folder = folders.pop()
         try:
-            for entry in os.scandir(folder):
-                if entry.is_symlink():
-                    if AGENT_FILE.fullmatch(entry.name):
-                        links.append(entry.path)
-                    elif os.path.isdir(entry.path):
-                        return None, None, "a folder " + linked
-                elif entry.is_dir(follow_symlinks=False):
-                    folders.append(entry.path)
-                elif AGENT_FILE.fullmatch(entry.name):
-                    files.append(entry.path)
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        if AGENT_FILE.fullmatch(entry.name):
+                            links.append(entry.path)
+                        elif os.path.isdir(entry.path):
+                            return None, None, "a folder " + linked
+                    elif entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+                    elif AGENT_FILE.fullmatch(entry.name):
+                        files.append(entry.path)
         except (FileNotFoundError, NotADirectoryError) as e:
             if folder != top:
                 return None, None, unlisted + type(e).__name__ + ")"
