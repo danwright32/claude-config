@@ -19216,23 +19216,55 @@ reap_scratch_if_due(){
   return 0
 }
 
-# ---------- the nightly full run of the hook suite (claude-config#4432) ----------
-# A receive runs only the installed suites what landed touches (hook_suite_select), so every suite is
-# run once a night by the launch agent com.claudesync.nightly-suite, which runs `nightly-suite`. It is
-# `recheck` on a schedule: every suite, under the same limit (nightly_suite_limit), recorded in
-# .hook-tests as any run is, so a suite it fails is run again by every receive until one passes it
-# (hook_suite_select carries it). The limit is far past what a whole run takes on a busy Mac
-# (DESIGN.md), since nobody waits on it.
-#
-# This script, not the job, writes the record of each run (state/nightly-suite/last-run), so a run
-# that dies without a word still leaves its outcome, and `stuck` reads that record and the agent's
-# install time to say a failed, unfinished or missed run in every session. A run is missed when no
-# run reached a verdict (passed or failed) in two days: a run the full suite slot kept from starting
-# verified nothing. A clean run says nothing anywhere, since an alert speaks only when there is
-# something to look into; a failed or unfinished one posts a notification, which is a desktop
-# notification and never Slack.
 NIGHTLY_SUITE_LABEL="com.claudesync.nightly-suite"
 NIGHTLY_SUITE_OVERDUE=172800
+NIGHTLY_SUITE_SLOW=500
+nightly_suite_slow_limit(){
+  local v
+  if v="$(whole_above_zero "${SYNC_NIGHTLY_SUITE_SLOW:-}")"; then printf '%s' "$v"; else printf '%s' "$NIGHTLY_SUITE_SLOW"; fi
+}
+nightly_suite_note_slow(){
+  local dir="$1" limit before found timed all new_n said read_ok=1
+  limit="$(nightly_suite_slow_limit)"
+  before="$dir/slow"; [ -f "$before" ] || before=/dev/null
+  found="$(awk -F'\t' -v max="$limit" '
+    FILENAME == ARGV[1] && ARGV[1] != ARGV[2] { if (FNR > 1 && $2 ~ /^[0-9]+$/) earlier[$1] = $2; next }
+    $1 == "suite" {
+      all++; t = $4
+      if (t ~ /^[0-9]+s$/) {
+        sub(/s$/, "", t); timed++
+        if (t + 0 > max + 0) { slow[++n] = $2 "\t" t; fresh++; next }
+        if ($3 == "ok" || $3 == "exited 0") next
+      }
+      if ($2 in earlier) slow[++n] = $2 "\t" earlier[$2]
+    }
+    END {
+      if (!all) for (name in earlier) slow[++n] = name "\t" earlier[name]
+      printf "%d\t%d\t%d\n", fresh, timed, all; for (i = 1; i <= n; i++) print slow[i]
+    }' "$before" "$HOOK_TESTS_FILE" 2>/dev/null)" || read_ok=0
+  IFS=$'\t' read -r new_n timed all <<< "$found"
+  case "${new_n:-x}${timed:-x}${all:-x}" in *[!0-9]*) read_ok=0 ;; esac
+  if [ "$read_ok" -eq 0 ]; then
+    notify "the nightly full run of the hook suite could not work out which suites were slow, from $HOOK_TESTS_FILE and $dir/slow, so what $dir/slow said before stands"
+    return 1
+  fi
+  if ! { { printf 'at\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$limit" "$timed" "$all"; tail -n +2 <<< "$found" | LC_ALL=C sort -t "$(printf '\t')" -k2,2nr; } > "$dir/slow.$$" && mv -f "$dir/slow.$$" "$dir/slow"; } 2>/dev/null; then
+    rm -f "$dir/slow.$$" 2>/dev/null || true
+    notify "the nightly full run of the hook suite could not record which suites were slow in $dir"
+    return 1
+  fi
+  said="$(nightly_suite_slow_names "$dir/slow")"
+  if [ "$timed" -eq 0 ]; then
+    echo "How long each suite took could not be read from $HOOK_TESTS_FILE, so none was held to the $limit second limit."
+    notify "the nightly full run of the hook suite could not tell how long any suite took, so a slow one would not be named"
+  elif [ -z "$said" ]; then
+    echo "No suite took more than $limit seconds ($timed of $all timed)."
+  else
+    echo "Past the $limit second limit when last timed: $said ($timed of $all timed in this run)."
+    [ "$new_n" -eq 0 ] || notify "the nightly full run of the hook suite found $new_n past the $limit second limit on this Mac. Past it when last timed: $said"
+  fi
+}
+nightly_suite_slow_names(){ awk -F'\t' 'NR > 1 && $1 != "" { printf "%s%s (%s seconds)", s, $1, $2; s = ", " }' "$1" 2>/dev/null; }
 nightly_suite_dir(){ printf '%s' "$CLAUDE_HOME/state/nightly-suite"; }
 # The limit for a run of every suite asked for on purpose, this one and `recheck` alike. The
 # receive's SYNC_HOOK_TESTS_TIMEOUT is sized for a run of the few suites what landed touches, and a
@@ -19277,6 +19309,9 @@ do_nightly_suite(){
       *) outcome=failed; reason="its record in $HOOK_TESTS_FILE could not be read" ;;
     esac
   fi
+  case "$outcome" in
+    passed|failed|incomplete) [ "${at:-0}" -lt "$started" ] || nightly_suite_note_slow "$dir" || true ;;
+  esac
   case "$seconds" in ''|*[!0-9]*) seconds=0 ;; esac
   case "$outcome" in passed|failed) verdict_at="$(date +%s)" ;; *) verdict_at="${prev:--}" ;; esac
   reason="$(printf '%s' "$reason" | tr '\t\n' '  ')"
@@ -19326,12 +19361,30 @@ nightly_suite_stuck_records(){   # $1 = now
     failed) printf 'nightly-suite-failed\t1\t%s\t%s\n' "$when" "the nightly full run of the hook suite failed $(age_in_words "$(( now - when ))"): ${reason:-it gave no reason}. What each suite said is in $HOOK_TESTS_FILE, and every receive runs the failed suites again until one passes them. To run every suite now: claude-sync nightly-suite" ;;
     incomplete) printf 'nightly-suite-incomplete\t1\t%s\t%s\n' "$when" "the nightly full run of the hook suite could not finish $(age_in_words "$(( now - when ))"): ${reason:-it gave no reason}. What each suite said is in $HOOK_TESTS_FILE. To run every suite now: claude-sync nightly-suite" ;;
   esac
+  nightly_suite_slow_record "$(nightly_suite_dir)/slow" "$now"
   base="$verdict_at"
   case "$base" in ''|*[!0-9]*) base="$installed" ;; esac
   if [ -n "$base" ] && [ $(( now - base )) -ge "$NIGHTLY_SUITE_OVERDUE" ]; then
     printf 'nightly-suite-overdue\t-\t%s\t%s\n' "$base" "the nightly full run of the hook suite has not reached a verdict on this Mac since $(age_in_words "$(( now - base ))") (its last run, $(age_in_words "$(( now - when ))"), ended $outcome), and it runs once a night, so at least one run was missed or ran nothing. Its launch agent is $plist and its own output is in ~/.claude-sync.log. Run it now with: claude-sync nightly-suite"
   fi
   return 0
+}
+
+nightly_suite_slow_record(){
+  local file="$1" now="$2" tag when limit timed all said
+  [ -f "$file" ] || return 0
+  IFS=$'\t' read -r tag when limit timed all < "$file" 2>/dev/null || true
+  case "${when:-x}${limit:-x}${timed:-x}${all:-x}" in *[!0-9]*) tag="" ;; esac
+  if [ "$tag" != at ]; then
+    printf 'nightly-suite-slow-unreadable\t-\t-\t%s\n' "the record of which suites were slow in the nightly full run, at $file, could not be read, so a slow suite would not be named. The next nightly run rewrites it, unless the file cannot be opened: then remove it. To run it now: claude-sync nightly-suite"
+    return 0
+  fi
+  if [ "$timed" -eq 0 ]; then
+    printf 'nightly-suite-slow-unmeasured\t-\t%s\t%s\n' "$when" "the nightly full run of the hook suite could not tell how long any suite took $(age_in_words "$(( now - when ))"), so a slow one would not be named. To run it again: claude-sync nightly-suite"
+  fi
+  said="$(nightly_suite_slow_names "$file")"
+  [ -n "$said" ] || return 0
+  printf 'nightly-suite-slow\t-\t%s\t%s\n' "$when" "the nightly full run of the hook suite $(age_in_words "$(( now - when ))") left suites past the $limit second limit when last timed: $said. A suite that goes on growing fails the pull requests that run it, at the cost ceiling run-all-tests.sh holds each to, so split each into suites that share one harness before it gets there"
 }
 
 # Status's one line about this job.
@@ -21317,7 +21370,7 @@ do_install_autosync(){
   echo "Installed the process counter: launchd keeps it running, and every 20 seconds it counts the live copies of each command line and warns in the next session when one passes its threshold (hooks/lib/process_counter.py) or your processes pass half the limit. It stops nothing. Its files are in $(processes_dir)."
   # The nightly full run of the hook suite (claude-config#4432), on every Mac this installs on.
   writeplist "$NIGHTLY_SUITE_LABEL" "$(agent_arg "$NIGHTLY_SUITE_LABEL")" "$(agent_extra "$NIGHTLY_SUITE_LABEL")"
-  echo "Installed the nightly full run of the hook suite: at 3:30 each morning it runs every installed suite, since a receive runs only the ones what landed touches, and you are told only when one fails or the run cannot finish."
+  echo "Installed the nightly full run of the hook suite: at 3:30 each morning it runs every installed suite, since a receive runs only the ones what landed touches, and you are told only when one fails, the run cannot finish, one takes more than $NIGHTLY_SUITE_SLOW seconds, or how long they took could not be read or kept."
   # The nightly list of issues held only by a lapsed claim (claude-config#4598), on every Mac this installs on.
   writeplist "$LAPSED_CLAIMS_LABEL" "$(agent_arg "$LAPSED_CLAIMS_LABEL")" "$(agent_extra "$LAPSED_CLAIMS_LABEL")"
   echo "Installed the nightly list of lapsed claims: at 3:00 each morning it lists the open issues held only by another session's claim that lapsed in the last 7 days, for the morning report."
