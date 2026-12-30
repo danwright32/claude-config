@@ -56,7 +56,7 @@ files = {
     "forms.sh": "\"${PROJECT_PY:-python3}\" -c '%s'\nbash -eo pipefail -c '%s'\nosascript -e 'a' -e '%s'\nperl -e 'a' \\\n  -e '%s'\nsed -n -e 'a' -e '%s' file\nsed -i '' '%s' file\nsed -i .bak '%s' file\n" % ((over,) * 7),
     "exit-status.sh": "jq -e --arg a b '%s'\njq -e -s '%s'\njq -e '%s'\nawk -e '%s' file\nsed -e '%s' file\n" % ((over,) * 5),
     "option-prints.sh": "jq --argjson n $(wc -l < f) '%s'\nawk -v n=$(wc -l < f) '%s' file\nawk -vn=`wc -l < f` '%s' file\njq --arg a \"$(cat \"$f\")\" '%s'\nawk -v n=$((1 + 2)) '%s' file\njq --arg now \"$(date \"+%%F %%T\")\" '%s'\njq -n --slurpfile t <(jq -c 'a b' \"$f\") '%s'\njq -n --slurpfile t >(cat) '%s'\n" % ((over,) * 8),
-    "option-untold.sh": "awk -v n=$(wc -l < f '%s' file\n" % over,
+    "option-untold.sh": "awk -v n=%s '%s' file\n" % ("$" + "(wc -l < f", over),
     "continued.sh": "python3 -I \\\n  -c '%s'\nbash \\\n  -c '%s'\nperl \\\n  -e '%s'\n\"$PY\" -B \\\n  -c '%s'\nsed -e \\\n  '%s' file\njq --arg name \\\n  \"$value\" '%s'\nawk -v \\\n  n=1 '%s' file\nsed -i \\\n  .bak '%s' file\n" % ((over,) * 8),
     "many-flags.py": "subprocess.run(['python3', %s'run.py'])\nsubprocess.run(['git', '-c', 'a=b', 'log'])\nsubprocess.run(['python3', '--isolated', '-c', '%s'])\n" % ("'--a', " * 40, over),
     "run.sh": "HELD='%s'\n" % over,
