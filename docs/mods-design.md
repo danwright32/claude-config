@@ -468,7 +468,8 @@ saying an earlier read had already been asked twice, so a call's reads cannot ea
 (the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
 why). Every case this guard's tests held before that day gives the same answer after it.
 
-A session silent for five minutes counts as closed; its latest request is read from its transcript,
+A session silent for five minutes with no process still running counts as closed ("A session still
+running is open", below, #5990); its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
 Claude Code's folder for the session's starting directory, else by its session id, and only if that
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
@@ -478,7 +479,7 @@ request in it.
 Whose call it is (#4383, built 2026-12-04). The guard took "another session" to be every open
 record whose id differs from the registry's `selfId`. A registry module that has not finished
 starting (a fresh load, standing rule 6) answers `selfId` null while this session's own record
-still reads open for up to five minutes, and one whose start failed answers null for good. Every
+still reads open (for as long as its process runs, since #5990), and one whose start failed answers null for good. Every
 record then differed, this session's own included, so a builder's edit was refused as colliding
 with its own parent session, which was named as the other session and could not be told.
 Reproduced in the harness: with `selfId` null the judge was told "Other session me". So the guard
@@ -1152,6 +1153,42 @@ A closed session's record is kept 7 days after it closed, a crashed one 7 days a
 seen, then deleted at session start, never on a read. A damaged record older than 7 days by its
 file's age is deleted too, named in one dim grey line; a newer damaged record still stops guarded
 actions, since it may belong to a live session (pickers).
+
+### A session still running is open (#5990), built 2026-12-30
+
+No stamp is written while the Mac sleeps, so for about a minute after it wakes every live session's
+last stamp is old. The registry judged by that stamp alone, so every session read as closed, and one
+starting in that minute archived the others' records. A record is now open when it is not closed and
+was stamped within five minutes, or its process is still running. #5990 changed the mod only: the
+shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #4564, and before that
+change it judges by the five minutes alone.
+
+- **How a running process is told.** Claude Code keeps `~/.claude/sessions/<pid>.json` for each
+  process, holding its `sessionId` and `procStart`, the start as `ps` words it in UTC. One `ps` asks
+  about every process number there at once, and about process 1, which always runs, so an answer
+  without it is a `ps` that failed. A process whose start differs from its record's is another
+  program under a reused number.
+- **What cannot be read keeps a session open.** The folder, `ps`, a running process's record or its
+  session id: while any of them cannot be read, or the look takes over five seconds, every quiet
+  session that did not close cleanly counts as open and its record stays, said once in the debug
+  log. A missing start leaves the process running. The file is undocumented, so a Claude Code that
+  drops it shows as that line. A folder that is there and names no process reads as nothing running,
+  which is the rule from before.
+- **Where it is asked.** The list, the archive at a session start and the search for a transcript
+  (made for every session the list calls open) ask the one rule. A session's own record on disk is
+  gone on with only where its process also began before the last stamp, so a session resumed after a
+  crash still starts a record of its own (#1703), and a crashed record due for the archive goes there
+  first. A record the module already holds needs no look: it is this process that asks.
+- **Where it is not asked.** Whether an unchanged file is read again turns on the stamp alone, since
+  a quiet record's text is the same whether its process runs or not. A damaged record goes by its
+  file's age: it stops guarded actions, so one kept for as long as processes cannot be read would
+  stop them for good, and a running session writes its record again within a minute. The beat only
+  stamps.
+- **What it costs.** Nothing while every open record is stamped. Otherwise one listing, one `ps` and
+  one read for each Claude Code process, kept for a minute; a look that could not read everything is
+  not kept. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
+  asked of a copy of the mod that holds no record yet has one eight seconds for taking its own
+  record up, the look included, and for its reads, short of the ten Claude Code gives it.
 
 ## The remaining mods' surfaces (#613 to #621), settled 2026-10-04
 
@@ -2122,8 +2159,9 @@ changing it:
   `unstarted`, written only by `next` when the worktree could not be made just now) and
   the ones before it are the history the attempts count is read from (L27). An entry with no start
   time is dated by its file (L409).
-- A claim whose session has ended, has been silent five minutes (the registry's own rule) or was
-  never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
+- A claim whose session has ended, has gone quiet by the shell reader's rule
+  (`hooks/lib/session_registry.py`: silent five minutes, and with #4564 no process still running) or
+  was never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
   the claim held (L215), and a missing registry refuses the queue. A damaged registry record
   changed in the last five minutes refuses the queue, since it may be a live session's; an older
   one is ignored, as the registry's own prune treats it.
