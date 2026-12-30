@@ -407,7 +407,8 @@ if __name__ != "__main__":
 else:
     how = open(os.path.join(here, "how")).read().strip()
     fed = sys.stdin.buffer.read()
-    got = subprocess.run([sys.executable, "-B", whole] + sys.argv[1:], input=fed, stdout=subprocess.PIPE)
+    asks = sys.argv[1:6] if how == "unnumbered" else sys.argv[1:]
+    got = subprocess.run([sys.executable, "-B", whole] + asks, input=fed, stdout=subprocess.PIPE)
     said = got.stdout
     pieces = said.split(b"\x1c")
     if sys.argv[1:2] == ["read-lists"] and how != "whole" and len(pieces) == 14:
@@ -485,6 +486,33 @@ if [ "$(broken_answers whole "$line")" = "$whole" ]; then pass; else fail "[$lin
 if [ "$(broken_answers inside "$line" whole)" = "$whole" ]; then pass; else fail "control: the walk over every command believed a wrong list for a text it read on its way, so it can hide a fault it shares: [$line]"; fi
 if [ "$(broken_answers inside "$line")" != "$whole" ]; then pass; else fail "control: a wrong list for a text read inside a walk changed no answer, so the row above shows nothing: [$line]"; fi
 if [ "$count" -gt 50 ]; then pass; else fail "control: a damaged reader was asked $count times"; fi
+
+echo "merge-reader-places: a later reading files a length already filed by number that way too, never one text at a time (#5926)"
+
+later=""
+for ((i = 801; i <= 860; i++)); do later+="ls dir$((i % 7)) file$i"$'\n'; done
+later="${later%$'\n'}"
+filed_one_by_one() {
+  printf '%s\n' "$1" > "$BROKEN/hooks/lib/how"
+  : > "$WORK/one-by-one"; : > "$WORK/found"
+  (
+    cd "$FEAT" && PS_SHELL_WORDS="$BROKEN/hooks/lib/shell-words.py"
+    one="ls dir3 file801"
+    ps__forget; ps__read "$long"
+    printf 'keyed %s' "${PS__M_KEYED[$((${#one} * 2 + 1))]-}" > "$WORK/found"
+    set -T; trap '[ "${FUNCNAME[0]-}" != ps__file_each ] || printf x >&9' DEBUG
+    ps__read "$later"
+    trap - DEBUG; set +T
+    for one in "ls dir3 file801" "ls dir6 file860"; do
+      ps__held "$one" && [ "${PS__R_TEXT[${PS__M_FIRST[$PS__HIT]}]}" = "$one" ] && printf ' found' >> "$WORK/found"
+    done
+  ) 9>> "$WORK/one-by-one"
+  FILED="$(wc -c < "$WORK/one-by-one" | tr -d ' ') $(cat "$WORK/found")"
+}
+filed_one_by_one whole
+if [ "$FILED" = "0 keyed 1 found found" ]; then pass; else fail "the second script's commands were filed one at a time, or not found again: [$FILED], not [0 keyed 1 found found]"; fi
+filed_one_by_one unnumbered
+if [ "${FILED%% *}" -gt 50 ] && [ "${FILED#* }" = "keyed 1 found found" ]; then pass; else fail "control: a reader told nothing of the lengths filed by number should leave bash to file each text: [$FILED]"; fi
 
 printf '%s\n' '#!/bin/bash' 'g() { "$@"; }' "g $MERGE 7 --squash" > "$FEAT/handed-ship.sh"
 printf '%s\n' '#!/bin/bash' "$MERGE 7 --squash" > "$FEAT/plain-ship.sh"
