@@ -302,6 +302,41 @@ printf 'not an id\n' > "$R/.git/refs/heads/broken"
 got="$(alone "$R" ref refs/heads/broken)"; rc=$?
 unread "a reference whose file is broken" "$rc" "$got"
 
+CASES="$TMPROOT/cases"
+cp -R "$T" "$CASES"
+git -C "$CASES" symbolic-ref HEAD refs/heads/FEAT
+if [ -e "$CASES/.git/refs/heads/FEAT" ]; then
+  same "fixture: plain git resolves HEAD on a branch named in another case" "$HEADC" "$(git -C "$CASES" rev-parse --verify --quiet HEAD)"
+  same "HEAD on a branch named in another case is that branch's commit" "$HEADC" "$(alone "$CASES" ref HEAD)"
+  same "a branch named in full in another case is its commit" "$HEADC" "$(alone "$CASES" ref refs/heads/FEAT)"
+  got="$(alone "$CASES" ref refs/remotes/ORIGIN/main)"; rc=$?
+  unread "a remote's branch named in another case" "$rc" "$got"
+  cp -R "$CASES" "$CASES-broken"
+  printf 'not an id\n' > "$CASES-broken/.git/refs/heads/feat"
+  got="$(alone "$CASES-broken" ref HEAD)"; rc=$?
+  unread "HEAD on a branch named in another case, whose file is broken" "$rc" "$got"
+  printf '%s\n' "$(printf '%s' "$HEADC" | tr '0-9a-f' '1')" > "$CASES-broken/.git/refs/heads/feat"
+  got="$(alone "$CASES-broken" ref HEAD)"; rc=$?
+  unread "HEAD on a branch named in another case, whose commit is not here" "$rc" "$got"
+else
+  echo "UNMEASURED: this disk tells FEAT from feat, so a branch named in another case was not read"
+fi
+git -C "$CASES" pack-refs --all --prune
+same "fixture: no branch file is left once references are packed" "" "$(find "$CASES/.git/refs/heads" -type f)"
+same "fixture: plain git finds no commit for HEAD on a packed branch named in another case" "" "$(git -C "$CASES" rev-parse --verify --quiet HEAD)"
+got="$(alone "$CASES" ref HEAD)"; rc=$?
+same "HEAD on a packed branch named in another case is said as absent, as plain git says" "1:" "$rc:$got"
+same "a packed branch named in full is its commit" "$HEADC" "$(alone "$CASES" ref refs/heads/feat)"
+if git clone -q --ref-format=reftable --branch feat "$T" "$TMPROOT/tables" 2>/dev/null; then
+  same "a repository that keeps references in tables: HEAD" "$HEADC" "$(alone "$TMPROOT/tables" ref HEAD)"
+  git -C "$TMPROOT/tables" symbolic-ref HEAD refs/heads/FEAT
+  same "fixture: plain git finds no commit for HEAD on a branch in a table named in another case" "" "$(git -C "$TMPROOT/tables" rev-parse --verify --quiet HEAD)"
+  got="$(alone "$TMPROOT/tables" ref HEAD)"; rc=$?
+  same "HEAD on a branch in a table named in another case is said as absent, as plain git says" "1:" "$rc:$got"
+else
+  echo "UNMEASURED: this git makes no repository that keeps references in tables, so none was read"
+fi
+
 O="$TMPROOT/odd"
 cp -R "$T" "$O"
 E_ACUTE=$'\303\251'
