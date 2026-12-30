@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { NEVER_ASKED, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type Look } from '../hooks/overnight.ts'
+import { HOOKS_REFUSAL, HOOKS_UNNAMED, NEVER_ASKED, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type Look } from '../hooks/overnight.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { githubRepo } from './mod-kit/hooks/repo.ts'
 import { readCommands } from './read.ts'
@@ -207,6 +207,8 @@ describe("a session's awake mark, changed by any route (#4498)", () => {
     // It says how to write the command so that it is read, since it was refused unread, not for what it does.
     expect(readableWay(UNNAMED)).toMatch(/^It was refused because the files it changes could not be named, not for what it does\. /)
     expect(readableWay(REFUSED)).toBeUndefined()
+    expect(readableWay(HOOKS_UNNAMED)).toBe(readableWay(UNNAMED))
+    expect(readableWay(HOOKS_REFUSAL)).toBeUndefined()
   })
   test("sleep mode's own writes, and every read of the folder, go ahead", async () => {
     for (const c of [

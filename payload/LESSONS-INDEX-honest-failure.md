@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L955. If a write proceeds without a value because its read failed, queue the gap for a later run to fill: a log line repairs nothing.
 - L1048. Read an outcome until it is final, not once when the requesting command returns: a command that only queues the work leaves every reading at not yet.
 - L950. Set the exit code and return, never call process.exit after printing: a full pipe drops the end of a failing run's output, which holds the reason.
 - L937. A script that runs only as the entry point compares the REAL paths of argv[1] and itself, or a linked folder makes it exit 0 doing nothing.

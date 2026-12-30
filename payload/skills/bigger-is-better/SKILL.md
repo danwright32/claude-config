@@ -198,6 +198,12 @@ so what you recommend is written after what it rests on.
      - background job
      - config and tooling
      - integration or data
+
+   An alert or automated message, and any other job that sends one, also says `sentTo`, where every
+   message either version sends goes:
+     - our own Slack
+     - anywhere else (any of it goes to a customer, or by email, text, letter, push, page, phone
+       call or another app)
 2. **`subject`**, with two versions: what the job is, in words that complete "Two versions of",
    such as "making the report page faster". Then **`now`**, only where both versions start from
    one figure: its `text` ("4.1 s"), and its `number` where it is one.
@@ -280,15 +286,18 @@ every problem at once. Put each right and send the whole offer again.
 
 ### Under his standing answer
 
-Dan gave a standing answer for choices that can be undone (2026-12-22, kept with the
-guard's other standing answers). Where the version you recommend takes nothing away,
-deletes no file, adds no recurring cost and touches no safety control, and the job is neither a
-visual design nor a message to other people, the guard records it as chosen by that answer and shows him a line. The tool's answer then
-says which version to build and hands you no picker: claim it, build it, and list it under "Decided
-for you" in the reply with the version not taken. Where he wants
-the other one, send the whole offer again with `replaces` set to that offer's id: he is then asked,
-and his answer is the one built, even after a claim. State those facts as they
-are: a cost or a control left out of the offer to skip his picker takes a decision that is his.
+Dan gave a standing answer for choices that can be undone (2026-12-22, kept with the guard's other
+standing answers). Where the version you recommend takes away nothing the other version keeps (with
+no second version, nothing at all), deletes no file, adds no recurring cost and touches no safety
+control, and the job is not a visual design, the guard records it as chosen by that answer and
+shows him a line, which names anything both versions take away. An alert or automated message, and
+any other job that says where it sends one, is settled only where its `sentTo` is our own Slack
+(Dan, 2026-12-27, #5884), since the wording of a message code posts only to our own Slack is the
+session's to choose and can be changed again at any time (Dan, 2026-12-29, claude-config#5957). The tool's answer then says which version to build and hands you no picker: claim it, build
+it, and list it under "Decided for you" in the reply with the version not taken. Where he wants the
+other one, send the whole offer again with `replaces` set to that offer's id: he is then asked, and
+his answer is the one built, even after a claim. State those facts as they are: a cost or a control
+left out of the offer to skip his picker takes a decision that is his.
 
 ### Asking
 
