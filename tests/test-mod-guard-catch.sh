@@ -584,10 +584,10 @@ run "$TMP/empty"
 # 6. The real mods: every tool hook ends in a shared catch, and there ARE tool hooks to read.
 if [ -d "$ROOT/payload/mods" ]; then
   run "$ROOT/payload/mods"
-  [ "$code" -eq 0 ] && check "every tool.call and tool.check hook in payload/mods ends in a shared catch" ok \
-    || check "every tool.call and tool.check hook in payload/mods ends in a shared catch" "exit $code: $out"
+  [ "$code" -eq 0 ] && check "every tool.call, tool.check and tool.run hook in payload/mods ends in a shared catch" ok \
+    || check "every tool.call, tool.check and tool.run hook in payload/mods ends in a shared catch" "exit $code: $out"
   real="$out"
-  hooks="$(printf '%s\n' "$real" | sed -n 's/.* mods checked in .*, \([0-9][0-9]*\) tool\.call and tool\.check hooks read, .*/\1/p')"
+  hooks="$(printf '%s\n' "$real" | sed -n 's/.* mods checked in .*, \([0-9][0-9]*\) tool\.call, tool\.check and tool\.run hooks read, .*/\1/p')"
   [ "${hooks:-0}" -ge 17 ] && check "and the reader found the mods' tool hooks (at least the 17 the guards had on 2026-11-25)" ok \
     || check "and the reader found the mods' tool hooks (at least the 17 the guards had on 2026-11-25)" "read '${hooks:-nothing}': $real"
   for guard in area-check ask-before-saving collision-guard design-round-guard keystroke-guard picker-manners scope-modes secret-guard style-check; do
