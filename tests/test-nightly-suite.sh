@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# claude-sync's nightly full run of the hook suite (claude-config#4432): the launch agent that runs
-# every installed suite once a night, now that a receive runs only the suites what landed touches,
-# the record of each run, and how a failed, unfinished or missed run reaches Dan. Following his rule
-# (2026-11-05, only alert when there is something to look into): a clean run says nothing anywhere, a
-# failed or unfinished run posts a notification, and a missed or failed run is said by
-# `claude-sync stuck`, which the per prompt sync-stuck-notice.sh puts in front of him.
-#
-# Everything runs as a planted Mac: HOME is a throwaway inside WORK, CLAUDE_HOME its own ~/.claude
-# holding the REAL runner and its library with fixture suites, launchctl a stub that keeps its own
-# table, and the notifier a stub that writes what it was asked to post. Ages are written into the
-# records, never waited for.
-# git keeps every push of this suite on this machine. It stays the first line of code and the
-# variable is named nowhere else, or the merge gates refuse the suite's run
-# (payload/hooks/lib/merge-target.sh).
 export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,10 +63,9 @@ FAKEHOME="$WORK/mac"; OWN="$FAKEHOME/.claude"; AGENTS="$FAKEHOME/Library/LaunchA
 mkdir -p "$OWN/state/sessions" "$OWN/hooks" "$AGENTS"
 cp "$PAY/run-all-tests.sh" "$OWN/hooks/run-all-tests.sh"
 cp -R "$PAY/lib" "$OWN/hooks/lib"
-# Two suites: one that sleeps two seconds, longer than the receive's limit set below, and one that
-# fails while $WORK/fails exists.
-printf '#!/usr/bin/env bash\nsleep "${NS_SLEEP:-2}"\necho "SUITE-RESULT passed=1 failed=0"\n' > "$OWN/hooks/test-ns-slow.sh"
-printf '#!/usr/bin/env bash\nif [ -e "%s/fails" ]; then echo "FAIL: on purpose"; echo "SUITE-RESULT passed=0 failed=1"; exit 1; fi\necho "SUITE-RESULT passed=1 failed=0"\n' "$WORK" > "$OWN/hooks/test-ns-two.sh"
+RUN_CLOCK_SET="$WORK/run-clock"; printf '100\n' > "$RUN_CLOCK_SET"
+printf '#!/usr/bin/env bash\nsleep "${NS_SLEEP:-2}"\nif [ -n "${NS_TAKES:-}" ]; then read -r at < "%s"; echo "$((at + NS_TAKES))" > "%s"; fi\necho "SUITE-RESULT passed=1 failed=0"\n' "$RUN_CLOCK_SET" "$RUN_CLOCK_SET" > "$OWN/hooks/test-ns-slow.sh"
+printf '#!/usr/bin/env bash\nif [ -e "%s/fails" ]; then echo "FAIL: on purpose"; echo "SUITE-RESULT passed=0 failed=1"; exit 1; fi\nsleep "${NS_TWO_SLEEP:-0}"\necho "SUITE-RESULT passed=1 failed=0"\n' "$WORK" > "$OWN/hooks/test-ns-two.sh"
 chmod +x "$OWN/hooks/"test-ns-*.sh
 bare="$WORK/remote.git"; git init -q --bare -b main "$bare"
 CLONE="$WORK/clone"; git clone -q "$bare" "$CLONE" 2>/dev/null
@@ -89,7 +74,7 @@ printf 'seed\n' > "$CLONE/README"; git -C "$CLONE" add README
 git -C "$CLONE" commit -q -m seed; git -C "$CLONE" push -q -u origin main 2>/dev/null
 : > "$LOADED"; : > "$NOTIFIED"
 
-run(){   # $1 = command, then its arguments
+run(){
   local cmd="$1"; shift
   env -u SYNC_LAUNCHAGENTS -u SYNC_NO_LAUNCHCTL -u SYNC_CLONE_REGISTRY -u SYNC_ZSHRC -u SYNC_HOLD_FILE \
     -u SYNC_WATCH_PID_FILE -u SYNC_LOG_FILE -u SYNC_RETIRED_FILE -u SYNC_NO_HOOK_TESTS -u HOOK_TESTS_RUNNING \
@@ -97,8 +82,8 @@ run(){   # $1 = command, then its arguments
     HOME="$FAKEHOME" PATH="$RUNPATH" CLAUDE_HOME="$OWN" SYNC_REPO="$CLONE" SYNC_FSWATCH="$FSWATCH" \
     SYNC_NO_NOTIFY=0 SYNC_NOTIFIER="$STUBS/notifier" CLAUDE_SUITE_RUN_ID= \
     SYNC_POLL_INTERVAL=0.1 SYNC_HOOK_TESTS_TIMEOUT=1 SYNC_SUITE_STOP_GRACE=2 \
-    LOAD_AVERAGE_CMD="echo 1" LOAD_AVERAGE_CORES=12 HOOK_TESTS_SLOT_DIR="$WORK/slot" HOOK_TESTS_JOBS=2 \
-    HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_FLAKE_RECHECK=0 \
+    LOAD_AVERAGE_CMD="echo 1" LOAD_AVERAGE_CORES=12 HOOK_TESTS_SLOT_DIR="$WORK/slot" HOOK_TESTS_JOBS="${NS_JOBS:-2}" \
+    HOOK_TESTS_RUN_CLOCK="$RUN_CLOCK_SET" HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_FLAKE_RECHECK=0 \
     bash "$SCRIPT" "$cmd" "$@" 2>&1
 }
 REC="$OWN/state/nightly-suite/last-run"
@@ -171,6 +156,86 @@ check "missed: installed three days ago and never run is overdue" has "$out" "ne
 printf 'garbage\n' > "$REC"
 out="$(run stuck)"
 check "missed: an unreadable record is said, not read as fine" has "$out" "nightly-suite-unreadable	"
+
+SLOW="$OWN/state/nightly-suite/slow"
+: > "$NOTIFIED"
+out="$(run nightly-suite)"
+check "slow suites: a run whose suites are all quick says so in its own output, with the limit" has "$out" "No suite took more than 500 seconds (2 of 2 timed)"
+check "slow suites: and posts nothing" test ! -s "$NOTIFIED"
+out="$(NS_JOBS=1 NS_TAKES=9 SYNC_NIGHTLY_SUITE_SLOW=5 run nightly-suite)"; rc=$?
+check "slow suites: a run that passes with one past the limit still exits 0" test "$rc" -eq 0
+check "slow suites: it posts one notification" test "$(wc -l < "$NOTIFIED" | tr -d ' ')" = 1
+check "slow suites: the notification names the suite" grep -q 'test-ns-slow.sh' "$NOTIFIED"
+check "slow suites: and never the quick one" lacks "$(cat "$NOTIFIED")" "test-ns-two.sh"
+out="$(run stuck)"
+check "slow suites: stuck says it, with the limit the run was held to" has "$out" "past the 5 second limit"
+check "slow suites: naming the suite" has "$out" "test-ns-slow.sh (9 seconds)"
+check "slow suites: and no failure, since every suite passed" lacks "$out" "nightly-suite-failed"
+: > "$NOTIFIED"; : > "$WORK/fails"
+out="$(NS_JOBS=1 NS_TAKES=9 SYNC_NIGHTLY_SUITE_SLOW=5 run nightly-suite)"
+out="$(run stuck)"
+check "slow suites: a failed run's slow suite is said beside the failure" has "$out" "nightly-suite-slow	"
+check "slow suites: and the failure is still said" has "$out" "nightly-suite-failed	"
+rm -f "$WORK/fails"
+: > "$NOTIFIED"
+out="$(NS_SLEEP=30 SYNC_NIGHTLY_SUITE_TIMEOUT=3 SYNC_NIGHTLY_SUITE_SLOW=5 run nightly-suite)"
+check "slow suites: a run stopped before it timed the slow one goes on naming it" has "$(run stuck)" "test-ns-slow.sh (9 seconds)"
+check "slow suites: and never says none was slow" lacks "$out" "No suite took more than"
+check "slow suites: nor posts it again, having timed none past the limit" lacks "$(cat "$NOTIFIED")" "past the 5 second limit"
+: > "$NOTIFIED"
+out="$(NS_SLEEP=30 NS_TWO_SLEEP=30 SYNC_NIGHTLY_SUITE_TIMEOUT=3 SYNC_NIGHTLY_SUITE_SLOW=5 run nightly-suite)"
+check "slow suites: a run that timed no suite posts that" grep -q 'could not tell how long any suite took' "$NOTIFIED"
+out="$(run stuck)"
+check "slow suites: and stuck says it" has "$out" "nightly-suite-slow-unmeasured	"
+check "slow suites: beside the slow one still known" has "$out" "test-ns-slow.sh (9 seconds)"
+cp "$SLOW" "$WORK/slow-before"
+printf '#!/usr/bin/env bash\nif [ -n "${NS_REFUSES:-}" ]; then echo "SUITE-NOT-RUN on purpose"; exit 2; fi\n' > "$WORK/refusing"; tail -n +2 "$OWN/hooks/test-ns-slow.sh" >> "$WORK/refusing"
+cp "$WORK/refusing" "$OWN/hooks/test-ns-slow.sh"
+out="$(NS_REFUSES=1 SYNC_NIGHTLY_SUITE_SLOW=5 run nightly-suite)"
+check "slow suites: control: the slow one could not run that night" grep -q 'test-ns-slow.sh	NOT RUN	' "$CLONE/.hook-tests"
+check "slow suites: one that could not run is still named" has "$(run stuck)" "test-ns-slow.sh (9 seconds)"
+cp "$OWN/hooks/run-all-tests.sh" "$WORK/real-runner.sh"
+printf '#!/usr/bin/env bash\necho "stopped before any suite"; exit 1\n' > "$OWN/hooks/run-all-tests.sh"
+rm -rf "$CLONE/.hook-tests-suites"
+out="$(SYNC_NIGHTLY_SUITE_SLOW=5 run nightly-suite)"
+check "slow suites: control: that night's record lists no suite" lacks "$(cat "$CLONE/.hook-tests")" "suite	"
+check "slow suites: a night that listed no suite goes on naming the slow one" has "$(run stuck)" "test-ns-slow.sh (9 seconds)"
+cat > "$OWN/hooks/run-all-tests.sh" <<'STOPPED'
+#!/usr/bin/env bash
+mkdir -p "$HOOK_TESTS_RESULTS"
+printf '1\ttest-ns-slow.sh\n2\ttest-ns-two.sh\n' > "$HOOK_TESTS_RESULTS/suites"
+echo 0 > "$HOOK_TESTS_RESULTS/1.rc"
+echo 1 > "$HOOK_TESTS_RESULTS/1.sec"
+echo 'results=kept' > "$HOOK_TESTS_BEGUN_FILE"
+exit 1
+STOPPED
+cp "$WORK/slow-before" "$SLOW"; : > "$NOTIFIED"; chmod 000 "$SLOW"
+out="$(SYNC_NIGHTLY_SUITE_SLOW=5 run nightly-suite)"
+chmod 600 "$SLOW"
+check "slow suites: control: a stopped night records the slow one as finished in time" grep -q 'test-ns-slow.sh	exited 0	1s' "$CLONE/.hook-tests"
+check "slow suites: a list of slow suites that could not be read is left as it was" cmp -s "$SLOW" "$WORK/slow-before"
+check "slow suites: and that is posted" grep -q 'could not work out which suites were slow' "$NOTIFIED"
+cp "$WORK/slow-before" "$SLOW"
+out="$(SYNC_NIGHTLY_SUITE_SLOW=5 run nightly-suite)"
+check "slow suites: one that finished in time on a stopped night is no longer named" lacks "$(run stuck)" "test-ns-slow.sh"
+cp "$WORK/real-runner.sh" "$OWN/hooks/run-all-tests.sh"
+rm -f "$SLOW"; mkdir -p "$SLOW/in-the-way"; : > "$NOTIFIED"; chmod 500 "$OWN/state/nightly-suite"
+out="$(run nightly-suite)"
+chmod 700 "$OWN/state/nightly-suite"; rmdir "$SLOW/in-the-way" "$SLOW"
+check "slow suites: a list that cannot be written is posted" grep -q 'could not record which suites were slow' "$NOTIFIED"
+cp "$WORK/slow-before" "$SLOW"
+cp "$OWN/hooks/run-all-tests.sh" "$WORK/real-runner.sh"; rm -f "$OWN/hooks/run-all-tests.sh"
+out="$(run nightly-suite)"
+check "slow suites: a night that ran nothing leaves what the last run found" cmp -s "$SLOW" "$WORK/slow-before"
+cp "$WORK/real-runner.sh" "$OWN/hooks/run-all-tests.sh"
+: > "$NOTIFIED"
+out="$(run nightly-suite)"
+check "slow suites: the next run with none past the limit clears it" lacks "$(run stuck)" "nightly-suite-slow"
+check "slow suites: and posts nothing" test ! -s "$NOTIFIED"
+printf 'garbage\n' > "$SLOW"
+check "slow suites: a record that cannot be read is said, never read as none slow" has "$(run stuck)" "nightly-suite-slow-unreadable	"
+printf 'at\t%s\n' "$NOW" > "$SLOW"
+check "slow suites: and so is one cut off after its time" has "$(run stuck)" "nightly-suite-slow-unreadable	"
 
 check "the real launch agents on this Mac were not touched" test "$REAL_BEFORE" = "$(real_agents)"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
