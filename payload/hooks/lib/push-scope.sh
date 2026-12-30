@@ -1232,7 +1232,7 @@ ps__lists_cut() {
   return 0
 }
 
-PS__WALKS=9
+PS__WALKS=10
 ps__places_whole() {
   local IFS=$'\x1e' k=0 n first="$1" end sum
   local -a cut one
@@ -1266,6 +1266,9 @@ PS__GIT_BRACE=$'\x1egit\x1d[^\x1e]*[{]'
 PS__GIT_MADE=$'\x1egit\x1d[^\x1d\x1e]*[$`]'
 PS__GIT_UNPLACED=$'\x1e(capitals\x1d|git\x1d[^\x1d\x1e]*\x1d[^\x1d\x1e])'
 PS__RUN_UNREAD=$'\x1e(brace\x1d|[^\x1e]*\x1dits command is a variable or a substitution, known only as it runs\x1e)'
+PS__MAY_MERGE=$'\x1e([ \t\n]*"?[$`]|([^\x1e]*[ \t\n/])?(curl|wget)[ \t\n\x1e]|[^\x1e]*/pulls/[^\x1e]*[$`][^\x1e]*/merge)'
+PS__WORD_PART=$'[^\x1e\x1f \t\n\r\f\v]*'
+PS__HANDS_ON=$'[\x1e\x1f]([^\x1e\x1f]*/)?su\x1f|\x1f('"${PS__WORD_PART}gh${PS__WORD_PART}"$'[\x1e\x1f]|('"${PS__WORD_PART}"$'/)?((curl|wget|npm)[\x1e\x1f]|(bash|sh|zsh|python3?|eval|source)\x1f|run(-script)?\x1fmerge[\x1e\x1f]))'
 ps__places_missed() {
   local IFS=$'\x1e' held=$'\x1e' k at
   case "$1" in
@@ -1316,6 +1319,13 @@ ps__places_missed() {
       held+="${PS__R_TOOL[*]:$2:$3}"
       case "$held" in *$'\x1e'gh$'\x1d'*) return 0 ;; esac
       return 1 ;;
+    routes)
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      case "$held" in *$'\x1e'gh$'\x1d'*) return 0 ;; esac
+      held=$'\x1e'"${PS__R_CMD[*]:$2:$3}"$'\x1e'
+      [[ "$held" =~ $PS__MAY_MERGE ]] && return 0
+      held=$'\x1e'"${PS__R_WORDS[*]:$2:$3}"$'\x1e'
+      [[ "$held" =~ $PS__HANDS_ON ]]; return ;;
   esac
   return 1
 }
@@ -1327,7 +1337,7 @@ ps__places() {
   PS__PLACES=()
   places="${PS__M_PLACES[$PS__HIT]-}"
   case "${places:+$1}" in
-    names) walk=0 ;; functions) walk=1 ;; hidden) walk=2 ;; pushes) walk=3 ;; unplaced) walk=4 ;; values) walk=5 ;; programs) walk=6 ;; subcommands) walk=7 ;; requests) walk=8 ;;
+    names) walk=0 ;; functions) walk=1 ;; hidden) walk=2 ;; pushes) walk=3 ;; unplaced) walk=4 ;; values) walk=5 ;; programs) walk=6 ;; subcommands) walk=7 ;; requests) walk=8 ;; routes) walk=9 ;;
   esac
   if [ -n "$walk" ]; then
     cut=($places); places="${cut[$((PS__WALKS * 2 + walk))]}"

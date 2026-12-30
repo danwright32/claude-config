@@ -1980,7 +1980,7 @@ mt__endpoint_numbered() {  # $1 = one command as written, on one line
 }
 
 mt__unread_route_walk() {  # $1 = command
-  local rc i start end cmd first rest k name sub act word seg client c2 val cut next plain
+  local rc i cmd first rest k name sub act word seg client c2 val cut next plain
   local -a hc=() hn=()
   MT__VARS=(); MT__CANDS=(); MT__CAND_NAMES=(); MT__CAND_KIND=()
   MT__HV_NAMES=(); MT__HV_VALS=(); MT__HV_AT=(); MT__HV_HOT=""
@@ -2032,15 +2032,14 @@ $cut
 MTEOF
     return 1
   fi
-  start="${PS__M_FIRST[$PS__HIT]}"; end=$((start + PS__M_COUNT[PS__HIT]))
   case "$1" in
     *'$'*)
       ps__places values
       for i in ${PS__PLACES[@]+"${PS__PLACES[@]}"}; do mt__hv_gather_at "$i"; done ;;
   esac
-  i="$start"
-  while [ "$i" -lt "$end" ]; do
-    if mt__sets_at "$i" mt__var_set; then i=$((i + 1)); continue; fi
+  ps__places routes
+  for i in ${PS__PLACES[@]+"${PS__PLACES[@]}"}; do
+    if mt__sets_at "$i" mt__var_set; then continue; fi
     mt__flat "${PS__R_CMD[$i]}"; cmd="$MT__FLAT"
     if mt__endpoint_numbered "$cmd"; then mt__cand "$MT__NUMBERED" "$MT__NUMBER_WORD" numbered; fi
     read -r first rest <<MTEOF
@@ -2051,7 +2050,7 @@ MTEOF
       '`'*'` '*) first='` `'; c2="${cmd#?}"; rest="${c2#*\` }" ;;
     esac
     if mt__var_word "$first" || [ "$first" = '$( )' ] || [ "$first" = '` `' ]; then
-      if mt_segment_runs_wrapper "$cmd"; then i=$((i + 1)); continue; fi
+      if mt_segment_runs_wrapper "$cmd"; then continue; fi
       name="$MT__VAR_NAME"
       case "$first" in '$( )'|'` `') name="" ;; esac
       if mt__var_values "$name"; then
@@ -2073,7 +2072,7 @@ MTEOF
              mt__cand "$word${rest:+ $rest}" "$first" unfilled
            fi ;;
       esac
-      case "${PS__R_WRAP[$i]}" in direct$'\x1d'*) ;; *) i=$((i + 1)); continue ;; esac
+      case "${PS__R_WRAP[$i]}" in direct$'\x1d'*) ;; *) continue ;; esac
     fi
     if mt__handed_at "$i" merge && ! mt_segment_runs_wrapper "$cmd"; then
       for seg in "${MT__HANDED[@]}"; do
@@ -2115,7 +2114,6 @@ MTEOF
         fi ;;
     esac
     if mt__http_at "$i"; then return 0; fi
-    i=$((i + 1))
   done
   [ "${#MT__CANDS[@]}" -lt 2 ] || ps__read_each "${MT__CANDS[@]}"
   k=0
