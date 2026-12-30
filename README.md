@@ -19553,30 +19553,30 @@ Typing during a turn (#6015, approved by Dan on 2026-12-30 without the keystroke
 the only text it can type is `/remote-control`, a constant in `hooks/typing.ts`, always with no name
 after it. It finds the one Terminal tab whose screen (tty) is its own and brings no window forward.
 It types only when no dialog is open on two looks a quarter of a second apart, no question, plan or
-connected tool is under way, and every other call has been seen to run (`tool.run`) or has ended, so a
-permission decision that takes minutes keeps it from typing for all of them. Each look fills the box
-with no text in `insert` mode, which leaves the cursor where it is. Once no call may ask, tool calls
-that start and slash commands other than `/remote-control` wait: until the command has run, or for 8
-seconds when it is not seen to run, which includes a script that ran out of its 3 seconds. It does
-not type when its checks have used up 3 of those 8. What the wait cannot hold is a dialog opened by
-no call and no slash command (a menu opened by a key such as Ctrl+R or Esc Esc, a permission request
-of the sandbox or of another agent, a question asked by an organization's own mod): Claude Code tells
-a mod of those only once they are open, so one that opens in the instant between the last look and
-the Return takes the Return, which picks its marked answer. So does anything that opens after the 8
-seconds, if Terminal delivers the keys that late. A question another of these mods asks from a timer
-is a tool call, and waits.
-A half typed message is set aside with Ctrl+S first and comes back by itself with its images. Claude
-Code puts the cursor at its end, so it is moved back to where it was unless something was typed on.
-Words typed in that same instant are kept from being sent with the command in them and put back. With
-nothing in the box a backspace goes first, which leaves an empty `!` mode. A session outside Terminal,
-on a screen no tab or two tabs show, suspended, or using vim keys waits for its turn to end, as does
-one whose three tries (the same waits as above) fail, and the debug log and the session's state say
-why. While a message set aside may not be back yet, another half typed one waits, since a second
-Ctrl+S would lose the first. It counts as back only when its own text returns to the box, so an image
-pasted, a completion or dictation in the meantime leaves it counted; Esc Esc and Ctrl+C empty the box
-the way Ctrl+S does, so they count as one set aside, and such a session types only with an empty box
-until that text returns. A half typed `!` command waits too, since Claude Code brings one back only at
-a second Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename` above.
+connected tool is under way, and every other call has been seen to run (`tool.run`) or has ended, so
+a permission decision that takes minutes keeps it from typing for all of them. Each look fills the
+box with no text in `insert` mode, which leaves the cursor where it is. Once no call may ask, tool
+calls that start and slash commands other than `/remote-control` wait: until the command has run, or
+for 8 seconds when it is not seen to run, which includes a script that ran out of its 3 seconds. It
+does not type when its checks have used up 3 of those 8. What the wait cannot hold is a dialog
+opened by no call and no slash command (a menu opened by a key such as Ctrl+R or Esc Esc, a
+permission request of the sandbox or of another agent, a question asked by an organization's own
+mod): Claude Code tells a mod of those only once they are open, so one that opens in the instant
+between the last look and the Return takes the Return, which picks its marked answer. So does
+anything that opens after the 8 seconds, if Terminal delivers the keys that late. A question another
+of these mods asks from a timer is a tool call, and waits. A half typed message is set aside with
+Ctrl+S first and comes back by itself with its images. Claude Code puts the cursor at its end, so it
+is moved back to where it was unless something was typed on. Words typed in that same instant are
+kept from being sent with the command in them and put back. With nothing in the box a backspace goes
+first, which leaves an empty `!` mode. A session outside Terminal, on a screen no tab or two tabs
+show, suspended, or using vim keys waits for its turn to end, as does one whose three tries (the
+same waits as above) fail, and the debug log and the session's state say why. While a message set
+aside may not be back yet, another half typed one waits, since a second Ctrl+S would lose the first.
+It counts as back only when its own text returns to the box, so an image pasted, a completion or
+dictation in the meantime leaves it counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does,
+so they count as one set aside, and such a session types only with an empty box until that text
+returns. A half typed `!` command waits too, since Claude Code brings one back only at a second
+Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename` above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude

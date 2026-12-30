@@ -11,6 +11,7 @@ import { isLeft } from './typing.ts'
 
 const MOD = 'auto-session-name'
 const WAIT_MS = 10 * 60_000
+const isFromPhone = (origin: { kind: string } | undefined): boolean => origin?.kind === 'bridge'
 const HAIKU_MS = 30_000
 const CLAIM_MS = 3 * 60_000
 const RENEW_MS = CLAIM_MS / 3
@@ -647,7 +648,7 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const isDans = await dansWords($, e.origin)
-    if (e.origin?.kind === 'composer') await noteBox($, { kind: 'sent' })
+    if (isDans && !isFromPhone(e.origin)) await noteBox($, { kind: 'sent' })
     const stopped = isDans && isTyping() ? stopsMessage($, e.text) : null
     if (stopped) return { drop: stopped }
     const result = await next(e)
@@ -668,7 +669,7 @@ export const register: Register = on => {
 
   on('command.run', async ($, e, next) => {
     const isDans = await dansWords($, e.origin)
-    if (e.origin?.kind === 'composer') await noteBox($, { kind: 'sent' })
+    if (isDans && !isFromPhone(e.origin)) await noteBox($, { kind: 'sent' })
     const stopped = isDans && isTyping() ? stopsCommand($, e.command, e.args) : null
     if (stopped) return { text: stopped }
     if (e.command !== 'remote-control') await untilTyped()

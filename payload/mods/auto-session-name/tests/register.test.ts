@@ -30,6 +30,7 @@ type Terminal = {
   fails: Partial<Record<'find' | 'type', 'missing' | 'refused' | 'hangs'>>
   atStep: Partial<Record<Step, () => void | Promise<unknown>>>
   onType: (how: string) => Promise<void>
+  typeAnswer?: string
   finds: number
   isAsked?: boolean
   models: number
@@ -235,7 +236,7 @@ const world = (on: On, o: Opts = {}) => {
       w.terminal.typed.push(e.argv[6] as string)
       if (how) return failing(how)
       await w.terminal.onType(e.argv[6] as string)
-      return answers('typed\n')
+      return answers(w.terminal.typeAnswer ?? 'typed\n')
     }
     if (e.argv[0] === '__modkit' && e.argv[1] === 'account') {
       w.accountReads += 1
@@ -2985,6 +2986,18 @@ test('a slash command waits while it types, and the typed one does not (#6015)',
   expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
 })
 
+test('a /remote-control Dan runs himself during the checks does not wait (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  let own: Promise<unknown> | undefined
+  let isDone = false
+  w.terminal.onBox = async () => {
+    own ??= runs($, 'remote-control').then(() => (isDone = true))
+  }
+  for (let s = 0; s < 60 && !own; s++) await w.clock.advance(SECOND)
+  await w.clock.settle()
+  expect(isDone).toBe(true)
+})
+
 const asks = ($: T) => {
   const question = { isAsked: false }
   void ($ as unknown as InTurn).tool.call({ tool: 'AskUserQuestion', tool_use_id: 'u9' } as never).then(() => (question.isAsked = true))
@@ -2999,6 +3012,16 @@ test('typing whose script ran out of time holds a question to the end of the 8 s
   await w.clock.settle()
   expect(question.isAsked).toBe(false)
   await w.clock.advance(3 * SECOND)
+  await w.clock.settle()
+  expect(question.isAsked).toBe(true)
+})
+
+test('typing turned away because another tab took its place holds no question (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { typeAnswer: 'moved\n' })
+  w.terminal.onType = async () => {}
+  await untilTyped(w)
+  expect(w.terminal.typed.length).toBe(1)
+  const question = asks($)
   await w.clock.settle()
   expect(question.isAsked).toBe(true)
 })
@@ -3087,6 +3110,15 @@ test('a message Dan sent does not count as one set aside (#6015)', withKit, asyn
   const w = await isBusy($, on)
   await changes($, 'clear')
   await send($, 'carry on')
+  w.terminal.box = { text: 'half typed', cursor: 10 }
+  await looks(w)
+  expect(w.terminal.typed).toEqual(['draft'])
+})
+
+test('a slash command Dan ran does not count as a message set aside (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await changes($, 'clear')
+  await runs($, 'model')
   w.terminal.box = { text: 'half typed', cursor: 10 }
   await looks(w)
   expect(w.terminal.typed).toEqual(['draft'])
@@ -3204,6 +3236,10 @@ test('a half typed ! command is never set aside, since Claude Code does not brin
   await looks(w)
   expect(w.terminal.typed).toEqual([])
   expect(w.terminal.box).toEqual({ text: 'echo half', cursor: 9 })
+  await w.clock.advance(SECOND)
+  const question = asks($)
+  await w.clock.settle()
+  expect(question.isAsked).toBe(true)
   w.terminal.box = { text: '', cursor: 0 }
   await untilTyped(w)
   expect(w.terminal.typed).toEqual(['empty'])
@@ -3276,6 +3312,12 @@ test('a half typed message that does not come back is said, with how to get it (
   await w.clock.settle()
   expect(w.logs.length).toBe(1)
   expect(w.logs[0]).toContain('Ctrl+S')
+  await fills($, w, 'engine', 'half typed')
+  drops(w)
+  takesTyping($, w)
+  await w.clock.advance(10 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual(['draft', 'draft'])
 })
 
 test('a turn that ends before the typing leaves the session to the usual way (#6015)', withKit, async ($, on) => {

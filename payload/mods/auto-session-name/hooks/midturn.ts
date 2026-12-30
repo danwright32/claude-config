@@ -63,7 +63,6 @@ export const callRuns = (id: string | undefined): void => {
   if (call) call.isRunning = true
 }
 export const callEnds = (key: string): void => void calls.delete(key)
-const isDialogDue = (): boolean => [...calls.values()].some(c => c.isDialog)
 const mayStillAsk = (): boolean => [...calls.values()].some(c => c.isDialog || !c.isRunning)
 
 const asideRef = { plugin: 'auto-session-name', key: 'aside' } as const
@@ -216,7 +215,7 @@ async function draftToType($: EngineInterface, whyNot: () => Promise<string>): P
 }
 
 export async function typeInTab($: EngineInterface, tab: Tab, whyNot: () => Promise<string>): Promise<Typed> {
-  if (!(await sleepUntil($, isDialogDue() ? 0 : DRAIN_MS, () => !mayStillAsk()))) return notTyped(STILL_ASKS)
+  if (!(await sleepUntil($, DRAIN_MS, () => !mayStillAsk()))) return notTyped(STILL_ASKS)
   if (hold || watch) return notTyped('it is already typing')
   let held: Hold | null = null
   let isTyped = false
