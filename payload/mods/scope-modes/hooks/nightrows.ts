@@ -13,21 +13,47 @@ export const handsOver = (row: RowPlace, o: { self: string; waker: boolean; seat
 }
 
 export const SPLIT_BY_REPOSITORY = '_rows'
+export const HANDED_UNFINISHED = '_unfinished'
+export const REPORT_WAIT_MINUTES = 15
 export type RowKind = 'rows' | 'asks'
 export const rowsKey = (kind: RowKind, row: RowPlace): string => `${kind}_${repoKey(row.repo)}__${row.by ?? '_none'}`
 
 export const mainFolderOf = (dir: string): string => dir.replace(/\/\.claude\/worktrees\/.*$/, '')
 
-export const leftToOthersSaid = (rows: readonly RowPlace[], seatsRead = true): string => {
+export const LEFT_LISTED = 40
+export const LEFT_CHARS = 240
+export type LeftRow = RowPlace & { text: string }
+export type LeftToOthers = { said: string; rows: string[] }
+
+const repoSaid = (r: RowPlace): string => r.repo ?? 'no one repository'
+const countsSaid = (rows: readonly RowPlace[]): string => {
   const counts = new Map<string, number>()
-  for (const r of rows) counts.set(r.repo ?? 'no one repository', (counts.get(r.repo ?? 'no one repository') ?? 0) + 1)
+  for (const r of rows) counts.set(repoSaid(r), (counts.get(repoSaid(r)) ?? 0) + 1)
+  return [...counts].map(([repo, n]) => `${repo}: ${n}`).join('; ')
+}
+const cut = (text: string): string => (text.length > LEFT_CHARS ? `${text.slice(0, LEFT_CHARS - 3)}...` : text)
+
+export const leftToOthersSaid = (rows: readonly LeftRow[], seatsRead = true): LeftToOthers => {
   const one = rows.length === 1
   const it = one ? 'it' : 'them'
-  const where = [...counts].map(([repo, n]) => `${repo}: ${n}`).join('; ')
+  const where = countsSaid(rows)
   const owner = seatsRead
-    ? `${one ? 'is' : 'are'} put to Dan by a session open in the repository ${one ? 'it is' : 'each is'} about, not by this one (${where})`
+    ? `${one ? 'is' : 'are'} put to Dan by a session open in the repository ${one ? 'it is' : 'each is'} about, or by the one that noted it, not by this one (${where})`
     : `${one ? 'is' : 'are'} not asked here (${where}), since which sessions are open could not be read: the session that noted ${one ? 'it' : 'each'} asks ${it}, or the next one opened in that repository`
-  return `${rows.length} of the night's rows ${owner}. The night's report lists ${it} too: ask none of ${it} here, and tell him in one line how many went where.`
+  const groups = new Map<string, LeftRow[]>()
+  for (const r of [...rows].sort((a, b) => Number(a.repo !== null) - Number(b.repo !== null))) {
+    const key = `${repoSaid(r)}\n${r.text.split(/\s+/).filter(Boolean).join(' ')}`
+    groups.set(key, [...(groups.get(key) ?? []), r])
+  }
+  const all = [...groups.values()]
+  const past = all.slice(LEFT_LISTED).flat()
+  const more = past.length
+    ? ` Only the first ${LEFT_LISTED} are listed. The other ${past.length} (${countsSaid(past)}) are under the report's Needs a look, Parked and failed or Questions for you: a row there about one of these repositories that this prompt does not number is one of them, so never ask it here either.`
+    : ''
+  return {
+    said: `${rows.length} of the night's rows ${owner}. ${one ? 'It is' : 'They are'} numbered 13.n in the block below by ${one ? 'its' : 'their'} words, and the night's report lists ${it} too: never ask one here, whether from this prompt or from the report, and tell him in one line how many went where.${more}`,
+    rows: all.slice(0, LEFT_LISTED).map(g => `${repoSaid(g[0] as LeftRow)}: ${cut((g[0] as LeftRow).text)}${g.length > 1 ? ` (${g.length} rows in the same words)` : ''}`),
+  }
 }
 
 export const rowsUnreadSaid = (repo: string, nights: readonly { why: string; report: string }[]): string => {
@@ -35,17 +61,17 @@ export const rowsUnreadSaid = (repo: string, nights: readonly { why: string; rep
   return `Rows of ${nights.length} earlier night${one ? "'s report" : "s' reports"} could not be read (${[...new Set(nights.map(n => n.why))].join('; ')}), so any about ${repo} are not listed here: tell Dan in one line that ${one ? 'that report' : 'those reports'} may hold some (${nights.map(n => n.report).join(', ')}).`
 }
 
-export type NightRow = { by: string | null; repo: string | null; cwd: string | null; skipped?: unknown }
+export type NightRow = { by: string | null; repo: string | null; cwd: string | null; text: string; skipped?: unknown }
 export type RowIo = {
   claim: (generation: string, key: string) => Promise<'linked' | 'own' | 'taken' | { error: string }>
   repoOf: (dir: string) => Promise<string | null>
   log: (text: string) => void
 }
-export type Taking = { generation: string | null; self: string; waker: boolean; seats: readonly Seat[] | null; later?: { repo: string; rest: boolean } }
+export type Taking = { generation: string | null; self: string; waker: boolean; seats: readonly Seat[] | null; later?: { repo: string; rest: boolean }; whole?: boolean }
 
 export const rowTaker = (io: RowIo, o: Taking) => {
   const claims = new Map<string, Promise<boolean>>()
-  const left: RowPlace[] = []
+  const left: LeftRow[] = []
   let marked: Promise<unknown> | undefined
   const claim = async (generation: string, key: string): Promise<boolean> => {
     const got = await io.claim(generation, key)
@@ -55,6 +81,7 @@ export const rowTaker = (io: RowIo, o: Taking) => {
   }
   const takes = async (kind: RowKind, r: NightRow): Promise<boolean> => {
     if (!o.later && o.generation !== null) await (marked ??= io.claim(o.generation, SPLIT_BY_REPOSITORY))
+    if (o.whole && kind === 'rows') return true
     const row: RowPlace = { by: r.by, repo: r.repo ?? (r.cwd ? await io.repoOf(r.cwd) : null) }
     const waker = o.waker || (o.later?.rest === true && row.repo === null)
     const here = o.later === undefined || row.repo === null || repoKey(row.repo) === repoKey(o.later.repo)
@@ -64,7 +91,7 @@ export const rowTaker = (io: RowIo, o: Taking) => {
       if (!claims.has(key)) claims.set(key, claim(o.generation, key))
       mine = (await claims.get(key)) === true
     }
-    if (!mine && r.skipped === undefined) left.push(row)
+    if (!mine && r.skipped === undefined) left.push({ ...row, text: r.text })
     return mine
   }
   return { takes, left }

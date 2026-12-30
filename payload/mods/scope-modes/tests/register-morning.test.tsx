@@ -4,7 +4,7 @@ import type { On } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { CLAIM_MS, proposalPath } from '../hooks/proposals.ts'
 import { acknowledge, ackOnSaid } from '../hooks/modes.ts'
-import { asleepRecord, bash, BOOT, call, closingChecks, command, CURRENT, DIALOG, lastModes, MIN, type Opts, type Row, say, SESSION, SLEEP, start, T0, type $T, UNTIL, withDeps, world } from './engine-harness.tsx'
+import { asleepRecord, bash, BOOT, call, closingChecks, command, CURRENT, DIALOG, lastModes, MIN, type Opts, type Row, say, SESSION, SLEEP, start, T0, type $T, UNTIL, withDeps, wokeElsewhere, world } from './engine-harness.tsx'
 import { ctxOf, PLACE, recordOf, interactive, NIGHT_REPORT, proposal, PROPOSED, PROPOSED_AT, morningOf, readCall, readResult, REPORT_UNREAD, myQuestion, stateWrites, reloadedWith, EARLIER, IN_LEDGER, asked3018, answeredAt, offeredLedger, startBefore, turnStart, turnEnd } from './register-shared.ts'
 
 const READ_IT = `read the whole night's report at ${NIGHT_REPORT} with the Read tool`
@@ -133,7 +133,7 @@ test('a session that did not end the night is not told to read the report, and i
   await start($ as never, clock)
   await clock.advance(MIN)
   // Woken in another session: the record moved aside there, and this one puts its own morning at its minute.
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
@@ -149,12 +149,13 @@ test("a night begun before #4613 names this session's report in Downloads, and i
       [CURRENT]: asleepRecord({ workers: ['s1', 's2'] }),
       [NEEDS_AT]: needsFixture(NIGHT_NEEDS),
       [`${SLEEP}/reports/g0/s1.path`]: `${'/Users'}/x/Downloads/1969-12-31 repo s1 sleep report.md\n`,
+      [`${SLEEP}/offered/g0/_unfinished`]: 's2',
     },
     unreadableFiles: [NEEDS_AT],
   })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
@@ -185,7 +186,7 @@ test('a night with neither puts nothing to Dan at wake: no row and no picker of 
   expect(m).not.toMatch(/\n7\.\d|Needs a look, numbered|This morning's pickers/)
 })
 
-test('a worker that closed overnight is said, what of its night needs Dan is put to him here, and the open ones put their own morning (#837, #1285)', withDeps, async ($, on) => {
+test('a worker that closed overnight is said, what of its night needs Dan is put to him here or by a session open in the repository it is about, and the open ones put their own morning (#837, #1285, #4931)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { open: [interactive('s2'), interactive('s3')], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2', 's3', 's4'] }) } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
@@ -308,7 +309,7 @@ test('a session that did not wake sleep delivers what it held at its next minute
   await clock.advance(MIN)
   expect(heldAtWakeOf(w)).toEqual([])
   // Woken in another session: the record moved aside there.
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   expect(heldAtWakeOf(w).length).toBe(1)
@@ -325,7 +326,8 @@ test('a record that cannot be read is not a wake: nothing held is delivered unti
   await clock.advance(2 * MIN)
   await clock.settle()
   expect(heldAtWakeOf(w)).toEqual([])
-  delete w.files[CURRENT]
+  w.files[CURRENT] = asleepRecord()
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   expect(heldAtWakeOf(w).length).toBe(1)
@@ -334,7 +336,7 @@ test('a record that cannot be read is not a wake: nothing held is delivered unti
 test('a session that held nothing is asked nothing at wake, and a new sleep keeps what was held for its own morning (#1284)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(2 * MIN)
   await clock.settle()
   expect(heldAtWakeOf(w)).toEqual([])
@@ -346,7 +348,7 @@ test('a session that held nothing is asked nothing at wake, and a new sleep keep
   await clock.advance(2 * MIN)
   await clock.settle()
   expect(heldAtWakeOf(w)).toEqual([])
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   expect(heldAtWakeOf(w).length).toBe(1)
@@ -356,7 +358,7 @@ test('two deliveries held at once, as parallel calls or a subagent beside the ma
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
   await Promise.all([call($ as never, PUBLISH('p1', '/s/a.html')), call($ as never, PUBLISH('p2', '/s/b.html')), call($ as never, PUBLISH('p3', '/s/c.html'))])
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   expect(heldAtWakeOf(w)[0]).toMatch(/held 3 things it would have handed him: Publish a\.html; Publish b\.html; Publish c\.html\./)
@@ -382,7 +384,7 @@ test('a held delivery whose morning prompt cannot start is kept, and asked for a
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
   await call($ as never, PUBLISH('p1'))
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   w.o.promptFails = 1
   await clock.advance(MIN)
   await clock.settle()
@@ -399,7 +401,7 @@ test('a worker that did not wake sleep starts its own morning at its next minute
   await start($ as never, clock)
   await clock.advance(MIN)
   // Woken in another session.
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   expect(morningOf(w)).toEqual([])
   await clock.advance(MIN)
   await clock.settle()
@@ -419,7 +421,7 @@ test('a session with nothing of its own from the night starts no turn at wake (#
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [PROPOSED_AT]: `${PROPOSED}${theirQuestion}\n`, [`${SLEEP}/offered/g0/o_r`]: 's9' } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(2 * MIN)
   await clock.settle()
   expect(morningOf(w)).toEqual([])
@@ -429,7 +431,7 @@ test('a session that is not a worker still takes up its own questions at wake (#
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [PROPOSED_AT]: `${myQuestion}\n` } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
@@ -443,7 +445,7 @@ test('a merge the night held in a session is a row of its morning (#1285)', with
   await start($ as never, clock)
   expect(await call($ as never, bash('gh pr merge 12 --squash', 'm1'))).toMatch(/^Blocked overnight/)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
@@ -474,10 +476,10 @@ test('what the report says needs a look and what failed are rows of the morning 
   expect(m).toContain('7.1 Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"')
   expect(m).toContain('7.2 Done overnight, check it: The installed LESSONS.md changed overnight, at 3:10 AM ET')
   expect(m).toMatch(/What the night's report lists under Needs a look, numbered 7\.n in the block below with rows of one kind together: each 7\.n is a row of this morning's pickers \(below\)/)
-  // Its own failure, and one of a session that has closed in its repository; never one of a session still open.
   expect(m).toContain('8.1 Failed a repo not named: the auto mode classifier refused Bash: it gave no reason')
   expect(m).toContain('8.2 Parked o/r#30 (branch fix-30): two hours with no fix')
-  expect(m).not.toContain('the tests would not build')
+  expect(m).not.toContain('\n8.3 ')
+  expect(m).toContain('\n13.1 o/r: Failed o/r#31: the tests would not build')
   // Read after the wake render, so nothing is said of a report not finished.
   expect(m).not.toMatch(/was not finished at wake/)
 })
@@ -486,7 +488,7 @@ test('a session that did not end sleep hands over its own rows and those about i
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1', 's9'] }), [NEEDS_AT]: needsFixture(NIGHT_NEEDS) } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
@@ -537,7 +539,7 @@ test('an action Dan bans while he sleeps, refused overnight, is a row of that se
   expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b2'))).toMatch(/^Refused: sleep mode is on/)
   expect(await call($ as never, bash('gh issue delete 44 --yes', 'b3'))).toMatch(/^Refused: sleep mode is on/)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
@@ -559,7 +561,7 @@ test('a banned call that is not a shell command is kept for the morning by its o
   await start($ as never, clock)
   expect(await call($ as never, { tool: 'mcp__monitors__delete_monitor', id: 3, tool_use_id: 'k1', consent: 'granted' } as never)).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
@@ -572,7 +574,7 @@ test("notes that cannot be read at a session's morning are said, never read as n
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [PROPOSED_AT]: `${myQuestion}\n` }, unreadableFiles: [PROPOSED_AT] })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   expect(morningOf(w)[0]).toMatch(/The night's notes could not be read \(.+\), so any question this session noted for Dan is not listed here/)
@@ -607,7 +609,7 @@ test('a morning that went in but could not be marked done is put to Dan once, an
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   s.refusing = ['nightSeen', 'wakeHeld']
   await clock.advance(MIN)
   await clock.settle()
@@ -627,7 +629,7 @@ test('a morning that could not be recorded as put at all says a reload may put i
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   s.refusing = ['nightSeen', 'wakeHeld', 'morningPut']
   await clock.advance(MIN)
   await clock.settle()
@@ -644,7 +646,7 @@ test('a morning marked done says nothing more, and is recorded as put (#1383)', 
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   await clock.advance(3 * MIN)
@@ -658,7 +660,7 @@ test('reloaded with a night its mark could not clear, the mod puts that morning 
   // The repeat itself, reproduced: fresh memory reads the night as unsent, and nothing says it went in.
   const s = stateWrites(on)
   reloadedWith(on, { nightSeen: ASLEEP_NIGHT })
-  const { w, clock } = world(on)
+  const { w, clock } = world(on, { files: { [NEEDS_AT]: needsFixture([], true) } })
   await start($ as never, clock)
   await clock.advance(MIN)
   await clock.settle()
@@ -694,7 +696,7 @@ test("a new night's morning is still put after the last one was recorded as put 
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ generation: 'g1', workers: ['s1'] }) } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
@@ -741,7 +743,7 @@ test('a question from a session that has closed, or that names no session, is ta
   const m = morningOf(w)[0] as string
   expect(m).toContain('/gone: Drop the legacy route?')
   expect(m).toContain('/x: Which locale?')
-  expect(m).not.toContain('Rename the parser?')
+  expect(m.split('\n').filter(l => l.includes('Rename the parser?'))).toEqual(['13.1 no one repository: Rename the parser?'])
 })
 
 test('a record naming no generation whose morning turn fails is still said as unread by the minute, never read as a night with nothing (lessons review)', withDeps, async ($, on) => {
@@ -776,7 +778,7 @@ test("a live session in the other repository takes up that repository's proposal
   const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [CURRENT]: asleepRecord(), [PROPOSED_AT]: `${PROPOSED}${BIDSPOKE}\n` } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
@@ -800,7 +802,7 @@ test('a repository whose proposals another live session there already claimed is
   const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [CURRENT]: asleepRecord(), [PROPOSED_AT]: `${BIDSPOKE}\n`, [`${OFFERED}/g0/acme_bidspoke`]: 's7' } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(2 * MIN)
   await clock.settle()
   expect(morningOf(w)).toEqual([])
@@ -823,7 +825,7 @@ test("a session's own morning claim is never offered again by its backlog check 
   const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [CURRENT]: perNightRecord(`${T0 - MIN}-s9`), [NIGHT]: `${BIDSPOKE}\n` } })
   await start($ as never, clock)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(3 * MIN)
   await clock.settle()
   expect(w.prompts.filter(p => p.includes('Bid totals round twice')).length).toBe(1)
@@ -852,7 +854,7 @@ test('two offers of one session never give one number to two questions, so each 
   w.files[CURRENT] = asleepRecord({ workers: ['s1'] })
   w.files[PROPOSED_AT] = `${proposal({ kind: 'question', by: 's1', repo: 'acme/bidspoke', text: 'Keep the old export?', options: ['Keep it', 'Drop it'] })}\n`
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   expect(w.prompts.join('\n')).toContain('3.1 acme/bidspoke: Round totals up or down?')

@@ -266,6 +266,14 @@ export const CURRENT = `${SLEEP}/current.json`
 export const UNTIL = Date.UTC(1970, 0, 1, 17)
 export const asleepRecord = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({ v: 1, generation: 'g0', since: T0 - 5 * MIN, until: UNTIL, night: '1969-12-31', bootTime: BOOT, report: `${'/Users'}/x/.claude/state/sleep/reports/g0/Sleep report 1969-12-31.md`, startedBy: { sessionId: 's9', cwd: '/other' }, workers: ['s9'], placeBefore: 'home', ...extra })
+export const wokeElsewhere = (w: { files: Record<string, string> }): void => {
+  const { generation } = JSON.parse(w.files[CURRENT] ?? '{}') as { generation?: string }
+  delete w.files[CURRENT]
+  if (!generation) return
+  const at = `${SLEEP}/notes/${generation}.needs.json`
+  const had = JSON.parse(w.files[at] ?? '{"rows":[]}') as Record<string, unknown>
+  w.files[at] = JSON.stringify({ v: 1, generation, ...had, final: true })
+}
 // A night asleep with these per repository merge and deploy lists (#843).
 export const night = (repos: unknown) => ({ files: { [CURRENT]: asleepRecord({ repos }) } })
 

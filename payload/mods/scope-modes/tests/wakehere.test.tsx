@@ -5,7 +5,7 @@ import type {} from '../types/index.d.ts'
 import { ackOn } from '../hooks/modes.ts'
 import { ASLEEP_DELIVERY } from '../hooks/nightheld.ts'
 // The engine test harness (#3446). This file ends with closingChecks(), its last line.
-import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, DIALOG, edit, isItLive, lastModes, MIN, type Row, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withSteps, world } from './engine-harness.tsx'
+import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, DIALOG, edit, isItLive, lastModes, MIN, type Row, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withSteps, wokeElsewhere, world } from './engine-harness.tsx'
 
 // /wake-here (#4437). Dan, 2026-12-04, during sleep mode: "I need a way to turn sleep mode off for
 // just a single session without waking every other session". Typed in a session, it takes only
@@ -173,7 +173,7 @@ test('what the session held overnight is taken up once at /wake-here, and never 
   await clock.advance(3 * MIN)
   expect(heldPrompts(w).length).toBe(1)
   // The night ends in another session: this one has nothing left to put, so it starts no turn.
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(3 * MIN)
   await clock.settle()
   expect(heldPrompts(w).length).toBe(1)
@@ -206,7 +206,7 @@ test('a worker that left still gets its own morning when the night ends, without
   await command($ as never, 'wake-here')
   await clock.settle()
   expect(heldPrompts(w).length).toBe(1)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(2 * MIN)
   await clock.settle()
   expect(mornings(w).length).toBe(1)
@@ -222,7 +222,7 @@ test('the night ending while what it held is still being taken up does not take 
   await clock.advance(MIN)
   await command($ as never, 'wake-here')
   // Woken everywhere before this session's own turn has started.
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   await clock.advance(3 * MIN)
@@ -250,7 +250,7 @@ test('reloaded with what /wake-here took up still in its held list, the mod does
 test('and the same call held on a later night is taken up in that night, since the record is of one night only', withDeps, async ($, on) => {
   const held = { label: 'Publish status.html', call: 'Artifact {"file_path":"/s/sleep-wake/status.html"}' }
   reloadedWith(on, { nightSeen: { generation: 'g1', worker: false, offers: false }, wakeHeld: [held], hereDelivered: { generation: 'g0', calls: [held.call] } })
-  const { w, clock } = world(on)
+  const { w, clock } = world(on, { files: { [`${SLEEP}/notes/g1.needs.json`]: JSON.stringify({ v: 1, generation: 'g1', final: true, rows: [] }) } })
   await start($ as never, clock)
   await clock.advance(3 * MIN)
   await clock.settle()

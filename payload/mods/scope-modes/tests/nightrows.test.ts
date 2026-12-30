@@ -1,8 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { handsOver, leftToOthersSaid, rowTaker, type NightRow, type RowIo, type Seat, type Taking } from '../hooks/nightrows.ts'
+import { handsOver, LEFT_CHARS, LEFT_LISTED, leftToOthersSaid, rowTaker, type LeftRow, type NightRow, type RowIo, type Seat, type Taking } from '../hooks/nightrows.ts'
 
-const row = (repo: string | null, by: string | null = null, cwd: string | null = null): NightRow => ({ repo, by, cwd })
+const row = (repo: string | null, by: string | null = null, cwd: string | null = null): NightRow => ({ repo, by, cwd, text: `A row about ${repo}` })
 const SEATS: Seat[] = [
   { id: 'wake', repo: 'o/one' },
   { id: 'two', repo: 'o/two' },
@@ -86,10 +86,30 @@ describe('each night row goes to one session: one open in its repository, or the
     expect((await claimed.taken('later', rows, { waker: false, seats, later: { repo: 'o/three', rest: true } })).out).toEqual([])
   })
 
-  test('the session that ended the night is told how many rows went where, and to ask none of them', () => {
-    expect(leftToOthersSaid([{ by: null, repo: 'o/two' }, { by: null, repo: 'o/two' }, { by: 'nowhere', repo: null }])).toBe(
-      "3 of the night's rows are put to Dan by a session open in the repository each is about, not by this one (o/two: 2; no one repository: 1). The night's report lists them too: ask none of them here, and tell him in one line how many went where.",
-    )
-    expect(leftToOthersSaid([{ by: 'two', repo: 'o/two' }], false)).toContain('is not asked here (o/two: 1), since which sessions are open could not be read')
+  test('a report finished after another session stopped waiting for it has every row handed over by the session that ended the night, whatever is claimed or open', async () => {
+    const n = night()
+    expect((await n.taken('two', ROWS)).out).toEqual([1, 4])
+    const wake = await n.taken('wake', ROWS, { whole: true })
+    expect(wake.out).toEqual([0, 1, 2, 3, 4, 5])
+    expect(wake.left).toEqual([])
+  })
+
+  const leftRow = (repo: string | null, text: string, by: string | null = null): LeftRow => ({ by, repo, text })
+
+  test('the session that ended the night is told how many rows went where, each by its words, and to ask none of them', () => {
+    expect(leftToOthersSaid([leftRow('o/two', 'The run went red'), leftRow('o/two', 'The  run went red'), leftRow('o/two', 'Parked o/two#4'), leftRow(null, 'The disk filled up', 'nowhere')])).toEqual({
+      said: "4 of the night's rows are put to Dan by a session open in the repository each is about, or by the one that noted it, not by this one (o/two: 3; no one repository: 1). They are numbered 13.n in the block below by their words, and the night's report lists them too: never ask one here, whether from this prompt or from the report, and tell him in one line how many went where.",
+      rows: ['no one repository: The disk filled up', 'o/two: The run went red (2 rows in the same words)', 'o/two: Parked o/two#4'],
+    })
+    expect(leftToOthersSaid([leftRow('o/two', 'The run went red', 'two')], false).said).toContain('is not asked here (o/two: 1), since which sessions are open could not be read')
+  })
+
+  test('rows left to others past the number listed are counted by repository and ruled out by where they stand, and a long one is cut', () => {
+    const many = Array.from({ length: LEFT_LISTED + 7 }, (_, i) => leftRow(i < 3 ? 'o/three' : 'o/two', `Parked #${i}: ${'x'.repeat(400)}`))
+    const { said, rows } = leftToOthersSaid(many)
+    expect(rows).toHaveLength(LEFT_LISTED)
+    expect(Math.max(...rows.map(r => r.length))).toBeLessThanOrEqual(LEFT_CHARS + 'o/three: '.length)
+    expect(rows[0]).toMatch(/x\.\.\.$/)
+    expect(said).toContain("Only the first 40 are listed. The other 7 (o/two: 7) are under the report's Needs a look, Parked and failed or Questions for you: a row there about one of these repositories that this prompt does not number is one of them, so never ask it here either.")
   })
 })

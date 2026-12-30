@@ -9,7 +9,7 @@ import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeploySt
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { COPIED, answeredSaid, answersReader, questionKey, sessionSaid, unreadSaid, type AnswersReader, type Asked as AnswerAsk, type DansAnswer } from './answered.ts'
-import { SPLIT_BY_REPOSITORY, leftToOthersSaid, mainFolderOf, rowTaker, rowsUnreadSaid, type RowIo, type Seat as NightSeat } from './nightrows.ts'
+import { HANDED_UNFINISHED, REPORT_WAIT_MINUTES, SPLIT_BY_REPOSITORY, leftToOthersSaid, mainFolderOf, rowTaker, rowsUnreadSaid, type RowIo, type Seat as NightSeat } from './nightrows.ts'
 import { unreadMorningPicker } from './unread.ts'
 import type {
   ScopeModes,
@@ -1208,10 +1208,15 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
       continue
     }
     if (!inSection) continue
-    const bySession = 'bySession' in v
-    const answer = bySession ? v.answer : v.his.answer
-    const off = 'his' in v ? await checkOffHis(q, v.his) : await checkOff($, q.repo, q.issue, q.text, answer, undefined, true)
-    if (off) problems.push(`${bySession ? 'What a session settled for you on' : 'Your answer on'} ${q.repo}#${q.issue}, "${q.text}" ("${answer}"), is posted but its Open questions still shows it open, and checking it off failed again (${off}); it is not asked again.`)
+    const recorded = 'bySession' in v && v.bySession === 'decided'
+    const off = 'his' in v ? await checkOffHis(q, v.his) : await checkOff($, q.repo, q.issue, q.text, recorded ? null : v.answer, undefined, !recorded)
+    const at = `${q.repo}#${q.issue}, "${q.text}"`
+    const what = recorded
+      ? `The decision recorded in the line on ${at}, stands`
+      : 'his' in v
+        ? `Your answer on ${at} ("${v.his.answer}"), is posted`
+        : `What a session settled for you on ${at} ("${v.answer}"), is posted`
+    if (off) problems.push(`${what} but its Open questions still shows it open, and checking it off failed again (${off}); it is not asked again.`)
   }
   for (const [why, n] of doubts) problems.push(`${n === 1 ? 'One question is' : `${n} questions are`} asked though ${n === 1 ? 'it' : 'each'} may have been answered: ${why}.`)
   // Each issue read once, the held guard questions' too (#2585): a closed one is no longer in any
@@ -1728,6 +1733,7 @@ const endIfOver = async ($: EngineInterface, reading: SessionReading) => {
   const checked = await overnightCheck($, record, moved.to)
   const problems = await finishReport($, moved.to, { kind: 'limit', reason })
   if (problems.length) $.ui.toast(`Sleep mode ended by itself (${reason}), but ${problems.join('; ')}.`)
+  if (typeof record?.generation === 'string' && !isFinal(await needsOfNight($, record.generation))) await handUnfinished($, record.generation)
   const failed = await notify($, `Sleep mode ended by itself at ${etWhen(now)}: ${reason}.${checked ? ` ${checked}` : ''}`)
   if (failed) $.ui.toast(`Sleep mode ended by itself (${reason}), but the notification could not be sent: ${failed}`)
 }
@@ -2288,7 +2294,10 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   const needRows = needs === null || 'unread' in needs ? [] : [...needs.look, ...needs.parked]
   const notedRows = 'unread' in read ? [] : [...read.questions, ...read.skipped, ...(read.guarded ?? [])]
   const seats = needRows.length || notedRows.length ? await nightSeats($, self) : null
-  const rows = rowTaker(rowIo($), { generation: night.generation, self, waker: night.offers, seats })
+  const stoppedWaiting = night.offers && night.generation !== null ? await handedUnfinished($, night.generation) : null
+  const finishedLate = needs !== null && isFinal(needs) && stoppedWaiting !== null && stoppedWaiting !== self
+  if (night.offers && night.generation !== null && needs !== null && !isFinal(needs) && stoppedWaiting === null) await handUnfinished($, night.generation)
+  const rows = rowTaker(rowIo($), { generation: night.generation, self, waker: night.offers, seats, whole: finishedLate })
   const look: string[] = []
   const parked: string[] = []
   for (const r of needRows) {
@@ -2298,10 +2307,10 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
     if (fact !== null) settled.push(`${r.text}: not asked, since ${fact}`)
     else (isLook ? look : parked).push(r.text)
   }
-  const needsSaid = (): Pick<Parameters<typeof morningPrompt>[0], 'look' | 'needsUnread' | 'needsUnfinished'> => {
+  const needsSaid = (): Pick<Parameters<typeof morningPrompt>[0], 'look' | 'needsUnread' | 'needsUnfinished' | 'finishedLate'> => {
     if (needs === null) return {}
     if ('unread' in needs) return { needsUnread: { why: needs.unread, withLook: night.offers } }
-    return { look, ...(night.offers && !needs.final ? { needsUnfinished: true } : {}) }
+    return { look, ...(night.offers && !needs.final ? { needsUnfinished: true } : {}), ...(finishedLate ? { finishedLate } : {}) }
   }
   const rowsSaid = async (questions: readonly NightQuestion[], guard: { owed: number; waits: (string | null)[] } = { owed: 0, waits: [] }) => {
     await setMorningRows($, { questions, merges: merges.length, look: needsSaid().look ?? [], parked, banned: banned.length })
@@ -2427,6 +2436,35 @@ const needsOfNight = async ($: EngineInterface, generation: string): Promise<Nig
   } catch (err) {
     return { unread: msg(err) }
   }
+}
+
+const isFinal = (needs: NightNeeds | { unread: string }): boolean => !('unread' in needs) && needs.final
+const handedUnfinished = async ($: EngineInterface, generation: string): Promise<string | null> => {
+  try {
+    const path = `${await offeredDir($, generation)}/${HANDED_UNFINISHED}`
+    return (await $.fs.exists(path)) ? await $.fs.read(path) : null
+  } catch (err) {
+    $.ui.log(`scope-modes: whether the night's rows were handed over from an unfinished report could not be read (${msg(err)})`, { to: 'debug' })
+    return null
+  }
+}
+const handUnfinished = async ($: EngineInterface, generation: string): Promise<Claimed> => {
+  const got = await claimNight($, generation, HANDED_UNFINISHED).catch((err: unknown) => ({ error: msg(err) }))
+  if (typeof got !== 'string') $.ui.log(`scope-modes: that the night's rows are handed over from an unfinished report could not be noted (${got.error}), so another session may hand them over too`, { to: 'debug' })
+  return got
+}
+
+let reportWait: { generation: string; minutes: number } | undefined
+const onceReportFinished = async ($: EngineInterface, night: Night, self: string): Promise<Night | null> => {
+  const { generation } = night
+  if (generation === null || isFinal(await needsOfNight($, generation))) return night
+  const by = await handedUnfinished($, generation)
+  if (by !== null) return by === self ? { ...night, offers: true } : night
+  if (reportWait?.generation !== generation) reportWait = { generation, minutes: 0 }
+  reportWait.minutes++
+  if (reportWait.minutes <= REPORT_WAIT_MINUTES) return null
+  if (night.offers || !interactive) return night
+  return (await handUnfinished($, generation)) === 'taken' ? night : { ...night, offers: true }
 }
 
 const claimOffer = async ($: EngineInterface, generation: string, key: string, fresh = false): Promise<boolean> => {
@@ -3189,11 +3227,6 @@ const morningDone = async ($: EngineInterface, entered: boolean) => {
     morningInFlight = null
   }
 }
-// Each minute, in every session (#1285): asleep, the night is remembered; once the record is gone
-// (moved aside by a wake or its noon end, in any session), this session puts its own morning to Dan
-// in a turn of its own, unless it has nothing to put. Only no record is a wake: one that cannot be
-// read may still be asleep, and a new night replaces the one remembered, keeping what was held for
-// its own morning. A prompt that does not go in keeps it all, put to Dan again at the next minute.
 const morningAtMinute = async ($: EngineInterface, reading: SessionReading) => {
   if (morningInFlight || askingMorning) return
   // Taken before the first wait, so two minutes overlapping never both ask (lessons review of #1284).
@@ -3220,7 +3253,9 @@ const morningAtMinute = async ($: EngineInterface, reading: SessionReading) => {
       await markMorningOrSay($, put, held)
       return
     }
-    const m = await morningOf($, seen ?? { generation: null, worker: false, offers: false }, self, held)
+    const night = await onceReportFinished($, seen ?? { generation: null, worker: false, offers: false }, self)
+    if (night === null) return
+    const m = await morningOf($, night, self, held)
     if (!m.anything) {
       await setNight($, null)
       return

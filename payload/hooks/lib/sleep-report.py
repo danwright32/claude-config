@@ -41,9 +41,8 @@ mods/scope-modes/hooks/sleep.ts; this script is handed a record and writes for i
                                          went quiet flagged.
 
 Every render also writes notes/<generation>.needs.json beside the notes (#1665): the rows of the
-whole night's Needs a look and Parked and failed, from the same build that wrote the report, each
-Parked and failed row with the `by`, `repo` and `cwd` of its note, and `final` true only from the
-wake render.
+whole night's Needs a look and Parked and failed, from the same build that wrote the report, and
+`final` true only from the wake render.
 
 Every other phase writes through sleep_note in lib/sleep.sh, never this file's notes directly.
 
@@ -1064,14 +1063,6 @@ def save_said(n):
 
 
 def build(record, notes, bad, final, now, github, session=None, all_notes=None, needs=None, morning=None, deploys=None):
-    """The report. `session`, since #1287, is the one session it covers: `notes` are then its own
-    with the whole Mac's kinds, and `all_notes` every note, read for which sessions went quiet.
-    `needs`, when given, is a list each row of Needs a look and Parked and failed is added to, as
-    the morning reads them (#1665): a Parked and failed row with the session, repository and folder
-    of the note it came from. `morning` is what last_morning read of the morning before (#4561).
-    `deploys` is what deploy_rows read of the night's merges that deploy (#4920), the whole Mac's:
-    each row its text and whether it is one Dan is asked about. Those go to `needs` ahead of every
-    other row."""
     every = notes if all_notes is None else all_notes
     since = record["since"]
     end_at, end_note = night_end(record, notes, now)

@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { On } from 'claude-code'
 import { asleepRecord, closingChecks, command, CURRENT, MIN, type Opts, say, SLEEP, start, T0, type $T, withDeps, world } from './engine-harness.tsx'
-import { answeredAt, ctxOf, morningOf, turnEnd, turnStart } from './register-shared.ts'
+import { answeredAt, ctxOf, morningOf, REPORT_UNREAD, turnEnd, turnStart } from './register-shared.ts'
 
 const NOTES = `${SLEEP}/notes/g0.jsonl`
 const TOOL = 'mcp__scope-modes__morning_picker'
@@ -138,8 +138,8 @@ test("a turn that ends while the kept pickers cannot be read still says the nigh
   await turnStart($, 'm1', morningOf(w)[0])
   off.add('morningPicker')
   await turnEnd($, 'm1')
-  expect(w.toasts.some(t => /report/.test(t))).toBe(true)
-  expect(ctxOf(await say($ as never, 'morning'))).toContain('report')
+  expect(w.toasts.some(t => t.startsWith(REPORT_UNREAD))).toBe(true)
+  expect(ctxOf(await say($ as never, 'morning'))).toContain(`${REPORT_UNREAD}, so what in it needs Dan has not been put to him.`)
 })
 
 closingChecks({ holds: ['morning'] })

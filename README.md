@@ -23734,7 +23734,12 @@ about its own repository (claude-config#4931): the questions, the failed and par
 rows that need a look each go to one session open there, the one that noted it where that is still
 open. What belongs to a repository with no session open, or to none, goes once to the session that
 ended sleep, which also files the issues that name no repository, puts the lessons to you, and says
-how many rows went to other sessions. Each repository's proposals are claimed for the night
+how many rows went to other sessions, with those rows listed to it as not to be asked again. The
+other sessions wait to put their mornings to you until the night's report is finished, so a row
+only the end of the night shows is never missed. A report that
+cannot be finished stops the wait as soon as the session that ended sleep finds that out. If
+nothing says so for 15 minutes, one waiting session hands over what that session would have, and
+tells you the report is unfinished. Each repository's proposals are claimed for the night
 (`~/.claude/state/sleep/offered/`), so no two sessions take them up.
 A repository with no session open when sleep ends keeps its proposals, and a session that closed
 before asking leaves its rows: apart from any morning, the next session started there finds them (in

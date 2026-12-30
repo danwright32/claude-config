@@ -2807,8 +2807,23 @@ filing itself and says which it left (#5715).
   noted it while that is open, else to the one that ended sleep. A session that cannot ask Dan, or a
   window that only shows another, counts as open for neither and takes no row itself. `rowTaker` claims each group (repository and
   noting session) by a file beside the proposals' claims, so of two sessions one asks it, and `_rows`
-  there says the night was shared out this way. The session that ended sleep is told how many rows went
-  where (`leftToOthersSaid`), since it reads the whole report. Rows nobody claimed, because the session
+  there says the night was shared out this way. The session that ended sleep reads the whole
+  report, so the rows left to others are listed to it by their words (13.n, `leftToOthersSaid`), and
+  what it may put to Dan from the report excepts them. It lists 40 different rows of 240 characters
+  each at most, rows in the same words counting as one; past that the rest are counted by repository,
+  and a row of those sections about one of them that the prompt does not number is ruled out too.
+- Rows are shared out only from a finished `needs.json`, since the overnight check and the wake render
+  add rows after the sleep record is gone. Every other session keeps its whole morning for a later
+  minute until the file reads `final` (`onceReportFinished`). Where the file never becomes final:
+  - The session that ended sleep knows its render failed. It links `_unfinished` beside the claims,
+    says the report is unfinished, and the others go on at their next minute with the rows there are.
+  - Where it is gone too, a session waits 15 of its own minutes, a count that stands still while the
+    Mac sleeps. The first to link `_unfinished` then acts as the session that ended sleep: it reads
+    the report, takes what no other session is there to take, and says the report is unfinished.
+  - Where the report is finished after that, the session that finished it hands over every row itself,
+    whatever is claimed, and says some may have been asked already: a row lost is worse than one
+    asked twice.
+- Rows nobody claimed, because the session
   they were left to closed first, are taken by the next session started in that repository; a row about
   no repository only once the night is a day old, so a session at its first minute never takes it from
   the one that ended sleep. An earlier night's `needs.json` that cannot be read is said with whatever
@@ -2843,8 +2858,8 @@ filing itself and says which it left (#5715).
   failed (a classifier refusal) and the actions sleep mode refused as banned (three branch deletes,
   a `gh pr close`, a `gh run rerun`) reached him only through a session that happened to read the
   report or kept its own scratchpad file. Every render of the report now also writes those two
-  sections' rows beside the notes, `notes/<generation>.needs.json`, from the same build, each Parked
-  and failed row with its note's `by`, `repo` and `cwd`, and `final` true only from the wake render
+  sections' rows beside the notes, `notes/<generation>.needs.json`, from the same build, each row
+  with the `repo` it is about (null where it is about none), and `final` true only from the wake render
   (`needsIn` in `hooks/wake.ts` reads it; nothing in the mod derives a row of its own). The session
   that ended the night reads Needs a look (7.n) after its wake render, and says so when that render
   did not finish. Since #4931 those rows and the Parked and failed ones (8.n) each go to one session
