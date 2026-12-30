@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { askingIn, questionAtEnd, questionAtStop } from '../payload/mods/manual-steps/hooks/question.ts'
+import { askAtEnd, askingIn, questionAtEnd, questionAtStop, type Ask } from '../payload/mods/manual-steps/hooks/question.ts'
 import { recordsIn, textOf, turnIn, turnReadArgv, type Rec } from '../payload/mods/manual-steps/hooks/turn.ts'
 import { fromTilde, turnsOf } from './steps-phrase-count.ts'
 
@@ -99,12 +99,13 @@ export type Judged = {
   lines: number
   ends: number
   isInterrupted: boolean
-  hold: { at: string; isAfterRefusal: boolean } | null
+  hold: { at: string; isAfterRefusal: boolean; kind: Ask['kind'] } | null
   asleep: number
   answered: number
   passes: string[]
   shown: number
   refused: number
+  unanswered: number
 }
 
 export const judge = (lines: readonly string[], at: string, nights: readonly Night[]): { id: string; judged: Judged } | null => {
@@ -112,7 +113,7 @@ export const judge = (lines: readonly string[], at: string, nights: readonly Nig
   if (id === null) return null
   const { ends, isInterrupted } = endsOf(lines)
   const whole = askingIn(lines.join('\n'))
-  const judged: Judged = { lines: lines.length, ends: ends.length, isInterrupted, hold: null, asleep: 0, answered: 0, passes: [], shown: whole.shown, refused: whole.refused }
+  const judged: Judged = { lines: lines.length, ends: ends.length, isInterrupted, hold: null, asleep: 0, answered: 0, passes: [], shown: whole.shown, refused: whole.refused, unanswered: whole.unanswered }
   for (const [k, end] of ends.entries()) {
     const out = end.lines.join('\n')
     const verdict = questionAtStop(out, null)
@@ -120,7 +121,7 @@ export const judge = (lines: readonly string[], at: string, nights: readonly Nig
     const isAsleep = end.at !== null && nights.some(n => end.at !== null && end.at >= n.since && end.at <= n.woke)
     if (verdict.does === 'hold' && isAsleep) judged.asleep++
     else if (verdict.does === 'hold') {
-      judged.hold = { at: `${at} end ${k + 1}`, isAfterRefusal: askingIn(out).refused > 0 }
+      judged.hold = { at: `${at} end ${k + 1}`, isAfterRefusal: askingIn(out).refused > 0, kind: askAtEnd(last)?.kind ?? 'ends' }
       break
     } else if (questionAtEnd(last) !== null) judged.answered++
     else if (last.includes('?')) judged.passes.push(`${at} end ${k + 1}`)
@@ -219,14 +220,16 @@ const main = (): number => {
   console.log(
     `${plural(turns.length, 'turn', 'turns')} of the main conversation, ${copies} more kept in a second record; ${plural(sum(j => j.ends), 'turn end', 'turn ends')}, ${plural(turns.filter(j => j.isInterrupted).length, 'turn', 'turns')} interrupted.`,
   )
+  const ofKind = (kind: Ask['kind']) => holds.filter(h => h.kind === kind).length
   console.log(`The check would hold ${plural(holds.length, 'turn', 'turns')}, in ${holds.filter(h => h.isAfterRefusal).length} of them after a picker was refused.`)
-  if (where) for (const h of holds) console.log(`  hold ${h.at}`)
+  console.log(`Of those, ${ofKind('ends')} end on the question and ${ofKind('then-more')} on a question with a sentence after it.`)
+  if (where) for (const h of holds) console.log(`  hold ${h.at} (${h.kind})`)
   console.log(
     `Not held: ${plural(sum(j => j.asleep), 'turn end', 'turn ends')} in sleep mode ${sum(j => j.asleep) === 1 ? 'ends' : 'end'} on a question and ${sum(j => j.asleep) === 1 ? 'is' : 'are'} left alone${read === null ? ` (no night of sleep mode was read: ${fromTilde(sleep)} could not be listed)` : ` (${plural(nights.length, 'night', 'nights')} read)`}; ${sum(j => j.answered)} ${sum(j => j.answered) === 1 ? 'ends' : 'end'} on a question whose picker Dan answered or that a hold already covered; ${passes.length} more hold a question mark and pass.`,
   )
   if (where) for (const p of passes) console.log(`  pass ${p}`)
   console.log(
-    `The pickers the reader found in these turns: ${sum(j => j.shown)} shown to Dan and ${sum(j => j.refused)} refused by a guard. Both at 0 over many turns means the reader no longer finds them, and the figures above are then too high.`,
+    `The pickers the reader found in these turns: ${sum(j => j.shown)} shown to Dan, ${sum(j => j.refused)} refused by a guard and ${sum(j => j.unanswered)} that closed while he was away or came back empty. The first two at 0 over many turns means the reader no longer finds them, and the figures above are then too high.`,
   )
   console.log('Whether a held turn asked Dan something he had to answer is not in the count: only reading the turn says.')
   return 0

@@ -222,6 +222,6 @@ declare module 'claude-code' {
      * In $.state so a reload keeps them. And the pages of steps published this turn (#1811), and
      * the last time Claude's verdict finished a card's last open step (#3864).
      */
-    'manual-steps': { card: StepsCard | null; place: StepsPaneId | 'band' | null; waiting: StepsWaiting | null; runningTurn: string | null; pages: StepsPages | null; emptied: StepsEmptied | null; heldUnder: string | null; pinnedAt: number | null; asked: string | null }
+    'manual-steps': { card: StepsCard | null; place: StepsPaneId | 'band' | null; waiting: StepsWaiting | null; runningTurn: string | null; pages: StepsPages | null; emptied: StepsEmptied | null; heldUnder: string | null; pinnedAt: number | null; asked: { promptId: string | null; question: string } | null }
   }
 }

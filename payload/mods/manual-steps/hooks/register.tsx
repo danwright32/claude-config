@@ -980,19 +980,31 @@ const isAsleep = async ($: EngineInterface): Promise<boolean> => {
 }
 
 const questionAsk = async ($: EngineInterface, printed: TurnPrinted, last: string | null, isChained: boolean): Promise<string | null> => {
+  let found: string | null = null
   try {
     if (printed.state !== 'printed') return null
     const asked = (await $.state.get(askedRef)).value ?? null
-    const end = questionAtStop(printed.out, last, promptId => (promptId === null ? isChained : promptId === asked))
-    if (end.does === 'nothing' || (await isAsleep($))) return null
+    const end = questionAtStop(printed.out, last, promptId => {
+      if (promptId === null) return isChained ? { question: null } : null
+      return asked !== null && promptId === asked.promptId ? { question: asked.question } : null
+    })
+    if (end.does === 'nothing') {
+      if (end.letGo !== undefined) $.ui.log(`Manual steps let a question go as not one for Dan: "${clipped(end.letGo, QUESTION_TITLE_MAX)}"`)
+      return null
+    }
+    found = clipped(end.question, QUESTION_TITLE_MAX)
+    if (await isAsleep($)) {
+      $.ui.log(`Manual steps left a question to Dan ${end.does === 'pin' ? 'unpinned' : 'unheld'} because this session is in sleep mode: "${found}"`)
+      return null
+    }
     if (end.does === 'pin') {
       await pinQuestion($, end.question)
       return null
     }
-    await $.state.set(askedRef, end.promptId)
+    await $.state.set(askedRef, { promptId: end.promptId, question: end.question })
     return questionHold(end.question)
   } catch (err) {
-    $.ui.log(`Manual steps could not check this turn's end for a question to Dan, so the turn ends unchecked: ${message(err)}`)
+    $.ui.log(`Manual steps could not check this turn's end for a question to Dan, so the turn ends unchecked${found === null ? '' : `, on "${found}"`}: ${message(err)}`)
     return null
   }
 }
@@ -1405,7 +1417,7 @@ export const register: Register = on => {
     const steps = await stepsAsk($, e, r, turnOf(printed), last)
     const question = await questionAsk($, printed, last, e.stop_hook_active === true)
     return question ? { ...steps, block: steps.block ? `${steps.block}\n\n${question}` : question } : steps
-  }).catch(() => cutPasses('a turn end is sent back only for a step, a typed command or a refused call this hook read in the turn, and sending one back unread would cost a turn on a guess'))
+  }).catch(() => cutPasses('a turn end is sent back only for a step, a typed command, a refused call or a question to Dan this hook read in the turn, and sending one back unread would cost a turn on a guess'))
 
   // #1811: each page published is judged for steps (hooks/pages.ts); the turn's end above starts from
   // pagesAtStop, which refuses a page of steps nothing answered, beside the prose step.

@@ -3864,27 +3864,69 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   does not read. The reader found 2,099 pickers shown to Dan and 275 refused by a guard in the
   same turns, which is the count's own check that the field it reads (`toolDenialKind` on the
   picker's result) is still there.
-  What is pinned, and what takes it off (changed in review, 2026-12-30, from Dan's words above).
-  As first built the question was pinned only where a guard had refused a picker in the turn, so a
-  held turn that ended on its question again with no picker tried ended unpinned, the one case he
-  would miss. Now a held turn that ends on a question to him again has it pinned, picker or no
-  picker, and the hold says so; a session held wrongly is told to end without the question, since
-  ending on it again pins it. A held turn that ends on no question pins nothing, unless a guard
-  refused a picker after the hold, when the question it was held for is pinned.
-  As first built any picker the main conversation got back took every pinned question off, so
-  answering an unrelated picker removed one still waiting. Now a picker takes off only the pinned
-  question it asks, and only when he answered it: the picker's question must hold at least half
-  of the pinned question's words of four letters or more, and at least two (`isAbout`, with a
-  short list of words said of anything left out). The match errs toward leaving the pin up, since
-  his next message takes it off anyway; taking a waiting question off is the costly mistake. A
-  picker he closed, one he gave no answer to and one that closed while he was away take nothing
-  off (the result's `isError`, its `answers` and its `afkTimeoutMs`, as the area check reads them).
-  Since the mod now reads a picker's answer, the picker is judged first by the one check of text
-  Dan approves in a picker (`askFault`, #3321, the mod's own copy at `hooks/mod-kit/shown.ts`): an
-  answer given over text he could not read whole takes nothing off either.
-  Not built, and why: a new look for the pinned row (a design is Dan's); a question in the middle
-  of a reply; taking an earlier pinned question off when the same turn ends on a reworded one (two
-  rows can then stand until his next message, since dropping one that may still wait is worse).
+  A question with a sentence after it (changed in review, 2026-12-30). As first built a question
+  in the last paragraph was read only when it ended the paragraph or opened with a few words put
+  to him, so "Which do you want, A or B? I recommend A." passed, as 11 of the review's 13 wordings
+  did. Now a question with at most 250 characters after it is held when it is put to him: it
+  opens with those words, says "you", asks leave ("should I", "for me to"), opens bare
+  ("Proceed?") or is followed by a lean ("I recommend", "Happy to", "Either way"). One the reply
+  answers itself ("Why did it fail? Because ...") still passes. Measured the same evening over
+  267 records, 6,756 turns and 8,826 turn ends: 149 turns held, about 21 a day, 139 ending on the
+  question and 10 on a question with a sentence after it, against 147 for the check as it stood
+  on the same records. All 10 of the second kind, read one by one, were questions Dan had to
+  answer; of the 199 turn ends that hold a question mark and pass, 19 hold it in the last
+  paragraph, and none of the 19 was a question to him. A decision asked for with no question mark
+  ("Tell me which of the two you want", "your call", "needs your approval") was built, measured
+  and left out: it added 43 holds in the 7 days and 11 of the 43 were a decision put to him in
+  that reply. Eight were the reply saying that nothing needed his decision, and most of the rest
+  were a status line about an approval already on his card or asked in another session.
+  A picker that never reached him (changed in review). As first built a picker result that was no
+  error counted as an answer at the turn's end, so a picker that closed while he was away, or
+  came back with no answer, let the question through. The reader now prints `isAway` for a result
+  holding `afkTimeoutMs` and `isEmpty` for one whose `answers` are empty with no typed response,
+  and neither counts as shown. No such result was found in the 7 days (the count prints 0 beside
+  2,108 shown and 279 refused), so the shape is taken from the picker's result type and from how
+  the area check reads it, and has not been seen in a real record.
+  What is pinned, and what takes it off (changed twice in review, 2026-12-30, from Dan's words
+  above). As first built the question was pinned only where a guard had refused a picker in the
+  turn; then whenever a held turn ended on a question again. Either way a reply with no question
+  mark after the hold ("I will wait for your answer", a reflection, a picker that failed its
+  input check) ended with nothing pinned. Now the pin is the default: once a turn has been held,
+  the question it was held for is pinned at the turn's end unless, after the hold, Dan answered a
+  picker or closed one himself, a reply lists the decision under "Decided for you", or a reply
+  holds the one fixed line the hold gives word for word ("Not a question for Dan."). A held turn
+  that ends on a question again has that one pinned in its place, whatever else the reply says.
+  "Decided for you" counts only when the text under the heading shares a word of the question, by
+  its first four letters, since the end of turn review often lists decisions it made under that
+  heading, and an unrelated list would otherwise let the question go. The fixed line is
+  logged with the question it let go, so a session that used it to wave a real question off
+  leaves a trace. An extra pin costs little, since his next message takes it off, and a missed
+  one is the fault this issue is about.
+  As first built any picker the main conversation got back took every pinned question off, then
+  one that held half of the pinned question's longer words. Half was too loose: an answered
+  "Which pull request should be reviewed first?" took off "Should I merge the pull request now?",
+  and over pairs taken from different sessions, unrelated by construction, 41 of 8,641 matched
+  and 16 of 46 questions had some unrelated picker that would take them off. Now the picker's
+  question must hold every word of the pinned question that has four letters or more and is not
+  on a short list of words said of anything, and the pinned question must have at least three
+  such words (`isAbout`); a pinned title cut at its limit leaves its last, cut word out. Counted
+  the same way, 2 of 9,025 pairs match, both one question against two wordings of a picker on
+  the same piece of work in another session. Otherwise the pin stays up until his next message.
+  A picker he closed, one he gave no answer to and one that closed while he was away take nothing
+  off (the result's `isError`, its `answers` and its `afkTimeoutMs`, as the area check reads
+  them). Since the mod now reads a picker's answer, the picker is judged first by the one check
+  of text Dan approves in a picker (`askFault`, #3321, the mod's own copy at
+  `hooks/mod-kit/shown.ts`): an answer given over text he could not read whole takes nothing off
+  either.
+  What the log says. Sleep mode and a failed check end the turn with nothing held or pinned, as
+  every check of this hook does. As first built the log said so only for a failed check, and
+  without the question. Now sleep mode logs the question it left unheld or unpinned, and a check
+  that fails after it found the question names it; one that fails before it read the reply has
+  none to name.
+  Not built, and why: a new look for the pinned row (a design is Dan's); a question above the
+  last paragraph; a decision asked for with no question mark (measured above); taking an earlier
+  pinned question off when the same turn ends on a reworded one (two rows can then stand until
+  his next message, since dropping one that may still wait is worse).
 
 ### The band, shared by every mod
 

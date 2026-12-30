@@ -156,6 +156,8 @@ const TURN_READ = [
   '    my $res = $l =~ /"tool_use_id":"([^"]*)"/ ? qq(,"resultOf":"$1","isError":) . (index($l, q{"is_error":true}) >= 0 ? "true" : "false") : "";',
   '    my $dk = $res ne "" ? index($l, q{"toolDenialKind":"}) : -1;',
   '    my $den = $dk >= 0 && substr($l, $dk + 18, 48) =~ /^([a-z-]+)"/ ? qq(,"denial":"$1") : "";',
+  '    my $away = $res ne "" && index($l, q{"afkTimeoutMs":}) >= 0 ? q(,"isAway":true) : "";',
+  '    my $none = $res ne "" && $away eq "" && index($l, q{"answers":{}}) >= 0 && $l !~ /"response":"[^"]/ ? q(,"isEmpty":true) : "";',
   `    if (index($l, q{"toolDenialKind":"${REFUSED_KIND}"}) >= 0) {`,
   `      return $l if length($l) <= ${REFUSED_BYTES};`,
   '      my %v = top($l);',
@@ -171,7 +173,7 @@ const TURN_READ = [
   '    my $ours = $isHook && grep({ index($l, $_) >= 0 } @marks) ? "true" : "false";',
   `    my $hook = $isHook ? q(,"isHook":true) . (index($l, q{${QUESTION_MARK}}) >= 0 ? q(,"isAsked":true) : "") : "";`,
   '    my $int = index($l, q{"text":"[Request interrupted by user}) >= 0 ? q(,"isInterrupt":true) : "";',
-  '    return qq({"type":"user"$pid,"isOurs":$ours$res$den$hook$int}\n);',
+  '    return qq({"type":"user"$pid,"isOurs":$ours$res$den$away$none$hook$int}\n);',
   '  }',
   '  return undef if index($l, q{"type":"assistant"}) < 0;',
   '  return $l if $win && index($l, q{"type":"text"}) >= 0;',
@@ -262,6 +264,9 @@ export type Rec = {
   resultOf?: unknown
   isError?: unknown
   denial?: unknown
+  isAway?: unknown
+  isEmpty?: unknown
+  toolUseResult?: unknown
   isHook?: unknown
   isAsked?: unknown
   isInterrupt?: unknown

@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { answeredIn, askingIn, isAbout, questionAtEnd, questionAtStop, questionEnd, questionHold, type Asking } from '../hooks/question.ts'
+import { NOT_FOR_DAN, answeredIn, askAtEnd, askingIn, isAbout, questionAtEnd, questionAtStop, questionEnd, questionHold, type Asking } from '../hooks/question.ts'
 import { QUESTION_MARK } from '../hooks/turn.ts'
 
 const REFUSED_PICKER_REPLY = [
@@ -92,17 +92,79 @@ describe('questionAtEnd', () => {
     expect(questionAtEnd('May the builder send the save again, once and unchanged? This covers only its own files.')).toBe('May the builder send the save again, once and unchanged?')
     expect(questionAtEnd('What would you like me to do? If it is the paint order, tell me where it lives.')).toBe('What would you like me to do?')
   })
+
+  test('a question put to Dan and followed by a sentence, such as the recommendation, is the question the reply ends on (#6073)', () => {
+    for (const [question, more] of [
+      ['Which approach do you prefer, the hook or the mod?', 'I recommend the mod.'],
+      ['How would you like to proceed?', 'My recommendation is the second.'],
+      ['What do you think?', 'I would go with A.'],
+      ['Does that work for you?', 'If so I will push it.'],
+      ['Is this the direction you want?', 'Happy to adjust.'],
+      ['Which do you want, A or B?', 'I recommend A.'],
+      ['Ready for me to push?', 'The suite is green.'],
+      ['Proceed with the migration?', 'It touches 4,000 rows.'],
+      ['Merge now, or wait for the review?', 'I lean toward waiting.'],
+      ['Any preference between the two?', 'Both pass.'],
+      ['Sound good?', 'I will start once you say.'],
+      ['Do you want A or B?', 'I recommend A.'],
+      ['Are you OK with dropping the old table?', 'It cannot be put back.'],
+    ] as const)
+      expect(questionAtEnd(`Both are written up.\n\n${question} ${more}`)).toBe(question)
+  })
+
+  test('a question with its choices listed under it in the same paragraph is the question the reply ends on (#6073)', () => {
+    expect(questionAtEnd('Both are written up.\n\nWhich do you want?\n- A: merge now\n- B: wait for the review')).toBe('Which do you want?')
+  })
+
+  test('a question the reply answers itself is still not counted, whoever it names (#6073)', () => {
+    expect(questionAtEnd('Do you need the old table? No: nothing reads it since the move.')).toBeNull()
+    expect(questionAtEnd('How did the count get there? The job read every row twice.')).toBeNull()
+  })
+
+  test('a decision asked for with no question mark is not read as a question: 11 of 43 such holds were right when measured (#6073)', () => {
+    for (const asked of [
+      'Let me know which one you want and I will build it.',
+      'Tell me which option to take: A (merge now) or B (wait).',
+      'Tell me which of the two you want',
+      'Your call: merge now, or wait for the review.',
+      'I will wait for your go-ahead before pushing.',
+      'I need your decision on the retention window before I continue.',
+      'Reply "yes" and I will apply the migration.',
+    ])
+      expect(questionAtEnd(`Both are written up.\n\n${asked}`)).toBeNull()
+  })
+
+  test('a polite closing, and a wait on something that is not Dan, ask for no decision (#6073)', () => {
+    for (const closing of [
+      'Let me know if anything looks off.',
+      'Tell me if you want the report as a page too.',
+      'Happy to adjust anything.',
+      'I will wait for the build to finish before pushing.',
+      'The job replies "yes" and the next one starts.',
+    ])
+      expect(questionAtEnd(`Both are written up.\n\n${closing}`)).toBeNull()
+  })
+
+  test('which kind of ask the reply ends on is told apart, so each kind can be counted (#6073)', () => {
+    expect(askAtEnd('Done.\n\nShall I save the three rules now?')?.kind).toBe('ends')
+    expect(askAtEnd('Done.\n\nWhich do you want, A or B? I recommend A.')?.kind).toBe('then-more')
+    expect(askAtEnd('Done.\n\nShall I save the three rules now? This covers only its own files.')?.kind).toBe('then-more')
+    expect(askAtEnd('Done.')).toBeNull()
+  })
 })
 
 const prompt = (promptId = 'p1') => JSON.stringify({ type: 'user', promptId, isOurs: false })
 const wrote = (text: string, extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'assistant', isSidechain: false, message: { content: [{ type: 'text', text }] }, ...extra })
 const picker = (id: string, extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'assistant', isSidechain: false, isAsking: true, callIds: ['msg_1', id], ...extra })
-const answer = (id: string, promptId = 'p1') => JSON.stringify({ type: 'user', promptId, isOurs: false, resultOf: id, isError: false })
+const answer = (id: string, promptId = 'p1', extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'user', promptId, isOurs: false, resultOf: id, isError: false, ...extra })
 const refusal = (id: string, denial = 'permission-rule', promptId = 'p1') => JSON.stringify({ type: 'user', promptId, isOurs: false, resultOf: id, isError: true, denial })
 const held = (promptId = 'p1') => JSON.stringify({ type: 'user', promptId, isOurs: false, isHook: true, isAsked: true })
 const otherHold = (promptId = 'p1') => JSON.stringify({ type: 'user', promptId, isOurs: true, isHook: true })
-const NONE: Asking = { isAsked: false, askedOf: null, isAnsweredSince: false, isAnsweredAfterAsk: false, shown: 0, refused: 0, refusedAfterAsk: 0 }
+const NONE: Asking = { isAsked: false, askedOf: null, heldFor: null, saidAfterAsk: [], isAnsweredSince: false, isAnsweredAfterAsk: false, shown: 0, refused: 0, unanswered: 0 }
 const ASKS = 'Nothing is saved yet.\n\nShall I save the three rules now?'
+const ASKED = 'Shall I save the three rules now?'
+const HELD: Asking = { ...NONE, isAsked: true, askedOf: ASKS, heldFor: ASKED }
+const DECIDED = '**Decided for you**\n\nI saved the three rules. Delete them in the routing page to undo it.'
 
 describe('askingIn', () => {
   test('a turn with no picker and no hold reads as nothing asked', () => {
@@ -127,7 +189,23 @@ describe('askingIn', () => {
   })
 
   test('the hold already given for a question in the turn is read, with what Claude had last written when it was given', () => {
-    expect(askingIn([prompt(), wrote(ASKS), held(), wrote('Still asking.')].join('\n'))).toEqual({ ...NONE, isAsked: true, askedOf: ASKS })
+    expect(askingIn([prompt(), wrote(ASKS), held(), wrote('Still asking.')].join('\n'))).toEqual({ ...HELD, saidAfterAsk: ['Still asking.'] })
+  })
+
+  test('a picker that closed by itself while Dan was away, or came back with no answer, answered nothing (#6073)', () => {
+    for (const how of [{ isAway: true }, { isEmpty: true }]) {
+      expect(askingIn([prompt(), wrote(ASKS), picker('a1'), answer('a1', 'p1', how)].join('\n'))).toEqual({ ...NONE, unanswered: 1 })
+      expect(askingIn([prompt(), wrote(ASKS), held(), picker('a2'), answer('a2', 'p1', how)].join('\n'))).toEqual({ ...HELD, unanswered: 1 })
+    }
+  })
+
+  test('a picker result kept whole in the record is read for the same two things (#6073)', () => {
+    const whole = (toolUseResult: object) => JSON.stringify({ type: 'user', promptId: 'p1', message: { content: [{ type: 'tool_result', tool_use_id: 'a1' }] }, toolUseResult })
+    const turn = (toolUseResult: object) => askingIn([prompt(), wrote(ASKS), picker('a1'), whole(toolUseResult)].join('\n'))
+    expect(turn({ answers: { [ASKED]: 'Yes' }, afkTimeoutMs: 60000 })).toEqual({ ...NONE, unanswered: 1 })
+    expect(turn({ answers: {} })).toEqual({ ...NONE, unanswered: 1 })
+    expect(turn({ answers: { [ASKED]: 'Yes' } })).toEqual({ ...NONE, shown: 1, isAnsweredSince: true })
+    expect(turn({ answers: {}, response: 'save two of them' })).toEqual({ ...NONE, shown: 1, isAnsweredSince: true })
   })
 
   test("another hold of this mod's, or of another hook, is not the hold for a question", () => {
@@ -135,7 +213,7 @@ describe('askingIn', () => {
   })
 
   test('a picker refused or answered after the hold is told from one before it', () => {
-    expect(askingIn([prompt(), picker('a1'), refusal('a1'), wrote(ASKS), held(), picker('a2'), refusal('a2')].join('\n'))).toEqual({ ...NONE, isAsked: true, askedOf: ASKS, refused: 2, refusedAfterAsk: 1 })
+    expect(askingIn([prompt(), picker('a1'), refusal('a1'), wrote(ASKS), held(), picker('a2'), refusal('a2')].join('\n'))).toEqual({ ...HELD, refused: 2 })
     expect(askingIn([prompt(), wrote(ASKS), held(), picker('a2'), answer('a2')].join('\n'))).toMatchObject({ isAsked: true, isAnsweredAfterAsk: true, isAnsweredSince: true })
   })
 
@@ -169,45 +247,83 @@ describe('questionEnd', () => {
   })
 
   test('a turn already held that ends on a question again is never held again: the question is pinned, with no picker tried', () => {
-    expect(questionEnd(ASKS, { ...NONE, isAsked: true, askedOf: ASKS }, true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now?' })
+    expect(questionEnd(ASKS, { ...HELD }, true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now?' })
   })
 
   test('a turn already held that ends on another question has that one pinned', () => {
-    expect(questionEnd('The rules are saved.\n\nShall I turn them on for the west team too?', { ...NONE, isAsked: true, askedOf: ASKS }, true)).toEqual({
+    expect(questionEnd('The rules are saved.\n\nShall I turn them on for the west team too?', { ...HELD }, true)).toEqual({
       does: 'pin',
       question: 'Shall I turn them on for the west team too?',
     })
   })
 
-  test('a turn already held that no longer ends on a question, with no picker refused, pins nothing', () => {
-    expect(questionEnd('**Decided for you**\n\nI saved the three rules. Delete them in the routing page to undo it.', { ...NONE, isAsked: true, askedOf: ASKS }, true)).toEqual({ does: 'nothing' })
+  test('a turn already held pins the question it was held for at its end, whatever the reply ends on (#6073)', () => {
+    for (const reply of ['I will wait for your answer on the three rules before I go on.', 'Reflection: nothing to add this turn.', 'The picker failed its input check, so the question above stands.'])
+      expect(questionEnd(reply, { ...HELD, saidAfterAsk: [reply] }, true)).toEqual({ does: 'pin', question: ASKED })
+    expect(questionEnd(null, HELD, true)).toEqual({ does: 'pin', question: ASKED })
+  })
+
+  test('a held turn whose reply lists the decision under "Decided for you" pins nothing (#6073)', () => {
+    expect(questionEnd(DECIDED, { ...HELD, saidAfterAsk: [DECIDED] }, true)).toEqual({ does: 'nothing' })
+    expect(questionEnd('All done.', { ...HELD, saidAfterAsk: [DECIDED, 'All done.'] }, true)).toEqual({ does: 'nothing' })
+    expect(questionEnd(DECIDED, HELD, false)).toEqual({ does: 'nothing' })
+  })
+
+  test('a "Decided for you" list that decides something else leaves the held question pinned (#6073)', () => {
+    const other = '**Decided for you**\n\n- Filed issue #12 at p3 in the Backlog milestone. Close it to undo.'
+    expect(questionEnd(other, { ...HELD, saidAfterAsk: [other] }, true)).toEqual({ does: 'pin', question: ASKED })
+    const before = `${DECIDED}\n\nShall I save the three rules now?`
+    expect(questionEnd('Reflection: nothing to add.', { ...HELD, askedOf: before, saidAfterAsk: ['Reflection: nothing to add.'] }, true)).toEqual({ does: 'pin', question: ASKED })
+  })
+
+  test('a held turn that says in the fixed line that it was no question for Dan pins nothing, and says which question it let go (#6073)', () => {
+    const reply = `That was me thinking aloud about the rules.\n\n${NOT_FOR_DAN}`
+    expect(questionEnd(reply, { ...HELD, saidAfterAsk: [reply] }, true)).toEqual({ does: 'nothing', letGo: ASKED })
+    expect(questionEnd(`**${NOT_FOR_DAN}**`, { ...HELD, saidAfterAsk: [`**${NOT_FOR_DAN}**`] }, true)).toEqual({ does: 'nothing', letGo: ASKED })
+    const loose = 'It was not a question for Dan, really.'
+    expect(questionEnd(loose, { ...HELD, saidAfterAsk: [loose] }, true)).toEqual({ does: 'pin', question: ASKED })
+  })
+
+  test('a held turn that says the fixed line and still ends on a question has that question pinned (#6073)', () => {
+    const reply = `${NOT_FOR_DAN}\n\nShall I turn them on for the west team too?`
+    expect(questionEnd(reply, { ...HELD, saidAfterAsk: [reply] }, true)).toEqual({ does: 'pin', question: 'Shall I turn them on for the west team too?' })
+  })
+
+  test('a picker that closed while Dan was away after the hold leaves the held question pinned (#6073)', () => {
+    const reply = 'The picker closed with no answer, so the question above stands.'
+    expect(questionEnd(reply, { ...HELD, unanswered: 1, saidAfterAsk: [reply] }, true)).toEqual({ does: 'pin', question: ASKED })
+  })
+
+  test('a hold known only from what the caller kept, with the question it kept, pins that question (#6073)', () => {
+    expect(questionEnd('I will wait.', { ...NONE, isAsked: true, heldFor: ASKED }, true)).toEqual({ does: 'pin', question: ASKED })
+    expect(questionEnd('I will wait.', { ...NONE, isAsked: true }, true)).toEqual({ does: 'nothing' })
   })
 
   test('held already, still asking, and a picker was refused in the turn: the question is pinned', () => {
-    expect(questionEnd(ASKS, { ...NONE, isAsked: true, askedOf: ASKS, refused: 1 }, true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now?' })
+    expect(questionEnd(ASKS, { ...HELD, refused: 1 }, true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now?' })
   })
 
   test('a picker refused after the hold pins the question the turn was held for, even when the last reply only points back at it', () => {
-    expect(questionEnd('The picker was refused, so the question above still stands.', { ...NONE, isAsked: true, askedOf: ASKS, refused: 1, refusedAfterAsk: 1 }, true)).toEqual({
+    expect(questionEnd('The picker was refused, so the question above still stands.', { ...HELD, refused: 1 }, true)).toEqual({
       does: 'pin',
       question: 'Shall I save the three rules now?',
     })
   })
 
   test('a picker refused before the hold, with the reply no longer asking, pins nothing: the session took its own recommendation', () => {
-    expect(questionEnd('**Decided for you**\n\nI saved the three rules. Delete them in the routing page to undo it.', { ...NONE, isAsked: true, askedOf: ASKS, refused: 1 }, true)).toEqual({ does: 'nothing' })
+    expect(questionEnd('**Decided for you**\n\nI saved the three rules. Delete them in the routing page to undo it.', { ...HELD, refused: 1 }, true)).toEqual({ does: 'nothing' })
   })
 
   test('a picker answered after the hold and before the last reply was written does not answer the question that reply ends on', () => {
-    expect(questionEnd(ASKS, { ...NONE, isAsked: true, askedOf: ASKS, isAnsweredAfterAsk: true }, true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now?' })
+    expect(questionEnd(ASKS, { ...HELD, isAnsweredAfterAsk: true }, true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now?' })
   })
 
   test('a picker answered after the hold, with a picker refused after it too and the reply no longer asking, pins nothing', () => {
-    expect(questionEnd('That is settled.', { ...NONE, isAsked: true, askedOf: ASKS, refused: 1, refusedAfterAsk: 1, isAnsweredAfterAsk: true }, true)).toEqual({ does: 'nothing' })
+    expect(questionEnd('That is settled.', { ...HELD, refused: 1, isAnsweredAfterAsk: true }, true)).toEqual({ does: 'nothing' })
   })
 
   test('a picker answered after the hold pins nothing', () => {
-    expect(questionEnd(ASKS, { ...NONE, isAsked: true, askedOf: ASKS, refused: 1, isAnsweredAfterAsk: true, isAnsweredSince: true }, true)).toEqual({ does: 'nothing' })
+    expect(questionEnd(ASKS, { ...HELD, refused: 1, isAnsweredAfterAsk: true, isAnsweredSince: true }, true)).toEqual({ does: 'nothing' })
   })
 })
 
@@ -218,17 +334,19 @@ describe('questionHold', () => {
     expect(words.startsWith(`${QUESTION_MARK} `)).toBe(true)
   })
 
-  test('says both ways on, and that ending on the question again pins it', () => {
+  test('says both ways on, and that the question is pinned at the turn end otherwise (#6073)', () => {
     expect(words).toContain('"Decided for you"')
+    expect(words).toMatch(/what was asked/)
     expect(words).toMatch(/how to reverse it/)
     expect(words).toMatch(/picker/)
     expect(words).toMatch(/reason that is true/)
-    expect(words).toMatch(/ends on the question again.*pinned on his steps card/)
+    expect(words).toMatch(/Otherwise .*pinned on his steps card/)
   })
 
-  test('tells a session held wrongly to end without the question, since ending on it again would pin it', () => {
-    expect(words).toMatch(/Not a question for him: end the turn without it\.$/)
-    expect(words).not.toContain('end the turn again')
+  test('gives a session held wrongly the fixed line word for word, last (#6073)', () => {
+    expect(words.endsWith(`a line by itself: ${NOT_FOR_DAN}`)).toBe(true)
+    expect(NOT_FOR_DAN).toBe('Not a question for Dan.')
+    expect(words).not.toContain('end the turn without it')
   })
 
   test('stays short, since Dan reads it too, and cuts a long question down', () => {
@@ -250,18 +368,35 @@ describe('questionAtStop', () => {
     expect(questionAtStop([prompt(), wrote(ASKS), picker('a1'), answer('a1')].join('\n'), ASKS).does).toBe('nothing')
   })
 
+  test('a question whose picker closed while Dan was away, or came back empty, is held as one never asked in a picker (#6073)', () => {
+    for (const how of [{ isAway: true }, { isEmpty: true }]) expect(questionAtStop([prompt(), wrote(ASKS), picker('a1'), answer('a1', 'p1', how)].join('\n'), ASKS).does).toBe('hold')
+  })
+
+  test('a held turn whose picker closed while Dan was away has its question pinned, as one a guard refused has (#6073)', () => {
+    const back = 'The picker closed with no answer, so the question above stands.'
+    for (const result of [answer('a2', 'p1', { isAway: true }), answer('a2', 'p1', { isEmpty: true }), refusal('a2')])
+      expect(questionAtStop([prompt(), wrote(ASKS), held(), picker('a2'), result, wrote(back)].join('\n'), back)).toEqual({ does: 'pin', question: ASKED, promptId: 'p1' })
+    expect(questionAtStop([prompt(), wrote(ASKS), held(), picker('a2'), answer('a2'), wrote('That is settled.')].join('\n'), 'That is settled.').does).toBe('nothing')
+  })
+
   test('a turn the caller knows it already held is not held again, whatever its record shows, and its question is pinned', () => {
     const out = [prompt(), wrote(ASKS)].join('\n')
-    expect(questionAtStop(out, null, id => id === 'p1').does).toBe('pin')
-    expect(questionAtStop(out, null, id => id === 'p0').does).toBe('hold')
-    expect(questionAtStop([prompt(), picker('a1'), refusal('a1'), wrote(ASKS)].join('\n'), null, () => true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now?', promptId: 'p1' })
+    expect(questionAtStop(out, null, id => (id === 'p1' ? { question: ASKED } : null)).does).toBe('pin')
+    expect(questionAtStop(out, null, id => (id === 'p0' ? { question: ASKED } : null)).does).toBe('hold')
+    expect(questionAtStop([prompt(), picker('a1'), refusal('a1'), wrote(ASKS)].join('\n'), null, () => ({ question: null }))).toEqual({ does: 'pin', question: 'Shall I save the three rules now?', promptId: 'p1' })
+  })
+
+  test('a hold the record never shows still pins the question the caller kept, where the reply ends on none (#6073)', () => {
+    const out = [prompt(), wrote(ASKS), wrote('I will wait for your answer.')].join('\n')
+    expect(questionAtStop(out, 'I will wait for your answer.', () => ({ question: ASKED }))).toEqual({ does: 'pin', question: ASKED, promptId: 'p1' })
+    expect(questionAtStop([prompt(), wrote(ASKS), wrote(DECIDED)].join('\n'), DECIDED, () => ({ question: ASKED })).does).toBe('nothing')
   })
 })
 
 describe('isAbout', () => {
   const PINNED = 'Can I list the files in `reports-inbox` once, using the "Harbor uploads" connection?'
 
-  test('a picker that asks the pinned question in other words is about it', () => {
+  test('a picker that asks the pinned question, holding every word that tells it apart, is about it', () => {
     expect(isAbout(PINNED, 'List the files in reports-inbox once with the Harbor uploads connection?\n\nNeeds you: it reads a folder nothing has read before')).toBe(true)
   })
 
@@ -273,16 +408,18 @@ describe('isAbout', () => {
     expect(isAbout(PINNED, 'Which issue should be worked next?\n\nNeeds you: which issue is worked next')).toBe(false)
   })
 
-  test('one shared word is not enough, so the pin stays up when in doubt', () => {
-    expect(isAbout(PINNED, 'Shall I delete the files the nightly copy left behind?')).toBe(false)
+  test('a picker that shares half the words and asks another thing is not about it (#6073)', () => {
+    expect(isAbout('Should I merge the pull request now?', 'Which pull request should be reviewed first?')).toBe(false)
+    expect(isAbout(PINNED, 'Shall I delete the files in reports-inbox that the Harbor uploads connection left behind?')).toBe(false)
   })
 
-  test('a question cut short on the card is still matched by the picker that asks it whole', () => {
-    expect(isAbout('Do you want me to file and build both fixes in the tools repository: the retry for the...', 'File and build both fixes in the tools repository, the retry for the nightly copy and the label on its alert?')).toBe(true)
+  test('a question cut short on the card is still matched by the picker that asks it whole, its cut word left out', () => {
+    expect(isAbout('Do you want me to file and build both fixes in the tools repository: the retry for the nigh...', 'File and build both fixes in the tools repository, the retry for the nightly copy and the label on its alert?')).toBe(true)
   })
 
-  test('a pinned question with no word to match on is about no picker', () => {
+  test('a pinned question with fewer than three words to tell it by is about no picker (#6073)', () => {
     expect(isAbout('Is it?', 'Is it the one?')).toBe(false)
+    expect(isAbout('Shall I merge the branch?', 'Shall I merge the branch?')).toBe(false)
   })
 
   test('capitals and punctuation do not matter', () => {

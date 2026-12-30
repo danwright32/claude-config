@@ -27,7 +27,8 @@ NIGHT='2026-12-28T06:00:00.000Z'
 prompt(){ printf '{"parentUuid":null,"isSidechain":false,"promptId":"%s","type":"user","entrypoint":"%s","message":{"role":"user","content":"do the work"},"uuid":"u"}\n' "$1" "${2:-cli}"; }
 said(){ printf '{"parentUuid":"u","isSidechain":%s,"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"text","text":"%s"}]}}\n' "${4:-false}" "${3:-$DAY}" "$2"; }
 asked(){ printf '{"parentUuid":"u","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{}}]}}\n' "$2"; }
-answered(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"He chose the first."}]},"toolUseResult":{"answers":{}}}\n' "$1" "$2"; }
+answered(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"He chose the first."}]},"toolUseResult":{"questions":[],"answers":{"Shall I save the three rules now?":"Yes"}}}\n' "$1" "$2"; }
+unanswered(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"No answer came back."}]},"toolUseResult":{"questions":[],"answers":{}%s}}\n' "$1" "$2" "${3:-}"; }
 refused(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","is_error":true,"content":"The picker gives no reason that is true."}]},"toolDenialKind":"%s"}\n' "$1" "$2" "${3:-permission-rule}"; }
 feedback(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":"Stop hook feedback:\\nWrite the end of turn reflection."}}\n' "$1"; }
 interrupt(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}\n' "$1"; }
@@ -43,6 +44,10 @@ interrupt(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type
   prompt p8; said p8 'The agent is still working.'; said p8 'Should I read the other folder too?' "$DAY" true
   prompt p9; said p9 'Shall I merge the night work now?' "$NIGHT"
   prompt p10; said p10 'Why did it fail? The token had expired, so I renewed it and ran it again.'
+  prompt p11; said p11 'Shall I archive the old reports now?'; asked p11 a11; unanswered p11 a11 ',"afkTimeoutMs":60000'
+  prompt p12; said p12 'Shall I rename the two folders now?'; asked p12 a12; unanswered p12 a12
+  prompt p13; said p13 'Both are written up.\n\nWhich do you want, A or B? I recommend A.'
+  prompt p14; said p14 'Both are written up.\n\nTell me which of the two you want.'
 } > "$W/projects/one/s1.jsonl"
 { prompt p1; said p1 'Both fixes are written up.'; } > "$W/projects/two/s1.jsonl"
 { prompt h1 sdk-cli; said h1 'Shall I go on with the next file?'; } > "$W/projects/two/h1.jsonl"
@@ -53,18 +58,23 @@ printf '{"since":%s}\n' "$(node -e 'console.log(Date.parse("2026-12-28T03:00:00.
 out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/sleep" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "the count runs" ok || check "the count runs" "exit=$code: $out"
 has "records at the prompt are read, a headless one and one naming no entrypoint are passed over" "$out" "2 session records of a session at the prompt, last written in 7 days, read in $W/projects; 1 headless and 1 naming no entrypoint passed over"
-has "turns are counted once, a copy in a second record apart" "$out" "10 turns of the main conversation, 1 more kept in a second record; 10 turn ends, 1 turn interrupted"
-has "a turn that ends on a question to Dan would be held, once however many of its ends ask" "$out" "would hold 3 turns, in 1 of them after a picker was refused"
+has "turns are counted once, a copy in a second record apart" "$out" "14 turns of the main conversation, 1 more kept in a second record; 14 turn ends, 1 turn interrupted"
+has "a turn that ends on a question to Dan would be held, once however many of its ends ask" "$out" "would hold 6 turns, in 1 of them after a picker was refused"
 has "a question asked in a night of sleep mode is not held" "$out" "1 turn end in sleep mode ends on a question and is left alone"
 has "a question whose picker Dan answered after it is not held" "$out" "1 ends on a question whose picker Dan answered"
 has "a reply holding a question mark that is no question to Dan at its end passes" "$out" "2 more hold a question mark and pass"
-has "the pickers the reader found are counted, so a reader that finds none is seen" "$out" "1 shown to Dan and 1 refused by a guard"
+has "the holds are counted by the kind of ask the reply ends on" "$out" "Of those, 5 end on the question and 1 on a question with a sentence after it."
+has "the pickers the reader found are counted, so a reader that finds none is seen, and one that closed unanswered is no answer" "$out" "1 shown to Dan, 1 refused by a guard and 2 that closed while he was away or came back empty"
 lacks "no word of a reply is printed" "$out" "Shall I"
 lacks "and no word of a question either" "$out" "reports-inbox"
 
 out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/sleep" --where 2>&1)"
 has "where names the record and the turn of a hold" "$out" "hold s1.jsonl turn 1 end 1"
-has "and of the hold after a refused picker" "$out" "hold s1.jsonl turn 2 end 1"
+has "and of the hold after a refused picker" "$out" "hold s1.jsonl turn 2 end 1 (ends)"
+has "and of a hold for a picker that closed while he was away" "$out" "hold s1.jsonl turn 11 end 1 (ends)"
+has "and of one that came back empty" "$out" "hold s1.jsonl turn 12 end 1 (ends)"
+has "and of a question with a sentence after it" "$out" "hold s1.jsonl turn 13 end 1 (then-more)"
+lacks "a decision asked for with no question mark is not held, since 11 of 43 such holds were right when measured" "$out" "turn 14 end"
 has "and the first end of a turn that asks twice" "$out" "hold s1.jsonl turn 7 end 1"
 lacks "never its second end" "$out" "hold s1.jsonl turn 7 end 2"
 has "and of a pass that holds a question mark" "$out" "pass s1.jsonl turn 5 end 1"
@@ -72,7 +82,7 @@ has "and of the other" "$out" "pass s1.jsonl turn 10 end 1"
 lacks "where prints no word of a reply either" "$out" "Shall I"
 
 out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/nosleep" 2>&1)"
-has "with no night recorded the same question would be held" "$out" "would hold 4 turns"
+has "with no night recorded the same question would be held" "$out" "would hold 7 turns"
 out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/missing" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "a sleep folder that is not there is no night, and the count still runs" ok || check "a sleep folder that is not there is no night, and the count still runs" "exit=$code"
 has "and it says no night was read" "$out" "no night of sleep mode was read"

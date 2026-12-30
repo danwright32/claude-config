@@ -3256,21 +3256,66 @@ test('a turn that ends on a question to Dan with no picker tried is held once an
   expect(first.block).toMatch(QUESTION_HOLD)
   expect(first.block).toContain('"Decided for you"')
   expect(first.block).toContain('picker with a reason that is true')
-  expect(first.block).toContain('end the turn without it')
+  expect(first.block).toContain('a line by itself: Not a question for Dan.')
   expect(await band($)).toBeUndefined()
   w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), wrote(NO_PICKER_REPLY)].join('\n')
   expect((await turnStop($, NO_PICKER_REPLY, true)).block).toBeUndefined()
   expect((await bandText($))[1]).toMatch(/^1\. Do you want me to file and build both fixes in the tools repository: .*\?  \[done-1\]$/)
 })
 
-test('a held turn that ends on no question, with no picker refused after the hold, pins nothing (#6073)', withKit, async ($, on) => {
+const FILES_QUESTION_ROW = /^1\. Do you want me to file and build both fixes in the tools repository: .*\?  \[done-1\]$/
+const heldThenSaid = async ($: Engine, w: { turn: unknown }, after: string, between: string[] = [], id = 'p1') => {
+  const as = (lines: string[]) => lines.join('\n').replaceAll('"p1"', `"${id}"`)
+  w.turn = as([prompt(), wrote(NO_PICKER_REPLY)])
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  w.turn = as([prompt(), wrote(NO_PICKER_REPLY), questionHeld(), ...between, wrote(after)])
+  expect((await turnStop($, after, true)).block).toBeUndefined()
+}
+
+test('a held turn whose reply lists the decision under "Decided for you" pins nothing (#6073)', withKit, async ($, on) => {
   const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
   await start($)
-  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
-  const decided = '**Decided for you**\n\nI filed and built both fixes. Close the two pull requests to undo it.'
-  w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), wrote(decided)].join('\n')
-  expect((await turnStop($, decided, true)).block).toBeUndefined()
+  await heldThenSaid($, w, '**Decided for you**\n\nI filed and built both fixes. Close the two pull requests to undo it.')
   expect(await band($)).toBeUndefined()
+})
+
+test('a held turn that ends on no question has the question it was held for pinned, whatever its reply says (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const replies = ['I will wait for your answer on filing both fixes before I go on.', 'Reflection: nothing to add this turn.', '**Decided for you**\n\n- Opened issue #12 at p3 in the Backlog milestone. Close it to undo.']
+  for (const [i, after] of replies.entries()) {
+    await heldThenSaid($, w, after, [], `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(FILES_QUESTION_ROW)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+})
+
+test('a held turn that says in the fixed line that it was no question for Dan pins nothing, and the log names the question let go (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  await heldThenSaid($, w, 'That was a line from the draft, quoted badly.\n\nNot a question for Dan.')
+  expect(await band($)).toBeUndefined()
+  expect(logs.some(l => /let a question go as not one for Dan: "Do you want me to file and build both fixes/.test(l))).toBe(true)
+})
+
+test('a held turn whose picker closed while Dan was away, came back empty or failed its input check has its question pinned (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const result = (more: object) => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: 'a2', ...more })
+  for (const [i, more] of [{ isError: false, isAway: true }, { isError: false, isEmpty: true }, { isError: true }].entries()) {
+    await heldThenSaid($, w, 'The picker closed with no answer, so the question above stands.', [pickerCall('a2'), result(more)], `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(FILES_QUESTION_ROW)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+})
+
+test('a question whose picker closed while Dan was away is held, where one he answered is not (#6073)', withKit, async ($, on) => {
+  const away = JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: 'a1', isError: false, isAway: true })
+  world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY), pickerCall('a1'), away].join('\n') })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
 })
 
 test('the picker was refused and the question asked in plain text: held once, and ending on it again pins it on the steps card (#6073)', withKit, async ($, on) => {
@@ -3424,12 +3469,21 @@ test('a session with nobody at its prompt is never held for a question (#6073)',
 })
 
 test('a session in sleep mode is neither held for a question nor pinned one, and awake it is held (#6073)', withSleeper, async ($, on) => {
-  const { w } = world(on, { turn: afterRefusal() }, {}, { ASLEEP: '1' })
+  const { w, logs } = world(on, { turn: afterRefusal() }, {}, { ASLEEP: '1' })
   await start($)
   expect((await turnStop($, REFUSED_PICKER_REPLY)).block).toBeUndefined()
+  expect(logs.filter(l => l.includes(`left a question to Dan unheld because this session is in sleep mode: "${REFUSED_PICKER_QUESTION}"`))).toHaveLength(1)
   w.turn = [afterRefusal(), questionHeld(), wrote(REFUSED_PICKER_REPLY)].join('\n')
   expect((await turnStop($, REFUSED_PICKER_REPLY, true)).block).toBeUndefined()
   expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => l.includes('unpinned because this session is in sleep mode'))).toHaveLength(1)
+})
+
+test('a session in sleep mode whose turn ends on no question says nothing in the log (#6073)', withSleeper, async ($, on) => {
+  const { logs } = world(on, { turn: [prompt(), wrote('All three rules are saved.')].join('\n') }, {}, { ASLEEP: '1' })
+  await start($)
+  expect((await turnStop($, 'All three rules are saved.')).block).toBeUndefined()
+  expect(logs.filter(l => l.includes('sleep mode'))).toEqual([])
 })
 
 test('awake, with the scope modes mod loaded, the question is held (#6073)', withSleeper, async ($, on) => {
@@ -3442,7 +3496,7 @@ test('the question check failing lets the turn end and says so in the log (#6073
   const { logs } = world(on, { turn: afterRefusal() }, {}, { ASLEEP: 'broken' })
   await start($)
   expect((await turnStop($, REFUSED_PICKER_REPLY)).block).toBeUndefined()
-  expect(logs.some(l => /could not check this turn's end for a question to Dan, so the turn ends unchecked: .*the sleep record could not be read/.test(l))).toBe(true)
+  expect(logs.some(l => /could not check this turn's end for a question to Dan, so the turn ends unchecked, on "Can I list the files.*": .*the sleep record could not be read/.test(l))).toBe(true)
 })
 
 test('a turn that could not be read is not held for a question, and the log says it went unchecked (#6073)', withKit, async ($, on) => {

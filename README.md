@@ -21682,33 +21682,54 @@ the first telling is itself further back than the reader got. A read that did no
 look for that record, so it is told once per chain of turn ends (`stop_hook_active`), which can
 be more than once a turn. A transcript that is not there still names no refusal.
 The same turn end holds a turn that ends on a question to Dan in plain text (#6073,
-`hooks/question.ts`), so a question he was shown no picker for cannot scroll past him. It reads
-the last paragraph of the last reply: a question that ends it, or one opening with words put to
-him ("Do you want me to", "Shall I", "Can I") with at most 250 characters after it. A question
-inside a code block, a quoted line or quotation marks, one an earlier paragraph asks, an offer
-("say so if you want X") and a question whose picker Dan answered or closed after it was written
-are passed. The turn is held once, by the prompt it answers, read from the turn's own record (the
-hold begins with its own mark, `QUESTION_MARK`, which is no mark of the steps checks, so neither
-hold stands in for the other) and kept in the session's state as well, so a record that never
-shows the hold cannot hold the turn twice. The hold names the two ways on: take the
-recommendation and list it under "Decided for you" with how to reverse it, or ask in a picker
-with a reason that is true. A held turn that ends on a question to him again has that question
-pinned on the steps card, as the row any added step is, for this session alone, whether or not a
-picker was tried. So has the question the turn was held for when a guard refused a picker after
-the hold (the picker's result carries `toolDenialKind`, which the reader now prints) and the
-reply only points back at it. A held turn that ends on no question, with no picker refused after
-the hold, pins nothing, so a session held wrongly is told to end without the question. The pinned
-question is taken off the card, never marked done, when Dan sends a message (`$.modkit.isDans`),
-or when he answers a picker in the main conversation that asks it: the picker's question holds
-at least half of the pinned question's words of four letters or more, and at least two
-(`isAbout`). In doubt the pin stays up, since his next message takes it off. A picker he closed,
-gave no answer to or was away for, a refused one, a subagent's and one about something else take
+`hooks/question.ts`), so a question he was shown no picker for is less likely to scroll past
+him. It reads the last paragraph of the last reply and nothing above it. A question that ends
+that paragraph is held. So is a question with at most 250 characters after it when it is put to
+him: it opens with words put to him ("Do you want me to", "Shall I", "Can I"), says "you", asks
+leave ("should I", "for me to"), opens bare ("Proceed?", "Which of the two?"), or is followed by
+a lean ("I recommend A."). A question the reply answers itself ("Why did it fail? Because the
+token expired.") is passed. So are a question inside a code block, a quoted line or quotation
+marks, one an earlier paragraph asks, an offer ("say so if you want X"), a decision asked for
+with no question mark ("Tell me which of the two you want", left out because 11 of 43 such holds
+were right when measured) and a question whose picker Dan answered or closed himself after it
+was written. A picker that closed while he was away, or came back with no answer, is no answer:
+the reader prints `isAway` for a result that holds `afkTimeoutMs` and `isEmpty` for one whose
+`answers` are empty with no typed response, and the question is held as if no picker was shown.
+The turn is held once, by the prompt it answers, read from the turn's own record (the hold
+begins with its own mark, `QUESTION_MARK`, which is no mark of the steps checks, so neither hold
+stands in for the other) and kept in the session's state with the question, so a record that
+never shows the hold cannot hold the turn twice. The hold names three ways on: take the
+recommendation and list it under "Decided for you" with what was asked and how to reverse it;
+ask in a picker with a reason that is true; or, where it was no question for him, write a line
+by itself, "Not a question for Dan." (`NOT_FOR_DAN`).
+Once a turn has been held, the question it was held for is pinned on the steps card at the
+turn's end, as the row any added step is, for this session alone, unless one of three things
+came after the hold. Dan answered a picker, or closed one himself. A reply lists the decision
+under "Decided for you", judged by the text under that heading sharing a word of the question
+(its first four letters), so a list that decides something else lets nothing go. Or a reply
+holds the fixed line, which the log records with the question it let go. A held turn that ends
+on a question again has that question pinned in place of the held one, fixed line or not. So a
+reply that only says it will wait, a reflection that names no question, and a picker that was
+refused, failed its input check, closed while he was away or came back empty all end with the
+question pinned. An extra pin costs little, since his next message takes it off, and a missed
+one is the fault this check is for.
+The pinned question is taken off the card, never marked done, when Dan sends a message
+(`$.modkit.isDans`), or when he answers a picker in the main conversation that plainly asks it:
+the picker's question holds every word of the pinned question that has four letters or more and
+is not one said of anything ("want", "should", "which"), and the pinned question has at least
+three such words (`isAbout`). Otherwise the pin stays up until his next message. Measured on
+pairs taken from different sessions, 2 of 9,025 matched. A picker he closed, gave no answer to
+or was away for, a refused one, a subagent's and one that does not hold every such word take
 nothing off, and neither does one whose text he could not read whole (`askFault`, from the mod's
-copy of `hooks/shown.ts`, judged before his answer is read). Nothing is held or pinned in a
-session with nobody at its prompt, in sleep mode
-(`$.scopeModes.isAsleep`), in a turn that could not be read, or when the check itself fails,
-which the log says. `tools/question-hold-count.ts` counts, with the mod's own reader and check,
-the turns of the last days it would hold, and prints counts only.
+copy of `hooks/shown.ts`, judged before his answer is read).
+Nothing is held or pinned in a session with nobody at its prompt, in sleep mode
+(`$.scopeModes.isAsleep`), in a turn that could not be read, or when the check itself fails.
+The log says which question sleep mode let through ("left a question to Dan unheld because this
+session is in sleep mode", or "unpinned"), and names the question when the check fails after
+finding it; a check that fails before it has read the reply has no question to name, and says
+only that the turn ends unchecked. `tools/question-hold-count.ts` counts, with the mod's own
+reader and check, the turns of the last days it would hold, by kind, and the pickers that closed
+unanswered, and prints counts only.
 A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do

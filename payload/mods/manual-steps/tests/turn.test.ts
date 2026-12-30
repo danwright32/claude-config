@@ -448,6 +448,10 @@ describe('what the question check is handed (#6073)', () => {
     expect(program).toContain('"isHook":true')
     expect(program).toContain('"isInterrupt":true')
     expect(program).toContain('"denial":"')
+    expect(program).toContain('"afkTimeoutMs":')
+    expect(program).toContain('"isAway":true')
+    expect(program).toContain('"answers":{}')
+    expect(program).toContain('"isEmpty":true')
   })
 
   test('the hold given for a question is no mark of the steps checks, so it never stops a step left in prose being asked about', async () => {
