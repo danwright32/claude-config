@@ -46,20 +46,39 @@ export const asTyped = (word: string): string => (PLAIN_WORD.test(word) ? word :
 const COMMAND_ENDS = /&&|\|\||[;|&\n(){}]/
 const SETTINGS = /^(?:\w+=\S*\s+)*/
 
+const JOINED_ON = /^\s*(?:\+|%|\.\s*(?:concat|format|join)\b)/
+const MORE_ITEMS = /^\s*(?:,\s*[^\s\])},]|[\])]\s*(?:\+|\.\s*concat\b))/
+const NAMES_GIT = /(?:^|[\s;&|(/])git\s/
+
 export const codeLines = (code: string, startsCommand: RegExp, takesText: (program: string) => boolean, python: boolean): string[] => {
-  const runs: string[][] = []
+  const runs: { words: string[]; more: boolean }[] = []
   let before: Literal | undefined
+  const ends = (after: string) => {
+    const run = runs[runs.length - 1]
+    if (run) run.more = JOINED_ON.test(after) || (run.words.length > 1 && MORE_ITEMS.test(after))
+  }
   for (const literal of python ? pythonLiterals(code) : otherLiterals(code)) {
-    const between = before && wordsBetween(code.slice(before.to, literal.from))
-    if (between) runs[runs.length - 1]?.push(...between, literal.text)
-    else runs.push([literal.text])
+    const gap = before && code.slice(before.to, literal.from)
+    const between = gap === undefined ? undefined : wordsBetween(gap)
+    if (between) runs[runs.length - 1]?.words.push(...between, literal.text)
+    else {
+      if (gap !== undefined) ends(gap)
+      runs.push({ words: [literal.text], more: false })
+    }
     before = literal
   }
+  if (before) ends(code.slice(before.to))
   const starts = (part: string): boolean => startsCommand.test(`${part.trim().replace(SETTINGS, '')} `)
   const holdsCommand = (text: string): boolean => /\s/.test(text.trim()) && text.split(COMMAND_ENDS).some(starts)
-  return runs.flatMap(run => {
+  const linesOf = (run: readonly string[]): string[] => {
     const joined = run.map(asTyped).join(' ')
     const whole = run.length > 1 && starts(joined) ? [joined] : []
     return whole.length && takesText(run[0] as string) ? whole : [...whole, ...run.filter(holdsCommand)]
+  }
+  return runs.flatMap(({ words, more }) => {
+    const lines = linesOf(words)
+    if (!more) return lines
+    const longer = linesOf(words.length > 1 ? [...words, UNKNOWN_WORD] : [`${words[0]} ${UNKNOWN_WORD}`])
+    return [...lines, ...longer.filter(line => NAMES_GIT.test(line) && !lines.includes(line))]
   })
 }

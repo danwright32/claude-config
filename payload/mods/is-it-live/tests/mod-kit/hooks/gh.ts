@@ -226,8 +226,8 @@ export const hasFlag = (a: GhArgs, ...names: string[]): boolean => a.flags.some(
 // machine's, in a repository nobody here can name, and in an alias being set it runs later, with
 // words nobody has typed yet (`alias g=gh` is finished by `g pr merge 12`), so each of those is a
 // merge that cannot be read. `builtin` runs the eval, alias, source or `.` after it.
-const MERGE_HELPER =/(?:^|\/)merge-when-ready\.sh$/
-const MERGE_HELPER_NAMED = /merge-when-ready/
+const MERGE_HELPER =/(?:^|\/)merge-when-ready\.sh$/i
+const MERGE_HELPER_NAMED = /merge-when-ready/i
 // A word whose value the shell decides: a substitution anywhere, or a variable in its last part
 // (`$VENV/bin/python` is a python whatever $VENV is); for a file a shell runs, a pattern or xargs'
 // placeholder too (a program named `[` is the test command, never a pattern).
