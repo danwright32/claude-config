@@ -30,7 +30,6 @@
 3	13	architecture-pass/test_measure.py
 3	10	verification-guides/scripts/test_egress.py
 3	4	regal-journey-edits/tests/test_jdiff.py
-3	2	slack-alerts/tests/test_check_alert.py
 3	2	verification-guides/scripts/test_kernel_readings.py
 3	1	coffee-profile/tests/test_analyze.py
 3	18	verification-guides/scripts/test_guide_from_base.py
@@ -47,3 +46,4 @@
 4	1	nudge/test_nudge.py
 4	3	verification-guides/scripts/test_run_session_named.py
 5	99	verification-guides/scripts/test_run_session_setup.py
+5	27	slack-alerts/tests/test_check_alert.py

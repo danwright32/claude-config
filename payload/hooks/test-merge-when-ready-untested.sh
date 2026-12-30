@@ -357,6 +357,7 @@ unset MWR_UNTESTED_SKIP
 #     (the notice is cut at 4096 characters), believed only when it adds up to the notice's count.
 # =================================================================================================
 UT="$WORKDIR/ut"; UT_TMP="$WORKDIR/ut-tmp"; mkdir -p "$UT"
+export HOOK_TESTS_TIMINGS="$WORKDIR/ut-suite-timings"
 # The stand in for the head's own run-all-tests.sh. Asked to deal (HOOK_TESTS_DEAL) it lists every
 # suite in the tree as part 1, as the real one prints a deal; asked for a part it keeps the deal it
 # was handed and answers as runner-mode says.
