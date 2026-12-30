@@ -14659,19 +14659,32 @@ leaves the call to the rules above:
   knows, no host but the container's own, and a plain database name.
 - **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, or a file on this Mac
   sent to its input. The command is followed step by step (folders, variables, loops, the files its
-  heredocs write), so the text judged is the text that runs. A file asks once a program that may have
-  changed it has run earlier in the command. A pipe, and a file inside the container, always ask.
+  heredocs write), so the text judged is the text that runs. A pipe, and a file inside the container,
+  always ask.
+- **A file is judged as it is on disk, even after a program that may have changed it** (#6057, Dan,
+  2026-12-30: "It should just approve"). Until then any earlier `sed -i` or script made the hook ask. It
+  still asks when the earlier steps' own words, a heredoc of theirs or a file they are given holds
+  anything on the list below; when one of those files cannot be read (not text, too large, or written
+  earlier in the command by a program); when the file is copied over from one that is not there, or written by a
+  redirect or `tee`; after a fetch, a `dd` or a git command that replaces files (`checkout`, `restore`,
+  `pull`); after a step that does more than read and whose words are known only as it runs, or a shell run
+  on anything but a script file that is there, since neither can be read in full; and when it is not there yet.
 - **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
   a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
   that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
 
 What this cannot see: SQL that builds such a name from pieces, a function already in the test
-database that reaches out when it is called, and a script earlier in the command that replaces the
-container with another of the same name.
+database that reaches out when it is called, a script earlier in the command that replaces the
+container with another of the same name, and a script that puts such SQL into the file without the name
+standing in the command or in the script's own text. When the hook does ask about a run in a container
+that the command writes out itself, not inside a line handed to a shell, the question says which of these
+rules it failed.
 
 Of 62 database commands recorded from builders on the work MacBook, the hook asked about 45 before and
 32 after (2026-12-27). Some of the 32 name files since deleted, which ask because they cannot be read,
-so the figure is high. Suite: `test-db-write-ask-local-container.sh`.
+so the figure is high. Of 52 such commands recorded from then to 2026-12-30, 13 asked, 4 of them only for
+an earlier step, and those 4 now pass (replayed as if each container qualified and each file was
+harmless). Suite: `test-db-write-ask-local-container.sh`.
 
 ## Connector deletes and live changes ask Dan first
 
@@ -22274,8 +22287,20 @@ and the weekly line's runner reads the same one (#2906). A relative path is refu
 written anywhere. Past 4 MiB the
 log is renamed at a session start into `rotated/<stamp>.rotating` and a new one begun; ten minutes
 later a session start copies its decision lines to `rotated/<stamp>.decisions.jsonl` and only then
-renames it to the archive `rotated/<stamp>.jsonl`. Nothing is ever deleted, and a rotation that
-fails leaves the log where it was, keeps the error, and says so in one dim line. Issues are read
+renames it to the archive `rotated/<stamp>.jsonl`. No log is ever deleted, and a rotation that
+fails leaves the log where it was, keeps the error, and says so in one dim line. The last growth
+reading of each repository is kept beside the log, in `growth/<owner>%2F<name>.json` (0.4 MB for
+this repository), so a new session's first edit is judged by it (#4595). It is on this Mac only,
+since the
+sync does not carry `~/.claude-area-check`. The next finished reading replaces it, and one not
+written for two days is removed when any other is written. One that is damaged, a day old, or of a
+commit the default branch does not hold is not used, and git is read anew. Where that read does
+not finish inside the edit's deadline and no earlier reading stands in, the edit's record says
+growth was unread and why the kept reading could not be used; where it does finish, the edit is
+judged by it and the kept one is not named.
+One over the 4,194,304 bytes a read gives back is not written, and the error kept says
+its size. Neither is one made from a git print cut at that size: it judges its own session as
+before and is kept for no other. Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it
@@ -22309,7 +22334,9 @@ Once its cooldown has passed, the end of turn issue review runs `hooks/lib/area-
 (the mod's `hooks/weekly.ts` under node) before it reads the spool. Once a week the review carries
 one line of this Mac's counts for the last 7 days (sessions loaded, first writes judged and held,
 decisions by kind, judgements with the issue list unread, edits not judged, errors), never a path,
-and a missing or unreadable log is said as that rather than as zeros. The week restarts in
+and a missing or unreadable log is said as that rather than as zeros. When more than half of the
+week's first edits, of 50 or more, were judged with the file's growth unread, one more sentence says
+so with the two counts (#4595). The week restarts in
 `~/.claude-area-check/weekly-line.stamp` only once the review carrying the line went out. A file in
 the review's own repository that five sessions proceeded past in 30 days (a reader's one time
 `proceed` does not count, #5706), whose newest judgement
