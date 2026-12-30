@@ -16,34 +16,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 }
 mwr_harness_build
 
-LEASE_REPO="$WORKDIR/offline/acme/widget.git"
-DUT_ON='{"enabled": true}'
-lease_tip(){ git -C "$LEASE_REPO" rev-parse -q --verify refs/merge-turn/lease 2>/dev/null || true; }
-lease_holder(){ local t; t="$(lease_tip)"; [ -n "$t" ] && git -C "$LEASE_REPO" cat-file commit "$t" | sed -n 's/^holder //p'; }
-cat > "$WORKDIR/other.sh" <<EOS
-#!/usr/bin/env bash
-. "$DIR/lib/shared-turn.sh"
-SHARED_TURN_HOST=other-mac
-dir="$WORKDIR/other-mac\${OTHER_RUN:+/\$OTHER_RUN}"
-st_open acme/widget "$LEASE_REPO" "\$dir" || exit 9
-st_load "\$dir/held" 2>/dev/null || true
-now=\$(cat "$ST/clock")
-case "\$1" in
-  take) st_take "\$now" "\${2:-#9 from the other Mac}" 600 3600; rc=\$? ;;
-  renew) st_renew "\$now"; rc=\$? ;;
-  steal) st_read "\$now" 0; ST_MY_HOLDER="\${2:-#9 from the other Mac}"; ST_MY_TTL=600; ST_MY_SINCE="\$now"; ST_MY_KEY="stolen.\$now"
-    n="\$(st__commit "\$now")"; st__move "\$ST_SHA" "\$n"; rc=\$?; [ "\$rc" -ne 0 ] || { ST_MY_SHA="\$n"; ST_RENEWED="\$now"; } ;;
-  leave) st_leave; rc=\$? ;;
-esac
-printf '%s %s %s\n' "\${OTHER_RUN:+\$OTHER_RUN-}\$1" "\$now" "\$rc" >> "$ST/other-log"
-st_save "\$dir/held"; st_close
-exit "\$rc"
-EOS
-chmod +x "$WORKDIR/other.sh"
-OTHER="bash $WORKDIR/other.sh"
-other_fresh(){ rm -rf "$WORKDIR/other-mac"; }
-on_sleep(){ printf '%s\n' "$@" >> "$ST/on-sleep"; }
-first_merge_at(){ head -1 "$ST/merge-times" 2>/dev/null; }
+mwr_other_mac "$WORKDIR/offline/acme/widget.git"
 
 fresh "$OLD" 0 "$GREEN"; other_fresh
 out="$(run 7 --squash)"; rc=$?
@@ -196,8 +169,9 @@ check_eq "#5948 a run that waits for its base holds no turn both Macs share, so 
 check_eq "#5948 and merges once moved onto main" "0 1" "$rc $(count gh-calls 'pr merge')"
 
 fresh "$OLD" 0 "$PENDING"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
-on_sleep ":" "rm -f \"\$MWR_TURN_DIR/acme/widget/1\" \"\$MWR_TURN_DIR/acme/widget/1.head\"; \"$BIN/take-turn\" acme/widget 9" "git -C '$LEASE_REPO' for-each-ref --format='held %(refname)' refs/merge-turn/lease > \"\$ST/held-between-looks\"; echo read >> \"\$ST/held-between-looks\""
+on_sleep "git -C '$LEASE_REPO' for-each-ref --format='%(refname)' refs/merge-turn/lease > \"\$ST/held-before\"" "rm -f \"\$MWR_TURN_DIR/acme/widget/1\" \"\$MWR_TURN_DIR/acme/widget/1.head\"; \"$BIN/take-turn\" acme/widget 9" "git -C '$LEASE_REPO' for-each-ref --format='held %(refname)' refs/merge-turn/lease > \"\$ST/held-between-looks\"; echo read >> \"\$ST/held-between-looks\""
 out="$(MWR_MAX_POLLS=3 MWR_POLL_SECONDS=600 MWR_HEARTBEAT_SECONDS=60 run 7 --squash)"; rc=$?
+check_eq "#6018 (fixture) the run held the shared turn before its place was lost" "refs/merge-turn/lease" "$(cat "$ST/held-before")"
 check_eq "#5948 a place lost between two looks gives the shared turn back at the next renewal, not the next look" "read" "$(cat "$ST/held-between-looks")"
 
 fresh "$OLD" 0 "$PENDING"; other_fresh; local_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
@@ -287,5 +261,144 @@ on_sleep "git -C '$LEASE_REPO' for-each-ref --format='%(refname)' refs/merge-tur
 out="$(run 7 --squash)"; rc=$?
 check "#5935 a run waiting for the turn the other Mac holds has a place both Macs read" "refs/merge-turn/line/" "$(cat "$ST/line-while-waiting")"
 check_eq "#5935 and one stopped while it waits takes its place out of the line" "" "$(git -C "$LEASE_REPO" for-each-ref refs/merge-turn/line)"
+
+for g in red review design verify; do
+  printf '#!/usr/bin/env bash\n%s; %s take >/dev/null\nexec "%s/%s-gate.sh" "$@"\n' "$(clock_on 250)" "$OTHER" "$STUBS" "$g" > "$WORKDIR/long-$g-gate.sh"
+  chmod +x "$WORKDIR/long-$g-gate.sh"
+done
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+out="$(MWR_MAX_POLLS=2 MWR_RED_GATE="$WORKDIR/long-red-gate.sh" MWR_REVIEW_GATE="$WORKDIR/long-review-gate.sh" MWR_DESIGN_GATE="$WORKDIR/long-design-gate.sh" MWR_VERIFY_GATE="$WORKDIR/long-verify-gate.sh" run 7 --squash)"; rc=$?
+check_eq "#6032 R1: merge gates that take 1000 s between them never cost the run its turn, with the other Mac asking after each" "1 1 1 1" "$(other_got take)"
+check_eq "#6032 R1: and it merges at once" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s' "$OTHER take; $(clock_on 700); $OTHER take" > "$ST/on-verify-gate"
+for i in 1 2 3 4; do on_sleep "$OTHER renew >/dev/null"; done
+on_sleep "$OTHER leave >/dev/null"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#6032 a helper stuck in one step for 700 s, past its 600 s lease, loses the turn it held" "1 0" "$(other_got take)"
+m="$(first_merge_at)"; left_at="$(awk '$1 == "leave" { print $2 }' "$ST/other-log")"
+check_eq "#6032 R2: and merges only once it holds the turn again" "0 1 yes" "$rc $(count gh-calls 'pr merge') $([ -n "$m" ] && [ -n "$left_at" ] && [ "$m" -ge "$left_at" ] && echo yes || echo no)"
+
+printf '#!/usr/bin/env bash\nif [ ! -e "%s/stolen" ]; then : > "%s/stolen"; %s steal >/dev/null; %s; fi\nexec "%s/review-gate.sh" "$@"\n' "$ST" "$ST" "$OTHER" "$(clock_on 70)" "$STUBS" > "$WORKDIR/stolen-review-gate.sh"
+chmod +x "$WORKDIR/stolen-review-gate.sh"
+fresh "$OLD" 0 "$GREEN"; other_fresh; rm -f "$ST/stolen"; printf '%s' "$DUT_ON" > "$ST/dut"
+on_sleep "$OTHER leave >/dev/null"
+out="$(MWR_REVIEW_GATE="$WORKDIR/stolen-review-gate.sh" run 7 --squash)"; rc=$?
+check "#6032 a turn found gone between two gates stops the merge those gates allow" "Did not merge #7: it no longer holds the turn both Macs share" "$out"
+m="$(first_merge_at)"; left_at="$(awk '$1 == "leave" { print $2 }' "$ST/other-log")"
+check_eq "#6032 R2: and it merges once, after the other Mac gave the turn back" "0 1 yes" "$rc $(count gh-calls 'pr merge') $([ -n "$m" ] && [ -n "$left_at" ] && [ "$m" -ge "$left_at" ] && echo yes || echo no)"
+
+fresh "$OLD" 0 "$PENDING"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+on_sleep "$OTHER take >/dev/null" "$(clock_on 700); $OTHER take >/dev/null" "printf '%s' '$GREEN' > \"\$ST/rollup\"" "$OTHER leave >/dev/null"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#6032 (fixture) the run held the turn, and lost it while its Mac did nothing for 700 s" "1 0" "$(other_got take)"
+check "#6032 a lost turn is said with how long the run had gone without renewing it, and how long a lease lasts" "This run had last renewed it 12m 40s before, and a lease lasts 10m without a renewal" "$out"
+check "#6032 and who has it now" "another holder has it" "$out"
+check_not "#6032 and never guesses that the Mac was asleep" "asleep" "$out"
+check_eq "#6032 and it merges once it holds the turn again" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+fresh "$OLD" 0 "$PENDING"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+on_sleep "$OTHER take >/dev/null" "$(clock_on 700); $OTHER take >/dev/null; $OTHER leave >/dev/null; printf '%s' '$GREEN' > \"\$ST/rollup\""
+out="$(run 7 --squash)"; rc=$?
+check "#6032 a turn taken over and already given back is said as gone from GitHub, with no holder claimed" "its lease is no longer on GitHub" "$out"
+check_eq "#6032 and it merges" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+fresh "$OLD" 0 "$PENDING"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+on_sleep ":" "mv '$LEASE_REPO' '$LEASE_REPO.away'"
+for i in 1 2 3; do on_sleep ":"; done
+on_sleep "mv '$LEASE_REPO.away' '$LEASE_REPO'; printf '%s' '$GREEN' > \"\$ST/rollup\""
+out="$(MWR_POLL_SECONDS=20 run 7 --squash)"; rc=$?
+[ ! -d "$LEASE_REPO.away" ] || mv "$LEASE_REPO.away" "$LEASE_REPO"
+check_eq "#6032 a renewal that fails is tried again a renewal later, so GitHub out of reach for 80 s, well inside the lease, stops nothing" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s\n' "$LIMITED" > "$ST/limited"
+places_now(){ printf 'git -C %q for-each-ref --format="%%(refname:lstrip=3)" refs/merge-turn/line | cut -d_ -f3 | tr "\\n" " " > "$ST/%s"' "$LEASE_REPO" "$1"; }
+$OTHER take >/dev/null
+on_sleep "$OTHER renew >/dev/null; $NEXT take '#5 on the other Mac' >/dev/null; $(places_now places-before); cp \"\$ST/limited\" \"\$ST/view-fails\""
+printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"resources":{"core":{"limit":5000,"remaining":4989,"reset":1003600},"graphql":{"limit":5000,"remaining":0,"reset":1001200}}}\n' > "$ST/probe"
+for i in $(seq 1 9); do on_sleep "$OTHER renew >/dev/null; $NEXT take '#5 on the other Mac' >/dev/null"; done
+on_sleep "$OTHER leave >/dev/null; $NEXT take '#5 on the other Mac' >/dev/null; $(places_now places-after)"
+for i in 1 2 3 4 5 6; do on_sleep "$NEXT take '#5 on the other Mac' >/dev/null"; done
+on_sleep "$NEXT leave >/dev/null"
+out="$(MWR_LINE_LOOK_SECONDS=30 run 7 --squash)"; rc=$?
+check "#6032 (fixture) the run was paused for GitHub's rate limit while it waited for the turn both Macs share" "Still paused for GitHub's rate limit" "$out"
+check_eq "#6032 (fixture) with its place ahead of #5's before the pause" "7 5 " "$(cat "$ST/places-before")"
+check_eq "#6032 a run paused for a rate limit longer than its place lasts keeps that place" "7 5 " "$(cat "$ST/places-after")"
+check_not "#6032 so the run that asked after it is never given the turn first" "0" "$(other_got next-take)"
+check_eq "#6032 and it merges" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s\n' "$LIMITED" > "$ST/limited"
+$OTHER take >/dev/null
+on_sleep "$OTHER leave >/dev/null; cp \"\$ST/limited\" \"\$ST/view-fails\"; mv '$LEASE_REPO' '$LEASE_REPO.away'"
+printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"resources":{"core":{"limit":5000,"remaining":4989,"reset":1003600},"graphql":{"limit":5000,"remaining":0,"reset":1001200}}}\n' > "$ST/probe"
+for i in 1 2 3 4 5 6; do on_sleep ":"; done
+on_sleep "mv '$LEASE_REPO.away' '$LEASE_REPO'"
+out="$(MWR_LINE_LOOK_SECONDS=30 run 7 --squash)"; rc=$?
+[ ! -d "$LEASE_REPO.away" ] || mv "$LEASE_REPO.away" "$LEASE_REPO"
+check_eq "#6032 a place in line that cannot be renewed is said once, however many tries fail" "1" "$(grep -c "Could not renew #7's place in line for the turn both Macs share" <<< "$out")"
+check_eq "#6032 and stops nothing: it merges once GitHub answers" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+cat > "$WORKDIR/outages.sh" <<EOS
+#!/usr/bin/env bash
+now=\$(cat "$ST/clock"); read -r stage until < "$ST/outage" 2>/dev/null || stage=0
+away(){
+  cp "$ST/limited" "$ST/view-fails"; mv "$LEASE_REPO" "$LEASE_REPO.away"
+  printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"resources":{"core":{"limit":5000,"remaining":4989,"reset":%s},"graphql":{"limit":5000,"remaining":0,"reset":%s}}}\n' "\$((now + 3600))" "\$((now + 400))" > "$ST/probe"
+  echo "\$1 \$((now + 400))" > "$ST/outage"
+}
+case "\$stage" in
+  0) away 1 ;;
+  1) [ "\$now" -lt "\$until" ] || { mv "$LEASE_REPO.away" "$LEASE_REPO"; $OTHER renew; echo "2 0" > "$ST/outage"; } ;;
+  2) away 3 ;;
+  3) [ "\$now" -lt "\$until" ] || { mv "$LEASE_REPO.away" "$LEASE_REPO"; $OTHER leave; echo "4 0" > "$ST/outage"; } ;;
+esac
+EOS
+fresh "$OLD" 0 "$GREEN"; other_fresh; rm -f "$ST/outage"; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s\n' "$LIMITED" > "$ST/limited"
+$OTHER take >/dev/null
+for i in $(seq 1 60); do on_sleep "bash '$WORKDIR/outages.sh' >/dev/null"; done
+out="$(MWR_LINE_LOOK_SECONDS=30 run 7 --squash)"; rc=$?
+[ ! -d "$LEASE_REPO.away" ] || mv "$LEASE_REPO.away" "$LEASE_REPO"
+check_eq "#6032 (fixture) two outages came, with a look that GitHub answered between them" "4 0" "$(cat "$ST/outage")"
+check_eq "#6032 a second outage is said too, though the look between them is what renewed the place" "2" "$(grep -c "Could not renew #7's place in line for the turn both Macs share" <<< "$out")"
+check_eq "#6032 and it merges" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+HOOK_RAN="$WORKDIR/pre-push-ran"
+printf '#!/bin/sh\necho ran >> "%s"\n' "$HOOK_RAN" > "$REPO/.git/hooks/pre-push"; chmod +x "$REPO/.git/hooks/pre-push"
+line_refused(){ printf '#!/bin/sh\ncase "$1" in refs/merge-turn/line/*) echo "no line here" >&2; exit 1 ;; esac\n' > "$LEASE_REPO/hooks/update"; chmod +x "$LEASE_REPO/hooks/update"; }
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+$OTHER take >/dev/null
+line_refused; mv "$LEASE_REPO/hooks/update" "$WORKDIR/line-refused"
+on_sleep "cp '$WORKDIR/line-refused' '$LEASE_REPO/hooks/update'; $OTHER leave >/dev/null"
+out="$(run 7 --squash)"; rc=$?
+rm -f "$LEASE_REPO/hooks/update" "$REPO/.git/hooks/pre-push"
+check_eq "#6032 (fixture) a run whose place in the shared line could not be removed still merges" "0 1" "$rc $(count gh-calls 'pr merge')"
+check_eq "#6032 it gives up the shared turn once, never again as it exits" "1" "$(grep -c "Could not take #7 out of the line" <<< "$out")"
+check_eq "#6032 and pushes nothing from the session's own checkout" "no" "$([ -e "$HOOK_RAN" ] && echo yes || echo no)"
+
+fresh "$OLD" 0 "$GREEN"; other_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+$OTHER take >/dev/null
+line_refused
+out="$(run 7 --squash)"; rc=$?
+rm -f "$LEASE_REPO/hooks/update"
+check_eq "#6018 (fixture) a run whose place in line cannot be written stops, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#6018 it says the turn could not be read or written" "could not be read or written (try 1 of 3): its place in line for it could not be written" "$out"
+check "#6018 and so does the sentence it stops with" "Stopped: the turn both Macs share to merge in acme/widget could not be read or written on 3 tries in a row" "$out"
+check_not "#6018 and never that it could only not be read" "could not be read (" "$out"
+check_not "#6018 nor in the stop" "could not be read on" "$out"
+
+fresh "$OLD" 0 "$GREEN"; other_fresh; local_fresh; printf '%s' "$DUT_ON" > "$ST/dut"
+$OTHER take >/dev/null; $LOCAL join; $LOCAL 3600
+for i in $(seq 1 14); do on_sleep "$OTHER renew >/dev/null; $LOCAL 3600"; done
+out="$(MWR_LINE_SECONDS=300 run 7 --squash)"; rc=$?
+check_eq "#6018 (fixture) a run ran out of time behind one that waits for the turn both Macs share" "3 0" "$rc $(count gh-calls 'pr merge')"
+check "#6018 its stop allows for that" "so the holder may still be waiting for the turn both Macs share, or be stuck, or the line is not working" "$out"
+fresh "$OLD" 0 "$GREEN"; other_fresh
+"$BIN/take-turn" acme/widget 9
+out="$(MWR_LINE_SECONDS=300 run 7 --squash)"; rc=$?
+check "#6018 behind a holder that never waited for it, the stop names the two causes it did" "so the holder is stuck or the line is not working" "$out"
 
 echo; mwr_harness_result

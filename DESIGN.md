@@ -6369,7 +6369,8 @@ every merge helper and by both Macs' syncs.
   first sight, kept per Mac so a later run on the same Mac keeps it. No time the other Mac wrote is
   compared with this Mac's clock, so clock drift between the Macs changes nothing; the cost is that
   a reader that starts late waits a whole lease time from its first look. The holder renews every
-  minute, a tenth of its ten minute lease, so only a Mac that stopped loses it.
+  minute, a tenth of its ten minute lease, so only a Mac that stopped loses it, or a run in one
+  step longer than the lease (#6032).
 - **After this Mac's turn, before the update.** The local queue still orders the runs of one Mac
   (fair, first come), and only its holder asks GitHub, so a line of waiters on one Mac costs one
   reader of the lease. Taken before the update and the ready, so neither Mac updates or starts a run
@@ -6456,6 +6457,29 @@ MacBook, while #5907 had been waiting on the personal one for over half an hour.
   holder: 104 git calls before (54 `ls-remote`, 50 `fetch`) and 129 after, the 25 more being pushes
   that renew the place. That is 2.1 calls a minute before and 2.6 after. The calls to GitHub's API did not
   change.
+
+### A helper that is working keeps the shared turn (#6032)
+
+On 2026-12-29 the helper merging #6017 ran 21 suites on its own Mac for 10m 41s, with the load near
+200, and the other Mac's helper took the shared turn over meanwhile. It renewed the lease only from
+`rest`, the way it sleeps between looks at GitHub, and the loop that watches the suites sleeps by
+itself. The line it printed said the Mac was most likely asleep, and the power log showed no sleep.
+
+- **Renewed wherever the helper spends time, by the helper itself.** The suites loop renews on each
+  pass, `phase_local`, which every merge gate passes through, does as each piece of local work
+  starts, and so does each step that gets the suites ready. All ask `sh_tick`. It first checks this
+  Mac's own line and gives the shared turn back at once if the run's place there is lost. Otherwise
+  it renews the lease, or the run's place in the shared line, and tries no more than once a minute.
+- **No process of its own keeps the lease.** One that renewed for as long as the helper lived would
+  cover a step of any length, but a helper stuck for good would then hold both Macs. So one step
+  that alone lasts longer than the lease still loses the turn.
+- **Suites stop with the turn.** Their pass could not lead to a merge, since the head is judged again
+  once the turn is back, and they would slow the Mac while the other run merges.
+- **A failed renewal waits a minute for its next try.** The suites loop looks far more
+  often than that, so three failures in a row could otherwise come from one short outage and stop
+  the run.
+- **The message says what was read.** Whether another lease stands, and how long since this run's
+  own last renewal. Why it went that long is not something the helper can see.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 
