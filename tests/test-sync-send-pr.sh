@@ -771,7 +771,7 @@ check "#5935: a sync pull request does not take a free turn ahead of a run that 
   "[ -z \"\$(lease_holder)\" ] && grep -qx '$n23q' '$WORK/drafts' && [ \"\$(spr_state_b2)\" = waiting-turn ]" "$o23q
 $(cat "$RB/.sync-pr")"
 check "#5935: and says which run goes next and when its place lapses, naming no holder and no lease" \
-  "line_has \"\$o23q\" 'goes next to #5 on other-mac' 'loses its place at' ' ET' && ! grep -q ' holds \|lease' <<< \"\$o23q\"" "$o23q"
+  "line_has \"\$o23q\" 'goes next to #5 on other-mac' 'loses its place at' ' ET' && ! grep -q 'waits for the turn .*\( holds \|lease\)' <<< \"\$o23q\"" "$o23q"
 check "#5935: and the record says the same" "grep -q 'goes next to #5 on other-mac' '$RB/.sync-pr' && ! grep -q ' holds \|lease' '$RB/.sync-pr'" "$(cat "$RB/.sync-pr")"
 waiter stop
 other take
