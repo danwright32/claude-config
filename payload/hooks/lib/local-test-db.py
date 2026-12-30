@@ -34,6 +34,11 @@ ONLY_READS = {"grep", "egrep", "fgrep", "rg", "head", "tail", "cut", "wc", "tr",
               "ls", "ps", "date", "sleep", "true", "false", ":", "test", "[", "diff", "shasum", "md5", "pwd",
               "stat", "mkdir", "exit"}
 GIT_ONLY_READS = {"status", "log", "diff", "show", "rev-list", "rev-parse", "fetch"}
+COPIES = {"cp", "mv", "ln", "ditto"}
+FETCHES = {"curl", "wget", "scp", "rsync", "dd"}
+GIT_REPLACES_FILES = {"checkout", "restore", "reset", "stash", "switch", "pull", "merge", "rebase", "cherry-pick",
+                      "revert", "am", "apply"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 OUTPUT = re.compile(r"[0-9]*(?:>|>>|>\||<>|&>|&>>)\Z")
 DESCRIPTOR = re.compile(r"[0-9]*>&\Z")
 
@@ -83,6 +88,17 @@ def reaches_out(text):
     lowered = text.lower()
     return bool(REACHES_OUT.search(lowered) or REACHES_OUT.search(without_comments(lowered))) or any(
         follows(line, PSQL_OUTPUT, "|") or follows(line, PSQL_COMMAND, "`") for line in lowered.split("\n"))
+
+
+CANNOT_FOLLOW = ("the run itself or another step in the command cannot be followed, or could change which container "
+                 "or folder it runs in")
+NOT_LOCAL = "its container is gone, or is not clearly a local test database"
+NAMES_ANOTHER_HOST = "it names another host or connection, or has an option this hook cannot follow"
+NOT_READABLE = "part of the run, or of the statements it is given, could not be read as it will run"
+NOT_PLAIN = "it is not a plain docker exec of psql, or runs where this hook does not follow it"
+STATEMENTS_REACH_OUT = "its statements reach another database or run a program"
+EARLIER_STEP = ("an earlier step may put text into its file that reaches another database or that this hook "
+                "cannot read")
 
 
 def writes_a_file(op, target):
@@ -232,6 +248,10 @@ class Walk:
         self.folder = os.path.normpath(cwd)
         self.written = {}
         self.any_file_may_have_changed = False
+        self.a_program_ran = False
+        self.said = []
+        self.just_said = []
+        self.something_said_reaches_out = False
         self.steps = 0
         self.verdicts = {}
 
@@ -283,6 +303,8 @@ class Walk:
         if FUNCTION.match(raw) or SETS_A_VARIABLE.search(raw):
             return False
         text = self.reader.expand(raw, self.env)
+        self.said.extend(self.just_said)
+        self.just_said = [raw if text is None else text] + ([heredoc[2]] if heredoc is not None else [])
         if text is None:
             return self.command_in_part(raw, in_pipeline)
         redirects = []
@@ -295,16 +317,17 @@ class Walk:
             return False
         redirects = [(op, target[0]) for op, target in redirects]
         if not words:
-            self.note_files(words, redirects, heredoc)
+            self.note_files(words, redirects, heredoc, piped)
             return True
         if in_pipeline and self.sets_the_shell(words) or not self.shell_stays_known(
                 words, conditional, uses_a_value="$" in raw):
             return False
-        ok = False
+        stayed_inside = False
         if "psql" in words and words[0] == "docker":
-            ok = not piped and self.stays_in_throwaway(words, redirects, heredoc)
-            self.verdicts[raw.strip()] = ok and self.verdicts.get(raw.strip(), True)
-        self.note_files(words, redirects, heredoc, stayed_inside=ok)
+            why = NOT_READABLE if piped else self.why_not_throwaway(words, redirects, heredoc)
+            self.verdicts[raw.strip()] = self.verdicts.get(raw.strip()) or why
+            stayed_inside = why is None
+        self.note_files(words, redirects, heredoc, piped, stayed_inside)
         return True
 
     def sets_the_shell(self, words):
@@ -330,8 +353,9 @@ class Walk:
         if not PLAIN_PROGRAM.match(words[0]) or not self.shell_stays_known(words, True):
             return False
         if "psql" in words:
-            self.verdicts[raw.strip()] = False
-        if any(writes_a_file(op, target) for op, target in redirects) or not self.only_reads(words):
+            self.verdicts[raw.strip()] = NOT_READABLE
+        if not self.only_reads(words) or any(
+                writes_a_file(op, target) and target.strip() != "/dev/null" for op, target in redirects):
             self.any_file_may_have_changed = True
         return True
 
@@ -365,7 +389,7 @@ class Walk:
     def names_docker(self, words):
         return any(CONTAINER_PROGRAM.search(w) for w in words)
 
-    def note_files(self, words, redirects, heredoc, stayed_inside=False):
+    def note_files(self, words, redirects, heredoc, piped, stayed_inside=False):
         outputs = [target for op, target in redirects if writes_a_file(op, target)]
         texts = None
         if words == ["cat"] and heredoc is not None and len(redirects) == 2 and [
@@ -378,7 +402,56 @@ class Walk:
             elif path != "/dev/null":
                 self.written.setdefault(same_file_key(path), []).append(texts)
         if words and not stayed_inside and not self.only_reads(words):
+            self.note_program(words, redirects, heredoc, piped)
+
+    def names_one_of(self, words, programs):
+        return any(os.path.basename(w) in programs for w in words)
+
+    def a_shell_is_given_lines(self, words, redirects, heredoc, piped):
+        at = next((i for i, w in enumerate(words) if os.path.basename(w) in SHELLS), None)
+        if at is None:
+            return False
+        a_script = at + 1 < len(words) and self.is_known_file(words[at + 1])
+        return not a_script or piped or heredoc is not None or any(op == "<<<" for op, _ in redirects)
+
+    def note_program(self, words, redirects, heredoc, piped):
+        self.a_program_ran = True
+        if (self.names_one_of(words, FETCHES) or words[:2] == ["docker", "cp"]
+                or self.names_one_of(words, {"git"}) and GIT_REPLACES_FILES & set(words)
+                or self.a_shell_is_given_lines(words, redirects, heredoc, piped)):
             self.any_file_may_have_changed = True
+            return
+        named = [w for w in words[1:] if not w.startswith("-")]
+        if self.names_one_of(words, {"tee"}):
+            for path in map(self.path, named):
+                if path is None:
+                    self.any_file_may_have_changed = True
+                else:
+                    self.written.setdefault(same_file_key(path), []).append(None)
+            return
+        copies = self.names_one_of(words, COPIES)
+        if copies and not all(self.is_known_file(w) for w in self.copied(words)):
+            self.any_file_may_have_changed = True
+            return
+        given = named + [target for op, target in redirects if op == "<"]
+        if self.is_known_file(words[0]) and (self.is_written_here(words[0]) or self.file_texts(words[0]) is not None):
+            given.append(words[0])
+        for name in filter(self.is_known_file, given):
+            texts = self.file_texts(name)
+            if texts is None or any(reaches_out(t) for t in texts):
+                self.any_file_may_have_changed = True
+
+    def copied(self, words):
+        at = next(i for i, w in enumerate(words) if os.path.basename(w) in COPIES)
+        return [w for w in words[at + 1:] if not w.startswith("-")][:-1] or [""]
+
+    def is_written_here(self, name):
+        path = self.path(name)
+        return path is not None and same_file_key(path) in self.written
+
+    def is_known_file(self, name):
+        path = self.path(name)
+        return path is not None and (os.path.isfile(path) or self.is_written_here(name))
 
     def only_reads(self, words):
         program = words[0]
@@ -412,6 +485,13 @@ class Walk:
             texts.append(present)
         return texts
 
+    def an_earlier_step_reaches_out(self):
+        if not self.a_program_ran:
+            return False
+        said, self.said = self.said, []
+        self.something_said_reaches_out = self.something_said_reaches_out or any(reaches_out(t) for t in said)
+        return self.something_said_reaches_out
+
     def input_texts(self, redirects, heredoc):
         texts, inputs = [], 0
         for op, target in redirects:
@@ -431,33 +511,34 @@ class Walk:
             texts.extend(held)
         return texts if inputs <= 1 else None
 
-    def stays_in_throwaway(self, words, redirects, heredoc):
+    def why_not_throwaway(self, words, redirects, heredoc):
         found = psql_in_container(words)
         if found is None:
-            return False
+            return NAMES_ANOTHER_HOST
         container, args = found
         read = psql_options(args, self.reader.psql)
         if read is None or not stays_inside(*read):
-            return False
+            return NAMES_ANOTHER_HOST
         options = read[0]
         if any(kind == "file" and value != "-" for _, kind, value in options):
-            return False
+            return NOT_READABLE
+        from_a_file = any(op == "<" for op, _ in redirects)
+        if from_a_file and (self.any_file_may_have_changed or self.an_earlier_step_reaches_out()):
+            return EARLIER_STEP
         fed = self.input_texts(redirects, heredoc)
         if fed is None:
-            return False
+            return NOT_READABLE
         needs_input = any(kind == "file" for _, kind, _ in options) or not any(
             kind == "stmt" for _, kind, _ in options)
         if needs_input and not fed:
-            return False
+            return NOT_READABLE
         if any(reaches_out(t) for t in fed) or any(reaches_out(value) for _, _, value in options):
-            return False
-        return self.containers.throwaway(container)
+            return STATEMENTS_REACH_OUT
+        return None if self.containers.throwaway(container) else NOT_LOCAL
 
 
-def runs_in_throwaway(tree, reader, words, containers, cwd):
+def why_not_in_throwaway(tree, reader, words, containers, cwd):
     if tree is None or not cwd.startswith("/"):
-        return frozenset()
+        return {}, CANNOT_FOLLOW
     walk = Walk(reader, words, containers, cwd)
-    if not walk.run(tree):
-        return frozenset()
-    return frozenset(text for text, ok in walk.verdicts.items() if ok)
+    return (walk.verdicts, NOT_PLAIN) if walk.run(tree) else ({}, CANNOT_FOLLOW)
