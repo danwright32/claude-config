@@ -80,6 +80,10 @@ skips_says "#4507 a skip a filter makes as the line runs is in no reading, which
 skips_says "#4507 a quote that never closes, with no skip found, says so too" 'git status "x' 3
 skips_says "#4507 control: a skip a pipe hands a shell in words the line states is read" "echo 'git commit --no-verify -m x' | bash" 0
 skips_says "#4507 control: a plain commit a pipe hands a shell is no skip" "echo 'git commit -m x' | bash" 10
+skips_says "#5269 commit --no-verify behind a variable is a skip" '$X commit --no-verify -m x' 0
+skips_says "#5269 commit -n behind an array is a skip" '"${G[@]}" commit -n -m x' 0
+skips_says "#5269 control: a plain commit behind a variable is no skip" '$X commit -m x' 10
+skips_says "#5269 control: a script behind a variable with --no-verify is no skip" '"$PY" tool.py --no-verify' 10
 skips_says "merge --no-verify" 'git merge --no-verify feature' 0
 skips_says "push -n is a dry run, not a skip" 'git push -n origin x' 10
 skips_says "core.hooksPath on the git command" 'git -c core.hooksPath=/dev/null commit -m x' 0
@@ -301,6 +305,142 @@ run_hook "$NV_GATE" "$(bash_payload 'repeat -1+2 git commit --no-verify -m wip' 
 refused "#4597 an agent's commit --no-verify behind repeat and a count that starts with a minus is refused"
 run_hook "$NV_GATE" "$(bash_payload '{ git commit -m { -q; }' a1b2c3d4)"
 allowed "#4597 control: an agent's plain commit whose message is a { goes through"
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#5269 an agent's skip behind a program's name made as the line runs is refused: $line"
+  says "#5269 its refusal says to write git out: $line" "write git out"
+done <<'MADE'
+X=git; $X commit --no-verify -m x
+$X commit --no-verify -m x
+$X commit -n -m x
+$X commit -nm x
+"${G[@]}" commit --no-verify -m x
+${X} push --no-verify origin main
+"$X" merge --no-verify feature
+$(which git) commit --no-verify -m x
+`which git` commit --no-verify -m x
+env $X commit --no-verify -m x
+$X -c core.hooksPath=/dev/null commit -m x
+$X commit --no-verif{y..y} -m x
+bash -c '$X commit --no-verify -m x'
+$DIR/$X commit --no-verify -m x
+/usr/bin/gi? commit --no-verify -m x
+$X rebase --exec "git commit --no-verify -m x" main
+MADE
+run_hook "$NV_GATE" "$(bash_payload '$X commit --no-verify -m x' a1b2c3d4)"
+says "#5269 the refusal names the word nobody can read" 'reading $X as git'
+run_hook "$NV_GATE" "$(bash_payload '$SUDO git commit --no-verify -m x' a1b2c3d4)"
+refused "#5269 an agent's skip where a variable stands in front of git is refused"
+says "#5269 its refusal names the word in front of git" 'behind $SUDO'
+says "#5269 its refusal says to write that word's program out" "write its name out"
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  allowed "#5269 control: an agent's ordinary command behind such a name goes through: $line"
+done <<'MADE'
+$X commit -m "fix"
+"${G[@]}" commit -m "use --no-verify never"
+"${G[@]}" push origin feature
+"${G[@]}" show
+$X log -n 5
+"$PY" tool.py --no-verify
+"$SED" -n 5p commit
+"$TOOL" "$SUB" --no-verify
+echo $X commit --no-verify
+MADE
+run_hook "$NV_GATE" "$(bash_payload '$X commit --no-verify -m x')"
+allowed "#5269 control: the main session's skip behind a variable goes through"
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#5269 an agent's skip behind such a name and a value written as a bare substitution, or words between the name and git, is refused: $line"
+done <<'MADE'
+$X -C $(pwd) commit -n -m x
+$X -C $(pwd) -c core.hooksPath=/dev/null commit -m x
+"${G[@]}" -C `pwd` commit --no-verify -m x
+$SHELL -c 'git commit -n -m x'
+"$BASH" -c "git commit --no-verify -m x"
+$SHELL -lc 'git push --no-verify origin main'
+$SUDO -u me git commit --no-verify -m x
+$TIMEOUT 30 git commit -n -m x
+$NICE -n 5 git commit --no-verify -m x
+$A $B $C $D git commit -n -m x
+$X commit -{n..n} -m x
+MADE
+run_hook "$NV_GATE" "$(bash_payload '$SHELL -c '\''git commit -n -m x'\''' a1b2c3d4)"
+says "#5269 the refusal of a skip in the string a shell behind a variable runs names that word" 'behind $SHELL'
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  allowed "#5269 control: an agent's ordinary command of those shapes goes through: $line"
+done <<'MADE'
+$X -C $(pwd) commit -m x
+$SHELL -c 'npm test'
+$SHELL -c 'git commit -m x'
+$SUDO -u me git commit -m x
+$TIMEOUT 30 git push origin main
+"$PY" -c "print('git commit --no-verify')"
+"$GREP" -n 'git commit --no-verify' notes.txt
+"${G[@]}" commit -m 'git commit --no-verify is refused'
+"${G[@]}" add f{1..3}.txt
+"${G[@]}" push origin v{1..3}
+"${G[@]}" commit -F /tmp/m{1..1}.txt
+git add f{1..3}.txt
+MADE
+run_hook "$NV_GATE" "$(bash_payload '$X commit -F - <<'\''EOF'\''
+Say why git commit --no-verify is refused
+EOF' a1b2c3d4)"
+allowed "#5269 control: an agent's commit behind a variable whose heredoc message names the flag goes through"
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  allowed "#5269 control: a first word that is a variable in braces is none of git's subcommands, so the command goes through: $line"
+done <<'MADE'
+"$PY" "${SCRIPT}" --no-verify
+"$PY" ${SCRIPT} -n
+"$PY" "${SCRIPT}" out{1..3}.txt
+"${RUNNER[@]}" "${ARGS[@]}" --no-verify
+"$TOOL" "$SUB" --no-verify
+"$PY" out{1..3}.txt --no-verify
+"$RM" build/{a,b}.o
+MADE
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#5269 an agent's skip behind such a name is refused where braces the shell expands make the subcommand, or a redirection is glued to the name: $line"
+done <<'MADE'
+$X comm{i,i}t --no-verify -m x
+$X {commit,status} --no-verify -m x
+$X>/dev/null commit --no-verify -m x
+"$X">/dev/null commit --no-verify -m x
+MADE
+FAIL5269="$WORK/fail5269"; mkdir -p "$FAIL5269"
+REALPY5269="$(command -v python3)"
+cat > "$FAIL5269/failing-reading.py" <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("agent_overrides", sys.argv[1])
+lib = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lib)
+
+
+def fails(rest):
+    raise RuntimeError("made to fail by the test")
+
+
+lib._made_name_and_tail = fails
+sys.exit(lib.main(sys.argv[1:]))
+PY
+printf '#!/bin/bash\ncase "$*" in *agent-overrides.py*) exec "%s" "%s" "$@" ;; esac\nexec "%s" "$@"\n' "$REALPY5269" "$FAIL5269/failing-reading.py" "$REALPY5269" > "$FAIL5269/python3"
+chmod +x "$FAIL5269/python3"
+run_failing5269() {
+  local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"
+  OUT="$(printf '%s' "$(bash_payload "$1" a1b2c3d4)" | PATH="$FAIL5269:$PATH" bash "$NV_GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+run_failing5269 '$X commit -n -m x'
+refused "#5269 a reading of such a name that fails refuses an agent's commit -n behind a variable, which the words alone would pass"
+says "#5269 its refusal says the reading failed" "the reading that judges such a command by its other words failed"
+run_failing5269 'git commit -n -m x'
+refused "#5269 with that reading failing, an agent's commit -n with git written out is refused as ever"
+run_failing5269 'npm test'
+allowed "#5269 control: with that reading failing, an agent's command whose name is written out goes through"
 # A brace behind a setting starts no command in any shell: bash and dash run a program named for
 # the brace and its word with the setting, and bash expands {git,commit} into git and commit. So
 # the setting is judged on the command it was typed in front of, never as a command of its own
@@ -972,6 +1112,15 @@ T2="$WORK/proj/s-hb/subagents/agent-b2.jsonl"
 transcript "$T2" 'git commit -m wip' 'git push origin x'
 hb b2 'Done. No --no-verify, no overrides.'
 allowed "the same claim with no override in the commands goes through"
+
+T5269="$WORK/proj/s-hb/subagents/agent-b5269.jsonl"
+transcript "$T5269" '$X commit --no-verify -m wip' 'git push origin x'
+hb b5269 'Done. No --no-verify, no overrides.'
+refused "#5269 a report saying no --no-verify after one behind a variable is refused"
+T5269B="$WORK/proj/s-hb/subagents/agent-b5269b.jsonl"
+transcript "$T5269B" '"${G[@]}" commit -m wip' '"${G[@]}" push origin x'
+hb b5269b 'Done. No --no-verify, no overrides.'
+allowed "#5269 control: the same claim after a plain commit behind an array goes through"
 
 T3="$WORK/proj/s-hb/subagents/agent-b3.jsonl"
 transcript "$T3" 'REFUSED:git commit --no-verify -m wip' 'git commit -m wip'

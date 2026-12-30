@@ -9290,7 +9290,9 @@ Three gates close the three parts of that, all reading commands through one libr
 - `no-verify-gate.sh` (PreToolUse, Bash) refuses an AGENT's git command that skips the repository's
   own git hooks: `--no-verify` on any git subcommand, commit's `-n`, `-c core.hooksPath=...`, and
   `HUSKY=0` and the other hook managers' switches, behind rtk, env, an if or a `bash -c` string, and
-  inside a rebase's `--exec`. Words that only mention one are not one. Since claude-config#2135 it
+  inside a rebase's `--exec`. Words that only mention one are not one. Since claude-config#5269 a
+  command whose program's name the shell makes as the line runs (`$X commit --no-verify`) is judged
+  by its other words, as `amend-force-push-gate.sh` below says. Since claude-config#2135 it
   also refuses an agent's `git config` that changes `core.hooksPath` in any scope and either
   spelling (set, `--add`, `--replace-all`, `--unset`, the `core` section removed or renamed, or
   `--edit`), and matches the key in any case; reading it is not refused. An agent never writes the
@@ -9415,6 +9417,36 @@ A fourth gate reads the same library for a different thing an agent does to its 
   normally." The reading is the library's `rewrite-refusal`, so a message, an echo or a grep naming
   the flags, `--fixup`, `--no-force`, and the main session are untouched. A payload it cannot read
   is refused when it names an amend or a force, as `no-verify-gate.sh` does with a skip.
+  Since claude-config#5269 this gate and `no-verify-gate.sh` also judge a command whose program's
+  name the shell makes as the line runs: a variable, a substitution, an array or a pattern, alone
+  or as the last part of a path (`$X`, `"${G[@]}"`, `$(which git)`, `$DIR/$X`, `/usr/bin/gi?`).
+  Nobody can read which program such a word names before the line runs, so the library reads the
+  command again: with git standing where the word is, and with the word as a program that runs
+  words behind it. Those words are read from the first one behind the name (`$SUDO git push
+  --force`), from each of the first three written out as git (`$SUDO -u me git push --force`,
+  `$TIMEOUT 30 git push --force`, `$A $B $C $D git push --force`), and as the string of a shell
+  behind each of the first three `-c` (`$SHELL -c 'git push --force'`). `X=git; $X push --force
+  origin main`, `"${G[@]}" commit --amend` and `$(which git) commit --no-verify` are refused,
+  saying which word could not be read and to write git out. The reading as git counts only where
+  the other words place one of git's own subcommands behind options git has, a value written as a
+  bare substitution included (`$X -C $(pwd) push --force`), or where braces the shell expands
+  stand in the subcommand (`$X pu{s,s}h --force`), so `"${G[@]}" show`, `$X push origin main`,
+  `"$PY" tool.py --no-verify`, `"$PY" "${SCRIPT}" --no-verify`, `"$RM" -f push` and `$SHELL -c
+  'npm test'` go through. A
+  word in braces that cannot be worked out is refused behind such a name where it may make a
+  flag: it starts with a `-`, a `+` or the brace, or holds a `+` behind push (`$X push
+  --forc{e..e} origin main`). One that cannot (`"${G[@]}" add f{1..3}.txt`, `"${G[@]}" push origin
+  v{1..3}`) goes through, as it does with git written out. If this reading itself fails, the
+  command is refused, never judged by its words alone. It costs this: a program that is not git
+  behind such a name is refused when its words read as one of these (`"$DOCKER" push -f img`,
+  `"$GREP" -c 'git push --force' notes.txt`). Not judged: a variable that holds more than the
+  program's name (`G=(git push); "${G[@]}" --force origin main`, or a whole command in one
+  variable), a variable read as git behind another variable's options (`$SUDO -u me $X push
+  --force`) or behind more than two variables, a heredoc fed to a shell behind a variable, a
+  variable among git's own words (`git push $F origin main`), a function or an alias that
+  stands for git, and a force push behind a bare substitution that holds a blank (`$X -C $(git
+  rev-parse --show-toplevel) push --force`), which the force push gate lets through with git
+  written out as well.
 
 And a fifth reads it for what an agent's command prints:
 
