@@ -2885,10 +2885,19 @@ The nightly run is `recheck` on a schedule. Both run every suite under one limit
 `SYNC_HOOK_TESTS_TIMEOUT`, since a whole run took 2,317 seconds on the personal MacBook on
 2026-11-22 and the receive's limit is `1800` (#4514). A run is recorded in `.hook-tests` as any run
 is. Its own outcome is
-`~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere. A failed run, or one that
+`~/.claude/state/nightly-suite/last-run`. A clean run says nothing anywhere when
+it could read and keep how long the suites took and none was slow. A failed run, or one that
 could not finish in its limit, posts a desktop notification (never Slack), and `claude-sync stuck`
 says a failed, unfinished or missed run (none reached a verdict in two days) once per session through
 the per prompt sync notice. `claude-sync status` has a "nightly full suite run" line.
+
+A suite that took more than `500` seconds in the nightly run, whether it passed or not, is named in a
+notification that night, and in `claude-sync stuck` until it passes in a nightly run under that (#5941).
+Nothing fails on it: continuous integration is what fails a suite over the cost ceiling in
+`hooks/run-all-tests.sh`, and this is the notice before that. The record is
+`~/.claude/state/nightly-suite/slow`, and `SYNC_NIGHTLY_SUITE_SLOW` sets another limit for one run. A run
+that could read no suite's time posts that, and `stuck` says it too. One that could not work out or
+write the list of slow suites posts that, and leaves the list as it was.
 
 - Run every suite now: `claude-sync nightly-suite`
 - Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent is
@@ -7355,7 +7364,13 @@ about `merge-line/` alone could not be checked. Under the override every call to
 stopped at one deadline,
 25 seconds from the hook's start (a setting, not measured, inside the hook's 180 second timeout,
 past which the harness blocks the merge), so a GitHub that never answers ends in that notice
-(`hooks/test-block-red-merge.sh`).
+(`hooks/test-block-red-merge-override.sh`).
+
+This gate's suite is three on one harness, `hooks/lib/block-red-merge-harness.sh`, since as one it
+took 559 seconds in the nightly run of 2026-12-29 (claude-config#5941): `hooks/test-block-red-merge.sh` (the
+rules about checks, the pin and which repository), `-reads.sh` (the base's tip, asking again after a
+dropped connection, merges through GitHub's API) and `-override.sh` (`ALLOW_RED_MERGE=1` and the
+merge line).
 
 Checks that have reported being green is not the head's CI being green (claude-config#1087). A
 workflow run can exist for minutes before any of its jobs registers a check (the booking app's CI waits on a
@@ -14173,8 +14188,9 @@ nothing at all), deletes no file, adds no recurring cost and touches no safety c
 a visual design, and nothing in it says it cannot be undone. An offer of an alert or automated message
 has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
 job that says it sends a message anywhere else is asked about too. The line Dan is shown names what
-both versions take away. A Slack alert has been settled since 2026-12-27 (#5884), because Dan sees its
-wording before it merges. Where Dan wants the other version, the offer sent again with `replaces` is
+both versions take away. A Slack alert has been settled since 2026-12-27 (#5884): the
+wording of a message code posts only to our own Slack is the session's to choose (2026-12-29, #5957),
+and it can be changed again at any time. Where Dan wants the other version, the offer sent again with `replaces` is
 asked of him.
 
 A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
@@ -14226,7 +14242,12 @@ Every other question has to say why it needs him: picker manners refuses one who
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
 sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop
 questions like this and get it to just choose the recommend version without my input") the kinds are a
-short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). A design is taken as given. A risk (something that cannot be undone, a customer's record,
+short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). A design is taken as given. The
+kinds a session is shown say that the wording of a message code posts only to our own Slack is not one of them
+(2026-12-29, #5957), and that is all the mod does about it: no guard refuses a picker about such wording. One was built
+and taken out, because on 185 real pickers it caught 5 of the 31 about Slack wording, and a review found 15 questions
+that were his which it would have refused. The rule is the session's to keep.
+A risk (something that cannot be undone, a customer's record,
 looser access, new spending) is asked only where the answer the session recommends is the one that takes it: metadata `does`
 names that answer by its label (Dan, 2026-12-25, of ten questions asked that morning: "could've been
 solved automatically by just following the recommend choice"). The rest are plain rules, with no model:
@@ -17854,7 +17875,9 @@ neither file, several recorded apps with none chosen in `"app"`, an app that is 
 picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
 the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
 and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
-a round is run: before a change that adds or rewords a message code posts to Slack merges.
+a round is run: when Dan asks to see a message drawn, and for a Slack message that reaches people
+outside our own Slack. The wording of a message code posts only to our
+own Slack is the session's to choose without asking him (#5957).
 
 **The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of
 a Slack round says what its message is (`"kind"`, `"urgent"` on an alert and on a reminder, and
@@ -21096,8 +21119,43 @@ checked out, and a `git update-ref -d` whose reference is a variable, a command 
 pattern (`unspelledRef`). One that spells its kind first is judged by it as before: `refs/tags/$T`
 is a tag, and `refs/heads/$B` is refused as a branch whose name is not spelled. A `git push` that
 deletes (`--delete`, `-d`, `--prune` or `:branch`) and is handed words by `xargs` or `find` is
-refused the same way, whatever it names, a tag included (`pushRefusal`); one that deletes nothing is
-judged as before. Until #4465 the forms `xargs` feeds, the two plain `update-ref` forms and the
+refused the same way, whatever it names, a tag included (`pushRefusal`); one whose own words delete
+nothing is refused for the words it is handed, and so is `git`, `git branch`, `update-ref`,
+`send-pack`, `http-push`, `receive-pack`, `fetch`, `pull` or `remote` fed that way (#5481,
+`fedRefusal`), but for a `git branch` that lists or names remote branches only. Since #5852 a
+forced rename or copy (`git branch -M`, `-C`, or `-m` or `-c` with `--force`) is judged as a delete
+of the branch it replaces, which loses nothing where no such branch exists (`replaces` in
+`hooks/branchmerged.ts`); `git branch` reads a name as git does, so `refs/heads/x` is the branch of
+that whole name; a fetch or pull whose refspec or `--refmap` lands on local branches by a pattern,
+or whose fetch rule is set by `-c remote.<name>.fetch`, by `--config-env` or by a `GIT_CONFIG_`
+variable set anywhere in the call, or that reads its refspecs from its input (`--stdin`), names
+no branch, while a setting that changes no fetch rule (`GIT_CONFIG_NOSYSTEM`, a header handed by
+`--config-env`) is not read as one (`reroutedBy` and `variablesReroute`); `git send-pack` and
+`git http-push` are judged as the push they are, by the
+bans and by the push to a default branch rule, where one given no ref sends every branch both
+sides hold, and a `git send-pack --stdin` is refused, since its refs are not in its words; and
+`git receive-pack` is refused. A command git is handed to run is judged as that command
+(`handedToGit` in `hooks/nightbans.ts`): an alias or a program set by `-c`, a `GIT_` variable that
+names one, `EDITOR`, `VISUAL` or `PAGER` set for a git command or exported, `--exec`, `-x` alone
+or in a cluster of short options, `--upload-pack`, `--receive-pack`, `--extcmd`, a filter or
+`--setup` of `filter-branch`, `bisect run`, `submodule foreach` and `for-each-repo`. Inline code
+that goes on adding to a git command after its last quoted word is read once more with a name
+nobody spelled (`codeLines`). A file the call writes from the merge helper and then runs is the
+helper: which files a call writes, and from what, is read by mod-kit's write reader
+(`helperCopies`), so a file only read beside the helper is not one. A write that names no
+source (a redirect, `tee`) counts where the command making it reads the helper, and where that
+command cannot be read in full from its own words (it closes a group or a loop, or holds a
+substitution) any command of the call that reads the helper counts. A change to
+`~/.claude/hooks` is refused where git makes it, where a `find` from a folder above is limited
+only by names that could match a hook file (`HOOK_FILE_KINDS`), and where the call names that
+folder and holds a write no path can be given for (`HOOKS_UNNAMED`); a hooks folder under a temp
+folder the call itself makes (`tempWords`) is not the installed one. The review route above is
+off where the call sets `PATH`, `HOME` or a `GIT_` variable, or hands git any option before its
+subcommand but one `-C`. `tests/test-sleep-night-forms.sh` runs these forms against real git in a
+throwaway repository and fails where one loses a commit that sleep mode would have let go, where
+this git has a subcommand the suite has not classed, and where `payload/hooks` holds a kind of
+file `HOOK_FILE_KINDS` does not list.
+Until #4465 the forms `xargs` feeds, the two plain `update-ref` forms and the
 reference not spelled ran overnight unjudged, or judged only by the names in their words, but for a
 `git branch -d` or a deleting push that `xargs` feeds and that writes no name, which was refused
 already.
@@ -23800,7 +23858,9 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    branch is judged as any other branch is: another git command (a fetch, a reset, a rebase, a
    commit, `git branch --show-current`, one the guard does not know), any other program (`ls`, a
    script, `xargs`, `find`), or the delete itself written inside `bash -c`, inline code, `eval`
-   or behind a wrapper such as `timeout`. What a listed command writes with `>` is not read.
+   or behind a wrapper such as `timeout`. The same holds where the call sets `PATH`, `HOME` or a
+   `GIT_` variable, or hands git any option before its subcommand other than one `-C`. What a
+   listed command writes with `>` is not read.
    So two review branches holding the same commit cannot both go in one call, unless a third
    branch that stays holds it too or their work is merged. One holding a commit of its own, or
    whose worktree is removed in the same call, waits for you unless its work is merged. Who made
@@ -23811,7 +23871,12 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    `git update-ref --stdin`, `git update-ref -d HEAD`, and `git update-ref -d` with a variable
    where the branch should be. One form is still judged by the names it writes: a delete with
    another program between `xargs` and git (`xargs chronic git branch -D ...`), or one
-   `parallel` feeds.
+   `parallel` feeds. A forced rename or copy onto a branch that exists, and a fetch that prunes
+   into local branches, are judged as the delete they are (#5852). A command given to the
+   Monitor tool is judged as one given to Bash, and no call may change a file installed in
+   `~/.claude/hooks` (#5481). No build and winding down read a Monitor's command the same way,
+   and so do the files a session is counted as having written and the note kept of a refused
+   call (#5881).
 3. Change a password or a key, a secret kept in a cluster or a parameter store included.
 4. Delete, archive, disable, pause or stop something in an outside service, by its command line
    tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a
@@ -23890,7 +23955,10 @@ every change to this file it counts from the next night, since the lists are set
 merge there then goes ahead overnight only through the merge helper installed in `~/.claude`, or as
 an admin merge held to the same rules as above: a squash pinned to the exact commit at the head of
 an open pull request, with every check the base branch requires passing on that commit and nothing
-else failing or still running. A merge sent any other way is refused and told those two forms, and
+else failing or still running (its check runs are read page by page, up to 1,000, and a head whose
+runs cannot all be read is refused, #5481). The helper is the helper under any letter case of its
+name, and a copy the same call makes under another name is judged as the helper when the call runs
+it. A merge sent any other way is refused and told those two forms, and
 a deploy typed by hand is still refused. The helper has to be typed plainly: `bash
 ~/.claude/hooks/lib/merge-when-ready.sh`, the pull request's number and the flags (never `--log`),
 with nothing in front of it but `cd <folder> &&` and `rtk`, and nothing after the flags but

@@ -2261,8 +2261,11 @@ the ban list knowing that an action it does not name is approved.
      it (a runner, a wrapper, a shell string, `xargs`, `find -exec`), not `unread`, no inline
      `program`. A plain `rtk` in front is allowed, since `rtk-rewrite.sh` writes it before git in a
      main session, and `rtk proxy` is not. Anything else turns this off for the whole call and the
-     branch is judged as every branch is, which is all a false match costs. So two review branches on one commit go
-     together only when a third branch that stays holds it, or their work is merged.
+     branch is judged as every branch is, which is all a false match costs. So does a call that
+     sets `PATH`, `HOME` or a `GIT_` variable, or hands git any option before its subcommand other
+     than one `-C` (`settingsHanded`), since each can change which git runs or what it reads. So
+     two review branches on one commit go together only when a third branch that stays holds
+     it, or their work is merged.
      Who made it is not read, since nothing records it and those two proofs already mean no
      commit is lost. Its copy on GitHub is judged as any branch is. Beside this (#4465), a delete
      that takes names from outside its words is refused as one that names no branch: a
@@ -2272,7 +2275,23 @@ the ban list knowing that an action it does not name is approved.
      substitution or a pattern, unless it spells its kind first (`refs/tags/$T`). Until then
      those forms ran unjudged, or judged only by the names in their words, but for two refused
      already: a `git branch -d` or deleting push that `xargs` feeds and that writes no name, and the
-     `find` form of either. Still judged by the
+     `find` form of either. Since #5852 and #5481 the same judge reads a forced rename or copy
+     (`branchReplaced`) as a delete of the branch it replaces, a fetch or pull that lands on local
+     branches by a pattern (`fetchReaches`, `reroutedBy`) as a delete that names no branch,
+     `git send-pack` and `git http-push` as a push, a git command `xargs` or `find` hands its
+     words as refused where those words could delete (`fedRefusal`), and a command git is handed
+     to run as that command (`handedToGit` in `hooks/nightbans.ts`). The command of a call comes
+     from `hooks/commandtools.ts`, which names every tool that runs one (Bash and Monitor), and
+     since #5881 every mode asks it: `noBuildRefusal`, winding down's `newWork` and
+     `filesWritten`, `readsOnly` and `callKey` in `hooks/refusals.ts`, and the write and
+     permission denied handlers in `hooks/register.ts`. A change landing in `~/.claude/hooks` is
+     refused (`installedHooksRefusal`), and so is a call that names that folder and holds a
+     write no path can be given for. The merge helper is matched in any letter case (mod-kit's
+     `gh.ts`, and area-check's `namesGhOrHelper`), a file the same call writes from the helper and
+     then runs is read as the helper (`helperCopies`, from mod-kit's write reader, which
+     `expandCommands` is handed), and the admin merge judge reads check runs page by page
+     (`runReports` in `hooks/adminmerge.ts`). `tests/test-sleep-night-forms.sh` holds the forms
+     to real git and the tools to the pinned types. Still judged by the
      names in its words alone: a delete with a wrapper between `xargs` and git
      (`xargs chronic git branch -D ...`), or one `parallel` feeds.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`

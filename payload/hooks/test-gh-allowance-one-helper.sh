@@ -52,11 +52,6 @@ exec "$REAL_BASH" "$@"
 SH
 chmod +x "$WORKDIR/bin/bash"
 
-# The stand in gh: it logs each call, answers with rate limit headers well over the floor, and
-# acts on the endpoint's first word: echo (its arguments, GH_TOKEN and folder), fail (exit 3),
-# hold (records its pid, then sleeps), latehold (the same, a second and a half after it starts, as
-# a gh slow to start on a loaded machine), killgroup (kills its own process group), stdin (prints
-# its input). Anything else answers [].
 cat > "$WORKDIR/bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_LOG"
@@ -70,13 +65,47 @@ case "${2:-}" in
   latehold/*) sleep 1.5; echo "$$" > "$HOLD_PID"; exec sleep 30 ;;
   killgroup/*) kill -KILL 0 ;;
   stdin/*) printf 'in:'; cat ;;
+  big/plain) cat "$BIG_OUT"; cat "$BIG_ERR.plain" >&2; exit 5 ;;
+  big/*) cat "$BIG_OUT"; cat "$BIG_ERR" >&2; exit 5 ;;
+  private/*) printf 'a private answer\n'; echo "$$" > "$HOLD_PID"; exec sleep 30 ;;
+  detach/*)
+    [ -z "${LEAVE_LATE:-}" ] || sleep "$LEAVE_LATE"
+    python3 -B "$LEAVE_BEHIND" 2>/dev/null
+    printf 'left one behind\n'
+    [ "$2" != detach/hold ] || exec sleep 30 ;;
   *) echo '[]' ;;
 esac
 GH
 chmod +x "$WORKDIR/bin/gh"
 
+cat > "$WORKDIR/leave-behind.py" <<'PY'
+import os, time
+r, w = os.pipe()
+if os.fork():
+    os.read(r, 1)
+    raise SystemExit
+os.setsid()
+with open(os.environ["LEFT_PID"] + ".new", "w") as fh:
+    fh.write(str(os.getpid()))
+os.rename(os.environ["LEFT_PID"] + ".new", os.environ["LEFT_PID"])
+os.write(w, b"1")
+end = time.monotonic() + 2 * float(os.environ["HANG_LIMIT"])
+while time.monotonic() < end and os.path.exists(os.environ["LEFT_PID"]):
+    time.sleep(0.05)
+PY
+export LEAVE_BEHIND="$WORKDIR/leave-behind.py" LEFT_PID="$WORKDIR/left.pid"
+export BIG_OUT="$WORKDIR/big.out" BIG_ERR="$WORKDIR/big.err"
+python3 -B - "$BIG_OUT" "$BIG_ERR" <<'PY'
+import sys
+for path, lines, words in ((sys.argv[1], 60000, b"caf\xc3\xa9 \xff\xfe\x80 not utf 8\r\n"),
+                           (sys.argv[2], 6000, b"caf\xc3\xa9 \xff\xfe\x80 not utf 8\r\n"),
+                           (sys.argv[2] + ".plain", 6000, b"words that are all ascii\n")):
+    with open(path, "wb") as fh:
+        for i in range(lines):
+            fh.write(b"line %d " % i + words)
+PY
+
 export PATH="$WORKDIR/bin:$PATH"
-# Each helper makes its pipes' folder here, so a folder left behind is seen.
 mkdir -p "$WORKDIR/tmp"
 export TMPDIR="$WORKDIR/tmp"
 export HELPER_STARTS="$WORKDIR/starts" FAKE_LOG="$WORKDIR/log" HOLD_PID="$WORKDIR/hold.pid"
@@ -234,10 +263,12 @@ fi
 # 2. The served helper gives what a command of its own gave, and fails loudly.
 # =================================================================================================
 cat > "$WORKDIR/served.py" <<'PY'
-import os, signal, subprocess, sys, threading, time
+import os, select, signal, stat, subprocess, sys, threading, time
 sys.dont_write_bytecode = True
 lib, mode = sys.argv[1], sys.argv[2]
 sys.path.insert(0, lib)
+if os.environ.get("NO_KQUEUE") and hasattr(select, "kqueue"):
+    del select.kqueue
 import gh_allowance as g
 import wall_yardstick as wy
 HELPER = os.path.join(lib, "gh-allowance.sh")
@@ -273,6 +304,17 @@ def short_limit():
         os.environ["GH_ALLOWANCE_HELPER_LIMIT"] = os.environ["SHORT_HELPER_LIMIT"]
 
 
+def hold_after_go(h, until):
+    real_wait = h._wait
+
+    def wait(key, words, by):
+        got = real_wait(key, words, by)
+        if "go" in words:
+            until.wait(float(os.environ["HANG_LIMIT"]))
+        return got
+    h._wait = wait
+
+
 if mode == "parity":
     # Each call as a command of its own, then through the served twin: the same three things.
     for words in (["api", "x"], ["api", "fail/x"], ["api", "echo/x"]):
@@ -283,6 +325,101 @@ if mode == "parity":
                                                                       (served.returncode, served.stdout, served.stderr)))
     t = g.run(["api", "fail/x"], errors="replace")
     print("text", t.returncode, repr(t.stdout), repr(t.stderr.strip()))
+elif mode == "big":
+    printed, erred, plain = [open(p, "rb").read() for p in (os.environ["BIG_OUT"], os.environ["BIG_ERR"],
+                                                            os.environ["BIG_ERR"] + ".plain")]
+    for words, errors in ((["api", "big/plain"], plain), (["api", "big/plain", "-X", "POST"], plain),
+                          (["config", "big/x"], erred)):
+        own = subprocess.run(["bash", HELPER, "call"] + words, capture_output=True, start_new_session=True)
+        served = g.run(words, text=False)
+        print(" ".join(words), "exit", served.returncode, "output whole:", served.stdout == printed,
+              "errors whole:", served.stderr == errors and len(errors) > 131072, "same as its own command:",
+              (own.returncode, own.stdout, own.stderr) == (served.returncode, served.stdout, served.stderr))
+    asks = printed[:1500000]
+    print("input whole:", g.run(["api", "stdin/x", "-X", "POST"], input=asks, text=False).stdout == b"in:" + asks)
+elif mode in ("close-held", "left-behind", "left-behind-timed-out"):
+    g.run(["api", "x"])
+    said, held, real_close = [], [], os.close
+    word, kw = {"close-held": ("echo/x", {}), "left-behind": ("detach/x", {}),
+                "left-behind-timed-out": ("detach/hold", {"timeout": 1})}[mode]
+
+    def close(fd):
+        if stat.S_ISFIFO(os.fstat(fd).st_mode):
+            held.append(fd)
+            threading.Event().wait()
+        real_close(fd)
+
+    def calling():
+        try:
+            r = g.run(["api", word, "-X", "POST"], **kw)
+            said.append("answered %d %s" % (r.returncode, r.stdout.strip()[:60]))
+        except subprocess.TimeoutExpired:
+            said.append("TimeoutExpired")
+    if mode == "close-held":
+        os.close = close
+    if mode == "left-behind-timed-out":
+        short_limit()
+    limit, spent, base = float(os.environ["HANG_LIMIT"]), 0, os.environ["LEFT_PID"]
+    while True:
+        os.environ["LEFT_PID"] = "%s.%d" % (base, spent)
+        t = threading.Thread(target=calling, daemon=True)
+        t.start()
+        t.join(limit)
+        spent += kw.get("timeout", 0)
+        if (mode != "left-behind-timed-out" or t.is_alive() or os.path.exists(os.environ["LEFT_PID"])
+                or spent + kw["timeout"] * 2 > limit):
+            break
+        kw["timeout"] *= 2
+        said.clear()
+    os.close = real_close
+    print("call ended:", not t.is_alive(), said, "closes held:", len(held))
+    if mode != "close-held":
+        left = wait_for(os.environ["LEFT_PID"])
+        print("what it left behind still going:", alive(left))
+        os.remove(os.environ["LEFT_PID"])
+elif mode == "on-disk":
+    g.run(["api", "x"])
+    h = g._state["helper"]
+    real_send = h._send
+
+    def named():
+        got = []
+        for name in sorted(os.listdir(h.dir)):
+            if name[0].isdigit():
+                m = os.stat(os.path.join(h.dir, name)).st_mode
+                got.append("%s %s %o" % (name.split(".")[1], "file" if stat.S_ISREG(m) else "other", stat.S_IMODE(m)))
+        return got
+
+    def send(fields):
+        if fields[0] == b"call":
+            print("named as the call is asked:", named())
+        real_send(fields)
+    h._send = send
+    print("folder %o" % stat.S_IMODE(os.stat(h.dir).st_mode))
+    looked = threading.Event()
+    hold_after_go(h, looked)
+    t = threading.Thread(target=lambda: g.run(["api", "private/x", "-X", "POST"], input="q"), daemon=True)
+    t.start()
+    pid = wait_for(os.environ["HOLD_PID"])
+    print("named once it has printed:", named())
+    looked.set()
+    os.kill(pid, signal.SIGKILL)
+    t.join(float(os.environ["HANG_LIMIT"]))
+    print("named once it has ended:", named())
+elif mode in ("script-killed", "script-and-helper-killed"):
+    g.run(["api", "x"])
+    pids = [os.getpid()]
+    hold_after_go(g._state["helper"], threading.Event())
+    if mode == "script-and-helper-killed":
+        pids.append(g._state["helper"].proc.pid)
+    threading.Thread(target=lambda: g.run(["api", "private/x", "-X", "POST"]), daemon=True).start()
+    wait_for(os.environ["HOLD_PID"])
+    if mode == "script-and-helper-killed":
+        os.kill(pids[1], signal.SIGSTOP)
+    print("held, then killed", flush=True)
+    subprocess.Popen(["/bin/kill", "-KILL"] + [str(p) for p in pids])
+    time.sleep(float(os.environ["HANG_LIMIT"]))
+    print("never killed")
 elif mode == "env":
     a = g.run(["api", "echo/a"], env=dict(os.environ, GH_TOKEN="t1"), cwd=sys.argv[3])
     b = g.run(["api", "echo/b"])
@@ -462,15 +599,12 @@ elif mode == "hung-helper-gone":
             os.killpg(h.proc.pid, signal.SIGKILL)
         h.proc.wait()
     print("left running:", alive(h.proc.pid))
-elif mode == "end-between-check-and-pipes":
-    # Puts the helper's ending in the worst order, by order rather than by time, wherever the code
-    # lets it: the ending lists the folder after the call found the helper alive and before the
-    # call has made its pipes there.
+elif mode == "end-between-check-and-files":
     g.run(["api", "x"])
     h = g._state["helper"]
     caller = threading.current_thread()
     listed, made, killed = threading.Event(), threading.Event(), []
-    real_listdir, real_mkfifo = os.listdir, os.mkfifo
+    real_listdir, real_open = os.listdir, os.open
 
     def listdir_stand_in(path):
         names = real_listdir(path)
@@ -479,17 +613,18 @@ elif mode == "end-between-check-and-pipes":
             made.wait(10)
         return names
 
-    def mkfifo(helper_pipe_path, *a, **kw):
-        if not killed:
+    def open_stand_in(path, flags, *a, **kw):
+        making = bool(flags & os.O_CREAT) and os.path.dirname(os.fsdecode(path)) == h.dir
+        if making and not killed:
             killed.append(True)
             os.kill(h.proc.pid, signal.SIGKILL)
-            # While this call holds the lock that marks the helper ended, the ending cannot list
-            # the folder, and waiting would only wait out the bound.
             if not h.cond._is_owned():
                 listed.wait(10)
-        real_mkfifo(helper_pipe_path, *a, **kw)
-        made.set()
-    os.listdir, os.mkfifo = listdir_stand_in, mkfifo
+        fd = real_open(path, flags, *a, **kw)
+        if making:
+            made.set()
+        return fd
+    os.listdir, os.open = listdir_stand_in, open_stand_in
     try:
         g.run(["api", "x"])
         print("answered")
@@ -498,7 +633,8 @@ elif mode == "end-between-check-and-pipes":
     except OSError as e:
         print("call raised", type(e).__name__, e)
     finally:
-        os.listdir, os.mkfifo = real_listdir, real_mkfifo
+        os.listdir, os.open = real_listdir, real_open
+    print("killed as its files were made:", bool(killed))
     print("ending done:", h.ended.wait(10))
     print("folder left:", os.path.isdir(h.dir), sorted(os.listdir(h.dir)) if os.path.isdir(h.dir) else [])
 elif mode == "no-signal-after-reaped":
@@ -722,10 +858,98 @@ check "#5299 ... and with a kill that does nothing the same reading finds the hu
 leftover "hung-helper-gone, with a kill that does nothing"
 
 fresh
-out="$(served end-between-check-and-pipes)"
+out="$(served end-between-check-and-files)"
+check "#5037 the helper is ended as a call makes its files" "killed as its files were made: True" "$out"
 check "#5037 the helper ending as a call starts: the call fails with HelperFailed" "call HelperFailed: the GitHub allowance helper" "$out"
-check "#5037 ... and its ending removes the folder, the call's pipes made in it or not" "folder left: False []" "$out"
-leftover "end-between-check-and-pipes"
+check "#5037 ... and its ending removes the folder, the call's files made in it or not" "folder left: False []" "$out"
+leftover "end-between-check-and-files"
+
+fresh
+out="$(HANG_LIMIT="$HANG_S" served close-held)"
+check "#5933 a close of a named pipe that never returns cannot hold a finished call" "call ended: True ['answered 0 {\"args\": \"api echo/x -X POST" "$out"
+check "#5933 ... since a call closes none" "closes held: 0" "$out"
+leftover "close-held"
+
+no_kqueue="exit seen by looking"
+for exit_seen in "exit seen by the system" "$no_kqueue"; do
+  looking=""
+  [ "$exit_seen" != "$no_kqueue" ] || looking=1
+
+  fresh; rm -f "$LEFT_PID"
+  out="$(NO_KQUEUE="$looking" HANG_LIMIT="$HANG_S" served left-behind)"
+  check "#5933 $exit_seen: a call ends with its own command, not with a process it left holding its output" "call ended: True ['answered 0 left one behind']" "$out"
+  check "#5933 $exit_seen: ... which was still going" "what it left behind still going: True" "$out"
+  leftover "left-behind, $exit_seen"
+
+  fresh; rm -f "$LEFT_PID"
+  out="$(NO_KQUEUE="$looking" SHORT_HELPER_LIMIT=20 HANG_LIMIT="$HANG_S" served left-behind-timed-out)"
+  check "#5933 $exit_seen: a call past its timeout ends, whatever it left holding its output" "call ended: True ['TimeoutExpired']" "$out"
+  check "#5933 $exit_seen: ... which was still going" "what it left behind still going: True" "$out"
+  leftover "left-behind-timed-out, $exit_seen"
+
+  fresh
+  out="$(NO_KQUEUE="$looking" served big)"
+  check "#5933 $exit_seen: a read past a pipe's buffer, not all UTF-8, arrives whole and apart, with its exit" "api big/plain exit 5 output whole: True errors whole: True same as its own command: True" "$out"
+  check "#5933 $exit_seen: ... and so does a write's answer" "api big/plain -X POST exit 5 output whole: True errors whole: True same as its own command: True" "$out"
+  check "#5933 $exit_seen: ... and errors that are not all UTF-8" "config big/x exit 5 output whole: True errors whole: True same as its own command: True" "$out"
+  check "#5933 $exit_seen: ... and input past a pipe's buffer reaches gh whole" "input whole: True" "$out"
+  leftover "big, $exit_seen"
+
+  fresh
+  out="$(NO_KQUEUE="$looking" served killgroup)"
+  check_eq "#5933 $exit_seen: a killed call gives its negative exit, and the helper goes on" "own -9 served -9 next 0" "$out"
+  leftover "killgroup, $exit_seen"
+done
+
+fresh; rm -f "$LEFT_PID"
+out="$(LEAVE_LATE=1.5 SHORT_HELPER_LIMIT=20 HANG_LIMIT="$HANG_S" served left-behind-timed-out)"
+check "#5933 a call timed out before it left anything behind is tried again until it has" "what it left behind still going: True" "$out"
+check "#5933 ... and that try is the one judged" "call ended: True ['TimeoutExpired']" "$out"
+leftover "left-behind-timed-out, late"
+
+fresh
+out="$(HANG_LIMIT="$HANG_S" served on-disk)"
+check "#5933 a call's folder is this user's alone" "folder 700" "$out"
+check "#5933 ... and so is each file made in it" "named as the call is asked: ['err file 600', 'in file 600', 'out file 600']" "$out"
+check "#5933 no file has a name by the time the call prints" "named once it has printed: []" "$out"
+check "#5933 ... or once it has ended" "named once it has ended: []" "$out"
+leftover "on-disk"
+
+fresh
+out="$(HANG_LIMIT="$HANG_S" served script-killed)"
+check "#5933 a script killed while its call held an answer" "held, then killed" "$out"
+check_eq "#5933 ... was killed" "" "$(printf '%s\n' "$out" | grep 'never killed')"
+hang_wait '[ -z "$(ls -A "$TMPDIR")" ]' 0.05
+leftover "script-killed"
+
+fresh
+out="$(HANG_LIMIT="$HANG_S" served script-and-helper-killed)"
+check "#5933 a script killed together with its helper while its call held an answer" "held, then killed" "$out"
+check_eq "#5933 ... was killed" "" "$(printf '%s\n' "$out" | grep 'never killed')"
+check_eq "#5933 ... leaves the folder, which its helper alone would have removed" "1" "$(ls -A "$TMPDIR" | awk 'END { print NR }')"
+check_eq "#5933 ... and nothing the call printed in any file there" "" "$(find "$TMPDIR" -type f -exec grep -l 'a private answer' {} +)"
+held_group="$(ps -o pgid= -p "$(cat "$HOLD_PID")" | tr -d ' ')"
+[ -z "$held_group" ] || kill -KILL -- "-$held_group" 2>/dev/null
+hang_wait '! kill -0 -- "-$held_group" 2>/dev/null' 0.05
+rm -rf "${TMPDIR:?}"/*
+
+( . "$LIB"; gha_gh api x ) >&- 2>/dev/null; unprinted=$?
+check_eq "#5933 a read whose answer could not be printed never ends as a success" "74" "$unprinted"
+
+fresh
+kept_said="$(
+  . "$DIR/lib/gh-allowance-checkpoint.sh"
+  gha_checkpoint_open unprintable k 2>/dev/null
+  gha_gh api x >/dev/null 2>&1; first=$?
+  gha_checkpoint_release
+  gha_checkpoint_open unprintable k 2>/dev/null
+  ( gha_gh api x ) >&- 2>/dev/null; unprinted=$?
+  again="$(gha_gh api x 2>/dev/null)"
+  printf 'first %s, unprinted %s, read back %s %s' "$first" "$unprinted" "$?" "$again"
+  gha_checkpoint_close >/dev/null 2>&1
+)"
+check_eq "#5933 a kept answer that could not be printed never ends as a success, and is still there to read back" "first 0, unprinted 74, read back 0 []" "$kept_said"
+check_eq "#5933 ... and GitHub is not asked again for it" "1" "$(asked)"
 
 fresh
 out="$(served no-signal-after-reaped)"
