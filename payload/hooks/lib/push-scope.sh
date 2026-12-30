@@ -745,31 +745,16 @@ ps__built_text() {   # $1 = command
 }
 
 ps__runs_git_sub() {   # $1 = command, $2 = the git subcommand
-  local cmd="$1" sub="$2" seg rc i end
-  # Held by name from here: bash 3.2 copies a function's arguments for every function it calls,
-  # and one is called for each command of a long script.
+  local cmd="$1" sub="$2" seg rc i
   set --
-  # Most commands never mention it, and this runs before every Bash call, so they leave here
-  # without starting anything. One that holds a pair of braces may still run it (ps__may_build):
-  # the command the pair makes is then a record below whose text holds the subcommand. With no
-  # reader nothing writes a pair out, and such a command is one the crude cut cannot read
-  # (ps__crude_unread).
   case "$cmd" in *"$sub"*) ;; *) ps__may_build "$cmd" || return 1 ;; esac
-  # Split where the SHELL would, outside quotes and heredoc bodies (claude-config#532). The old
-  # split cut on every separator in the text, so a push quoted inside an argument (an issue body, a
-  # commit message) started a segment of its own and read as a push. Read whole, once, in THIS shell
-  # (ps__read, claude-config#1040), with every command's words in the same reading: the words used
-  # to be asked of python one command at a time, 43 starts for a heredoc commit then a push. A
-  # command whose text does not hold the subcommand cannot run it, so it is not walked at all. With
-  # no reader the crude cut below still runs, because missing a real push ships unjudged work (L42).
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
-    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
-    while [ "$i" -lt "$end" ]; do
+    ps__places subcommands
+    for i in ${PS__PLACES[@]+"${PS__PLACES[@]}"}; do
       case "${PS__R_TEXT[$i]}" in
         *"$sub"*) ps_runs_at git "$i" "$sub" && return 0 ;;
       esac
-      i=$((i + 1))
     done
     return 1
   fi
@@ -866,7 +851,7 @@ PS__HIT=0
 PS__REC=0
 case "${PS__M_GEN-}" in ''|*[!0-9]*) PS__M_GEN=0 ;; esac
 PS__M_GEN=$((PS__M_GEN + 1))
-PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=()
+PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=(); PS__M_PLACES=()
 PS__R_DIR=(); PS__R_TEXT=(); PS__R_WORDS=(); PS__R_GITDIR=(); PS__R_CMD=(); PS__R_ASSIGNS=(); PS__R_TOOL=(); PS__R_WRAP=()
 PS__R_AT=(); PS__R_MOVE=()
 # Where each reading is, for a lookup. PS__M_LEN lists, by the length of a text, the places in
@@ -923,7 +908,7 @@ PS__M_ASKED=0
 
 ps__forget() {
   PS__M_GEN=$((PS__M_GEN + 1))
-  PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=(); PS__M_LEN=(); PS__M_KEYED=(); PS__M_ASKED=0
+  PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=(); PS__M_PLACES=(); PS__M_LEN=(); PS__M_KEYED=(); PS__M_ASKED=0
   PS__M_SPLIT=()
   unset PS__M_AT_00 PS__M_AT_01 PS__M_AT_02 PS__M_AT_03 PS__M_AT_04 PS__M_AT_05 PS__M_AT_06 PS__M_AT_07 \
     PS__M_AT_10 PS__M_AT_11 PS__M_AT_12 PS__M_AT_13 PS__M_AT_14 PS__M_AT_15 PS__M_AT_16 PS__M_AT_17 \
@@ -1182,19 +1167,19 @@ ps__held() {   # $1 = text
 
 PS__READ_NONE=""; PS__READ_FAILED=""
 ps__read() {
-  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" out rc first=0 reading=0 unit=characters two_bytes=$'\xc3\xa9'
+  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" out rc first=0 reading=0 unit=characters keyed="" IFS=$' \t\n' two_bytes=$'\xc3\xa9'
   if [ "$env" != "$PS__M_ENV" ]; then ps__forget; PS__M_ENV="$env"; fi
   if ps__held "$1"; then return "${PS__M_RC[$PS__HIT]}"; fi
   command -v python3 >/dev/null 2>&1 || { PS__READ_NONE=python3; return 1; }
   [ -f "$PS_SHELL_WORDS" ] || { PS__READ_NONE=file; return 1; }
-  if [ "$PS__M_ASKED" -lt "$PS__M_MAX" ]; then first=${#PS__R_TEXT[@]}; reading=${#PS__M_KEY[@]}; fi
+  if [ "$PS__M_ASKED" -lt "$PS__M_MAX" ]; then first=${#PS__R_TEXT[@]}; reading=${#PS__M_KEY[@]}; keyed="${!PS__M_KEYED[*]}"; fi
   [ "${#two_bytes}" = 1 ] || unit=bytes
-  out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read-lists "$first" "$reading" "$unit" 2>/dev/null)"; rc=$?
+  out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read-lists "$first" "$reading" "$unit" places "$keyed" 2>/dev/null)"; rc=$?
   case "$rc" in 0|3) ;; *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;; esac
   PS__GOT=()
   case "$out" in
     'lists'$'\x1e'*)
-      ps__lists_whole "$out" || { PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1; }
+      ps__lists_whole "$out" "$first" || { PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1; }
       case "$out" in 'lists'$'\x1e0\x1e'*) out="" ;; esac ;;
     'records'$'\x1e'*end) out="${out:8}"; out="${out%end}"
       case "$out" in ''|*$'\x1e') ;; *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;; esac ;;
@@ -1212,7 +1197,9 @@ PS__M_MANY=300
 ps__lists_whole() {
   local globs=1 rc
   case "$-" in *f*) globs=0 ;; esac
-  set -f; ps__lists_cut "$1"; rc=$?; [ "$globs" = 0 ] || set +f
+  set -f; ps__lists_cut "$1"; rc=$?
+  if [ "$rc" = 0 ] && ! ps__places_whole "$2"; then PS__GOT[12]=""; fi
+  [ "$globs" = 0 ] || set +f
   [ "$rc" = 0 ] || PS__GOT=()
   return "$rc"
 }
@@ -1221,7 +1208,8 @@ ps__lists_cut() {
   local IFS=$'\x1c' records alone filed k n numbers
   local -a cut
   PS__GOT=($1)
-  [ "${#PS__GOT[@]}" = 13 ] && [ "${PS__GOT[12]}" = end ] || return 1
+  case "${#PS__GOT[@]}" in 13|14) ;; *) return 1 ;; esac
+  [ "${PS__GOT[${#PS__GOT[@]}-1]}" = end ] || return 1
   IFS=$'\x1e'
   cut=(${PS__GOT[0]})
   [ "${#cut[@]}" = 4 ] || return 1
@@ -1242,6 +1230,124 @@ ps__lists_cut() {
     case "$numbers" in *[!0-9$' \x1e']*|*[$' \x1e']0[0-9]*) return 1 ;; esac
   done
   return 0
+}
+
+PS__WALKS=10
+ps__places_whole() {
+  local IFS=$'\x1e' k=0 n first="$1" end sum
+  local -a cut one
+  [ "${#PS__GOT[@]}" = 14 ] || return 1
+  cut=(${PS__GOT[0]}); end=$((first + cut[1]))
+  sum=$'\x1e'"${PS__GOT[12]%end}"
+  case "$sum" in *[!0-9$' \x1e']*|*[$' \x1e']0[0-9]*|*[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*) return 1 ;; esac
+  cut=(${PS__GOT[12]})
+  [ "${#cut[@]}" = "$((PS__WALKS * 3 + 1))" ] && [ "${cut[$((PS__WALKS * 3))]}" = end ] || return 1
+  while [ "$k" -lt "$PS__WALKS" ]; do
+    IFS=' '; one=(${cut[$((PS__WALKS * 2 + k))]}); n=${#one[@]}
+    [ "$n" = "${cut[$k]}" ] || return 1
+    if [ "$n" -gt 0 ]; then
+      [ "${one[0]}" -ge "$first" ] && [ "${one[$((n - 1))]}" -lt "$end" ] || return 1
+      IFS='+'; sum="${one[*]}"
+      [ "$((sum))" = "${cut[$((PS__WALKS + k))]}" ] || return 1
+    fi
+    k=$((k + 1))
+  done
+}
+
+PS__SIGNS=$']!"#$%&\'()*+,./:;<=>?@[\\^`{|}~'
+PS__NAME_LETTER="[^${PS__SIGNS}"$' \t\n\r\f\v\x1c\x1d\x1e\x1f-]'
+PS__NAME_START="[^]0123456789${PS__NAME_LETTER#???}"
+PS__BLANK=$'([ \t\n\r\f\v]|\xc2\x85|\xc2\xa0|\xe1\x9a\x80|\xe2\x80\x80|\xe2\x80\x81|\xe2\x80\x82|\xe2\x80\x83|\xe2\x80\x84|\xe2\x80\x85|\xe2\x80\x86|\xe2\x80\x87|\xe2\x80\x88|\xe2\x80\x89|\xe2\x80\x8a|\xe2\x80\xa8|\xe2\x80\xa9|\xe2\x80\xaf|\xe2\x81\x9f|\xe3\x80\x80)'
+PS__SETS_A_NAME=$'\x1e'"(${PS__BLANK}*(export|declare|local|readonly|typeset)|${PS__NAME_START}${PS__NAME_LETTER}*[+]=)"
+PS__NAMED_PROGRAM=$'\x1e[$][{]?'"${PS__NAME_START}"
+PS__QUOTED_PROGRAM=$'\x1e[ \t\n]*["\'\\\n$]*[$]["\'\\\n{]*'"${PS__NAME_START}"
+PS__TRAPS_A_PUSH=$'\x1etra(p[^\x1e]*)?push'
+PS__GIT_BRACE=$'\x1egit\x1d[^\x1e]*[{]'
+PS__GIT_MADE=$'\x1egit\x1d[^\x1d\x1e]*[$`]'
+PS__GIT_UNPLACED=$'\x1e(capitals\x1d|git\x1d[^\x1d\x1e]*\x1d[^\x1d\x1e])'
+PS__RUN_UNREAD=$'\x1e(brace\x1d|[^\x1e]*\x1dits command is a variable or a substitution, known only as it runs\x1e)'
+PS__MAY_MERGE=$'\x1e([ \t\n]*"?[$`]|([^\x1e]*[ \t\n/])?(curl|wget)[ \t\n\x1e]|[^\x1e]*/pulls/[^\x1e]*[$`][^\x1e]*/merge)'
+PS__WORD_PART=$'[^\x1e\x1f \t\n\r\f\v]*'
+PS__HANDS_ON=$'[\x1e\x1f]([^\x1e\x1f]*/)?su\x1f|\x1f('"${PS__WORD_PART}gh${PS__WORD_PART}"$'[\x1e\x1f]|('"${PS__WORD_PART}"$'/)?((curl|wget|npm)[\x1e\x1f]|(bash|sh|zsh|python3?|eval|source)\x1f|run(-script)?\x1fmerge[\x1e\x1f]))'
+ps__places_missed() {
+  local IFS=$'\x1e' held=$'\x1e' k at
+  case "$1" in
+    names)
+      case "${PS__R_MOVE[*]:$2:$3}" in *F:*) return 0 ;; esac
+      held+="${PS__R_CMD[*]:$2:$3}"
+      case "$held" in *$'\x1e'alias*) return 0 ;; esac
+      return 1 ;;
+    functions)
+      case "${PS__R_MOVE[*]:$2:$3}" in *F:*) return 0 ;; esac
+      return 1 ;;
+    hidden)
+      held+="${PS__R_CMD[*]:$2:$3}"
+      [[ "$held" =~ $PS__TRAPS_A_PUSH ]] && return 0
+      held=$'\x1e'"${PS__R_TOOL[*]:$2:$3}"
+      [[ "$held" =~ $PS__GIT_BRACE ]]; return ;;
+    pushes)
+      case "${PS__R_WORDS[*]:$2:$3}"$'\x1e'"${PS__R_ASSIGNS[*]:$2:$3}" in *push*) return 0 ;; esac
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      [[ "$held" =~ $PS__GIT_MADE ]]; return ;;
+    unplaced)
+      case "${PS__R_CMD[*]:$2:$3}" in *trap*) return 0 ;; esac
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      [[ "$held" =~ $PS__GIT_UNPLACED ]] && return 0
+      held=$'\x1e'"${PS__R_WRAP[*]:$2:$3}"$'\x1e'
+      [[ "$held" =~ $PS__RUN_UNREAD ]]; return ;;
+    values)
+      case "${PS__R_ASSIGNS[*]:$2:$3}" in *[!$'\x1e\x7f']*) return 0 ;; esac
+      held+="${PS__R_CMD[*]:$2:$3}"
+      [[ "$held" =~ $PS__SETS_A_NAME ]]; return ;;
+    programs)
+      held+="${PS__R_WORDS[*]:$2:$3}"
+      [[ "$held" =~ $PS__NAMED_PROGRAM ]] && return 0
+      held=$'\x1e'"${PS__R_CMD[*]:$2:$3}"
+      [[ "$held" =~ $PS__QUOTED_PROGRAM ]] || return 1
+      for ((k = $2; k < $2 + $3; k++)); do
+        held="${PS__R_WORDS[$k]}"; at="${PS__R_AT[$k]}"
+        case "$at" in ''|*[!0-9]*) at=0 ;; esac
+        while [ "$at" -gt 0 ]; do held="${held#*$'\x1f'}"; at=$((at - 1)); done
+        [[ $'\x1e'"$held" =~ $PS__NAMED_PROGRAM ]] && return 0
+      done
+      return 1 ;;
+    subcommands)
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      case "$held" in *$'\x1e'git$'\x1d'*) return 0 ;; esac
+      return 1 ;;
+    requests)
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      case "$held" in *$'\x1e'gh$'\x1d'*) return 0 ;; esac
+      return 1 ;;
+    routes)
+      held+="${PS__R_TOOL[*]:$2:$3}"
+      case "$held" in *$'\x1e'gh$'\x1d'*) return 0 ;; esac
+      held=$'\x1e'"${PS__R_CMD[*]:$2:$3}"$'\x1e'
+      [[ "$held" =~ $PS__MAY_MERGE ]] && return 0
+      held=$'\x1e'"${PS__R_WORDS[*]:$2:$3}"$'\x1e'
+      [[ "$held" =~ $PS__HANDS_ON ]]; return ;;
+  esac
+  return 1
+}
+
+PS__PLACES=()
+ps__places() {
+  local IFS=$'\x1e' k="${PS__M_FIRST[$PS__HIT]}" end places walk=""
+  local -a cut
+  PS__PLACES=()
+  places="${PS__M_PLACES[$PS__HIT]-}"
+  case "${places:+$1}" in
+    names) walk=0 ;; functions) walk=1 ;; hidden) walk=2 ;; pushes) walk=3 ;; unplaced) walk=4 ;; values) walk=5 ;; programs) walk=6 ;; subcommands) walk=7 ;; requests) walk=8 ;; routes) walk=9 ;;
+  esac
+  if [ -n "$walk" ]; then
+    cut=($places); places="${cut[$((PS__WALKS * 2 + walk))]}"
+    if [ -z "$places" ] && ps__places_missed "$1" "$k" "${PS__M_COUNT[$PS__HIT]}"; then walk=""; fi
+  fi
+  if [ -z "$walk" ]; then
+    end=$((k + PS__M_COUNT[PS__HIT])); places=""
+    while [ "$k" -lt "$end" ]; do places+=" $k"; k=$((k + 1)); done
+  fi
+  IFS=' '; PS__PLACES=($places)
 }
 
 ps__file_each() {
@@ -1295,8 +1401,10 @@ ps__keep_lists() {
   fi
   IFS=$'\x1e'; cut=(${PS__GOT[11]})
   [ "$globs" = 0 ] || set +f
-  IFS=$' \t\n'; PS__GOT=()
+  IFS=$' \t\n'
   PS__M_KEY[$n]="$all"; PS__M_RC[$n]="$rc"; PS__M_FIRST[$n]="$first"; PS__M_COUNT[$n]="$records"
+  if [ -n "${PS__GOT[12]-}" ]; then PS__M_PLACES[$n]="${PS__GOT[12]}"; fi
+  PS__GOT=()
   if [ "$alone" -gt "$PS__M_MANY" ]; then
     PS__M_KEY=("${PS__M_KEY[@]}" "${PS__R_TEXT[@]:$((first + records)):$alone}")
     PS__M_FIRST=("${PS__M_FIRST[@]}" "${cut[@]:0:$alone}")

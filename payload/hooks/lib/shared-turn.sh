@@ -208,14 +208,35 @@ st__place_load(){
   ST_PLACE="$name"; ST_PLACE_SHA=""; ST_PLACE_AT="$at"
 }
 st_place_due(){ [ -z "$ST_PLACE" ] || [ "$1" -lt "$ST_PLACE_AT" ] || [ $(( $1 - ST_PLACE_AT )) -ge "$ST_LINE_RENEW" ]; }
+st__holder_pr(){
+  local pr=""
+  case "$1" in *#*) pr="${1#*#}"; pr="${pr%%[!0-9]*}" ;; esac
+  st__num "$pr" && [ "${#pr}" -le 15 ] || pr=0
+  ST__PR=$((10#$pr))
+}
+st__place_own(){
+  local PL_N PL_TTL PL_PR PL_ID PL_HOST
+  st__place_load
+  [ -n "$ST_PLACE" ] && st__place_parts "$ST_PLACE" || return 0
+  st__holder_pr "$1"
+  [ "$PL_PR" -ne "$ST__PR" ] || return 0
+  st_place_leave || { ST_ERR="the place in line of #$PL_PR, which this run no longer waits for, could not be given up: $ST_ERR"; return 2; }
+}
+st_place_renew(){
+  [ -n "$ST_PLACE" ] && st_place_due "$1" || return 0
+  st__tip || return 2
+  st__listed "$ST_PLACE"; ST_PLACE_SHA="$ST__AT"
+  if [ -z "$ST_PLACE_SHA" ]; then ST_PLACE=""; st__place_save; return 0; fi
+  st__place_keep "$1" "$2" ""
+}
 st__place_keep(){
-  local now="$1" holder="$2" ttl="${ST_LINE_TTL:-$3}" pr new host="${SHARED_TURN_HOST:-$(this_mac_name 2>/dev/null)}"
+  local now="$1" holder="$2" ttl="${ST_LINE_TTL:-$3}" new host="${SHARED_TURN_HOST:-$(this_mac_name 2>/dev/null)}"
   st_place_due "$now" || return 0
   if [ -z "$ST_PLACE" ]; then
     st__num "$ttl" || ttl="$ST_TTL_DEFAULT"
     [ "$ttl" -le "$ST_LINE_TTL_MAX" ] || ttl="$ST_LINE_TTL_MAX"
-    case "$holder" in *#*) pr="${holder#*#}"; pr="${pr%%[!0-9]*}" ;; *) pr="" ;; esac
-    ST_PLACE="$(( ST__TOP + 1 ))_${ttl}_${pr:-0}_$(( RANDOM * 1073741824 + RANDOM * 32768 + RANDOM ))_${host//[!A-Za-z0-9-]/-}"
+    st__holder_pr "$holder"
+    ST_PLACE="$(( ST__TOP + 1 ))_${ttl}_${ST__PR}_$(( RANDOM * 1073741824 + RANDOM * 32768 + RANDOM ))_${host//[!A-Za-z0-9-]/-}"
     ST_PLACE_SHA=""; ST_PLACE_AT=0
   fi
   st__next
@@ -254,6 +275,7 @@ st__sweep(){
 st_free_now(){ [ -z "$ST_SHA" ] || [ -n "$ST_EXPIRED" ] || [ -n "$ST_OVER" ]; }
 st_take(){
   local exp new
+  st__place_own "$2" || return 2
   st_read "$1" "${4:-0}" || return 2
   [ -z "$ST_MINE" ] || { st_place_leave || true; return 0; }
   st__sweep

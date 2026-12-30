@@ -387,24 +387,19 @@ const filesNamed = (entries: readonly { name: string; type: string }[], name: Re
 export const macFiles = (entries: readonly { name: string; type: string }[]) => filesNamed(entries, /^([^.][^/]*)\.json$/)
 export const deleteNoteFiles = (entries: readonly { name: string; type: string }[]) => filesNamed(entries, /^\.deleted-([^/]+)\.json$/)
 
-/** A quiet stretch longer than this rewrites the file anyway, so the other Mac can tell this one is alive (#750). */
 export const WRITE_STALE_MS = 10 * 60_000
 
-/** The newest window time in a file: when this Mac last sent a reading of any account. */
-const newestOf = (f: MacFile): number => {
-  let n = -Infinity
-  for (const e of Object.values(f.accounts)) {
-    const r = e.reading
-    for (const w of WINDOWS) if (r?.[w]) n = Math.max(n, readTimeOf(r, w))
-  }
-  return n
-}
+const isStaleReadingRenewed = (cur: MacFile, next: MacFile, now: number): boolean =>
+  Object.entries(next.accounts).some(([id, { reading }]) => {
+    const was = own(cur.accounts, id) ? cur.accounts[id]?.reading : undefined
+    if (!reading || !was) return false
+    return WINDOWS.some(w => {
+      if (!reading[w] || !was[w]) return false
+      const wasRead = readTimeOf(was, w)
+      return readTimeOf(reading, w) > wasRead && now - wasRead > WRITE_STALE_MS
+    })
+  })
 
-/**
- * What the other Macs act on in a file, at the precision every surface shows it: each account, who
- * it is, and for each limit the whole percent used and when it resets. Times are left out: they are
- * judged by the quiet stretch, not as a change (L40, L405).
- */
 const sent = (f: MacFile): string =>
   JSON.stringify([
     Object.keys(f.accounts)
@@ -428,7 +423,5 @@ const lastAccountSeen = (f: MacFile): string | undefined => {
 export const isWorthWriting = (cur: MacFile | undefined, next: MacFile, now: number): boolean => {
   if (!cur || cur.dropped) return true
   if (lastAccountSeen(cur) !== lastAccountSeen(next)) return true
-  if (sent(cur) !== sent(next)) return true
-  const was = newestOf(cur)
-  return newestOf(next) > was && now - was > WRITE_STALE_MS
+  return sent(cur) !== sent(next) || isStaleReadingRenewed(cur, next, now)
 }
