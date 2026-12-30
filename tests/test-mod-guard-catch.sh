@@ -640,7 +640,7 @@ import json, sys
 try:
     j = json.load(sys.stdin)
     hooks = [g for c in j["contents"] if isinstance(c, dict) for g in c.get("gatingHooks", [])]
-    tool = [g for g in hooks if g["pattern"] in ("tool.call", "tool.check")]
+    tool = [g for g in hooks if g["pattern"] in ("tool.call", "tool.check", "tool.run")]
     print(len(tool), sum(1 for g in tool if not g["hasCatch"]))
 except Exception:
     print("unread")

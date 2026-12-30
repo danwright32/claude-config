@@ -35,6 +35,7 @@ type Terminal = {
   models: number
   onCheck?: () => Promise<void>
   onBox?: () => Promise<void>
+  onNow?: () => void
   onTool?: (tool: string) => Promise<void>
   onAsk?: () => Promise<void>
   typed: string[]
@@ -177,7 +178,9 @@ const world = (on: On, o: Opts = {}) => {
     if (how === 'refused') return answers('', 1)
     return { deny: how === 'missing' ? 'no such file: /usr/bin/osascript' : 'timed out after 6000 ms' } as never
   }
-  const clock = mock.clock(on, { now: T0 })
+  const onWithNow = ((event: string, hook: (...given: unknown[]) => unknown) =>
+    on(event as never, (event === 'clock.now' ? (...given: unknown[]) => (w.terminal.onNow?.(), hook(...given)) : hook) as never)) as On
+  const clock = mock.clock(onWithNow, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? HOME : e.name === 'TERM_PROGRAM' ? w.terminal.app : e.name === LABEL ? w.label : undefined }) as never)
   on('env.set', ($, e) => {
     if (e.name !== LABEL) return { deny: `these tests do not stand in ${e.name}` } as never
@@ -3057,6 +3060,24 @@ test('nothing is typed while a connected tool runs, since it can open a question
   await looks(w)
   expect(w.terminal.typed).toEqual([])
   isDone.open()
+  await call
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+})
+
+test('a call that starts just before the wait begins stops the typing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const mayRun = gate()
+  let call: Promise<unknown> | undefined
+  w.terminal.atStep.find = () => {
+    w.terminal.onNow = () => void (call ??= holds($, w, 'Bash', 'u1', mayRun.wait, Promise.resolve()))
+  }
+  for (let s = 0; s < 60 && !call; s++) await w.clock.advance(SECOND)
+  expect(!!call).toBe(true)
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual([])
+  mayRun.open()
   await call
   await untilTyped(w)
   expect(w.terminal.typed).toEqual(['empty'])
