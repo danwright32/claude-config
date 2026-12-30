@@ -22,14 +22,17 @@ const READER_REFUSES = { exitCode: 0, stdout: JSON.stringify({ verdict: 'refuse'
 
 type Sent = { command: string } | { tool: string; input: Record<string, unknown> } | { asks: string }
 
-const everyJudge = async (sent: Sent, reader = READER_PASSES): Promise<string | undefined> => {
+const WAITS = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [], mayDeploy: [] })), [{ repo: 'o/r', why: 'the before bed question about o/r was not answered' }])
+const ON_NO_LIST = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], mayDeploy: [] })), [])
+
+const everyJudge = async (sent: Sent, reader = READER_PASSES, night = NIGHT): Promise<string | undefined> => {
   if ('asks' in sent) return NEVER_ASKED.has(sent.asks) ? 'nothing is asked overnight' : undefined
   const command = 'command' in sent ? sent.command : ''
   const tool = 'command' in sent ? 'Bash' : sent.tool
   const input = 'command' in sent ? { command } : sent.input
   const commands = command ? readCommands(command) : []
   const over = judgeNight(
-    NIGHT,
+    night,
     commands,
     dirsOf(commands, WORKTREE, HOME, command).map(d => (d === null ? null : { defaultBranch: 'main', currentBranch: 'fix-5964', scripts: null, own: 'o/r' })),
     HOME,
@@ -82,6 +85,16 @@ describe('what every session is told at night, from one list (#5964)', () => {
         expect({ key, sent, refused: said !== undefined }).toEqual({ key, sent, refused: true })
         expect(said).toMatch(why)
       }
+  })
+  test('a database change goes ahead only where the repository allows one, as its line says (#5964)', async () => {
+    expect(NIGHT_GOES_AHEAD.find(l => l.key === 'database')?.says).toMatch(/^a database change that deletes nothing, where the repository allows one \(/)
+    const pushes = (GOES.database ?? []).filter(sent => 'command' in sent)
+    expect(pushes.length).toBe(2)
+    for (const sent of pushes) {
+      expect({ sent, refused: await everyJudge(sent, READER_PASSES, NIGHT) }).toEqual({ sent, refused: undefined })
+      expect(await everyJudge(sent, READER_PASSES, WAITS)).toMatch(/and the before bed question about o\/r was not answered, so tonight it neither merges nor deploys/)
+      expect(await everyJudge(sent, READER_PASSES, ON_NO_LIST)).toMatch(/and o\/r is on neither list in .*, so tonight it neither merges nor deploys/)
+    }
   })
   test('the text names every line, and says that what Dan said most recently decides', () => {
     const said = nightSaid()

@@ -1,4 +1,4 @@
-import type { Cmd } from './nobuild.ts'
+import { databaseChange, type Cmd } from './nobuild.ts'
 
 export const READER_MS = 7_000
 
@@ -18,8 +18,10 @@ export const asksReader = (tool: string, raw: string, commands: readonly Cmd[]):
     const cut = tool.lastIndexOf('__')
     return SERVER.test(tool.slice(0, cut)) && NIGHT_TOOLS.has(tool.slice(cut + 2))
   }
-  return raw !== '' && (CLIENT.test(raw) || commands.some(c => c.words.some(w => CLIENT.test(w))))
+  return raw !== '' && (CLIENT.test(raw) || commands.some(c => c.words.some(w => CLIENT.test(w))) || countedChange(commands) !== undefined)
 }
+
+const countedChange = (commands: readonly Cmd[]): string | undefined => commands.map(c => databaseChange(c.words)).find(what => what !== undefined)
 
 export const otherCase = (commands: readonly Cmd[]): DatabaseRefusal | undefined => {
   const typed = commands.map(c => base(c.words[0])).find(p => PROGRAM_ANY_CASE.test(p) && !PROGRAM.test(p))
@@ -28,15 +30,18 @@ export const otherCase = (commands: readonly Cmd[]): DatabaseRefusal | undefined
 
 export const readerArgv = (home: string): string[] => ['python3', '-I', '-B', '-S', `${home}/.claude/hooks/lib/sql-deletes-data.py`, 'night']
 
-export const readerPayload = (call: { tool: string; raw: string; args: Record<string, unknown>; cwd: string; session: string; transcript: string | null; agent: string | undefined }): string =>
-  JSON.stringify({
+export const readerPayload = (call: { tool: string; raw: string; args: Record<string, unknown>; cwd: string; session: string; transcript: string | null; agent: string | undefined; commands: readonly Cmd[] }): string => {
+  const database = call.raw ? countedChange(call.commands) : undefined
+  return JSON.stringify({
     tool: call.tool,
     input: call.raw ? { command: call.raw } : call.args,
     cwd: call.cwd,
     session_id: call.session,
     transcript_path: call.transcript,
     ...(call.agent !== undefined ? { agent_id: call.agent } : {}),
+    ...(database !== undefined ? { database } : {}),
   })
+}
 
 export const readerFailed = (how: string): DatabaseRefusal => ({ what: 'run a database command', why: `the reader of what it deletes could not run (${how}), so whether it deletes data cannot be told`, deletes: false, retry: false })
 

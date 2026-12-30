@@ -1686,7 +1686,7 @@ const nightDatabaseRefusal = async ($: EngineInterface, tool: string, input: Rec
     const at = agent === undefined ? await $.session.cwd() : ((await $.agent.list()) as readonly { id: string; cwd?: unknown }[]).find(x => x.id === agent)?.cwd
     const cwd = typeof at === 'string' ? at : ''
     const home = (await $.env.get('HOME')) ?? ''
-    return readAnswer(await run($, readerArgv(home), READER_MS, undefined, readerPayload({ tool, raw, args: toolArgs(input), cwd, session: self, transcript, agent })))
+    return readAnswer(await run($, readerArgv(home), READER_MS, undefined, readerPayload({ tool, raw, args: toolArgs(input), cwd, session: self, transcript, agent, commands })))
   } catch (err) {
     return readerFailed(msg(err))
   }

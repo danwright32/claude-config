@@ -176,6 +176,29 @@ describe('the four things still refused overnight (#4583)', () => {
     for (const t of ['mcp__claude_ai_Supabase__pause_project', 'mcp__claude_ai_Supabase__delete_branch', 'mcp__betterstack__remove_monitor', 'mcp__claude_ai_Google_Drive__trash_file'])
       expect({ t, r: await tool(t) }).toEqual({ t, r: `use ${t}, which deletes or pauses something in an outside service` })
   })
+  test('4. emptying a live database with supabase db reset, however --linked is written and whatever follows a bare -- (#5964)', async () => {
+    const empties = 'delete with supabase db reset, which empties the live database'
+    await refused([
+      ['supabase db reset --linked', empties],
+      ['supabase db reset --linked=true', empties],
+      ['supabase db reset --linked=1', empties],
+      ['supabase db reset --linked=TRUE --yes', empties],
+      ['supabase db reset --linked -- --local', empties],
+      ['supabase db reset --linked -- --dry-run', empties],
+      ['supabase db reset --linked=true -- --help', empties],
+      ['supabase db reset --db-url postgresql://u:p@db.example.com:5432/app -- -h', empties],
+      ['supabase db reset --linked=maybe', empties],
+    ])
+    await passes(['supabase db reset', 'supabase db reset --local', 'supabase db reset --linked=false', 'supabase db reset --linked --help', 'supabase db reset -- --linked'])
+  })
+  test('4. a word after a bare -- lifts no other ban either (#5964)', async () => {
+    await refused([
+      ['supabase projects delete abc -- --local', 'delete with supabase projects delete'],
+      ['supabase secrets set A=b -- --dry-run', 'change a secret with supabase secrets set'],
+      ['wrangler delete -- --help', 'delete with wrangler delete'],
+    ])
+    await passes(['supabase projects delete abc --help', 'wrangler delete --dry-run'])
+  })
   test('4. a delete sent by curl, except to this Mac itself', async () => {
     await refused([
       ['curl -X DELETE https://api.example.com/v1/things/5', 'delete with curl'],

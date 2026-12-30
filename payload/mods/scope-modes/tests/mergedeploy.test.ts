@@ -895,7 +895,7 @@ describe('what a command does, by effect', () => {
     expect(kinds('npm run build')).toEqual([])
   })
   test('a database push or migration up is a database change, never a deploy, and a dry run is neither (#5964)', () => {
-    for (const c of ['supabase db push', 'npx supabase db push --linked', 'supabase --workdir app db push', 'supabase db push --dry-run=false', 'supabase migration up', 'cd app && supabase db push'])
+    for (const c of ['supabase db push', 'npx supabase db push --linked', 'supabase --workdir app db push', 'supabase db push --dry-run=false', 'supabase migration up', 'cd app && supabase db push', 'supabase db push -- --dry-run', 'supabase db push --linked -- --dry-run=true', './node_modules/.bin/supabase db push', '/opt/homebrew/Cellar/supabase/2.50.0/bin/supabase db push'])
       expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
     expect(acts('supabase db push')).toEqual([{ kind: 'database', what: 'apply database changes with supabase db push' }])
     expect(acts('supabase migration up')).toEqual([{ kind: 'database', what: 'apply database changes with supabase migration up' }])

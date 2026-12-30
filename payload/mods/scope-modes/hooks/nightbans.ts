@@ -1,6 +1,6 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
-import { hasFlag, type Cmd } from './nobuild.ts'
+import { flagWords, hasFlag, type Cmd } from './nobuild.ts'
 import { asTyped, codeLines } from './inlinecode.ts'
 import { asGhApi, isGithubApi, webRequest } from './webrequest.ts'
 import { gitGlobals } from './gitplace.ts'
@@ -211,11 +211,15 @@ const wordsPastFlags = (args: readonly string[], takesValue: (flag: string) => b
 const subcommandWords = (cmd: string, args: readonly string[]): string[] =>
   wordsPastFlags(args, flag => VALUED_FLAG.test(flag) || VALUED_SHORT[cmd]?.test(flag) === true)
 
+const LINKED_OFF = /^(?:0|f|false)$/i
+const linkedOn = (w: string): boolean => w === '--linked' || (w.startsWith('--linked=') && !LINKED_OFF.test(w.slice('--linked='.length)))
+
 export const serviceBan = (words: readonly string[]): string | undefined => {
   const cmd = toolOf(words[0])
   if (!SERVICE_CLIS.has(cmd)) return undefined
   const args = words.slice(1)
-  if (args.some(w => w === '--help' || w === '-h' || w === '--local' || w === '--dry-run')) return undefined
+  const flags = flagWords(args)
+  if (flags.some(w => w === '--help' || w === '-h' || w === '--local' || w === '--dry-run')) return undefined
   const plain = subcommandWords(cmd, args).slice(0, DEPTH)
   if (OWN_SETTINGS.has(cmd) && /^config(?::|$)/.test(plain[0] ?? '')) return undefined
   const upTo = (i: number) => [cmd, ...plain.slice(0, i + 1)].join(' ')
@@ -230,7 +234,7 @@ export const serviceBan = (words: readonly string[]): string | undefined => {
   if (gone >= 0) return `delete with ${upTo(gone)}`
   const paused = plain.findIndex(w => VERB_PAUSES.test(w))
   if (paused >= 0) return `pause with ${upTo(paused)}`
-  if (cmd === 'supabase' && plain[0] === 'db' && plain[1] === 'reset' && args.some(w => w === '--linked' || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
+  if (cmd === 'supabase' && plain[0] === 'db' && plain[1] === 'reset' && flags.some(w => linkedOn(w) || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
   return undefined
 }
 

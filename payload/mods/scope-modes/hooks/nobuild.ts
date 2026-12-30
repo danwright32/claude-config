@@ -163,17 +163,17 @@ const WRANGLER_GROUP_READS = new Map([
   ['deployments', new Set(['list', 'status'])],
   ['versions', new Set(['list', 'view'])],
 ])
-// Help asked for before any `--` prints and runs nothing; after `--` it is an argument handed on.
-const wranglerHelp = (a: string[]): boolean => {
+export const flagWords = (a: readonly string[]): string[] => {
   const end = a.indexOf('--')
-  return (end < 0 ? a : a.slice(0, end)).some(w => w === '--help' || w === '-h')
+  return end < 0 ? [...a] : a.slice(0, end)
 }
+const wranglerHelp = (a: string[]): boolean => flagWords(a).some(w => w === '--help' || w === '-h')
 const wranglerReads = (a: string[]): boolean =>
   WRANGLER_READS.has(a[0] ?? '') || WRANGLER_GROUP_READS.get(a[0] ?? '')?.has(a[1] ?? '') === true || wranglerHelp(a)
 
 const SUPABASE_DATABASE_CHANGES = ['db push', 'migration up']
 const supabaseWords = (a: string[]): string[] => a.filter((w, i) => !isFlag(w) && a[i - 1] !== '--workdir')
-const supabaseDryRun = (a: string[]): boolean => a.reduce((dry, w) => (w === '--dry-run' ? true : w.startsWith('--dry-run=') ? /^(?:1|t|true)$/i.test(w.slice('--dry-run='.length)) : dry), false)
+const supabaseDryRun = (a: string[]): boolean => flagWords(a).reduce((dry, w) => (w === '--dry-run' ? true : w.startsWith('--dry-run=') ? /^(?:1|t|true)$/i.test(w.slice('--dry-run='.length)) : dry), false)
 const supabaseDatabaseChange = (a: string[]): string | undefined => {
   const sub = supabaseWords(a).slice(0, 2).join(' ')
   return SUPABASE_DATABASE_CHANGES.includes(sub) && !(sub === 'db push' && supabaseDryRun(a)) ? sub : undefined

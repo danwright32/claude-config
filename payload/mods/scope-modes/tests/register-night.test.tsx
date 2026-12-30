@@ -538,7 +538,7 @@ const READER_PASSES = '{"verdict": "pass"}\n'
 const readerRefuses = (what: string, why: string, deletes: boolean, retry = false) => `${JSON.stringify({ verdict: 'refuse', deletes, what, why, retry })}\n`
 const DATABASE_CALLS = ['supabase db push', 'cd /repo && supabase db push --linked', 'supabase migration up', `psql "$URL" -c 'update t set a = 1'`]
 const MIGRATION = { tool: 'mcp__claude_ai_Supabase__apply_migration', name: 'x', query: 'create table t (id int)', tool_use_id: 'm1' }
-const asked = (w: { readerAsked: string[] }) => w.readerAsked.map(p => JSON.parse(p) as { tool: string; input: Record<string, unknown>; cwd: string; session_id: string; transcript_path: string | null; agent_id?: string })
+const asked = (w: { readerAsked: string[] }) => w.readerAsked.map(p => JSON.parse(p) as { tool: string; input: Record<string, unknown>; cwd: string; session_id: string; transcript_path: string | null; agent_id?: string; database?: string })
 
 test('asleep where the repository only merges, a database change the reader of deletes passes goes through every night judge, at the call and at its permission prompt (#5964)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: READER_PASSES }, agents: [{ id: 'a1', status: 'running', cwd: '/repo/.claude/worktrees/w' }] })
@@ -553,6 +553,21 @@ test('asleep where the repository only merges, a database change the reader of d
   expect((await permission($ as never, MIGRATION.tool, { name: 'x', query: MIGRATION.query })).decision).toEqual({ behavior: 'allow' })
   expect(await call($ as never, { tool: 'Bash', command: 'supabase db push', tool_use_id: 'd9', agentId: 'a1' } as never)).toBe('ran')
   expect(asked(w).at(-1)).toMatchObject({ cwd: '/repo/.claude/worktrees/w', agent_id: 'a1' })
+})
+
+test('asleep, the reader of deletes is told which calls the night judge counted as a database change, a client run by a path among them (#5964)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  const sends = ['supabase db push', './node_modules/.bin/supabase db push', 'supabase migration up', 'supabase db push -- --dry-run', 'supabase db push --dry-run', `psql "$URL" -c 'update t set a = 1'`]
+  for (const [n, c] of sends.entries()) expect({ c, said: await call($ as never, bash(c, `p${n}`)) }).toEqual({ c, said: 'ran' })
+  expect(asked(w).map(p => [p.input.command, p.database])).toEqual([
+    ['supabase db push', 'apply database changes with supabase db push'],
+    ['./node_modules/.bin/supabase db push', 'apply database changes with supabase db push'],
+    ['supabase migration up', 'apply database changes with supabase migration up'],
+    ['supabase db push -- --dry-run', 'apply database changes with supabase db push'],
+    ['supabase db push --dry-run', undefined],
+    [`psql "$URL" -c 'update t set a = 1'`, undefined],
+  ])
 })
 
 test('asleep, a dry run goes ahead in any repository, and a call that names no database client starts no reader of deletes (#5964)', withDeps, async ($, on) => {

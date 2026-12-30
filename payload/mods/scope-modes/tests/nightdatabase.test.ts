@@ -37,14 +37,14 @@ describe('what is handed to the reader (#5964)', () => {
     expect(readerArgv(`${'/Users'}/x`)).toEqual(['python3', '-I', '-B', '-S', `${'/Users'}/x/.claude/hooks/lib/sql-deletes-data.py`, 'night'])
   })
   test('a command as its text, another tool as its arguments, with the session, its transcript and the agent', () => {
-    expect(JSON.parse(readerPayload({ tool: 'Bash', raw: 'supabase db push', args: { command: 'supabase db push', description: 'd' }, cwd: '/repo', session: 's1', transcript: '/t/s1.jsonl', agent: undefined }))).toEqual({
+    expect(JSON.parse(readerPayload({ tool: 'Bash', raw: 'supabase db push --dry-run', args: { command: 'supabase db push --dry-run', description: 'd' }, cwd: '/repo', session: 's1', transcript: '/t/s1.jsonl', agent: undefined, commands: readCommands('supabase db push --dry-run') }))).toEqual({
       tool: 'Bash',
-      input: { command: 'supabase db push' },
+      input: { command: 'supabase db push --dry-run' },
       cwd: '/repo',
       session_id: 's1',
       transcript_path: '/t/s1.jsonl',
     })
-    expect(JSON.parse(readerPayload({ tool: 'mcp__claude_ai_Supabase__execute_sql', raw: '', args: { project_id: 'p', query: 'delete from t' }, cwd: '/repo', session: 's1', transcript: null, agent: 'a1b2' }))).toEqual({
+    expect(JSON.parse(readerPayload({ tool: 'mcp__claude_ai_Supabase__execute_sql', raw: '', args: { project_id: 'p', query: 'delete from t' }, cwd: '/repo', session: 's1', transcript: null, agent: 'a1b2', commands: [] }))).toEqual({
       tool: 'mcp__claude_ai_Supabase__execute_sql',
       input: { project_id: 'p', query: 'delete from t' },
       cwd: '/repo',
@@ -52,6 +52,24 @@ describe('what is handed to the reader (#5964)', () => {
       transcript_path: null,
       agent_id: 'a1b2',
     })
+  })
+})
+
+describe('a call the night judge counts as a database change always reaches the reader, which is told so (#5964)', () => {
+  const sent = (raw: string) => {
+    const commands = readCommands(raw)
+    return { asked: asksReader('Bash', raw, commands), database: (JSON.parse(readerPayload({ tool: 'Bash', raw, args: { command: raw }, cwd: '/repo', session: 's1', transcript: null, agent: undefined, commands })) as { database?: string }).database }
+  }
+  test('a push or a migration up, by name, by a path, through npx, and with words after a bare --', () => {
+    for (const c of ['supabase db push', 'cd app && supabase db push --linked', './node_modules/.bin/supabase db push', '/opt/homebrew/Cellar/supabase/2.50.0/bin/supabase db push', 'npx supabase db push', 'supabase db push -- --dry-run'])
+      expect({ c, ...sent(c) }).toEqual({ c, asked: true, database: 'apply database changes with supabase db push' })
+    expect(sent('supabase migration up')).toEqual({ asked: true, database: 'apply database changes with supabase migration up' })
+  })
+  test('a dry run, a read and a statement are asked about without being counted as one', () => {
+    for (const c of ['supabase db push --dry-run', 'supabase migration list', `psql "$URL" -c 'delete from t'`, 'supabase inspect db bloat --linked']) expect({ c, ...sent(c) }).toEqual({ c, asked: true, database: undefined })
+  })
+  test('a tool that is no command is never counted as one', () => {
+    expect(JSON.parse(readerPayload({ tool: 'mcp__claude_ai_Supabase__execute_sql', raw: '', args: { query: 'select 1' }, cwd: '/repo', session: 's1', transcript: null, agent: undefined, commands: [] }))).not.toHaveProperty('database')
   })
 })
 

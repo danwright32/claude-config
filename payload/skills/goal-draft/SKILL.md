@@ -49,8 +49,8 @@ in an outside service), a deploy command where the repository only merges, and a
 that deletes data or that cannot be told to delete nothing (claude-config#5964). No words in a goal
 lift any of those: such a step waits for the morning, so plan around it and approve nothing for it.
 A database change that deletes nothing needs no approval: sleep mode lets `supabase db push` run
-where the repository is listed to merge, once its dry run in the same session shows files that
-delete nothing. Nor does a merge whose required checks are green, where the repository allows one.
+where the repository is listed to merge, once its dry run in the same session, sent in the 30
+minutes before it, shows files that delete nothing. Nor does a merge whose required checks are green, where the repository allows one.
 
 Auto mode's own safety check is the other, and it does read his words: it can refuse a step it
 judges risky, such as switching a job or workflow on, or a write a project's own rule blocks,
