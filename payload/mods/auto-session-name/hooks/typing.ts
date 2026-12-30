@@ -71,6 +71,10 @@ export type Box = { text: string; cursor: number }
 
 export const holdsCommand = (text: string): boolean => text.includes(COMMAND)
 
+const imagesIn = (text: string): string[] => text.match(/\[Image #\d+\]/g) ?? []
+
+export const losesImage = (words: string, held: string): boolean => imagesIn(words).some(image => !held.includes(image))
+
 export const isDamaged = (text: string): boolean => holdsCommand(text) && text.trim() !== COMMAND
 
 const strayOf = (edit: Edit): string => {

@@ -5,7 +5,7 @@ import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
 import { accountKey, automaticTitle, gapAfter, isDisconnectByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, lostSoon, mayTry, openedAfter, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
-import { callEnds, callRuns, callStarts, findTab, isTyping, noteBox, noteChange, noteEdit, noteShellMode, stopsCommand, stopsMessage, typeInTab, untilTyped, type Typed } from './midturn.ts'
+import { callEnds, callRuns, callStarts, coverPrompt, COVERS_THE_PROMPT, findTab, isTyping, noteChange, noteEdit, noteHint, noteSent, noteSite, noteTurnStart, stopsCommand, stopsMessage, typeInTab, untilTyped, type Typed } from './midturn.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
 import { isLeft } from './typing.ts'
 
@@ -648,7 +648,7 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const isDans = await dansWords($, e.origin)
-    if (isDans && !isFromPhone(e.origin)) await noteBox($, { kind: 'sent' })
+    if (isDans && !isFromPhone(e.origin)) await noteSent($)
     const stopped = isDans && isTyping() ? stopsMessage($, e.text) : null
     if (stopped) return { drop: stopped }
     const result = await next(e)
@@ -669,7 +669,7 @@ export const register: Register = on => {
 
   on('command.run', async ($, e, next) => {
     const isDans = await dansWords($, e.origin)
-    if (isDans && !isFromPhone(e.origin)) await noteBox($, { kind: 'sent' })
+    if (isDans && !isFromPhone(e.origin)) await noteSent($, e.command)
     const stopped = isDans && isTyping() ? stopsCommand($, e.command, e.args) : null
     if (stopped) return { text: stopped }
     if (e.command !== 'remote-control') await untilTyped()
@@ -740,8 +740,48 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
-    noteShellMode('isShellMode' in e.props && e.props.isShellMode === true)
+    if (e.surface === 'terminal') noteHint('isShellMode' in e.props && e.props.isShellMode === true)
     return next(e)
+  })
+
+  on('ui.key' as 'ui.focus', { component: 'Prompt', action: COVERS_THE_PROMPT } as never, async ($, e, next) => {
+    coverPrompt()
+    return next(e)
+  })
+
+  on('ui.focus', { plugin: '*' }, async ($, e, next) => {
+    noteSite(e.requestId, true)
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Pane', plugin: '*' } as { component: 'Pane' }, async ($, e, next) => {
+    if (e.surface === 'terminal') noteSite(e.requestId, e.props.isFocused)
+    return next(e)
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.surface === 'terminal') noteSite(e.requestId, 'isFocused' in e.props && e.props.isFocused === true)
+    return next(e)
+  })
+
+  on('ui.open', async ($, e, next) => {
+    if (!e.focus) return next(e)
+    await untilTyped()
+    noteSite(e.id, true)
+    let isPlaced = false
+    try {
+      const result = await next(e)
+      isPlaced = 'value' in result && result.value?.isPlaced === true
+      return result
+    } finally {
+      if (!isPlaced) noteSite(e.id, false)
+    }
+  })
+
+  on('ui.close', async ($, e, next) => {
+    const result = await next(e)
+    noteSite(e.id, false)
+    return result
   })
 
   on('tool.call', async ($, e, next) => {
@@ -769,7 +809,10 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    if (!e.agentId) await turn.started(turnStore($), e.turnId)
+    if (!e.agentId) {
+      noteTurnStart()
+      await turn.started(turnStore($), e.turnId)
+    }
     return next(e)
   })
 }

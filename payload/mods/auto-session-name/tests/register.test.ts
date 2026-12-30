@@ -4,6 +4,8 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { githubRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
+import { keysGoElsewhere } from '../hooks/midturn.ts'
+import { register } from '../hooks/register.ts'
 
 const MIN = 60_000
 const MENU_MS = 11_000
@@ -31,6 +33,8 @@ type Terminal = {
   atStep: Partial<Record<Step, () => void | Promise<unknown>>>
   onType: (how: string) => Promise<void>
   typeAnswer?: string
+  isUnplaced?: boolean
+  panes: number
   finds: number
   isAsked?: boolean
   models: number
@@ -168,6 +172,7 @@ const world = (on: On, o: Opts = {}) => {
       atStep: {},
       onType: async () => {},
       finds: 0,
+      panes: 0,
       models: 0,
       typed: [],
       ...o.terminal,
@@ -338,6 +343,12 @@ const world = (on: On, o: Opts = {}) => {
     ;(e.to === 'debug' ? w.debug : w.logs).push(e.text)
     return { value: undefined }
   })
+  on('ui.render', ($, e) => h($.ui.resolve(e).Text, null, 'drawn') as never)
+  on('ui.open', () => {
+    w.terminal.panes += 1
+    return { value: w.terminal.isUnplaced ? { isPlaced: false, reason: 'too narrow' } : { isPlaced: true } } as never
+  })
+  on('ui.close', () => ({ value: undefined }) as never)
   // The same object, never a copy: a test's change to w.repo must reach the stand-in above.
   return Object.assign(w, { clock })
 }
@@ -2688,6 +2699,28 @@ type InTurn = {
   prompt: { edit: (e: never) => Promise<unknown>; change: (e: never) => Promise<unknown>; submit: (e: never) => Promise<{ drop?: string }> }
   command: { run: (e: never) => Promise<{ text?: string }> }
 }
+type Drawn = { unmount: () => Promise<void> }
+const draws = async ($: T, component: string, props: object, more: object = {}) => {
+  const ui = ($ as unknown as { ui: { mount: (e: never) => Promise<Drawn> } }).ui
+  await (await ui.mount({ plugin: 'auto-session-name', component, surface: 'terminal', props, ...more } as never)).unmount()
+}
+const drawsHint = ($: T, props: object = {}) => draws($, 'PromptHint', { isDraft: false, isWorking: true, hint: '', ...props })
+const paneMod: { name: string; register: Register } = {
+  name: 'another-mod',
+  register: on => {
+    on('session.append', { door: 'command' }, async ($, e, next) => {
+      const [, act, more] = /^pane (\w+) ?(.*)$/.exec(JSON.stringify(e.message).match(/pane \w+ ?[a-z]*/)?.[0] ?? '') ?? []
+      if (act === 'opens') await $.ui.open({ id: 'question', title: 'Question', ...(more === 'plainly' ? {} : { focus: true as const }) })
+      if (act === 'closes') await $.ui.close({ id: 'question' })
+      return next(e)
+    })
+  },
+}
+const withPane = { plugins: [modKit, paneMod] }
+const opensPane = ($: T, how = '') => says($, `pane opens ${how}`)
+const closesPane = ($: T) => says($, 'pane closes')
+const drawsPane = ($: T, isFocused: boolean, surface = 'terminal') => draws($, 'Pane', { title: 'Question', isFocused }, { plugin: 'another-mod', requestId: 'question', surface })
+const drawsBand = ($: T, isFocused: boolean, surface = 'terminal') => draws($, 'AbovePrompt', { isFocused, isWorking: true, hasSurvey: false }, { surface, requestId: 'above-prompt' })
 const SECOND = 1_000
 const RECONNECT = '/remote-control'
 const edits = ($: T, w: World, inputText: string, more: Record<string, unknown> = {}) => {
@@ -3229,10 +3262,8 @@ test('words typed in the same instant as a message is set aside leave that messa
 })
 
 test('a half typed ! command is never set aside, since Claude Code does not bring one back (#6015)', withKit, async ($, on) => {
-  on('ui.render', ($, e) => h($.ui.resolve(e).Text, null, 'hint') as never)
   const w = await isBusy($, on, { box: { text: 'echo half', cursor: 9 } })
-  const drawsHint = async (props: object) => (await $.ui.mount({ plugin: 'auto-session-name', component: 'PromptHint', surface: 'terminal', props: { isWorking: true, hint: '', ...props } } as never)).unmount()
-  await drawsHint({ isDraft: true, isShellMode: true })
+  await drawsHint($, { isDraft: true, isShellMode: true })
   await looks(w)
   expect(w.terminal.typed).toEqual([])
   expect(w.terminal.box).toEqual({ text: 'echo half', cursor: 9 })
@@ -3246,11 +3277,9 @@ test('a half typed ! command is never set aside, since Claude Code does not brin
 })
 
 test('a half typed message is set aside once ! mode is left (#6015)', withKit, async ($, on) => {
-  on('ui.render', ($, e) => h($.ui.resolve(e).Text, null, 'hint') as never)
   const w = await isBusy($, on, { box: { text: 'half typed', cursor: 10 } })
-  const drawsHint = async (props: object) => (await $.ui.mount({ plugin: 'auto-session-name', component: 'PromptHint', surface: 'terminal', props: { isWorking: true, hint: '', ...props } } as never)).unmount()
-  await drawsHint({ isDraft: true, isShellMode: true })
-  await drawsHint({ isDraft: true })
+  await drawsHint($, { isDraft: true, isShellMode: true })
+  await drawsHint($, { isDraft: true })
   await looks(w)
   expect(w.terminal.typed).toEqual(['draft'])
 })
@@ -3376,4 +3405,309 @@ test('a typed connection that never opens an entry is tried again a minute later
   await w.clock.settle()
   expect(w.terminal.typed.length).toBe(2)
   expect((w.live as LiveRecord).bridgeSessionId).toBe('named-2')
+})
+
+type Hook = { event: string; matcher: Record<string, unknown>; run: (e: object) => Promise<unknown> }
+const hooksOf = (): Hook[] => {
+  const hooks: Hook[] = []
+  const on = (event: string, ...rest: unknown[]) => {
+    const handler = rest.at(-1) as ($: object, e: object, next: (e: object) => Promise<object>) => Promise<unknown>
+    hooks.push({ event, matcher: (rest.length > 1 ? rest[0] : {}) as Record<string, unknown>, run: e => handler({}, e, async () => ({})) })
+    return { catch: () => undefined }
+  }
+  register(on as never, {} as never)
+  return hooks
+}
+const hookOf = (event: string, component?: string) => {
+  const found = hooksOf().filter(h => h.event === event && (!component || h.matcher.component === component))
+  expect(found.length).toBe(1)
+  return found[0] as Hook
+}
+const typesAtThePrompt = () => hookOf('prompt.edit').run({ text: '', cursor: 0, start: 0, end: 0, inputText: '', origin: TYPED })
+const drawsTheHint = (surface = 'terminal') => hookOf('ui.render', 'PromptHint').run({ surface, props: { isDraft: false, isWorking: true, hint: '' } })
+
+for (const [what, action] of [
+  ['the history search', 'history:search'],
+  ['the transcript view', 'app:toggleTranscript'],
+  ['the external editor', 'chat:externalEditor'],
+] as const) {
+  test(`the key that opens ${what} is known to take the keyboard until the prompt has it again (#6015)`, async () => {
+    const key = hookOf('ui.key')
+    expect(key.matcher.component).toBe('Prompt')
+    expect(key.matcher.action).toContain(action)
+    for (const leaves of [() => drawsTheHint(), typesAtThePrompt]) {
+      expect(keysGoElsewhere()).toBe('')
+      await key.run({ component: 'Prompt', action })
+      expect(keysGoElsewhere()).toContain('search')
+      await drawsTheHint('mobile')
+      expect(keysGoElsewhere()).toContain('search')
+      await leaves()
+    }
+    expect(keysGoElsewhere()).toBe('')
+  })
+}
+
+for (const [component, requestId] of [['Pane', 'question'], ['AbovePrompt', 'above-prompt']] as const) {
+  test(`a ${component} of any mod that is given the keyboard is known to have it until Dan types at the prompt (#6015)`, async () => {
+    const focus = hookOf('ui.focus')
+    expect(focus.matcher).toEqual({ plugin: '*' })
+    await focus.run({ component, requestId })
+    expect(keysGoElsewhere()).toContain('pane')
+    await drawsTheHint()
+    expect(keysGoElsewhere()).toContain('pane')
+    await typesAtThePrompt()
+    expect(keysGoElsewhere()).toBe('')
+  })
+}
+
+const untilStopped = async (w: World) => {
+  await w.clock.advance(5 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual([])
+}
+for (const [what, takes] of [
+  ['opened with the keyboard', $ => opensPane($)],
+  ['drawn with the keyboard', $ => drawsPane($, true)],
+] as [string, ($: T) => Promise<unknown>][]) {
+  for (const [how, leaves] of [
+    ['it closes', $ => closesPane($)],
+    ['it is drawn without the keyboard', $ => drawsPane($, false)],
+    ['Dan types at the prompt', ($, w) => edits($, w, '')],
+  ] as [string, ($: T, w: World) => Promise<unknown>][]) {
+    test(`nothing is typed while a pane is ${what}, and it is once ${how} (#6015)`, withPane, async ($, on) => {
+      const w = await isBusy($, on)
+      await takes($)
+      await drawsPane($, false, 'mobile')
+      await untilStopped(w)
+      await leaves($, w)
+      await untilTyped(w)
+      expect(w.terminal.typed).toEqual(['empty'])
+    })
+  }
+}
+
+test('nothing is typed while the band has the keyboard, and it is once the prompt has it again (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await drawsBand($, true)
+  await drawsBand($, false, 'mobile')
+  await untilStopped(w)
+  await drawsBand($, false)
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+})
+
+test('a pane that takes the keyboard after the last look stops the typing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  let taking: Promise<unknown> | undefined
+  w.terminal.atStep.again = () => (taking ??= drawsPane($, true))
+  await looks(w)
+  await taking
+  expect(!!taking).toBe(true)
+  expect(w.terminal.typed).toEqual([])
+})
+
+for (const [what, open] of [
+  ['without asking for the keyboard', $ => opensPane($, 'plainly')],
+  ['but not placed', ($, w) => {
+    w.terminal.isUnplaced = true
+    return opensPane($)
+  }],
+] as [string, ($: T, w: World) => Promise<unknown>][]) {
+  test(`a pane opened ${what} stops nothing (#6015)`, withPane, async ($, on) => {
+    const w = await isBusy($, on)
+    await open($, w)
+    expect(w.terminal.panes).toBe(1)
+    await looks(w)
+    expect(w.terminal.typed).toEqual(['empty'])
+  })
+}
+
+test('a pane that would take the keyboard opens once the command has run (#6015)', withPane, async ($, on) => {
+  const w = await isBusy($, on)
+  const typing = w.terminal.onType
+  let before = -1
+  let opening: Promise<unknown> | undefined
+  w.terminal.onType = async how => {
+    opening = opensPane($)
+    await w.clock.settle()
+    before = w.terminal.panes
+    await typing(how)
+  }
+  await untilTyped(w)
+  await opening
+  expect(before).toBe(0)
+  expect(w.terminal.panes).toBe(1)
+})
+
+const recalls = ($: T, w: World, more: () => Promise<unknown> = async () => undefined) => {
+  w.terminal.onType = async () => {
+    await fills($, w, 'history', 'an old message')
+    await more()
+  }
+}
+const afterTyping = async (w: World) => {
+  await looks(w)
+  await w.clock.advance(15 * SECOND)
+  await w.clock.settle()
+}
+for (const [what, box, isImageLost] of [
+  ['an empty box', { text: '', cursor: 0 }, false],
+  ['a half typed message', { text: 'half typed', cursor: 4 }, false],
+  ['a half typed message with an image', { text: 'see [Image #1] here', cursor: 3 }, true],
+] as const) {
+  test(`an old message the typing brought up over ${what} is taken out again, and that is said (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on, { box: { ...box } })
+    recalls($, w)
+    await afterTyping(w)
+    expect(w.terminal.box).toEqual({ ...box })
+    expect(w.logs.length).toBe(1)
+    expect(w.logs[0]).toContain('history search')
+    expect(w.logs[0]?.includes('image')).toBe(isImageLost)
+  })
+}
+
+test('an old message Dan has changed since is left to him, with the words it replaced (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { box: { text: 'half typed', cursor: 4 } })
+  recalls($, w, async () => void (w.terminal.box = { text: 'an old message, changed', cursor: 23 }))
+  await afterTyping(w)
+  expect(w.terminal.box.text).toBe('an old message, changed')
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('half typed')
+})
+
+test('an old message Dan brings up himself while nothing is typed is left alone (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await fills($, w, 'history', 'an old message')
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(w.terminal.box.text).toBe('an old message')
+  expect(w.logs).toEqual([])
+})
+
+const leavesTheGap = async ($: T, on: On, inTheGap: ($: T, w: World) => Promise<unknown>) => {
+  const w = await isBusy($, on, { box: { text: 'half typed', cursor: 10 } })
+  const typing = w.terminal.onType
+  w.terminal.onType = async how => {
+    w.terminal.onType = typing
+    await inTheGap($, w)
+    if (w.terminal.box.text) await typing(how)
+    else {
+      await edits($, w, RECONNECT)
+      await runs($, 'remote-control')
+    }
+  }
+  await looks(w)
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual(['draft'])
+  expect(w.logs).toEqual([])
+  drops(w)
+  w.terminal.box = { text: 'message B', cursor: 9 }
+  await w.clock.advance(10 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual(['draft', 'draft'])
+}
+test('a half typed message Dan sent in the gap is not said to be missing (#6015)', withKit, async ($, on) => {
+  await leavesTheGap($, on, async ($, w) => {
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    await send($, 'half typed')
+  })
+})
+
+test('a slash command Dan ran in the gap is not said to be missing (#6015)', withKit, async ($, on) => {
+  await leavesTheGap($, on, async ($, w) => {
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    void runs($, 'model')
+    await w.clock.settle()
+  })
+})
+
+test('a half typed message Dan edited in the middle in the gap is not said to be missing (#6015)', withKit, async ($, on) => {
+  await leavesTheGap($, on, async ($, w) => {
+    await edits($, w, 'er', { cursor: 4, start: 4, end: 4 })
+    w.terminal.box = { text: 'halfer typed', cursor: 6 }
+  })
+})
+
+test('a half typed message that came back and was then changed is not said to be missing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { box: { text: 'half typed', cursor: 10 } })
+  const typing = w.terminal.onType
+  w.terminal.onType = async how => {
+    await typing(how)
+    w.terminal.box = { text: 'something else', cursor: 14 }
+  }
+  await looks(w)
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(w.logs).toEqual([])
+})
+
+for (const [what, happens] of [
+  ['connects itself', ($, w) => opens(w, 'e2')],
+  ['is disconnected by hand', $ => says($, DISCONNECTED)],
+  ['ends its turn', $ => turnEnds($)],
+] as [string, ($: T, w: World) => unknown][]) {
+  test(`a session that ${what} after the last look is not typed into (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    let happened: unknown
+    w.terminal.atStep.again = () => void (happened ??= happens($, w))
+    for (let s = 0; s < 60 && happened === undefined && !w.terminal.typed.length && (w.live as LiveRecord).bridgeSessionId !== 'e2'; s++) await w.clock.advance(SECOND)
+    await happened
+    await w.clock.settle()
+    expect(w.terminal.typed).toEqual([])
+  })
+}
+
+test('nothing is typed in a turn that was already running when this mod loaded (#6015)', withKit, async ($, on) => {
+  let isOldTurn = false
+  on('state.get', async ($, e, next) => {
+    const r = (await next(e)) as { value: object }
+    return isOldTurn && e.key === 'runningTurn' ? ({ ...r, value: { ...r.value, value: 'an-old-turn' } } as never) : (r as never)
+  })
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal: {} })
+  takesTyping($, w)
+  await named($, w)
+  await looks(w)
+  isOldTurn = true
+  switchesAway(w)
+  await untilStopped(w)
+  expect(w.terminal.finds > 0).toBe(true)
+  await turnStarts($)
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+})
+
+for (const [what, command, isImageLost] of [
+  ['with its image gone', '/model see [Image #1]', true],
+  ['with nothing gone', '/model haiku', false],
+] as const) {
+  test(`words put back in an emptied box are said to have lost their image only when they had one, here ${what} (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    w.terminal.onType = async () => {
+      w.terminal.box = { text: command, cursor: command.length }
+      await edits($, w, RECONNECT)
+      w.terminal.box = { text: '', cursor: 0 }
+      await runs($, 'model', `${command.slice(7)}${RECONNECT}`)
+    }
+    await afterTyping(w)
+    expect(w.terminal.box.text).toBe(command)
+    expect(w.logs.length).toBe(isImageLost ? 1 : 0)
+    if (isImageLost) expect(w.logs[0]).toContain('image')
+  })
+}
+
+test('words put back where their image still is say nothing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  w.terminal.onType = async () => {
+    const damaged = `see [Image #1]${RECONNECT}`
+    w.terminal.box = { text: 'see [Image #1]', cursor: 14 }
+    await edits($, w, RECONNECT)
+    await ($ as unknown as InTurn).prompt.submit({ text: damaged, origin: TYPED, wait: false } as never)
+    w.terminal.box = { text: damaged, cursor: damaged.length }
+  }
+  await afterTyping(w)
+  expect(w.terminal.box.text).toBe('see [Image #1]')
+  expect(w.logs).toEqual([])
 })

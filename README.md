@@ -19555,28 +19555,46 @@ after it. It finds the one Terminal tab whose screen (tty) is its own and brings
 It types only when no dialog is open on two looks a quarter of a second apart, no question, plan or
 connected tool is under way, and every other call has been seen to run (`tool.run`) or has ended, so
 a permission decision that takes minutes keeps it from typing for all of them. Each look fills the
-box with no text in `insert` mode, which leaves the cursor where it is. Once no call may ask, tool
-calls that start and slash commands other than `/remote-control` wait: until the command has run, or
-for 8 seconds when it is not seen to run, which includes a script that ran out of its 3 seconds. It
-does not type when its checks have used up 3 of those 8. What the wait cannot hold is a dialog
-opened by no call and no slash command (a menu opened by a key such as Ctrl+R or Esc Esc, a
-permission request of the sandbox or of another agent, a question asked by an organization's own
-mod): Claude Code tells a mod of those only once they are open, so one that opens in the instant
-between the last look and the Return takes the Return, which picks its marked answer. So does
-anything that opens after the 8 seconds, if Terminal delivers the keys that late. A question another
-of these mods asks from a timer is a tool call, and waits. A half typed message is set aside with
-Ctrl+S first and comes back by itself with its images. Claude Code puts the cursor at its end, so it
-is moved back to where it was unless something was typed on. Words typed in that same instant are
-kept from being sent with the command in them and put back. With nothing in the box a backspace goes
-first, which leaves an empty `!` mode. A session outside Terminal, on a screen no tab or two tabs
-show, suspended, or using vim keys waits for its turn to end, as does one whose three tries (the
-same waits as above) fail, and the debug log and the session's state say why. While a message set
-aside may not be back yet, another half typed one waits, since a second Ctrl+S would lose the first.
-It counts as back only when its own text returns to the box, so an image pasted, a completion or
-dictation in the meantime leaves it counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does,
-so they count as one set aside, and such a session types only with an empty box until that text
-returns. A half typed `!` command waits too, since Claude Code brings one back only at a second
-Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename` above.
+box with no text in `insert` mode, which leaves the cursor where it is. After both looks it reads
+once more that the session is still disconnected, was not disconnected by hand, and is still in a
+turn. It refuses while the keyboard is somewhere the look says nothing about. A pane of any mod, or
+the band above the prompt, takes typed keys while the look still finds the box free: measured on
+2026-12-30, a pane's text field was given the command and submitted it. The mod hears one take and
+lose the keyboard from `ui.open`, `ui.focus`, `ui.close` and `isFocused` in what each draws; after
+Escape out of a pane drawn by a mod that loads earlier it hears nothing, and waits until something
+is typed at the prompt. The history search (Ctrl+R), the transcript view (Ctrl+O) and the external
+editor (Ctrl+G) are known from the key that opens them, and over from the next hint line drawn or
+edit at the prompt. A turn that was already running when the mod loaded is not typed into, since
+calls it made earlier were not seen. Once no call may ask, tool calls that start, slash commands
+other than `/remote-control` and panes that ask for the keyboard wait: until the command has run,
+and at most 8 seconds when it is not seen to run, which includes a script that ran out of its 3
+seconds. It does not type when its checks have used up 3 of those 8. What the wait cannot hold is a
+dialog opened by no call and no slash command (a menu opened by a key such as Esc Esc, a permission
+request of the sandbox or of another agent, a question asked by an organization's own mod): Claude
+Code tells a mod of those only once they are open, so one that opens between the last look and the
+Return, about half a second and at most 3, takes the Return, which picks its marked answer. In that
+same gap a pane given the keyboard by hand takes the command into its field, and a session that
+connects by itself gets the `/remote-control` menu. So does anything that opens after the 8 seconds,
+if Terminal delivers the keys that late. A question another of these mods asks from a timer is a
+tool call, and waits. A history search the mod did not hear open (its key bound to a chord, or read
+in one burst with others) takes the letters as its search. With a half typed message nothing changed
+when that was measured; with an empty box an old message replaced it, unsent. The mod then puts back
+what the box held and says so in one line, or, where the box was changed since, only says so. A half
+typed message is set aside with Ctrl+S first and comes back by itself with its images. Claude Code
+puts the cursor at its end, so it is moved back to where it was unless something was typed on. One
+that Dan sent or edited in that gap is not called missing. Words typed in the gap are kept from
+being sent with the command in them and put back. An image that was with them stays only while the
+box still holds its mark, so when the box had been emptied the line shown says to add it again. With
+nothing in the box a backspace goes first, which leaves an empty `!` mode. A session outside
+Terminal, on a screen no tab or two tabs show, suspended, or using vim keys waits for its turn to
+end, as does one whose three tries (the same waits as above) fail, and the debug log and the
+session's state say why. While a message set aside may not be back yet, another half typed one
+waits, since a second Ctrl+S would lose the first. It counts as back only when its own text returns
+to the box, so an image pasted, a completion or dictation in the meantime leaves it counted; Esc Esc
+and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside, and such a session
+types only with an empty box until that text returns. A half typed `!` command waits too, known only
+from the hint line as last drawn, since Claude Code brings one back only at a second Ctrl+S. The new
+entry gets the session's name when the turn ends, by the `/rename` above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
@@ -23822,11 +23840,14 @@ said: 6 of 6 runs measured for #3627 on 2026-11-25 on Claude Code 2.1.332, when 
 such hooks had no catch. A hook that can refuse or ask ends in `cutCall` or `cutCheck`, one that
 answers the mod's own tool in `cutOwn`, and one that only watches a call in `watchesOnly`, which
 answers nothing so that a cut watcher never refuses an ordinary call. A hook at `tool.run`, which
-Claude Code raises once a call's permission is settled, may only watch, so it ends in `watchesOnly`
-too, and one that refuses there fails the check below (#6015). A guard that is cut now tells
-Claude: "Blocked: the style check could not check this call (it ran out of time), so the call was
-refused and did not run. This is not a judgement of what the call does: send the same call again.
-If it keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
+Claude Code raises once a call's permission is settled, may only watch, and the check below passes
+it in one shape alone (#6015): it ends in `watchesOnly`, and its handler, written in place, answers
+`next(e)` itself on its only path, after at most handing `e.tool_use_id` to functions of the mod's
+own. A refusal through a helper, a computed key, a changed event, a second return, a handler given
+by name and anything else it cannot read that way fail. A guard that is cut now tells Claude:
+"Blocked: the style check could not check this call (it ran out of time), so the call was refused
+and did not run. This is not a judgement of what the call does: send the same call again. If it
+keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
 area check with one line added to make the hook slow: refused 3 of 3 each, where the code before
 this change let the call run 3 of 3. The cost is that a guard slow for an honest reason refuses a
 call that used to run unjudged; how often that happens has not been measured on either Mac.
