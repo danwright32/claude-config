@@ -641,7 +641,7 @@ const walk = (dir: string, depth: number) => {
     else if (depth < 3) walk(p, depth + 1);
   }
 }
-walk("/Users/x/.claude/projects", 0)
+walk(process.env.HOME + "/.claude/projects", 0)
 {
   console.log(files.length);
 }
@@ -936,7 +936,10 @@ says "without its libraries: says it did not run, and which one is missing" "COU
 says "without its libraries: names the reader where it is" " ~/.claude/hooks/lib/transcript_records.py "
 says "without its libraries: and the folder where it is" " ~/.claude/projects."
 
-mkdir -p "$WORK/part/lib"; cp "$HOOK" "$WORK/part/"; cp "$DIR/lib/hook-notice.sh" "$DIR/lib/push-scope.sh" "$WORK/part/lib/"
+mkdir -p "$WORK/part"; cp "$HOOK" "$WORK/part/"
+out="$(python3 -I -B "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WORK/part/lib" hook-notice.sh push-scope.sh 2>&1)"; rc=$?
+exits "the libraries the hook sources are installed beside it" 0
+for library in count_scripts.py script_paths.py script_tree.py shell-words.py; do rm -f "$WORK/part/lib/$library"; done
 for library in count_scripts.py script_paths.py script_tree.py shell-words.py; do
   out="$(bash "$WORK/part/count-script-notice.sh" < "$WORK/given.json" 2>/dev/null)"; rc=$?
   says "without lib/$library: says which one is missing" "COUNT SCRIPT CHECK DID NOT RUN: lib/$library is missing"
