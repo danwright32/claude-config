@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 import { sameCall } from './mod-kit/morningpicker.ts'
-import { NEEDS } from './mod-kit/needsdan.ts'
+import { NEEDS, ROW_NEEDS } from './mod-kit/needsdan.ts'
 import { askFault } from './mod-kit/shown.ts'
 import { MORNING_TOOL, isNoted, keptOf, listOf, morningPickers, pickersFromBefore, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, waitingTold, type HisWords, type KeptMorning, type Offered, type TickRow } from './morningbatch.ts'
 import { dirsOf } from './mergedeploy.ts'
@@ -359,7 +359,7 @@ export const MORNING_PICKER_SCHEMA = {
           pr: { type: 'number', description: 'A merge: the pull request number.' },
           control: { type: 'string', description: 'A merge: the control it changes, in a few words ("what the Slack drafts gate decides").' },
           workCount: { type: 'boolean', description: 'A merge: whether it also needs the work MacBook count.' },
-          needs: { type: 'string', enum: Object.keys(NEEDS), description: `Only where the row needs Dan, the one reason that is true of it: ${Object.entries(NEEDS).map(([kind, means]) => `${kind} (${means})`).join('; ')}. Left out, the row is settled on your recommendation and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: those are asked. A merge that weakens a check, or lets more past one, is loosens-access.` },
+          needs: { type: 'string', enum: [...ROW_NEEDS], description: `Only where the row needs Dan, the one reason that is true of it: ${ROW_NEEDS.map(kind => `${kind} (${NEEDS[kind]})`).join('; ')}. Left out, the row is settled on your recommendation and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: those are asked. A merge that weakens a check, or lets more past one, is loosens-access.` },
           quote: { type: 'string', description: 'With needs he-asked: his own words, copied from one message he typed in this session.' },
           waitsOn: { type: 'string', description: 'An 8.n row only, where a tick would only pick it up now and what it waits on has not happened yet: what that is, in one plain line. The row is left out of the pickers and the tool itself shows it to Dan in one line, unless it was already put to him or gives a reason in needs: those are asked.' },
           answer: { type: 'string', description: 'A 3.n row you settle: the noted choice you take, word for word, or what you settled on where it was noted with none.' },
