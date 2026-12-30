@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { BATCH_DESCRIPTION, OWED_SOURCE, RECOMMEND_DESCRIPTION, readOwed } from '../hooks/owed.ts'
 import { reviewLines, tally } from '../hooks/review.ts'
 import { NONE, TWO, withPath } from './fixtures.ts'
-import { APP, KIT_SCOPE_LIVE, T0, ask, batched, end, night, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT_SCOPE_LIVE, T0, ask, batchInFormat1, batched, end, night, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const RELEASE = 'mcp__bigger-is-better__release'
 const RECOMMEND = 'mcp__bigger-is-better__recommend'
@@ -39,14 +39,15 @@ const callIn = (r: R) => {
   return JSON.parse(line) as { questions: { options: { label: string }[] }[]; metadata: { source: string } }
 }
 
-const back = async ($: T$, on: On, input: object, at: { commits?: string[]; file?: string; unreadable?: boolean } = {}) => {
+const back = async ($: T$, on: On, input: object, at: { commits?: string[]; status?: string; merges?: unknown[] | string; file?: string; unreadable?: boolean } = {}) => {
   const w = treeWorld($, on)
   w.trees[APP] = onBranch('12-faster-report', [12])
   await start($, w)
   w.tctl.asleep = true
   expect((await offer($, input, 'o1')).deny).toBeUndefined()
   expect((await tool($, RELEASE, { offer: 'o1', path: FILE })).deny).toBeUndefined()
-  w.trees[APP] = onBranch('12-faster-report', [12], { commits: at.commits ?? BUILT })
+  w.trees[APP] = onBranch('12-faster-report', [12], { commits: at.commits ?? BUILT, ...(at.status === undefined ? {} : { status: at.status }) })
+  if (at.merges !== undefined) w.tctl.lists['12-faster-report'] = at.merges as never
   w.tctl.asleep = false
   w.tctl.standing = at.file ?? standing('versions')
   if (at.unreadable) w.tctl.revListOutOfTime = true
@@ -249,6 +250,57 @@ test('#5958: a job the guard could not tell was built is still asked, whichever 
   asksHim(w, r, 'built-unknown')
 })
 
+test('#5792, #5958: a job the guard could not tell was merged is still asked under his standing answer', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await back($, on, PLAIN, { merges: 'HTTP 502' })
+  const r = await recommend($, 't1', 'keep')
+  expect(said(r)).toContain('The guard could not tell whether it was merged.')
+  asksHim(w, r, 'merge-unknown')
+})
+
+for (const [how, at, label] of [
+  ['merged', { merges: [{ number: 31, mergedAt: BUILT[0] }] }, STOP],
+  ['only started', { commits: [], status: ' M src/report.ts' }, 'Stop at what you asked for'],
+] as const)
+  test(`#5792, #5958: a job that is ${how} is settled under his standing answer, with the answer its own question offers`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await back($, on, PLAIN, { ...at, commits: 'commits' in at ? [] : BUILT, merges: 'merges' in at ? [...at.merges] : undefined })
+    expect(said(await recommend($, 't1', 'keep'))).toContain(`Dan's standing answer of ${ON} chose ${label}, as you recommended, so he is not asked.`)
+    expect(kept(w).answer).toMatchObject({ chose: 'keep', by: 'standing', on: ON })
+    expect(none(w)).toEqual([])
+  })
+
+const onOwnBranch = (w: TW, k: number, commits: string[]) => {
+  const branch = `night-${k}`
+  w.store[`owed:t${k}`] = { ...(w.store[`owed:t${k}`] as object), subject: `${APP}@${branch}`, main: APP, branch }
+  w.trees[`${APP}/.claude/worktrees/${branch}`] = onBranch(branch, [], { commits })
+  return branch
+}
+
+test('#5841, #5958: a job nothing was built for is handed over by itself, and never settled, where his standing answer takes every row of the batch', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  onOwnBranch(w, 3, [])
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: [], why: WHY })
+  expect(said(r)).toContain(`Dan's standing answer of ${ON} chose for 2 questions, as you recommended, so he is not asked them.`)
+  expect(said(r)).toContain('No keep or build bigger question is left to ask.')
+  expect(said(r)).toContain('t3 is not in this batch')
+  expect(said(r)).toContain('No version of making report 3 faster was built: build which?')
+  expect(answers(w).map(l => [l.owed, l.by])).toEqual([
+    ['t1', 'standing'],
+    ['t2', 'standing'],
+  ])
+  expect(kept(w, 't3').answer).toBeUndefined()
+})
+
+test('#5792, #5958: in a batch his standing answer settles the jobs the guard read, and he is asked the one it could not', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  w.tctl.lists[onOwnBranch(w, 2, BUILT)] = 'HTTP 502'
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: [], why: WHY })
+  expect(callIn(r).questions[0]?.options.map(o => o.label)).toEqual(['None: leave it as it stands (Recommended)', 'Making report 2 faster'])
+  expect(answers(w).map(l => [l.owed, l.by])).toEqual([['t1', 'standing']])
+  expect(none(w).map(e => [e.owed, e.why])).toEqual([['t2', 'merge-unknown']])
+})
+
 for (const [what, change, why] of [
   ['is gone from the store', (w: TW) => delete w.store['offer:o1'], 'offer-unread'],
   ['holds a pick of his', (w: TW) => (w.store['offer:o1'] = { ...(w.store['offer:o1'] as object), state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', at: BUILT[0], session: 's1' } }), 'offer-answered'],
@@ -339,7 +391,7 @@ test('#5958: in a batch each row is judged by itself: the row whose bigger versi
   expect(kept(w, 't2').answer).toBeUndefined()
   expect(none(w).map(e => [e.owed, e.why])).toEqual([['t2', 'conditions']])
   const call = callIn(r)
-  expect(call.questions[0]?.options.map(o => o.label)).toEqual(['Making report 2 faster (Recommended)', 'None: keep it as built'])
+  expect(call.questions[0]?.options.map(o => o.label)).toEqual(['Making report 2 faster (Recommended)', 'None: leave it as it stands'])
   w.ctl.answer = 'Making report 2 faster (Recommended)'
   expect((await ask($, call)).deny).toBeUndefined()
   expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger', recommended: 'bigger' })
@@ -435,6 +487,18 @@ test('#5958: rows he chose to tick himself that wait past the first three are hi
   expect(said(r)).toContain('worded 5 questions as one')
   expect(said(r)).not.toContain('standing answer')
   for (const id of ['t1', 't2', 't3', 't4', 't5']) expect(kept(w, id).answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(batchedBefore(w)).toEqual(['t1', 't2', 't3', 't4', 't5'])
+})
+
+test('#5958: the rows of a batch kept in the format before are his too, and a later batch call settles none of them', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 5)
+  w.tctl.standing = standing('versions')
+  const asked = `3 jobs built as you asked while you were gone, with 2 more to choose after these. Tick each bigger version to build next. One left unticked is kept as built.\n\nRecommended: tick None, and keep each as built. ${WHY}`
+  w.ctl.stateWritten = { key: 'owedBatch', change: v => batchInFormat1(v, asked) }
+  expect((await batched($, { bigger: [], why: WHY, choose: true })).deny).toBeUndefined()
+  const r = await batched($, { bigger: [], why: WHY }, 'b2')
+  expect(said(r)).toContain('worded 5 questions as one')
   expect(decided(w)).toEqual([])
   expect(batchedBefore(w)).toEqual(['t1', 't2', 't3', 't4', 't5'])
 })
@@ -566,7 +630,7 @@ test('#5958: a question another session asks him between the read and the write 
 test('#5958: rows waiting past the first three of a batch he ticks himself are his in a later session too, once he answered the first three', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 5)
   const first = await batched($, { bigger: [], why: WHY, choose: true })
-  w.ctl.answer = 'None of these: keep each as built (Recommended)'
+  w.ctl.answer = 'None of these: leave each as it stands (Recommended)'
   const told = await ask($, callIn(first))
   expect(said(told)).toContain('He still has 2 more questions to choose.')
   for (const id of ['t1', 't2', 't3']) expect(kept(w, id).answer).toMatchObject({ chose: 'keep' })
