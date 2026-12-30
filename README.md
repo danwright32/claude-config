@@ -6839,7 +6839,8 @@ tickets under this Mac's own state (`~/.claude/state/merge-turns/<owner>/<name>/
 each claimed with `ln` so two runs racing never take the same place. A ticket names its run's pid and
 start time, so one whose run has gone (or whose pid was reused) is passed over at once, and a run
 waiting passes over a holder that has held the turn for an hour (`MWR_TURN_HOLD_SECONDS`, a
-setting), which then joins the line again; the turn is asked again just before the gates, so a run
+setting; time it spends waiting for the turn both Macs share is not counted, because each look at
+that turn starts its hour again), which then joins the line again; the turn is asked again just before the gates, so a run
 that lost it never merges under the one that has it. Different repositories have different queues.
 It orders only this Mac's helpers: the other MacBook's, a typed merge and GitHub's merge queue never
 see it, and settling still answers those. Where drafts wait for their turn, the run holding it also
@@ -13451,8 +13452,9 @@ on the personal MacBook on 2026-12-28, against 4.6 to 6.1 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
 standard deviation over three, since nine runs make a single window). Those nine runs judged the
-one suite that held every cost case. The cases are in four suites now, each judged alone in place
-of the joined line (#5901), and the limit came down from 75 units to 63 in the proportion the Mac's
+one suite that held every cost case. The cases are in three suites of their own now, and each of the
+four commands (those three and `test-slack-drafts-only-gate.sh`) is judged alone in place of the
+joined line (#5901), and the limit came down from 75 units to 63 in the proportion the Mac's
 readings of the two gave (39.6 against 47), so the share the line is held to stays where it was
 (#4953 refits it). own-suite kept its name and its line of 0.800 through that change: each run's
 share is of the limit that run printed, so the older readings in the window are never held to the
@@ -14261,7 +14263,35 @@ solved automatically by just following the recommend choice"). The rest are plai
 a fact only he has recommends no answer, a branch GitHub can restore or whose work is already elsewhere
 is no deletion, a guard that ran out of time, a check left as strict as it was and a command that only
 reads let nobody in, and "he asked to choose this himself" quotes three words or more he typed in that
-session. A "(Recommended)" label, or leaving it off,
+session.
+
+Since #5960 that quote also has to be about the choice, and it serves one question. It is about the
+choice where it shares two words or more that are not common ones with the question and its answers. The
+first sentence of the "Needs you:" line and anything the question puts in double quotes are left out of
+that count, so repeating his words there is no way past. Once he has chosen an answer to a question asked under a
+quote, a different question under the same words, or under words that overlap them in the message he
+typed, is refused. The same question asked again is not, and a question he typed at, dismissed or left
+unanswered spends nothing, so asking it again in better words still reaches him. Words that ask to
+choose each one ("each", "every", "all", "any", "always", "whenever", "both", "from now on") are never
+used up, so every question they are about still reaches him. Which question a quote
+served is kept in the mod's own state for the session (`quoted`, beside `said`) and never on disk. A later
+session has neither, so a quote from an earlier session matches nothing he typed there and is refused
+until he says it again. A refused quote tells the session to ask under the kind that is true of the
+question where one is, and to settle it only where none is, so a question that is his for another reason
+is never kept from him by this rule.
+
+"Cannot be undone" got no new rule. One that refused a question saying "nothing is sent" or "it can be put
+back" was built and taken out again before it merged: over the 41 questions of that kind in the 14 days
+to 2026-12-29, and 6,111 other questions of those days, it refused none, and the review found wordings
+that got a real deletion past it. So a harmless sentence in such a question settles nothing, and he is
+asked. Of the 45 "he asked" questions of those 14 days, 18 carried no quote, which the rule of #5715
+refuses already. Of the 27 that carried one it refuses 20 whose quote was not about the choice and 3
+under a quote that had served another question (counting each earlier question as answered), and still
+asks 4.
+
+Every question of a call is judged by its own words. A call of several questions is still refused whole,
+since he answers one at a time, and the refusal names each question whose reason fails, with its fault,
+and says that the others passed. A "(Recommended)" label, or leaving it off,
 gets no other kind of question through. A question sent with its answers already filled in is refused,
 since Dan never sees it and its words would be kept as his. The
 end of turn issue review files its issues without a picker. What the check cannot see is a reason that is
@@ -15959,6 +15989,27 @@ read, giving it back only if it still names the holder's own. It is read and wri
   both. While another holds it, the helper says who, on which Mac, how long, and when the lease
   lapses, as working (renewed lately) or stalled (not renewed for half its lease time), and the
   heartbeat says it is still waiting between.
+- Runs on both Macs take it in the order they asked (claude-config#5935). A run that finds the turn
+  held writes its place as a ref of its own under `refs/merge-turn/line/`, read in the same
+  `ls-remote` as the lease, and a free turn is taken only by the run whose place is first. A run
+  that lets go has no place, so it cannot take the turn again ahead of a run already waiting. Only
+  the run at the front of its own Mac's line asks, so with pull requests waiting on both Macs the
+  Macs take turns. A waiting helper renews its place every two minutes
+  (`MWR_SHARED_LINE_RENEW_SECONDS`) and loses it after five without a renewal
+  (`MWR_SHARED_LINE_TTL_SECONDS`), judged as a lapsed lease is; the next run to look removes it.
+  A sync pull request that is closed, conflicts with main, or no longer needs its turn gives its
+  place up at the sync's next run.
+  The sync looks every ten minutes, so its place lasts 20 minutes, the most any place lasts, and a
+  free turn can stand up to ten minutes until its next look. Each of these is a setting,
+  not a measurement. A place that cannot be written counts as a failed read of the turn.
+- A Mac whose scripts are from before the line reads only the lease, which has not changed. No two
+  merges hold the turn at once, but that Mac takes a free turn without looking at the line, and
+  the other cannot see it waiting, so until both have updated, the turn goes to whichever looks
+  first, as it did before.
+- A run that no longer has its place in its own Mac's line gives the shared turn, or its place in
+  the shared line, back at once (claude-config#5948): passed over after its hour, its place found
+  gone, waiting for the branch it is stacked on, or merged. It checks for that at every look and
+  every renewal, the one just before the merge included.
 - The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) while it works, and
   once more just before the merge; a renewal that finds the lease taken over merges nothing and
   waits for the turn again. It gives the lease back when it exits, merged or stopped.
@@ -15996,8 +16047,10 @@ read, giving it back only if it still names the holder's own. It is read and wri
   and marks a draft ready, and the skipped suite read just after is waited past as above.
 
 Each Mac keeps what it has seen of the lease in `~/.claude/state/merge-turns-shared/<owner>/<name>/`
-(never synced). To see who holds the turn: `git ls-remote https://github.com/<owner>/<name>.git
-refs/merge-turn/lease`, and the commit's message names the holder. Not measured before shipping:
+(never synced). To see who holds the turn and who waits: `git ls-remote
+https://github.com/<owner>/<name>.git 'refs/merge-turn/*'`. The lease's commit message names the
+holder, and each place is named by its order, how many seconds it lasts, its pull request, a random
+number and its Mac. Not measured before shipping:
 the real count of runs per pull request, which is measured once enough pull requests have merged
 under it.
 
@@ -17881,9 +17934,9 @@ refuses, writing nothing, a round naming no project, a project folder that is no
 neither file, several recorded apps with none chosen in `"app"`, an app that is not recorded, and a
 picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
 the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
-and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
-a round is run: when Dan asks to see a message drawn, and for a Slack message that reaches people
-outside our own Slack. The wording of a message code posts only to our
+and `example-slack/` is a working round. The global rules give one case for such a round, a drawing
+Dan asks to see. The `slack-alerts` skill names that case and a second, a Slack message that reaches
+people outside our own Slack. The wording of a message code posts only to our
 own Slack is the session's to choose without asking him (#5957).
 
 **The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of

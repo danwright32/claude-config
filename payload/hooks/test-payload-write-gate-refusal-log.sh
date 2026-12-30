@@ -43,7 +43,10 @@ not_run(){ # not_run <why>
 }
 [ -f "$HOOK" ] || not_run "needs payload-write-gate.sh beside it"
 
-FIX_MADE="$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-log.XXXXXXXX")" || not_run "mktemp -d made no folder to work in"
+while :; do
+  FIX_MADE="$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-log.XXXXXXXX")" || not_run "mktemp -d made no folder to work in"
+  case "${FIX_MADE##*/}" in *cd*) rmdir "$FIX_MADE" || not_run "could not remove $FIX_MADE" ;; *) break ;; esac
+done
 FIX="$(cd "$FIX_MADE" && pwd -P)" || not_run "cannot enter $FIX_MADE"
 [ -n "$FIX" ] && [ -d "$FIX" ] || not_run "the work folder $FIX_MADE resolved to nothing"
 trap 'chmod -R u+rwx "$FIX" 2>/dev/null; rm -rf "$FIX"; [ -n "${WPID:-}" ] && kill "$WPID" 2>/dev/null; true' EXIT

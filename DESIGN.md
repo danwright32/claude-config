@@ -6422,11 +6422,40 @@ every merge helper and by both Macs' syncs.
   defined in the test file itself, where the gates that read what a command runs can follow its
   path. Reading the switch at every run's turn added 11 process starts to every path the starts
   suite measures (208 before, 219 after on bash 3.2), so its ceiling went from 217 to 228.
-- **What it does not do.** There is no queue across the Macs: when the lease is given back, whichever
-  Mac's holder looks first takes it, each looking every half minute to a minute. The sync looks only
-  every ten minutes, so on a busy day it can lose the turn to helpers again and again; its record
-  says `waiting-turn` and `claude-sync stuck` reports it after two hours. A typed merge still
-  ignores it. The merge line is unchanged, and still starts no ahead test on a draft.
+- **What it does not do.** A typed merge still ignores it. The merge line is unchanged, and still
+  starts no ahead test on a draft.
+
+### A line both Macs read, and a shared turn that never outlives a run's place (#5948, #5935)
+
+On 2026-12-28 at 3:47 AM ET, #5907 had waited 74 minutes for the lease, got it, and was passed over
+in its own Mac's line about 7 minutes later, because the hour a run may hold that line counted the
+wait. It went to the back and kept renewing the lease, while #5910 held the line and waited for the
+lease. Neither could move. The same morning the lease went from #5908 to #5912, both on the work
+MacBook, while #5907 had been waiting on the personal one for over half an hour.
+
+- **One rule for every way a place is lost.** Read in the code before the fix, the hour was not the
+  only route. A run also kept the lease while it waited for the branch it is stacked on, while a
+  rate limit pause kept it from looking at its own line, when it could not join the line again, and
+  while it tidied up after its merge. So the lease is given back wherever the place is given up, and
+  each renewal first checks that the place is still held.
+- **The hour starts again, rather than a second clock.** The mark that says when a run began to hold
+  its Mac's line is rewritten at each look at the shared turn, and once more when the turn is taken.
+  Its form is unchanged, so a helper started before this change reads it correctly. Only a real look
+  rewrites it: a run paused by a rate limit is not waiting for the shared turn, and that time counts.
+  A run that already holds the shared turn renews its lease without rewriting the mark, so a holder
+  that is stuck is still passed over. When the run first held the line is kept in a file of its own
+  beside the mark, which is what a run waiting behind it reports.
+- **One ref for each place, named by its order.** A list in one ref would make every renewal contend
+  with every other. A place's name carries its order, lease time, pull request and Mac, so a reader
+  learns all of it from the `ls-remote` it already makes. Two runs that join in the same moment can
+  share an order, and a random number in the name breaks the tie the same way on both Macs.
+- **The lease alone decides who merges.** The line only says who may ask for it, so a wrong or
+  missing place costs time and never lets two runs merge at once. That is also why the scripts from
+  before the line keep working beside these.
+- **The cost.** Measured on 2026-12-29 over 50 minutes of waiting at the default pace, on a renewing
+  holder: 104 git calls before (54 `ls-remote`, 50 `fetch`) and 129 after, the 25 more being pushes
+  that renew the place. That is 2.1 calls a minute before and 2.6 after. The calls to GitHub's API did not
+  change.
 
 ## An override word lifts one rule, held by one table and a scan (#4867)
 
