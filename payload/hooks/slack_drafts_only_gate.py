@@ -1040,7 +1040,7 @@ PY_BANG = re.compile(r"^#!.*\b(python[0-9.]*|pypy[0-9.]*)\b")
 PY_ENV_CHANGE = re.compile(r"(^|[^A-Za-z0-9_])(PATH|PYTHONHOME|PYTHONUSERBASE|VIRTUAL_ENV|CONDA_PREFIX)\+?="
                            r"|(^|[\s;&|(`])(source|\.|activate|conda|pyenv|mamba|micromamba|eval|function)(\s|$)"
                            r"|\(\s*\)\s*\{")
-PY_PATH_UNREAD ="/dev/null/a PYTHONPATH exported in text this gate could not read"
+PY_PATH_UNREAD = "/dev/null/a PYTHONPATH exported in text this gate could not read"
 PY_PATH_DOUBT = "a PYTHONPATH exported in text this gate could not read as commands for certain"
 # Read when a file cannot be parsed as Python by this python3: each import statement's first line.
 PY_IMPORT_LINE = re.compile(r"^[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+\(?([^#\n)]*)|import[ \t]+([^#\n]+))",
