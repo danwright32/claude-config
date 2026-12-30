@@ -534,6 +534,7 @@ APPLIED_TABLE_BYTES = APPLIED_TABLE.encode()
 WRITES_ROWS = re.compile(r"\b(?:delete|update|insert|truncate|drop|alter|merge|copy)\b", re.I)
 DRY_RUN_MINUTES = 30
 DRY_RUN_NS = DRY_RUN_MINUTES * 60 * 10 ** 9
+STAMP_SLACK_NS = 2 * 10 ** 9
 AGENT_FILE = re.compile(r"agent-[A-Za-z0-9_-]{1,80}\.jsonl")
 PLAIN_SQL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,250}\.sql")
 AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
@@ -596,44 +597,98 @@ def _unsettles(command, is_shell, cwd, texts_run):
     return None
 
 
-def _other_agents(transcript_path, walked, sent):
-    if not isinstance(transcript_path, str) or not transcript_path.endswith(".jsonl"):
+def _agent_files(transcript_path):
+    top = os.path.join(transcript_path[:-len(".jsonl")], "subagents")
+    unlisted = "the transcripts of this session's agents could not be listed ("
+    linked = ("among the transcripts of this session's agents is a link, which is not followed, so what its "
+              "agents sent cannot be told")
+    if os.path.islink(top):
+        return None, None, "the folder " + linked
+    files, links, folders = [], [], [top]
+    while folders:
+        folder = folders.pop()
+        try:
+            for entry in os.scandir(folder):
+                if entry.is_symlink():
+                    if AGENT_FILE.fullmatch(entry.name):
+                        links.append(entry.path)
+                    elif os.path.isdir(entry.path):
+                        return None, None, "a folder " + linked
+                elif entry.is_dir(follow_symlinks=False):
+                    folders.append(entry.path)
+                elif AGENT_FILE.fullmatch(entry.name):
+                    files.append(entry.path)
+        except (FileNotFoundError, NotADirectoryError) as e:
+            if folder != top:
+                return None, None, unlisted + type(e).__name__ + ")"
+        except OSError as e:
+            return None, None, unlisted + type(e).__name__ + ")"
+    return sorted(files), sorted(links), None
+
+
+def _own_transcripts(agent_id, files, links):
+    if agent_id is None or agent_id == "":
         return [], None
-    folder = os.path.join(transcript_path[:-len(".jsonl")], "subagents")
-    try:
-        names = sorted(os.listdir(folder))
-    except (FileNotFoundError, NotADirectoryError):
-        return [], None
-    except OSError as e:
-        return [], "the transcripts of this session's agents could not be listed (" + type(e).__name__ + ")"
+    whose = "the transcript of the agent that sends it "
+    if not (isinstance(agent_id, str) and AGENT_ID.fullmatch(agent_id)):
+        return None, whose + "could not be found: the agent's id is not a plain name"
+    name = "agent-" + agent_id + ".jsonl"
+    if any(os.path.basename(path) == name for path in links):
+        return None, whose + "is a link, which is not followed, so what that agent sent cannot be told"
+    own = [path for path in files if os.path.basename(path) == name]
+    if not own:
+        return None, whose + "could not be found among this session's agents, so what that agent sent cannot be told"
+    return own, None
+
+
+def _changed_agents(files, links, walked, sent):
+    unread = "the transcript of one of this session's agents could not be read ("
     out = []
-    for n in names:
-        path = os.path.join(folder, n)
-        if not AGENT_FILE.fullmatch(n) or path in walked:
+    for path in files:
+        if path in walked:
             continue
         try:
             if os.stat(path).st_mtime_ns >= sent:
                 out.append(path)
         except OSError as e:
-            return [], "the transcript of one of this session's agents could not be read (" + type(e).__name__ + ")"
-    return out, None
+            return None, unread + type(e).__name__ + ")", False
+    for path in links:
+        try:
+            if os.stat(path).st_mtime_ns >= sent:
+                return None, ("the transcript of one of this session's agents is a link, which is not followed, and "
+                              "what it points at changed after the dry run, so what that agent sent cannot be told"), True
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            return None, unread + type(e).__name__ + ")", False
+    return out, None, False
 
 
 def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dry_run, texts_run=None, now_ns=None):
-    paths = [transcript_path]
-    if (isinstance(agent_id, str) and AGENT_ID.fullmatch(agent_id) and isinstance(transcript_path, str)
-            and transcript_path.endswith(".jsonl")):
-        paths.append(os.path.join(transcript_path[:-len(".jsonl")], "subagents", "agent-" + agent_id + ".jsonl"))
+    if not isinstance(transcript_path, str) or not transcript_path.endswith(".jsonl"):
+        return None, "this session's transcript could not be read (it names no transcript file)", False
+    files, links, why = _agent_files(transcript_path)
+    if why is not None:
+        return None, why, False
+    own, why = _own_transcripts(agent_id, files, links)
+    if why is not None:
+        return None, why, False
+    paths = [transcript_path] + own
     dries, ran = [], []
     for k, path in enumerate(paths):
         try:
             dries.extend(_walk(path, session_id, SOURCE, APPLY, ran=ran)[1])
         except (OSError, TypeError, ValueError) as e:
-            if k == 0:
-                return None, "this session's transcript could not be read (" + type(e).__name__ + ")", False
+            whose = "this session's transcript" if k == 0 else "the transcript of the agent that sends it"
+            return None, whose + " could not be read (" + type(e).__name__ + ")", False
+    now = time.time_ns() if now_ns is None else now_ns
     dries.sort(key=lambda dry: dry[0])
-    latest, unread = _latest_dry(dries, workdir, dry_run)
+    ahead = [dry for dry in dries if dry[0] - now > STAMP_SLACK_NS]
+    latest, unread = _latest_dry([dry for dry in dries if dry[0] - now <= STAMP_SLACK_NS], workdir, dry_run)
     if latest is None:
+        if _latest_dry(ahead, workdir, dry_run)[0] is not None:
+            return None, ("this session's last dry run of it is stamped later than this clock reads, so when it "
+                          "ran cannot be told and it does not count"), True
         if unread is not None:
             return None, "a command naming --dry-run in this session could not be read (" + unread + ")", True
         return None, "no dry run of this directory's migrations finished in this session", True
@@ -642,13 +697,12 @@ def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dr
         return None, ("this session's last dry run of it was sent " + ("with" if dry_all else "without")
                       + " --include-all and the push is sent " + ("with" if include_all else "without")
                       + " it, so the two do not send the same files"), True
-    age = (time.time_ns() if now_ns is None else now_ns) - sent
-    if age > DRY_RUN_NS:
+    if now - sent > DRY_RUN_NS:
         return None, ("this session's last dry run of it is older than " + str(DRY_RUN_MINUTES)
                       + " minutes, and what is pending can have changed since"), True
-    others, why = _other_agents(transcript_path, paths, sent)
+    others, why, settles = _changed_agents(files, links, paths, sent)
     if why is not None:
-        return None, why, False
+        return None, why, settles
     for path in others:
         try:
             _walk(path, session_id, SOURCE, APPLY, ran=ran)

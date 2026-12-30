@@ -5,7 +5,7 @@ import re
 import sys
 
 CLEAN, DELETES, UNKNOWN, EXEMPT = "clean", "deletes", "unknown", "exempt"
-WIRES, RUNS = "wires", "runs"
+WIRES, RUNS, FIRES = "wires", "runs", "fires"
 SETTLE_MAX = 8
 FILE_MAX = 4 << 20
 SHOWN = 200
@@ -56,6 +56,11 @@ NAMES_A_TABLE = {"into", "table", "only", "exists", "on", "references", "copy", 
 PLAIN_VALUES = {"true", "false", "null", "default"}
 ESCAPED_STRINGS = ("e", "E", "u", "U")
 MADE_SKIPS = {"or", "replace", "constraint"}
+TRIGGER_TYPES = {"trigger", "event_trigger"}
+JOB_TABLE = ["cron", "job"]
+JOB_TEXT = "command"
+WRITES_A_ROW = {("insert", "into"), ("merge", "into")}
+ENDS_A_SET = {"where", "from", "returning"}
 MADE_ON_A_ROUTINE = {"event": "an event trigger", "aggregate": "an aggregate", "operator": "an operator",
                      "cast": "a cast"}
 BLOCK_WORDS = {"then", "else", "elsif", "loop", "begin", "when"}
@@ -171,10 +176,10 @@ def _shown(text, frag):
 def _defined(frag, risky, depth):
     words = [t[1] if t[0] == "word" else None for t in frag]
     if not words or words[0] != "create":
-        return
+        return None
     at = next((k for k in range(1, min(len(words), 4)) if words[k] in ("function", "procedure")), None)
     if at is None:
-        return
+        return None
     name = None
     for k in range(at + 1, len(frag)):
         if frag[k][0] in ("word", "qident"):
@@ -182,7 +187,13 @@ def _defined(frag, risky, depth):
         elif not (frag[k][0] == "op" and frag[k][1] == "."):
             break
     if not name:
-        return
+        return None
+    gives, k = None, next((k for k in range(at + 1, len(words)) if words[k] == "returns"), len(frag)) + 1
+    while k < len(frag) and frag[k][0] in ("word", "qident"):
+        gives = frag[k][1]
+        if not (k + 1 < len(frag) and frag[k + 1][0] == "op" and frag[k + 1][1] == "."):
+            break
+        k += 2
     language = None
     for k, w in enumerate(words):
         if w == "language" and k + 1 < len(frag) and frag[k + 1][0] in ("word", "string"):
@@ -192,6 +203,7 @@ def _defined(frag, risky, depth):
         risky.add(name)
     elif any(v != RUNS for body in bodies for v, _, _ in _findings(body, risky, depth + 1)):
         risky.add(name)
+    return (name, gives) if name in risky and gives in TRIGGER_TYPES else None
 
 
 def _runs(text, frag):
@@ -314,6 +326,25 @@ def _scan(text, frag, risky, depth, out):
                 add(UNKNOWN, "it makes " + MADE_ON_A_ROUTINE[what] + " that runs " + name[:60] + ", which this change "
                     "defines with a body that deletes data or cannot be read, and what sets it off cannot be told")
 
+    def table_after(k):
+        names = []
+        if word(k) == "only":
+            k += 1
+        while kind(k) in ("word", "qident"):
+            names.append(frag[k][1])
+            if op(k + 1) != ".":
+                break
+            k += 2
+        return names, k + 1
+
+    def sets_job_text(k):
+        for j in range(k, n):
+            if word(j) in ENDS_A_SET and depths[j] == depths[k - 1]:
+                return False
+            if kind(j) in ("word", "qident") and frag[j][1] == JOB_TEXT and op(j + 1) in ("=", ",", ")"):
+                return True
+        return False
+
     def names_a_routine(k):
         if word(0) in RUNS_NO_ROUTINE:
             return True
@@ -355,6 +386,15 @@ def _scan(text, frag, risky, depth, out):
             add(DELETES, "it is a MERGE that deletes rows (THEN DELETE)")
         elif x == "truncate" and ((y is not None and y not in ("on", "or")) or kind(i + 1) == "qident"):
             add(DELETES, "it empties a table (TRUNCATE)")
+        elif (x, y) in WRITES_A_ROW and table_after(i + 2)[0] == JOB_TABLE:
+            add(UNKNOWN, "it writes a row of cron.job, whose command a scheduled job runs, and this reader does "
+                "not read the command it sets")
+        elif x == "update" and table_after(i + 1)[0] == JOB_TABLE:
+            after = table_after(i + 1)[1]
+            at = next((j for j in range(after, n) if word(j) == "set" and depths[j] == depths[i]), None)
+            if at is not None and sets_job_text(at + 1):
+                add(UNKNOWN, "it sets the command of a row of cron.job, which a scheduled job runs, and this "
+                    "reader does not read the command it sets")
         elif x == "alter":
             j = i + 2 if y == "foreign" else i + 1
             if table_at is None and word(j) == "table":
@@ -434,7 +474,13 @@ def _findings(text, risky, depth=0):
         return [(UNKNOWN, None, "it could not be read: it holds " + str(e))]
     out = []
     for frag in _fragments(toks):
-        _defined(frag, risky, depth)
+        fires = _defined(frag, risky, depth)
+        if fires is not None and fires[1] == "event_trigger":
+            out.append((UNKNOWN, _shown(text, frag), "it defines or replaces " + fires[0][:60] + ", an event trigger "
+                        "function, with a body that deletes data or cannot be read, and an event trigger already in "
+                        "the database would run it on this change's own statements"))
+        elif fires is not None:
+            out.append((FIRES, _shown(text, frag), fires[0]))
         _scan(text, frag, risky, depth, out)
         if depth == 0 and _runs(text, frag):
             out.append((RUNS, _shown(text, frag), None))
@@ -467,10 +513,15 @@ def _judged(texts, unread):
             continue
         pick = next((f for verdict in (DELETES, UNKNOWN) for f in found if f[0] == verdict), None)
         wired = next((f for f in found if f[0] == WIRES), None)
+        fired = next((f for f in found if f[0] == FIRES), None)
         if pick is None and wired is not None and runs is not None:
             pick = (UNKNOWN, wired[1], "it makes a trigger that runs " + wired[2][:60] + ", which this change defines "
                     "with a body that deletes data or cannot be read, and the same change also runs a statement "
                     "that can set the trigger off (" + runs[:SHOWN // 2] + ")")
+        elif pick is None and fired is not None and runs is not None:
+            pick = (UNKNOWN, fired[1], "it defines or replaces " + fired[2][:60] + ", a trigger function, with a body "
+                    "that deletes data or cannot be read, and the same change also runs a statement that can set off "
+                    "a trigger already in the database that runs it (" + runs[:SHOWN // 2] + ")")
         out.append(pick or (CLEAN, None, None))
     return out
 

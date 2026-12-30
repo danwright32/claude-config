@@ -204,6 +204,21 @@ UNKNOWN = [
     ("an event trigger made on a deleting function",
      "create function w() returns event_trigger language plpgsql as $$ begin delete from audit; end $$; "
      "create event trigger et on ddl_command_end execute function w()"),
+    ("a deleting trigger function defined with no trigger made, then a row updated", W_DEL + "update a set id = 2"),
+    ("a trigger function replaced with a deleting body, then a row updated, its trigger already in the database",
+     "create or replace function sync_cache() returns trigger language plpgsql as $$ begin delete from cache "
+     "where owner = new.id; return new; end $$; update owners set touched = now()"),
+    ("a row updated before a deleting trigger function is replaced",
+     "update owners set touched = now(); create or replace function public.sync_cache() returns trigger "
+     "language plpgsql as $$ begin truncate cache; return new; end $$"),
+    ("a trigger function in a language this reader does not read, then a row inserted",
+     "create function w() returns trigger language plv8 as $$ plv8.execute('x') $$; insert into a values (1)"),
+    ("an event trigger function replaced with a deleting body, its event trigger already in the database",
+     "create or replace function w() returns event_trigger language plpgsql as $$ begin delete from audit; end $$"),
+    ("a row written into cron.job, whose command a job will run",
+     "insert into cron.job (schedule, command, nodename) values ('* * * * *', 'delete from logs', 'localhost')"),
+    ("a cron job's command set by an update of cron.job", "update cron.job set command = 'delete from logs' where jobid = 1"),
+    ("a cron job's command set by an update of a quoted cron.job", 'update "cron"."job" set command = $$select 1$$'),
     ("an aggregate made on a deleting function",
      "create function f(int, int) returns int language plpgsql as $$ begin delete from t; return 1; end $$; "
      "create aggregate agg(int) (sfunc = f, stype = int)"),
@@ -239,6 +254,13 @@ CLEAN = [
     ("a trigger made on a function that deletes nothing, then a row inserted",
      "create function w() returns trigger language plpgsql as $$ begin new.at := now(); return new; end $$; "
      "create trigger tr before insert on a for each row execute function w(); insert into a values (1)"),
+    ("a deleting trigger function replaced with nothing else run", W_DEL + "alter table a add column c int"),
+    ("a trigger function that deletes nothing replaced, then a row updated",
+     "create or replace function w() returns trigger language plpgsql as $$ begin new.at := now(); return new; end $$; "
+     "update a set id = 2"),
+    ("a deleting function that is no trigger function, defined and not called, then a row updated", F_DEL + "update a set id = 2"),
+    ("a cron job switched off by an update of cron.job", "update cron.job set active = false where jobid = 1"),
+    ("a read of cron.job", "select jobid, command from cron.job where jobname = 'n'"),
     ("an aggregate made on a function that deletes nothing",
      "create function f(int, int) returns int language sql as $$ select $1 + $2 $$; create aggregate agg(int) (sfunc = f, stype = int)"),
     ("a table taken out of an extension", "alter extension e drop table t"),
@@ -257,7 +279,7 @@ more_cases=0
 while IFS=$'\t' read -r label result; do
   [ -n "$label" ] && { check "$label" "$result"; more_cases=$((more_cases + 1)); }
 done < <(python3 -I -B "$WORK/more-cases.py" "$LIB")
-[ "$more_cases" -eq 55 ] && check "all 55 cases of text handed to a function, functions out of order and triggers were run" ok || check "all 50 cases of text handed to a function, functions out of order and triggers were run" "ran $more_cases"
+[ "$more_cases" -eq 68 ] && check "all 68 cases of text handed to a function, functions out of order and triggers were run" ok || check "all 68 cases of text handed to a function, functions out of order and triggers were run" "ran $more_cases"
 
 FILES="$WORK/files"
 mkdir -p "$FILES"
@@ -285,6 +307,11 @@ got="$(judged "$FILES/wires.sql" "$FILES/clean.sql")"
 [ "$got" = "clean clean" ] && check "a trigger on a deleting function with no data changed among the files is clean" ok || check "a trigger on a deleting function with no data changed among the files is clean" "got: $got"
 got="$(judged "$FILES/inserts.sql" "$FILES/wires.sql")"
 [ "$got" = "clean unknown" ] && check "a trigger on a deleting function and a row inserted by another file cannot be told" ok || check "a trigger on a deleting function and a row inserted by another file cannot be told" "got: $got"
+printf 'create or replace function w() returns trigger language plpgsql as $$ begin delete from audit; return new; end $$;\n' > "$FILES/wfunction.sql"
+got="$(judged "$FILES/wfunction.sql" "$FILES/inserts.sql")"
+[ "$got" = "unknown clean" ] && check "a deleting trigger function replaced by one file and a row inserted by another cannot be told" ok || check "a deleting trigger function replaced by one file and a row inserted by another cannot be told" "got: $got"
+got="$(judged "$FILES/wfunction.sql" "$FILES/clean.sql")"
+[ "$got" = "clean clean" ] && check "a deleting trigger function replaced with no statement run among the files is clean" ok || check "a deleting trigger function replaced with no statement run among the files is clean" "got: $got"
 python3 -I -B "$LIB" >/dev/null 2>&1
 [ $? -eq 2 ] && check "the reader run with no mode exits 2" ok || check "the reader run with no mode exits 2" "it did not"
 
@@ -309,7 +336,7 @@ opts = dict(a.split("=", 1) for a in sys.argv[3:])
 
 
 def stamp(seconds):
-    t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=float(seconds))
+    t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=float(seconds), milliseconds=1)
     return t.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -324,9 +351,9 @@ def call(uid, command, cwd, at, out, err=False):
 
 lines = [{"type": "user", "sessionId": sid, "message": {"role": "user", "content": "push the migrations"}}]
 if "cmd" in opts:
-    lines += call("toolu_dry1", opts["cmd"], opts["cwd"], opts.get("at", "600"), opts.get("out", ""), opts.get("err") == "1")
+    lines += call("toolu_dry1", opts["cmd"], opts["cwd"], opts.get("at", "0"), opts.get("out", ""), opts.get("err") == "1")
 if "then" in opts:
-    lines += call("toolu_then1", opts["then"], opts["cwd"], opts.get("thenat", "601"), "done")
+    lines += call("toolu_then1", opts["then"], opts["cwd"], opts.get("thenat", "1"), "done")
 with open(path, opts.get("mode", "w")) as f:
     for l in lines:
         f.write(json.dumps(l) + "\n")
@@ -385,6 +412,12 @@ sends "a push whose dry run lists files that delete nothing goes ahead" "$PASSES
 sends "the same push from a cd to the project goes ahead" "$PASSES" "$T" "cd $PROJ && supabase db push" "$WORK/elsewhere"
 sends "the same push with --linked and --yes goes ahead" "$PASSES" "$T" "supabase db push --linked --yes"
 sends "the same push named by --workdir goes ahead" "$PASSES" "$T" "supabase db push --workdir $PROJ" "$WORK/elsewhere"
+sends "a push asked only for its help, which the night judge counts as no change, is passed" "$PASSES" "$NONE_T" "supabase db push --help"
+sends "and so is one asked with -h" "$PASSES" "$NONE_T" "supabase db push -h"
+sends "and a migration up asked only for its help" "$PASSES" "$NONE_T" "supabase migration up --help"
+sends "a push whose password is spelled like a help flag is a push, and is refused" 'refuse|False|*' "$T" "supabase db push --password --help"
+sends "and so is one with -p -h" 'refuse|False|*' "$T" "supabase db push -p -h"
+sends "a push with its help word after a bare -- is judged as a push" 'refuse|False|*' "$NONE_T" "supabase db push -- --help"
 talk "$T" s1 cmd="cd $PROJ && $DRY --linked" cwd="$WORK/elsewhere" out="$(dry_out 001_first.sql)"
 sends "a dry run sent from a cd to the project counts" "$PASSES" "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out)"
@@ -396,54 +429,62 @@ sends "a push of a file that cannot be told is refused, naming it" 'refuse|False
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 004_dynamic.sql 003_drop.sql)"
 sends "a file that deletes is told before one that cannot be told" 'refuse|True|False|*|003_drop.sql deletes data*' "$T"
 
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=3600 out="$(dry_out 001_first.sql)"
+sends "a dry run stamped an hour ahead of this clock does not count, and a new one settles it" 'refuse|False|True|*|*later than this clock*supabase db push --dry-run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=3600 out="$(dry_out)" then="supabase migration repair --status reverted 001 --linked" thenat=0
+sends "a dry run stamped ahead that found nothing does not hide the repair sent after it" 'refuse|False|True|*|*later than this clock*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=10 out="$(dry_out 001_first.sql)"
+sends "a dry run stamped ten seconds ahead does not count either" 'refuse|False|True|*|*later than this clock*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=1 out="$(dry_out 001_first.sql)"
+sends "a dry run stamped within the rounding of a time stamp counts (the control)" "$PASSES" "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=-600 out="$(dry_out 001_first.sql)"
 touch "$MIGS/001_first.sql"
 sends "a push after a migration file changed since the dry run is refused as stale" 'refuse|False|True|*|*001_first.sql*after the dry run*supabase db push --dry-run*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=-600 out="$(dry_out 002_note.sql)"
 sends "a file the dry run did not list, changed since it, makes the dry run stale too" 'refuse|False|True|*|*001_first.sql*after the dry run*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a dry run stamped after every file is not stale (the control for the two above)" "$PASSES" "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=0 out="$(dry_out 001_first.sql)"
 sends "a dry run stamped now, after every file was last written, is not stale (the control for the next)" "$PASSES" "$T"
 printf 'exampleprojectref000' > "$PROJ/supabase/.temp/project-ref"
 sends "a project linked after the dry run makes it stale" 'refuse|False|True|*|*the project it is linked to was set after the dry run*supabase db push --dry-run*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql 009_gone.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql 009_gone.sql)"
 sends "a file the dry run lists that is not in the folder is refused" 'refuse|False|True|*|*009_gone.sql*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out ../../../read.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out ../../../read.sql)"
 sends "a listed name that is no plain file name is refused" 'refuse|False|*|*|*list*' "$T"
 ln -s "$WORK/read.sql" "$MIGS/005_link.sql"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 005_link.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 005_link.sql)"
 sends "a listed file that is a link is refused" 'refuse|False|*|*|*005_link.sql*link*' "$T"
 rm -f "$MIGS/005_link.sql"
 
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="Would push these migrations:
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="Would push these migrations:
  001_first.sql"
 sends "a dry run whose list cannot be read is refused" 'refuse|False|True|*|*list*could not be read*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql | sed 's/001_first.sql"/002_note.sql"/')"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql | sed 's/001_first.sql"/002_note.sql"/')"
 sends "a dry run whose two lists disagree is refused" 'refuse|False|True|*|*list*could not be read*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql | sed 's/"seeds":\[\]/"seeds":["seed.sql"]/')"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql | sed 's/"seeds":\[\]/"seeds":["seed.sql"]/')"
 sends "a dry run that lists a seed is refused" 'refuse|False|True|*|*list*could not be read*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" err=1
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" err=1
 sends "a dry run that failed is no dry run" 'refuse|False|True|*|*no dry run*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$WORK/elsewhere" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$WORK/elsewhere" out="$(dry_out 001_first.sql)"
 sends "a dry run of another directory is no dry run of this one" 'refuse|False|True|*|*no dry run*' "$T"
-talk "$T" s2 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s2 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a dry run of another session is no dry run of this one" 'refuse|False|True|*|*no dry run*' "$T"
-talk "$T" s1 cmd="$DRY 2>&1 | tail -15" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="$DRY 2>&1 | tail -15" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a dry run piped into another command is not the whole of its command, so it does not count" 'refuse|False|True|*|*no dry run*' "$T"
-talk "$T" s1 cmd="$DRY --db-url postgresql://u:p@db.other-host.example/app" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="$DRY --db-url postgresql://u:p@db.other-host.example/app" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a dry run of another database by its address does not count" 'refuse|False|True|*|*no dry run*' "$T"
-talk "$T" s1 cmd="$DRY --include-all" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="$DRY --include-all" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a dry run with --include-all does not cover a push without it" 'refuse|False|True|*|*--include-all*' "$T"
 sends "a dry run with --include-all covers a push with it" "$PASSES" "$T" "supabase db push --include-all"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a dry run without --include-all does not cover a push with it" 'refuse|False|True|*|*--include-all*' "$T" "supabase db push --include-all"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="supabase migration repair --status reverted 003" thenat=601
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration repair --status reverted 003"
 sends "a migration repair sent after the dry run makes it stale" 'refuse|False|True|*|*repair*after*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="supabase migration list" thenat=601
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration list"
 sends "a migration list sent after the dry run does not (the control)" "$PASSES" "$T"
 
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a push to another database by its address is refused" 'refuse|False|False|*|*--db-url*' "$T" "supabase db push --db-url postgresql://u:p@db.other-host.example/app"
 sends "a push that includes the seed is refused" 'refuse|False|False|*|*--include-seed*' "$T" "supabase db push --include-seed"
 sends "a push that includes roles is refused" 'refuse|False|False|*|*--include-roles*' "$T" "supabase db push --include-roles"
@@ -457,11 +498,29 @@ sends "a push in a command the reader cannot read is refused" 'refuse|False|*' "
 
 AGENT_DIR="$WORK/t/subagents"
 mkdir -p "$AGENT_DIR"
-talk "$AGENT_DIR/agent-a1b2c3.jsonl" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$AGENT_DIR/agent-a1b2c3.jsonl" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 cp "$NONE_T" "$WORK/t.jsonl"
 sends "a subagent's push is judged by the dry run in its own transcript, beside the session's" "$PASSES" "$WORK/t.jsonl" "supabase db push" "$PROJ" a1b2c3
 sends "the session's own push is not judged by a subagent's dry run" 'refuse|False|True|*|*no dry run*' "$WORK/t.jsonl"
-sends "an agent id that is no plain name reads no file" 'refuse|False|True|*|*no dry run*' "$WORK/t.jsonl" "supabase db push" "$PROJ" "../t/subagents/agent-a1b2c3"
+sends "an agent id that is no plain name reads no file and is refused" 'refuse|False|False|*|*agent*' "$WORK/t.jsonl" "supabase db push" "$PROJ" "../t/subagents/agent-a1b2c3"
+talk "$WORK/t.jsonl" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
+sends "a subagent's push after the session's dry run goes ahead when its own transcript is read (the control)" "$PASSES" "$WORK/t.jsonl" "supabase db push" "$PROJ" a1b2c3
+sends "a subagent's push is refused when its own transcript is not there" 'refuse|False|False|*|*transcript of the agent that sends it could not be found*' "$WORK/t.jsonl" "supabase db push" "$PROJ" nosuchagent
+chmod 000 "$AGENT_DIR/agent-a1b2c3.jsonl"
+sends "a subagent's push is refused when its own transcript cannot be read" 'refuse|False|False|*|*transcript of the agent that sends it could not be read*' "$WORK/t.jsonl" "supabase db push" "$PROJ" a1b2c3
+chmod 644 "$AGENT_DIR/agent-a1b2c3.jsonl"
+mkdir -p "$WORK/outside"
+talk "$WORK/outside/agent-linked1.jsonl" s1 cmd="echo hello" cwd="$PROJ" at=-100 out="hello"
+ln -s "$WORK/outside/agent-linked1.jsonl" "$AGENT_DIR/agent-linked1.jsonl"
+sends "a subagent's push is refused when its own transcript is a link" 'refuse|False|False|*|*transcript of the agent that sends it is a link*' "$WORK/t.jsonl" "supabase db push" "$PROJ" linked1
+rm -f "$AGENT_DIR/agent-linked1.jsonl"
+mkdir -p "$AGENT_DIR/workflows/run1"
+talk "$AGENT_DIR/workflows/run1/agent-wfpush.jsonl" s1 cmd="echo hello" cwd="$PROJ" at=-100 out="hello"
+sends "a workflow agent's push finds its own transcript below the agents folder" "$PASSES" "$WORK/t.jsonl" "supabase db push" "$PROJ" wfpush
+cp "$NONE_T" "$WORK/t.jsonl"
+talk "$AGENT_DIR/workflows/run1/agent-wfpush.jsonl" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
+sends "a workflow agent's push is judged by the dry run in its own transcript" "$PASSES" "$WORK/t.jsonl" "supabase db push" "$PROJ" wfpush
+rm -rf "$AGENT_DIR/workflows"
 sends "a transcript that is not there is refused" 'refuse|False|*' "$WORK/absent.jsonl"
 
 run() { expect "$1" "$2" Bash "$(bash_in "$3")" "${4:-$PROJ}" "$NONE_T"; }
@@ -501,7 +560,7 @@ run "a command that only names psql in a message goes ahead" "$PASSES" "git comm
 run "a command naming no database client goes ahead" "$PASSES" "ls -la && rm -rf build"
 run "a quoted program name is read as the shell runs it" 'refuse|True|*' "'psql' -c 'delete from runs'"
 
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 002_note.sql 003_drop.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 002_note.sql 003_drop.sql)"
 sends "a push by a path to the CLI in node_modules is refused, saying to send it whole" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "./node_modules/.bin/supabase db push"
 sends "a push by a path with no dot before it is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "node_modules/.bin/supabase db push"
 sends "a push by a CLI in the folder is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "./supabase db push"
@@ -515,7 +574,7 @@ run "a read sent with psql by its full path goes ahead" "$PASSES" "/opt/homebrew
 run "a dry run by a path to the CLI goes ahead, being no push" "$PASSES" "./node_modules/.bin/supabase db push --dry-run"
 run "a script handed a client's name as an argument goes ahead" "$PASSES" "bash ./notes.sh psql 'was slow'"
 run "a script whose name only ends in a client's name is not read as the client" "$PASSES" "./run-psql -c 'delete from runs'"
-talk "$T" s1 cmd="./node_modules/.bin/supabase db push --dry-run" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="./node_modules/.bin/supabase db push --dry-run" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a dry run by a path to the CLI is no dry run" 'refuse|False|True|*|*no dry run*' "$T"
 
 SAID='apply database changes with supabase db push'
@@ -523,11 +582,11 @@ DATABASE_SAID="$SAID" run "a call the guard counts as a database change, in whic
 DATABASE_SAID="$SAID" run "the same where a client is only named in an argument" 'refuse|False|False|run a database command|*found no*' "echo supabase db push"
 DATABASE_SAID="$SAID" run "a push the guard counts and the reader judges as going to this Mac goes ahead" "$PASSES" "supabase db push --local"
 DATABASE_SAID="$SAID" run "a migration up the guard counts and the reader judges goes ahead" "$PASSES" "supabase migration up"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 DATABASE_SAID="$SAID" sends "a push the guard counts and the reader reads as deleting nothing goes ahead" "$PASSES" "$T"
 
 run "a push with --dry-run after a bare -- is a push" 'refuse|False|True|run supabase db push|*no dry run*' "supabase db push -- --dry-run"
-talk "$T" s1 cmd="supabase db push -- --dry-run" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="supabase db push -- --dry-run" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a dry run with --dry-run after a bare -- is no dry run" 'refuse|False|True|*|*no dry run*' "$T"
 run "a push with --local after a bare -- does not go to this Mac" 'refuse|False|*' "supabase db push -- --local"
 run "a delete with --local after a bare -- does not go to this Mac" 'refuse|*' "supabase db query 'delete from runs' -- --local"
@@ -541,46 +600,63 @@ mkdir -p "$MONO/supabase/migrations" "$MONO/supabase/.temp" "$MONO/apps/web" "$W
 printf 'project_id = "mono"\n' > "$MONO/supabase/config.toml"
 printf 'exampleprojectref000' > "$MONO/supabase/.temp/project-ref"
 printf 'create table a (id int);\n' > "$MONO/supabase/migrations/001_first.sql"
-talk "$T" s1 cmd="$DRY" cwd="$MONO/apps/web" at=600 out="$(dry_out 001_first.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$MONO/apps/web" out="$(dry_out 001_first.sql)"
 sends "a push from a folder under the project is judged in the project the CLI walks up to" "$PASSES" "$T" "supabase db push" "$MONO/apps/web"
 sends "and so is the same push sent from the project's own folder" "$PASSES" "$T" "supabase db push" "$MONO"
 talk "$T" s1 cmd="$DRY" cwd="$MONO/apps/web" at=-600 out="$(dry_out)"
 printf 'drop table a;\n' > "$MONO/supabase/migrations/003_drop.sql"
 sends "a file added after an empty dry run is seen from a folder under the project" 'refuse|False|True|*|*003_drop.sql*after the dry run*' "$T" "supabase db push" "$MONO/apps/web"
-talk "$T" s1 cmd="$DRY" cwd="$WORK/noproject/deep" at=600 out="$(dry_out)"
+talk "$T" s1 cmd="$DRY" cwd="$WORK/noproject/deep" out="$(dry_out)"
 sends "a push whose migrations folder cannot be found cannot be told, even after an empty dry run" 'refuse|False|*|*|*supabase/migrations could not be read*' "$T" "supabase db push" "$WORK/noproject/deep"
-talk "$T" s1 cmd="$DRY" cwd="$MONO" at=600 out="$(dry_out 003_drop.sql)"
+talk "$T" s1 cmd="$DRY" cwd="$MONO" out="$(dry_out 003_drop.sql)"
 (cd "$WORK" && printf '%s' "$(python3 -c 'import json, sys; print(json.dumps({"tool": "Bash", "input": {"command": "supabase db push"}, "cwd": sys.argv[1], "session_id": "s1", "transcript_path": sys.argv[2]}))' "$PROJ" "$T")" | env -u CLAUDE_HOME HOME="$HOME_A" SUPABASE_WORKDIR="$MONO" python3 -I -B "$LIB" night) > "$WORK/env.out"
 case "$(cat "$WORK/env.out")" in *'"verdict": "refuse"'*003_drop.sql*"Statement: drop table a"*) check "a push is judged in the folder SUPABASE_WORKDIR names" ok ;; *) check "a push is judged in the folder SUPABASE_WORKDIR names" "got: $(head -c 300 "$WORK/env.out")" ;; esac
 run "a file named relative to a folder under the project cannot be told" 'refuse|False|False|*' "supabase db query --linked -f read.sql" "$MONO/apps/web"
 
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="supabase db query \"delete from supabase_migrations.schema_migrations where version = '003'\" --linked" thenat=601
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db query \"delete from supabase_migrations.schema_migrations where version = '003'\" --linked"
 sends "a statement on the table of applied migrations sent after the dry run makes it stale" 'refuse|False|True|*|*schema_migrations*after the dry run*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="psql -c 'select 1 from runs'" thenat=601
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="psql -c 'select 1 from runs'"
 sends "another statement sent after the dry run does not (the control)" "$PASSES" "$T"
 mkdir -p "$PROJ/scripts"
 printf '#!/bin/bash\nsupabase migration repair --status reverted "$1"\n' > "$PROJ/scripts/unapply.sh"
 printf '#!/bin/bash\necho hello\n' > "$PROJ/scripts/hello.sh"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="bash scripts/unapply.sh 003" thenat=601
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="bash scripts/unapply.sh 003"
 sends "a script that repairs the applied migrations, run after the dry run, makes it stale" 'refuse|False|True|*|*scripts/unapply.sh*after the dry run*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="cd scripts && ./unapply.sh 003" thenat=601
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="cd scripts && ./unapply.sh 003"
 sends "the same script run after a cd makes it stale too" 'refuse|False|True|*|*unapply.sh*after the dry run*' "$T"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="bash scripts/hello.sh" thenat=601
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="bash scripts/hello.sh"
 sends "a script that repairs nothing does not (the control)" "$PASSES" "$T"
-talk "$T" s1 cmd="bash scripts/unapply.sh 003" cwd="$PROJ" at=590 out="done"
-talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" mode=a
+talk "$T" s1 cmd="bash scripts/unapply.sh 003" cwd="$PROJ" at=-10 out="done"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" mode=a
 sends "a repairing script run before the dry run does not make it stale" "$PASSES" "$T"
 OTHER_AGENT="$WORK/t/subagents"
-talk "$WORK/t.jsonl" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+talk "$WORK/t.jsonl" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a push after a dry run with no repair by any agent goes ahead (the control for the next)" "$PASSES" "$WORK/t.jsonl"
-written_later() { python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() + 1200,) * 2)' "$1"; }
-talk "$OTHER_AGENT/agent-repairs.jsonl" s1 cmd="supabase migration repair --status reverted 003 --linked" cwd="$PROJ" at=500 out="ok"
-written_later "$OTHER_AGENT/agent-repairs.jsonl"
+talk "$OTHER_AGENT/agent-repairs.jsonl" s1 cmd="supabase migration repair --status reverted 003 --linked" cwd="$PROJ" at=-100 out="ok"
 sends "a repair sent by a subagent before the session's dry run does not make it stale" "$PASSES" "$WORK/t.jsonl"
-talk "$OTHER_AGENT/agent-repairs.jsonl" s1 cmd="supabase migration repair --status reverted 003 --linked" cwd="$PROJ" at=700 out="ok"
-written_later "$OTHER_AGENT/agent-repairs.jsonl"
+talk "$OTHER_AGENT/agent-repairs.jsonl" s1 cmd="supabase migration repair --status reverted 003 --linked" cwd="$PROJ" at=1 out="ok"
 sends "a repair sent by a subagent after the session's dry run makes it stale" 'refuse|False|True|*|*repair*after the dry run*' "$WORK/t.jsonl"
 rm -f "$OTHER_AGENT/agent-repairs.jsonl"
+mkdir -p "$OTHER_AGENT/workflows/run1"
+talk "$OTHER_AGENT/workflows/run1/agent-wf1.jsonl" s1 cmd="supabase migration repair --status reverted 003 --linked" cwd="$PROJ" at=-100 out="ok"
+sends "a repair sent by a workflow agent before the session's dry run does not make it stale" "$PASSES" "$WORK/t.jsonl"
+talk "$OTHER_AGENT/workflows/run1/agent-wf1.jsonl" s1 cmd="supabase migration repair --status reverted 003 --linked" cwd="$PROJ" at=1 out="ok"
+sends "a repair sent by a workflow agent after the session's dry run makes it stale" 'refuse|False|True|*|*repair*after the dry run*' "$WORK/t.jsonl"
+sends "and it makes a subagent's push stale too" 'refuse|False|True|*|*repair*after the dry run*' "$WORK/t.jsonl" "supabase db push" "$PROJ" a1b2c3
+chmod 000 "$OTHER_AGENT/workflows/run1"
+sends "a folder of agent transcripts that cannot be listed refuses the push" 'refuse|False|False|*|*agents could not be listed*' "$WORK/t.jsonl"
+chmod 755 "$OTHER_AGENT/workflows/run1"
+rm -rf "$OTHER_AGENT/workflows"
+mkdir -p "$WORK/outside/run2"
+talk "$WORK/outside/run2/agent-far.jsonl" s1 cmd="supabase migration repair --status reverted 003 --linked" cwd="$PROJ" at=1 out="ok"
+ln -s "$WORK/outside/run2" "$OTHER_AGENT/linkedrun"
+sends "a linked folder among the agent transcripts is not followed, and the push is refused" 'refuse|False|False|*|*is a link*' "$WORK/t.jsonl"
+rm -f "$OTHER_AGENT/linkedrun"
+ln -s "$WORK/outside/run2/agent-far.jsonl" "$OTHER_AGENT/agent-far.jsonl"
+sends "a linked agent transcript changed after the dry run is not followed, and a new dry run settles it" 'refuse|False|True|*|*is a link*changed after the dry run*supabase db push --dry-run*' "$WORK/t.jsonl"
+python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() - 7200,) * 2)' "$WORK/outside/run2/agent-far.jsonl"
+sends "a linked agent transcript last changed before the dry run is passed over, as an earlier session's is" "$PASSES" "$WORK/t.jsonl"
+rm -f "$OTHER_AGENT/agent-far.jsonl"
 cp "$NONE_T" "$WORK/t.jsonl"
 
 cat > "$WORK/age-cases.py" <<'PY'
@@ -605,12 +681,17 @@ files, why, settles = ap.pending_push(proj, False, "s1", transcript, None, read,
 print("a dry run 29 minutes old still counts\t" + ("ok" if files is not None else "refused: " + str(why)))
 files, why, settles = ap.pending_push(proj, False, "s1", transcript, None, read, now_ns=sent + 31 * minute)
 print("a dry run 31 minutes old no longer counts, and a new one settles it\t" + ("ok" if files is None and "older than 30 minutes" in str(why) and settles else "got: " + str((files, why, settles))))
+second = 10 ** 9
+files, why, settles = ap.pending_push(proj, False, "s1", transcript, None, read, now_ns=sent - 2 * second)
+print("a dry run stamped two seconds ahead of the clock still counts\t" + ("ok" if files is not None else "refused: " + str(why)))
+files, why, settles = ap.pending_push(proj, False, "s1", transcript, None, read, now_ns=sent - 3 * second)
+print("a dry run stamped three seconds ahead of the clock does not count, and a new one settles it\t" + ("ok" if files is None and "later than this clock" in str(why) and settles else "got: " + str((files, why, settles))))
 PY
 age_cases=0
 while IFS=$'\t' read -r label result; do
   [ -n "$label" ] && { check "$label" "$result"; age_cases=$((age_cases + 1)); }
 done < <(cd "$WORK" && env -u CLAUDE_HOME HOME="$HOME_A" python3 -I -B "$WORK/age-cases.py" "$LIB" "$PROJ" "$T" 2>&1)
-[ "$age_cases" -eq 2 ] && check "both cases of a dry run's age were run" ok || check "both cases of a dry run's age were run" "ran $age_cases"
+[ "$age_cases" -eq 4 ] && check "all four cases of a dry run's age were run" ok || check "all four cases of a dry run's age were run" "ran $age_cases"
 
 SQL=mcp__claude_ai_Supabase__execute_sql
 MIG=mcp__claude_ai_Supabase__apply_migration
@@ -638,7 +719,7 @@ git -C "$TEST_R" init -q -b main
 git -C "$TEST_R" add -f .claude/supabase-test-projects
 git -C "$TEST_R" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m list
 TRUST_T="$WORK/trust.jsonl"
-talk "$TRUST_T" s1 cmd="$DRY" cwd="$TEST_R" at=600 out="$(dry_out 001_drop.sql)"
+talk "$TRUST_T" s1 cmd="$DRY" cwd="$TEST_R" out="$(dry_out 001_drop.sql)"
 sends "a deleting push to a project whose list line Dan has not approved is refused" 'refuse|True|*' "$TRUST_T" "supabase db push" "$TEST_R"
 expect "a delete through the connector on such a project is refused" 'refuse|True|*' "$SQL" '{"project_id": "testprojectref000001", "query": "delete from runs"}' "$TEST_R" "$TRUST_T"
 python3 - "$TRUST_T" "$TEST_R/.claude/supabase-test-projects" testprojectref000001 <<'PY'

@@ -38,7 +38,7 @@ talk() {
 import datetime, json, sys
 path, cwd, at, command = sys.argv[1:5]
 names = sys.argv[5:]
-t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=float(at))
+t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=float(at), milliseconds=1)
 stamp = t.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 out = ["DRY RUN: migrations will *not* be pushed to the database.", "Would push these migrations:"]
 out += [" \u2022 " + n for n in names]
@@ -80,19 +80,21 @@ printf '{"type": "user", "sessionId": "s1", "message": {"role": "user", "content
 T="$WORK/t.jsonl"
 DRY='supabase db push --dry-run'
 
-talk "$T" "$PROJ" 600 "$DRY" 001_first.sql 002_note.sql
+talk "$T" "$PROJ" 0 "$DRY" 001_first.sql 002_note.sql
 sends "a lone push whose files delete nothing is allowed, naming them" 'allow|*001_first.sql*002_note.sql*delete nothing*5964*' "$T"
 sends "the same push with --linked and --yes is allowed" 'allow|*' "$T" "supabase db push --linked --yes"
-talk "$T" "$PROJ" 600 "$DRY"
+talk "$T" "$PROJ" 0 "$DRY"
 sends "a lone push whose dry run found nothing to push is allowed" 'allow|*nothing to push*' "$T"
-talk "$T" "$PROJ" 600 "$DRY" 002_note.sql 003_drop.sql
+talk "$T" "$PROJ" 0 "$DRY" 002_note.sql 003_drop.sql
 sends "a lone push of a file that drops a column is asked about, naming the file and the statement" 'ask|*003_drop.sql deletes data*alter table a drop column note*' "$T"
-talk "$T" "$PROJ" 600 "$DRY" 004_dynamic.sql
+talk "$T" "$PROJ" 0 "$DRY" 004_dynamic.sql
 sends "a lone push of a file that cannot be told is asked about, naming it" 'ask|*004_dynamic.sql cannot be told*' "$T"
 sends "a lone push with no dry run in the session is asked about, saying to run one" 'ask|*no dry run*supabase db push --dry-run*' "$NONE_T"
+talk "$T" "$PROJ" 3600 "$DRY" 001_first.sql
+sends "a lone push whose dry run is stamped ahead of this clock is asked about, saying to run one" 'ask|*later than this clock*supabase db push --dry-run*' "$T"
 talk "$T" "$PROJ" -600 "$DRY" 001_first.sql
 sends "a lone push after its dry run went stale is asked about" 'ask|*001_first.sql*after the dry run*' "$T"
-talk "$T" "$PROJ" 600 "$DRY" 001_first.sql
+talk "$T" "$PROJ" 0 "$DRY" 001_first.sql
 sends "a push beside another command is asked about, as not the whole of its command" 'ask|*not the whole of its command*' "$T" "supabase db push && rm -rf build"
 sends "a push that includes the seed is asked about" 'ask|*--include-seed*' "$T" "supabase db push --include-seed"
 sends "a push to the database on this Mac stays with auto mode's check" 'none|' "$T" "supabase db push --local"
@@ -104,7 +106,7 @@ sends "a psql write is still asked about" 'ask|*' "$NONE_T" "psql -c 'update t s
 expect "a delete through the connector is still approved by the standing answer" 'allow|*' mcp__claude_ai_Supabase__execute_sql '{"project_id": "exampleproject", "query": "delete from runs"}' "$NONE_T"
 expect "a migration through the connector that drops a table is still approved by the standing answer" 'allow|*' mcp__claude_ai_Supabase__apply_migration '{"project_id": "exampleproject", "name": "m", "query": "drop table runs"}' "$NONE_T"
 
-talk "$T" "$PROJ" 600 "$DRY" 001_first.sql
+talk "$T" "$PROJ" 0 "$DRY" 001_first.sql
 BARE="$WORK/bare"
 mkdir -p "$BARE"
 cp "$HOOK" "$BARE/db-write-ask.sh"
