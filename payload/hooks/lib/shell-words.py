@@ -6260,6 +6260,12 @@ ADDS_TO_A_NAME = re.compile(r"[^\W\d]\w*\+=")
 CLOSES_A_BODY = re.compile(r"[^!-~]*\}")
 OWN_WORDS = re.compile(r"\$\{?[@*]|\$\{?\d")
 NAME_HELD = re.compile(r"\w+")
+PROGRAM_MADE = re.compile(r'[ \t\n]*"?[$`]')
+NAMES_A_CLIENT = re.compile(r"(?:\A|[ \t\n/])(?:curl|wget)(?:[ \t\n]|\Z)")
+HOLDS_A_BLANK = re.compile(r"[ \t\n\r\f\v]")
+RUNS_ALONE = frozenset(("curl", "wget", "npm"))
+RUNS_THE_NEXT = frozenset(("bash", "sh", "zsh", "python", "python3", "eval", "source"))
+RUNS_A_SCRIPT = frozenset(("run", "run-script"))
 NAMED_PROGRAM = re.compile(r"\$\{?[^\W\d]")
 
 
@@ -6314,8 +6320,55 @@ def _about_requests(row, _):
     return row[7].startswith("gh\x1d")
 
 
+def _program_is_made(row):
+    return PROGRAM_MADE.match(row[5]) is not None
+
+
+def _names_a_made_number(command):
+    start = command.find("/pulls/") + len("/pulls/")
+    end = command.rfind("/merge")
+    return start >= len("/pulls/") and end > start and _made_as_run(command[start:end])
+
+
+def _hands_words_on(words):
+    words = words.split("\x1f")
+    for k, word in enumerate(words):
+        last = k + 1 == len(words)
+        program = word.rsplit("/", 1)[-1]
+        if program == "su" and not last:
+            return True
+        if k == 0 or HOLDS_A_BLANK.search(word):
+            continue
+        if "gh" in word or program in RUNS_ALONE:
+            return True
+        if not last and (program in RUNS_THE_NEXT or (program in RUNS_A_SCRIPT and words[k + 1] == "merge")):
+            return True
+    return False
+
+
+def _names_filled_in(rows):
+    names = set()
+    for row in rows:
+        if _program_is_made(row):
+            names.update(NAME_HELD.findall(row[5].split(None, 1)[0]))
+        if row[7].startswith("gh\x1d"):
+            for word in row[7].split("\x1d", 3)[1:3]:
+                if _made_as_run(word):
+                    names.update(NAME_HELD.findall(word))
+    return names
+
+
+def _about_routes(row, known):
+    if (_program_is_made(row) or row[7].startswith("gh\x1d") or NAMES_A_CLIENT.search(row[5])
+            or _names_a_made_number(row[5]) or _hands_words_on(row[2])):
+        return True
+    if row[5] and not row[5].lstrip().startswith(SETS_NAMES):
+        return False
+    return bool(known[2]) and not known[2].isdisjoint(NAME_HELD.findall(row[6] + "\x1f" + row[2]))
+
+
 PLACES_FOR = (_about_names, _about_functions, _about_hidden, _about_pushes, _about_unplaced, _about_values,
-              _about_programs, _about_subcommands, _about_requests)
+              _about_programs, _about_subcommands, _about_requests, _about_routes)
 
 
 def _programs_named_by_a_variable(rows):
@@ -6329,7 +6382,7 @@ def _programs_named_by_a_variable(rows):
 
 
 def places_of(rows, first):
-    known = (_programs_named_by_a_variable(rows), any("F:" in row[10] for row in rows))
+    known = (_programs_named_by_a_variable(rows), any("F:" in row[10] for row in rows), _names_filled_in(rows))
     lists = [[k for k, row in enumerate(rows, first) if about(row, known)] for about in PLACES_FOR]
     return ([str(len(some)) for some in lists] + [str(sum(some)) for some in lists]
             + [" ".join(map(str, some)) for some in lists] + ["end"])

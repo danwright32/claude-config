@@ -14,6 +14,11 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
+. "$HOOK_DIR/lib/test_bad_byte_locale.sh" || {
+  echo "FAIL: $(basename "$0"): lib/test_bad_byte_locale.sh is missing, so there is no UTF-8 locale to ask in. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 mpr_make_feat
 mpr_gates
 
@@ -21,14 +26,12 @@ MERGE="gh pr me""rge"
 PUSH="git pu""sh"
 
 had_all="${LC_ALL+set}"; was_all="${LC_ALL-}"
+UTF8_LOCALE="$(bad_byte_locale)" || :
 in_locale() {
-  local letter=$'\xc3\xa9' name
+  local letter=$'\xc3\xa9'
   if [ "$1" = C ]; then LC_ALL=C; export LC_ALL; [ "${#letter}" = 2 ]; return; fi
-  for name in en_US.UTF-8 C.UTF-8; do
-    LC_ALL="$name"; export LC_ALL
-    [ "${#letter}" != 1 ] || return 0
-  done
-  return 1
+  LC_ALL="$UTF8_LOCALE"; export LC_ALL
+  [ "${#letter}" = 1 ]
 }
 locale_back() {
   if [ -n "$had_all" ]; then LC_ALL="$was_all"; export LC_ALL; else unset LC_ALL; fi
@@ -64,9 +67,10 @@ walks() {
     git) ps_is_git_push "$2" ;;
     gh) mt__is_pr_merge_read "$2" ;;
     tools) mt__runs_wrapper "$2" ;;
+    routes) mt__unread_route_walk "$2" ;;
   esac
 }
-for walk in names functions programs hidden pushes unplaced values git gh tools; do
+for walk in names functions programs hidden pushes unplaced values git gh tools routes; do
   a="$short"; b="$long"
   case "$walk" in
     hidden) a+=$'\n'"git log {a,b}"; b+=$'\n'"git log {a,b}" ;;
@@ -112,11 +116,13 @@ programs|A=1; ls "$dir"; B=2 ls; export C=3; sudo ls $D
 programs|"$@" x; $(which ls) a; $1 b
 subcommands|ls git; rtk legit; echo 'git log'; GIT log; echo push
 requests|ls gh; rtk high; echo 'gh pr view'; echo merge
+routes|A=1; export B=2; C=3 ls; echo 'gh pr merge 7'; git log "$1"; ls bash; ls "$X"
+routes|ls /pulls/7/merge; echo '$N'; echo curly; ls xcurl wgets; ls "a gh b"; sudo ls; run merge; npm ls; ls run a
 ROWS
 
 echo "merge-reader-places: an emptied list is caught wherever the reading holds what the walk is about (#5926)"
 
-no_places=""; for i in $(seq 1 27); do no_places+=$'\x1e'; done; no_places+=end
+no_places=""; for i in $(seq 1 $((PS__WALKS * 3))); do no_places+=$'\x1e'; done; no_places+=end
 emptied() {
   local listed
   ps__forget; ps__read "echo a first reading"; ps__read "$2"
@@ -174,6 +180,36 @@ unplaced|ls; git p origin
 unplaced|ls; g{i,\0044X}t push
 subcommands|ls; git log
 requests|ls; gh pr view
+routes|ls; \0044X pr merge 7
+routes|ls; "\0044{X}" pr merge 7
+routes|ls; \0044(which gh) pr merge 7
+routes|ls; `which gh` pr merge 7
+routes|ls; "`which gh`" pr merge 7
+routes|A=echo; ls; \0044A pr merge 7
+routes|ls; gh pr \0044A 7
+routes|ls; gh \0044A merge 7
+routes|ls; gh pr view 7
+routes|ls; sudo gh "\0044@"
+routes|ls; echo a/pulls/\0044N/merge
+routes|ls; echo a/pulls/`ls`/merge
+routes|ls; curl -X PUT a/pulls/7/merge
+routes|ls; /usr/bin/wget --method=PUT a/pulls/7/merge
+routes|ls; env A=1 curl a
+routes|ls; repeat 2 curl a
+routes|ls; arch gh pr merge 7
+routes|ls; arch /x/gh pr merge 7
+routes|ls; ./tool gh pr merge 7
+routes|ls; arch curl a
+routes|ls; arch /x/wget
+routes|ls; arch npm run merge
+routes|ls; pnpm -C a run merge
+routes|ls; pnpm run-script merge
+routes|ls; arch /bin/bash ./ship.sh
+routes|ls; arch python3 a.py
+routes|ls; arch eval ls
+routes|ls; arch source a.sh
+routes|ls; su -c 'gh pr merge 7'
+routes|ls; /bin/su a -c 'ls a'
 ROWS
   locale_back
 done
@@ -242,7 +278,34 @@ echo F: V:; ls
 cd "$1"; ls
 echo "a\nexport B"; ls
 echo 'a\n$X b'; ls
+echo a gh; ls
+echo 'a gh'; ls
+echo through a; ls
+ls bash a; ls
+ls a/curl/b; ls
+ls "a\ncurl b"; ls
+echo "a\ncurl"; ls
+ls /pulls/7/merge $A; ls
+ls $A /pulls/7/merge; ls
+ls /pulls/$A; ls /merge
+echo "/pulls/\n$A\n/merge"; ls
+ls su; ls
+ls su a; ls
+su; ls
+sudo -u su ls; ls
+A=1 $X a; ls
+for a in gh b; do ls; done
+echo a > gh; ls
+echo $(gh pr view); ls
+ls \0302\0240gh; ls
+run merge; ls
+ls run merge; ls
+ls run merger; ls
+ls a/run merge; ls
+sh a.sh gh; ls
 TEXTS
+for name in $MT_INTERPRETERS eval source; do held_texts+=("ls; arch a/$name b"); done
+for name in $MT_HTTP_CLIENTS npm; do held_texts+=("ls; arch a/$name"); done
 swept=0; swept_held=0; swept_bare=0
 ps__forget; ps__read "echo a first reading"
 for what in "${held_texts[@]}"; do
@@ -252,7 +315,7 @@ for what in "${held_texts[@]}"; do
   if [ -z "$placed" ]; then fail "control: [$what] was read with no places"; continue; fi
   for at in UTF-8 C; do
     in_locale "$at" || off+=" (the $at locale did not take effect)"
-    for walk in names functions hidden pushes unplaced values programs subcommands requests; do
+    for walk in names functions hidden pushes unplaced values programs subcommands requests routes; do
       PS__M_PLACES[$PS__HIT]="$placed"; ps__places "$walk"; listed="${#PS__PLACES[@]}"
       PS__M_PLACES[$PS__HIT]="$no_places"; ps__places "$walk"; swept=$((swept + 1))
       if [ "$listed" = 0 ]; then
@@ -265,6 +328,10 @@ for what in "${held_texts[@]}"; do
   done
   PS__M_PLACES[$PS__HIT]="$placed"
   if [ -z "$off" ]; then pass; else fail "[$what] is judged otherwise by the check than by the reader's rule:$off"; fi
+done
+for name in $MT_INTERPRETERS eval source $MT_HTTP_CLIENTS npm; do
+  ps__read "ls; arch a/$name b"; ps__places routes
+  if [ "${#PS__PLACES[@]}" = 1 ]; then pass; else fail "the reader lists ${#PS__PLACES[@]} of 2 commands for routes where arch is handed $name, which bash reads as a program that can merge"; fi
 done
 if [ "$swept" -gt 1500 ] && [ "$swept_held" -gt 300 ] && [ "$swept_bare" -gt 300 ]; then pass
 else fail "control: only $swept lists were compared, $swept_held of them holding a command and $swept_bare holding none"; fi
@@ -295,7 +362,7 @@ done <<'ROWS'
 1|ls; echo a
 1|npm run merge-ready -- 7
 1|cat scripts/merge-when-green.sh
-1|python tools/wait_for_checks.py 7
+1|python3 tools/wait_for_checks.py 7
 0|ls; npm run merge -- 7
 0|A=1 ./scripts/merge-when-green.sh 7
 0|bash scripts/merge-when-green.sh 7
@@ -304,7 +371,7 @@ done <<'ROWS'
 1|"a\nb"/merge-when-green.sh 7
 0|ls 'a\nb'; .github/scripts/merge-pr.sh 7
 ROWS
-( set -u; ps__forget; ps__read "A=1"; for walk in names functions hidden pushes unplaced values git gh tools; do walks "$walk" "A=1"; done; echo whole ) > "$WORK/bare" 2>&1
+( set -u; ps__forget; ps__read "A=1"; for walk in names functions hidden pushes unplaced values git gh tools routes; do walks "$walk" "A=1"; done; echo whole ) > "$WORK/bare" 2>&1
 if [ "$(cat "$WORK/bare")" = whole ]; then pass; else fail "a command that only sets a name stopped a walk: $(cat "$WORK/bare")"; fi
 
 echo "merge-reader-places: every walk answers as it does over every command (#5926)"
@@ -327,13 +394,15 @@ answers() {
   for walk in '$X' '${Y}' '"$X"' echo; do
     MT__FN_NAMES_OF=""; mt__handed_inert "$walk"; printf 'inert %s %s\n' "$walk" "$?"
   done
-  for walk in hidden pushes unplaced values git gh; do
+  for walk in hidden pushes unplaced values git gh routes; do
     ps__read "$t" || :
     MT__PUSH_FRONT=""; MT_ROUTE_KIND=""; MT_ROUTE_WHY=""
     walks "$walk" "$t"; rc=$?
     printf '%s %s [%s] [%s] [%s]\n' "$walk" "$rc" "$MT__PUSH_FRONT" "$MT_ROUTE_KIND" "$MT_ROUTE_WHY"
   done
   printf 'values [%s] [%s]\n' "${MT__HV_NAMES[*]-}" "${MT__HV_VALS[*]-}"
+  printf 'rebuilt [%s]\n' ${MT__CANDS[@]+"${MT__CANDS[@]}"}
+  printf 'from [%s]\n' ${MT__CAND_NAMES[@]+"${MT__CAND_NAMES[@]}"} ${MT__CAND_KIND[@]+"${MT__CAND_KIND[@]}"}
 }
 answered=0
 alike() {
@@ -373,6 +442,49 @@ alike $'echo caf\xc3\xa9 push; caf\xc3\xa9() { "$@"; }; caf\xc3\xa9 git push'
 alike "echo 'open; $PUSH; f() { \"\$@\"; }"
 alike $'echo \x1c a; f() { "$@"; }; f push'
 alike "# only a comment that names push"
+while IFS= read -r line; do alike "$(printf '%b' "$line")"; done <<'ROUTES'
+X=gh; $X pr merge 7
+X=echo; $X pr merge 7; X=gh
+X=gh; X=echo; ls; "$X" pr merge 7
+export X=gh; ls; ${X} pr merge 7
+declare X="gh"; local Y=pr; $X $Y merge 7
+X=gh ls; $X pr merge 7
+$(which gh) pr merge 7; ls
+`which gh` pr merge 7; ls
+M=view; gh pr $M 7; M=merge
+gh pr $M 7; curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge
+curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge; gh pr $M 7
+S=pr; gh $S merge 7; gh $T merge 7
+gh "$@"; ls
+gh "${A[@]}" 7
+A=(gh pr merge 7); ls; "${A[@]}"
+A=(pr); A+=(merge 7); gh "${A[@]}"
+E=merge; ls; gh api -X PUT repos/o/r/pulls/7/$E
+U=https://api.github.com/repos/o/r/pulls/7/merge; ls; curl -X PUT "$U"
+U=a; U=b; curl "$U"; wget "$V"
+$C -X PUT https://api.github.com/repos/o/r/pulls/7/merge
+C=curl; ls; $C -X PUT https://api.github.com/repos/o/r/pulls/7/merge
+gh api -X PUT repos/o/r/pulls/$N/merge; ls
+echo repos/o/r/pulls/$(ls)/merge; ls
+arch gh pr merge 7; ls
+X=echo; $X gh pr merge 7; arch gh pr view 7
+g() { "$@"; }; ls; g gh pr merge 7
+echo gh pr merge 7; ls; alias echo=sh
+arch curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge
+pnpm -C a run merge; ls
+su -c 'gh pr merge 7'; ls
+./tool gh pr merge 7; ls
+arch bash -c 'gh pr merge 7'; ls
+X=gh; arch $X pr merge 7; arch gh $M
+repeat 2 gh pr merge 7; arch gh pr merge 7
+$PY tools/wait_for_checks.py 7 --merge; X=gh
+if ls; then $X pr merge 7; fi; ls
+A=1\nexport B="x\ny"\n$X "a\nb" pr merge 7
+ls\n  $X\\\n  pr merge 7
+X=caf\0303\0251; $X pr merge 7; gh pr $\0303\0251 7
+N=7; gh pr merge $N; ls
+curl https://api.github.com/graphql -d @q.json; ls
+ROUTES
 alike "$long"$'\n'"trap '$PUSH' EXIT" 1
 locale_held C
 alike $'echo caf\xc3\xa9 push; caf\xc3\xa9() { "$@"; }; caf\xc3\xa9 git push; \xc3\xa9+=4'
