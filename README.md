@@ -14656,7 +14656,8 @@ leaves the call to the rules above:
 - **A file is judged as it is on disk, even after a program that may have changed it** (#6057, Dan,
   2026-12-30: "It should just approve"). Until then any earlier `sed -i` or script made the hook ask. It
   still asks when the earlier steps' own words, a heredoc of theirs or a file they are given holds
-  anything on the list below; when the file is copied over from one it cannot read, or written by a
+  anything on the list below; when one of those files cannot be read (not text, too large, or written
+  earlier in the command by a program); when the file is copied over from one that is not there, or written by a
   redirect or `tee`; after a fetch, a `dd` or a git command that replaces files (`checkout`, `restore`,
   `pull`); after a step that does more than read and whose words are known only as it runs, or a shell run
   on anything but a script file that is there, since neither can be read in full; and when it is not there yet.

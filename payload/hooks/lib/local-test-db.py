@@ -433,19 +433,25 @@ class Walk:
         if copies and not all(self.is_known_file(w) for w in self.copied(words)):
             self.any_file_may_have_changed = True
             return
-        script = [] if copies else words[:1]
-        for name in script + named + [target for op, target in redirects if op == "<"]:
-            texts = self.file_texts(name) if self.is_known_file(name) else []
-            if texts is None and copies or any(reaches_out(t) for t in texts or []):
+        given = named + [target for op, target in redirects if op == "<"]
+        if self.is_known_file(words[0]) and (self.is_written_here(words[0]) or self.file_texts(words[0]) is not None):
+            given.append(words[0])
+        for name in filter(self.is_known_file, given):
+            texts = self.file_texts(name)
+            if texts is None or any(reaches_out(t) for t in texts):
                 self.any_file_may_have_changed = True
 
     def copied(self, words):
         at = next(i for i, w in enumerate(words) if os.path.basename(w) in COPIES)
         return [w for w in words[at + 1:] if not w.startswith("-")][:-1] or [""]
 
+    def is_written_here(self, name):
+        path = self.path(name)
+        return path is not None and same_file_key(path) in self.written
+
     def is_known_file(self, name):
         path = self.path(name)
-        return path is not None and (os.path.isfile(path) or same_file_key(path) in self.written)
+        return path is not None and (os.path.isfile(path) or self.is_written_here(name))
 
     def only_reads(self, words):
         program = words[0]
