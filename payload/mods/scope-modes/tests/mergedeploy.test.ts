@@ -903,6 +903,10 @@ describe('what a command does, by effect', () => {
     const here: Where = { ...ON_BRANCH, scripts: { migrate: cmds('supabase db push') } }
     expect(acts('npm run migrate', here)).toEqual([{ kind: 'deploy', what: 'run the migrate script, which would deploy with supabase' }])
   })
+  test('a push or migration up asked only for its help is no database change, and one whose help word follows a bare -- still is (#5964)', () => {
+    for (const c of ['supabase db push --help', 'supabase db push -h', 'supabase migration up --help', 'npx supabase db push --help', 'supabase --help db push', 'supabase db push --linked -h -- x']) expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
+    for (const c of ['supabase db push -- --help', 'supabase db push -- -h', 'supabase migration up -- --help', 'supabase db push --helpful']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
+  })
   test('a database change is refused only where the repository is closed tonight (#5964)', () => {
     const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false }, { repo: 'o/live', mergeDeploys: true }], mayDeploy: ['o/open'] })), [{ repo: 'o/waits', why: 'the before bed question about o/waits was not answered' }])
     const database = { kind: 'database' as const, what: 'apply database changes with supabase db push' }

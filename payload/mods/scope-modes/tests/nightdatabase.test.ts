@@ -68,6 +68,10 @@ describe('a call the night judge counts as a database change always reaches the 
   test('a dry run, a read and a statement are asked about without being counted as one', () => {
     for (const c of ['supabase db push --dry-run', 'supabase migration list', `psql "$URL" -c 'delete from t'`, 'supabase inspect db bloat --linked']) expect({ c, ...sent(c) }).toEqual({ c, asked: true, database: undefined })
   })
+  test('a push asked only for its help is asked about without being counted, and one whose help word follows a bare -- is counted', () => {
+    for (const c of ['supabase db push --help', 'supabase db push -h', 'supabase migration up --help', 'npx supabase db push --help']) expect({ c, ...sent(c) }).toEqual({ c, asked: true, database: undefined })
+    expect(sent('supabase db push -- --help')).toEqual({ asked: true, database: 'apply database changes with supabase db push' })
+  })
   test('a tool that is no command is never counted as one', () => {
     expect(JSON.parse(readerPayload({ tool: 'mcp__claude_ai_Supabase__execute_sql', raw: '', args: { query: 'select 1' }, cwd: '/repo', session: 's1', transcript: null, agent: undefined, commands: [] }))).not.toHaveProperty('database')
   })

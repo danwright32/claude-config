@@ -18,7 +18,7 @@ export const asksReader = (tool: string, raw: string, commands: readonly Cmd[]):
     const cut = tool.lastIndexOf('__')
     return SERVER.test(tool.slice(0, cut)) && NIGHT_TOOLS.has(tool.slice(cut + 2))
   }
-  return raw !== '' && (CLIENT.test(raw) || commands.some(c => c.words.some(w => CLIENT.test(w))) || countedChange(commands) !== undefined)
+  return raw !== '' && (CLIENT.test(raw) || commands.some(c => c.words.some(w => CLIENT.test(w))))
 }
 
 const countedChange = (commands: readonly Cmd[]): string | undefined => commands.map(c => databaseChange(c.words)).find(what => what !== undefined)
