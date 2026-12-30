@@ -14212,11 +14212,12 @@ none of that state, so a batch he typed at, dismissed, left unanswered or let cl
 kept on each of its questions in the store (`askedInBatch`: when, in which session and batch, and
 `typed` where he typed), on the rows shown and on the rows still waiting. Once he answers a batch, a
 row whose answer could not be kept and the rows left waiting in a batch he ticks himself get the same
-record, and his standing answer is written only where none was added since it was read. A question that holds it
-is asked in every later session. The record is written after the answers of the dialog are, so a
-dialog whose hook was cut before that leaves none (#6010), and only the state of the session covers it. Each
-question left to him this way writes an `owed-standing-none` line with its reason to the guard's
-events file, but for the rows of a batch he ticks himself, which are never judged and write none.
+record, and his standing answer is written only where none was added since it was read. A question
+that holds it is asked in every later session. The record is written after the answers of the dialog
+are, so a dialog whose hook was cut before that leaves none (#6010), and only the state of the
+session covers it. Each question left to him this way writes an `owed-standing-none` line with its
+reason to the guard's events file, but for the rows of a batch he ticks himself, which are never
+judged and write none.
 The weekly review counts these answers on a line of their own, "Questions after a sleep, on whether to
 build the bigger version too, decided by his standing answer", apart from questions on a result.
 
@@ -22854,8 +22855,9 @@ replaced it, with nothing of this send kept, and an offer that waited there befo
 store that did not keep the write. Any other wording under that source is refused, and only a label
 Dan chose in the dialog is recorded, with one exception: an answer his standing answer takes is
 recorded with no dialog, as the standing answer's and never as his, for a question on a result
-(#5671) and for an on return question of a job that was built (#5958, "Standing answers"). Two or more on return
-questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
+(#5671) and for an on return question of a job that was built (#5958, "Standing answers"). Two or
+more on return questions due at once are asked together (#4561): `mcp__bigger-is-better__batch`
+builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
 which asks them as tick boxes, up to three to a picker, one picker after another), and each is
 recorded as a single pick is. That picker is a dialog on each of its questions: the record of an
