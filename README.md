@@ -10946,7 +10946,8 @@ named after the file). For 135 of the 170 the first reading lacked such a test i
 for 118 in the new order, so about one second reading in eight goes away and most stay: in 162
 parts the tests that name the part are themselves more than the first reading has room for, 4.8
 times as much at the median. On the largest of those pushes (470,402 bytes of tests in 24 files)
-the ordering took about 30 ms a part, 24 of them Python starting (median of seven runs).
+the ordering took 25 to 31 ms a part, 22 of them Python starting (medians of seven runs). 25 of the
+194 parts continue a file; reading the functions in those moved no first reading in these pushes.
 
 A Python file whose only change REMOVES comment lines or blank lines needs no test, and since
 #5703 the gate takes it out of the push before anything is judged, whether or not the push carries
