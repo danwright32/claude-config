@@ -19,19 +19,6 @@
 # before its first launch, and every launch after inherits a throwaway config folder. Nothing a
 # fixture run brackets is then a store anybody else writes.
 #
-# WHAT THE FOLDER CARRIES. The runner reads nothing from CLAUDE_HOME but the live stores it brackets
-# (CLAUDE.md, LESSONS.md, LESSONS-INDEX.md, LESSONS-CORE.txt, each LESSONS-INDEX-*.md and
-# LESSONS-CORE-*.md, settings.json), so that is what is planted here, each holding a little content,
-# so a fixture run reads and compares real files as it did against the real folder rather than
-# recording every store as absent. settings.json is a JSON object with a hooks block, the shape the
-# runner's settings reading expects of a real Mac's. The Mac's own stores (the clone register, shell
-# rc, watcher marker and hold file) are named through their seams, under the same throwaway folder,
-# so an inherited seam cannot point a fixture run at the real ones either; the register names no
-# clone, so no sync apply can ever excuse a change a fixture run sees. The one thing a run WRITES
-# there is the full suite slot's queue, under state/full-run-slot, and only for a whole run or a
-# folder run holding most of the tree (claude-config#2012, #2034), so a fixture's whole run queues in this folder, never behind this Mac's real
-# runs.
-#
 # What this gives up, deliberately: a FIXTURE suite that writes the real ~/.claude is no longer
 # caught by the fixture run around it. Those fixtures are written by the suite that starts them, and
 # the guard on a suite writing the real folder is the run that suite itself is part of, whose window
@@ -42,9 +29,6 @@
 #
 # Sourced, never executed.
 
-# fixture_runner_home <throwaway dir>: plants the config folder and the Mac's stores under that
-# directory and exports CLAUDE_HOME and every Mac store seam at them. Refuses, exporting nothing, a
-# directory that is empty, the root, the home folder, or this user's own config folder.
 fixture_runner_home(){
   local root="${1%/}"
   case "$root" in
@@ -76,4 +60,5 @@ fixture_runner_home(){
   export SYNC_ZSHRC="$root/mac/zshrc"
   export SYNC_WATCH_PID_FILE="$root/mac/claude-sync-watch.pid"
   export SYNC_HOLD_FILE="$root/mac/claude-sync-hold"
+  export HOOK_TESTS_TIMINGS="$root/mac/suite-timings"
 }
