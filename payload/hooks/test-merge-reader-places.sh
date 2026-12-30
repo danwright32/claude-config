@@ -348,6 +348,7 @@ ls; sudo ${X} a
 TEXTS
 for name in $MT_INTERPRETERS eval source; do held_texts+=("ls; arch a/$name b"); done
 for name in $MT_HTTP_CLIENTS npm; do held_texts+=("ls; arch a/$name"); done
+for name in $MT_HTTP_CLIENTS; do held_texts+=("ls; $name a" "ls; a/$name b"); done
 wider_than_the_rule='values|ls; \0342\0200\0224+=x
 programs|ls; $\0342\0200\0224 a
 '
@@ -385,6 +386,12 @@ done
 for name in $MT_INTERPRETERS eval source $MT_HTTP_CLIENTS npm; do
   ps__read "ls; arch a/$name b"; ps__places routes
   if [ "${#PS__PLACES[@]}" = 1 ]; then pass; else fail "the reader lists ${#PS__PLACES[@]} of 2 commands for routes where arch is handed $name, which bash reads as a program that can merge"; fi
+done
+for name in $MT_HTTP_CLIENTS; do
+  for line in "ls; $name a" "ls; a/$name b" "ls; env A=1 $name a"; do
+    ps__read "$line"; ps__places routes
+    if [ "${#PS__PLACES[@]}" = 1 ]; then pass; else fail "the reader lists ${#PS__PLACES[@]} of 2 commands for routes in [$line], which bash reads as a request that can merge"; fi
+  done
 done
 if [ "$swept" -gt 1500 ] && [ "$swept_held" -gt 300 ] && [ "$swept_bare" -gt 300 ]; then pass
 else fail "control: only $swept lists were compared, $swept_held of them holding a command and $swept_bare holding none"; fi
