@@ -21762,9 +21762,11 @@ four ways: at its timeout, so a message could reach Claude, by the user, or left
 stopped, read from its own words opening the result or from the task its result names (#1302); not
 Monitor tasks, which end at their own timeout. Each is recorded with its process group, traced
 from the processes writing its output file, never from one that only reads it (Claude Code reads
-every job's) and never by command text. A job stays untraced, and is looked at again each minute,
-while nothing writes that file, what writes it cannot be read, two groups write it, or the group is
-the session's own or cannot be told from it (#6004). They go into one list the engine holds in
+every job's) and never by command text. One that writes neither its output file nor a log it
+recorded has ended, and is dropped. A job stays untraced, and is looked at again each minute, only
+while something writes one of them and gives no usable group (only a log is written, two groups
+write the output, or the group is the session's own or cannot be told from it), or while what
+writes one cannot be read (#6004). They go into one list the engine holds in
 `$.state`, which outlives a hot reload of the mod: a reload runs the code again in a fresh module
 and fires `session.start` again, and a call already under way finishes in the old module, so while
 the list lived in the module the reminder named jobs the keep tool then refused as unknown and the
@@ -21803,7 +21805,8 @@ never from the registry), by one session at a time (a claim folder in
 `~/.claude/state/job-watcher/claims`), by
 Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A leftover is
 looked for at its output file and at every log it recorded, and has ended only when each could be
-read and nothing writes any; where one is not there, only when its process group has ended too. One
+read and nothing writes any; where one is not there, only when its process group has ended too, or
+it was never traced to one. One
 whose writers could not be read, or are in a group it was not traced to, is said to be not judged
 (#6021). A stop ends the
 whole process group only when the job's record says that group is not its session's own. In a group

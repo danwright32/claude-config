@@ -1031,7 +1031,7 @@ test('a new session start in the same process keeps one timer: one look a minute
   expect(w.stats).toBe(3)
 })
 
-test('a job whose process group could not be traced is seen to end when nothing holds its output file', withDeps, async ($, on) => {
+test('a job whose process group could not be traced is seen to end when nothing writes its output file', withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
   const job: Job = { tail: 'done\n', size: 5, holder: 'error' }
   const w = world(on, job)
@@ -1693,6 +1693,12 @@ const LEFT_UNREAD: Record<string, { job?: Partial<Job>; log: Partial<LeftLog>; o
   'its log is not there and its group still runs': { job: { writers: [] }, log: { missing: true } },
   'lsof cannot say who holds its output, though its group is gone': { job: { holder: 'error', gone: true }, log: {} },
   'its log is written from another group': { job: { writers: [] }, log: { writers: [777] } },
+  'it was never traced and lsof cannot say who holds its output': { job: { holder: 'error' }, log: {}, over: { pgid: null } },
+  'it was never traced, its output is not there and lsof cannot say what writes its log': {
+    job: { missing: true },
+    log: { writers: [777], accessUnread: 'error' },
+    over: { pgid: null },
+  },
   'it was never traced and something writes its log': { job: { writers: [] }, log: { writers: [777] }, over: { pgid: null } },
   "its session's group is shared and what writes its log does not write its output": {
     job: { pgid: 9100, members: LEFT_TOGETHER, writers: [] },
@@ -1723,14 +1729,16 @@ test("a stuck leftover in a shared group whose own child writes its log is still
   expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop).'])
 })
 
-const LEFT_ENDED: Record<string, { job: Partial<Job>; log: Partial<LeftLog> }> = {
+const LEFT_ENDED: Record<string, { job: Partial<Job>; log: Partial<LeftLog>; over?: Record<string, unknown> }> = {
   'nothing writes its output or its log': { job: { gone: true }, log: {} },
   'its output and its log are only read': { job: { writers: [], readers: [777] }, log: { readers: [777] } },
   'its log is not there and its group has ended': { job: { gone: true }, log: { missing: true } },
+  'it was never traced, nothing writes its output and its log is not there': { job: { writers: [] }, log: { missing: true }, over: { pgid: null } },
+  'it was never traced, its output is not there and nothing writes its log': { job: { missing: true }, log: {}, over: { pgid: null } },
 }
-for (const [when, { job, log }] of Object.entries(LEFT_ENDED)) {
+for (const [when, { job, log, over }] of Object.entries(LEFT_ENDED)) {
   test(`a leftover has ended, and nothing is said, when ${when} (#6021)`, withDeps, async ($, on) => {
-    const w = await judgeLogged($, on, job, log)
+    const w = await judgeLogged($, on, job, log, over)
     expect(w.asked).toEqual([])
     expect(w.logs).toEqual([])
   })
@@ -2846,7 +2854,7 @@ test('a finished job that cannot be told from the session group it is in is said
   job.owner = 'error'
   const unread = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
   expect(unread).toBe(
-    "Claude Code has finished background job job1 (npm test), but whether anything it started still runs could not be read: ps could not read its process group 9100. TaskStop has no task to stop, and process group 9100 is the session's own, where the job's processes cannot be told apart from the session's, so never kill the group: keep it with mcp__job-watcher__keep_job and a reason if it is still needed; it is dropped once nothing holds its output open and every process left in that group is known to be the session's.",
+    "Claude Code has finished background job job1 (npm test), but whether anything it started still runs could not be read: ps could not read its process group 9100. TaskStop has no task to stop, and process group 9100 is the session's own, where the job's processes cannot be told apart from the session's, so never kill the group: keep it with mcp__job-watcher__keep_job and a reason if it is still needed; it is dropped once nothing writes its output file or a log it recorded, and every process left in that group is known to be the session's.",
   )
 })
 
@@ -4101,7 +4109,7 @@ test("a job whose process group ps cannot read stays named and holds a subagent'
   expect((await subagentStop($, 'a1', [subagentEntry('a1'), shell('job1', 'gh pr checks 2383 --watch')])).block).toContain(`${HOLD} job1`)
 })
 
-test('an untraced job whose output nobody holds any more is dropped before it is named (#1387)', withDeps, async ($, on) => {
+test('an untraced job whose output nothing writes any more is dropped before it is named (#1387)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
   const job: Job = { tail: 'building\n', size: 9, holder: 'error' }
   const w = world(on, job)
@@ -4192,7 +4200,7 @@ test("a finished agent's job Claude Code no longer knows, whose processes cannot
   await subagentStop($, 'a1', [subagentEntry('a1')])
   await finishAgent(clock, agents)
   const mine = await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
-  expect(reminderOf(mine)).toBe(`${FINISHED} job1 (${BUILD}, left by agent fix CI), but whether anything it started still runs could not be read: it could not be traced to a process group. TaskStop has no task to stop: keep it with mcp__job-watcher__keep_job and a reason if it is still needed; it is dropped once nothing holds its output file.`)
+  expect(reminderOf(mine)).toBe(`${FINISHED} job1 (${BUILD}, left by agent fix CI), but whether anything it started still runs could not be read: it could not be traced to a process group. TaskStop has no task to stop: keep it with mcp__job-watcher__keep_job and a reason if it is still needed; it is dropped once nothing writes its output file or a log it recorded.`)
   expect((await jobsOf($)).length).toBe(1)
 })
 

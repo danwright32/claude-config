@@ -1065,9 +1065,9 @@ const finishedSentence = (job: Job, name: string, w: Watch | undefined): string 
         job.pgid === null ? 'it could not be traced to a process group' : `ps could not read its process group ${job.pgid}`
       }. ${remedyFor(job, w)}: keep it with ${KEEP_CALL} and a reason if it is still needed; it is dropped once ${
         job.pgid === null
-          ? 'nothing holds its output file'
+          ? 'nothing writes its output file or a log it recorded'
           : sharesSessionGroup(job, w)
-            ? "nothing holds its output open and every process left in that group is known to be the session's"
+            ? "nothing writes its output file or a log it recorded, and every process left in that group is known to be the session's"
             : 'its process group has ended'
       }.`
 
@@ -1441,7 +1441,8 @@ const leftoverStanding = async ($: EngineInterface, job: Leftover): Promise<'run
   const { groups, gap } = await whoWrites($, job)
   if (job.pgid !== null && groups.includes(job.pgid)) return 'running'
   const traced = job.pgid === null ? [] : [job.pgid]
-  if (!groups.length && (!gap || (gap === 'missing' && (await hasEnded($, job.pgid))))) return 'not a leftover'
+  const writesNothing = !groups.length && gap !== 'unknown'
+  if (writesNothing && (!gap || job.pgid === null || (await hasEnded($, job.pgid)))) return 'not a leftover'
   const owners = gap === 'unknown' ? [...groups, ...traced] : groups.length ? groups : traced
   const owned = await Promise.all(owners.map(g => ownedByRunning($, g)))
   return owned.length && owned.every(o => o === true) ? 'not a leftover' : 'unjudged'
