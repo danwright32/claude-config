@@ -9993,7 +9993,8 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   edit rarely waits. A list at the 1,000 limit is TRUNCATED and one that could not be read UNREAD,
   each with its reason, and the growth bar still applies. One growth reading is kept in memory
   for each repository, carrying the head, day and rule version that `readingUse` checks (L573,
-  #4595); a newer head's reading replaces it.
+  #4595); a newer head's reading replaces it. The same reading is kept on disk for later sessions
+  (below).
 - **The growth read runs to its end** (#4595). The read of growth (`git log --numstat -M` over 90
   days, the tracked files, the candidates' sizes) has a limit of its own, 45 seconds
   (`GROWTH_READ_MS`), and no longer the 7 second deadline of the edit that started it. On
@@ -10038,7 +10039,56 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   seconds after the turn's result, against 1 second with none, and no child was left once the
   session had exited). So a headless session can end up to 45 seconds later where a read is still
   running, and no git process outlives the session. Whether a session with a person at it waits the
-  same way between turns is not measured.
+  same way between turns is not measured. A read begun at session start is not waited for: on
+  2026-12-29 two headless sessions of 8 and 9 seconds ended with theirs unfinished and nothing
+  kept, and no git process was left.
+- **The reading is kept between sessions** (#4595, Dan 2026-12-29: "Also keep the finished reading
+  between sessions"). `hooks/kept.ts` holds what is written and what is accepted back. A finished
+  read is written to `~/.claude-area-check/growth/<owner>%2F<name>.json`, beside the check's own
+  log and moved with it by `CLAUDE_AREA_CHECK_DIR`. That folder is outside `~/.claude` and
+  `claude-sync` names it nowhere, so it stays on this Mac, which it must: it holds the paths and
+  line counts of a repository, a work one included. This repository's was 409,695 bytes on
+  2026-12-29, one file for each repository.
+  - **When it is read.** Just before a growth read would begin, for 2 seconds at most
+    (`KEPT_LOOK_MS`), so a reading another session has already made at the current head saves the
+    git read too. It is then used by the rules above and no others: the same head on the same day
+    at once, an older one only as a stand in while the new read runs. The edit's record says when a
+    kept reading was made, in `growthKept`, and which commit an older one is of, in `growthHead`;
+    a hold by an older one says `read at commit <sha>, not the newest` in its `Rough:` line.
+  - **The branch must hold its commit.** A reading of another head stands in only where `git
+    merge-base --is-ancestor` finds that head behind the current one, a reading in memory
+    included. A branch rewritten since, or a commit this clone does not have, leaves it unused.
+  - **One reading, one commit.** The history, the list of files and the line counts are all read
+    at the commit `origin/<default>` named when the read began. Read by the branch's name, as they
+    were, a fetch between them mixed two heads in one reading.
+  - **What replaces it.** The next read that finishes for the repository, whichever session made
+    it. It is written beside the file and moved over it, and moved only when every byte arrived, so
+    two sessions writing at once, a session killed part way and a full disk each leave a whole
+    reading, the new one or the one before.
+  - **What removes it.** Each write removes the readings, and any unfinished write, not written for
+    two days. None is used past one day, so nothing usable goes, and a repository that is gone
+    leaves with the next reading of any other.
+  - **What is refused.** A file cut short, one that is not a reading, one of another format, rule
+    version or bar, one naming another repository or two commits, one that cannot be opened and one
+    that does not answer in time are each not used, never read as no growth, and the git read still
+    runs. Where that read finishes inside the edit's deadline the edit is judged by it and nothing
+    names the refused file. Only where it does not, and no earlier reading stands in, is the edit
+    UNREAD, its record saying which (`the reading kept on this Mac could not be used (...)`). A
+    write that fails goes to `errors.jsonl`. A shallow clone keeps no reading, since its history is not
+    the repository's.
+  - **What is too large.** One read gives back the first 4,194,304 bytes of a file and marks the
+    rest cut. A reading over that is not written, and `errors.jsonl` holds its size; a kept file
+    found over it is UNREAD as too large to read, where it read as a file cut short. A reading made
+    from a git print that was cut (the history, the list of files or the line counts) is not
+    written either, and `errors.jsonl` names the print. It still judges the session that made it,
+    as it did: calling it unread would let through edits that are held today.
+  - **What it changes, estimated from this Mac's log.** From 2026-12-12 to 12-29, 24 of the 55 first
+    edits a new or reloaded session made in a repository were judged with growth unread. All 24 came
+    within a day of an earlier edit in the same repository, so each would have found a kept reading.
+    The first part of #4595 alone reaches those that come after a session's own read has ended,
+    about 10 seconds in: 4 of the 55 came within 16 seconds of the start.
+  `tests/kept.test.ts` proves the rules on a fake disk, and `tests/test-area-check-kept-reading.sh`
+  at the repository root the two shell scripts on a real one.
 - **The record.** `~/.claude-area-check/log.jsonl`, this Mac only, appended a line at a time so two
   sessions cannot lose each other's lines: `loaded` per session start (a week with none is the mod
   not loading, never no firings, L90), `judged` per file (decision, why, the issues shown and left
@@ -10409,6 +10459,20 @@ line is a reader's one time `proceed` on a held command (#5706). The rules and t
   unreadable one, and a log none of whose lines parse are each said as that, never as zeros (L90),
   and no load record in 7 days is said as the mod not starting, not as zero firings. `lineDue` takes
   a missing, unreadable or future stamp as due, so a bad stamp costs one extra line, never silence.
+- **When most first edits were judged without growth** (#4595, Dan 2026-12-29: "have the weekly
+  review say when most changes were judged without one"). One sentence joins the line, with the two
+  counts, when more than half of the week's first edits were judged with growth unread, and nothing
+  is said otherwise. It is counted from `growth.unread` on the `judged` records, the field the check
+  writes when it had no reading. An edit judged with growth unread settles nothing, so the same file
+  is recorded again at each edit: a file is counted once for a session or agent, by its first record
+  in the week, where the line's "first writes judged" counts every record. Measured on the personal
+  MacBook's log, 2026-10-23 to 12-29: the share was 0.5% to 11% in the weeks ending by 12-20, 15%
+  to 20% in those ending 12-21 to 12-25, and 24% to 49% in those ending 12-26 to 12-29, when the
+  read hardly ever finished (552 of 564 first edits on 12-27 and 12-28 unread). Half stands clear of
+  every week the read was working in, and a whole week like those two days would pass it; no week so
+  far has. Under 50 first edits (`GROWTH_FLOOR`) it says nothing about the rate: of 15,542 first
+  edits up to 12-18, no run of 50 in a row was over half unread (40% at most), while some runs of 30
+  were. On 12-19, as the read slowed, some runs of 50 were too. The quietest week here had 607.
 - **The stamp.** `weekly-line.stamp` sits beside the log in `~/.claude-area-check`, outside the temp
   folder macOS cleans after about three and a half days. The review writes it, from the runner's
   `now`, only in the branch where its reason was delivered, so a review that failed to build its
