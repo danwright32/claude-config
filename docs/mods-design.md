@@ -1025,8 +1025,10 @@ plainest reading of the decisions above:
   conversation mid turn), and said a job writing all along had had no new output since it started.
 - **Held output (#1583).** A command piped through `tail` or `head` is judged by whether its process
   group still runs, never by new output: `tail` writes nothing until its input ends, so a healthy
-  merge helper piped through `tail -6` read as stalled. One whose group cannot be read is judged
-  by its output, as before, since nothing better was measured. Chosen over telling builders to stop
+  merge helper piped through `tail -6` read as stalled. One with no group on record (it was written
+  from the session's own group, or from two) is judged by whether anything still writes its output
+  file or a log it recorded (#6004). Only one whose group or writers cannot be read is judged by
+  its output, as before, since nothing better was measured. Chosen over telling builders to stop
   piping background merges through `tail`, because a rule in a brief is a hope (L27).
 - **Output sent to a log (#1976).** A command whose standard output a redirect sends to a file of
   its own (`bash merge-when-ready.sh ... > <log> 2>&1`) never grows its output file, so on
