@@ -19243,12 +19243,17 @@ One record per open session on this Mac in `~/.claude/state/sessions` (never syn
 repository, files edited inside its repository or any other git checkout (by the edit tools, or
 named by a shell command, noted by the collision guard; scratch such as `/tmp`, `$TMPDIR` and the
 scratchpad is left out, as is a file in no checkout), transcript path, a beat every minute, closed
-on a clean end, dead after five quiet minutes. A record that ended over an hour ago moves at the
+on a clean end, dead after five quiet minutes unless its process is still running, as every open
+session's is just after the Mac wakes. Which processes run is read from Claude Code's own records
+(`~/.claude/sessions`) and one `ps`, only when a record is quiet, and the answer is kept for a
+minute; while it cannot be read, a quiet session counts as open and its record is not archived,
+said once in the debug log (#5990). A record that ended over an hour ago moves at the
 next session start to `~/.claude/state/sessions-archive/<the UTC day it ended>`, never deleted on
 the way, unless it still names background jobs, which the job watcher reads for its full 7 days; a
-day's folder goes once that whole day is 7 days past (#633). The list reads again only the open
-records and files the folder listing shows changed, and answers inside a limit of its own, short of
-the engine's, or refuses, which the collision guard turns into a refusal of the call (#911). A
+day's folder goes once that whole day is 7 days past (#633). The list reads again only the records
+stamped within five minutes and files the folder listing shows changed, and answers inside a limit
+of its own, short of the engine's, or refuses, which the collision guard turns into a refusal of the
+call (#911). A
 list Claude Code itself cuts off, at the limit it gives any call to another mod (10 seconds,
 measured 2026-10-05, docs/mods-design.md standing rule 4), the collision guard asks once more, and
 judges the call on the second answer as it would have on the first; a second silence refuses the
@@ -19271,14 +19276,16 @@ held, never dropped (#4476; `tools/check-mod-registry-caller.sh` fails a contrac
 or a reader that would let a list name no session). Read through
 `$.sessions` by the collision guard, the job watcher and the goal tracker, and from the shell hooks
 through `hooks/lib/session_registry.py` by the sleep queue and the merge quiz's cleanup of held
-quizzes (#1787). Records are written whole and moved into place; one that cannot be read is named,
+quizzes (#1787). That reader does not yet look at running processes: it judges a quiet session by
+the five minutes alone, until #4564. Records are written whole and moved into place; one that
+cannot be read is named,
 never read as no session. A transcript lookup that fails (a check or a search that errors or is cut
 off) gives no path and says why in the list's `transcriptUnread`, never read as not found, and is
 looked for again on the next read (#1636).
 
 </td><td>
 
-#605, #611, #612, #700, #911, #1636, #4476
+#605, #611, #612, #700, #911, #1636, #4476, #5990
 
 </td></tr>
 <tr><td>
@@ -21571,9 +21578,10 @@ refused by a prompt hook) once no main turn has run for two minutes (#734). Unfi
 kept in the mod's store under the session whose card holds them (`held:<session id>`, naming its
 project: the repository root, the main checkout's for a worktree), written by that session alone
 (#4593). Once the session registry reads that session as closed (ended, or silent past five
-minutes), its steps are held at the next session start in the project until Claude re-checks them,
-and its record is removed only after the new session's record holds them; a step kept under the
-project's own key from before is carried the same way, less any step a session still open pinned.
+minutes with no process running), its steps are held at the next session start in the project until
+Claude re-checks them, and its record is removed only after the new session's record holds them; a
+step kept under the project's own key from before is carried the same way, less any step a
+session still open pinned.
 A step belongs to the one open session whose card holds it: the steps tool refuses a step another
 open session's card holds, naming that session, and of two sessions pinning one step at the same
 moment the later is refused once both records are written; the turn end asks for no card for a step
