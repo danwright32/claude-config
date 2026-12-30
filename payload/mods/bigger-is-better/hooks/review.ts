@@ -65,7 +65,7 @@ export type PairTally = {
   noResult: number
 }
 export type Tallies = {
-  standing: { count: number; bigger: number; met: number; short: number; results: number }
+  standing: { count: number; bigger: number; met: number; short: number; results: number; afterSleep: number }
   since: number | undefined
   now: number
   files: Record<keyof Records, { state: Source['state']; why?: string; lines: number; unread: number }>
@@ -160,6 +160,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let loaded = 0
   let switchedOff = 0
   let standingResults = 0
+  let standingAfterSleep = 0
   const letThrough = { asleep: 0, seeding: 0, other: 0 }
   let crossed = 0
   let errors = 0
@@ -245,7 +246,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       if (id !== undefined) answered.add(id)
       const advised = text(l.recommended)
       if (l.by === 'standing') {
-        if (inWindow(t)) standingResults += 1
+        if (inWindow(t) && l.step !== undefined) standingResults += 1
+        else if (inWindow(t)) standingAfterSleep += 1
       } else if (advised !== undefined && inWindow(t)) {
         const followed = text(l.chose) === advised
         recommended.answered += 1
@@ -382,7 +384,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     if (inWindow(pick.t)) offeredAgain += 1
   }
 
-  const standing: Tallies['standing'] = { count: 0, bigger: 0, met: 0, short: 0, results: standingResults }
+  const standing: Tallies['standing'] = { count: 0, bigger: 0, met: 0, short: 0, results: standingResults, afterSleep: standingAfterSleep }
   const pairs = new Map<string, PairTally>()
   const pairOf = (k: KindOfWork, f: WhatItIsFor): PairTally => {
     const key = pairKey(k, f)
@@ -565,6 +567,7 @@ export const reviewLines = (t: Tallies): string[] => {
   if (t.standing.count > 0)
     out.push(`  Decided by his standing answer: ${t.standing.count}. Of ${many(t.standing.bigger, 'bigger one')}: ceiling met ${t.standing.met}, short ${t.standing.short}, no verdict yet ${t.standing.bigger - t.standing.met - t.standing.short}.`)
   if (t.standing.results > 0) out.push(`  Questions on a result decided by his standing answer: ${t.standing.results}.`)
+  if (t.standing.afterSleep > 0) out.push(`  Questions after a sleep, on whether to build the bigger version too, decided by his standing answer: ${t.standing.afterSleep}.`)
   out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}, ${many(t.offeredAgain, 'pick')} whose job was offered again.`)
 
   out.push('', 'Exemptions')

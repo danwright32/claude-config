@@ -14207,6 +14207,46 @@ the weekly review counts it apart from his own picks. The session lists each und
 its reply. Remove a key, or the file, and that question comes back: a missing or unreadable file always
 means he is asked. The mods share `mod-kit/hooks/standing.ts`.
 
+The question bigger-is-better owes him after a sleep, whether to build the bigger version of a job
+built while he was gone, reads the `versions` key too (#5958; it reached him 7 times in two and a half
+days and he took the recommended answer each time). Where the job was built, the answer the session
+recommends stands for a version of the offer: stopping at what was built for the version he asked for,
+building the bigger version too for the bigger one. The guard reads the offer again from its store and
+judges that version with `standingTakes` in `hooks/standing-answers.ts`, the test the offer tool's own
+decision is built on. Two things the offer tool also goes by are not in the store, where an offer said
+its messages go (`sentTo`) and whether it was sent with `replaces`, so the guard reads both from the
+offer's `offered` line in `decisions.jsonl` (`offeredLines` in `hooks/records.ts`: one search for the
+lines of every offer a call needs, a whole batch's in one, never a read of the whole file). Where the
+test passes the answer is recorded as his
+standing answer's and he is shown one line naming the job, what was decided and the answer not taken.
+The recommend tool does this for one question and the batch tool for each row of several, so a batch
+asks only the rows left, and names the rows it settled even where it then fails or is refused. An
+alert whose line says its messages go only to our own Slack is taken like any other job (point 1 of
+#5972). He is still asked where that version fails the test, where the line says a message goes
+anywhere else, whatever the job is for, where the offer was sent with `replaces` or took the place of
+a pick, where the line is missing, cannot be read or names another `kindOfWork` or `whatItIsFor` than
+the stored offer, where nothing
+was built (that answer is his pick of a version) or the guard could not tell whether anything was,
+where the session recommends looking for a bigger version of a job that had none, where he typed at
+the question, was asked it by itself and left it unanswered (its `lastAsked`), or ticks the rows
+himself, where the question is a row of the batch the guard still keeps
+or the one it last ended (`owedBatch` and `owedBatchEnded` in its state, which last one session) or
+a row still waiting its turn in a batch he ticks himself (the batch's `left`), and where the offer is
+gone, unreadable, answered or no longer the one the question was worded from. A later session holds
+none of that state, so a batch he typed at, dismissed, left unanswered or let close by itself is also
+kept on each of its questions in the store (`askedInBatch`: when, in which session and batch, and
+`typed` where he typed), on the rows shown and on the rows still waiting. Once he answers a batch, a
+row whose answer could not be kept and the rows left waiting in a batch he ticks himself get the same
+record, and his standing answer is written only where none was added since it was read. A question
+that holds it is asked in every later session. The record is written after the answers of the dialog
+are, so a dialog whose hook was cut before that leaves none (#6010), and so does a write of it that
+failed, which the guard says as a failure: only the state of the session covers either. Each question
+left to him this way writes an `owed-standing-none` line with its reason to the guard's events file,
+but for the rows of a batch he ticks himself, which are never judged, and a question whose check
+failed, which is said as a failure.
+The weekly review counts these answers on a line of their own, "Questions after a sleep, on whether to
+build the bigger version too, decided by his standing answer", apart from questions on a result.
+
 Every other question has to say why it needs him: picker manners refuses one whose metadata carries no
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
 sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop
@@ -19715,17 +19755,31 @@ are in "An approved announcement is owed as a Slack draft until it is settled (#
 **The question before a save is switched off (#4336; Dan, 2026-12-03: "I want to disable that. it's
 getting in the way and claude can just write to memory as needed").** The main session writes to the
 memory folder, a `MEMORY.md`, a `CLAUDE.md` and an `AGENTS.md` unasked, by Write, Edit or Bash, and
-the memory section no longer tells a session to send a save and then ask about it. Still asked
-about, as before: a write that names a `LESSONS.md` (a new or changed entry in
+the memory section no longer tells a session to send a save and then ask about it. It says to
+save lasting memory with Edit or Write and never with a script (#5959). Still refused before it
+runs, as before: a write that names a `LESSONS.md` (a new or changed entry in
 `~/.claude/LESSONS.md` only in the durable lesson check's picker), a removal of lasting memory, and
 any command naming lasting memory where the write reader cannot name every file it writes, since
-the question is the only thing that stops a removal inside one: a command the reader could not
+that refusal is the only thing that stops a removal inside one: a command the reader could not
 read, a program whose own code names the file (Dan, 2026-12-03: "Keep asking on program code
-(Recommended)"; `python3 -c "import os; os.remove('CLAUDE.md')"` is asked about), a patch, a name
+(Recommended)"; `python3 -c "import os; os.remove('CLAUDE.md')"` is refused), a patch, a name
 handed over by xargs (`echo CLAUDE.md | xargs rm`), a script file handed the file, and a target
 the words cannot name beside a mention of it. A save the reader can name stays unasked: a Write,
 an Edit, a shell write to a path the words name, and a program read as only writing the files it
-names. A subagent's write of lasting memory is still refused and handed to the main session,
+names. Dan is asked about each refused one at once, but for a shell write of `~/.claude/LESSONS.md`
+and a lesson entry (both above), and for a command whose words do not name
+the file it writes (the program, the unread command, the name handed to xargs, the patch given
+inline, the target the words cannot name). Its first refusal sends the session to make the save
+with Edit or Write, with no question to ask (#5959), and says what a command that is no save
+should do. The mod's own picker for that command is refused until the mod has seen the main
+session send an Edit or a Write to lasting memory after the refusal. Sent again after that, the
+same command is asked about as before, and a For good lets it run once. After a Not at all or a
+Just this session, the same command sent again is told what he answered and is not sent to Edit
+or Write. A command that hides its target and mentions a `LESSONS.md` it may not write, a run, a
+removal and a patch whose file the reader names are asked about at once, as before. While Dan is
+asleep that first refusal is the same, and puts no line in his morning report, since nothing waits
+on him.
+A subagent's write of lasting memory is still refused and handed to the main session,
 which now saves it unasked. The code that asked is left in place, by his choice, behind one
 switch (rules.ts `askedAbout`). So the rest of this row
 describes the question as that code asks it where it is still reached, and as it would ask
@@ -19773,7 +19827,8 @@ file is in place, as it has been on both Macs since 2026-10-07 (#876; "Setting u
 hook is listed in `tools/sec-default-bypassed-hooks.tsv`). Each save asks under its own id, so a
 press answers only the save it was drawn for; a second save waits behind the first. That id is
 handed out only in the save's refusal, so from #3293 until #4336 the memory section told every
-session to send a save before asking about it (it now says only where a lesson entry is approved),
+session to send a save before asking about it (it now says where a lesson entry is approved, and to
+save lasting memory with Edit or Write and never with a script or a program, #5959),
 and a question with no save id that names a `LESSONS.md` (before #4336, any lasting memory, a file
 or the word) and offers For good or Just this session is refused before Dan reads it, since
 his answer could approve nothing and he would be asked again. Another guard's picker, a subagent's
@@ -22904,8 +22959,11 @@ offer is said as a store that did not keep it. One that finds another offer wait
 never said as the offer stored: another session's offer written in that moment is said to have
 replaced it, with nothing of this send kept, and an offer that waited there before is said as a
 store that did not keep the write. Any other wording under that source is refused, and only a label
-Dan chose in the dialog is recorded. Two or more on return
-questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
+Dan chose in the dialog is recorded, with one exception: an answer his standing answer takes is
+recorded with no dialog, as the standing answer's and never as his, for a question on a result
+(#5671) and for an on return question of a job that was built (#5958, "Standing answers"). Two or
+more on return questions due at once are asked together (#4561): `mcp__bigger-is-better__batch`
+builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
 which asks them as tick boxes, up to three to a picker, one picker after another), and each is
 recorded as a single pick is. That picker is a dialog on each of its questions: the record of an

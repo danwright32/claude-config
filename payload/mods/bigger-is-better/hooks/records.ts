@@ -2,6 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { GUARD_SAID, MOD } from './feature.ts'
 import { errorText } from './mod-kit/skew.ts'
+import { OFFER_ID } from './offer-format-4.ts'
 import { FolderGone, started } from './programs.ts'
 
 /** The variable that moves every record file, for a test or a proof run. The engine needs a variable's name written out where it is read, so overrideOf below spells this same name as a literal. */
@@ -402,6 +403,32 @@ export async function readRecords($: EngineInterface, file: string): Promise<Lin
   if (r.exitCode !== 0) throw new Error(`${file} could not be read: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   if (r.isStdoutTruncated) throw new Error(`${file} holds more than could be read whole`)
   return linesIn(r.stdout)
+}
+
+export const OFFER_LINES_SCRIPT = [
+  'file="$1"; shift',
+  '[ -e "$file" ] || exit 0',
+  'for id in "$@"; do set -- "$@" -e "\\"offer\\":\\"$id\\""; shift; done',
+  'grep -a -F "$@" "$file"; rc=$?',
+  'if [ "$rc" -gt 1 ]; then echo "$file could not be read" >&2; exit 1; fi',
+  'exit 0',
+].join('\n')
+
+export const offerLinesArgv = (dir: string, offers: readonly string[]): string[] => ['/bin/sh', '-c', OFFER_LINES_SCRIPT, MOD, `${dir}/${DECISIONS}`, ...offers]
+
+export async function offeredLines($: EngineInterface, offers: readonly string[]): Promise<Map<string, Record<string, unknown>>> {
+  const found = new Map<string, Record<string, unknown>>()
+  if (!offers.length) return found
+  const stranger = offers.find(o => !OFFER_ID.test(o))
+  if (stranger !== undefined) throw new Error(`an offer is named ${JSON.stringify(stranger).slice(0, 60)}, which is no offer's id`)
+  const { dir } = await folderOf($)
+  const { r } = await started($, offerLinesArgv(dir, offers), { timeoutMs: READ_MS })
+  if (r.exitCode !== 0) throw new Error(`${DECISIONS} could not be searched: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Error(`the lines of ${DECISIONS} that name ${offers.length === 1 ? `offer ${offers[0]}` : `${offers.length} offers`} are more than could be read whole`)
+  const read = linesIn(r.stdout)
+  if (read.unread > 0) throw new Error(`a line of ${DECISIONS} that names ${offers.length === 1 ? `offer ${offers[0]}` : `one of ${offers.length} offers`} does not read as a record`)
+  for (const l of read.lines) if (l.kind === 'offered' && typeof l.offer === 'string' && offers.includes(l.offer)) found.set(l.offer, l)
+  return found
 }
 
 /**
