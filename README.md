@@ -19587,27 +19587,28 @@ permission request of the sandbox or of another agent, a question asked by an or
 mod): Claude Code tells a mod of those only once they are open, so one that opens between the last
 look and the Return, about half a second and at most 3, takes the Return, which picks its marked
 answer. In that same gap a pane given the keyboard by hand takes the command into its field, and a
-session that connects by itself gets the `/remote-control` menu. So does anything that opens after
-the 8 seconds, if Terminal delivers the keys that late. A question another of these mods asks from a
-timer is a tool call, and waits. A history search the mod did not hear open (its key bound to a
-chord, or read in one burst with others) takes the letters as its search. With a half typed message
-nothing changed when that was measured; with an empty box an old message replaced it, unsent. The
-mod then puts back what the box held and says so in one line, or, where the box was changed since,
-only says so. A half typed message is set aside with Ctrl+S first and comes back by itself with its
-images. Claude Code puts the cursor at its end, so it is moved back to where it was unless something
-was typed on. One that Dan sent or edited in that gap is not called missing. Words typed in the gap
-are kept from being sent with the command in them and put back. An image that was with them stays
-only while the box still holds its mark, so when the box had been emptied the line shown says to add
-it again. With nothing in the box a backspace goes first, which leaves an empty `!` mode. A session
-outside Terminal, on a screen no tab or two tabs show, suspended, or using vim keys waits for its
-turn to end, as does one whose three tries (the same waits as above) fail, and the debug log and the
-session's state say why. While a message set aside may not be back yet, another half typed one
-waits, since a second Ctrl+S would lose the first. It counts as back only when its own text returns
-to the box, so an image pasted, a completion or dictation in the meantime leaves it counted; Esc Esc
-and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside, and such a session
-types only with an empty box until that text returns. A half typed `!` command waits too, known only
-from the hint line as last drawn, since Claude Code brings one back only at a second Ctrl+S. The new
-entry gets the session's name when the turn ends, by the `/rename` above.
+session that connects by itself gets the `/remote-control` menu. Anything that opens after the 8
+seconds takes the keys too, if Terminal delivers them that late. A question another of these mods
+asks from a timer is a tool call, and waits. A history search opened in that gap, or never heard to
+open (its key bound to a chord, or read in one burst with others), takes the letters as its search.
+With a half typed message nothing changed when that was measured; with an empty box an old message
+replaced it, unsent. The mod then puts back what the box held and says so in one line, or, where the
+box was changed since, only says so. A half typed message is set aside with Ctrl+S first and comes
+back by itself with its images. Claude Code puts the cursor at its end, so it is moved back to where
+it was unless something was typed on. One that Dan sent or edited in that gap is not called missing.
+Words typed in the gap are kept from being sent with the command in them and put back. An image that
+was with them stays only while the box still holds its mark, so when the box had been emptied the
+line shown says to add it again. With nothing in the box a backspace goes first, which leaves an
+empty `!` mode. A session outside Terminal, on a screen no tab or two tabs show, suspended, or using
+vim keys waits for its turn to end, as does one whose three tries (the same waits as above) fail,
+and the debug log and the session's state say why. While a message set aside may not be back yet,
+another half typed one waits, since a second Ctrl+S would lose the first. It counts as back only
+when its own text returns to the box, so an image pasted, a completion or dictation in the meantime
+leaves it counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set
+aside, and such a session types only with an empty box until that text returns. A half typed `!`
+command waits too, known only from the hint line as last drawn, since Claude Code brings one back
+only at a second Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename`
+above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
