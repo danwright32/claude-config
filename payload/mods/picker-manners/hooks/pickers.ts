@@ -291,15 +291,17 @@ export const toolWordsSpent = (toolSaid: readonly string[], questions: readonly 
   choseUnder('tool-asked', questions, metadata, result, askedAs).reduce((kept, { one, quote }) => withoutToolWords(kept, quote, wholeOf(one).whole), toolSaid)
 
 const READS_ONLY = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'WebFetch', 'WebSearch', 'ToolSearch', 'Skill', 'Agent', 'Task', 'SendMessage', 'AskUserQuestion', 'TodoWrite', 'TaskOutput', 'TaskGet', 'TaskList', 'BashOutput', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool', 'ListMcpResourcesTool', 'ReadNotifications', 'ListAgents'])
-const READ_VERBS = new Set(['get', 'list', 'fetch', 'read', 'search', 'find', 'lookup', 'describe', 'query', 'view'])
+const READ_VERBS = new Set(['get', 'list', 'fetch', 'read', 'search', 'find', 'lookup', 'describe', 'query', 'view', 'download'])
 const CHANGE_VERBS = new Set(
-  'and or then create update upsert insert add delete remove set reset send write edit save run execute invoke upload publish deploy apply merge cancel pause move rename assign post put patch restore close start stop approve reject grant revoke enable disable submit trigger'.split(' '),
+  'create update upsert insert add delete remove set reset send write edit save run execute invoke upload share publish deploy apply merge cancel pause claim rotate replace archive move rename assign post put patch restore trash purge clear close start stop approve reject import register grant revoke enable disable submit trigger mark drop copy invite resolve'.split(' '),
 )
+const JOINS = new Set(['and', 'or', 'then'])
 const onlyReads = (tool: string): boolean => {
   if (READS_ONLY.has(tool)) return true
   if (!tool.startsWith('mcp__')) return false
   const said = (tool.split('__').at(-1) ?? '').replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean)
-  return said.slice(0, 2).some(word => READ_VERBS.has(word)) && !said.some(word => CHANGE_VERBS.has(word))
+  const verb = said.find(word => READ_VERBS.has(word) || CHANGE_VERBS.has(word))
+  return verb !== undefined && READ_VERBS.has(verb) && !said.some((word, at) => CHANGE_VERBS.has(word) && JOINS.has(said[at - 1] ?? ''))
 }
 const OWN_WORDS_LONGEST = 20_000
 const OWN_CALLS_WAITING = 200
@@ -326,7 +328,8 @@ const INTERPRETERS: ReadonlyMap<string, Interpreter> = new Map([
 const runsOwnCode = ({ code, takesValue, runsNamed }: Interpreter, words: readonly string[]): boolean => {
   for (let i = 0; i < words.length; i++) {
     const word = words[i] as string
-    if (word === '-' || word === '--version' || word.startsWith('<<') || code.test(word)) return true
+    if (word === '-') return words.slice(i + 1).some(fed => fed.startsWith('<<'))
+    if (word === '--version' || word.startsWith('<<') || code.test(word)) return true
     if (/^&?\d*(?:<(?!<)|>)/.test(word)) {
       if (/[<>&|]$/.test(word)) i++
       continue

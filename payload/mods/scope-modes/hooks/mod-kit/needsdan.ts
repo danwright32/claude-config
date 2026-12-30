@@ -143,9 +143,16 @@ const WINDOWS_A_RESULT = 4
 const PLACES_READ = 200
 const SCANNED_EACH_END = 200_000
 
+const NO = '(?:not|never|no longer|cannot|doesnt|dont|didnt|isnt|arent|wont|neednt)'
+const NEGATED_BEFORE = new RegExp(`\\b${NO} (?:(?:currently|actually|really|normally|usually|always|strictly|even|yet) )?$`)
+const ASKS_FOR = /^(?:needs?|requires?|required|must|has to|have to|needs to|need to|is required to|are required to)\b/
+const NEGATED_WITHIN = new RegExp(`\\b${NO} (?:${HAS_TO}|required to)\\b`)
+const saysNoneNeeded = (before: string, says: string): boolean => NEGATED_WITHIN.test(says) || (ASKS_FOR.test(says) && NEGATED_BEFORE.test(before))
+
 const yesNeededAt = (plain: string): { at: number; says: string }[] => {
   const places: { at: number; says: string }[] = []
   for (const found of plain.matchAll(YES_NEEDED)) {
+    if (saysNoneNeeded(plain.slice(Math.max(0, found.index - 40), found.index), found[0])) continue
     places.push({ at: found.index, says: found[0] })
     if (places.length === PLACES_READ) break
   }

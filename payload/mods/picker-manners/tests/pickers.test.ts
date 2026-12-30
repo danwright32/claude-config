@@ -504,7 +504,7 @@ describe("a step a tool will not take without a person's own yes (#6058)", () =>
     const plain = (lines: string[]) => lines.map(line => ({ words: line.split(' ') }))
     for (const printed of [['cat notes.md'], ['cd /work', 'grep -n yes notes.md', 'head -5'], ['python3 -c print(1)'], ['python3 -I - <<EOT'], ['node - <<EOT'], ['python3 2> /dev/null - <<EOT'], ['python3 2>/dev/null -c print(1)'], ['node --import ./x.mjs -e f()'], ['perl -ne print notes.md'], ['bash -o pipefail -c cat'], ['/bin/cat x', 'date'], ['set -euo pipefail', 'cat notes.md'], ['read -r line', 'echo x', 'exit 0'], []])
       expect({ printed, only: onlyPrints(plain(printed)) }).toEqual({ printed, only: true })
-    for (const ran of [['shipit save harbor-intake'], ['cd /work', 'node scripts/shipit.ts save', 'tail -40'], ['bash scripts/release.sh'], ['bash -e scripts/release.sh'], ['node scripts/shipit.ts save -e prod'], ['python3 tools/deploy.py -c prod.toml'], ['python3 -m deploy -c prod.toml'], ['source release.sh'], ['python3 < deploy.py'], ['python3 2> /dev/null deploy.py -c x'], ['cat notes.md', 'shipit save']])
+    for (const ran of [['shipit save harbor-intake'], ['cd /work', 'node scripts/shipit.ts save', 'tail -40'], ['bash scripts/release.sh'], ['bash -e scripts/release.sh'], ['node scripts/shipit.ts save -e prod'], ['python3 tools/deploy.py -c prod.toml'], ['python3 -m deploy -c prod.toml'], ['source release.sh'], ['python3 < deploy.py'], ['python3 - < deploy.py'], ['cat deploy.py', 'python3 -'], ['python3 2> /dev/null deploy.py -c x'], ['cat notes.md', 'shipit save']])
       expect({ ran, only: onlyPrints(plain(ran)) }).toEqual({ ran, only: false })
   })
   test('git and gh only print in the forms that read, and every other form could have refused (#6058)', () => {
@@ -526,6 +526,12 @@ describe("a step a tool will not take without a person's own yes (#6058)", () =>
     expect(gh('api', '', { api: { method: 'POST', endpoint: 'graphql', query: null } })).toBe(false)
     expect(gh('issue', 'view', { unreadable: true })).toBe(false)
   })
+  test('a sentence saying no yes is needed is no proof that one is (#6058)', () => {
+    for (const said of ["This does not require a person's approval.", "These changes do not need an owner's approval.", "It doesn't need explicit approval to run.", "An owner doesn't have to approve this.", "This no longer requires a reviewer's approval.", "This never needs a person's yes.", "This does not currently need a person's approval."])
+      expect({ said, kept: yesNeededIn(said, '') }).toEqual({ said, kept: [] })
+    for (const said of ["It will not run without a person's approval.", 'It cannot go on until a person approves it.', "Not without an owner's approval.", "Not saved. Requires a person's approval.", "Do not go on: this requires a person's approval.", 'Nothing was sent. A person has to say yes first.', "This does not need a person's approval, but the save requires an owner's approval."])
+      expect({ said, kept: yesNeededIn(said, '').length }).toEqual({ said, kept: 1 })
+  })
   test('the sentence that says a yes is needed is kept whole, however long the words around it are (#6058)', () => {
     const hashes = Array.from({ length: 30 }, (_, i) => `${i}`.padStart(200, 'a')).join(' ')
     const kept = yesNeededIn(`${hashes} ${TOOL_SAID} ${hashes}`, '')
@@ -537,9 +543,9 @@ describe("a step a tool will not take without a person's own yes (#6058)", () =>
     const said = 'Held: an owner must approve it before it ships.'
     expect(toolWordsFrom(ownCall('mcp__shipit__save', { workflow: 'harbor' }), said).length).toBe(1)
     expect(toolWordsFrom(ownCall('Bash', { command: 'shipit save' }), [{ type: 'text', text: said }]).length).toBe(1)
-    for (const tool of ['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Skill', 'Agent', 'AskUserQuestion', 'TaskOutput', 'BashOutput', 'ReadMcpResourceTool', 'mcp__chat__slack_read_thread', 'mcp__hub__get-issue', 'mcp__crm__soqlQuery', 'mcp__docs__search_docs'])
+    for (const tool of ['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Skill', 'Agent', 'AskUserQuestion', 'TaskOutput', 'BashOutput', 'ReadMcpResourceTool', 'mcp__chat__slack_read_thread', 'mcp__hub__get-issue', 'mcp__crm__soqlQuery', 'mcp__docs__search_docs', 'mcp__chat__slack_search_public_and_private', 'mcp__hub__pull_request_read', 'mcp__cal__event_list', 'mcp__hub__get_merge_request', 'mcp__cms__get_post', 'mcp__drive__download_file_content'])
       expect({ tool, kept: toolWordsFrom(ownCall(tool, {}), said) }).toEqual({ tool, kept: [] })
-    for (const tool of ['Edit', 'mcp__hub__merge_pull_request', 'mcp__hub__get_or_create_label', 'mcp__db__apply_migration']) expect({ tool, kept: toolWordsFrom(ownCall(tool, {}), said).length }).toEqual({ tool, kept: 1 })
+    for (const tool of ['Edit', 'mcp__hub__merge_pull_request', 'mcp__hub__get_or_create_label', 'mcp__db__apply_migration', 'mcp__mail__mark_as_read', 'mcp__docs__share_list', 'mcp__docs__find_and_replace', 'mcp__chat__slack_update_list', 'mcp__pages__status_page']) expect({ tool, kept: toolWordsFrom(ownCall(tool, {}), said).length }).toEqual({ tool, kept: 1 })
     expect(toolWordsFrom(undefined, said)).toEqual([])
     expect(toolWordsFrom(ownCall('Bash', { command: `shipit save ${'x '.repeat(30_000)}` }), said)).toEqual([])
     expect(toolWordsFrom(ownCall('mcp__shipit__save', { note: said }), said)).toEqual([])
