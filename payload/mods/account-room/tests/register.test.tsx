@@ -187,6 +187,7 @@ const HOUR = 60 * MIN
 const DAY = 24 * HOUR
 // Sunday 2026-10-04 12:00 UTC, 8 AM in New York.
 const T0 = Date.UTC(2026, 9, 4, 12, 0)
+const DAYLIGHT_TIME_ENDS = Date.UTC(2026, 10, 1, 6, 0)
 const HOME = `${'/Users'}/x`
 const LOGIN = `${HOME}/.claude.json`
 // Files in the readings repository are kept beside the Mac's own files under this prefix, which no
@@ -258,6 +259,7 @@ type World = {
   liveStored?: unknown
   /** How long a read of the live reading takes to answer, on the test clock. */
   liveReadDelayMs?: number
+  usageRead?: (argv: string[]) => Promise<Run>
 }
 const ok = (stdout = ''): Run => ({ exitCode: 0, stdout, stderr: '' })
 
@@ -426,10 +428,9 @@ const world = (on: On, init: Partial<World> = {}) => {
       for (const f of targets) delete w.files[f]
       return r(ok())
     }
+    if (cmd === 'python3' && String(rest[1]).endsWith('/usage-read.py')) return r(w.usageRead ? await w.usageRead([...e.argv]) : ok(JSON.stringify({ outcome: 'not-due', last: clock.now() })))
     if (cmd === 'scutil') return r(ok('Daniels-MacBook-Pro-2\n'))
-    // The offset at an instant: daylight time ends in New York on 1 November 2026.
-    if (cmd === 'date' && rest[0] === '-r') return r(ok(Number(rest[1]) * 1000 >= Date.UTC(2026, 10, 1, 6, 0) ? '-0500\n' : '-0400\n'))
-    if (cmd === 'date') return r(ok('-0400\n'))
+    if (cmd === 'date') return r(ok((rest[0] === '-r' ? Number(rest[1]) * 1000 : clock.now()) >= DAYLIGHT_TIME_ENDS ? '-0500\n' : '-0400\n'))
     if (cmd === '/bin/sh' && rest[1] === 'LOGOUT') return r(w.logout)
     if (cmd === '/bin/sh' && rest[1] === 'CHECK') {
       w.checkTimeoutMs = e.init?.timeoutMs
@@ -543,6 +544,7 @@ type Ui = {
   input: (t: object) => Promise<unknown>
   unmount: () => Promise<void>
 }
+const FABLE_UNREAD = "This account's Fable week has not been read yet"
 const shown = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).filter(t => t.children.every(c => typeof c === 'string')).map(t => t.text).join('')
 const mountBand = async ($: { ui: { mount: (t: never) => Promise<unknown> } }) => (await $.ui.mount(band)) as Ui
 const paneOn = (surface: 'terminal' | 'mobile') => ({ plugin: 'account-room', surface, component: 'Pane', requestId: PANE, props: { title: 'Nickname', isFocused: true, bodyColumns: 80, placement: 'inline', scroll: { offset: 0, bodyRows: 10 }, view: {} } }) as never
@@ -705,7 +707,7 @@ test("another Mac's version 1 figures never reach the card: its accounts are kno
   await start($, clock)
   const ui = await mountBand($ as never)
   await measure($, clock, limits(96, 50))
-  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM · Work has no reading yet and may have room")
+  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM · Work has no reading yet and may have room" + FABLE_UNREAD)
   await ui.unmount()
 })
 
@@ -825,7 +827,7 @@ test('at 95% on the 5 hour limit the boxed card names the account with room; bel
   await measure($, clock, limits(94, 50))
   expect(await shown(ui)).toBe('engine band')
   await measure($, clock, limits(95, 50))
-  expect(await shown(ui)).toBe('This account is low. Work has room   12% of 5 hour used · 30% of week used · as of 6 AM')
+  expect(await shown(ui)).toBe('This account is low. Work has room   12% of 5 hour used · 30% of week used · as of 6 AM' + FABLE_UNREAD)
   expect((await ui.find({ type: 'Button', key: 'account-room:switch' }))?.props).toMatchObject({ label: 'Switch' })
   expect((await ui.find({ type: 'Button', key: 'account-room:dismiss' }))?.props).toMatchObject({ label: 'Dismiss' })
   // A later reply reports a lower figure in the same window: the limit was raised, or the window
@@ -849,7 +851,7 @@ test('at 90% weekly with no other account able to help: the no room card, soones
   const ui = await mountBand($ as never)
   await measure($, clock, limits(64, 91, Date.UTC(2026, 9, 4, 22, 40)))
   // Work shows 12% and 95% used: it has room, and no more of it than this account on the week.
-  expect(await shown(ui)).toBe("This account is low. No other account has more room  This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room")
+  expect(await shown(ui)).toBe("This account is low. No other account has more room  This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room" + FABLE_UNREAD)
   await ui.unmount()
 })
 
@@ -935,7 +937,7 @@ test('an empty repository is no readings yet, not a fault: nothing is named unav
   await start($, clock)
   const ui = await mountBand($ as never)
   await measure($, clock, limits(96, 50))
-  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM")
+  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM" + FABLE_UNREAD)
   expect(puts[0]).toEqual({ path: 'readings/Daniels-MacBook-Pro-2.json' })
   expect(JSON.parse(w.files[OWN] as string).mac).toBe('Daniels-MacBook-Pro-2')
   await ui.unmount()
@@ -981,7 +983,7 @@ test('the 5 hour and week limits are placed exactly as before and say nothing, b
   expect(reading?.week).toEqual({ used: 50, resetsAt: T0 + 4 * DAY })
   expect(reading && 'fable' in reading).toBe(false)
   // The card is raised by the 5 hour limit alone, as it was before; the other limit adds nothing to it.
-  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM")
+  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM" + FABLE_UNREAD)
   expect(transcript.filter(l => NOT_SHOWN.test(l))).toEqual(['Account room: Claude Code handed this session a limit it does not show yet: seven_day_example, 99% used, resets Mon 8 AM.'])
   await ui.unmount()
 })
@@ -1990,4 +1992,417 @@ test('an account hidden on this Mac is recorded exactly as before, and reading t
   expect(w.files[HIDDEN]).toBe(hidden)
   expect(w.files[OWN]).not.toContain('hidden')
   await ui.unmount()
+})
+
+type Reads = { at: number[]; finish: (() => void)[] }
+const usageReport = (fable: number | undefined, resetsAt = T0 + 3 * DAY) =>
+  JSON.stringify({
+    type: 'assistant',
+    usage_report: {
+      rate_limits: {
+        limits: [
+          { kind: 'session', percent: 1, resets_at: iso(T0 + HOUR), scope: null },
+          { kind: 'weekly_all', percent: 2, resets_at: iso(resetsAt), scope: null },
+          ...(fable === undefined ? [] : [{ kind: 'weekly_scoped', percent: fable, resets_at: iso(resetsAt), scope: { model: { display_name: 'Fable' }, surface: null } }]),
+        ],
+      },
+    },
+  })
+const usageReader = (w: World, answer: () => { code: number; stdout: string; stderr?: string }, isHeld = false): Reads => {
+  const reads: Reads = { at: [], finish: [] }
+  w.usageRead = async argv => {
+    const given = (flag: string) => String(argv[argv.indexOf(flag) + 1])
+    const started = `${given('--base')}.started`
+    const now = Number(given('--now'))
+    const last = Number(w.files[started] ?? NaN)
+    if (Math.abs(now - last) < Number(given('--every'))) return ok(JSON.stringify({ outcome: 'not-due', last }))
+    w.files[started] = String(now)
+    reads.at.push(now)
+    if (isHeld) await new Promise<void>(done => reads.finish.push(done))
+    return ok(JSON.stringify({ outcome: 'ran', stderr: '', ...answer() }))
+  }
+  return reads
+}
+const atHome = async (more: Record<string, string> = {}) => ({ files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named(THREE_NAMED), ...more } })
+const fableOf = (w: World, id: string) => (savedIn(w).accounts[id]?.reading as { fable?: unknown } | undefined)?.fable
+
+test('while a session works the Fable week is read at its first step and then at most once in 30 minutes, and never while it is idle (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(27) }))
+  await start($, clock)
+  expect(reads.at).toEqual([])
+  await turnStart($, clock)
+  expect(reads.at).toEqual([T0])
+  await clock.advance(29 * MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toEqual([T0])
+  await clock.advance(MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toEqual([T0, T0 + 30 * MIN])
+  await turnEnd($, clock)
+  await clock.advance(5 * HOUR)
+  expect(reads.at).toHaveLength(2)
+  await turnEnd($, clock)
+  expect(reads.at).toHaveLength(2)
+})
+
+test('the Fable figure is filed under the account it was read for, dated by when the read started, with no other limit of the report (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  usageReader(w, () => ({ code: 0, stdout: usageReport(27) }))
+  await start($, clock)
+  await turnStart($, clock)
+  const home = await accountKey('acct-home', 'org-1')
+  expect(savedIn(w).accounts[home]?.reading).toEqual({ takenAt: T0, fable: { used: 27, resetsAt: T0 + 3 * DAY } } as never)
+})
+
+test('a sign in that changes during a read throws that read away: neither account gets the figure, and the new one is read for itself (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(91) }), true)
+  await start($, clock)
+  await turnStart($, clock)
+  expect(reads.at).toHaveLength(1)
+  w.files[LOGIN] = login('acct-work', 'work@example.com')
+  reads.finish[0]?.()
+  await clock.settle()
+  const home = await accountKey('acct-home', 'org-1')
+  const work = await accountKey('acct-work', 'org-1')
+  expect(fableOf(w, home)).toBeUndefined()
+  expect(fableOf(w, work)).toBeUndefined()
+  await row($, clock, 'tool-result')
+  expect(reads.at).toHaveLength(2)
+  reads.finish[1]?.()
+  await clock.settle()
+  expect(fableOf(w, work)).toEqual({ used: 91, resetsAt: T0 + 3 * DAY })
+  expect(fableOf(w, home)).toBeUndefined()
+})
+
+test('a sign in that changes to another account and back during a read throws that read away too (#4404)', withRaiser, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(91) }), true)
+  await start($, clock)
+  await turnStart($, clock)
+  await raiseLogin($, clock, acct('acct-work', 'work@example.com'))
+  await raiseLogin($, clock, acct('acct-home', 'home@example.com'))
+  reads.finish[0]?.()
+  await clock.settle()
+  expect(fableOf(w, await accountKey('acct-home', 'org-1'))).toBeUndefined()
+  expect(fableOf(w, await accountKey('acct-work', 'org-1'))).toBeUndefined()
+})
+
+test('a read under way holds up no step of the turn, and the 5 hour and week figures are filed meanwhile (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(40) }), true)
+  await start($, clock)
+  await measure($, clock, limits(60, 50))
+  await clock.advance(MIN)
+  await measure($, clock, limits(61, 50))
+  expect(reads.at).toHaveLength(1)
+  expect((await owned(w))?.reading).toMatchObject({ five: { used: 61 }, week: { used: 50 } })
+  expect(fableOf(w, await accountKey('acct-home', 'org-1'))).toBeUndefined()
+  reads.finish[0]?.()
+  await clock.settle()
+  expect((await owned(w))?.reading).toMatchObject({ takenAt: T0, five: { used: 61 }, week: { used: 50 }, fable: { used: 40 } })
+})
+
+test('a read that fails files nothing, is said once in the transcript and never in a toast, and is tried again 30 minutes on (#4404)', withKit, async ($, on) => {
+  const { w, clock, transcript, toasts } = world(on, await atHome())
+  let answer = { code: 124, stdout: '' }
+  const reads = usageReader(w, () => answer)
+  const said = () => transcript.filter(t => t.startsWith('Account room: the Fable week could not be read'))
+  await start($, clock)
+  await turnStart($, clock)
+  await clock.advance(29 * MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toHaveLength(1)
+  await clock.advance(MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toHaveLength(2)
+  expect(said()).toEqual(['Account room: the Fable week could not be read, so its figure is not updated: Claude Code did not answer within 3 minutes. It is read again after 30 minutes.'])
+  expect(toasts).toEqual([])
+  expect(fableOf(w, await accountKey('acct-home', 'org-1'))).toBeUndefined()
+  answer = { code: 0, stdout: usageReport(40) }
+  await clock.advance(30 * MIN)
+  await row($, clock, 'tool-result')
+  expect(fableOf(w, await accountKey('acct-home', 'org-1'))).toMatchObject({ used: 40 })
+  answer = { code: 1, stdout: '' }
+  await clock.advance(30 * MIN)
+  await row($, clock, 'tool-result')
+  expect(said()).toHaveLength(2)
+  expect(fableOf(w, await accountKey('acct-home', 'org-1'))).toMatchObject({ used: 40 })
+})
+
+test('a read that cannot even be started is still not tried again for 30 minutes (#4404)', withKit, async ($, on) => {
+  const { w, clock, runs } = world(on, await atHome())
+  w.usageRead = async () => {
+    throw new Error('spawn python3 ENOENT')
+  }
+  const tries = () => runs.filter(r => r[0] === 'python3').length
+  await start($, clock)
+  await turnStart($, clock)
+  expect(tries()).toBe(1)
+  await clock.advance(20 * MIN)
+  await row($, clock, 'tool-result')
+  expect(tries()).toBe(1)
+  await clock.advance(10 * MIN)
+  await row($, clock, 'tool-result')
+  expect(tries()).toBe(2)
+})
+
+const fableFile = async (end: 'started' | 'json') => `${HOME}/.claude/state/account-room/fable-week-${await accountKey('acct-home', 'org-1')}.${end}`
+const fableRowOf = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).find(t => /^This account: |^This account's Fable week (?!resets first)/.test(t.text))
+
+const fableFailures = (transcript: string[]) => transcript.filter(t => t.startsWith('Account room: the Fable week could not be read'))
+
+test('after a login to another account, that account\'s failed Fable read is said too (#4404)', withRaiser, async ($, on) => {
+  const { w, clock, transcript } = world(on, await atHome())
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  const reads = usageReader(w, () => ({ code: 124, stdout: '' }))
+  await start($, clock)
+  await turnStart($, clock)
+  expect(fableFailures(transcript)).toHaveLength(1)
+  await raiseLogin($, clock, acct('acct-work', 'work@example.com'))
+  await row($, clock, 'tool-result')
+  expect(reads.at).toHaveLength(2)
+  expect(fableFailures(transcript)).toHaveLength(2)
+  await clock.advance(30 * MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toHaveLength(3)
+  expect(fableFailures(transcript)).toHaveLength(2)
+})
+
+test('a failed Fable read is said again once a read in another session has worked since (#4404)', withKit, async ($, on) => {
+  const { w, clock, transcript } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 124, stdout: '' }))
+  await start($, clock)
+  await turnStart($, clock)
+  expect(fableFailures(transcript)).toHaveLength(1)
+  const other = T0 + 30 * MIN
+  await clock.advance(31 * MIN)
+  w.files[await fableFile('started')] = String(other)
+  w.files[await fableFile('json')] = JSON.stringify({ v: 1, startedAt: other, read: { used: 41, resetsAt: T0 + DAY, at: other } })
+  await clock.advance(29 * MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toEqual([T0, T0 + 60 * MIN])
+  expect(fableFailures(transcript)).toHaveLength(2)
+})
+
+const UNREAD_LOGIN = '{"oauthAcc'
+const loginLines = (logs: string[]) => logs.filter(l => l.includes('~/.claude.json could not be read, so '))
+
+test('a login file that cannot be read before a Fable read is logged as the usage report never asked for (#4404)', withKit, async ($, on) => {
+  const { w, clock, logs } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(40) }))
+  await start($, clock)
+  w.files[LOGIN] = UNREAD_LOGIN
+  await turnStart($, clock)
+  expect(reads.at).toEqual([])
+  expect(loginLines(logs)).toEqual(['account-room: ~/.claude.json could not be read, so the usage report was not asked for'])
+})
+
+test('a login file that cannot be read after a Fable read is logged as that report left out (#4404)', withKit, async ($, on) => {
+  const { w, clock, logs } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(40) }), true)
+  await start($, clock)
+  await turnStart($, clock)
+  w.files[LOGIN] = UNREAD_LOGIN
+  reads.finish[0]?.()
+  await clock.settle()
+  expect(loginLines(logs)).toEqual(['account-room: ~/.claude.json could not be read, so what the usage report answered was not used'])
+})
+
+test('a login file that cannot be read when a rate limit reading comes is logged as that reading not recorded (#4404)', withKit, async ($, on) => {
+  const { w, clock, logs } = world(on, await atHome())
+  usageReader(w, () => ({ code: 0, stdout: usageReport(40) }))
+  await start($, clock)
+  await turnStart($, clock)
+  w.files[LOGIN] = UNREAD_LOGIN
+  await measure($, clock, limits(60, 50))
+  expect(loginLines(logs)).toEqual(['account-room: ~/.claude.json could not be read, so a rate limit reading was not recorded'])
+})
+
+test('a session that finds the Fable week read 10 minutes ago by another reads it 30 minutes after that read (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(1) }))
+  await start($, clock)
+  w.files[await fableFile('started')] = String(T0 - 10 * MIN)
+  await turnStart($, clock)
+  await clock.advance(19 * MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toEqual([])
+  await clock.advance(MIN)
+  await row($, clock, 'tool-result')
+  expect(reads.at).toEqual([T0 + 20 * MIN])
+})
+
+test('a Fable week at 90% raises the card with its row amber, and one at 89% raises none (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  let used = 89
+  usageReader(w, () => ({ code: 0, stdout: usageReport(used) }))
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await turnStart($, clock)
+  expect(await shown(ui)).not.toContain('This account is low')
+  used = 90
+  await clock.advance(30 * MIN)
+  await row($, clock, 'tool-result')
+  expect(await shown(ui)).toContain('This account is low.')
+  const drawn = await fableRowOf(ui)
+  expect(drawn?.text).toBe('This account: 90% of Fable week used · as of 8:30 AM')
+  expect(drawn?.props.color).toBe('warning')
+  await ui.unmount()
+})
+
+test('a first read under way counts its seconds on the card, and gives way to the figure (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(40) }), true)
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(96, 50))
+  expect(reads.at).toHaveLength(1)
+  await clock.advance(12_000)
+  expect((await fableRowOf(ui))?.text).toBe("This account's Fable week is being read for the first time… 12s")
+  reads.finish[0]?.()
+  await clock.settle()
+  expect((await fableRowOf(ui))?.text).toBe('This account: 40% of Fable week used · as of 8 AM')
+  await ui.unmount()
+})
+
+test('a read that fails says why on the card, and one that cannot be started says so too (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  usageReader(w, () => ({ code: 124, stdout: '' }))
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(96, 50))
+  expect((await fableRowOf(ui))?.text).toBe("This account's Fable week could not be read at 8 AM: Claude Code did not answer within 3 minutes · tried again from 8:30 AM")
+  w.usageRead = async () => {
+    throw new Error('spawn python3 ENOENT')
+  }
+  await clock.advance(30 * MIN)
+  await row($, clock, 'tool-result')
+  expect((await fableRowOf(ui))?.text).toContain("This account's Fable week could not be read at 8:30 AM: the usage report could not be asked for: ")
+  await ui.unmount()
+})
+
+test('a session raises its own card from the figure another session read, and reads and files nothing (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(1) }))
+  await start($, clock)
+  w.files[await fableFile('started')] = String(T0 - 10 * MIN)
+  w.files[await fableFile('json')] = JSON.stringify({ v: 1, startedAt: T0 - 10 * MIN, read: { used: 93, resetsAt: T0 + DAY, at: T0 - 10 * MIN } })
+  const ui = await mountBand($ as never)
+  await turnStart($, clock)
+  expect((await fableRowOf(ui))?.text).toBe('This account: 93% of Fable week used · as of 7:50 AM')
+  expect(reads.at).toEqual([])
+  expect(fableOf(w, await accountKey('acct-home', 'org-1'))).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a first read another session never finished turns into one that was cut off, with nobody pressing anything (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  usageReader(w, () => ({ code: 0, stdout: usageReport(1) }))
+  await start($, clock)
+  w.files[await fableFile('started')] = String(T0 - 1000)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(96, 50))
+  expect((await fableRowOf(ui))?.text).toBe("This account's Fable week is being read for the first time… 1s")
+  await clock.advance(5 * MIN)
+  expect((await fableRowOf(ui))?.text).toBe("This account's Fable week could not be read at 7:59 AM: the read was cut off before it finished · tried again from 8:29 AM")
+  await ui.unmount()
+})
+
+test('a figure another session is still reading arrives on this card when that read ends (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  usageReader(w, () => ({ code: 0, stdout: usageReport(1) }))
+  await start($, clock)
+  w.files[await fableFile('started')] = String(T0 - 1000)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(96, 50))
+  w.files[await fableFile('json')] = JSON.stringify({ v: 1, startedAt: T0 - 1000, read: { used: 41, resetsAt: T0 + DAY, at: T0 - 1000 } })
+  await clock.advance(2000)
+  expect((await fableRowOf(ui))?.text).toBe('This account: 41% of Fable week used · as of 7:59 AM')
+  await ui.unmount()
+})
+
+test('a failed read keeps the figure read before it, said as old and never as the figure now (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  let isWorking = true
+  usageReader(w, () => (isWorking ? { code: 0, stdout: usageReport(40) } : { code: 1, stdout: '', stderr: 'no network' }))
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await turnStart($, clock)
+  isWorking = false
+  await clock.advance(2 * HOUR)
+  await measure($, clock, limits(96, 50))
+  expect((await fableRowOf(ui))?.text).toBe("This account's Fable week was last read at 8 AM, 40% used then · could not be read at 10 AM: Claude Code exited 1: no network · tried again from 10:30 AM")
+  expect(JSON.parse(w.files[await fableFile('json')] as string)).toMatchObject({ failed: 'Claude Code exited 1: no network', read: { used: 40, at: T0 } })
+  await ui.unmount()
+})
+
+test('a read thrown away because the sign in changed is kept as one that failed, under the account it was read for (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(91) }), true)
+  await start($, clock)
+  await turnStart($, clock)
+  w.files[LOGIN] = login('acct-work', 'work@example.com')
+  reads.finish[0]?.()
+  await clock.settle()
+  expect(JSON.parse(w.files[await fableFile('json')] as string)).toEqual({ v: 1, startedAt: T0, failed: 'this account could not be confirmed as still signed in after it' })
+})
+
+test('every time the Fable row gives reads in the offset in force then, on either side of a clock change (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  await start($, clock)
+  await clock.advance(DAYLIGHT_TIME_ENDS + 5 * MIN - T0)
+  const ui = await mountBand($ as never)
+  const failedAt = DAYLIGHT_TIME_ENDS - 20 * MIN
+  w.files[await fableFile('started')] = String(failedAt)
+  w.files[await fableFile('json')] = JSON.stringify({ v: 1, startedAt: failedAt, read: { used: 93, resetsAt: DAYLIGHT_TIME_ENDS + DAY, at: failedAt - 30 * MIN }, failed: 'no network' })
+  await turnStart($, clock)
+  expect((await fableRowOf(ui))?.text).toBe("This account's Fable week was last read at 1:10 AM, 93% used then · could not be read at 1:40 AM: no network · tried again from 1:10 AM")
+  await ui.unmount()
+})
+
+test('a Fable week read again with the same figure is saved with its new time, though the 5 hour and week were saved a minute before (#4404)', withKit, async ($, on) => {
+  const { w, clock, puts } = world(on, await atHome())
+  usageReader(w, () => ({ code: 0, stdout: usageReport(27) }))
+  await start($, clock)
+  await turnStart($, clock)
+  await clock.advance(29 * MIN)
+  await measure($, clock, limits(40, 50))
+  const writes = readingsPuts(puts)
+  await clock.advance(MIN)
+  await row($, clock, 'tool-result')
+  expect(readingsPuts(puts)).toBe(writes + 1)
+  const saved = savedIn(w).accounts[await accountKey('acct-home', 'org-1')]?.reading as { takenAt: number; fable: { takenAt?: number } }
+  expect(saved.fable.takenAt ?? saved.takenAt).toBe(T0 + 30 * MIN)
+})
+
+const workReadAt = async (takenAt: number, resetsAt: number) =>
+  JSON.stringify({
+    v: 2,
+    mac: 'Dans-MacBook-Pro',
+    accounts: { [await accountKey('acct-work', 'org-1')]: { email: 'work@example.com', org: 'Acme', seenAt: takenAt, reading: { takenAt, five: { used: 12, resetsAt }, week: { used: 30, resetsAt } } } },
+  })
+
+test('the time the offered account was read, and the time an account was last seen, read in the offset in force then, on either side of a clock change (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome({ [OTHER]: await workReadAt(DAYLIGHT_TIME_ENDS - 20 * MIN, DAYLIGHT_TIME_ENDS + DAY) }))
+  await start($, clock)
+  await clock.advance(DAYLIGHT_TIME_ENDS + 5 * MIN - T0)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(96, 50, DAYLIGHT_TIME_ENDS + 2 * HOUR, DAYLIGHT_TIME_ENDS + DAY))
+  expect(await shown(ui)).toContain('12% of 5 hour used · 30% of week used · as of 1:40 AM')
+  w.files[OTHER] = await workReadAt(DAYLIGHT_TIME_ENDS - 9 * DAY, DAYLIGHT_TIME_ENDS - 8 * DAY)
+  await clock.advance(2 * MIN)
+  await measure($, clock, limits(97, 50, DAYLIGHT_TIME_ENDS + 2 * HOUR, DAYLIGHT_TIME_ENDS + DAY))
+  expect(await shown(ui)).toContain('Work was last seen Oct 23, 2 AM and may have room')
+  await ui.unmount()
+})
+
+test('a session with no screen reads no usage report (#4404)', withKit, async ($, on) => {
+  const { w, clock } = world(on, await atHome())
+  const reads = usageReader(w, () => ({ code: 0, stdout: usageReport(27) }))
+  await start($, clock, false)
+  await measure($, clock, limits(40, 50))
+  expect(reads.at).toEqual([])
 })

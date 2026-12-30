@@ -51,8 +51,9 @@ if [ "${1:-}" = "label" ] && [ "${2:-}" = "create" ]; then
   exit 0
 fi
 if [ "${1:-}" = "issue" ] && [ "${2:-}" = "create" ]; then
-  echo "https://github.com/acme/widgets/issues/77"
-  exit 0
+  [ -z "${CREATE_WARNS:-}" ] || printf '%s\n' "$CREATE_WARNS" >&2
+  [ -n "${CREATE_PRINTS_NOTHING:-}" ] || echo "https://github.com/acme/widgets/issues/77"
+  exit "${CREATE_EXITS:-0}"
 fi
 for a in "$@"; do
   if [ "$a" = "-f" ]; then cat "$GH_CREATED"; exit 0; fi
@@ -253,6 +254,42 @@ out="$(run "$(plan_with private '.title = "Quasar onboarding" | .issues[2].body 
 check_eq "#5230 a private repository's plan is not refused, whatever it names" "0 3" "$rc $(issues_filed)"
 check_eq "#5230 its visibility was asked" "1" "$(reads_of '^repo view acme/widgets')"
 check_eq "#5230 and the work repository list was never read" "0" "$(reads_of '^work repository list')"
+
+run_apart() {
+  : >"$GH_CALLS"
+  printf '%s\n' enhancement tracker >"$GH_LABELS"
+  wnf_forget_reads
+  PATH="$WNF_BIN:$TMP/bin:$PATH" bash "$SCRIPT" acme/widgets "$TMP/clean.json" >"$TMP/said-out" 2>"$TMP/said-err"
+  rc=$?
+  said_out="$(cat "$TMP/said-out")"
+  said_err="$(cat "$TMP/said-err")"
+  issue_lines="$(printf '%s\n' "$said_out" | grep '^ISSUE ')"
+}
+address="https://github.com/acme/widgets/issues/77"
+three_addresses="ISSUE $address"$'\n'"ISSUE $address"$'\n'"ISSUE $address"
+guard_says="the work names guard refused this call: the body names a work repository."$'\n'"The project list was left unread: it is not valid JSON."
+
+CREATE_WARNS="$guard_says" CREATE_PRINTS_NOTHING=1 CREATE_EXITS=1 run_apart
+check_eq "#5063 a create the guard refuses exits non-zero" "7" "$rc"
+check "#5063 and the guard's own words are the reason, every line of them" "ISSUE-FAILED title=Phase 1: empty states: $guard_says" "$said_err"
+check_eq "#5063 and no address is reported" "" "$issue_lines"
+
+CREATE_WARNS="$guard_says" CREATE_EXITS=1 run_apart
+check "#5063 a create that failed after printing an address still gives the guard's words as the reason" "ISSUE-FAILED title=Phase 1: empty states: $guard_says" "$said_err"
+check "#5063 and says what else gh printed, since that issue may exist" "gh also printed: $address" "$said_err"
+check_eq "#5063 and does not report it as filed" "" "$issue_lines"
+
+CREATE_PRINTS_NOTHING=1 CREATE_EXITS=4 run_apart
+check "#5063 a create that failed saying nothing is said as that, with its exit code" "ISSUE-FAILED title=Phase 1: empty states: no reason was given (exit 4)" "$said_err"
+
+CREATE_WARNS="a newer gh is available" run_apart
+check_eq "#5063 a create that works while gh warns exits 0, every issue sent" "0 3" "$rc $(issues_filed)"
+check_eq "#5063 and each address is reported alone, with no warning in it" "$three_addresses" "$issue_lines"
+check "#5063 and the warning is still said, under the issue it came with" "ISSUE-NOTE title=Phase 1: empty states: a newer gh is available" "$said_err"
+
+run_apart
+check_eq "#5063 a create that works and warns of nothing reports the same addresses" "0 $three_addresses" "$rc $issue_lines"
+check_not "#5063 and gives no note" "ISSUE-NOTE" "$said_err"
 
 echo
 echo "passed: $pass, failed: $fail"

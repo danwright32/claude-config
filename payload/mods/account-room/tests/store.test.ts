@@ -284,9 +284,39 @@ test('the Fable week is a window like the others: it moves a reading, is read fr
   const after = (r: Reading, now: number) => isWorthWriting(f, withSighting(f, 'm', who, r, now), now)
   expect(after({ takenAt: T + 60_000, fable }, T + 60_000)).toBe(false)
   expect(after({ takenAt: T + 60_000, fable: { ...fable, used: 21 } }, T + 60_000)).toBe(true)
-  // The file's newest reading counts a Fable figure's time: past the quiet stretch it is what is sent.
   const late = T + 11 * 60_000
   expect(isWorthWriting(f, { v: 2, mac: 'm', accounts: { a: { email: who.email, org: who.org, seenAt: T, reading: { ...cur, fable: { ...fable, takenAt: late } } } } }, late)).toBe(true)
+})
+
+test('each limit is judged by its own reading time, so a Fable week read again with the same figure is written though the others were saved a minute ago (#4404)', () => {
+  const MIN = 60_000
+  const fable = { used: 20, resetsAt: W2 + 100 * H }
+  const savedAt = (others: number, fableAt: number) =>
+    file('m', { a: { email: who.email, org: who.org, seenAt: T, reading: { takenAt: others, five: { used: 40, resetsAt: W2 }, week: { used: 30, resetsAt: W2 + 50 * H }, fable: { ...fable, takenAt: fableAt } } } })
+  const readAgain = (f: MacFile, at: number) => isWorthWriting(f, withSighting(f, 'm', who, { takenAt: at, fable }, at), at)
+  expect(readAgain(savedAt(T + 29 * MIN, T), T + 30 * MIN)).toBe(true)
+  expect(readAgain(savedAt(T, T + 20 * MIN), T + 30 * MIN)).toBe(false)
+  const f = savedAt(T + 29 * MIN, T)
+  expect(isWorthWriting(f, withSighting(f, 'm', who, { takenAt: T + 30 * MIN, five: { used: 40, resetsAt: W2 } }, T + 30 * MIN), T + 30 * MIN)).toBe(false)
+})
+
+test('a working hour whose figures stay put is written once per 10 quiet minutes and once per Fable read, never more (#4404)', () => {
+  const MIN = 60_000
+  const fable = { used: 20, resetsAt: W2 + 100 * H }
+  let f: MacFile | undefined
+  const writes: number[] = []
+  const take = (reading: Reading, minute: number) => {
+    const now = T + minute * MIN
+    const next = withSighting(f, 'm', who, reading, now)
+    if (!isWorthWriting(f, next, now)) return
+    f = next
+    writes.push(minute)
+  }
+  for (let minute = 0; minute < 120; minute++) {
+    take({ takenAt: T + minute * MIN, five: { used: 40 + minute / 1000, resetsAt: W2 }, week: { used: 30, resetsAt: W2 + 50 * H } }, minute)
+    if (minute % 30 === 5) take({ takenAt: T + minute * MIN, fable }, minute)
+  }
+  expect(writes.filter(m => m >= 60)).toEqual([65, 66, 77, 88, 95, 99, 110])
 })
 
 test('a readings file that does not parse is refused with why, never read as no readings (L215)', () => {
@@ -314,7 +344,7 @@ test("the repository's readings folder names each Mac's file; anything else in i
   ])
 })
 
-test("this Mac's file is rewritten only when a figure the card shows moved, an account is new or changed, or its newest reading is over 10 minutes old (#750)", () => {
+test("this Mac's file is rewritten only when a figure the card shows moved, an account is new or changed, or a limit read again was last saved over 10 minutes ago (#750)", () => {
   const MIN = 60_000
   const who = { id: 'a', email: 'a@x.com', org: 'Acme' }
   const r = (five: number, at: number, fiveReset = T + 3 * H) => ({ takenAt: at, five: { used: five, resetsAt: fiveReset }, week: { used: 30, resetsAt: T + 50 * H } })
