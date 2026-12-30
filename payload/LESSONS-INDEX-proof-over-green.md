@@ -176,6 +176,7 @@ which is NOT loaded into the session.
 - L621. A behavior each call site must OPT INTO cannot be enforced by a scan, so own it in a shared component that makes omission impossible.
 - L614. Derive a freshness window from the worst-case gap between the producing and consuming schedules, and test it at the consumer's scheduled instant.
 - L416. A provenance record naming the COMMIT describes what was committed, never what was compiled, so a build from a dirty checkout records a truthful lie.
+- L1049. Before a script installs or deploys from a local checkout, fetch and refuse if it is behind the main branch, or old code ships as a success.
 - L417. Turning on a platform security control imposes requirements on parts of the build you never touched, and refuses only when the artifact RUNS.
 - L418. A count over a STORED field is a claim about the store, not about what anybody sees, so measure through the predicate the surface itself uses.
 - L442. A control has two testable surfaces, the VALUE it computes and the INPUT PATH a person drives, so drive every control as a person does before shipping.

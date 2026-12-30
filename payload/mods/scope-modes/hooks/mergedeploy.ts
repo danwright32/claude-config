@@ -4,7 +4,7 @@ import { plainHelperLine } from './mod-kit/helperline.ts'
 import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall } from './overnight.ts'
 import { FILE_COMMIT } from './nightbans.ts'
-import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
+import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
 // Sleep mode phase 7 (#843): what may merge and deploy overnight, per repository.
 //
@@ -273,13 +273,17 @@ const unreadDefault = (where: Where) => (where.defaultBranch !== null && typeof 
 
 // A push reaching the default branch: a refspec whose destination is it, every branch at once, or
 // no refspec at all from the default branch itself (push.default sends the current branch).
-const pushToDefault = (args: string[], where: Where): string | undefined => {
+const PUSHES_WHAT_BOTH_HOLD: ReadonlySet<string> = new Set(['send-pack', 'http-push'])
+const EVERY_BRANCH = 'push every branch, the default one included'
+const pushToDefault = (args: string[], where: Where, sub = 'push'): string | undefined => {
   const defaults = defaultsOf(where)
   const isDefault = (b: string | null) => b !== null && defaults.includes(b)
   // A default branch that could not be read makes every branch a push names possibly the default.
   const unread = unreadDefault(where)
   const unsure = (b: string) => (unread === undefined ? undefined : `push ${b} from a checkout whose default branch could not be read (${unread})`)
-  if (args.some(a => a === '--all' || a === '--mirror' || a === '--branches')) return 'push every branch, the default one included'
+  if (args.some(a => a === '--all' || a === '--mirror' || a === '--branches')) return EVERY_BRANCH
+  if (sub === 'send-pack' && args.some(a => a.length > 4 && '--stdin'.startsWith(a)))
+    return 'push the refs git send-pack reads from its standard input, the default branch maybe among them'
   // Flags taking a value, so the value is not read as the remote or a refspec.
   const valued = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec'])
   const ops: string[] = []
@@ -289,6 +293,7 @@ const pushToDefault = (args: string[], where: Where): string | undefined => {
     else if (!isFlag(a)) ops.push(a)
   }
   const refspecs = ops.slice(1)
+  if (!refspecs.length && PUSHES_WHAT_BOTH_HOLD.has(sub)) return EVERY_BRANCH
   if (!refspecs.length) {
     if (where.currentBranch === null) return 'push from a branch that could not be read'
     return isDefault(where.currentBranch) ? `push ${where.currentBranch} straight to GitHub` : unsure(where.currentBranch)
@@ -341,8 +346,8 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
     const rewrite = word ? { rewrite: `If it merges nothing, write the command out where \`${word}\` stands: written that way it can be read, and you may send it again.` } : {}
     out.push({ kind: 'merge', what, repo: helperRepo(c, c.mergeHelper), ...rewrite })
   }
-  if (c.git?.sub === 'push') {
-    const p = pushToDefault(c.git.args, where)
+  if (c.git?.sub !== undefined && GIT_PUSHES.has(c.git.sub)) {
+    const p = pushToDefault(c.git.args, where, c.git.sub)
     if (p) out.push({ kind: 'push-default', what: p })
   }
   if (cmd === 'gh') {
@@ -537,7 +542,7 @@ export const dirsOf = (commands: Cmd[], cwd: string, home: string, raw: string):
 
 /** What a call needs read before it can be judged: whether it pushes or calls gh, or runs a package script. */
 export const needsOf = (commands: Cmd[]) => ({
-  branch: commands.some(c => c.git?.sub === 'push' || name(c.words[0]) === 'gh'),
+  branch: commands.some(c => (c.git?.sub !== undefined && GIT_PUSHES.has(c.git.sub)) || name(c.words[0]) === 'gh'),
   scripts: commands.some(c => runnerScript(c.words) !== undefined),
 })
 

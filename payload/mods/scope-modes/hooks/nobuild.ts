@@ -1,6 +1,8 @@
 import type { ModKitCommand, ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { graphqlCall, graphqlWords, operations } from './mod-kit/apimerge.ts'
 import { clientRefusal, sqlRefusal } from './sql.ts'
+import { runsCommand } from './commandtools.ts'
+import { GIT_PUSHES } from './gitplace.ts'
 
 // No build (#616): what Claude may and may not do while it is on, as the spec agreed with Dan.
 // Allowed: reading, research, tests and checks, read only queries, scratchpad notes, and all GitHub
@@ -81,7 +83,7 @@ const name = (w: string | undefined) => (w ?? '').split('/').pop() ?? ''
 const SINKS = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'])
 const harmless = (target: string) => SINKS.has(target) || /^&?\d*-?$/.test(target) || inNotes(target)
 
-const GIT_WRITES = new Set(['add', 'am', 'apply', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'filter-branch', 'init', 'merge', 'mv', 'notes', 'pull', 'push', 'rebase', 'replace', 'reset', 'restore', 'revert', 'rm', 'switch', 'update-ref'])
+const GIT_WRITES = new Set(['add', 'am', 'apply', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'filter-branch', 'init', 'merge', 'mv', 'notes', 'pull', 'rebase', 'replace', 'reset', 'restore', 'revert', 'rm', 'switch', 'update-ref', ...GIT_PUSHES])
 const BRANCH_WRITE_FLAGS = new Set(['-d', '-D', '-m', '-M', '-c', '-C', '-f', '-u', '--delete', '--move', '--copy', '--force', '--set-upstream-to', '--unset-upstream', '--edit-description'])
 const BRANCH_LIST_FLAGS = new Set(['-l', '--list', '--merged', '--no-merged', '--contains', '--no-contains', '--points-at', '--format', '--sort'])
 
@@ -350,7 +352,7 @@ export const noBuildRefusal = (call: { tool: string; input: Record<string, unkno
   if (tool === 'EnterWorktree') return { what: 'enter a new worktree' }
   const db = dbToolRefusal(tool, input)
   if (db) return db === 'reads' ? undefined : db
-  if (tool !== 'Bash') return undefined
+  if (!runsCommand(tool, input)) return undefined
   for (const c of call.commands) {
     const why = commandRefusal(c)
     if (why) return why
