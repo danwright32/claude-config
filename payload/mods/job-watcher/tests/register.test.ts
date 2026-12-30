@@ -1730,6 +1730,11 @@ const LEFT_UNREAD: Record<string, { job?: Partial<Job>; log: Partial<LeftLog>; o
     log: { writers: [9220] },
     over: { pgid: 9100, inSessionGroup: true },
   },
+  "its session's group is shared, its output is not there and something in the group writes its log": {
+    job: { pgid: 9100, members: LEFT_TOGETHER, missing: true },
+    log: { writers: [9220] },
+    over: { pgid: 9100, inSessionGroup: true },
+  },
   "its session's group is shared and still runs, and its log is not there": {
     job: { pgid: 9100, members: LEFT_TOGETHER, writers: [] },
     log: { missing: true },

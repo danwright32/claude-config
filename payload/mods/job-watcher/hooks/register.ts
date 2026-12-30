@@ -577,18 +577,18 @@ const stoppableOf = (group: number, members: Member[]): NonNullable<JobWatch['st
 const OWN_UNREAD = 'could not read which running processes belong to which job'
 const CLAUDE_ALONGSIDE = 'a Claude Code process is still running alongside, so the session may not have ended'
 type OwnProcesses = { pids: number[] } | { unjudged: string | undefined }
-const logWriters = async ($: EngineInterface, logs: readonly string[] | undefined): Promise<number[] | 'unknown'> => {
+const writersOfAll = async ($: EngineInterface, paths: readonly string[]): Promise<number[] | 'unknown'> => {
   const pids: number[] = []
-  for (const log of logs ?? []) {
-    const writers = await writersOf($, log)
+  for (const path of paths) {
+    const writers = await writersOf($, path)
     if (writers !== 'unknown') pids.push(...writers)
-    else if (!(await isGone($, log))) return 'unknown'
+    else if (!(await isGone($, path))) return 'unknown'
   }
   return pids
 }
 const ownProcesses = async ($: EngineInterface, job: Pick<Job, 'outputPath' | 'logs'>, group: number): Promise<OwnProcesses> => {
-  const writers = await writersOf($, job.outputPath)
-  const logging = await logWriters($, job.logs)
+  const writers = await writersOfAll($, [job.outputPath])
+  const logging = await writersOfAll($, job.logs ?? [])
   const members = await groupMembers($, group)
   if (writers === 'unknown' || logging === 'unknown' || members === 'unknown') return { unjudged: OWN_UNREAD }
   if (members === 'none') return { pids: [] }
