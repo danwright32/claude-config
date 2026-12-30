@@ -14213,8 +14213,8 @@ kept on each of its questions in the store (`askedInBatch`: when, in which sessi
 `typed` where he typed), on the rows shown and on the rows still waiting. Once he answers a batch, a
 row whose answer could not be kept and the rows left waiting in a batch he ticks himself get the same
 record, and his standing answer is written only where none was added since it was read. A question that holds it
-is asked in every later session. The record is written once the dialog's result is read, so a
-dialog whose hook was cut before that leaves none, and only the session's own state covers it. Each
+is asked in every later session. The record is written after the answers of the dialog are, so a
+dialog whose hook was cut before that leaves none (#6010), and only the state of the session covers it. Each
 question left to him this way writes an `owed-standing-none` line with its reason to the guard's
 events file, but for the rows of a batch he ticks himself, which are never judged and write none.
 The weekly review counts these answers on a line of their own, "Questions after a sleep, on whether to
