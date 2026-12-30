@@ -368,7 +368,7 @@ def call(uid, command, cwd, at, out, err=False, tool="Bash"):
 
 lines = [{"type": "user", "sessionId": sid, "message": {"role": "user", "content": "push the migrations"}}]
 if "cmd" in opts:
-    lines += call("toolu_dry1", opts["cmd"], opts["cwd"], opts.get("at", "0"), opts.get("out", ""), opts.get("err") == "1")
+    lines += call("toolu_dry1", opts["cmd"], opts["cwd"], opts.get("at", "0"), opts.get("out", ""), opts.get("err") == "1", tool=opts.get("tool", "Bash"))
 if "then" in opts:
     lines += call("toolu_then1", opts["then"], opts["cwd"], opts.get("thenat", "1"), "done", tool=opts.get("thentool", "Bash"))
 with open(path, opts.get("mode", "w")) as f:
@@ -510,6 +510,8 @@ talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="tail -f
 sends "a command sent through the Monitor tool that repairs nothing does not (the control)" "$PASSES" "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration repair --status reverted 003" thentool=Read
 sends "a tool that carries no shell command is not read as one" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" tool=Monitor
+sends "a dry run sent through the Monitor tool is no dry run" 'refuse|False|True|*|*no dry run*' "$T"
 got="$(python3 -I -B - "$DIR/lib/db-apply-approval.py" "$DIR/../mods/scope-modes/hooks/commandtools.ts" "$LIB" "$DIR/../mods/scope-modes/hooks/nightdatabase.ts" <<'PY'
 import importlib.util, os, re, sys
 sys.dont_write_bytecode = True
@@ -649,8 +651,10 @@ DATABASE_LIST="$ONE" run "a push the guard counts behind a word the reader does 
 DATABASE_LIST="$ONE" run "one the guard counts behind a launcher is refused the same way" 'refuse|False|False|run a database command|*found no*' "pnpm supabase db push --local"
 DATABASE_LIST="$TWO" run "two changes the guard counts, of which the reader finds one, are refused" 'refuse|False|False|run a database command|*counts 2 database changes*found only 1*' "supabase db push --local"
 DATABASE_LIST="$UP_TOO" run "two changes the guard counts, both of which the reader judges, go ahead" "$PASSES" "supabase db push --local && supabase migration up --local"
-DATABASE_LIST="$ONE" run "a push with a quoted word, which the reader reads twice, is found once and goes ahead" "$PASSES" 'supabase "db" push --local'
-DATABASE_LIST="$TWO" run "and its two readings are never counted as two changes" 'refuse|False|False|run a database command|*found only 1*' 'supabase "db" push --local'
+DATABASE_LIST="$ONE" run "a push with a word cut by a quote, which the reader reads twice, is found once and goes ahead" "$PASSES" 'supabase db pu"sh" --local'
+DATABASE_LIST="$TWO" run "and its two readings are never counted as two changes" 'refuse|False|False|run a database command|*found only 1*' 'supabase db pu"sh" --local'
+DATABASE_LIST="$ONE" run "a push beside a word cut by a quote, which both readings find, goes ahead" "$PASSES" 'echo x"y" && supabase db push --local'
+DATABASE_LIST="$TWO" run "and the one push both readings find is never two changes" 'refuse|False|False|run a database command|*found only 1*' 'echo x"y" && supabase db push --local'
 DATABASE_LIST='[]' run "an empty list counts nothing" "$PASSES" "ls -la"
 run "a migration up through npx, which goes to the database on this Mac, goes ahead" "$PASSES" "npx supabase migration up"
 run "and one through npx with a flag of its own" "$PASSES" "npx -y supabase migration up"
