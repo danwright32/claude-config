@@ -51,13 +51,14 @@
 #   - one declared watchesOnly whose own lines answer a refusal (a deny, a decision) or answer the
 #     call themselves (a result): such a hook is a guard or an own tool hook, and says so;
 #   - a tool.run or tool.judge hook, which also decides whether a call runs and has no shared catch
-#     that refuses there written for it yet. A tool.run hook that only watches ends in watchesOnly
-#     and passes, held to the same reading of its own lines as any other watcher (#6015);
+#     that refuses there written for it yet. A tool.run hook passes with watchesOnly in one shape
+#     alone (#6015): its handler, written in place, answers next(e) itself on its only path, and
+#     before that at most hands e.tool_use_id to functions of the mod's own. Any other fails;
 #   - a registration whose event is not a plain string, or that cannot be read to its end: what
 #     cannot be read is never passed over.
 #
-# What it cannot see, said here so the check's name is not read as wider than it is (L400): a hook
-# declared watchesOnly that refuses through a function it calls rather than in its own lines; a
+# What it cannot see, said here so the check's name is not read as wider than it is (L400): a
+# tool.call or tool.check hook declared watchesOnly that refuses through a function it calls; a
 # hook registered through something other than an `on(` call; and whether the words a mod hands a
 # shared catch as its own are true. tests/test-mod-guard-catch.sh covers the second where Claude
 # Code is installed, by holding this tool's count of each mod's tool hooks to the one

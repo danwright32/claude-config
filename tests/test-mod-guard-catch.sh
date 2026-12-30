@@ -86,6 +86,10 @@ export const register = (on, reg) => {
     // a comment between the registration and its catch
     .catch(watchesOnly)
   on('tool.run', async ($, e, next) => next(e)).catch(watchesOnly)
+  on('tool.run' as 'tool.call', async ($, e, next) => {
+    noted(e.tool_use_id)
+    return next(e)
+  }).catch(watchesOnly)
   on('session.start', async ($, e, next) => next(e))
 }
 TS
@@ -98,7 +102,7 @@ printf "on('tool.call', async (\$, e, next) => next(e))\n" > "$OK/clean/tests/st
 printf "on('tool.call', async (\$, e, next) => next(e))\n" > "$OK/clean/hooks/register.test.ts"
 run "$OK"
 [ "$code" -eq 0 ] && check "tool hooks ending in the four shared catches pass" ok || check "tool hooks ending in the four shared catches pass" "exit $code: $out"
-has "3 mods checked in $OK, 6 tool.call and tool.check hooks read, 0 not ending in a shared catch. Hooks per mod: clean=6" \
+has "3 mods checked in $OK, 7 tool.call and tool.check hooks read, 0 not ending in a shared catch. Hooks per mod: clean=7" \
   && check "and the mods, the hooks read and the hooks per mod are counted" ok || check "and the mods, the hooks read and the hooks per mod are counted" "$out"
 
 # 2. Each way a tool hook is without the shared catch fails, named with its mod, file and line.
@@ -190,6 +194,24 @@ export const register = on => {
   on('tool.judge', async ($, e, next) => next(e)).catch(watchesOnly)
 }
 TS
+mkmod "$BAD" run-unread <<'TS'
+import { watchesOnly } from './mod-kit/hold.ts'
+export const register = on => {
+  on('tool.run', async ($, e, next) => judged(e) ?? next(e)).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => (bad(e) ? { ['deny']: 'no' } : next(e))).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => ({ ...(await next(e)), isEnd: true })).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => next({ ...e, x: 1 })).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { if (bad(e)) return; return next(e) }).catch(watchesOnly)
+  on('tool.run', judged).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { if (e.tool_use_id) return next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { e.input.x = 1; return next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { changed(e); return next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { next(e.tool_use_id); return next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, next, e) => next(e)).catch(watchesOnly)
+  on('tool.run', { tool: 'Bash' }, async ($, e, next) => next(e)).catch(watchesOnly)
+}
+TS
 mkmod "$BAD" named-event <<'TS'
 const EVENT = 'tool.call'
 export const register = on => { on(EVENT, async ($, e, next) => next(e)) }
@@ -230,14 +252,32 @@ fails_with no-copy "and no such file is beside it" "a mod with no copy of hold.t
 fails_with stale-copy "is not mod-kit's hooks/hold.ts byte for byte" "a mod whose hold.ts is not mod-kit's fails"
 named judges | grep -F "register.ts:3:" | grep -qF "a tool.judge hook decides whether a call runs" && check "a tool.judge hook fails, since no shared catch is written for it" ok || check "a tool.judge hook fails, since no shared catch is written for it" "$(named judges)"
 named judges | grep -F "register.ts:4:" | grep -qF "a tool.run hook decides whether a call runs" && check "and a tool.run hook" ok || check "and a tool.run hook" "$(named judges)"
-named run-refuses | grep -F "register.ts:3:" | grep -qF "is declared watchesOnly and its own lines answer a refusal" && check "a tool.run hook declared a watcher that denies fails" ok || check "a tool.run hook declared a watcher that denies fails" "$(named run-refuses)"
+RUN_UNREAD="is declared watchesOnly and is not read as one that only watches"
+while IFS='|' read -r line what; do
+  named run-unread | grep -F "register.ts:$line:" | grep -qF "$RUN_UNREAD" && check "a tool.run hook $what fails, though it ends in watchesOnly" ok || check "a tool.run hook $what fails, though it ends in watchesOnly" "$(named run-unread)"
+done <<'CASES'
+3|that refuses through a helper
+4|that denies under a computed key
+5|that answers isEnd
+6|that hands on a changed event
+7|with a second return
+8|whose handler is given by name
+9|that answers on one path only
+10|that writes to the event
+11|that hands the whole event to a helper
+12|that runs the call twice
+13|that answers nothing
+14|whose parameters are in another order
+15|with a matcher
+CASES
+named run-refuses | grep -F "register.ts:3:" | grep -qF "$RUN_UNREAD" && check "a tool.run hook declared a watcher that denies fails" ok || check "a tool.run hook declared a watcher that denies fails" "$(named run-refuses)"
 named run-refuses | grep -F "register.ts:4:" | grep -qF "a tool.run hook decides whether a call runs" && check "a tool.run hook ending in any other catch fails" ok || check "a tool.run hook ending in any other catch fails" "$(named run-refuses)"
 named run-refuses | grep -F "register.ts:5:" | grep -qF "a tool.judge hook decides whether a call runs" && check "a tool.judge hook declared a watcher still fails" ok || check "a tool.judge hook declared a watcher still fails" "$(named run-refuses)"
 fails_with named-event "its event is not a plain string, so whether it is a tool hook cannot be read" "a registration whose event is not a plain string fails, never passed unread"
 fails_with member "the tool.call hook has no catch" "a hook registered through a member call is read as a hook"
 fails_with unclosed "could not be read to its end" "a registration that never closes fails, never passed unread"
 fails_with second-file "/hooks/more.tsx:3: the tool.check hook has no catch" "a hook in another file of the mod is found, named with that file and line"
-has "23 mods checked in $BAD, 25 tool.call and tool.check hooks read, 25 not ending in a shared catch" \
+has "24 mods checked in $BAD, 38 tool.call and tool.check hooks read, 38 not ending in a shared catch" \
   && check "and the count says how many hooks do not end in a shared catch" ok || check "and the count says how many hooks do not end in a shared catch" "$(printf '%s\n' "$out" | tail -n 1)"
 named mod-kit | grep -q . && check "the mod-kit fixture, which registers no tool hook, is not named" "$(named mod-kit)" || check "the mod-kit fixture, which registers no tool hook, is not named" ok
 
