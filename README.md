@@ -3328,6 +3328,20 @@ disagree about it. The same answer says when a push sent no commits at all (one 
 remote branches), and the advisory review skips those too rather than reviewing whatever the head
 last pushed.
 
+### Reading git where a checkout's settings cannot answer (#6067)
+
+A push gate that runs git in the checkout gets answers the checkout's config, attributes, environment,
+replace refs and short names can change. `hooks/lib/push-git.sh` is the reader that takes only the
+objects from the checkout, and the commits it is told. No gate calls it yet; the gates move onto it in
+later changes. `pg_open <folder>` sets `PG_DIR` to an empty git folder that borrows the repository's
+objects, `pg_diff`, `pg_names`, `pg_merge`, `pg_attributes`, `pg_commit` and `pg_ask` ask in it, and
+`pg_close "$PG_DIR"` removes it. The shell that opens a reading must live until it closes it. Commits
+are given as full ids, and `pg_commit` turns `HEAD` or a full `refs/...` name into one. Exit 1 is git's
+own no (the merge conflicts, the reference is not there, the commit is no ancestor). Exit 3
+(`PG_UNREAD`) means it could not be read, never that nothing changed, so a caller checks the exit code
+before the text: a comparison that failed partway has already printed some of it. The folder of a
+reader that was killed is removed by the next reading.
+
 ### The lessons advisory on every push
 
 `lessons-advisory.sh` runs before every `git push` in every project and never blocks one. It scans
