@@ -924,6 +924,7 @@ pc_record() {   # $1 = outcome  $2 = detail  $3 = judged (when a judge was calle
   [ -n "${PC_PASSED:-}" ] && detail="range started after ${PC_PASSED:0:9}, passed on an earlier push of this branch${detail:+; $detail}"
   [ -n "${PC_STACKED:-}" ] && detail="range started at the head of $PC_STACKED${detail:+; $detail}"
   [ -n "${PC_NOTE_OFF:-}" ] && detail="no note on the commit subjects ($PC_NOTE_OFF)${detail:+; $detail}"
+  [ -n "${PC_ORDER_OFF:-}" ] && detail="tests shown in path order ($PC_ORDER_OFF)${detail:+; $detail}"
   if [ -n "$why" ] && [ -n "$detail" ]; then
     room=$(( 398 - ${#detail} )); [ "$room" -ge 100 ] || room=100
     detail="$(printf '%s' "$why" | tr '\t\n\r' '   ' | cut -c "1-$room"); $detail"

@@ -10879,8 +10879,8 @@ what one reading holds beside the tests (three quarters of a reading, 45,000 byt
 are large too, and more when they are small), a file whole in one part where it fits. Each part
 is judged as a push of its own, in its own process, 16 at once in waves
 (`REQUIRE_TESTS_PARTS_AT_ONCE` can lower that, never raise it): its first reading holds that part
-beside the first of the tests, and its further readings hold it beside the rest of them, up to the
-same 40 for each part, the parts of one wave sharing the 16 at once. The
+beside the first of the tests (which come first is below, #5817), and its further readings hold it
+beside the rest of them, up to the same 40 for each part, the parts of one wave sharing the 16 at once. The
 judge of a part is told which part it holds and to judge only the changes shown in it. The push
 passes only when every part passed, and that pass is written to the record of passed pushes like
 any other, with `code read in N parts` in the ledger. A part the judge calls untested refuses the
@@ -10923,6 +10923,31 @@ parts of 30,000 bytes, on 86,184 bytes of code and 69,206 of tests: 4 parts, 12 
 seconds both times it was run, against 13 and 15 seconds for the three readings the gate made
 before; it sent 586 KB where it sent 172 KB and cost $0.45 and $0.69 where it cost $0.14 and
 $0.20.
+
+When the tests do not all fit one reading, each part of the code is first shown the changed tests
+that name it, then the rest in path order (#5817); code read whole counts as one part.
+`hooks/lib/tests-in-order.py` decides, from the diffs the gate already holds. A test names a part
+when its diff, its own path included, holds as a whole word the name of a file changed in the part,
+with its ending or without, or the name of a function the part changes. In a part that continues a
+file, a change ahead of the first function belongs to the last one the repeated lines at its top
+show. A file name that is one plain word (`run`, `index`, `commands`) counts only with its ending,
+or where the test file itself is named after it (`run.test.js` for `run.js`, or for a file named
+`run` with no ending). A function name that is one plain word (`main`) never counts. Two diffs of one test file, committed and not yet committed, move
+together in their own order. Tests pushed earlier on the branch are put in order
+the same way, each run of tests under a heading that says which push carried it. The order never
+decides a verdict: every test change is still read beside a part before that part is refused as
+untested, and where the ordering fails or hands back less than it was given, the tests are read in
+path order, which the gate's record and a refusal both say, with why. Tests that fit one reading are
+sent as before, and nothing is started to order them. Measured on 2026-12-30 on 75 pushes this
+Mac's record held from 2026-12-07 to 2026-12-29, each rebuilt as a push of its whole branch and run
+through both gates with a stand in judge: 194 parts had their tests cut, and 170 of those held a
+change whose test is known without asking the order (from the commit that made it, or from a suite
+named after the file). For 135 of the 170 the first reading lacked such a test in path order, and
+for 118 in the new order, so about one second reading in eight goes away and most stay: in 162
+parts the tests that name the part are themselves more than the first reading has room for, 4.8
+times as much at the median. On the largest of those pushes (470,402 bytes of tests in 24 files)
+the ordering took 25 to 31 ms a part, 22 of them Python starting (medians of seven runs). 25 of the
+194 parts continue a file; reading the functions in those moved no first reading in these pushes.
 
 A Python file whose only change REMOVES comment lines or blank lines needs no test, and since
 #5703 the gate takes it out of the push before anything is judged, whether or not the push carries
@@ -11078,7 +11103,8 @@ all seven 747 at load averages of 30 to 97, and 90 and 466 at load averages of 1
 the Mac's load more than the gate: the seven make about 170 gate runs between them, and one run of a
 small tested push took 1.62 seconds on main's gate and 1.65 on this one (means of six runs each,
 measured 2026-12-24 at a load average near 30). The cases of #5703 itself are in
-`test-require-tests-before-push-code.sh`. The helpers that check a reading was not shown
+`test-require-tests-before-push-code.sh`, and those of the order the tests are shown in (#5817) in
+`test-require-tests-push-order.sh`, on the same harness. The helpers that check a reading was not shown
 something (`unshown` in the harness, `in_no_call` in the merged suite) search every reading's log:
 parts are read at once, so the first log is whichever part wrote first. The split left the first
 suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
@@ -11302,7 +11328,9 @@ The test judge counts the tests a branch pushed earlier, not only those in the p
 2026-11-03 a work branch pushed its failing database tests first and its migration and code in two
 later pushes, and the gate refused both as untested. Now every test file the branch changed since
 it left the default branch (their merge base), and this push does not carry, is listed to the judge
-under its own heading with its diff after the push's own tests, and counts as a test for the push.
+under its own heading and counts as a test for the push. Its diff comes after the push's own tests
+when they all fit one reading; when they do not, the tests that name the code come first, whichever
+push carried them (#5817).
 The changes judged are still only the push's, so the judge still has to find a test that would fail
 if each were reverted. The zero test refusal, made without a model, now needs no test in the push
 and none earlier on the branch. When the merge base cannot be worked out (no default branch known,
@@ -11366,12 +11394,13 @@ test at all, refused with no judge asked), `pass` and `block` (the judge's verdi
 change beside a change called untested, could not read every part of the code, whether for the
 cap on parts, its own split failing or a part's reading failing or timing out, or could not have
 a comment push with no test read). In front of the gate's own detail the line says what the gate
-read less of: `no note on the commit subjects (why)` when the judge read the subjects with no
+read less of: `tests shown in path order (why)` when the ordering of the tests failed (#5817), then
+`no note on the commit subjects (why)` when the judge read the subjects with no
 note (#3901), then `range started at the head of <base>` for a stacked range (#3444), then
 `range started after <commit>, passed on an earlier push of this branch` (#4555). The detail is
-cut at 400 characters, and these go in front so the cut takes from the gate's own detail first,
-the no note words first of all: behind them a stacked start with a very long branch name loses
-its end before they do. They say where the range started, never that it was judged, since an
+cut at 400 characters, and these go in front so the cut takes from the gate's own detail first:
+behind the first two a stacked start with a very long branch name loses
+its end before they do. The last two say where the range started, never that it was judged, since an
 override, a fail open or an empty push records the same words and judged nothing, and
 `pc_base_judged` reads the outcome and the tree columns, never this text. One kind of line is
 written the other way round since #5703: a refusal for running out of time keeps its why first,
