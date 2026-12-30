@@ -425,6 +425,17 @@ same "a moved file's two names as a pair" "R100|bad.sh|moved.sh|" "$(pg_ask "$PG
 case "$(pg_diff "$PG_DIR" "$HEADC" "$MOVED")" in *'rename to moved.sh'*) ok ;; *) bad "a comparison shows a moved file as a rename unless it is told otherwise" ;; esac
 pg_close "$PG_DIR"
 
+NULS="$TMPROOT/nuls"
+cp -R "$T" "$NULS"
+printf 'echo HIDDENLINE\n\0\n' > "$NULS/nul.sh"
+git -C "$NULS" add nul.sh
+git -C "$NULS" commit -qm "a file holding a null byte"
+NULC="$(git -C "$NULS" rev-parse HEAD)"
+pg_open "$NULS"
+case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" | tr -d '\0')" in *'+echo HIDDENLINE'*) ok ;; *) bad "the lines a file adds are shown though it holds a null byte" ;; esac
+case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" --no-text | tr -d '\0')" in *HIDDENLINE*) bad "a caller that asks for no text of a binary file is given none" ;; *'Binary files'*) ok ;; *) bad "a caller that asks for no text of a binary file is told it differs" ;; esac
+pg_close "$PG_DIR"
+
 RULES="$TMPROOT/committed-rules"
 cp -R "$T" "$RULES"
 printf '*.sh -diff merge=union\n' > "$RULES/.gitattributes"
