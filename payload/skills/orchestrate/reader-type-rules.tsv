@@ -38,6 +38,7 @@ drop	Slack: drafts only, never send	Afterwards say plainly that it is a draft	Th
 leave	Progress & Feedback (UI)	Rules only screen work needs, as for the builder type (Dan, 2026-11-25, "Cut the UI sections first"). The head tells a reader reviewing anything a person sees on a screen to read this section of the global rules file first.
 leave	Building UI	The same decision. The head names this section beside the one above.
 carry	Build-Time Reliability Rules	The rules a reviewer judges code by.
+drop	Build-Time Reliability Rules	A message code posts only to our own Slack is worded without asking Dan	It says who chooses a message's wording and how a session reports it to Dan. A reader words no message, and the alert rule above it sends a review of one to the slack-alerts skill, which holds this rule.
 leave	Code Editing Rules	It governs editing a file, and a reader edits none.
 carry	Shell Commands	Governs every command a reader runs, reading narrowly among them.
 leave	Local tooling gotchas	The push hook, the editor on Dan's screen and writing a forbidden character in code all govern pushing or writing code, and a reader does neither.

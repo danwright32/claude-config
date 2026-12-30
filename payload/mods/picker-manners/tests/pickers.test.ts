@@ -203,6 +203,19 @@ describe('needsFault', () => {
     const reached = ASKED.filter(passes).reduce((n, a) => n + (a.times ?? 1), 0)
     expect(reached).toBe(30)
   })
+  test('the kinds a session is shown say that the wording of a message code posts only to our own Slack is not one of them (#5957)', () => {
+    for (const kind of ['design', 'message-to-people'] as const) expect(NEEDS[kind]).toContain('other than the wording of a message code posts only to our own Slack')
+    expect(needsFault(put('Which day should it launch?'), {})).toContain('other than the wording of a message code posts only to our own Slack')
+  })
+  test('no guard refuses a question about the wording of a Slack message: the rule is for the session to keep, and a question that is his is never turned away (#5957)', () => {
+    const asked = (question: string, reason: string, labels: readonly string[]) => [{ question: `${question}\n\nNeeds you: ${reason}`, header: 'Wording', multiSelect: false, options: labels.map(label => ({ label })) }]
+    const plain = ['Approve all as drawn', 'Change some']
+    for (const needs of ['design', 'message-to-people']) {
+      expect(needsFault(asked('These post when the nightly import stops. Are all 4 right as drawn?', 'you settle the wording people read in Slack', plain), { needs })).toBeUndefined()
+      expect(needsFault(asked('Is the wording of this Slack alert right?', 'Slack wording is yours to approve.', plain), { needs })).toBeUndefined()
+    }
+    expect(needsFault(asked('These post when the nightly import stops. Are all 4 right as drawn?', 'you settle the wording people read in Slack', plain), { source: 'design-rounds-slack' })).toBeUndefined()
+  })
   const pick = (question: string, options: readonly (readonly [string, string])[]) => [{ question: `${question}\n\nNeeds you: this one is yours to settle.`, header: 'Pick', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) }]
   test('none of the questions he was asked the morning of December 25 reaches him with no reason, or with the reason and the answer a session would give for it (#5715)', () => {
     expect(WAKING.length).toBe(10)
