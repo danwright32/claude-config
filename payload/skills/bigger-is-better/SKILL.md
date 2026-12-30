@@ -131,7 +131,9 @@ Each version states, in this order:
 - **The files it deletes**: the path of every file the version deletes, each written from the root
   of the repository. They are a list of their own, beside what it removes: an entry of what it
   removes is a sentence about what people lose, and covers no file.
-- **New recurring cost**: money, minutes, calls to a paid service, or "none".
+- **New recurring cost**: money, minutes, calls to a paid service, or "none". With any cost, say
+  what kind it is: machine time on something already paid for, new spending, or upkeep a person
+  must do. Checks billed by the minute are new spending.
 - **Safety controls**: each security, permission, compliance or data safety control it touches, or
   "none touched".
 
@@ -212,13 +214,14 @@ so what you recommend is written after what it rests on.
    `risk`, `removes` (a list, one entry for each thing people use that it takes away, empty when it
    takes nothing), `removesPaths` (a list, the path of each file it deletes, written from the root
    of the repository exactly as git names it, one file to an entry and never a folder or a pattern;
-   empty or left out when it deletes no file), `recurringCost` ("none" when there is none) and
+   empty or left out when it deletes no file), `recurringCost` ("none" when there is none),
+   `recurringCostKind` (beside any cost but "none", what kind of cost it is, below) and
    `safetyControls` ("none touched" when it touches none). With two versions, also `gets` (what it
    gets once built, as `text`, with its `number` where there is one), `change` (the change it
    makes from `now`, only where there is a `now`), `plan` (in plain words, at most 600
    characters), `breaks` (what could break, in a few words) and `noticedBy` (who would notice, in
    words that complete "noticed by").
-4. **`bigger`**, the best this job could realistically be: the same seven fields, its own `change`,
+4. **`bigger`**, the best this job could realistically be: the same fields, its own `change`,
    `plan`, `breaks` and `noticedBy`, then `ceilingBasis` (what you measured, read or counted to
    know this is the ceiling), then `ceilingLabel` (`measured` or `estimated`), then `promises`
    (`text`, and where the promise is a number, `number`, `unit` and `direction`, which is `higher`
@@ -233,6 +236,23 @@ so what you recommend is written after what it rests on.
 Where the version asked for is already at its ceiling, send `noBigger` with its `basis` (what you
 measured, read or counted) in place of `bigger`, and leave out `subject`, `now`, `reason`,
 `recommended` and every field above marked as for two versions.
+
+A version whose `recurringCost` is anything but "none" says what kind of cost that is, in
+`recurringCostKind` (Dan, 2026-12-30, #6071: "I thought we updated it to always choose the
+recommended choice on nondestructive actions", of an offer put to him for three minutes of checks):
+
+- `machine time`: only more time of a machine, a check or a model on something already paid for
+  whatever its use, such as this Mac or a plan with no charge by use.
+- `new spending`: anything that adds to a bill, such as a paid service, a higher plan or checks
+  billed by the minute.
+- `upkeep`: something a person must keep doing.
+
+A cost of more than one kind is the first of new spending, upkeep and machine time that it is. A
+cost of "none" needs no kind, and takes only `none` where one is said. The guard refuses an offer
+whose cost has no kind, a kind outside the list, or a kind and a cost that disagree. Word a cost of
+machine time as the time it is and name no price, no paid service and no work for a person in it:
+one that does is asked of Dan whatever its kind says. The kind is kept beside the offer, never in
+it, so he reads the cost in your words and no label.
 
 Two versions reach Dan as facts that compare them: Takes away (only when one takes something
 away), Deletes (only when one lists a file it deletes), Risk, Recurring cost and You get, and under
@@ -288,9 +308,11 @@ every problem at once. Put each right and send the whole offer again.
 
 Dan gave a standing answer for choices that can be undone (2026-12-22, kept with the guard's other
 standing answers). Where the version you recommend takes away nothing the other version keeps (with
-no second version, nothing at all), deletes no file, adds no recurring cost and touches no safety
+no second version, nothing at all), deletes no file, adds no recurring cost but machine time on
+something already paid for (#6071) and touches no safety
 control, and the job is not a visual design, the guard records it as chosen by that answer and
-shows him a line, which names anything both versions take away. An alert or automated message, and
+shows him a line, which names anything both versions take away and any machine time the version
+costs. New spending and upkeep a person must do are still asked of him. An alert or automated message, and
 any other job that says where it sends one, is settled only where its `sentTo` is our own Slack
 (Dan, 2026-12-27, #5884), since the wording of a message code posts only to our own Slack is the
 session's to choose and can be changed again at any time (Dan, 2026-12-29, claude-config#5957). The tool's answer then says which version to build and hands you no picker: claim it, build

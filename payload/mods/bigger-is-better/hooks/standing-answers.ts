@@ -52,7 +52,86 @@ export const readSentTo = (offer: Record<string, unknown>, sentTo: unknown): { s
 
 export type VersionName = 'asked' | 'bigger'
 
-export const standingTakes = (offer: AnyOffer, name: VersionName, sentTo?: SentTo): boolean => {
+const VERSION_NAMES = ['asked', 'bigger'] as const
+
+export const COST_KINDS = ['none', 'machine time', 'new spending', 'upkeep'] as const
+
+export type CostKind = (typeof COST_KINDS)[number]
+
+export type CostKinds = { asked?: CostKind; bigger?: CostKind }
+
+export const COST_KIND = 'recurringCostKind'
+
+const COST_KIND_SAID = `what kind of cost that is, one of: ${COST_KINDS.join('; ')}`
+
+const NOT_CHARGED = /\b(?:no|without(?: any)?|zero)\s+(?:(?:new|extra|added|more|further|additional)\s+)?(?:paid \w+|bills?|billing|charges?|fees?|costs?|money|spend(?:ing)?|pric(?:e|ing)|subscriptions?)\b/gi
+
+const NAMES_A_PRICE =
+  /[$\u20ac\u00a3\u00a5]\s?\d|\b(?:usd|eur|gbp|dollars?|cents?|bucks?|bill(?:s|ed|ing|able)?|invoic(?:e[sd]?|ing)|subscri(?:be[sd]?|ptions?)|pric(?:e[sd]?|ing)|fees?|charg(?:e[sd]?|ing)|metered|overages?|purchas(?:e[sd]?|ing)|licen[sc](?:e[sd]?|ing)|pay[- ]as[- ]you[- ]go|seats?|spend(?:s|ing)?|paid (?!for\b)\w+|pa(?:y|ys|ying) (?:for|per)|costs? (?:real )?money|(?:runner|actions|github|ci|hosted|billable|windows|macos|linux)[- ](?:min(?:ute)?s?|hours?))\b/i
+
+const NEEDS_A_PERSON =
+  /\b(?:upkeep|by hand|hand (?!backs?\b|offs?\b|overs?\b)\w+|manual(?:ly)?|renew(?:s|ed|als?|ing)?|to (?:review|approve)|(?:ops|staff|team|people|person) time|(?:some(?:one|body)|a person) (?:must|has to|needs? to|will need to))\b/i
+
+const machineTimeAlone = (cost: string): boolean => !NAMES_A_PRICE.test(cost.replace(NOT_CHARGED, ' ')) && !NEEDS_A_PERSON.test(cost)
+
+const costTaken = (cost: string, kind: CostKind | undefined): boolean => {
+  const none = saysNone(cost, 'none')
+  if (kind === undefined || kind === 'none') return none
+  return kind === 'machine time' && !none && machineTimeAlone(cost)
+}
+
+const SHOWN_MOST = 60
+
+const shownAs = (said: unknown): string => {
+  const text = JSON.stringify(said) ?? String(said)
+  return text.length > SHOWN_MOST ? `${text.slice(0, SHOWN_MOST - 3)}...` : text
+}
+
+export const readCostKinds = (input: Record<string, unknown>): { offer: Record<string, unknown>; costKinds: CostKinds; problems: string[] } => {
+  const offer = { ...input }
+  const costKinds: CostKinds = {}
+  const problems: string[] = []
+  for (const name of VERSION_NAMES) {
+    const version = input[name]
+    if (!isFields(version)) continue
+    const { [COST_KIND]: said, ...rest } = version
+    offer[name] = rest
+    const path = `${name}.${COST_KIND}`
+    const costPath = `${name}.recurringCost`
+    const cost = typeof rest.recurringCost === 'string' ? rest.recurringCost : undefined
+    const kind = COST_KINDS.find(known => known === said)
+    if (said !== undefined && kind === undefined) problems.push(`"${path}" is ${shownAs(said)}, and it must say ${COST_KIND_SAID}`)
+    else if (cost === undefined) continue
+    else if (kind === undefined && saysNone(cost, 'none')) costKinds[name] = 'none'
+    else if (kind === undefined) problems.push(`it is missing "${path}" (beside the cost in "${costPath}", ${COST_KIND_SAID})`)
+    else if (kind === 'none' && !saysNone(cost, 'none')) problems.push(`"${path}" is "none" and "${costPath}" names a cost: write that cost as "none" alone, or say ${COST_KIND_SAID}`)
+    else if (kind !== 'none' && saysNone(cost, 'none')) problems.push(`"${path}" is "${kind}" and "${costPath}" says there is none: name the cost there, or say ${COST_KIND_SAID}`)
+    else costKinds[name] = kind
+  }
+  return { offer, costKinds, problems }
+}
+
+export const costKindsKept = (kept: unknown): { costKinds?: CostKinds } | undefined => {
+  if (kept === undefined) return {}
+  if (!isFields(kept)) return undefined
+  const costKinds: CostKinds = {}
+  for (const [name, said] of Object.entries(kept)) {
+    const version = VERSION_NAMES.find(known => known === name)
+    const kind = COST_KINDS.find(known => known === said)
+    if (version === undefined || kind === undefined) return undefined
+    costKinds[version] = kind
+  }
+  return { costKinds }
+}
+
+const judged = (offer: AnyOffer, name: VersionName): VersionName => ('bigger' in offer ? name : 'asked')
+
+export const machineTimeOf = (offer: AnyOffer, name: VersionName, costKinds?: CostKinds): string | undefined => {
+  const version = 'bigger' in offer ? offer[name] : offer.asked
+  return costKinds?.[judged(offer, name)] === 'machine time' ? version.recurringCost : undefined
+}
+
+export const standingTakes = (offer: AnyOffer, name: VersionName, sentTo?: SentTo, costKinds?: CostKinds): boolean => {
   if (offer.kindOfWork === 'visual design' || sentTo === 'anywhere else' || (offer.whatItIsFor === MESSAGE && sentTo === undefined)) return false
   if (!('bigger' in offer) && name === 'bigger') return false
   const version = 'bigger' in offer ? offer[name] : offer.asked
@@ -63,13 +142,15 @@ export const standingTakes = (offer: AnyOffer, name: VersionName, sentTo?: SentT
     'removesPaths' in version &&
     Array.isArray(version.removesPaths) &&
     version.removesPaths.length === 0 &&
-    saysNone(version.recurringCost, 'none') &&
+    costTaken(version.recurringCost, costKinds?.[judged(offer, name)]) &&
     saysNone(version.safetyControls, 'none touched') &&
     ![version.what, version.risk, ...version.removes, 'plan' in version ? version.plan : '', 'breaks' in version ? version.breaks : ''].some(text => CANNOT_BE_PUT_BACK.test(String(text)))
   )
 }
 
-export const settledPick = (offer: AnyOffer, sentTo?: SentTo): StoredPick | undefined => {
-  if (!standingTakes(offer, 'bigger' in offer ? offer.recommended : 'asked', sentTo)) return undefined
+const recommendedOf = (offer: AnyOffer): VersionName => ('bigger' in offer ? offer.recommended : 'asked')
+
+export const settledPick = (offer: AnyOffer, sentTo?: SentTo, costKinds?: CostKinds): StoredPick | undefined => {
+  if (!standingTakes(offer, recommendedOf(offer), sentTo, costKinds)) return undefined
   return 'bigger' in offer ? offer.recommended : 'none-bigger-confirmed'
 }

@@ -14222,8 +14222,32 @@ it when it would have asked:
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
 
 A version can be undone where it takes away nothing the other version keeps (with no second version,
-nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is not
-a visual design, and nothing in it says it cannot be undone. An offer of an alert or automated message
+nothing at all), deletes no file, adds no recurring cost but machine time on something already paid
+for, touches no safety control, the job is not
+a visual design, and nothing in it says it cannot be undone.
+
+A cost says what kind it is (#6071; Dan, 2026-12-30, of an offer put to him for three minutes of
+checks: "I thought we updated it to always choose the recommended choice on nondestructive actions").
+Beside any `recurringCost` but "none", a version sends `recurringCostKind`: `machine time` (only more
+time of a machine, a check or a model on something already paid for whatever its use), `new spending`
+(anything that adds to a bill, checks billed by the minute included) or `upkeep` (something a person
+must keep doing). A cost of none and a cost of machine time are taken, and he is still asked about new
+spending and upkeep. The offer tool refuses an offer whose cost has no kind, a kind outside the list,
+or a kind and a cost that disagree ("none" beside a named cost, or a kind beside "none"), so a cost is
+never taken for want of a label. A label alone is not believed either: a cost labeled machine time
+whose words name a price, a bill, a paid service, billed minutes or work for a person is asked about
+(`NAMES_A_PRICE` and `NEEDS_A_PERSON` in `hooks/standing-answers.ts`, measured through `standingTakes`
+on 2026-12-30 against the 266 cost lines on record that were not "none": 80 of the 228 distinct ones
+are asked about whatever their label, and the line he was asked about is not one of them). What the
+words cannot see is a paid service named by its product name alone, or work for a person worded as
+plain time, so the session's label is what holds there. The kind is kept beside the offer, never in it, as `costKinds` on the offer's
+`offered` line: no stored offer changes shape, and an offer stored before this, whose line has no
+kinds, is judged as it always was, taken only where its cost is "none". The line Dan is shown for a
+version taken with a cost reads "Its recurring cost is machine time already paid for:" and the cost in
+the session's words, and the weekly review counts those decisions on their own, so the cases this rule
+lets through are read by somebody.
+
+An offer of an alert or automated message
 has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
 job that says it sends a message anywhere else is asked about too. The line Dan is shown names what
 both versions take away. A Slack alert has been settled since 2026-12-27 (#5884): the
@@ -14243,8 +14267,9 @@ recommends stands for a version of the offer: stopping there,
 however far the job got, for the version he asked for,
 building the bigger version too for the bigger one. The guard reads the offer again from its store and
 judges that version with `standingTakes` in `hooks/standing-answers.ts`, the test the offer tool's own
-decision is built on. Two things the offer tool also goes by are not in the store, where an offer said
-its messages go (`sentTo`) and whether it was sent with `replaces`, so the guard reads both from the
+decision is built on. Three things the offer tool also goes by are not in the store, where an offer said
+its messages go (`sentTo`), what kind each version's cost is (`costKinds`) and whether it was sent
+with `replaces`, so the guard reads them from the
 offer's `offered` line in `decisions.jsonl` (`offeredLines` in `hooks/records.ts`: one search for the
 lines of every offer a call needs, a whole batch's in one, never a read of the whole file). Where the
 test passes the answer is recorded as his

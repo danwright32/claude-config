@@ -7,6 +7,7 @@ import {
   DIALOG_OWN_ROWS,
   DIRECTIONS,
   KINDS_OF_WORK,
+  OFFER_DESCRIPTION,
   OFFER_SCHEMA,
   RECOMMENDED,
   STORED_FORMAT,
@@ -26,7 +27,7 @@ import {
 } from '../hooks/offer.ts'
 import { MAX_QUESTION_ROWS } from '../hooks/mod-kit/shown.ts'
 import { TOLD_BEFORE, tooOldLine } from '../hooks/records.ts'
-import { SENT_TO } from '../hooks/standing-answers.ts'
+import { COST_KINDS, SENT_TO } from '../hooks/standing-answers.ts'
 import { STORE_VERSIONS_SINCE, TRIES } from '../hooks/versions.ts'
 import { NONE, NONE_QUESTION, TWO, TWO_ANSWERS, TWO_DELETES, TWO_DELETES_QUESTION, TWO_QUESTION, WORDS_ONLY, withPath } from './fixtures.ts'
 import { FORMAT_1_CHOSE, FORMAT_1_DECLINED, FORMAT_1_PICKED } from './stored-format-1.ts'
@@ -534,8 +535,8 @@ test('the call a session is handed asks under the offer own id', () => {
 test('the tool takes evidence before verdicts: the labels, the job, each version, the ceiling, then the reason and last the recommendation', () => {
   const top = OFFER_SCHEMA.properties
   expect(Object.keys(top)).toEqual(['kindOfWork', 'whatItIsFor', 'sentTo', 'replaces', 'subject', 'now', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
-  expect(Object.keys(top.asked.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls', 'gets', 'change', 'plan', 'breaks', 'noticedBy'])
-  expect(Object.keys(top.bigger.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'safetyControls', 'change', 'plan', 'breaks', 'noticedBy', 'ceilingBasis', 'ceilingLabel', 'promises'])
+  expect(Object.keys(top.asked.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'recurringCostKind', 'safetyControls', 'gets', 'change', 'plan', 'breaks', 'noticedBy'])
+  expect(Object.keys(top.bigger.properties)).toEqual(['what', 'size', 'risk', 'removes', 'removesPaths', 'recurringCost', 'recurringCostKind', 'safetyControls', 'change', 'plan', 'breaks', 'noticedBy', 'ceilingBasis', 'ceilingLabel', 'promises'])
   expect(Object.keys(top.now.properties)).toEqual(['text', 'number'])
   expect(top.kindOfWork.enum).toEqual([...KINDS_OF_WORK])
   expect(top.whatItIsFor.enum).toEqual([...WHAT_IT_IS_FOR])
@@ -574,8 +575,18 @@ test('the fixed lists the offer tool offers are the lists of the format a new of
   expect(top.bigger.properties.ceilingLabel.enum).toEqual([...currentFormat.CEILING_LABELS])
   expect(top.bigger.properties.promises.properties.direction.enum).toEqual([...currentFormat.DIRECTIONS])
   expect(top.recommended.enum).toEqual([...currentFormat.RECOMMENDED])
-  // A list the schema gains is held here too, or this count says it is not.
-  expect(enumsIn(OFFER_SCHEMA)).toHaveLength(6)
+  expect(top.asked.properties.recurringCostKind.enum).toEqual([...COST_KINDS])
+  expect(top.bigger.properties.recurringCostKind.enum).toEqual([...COST_KINDS])
+  expect(enumsIn(OFFER_SCHEMA)).toHaveLength(8)
+})
+
+test('#6071: the tool says how to fill the kind of a cost, beside the cost, for each version', () => {
+  expect([...COST_KINDS]).toEqual(['none', 'machine time', 'new spending', 'upkeep'])
+  for (const version of [OFFER_SCHEMA.properties.asked, OFFER_SCHEMA.properties.bigger]) {
+    const said = version.properties.recurringCostKind.description
+    for (const part of ['"machine time"', 'already paid for', '"new spending"', 'billed by the minute', '"upkeep"', 'a person', 'beside any cost but "none"', 'kept beside the offer, never in it']) expect(said).toContain(part)
+  }
+  expect(OFFER_DESCRIPTION).toContain('costs nothing new but machine time on something already paid for')
 })
 
 // ---- The tool and the dialog, through the engine ----
@@ -664,13 +675,13 @@ test('Done looks like: choosing the bigger version writes one decisions line car
   expect(w.logs).toEqual([])
 })
 
-test('an accepted offer writes one offered line with both labels, both versions and the rows its picker takes', KIT, async ($, on) => {
+test('an accepted offer writes one offered line with both labels, the kind of each cost, both versions and the rows its picker takes', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
-  await offer($, TWO)
+  await offer($, withPath(TWO, 'bigger.recurringCostKind', 'upkeep'))
   const o = readOffer(TWO)
   expect(w.decisions()).toEqual([
-    { v: 1, kind: 'offered', at: AT, session: 's1', headless: false, offer: 'o1', agent: null, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', recommended: 'bigger', shown: 'picker', fields: o, rows: pickerRows(pickerOf(o)) },
+    { v: 1, kind: 'offered', at: AT, session: 's1', headless: false, offer: 'o1', agent: null, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', costKinds: { asked: 'none', bigger: 'upkeep' }, recommended: 'bigger', shown: 'picker', fields: o, rows: pickerRows(pickerOf(o)) },
   ])
 })
 

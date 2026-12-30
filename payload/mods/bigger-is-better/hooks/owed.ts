@@ -55,7 +55,7 @@ import { fault, ran, step } from './step.ts'
 import { reads } from './settled.ts'
 import { TRIES } from './versions.ts'
 import type { StandingAnswer } from './mod-kit/standing.ts'
-import { SENT_TO, byStanding, standingFor, standingSince, standingTakes, whoChose, type ByStanding, type SentTo, type VersionName } from './standing-answers.ts'
+import { SENT_TO, byStanding, costKindsKept, standingFor, standingSince, standingTakes, whoChose, type ByStanding, type CostKinds, type SentTo, type VersionName } from './standing-answers.ts'
 
 const BROKEN_MAX = 160
 const BROKEN_MIN_WORDS = 4
@@ -2141,13 +2141,15 @@ const versionMeant = (o: Owed, chose: string): VersionName | undefined =>
 
 const sameJob = (o: Owed, offer: Stored['offer']): boolean => offer.asked.what === o.asked && ('bigger' in offer ? offer.bigger.what === o.bigger : o.bigger === undefined && offer.noBigger.basis === o.basis)
 
-const offeredSaid = (line: Record<string, unknown>, offer: Stored['offer']): { sentTo?: SentTo; replaces: boolean } | undefined => {
+const offeredSaid = (line: Record<string, unknown>, offer: Stored['offer']): { sentTo?: SentTo; costKinds?: CostKinds; replaces: boolean } | undefined => {
   if (line.kindOfWork !== offer.kindOfWork || line.whatItIsFor !== offer.whatItIsFor) return undefined
   const sentTo = SENT_TO.find(s => s === line.sentTo)
   if (line.sentTo !== undefined && sentTo === undefined) return undefined
+  const costs = costKindsKept(line.costKinds)
+  if (costs === undefined) return undefined
   if (line.replaced !== undefined && !Array.isArray(line.replaced)) return undefined
   const replaces = line.replaces !== undefined || (Array.isArray(line.replaced) && line.replaced.some(r => !isFields(r) || r.what === 'pick'))
-  return { ...(sentTo === undefined ? {} : { sentTo }), replaces }
+  return { ...(sentTo === undefined ? {} : { sentTo }), ...costs, replaces }
 }
 
 type Looked = { line: (offer: string) => Promise<Record<string, unknown> | undefined>; batched: () => Promise<ReadonlySet<string>> }
@@ -2199,7 +2201,7 @@ async function releaseTaken($: EngineInterface, o: Owed, chose: string, looked: 
   const said = offeredSaid(line, stored.offer)
   if (said === undefined) return { not: 'offered-line-unread' }
   if (said.replaces) return { not: 'offer-replaces' }
-  if (!standingTakes(stored.offer, version, said.sentTo)) return { not: 'conditions' }
+  if (!standingTakes(stored.offer, version, said.sentTo, said.costKinds)) return { not: 'conditions' }
   return { job: jobOf(o, saidBy(stored)), version }
 }
 
