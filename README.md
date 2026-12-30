@@ -19576,10 +19576,11 @@ the band above the prompt, takes typed keys while the look still finds the box f
 take and lose the keyboard from `ui.open`, `ui.focus`, `ui.close` and `isFocused` in its drawing. It
 hears the band take it from `ui.focus`, and does not hear the band let go, since only mod-kit may
 hook the band's drawing (#610), nor Escape out of a pane drawn by a mod that loads earlier. After
-either it waits until something is typed at the prompt. The history search (Ctrl+R), the transcript view (Ctrl+O) and the
-external editor (Ctrl+G) are known from the key that opens them, and over from the next hint line
-drawn or edit at the prompt. A turn that was already running when the mod loaded is not typed into,
-since calls it made earlier were not seen. Once no call may ask, tool calls that start, slash
+either it waits until something is typed at the prompt. The history search (Ctrl+R), the transcript
+view (Ctrl+O) and the external editor (Ctrl+G) are known from the key that opens them, and over from
+the next hint line drawn or edit at the prompt. A turn that was already running when the mod loaded
+is not typed into, since calls it made earlier were not seen. Once no call may ask, tool calls that
+start, slash
 commands other than `/remote-control` and panes that ask for the keyboard wait: until the command
 has run, and at most 8 seconds when it is not seen to run, which includes a script that ran out of
 its 3 seconds. It does not type when its checks have used up 3 of those 8. What the wait cannot hold
