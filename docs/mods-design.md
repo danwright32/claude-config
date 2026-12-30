@@ -10124,8 +10124,8 @@ observing half, so it has no surface of its own: no card, no question, nothing d
     reversing what #4595 left as it was): no reading is made from it, so none is written and
     nothing goes to `errors.jsonl`. It is recorded where any failed read is: the edit's `judged`
     line holds growth as unread with the print named, and a hold says so. The cut is remembered
-    for that repository, commit and day, so a later edit is unread at once and git is not read
-    again; every other failure is still read again. An earlier reading stands in only for an edit
+    for that repository, commit and day, so a later edit in the same session is unread at once and
+    that session does not read git again; every other failure is still read again. An earlier reading stands in only for an edit
     that ran out of time waiting on a read, and its record names the read that failed. Unread lets
     through an edit that only its growth would have held, and that is accepted: part of a history
     read as the whole is a wrong number that reads as a measurement, where unread says what was
@@ -10134,8 +10134,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
     against it as ever, a file beside one an issue names included. Where the list itself was cut
     there is no list, as after any read that failed: an issue still holds the file it names, by
     its path, a suffix of it or its basename, and the one hold lost is the one through another
-    file in the same folder, since no other file's name can be resolved. A write to a folder is
-    held either way.
+    file in the same folder, since no other file's name can be resolved. With growth unread, a
+    command that writes to a whole folder is held only where an open structural issue could hold
+    it, and passes otherwise.
   - **What it changes, estimated from this Mac's log.** From 2026-12-12 to 12-29, 24 of the 55 first
     edits a new or reloaded session made in a repository were judged with growth unread. All 24 came
     within a day of an earlier edit in the same repository, so each would have found a kept reading.

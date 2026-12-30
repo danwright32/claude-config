@@ -22295,7 +22295,7 @@ One over the 4,194,304 bytes a read gives back is not written, and the error kep
 its size. A git print cut at that size is a read that failed (#6053): no reading is made from
 part of a history or a list of files. Growth is then unread wherever no earlier reading stands in:
 the edit's record and its hold say it could not be read and name the print, and for that commit
-that day git is not read again. An earlier reading stands in only for an edit that ran out of time
+that day the same session does not read git again. An earlier reading stands in only for an edit that ran out of time
 waiting on a read, as before: it judges that edit, and the record names the read that failed.
 Where only the history or the line counts were cut, the list of files is kept with the cut, so an
 issue still holds a file beside the one it names; where the list itself was cut, an issue holds
