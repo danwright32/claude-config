@@ -5,7 +5,7 @@ import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
 import { accountKey, automaticTitle, gapAfter, isDisconnectByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, lostSoon, mayTry, openedAfter, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
-import { callChecked, callEnds, callStarts, findTab, isTyping, noteBox, noteEdit, stopsCommand, stopsMessage, typeInTab, type Typed } from './midturn.ts'
+import { callChecked, callEnds, callStarts, findTab, isTyping, noteBox, noteEdit, noteShellMode, stopsCommand, stopsMessage, typeInTab, type Typed } from './midturn.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
 import { isLeft } from './typing.ts'
 
@@ -737,6 +737,11 @@ export const register: Register = on => {
     if (e.origin.kind === 'clear') await noteBox($, { kind: 'cleared', text: e.text })
     if (e.origin.kind === 'engine') await noteBox($, { kind: 'restored', text: e.text })
     return result
+  })
+
+  on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+    noteShellMode('isShellMode' in e.props && e.props.isShellMode === true)
+    return next(e)
   })
 
   on('tool.call', async ($, e, next) => {

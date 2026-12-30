@@ -19553,8 +19553,9 @@ the box a backspace goes first, which leaves an empty `!` mode. A session outsid
 screen no tab or two tabs show, suspended, or using vim keys waits for its turn to end, as does one
 whose three tries (the same waits as above) fail, and the debug log and the session's state say why.
 One message set aside already and another half typed also waits, since a second Ctrl+S would lose the
-first; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside. The new
-entry gets the session's name when the turn ends, by the `/rename` above.
+first; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside. A half
+typed `!` command waits too, since Claude Code brings one back only at a second Ctrl+S. The new entry
+gets the session's name when the turn ends, by the `/rename` above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude

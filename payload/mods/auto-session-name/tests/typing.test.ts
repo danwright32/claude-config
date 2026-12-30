@@ -15,6 +15,12 @@ test('the only words the script can type are /remote-control, with no name (#601
   }
 })
 
+test("the tab's screen is read again before anything is typed into it (#6015)", () => {
+  const recheck = TYPE_SCRIPT.indexOf('if tty of t is not (item 1 of argv) then return "moved"')
+  expect(recheck > 0).toBe(true)
+  expect(TYPE_SCRIPT.indexOf('do script') > recheck).toBe(true)
+})
+
 test('neither script starts Terminal when it is not open (#6015)', () => {
   for (const script of [FIND_SCRIPT, TYPE_SCRIPT]) expect(script.split('\n')[1]).toContain('if application "Terminal" is not running then return "closed"')
 })

@@ -34,6 +34,7 @@ type Terminal = {
   isAsked?: boolean
   models: number
   onCheck?: () => Promise<void>
+  onBox?: () => Promise<void>
   onTool?: () => Promise<void>
   typed: string[]
 }
@@ -293,7 +294,8 @@ const world = (on: On, o: Opts = {}) => {
   on('session.append', ($, e, next) => next(e))
   on('config.list', () => ({ value: [{ key: 'editor', value: w.terminal.editor }] }) as never)
   on('prompt.read', () => ({ value: w.terminal.box }) as never)
-  on('prompt.fill', ($, e) => {
+  on('prompt.fill', async ($, e) => {
+    if (e.text === '') await w.terminal.onBox?.()
     if (e.text === '') step(w.terminal.isAsked ? 'again' : 'box')
     w.terminal.isAsked = e.text === '' && !w.terminal.isAsked
     if (w.terminal.hasDialog) return { isFilled: false, refusal: 'dialog', text: '', cursor: 0 } as never
@@ -2851,6 +2853,31 @@ test('a question asked while it types waits until the command has run (#6015)', 
   expect(order).toEqual(['command', 'question'])
 })
 
+test('a check that hangs holds a question for 8 seconds at most, and then nothing is typed (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  let isAsked = false
+  let isReached = false
+  let release = () => {}
+  const hangs = new Promise<void>(resolve => (release = resolve))
+  w.terminal.onBox = () => {
+    isReached = true
+    return hangs
+  }
+  for (let i = 0; i < 60 && !isReached; i++) await w.clock.advance(SECOND)
+  expect(isReached).toBe(true)
+  void ($ as unknown as InTurn).tool.call({ tool: 'AskUserQuestion', tool_use_id: 'u9' } as never).then(() => (isAsked = true))
+  await w.clock.advance(6 * SECOND)
+  await w.clock.settle()
+  expect(isAsked).toBe(false)
+  await w.clock.advance(3 * SECOND)
+  await w.clock.settle()
+  expect(isAsked).toBe(true)
+  release()
+  await w.clock.advance(SECOND)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual([])
+})
+
 test('a command that never runs holds a question for a few seconds at most, and is tried again a minute later (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)
   let isAsked = false
@@ -2920,6 +2947,39 @@ test('a message set aside earlier is never replaced by a half typed one (#6015)'
   w.terminal.box = { text: '', cursor: 0 }
   await oneLook(w)
   expect(w.terminal.typed).toEqual(['empty'])
+})
+
+test('a message set aside that has come back can be set aside again (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await changes($, 'clear')
+  await w.clock.advance(11 * SECOND)
+  await changes($, 'engine', 'half typed')
+  w.terminal.box = { text: 'half typed', cursor: 10 }
+  await looks(w)
+  expect(w.terminal.typed).toEqual(['draft'])
+})
+
+test('a half typed ! command is never set aside, since Claude Code does not bring one back (#6015)', withKit, async ($, on) => {
+  on('ui.render', ($, e) => h($.ui.resolve(e).Text, null, 'hint') as never)
+  const w = await isBusy($, on, { box: { text: 'echo half', cursor: 9 } })
+  const drawsHint = async (props: object) => (await $.ui.mount({ plugin: 'auto-session-name', component: 'PromptHint', surface: 'terminal', props: { isWorking: true, hint: '', ...props } } as never)).unmount()
+  await drawsHint({ isDraft: true, isShellMode: true })
+  await looks(w)
+  expect(w.terminal.typed).toEqual([])
+  expect(w.terminal.box).toEqual({ text: 'echo half', cursor: 9 })
+  w.terminal.box = { text: '', cursor: 0 }
+  await oneLook(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+})
+
+test('a half typed message is set aside once ! mode is left (#6015)', withKit, async ($, on) => {
+  on('ui.render', ($, e) => h($.ui.resolve(e).Text, null, 'hint') as never)
+  const w = await isBusy($, on, { box: { text: 'half typed', cursor: 10 } })
+  const drawsHint = async (props: object) => (await $.ui.mount({ plugin: 'auto-session-name', component: 'PromptHint', surface: 'terminal', props: { isWorking: true, hint: '', ...props } } as never)).unmount()
+  await drawsHint({ isDraft: true, isShellMode: true })
+  await drawsHint({ isDraft: true })
+  await looks(w)
+  expect(w.terminal.typed).toEqual(['draft'])
 })
 
 test('words typed in the same instant are not sent, and are put back as they were (#6015)', withKit, async ($, on) => {

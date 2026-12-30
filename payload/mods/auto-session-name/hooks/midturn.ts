@@ -95,6 +95,9 @@ export const noteEdit = (edit: Edit): void => {
   if (watch && holdsCommand(edit.inputText)) watch.edit = edit
 }
 
+let isShellMode = false
+export const noteShellMode = (isShell: boolean): void => void (isShellMode = isShell)
+
 async function sleepUntil($: EngineInterface, ms: number, isDone: () => boolean | Promise<boolean>): Promise<boolean> {
   for (let waited = 0; waited < ms; waited += STEP_MS) {
     if (await isDone()) return true
@@ -194,6 +197,7 @@ export async function typeInTab($: EngineInterface, tab: Tab, whyNot: () => Prom
     await $.clock.sleep(APART_MS)
     const box = await $.prompt.fill({ text: '', mode: 'append' })
     if (!box.isFilled) return notTyped(DIALOG)
+    if (box.text && isShellMode) return notTyped('a ! command is half typed, which would not come back by itself')
     if (box.text && aside.isHeld) return notTyped('one message is set aside already and another is half typed')
     if (held.isOpen) return notTyped('the checks took too long')
     return await press($, tab, { text: box.text, cursor: box.cursor })
