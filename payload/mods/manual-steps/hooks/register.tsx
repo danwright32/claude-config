@@ -194,15 +194,6 @@ const isMoving = (r: StepsHeldRecord) => typeof r.movingAt === 'number' && Date.
 // What comes to this session at its own start, and what it then takes over in the store (#4593).
 type Carry = { card: StepsCard; claimed: string[]; project?: { key: string; left: StepsCard | null } }
 
-/**
- * The steps that come to this session at its own start: every record of a session in this project
- * that has closed, and the steps kept under the project's key (readKept) less those a session still
- * open pinned. Closed is the registry's word: ended cleanly, or silent past its five minutes. A
- * session it lists as open, or whose record it could not read, is never taken for closed, so its
- * steps stay its own. With the registry unreadable no record is taken, and they wait for a later
- * session; the project's key is then carried whole, as before records were kept per session, since
- * nothing else can say whose its steps are.
- */
 const carryIn = async ($: EngineInterface): Promise<Carry | undefined> => {
   const { key } = await projectKeys($)
   const project = key.slice(CARD.length)
