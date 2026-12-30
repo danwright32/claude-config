@@ -17,11 +17,17 @@ DRY_HINT = ("Run `supabase db push --dry-run` in that directory first, as the wh
             "cd before it and the push's own flags, then send the push again")
 LONE_HINT = "send `supabase db push` as the whole of its command with only cd before it, after its dry run"
 NIGHT_TOOLS = {"execute_sql", "apply_migration"}
+NIGHT_UNREAD = {
+    "merge_branch": ("merge a database branch with merge_branch", "it applies the migrations of a branch to its production project,"),
+    "rebase_branch": ("rebase a database branch with rebase_branch", "it runs production's newer migrations on a branch,"),
+    "run_notebook": ("run a saved notebook with run_notebook", "it runs the statements saved in a notebook,"),
+}
+UNREAD_WHY = " and those are not in the call for the reader of what it deletes to read"
 NIGHT_PROGRAMS = re.compile(r"(?<![A-Za-z0-9_.-])(?:supabase|psql)(?![A-Za-z0-9_.-])")
 
 _HIGH = "\x80-\U0010ffff"
 _TOKEN = re.compile(
-    r"(?P<ws>[ \t\n\r\f\v]+)"
+    r"(?P<ws>[ \t\n\r\f\v\ufeff]+)"
     r"|(?P<line>--[^\n\r]*)"
     r"|(?P<block>/\*)"
     r"|(?P<estr>[eE]')"
@@ -614,6 +620,7 @@ def _files_verdict(files):
 
 def _load(name, file):
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), file)
+    sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location(name, path)
     lib = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lib)
@@ -638,6 +645,7 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
 
     found = calls.bash_findings(command, judge, sw, cwd)
     local = None
+    plain = []
     for f in found:
         how = calls.unsure_fix(f)
         if how is not None:
@@ -657,9 +665,14 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
             local = calls.supabase_runs_local(command, sw, cwd)
         if local:
             continue
-        if calls.is_applicable(f):
+        where = (f.workdir, f.flags) if calls.is_applicable(f) else None
+        if where is None and client == "db query":
+            if not plain:
+                plain.append(calls.plain_run(command, sw, cwd))
+            where = plain[0]
+        if where is not None:
             try:
-                is_test, _ = ap.on_test_project(f.workdir, f.flags, session_id, transcript_path, True, None)
+                is_test, _ = ap.on_test_project(where[0], where[1], session_id, transcript_path, True, None)
             except Exception:
                 is_test = False
             if is_test:
@@ -684,15 +697,25 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
     return PASS
 
 
+def _counted(said):
+    if isinstance(said, list):
+        return [c for c in said if c]
+    return [said] if said else []
+
+
 def night(payload):
     reached = []
     answer = _night(payload, reached)
-    counted = payload.get("database")
-    if answer["verdict"] == "pass" and counted and not reached:
-        return _refuse("run a database command", "the guard counts it as a database change ("
-                       + " ".join(str(counted).split())[:120] + "), and the reader of what it deletes found no "
-                       "such command in it to judge", False)
-    return answer
+    counted = _counted(payload.get("database"))
+    most = max(reached, default=0)
+    if answer["verdict"] != "pass" or len(counted) <= most:
+        return answer
+    named = " ".join("; ".join(str(c) for c in counted).split())[:120]
+    if most == 0:
+        return _refuse("run a database command", "the guard counts it as a database change (" + named
+                       + "), and the reader of what it deletes found no such command in it to judge", False)
+    return _refuse("run a database command", "the guard counts " + str(len(counted)) + " database changes in it ("
+                   + named + "), and the reader of what it deletes found only " + str(most) + " of them to judge", False)
 
 
 def _night(payload, reached):
@@ -704,7 +727,12 @@ def _night(payload, reached):
     calls = _load("db_write_calls_shared", "db-write-calls.py")
     if tool.startswith("mcp__"):
         name = tool.rpartition("__")[2]
-        if "supabase" not in tool.rpartition("__")[0].lower() or name not in NIGHT_TOOLS:
+        if "supabase" not in tool.rpartition("__")[0].lower():
+            return PASS
+        if name in NIGHT_UNREAD:
+            what, does = NIGHT_UNREAD[name]
+            return _refuse(what, does + UNREAD_WHY, False)
+        if name not in NIGHT_TOOLS:
             return PASS
         query = ti.get("query")
         verdict, statement, why = judge_sql(query) if isinstance(query, str) and query.strip() else (
@@ -738,13 +766,16 @@ def _night(payload, reached):
         return PASS
     ap = _load("db_apply_approval_shared", "db-apply-approval.py")
     for text in readings:
-        answer = _night_bash(text, cwd, session_id, transcript_path, agent_id, calls, sw, ap, reached)
+        found = []
+        answer = _night_bash(text, cwd, session_id, transcript_path, agent_id, calls, sw, ap, found)
+        reached.append(len(found))
         if answer["verdict"] != "pass":
             return answer
     return PASS
 
 
 def main(argv):
+    sys.stdout.reconfigure(errors="replace")
     if argv[1:2] == ["night"]:
         try:
             payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "strict"))

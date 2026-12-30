@@ -28,7 +28,9 @@ answered Apply by Dan. It covers a push when all of these hold, and each failure
     and this cannot ask the database which those are, so it reads two things instead:
       * "pending", the dry run's list the skill copied onto the picker and showed Dan, must be
         exactly one entry, the applied migration (compared by file name, so a full path counts).
-        A missing, empty, longer or different list is asked about, and the question names the
+        A missing, empty, longer or different list leaves the push uncovered by the Apply: one
+        whose files all delete nothing still goes through (claude-config#5964), and one that
+        deletes data or cannot be told is asked about, and the question names the
         other migrations listed (Dan held #2800 for this, 2026-11-11), so an older migration the
         database never got cannot ride along on an Apply for a newer one.
       * the migration is the newest file in the folder (migrations are named by a leading
@@ -101,8 +103,11 @@ version on 2026-11-10), with no Apply to cover it. Dan, 2026-11-14: the test ref
 project file the hook reads, and a run on one passes silently, with no notice. So a `supabase db
 query -f <file>` that is the whole of its command, with only the flags QUERY_FLAGS allows, passes
 when the project its directory is linked to (supabase/.temp/project-ref) is listed in that
-directory's .claude/supabase-test-projects. It needs no Apply, and covers no push and no inline
-statement. Fails closed: a list missing, unreadable, not text, or holding any line that is neither a
+directory's .claude/supabase-test-projects. It needs no Apply. The same list also exempts, from
+the reading of what a database change deletes (claude-config#5964, lib/sql-deletes-data.py): a
+`supabase db push` to a listed project, by day and at night; and at night a statement typed into a
+`supabase db query` that is the whole of its command, and a connector call whose project_id is on
+the list. It covers no psql. Fails closed: a list missing, unreadable, not text, or holding any line that is neither a
 ref nor a comment marks nothing, so the run is asked about as before. What it cannot see: whether a
 ref on the list really is a test project. The list is the checkout's own word, so a ref written
 into it by mistake is trusted like any other once Dan has approved its line (A LINE COUNTS ONLY
@@ -408,7 +413,8 @@ def _walk(transcript_path, session_id, source, word, whole=False, ran=None):
     found, asked, dries, dry_sent = [], {}, [], {}
     with open(transcript_path, "rb") as f:
         for raw in f:
-            use = b"AskUserQuestion" in raw or b"dry-run" in raw or (ran is not None and (b'"Bash"' in raw or APPLIED_TABLE_BYTES in raw))
+            use = b"AskUserQuestion" in raw or b"dry-run" in raw or (ran is not None and (
+                any(named in raw for named in COMMAND_TOOL_BYTES) or APPLIED_TABLE_BYTES in raw))
             waiting = list(asked) + list(dry_sent)
             if not use and not (waiting and b"tool_result" in raw and any(k in raw for k in waiting)):
                 continue
@@ -432,12 +438,12 @@ def _walk(transcript_path, session_id, source, word, whole=False, ran=None):
                     if (isinstance(uid, str) and uid and isinstance(meta, dict) and meta.get("source") == source
                             and not ask.get("answers")):
                         asked[uid.encode("utf-8", "surrogatepass")] = (ask, list(dries))
-                elif item.get("type") == "tool_use" and item.get("name") == "Bash":
+                elif item.get("type") == "tool_use" and item.get("name") in COMMAND_TOOLS:
                     ti = item.get("input")
-                    command = ti.get("command") if isinstance(ti, dict) else None
+                    command = ti.get(COMMAND_TOOLS[item["name"]]) if isinstance(ti, dict) else None
                     sent = _stamp_ns(e.get("timestamp"))
-                    if (isinstance(uid, str) and uid and isinstance(command, str) and "dry-run" in command
-                            and sent is not None and isinstance(e.get("cwd"), str)):
+                    if (item["name"] == "Bash" and isinstance(uid, str) and uid and isinstance(command, str)
+                            and "dry-run" in command and sent is not None and isinstance(e.get("cwd"), str)):
                         dry_sent[uid.encode("utf-8", "surrogatepass")] = (sent, e["cwd"], command)
                     if ran is not None and isinstance(command, str):
                         ran.append((sent, e.get("cwd"), command, True))
@@ -530,7 +536,9 @@ def _changed_since(folder, names, sent):
 
 UNDOES_A_DRY_RUN = re.compile(r"\bmigrations?[\s\\]+(?:repair|down)\b|\bdb[\s\\]+reset\b")
 APPLIED_TABLE = "schema_migrations"
-APPLIED_TABLE_BYTES = APPLIED_TABLE.encode()
+APPLIED_TABLE_BYTES = APPLIED_TABLE.encode("utf-8", "strict")
+COMMAND_TOOLS = {"Bash": "command", "Monitor": "command"}
+COMMAND_TOOL_BYTES = tuple(('"' + name + '"').encode("utf-8", "strict") for name in COMMAND_TOOLS)
 WRITES_ROWS = re.compile(r"\b(?:delete|update|insert|truncate|drop|alter|merge|copy)\b", re.I)
 DRY_RUN_MINUTES = 30
 DRY_RUN_NS = DRY_RUN_MINUTES * 60 * 10 ** 9
@@ -1008,8 +1016,11 @@ def _unapproved(workdir, ref, deadline, session_id=None, transcript_path=None, a
 
 
 def on_test_project(workdir, flags, session_id=None, transcript_path=None, agent=True, unkept=None, ref=None):
-    """(True, the ref) when a `supabase db query -f` run in workdir with flags goes to a project its
-    checkout marks as test (TEST_LIST, claude-config#2643), else (False, why not). Fails closed: a
+    """(True, the ref) when a Supabase run in workdir with flags (a `db query` from a file or typed
+    in, or a `db push`) goes to a project its checkout marks as test (TEST_LIST, claude-config#2643),
+    else (False, why not). The project is the one workdir is linked to, or ref when the caller
+    names one, as the night reader does for a connector call's project_id, which is then looked up
+    in workdir's list. Fails closed: a
     list missing, unreadable, not text, larger than TEST_LIST_BYTES, other than what git has committed
     for it, or holding any line that is not a ref or a comment marks nothing, and nor does a line
     Dan has not approved in a picker (_unapproved, claude-config#3023), read from this Mac's record

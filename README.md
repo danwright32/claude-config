@@ -14341,7 +14341,8 @@ any supabase or snowflake commands either"). With his standing answer in place, 
 approves a statement or migration sent through either connector, and a `supabase db query` or migration
 command alone in its call, with only the options it knows. A `supabase db push` is read for what it
 deletes since 2026-12-30 (#5964, under "Sleep mode"): let through when every file its dry run listed
-deletes nothing, asked about otherwise, whatever the standing answer says. It stays silent, so auto mode's check still decides, on
+deletes nothing, asked about otherwise, whatever the standing answer says (a push to the database on
+this Mac, piped on or not, and one to a project on the approved test list are not read, and stay as they were). It stays silent, so auto mode's check still decides, on
 `supabase db reset`, `supabase migration down`, a branch or project deleted or paused, `run_notebook`,
 and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
 paused one back (each is billed), about deploying a function with its
@@ -14467,13 +14468,16 @@ session. `hooks/lib/db-apply-approval.py` reads his answer from the session
 transcript, and requires the push to go to that project (its `supabase/.temp/project-ref`), the file
 to be unchanged and still the newest migration in the folder, and no flag beyond `--linked`, `--yes`,
 `--workdir` and `--debug`. One Apply holds until the session ends (Dan, 2026-11-11). Every other push
-is asked about, the question saying why no Apply covers it. The skill's ad hoc write, `supabase db
+is asked about, the question saying why no Apply covers it, but for one whose listed files all
+delete nothing, which goes through with no Apply since #5964 (under "Sleep mode"). The skill's ad hoc write, `supabase db
 query --linked --yes -f <file>` alone in its command, is let through the same way when the Apply named
 that file and project and the file is unchanged (Dan, 2026-11-11). A push sends every migration the
 database has not had, so the skill copies the dry run's list onto the picker and shows it in the
-question, and the push is let through only when that list is exactly the one migration Dan applied:
-a missing, empty or longer list, or one naming another file, is asked about, the question naming the
+question, and a push that deletes data or cannot be told is let through on his Apply only when that
+list is exactly the one migration Dan applied: for such a push a missing, empty or longer list, or
+one naming another file, is asked about, the question naming the
 other migrations, so an older migration never applied cannot ride along (Dan, 2026-11-11, #2800).
+A push whose listed files all delete nothing goes through whatever the Apply lists (#5964).
 That list holds only while the folder is as the dry run found it, so since #2829 the session must
 also hold a successful dry run of that same project directory before the Apply, as its own Bash call,
 and no `.sql` file in `supabase/migrations` may have changed since that call was sent (its status
@@ -14490,8 +14494,9 @@ the flags an Apply allows) is answered "allow", with no reason and no notice, wh
 ref per line, blank lines and lines starting with `#` ignored (Dan, 2026-11-14: a per project file,
 and a run passes silently). It fails closed: a list missing, unreadable, not text, or holding any
 other line marks nothing, and the run is asked about as before, the question saying why it is not a
-test project. An inline write, a push, `--db-url`, `--local` and a project not on the list are asked
-about as before. The list is trusted only as git has committed it: its bytes must be what `git show
+test project. An inline write, `--db-url`, `--local` and a project not on the list are asked
+about as before. A push to a listed project is not read for what it deletes (#5964): the Apply or
+the standing answer decides it, as each did before that reading. The list is trusted only as git has committed it: its bytes must be what `git show
 HEAD:` gives for it, so an uncommitted or untracked edit (a live ref added by a shell command
 included) is asked about until it is committed. Changing the list is not itself asked about, by an
 edit, a shell command or a commit (Dan, 2026-12-27, #5864). Those questions, from #2643 and #2989,
@@ -24104,7 +24109,11 @@ up` is no longer counted as a deploy, so it runs in a repository listed `mergeOn
 listed `mayDeploy`; a repository that waits tonight, or has no entry, still refuses it, and no
 build still refuses it by day. A dry run writes nothing and goes ahead everywhere, and so does a
 push or a migration up asked only for its help (`--help` or `-h` before any bare `--`). Deploying
-a function, setting a secret and `supabase db reset` keep the answers they had.
+a function, setting a secret and `supabase db reset` keep the answers they had. The connector's
+`apply_migration`, and an `execute_sql` statement that is not only a read, are held to the same
+lists, by the repository of the folder the session or the agent sending it is in: where that
+repository waits tonight or has no entry, or the folder is in no repository, the call is refused
+as a push there is, and told to leave the change unapplied and note it for the morning.
 
 Before a push runs, one reader (`hooks/lib/sql-deletes-data.py`) reads every migration file the
 push would apply, and the push runs only when none of them deletes data. The files are the ones
@@ -24121,8 +24130,15 @@ which reads as the name does. A client run by any other path (`./node_modules/.b
 Cellar path) is read for what it deletes like any other, but a push or a dry run sent that way is
 not the whole of its command, so the push is refused with the way to send it. `--dry-run` after a
 bare `--` is no flag, so that push is a real one. Whatever the night judge
-counts as a database change must reach a verdict here: a call it counts in which the reader finds
-no such command is refused, never passed. By day the same reader lets a clean push through without a question
+counts as a database change must reach a verdict here. The judge counts over the commands as the
+merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
+a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
+the call and at its permission prompt alike, and it tells the reader each change it counted. A call
+in which the reader finds fewer than that is refused, never passed, so a push behind a word the
+reader does not read through (`chronic`, `pnpm`) waits for you. The connector's `merge_branch`,
+`rebase_branch` and `run_notebook` carry no statement to read (the migrations of a branch, a saved
+notebook), so each is refused at night as a change that cannot be told, by the guard and by the
+reader. By day the same reader lets a clean push through without a question
 (`hooks/db-write-ask.sh`) and asks you about any other, naming the file and the statement. At night
 a question would approve itself, so the push is refused in place of being asked about, and so is a
 statement that deletes sent by `supabase db query`, `psql`, or the `execute_sql` and
@@ -24133,7 +24149,8 @@ push again.
 - Deletes data: `DROP TABLE`, `SCHEMA`, `DATABASE`, `COLUMN`, `MATERIALIZED VIEW` or `OWNED`, any
   drop with `CASCADE` that can reach one of those, `TRUNCATE`, `DELETE`, a `MERGE` that deletes, a
   partition detached or dropped, a type's attribute dropped, and `supabase migration down`. Each is
-  read inside a `DO` block, behind `EXPLAIN ANALYZE` and inside a `WITH` as well, and in text
+  read inside a `DO` block, behind `EXPLAIN ANALYZE` and inside a `WITH` as well, behind a UTF-8
+  byte order mark at the head of a file or a statement, and in text
   handed as one plain literal, quoted or dollar quoted, to a function that runs the text it is
   given: `cron.schedule`, `cron.schedule_in_database`, `cron.alter_job`, `dblink`, `dblink_exec`,
   `dblink_send_query`, `dblink_open`, `query_to_xml` and its two siblings, and `ts_stat`
@@ -24152,11 +24169,13 @@ push again.
   sets its `command`, a `DO` block in another language, a drop of a
   kind the reader does not know, a file it cannot read or that does not parse (an unterminated
   string or comment, a psql backslash command), and a push the files of which cannot be
-  established: no dry run in this session, one older than 30 minutes or stamped ahead of the
+  established: no dry run in this session, one older than the half hour `DRY_RUN_MINUTES` sets or stamped ahead of the
   clock, a dry run piped or
   redirected, a file added or changed in the migrations folder since the dry run, a migrations
   folder that cannot be found, a `supabase migration repair`, `migration down`, `db reset` or
-  relink since it, sent by this session, by any of its agents or by a shell script one of them
+  relink since it, sent by this session or by any of its agents through the Bash or the Monitor
+  tool (`COMMAND_TOOLS` in `db-apply-approval.py`, the list the guard keeps in `commandtools.ts`),
+  or by a shell script one of them
   ran (an agent's transcript is read wherever it sits below the session's `subagents` folder, a
   workflow's run folder included), a push by an agent whose own transcript is missing, cannot be
   read or is a link, a folder of agent transcripts that cannot be listed or is a link, a linked
@@ -24171,8 +24190,11 @@ push again.
   function, a policy, a trigger, an index, a view, a constraint, a default or a `NOT NULL`. An
   `UPDATE` deletes no row and goes ahead, as it did.
 - Exempt: a database on this Mac (`--local` with no other target, `supabase migration up` with no
-  target, a throwaway container), and a project on the checkout's approved test list
-  (`.claude/supabase-test-projects`, #3023). `psql` aimed at a loopback address is not exempt,
+  target, either one through `npx` or `bunx` as well, a throwaway container), and a project on the
+  checkout's approved test list (`.claude/supabase-test-projects`, #3023), for a push, for a
+  `supabase db query` that is the whole of its command (a file or a statement typed into it) and
+  for a connector call that names the project; `psql` sent to a listed project is not exempt.
+  `psql` aimed at a loopback address is not exempt,
   since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
   goes ahead.
 - What the reader cannot see: what a function, trigger or rule already in the database does when a
@@ -24185,7 +24207,9 @@ push again.
   Python or Node script, a package script, `make`), and a connection file (`pooler-url`,
   `config.toml`, an env file) rewritten after it (#6051); what a package script or a script file
   pushes (a push inside a package script is still a deploy, refused where the repository only
-  merges); a client behind a launcher such as `pnpm`, `yarn`, `mise` or an alias (#6046); a file
+  merges); a client behind an alias or a shell function, and by day one behind a launcher such as
+  `pnpm`, `yarn` or `mise` (#6046; at night the guard counts a push behind a launcher and the
+  reader, finding none, refuses it); a file
   changed in the instant between the reading and the push; and a client the environment
   redirects. Code the guard cannot read at all still goes ahead, as before.
 - A guard that cannot run its reader refuses and says why: the reader missing from `~/.claude`,

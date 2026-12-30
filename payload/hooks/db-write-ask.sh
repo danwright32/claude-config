@@ -62,7 +62,11 @@
 # is that push and nothing else but cd. One decision, apply this migration, had been put to him up
 # to four times. The skill's ad hoc write, a `supabase db query -f <file>` that writes, is let
 # through the same way when his Apply named that file and project (Dan, 2026-11-11). Every other
-# push or write is asked about, the question saying why no Apply covers it. In
+# push or write is asked about, the question saying why no Apply covers it, but for a push whose
+# files all delete nothing: since #5964 a lone push is let through with no Apply when every file
+# the session's last dry run of that directory listed reads clean (lib/sql-deletes-data.py), and
+# one that deletes data, cannot be told or is not the whole of its command is asked about whatever
+# the standing answer says. A push to the database on this Mac is not read. In
 # the same kind of command a `db query -f` file is read and judged by the one predicate, so a
 # read back from a file is not asked about either (lib/db-write-calls.py, "ONE SUPABASE RUN").
 # Since #2952 neither is a command that writes its own -f files from heredocs and then runs them,
@@ -72,7 +76,10 @@
 # Apply, no reason and no notice when the project its directory is linked to is listed in that
 # directory's .claude/supabase-test-projects (Dan, 2026-11-14: a per project file, passing silently).
 # A list missing, unreadable or holding a line that is not a ref asks as before, as do an inline
-# write, a push, and any flag naming another target (lib/db-apply-approval.py, "A TEST PROJECT").
+# write and any flag naming another target (lib/db-apply-approval.py, "A TEST PROJECT"). A push to
+# a listed project is not read for what it deletes (#5964): where its files read clean it is let
+# through like any clean push, and otherwise the Apply or the standing answer decides it, as each
+# did before that reading.
 # The list counts only as git has committed it, and since #3023 a line of it counts only when Dan
 # himself approved it in a picker (AskUserQuestion, metadata source "db-test-project", answered
 # Trust), read from this session's transcript as his Apply is and kept on this Mac's record,
@@ -744,9 +751,11 @@ if tool == "Bash":
         except Exception as e:
             return None, "whether the files it applies delete data could not be read (" + type(e).__name__ + ")"
         return ("clean" if verdict == lib.CLEAN else "exempt" if verdict == lib.EXEMPT else None), told
-    found = [held(f, "which files it applies cannot be told, because it is not the whole of its command: send "
-                  "`supabase db push` with only cd before it, after its dry run (claude-config#5964)")
-             if calls.night_client(f) == "push" and not calls.is_applicable(f) else f for f in found]
+    unread = [f for f in found if calls.night_client(f) == "push" and not calls.is_applicable(f)]
+    if unread and not calls.supabase_runs_local(command, sw, cwd if isinstance(cwd, str) else ""):
+        found = [held(f, "which files it applies cannot be told, because it is not the whole of its command: send "
+                      "`supabase db push` with only cd before it, after its dry run (claude-config#5964)")
+                 if any(f is u for u in unread) else f for f in found]
     if pushes:
         ap, ap_why = part("db_apply_approval_shared", "db-apply-approval.py")
         kept, released = [], []

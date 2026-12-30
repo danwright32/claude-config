@@ -1926,6 +1926,25 @@ def night_client(finding):
     return None
 
 
+FETCHERS = ("npx", "bunx")
+
+
+def _past_fetchers(words):
+    while words and _base(words[0]) in FETCHERS:
+        words = [w for k, w in enumerate(words[1:]) if k or not w.startswith("-")]
+    return words
+
+
+def plain_run(command, sw, cwd):
+    plain = plain_supabase(command, sw, cwd)
+    if plain is None:
+        return None
+    here, text = plain
+    _, flags = _supabase_words(sw.command_words(text), SUPABASE_VALUED)
+    workdir = _workdir(here, flags)
+    return None if workdir is None else (workdir, flags)
+
+
 def supabase_runs_local(command, sw, cwd):
     here = cwd if isinstance(cwd, str) else ""
     try:
@@ -1940,7 +1959,7 @@ def supabase_runs_local(command, sw, cwd):
             continue
         if why or wrapper:
             return False
-        words = sw.command_words(strip_redirects(sw.command_rest(text, [])[0]))
+        words = _past_fetchers(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])))
         if not words or _base(words[0]) != "supabase" or any("$" in w or "`" in w for w in words):
             return False
         path, flags = _supabase_words(words, SUPABASE_VALUED)

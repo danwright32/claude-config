@@ -98,6 +98,8 @@ talk "$T" "$PROJ" 0 "$DRY" 001_first.sql
 sends "a push beside another command is asked about, as not the whole of its command" 'ask|*not the whole of its command*' "$T" "supabase db push && rm -rf build"
 sends "a push that includes the seed is asked about" 'ask|*--include-seed*' "$T" "supabase db push --include-seed"
 sends "a push to the database on this Mac stays with auto mode's check" 'none|' "$T" "supabase db push --local"
+sends "a push to the database on this Mac whose output is piped on stays with auto mode's check too" 'none|' "$T" "supabase db push --local 2>&1 | tail -5"
+sends "a push to the linked database whose output is piped on is asked about, as not the whole of its command" 'ask|*not the whole of its command*' "$T" "supabase db push 2>&1 | tail -5"
 sends "a dry run is not asked about" 'none|' "$NONE_T" "$DRY"
 
 sends "a lone supabase db query delete is still approved by the standing answer" 'allow|*' "$NONE_T" "supabase db query --linked --yes 'delete from runs'"
@@ -110,12 +112,13 @@ talk "$T" "$PROJ" 0 "$DRY" 001_first.sql
 BARE="$WORK/bare"
 mkdir -p "$BARE"
 cp "$HOOK" "$BARE/db-write-ask.sh"
-cp -R "$DIR/lib" "$BARE/lib"
+cp -RL "$DIR/lib" "$BARE/lib"
 rm -f "$BARE/lib/sql-deletes-data.py"
 HOOK_UNDER_TEST="$BARE/db-write-ask.sh" sends "with the reader of deletes missing, a clean push is asked about, naming the missing file" 'ask|*lib/sql-deletes-data.py could not be loaded*' "$T"
 printf 'raise RuntimeError("broken")\n' > "$BARE/lib/sql-deletes-data.py"
 HOOK_UNDER_TEST="$BARE/db-write-ask.sh" sends "with the reader of deletes broken, a clean push is asked about" 'ask|*lib/sql-deletes-data.py could not be loaded*' "$T"
-cp "$DIR/lib/sql-deletes-data.py" "$BARE/lib/sql-deletes-data.py"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$BARE/lib" sql-deletes-data.py >/dev/null 2>&1 \
+  || check "the reader of deletes was put back" "lib/install-hook-libs.py failed"
 HOOK_UNDER_TEST="$BARE/db-write-ask.sh" sends "with the reader put back, the same push is allowed (the control)" 'allow|*' "$T"
 
 . "$DIR/lib/no-python-path.sh"

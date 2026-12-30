@@ -24,9 +24,7 @@ trap 'rm -rf "$WORK"' EXIT
 HOME_A="$WORK/home"
 mkdir -p "$HOME_A"
 
-while IFS=$'\t' read -r label result; do
-  [ -n "$label" ] && check "$label" "$result"
-done < <(python3 -I -B - "$LIB" <<'PY'
+first_rows="$(python3 -I -B - "$LIB" 2>&1 <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("sd", sys.argv[1])
 sd = importlib.util.module_from_spec(spec)
@@ -58,6 +56,9 @@ DELETES = [
     ("a partition detached", "alter table t detach partition p"),
     ("a partition dropped", "drop table p_2020"),
     ("rows deleted in a DO block", "do $$ begin delete from t; end $$"),
+    ("a table dropped behind a byte order mark", "\ufeffdrop table t"),
+    ("rows deleted behind a byte order mark, in a later statement", "select 1;\n\ufeffdelete from t"),
+    ("a table emptied behind two byte order marks and a space", "\ufeff\ufeff truncate t"),
     ("a table emptied in a DO block that names its language first", "do language plpgsql $$ begin truncate t; end $$"),
     ("a table dropped in a DO block inside a DO block", "do $a$ begin execute 1; do $b$ begin drop table t; end $b$; end $a$"),
     ("a function dropped with cascade", "drop function f() cascade"),
@@ -129,6 +130,8 @@ CLEAN = [
     ("a temporary table dropped at commit", "create temp table tmp on commit drop as select 1"),
     ("a column named for a keyword", 'select "drop", "delete" from t'),
     ("no statement", ""),
+    ("a read behind a byte order mark", "\ufeffselect 1"),
+    ("a byte order mark inside a string", "select '\ufeffdrop table t'"),
 ]
 for want, cases in ((sd.DELETES, DELETES), (sd.UNKNOWN, UNKNOWN), (sd.CLEAN, CLEAN)):
     for label, sql in cases:
@@ -142,7 +145,14 @@ print("a statement that deletes is told before one that cannot be told\t" + ("ok
 got = sd.judge_sql(None)
 print("a statement that is not text cannot be told\t" + ("ok" if got[0] == sd.UNKNOWN else "got " + got[0]))
 PY
-)
+)"
+first_cases=0
+while IFS=$'\t' read -r label result; do
+  [ -n "$label" ] && { check "$label" "$result"; first_cases=$((first_cases + 1)); }
+done <<EOF
+$first_rows
+EOF
+[ "$first_cases" -eq 97 ] && check "all 97 cases of one statement read alone were run" ok || check "all 97 cases of one statement read alone were run" "ran $first_cases"
 
 cat > "$WORK/more-cases.py" <<'PY'
 import importlib.util, sys
@@ -275,10 +285,13 @@ got = sd.judge_sql("select cron.schedule('nightly', '0 3 * * *', 'delete from t'
 print("a statement handed to a function is told as handed to it\t"
       + ("ok" if got[0] == sd.DELETES and "cron.schedule" in str(got[2]) and "DELETE FROM" in str(got[2]) else "told " + repr(got[2])))
 PY
+more_rows="$(python3 -I -B "$WORK/more-cases.py" "$LIB")"
 more_cases=0
 while IFS=$'\t' read -r label result; do
   [ -n "$label" ] && { check "$label" "$result"; more_cases=$((more_cases + 1)); }
-done < <(python3 -I -B "$WORK/more-cases.py" "$LIB")
+done <<EOF
+$more_rows
+EOF
 [ "$more_cases" -eq 68 ] && check "all 68 cases of text handed to a function, functions out of order and triggers were run" ok || check "all 68 cases of text handed to a function, functions out of order and triggers were run" "ran $more_cases"
 
 FILES="$WORK/files"
@@ -286,11 +299,15 @@ mkdir -p "$FILES"
 printf 'create table a (id int);\n' > "$FILES/clean.sql"
 printf 'drop table a;\n' > "$FILES/drops.sql"
 printf 'select 1 \xff\xfe;\n' > "$FILES/notutf8.sql"
+printf '\xef\xbb\xbfdrop table a;\n' > "$FILES/marked.sql"
+printf '\xef\xbb\xbfcreate table a (id int);\n' > "$FILES/markedclean.sql"
 printf 'create function f() returns void language sql as $$ delete from a $$;\n' > "$FILES/defines.sql"
 printf 'select f();\n' > "$FILES/calls.sql"
 judged() { python3 -I -B "$LIB" judge "$@" | python3 -c 'import json, sys; print(" ".join(json.loads(l)["verdict"] for l in sys.stdin))'; }
 got="$(judged "$FILES/clean.sql" "$FILES/drops.sql" "$FILES/notutf8.sql" "$FILES/missing.sql")"
 [ "$got" = "clean deletes unknown unknown" ] && check "files are judged one by one: clean, deleting, not text and missing" ok || check "files are judged one by one: clean, deleting, not text and missing" "got: $got"
+got="$(judged "$FILES/marked.sql" "$FILES/markedclean.sql")"
+[ "$got" = "deletes clean" ] && check "a file that starts with a byte order mark is read past it: deleting, and clean" ok || check "a file that starts with a byte order mark is read past it: deleting, and clean" "got: $got"
 got="$(judged "$FILES/defines.sql" "$FILES/calls.sql")"
 [ "$got" = "clean unknown" ] && check "a later file calling a function an earlier file defines with a delete cannot be told" ok || check "a later file calling a function an earlier file defines with a delete cannot be told" "got: $got"
 got="$(judged "$FILES/calls.sql" "$FILES/defines.sql")"
@@ -340,10 +357,10 @@ def stamp(seconds):
     return t.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def call(uid, command, cwd, at, out, err=False):
+def call(uid, command, cwd, at, out, err=False, tool="Bash"):
     return [
         {"type": "assistant", "sessionId": sid, "timestamp": stamp(at), "cwd": cwd, "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": uid, "name": "Bash", "input": {"command": command, "description": "d"}}]}},
+            {"type": "tool_use", "id": uid, "name": tool, "input": {"command": command, "description": "d"}}]}},
         {"type": "user", "sessionId": sid, "timestamp": stamp(at), "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": uid, "content": out, "is_error": err}]}},
     ]
@@ -353,7 +370,7 @@ lines = [{"type": "user", "sessionId": sid, "message": {"role": "user", "content
 if "cmd" in opts:
     lines += call("toolu_dry1", opts["cmd"], opts["cwd"], opts.get("at", "0"), opts.get("out", ""), opts.get("err") == "1")
 if "then" in opts:
-    lines += call("toolu_then1", opts["then"], opts["cwd"], opts.get("thenat", "1"), "done")
+    lines += call("toolu_then1", opts["then"], opts["cwd"], opts.get("thenat", "1"), "done", tool=opts.get("thentool", "Bash"))
 with open(path, opts.get("mode", "w")) as f:
     for l in lines:
         f.write(json.dumps(l) + "\n")
@@ -379,6 +396,8 @@ night() {
 p = {"tool": sys.argv[1], "input": json.loads(sys.argv[2]), "cwd": sys.argv[3], "session_id": "s1", "transcript_path": sys.argv[4]}
 if os.environ.get("DATABASE_SAID"):
     p["database"] = os.environ["DATABASE_SAID"]
+if os.environ.get("DATABASE_LIST"):
+    p["database"] = json.loads(os.environ["DATABASE_LIST"])
 if len(sys.argv) > 5 and sys.argv[5]:
     p["agent_id"] = sys.argv[5]
 print(json.dumps(p))' "$@" | (cd "$WORK" && env -u CLAUDE_HOME HOME="$HOME_A" python3 -I -B "${READER:-$LIB}" night) | python3 -c '
@@ -483,6 +502,44 @@ talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabas
 sends "a migration repair sent after the dry run makes it stale" 'refuse|False|True|*|*repair*after*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration list"
 sends "a migration list sent after the dry run does not (the control)" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration repair --status reverted 003" thentool=Monitor
+sends "a migration repair sent through the Monitor tool after the dry run makes it stale" 'refuse|False|True|*|*repair*after*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db reset --linked" thentool=Monitor
+sends "and so does a reset sent through it" 'refuse|False|True|*|*db reset*after*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="tail -f build.log" thentool=Monitor
+sends "a command sent through the Monitor tool that repairs nothing does not (the control)" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration repair --status reverted 003" thentool=Read
+sends "a tool that carries no shell command is not read as one" "$PASSES" "$T"
+got="$(python3 -I -B - "$DIR/lib/db-apply-approval.py" "$DIR/../mods/scope-modes/hooks/commandtools.ts" "$LIB" "$DIR/../mods/scope-modes/hooks/nightdatabase.ts" <<'PY'
+import importlib.util, os, re, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("ap", sys.argv[1])
+ap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ap)
+if not os.path.isfile(sys.argv[2]):
+    print("no mod")
+    raise SystemExit
+with open(sys.argv[2], encoding="utf-8", errors="replace") as f:
+    line = re.search(r"COMMAND_TOOLS[^=]*=\s*\{([^}]*)\}", f.read())
+mod = dict(re.findall(r"(\w+):\s*'(\w+)'", line.group(1))) if line else None
+if not mod or mod != dict(ap.COMMAND_TOOLS):
+    print("the mod lists " + repr(mod) + ", the hooks " + repr(dict(ap.COMMAND_TOOLS)))
+    raise SystemExit
+spec = importlib.util.spec_from_file_location("sd", sys.argv[3])
+sd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sd)
+with open(sys.argv[4], encoding="utf-8", errors="replace") as f:
+    block = re.search(r"const UNREAD_TOOLS[^=]*=\s*\{(.*?)\n\}", f.read(), re.S)
+unread = dict(re.findall(r"(\w+): \{ what: '([^']*)'", block.group(1))) if block else None
+ours = {name: what for name, (what, _) in sd.NIGHT_UNREAD.items()}
+print("same" if unread and unread == ours else "the mod refuses unread " + repr(unread) + ", the reader " + repr(ours))
+PY
+)"
+case "$got" in
+  same) check "the tools read for a shell command, and the connector tools refused unread, are the ones the sleep guard lists" ok ;;
+  "no mod") echo "unmeasured: the tools read for a shell command and the connector tools refused unread, against the sleep guard's lists: no mods/scope-modes/hooks/commandtools.ts beside this suite's folder" ;;
+  *) check "the tools read for a shell command, and the connector tools refused unread, are the ones the sleep guard lists" "${got:0:300}" ;;
+esac
 
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a push to another database by its address is refused" 'refuse|False|False|*|*--db-url*' "$T" "supabase db push --db-url postgresql://u:p@db.other-host.example/app"
@@ -584,6 +641,22 @@ DATABASE_SAID="$SAID" run "a push the guard counts and the reader judges as goin
 DATABASE_SAID="$SAID" run "a migration up the guard counts and the reader judges goes ahead" "$PASSES" "supabase migration up"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 DATABASE_SAID="$SAID" sends "a push the guard counts and the reader reads as deleting nothing goes ahead" "$PASSES" "$T"
+ONE="[\"$SAID\"]"
+TWO="[\"$SAID\", \"$SAID\"]"
+UP_TOO="[\"$SAID\", \"apply database changes with supabase migration up\"]"
+DATABASE_LIST="$ONE" sends "a push the guard counts in a list and the reader reads as deleting nothing goes ahead" "$PASSES" "$T"
+DATABASE_LIST="$ONE" run "a push the guard counts behind a word the reader does not read through is refused" 'refuse|False|False|run a database command|*found no*' "chronic supabase db push --local"
+DATABASE_LIST="$ONE" run "one the guard counts behind a launcher is refused the same way" 'refuse|False|False|run a database command|*found no*' "pnpm supabase db push --local"
+DATABASE_LIST="$TWO" run "two changes the guard counts, of which the reader finds one, are refused" 'refuse|False|False|run a database command|*counts 2 database changes*found only 1*' "supabase db push --local"
+DATABASE_LIST="$UP_TOO" run "two changes the guard counts, both of which the reader judges, go ahead" "$PASSES" "supabase db push --local && supabase migration up --local"
+DATABASE_LIST="$ONE" run "a push with a quoted word, which the reader reads twice, is found once and goes ahead" "$PASSES" 'supabase "db" push --local'
+DATABASE_LIST="$TWO" run "and its two readings are never counted as two changes" 'refuse|False|False|run a database command|*found only 1*' 'supabase "db" push --local'
+DATABASE_LIST='[]' run "an empty list counts nothing" "$PASSES" "ls -la"
+run "a migration up through npx, which goes to the database on this Mac, goes ahead" "$PASSES" "npx supabase migration up"
+run "and one through npx with a flag of its own" "$PASSES" "npx -y supabase migration up"
+DATABASE_LIST="$ONE" run "a push through bunx to the database on this Mac goes ahead" "$PASSES" "bunx supabase db push --local"
+run "a migration up through npx to the linked database is still refused" 'refuse|False|True|run supabase migration up|*not on this Mac*' "npx supabase migration up --linked"
+run "a migration up behind an npx flag that takes a value is not read as local" 'refuse|False|*' "npx --package x supabase migration up"
 
 run "a push with --dry-run after a bare -- is a push" 'refuse|False|True|run supabase db push|*no dry run*' "supabase db push -- --dry-run"
 talk "$T" s1 cmd="supabase db push -- --dry-run" cwd="$PROJ" out="$(dry_out 001_first.sql)"
@@ -687,10 +760,13 @@ print("a dry run stamped two seconds ahead of the clock still counts\t" + ("ok" 
 files, why, settles = ap.pending_push(proj, False, "s1", transcript, None, read, now_ns=sent - 3 * second)
 print("a dry run stamped three seconds ahead of the clock does not count, and a new one settles it\t" + ("ok" if files is None and "later than this clock" in str(why) and settles else "got: " + str((files, why, settles))))
 PY
+age_rows="$(cd "$WORK" && env -u CLAUDE_HOME HOME="$HOME_A" python3 -I -B "$WORK/age-cases.py" "$LIB" "$PROJ" "$T" 2>&1)"
 age_cases=0
 while IFS=$'\t' read -r label result; do
   [ -n "$label" ] && { check "$label" "$result"; age_cases=$((age_cases + 1)); }
-done < <(cd "$WORK" && env -u CLAUDE_HOME HOME="$HOME_A" python3 -I -B "$WORK/age-cases.py" "$LIB" "$PROJ" "$T" 2>&1)
+done <<EOF
+$age_rows
+EOF
 [ "$age_cases" -eq 4 ] && check "all four cases of a dry run's age were run" ok || check "all four cases of a dry run's age were run" "ran $age_cases"
 
 SQL=mcp__claude_ai_Supabase__execute_sql
@@ -708,6 +784,12 @@ tool "a statement that is a list cannot be told" 'refuse|False|False|*' "$SQL" '
 tool "a call with no statement cannot be told" 'refuse|False|False|*' "$MIG" '{"project_id": "exampleprojectref000", "name": "m"}'
 tool "a delete on a Snowflake server is not this reader's to refuse" "$PASSES" mcp__claude_ai_Snowflake__sql_exec_tool '{"sql": "delete from t"}'
 tool "another tool of a Supabase server goes ahead" "$PASSES" mcp__claude_ai_Supabase__list_tables '{"project_id": "exampleprojectref000"}'
+tool "a branch merged through the connector cannot be told, since its migrations are not in the call" 'refuse|False|False|merge a database branch with merge_branch|*applies the migrations of a branch*not in the call*' mcp__claude_ai_Supabase__merge_branch '{"branch_id": "b1"}'
+tool "a branch rebased through the connector cannot be told" 'refuse|False|False|rebase a database branch with rebase_branch|*newer migrations*not in the call*' mcp__claude_ai_Supabase__rebase_branch '{"branch_id": "b1"}'
+tool "a saved notebook run through the connector cannot be told" 'refuse|False|False|run a saved notebook with run_notebook|*saved in a notebook*not in the call*' mcp__claude_ai_Supabase__run_notebook '{"notebook_id": "n1"}'
+tool "a branch merged through another Supabase server cannot be told" 'refuse|False|False|merge a database branch with merge_branch|*' mcp__supabase__merge_branch '{"branch_id": "b1"}'
+tool "a branch merged on a server that is not Supabase is not this reader's to refuse" "$PASSES" mcp__neon__merge_branch '{"branch_id": "b1"}'
+tool "a branch listed through the connector goes ahead" "$PASSES" mcp__claude_ai_Supabase__list_branches '{"project_id": "exampleprojectref000"}'
 tool "a tool that is neither goes ahead" "$PASSES" Read '{"file_path": "/tmp/x"}'
 
 TEST_R="$WORK/testproj"
@@ -722,6 +804,7 @@ TRUST_T="$WORK/trust.jsonl"
 talk "$TRUST_T" s1 cmd="$DRY" cwd="$TEST_R" out="$(dry_out 001_drop.sql)"
 sends "a deleting push to a project whose list line Dan has not approved is refused" 'refuse|True|*' "$TRUST_T" "supabase db push" "$TEST_R"
 expect "a delete through the connector on such a project is refused" 'refuse|True|*' "$SQL" '{"project_id": "testprojectref000001", "query": "delete from runs"}' "$TEST_R" "$TRUST_T"
+expect "and so is a delete typed into supabase db query there" 'refuse|True|*' Bash "$(bash_in "supabase db query --linked 'delete from runs'")" "$TEST_R" "$TRUST_T"
 python3 - "$TRUST_T" "$TEST_R/.claude/supabase-test-projects" testprojectref000001 <<'PY'
 import json, sys
 path, listed, ref = sys.argv[1:4]
@@ -740,6 +823,11 @@ sends "a deleting push to a project on the approved test project list goes ahead
 expect "a delete through the connector on an approved test project goes ahead" "$PASSES" "$SQL" '{"project_id": "testprojectref000001", "query": "delete from runs"}' "$TEST_R" "$TRUST_T"
 expect "a delete through the connector on another project is still refused there" 'refuse|True|*' "$SQL" '{"project_id": "exampleprojectref000", "query": "delete from runs"}' "$TEST_R" "$TRUST_T"
 expect "a delete with supabase db query on an approved test project goes ahead" "$PASSES" Bash "$(bash_in "supabase db query --linked -f $WORK/delete.sql")" "$TEST_R" "$TRUST_T"
+expect "a delete typed into supabase db query on an approved test project goes ahead" "$PASSES" Bash "$(bash_in "supabase db query --linked 'delete from runs'")" "$TEST_R" "$TRUST_T"
+expect "the same from a cd to the project goes ahead" "$PASSES" Bash "$(bash_in "cd $TEST_R && supabase db query --linked 'delete from runs'")" "$WORK/elsewhere" "$TRUST_T"
+expect "one beside another command there is still refused" 'refuse|True|*' Bash "$(bash_in "supabase db query --linked 'delete from runs' && ls")" "$TEST_R" "$TRUST_T"
+expect "one sent to another database by --db-url there is still refused" 'refuse|True|*' Bash "$(bash_in "supabase db query --db-url postgres://h/d 'delete from runs'")" "$TEST_R" "$TRUST_T"
+expect "one typed into supabase db query in a project not on the list is still refused" 'refuse|True|*' Bash "$(bash_in "supabase db query --linked 'delete from runs'")" "$PROJ" "$TRUST_T"
 [ -e "$HOME_A/.claude/state/supabase-test-projects/approved" ] && check "the night reader writes nothing on the record of approved lines" "it wrote one" || check "the night reader writes nothing on the record of approved lines" ok
 
 got="$(printf 'not json' | python3 -I -B "$LIB" night)"
@@ -748,10 +836,12 @@ got="$(printf '[1]' | python3 -I -B "$LIB" night)"
 case "$got" in *'"verdict": "refuse"'*) check "a payload that is no object is refused" ok ;; *) check "a payload that is no object is refused" "got: ${got:0:300}" ;; esac
 ALONE="$WORK/alone"
 mkdir -p "$ALONE"
-cp "$LIB" "$ALONE/sql-deletes-data.py"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$ALONE" sql-deletes-data.py >/dev/null 2>&1 \
+  || check "the reader was installed alone in a scratch folder" "lib/install-hook-libs.py failed"
 READER="$ALONE/sql-deletes-data.py" expect "a reader whose shared libraries are missing refuses, saying it failed" 'refuse|False|*|*|*failed*' Bash "$(bash_in "supabase db push")" "$PROJ" "$NONE_T"
 READER="$ALONE/sql-deletes-data.py" expect "and it refuses a call naming no client the same way" 'refuse|False|*|*|*failed*' Bash "$(bash_in "ls")" "$PROJ" "$NONE_T"
-cp "$DIR/lib/db-write-calls.py" "$DIR/lib/shell-words.py" "$DIR/lib/local-test-db.py" "$ALONE/" 2>/dev/null
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$ALONE" db-write-calls.py shell-words.py local-test-db.py >/dev/null 2>&1 \
+  || check "the reader's shared libraries were installed beside it" "lib/install-hook-libs.py failed"
 printf 'raise RuntimeError("broken")\n' > "$ALONE/db-apply-approval.py"
 READER="$ALONE/sql-deletes-data.py" expect "a reader whose approval library is broken refuses" 'refuse|False|*|*|*failed*' Bash "$(bash_in "supabase db push")" "$PROJ" "$NONE_T"
 

@@ -15,8 +15,9 @@ no work that night).
 Dan's decisions (claude-config#5191, 2026-12-15): every unfinished item goes in, with no picker to
 confirm; each item is named, never pointed at through a file, since `/goal` is judged against the
 transcript; the finish rule is merged and confirmed live, or stopped with one line in handoff.md
-saying what it waits on; a step the session's own plan needs that is blocked overnight goes in as
-an approval in his words; the line goes to the clipboard and the steps card.
+saying what it waits on; a step the session's own plan needs that auto mode's check would block
+overnight goes in as an approval in his words (no words lift what sleep mode itself refuses); the
+line goes to the clipboard and the steps card.
 
 ## Steps
 
@@ -48,9 +49,11 @@ push or deleting unmerged work, changing a password or a key, deleting or switch
 in an outside service), a deploy command where the repository only merges, and a database change
 that deletes data or that cannot be told to delete nothing (claude-config#5964). No words in a goal
 lift any of those: such a step waits for the morning, so plan around it and approve nothing for it.
-A database change that deletes nothing needs no approval: sleep mode lets `supabase db push` run
-where the repository is listed to merge, once its dry run in the same session, sent in the 30
-minutes before it, shows files that delete nothing. Nor does a merge whose required checks are green, where the repository allows one.
+A database change that deletes nothing needs nothing from sleep mode: it lets `supabase db push`
+run where the repository is listed to merge, once its dry run in the same session, sent in the
+half hour before it, shows files that delete nothing. Auto mode's own check still judges that
+push, so one the plan calls for still goes into the goal as an `approve` line, below. A merge
+whose required checks are green, where the repository allows one, needs no approval.
 
 Auto mode's own safety check is the other, and it does read his words: it can refuse a step it
 judges risky, such as switching a job or workflow on, or a write a project's own rule blocks,
