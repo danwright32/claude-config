@@ -1,46 +1,4 @@
 #!/usr/bin/env bash
-#
-# verification-tally-notice.sh
-# Claude Code PostToolUse(Bash) hook (claude-config#1529): once a repository's pass rate in its warn
-# tally has moved, or held high, since Dan was last asked (verification.py tally_due, the rule's one
-# home, claude-config#5226), ask the MAIN session to put the switch to block question to him as a
-# picker, with what the tally saw. Never on a count of merges alone: at a rate that does not move
-# the answer cannot change.
-#
-# require-verification-run.sh judges every merge it sees in a repository whose areas.json says
-# `mode: warn`, and appends its verdict to that repository's tally, keyed by pull request. Warn mode
-# exists to watch real merges before anything blocks (L56), and a tally nobody reads is the counter
-# that is not a detector (L357), so this is what reads it. Keyed on the STATE reached (the tally's
-# pass rate against the rate last asked at), never on a merge having just happened, so a rate reached
-# through a subagent's merge or through merge-when-ready.sh is still asked about here (L247).
-#
-# THE MERGES NO HOOK SAW (claude-config#5284). A merge made on the GitHub website or by another tool
-# never reaches the gate, and one made with ALLOW_UNVERIFIED_MERGE=1 leaves it before it judges, so
-# this hook also starts the count that puts those in the tally:
-# `merge_check.py unseen --detach`, which reads each repository's merged pull requests in a process
-# of its own, one count of a repository at a time. The start looks for the count failing at once
-# for at most half a second (DETACH_LOOK_S), and only on a call where a count is due; it never waits
-# for the count itself. When a count is next due is kept as a time in
-# merge-tally/unseen-next, so the calls in between start no python for it. The question is held
-# while a count runs, and where the merges could not be counted it says so, with why, and does not
-# recommend block on a rate that may leave merges out.
-#
-# Guards:
-#   agent_id in the payload     a subagent has nobody to ask; the main session's payload carries none
-#   CLAUDE_DETACHED_RUN set     a headless run has nobody to ask
-#   asleep (sleep mode)         nobody is there; it is asked after wake, with nothing marked. The
-#                               count is still started, since the gate's verdicts read it at night too
-# Each question is marked asked by verification.py at the rate and time it was asked at, so it comes
-# again only when the rate moves from there, or holds high for a whole week after, never on every
-# tool call.
-#
-# Fails QUIET: anything it cannot read exits 0 with no output, since a notice that cannot be read
-# costs one late question, and this hook runs after every Bash call in every session. A count that
-# could not be made is never quiet: it is recorded beside the tally and said in the question and in
-# the gate's verdicts.
-#
-# Seams: VERIFICATION_HOME (verification.py), VR_SCRIPTS (the skill's scripts folder), CLAUDE_SLEEP_RECORD
-# (lib/sleep.sh).
 
 set -uo pipefail
 

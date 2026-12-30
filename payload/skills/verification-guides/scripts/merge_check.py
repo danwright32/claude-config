@@ -1,144 +1,4 @@
 #!/usr/bin/env python3
-"""The merge check's judgment (claude-config#1529): does every area a pull request touches have a
-passing verification run at the head being merged?
-
-hooks/require-verification-run.sh gathers a BUNDLE from GitHub and this file judges it. Every
-verification format it reads goes through verification.py, the one reader (L370, L655): areas.json
-and its ownership buckets, guides, run records, receipts and their drive logs, a PR body's done when
-list, and the warn tally. Only GitHub's own answers are read here, as gh prints them.
-
-The bundle is a folder the hook writes:
-
-  view.json                    gh pr view: number, url, headRefOid, baseRefOid, baseRefName, body,
-                               changedFiles
-  slug                         owner/name
-  pin                          "required <sha>" for a merge that must pin its head (gh pr merge, the
-                               API routes), "required " for one that pins nothing, "not-required" for
-                               a repository's own merge tool, which pins for itself and asks the gates
-                               again with the exact pinned command (merge-when-ready.sh does)
-  areas.json                   .claude/verification/areas.json as the BASE commit holds it, so a pull
-                               request cannot edit what judges it
-  areas.head.json | .err       the same file as the pull request's HEAD holds it, read only for a
-                               pull request whose list of files names it (#5263). One thing is taken
-                               from it: a file the pull request itself adds, which the base gives no
-                               bucket, is owned by an area the base already has when this copy puts
-                               the file in that area and in no other bucket (_own_added). With no
-                               copy, a failed read, or one that does not validate, the base judges
-                               alone
-  files.json | files.err       the pull request's changed files (gh api --paginate pages), or why
-                               GitHub could not be read for them
-  comments.json | comments.err its comments, oldest first
-  guides/<area>.md | .absent | .err      each touched area's guide at BASE
-  compare/<sha>.json | .err    GitHub's compare of an older record's commit with the head (or with
-                               the head a screenshots block was rendered at)
-  compare/<from>...<to>.json | .err      GitHub's compare of two commits the judge named (#3574): the
-                               base commit with an older record's commit and with the head, then the
-                               two merge bases those answers name. Asked only when a merge commit
-                               came since the record, or may have (GitHub's list of the commits
-                               between was cut short), and something calls for them: a file of the
-                               record's area that the pull request touches changed since (all
-                               three), or a file the pull request's list does not name did (the
-                               first alone, #3838). Pictures taken at an older commit ask the same
-                               about a file of a pictured area: all three for one the pull request
-                               touches, the first alone for one its list does not name (#3838)
-  modes.json | modes.err       GitHub's answer to the GraphQL read the judge asks for (#3574): the
-                               mode of each file those compares would let a record outlive, at the
-                               four commits compared, since a compare shows no change of mode. One
-                               read, or several when one would be too long for a command line
-                               (_modes_calls), their answers joined into one (_modes_joined)
-  repo.json | repo.err        gh api repos/<slug>, read only when a screenshots block links images,
-                               for whether the repository is public (#2516)
-  shots/<commit>.json | .err   the folder of pictures a screenshots block links, listed at that commit
-  allow-no-screenshots         present when the merge command carries ALLOW_NO_SCREENSHOTS=1
-
-CLI: merge_check.py verdict <bundle> [--final]
-  Prints {"need": {"guides": [{area, path}], "head_guides" (only when a run at an older commit tried
-  wording the pull request proposes, read at the head into head-guides/<area>.md), "compares": [sha], "diffs": [{from, to}], "modes":
-  null or {query, variables}, "listings": [{commit, folder}], "repo": true or false}} while the
-  bundle lacks something a verdict needs; the hook fetches those (diffs into
-  compare/<from>...<to>.json, the modes by the reads modes-calls below prints, their answers joined
-  by modes-join into modes.json, listings into shots/<commit>.json, the repository into repo.json)
-  and asks again,
-  since one answer can call for another, and the last time
-  with --final, where anything still missing is GitHub unreadable. {"approval": {"edits": [{area, id,
-  old, new, was}]}} asks for Dan's word on checks the pull request rewrites (#5686): the hook writes
-  approval.json, {"verdict": covered, refuse or unasked, "reason"}, and asks again. Otherwise the verdict: {"mode", "passed",
-  "decision" (allow or refuse), "text", "problems" [{kind, area, message}], "touched_areas",
-  "head_sha", "say" (hand the text to the session on an allow), "ownership" {unowned, ambiguous,
-  added_owners (path: area, the files the pull request adds and owns itself), head_not_used (why
-  its own areas.json was not used, or null), refused (path: the bucket that copy gave a file it
-  adds, which owns nothing)}, "screenshots" {mode,
-  problems, note, overridden}}. The bundle may also hold allow-no-screenshots. In mode warn the verdict is also
-  appended to the warn tally, and the decision is allow for a run that was attempted, whatever it
-  found but for check-edit-unapproved and check-edit-untried, and refuse for a pull request that needs a run (as `need` below judges it) with none
-  attempted at its head, one of which that cannot be told, and a merge that does not pin the head
-  judged where a run verifies an area it touches, since a later push could then merge with no run
-  attempted (claude-config#5284). A run is
-  attempted for an area once the pull request's comments hold a well formed record for it that
-  speaks for the head (made there, or at an older commit the pull request's own patch has left the
-  area alone since), or this machine keeps the record of a run run_session.py start made at the
-  head naming it, with the receipt beside that run still that record (#5370). A run at the head
-  that is refused (receipt-disagrees, run-not-kept) is no attempt, and the refusal names it and
-  why in place of saying no run was attempted. Exit 0 whenever it printed an answer, 2 on usage; a crash prints no JSON, and the hook
-  refuses on that.
-
-CLI: merge_check.py modes-calls <bundle>   (claude-config#5317)
-  The reads that answer the modes the verdict on <bundle> asks for: gh's words for each, after
-  `gh`, one JSON array a line, built by _modes_calls, the builder need() sends its own reads with. It
-  prints nothing when the verdict asks for no modes. Exit 0 whenever it printed them, 2 on usage.
-
-CLI: merge_check.py modes-join <answer file>...
-  Those reads' answers, in the order they were sent, printed as one answer for modes.json
-  (_modes_joined). Exit 0 whenever it printed it, 2 on usage, 4 for a file that is not UTF-8.
-
-CLI: merge_check.py need --repo <owner/name> --pr <n>   (claude-config#5226)
-  Asked by a session's merge step before it merges, never by the hook: whether the pull request
-  needs a verification run first. Reads GitHub itself through gh, the reads the hook makes, asks
-  the verdict above with nothing tallied, and prints {"decision": merge, run or unverified,
-  "run_areas", "say", ...} (see need() for every key). For each changed file no bucket owns,
-  "owner_hints" and "say" name the area and the exact pattern to add (#5263). Exit 0 whenever it
-  printed an answer, 2 on usage, and any other code when it could not answer (4 for a read GitHub did not answer, a list of
-  files cut short or an areas.json that does not read), never as no run needed.
-
-CLI: merge_check.py unseen [--detach] [--repo <owner/name>]...   (claude-config#5284)
-  Counts the merges no hook saw into the warn tally: for each repository named, or each one whose
-  count is due, reads through gh the pull requests merged into its default branch since its tally
-  began and appends each one the gate did not judge at the head that merged, judged by need: a pass
-  where that says merge, and otherwise not passed with the kind unseen-merge. Left out: a merge
-  whose base commit has no areas.json, one in block mode, or one that does not read. A repository is read as the active gh
-  account, or as another signed in one where the active one cannot see it. Prints [{repo, ok,
-  running, added, judged, skipped, error}]: `running` is a count another process already has in hand, which
-  this one leaves alone. Exit 0 when every count was whole and 4 when the list of merges or its areas.json could not be read,
-  which adds nothing, is recorded beside the tally and is said wherever the pass rate is. With --detach it starts the
-  count in a process of its own and looks for it ending for at most DETACH_LOOK_S: it returns 0,
-  printing nothing, while the count still runs or once it ended well, and 4 with the exit said on
-  stderr when it failed inside that look. That is how hooks/verification-tally-notice.sh starts it.
-
-Every problem has its own kind, so distinct causes never share a message (L11): github-unreadable,
-base-areas-invalid, base-guide-missing, base-guide-invalid, model-check-area (a model check guide
-on the base branch, which no run record verifies, #3471), base-guide-kind-unknown,
-files-incomplete, unowned-file,
-ambiguous-file, no-record, malformed-record, failing-record (the app fails a check or a done when
-item), guide-fault (the runner blames the guide for a failing check), check-unreached (the run never
-got to see it), each counted apart in the tally and none a pass (#5697), record-not-base-guide,
-base-guide-changed (the run was judged by an older copy of the base branch's guide),
-check-edit-unapproved (a check this pull request rewrites did not pass, the app meets the new
-wording, and Dan has not approved that wording), check-edit-untried (that wording changed after the run,
-or the run has another fault, so the area is run again before he is asked),
-done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
-run-not-kept (a run with no record of its own, which a runner from before the kept folder leaves),
-receipt-disagrees (the receipt beside a run is not the run's own record, #5370; a record still
-held to be written past the reader's limit is receipt-unreadable, quoting record-held),
-receipt-mismatch, receipt-not-stopped, record-not-rendered, record-edited, egress-unmeasured,
-egress-not-clean, stamp-missing, stamp-failed, stamp-mismatch, no-drive, merge-unpinned,
-merge-pinned-elsewhere. The screenshots check (#2516, screenshots.py) has its own, judged under
-screenshots.mode and reported under "screenshots": screenshots-missing, screenshots-malformed,
-screenshots-receipt-unreadable, screenshots-edited, screenshots-stale, screenshots-missing-shot,
-screenshots-bad-link, screenshots-github-unreadable, screenshots-public-not-synthetic,
-screenshots-link-unresolved, screenshots-owed (the record judged for an area says its pictures are
-owed, which record render writes where they were not all listed and published, #5632).
-"""
-
 import copy
 import json
 import os
@@ -2231,8 +2091,6 @@ def _reader(slug, gh):
 
 
 def _unseen_found(slug, gh, home):
-    """The merged pull requests to add for one repository, oldest first, and how many were left out
-    by reason. Every read is made before anything is returned, so a read that fails adds nothing."""
     events = v.tally_summary(slug, home)["events"]
     if not events:
         return [], {}, gh
@@ -2300,21 +2158,17 @@ def _unseen_found(slug, gh, home):
         entry = prs.get(m["pr"])
         if entry is not None and entry.get("head_sha") == m["head"]:
             continue
-        # What the gate reads to know whether it tallies a merge: areas.json at the base commit.
         text = read("%s at the base commit %s of pull request %d" % (v.AREAS_PATH, m["base"], m["pr"]),
                     ["api", "-H", "Accept: application/vnd.github.raw",
                      "repos/%s/contents/%s?ref=%s" % (slug, v.AREAS_PATH, m["base"])], absent_ok=True)
         if text is None:
-            why = "not-opted-in"
-        else:
-            try:
-                why = None if v.parse_areas(text)["mode"] == "warn" else "block-mode"
-            except v.VerificationError:
-                why = "areas-invalid"
-        if why:
-            skipped[why] = skipped.get(why, 0) + 1
-        else:
-            found.append(m)
+            skipped["not-opted-in"] = skipped.get("not-opted-in", 0) + 1
+            continue
+        try:
+            block = v.parse_areas(text)["mode"] == "block"
+        except v.VerificationError:
+            block = False
+        found.append(dict(m, mode="block" if block else None))
     return found, skipped, gh
 
 
@@ -2336,7 +2190,8 @@ def _unseen_need(slug, m, gh, home):
 
 def _unseen_unjudged(slug, home, found):
     new = {m["pr"] for m in found}
-    return [{"pr": pr, "head": e["head_sha"], "merged_at": e.get("merged_at"), "need": e.get("need")}
+    return [{"pr": pr, "head": e["head_sha"], "merged_at": e.get("merged_at"), "need": e.get("need"),
+             "mode": e.get("mode")}
             for pr, e in v.tally_summary(slug, home)["prs"].items()
             if pr not in new and v.TALLY_UNSEEN in (e.get("kinds") or [])
             and (e.get("need") or {}).get("decision", "unread") == "unread"]
@@ -2359,7 +2214,7 @@ def unseen(slug, gh=_gh, home=None, now=None):
         for n, m in enumerate(found):
             got = _unseen_need(slug, m, gh, home) if n < UNSEEN_ASKS else later
             v.tally_append(slug, m["pr"], m["head"], got["passed"], got["kinds"] + [v.TALLY_UNSEEN] * (not got["passed"]),
-                           home=home, merged_at=m["merged_at"], need=got["need"])
+                           home=home, merged_at=m["merged_at"], need=got["need"], mode=m["mode"])
             out["added"].append(m["pr"])
         room = max(0, UNSEEN_ASKS - len(found))
         if len(before) > room:
@@ -2370,7 +2225,8 @@ def unseen(slug, gh=_gh, home=None, now=None):
             if got["need"]["decision"] == "unread" and m["need"]:
                 continue
             v.tally_append(slug, m["pr"], m["head"], got["passed"], got["kinds"] + [v.TALLY_UNSEEN] * (not got["passed"]),
-                           home=home, merged_at=m["merged_at"], need=got["need"], rejudges=True)
+                           home=home, merged_at=m["merged_at"], need=got["need"], rejudges=True,
+                           mode=m["mode"])
             out["judged"].append(m["pr"])
         v.tally_unseen_write(slug, home, through=now, error=None)
     except v.VerificationError as e:

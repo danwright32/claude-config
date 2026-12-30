@@ -1312,8 +1312,8 @@ and adds each one the gate did not judge at the head that merged, once per pull 
 judges it (claude-config#5748): a pass only where its answer is `merge`, and otherwise not passed, with the
 kind `unseen-merge` beside the faults `need` named. A need that could not be read is not a pass
 either, and the next count asks again, as it does for a merge counted before any was judged. Each
-line keeps `need`'s answer and its reason. A pull request whose base commit holds no areas.json, or one in block mode, is left out, so a
-block mode merge no check judged is counted nowhere. The notice hook starts that count for each repository every 6 hours, in a
+line keeps `need`'s answer and its reason. A pull request whose base commit holds no areas.json is left out, one in
+block mode is counted with its mode, and one that does not read is not a pass. The notice hook starts that count for each repository every 6 hours, in a
 process of its own, and an hour after a read that failed. One count of a repository runs at a
 time, held by a lock the system drops with its holder, and it reads as the active gh account or,
 where that one cannot see the repository, as another signed in one, the active account never
@@ -1344,7 +1344,7 @@ hold, or showing pictures of a seed not declared synthetic in a public repositor
 that says its area's pictures are owed is reported here too, as `screenshots-owed` with the
 record's reason, until a record that owes none is posted (claude-config#5632). In `warn` the
 merge is allowed and the verdict reaches the session even when the run records pass in `block`;
-the screenshot kinds are added to the warn tally. The block switch is present and off: a project
+the screenshot kinds are added to the tally in both modes. The block switch is present and off: a project
 moves to `"screenshots": {"mode": "block"}` once warn has been seen working for a week
 (claude-config#2697; the first project is claude-config#2698). Its own
 override is `ALLOW_NO_SCREENSHOTS=1 <the same command>`, which lifts the pictures check alone.

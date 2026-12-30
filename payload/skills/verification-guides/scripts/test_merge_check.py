@@ -1,11 +1,3 @@
-"""Tests for merge_check.py, the merge check's judgment (claude-config#1529), and the readers it added
-to verification.py (drives, every record across a pull request's comments, the warn tally).
-
-Every refusal is seen on a bundle built to trip it, and its kind is asserted, because distinct causes
-must stay distinct messages (L11). The hook that gathers a bundle from GitHub has its own suite,
-hooks/test-require-verification-run.sh, which drives the real hook end to end.
-"""
-
 import difflib
 import glob
 import json
@@ -2486,7 +2478,7 @@ class UnseenMerges(unittest.TestCase):
         self.merged(6, T0 + DAY, base="main")
         self.assertEqual(self.count()["added"], [5])
 
-    def test_a_merge_outside_warn_mode_is_not_counted_and_its_reason_is_kept(self):
+    def test_only_a_merge_whose_base_has_not_opted_in_is_left_out(self):
         self.areas_at["4" * 40] = areas_doc(mode="block")
         self.areas_at["6" * 40] = "{not json"
         self.merged(5, T0 + DAY, base_sha="5" * 40)
@@ -2494,8 +2486,9 @@ class UnseenMerges(unittest.TestCase):
         self.merged(7, T0 + DAY, base_sha="6" * 40)
         self.merged(8, T0 + DAY)
         out = self.count()
-        self.assertEqual(out["added"], [8])
-        self.assertEqual(out["skipped"], {"not-opted-in": 1, "block-mode": 1, "areas-invalid": 1})
+        self.assertEqual((out["added"], out["skipped"]), ([6, 7, 8], {"not-opted-in": 1}))
+        self.assertEqual({pr: e.get("mode") for pr, e in v.tally_read(SLUG, home=self.home).items()},
+                         {1: None, 6: "block", 7: None, 8: None})
 
     def test_a_listing_github_did_not_answer_for_adds_nothing_and_is_said(self):
         self.merged(8, T0 + DAY)

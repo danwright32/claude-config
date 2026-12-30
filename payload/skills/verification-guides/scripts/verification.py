@@ -20,7 +20,7 @@ the major version it knows and ignores keys it does not, so an additive change n
                           a person to read; a copy that differs is refused, never read (#5370)
   verification-rendered/1 <home>/kept/<id>/rendered.jsonl, one line per record `record render`
                           wrote, so the merge check can refuse a record edited after render (#1572)
-  verification-tally/1    <home>/merge-tally/<owner>/<name>.jsonl, the merge check's warn tally (#1529)
+  verification-tally/1    <home>/merge-tally/<owner>/<name>.jsonl, the merge check's tally, in warn and block mode (#1529)
   verification-screenshots/1  the `## Screenshots` block of a PR body, read by screenshots.py beside
                           this file, which owns that one format (#2516); its `screens`, `seeds` and
                           `screenshots` keys in areas.json are validated here with the rest
@@ -1530,9 +1530,6 @@ def load_drives(receipt_id, home=None):
     return calls
 
 
-# ---------------------------------------------------------------------------------------------
-# the warn tally (claude-config#1529)
-
 TALLY_SCHEMA = "verification-tally/1"
 TALLY_ASKED_SCHEMA = "verification-tally-asked/1"
 TALLY_UNSEEN = "unseen-merge"
@@ -1837,7 +1834,6 @@ def tally_unseen_next(slug, home=None, now=None):
 
 
 def tally_repos(home=None):
-    """Every repository that has a warn tally, as owner/name."""
     root = tally_dir(home)
     out = []
     for owner in sorted(os.listdir(root)) if os.path.isdir(root) else []:

@@ -7085,8 +7085,8 @@ was a rate over the merges a hook happened to see.
   tally is read again after the listing: the gate writes its line before the merge it judges, so a
   line for any merged pull request is in by then, and a pull request is never counted twice (the
   tally is keyed by it, and a line the gate writes later is its verdict). A pull request whose
-  base commit held no areas.json, or one in block mode, is left out, so a block mode merge no
-  check judged is counted nowhere. Every read is made before anything is appended.
+  base commit held no areas.json is left out, one in block mode is counted with its mode, and one
+  that does not read is not a pass (#5954). The list is read whole before anything is appended.
 - **It is judged where it can be (#5748).** Until then every unseen merge counted as not passed,
   though its run may have passed. Each is now judged by the rule `need` uses, the ones counted
   before included. One that cannot be read counts as not passed, and so does one whose reworded

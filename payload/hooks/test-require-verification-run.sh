@@ -1,19 +1,4 @@
 #!/usr/bin/env bash
-#
-# test-require-verification-run.sh: the merge check that requires a passing verification run per
-# touched area (claude-config#1529), and verification-tally-notice.sh, the main session hook that
-# asks Dan to switch a repository to block once the pass rate in its warn tally moves, or holds
-# high for a week (#5226).
-#
-# Every case runs the REAL hook with a fake `gh` first on PATH, so what is tested is the hook's own
-# reading of GitHub's answers and its own words, not a rewrite of its logic here (L52). The judgment
-# itself (merge_check.py) has its own cases in skills/verification-guides/scripts/test_merge_check.py;
-# this suite proves every refusal reaches a person through the hook, and the hook's own: GitHub
-# unreadable, the read budget running out, a missing interpreter, the override, and the no op on a
-# repository whose base branch holds no areas.json, which is every repository today.
-#
-# The merge command is assembled from $MERGE rather than written out, because writing it literally
-# makes this file trip the merge gates on the way in.
 
 set -uo pipefail
 
