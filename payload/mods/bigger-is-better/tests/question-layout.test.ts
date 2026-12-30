@@ -95,7 +95,7 @@ test('each of the seven other questions is drawn by the layout as its fixture ho
   expect(OTHER.returnBigger?.question.split('\n')).toEqual([
     'The bigger version of the faster report page: build it as well?',
     '',
-    'What you asked for was built on 2026-12-03, while you slept.',
+    'What you asked for is merged. It went ahead on 2026-12-03, while you slept.',
     '',
     'Risk: the new query may get a figure wrong (checked against the old page)',
     '',

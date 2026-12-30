@@ -88,7 +88,7 @@ const KEEP_WHY = 'Ten minutes is fresh enough.'
 const RETURN_QUESTION = [
   'The bigger version of making the report page faster: build it as well?',
   '',
-  `What you asked for was built on ${T0_DAY}, while you slept.`,
+  `What you asked for is committed but not merged. It went ahead on ${T0_DAY}, while you slept.`,
   '',
   "Risk: a failed nightly run leaves yesterday's figures",
   '',
@@ -1235,7 +1235,7 @@ test('a released offer of no bigger version asks whether to keep it or look for 
       question: [
         'The job on 12-faster-report in app: look for a bigger version of it?',
         '',
-        `It was built as you asked on ${T0_DAY}, while you slept: Retry the nightly export once when the file server refuses it.`,
+        `What you asked for is committed but not merged. It went ahead on ${T0_DAY}, while you slept: Retry the nightly export once when the file server refuses it.`,
         '',
         'No bigger version was offered then: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute.',
         '',
