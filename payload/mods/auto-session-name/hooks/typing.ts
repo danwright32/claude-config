@@ -93,11 +93,15 @@ export const withoutCommand = (text: string, edit: Edit | null): Box => {
   return at < 0 ? { text, cursor: text.length } : { text: text.slice(0, at) + text.slice(at + COMMAND.length), cursor: at }
 }
 
-export type Aside = { isHeld: boolean; clearedAt: number; sentAt: number }
-export const NOTHING_ASIDE: Aside = { isHeld: false, clearedAt: 0, sentAt: 0 }
+type Held = { isHeld: boolean; text: string | null }
+export type Aside = Held & { clearedAt: number; before: Held }
+const NOTHING_HELD: Held = { isHeld: false, text: null }
+export const NOTHING_ASIDE: Aside = { ...NOTHING_HELD, clearedAt: 0, before: NOTHING_HELD }
 
-export const asideAfter = (before: Aside, e: { kind: 'cleared' | 'restored' | 'sent'; text?: string; at: number }): Aside => {
-  if (e.kind === 'restored') return e.text && before.isHeld ? { ...before, isHeld: false } : before
-  if (e.kind === 'sent') return { ...before, sentAt: e.at, isHeld: before.isHeld && e.at - before.clearedAt >= SENDING_MS }
-  return e.text ? before : { ...before, clearedAt: e.at, isHeld: before.isHeld || e.at - before.sentAt >= SENDING_MS }
+export type BoxChange = { kind: 'cleared'; text: string | null } | { kind: 'restored'; text: string } | { kind: 'sent' }
+
+export const asideAfter = (was: Aside, e: BoxChange & { at: number }): Aside => {
+  if (e.kind === 'cleared') return { isHeld: true, text: e.text || null, clearedAt: e.at, before: { isHeld: was.isHeld, text: was.text } }
+  if (e.kind === 'sent') return e.at - was.clearedAt < SENDING_MS ? { ...was, ...was.before } : was
+  return was.isHeld && was.text === e.text ? { ...was, ...NOTHING_HELD } : was
 }

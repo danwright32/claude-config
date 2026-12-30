@@ -27,7 +27,7 @@ declare module 'claude-code' {
     'auto-session-name': {
       record: AutoSessionNameRecord | null
       runningTurn: string | null
-      aside: { isHeld: boolean; clearedAt: number; sentAt: number } | null
+      aside: { isHeld: boolean; text: string | null; clearedAt: number; before: { isHeld: boolean; text: string | null } } | null
     }
   }
 }

@@ -35,7 +35,8 @@ type Terminal = {
   models: number
   onCheck?: () => Promise<void>
   onBox?: () => Promise<void>
-  onTool?: () => Promise<void>
+  onTool?: (tool: string) => Promise<void>
+  onAsk?: () => Promise<void>
   typed: string[]
 }
 
@@ -299,18 +300,24 @@ const world = (on: On, o: Opts = {}) => {
     if (e.text === '') step(w.terminal.isAsked ? 'again' : 'box')
     w.terminal.isAsked = e.text === '' && !w.terminal.isAsked
     if (w.terminal.hasDialog) return { isFilled: false, refusal: 'dialog', text: '', cursor: 0 } as never
-    if (e.mode !== 'append') w.terminal.box = { text: e.text, cursor: e.cursor ?? e.text.length }
-    else if (e.text) w.terminal.box = { text: w.terminal.box.text + e.text, cursor: w.terminal.box.text.length + e.text.length }
+    const { text, cursor } = w.terminal.box
+    if (e.mode === 'append') w.terminal.box = { text: text + e.text, cursor: text.length + e.text.length }
+    else if (e.mode === 'insert') w.terminal.box = { text: text.slice(0, cursor) + e.text + text.slice(cursor), cursor: cursor + e.text.length }
+    else w.terminal.box = { text: e.text, cursor: e.cursor ?? e.text.length }
     return { isFilled: true, ...w.terminal.box } as never
   })
   on('prompt.edit', ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }) as never)
   on('prompt.change', ($, e) => ({ text: e.text }) as never)
   on('tool.check', async () => {
     await w.terminal.onCheck?.()
-    return { decision: 'allow' } as never
+    return { decision: w.terminal.onAsk ? 'ask' : 'allow' } as never
   })
-  on('tool.run' as 'tool.call', async () => {
-    await w.terminal.onTool?.()
+  on('classic.PermissionRequest', async () => {
+    await w.terminal.onAsk?.()
+    return { decision: { behavior: 'allow' } } as never
+  })
+  on('tool.run' as 'tool.call', async ($, e) => {
+    await w.terminal.onTool?.(e.tool)
     return { result: 'ok' } as never
   })
   on('command.run', { command: 'model' }, () => {
@@ -2819,11 +2826,57 @@ test('nothing is typed while a call may still ask Dan, and it is once the call r
   await looks(w)
   expect(w.terminal.typed).toEqual([])
   isAllowed.open()
-  await oneLook(w)
+  await untilTyped(w)
   expect(w.terminal.typed).toEqual(['empty'])
   isDone.open()
   await call
 })
+
+test('a permission decision that takes minutes stops the typing the whole time, and it types once the call runs (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const isDecided = gate()
+  const isDone = gate()
+  w.terminal.onAsk = () => isDecided.wait
+  const call = holds($, w, 'Bash', 'u1', Promise.resolve(), isDone.wait)
+  await w.clock.advance(5 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual([])
+  isDecided.open()
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+  isDone.open()
+  await call
+})
+
+const countHeld = async ($: T, w: World) => {
+  let held = 0
+  for (let s = 0; s < 45; s++) {
+    let isRun = false
+    void ($ as unknown as InTurn).tool.call({ tool: 'Read', tool_use_id: `r${s}` } as never).then(() => (isRun = true))
+    await w.clock.settle()
+    if (!isRun) held += 1
+    await w.clock.advance(SECOND)
+    await w.clock.settle()
+  }
+  return held
+}
+for (const [what, tool] of [['a connected tool runs', 'mcp__lab__ping'], ['a call waits for a permission decision', 'Bash']] as const) {
+  test(`other calls are not held up while ${what} (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    const isDone = gate()
+    if (tool === 'Bash') w.terminal.onAsk = () => isDone.wait
+    else w.terminal.onTool = async t => (t === tool ? isDone.wait : undefined)
+    const call = ($ as unknown as InTurn).tool.call({ tool, tool_use_id: 'u1' } as never)
+    await w.clock.settle()
+    w.terminal.onAsk = undefined
+    expect(await countHeld($, w)).toBe(0)
+    expect(w.terminal.typed).toEqual([])
+    isDone.open()
+    await call
+    await untilTyped(w)
+    expect(w.terminal.typed).toEqual(['empty'])
+  })
+}
 
 test('nothing is typed while a question is being asked, even before it is drawn (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)
@@ -2833,7 +2886,7 @@ test('nothing is typed while a question is being asked, even before it is drawn 
   expect(w.terminal.typed).toEqual([])
   isDone.open()
   await call
-  await oneLook(w)
+  await untilTyped(w)
   expect(w.terminal.typed).toEqual(['empty'])
 })
 
@@ -2878,7 +2931,73 @@ test('a check that hangs holds a question for 8 seconds at most, and then nothin
   expect(w.terminal.typed).toEqual([])
 })
 
-test('a command that never runs holds a question for a few seconds at most, and is tried again a minute later (#6015)', withKit, async ($, on) => {
+test('nothing is typed when the checks leave too little of the hold for the typing to land (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const isSlow = gate()
+  let isReached = false
+  w.terminal.onBox = () => {
+    isReached = true
+    return isSlow.wait
+  }
+  for (let s = 0; s < 60 && !isReached; s++) await w.clock.advance(SECOND)
+  await w.clock.advance(4 * SECOND)
+  isSlow.open()
+  await w.clock.advance(SECOND)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual([])
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+})
+
+test('a slash command waits while it types, and the typed one does not (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const typing = w.terminal.onType
+  let model: Promise<unknown> | undefined
+  let before = -1
+  w.terminal.onType = async how => {
+    model = runs($, 'model')
+    await w.clock.settle()
+    before = w.terminal.models
+    await typing(how)
+  }
+  await untilTyped(w)
+  await model
+  expect(before).toBe(0)
+  expect(w.terminal.models).toBe(1)
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+})
+
+const asks = ($: T) => {
+  const question = { isAsked: false }
+  void ($ as unknown as InTurn).tool.call({ tool: 'AskUserQuestion', tool_use_id: 'u9' } as never).then(() => (question.isAsked = true))
+  return question
+}
+test('typing whose script ran out of time holds a question to the end of the 8 seconds (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { fails: { type: 'hangs' } })
+  await untilTyped(w)
+  expect(w.terminal.typed.length).toBe(1)
+  const question = asks($)
+  await w.clock.advance(6 * SECOND)
+  await w.clock.settle()
+  expect(question.isAsked).toBe(false)
+  await w.clock.advance(3 * SECOND)
+  await w.clock.settle()
+  expect(question.isAsked).toBe(true)
+})
+
+test('a typed command that runs late ends the hold at once (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { fails: { type: 'hangs' } })
+  await untilTyped(w)
+  const question = asks($)
+  await w.clock.advance(3 * SECOND)
+  await w.clock.settle()
+  expect(question.isAsked).toBe(false)
+  await runs($, 'remote-control')
+  await w.clock.settle()
+  expect(question.isAsked).toBe(true)
+})
+
+test('a command that never runs holds a question for 8 seconds at most, and is tried again a minute later (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)
   let isAsked = false
   w.terminal.onType = async () => {
@@ -2887,7 +3006,10 @@ test('a command that never runs holds a question for a few seconds at most, and 
   await untilTyped(w)
   expect(w.terminal.typed.length).toBe(1)
   expect(isAsked).toBe(false)
-  await w.clock.advance(7 * SECOND)
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(isAsked).toBe(false)
+  await w.clock.advance(4 * SECOND)
   await w.clock.settle()
   expect(isAsked).toBe(true)
   await w.clock.advance(20 * SECOND)
@@ -2921,41 +3043,120 @@ test('nothing is typed while a connected tool runs, since it can open a question
   expect(w.terminal.typed).toEqual([])
   isDone.open()
   await call
-  await oneLook(w)
+  await untilTyped(w)
   expect(w.terminal.typed).toEqual(['empty'])
 })
 
-test('a message Dan sent does not count as one set aside, whichever is heard first (#6015)', withKit, async ($, on) => {
+test('a message Dan sent does not count as one set aside (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)
   await changes($, 'clear')
   await send($, 'carry on')
-  await w.clock.advance(11 * SECOND)
-  await send($, 'and this')
-  await changes($, 'clear')
   w.terminal.box = { text: 'half typed', cursor: 10 }
   await looks(w)
   expect(w.terminal.typed).toEqual(['draft'])
 })
 
-test('a message set aside earlier is never replaced by a half typed one (#6015)', withKit, async ($, on) => {
+const types = async ($: T, w: World, text: string) => {
+  await edits($, w, text)
+  w.terminal.box = { text: w.terminal.box.text + text, cursor: w.terminal.box.cursor + text.length }
+}
+const fills = async ($: T, w: World, kind: string, text: string) => {
+  w.terminal.box = { text, cursor: text.length }
+  await changes($, kind, text)
+}
+const asideThen = async ($: T, w: World, next: () => Promise<void>) => {
+  await types($, w, 'message A')
+  await fills($, w, 'clear', '')
+  await w.clock.advance(3 * SECOND)
+  await next()
+  await w.clock.advance(MIN)
+  await w.clock.settle()
+}
+for (const [what, next] of [
+  ['a half typed one', ($, w) => types($, w, 'message B')],
+  ['one with a pasted image', async ($, w) => {
+    await types($, w, 'message B ')
+    await fills($, w, 'engine', 'message B [Image #1]')
+  }],
+  ['an image pasted in the empty box', ($, w) => fills($, w, 'engine', '[Image #1]')],
+  ['a dictated or completed one', ($, w) => fills($, w, 'engine', 'dictated words')],
+] as [string, ($: T, w: World) => Promise<void>][]) {
+  test(`a message set aside is never replaced by ${what} (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    await asideThen($, w, () => next($, w))
+    expect(w.terminal.typed).toEqual([])
+    w.terminal.box = { text: '', cursor: 0 }
+    await untilTyped(w)
+    expect(w.terminal.typed).toEqual(['empty'])
+  })
+}
+
+test('a message set aside with the next key already in the box still counts (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)
-  await changes($, 'clear')
-  await w.clock.advance(11 * SECOND)
-  w.terminal.box = { text: 'a second message', cursor: 16 }
-  await looks(w)
+  await types($, w, 'message A')
+  await fills($, w, 'clear', 'x')
+  await w.clock.advance(MIN)
+  await w.clock.settle()
   expect(w.terminal.typed).toEqual([])
-  w.terminal.box = { text: '', cursor: 0 }
-  await oneLook(w)
-  expect(w.terminal.typed).toEqual(['empty'])
 })
 
 test('a message set aside that has come back can be set aside again (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)
-  await changes($, 'clear')
-  await w.clock.advance(11 * SECOND)
-  await changes($, 'engine', 'half typed')
-  w.terminal.box = { text: 'half typed', cursor: 10 }
+  await asideThen($, w, () => fills($, w, 'engine', 'message A'))
+  expect(w.terminal.typed).toEqual(['draft'])
+})
+
+test('a message set aside just before another is sent still counts until it comes back (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  await fills($, w, 'clear', '')
+  await types($, w, 'yes')
+  await fills($, w, 'clear', '')
+  await send($, 'yes')
+  w.terminal.box = { text: 'message B', cursor: 9 }
   await looks(w)
+  expect(w.terminal.typed).toEqual([])
+  await fills($, w, 'engine', 'message A')
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['draft'])
+})
+
+test('a message sent from the phone says nothing about one set aside at the keyboard (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  await fills($, w, 'clear', '')
+  await send($, 'from the phone', { kind: 'bridge' })
+  w.terminal.box = { text: 'message B', cursor: 9 }
+  await looks(w)
+  await oneLook(w)
+  expect(w.terminal.typed).toEqual([])
+})
+
+test('looking for a dialog leaves the cursor of a half typed message where it is (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await asideThen($, w, async () => void (w.terminal.box = { text: 'message B', cursor: 4 }))
+  await oneLook(w)
+  await oneLook(w)
+  expect(w.terminal.typed).toEqual([])
+  expect(w.terminal.box).toEqual({ text: 'message B', cursor: 4 })
+})
+
+test('words typed in the same instant as a message is set aside leave that message counted (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  w.terminal.onType = async () => {
+    await fills($, w, 'clear', '')
+    await edits($, w, `x${RECONNECT}`)
+    await ($ as unknown as InTurn).prompt.submit({ text: `x${RECONNECT}`, origin: TYPED, wait: false } as never)
+    await fills($, w, 'engine', `x${RECONNECT}`)
+  }
+  await looks(w)
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual(['draft'])
+  expect(w.terminal.box.text).toBe('x')
+  await w.clock.advance(5 * MIN)
+  await w.clock.settle()
   expect(w.terminal.typed).toEqual(['draft'])
 })
 
@@ -2968,7 +3169,7 @@ test('a half typed ! command is never set aside, since Claude Code does not brin
   expect(w.terminal.typed).toEqual([])
   expect(w.terminal.box).toEqual({ text: 'echo half', cursor: 9 })
   w.terminal.box = { text: '', cursor: 0 }
-  await oneLook(w)
+  await untilTyped(w)
   expect(w.terminal.typed).toEqual(['empty'])
 })
 

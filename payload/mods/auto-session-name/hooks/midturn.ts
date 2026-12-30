@@ -1,7 +1,7 @@
-import type { EngineInterface } from 'claude-code'
+import type { EngineInterface, PromptFilled } from 'claude-code'
 import { liveOf } from './mod-kit/liverecord.ts'
 import { errorText } from './mod-kit/skew.ts'
-import { asideAfter, FIND_SCRIPT, holdsCommand, isDamaged, isLeft, NOTHING_ASIDE, processOf, tabOf, TYPE_SCRIPT, withoutCommand, wordsAround, type Aside, type Box, type Edit, type Left, type Tab } from './typing.ts'
+import { asideAfter, FIND_SCRIPT, holdsCommand, isDamaged, isLeft, NOTHING_ASIDE, processOf, tabOf, TYPE_SCRIPT, withoutCommand, wordsAround, type Aside, type Box, type BoxChange, type Edit, type Left, type Tab } from './typing.ts'
 
 const MOD = 'auto-session-name'
 const WHO = 'Auto session name'
@@ -11,7 +11,7 @@ const APART_MS = 250
 const TYPE_MS = 3_000
 const SEEN_MS = 2_000
 const HOLD_MS = 8_000
-const ASK_MS = 2_000
+const START_BY_MS = HOLD_MS - TYPE_MS - SEEN_MS
 const WATCH_MS = 10_000
 const BACK_MS = 2_000
 const STEP_MS = 100
@@ -39,27 +39,32 @@ function startHold($: EngineInterface): Hold {
       done()
     },
   }
-  hold = held
   $.clock.after(HOLD_MS, held.open)
+  hold = held
   return held
 }
 
-type Call = { isDialog: boolean; checkedAt: number | null }
+export async function untilTyped(): Promise<void> {
+  while (hold) await hold.wait
+}
+
+type Call = { isDialog: boolean; isRunning: boolean }
 const calls = new Map<string, Call>()
 let unnamed = 0
 
 export const callStarts = async (id: string | undefined, tool: string): Promise<string> => {
-  await hold?.wait
+  await untilTyped()
   const key = id || `unnamed ${++unnamed}`
-  calls.set(key, { isDialog: DIALOG_IN_THE_CALL.test(tool), checkedAt: null })
+  calls.set(key, { isDialog: DIALOG_IN_THE_CALL.test(tool), isRunning: false })
   return key
 }
-export const callChecked = (id: string | undefined, now: number): void => {
+export const callRuns = (id: string | undefined): void => {
   const call = id && calls.get(id)
-  if (call) call.checkedAt = now
+  if (call) call.isRunning = true
 }
 export const callEnds = (key: string): void => void calls.delete(key)
-const mayStillAsk = (now: number): boolean => [...calls.values()].some(c => c.isDialog || c.checkedAt === null || now - c.checkedAt < ASK_MS)
+const isDialogDue = (): boolean => [...calls.values()].some(c => c.isDialog)
+const mayStillAsk = (): boolean => [...calls.values()].some(c => c.isDialog || !c.isRunning)
 
 const asideRef = { plugin: 'auto-session-name', key: 'aside' } as const
 let noting: Promise<void> = Promise.resolve()
@@ -69,20 +74,28 @@ async function readAside($: EngineInterface): Promise<Aside> {
   return (await $.state.get(asideRef)).value ?? NOTHING_ASIDE
 }
 
-async function writeAside($: EngineInterface, change: (before: Aside) => Aside): Promise<void> {
+async function writeAside($: EngineInterface, e: BoxChange): Promise<void> {
   try {
-    const before = (await $.state.get(asideRef)).value ?? NOTHING_ASIDE
-    const after = change(before)
-    if (after !== before) await $.state.set(asideRef, after)
+    const at = await $.clock.now()
+    const was = (await $.state.get(asideRef)).value ?? NOTHING_ASIDE
+    const after = asideAfter(was, { ...e, at })
+    if (after !== was) await $.state.set(asideRef, after)
   } catch (err) {
     debug($, `could not note that a message was set aside or came back (${errText(err)})`)
   }
 }
 
-export async function noteBox($: EngineInterface, e: { kind: 'cleared' | 'restored' | 'sent'; text?: string }): Promise<void> {
-  const at = await $.clock.now()
-  noting = noting.then(() => writeAside($, before => asideAfter(before, { ...e, at })))
-  await noting
+export function noteBox($: EngineInterface, e: BoxChange): Promise<void> {
+  noting = noting.then(() => writeAside($, e))
+  return noting
+}
+
+let boxText: string | null = null
+export async function noteChange($: EngineInterface, e: { text: string; origin: { kind: string } }): Promise<void> {
+  const text = boxText
+  boxText = e.text
+  if (e.origin.kind === 'clear') await noteBox($, { kind: 'cleared', text })
+  if (e.origin.kind === 'engine') await noteBox($, { kind: 'restored', text: e.text })
 }
 
 type Watch = { edit: Edit | null; isSeen: boolean; isDamaged: boolean; wake: () => void }
@@ -92,6 +105,7 @@ const isOver = (w: Watch) => w.isSeen || w.isDamaged
 export const isTyping = (): boolean => !!watch && !isOver(watch)
 
 export const noteEdit = (edit: Edit): void => {
+  boxText = edit.text.slice(0, edit.start) + edit.inputText + edit.text.slice(edit.end)
   if (watch && holdsCommand(edit.inputText)) watch.edit = edit
 }
 
@@ -183,38 +197,56 @@ export async function findTab($: EngineInterface): Promise<Tab | Left> {
 export type Typed = { outcome: 'connected' } | { outcome: 'failed' | 'not typed'; why: string }
 const notTyped = (why: string): Typed => ({ outcome: 'not typed', why })
 const DIALOG = 'a dialog is open'
+const STILL_ASKS = 'a call may still ask a question'
+
+function readBox($: EngineInterface): Promise<PromptFilled> {
+  return $.prompt.fill({ text: '', mode: 'insert' })
+}
+
+async function draftToType($: EngineInterface, whyNot: () => Promise<string>): Promise<Box | Left> {
+  const why = await whyNot()
+  if (why) return { left: why }
+  if (!(await readBox($)).isFilled) return { left: DIALOG }
+  await $.clock.sleep(APART_MS)
+  const box = await readBox($)
+  if (!box.isFilled) return { left: DIALOG }
+  if (box.text && isShellMode) return { left: 'a ! command is half typed, which would not come back by itself' }
+  if (box.text && (await readAside($)).isHeld) return { left: 'one message may be set aside already and another is half typed' }
+  return { text: box.text, cursor: box.cursor }
+}
 
 export async function typeInTab($: EngineInterface, tab: Tab, whyNot: () => Promise<string>): Promise<Typed> {
+  if (!(await sleepUntil($, isDialogDue() ? 0 : DRAIN_MS, () => !mayStillAsk()))) return notTyped(STILL_ASKS)
   if (hold || watch) return notTyped('it is already typing')
-  const held = startHold($)
+  let held: Hold | null = null
+  let isTyped = false
   try {
-    const isQuiet = await sleepUntil($, DRAIN_MS, async () => !mayStillAsk(await $.clock.now()))
-    if (!isQuiet) return notTyped('a call may still ask a question')
-    const why = await whyNot()
-    if (why) return notTyped(why)
-    const aside = await readAside($)
-    if (!(await $.prompt.fill({ text: '', mode: 'append' })).isFilled) return notTyped(DIALOG)
-    await $.clock.sleep(APART_MS)
-    const box = await $.prompt.fill({ text: '', mode: 'append' })
-    if (!box.isFilled) return notTyped(DIALOG)
-    if (box.text && isShellMode) return notTyped('a ! command is half typed, which would not come back by itself')
-    if (box.text && aside.isHeld) return notTyped('one message is set aside already and another is half typed')
-    if (held.isOpen) return notTyped('the checks took too long')
-    return await press($, tab, { text: box.text, cursor: box.cursor })
+    const since = await $.clock.now()
+    held = startHold($)
+    const draft = await draftToType($, whyNot)
+    if (isLeft(draft)) return notTyped(draft.left)
+    if (mayStillAsk()) return notTyped(STILL_ASKS)
+    if (held.isOpen || (await $.clock.now()) - since > START_BY_MS) return notTyped('the checks took too long')
+    isTyped = true
+    return await press($, tab, draft, held.open)
+  } catch (err) {
+    if (isTyped) throw err
+    return notTyped(errText(err))
   } finally {
-    held.open()
+    if (!isTyped) held?.open()
   }
 }
 
-async function press($: EngineInterface, tab: Tab, draft: Box): Promise<Typed> {
+async function press($: EngineInterface, tab: Tab, draft: Box, openHold: () => void): Promise<Typed> {
   let wake = () => {}
-  const woken = new Promise<void>(resolve => (wake = resolve))
+  const woken = new Promise<void>(resolve => (wake = resolve)).then(openHold)
   const mine: Watch = { edit: null, isSeen: false, isDamaged: false, wake }
   watch = mine
   const said = await run($, [OSASCRIPT, '-e', TYPE_SCRIPT, tab.tty, tab.window, tab.index, draft.text ? 'draft' : 'empty'], TYPE_MS)
   const answer = isLeft(said) ? said.left : said.said.trim()
   if (answer === 'moved' || answer === 'closed') {
     watch = null
+    openHold()
     return { outcome: 'failed', why: answer === 'moved' ? 'another tab took its place' : 'Terminal was closed' }
   }
   if (!isOver(mine)) await Promise.race([woken, $.clock.sleep(SEEN_MS)])
@@ -231,7 +263,7 @@ async function clearCommand($: EngineInterface, was: Watch): Promise<void> {
 
 async function checkDraft($: EngineInterface, draft: Box): Promise<void> {
   if (await sleepUntil($, BACK_MS, async () => (await $.prompt.read()).text.includes(draft.text))) return
-  noting = noting.then(() => writeAside($, before => ({ ...before, isHeld: true })))
+  await noteBox($, { kind: 'cleared', text: draft.text })
   $.ui.log(`${WHO} set your half typed message aside to reconnect this session, and it has not come back by itself. Press Ctrl+S in the empty prompt box to bring it back.`)
 }
 
@@ -250,7 +282,7 @@ async function afterwards($: EngineInterface, was: Watch, draft: Box): Promise<v
       await sleepUntil($, WATCH_MS, () => isOver(was))
       if (!isOver(was)) await clearCommand($, was)
     }
-    if (was.isDamaged) return
+    if (was.isDamaged) return await (draft.text ? noteBox($, { kind: 'cleared', text: draft.text }) : undefined)
     if (draft.text) await checkDraft($, draft)
     else if (was.isSeen) await returnStrayWords($, was)
   } catch (err) {

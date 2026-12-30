@@ -5,7 +5,7 @@ import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
 import { accountKey, automaticTitle, gapAfter, isDisconnectByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, lostSoon, mayTry, openedAfter, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
-import { callChecked, callEnds, callStarts, findTab, isTyping, noteBox, noteEdit, noteShellMode, stopsCommand, stopsMessage, typeInTab, type Typed } from './midturn.ts'
+import { callEnds, callRuns, callStarts, findTab, isTyping, noteBox, noteChange, noteEdit, noteShellMode, stopsCommand, stopsMessage, typeInTab, untilTyped, type Typed } from './midturn.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
 import { isLeft } from './typing.ts'
 
@@ -647,9 +647,9 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const isDans = await dansWords($, e.origin)
+    if (e.origin?.kind === 'composer') await noteBox($, { kind: 'sent' })
     const stopped = isDans && isTyping() ? stopsMessage($, e.text) : null
     if (stopped) return { drop: stopped }
-    if (isDans) await noteBox($, { kind: 'sent' })
     const result = await next(e)
     if (result.drop !== undefined || !isDans) return result
     const hasImages = (e.attachments ?? []).some(a => a.type === 'image')
@@ -668,9 +668,10 @@ export const register: Register = on => {
 
   on('command.run', async ($, e, next) => {
     const isDans = await dansWords($, e.origin)
+    if (e.origin?.kind === 'composer') await noteBox($, { kind: 'sent' })
     const stopped = isDans && isTyping() ? stopsCommand($, e.command, e.args) : null
     if (stopped) return { text: stopped }
-    if (isDans) await noteBox($, { kind: 'sent' })
+    if (e.command !== 'remote-control') await untilTyped()
     const result = await next(e)
     const args = e.args.trim()
     if (!args || e.command === 'rename' || !isDans) return result
@@ -733,10 +734,8 @@ export const register: Register = on => {
   })
 
   on('prompt.change', async ($, e, next) => {
-    const result = await next(e)
-    if (e.origin.kind === 'clear') await noteBox($, { kind: 'cleared', text: e.text })
-    if (e.origin.kind === 'engine') await noteBox($, { kind: 'restored', text: e.text })
-    return result
+    await noteChange($, e)
+    return next(e)
   })
 
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
@@ -753,10 +752,9 @@ export const register: Register = on => {
     }
   }).catch(watchesOnly)
 
-  on('tool.check', async ($, e, next) => {
-    const verdict = await next(e)
-    callChecked(e.tool_use_id, await $.clock.now())
-    return verdict
+  on('tool.run' as 'tool.call', async ($, e, next) => {
+    callRuns(e.tool_use_id)
+    return next(e)
   }).catch(watchesOnly)
 
   on('turn.complete', async ($, e, next) => {

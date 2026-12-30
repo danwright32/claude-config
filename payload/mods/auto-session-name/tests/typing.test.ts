@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { asideAfter, COMMAND, FIND_SCRIPT, isDamaged, isLeft, NOTHING_ASIDE, processOf, tabOf, TYPE_SCRIPT, withoutCommand, wordsAround, type Edit } from '../hooks/typing.ts'
+import { callEnds, callStarts, typeInTab } from '../hooks/midturn.ts'
 
 const TTY = '/dev/ttys004'
 const edit = (e: Partial<Edit>): Edit => ({ text: '', cursor: 0, start: 0, end: 0, inputText: COMMAND, ...e })
@@ -67,13 +68,34 @@ test('a letter typed in the same instant is kept, before the command, after it o
   expect(wordsAround(edit({})).text).toBe('')
 })
 
-test('an emptied box counts as a message set aside until something is sent or comes back (#6015)', () => {
-  const held = asideAfter(NOTHING_ASIDE, { kind: 'cleared', text: '', at: 100_000 })
+test('an emptied box counts as a message set aside until it was a message sent, or that text comes back (#6015)', () => {
+  const held = asideAfter(NOTHING_ASIDE, { kind: 'cleared', text: 'message A', at: 100_000 })
   expect(held.isHeld).toBe(true)
   expect(asideAfter(held, { kind: 'sent', at: 100_300 }).isHeld).toBe(false)
   expect(asideAfter(held, { kind: 'sent', at: 160_000 }).isHeld).toBe(true)
-  expect(asideAfter(held, { kind: 'restored', text: 'back', at: 160_000 }).isHeld).toBe(false)
-  expect(asideAfter(held, { kind: 'cleared', text: 'typed ahead', at: 160_000 })).toEqual(held)
-  const sent = asideAfter(NOTHING_ASIDE, { kind: 'sent', at: 100_000 })
-  expect(asideAfter(sent, { kind: 'cleared', text: '', at: 100_050 }).isHeld).toBe(false)
+  expect(asideAfter(held, { kind: 'restored', text: 'message A', at: 160_000 }).isHeld).toBe(false)
+  for (const text of ['', 'message B', 'message A [Image #1]']) expect(asideAfter(held, { kind: 'restored', text, at: 160_000 }).isHeld).toBe(true)
+})
+
+test('a message set aside whose text was not seen stays set aside whatever fills the box (#6015)', () => {
+  for (const unseen of [null, '']) {
+    const held = asideAfter(NOTHING_ASIDE, { kind: 'cleared', text: unseen, at: 100_000 })
+    for (const text of ['', 'message A']) expect(asideAfter(held, { kind: 'restored', text, at: 160_000 }).isHeld).toBe(true)
+  }
+})
+
+test('sending a message leaves an earlier one set aside, with its own text (#6015)', () => {
+  const held = asideAfter(NOTHING_ASIDE, { kind: 'cleared', text: 'message A', at: 100_000 })
+  const sent = asideAfter(asideAfter(held, { kind: 'cleared', text: 'yes', at: 101_000 }), { kind: 'sent', at: 101_005 })
+  expect(sent.isHeld).toBe(true)
+  expect(asideAfter(sent, { kind: 'restored', text: 'yes', at: 102_000 }).isHeld).toBe(true)
+  expect(asideAfter(sent, { kind: 'restored', text: 'message A', at: 102_000 }).isHeld).toBe(false)
+})
+
+test('a timer that fails leaves no call held (#6015)', async () => {
+  const $ = { clock: { now: async () => 0, sleep: async () => undefined, after: () => { throw new Error('no timers') } } }
+  const typed = await typeInTab($ as never, { tty: TTY, window: '1', index: '1' }, async () => '')
+  expect(typed.outcome).toBe('not typed')
+  await callStarts('u1', 'Bash')
+  callEnds('u1')
 })
