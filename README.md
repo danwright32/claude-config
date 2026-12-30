@@ -12794,7 +12794,7 @@ that judgement refuses is refused, in its words. Only a call it allows, in which
 text (`rough_met`, set by `read_roughly`, the one function that answers for such a text), is
 judged again with the notes, so the notes can refuse a call and can never allow one. A call with
 no such text is judged once, as before. One that is allowed, and in which such a text writes,
-copies, moves, removes or exports something, is judged at least twice, inside the same time limit;
+copies, moves or removes something or exports a `PYTHONPATH`, is judged at least twice, inside the same time limit;
 one whose such text only runs `bash calm.sh` is judged once. A
 file that only may be there (`noted_beside`, a copy to a folder that may be a file) is listed
 with nothing picked in one place: where perl is handed a pattern, such a file's name is judged
