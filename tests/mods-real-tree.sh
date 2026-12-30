@@ -8,11 +8,14 @@ REAL_BIN="${MODS_CLAUDE:-$(command -v claude 2>/dev/null || true)}"
 [ -n "$REAL_BIN" ] || { [ -x "$HOME/.local/bin/claude" ] && REAL_BIN="$HOME/.local/bin/claude"; }
 
 mods_real_tree_part(){
-  local part="$1" parts="$2" names=() n dealt out code real_note round=""
+  local part="$1" parts="$2" names=() n dealt out code real_note opening routes_note round=""
   local real_env=(env)
   if [ "$REAL_KEPT_SET" = set ]; then real_env+=(CHECK_MODS_FAILURE_OUTPUT="$REAL_KEPT"); else real_env+=(-u CHECK_MODS_FAILURE_OUTPUT); fi
   if [ "$REAL_LAST_SET" = set ]; then real_env+=(CHECK_MODS_LAST_PASSED="$REAL_LAST"); else real_env+=(-u CHECK_MODS_LAST_PASSED); fi
   [ -z "${MODS_CLAUDE:-}" ] || real_env+=(CHECK_MODS_REQUIRE_CLAUDE=1)
+  if [ "$part" != 1 ] || [ "${CHECK_MODS_REQUIRE_ROUTES:-}" != 1 ]; then
+    real_env+=(CHECK_MODS_REQUIRE_ROUTES= CHECK_MODS_PUBLISHED=off)
+  fi
   if [ ! -d "$ROOT/payload/mods" ]; then
     echo "SUITE-PART-UNMEASURED the real mods, because payload/mods does not exist yet (no Mac has sent a mod), so there is nothing to check"
     return 0
@@ -36,6 +39,11 @@ EOF
   out="$("${real_env[@]}" CLAUDE_BIN="${REAL_BIN:-$TMPROOT/no-such-claude}" bash "$CHECK" "$ROOT/payload/mods" "${names[@]}" 2>&1)"; code=$?
   real_note="$(printf '%s\n' "$out" | sed -n 's/^check-mods: \(Claude Code changed since the mods last passed .*\)$/\1/p' | head -n 1)"
   [ -z "$real_note" ] || [ "$part" != 1 ] || echo "SUITE-NOTE $real_note"
+  opening="$(printf '%s\n' "$out" | sed -n 's/^check-mods: \(TIMED OUT: .*\)$/\1/p' | head -n 1)"
+  opening="${opening:-$real_note}"
+  routes_note="$(printf '%s\n' "$out" | sed -n 's/^check-mods: UNMEASURED: \(no security default route was found .*\)$/\1/p' | head -n 1)"
+  [ -z "$routes_note" ] || [ "$part" != 1 ] \
+    || echo "SUITE-PART-UNMEASURED the events Claude Code's built-in security default bypasses, against tools/check-mods.sh's lists: $routes_note"
   if [ "$code" -eq 3 ]; then
     echo "SUITE-PART-UNMEASURED the real mods of part $part of $parts against Claude Code's own checks, because there is no claude command on this machine"
     if [ -x "$ROOT/tools/typescript/node_modules/.bin/tsc" ]; then
@@ -47,6 +55,6 @@ EOF
     echo "SUITE-PART-UNMEASURED the real mods of part $part of $parts against Claude Code's own checks, because Claude Code has hooks modules switched off on this machine. check-mods said: $(printf '%s\n' "$out" | grep UNMEASURED | sed 's/^check-mods: //' | tr '\n' ' ')"
   else
     [ "$code" -eq 0 ] && check "every mod of part $part of $parts in payload/mods passes Claude Code's own checks" ok \
-      || check "every mod of part $part of $parts in payload/mods passes Claude Code's own checks" "${real_note:+$real_note }exit=$code out=$out"
+      || check "every mod of part $part of $parts in payload/mods passes Claude Code's own checks" "${opening:+$opening }exit=$code out=$out"
   fi
 }
