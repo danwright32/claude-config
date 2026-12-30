@@ -1061,14 +1061,15 @@ is installed with the hooks and works from any repository:
 - From anything else: `python3 ~/.claude/hooks/lib/transcript_records.py paths --days 30` prints the
   paths, one a line, and `window --days 30` prints only how far back the records go.
 - Both say, for Dan's own sessions, agent records, and worktree and temporary folder runs, how many
-  transcripts are in the window, how far back that kind really reaches, how many the daily cleanup removed
-  and when it last did (from `removed.log`), and in capitals when the window asked for is longer
-  than that. The Python form prints it on standard error by itself, so a count cannot forget it.
+  transcripts are in the window, how far back that kind really reaches, how many transcripts the
+  daily cleanup removed and when it last removed any record of that kind (from `removed.log`), and
+  in capitals when the window asked for is longer than that. The Python form prints it on standard error by itself, so a count cannot forget it.
 - A window that ended before now is asked for with both its ends (`since` and `until`, as seconds),
   and what is said is the part of that window each kind has.
 - A `.jsonl` file that is no transcript is left out, and how many there were is said: a plugin's log,
   or a workflow's `journal.jsonl` beside its agents, where only a file named `agent-<id>.jsonl` is
-  read. A main session under a name Claude Code does not use today is read and said. A folder that
+  read. A main session under a name Claude Code does not use today is read and said, and does not set
+  how far back its kind reaches. A link or folder in a transcript's place is said apart. A folder that
   cannot be listed, or a project or session folder that is a link (never followed), stops the
   command, and is in `reading.unread` for a Python caller, which says it or counts it.
 
@@ -1085,7 +1086,8 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the
   `grep -r` on it, or a `*` the shell opens itself, in any command or loop. JavaScript is read only
   when it names `.jsonl`.
 - It says nothing of a script that takes its files from the reader, or of one that looks up one
-  project, session or agent, one id tried in each project included.
+  project, session or agent, one id tried in each project included. Nor of one that searches other
+  files for the folder's name: the pattern of rg or `grep -r` is no place searched.
 - It does not see a program other than those four that walks the folder by itself, such as fd, du or
   tar, a script given as `python3 -c` or `node -e`, `pushd`, any other language, a script file whose
   name has no ending or ends in `.mts` or `.cts`, or a script that is handed the folder and never

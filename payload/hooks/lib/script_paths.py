@@ -417,6 +417,11 @@ LEADS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time",
 LOCALS = {"local", "declare", "typeset"}
 DECLARES = LOCALS | {"export", "readonly"}
 GREPS = {"grep", "egrep", "fgrep", "zgrep"}
+PATTERN_OPTIONS = {"--regexp", "--file"}
+BOTH_VALUES = {"--after-context", "--before-context", "--context", "--max-count"}
+GREP_VALUES = "ABCDdm", BOTH_VALUES | {"--include", "--exclude", "--exclude-dir", "--exclude-from", "--label"}
+RG_VALUES = "ABCEMTdgjmrt", BOTH_VALUES | {"--glob", "--iglob", "--type", "--type-not", "--max-depth", "--replace", "--sort",
+                                          "--sortr", "--threads", "--encoding", "--max-columns", "--ignore-file", "--color"}
 SHELLS = {"bash", "sh", "zsh"}
 RECURSIVE = re.compile(r"-[a-zA-Z0-9]*[rR][a-zA-Z0-9]*$|--(?:dereference-)?recursive$|--directories=recurse$")
 FIND_NAMES = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"}
@@ -569,6 +574,28 @@ class ShellReader:
                 yield from self.spelled_word(word, assigned=True)
 
 
+def searched(values, given, said):
+    letters, long_names = values
+    cluster = re.compile("-[^-%sef]*([%sef])(.*)$" % (letters, letters), re.S)
+    places, has_pattern, words = [], "--files" in said, zip(given, said)
+    for texts, word in words:
+        if word == "--":
+            places += [rest for rest, _ in words]
+        elif word.startswith("--"):
+            name, joined_value, _ = word.partition("=")
+            has_pattern = has_pattern or name in PATTERN_OPTIONS
+            if not joined_value and (name in PATTERN_OPTIONS or name in long_names):
+                next(words, None)
+        elif word.startswith("-"):
+            found = cluster.match(word)
+            has_pattern = has_pattern or bool(found) and found.group(1) in "ef"
+            if found and not found.group(2):
+                next(words, None)
+        else:
+            places.append(texts)
+    return places if has_pattern else places[1:]
+
+
 def command_listings(line, words, moved):
     program = os.path.basename(min(words[0].texts, default=""))
     if program in ("[[", "case"):
@@ -600,9 +627,7 @@ def command_listings(line, words, moved):
         names = [word.split("=", 1)[1] for word in said if word.startswith(("--include=", "--glob="))]
         names += [said[i + 1] for i, word in enumerate(said[:-1]) if word in ("-g", "--glob", "--include")]
         names = [name for name in names if not name.startswith("!")]
-        places = [texts for texts, word in zip(given, said) if not word.startswith("-")]
-        if len(places) < 2:
-            places = places + [{"."}]
+        places = searched(RG_VALUES if program == "rg" else GREP_VALUES, given, said)
     else:
         return
     if not places:

@@ -773,6 +773,26 @@ for f in ~/.claude/projects/*/*"$1"*.jsonl; do echo "$f"; done
 ### quiet sh L4 an id handed to find
 SID="$1"
 find ~/.claude/projects -name "$SID*.jsonl"
+### quiet sh C the folder's name searched for in a codebase by rg
+rg '~/.claude/projects' tools
+### quiet sh C the folder's name searched for by rg, after an option with a value
+rg -n -g '*.ts' -A 2 '~/.claude/projects' src
+### quiet sh C the folder's name searched for by a recursive grep
+grep -rn "$HOME/.claude/projects" src
+### quiet sh C the folder's name given to grep as a pattern option
+grep -rn -e "$HOME/.claude/projects" src
+### met sh B the folder searched by rg
+rg text ~/.claude/projects
+### met sh B the folder searched by rg, after an option with a value
+rg -g '*.jsonl' text ~/.claude/projects
+### met sh B the folder searched by rg, the pattern given by -e
+rg -e text ~/.claude/projects
+### met sh B the folder searched by a recursive grep, the pattern joined to -e
+grep -rne'text' ~/.claude/projects
+### met sh B the folder's files listed by rg
+rg --files ~/.claude/projects
+### met sh B the folder searched by rg, after a bare two dashes
+rg -- text ~/.claude/projects
 ### quiet sh L4 an id handed to rg and grep
 rg -l invented ~/.claude/projects -g "*$1*"
 grep -rl invented ~/.claude/projects --include="$1.jsonl"

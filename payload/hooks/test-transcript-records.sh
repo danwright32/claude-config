@@ -148,6 +148,22 @@ rec "$P/-Users-x-proj/a-name-of-another-shape.jsonl" 4
 out="$(reader paths --days 30 2>&1)"
 says "a transcript under a name no session has today is read, never dropped" "$P/-Users-x-proj/a-name-of-another-shape.jsonl"
 says "and said" "Read too: 1 file in the place of a transcript under a name Claude Code gives none"
+rec "$P/-Users-x-proj/an-old-export.jsonl" 200
+out="$(reader window --days 30 2>&1)"
+says "a file under a name no session has does not set how far back its kind reaches" "(29.0 days back); the window it really has is 29.0 days (30 asked)"
+silent "and its age is no kind's" "200.0 days back"
+rm "$P/-Users-x-proj/$OWN1.jsonl" "$P/-Users-x-proj/$OWN2.jsonl"
+out="$(reader window --days 30 2>&1)"
+says "a kind with only such files: they are counted, and how far back it goes is not known" "own sessions: 1 transcript in the window, none under a name that tells how far back they go"
+silent "a kind with only such files: never said to have none" "none at all"
+
+plant
+printf '{"invented":"kept elsewhere"}\n' > "$WORK/kept-elsewhere.jsonl"
+ln -s "$WORK/kept-elsewhere.jsonl" "$P/-Users-x-proj/77777777-7777-4777-8777-777777777777.jsonl"
+mkdir "$P/-Users-x-proj/88888888-8888-4888-8888-888888888888.jsonl"
+out="$(reader window 2>&1)"
+silent "a link and a folder with a session's own name: no name Claude Code gives none" "under a name Claude Code gives none"
+says "and said to be a link or a folder" "Handed over but not counted above: 2 links or folders in the place of a transcript"
 
 plant
 rec "$P/-Users-x-proj/$OWN2/subagents/workflows/w1/journal.jsonl" 20
@@ -181,19 +197,23 @@ plant
 rec "$P/-Users-x-proj/$OWN1/subagents/agent-old.jsonl" 25
 mkdir -p "$H/state/keep-rules"
 {
-  printf '%s\tremoved\ttranscripts: subagent\t4096\t%s\n' "$(stamp 9)" "/invented/one.jsonl"
-  printf '%s\tremoved\ttranscripts: subagent\t4096\t%s\n' "$(stamp 2)" "/invented/two.jsonl"
+  printf '%s\tremoved\ttranscripts: subagent\t4096\t%s\n' "$(stamp 9)" "$P/-Users-x-proj/$OWN2/subagents/agent-g1.jsonl"
+  printf '%s\tremoved\ttranscripts: subagent\t4096\t%s\n' "$(stamp 9)" "$P/-Users-x-proj/$OWN2/subagents/agent-g1.meta.json"
+  printf '%s\tremoved\ttranscripts: subagent\t4096\t%s\n' "$(stamp 3)" "$P/-Users-x-proj/$OWN2/subagents/agent-g2.jsonl"
+  printf '%s\tremoved\ttranscripts: subagent\t4096\t%s\n' "$(stamp 2)" "$P/-Users-x-proj/$OWN2/subagents/agent-g2.meta.json"
   printf '%s\tremoved\tsession notes: folder\t4096\t%s\n' "$(stamp 1)" "/invented/notes"
   printf 'a line cut sho\n'
   printf '%s\trun\tok\t0\t3 items\t-\n' "$(stamp 1)"
 } > "$LOG"
-printf '%s\tremoved\ttranscripts: temp folder run\t4096\t%s\n' "$(stamp 20)" "/invented/three.jsonl" > "$LOG.1"
+for gone in "$RUN1.jsonl" "$RUN1/tool-results/r.txt" "$RUN1/subagents/agent-g3.meta.json"; do
+  printf '%s\tremoved\ttranscripts: temp folder run\t4096\t%s\n' "$(stamp 20)" "$P/-private-tmp-gone/$gone"
+done > "$LOG.1"
 out="$(reader window --days 30 2>&1)"
 says "removal log: the old agent record left behind is still counted" "agent records: 3 transcripts in the window; the oldest record was last written 2026-10-27"
 says "removal log: but agent records reach 16 days, removed 2 days ago at 14 days old, not its 25" "the window it really has is 16.0 days (30 asked)"
-says "removal log: says how many were removed, when last, and what that rules out" "2 removed by the daily cleanup, the last on 2026-11-19 12:00 EST, so records last written before 2026-11-05 12:00 EST are not all here"
-says "removal log: the rotated half of the log is read too" "1 removed by the daily cleanup, the last on 2026-11-01"
-silent "removal log: a removed notes folder is no record of any kind" "3 removed"
+says "removal log: says how many transcripts were removed, no meta file among them, when it last removed any record, and what that rules out" "2 transcripts removed by the daily cleanup, which last removed a record on 2026-11-19 12:00 EST, so records last written before 2026-11-05 12:00 EST are not all here"
+says "removal log: the rotated half of the log is read too, and the other files of a run are no transcripts" "1 transcript removed by the daily cleanup, which last removed a record on 2026-11-01"
+silent "removal log: a removed notes folder is no record of any kind" "2026-11-20 12:00 EST, so records"
 says "removal log: a line that cannot be read is said" "1 line of the removal log could not be read"
 says "removal log: a removal long ago does not lengthen a reach, runs still reach 12 days" "the window it really has is 12.0 days (30 asked)"
 chmod 000 "$LOG"

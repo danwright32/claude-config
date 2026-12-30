@@ -42,7 +42,8 @@ def refusal(short, now, days, log_unread):
              "removed is not known." % path for path in log_unread]
     for k in short:
         if k.oldest is None:
-            lines.append("Refused: there are no %s at all, so a count of them would read nothing." % k.name)
+            lines.append("Refused: there are no %s at all, so a count of them would read nothing." % k.name if k.empty() else
+                         "Refused: of the %s there are %s, so what a count of them would miss is not known." % (k.name, k.no_reach_text()))
         else:
             lines.append("Refused: the window asked for is %s, but %s reach back only %s (%s), so a count over %s "
                          "would silently read %s of them."
