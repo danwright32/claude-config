@@ -33,19 +33,43 @@ export const judgedBy = (since: string | undefined): string => (since === undefi
 
 const CANNOT_BE_PUT_BACK = /\b(?:irreversibl[ey]|not reversible|unrecoverabl[ey]|permanent(?:ly)?|for good|for ever|forever|(?:cannot|can['\u2019]t|can not|no way to) (?:be )?(?:undone|undo|reversed|reverse|recovered|recover|restored|restore|put back)|(?:(?:delet|eras|wip|purg|destroy|truncat)(?:es?|ed|ing|s)?|drop(?:s|ped|ping)?|overwr(?:it(?:es?|ing|ten)|ote)) (?:\w+ ){0,3}(?:data|rows?|records?|columns?|tables?|files?|history|backups?|users?|accounts?|customers?))\b/i
 
-const saysNone = (text: string, none: string): boolean => text.trim().replace(/\.$/, '').toLowerCase() === none
+const plainly = (text: string): string => text.trim().replace(/\.$/, '').toLowerCase()
 
-export const settledPick = (offer: AnyOffer): StoredPick | undefined => {
-  if (offer.kindOfWork === 'visual design' || offer.whatItIsFor === 'alert or automated message') return undefined
-  const version = 'bigger' in offer ? offer[offer.recommended] : offer.asked
-  const undoable =
-    version.removes.length === 0 &&
+const saysNone = (text: string, none: string): boolean => plainly(text) === none
+
+const MESSAGE = 'alert or automated message'
+
+export const SENT_TO = ['our own Slack', 'anywhere else'] as const
+
+export type SentTo = (typeof SENT_TO)[number]
+
+export const readSentTo = (offer: Record<string, unknown>, sentTo: unknown): { sentTo?: SentTo } | { problem: string } => {
+  if (sentTo === undefined && offer.whatItIsFor !== MESSAGE) return {}
+  const known = SENT_TO.find(place => place === sentTo)
+  if (known !== undefined) return { sentTo: known }
+  return { problem: `${sentTo === undefined ? 'missing "sentTo"' : '"sentTo" is outside its list'}, which says where a message the job sends goes, one of: ${SENT_TO.join('; ')}` }
+}
+
+export type VersionName = 'asked' | 'bigger'
+
+export const standingTakes = (offer: AnyOffer, name: VersionName, sentTo?: SentTo): boolean => {
+  if (offer.kindOfWork === 'visual design' || sentTo === 'anywhere else' || (offer.whatItIsFor === MESSAGE && sentTo === undefined)) return false
+  if (!('bigger' in offer) && name === 'bigger') return false
+  const version = 'bigger' in offer ? offer[name] : offer.asked
+  const other = 'bigger' in offer ? offer[name === 'bigger' ? 'asked' : 'bigger'] : undefined
+  const goneEitherWay = new Set(other?.removes.map(plainly))
+  return (
+    version.removes.every(entry => goneEitherWay.has(plainly(entry))) &&
     'removesPaths' in version &&
     Array.isArray(version.removesPaths) &&
     version.removesPaths.length === 0 &&
     saysNone(version.recurringCost, 'none') &&
     saysNone(version.safetyControls, 'none touched') &&
-    ![version.what, version.risk, 'plan' in version ? version.plan : '', 'breaks' in version ? version.breaks : ''].some(text => CANNOT_BE_PUT_BACK.test(String(text)))
-  if (!undoable) return undefined
+    ![version.what, version.risk, ...version.removes, 'plan' in version ? version.plan : '', 'breaks' in version ? version.breaks : ''].some(text => CANNOT_BE_PUT_BACK.test(String(text)))
+  )
+}
+
+export const settledPick = (offer: AnyOffer, sentTo?: SentTo): StoredPick | undefined => {
+  if (!standingTakes(offer, 'bigger' in offer ? offer.recommended : 'asked', sentTo)) return undefined
   return 'bigger' in offer ? offer.recommended : 'none-bigger-confirmed'
 }

@@ -2,14 +2,8 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Sessions, SessionsList, SessionsRecord } from '../types/index.d.ts'
 import { remember } from './bounded.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
-
-// ONE record of the open sessions on this Mac, read by the collision guard (#605), the background
-// job watcher (#611) and the goal tracker (#612), which the milestone said must not each build
-// their own (#612's consolidation note, L613). One file per session, so no two sessions ever write
-// the same file; written whole and moved into place, so a reader never sees half of one.
-//
-// Settled with Dan on 2026-10-03: a session silent for five minutes counts as closed, and a
-// session's requests are read from its own transcript when needed, never copied here.
+import { NOT_LOOKED, PS_MS, mayHaveStamped, mayRun, processesIn } from './processes.ts'
+import type { Processes } from './processes.ts'
 
 const DEAD_MS = 5 * 60_000
 // Decided with Dan (2026-10-04, #633): a record is kept 7 days after its session ended.
@@ -202,6 +196,13 @@ let toldUntimed = false
 const missed = new Map<string, number>()
 const SEARCH_AGAIN_MS = 60_000
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
+const WHY_MAX = 200
+const whyOf = (err: unknown) =>
+  (errText(err)
+    .split('\n')
+    .map(l => l.trim())
+    .find(Boolean) ?? 'no reason given'
+  ).slice(0, WHY_MAX)
 // Far more sessions than are ever open at once; the cap only stops growth over a long process.
 const CACHE_MAX = 200
 // What a session id looks like; anything else read from disk never goes into a path or a search.
@@ -223,21 +224,29 @@ const parse = (text: string | undefined): SessionsRecord | null => {
     return null
   }
 }
-const isOpenAt = (r: SessionsRecord, now: number) => r.closedAt === null && now - r.lastSeen <= DEAD_MS
-// This session's own record as its file holds it, when that is one to go on with: under this id, and
-// open as the list judges it (not closed, and seen within DEAD_MS, which the beat stamps each
-// minute), so a record a crashed process left is never revived with its old edits. One rule for the
-// start and for a call that comes before a start has finished.
-const keptOf = (text: string | undefined, id: string, now: number): SessionsRecord | null => {
-  const kept = parse(text)
-  return kept && kept.sessionId === id && isOpenAt(kept, now) && Array.isArray(kept.edits) && kept.extra !== null && typeof kept.extra === 'object' ? kept : null
+const isStampedAt = (r: SessionsRecord, now: number) => r.closedAt === null && now - r.lastSeen <= DEAD_MS
+const isQuietAt = (r: SessionsRecord, now: number) => r.closedAt === null && !isStampedAt(r, now)
+const isOpenAt = (r: SessionsRecord, now: number, processes: Processes) => isStampedAt(r, now) || (isQuietAt(r, now) && mayRun(processes, r.sessionId))
+const isGoneOnWithAt = (r: SessionsRecord, now: number, processes: Processes) => isStampedAt(r, now) || (isQuietAt(r, now) && mayHaveStamped(processes, r.sessionId, r.lastSeen))
+
+const LOOK_AGAIN_MS = 60_000
+let looked: { at: number; processes: Processes } | undefined
+let toldUnread = false
+let lookAtProcesses: ((h: string) => Promise<Processes>) | undefined
+const processesAt = async (h: string, now: number): Promise<Processes> => {
+  if (looked && now >= looked.at && now - looked.at < LOOK_AGAIN_MS) return looked.processes
+  const processes = (await lookAtProcesses?.(h)) ?? { ...NOT_LOOKED, unread: 'the mod has not been set up' }
+  looked = processes.unread === null ? { at: now, processes } : undefined
+  return processes
 }
-// When a record's session ended: its clean close, else its last beat once five minutes have passed
-// with none (a crash, or a Mac asleep); null while it runs.
-const endedOf = (r: SessionsRecord, now: number): number | null => r.closedAt ?? (now - r.lastSeen > DEAD_MS ? r.lastSeen : null)
-// The archive day folder a record moves to, or null while it stays (#911, the cutoff above).
-const archiveDay = (r: SessionsRecord, now: number): string | null => {
-  const endedAt = endedOf(r, now)
+
+const keptOf = async (text: string | undefined, id: string, h: string, now: number): Promise<SessionsRecord | null> => {
+  const kept = parse(text)
+  if (!kept || kept.sessionId !== id || !Array.isArray(kept.edits) || kept.extra === null || typeof kept.extra !== 'object') return null
+  return isGoneOnWithAt(kept, now, isQuietAt(kept, now) ? await processesAt(h, now) : NOT_LOOKED) ? kept : null
+}
+const archiveDay = (r: SessionsRecord, now: number, isLive: boolean): string | null => {
+  const endedAt = r.closedAt ?? (isLive ? null : r.lastSeen)
   if (endedAt === null || now - endedAt <= ARCHIVE_MS) return null
   const jobs = (r.extra as { jobs?: unknown } | undefined)?.jobs
   if (Array.isArray(jobs) && jobs.length > 0 && now - endedAt <= KEEP_MS) return null
@@ -293,12 +302,6 @@ const readWithin = async (after: (ms: number, fn: () => void) => { cancel: () =>
   return new Map(out)
 }
 
-// Clears out what has ended, once per session start so no edit pays for it (#633, #911). A record
-// that ended over an hour ago moves to the archive (the cutoff above), never deleted on the way; the
-// archive's day folders go once the whole day is 7 days past, so a record is kept at least 7 days
-// after it ended, as decided in #633. A damaged record goes 7 days after its file last changed, named
-// in one grey line; any newer stays, since it may belong to a live session, and still stops guarded
-// actions. Bounded like the list: what is not read in time is left for the next start.
 const prune = async ($: EngineInterface, h: string, now: number) => {
   const dir = dirOf(h)
   let entries: Listing[]
@@ -310,6 +313,13 @@ const prune = async ($: EngineInterface, h: string, now: number) => {
   const after = (ms: number, fn: () => void) => $.clock.after(ms, fn)
   const names = recordsIn(entries).map(e => e.name)
   const texts = await readWithin(after, p => $.fs.read(p), names.map(n => `${dir}/${n}`))
+  const isAnyDueByStamp = [...texts.values()].some(text => {
+    const r = parse(text)
+    return r !== null && isQuietAt(r, now) && archiveDay(r, now, false) !== null
+  })
+  const processes = isAnyDueByStamp ? await processesAt(h, now) : NOT_LOOKED
+  const self = isAnyDueByStamp ? await $.session.id().catch(() => undefined) : undefined
+  const isLive = (r: SessionsRecord) => (r.sessionId === self ? isGoneOnWithAt : isOpenAt)(r, now, processes)
   const damaged: string[] = []
   const moves = new Map<string, string[]>()
   for (const name of names) {
@@ -317,7 +327,7 @@ const prune = async ($: EngineInterface, h: string, now: number) => {
     if (!texts.has(path)) continue
     const r = parse(texts.get(path))
     if (r) {
-      const day = archiveDay(r, now)
+      const day = archiveDay(r, now, isLive(r))
       if (day) moves.set(day, [...(moves.get(day) ?? []), path])
       continue
     }
@@ -352,14 +362,10 @@ const prune = async ($: EngineInterface, h: string, now: number) => {
       archived.push(...batch.map(p => `${to}/${p.slice(dir.length + 1)}`))
     }
   }
-  // A record its owner wrote again between the read above and the move (a session waking with the
-  // Mac) went to the archive fresh. Read back and put where it belongs, never over a newer write.
-  // Bounded too: one not read back in time stays archived, and its owner's next beat, within a
-  // minute, writes it into the sessions folder again.
   const back = await readWithin(after, p => $.fs.read(p), archived)
   for (const [path, text] of back) {
     const r = parse(text)
-    if (!r || archiveDay(r, now) !== null) continue
+    if (!r || archiveDay(r, now, isLive(r)) !== null) continue
     const put = await $.process.run(['mv', '-n', path, `${dir}/${path.split('/').pop()}`], { timeoutMs: 10_000 }).catch(() => undefined)
     if (put?.exitCode !== 0) $.ui.log(`session-registry: could not put the live record ${path} back in the sessions folder: ${put?.stderr.trim() ?? 'mv did not run'}`, { to: 'debug' })
   }
@@ -393,6 +399,25 @@ export const register: Register = on => {
         .run(['mv', '-f', tmp, `${dir}/${rec.sessionId}.json`], { timeoutMs: 5_000 })
         .catch((err: unknown) => ({ exitCode: -1, stderr: err instanceof Error ? err.message : String(err) }))
       if (mv.exitCode !== 0) built.ui.log(`session-registry: could not save this session's record: ${mv.stderr.trim()}`, { to: 'debug' })
+    }
+    lookAtProcesses = async h => {
+      const processes = await processesIn(
+        {
+          list: d => built.fs.list(d),
+          read: p => built.fs.read(p),
+          exists: p => built.fs.exists(p),
+          run: argv => built.process.run(argv, { timeoutMs: PS_MS }),
+          clock: { after: (ms, fn) => built.clock.after(ms, fn) },
+        },
+        `${h}/.claude/sessions`,
+      )
+      if (processes.unread !== null && !toldUnread)
+        built.ui.log(
+          `session-registry: which quiet sessions are still running could not be told (${processes.unread}), so until it can, a session silent for over ${DEAD_MS / 60_000} minutes that did not close cleanly counts as open and its record is not archived.`,
+          { to: 'debug' },
+        )
+      toldUnread = processes.unread !== null
+      return processes
     }
     // Runs inside the queue. `always` is the beat's and the command's, which look whether or
     // not a session end was seen; any other caller looks only after a /clear or a resume (above).
@@ -486,7 +511,7 @@ export const register: Register = on => {
         }
       }
       toldNoRead = false
-      const kept = keptOf(text, id, now)
+      const kept = await keptOf(text, id, home, now)
       if (kept) {
         kept.lastSeen = now
         rec = kept
@@ -504,8 +529,6 @@ export const register: Register = on => {
       } else return { id, took: false }
       expectNew = false
       release(rec)
-      // The beat a start begins, begun here where no start has: a record nobody stamps reads closed
-      // after five minutes, to every other session.
       if (!beating) {
         built.clock.every(BEAT_MS, () => beat(() => built.clock.now()))
         beating = true
@@ -593,26 +616,64 @@ export const register: Register = on => {
       list: async (): Promise<SessionsList> => {
         // After a /clear, this session is the new conversation from the first read (#735).
         if (expectNew) await catchUp(false)
-        const selfId = await asker()
+        const isTakingUp = rec === undefined
+        let stopped = false
+        let timer: { cancel: () => void } | undefined
+        const sinceFirstAsked = new Promise<'expired'>(resolve => {
+          timer = built.clock.after(LIST_MS, () => {
+            stopped = true
+            resolve('expired')
+          })
+        })
+        const asked = await Promise.race([asker().then(selfId => ({ selfId })), sinceFirstAsked]).catch((err: unknown) => {
+          timer?.cancel()
+          throw err
+        })
+        if (asked === 'expired')
+          throw new Error(`session-registry could not go on with this session's own record within ${LIST_MS / 1000} seconds, so it gives no list`)
         const h = home ?? (await built.env.get('HOME'))
-        const out: SessionsList = { open: [], closed: [], unreadable: [], selfId }
+        const out: SessionsList = { open: [], closed: [], unreadable: [], selfId: asked.selfId }
         if (!h) {
+          timer?.cancel()
           out.unreadable.push('the sessions folder (HOME is not set)')
           return out
         }
         const now = await built.clock.now()
         const dir = dirOf(h)
-        let entries: Listing[] = []
+        const listingFailures: string[] = []
+        let entries: Listing[] | null = null
         try {
           entries = await built.fs.list(dir)
-        } catch {
-          out.unreadable.push('the sessions folder')
-          return out
+        } catch (err) {
+          listingFailures.push(whyOf(err))
+        }
+        const firstFailed = entries === null
+        if (!entries) {
+          if (stopped)
+            throw new Error(
+              `session-registry's first listing of the sessions folder failed (${listingFailures[0]}) and left none of the list's ${LIST_MS / 1000} seconds to list it again, so it cannot say which sessions are open`,
+            )
+          const second = built.fs.list(dir).then(
+            (got): Listing[] | null => got,
+            (err: unknown) => {
+              listingFailures.push(whyOf(err))
+              return null
+            },
+          )
+          const got = await Promise.race([second, sinceFirstAsked])
+          if (got === 'expired')
+            throw new Error(
+              `session-registry listed the sessions folder again after a first listing failed (${listingFailures[0]}), and the second did not answer before the list's ${LIST_MS / 1000} seconds were up, so it cannot say which sessions are open`,
+            )
+          if (!got) {
+            timer?.cancel()
+            out.unreadable.push(`the sessions folder (listed twice: ${[...new Set(listingFailures)].join(', then ')})`)
+            return out
+          }
+          built.ui.log(`session-registry: the first listing of the sessions folder failed (${listingFailures[0]}), and the second answered`, { to: 'debug' })
+          entries = got
         }
         const files = recordsIn(entries)
-        // A closed record whose file the listing shows unchanged since it was last read is taken as
-        // read then (#911): only open records and changed files cost a read. A listing without sizes
-        // and times gives no such answer, and every record is read, said once in the debug log (L289).
         const texts = new Map<string, string | undefined>()
         const toRead: string[] = []
         // #3673: every question a list asks is put to Claude Code's main thread, which every agent of
@@ -637,7 +698,7 @@ export const register: Register = on => {
           if (!isTimed) untimed = true
           const was = seen.get(ent.name)
           const r = isTimed && was && was.size === ent.size && was.mtimeMs === ent.mtimeMs ? parse(was.text) : null
-          if (r && !isOpenAt(r, now)) texts.set(ent.name, was?.text)
+          if (r && !isStampedAt(r, now)) texts.set(ent.name, was?.text)
           else {
             toRead.push(ent.name)
             const last = was ? parse(was.text) : null
@@ -657,18 +718,18 @@ export const register: Register = on => {
         const listed = new Set(files.map(e => e.name))
         for (const name of seen.keys()) if (!listed.has(name)) seen.delete(name)
 
-        // Bounded short of the engine's 10 seconds (#911): a list that cannot finish refuses by
-        // throwing, which every reader already treats as a list it could not get (the collision
-        // guard refuses the call), never answering without the records it did not reach.
-        let stopped = false
         let read = 0
-        let timer: { cancel: () => void } | undefined
-        const expired = new Promise<'expired'>(resolve => {
-          timer = built.clock.after(LIST_MS, () => {
-            stopped = true
-            resolve('expired')
-          })
-        })
+        let isLooking = false
+        const expired = firstFailed || isTakingUp
+          ? sinceFirstAsked
+          : new Promise<'expired'>(resolve => {
+              timer?.cancel()
+              stopped = false
+              timer = built.clock.after(LIST_MS, () => {
+                stopped = true
+                resolve('expired')
+              })
+            })
         const work = (async () => {
           const got = await readMany(p => built.fs.read(p).finally(() => void read++), toRead.map(n => `${dir}/${n}`), () => stopped)
           for (const ent of files) {
@@ -684,13 +745,18 @@ export const register: Register = on => {
           }
           if (stopped) return
           const open: SessionsRecord[] = []
+          const records: SessionsRecord[] = []
           for (const ent of files) {
             if (!texts.has(ent.name)) continue
             const r = parse(texts.get(ent.name))
-            if (!r) out.unreadable.push(ent.name)
-            else if (isOpenAt(r, now)) open.push(r)
-            else out.closed.push(r)
+            if (r) records.push(r)
+            else out.unreadable.push(ent.name)
           }
+          isLooking = records.some(r => isQuietAt(r, now))
+          const processes = isLooking ? await processesAt(h, now) : NOT_LOOKED
+          if (stopped) return
+          isLooking = false
+          for (const r of records) (isOpenAt(r, now, processes) ? open : out.closed).push(r)
           await Promise.all(
             open.map(async r => {
               const t = await transcriptOf(h, r, now, early)
@@ -708,7 +774,7 @@ export const register: Register = on => {
           throw new Error(
             had < files.length
               ? `session-registry read ${had} of ${files.length} session records within ${LIST_MS / 1000} seconds, so it cannot say which sessions are open`
-              : `session-registry read all ${files.length} session records but could not find the open sessions' transcripts within ${LIST_MS / 1000} seconds`,
+              : `session-registry read all ${files.length} session records but could not ${isLooking ? 'tell which quiet sessions are still running' : "find the open sessions' transcripts"} within ${LIST_MS / 1000} seconds`,
           )
         }
         return out
@@ -724,25 +790,14 @@ export const register: Register = on => {
     const restarted = rec !== undefined
     home = await $.env.get('HOME')
     if (home) {
-      const dir = dirOf(home)
+      const homeAtStart = home
+      const dir = dirOf(homeAtStart)
       await $.process.run(['mkdir', '-p', dir])
       await prune($, home, await $.clock.now())
       const id = await $.session.id()
-      // #1703: session.start fires again at every fresh load of this mod (once per process, then
-      // once per fresh load, never at /clear), with the session going on. Its own record still open
-      // on disk is that session's, so it is taken up again rather than written over with a blank one,
-      // which dropped its start time, its edits and every other mod's keys. Open means as the list
-      // judges it: not closed, and seen within DEAD_MS (the beat stamps it each minute), so a record a
-      // crashed process left is never revived with its old edits. One that has closed, gone quiet,
-      // or cannot be read starts afresh as before.
-      // Inside the queue, so a call that came while this start was still clearing out, and went on
-      // with the record or made it (#4476), has finished its write before the record is settled.
       await enqueue(async () => {
         const now = await $.clock.now()
-        if (rec && rec.sessionId === id && isOpenAt(rec, now)) {
-          // The record this module already holds is this session's and open: it goes on, with
-          // whatever was written to it since its file was last saved. One a call made before this
-          // start finished is given the folder the session started in, in place of the caller's.
+        if (rec && rec.sessionId === id && rec.closedAt === null) {
           if (guessed) {
             const at = await fresh($, id, e.cwd)
             rec.cwd = at.cwd
@@ -750,8 +805,8 @@ export const register: Register = on => {
           }
         } else {
           const own = `${dir}/${id}.json`
-          const kept = SESSION_ID.test(id) && (await $.fs.exists(own).catch(() => false)) ? keptOf(await $.fs.read(own).catch(() => undefined), id, now) : null
-          rec = kept ?? (await fresh($, id, e.cwd))
+          const text = SESSION_ID.test(id) && (await $.fs.exists(own).catch(() => false)) ? await $.fs.read(own).catch(() => undefined) : undefined
+          rec = (await keptOf(text, id, homeAtStart, now)) ?? (await fresh($, id, e.cwd))
         }
         rec.lastSeen = now
         guessed = false

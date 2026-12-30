@@ -983,6 +983,7 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   judged check-zsh-builtins.sh        Bash "$(bash_call "zsh -c 'log show --last 1m'")" '{}' refuse
   judged check-zsh-words.sh           Bash "$(bash_call "zsh -c 'G=\"git -C /x/y\"; \$G status'")" '{}' refuse
   judged check-command-rules.sh       Bash "$(bash_call 'gh auth switch')" '{}' refuse
+  judged superseded-rerun-gate.sh     Bash "$(bash_call 'gh run rerun 5')" '{}' refuse
   judged check-screenshot-window.sh   Bash "$(bash_call 'screencapture -x /tmp/shot.png')" '{}' refuse
   judged check-wrapped-commands.sh    Bash "$(bash_call 'eval $CMD && git status')" '{}' refuse
   judged stacked-branch-delete-gate.sh Bash "$(bash_call 'git push origin :feat/x')" '{}' refuse
@@ -1200,6 +1201,32 @@ case "$said" in *"SUITE-PART-UNMEASURED the control's runs did not finish on bot
 said="$(tr '\n' ' ' < "$WORK/gfc-ctl-clean/said")"
 case "$said" in *"FAIL: the control's runs did not finish on both tries, and the second exited 0"*"rc=1 ") ok ;;
   *) bad "#3656 the control: a group that exits 0 without finishing should fail, named; gfc_finished said: $said" ;; esac
+judged_alike(){
+  local esc plain
+  esc="$(cat "$2/esc/decision" 2>/dev/null)"; plain="$(cat "$2/plain/decision" 2>/dev/null)"
+  [ -n "$esc" ] && [ "$esc" = "$plain" ] && return 0
+  printf '%s decides differently on a call holding a lone surrogate escape (%s) than on the same call with a letter in its place (%s); on the escape it said: %s; on the letter it said: %s' \
+    "$1" "${esc:-no run}" "${plain:-no run}" "$(head -c 300 "$2/esc/said" 2>/dev/null)" "$(head -c 300 "$2/plain/said" 2>/dev/null)"
+}
+ALIKE="$WORK/alike-ctl"
+mkdir -p "$ALIKE/hooks"
+for mode in escape letter both; do
+  case "$mode" in escape) words='*ud800*' ;; letter) words='*"cut Q"*' ;; both) words='*' ;; esac
+  printf '#!/usr/bin/env bash\ncase "$(cat)" in %s) echo "words drawn by the %s" >&2 ;; esac\nexit 0\n' "$words" "$mode" > "$ALIKE/hooks/$mode.sh"
+  for c in esc plain; do
+    mkdir -p "$ALIKE/$mode/$c"
+    judged_payload Bash "$(bash_call 'git push origin feature')" '{}' "$([ "$c" = esc ] && printf '%s' '\ud800' || printf Q)" "$ALIKE/$mode/$c/repo" whole > "$ALIKE/$mode/$c.json"
+    run_judged "$ALIKE/$mode/$c" "$mode.sh" "$ALIKE/$mode/$c.json" "$ALIKE/hooks"
+  done
+  why="$(judged_alike "$mode.sh" "$ALIKE/$mode")"
+  case "$mode:$why" in
+    both:) ok ;;
+    both:*) bad "#5245 the control: a gate that says the same on both calls should read as deciding alike, and it was read as: $why" ;;
+    escape:"escape.sh decides differently on "*"; on the escape it said: words drawn by the escape; on the letter it said: ") ok ;;
+    letter:"letter.sh decides differently on "*"; on the escape it said: ; on the letter it said: words drawn by the letter") ok ;;
+    *) bad "#5245 the control: a gate that speaks only on the call holding the $mode should read as deciding differently, with its words given to that call and none to the other, and it was read as: ${why:-deciding alike}" ;;
+  esac
+done
 # judged_runs <run dir> <gate>: one gate's runs of the section above, then its done file.
 judged_runs(){
   local c
@@ -1234,9 +1261,9 @@ while IFS=$'\t' read -r g tool inp extra unread; do
   k=$((k + 1))
   R="$WORK/j$k"
   gfc_finished "$R/done" "$g's runs on the calls it judges" judged_runs "$R" "$g" < /dev/null || continue
-  esc="$(cat "$R/esc/decision" 2>/dev/null)"; plain="$(cat "$R/plain/decision" 2>/dev/null)"
-  if [ -n "$esc" ] && [ "$esc" = "$plain" ]; then ok
-  else bad "$g decides differently on a call holding a lone surrogate escape ($esc) than on the same call with a letter in its place ($plain); it said: $(head -c 300 "$R/esc/said" 2>/dev/null)"; fi
+  esc="$(cat "$R/esc/decision" 2>/dev/null)"
+  why="$(judged_alike "$g" "$R")"
+  [ -z "$why" ] && ok || bad "$why"
   case "$esc" in "exit 124"*) bad "$g ran past its ${RUN_KILL} s bound (60 s of a quiet Mac's work) on the judged call, so the decisions above compare two timeouts" ;; esac
   cut="$(cat "$R/cut/said" 2>/dev/null)"; cutd="$(cat "$R/cut/decision" 2>/dev/null)"
   case "$unread" in
@@ -1317,7 +1344,7 @@ standin_verdict(){
   with="$(cat "$S/with/decision" 2>/dev/null)"; gone="$(cat "$S/whole/decision" 2>/dev/null)"
   cutd="$(cat "$S/cut/decision" 2>/dev/null)"; otherd="$(cat "$S/other/decision" 2>/dev/null)"
   case "$with" in ''|"exit 124"*) printf 'with every library in place its judged call came to no decision (%s), so there is nothing to compare; ' "${with:-no run}" ;; esac
-  [ "$gone" = "$with" ] || printf 'it decides its judged call differently (%s) than with the library in place (%s), and said: %s; ' "${gone:-no run}" "${with:-no run}" "$(head -c 200 "$S/whole/said" 2>/dev/null)"
+  [ "$gone" = "$with" ] || printf 'it decides its judged call differently (%s) than with the library in place (%s); with the library gone it said: %s; with it in place it said: %s; ' "${gone:-no run}" "${with:-no run}" "$(head -c 200 "$S/whole/said" 2>/dev/null)" "$(head -c 200 "$S/with/said" 2>/dev/null)"
   decided_as "$2" "$cutd" || printf 'the same call cut short is decided "%s" where its row says %s, and it said: %s; ' "${cutd:-no run}" "$2" "$(head -c 200 "$S/cut/said" 2>/dev/null)"
   case "$2" in notice*)
     v="$(hook_notice_verdict "$(cat "$S/cut/stdout" 2>/dev/null)" "$UNREAD_SAID_RE" 2>&1)"
@@ -1413,6 +1440,7 @@ fi
 if gfc_finished "$WORK/st-open/done" "the canary-open.sh runs" standin_runs "$WORK/st-open" canary-open.sh Bash "$PUSH_CALL" '{}' "$WORK/hooks/whole" "$WORK/hooks/without-this-mac.sh"; then
   why="$(standin_verdict "$WORK/st-open" refuse)"
   case "$why" in *"decides its judged call differently"*) ok ;; *) bad "#2634 canary: a gate whose stand in ends it before it refuses passes the check, so the check cannot see a stand in that lets the judged call through (it said: ${why:-nothing})" ;; esac
+  case "$why" in *"; with the library gone it said: ; with it in place it said: REFUSED: the canary refuses every push it can read.; "*) ok ;; *) bad "#5245 canary: a gate that speaks only with the library in place should have its words given to that run and none to the other, and it was read as: ${why:-nothing}" ;; esac
 fi
 
 reached=0
@@ -1452,6 +1480,7 @@ declare_advisory_pre(){ printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5"; 
   declare_advisory_pre lessons-advisory.sh Bash '{"command": "git push origin feature"}' - "hands Claude the lessons a push matches and never refuses (its header: WHY ADVISORY AND NOT A GATE)"
   declare_advisory_pre read-only-query-allow.sh Bash '{"command": "select 1"}' - "approves a read only query or says nothing, and never refuses; a payload it cannot read goes to the usual permission check (#2343)"
   declare_advisory_pre review-after-pr-nudge.sh Agent '{"prompt": "REVIEWS BRANCH: feat/x", "description": "Review"}' "gh pr list" "tells the session a review agent started after its branch's pull request opened, and never refuses the Agent call (#4358)"
+  declare_advisory_pre slack-message-gate.sh Bash '{"command": "git commit -q -m words"}' - "records the edit or commit it would have held and never refuses while it only records; a payload that names a commit and is not whole JSON goes ahead and is recorded as the guard's own failure, and one that names no tool, or whose command is not text, goes ahead with no record (#5091)"
 } > "$WORK/advisory-pre"
 # The matchers a hook is registered under, one a line.
 pre_matchers(){ # pre_matchers <settings> <hook file name>

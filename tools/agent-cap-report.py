@@ -50,8 +50,8 @@ Known limits, to carry into any reading:
 - Agents started by a workflow run sit in `subagents/workflows/<run>/`. They are counted in
   `workflow_agents` and left out of every other figure, as the 2026-11-09 baseline left them out.
 
-Exits 1 with NO TRANSCRIPTS ROOT, WINDOW IS EMPTY, NEEDS AN OFFSET or NO AGENTS IN WINDOW rather
-than print an empty report, which would read as a quiet week (L90). A transcript that cannot be
+Exits 1 naming why rather than print an empty report, which would read as a quiet week (L90), and
+exits 1 after a report that holds a negative running time. A transcript that cannot be
 opened is counted in `unreadable`, and a line that is not JSON in `bad_lines`. Read only.
 """
 import argparse
@@ -103,6 +103,40 @@ def label_of(cwd):
     return os.path.basename(cwd.split("/.claude/worktrees/")[0].rstrip("/")) or "unknown"
 
 
+def answered_in(message):
+    content = message.get("content") if isinstance(message, dict) else None
+    return [b["tool_use_id"] for b in (content if isinstance(content, list) else [])
+            if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str)]
+
+
+def records_by_time(handle, until):
+    dated = []
+    bad = 0
+    for line in handle:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        stamp = d.get("timestamp") if isinstance(d, dict) else None
+        if not stamp:
+            continue
+        try:
+            t = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+        except (AttributeError, TypeError, ValueError):
+            bad += 1
+            continue
+        if t < until:
+            dated.append((t, d))
+    dated.sort(key=lambda record: record[0])
+    return dated, bad
+
+
+def is_queued_message(record):
+    attachment = record.get("attachment")
+    return isinstance(attachment, dict) and attachment.get("type") == "queued_command"
+
+
 def read_agent(job):
     """One transcript, cut to the window. Returns a dict, or None when no line fell inside it."""
     path, since, until = job
@@ -111,30 +145,23 @@ def read_agent(job):
     usage = {}
     model = cwd = None
     open_calls = {}
+    settled = set()
     shell_s = 0.0
     calls = []
     errors = []
-    bad = 0
+    queued = 0
     try:
         handle = open(path, errors="replace")
     except OSError:
         return {"unreadable": True}
     with handle:
-        for line in handle:
-            try:
-                d = json.loads(line)
-            except ValueError:
-                bad += 1
+        dated, bad = records_by_time(handle, until)
+        for t, d in dated:
+            if t < since:
+                settled.update(answered_in(d.get("message")))
                 continue
-            stamp = d.get("timestamp") if isinstance(d, dict) else None
-            if not stamp:
-                continue
-            try:
-                t = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
-            except (AttributeError, TypeError, ValueError):   # a timestamp that is not ISO text
-                bad += 1
-                continue
-            if t < since or t >= until:
+            if is_queued_message(d):
+                queued += 1
                 continue
             if prev is not None and t - prev > IDLE_GAP_S and not open_calls:
                 segs.append((seg_start, prev))
@@ -142,10 +169,6 @@ def read_agent(job):
             if seg_start is None:
                 seg_start = t
             prev = t
-            # The line was written at a real time, so the agent was alive then whatever else it
-            # holds. A field of some other shape than the client writes (usage as a list, a
-            # command that is not text) makes the whole line a bad line, never a crash and never
-            # a request, a model or a label read from half of it.
             try:
                 m = d.get("message")
                 if not isinstance(m, dict):
@@ -163,7 +186,7 @@ def read_agent(job):
                     if not isinstance(m["id"], str) or not isinstance(m.get("model") or "", str) or not isinstance(out, (int, float)):
                         raise TypeError("usage, id or model of the wrong shape")
                     request = (m["id"], out, m.get("model"))
-                opened, closed = [], []
+                opened, closed = [], answered_in(m)
                 for b in content if isinstance(content, list) else []:
                     if not isinstance(b, dict):
                         continue
@@ -172,8 +195,6 @@ def read_agent(job):
                         if not isinstance(b.get("id"), str) or not isinstance(cmd, (str, type(None))):
                             raise TypeError("tool call id or command of the wrong shape")
                         opened.append((b["id"], cmd))
-                    elif b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str):
-                        closed.append(b["tool_use_id"])
                 if d.get("cwd") is not None and not isinstance(d["cwd"], str):
                     raise TypeError("working folder of the wrong shape")
             except (AttributeError, TypeError):
@@ -187,14 +208,16 @@ def read_agent(job):
                 usage[request[0]] = request[1]
                 model = request[2] or model
             for call_id, cmd in opened:
-                open_calls[call_id] = (t, cmd)
+                if call_id not in settled:
+                    open_calls.setdefault(call_id, (t, cmd))
             for call_id in closed:
+                settled.add(call_id)
                 if call_id not in open_calls:
                     continue
                 t0, cmd = open_calls.pop(call_id)
                 if cmd is None:
                     continue
-                dur = max(0.0, t - t0)
+                dur = t - t0
                 shell_s += dur
                 kind = next((k for k, rx in KINDS if rx.search(cmd)), None)
                 if kind and dur >= HEAVY_CALL_S:
@@ -204,7 +227,7 @@ def read_agent(job):
     segs.append((seg_start, prev))
     return {"segs": segs, "start": segs[0][0], "end": prev, "label": label_of(cwd), "model": model or "none",
             "out": sum(usage.values()), "requests": len(usage),
-            "shell_s": shell_s, "calls": calls, "errors": errors, "bad": bad}
+            "shell_s": shell_s, "calls": calls, "errors": errors, "bad": bad, "queued": queued}
 
 
 def levels(events):
@@ -243,6 +266,14 @@ def time_weighted(lv, pct):
         if run >= total * pct / 100:
             return k
     return 0
+
+
+def per_hour(amount, seconds):
+    return f"{amount / (seconds / H):.0f}" if seconds else "none"
+
+
+def share(part, seconds):
+    return f"{100 * part / seconds:.0f}%" if seconds else "none"
 
 
 def parse_when(name, text):
@@ -294,14 +325,21 @@ def main():
         with Pool(min(8, os.cpu_count() or 1)) as pool:
             read = pool.map(read_agent, everything, chunksize=8)
     rows = []
-    bad_lines = short = flow_agents = 0
+    bad_lines = queued_messages = short = flow_agents = measured = 0
+    negative = []
     for (path, _, _), r in zip(everything, read):
         if r is None:
             continue
         if r.get("unreadable"):
             unreadable += 1
             continue
+        measured += 1
         bad_lines += r["bad"]
+        queued_messages += r["queued"]
+        backwards = sum(e - s for s, e in r["segs"] if e < s)
+        if backwards < 0:
+            negative.append(backwards)
+            continue
         if os.sep + "workflows" + os.sep in path[len(a.root):]:
             flow_agents += 1
             continue
@@ -309,8 +347,13 @@ def main():
             short += 1
             continue
         r["session"] = os.path.relpath(path, a.root).split(os.sep)[1]
-        r["active"] = max(1.0, sum(e - s for s, e in r["segs"]))
+        r["active"] = sum(e - s for s, e in r["segs"])
         rows.append(r)
+    if negative:
+        print(f"NEGATIVE RUNNING TIME: {len(negative)} of {measured} transcripts have a stretch that ends before it starts, "
+              f"{sum(negative):.0f} seconds in all. They are left out of every figure below, so do not judge the cap on this report.")
+        if not rows:
+            sys.exit(1)
     if not rows:
         refuse(f"NO AGENTS IN WINDOW: no subagent ran for {SHORT_AGENT_S} seconds or more between {a.since} and {a.until} "
                f"under {a.root} ({len(everything)} transcripts written since then, {unreadable} unreadable, "
@@ -320,7 +363,8 @@ def main():
     sessions = {r["session"] for r in rows}
     print(f"WINDOW\tsince={since_dt.isoformat()}\tuntil={until_dt.isoformat()}\tdays={(until - since) / 86400:.1f}\tcap={a.cap}\ttz={a.tz}")
     print(f"AGENTS\tagents={len(rows)}\tsessions={len(sessions)}\tagent_hours={total_s / H:.2f}\tdropped_short={short}"
-          f"\tworkflow_agents={flow_agents}\tbad_lines={bad_lines}\tunreadable={unreadable}")
+          f"\tworkflow_agents={flow_agents}\tbad_lines={bad_lines}\tunreadable={unreadable}"
+          f"\tqueued_messages={queued_messages}")
 
     by_day = collections.Counter()
     for r in rows:
@@ -335,8 +379,8 @@ def main():
         by_model[r["model"]].append(r)
     for model, g in sorted(by_model.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         s = sum(r["active"] for r in g)
-        print(f"BY_MODEL\t{model}\tagents={len(g)}\tagent_hours={s / H:.2f}\tout_per_hour={sum(r['out'] for r in g) / (s / H):.0f}"
-              f"\trequests_per_hour={sum(r['requests'] for r in g) / (s / H):.0f}\tshell={100 * sum(r['shell_s'] for r in g) / s:.0f}%")
+        print(f"BY_MODEL\t{model}\tagents={len(g)}\tagent_hours={s / H:.2f}\tout_per_hour={per_hour(sum(r['out'] for r in g), s)}"
+              f"\trequests_per_hour={per_hour(sum(r['requests'] for r in g), s)}\tshell={share(sum(r['shell_s'] for r in g), s)}")
 
     by_session = collections.defaultdict(list)
     mac = []
@@ -365,8 +409,8 @@ def main():
     print(f"MAC_LEVELS\tmedian={time_weighted(mac_lv, 50)}\tp90={time_weighted(mac_lv, 90)}\tp99={time_weighted(mac_lv, 99)}\tmost={max(mac_lv, default=0)}")
 
     heavy_s = sum(dur for r in rows for _, dur, _ in r["calls"])
-    print(f"TIME\tshell={100 * sum(r['shell_s'] for r in rows) / total_s:.0f}%\theavy={100 * heavy_s / total_s:.0f}%"
-          f"\tout_per_agent_hour={sum(r['out'] for r in rows) / (total_s / H):.0f}\trequests_per_agent_hour={sum(r['requests'] for r in rows) / (total_s / H):.0f}")
+    print(f"TIME\tshell={share(sum(r['shell_s'] for r in rows), total_s)}\theavy={share(heavy_s, total_s)}"
+          f"\tout_per_agent_hour={per_hour(sum(r['out'] for r in rows), total_s)}\trequests_per_agent_hour={per_hour(sum(r['requests'] for r in rows), total_s)}")
     heavy_lv = levels([ev for r in rows for t0, dur, _ in r["calls"] for ev in ((t0, 1), (t0 + dur, -1))])
     weighted = sum(k * v for k, v in heavy_lv.items()) or 1.0
     print("HEAVY_OVERLAP\t" + "\t".join(
@@ -393,6 +437,8 @@ def main():
 
     limit_days = sorted({day(t) for r in rows for t, text in r["errors"] if "limit" in text.lower() or "usage credits" in text.lower()})
     print("\t".join(["LIMIT_DAYS", f"days={len(limit_days)}"] + limit_days))
+    if negative:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

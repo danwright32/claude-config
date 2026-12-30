@@ -19,6 +19,7 @@ rule	Never a bare `open`	open-app-named	-
 rule	WITH the front window flag	bbedit-front-window	-
 hook	never sent or scheduled	hooks/slack-drafts-only-gate.sh	-
 hook	saved as a draft the moment it is shown	mods/is-it-live	-
+hook	Ask Dan only what needs him	mods/picker-manners	-
 hook	is NOT word-split in zsh	hooks/check-zsh-words.sh	-
 hook	pre-push hook rejects the ENTIRE Bash call	hooks/check-style-guide.sh	-
 hook	A slash command only Dan can type is a manual step	mods/manual-steps	-
@@ -31,7 +32,7 @@ hook	The session link never goes in a comment	hooks/no-session-link-in-comments.
 prose	a message never reports a check still under way	-	it is about what a message says, and a draft is saved through a Slack tool, not by a Bash command
 prose	A picker about a Slack reply offers	-	it is the wording of a picker's options, which is not a Bash command
 prose	An alert posts only when Dan has something to look into	-	it is about what a project's alert code posts on a clean day, which shows in that code and its tests and not in a command
-prose	Dan sees every message code posts to Slack drawn before its wording merges	-	whether a rendering was shown before a merge is not in the merge command's words
+prose	`design-rounds`, `"screen": "slack"`	-	whether a Slack message was drawn from the values the code produces or retyped is not in any command's words
 prose	Always use absolute paths in Bash commands	-	a relative path is right whenever the shell stands in the folder meant, which the words cannot show, and a wrong one fails loudly
 prose	A process another session started is never stopped	-	whose process a pid is does not show in the words of the command that stops it
 prose	Code that must NAME a forbidden character	-	it is about how a file is written, an escape in place of the character, and hooks/check-style-guide.sh refuses the character itself at the push

@@ -7,7 +7,7 @@ export type SessionsRecord = {
   repoRoot: string | null
   startedAt: number
   lastSeen: number
-  /** When the session ended cleanly; null while it runs. A crash leaves it null and lastSeen ages. */
+  /** When the session ended cleanly; null while it runs. A crash leaves it null and lastSeen ages, as a Mac asleep does. */
   closedAt: number | null
   /** Where its transcript is, so its latest request is read from there rather than copied. */
   transcriptPath: string | null
@@ -24,11 +24,20 @@ export type SessionsRecord = {
 }
 
 export type SessionsList = {
-  /** Sessions still running: not closed, and seen within the last five minutes. */
+  /**
+   * Sessions not closed and seen within the last five minutes, or quiet for longer with their
+   * process still running, as just after the Mac wakes. While what is running cannot be read, every
+   * quiet session that did not close cleanly is here too, since it may be running.
+   */
   open: SessionsRecord[]
-  /** Sessions that ended cleanly or went quiet for longer than that. */
+  /** Sessions that ended cleanly, or have been quiet over five minutes with no process running. */
   closed: SessionsRecord[]
-  /** Records that could not be read, by file name. Never read as no session (L215). */
+  /**
+   * What could not be read. A record is named by its file, which ends in `.json`. The folder is
+   * named "the sessions folder" with why in brackets, alone and with nothing in `open` or `closed`,
+   * when HOME is not set or two listings of it in a row failed (#4785): no record is damaged then.
+   * Never read as no session (L215).
+   */
   unreadable: string[]
   /**
    * The id of the session the caller belongs to (a subagent's call its parent's), so a reader can

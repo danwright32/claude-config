@@ -87,10 +87,10 @@ def least_pair(short_of, long_of, n=3):
 
 def lex_time(text):
     def once():
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         sw.shell_tokens(text)
         sw.first_word(text)
-        return time.perf_counter() - t0
+        return time.process_time() - t0
     return once
 
 

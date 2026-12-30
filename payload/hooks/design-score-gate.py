@@ -31,6 +31,11 @@ CLOSED AS NOT PLANNED (Dan, 2026-10-20, claude-config#1405) OR AS A DUPLICATE (D
 claude-config#1424), the design was abandoned, and the close is let through below 100%:
 `gh issue close --reason "not planned"`, `--reason duplicate`, `--duplicate-of <n>`, or a REST close
 sending state_reason=not_planned or state_reason=duplicate (score_github.abandons, the one predicate).
+Only a reason written apart from its flag excuses a close (`-f state_reason=not_planned`,
+`-r duplicate`, or a long flag's own `--reason=duplicate`), and only when no other reading of the
+command contradicts it: one written only against a short flag (`-fstate_reason=not_planned`,
+`-r'not planned'`) or only in a dollar quote excuses nothing, and one written so that differs from
+the reason written apart stops the excuse (claude-config#5319).
 Any other reason, another case (gh takes `Duplicate` but closes as completed), two different
 reasons, an empty --duplicate-of, or a reason that cannot be read (an --input file) is judged as the
 completed close it may be; a GraphQL closeIssue is refused whatever its reason. A milestone has no
@@ -238,6 +243,54 @@ def _fields(words):
     return fields
 
 
+def _spread(words, with_value, value_shorts, alone_shorts):
+    out, i = [], 0
+    while i < len(words):
+        w = words[i]
+        if w == "--":
+            out += words[i:]
+            break
+        if w in with_value and i + 1 < len(words):
+            out += words[i:i + 2]
+            i += 2
+            continue
+        if len(w) > 2 and w[0] == "-" and w[1] != "-":
+            letters, k = w[1:], 0
+            while k < len(letters) and letters[k] in alone_shorts:
+                k += 1
+            parts = ["-" + c for c in letters[:k]]
+            if k < len(letters) and letters[k] in value_shorts:
+                parts.append("-" + letters[k])
+                value = letters[k + 1:]
+                if value.startswith("="):
+                    parts.append(value[1:])
+                elif value:
+                    parts.append(value)
+                elif i + 1 < len(words):
+                    parts.append(words[i + 1])
+                    i += 1
+                out += parts
+                i += 1
+                continue
+            if k == len(letters):
+                out += parts
+                i += 1
+                continue
+        out.append(w)
+        i += 1
+    return out
+
+
+def _reasons(fields):
+    return [f.split("=", 1)[1] for f in fields if f.startswith("state_reason=")]
+
+
+def _close_reasons(words):
+    reasons = [GH_REASONS.get(r) for r in _flag_values(words, ["-r", "--reason"], ISSUE_FLAGS_WITH_VALUE)]
+    return reasons + ["duplicate" if d else None
+                      for d in _flag_values(words, ["--duplicate-of"], ISSUE_FLAGS_WITH_VALUE)]
+
+
 def targets(command, cwd):
     """What the command would close: [(kind, repo, number, how)], kind issue, milestone or graphql."""
     # Every command it runs, a shell's -c string, eval's words and env -S's string read as commands of
@@ -256,62 +309,62 @@ def targets(command, cwd):
             continue
         sub, act, front, after = found_gh
         with_value = ISSUE_FLAGS_WITH_VALUE if sub == "issue" else API_FLAGS_WITH_VALUE
-        after = _drop_redirects(list(after), with_value)
-        words = _drop_redirects(list(front), with_value | {"-R", "--repo"}) + after
-        if sub in ("issue", "api") and _asks_help(words, with_value):
+        value_shorts, alone_shorts = ("crR", "h") if sub == "issue" else ("XfFHqtpR", "ih")
+        cut_after = _drop_redirects(list(after), with_value)
+        cut_words = _drop_redirects(list(front), with_value | {"-R", "--repo"}) + cut_after
+        after = _spread(cut_after, with_value, value_shorts, alone_shorts)
+        words = _spread(cut_words, with_value | {"-R", "--repo"}, value_shorts, alone_shorts)
+        if sub in ("issue", "api") and _asks_help(cut_words, with_value) and _asks_help(words, with_value):
             continue          # gh prints its usage and closes nothing
         here = os.path.join(cwd, d) if d and not os.path.isabs(d) else (d or cwd)
-        default_repo = _flag_value(words, ["-R", "--repo"]) or os.environ.get("GH_REPO") or remote_slug(here)
+        named = _flag_values(words, ["-R", "--repo"], with_value | {"-R", "--repo"})
+        cut_repo = _flag_value(cut_words, ["-R", "--repo"]) or os.environ.get("GH_REPO") or remote_slug(here)
+        repos = list(dict.fromkeys(named[::-1] + [cut_repo]))
         if sub == "issue" and act in ("close", "delete", "transfer"):
             pos = _positionals(words, ISSUE_FLAGS_WITH_VALUE)
             if not pos:
                 raise Refuse("`gh issue %s` names no issue, so which issue it %s cannot be told" % (act, act))
             spec = pos[0]
-            if act == "close":
-                reasons = [GH_REASONS.get(r) for r in _flag_values(words, ["-r", "--reason"], ISSUE_FLAGS_WITH_VALUE)]
-                # gh closes as a duplicate when --duplicate-of names an issue; an empty one names
-                # none, and gh then closes as completed, so it is read as no reason it knows.
-                reasons += ["duplicate" if d else None
-                            for d in _flag_values(words, ["--duplicate-of"], ISSUE_FLAGS_WITH_VALUE)]
-                if sg.abandons(reasons):
-                    continue      # closed as not planned or duplicate: the design abandoned, never judged
+            if act == "close" and sg.abandons(_close_reasons(cut_words)) and sg.abandons(_close_reasons(words)):
+                continue      # closed as not planned or duplicate: the design abandoned, never judged
             m = ISSUE_URL.match(spec)
             if m:
                 found.append(("issue", m.group(1), int(m.group(2)), "gh issue %s" % act))
             elif re.match(r"^#?\d+$", spec):
-                found.append(("issue", default_repo, int(spec.lstrip("#")), "gh issue %s" % act))
+                found += [("issue", repo, int(spec.lstrip("#")), "gh issue %s" % act) for repo in repos]
             else:
                 raise Refuse("`gh issue %s %s` names an issue this gate cannot read" % (act, spec))
         elif sub == "api":
-            pos = _positionals(list(after), API_FLAGS_WITH_VALUE)
-            endpoint = pos[0] if pos else ""
-            method = (_flag_value(list(after), ["-X", "--method"]) or "").upper()
-            fields = _fields(after)
-            # A field written in a dollar quote (`-f $'state=closed'`) is cut as a $ and its
-            # text, which reads as a variable. The reader says what each word was typed as, and
-            # a close written that way is a close. Only the close is read so: a reason that
-            # abandons the design is taken from the words as cut, so no dollar quote excuses a
-            # close from being judged. A reader without dollar_words, which a sync can leave
-            # beside this file for a while, says nothing.
+            endpoints = list(dict.fromkeys((_positionals(ws, API_FLAGS_WITH_VALUE) or [""])[0] for ws in (after, cut_after)))
+            methods = [m.upper() for m in _flag_values(after, ["-X", "--method"], API_FLAGS_WITH_VALUE)
+                       + _flag_values(cut_after, ["-X", "--method"], API_FLAGS_WITH_VALUE)]
+            cut_fields, fields = _fields(cut_after), _fields(after)
             typed = getattr(sw, "dollar_words", None)
             typed = typed(text) if callable(typed) else None
-            closes = any(re.match(r"^state=closed$", f) for f in fields + (_fields(typed[1]) if typed else []))
-            unread_input = _flag_value(list(after), ["--input"]) is not None
-            reasons = [f.split("=", 1)[1] for f in fields if f.startswith("state_reason=")]
-            abandoned = sg.abandons(reasons) and not unread_input
-            if endpoint == "graphql":
-                if "closeIssue" in " ".join(after):
-                    found.append(("graphql", default_repo, None, "gh api graphql closeIssue"))
-                continue
-            ep = endpoint.replace("{owner}/{repo}", default_repo or "{owner}/{repo}").replace(":owner/:repo", default_repo or ":owner/:repo")
-            mi = ISSUE_EP.match(ep)
-            mm = MILESTONE_EP.match(ep)
-            if mi and abandoned:
-                continue          # closed as not planned or duplicate: the design abandoned, never judged
-            if mi and (closes or unread_input):
-                found.append(("issue", "%s/%s" % (mi.group(1), mi.group(2)), int(mi.group(3)), "gh api %s" % endpoint))
-            elif mm and (closes or unread_input or method == "DELETE"):
-                found.append(("milestone", "%s/%s" % (mm.group(1), mm.group(2)), int(mm.group(3)), "gh api %s" % endpoint))
+            typed_words = _spread(typed[1], API_FLAGS_WITH_VALUE, value_shorts, alone_shorts) if typed else []
+            typed_fields = _fields(typed_words)
+            closes = any(re.match(r"^state=closed$", f) for f in cut_fields + fields + typed_fields)
+            methods += [m.upper() for m in _flag_values(typed_words, ["-X", "--method"], API_FLAGS_WITH_VALUE)]
+            unread_input = any(_flag_value(ws, ["--input"]) is not None for ws in (after, cut_after))
+            abandoned = (sg.abandons(_reasons(cut_fields)) and sg.abandons(_reasons(fields))
+                         and (not typed or sg.abandons(_reasons(typed_fields))) and not unread_input)
+            mine = []
+            for endpoint in endpoints:
+                if endpoint == "graphql":
+                    if "closeIssue" in " ".join(after):
+                        mine.append(("graphql", cut_repo, None, "gh api graphql closeIssue"))
+                    continue
+                for repo in repos:
+                    ep = endpoint.replace("{owner}/{repo}", repo or "{owner}/{repo}").replace(":owner/:repo", repo or ":owner/:repo")
+                    mi = ISSUE_EP.match(ep)
+                    mm = MILESTONE_EP.match(ep)
+                    if mi and abandoned:
+                        continue      # closed as not planned or duplicate: the design abandoned, never judged
+                    if mi and (closes or unread_input):
+                        mine.append(("issue", "%s/%s" % (mi.group(1), mi.group(2)), int(mi.group(3)), "gh api %s" % endpoint))
+                    elif mm and (closes or unread_input or "DELETE" in methods):
+                        mine.append(("milestone", "%s/%s" % (mm.group(1), mm.group(2)), int(mm.group(3)), "gh api %s" % endpoint))
+            found += dict.fromkeys(mine)
     return found
 
 

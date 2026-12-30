@@ -204,6 +204,115 @@ out="$(python3 "$TOOL" --root "$U" --since 2026-11-10T00:00:00+00:00 --until 202
 is "an unreadable transcript does not stop the report" 0 "$rc"
 check "it is counted as unreadable, not as an agent that never ran" $'agents=1\tsessions=1\tagent_hours=0.07\tdropped_short=0\tworkflow_agents=0\tbad_lines=0\tunreadable=2' "$out"
 
+T="$WORK/twice"; mkdir -p "$T/-proj-t/s6/subagents"
+cat > "$T/-proj-t/s6/subagents/agent-t1.jsonl" <<'EOF'
+{"timestamp":"2026-11-10T10:00:00Z","cwd":"/work/alpha","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:00:40Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
+{"timestamp":"2026-11-10T10:00:41Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:20:41Z","message":{"content":[]}}
+{"timestamp":"2026-11-10T10:21:41Z","message":{"content":[]}}
+EOF
+out="$(python3 "$TOOL" --root "$T" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 7 2>&1)"
+check "a call written again after its result is not open, so the 20 idle minutes after it are not running time (41 + 60 seconds)" "agent_hours=0.03" "$out"
+check "and its 40 seconds in the shell are counted once" $'TIME\tshell=40%' "$out"
+
+E="$WORK/earlier"; mkdir -p "$E/-proj-e/s7/subagents"
+cat > "$E/-proj-e/s7/subagents/agent-e1.jsonl" <<'EOF'
+{"timestamp":"2026-11-10T09:00:00Z","cwd":"/work/early","message":{"id":"m1","model":"model-early","usage":{"output_tokens":9999},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T09:00:40Z","cwd":"/work/early","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
+{"timestamp":"2026-11-10T10:00:41Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:20:41Z","message":{"content":[]}}
+{"timestamp":"2026-11-10T10:21:41Z","message":{"content":[]}}
+EOF
+out="$(python3 "$TOOL" --root "$E" --since 2026-11-10T10:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 7 2>&1)"
+check "a call answered before the window and written again inside it is not open (0 + 60 seconds)" "agent_hours=0.02" "$out"
+check "and nothing else is taken from before the window" $'BY_MODEL\tnone\tagents=1\tagent_hours=0.02\tout_per_hour=0\trequests_per_hour=0\tshell=0%' "$out"
+absent "not even its working folder" $'BY_REPO\tearly' "$out"
+
+R="$WORK/running"; mkdir -p "$R/-proj-r/s8/subagents"
+cat > "$R/-proj-r/s8/subagents/agent-r1.jsonl" <<'EOF'
+{"timestamp":"2026-11-10T10:00:00Z","cwd":"/work/alpha","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:00:30Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:00:40Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
+{"timestamp":"2026-11-10T10:01:40Z","message":{"content":[]}}
+EOF
+out="$(python3 "$TOOL" --root "$R" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 7 2>&1)"
+check "a call written again before its result keeps its first start (40 of 100 seconds)" $'TIME\tshell=40%' "$out"
+
+O="$WORK/order"; mkdir -p "$O/-proj-o/s9/subagents"
+cat > "$O/-proj-o/s9/subagents/agent-o1.jsonl" <<'EOF'
+{"timestamp":"2026-11-10T08:02:25Z","type":"attachment","attachment":{"type":"queued_command","forwardedIntent":{"lineage":"x","source":"x"},"origin":{"kind":"unclassified"},"prompt":"x"}}
+{"timestamp":"2026-11-10T09:57:00Z","type":"attachment","attachment":{"type":"queued_command","forwardedIntent":{"lineage":"x","source":"x"},"origin":{"kind":"unclassified"},"prompt":"x"}}
+{"timestamp":"2026-11-10T10:00:00Z","type":"user","cwd":"/work/alpha","message":{"content":"x"}}
+{"timestamp":"2026-11-10T10:00:02Z","type":"assistant","message":{"id":"m1","model":"model-x","usage":{"output_tokens":50},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:04:00Z","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
+{"timestamp":"2026-11-10T10:08:00Z","type":"system","subtype":"compact_boundary"}
+{"timestamp":"2026-11-10T10:08:01Z","type":"attachment","attachment":{"type":"session_context"}}
+{"timestamp":"2026-11-10T10:05:00Z","type":"user","isCompactSummary":true,"message":{"content":"x"}}
+{"timestamp":"2026-11-10T10:08:00Z","type":"attachment","attachment":{"type":"environment"}}
+{"timestamp":"2026-11-10T10:09:00Z","type":"assistant","message":{"id":"m2","model":"model-x","usage":{"output_tokens":50},"content":[]}}
+{"timestamp":"2026-11-10T10:30:00Z","type":"user","message":{"content":"x"}}
+{"timestamp":"2026-11-10T10:13:00Z","type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","origin":{"kind":"task-notification"},"prompt":"x"}}
+{"timestamp":"2026-11-10T10:32:00Z","type":"assistant","message":{"id":"m3","model":"model-x","usage":{"output_tokens":50},"content":[]}}
+{"timestamp":"2026-11-10T09:00:00Z","type":"attachment","attachment":{"type":"queued_command","forwardedIntent":{"lineage":"x","source":"x"},"origin":{"kind":"unclassified"},"prompt":"x"}}
+EOF
+cat > "$O/-proj-o/s9/subagents/agent-o2.jsonl" <<'EOF'
+{"timestamp":"2026-11-10T10:11:00Z","type":"user","cwd":"/work/alpha","message":{"content":"x"}}
+{"timestamp":"2026-11-10T10:12:30Z","type":"assistant","message":{"id":"m1","model":"model-x","usage":{"output_tokens":50},"content":[]}}
+EOF
+out="$(python3 "$TOOL" --root "$O" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 2 2>&1)"; rc=$?
+is "a transcript with records dated earlier than the one before them is reported on" 0 "$rc"
+check "its running time is its own records in time order (540 + 120 seconds, and 90 for the agent beside it)" $'AGENTS\tagents=2\tsessions=1\tagent_hours=0.21\t' "$out"
+check "messages queued for an agent carry the time they were queued, so they are counted and never running time" $'\tqueued_messages=4' "$out"
+check "a message queued in an agent's pause does not put it beside another agent" $'MAC_LEVELS\tmedian=1\tp90=1\tp99=1\tmost=1' "$out"
+check "its command is timed from its call to its result (238 of 750 seconds)" $'TIME\tshell=32%\theavy=32%' "$out"
+
+M="$WORK/mixed"; mkdir -p "$M/-proj-o/s9/subagents"
+sort -r "$O/-proj-o/s9/subagents/agent-o1.jsonl" > "$M/-proj-o/s9/subagents/agent-o1.jsonl"
+sort -r "$O/-proj-o/s9/subagents/agent-o2.jsonl" > "$M/-proj-o/s9/subagents/agent-o2.jsonl"
+mixed="$(python3 "$TOOL" --root "$M" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 2 2>&1)"
+is "the same records written newest first give the same report" "$out" "$mixed"
+
+Z="$WORK/zero"; mkdir -p "$Z/-proj-z/s10/subagents"
+cat > "$Z/-proj-z/s10/subagents/agent-z1.jsonl" <<'EOF'
+{"timestamp":"2026-11-10T10:00:00Z","cwd":"/work/alpha","message":{"id":"m1","model":"model-x","usage":{"output_tokens":5},"content":[]}}
+{"timestamp":"2026-11-10T10:20:00Z","message":{"content":[]}}
+EOF
+out="$(python3 "$TOOL" --root "$Z" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 2 2>&1)"; rc=$?
+is "an agent whose lines all stand alone does not stop the report" 0 "$rc"
+check "no running time gives no rate, never one worked out over an invented second" $'agent_hours=0.00\tout_per_hour=none\trequests_per_hour=none\tshell=none' "$out"
+
+cat > "$WORK/negative.py" <<'EOF'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("agent_cap_report", sys.argv[1])
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+read = tool.read_agent
+every = sys.argv.pop(2) == "every"
+
+
+def backwards(job):
+    row = read(job)
+    if every or job[0].endswith("agent-o2.jsonl"):
+        row["segs"] = [(row["end"], row["start"])]
+    return row
+
+
+tool.read_agent = backwards
+sys.argv = sys.argv[1:]
+tool.main()
+EOF
+out="$(python3 "$WORK/negative.py" "$TOOL" one --root "$O" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 2 2>&1)"; rc=$?
+is "a stretch that ends before it starts fails the report" 1 "$rc"
+check "and is said as a fault with a count" "NEGATIVE RUNNING TIME: 1 of 2 transcripts" "$out"
+check "with that transcript left out of the figures (660 seconds)" $'AGENTS\tagents=1\tsessions=1\tagent_hours=0.18\t' "$out"
+out="$(python3 "$WORK/negative.py" "$TOOL" every --root "$O" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 2 2>&1)"; rc=$?
+is "when every transcript does it, the report fails" 1 "$rc"
+check "and names the fault with its count" "NEGATIVE RUNNING TIME: 2 of 2 transcripts" "$out"
+absent "never as a window in which no agent ran" "NO AGENTS IN WINDOW" "$out"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

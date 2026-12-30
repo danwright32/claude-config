@@ -130,10 +130,6 @@ const startedText = (id: string) => `Command running in background with ID: ${id
 const res = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
 const ok = (stdout: string) => res(0, stdout)
 
-// One background job on the Mac beneath the watcher, writing to its own output file; the test sets
-// its output. gone: its process group has no processes left. stop: how Claude Code answers a
-// TaskStop. holder: who holds its output file open (held, the job; none, nobody; error, lsof
-// fails). killed: what kill does to its group (ok ends it, survives leaves it running, fails).
 type Job = {
   tail: string
   size: number
@@ -176,6 +172,13 @@ type Job = {
   goneOnStop?: boolean
   /** ps can say whether its group runs only until the watcher's stop is answered (#1491). */
   psFailsAfterStop?: boolean
+  holderGroup?: number
+  startedAtMs?: Record<number, number | 'unreadable'> | 'error'
+  writers?: number[]
+  readers?: number[]
+  accessUnread?: 'error' | 'noMode'
+  endedBeforeStop?: number
+  onceSignaled?: Partial<Job>
 }
 /** One agent of the session as $.agent.list() names it (#759). */
 type Agent = { id: string; description: string; type: string; status: string }
@@ -219,9 +222,11 @@ type World = {
    * #1976: the files a job sends its output to, by path: their size and when each last changed
    * (seconds), or unreadable; the test may change them as it goes.
    */
-  logs?: Record<string, { size: number; mtime?: number; unreadable?: boolean }>
+  logs?: Record<string, { size: number; mtime?: number; unreadable?: boolean; heldBy?: number; missing?: boolean }>
+  slowCallMs?: number
   /** #2132: mod-kit refuses the hold on job-watcher's reload with this, as an older or missing mod-kit would. */
   holdFails?: string
+  session?: { pid: number; group: number }
 }
 /** #4791: group 501 of a job Claude Code has finished: its shell, the leader, has exited, leaving what it started to launchd. */
 const EXITED_LEADER = '1501 1 node\n1502 1501 node\n'
@@ -279,6 +284,9 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
   const byPath = (p: string | undefined) => list.findIndex((_, i) => outOf(`job${i + 1}`) === p)
   const groupOf = (i: number) => list[i]?.pgid ?? 501 + i
   const byGroup = (g: number) => list.findIndex((_, i) => groupOf(i) === g)
+  const inGroup = (g: number) => list.filter((_, i) => groupOf(i) === g)
+  const writersOf = (i: number) => list[i]?.writers ?? [groupOf(i)]
+  const endedPids = new Set<number>()
   on('process.run', async ($, e) => {
     const [cmd, ...args] = e.argv
     if (cmd === '__modkit' && (args[0] === 'hold' || args[0] === 'release')) {
@@ -329,11 +337,21 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       return failing ? res(1, '', 'registry write failed') : ok('')
     }
     if (cmd === 'lsof') {
+      const log = o.logs?.[args[args.length - 1] ?? '']
+      if (log?.missing) return res(1, '', `lsof: status error on ${args[args.length - 1]}: No such file or directory`)
+      if (log) return log.heldBy === undefined ? res(1, '') : ok(`${log.heldBy}\n`)
       const i = byPath(args[args.length - 1])
       const j = list[i]
       if (j?.missing) return res(1, '', `lsof: status error on ${args[args.length - 1]}: No such file or directory`)
       if (!j || j.holder === 'none' || j.gone) return res(1, '')
       if (j.holder === 'error') return res(1, '', 'lsof: status error on file: Operation not permitted')
+      if (args[0] === '-F') {
+        if (j.accessUnread === 'error') return res(1, '', 'lsof: status error on file: Operation not permitted')
+        const holds = (pid: number, mode: string) => (endedPids.has(pid) ? '' : `p${pid}\nf1\na${j.accessUnread === 'noMode' ? ' ' : mode}\n`)
+        const held = [...writersOf(i).map(pid => holds(pid, 'w')), ...(j.readers ?? []).map(pid => holds(pid, 'r'))].join('')
+        return held ? ok(held) : res(1, '')
+      }
+      if (j.holderGroup !== undefined) return ok(`${j.holderGroup}\n`)
       return ok(`${j.alsoHeldBy !== undefined ? `${j.alsoHeldBy}\n` : ''}${groupOf(i)}\n`)
     }
     // The leftover claims: one folder each, made by mkdir alone when it is not there yet.
@@ -360,22 +378,57 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       if (name !== undefined) w.claims.delete(name)
       return ok('')
     }
-    // Who owns a group: each member and its parent. The leader's parent is the job's owner.
+    if (cmd === '/bin/sh' && args[1]?.includes('$PPID') && o.session) return ok(`${o.session.pid} ${o.session.group}\n`)
+    const groupLives = (j: Job | undefined, group: number) => j !== undefined && (inGroup(group).some(x => !x.gone) || group === o.session?.group)
     if (cmd === 'ps' && args.includes('pid=,ppid=,comm=')) {
       const i = byGroup(Number(args[args.indexOf('-g') + 1]))
       const j = list[i]
-      if (!j || j.gone) return res(1, '')
+      if (!j || !groupLives(j, groupOf(i))) return res(1, '')
       if (j.owner === 'error') return res(1, '', 'ps: Operation not permitted')
-      return ok(j.members ?? `${groupOf(i)} ${j.owner ?? 1} /bin/zsh\n${groupOf(i) + 1000} ${groupOf(i)} node\n`)
+      const members = inGroup(groupOf(i)).find(x => x.members !== undefined)?.members ?? `${groupOf(i)} ${j.owner ?? 1} /bin/zsh\n${groupOf(i) + 1000} ${groupOf(i)} node\n`
+      const rows = members.split('\n').filter(row => row.trim() && !endedPids.has(Number(row.trim().split(/\s+/)[0])))
+      return rows.length ? ok(`${rows.join('\n')}\n`) : res(1, '')
+    }
+    if (cmd === 'ps' && args[0] === '-p' && args.includes('pid=')) {
+      const asked = (args[1] ?? '').split(',').map(Number)
+      if (list.some((x, at) => x.psFails && writersOf(at).some(pid => asked.includes(pid)))) return res(1, '', 'ps: Operation not permitted')
+      const running = asked.filter(pid => !endedPids.has(pid))
+      return running.length ? ok(`${running.join('\n')}\n`) : res(1, '')
+    }
+    if (cmd === '/bin/sh' && args[1]?.includes('/bin/ps -g') && o.session) {
+      const j = list[byGroup(Number(args[args.length - 1]))]
+      const starts = j?.startedAtMs
+      if (!j || starts === 'error' || j.owner === 'error') return res(1, '9999\n', 'ps: Operation not permitted')
+      const lstart = (start: number | 'unreadable' | undefined) => {
+        if (start === 'unreadable') return '-'
+        const [, day, month, year, time] = new Date(start ?? -200_000_000).toUTCString().split(/,? /)
+        return `Thu ${month} ${String(Number(day)).padStart(2, ' ')} ${time} ${year}    `
+      }
+      const rows = (j.members ?? '').split('\n').flatMap(row => {
+        const [pid, parent] = row.trim().split(/\s+/)
+        return pid ? [`${pid} ${parent} ${lstart(starts?.[Number(pid)])}\n`] : []
+      })
+      return ok(`9999\n${rows.join('')}9999 ${o.session.pid} ${lstart(0)}\n`)
     }
     if (cmd === 'ps' && args.includes('pgid=')) return ok(`${args[args.length - 1]}\n`)
     if (cmd === 'ps' && args.includes('-g')) {
-      const j = list[byGroup(Number(args[args.indexOf('-g') + 1]))]
+      const group = Number(args[args.indexOf('-g') + 1])
+      const j = list[byGroup(group)]
       if (j?.psFails) return res(1, '', 'ps: Operation not permitted')
-      return !j || j.gone ? res(1, '') : ok('501\n')
+      return groupLives(j, group) ? ok('501\n') : res(1, '')
     }
     if (cmd === '/bin/kill') {
       w.kills.push(args)
+      const pids = args.slice(1).map(Number)
+      if (pids.every(pid => pid > 0)) {
+        const hit = list.filter((_, at) => writersOf(at).some(pid => pids.includes(pid)))
+        if (hit.some(x => x.kill === 'fails')) return res(1, '', 'kill: Operation not permitted')
+        if (hit.every(x => x.kill !== 'survives')) for (const pid of pids) endedPids.add(pid)
+        for (const x of hit) if (writersOf(list.indexOf(x)).every(pid => endedPids.has(pid))) x.gone = true
+        for (const x of hit) Object.assign(x, x.onceSignaled)
+        const missed = hit.find(x => x.endedBeforeStop !== undefined && pids.includes(x.endedBeforeStop))
+        return missed ? res(1, '', `kill: ${missed.endedBeforeStop}: No such process`) : ok('')
+      }
       const i = byGroup(-Number(args[args.length - 1]))
       const j = list[i]
       if (!j || j.kill === 'fails') return res(1, '', 'kill: Operation not permitted')
@@ -400,6 +453,7 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
     const log = o.logs?.[path]
     if (log) {
       w.logStats.push(path)
+      if (log.missing) return refusedStat('ENOENT')
       if (log.unreadable) return refusedStat('EACCES')
       return statOf(log.size, log.mtime ?? 0)
     }
@@ -520,6 +574,7 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       started += 1
       const id = `job${started}`
       const text = `Command did not complete within its 120s timeout and was moved to the background (ID: ${id}). Output is being written to: ${outOf(id)}. You will be notified when it completes. To check interim output, use Read on that file path.`
+      if (o.slowCallMs && o.clock) return o.clock.sleep(o.slowCallMs).then(() => ({ result: text, text })) as never
       return { result: text, text } as never
     }
     if (e.tool === 'Bash' && input.command === 'false') return { result: 'exit 1', text: 'Exit code 1', isError: true } as never
@@ -589,7 +644,7 @@ test('a background job is recorded with its process group, traced through its ou
   const w = world(on, { tail: 'starting\n', size: 9 })
   await start($)
   await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
 })
 
 test('a poll loop that only ever repeats an error is stopped by itself, and Claude is told', withDeps, async ($, on) => {
@@ -619,10 +674,6 @@ test('a job gone silent for ten minutes is not stopped, but Claude is told', wit
   expect(contextOf(next)).toMatch(/no new output/)
 })
 
-// #1583: a Bidspoke merge helper piped through tail -6 read as stalled while it waited, healthy, in
-// the merge queue: tail writes nothing until its input ends. Such a job is judged by whether its
-// process group still runs, never by new output; one whose group cannot be read is judged by its
-// output as before, since nothing better was measured.
 const HELD = 'bash ~/.claude/hooks/lib/merge-when-ready.sh 2733 | tail -6'
 test('a job piped through tail is judged by whether it runs: silent and running is never stalled (#1583)', withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
@@ -689,7 +740,7 @@ test('a job sending its output to a log it keeps writing is never quiet (#1976)'
   const w = world(on, { tail: '', size: 0 }, { logs: { [MLOG]: log } })
   await start($)
   await $.tool.call({ tool: 'Bash', command: LOGGED, run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: LOGGED, outputPath: OUT, pgid: 501, startedAt: 0, logs: [MLOG] }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: LOGGED, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0, logs: [MLOG] }])
   await minutes(clock, 31, log)
   expect(noticesOf(await $.tool.call(STATUS))).not.toMatch(/no new output/)
   expect((await jobsOf($)).map(j => [j.state, j.stall, j.quietMs])).toEqual([['running', null, null]])
@@ -720,7 +771,7 @@ test('a job teeing its output to a log is judged by its output alone, as before 
   const w = world(on, { tail: '', size: 0 }, { logs: { '/tmp/test.log': log } })
   await start($)
   await $.tool.call({ tool: 'Bash', command: TEED, run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: TEED, outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: TEED, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
   await minutes(clock, 11, log)
   expect(noticesOf(await $.tool.call(STATUS))).toContain(`Background job job1 (${shortCommand(TEED)}) has had no new output for 11 minutes. Stop it with TaskStop`)
   expect(w.logStats).toEqual([])
@@ -732,7 +783,7 @@ test('a job whose redirect target the reader cannot name is judged by its output
   const w = world(on, { tail: '', size: 0 })
   await start($)
   await $.tool.call({ tool: 'Bash', command: UNNAMED, run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: UNNAMED, outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: UNNAMED, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
   await minutes(clock, 11)
   expect(noticesOf(await $.tool.call(STATUS))).toContain(`Background job job1 (${shortCommand(UNNAMED)}) has had no new output for 11 minutes. Stop it with TaskStop`)
   expect(w.logStats).toEqual([])
@@ -756,7 +807,7 @@ test('a write reader that cannot be asked records the job as before and says so 
   const w = world(on, { tail: '', size: 0 }, { logs: { [MLOG]: log } })
   await start($)
   await $.tool.call({ tool: 'Bash', command: LOGGED, run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: LOGGED, outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: LOGGED, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
   expect(w.debug.join('\n')).toMatch(/job-watcher: could not read where background job job1 \(.*\) sends its output, so it is judged by its output file alone: /)
   await minutes(clock, 11, log)
   expect(noticesOf(await $.tool.call(STATUS))).toContain(`Background job job1 (${shortCommand(LOGGED)}) has had no new output for 11 minutes. Stop it with TaskStop`)
@@ -1024,7 +1075,7 @@ test('a job whose look throws does not stop the look at the jobs after it', with
   // On the look that finds the second job silent, the first has ended and the registry write that
   // forgets it fails.
   first.gone = true
-  first.failExtraOf = JSON.stringify([{ id: 'job2', command: 'npm run dev', outputPath: outOf('job2'), pgid: 502, startedAt: 0 }])
+  first.failExtraOf = JSON.stringify([{ id: 'job2', command: 'npm run dev', outputPath: outOf('job2'), pgid: 502, startedAt: 0, calledAt: 0 }])
   await clock.advance(MIN + 1)
   const next = await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
   expect(contextOf(next)).toContain('job2 (npm run dev) has had no new output')
@@ -1252,24 +1303,19 @@ test('a keep whose registry write fails still keeps the job, and Claude is told 
   world(on, job)
   await start($)
   await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true } as never)
-  job.failExtraOf = JSON.stringify([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, kept: { name: 'dev server', reason: 'needed', quiet: false, at: 0 } }])
+  job.failExtraOf = JSON.stringify([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0, kept: { name: 'dev server', reason: 'needed', quiet: false, at: 0 } }])
   const r = (await $.tool.call(keep({ task_id: 'job1', name: 'dev server', reason: 'needed' }))) as { result?: unknown; deny?: string; context?: string[] }
   expect(r.deny).toBeUndefined()
   expect(String(r.result)).toContain('Kept job1')
   expect(contextOf(r)).toContain('could not record')
 })
 
-// Leftover jobs at session start (Dan, 2026-10-04): jobs still alive whose session has closed are
-// judged by Haiku, then Sonnet when Haiku gives no usable verdict, with no question to Dan; neither
-// able, the job is left running. Stopped by the traced process group, never by command text
-// (L1011). Dan sees one dim line afterwards.
-// #2550: the current Haiku, never a dated id that is retired out from under the watcher.
 const HAIKU = 'claude-haiku-5-5'
 const SONNET = 'claude-sonnet-5-5'
 const CURL = 'until curl -sf http://localhost:3000/health; do sleep 3; done'
 const REFUSED = Array.from({ length: 30 }, () => 'curl: (7) Failed to connect to localhost port 3000: Connection refused').join('\n') + '\n'
 const closedRec = (id: string, jobs: unknown[]) => ({ v: 1, sessionId: id, cwd: '/repo', repoRoot: '/repo', startedAt: 0, lastSeen: 0, closedAt: 1000, transcriptPath: null, edits: [], extra: { jobs } })
-const leftover = (i: number, command: string, over: Record<string, unknown> = {}) => ({ id: `old${i}`, command, outputPath: outOf(`job${i}`), pgid: 500 + i, startedAt: 0, ...over })
+const leftover = (i: number, command: string, over: Record<string, unknown> = {}) => ({ id: `old${i}`, command, outputPath: outOf(`job${i}`), pgid: 500 + i, inSessionGroup: false, startedAt: 0, ...over })
 const STOP = (name: string) => JSON.stringify({ stop: true, name, reason: 'it never succeeded' })
 const KEEP_IT = (name: string) => JSON.stringify({ stop: false, name, reason: 'it is serving' })
 const judged = async (clock: { advance: (ms: number) => Promise<void> }) => clock.advance(10_000)
@@ -1512,6 +1558,142 @@ test('an output file now held by a different process group is never stopped (L10
   await judged(clock)
   expect(w.kills).toEqual([])
   expect(w.asked).toEqual([])
+})
+
+const LEFT_TOGETHER = '9210 1 /bin/zsh\n9211 9210 sleep\n9220 1 /bin/zsh\n9221 9220 node\n9230 1 caffeinate\n'
+const DEV = 'npm run dev'
+const OWN_UNREAD = 'could not read which running processes belong to which job'
+const stuckJob = (over: Partial<Job> = {}): Job => ({ tail: REFUSED, size: 9000, mtime: 3600, pgid: 9100, members: LEFT_TOGETHER, writers: [9210], ...over })
+const devServer = (): Job => ({ tail: 'listening on 3000\n', size: 18, mtime: 0, pgid: 9100, writers: [9220] })
+const sharing = (i: number, command: string, over: Record<string, unknown> = {}) => leftover(i, command, { pgid: 9100, inSessionGroup: true, ...over })
+const stopCurlOnly = (_model: string, prompt: string) => (about(prompt, CURL) ? STOP('curl loop') : KEEP_IT('dev server'))
+const judgeTogether = async ($: Parameters<typeof start>[0], on: On, jobs: Job[], records: unknown[], verdict = stopCurlOnly) => {
+  const clock = mock.clock(on, { now: 60 * MIN })
+  const w = world(on, jobs, { sessions: { closed: [closedRec('old', records)] }, verdict })
+  await start($)
+  await judged(clock)
+  return w
+}
+
+test("a stuck leftover in its closed session's own process group is stopped by its own processes, and the dev server beside it is left (#5952)", withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob(), devServer()], [sharing(1, CURL), sharing(2, DEV)])
+  expect(w.kills).toEqual([['-TERM', '9210', '9211']])
+  expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop); left 1 running (dev server).'])
+})
+
+test('a leftover whose record does not say whose group it is in is never stopped by the group (#5952)', withDeps, async ($, on) => {
+  const old = { inSessionGroup: undefined }
+  const w = await judgeTogether($, on, [stuckJob(), devServer()], [sharing(1, CURL, old), sharing(2, DEV, old)])
+  expect(w.kills).toEqual([['-TERM', '9210', '9211']])
+  expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop); left 1 running (dev server).'])
+})
+
+test('a leftover recorded as in a group of its own is ended whole, a process that writes elsewhere included (#5952)', withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob({ pgid: 501, members: '1501 1 sleep\n1502 1 node\n', writers: [1501] })], [leftover(1, CURL)])
+  expect(w.kills).toEqual([['-TERM', '-501']])
+  expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop).'])
+})
+
+const NOT_TOLD_APART: Record<string, { job: Partial<Job>; why: string }> = {
+  'lsof cannot say what writes its output': { job: { accessUnread: 'error' }, why: OWN_UNREAD },
+  'lsof does not say how its output is held': { job: { accessUnread: 'noMode' }, why: OWN_UNREAD },
+  'lsof cannot say who holds its output': { job: { holder: 'error' }, why: OWN_UNREAD },
+  'ps cannot list the group': { job: { owner: 'error' }, why: OWN_UNREAD },
+  'ps lists the group in a row it cannot read': { job: { members: `${LEFT_TOGETHER}?? 1 node\n` }, why: OWN_UNREAD },
+  'a Claude Code process still runs in the group': {
+    job: { members: `9100 1 claude\n${LEFT_TOGETHER}` },
+    why: 'a Claude Code process is still running alongside, so the session may not have ended',
+  },
+}
+for (const [when, { job, why }] of Object.entries(NOT_TOLD_APART)) {
+  test(`a leftover that may share its session's group is not judged, and says why, when ${when} (#5952)`, withDeps, async ($, on) => {
+    const w = await judgeTogether($, on, [stuckJob(job)], [sharing(1, CURL)])
+    expect(w.kills).toEqual([])
+    expect(w.asked).toEqual([])
+    expect(w.logs).toEqual([`1 leftover job not judged, left running (${shortCommand(CURL)}): ${why}.`])
+  })
+}
+
+test("a leftover sharing its session's group is not stopped when its processes cannot be read just before the stop (#5952)", withDeps, async ($, on) => {
+  const job = stuckJob()
+  const w = await judgeTogether($, on, [job], [sharing(1, CURL)], () => {
+    job.accessUnread = 'error'
+    return STOP('curl loop')
+  })
+  expect(w.asked.length).toBe(1)
+  expect(w.kills).toEqual([])
+  expect(w.logs).toEqual([`1 leftover job not judged, left running (curl loop): ${OWN_UNREAD}.`])
+})
+
+test("a process that only reads a leftover's output in the shared group is never stopped with it (#5952)", withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob({ readers: [9221] })], [sharing(1, CURL)])
+  expect(w.kills).toEqual([['-TERM', '9210', '9211']])
+})
+
+test("a leftover whose output is only read by something in the shared group has ended, and nothing is said (#5952)", withDeps, async ($, on) => {
+  const w = await judgeTogether($, on, [stuckJob({ writers: [], readers: [9221] })], [sharing(1, CURL)])
+  expect(w.kills).toEqual([])
+  expect(w.asked).toEqual([])
+  expect(w.logs).toEqual([])
+})
+
+test('a leftover stopped by its own processes counts as stopped when one had already ended, and not while one still runs (#5952)', withDeps, async ($, on) => {
+  const w = await judgeTogether(
+    $,
+    on,
+    [stuckJob({ endedBeforeStop: 9211 }), { ...devServer(), tail: REFUSED, kill: 'survives' }],
+    [sharing(1, CURL), sharing(2, DEV)],
+    (_model, prompt) => STOP(about(prompt, CURL) ? 'curl loop' : 'stubborn loop'),
+  )
+  expect(w.kills).toEqual([['-TERM', '9210', '9211'], ['-TERM', '9220', '9221']])
+  expect(w.logs).toEqual(['Stopped 1 leftover job from a closed session (curl loop); 1 leftover job could not be stopped (stubborn loop).'])
+})
+
+const AFTER_STOP: Record<string, { job: Partial<Job>; why: string }> = {
+  'it still runs': { job: { kill: 'survives' }, why: 'it was still running after the stop signal' },
+  'the stop is refused and it still runs': { job: { kill: 'fails' }, why: 'it was still running after the stop signal (kill: Operation not permitted)' },
+  'one had already ended and the other still runs': { job: { endedBeforeStop: 9211, kill: 'survives' }, why: 'it was still running after the stop signal (kill: 9211: No such process)' },
+  'one had already ended and ps cannot say whether the other did': { job: { endedBeforeStop: 9211, onceSignaled: { psFails: true } }, why: 'whether it ended after the stop signal could not be read (kill: 9211: No such process)' },
+  'ps cannot say whether it ended': { job: { onceSignaled: { psFails: true } }, why: 'whether it ended after the stop signal could not be read' },
+  'ps cannot list what is left of it': { job: { onceSignaled: { owner: 'error' } }, why: 'whether it ended after the stop signal could not be read' },
+}
+for (const [when, { job, why }] of Object.entries(AFTER_STOP)) {
+  test(`a leftover stopped by its own processes is recorded with what was found when ${when} (#5952)`, withDeps, async ($, on) => {
+    const w = await judgeTogether($, on, [stuckJob(job), devServer()], [sharing(1, CURL), sharing(2, DEV)])
+    expect(w.debug.filter(l => l.includes('could not stop leftover job'))).toEqual([`job-watcher: could not stop leftover job curl loop: ${why}`])
+  })
+}
+
+for (const [whose, pgid, inSessionGroup] of [["its session's own", 9100, true], ['its own', 600, false]] as const) {
+  test(`a job's record says its process group is ${whose} (#5952)`, withDeps, async ($, on) => {
+    mock.clock(on, { now: 0 })
+    const w = world(on, { tail: 'running\n', size: 8, pgid }, { session: SESSION })
+    await startSessionJob($, false)
+    expect(lastRecs(w)).toEqual([expect.objectContaining({ id: 'job1', pgid, inSessionGroup })])
+  })
+
+  test(`a job first traced by a later look is recorded as in ${whose} group (#5952)`, withDeps, async ($, on) => {
+    const clock = mock.clock(on, { now: 0 })
+    const job: Job = { tail: 'running\n', size: 8, pgid, holder: 'error' }
+    const w = world(on, job, { session: SESSION })
+    await startSessionJob($, false)
+    expect(lastRecs(w)).toEqual([expect.objectContaining({ id: 'job1', pgid: null })])
+    job.holder = 'held'
+    await clock.advance(MIN + 1)
+    expect(lastRecs(w)).toEqual([expect.objectContaining({ id: 'job1', pgid, inSessionGroup })])
+  })
+}
+
+test("a job's record does not say whose group it is in until the session's own can be read, and a later look fills it in (#5952)", withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const seen: World = {}
+  const w = world(on, { tail: 'running\n', size: 8, pgid: 9100, members: SESSION_ONLY }, seen)
+  await startSessionJob($, true)
+  expect(lastRecs(w)[0]).toEqual(expect.objectContaining({ id: 'job1', pgid: 9100 }))
+  expect(lastRecs(w)[0]).not.toHaveProperty('inSessionGroup')
+  seen.session = SESSION
+  await clock.advance(MIN + 1)
+  expect(lastRecs(w)).toEqual([expect.objectContaining({ id: 'job1', pgid: 9100, inSessionGroup: true, kept: expect.objectContaining({ name: 'test run' }) })])
 })
 
 // #753: a session list that could not be asked (the registry mid reload) is not records that cannot
@@ -2237,9 +2419,6 @@ test('a job Claude Code reports as ended is no longer named, without waiting for
   expect(w.extra[w.extra.length - 1]).toEqual([])
 })
 
-// #1579 (the #706 decision kept, its wording changed): a job Claude Code reports as completed whose
-// process group still runs stays named, as finished rather than running, since TaskStop then answers
-// "is not running (status: completed)" (measured on 2.1.309), so the remedy is its traced group.
 test('a report of a job whose process group still runs keeps it named, as finished, with a remedy that works (what it started outlived it)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
   world(on, { tail: 'serving\n', size: 8, members: EXITED_LEADER })
@@ -2255,9 +2434,6 @@ test('a report of a job whose process group still runs keeps it named, as finish
   expect((await jobsOf($)).length).toBe(1)
 })
 
-// #4791: a finished job's traced group can be one it does not own, such as the Claude Code
-// session's. A job's own processes are the ones its exited shell, the group's leader, left to
-// launchd and their children in the group; a group holding anything else is never advised as a whole.
 test('a finished job whose process group is the Claude Code session is never advised a group kill, and nothing in it is named to stop (#4791)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
   world(on, { tail: 'waiting\n', size: 8, pgid: 83183, members: '83183 1201 claude\n83190 83183 caffeinate\n' })
@@ -2357,6 +2533,154 @@ test('a finished job whose process group ps cannot list is never advised a group
   expect(said).toBe(
     'Claude Code has finished background job job1 (npm run dev &), but its process group 501 still has processes in it. TaskStop has no task to stop, and which processes are in process group 501 could not be read, so never kill the group, or keep it with mcp__job-watcher__keep_job and a reason, before you finish.',
   )
+})
+
+const SESSION = { pid: 9100, group: 9100 }
+const SESSION_ONLY = '9100 977 claude\n9101 9100 npm exec @playwright/mcp@latest\n9102 9101 node\n9103 9101 sh\n9104 9100 caffeinate\n'
+const keepJob = { tool: 'mcp__job-watcher__keep_job', task_id: 'job1', name: 'test run', reason: 'it shares the session group' } as never
+const startSessionJob = async ($: Parameters<typeof start>[0] & Parameters<typeof jobsOf>[0], kept: boolean, command = 'npm test') => {
+  await start($)
+  await $.tool.call({ tool: 'Bash', command, run_in_background: true } as never)
+  if (kept) await $.tool.call(keepJob)
+}
+
+for (const kept of [true, false]) {
+  test(`${kept ? 'a kept' : 'an unkept'} job in the session's own process group has finished once its own processes exit (#5003)`, withDeps, async ($, on) => {
+    const clock = mock.clock(on, { now: 0 })
+    const job: Job = { tail: 'running\n', size: 8, pgid: 9100, members: `${SESSION_ONLY}9110 9100 /bin/zsh\n9111 9110 node\n` }
+    const w = world(on, job, { session: SESSION })
+    await startSessionJob($, kept)
+    await clock.advance(MIN + 1)
+    expect((await jobsOf($)).length).toBe(1)
+    job.members = SESSION_ONLY
+    job.gone = true
+    await clock.advance(MIN)
+    expect(await jobsOf($)).toEqual([])
+    expect(w.extra[w.extra.length - 1]).toEqual([])
+    expect(w.kills).toEqual([])
+    expect(w.reached.filter(r => r.tool === 'TaskStop')).toEqual([])
+  })
+}
+
+type Stays = { job: Partial<Job>; session?: { pid: number; group: number } }
+const STAYS: Record<string, Stays> = {
+  'a program its shell became writes elsewhere': { job: { holder: 'none', members: `${SESSION_ONLY}9110 9100 node\n`, startedAtMs: { 9110: 0 } } },
+  'a process the session started in the same second as its record could be the job': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: { 9104: 900 } } },
+  'a process left to launchd started after it': { job: { holder: 'none', members: `${SESSION_ONLY}9111 1 node\n`, startedAtMs: { 9111: 30_000 } } },
+  'ps cannot say when its processes started': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: 'error' } },
+  'ps gives a start time it cannot read': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: { 9104: 'unreadable' } } },
+  'its own shell still holds its output': { job: { members: `${SESSION_ONLY}9110 9100 /bin/zsh\n` } },
+  'a child holds its output after its shell has ended': { job: { members: `${SESSION_ONLY}9111 1 node\n` } },
+  'a child that writes elsewhere is left after its shell has ended': { job: { holder: 'none', members: `${SESSION_ONLY}9111 1 node\n` } },
+  'its shell writes elsewhere': { job: { holder: 'none', members: `${SESSION_ONLY}9110 9100 -zsh\n9111 9110 node\n`, startedAtMs: { 9110: 0, 9111: 1_000 } } },
+  'its output is held from another group': { job: { holderGroup: 9200, members: SESSION_ONLY } },
+  'lsof cannot say who holds its output': { job: { holder: 'error', members: SESSION_ONLY } },
+  'ps cannot list the group': { job: { holder: 'none', owner: 'error' } },
+  'ps lists the group in a row it cannot read': { job: { holder: 'none', members: `${SESSION_ONLY}?? 1 node\n` } },
+  'ps does not list the session in its own group': { job: { holder: 'none', members: '9104 9100 caffeinate\n' } },
+  'the session process could not be read': { job: { holder: 'none', members: SESSION_ONLY }, session: { pid: NaN, group: NaN } },
+}
+const staysListed = (title: string, { job, session }: Stays) =>
+  test(title, withDeps, async ($, on) => {
+    const clock = mock.clock(on, { now: 0 })
+    const now: Job = { tail: 'running\n', size: 8, pgid: job.pgid ?? 9100 }
+    const w = world(on, now, { session: session ?? SESSION, clock })
+    await startSessionJob($, true)
+    Object.assign(now, job)
+    await clock.advance(2 * MIN)
+    expect((await jobsOf($)).map(j => j.id)).toEqual(['job1'])
+    expect(w.kills).toEqual([])
+    expect(w.reached.filter(r => r.tool === 'TaskStop')).toEqual([])
+  })
+for (const [why, stays] of Object.entries(STAYS)) staysListed(`a job in the session's own process group is never finished while ${why} (#5003)`, stays)
+staysListed("a job in a group of its own that holds a claude it started is judged by that group, never as the session's (#5003)", {
+  job: { holder: 'none', pgid: 600, members: '600 9100 claude\n601 600 node\n' },
+})
+
+test("a caffeinate the session started after the job no longer keeps a finished job in the session's own process group (#5003)", withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const job: Job = { tail: 'running\n', size: 8, pgid: 9100, members: SESSION_ONLY, startedAtMs: { 9104: 30_000 } }
+  const w = world(on, job, { session: SESSION, clock })
+  await startSessionJob($, true)
+  await clock.advance(MIN + 1)
+  expect((await jobsOf($)).length).toBe(1)
+  job.gone = true
+  await clock.advance(MIN)
+  expect(await jobsOf($)).toEqual([])
+  expect(w.kills).toEqual([])
+  expect(w.reached.filter(r => r.tool === 'TaskStop')).toEqual([])
+})
+
+test("a job in the session's own process group is finished only once nothing holds the log it writes to (#5003)", withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  const log: { size: number; heldBy?: number } = { size: 40, heldBy: 9100 }
+  const job: Job = { tail: '', size: 0, pgid: 9100, members: SESSION_ONLY }
+  world(on, job, { session: SESSION, logs: { [MLOG]: log } })
+  await startSessionJob($, false, LOGGED)
+  job.holder = 'none'
+  await $.tool.call(STATUS)
+  expect((await jobsOf($)).length).toBe(1)
+  delete log.heldBy
+  await $.tool.call(STATUS)
+  expect(await jobsOf($)).toEqual([])
+})
+
+for (const absent of ['log', 'output file']) {
+  test(`a job in the session's own process group whose ${absent} is not there is judged by the processes in the group (#5003)`, withDeps, async ($, on) => {
+    const clock = mock.clock(on, { now: 0 })
+    const job: Job = { tail: '', size: 0, pgid: 9100, members: `${SESSION_ONLY}9110 9100 node\n`, startedAtMs: { 9110: 0 } }
+    world(on, job, { session: SESSION, clock, logs: { [MLOG]: { size: 0, missing: absent === 'log' } } })
+    await startSessionJob($, false, LOGGED)
+    if (absent === 'log') job.holder = 'none'
+    else job.missing = true
+    await $.tool.call(STATUS)
+    expect((await jobsOf($)).length).toBe(1)
+    job.members = SESSION_ONLY
+    await $.tool.call(STATUS)
+    expect(await jobsOf($)).toEqual([])
+  })
+}
+
+test("a command moved to the background is not taken for the session's own because its shell is older than the move (#5003)", withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const job: Job = { tail: 'running\n', size: 8, pgid: 9100, members: `${SESSION_ONLY}9110 9100 node\n`, startedAtMs: { 9110: 1_000 } }
+  world(on, job, { session: SESSION, clock, slowCallMs: 2 * MIN })
+  await start($)
+  const call = $.tool.call({ tool: 'Bash', command: 'slow build' } as never)
+  await clock.advance(2 * MIN)
+  await call
+  job.holder = 'none'
+  await clock.advance(2 * MIN)
+  expect((await jobsOf($)).map(j => j.id)).toEqual(['job1'])
+})
+
+test('a finished job that cannot be told from the session group it is in is said to share it, never that ps failed (#5003)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  const job: Job = { tail: 'running\n', size: 8, pgid: 9100, members: `${SESSION_ONLY}9111 1 caffeinate\n` }
+  world(on, job, { session: SESSION })
+  await startSessionJob($, false)
+  job.holder = 'none'
+  await notify($, 'job1')
+  const said = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
+  expect(said).not.toContain('kill -TERM')
+  expect(said).toBe(
+    "Claude Code has finished background job job1 (npm test), but its process group 9100 still has processes in it. TaskStop has no task to stop, and process group 9100 is the session's own, where the job's processes cannot be told apart from the session's, so never kill the group, or keep it with mcp__job-watcher__keep_job and a reason, before you finish.",
+  )
+  job.owner = 'error'
+  const unread = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
+  expect(unread).toBe(
+    "Claude Code has finished background job job1 (npm test), but whether anything it started still runs could not be read: ps could not read its process group 9100. TaskStop has no task to stop, and process group 9100 is the session's own, where the job's processes cannot be told apart from the session's, so never kill the group: keep it with mcp__job-watcher__keep_job and a reason if it is still needed; it is dropped once nothing holds its output open and every process left in that group is known to be the session's.",
+  )
+})
+
+test('a refused stop of a job in the session group that ended as it was asked says it has ended (#5003)', withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const w = world(on, { tail: REPEATING, size: 9000, stop: 'refused', goneOnStop: true, pgid: 9100, members: SESSION_ONLY }, { session: SESSION })
+  await start($)
+  await $.tool.call({ tool: 'Bash', command: LOOP, run_in_background: true } as never)
+  await clock.advance(MIN + 1)
+  expect(w.extra[w.extra.length - 1]).toEqual([])
+  expect(noticesOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))).toContain('It has ended since, so there is nothing left to stop.')
 })
 
 test('a report of a job naming no status, or one that has not ended, leaves it named as running', withDeps, async ($, on) => {
@@ -2495,7 +2819,7 @@ test('a command moved to the background at its timeout is recorded and named lik
   const w = world(on, { tail: 'running tests\n', size: 14 })
   await start($)
   await $.tool.call({ tool: 'Bash', command: 'slow npm test' } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'slow npm test', outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'slow npm test', outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
   const next = await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
   expect(contextOf(next)).toContain(`${REMINDER} background job job1 (slow npm test)`)
 })
@@ -2759,7 +3083,7 @@ test("a job a background agent started is recorded and listed as that agent's (#
   const w = world(on, { tail: 'listening on 3000\n', size: 18 }, { agents: [AGENT] })
   await start($)
   await $.tool.call(asAgent({ tool: 'Bash', command: 'npm run dev', run_in_background: true }))
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, owner: { id: 'a1', name: 'fix CI' } }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0, owner: { id: 'a1', name: 'fix CI' } }])
   expect(await jobsOf($)).toEqual([{ id: 'job1', label: 'npm run dev', runMs: 0, kept: false, stuck: false, state: 'running', owner: 'fix CI', ownerId: 'a1', stall: null, quietMs: null }])
 })
 
@@ -3406,7 +3730,7 @@ test("an agent's foreground command moved to the background at Claude Code's lim
   const w = world(on, { tail: '', size: 0 }, { agents: [AGENT] })
   await start($)
   await $.tool.call(asAgent({ tool: 'Bash', command: CAPPED_SUITE }))
-  expect(lastRecs(w)).toEqual([{ id: 'job1', command: CAPPED_SUITE, outputPath: OUT, pgid: 501, startedAt: 0, owner: { id: 'a1', name: 'fix CI' } }])
+  expect(lastRecs(w)).toEqual([{ id: 'job1', command: CAPPED_SUITE, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0, owner: { id: 'a1', name: 'fix CI' } }])
 })
 test('a command moved at that limit is on the list the status bar shows, and named on the results of the agent that ran it (#4005)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
@@ -3535,13 +3859,6 @@ test('an entry of the in flight list that names no task is passed over, and the 
   expect(r.block).toContain(`${HOLD} mon1 (gh run watch 99)`)
 })
 
-// #1387: on 2026-10-20 a merge helper a subagent ran in the foreground timed out into the background
-// (buzcb3opu), exited 0, and went on being named as running until the next minute's look. Its end
-// notice reached the subagent inside its own turn, never as a prompt this conversation submitted, so
-// the watcher's drop on that notice never ran; and TaskStop, answering that no such task existed, was
-// an error result the watcher took as nothing. Reproduced in a live subagent on 2026-10-20: a job
-// that had exited, its output held by nobody and its end notice delivered, was still named on the
-// next tool result. So a job is measured by the process group it traced before it is named or held.
 test('a job whose process has ended is not named on the next result, though no end notice or look came (#1387)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
   const job: Job = { tail: 'exit 0\n', size: 7 }
@@ -3620,15 +3937,6 @@ test('an untraced job whose output nobody holds any more is dropped before it is
   expect(w.extra[w.extra.length - 1]).toEqual([])
 })
 
-// #1517: in a PET session on 2026-10-22 a job a subagent left (b2kmw3u3u) was named for hours as
-// running and not progressing after that agent finished, and TaskStop answered "No task found", so
-// the remedy the reminder named could never work. Measured live on 2.1.309 (2026-10-23): Claude Code
-// reports a background job completed as soon as its shell exits, while a process the shell started
-// runs on in the job's process group, holding its output file; a TaskStop then answers that the task
-// is not running, and for an id it no longer knows, "No task found with ID". So the watcher reads
-// what Claude Code says of the job (the in flight list sent with the agent's stop) beside its own
-// measure of the job's process group. Claude Code's word alone never ends a job: one whose group
-// still runs is still named, with a remedy that works, and one that cannot be measured says so.
 const FINISHED = 'Claude Code has finished background job'
 const BUILD = 'cd /repo && bash build.sh'
 const reminderOf = (r: unknown) => ((r as { context?: string[] }).context ?? []).find(c => c.startsWith(FINISHED) || c.startsWith(REMINDER)) ?? ''

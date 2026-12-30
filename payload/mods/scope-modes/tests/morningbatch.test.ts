@@ -162,6 +162,18 @@ test('a question noted overnight is settled with one of its noted choices, or in
 
 test('a row whose reason is not on the short list, or is not true of it, is not asked (#5715)', () => {
   expect(problem({ rows: [row('7.1', { needs: 'security' })] }, offers('7.1'))).toContain('row 7.1 gives "needs" as "security", which is no reason to ask Dan')
+  const toolAsked = problem({ rows: [row('7.1', { needs: 'tool-asked', quote: 'a person has to say yes first' })] }, offers('7.1'))
+  expect(toolAsked).toContain('row 7.1 gives "needs" as "tool-asked", which no morning row is asked under')
+  expect(toolAsked).toContain('Leave "needs" out and give "recommend" as false')
+  const notedOvernight = problem({ rows: [row('3.1', { needs: 'tool-asked', yes: 'US English', no: 'UK English' })] }, offers('3.1'))
+  expect(notedOvernight).toContain('Give the kind that is true of what its answer would do')
+  expect(notedOvernight).not.toContain('"recommend" as false')
+  expect(ok({ rows: [row('7.1', { recommend: false })] }, offers('7.1')).settled).toEqual([{ n: '7.1', says: 'Report row 7.1', does: false }])
+  expect(ok({ rows: [row('9.1', { needs: 'cannot be put back', says: 'Delete the branch replaced-fix' })] }, offers('9.1')).rows).toHaveLength(1)
+  expect(problem({ rows: [row('7.1', { needs: 'facts only he has' })] }, offers('7.1'))).toContain('recommends an answer')
+  expect(ok({ rows: [row('7.1', { needs: 'facts only he has', recommend: false })] }, offers('7.1')).rows[0]?.fact).toBe(true)
+  expect(problem({ rows: [row('7.1', { needs: "a step a tool or check will not take without a person's own yes" })] }, offers('7.1'))).toContain('as "tool-asked", which no morning row is asked under')
+  expect(toolAsked).not.toContain('the reasons are cannot-be-undone, message-to-people, customer-record, loosens-access, spending, design, only-dan-knows, plan, he-asked, tool-asked')
   expect(problem({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix, whose work was merged' })] }, offers('9.1'))).toContain('restore')
   expect(ok({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix' })] }, offers('9.1')).rows).toHaveLength(1)
   expect(problem({ rows: [row('7.1', { needs: 'only-dan-knows' })] }, offers('7.1'))).toContain('recommends an answer')
@@ -172,7 +184,12 @@ test('a row whose reason is not on the short list, or is not true of it, is not 
   }
   expect(ok({ rows: [row('7.1', { needs: 'only-dan-knows', recommend: false })] }, offers('7.1')).rows).toHaveLength(1)
   expect(problem({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date' })] }, offers('7.1'))).toContain('as "quote" beside "needs"')
-  expect(ok({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date' })] }, offers('7.1'), { said: ['No, let me pick the date.'], interview: false }).rows).toHaveLength(1)
+  const his = { said: ['No, let me pick the date.'], interview: false }
+  expect(ok({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date', says: 'Pick the launch date' })] }, offers('7.1'), his).rows).toHaveLength(1)
+  expect(problem({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date', says: 'Merge the report fix' })] }, offers('7.1'), his)).toContain('row 7.1: "he-asked" is not true of it. His words given as "quote" are not about this choice')
+  const refused = problem({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date', says: 'Merge the report fix' })] }, offers('7.1'), his)
+  expect(refused).toContain('Where another kind is true of it, give that one')
+  expect(problem({ rows: [row('7.1', { needs: 'only-dan-knows' })] }, offers('7.1'))).not.toContain('Where another kind is true of it')
 })
 
 test('while an interview he asked for is running, every question noted overnight is still his (#5715)', () => {

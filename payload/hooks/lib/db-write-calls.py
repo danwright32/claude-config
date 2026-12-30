@@ -1058,14 +1058,19 @@ def _line(command, judge, sw, depth, plain=None, cwd=""):
         found = _run(sw.command_words(strip_redirects(rest)), judge, sw, depth, here)
         if found and depth == 0 and not wrapper and "docker" in text:
             if throwaway is None:
-                throwaway = _throwaway_runs(command, sw, cwd)
-            if LOOP_BODY.sub("", text.strip()) in throwaway:
+                throwaway, not_among_them = _throwaway_runs(command, sw, cwd)
+            why = throwaway.get(LOOP_BODY.sub("", text.strip()), not_among_them)
+            if why is None:
                 continue
+            if why and IN_A_CONTAINER.search(text):
+                clause, statement = found[0]
+                found[0] = (clause + "; it is not passed as a local test run because " + why, statement)
         out.extend(found)
     return out
 
 
 LOOP_BODY = re.compile(r"\Ado\s+")
+IN_A_CONTAINER = re.compile(r"\bdocker\s+exec\b.*\bpsql\b", re.S)
 _containers = []
 
 
@@ -1085,9 +1090,9 @@ def _throwaway_runs(command, sw, cwd):
             _containers.append(lib.Containers())
         reader = types.SimpleNamespace(expand=_script_expand, name_ok=_script_name_ok, read_file=read_statement_file,
                                        strip_redirects=strip_redirects, psql=PSQL)
-        return lib.runs_in_throwaway(_script_tree(command, sw, cwd), reader, sw, _containers[0], cwd or "")
+        return lib.why_not_in_throwaway(_script_tree(command, sw, cwd), reader, sw, _containers[0], cwd or "")
     except Exception:
-        return frozenset()
+        return {}, ""
 
 
 def plain_supabase(command, sw, cwd):
@@ -1722,7 +1727,8 @@ def asked_reading(sw, read):
     (None, CANNOT_SAY) when the reader cannot be asked. Any other failure of read() is raised.
     This is the one place a caller turns a reading into "sure, and this is it" or "not sure, and
     why" (claude-config#3472): cli_read_approval() approves by it, bash_findings() and
-    dry_push_dir() decide by it, and db-write-ask.sh reads a commit by it. The reader is asked
+    dry_push_dir() decide by it, and db-write-ask.sh reads a command holding the test
+    project list's name by it. The reader is asked
     whatever the command holds: a heredoc it cannot find the end of needs no #, so a caller that
     asked only about a command holding one never heard of those."""
     try:
@@ -1746,8 +1752,8 @@ def second_reading(command, sw, cwd, first, read):
     what read() gave by the reader's own reading: (first, None) without running read() again when
     the reader gives a caller that asks the very commands it gives one that does not
     (every_command(), every wrapped string and substitution among them), since read() would then
-    be told nothing new; else asked_reading(sw, read). db-write-ask.sh reads a commit this way,
-    whose read() has git look at the checkout (claude-config#3472). The two readings are compared
+    be told nothing new; else asked_reading(sw, read). db-write-ask.sh reads a command holding
+    the name of the record of approved test project lines this way (claude-config#3472). The two readings are compared
     whatever the command holds: it was skipped for one holding no #, and a heredoc the reader
     cannot find the end of holds none."""
     plain = sw.every_command(command, cwd)

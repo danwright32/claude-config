@@ -2,6 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { card, clockText, effective, fromRateLimits, nameOf, notShown, notShownLine, verdict, triggered } from '../hooks/room.ts'
 import type { Account, Offset, Reading } from '../hooks/room.ts'
+import type { FableRead } from '../hooks/fable-week.ts'
 
 // The account room's judgments (#659), pure so each is tested on its own. The cases are the ones
 // Dan gave in the spec (98% against 95% weekly, 99% against 98% 5 hour) and the settled wording
@@ -94,7 +95,7 @@ test('a saved reading whose reset has passed counts as 0% for that limit', () =>
   expect(effective(undefined, NOW)).toBeUndefined()
 })
 
-test('the trigger is 95% on the 5 hour limit or 90% on the weekly one, and not below', () => {
+test('the 5 hour limit raises the card at 95% and the weekly one at 90%, and neither below', () => {
   expect(triggered(reading(95, 10), NOW)).toEqual(['five'])
   expect(triggered(reading(94.9, 10), NOW)).toEqual([])
   expect(triggered(reading(10, 90), NOW)).toEqual(['week'])
@@ -103,10 +104,78 @@ test('the trigger is 95% on the 5 hour limit or 90% on the weekly one, and not b
   expect(triggered(undefined, NOW)).toEqual([])
 })
 
-test('the Fable week never raises the card, even full', () => {
-  const r: Reading = { ...reading(10, 10), fable: { used: 100, resetsAt: NOW + 4 * DAY } }
-  expect(triggered(r, NOW)).toEqual([])
-  expect(verdict(account('here', 'This', r), [account('work', 'Work', reading(1, 1))], NOW).kind).toBe('none')
+const withFable = (used: number, r: Reading = reading(10, 10)): Reading => ({ ...r, fable: { used, resetsAt: NOW + 4 * DAY } })
+
+test('the Fable week raises the card at 90% used and not below, and one whose reset has passed does not (#4404)', () => {
+  expect(triggered(withFable(89.9), NOW)).toEqual([])
+  expect(triggered(withFable(90), NOW)).toEqual(['fable'])
+  expect(triggered({ ...reading(10, 10), fable: { used: 99, resetsAt: NOW - 1 } }, NOW)).toEqual([])
+  const v = verdict(account('here', 'This', withFable(92)), [account('work', 'Work', withFable(20))], NOW)
+  expect(v.kind === 'room' && v.best.id).toBe('work')
+})
+
+test('an account whose Fable week was never read is not offered for a Fable week running out, and the card says it may have room (#4404)', () => {
+  const here = account('here', 'This', withFable(92))
+  const lines = (others: Account[]) => text(card({ verdict: verdict(here, others, NOW), phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [], fable: { kind: 'read' } }).lines as Line[])
+  const [lead, info] = lines([account('work', 'Work', reading(20, 30))])
+  expect(lead).toBe('This account is low. No other account has more room  [ Dismiss ]')
+  expect(info).toContain('Work has no Fable week reading yet and may have room')
+  const drawn = card({ verdict: verdict(here, [account('work', 'Work', reading(20, 30))], NOW), phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [], fable: { kind: 'read' } })
+  expect(drawn.lines[1]?.[0]).toMatchObject({ wrap: true })
+  expect(lines([account('work', 'Work', withFable(95, reading(20, 30)))])[1]).not.toContain('may have room')
+  expect(lines([account('work', 'Work', reading(100, 30))])[1]).not.toContain('may have room')
+})
+
+const fableRow = (fable: FableRead, limit?: { used: number; resetsAt: number | null; takenAt?: number }, week = 95) => {
+  const here = account('here', 'This', { ...reading(10, week, NOW - MIN), ...(limit ? { fable: limit } : {}) })
+  const c = card({ verdict: verdict(here, [account('work', 'Work', reading(12, 30))], NOW), phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [], fable })
+  const line = (c.lines as Line[])[2] as { text?: string; color?: string }[]
+  return { said: text([line])[0], color: line[0]?.color }
+}
+
+test("the card has a row for this account's own Fable week, worded as its figures line is, amber from 85% (#4404)", () => {
+  const at = (used: number) => fableRow({ kind: 'read' }, { used, resetsAt: NOW + DAY, takenAt: NOW - 10 * MIN })
+  expect(at(27)).toEqual({ said: 'This account: 27% of Fable week used · as of 7:50 AM', color: undefined })
+  expect(at(84.4).color).toBeUndefined()
+  expect(at(84.6)).toEqual({ said: 'This account: 85% of Fable week used · as of 7:50 AM', color: 'warning' })
+  expect(at(85)).toEqual({ said: 'This account: 85% of Fable week used · as of 7:50 AM', color: 'warning' })
+})
+
+test('while the week is at 100% the Fable row shows 100% with it, whatever its own figure says (#4063)', () => {
+  expect(fableRow({ kind: 'read' }, { used: 20, resetsAt: NOW + DAY, takenAt: NOW - 10 * MIN }, 100)).toEqual({ said: 'This account: 100% of Fable week used · as of 7:59 AM', color: 'warning' })
+  const reset = { used: 20, resetsAt: NOW - HOUR, takenAt: NOW - 2 * HOUR }
+  expect(fableRow({ kind: 'read' }, reset, 100)).toEqual({ said: 'This account: 100% of Fable week used · as of 7:59 AM', color: 'warning' })
+  expect(fableRow({ kind: 'never' }, undefined, 100).said).toBe("This account's Fable week has not been read yet")
+})
+
+test('a Fable week being read for the first time, one that could not be read and one never read are three different rows, none with a percent (#4404)', () => {
+  expect(fableRow({ kind: 'reading', since: NOW - 12_400 }).said).toBe("This account's Fable week is being read for the first time… 12s")
+  expect(fableRow({ kind: 'failed', at: NOW - 5 * MIN, why: 'Claude Code did not answer within 3 minutes' }).said).toBe("This account's Fable week could not be read at 7:55 AM: Claude Code did not answer within 3 minutes · tried again from 8:25 AM")
+  expect(fableRow({ kind: 'never' }).said).toBe("This account's Fable week has not been read yet")
+})
+
+test('a Fable week whose last read cannot be read back says so and why, beside a figure or without one (#4404)', () => {
+  const lost: FableRead = { kind: 'unreadable', why: 'EACCES: permission denied' }
+  expect(fableRow(lost).said).toBe("This account's Fable week is not known: what the last read found could not be read back (EACCES: permission denied)")
+  expect(fableRow(lost, { used: 40, resetsAt: NOW + DAY, takenAt: NOW - 10 * MIN }).said).toBe('This account: 40% of Fable week used · as of 7:50 AM · what the last read found could not be read back (EACCES: permission denied)')
+})
+
+test('an old figure says when it was read in place of standing as the figure now, with what stopped a newer one (#4404)', () => {
+  const old = { used: 40, resetsAt: NOW + DAY, takenAt: NOW - 3 * HOUR }
+  expect(fableRow({ kind: 'read' }, old).said).toBe("This account's Fable week was last read at 5 AM, 40% used then")
+  expect(fableRow({ kind: 'read' }, { ...old, takenAt: NOW - 3 * DAY }).said).toBe("This account's Fable week was last read at Thu 8 AM, 40% used then")
+  expect(fableRow({ kind: 'reading', since: NOW - 3000 }, old).said).toBe("This account's Fable week was last read at 5 AM, 40% used then · being read again… 3s")
+  expect(fableRow({ kind: 'failed', at: NOW - MIN, why: 'no report' }, old).said).toBe("This account's Fable week was last read at 5 AM, 40% used then · could not be read at 7:59 AM: no report · tried again from 8:29 AM")
+  expect(fableRow({ kind: 'failed', at: NOW - MIN, why: 'no report' }, { ...old, takenAt: NOW - 31 * MIN }).said).toBe('This account: 40% of Fable week used · as of 7:29 AM · could not be read at 7:59 AM: no report · tried again from 8:29 AM')
+  expect(fableRow({ kind: 'read' }, { ...old, used: 88 }).color).toBe('warning')
+})
+
+test('a figure from before the Fable week reset is never shown as an empty week (#4404)', () => {
+  expect(fableRow({ kind: 'read' }, { used: 95, resetsAt: NOW - HOUR, takenAt: NOW - 2 * HOUR })).toEqual({ said: "This account's Fable week reset at 7 AM and has not been read since", color: undefined })
+})
+
+test('below the trigger there is no card, so an amber Fable week alone draws none (#4404)', () => {
+  expect(card({ verdict: verdict(account('here', 'This', withFable(86)), [], NOW), phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [], fable: { kind: 'read' } }).lines).toEqual([])
 })
 
 test('98% weekly here: an account at 95% weekly has more room and qualifies (no fixed cutoff)', () => {

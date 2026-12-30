@@ -22,7 +22,7 @@ webhook and an HTTP 503 are, and they have never seen your code.
 | Slot | What goes in it |
 |---|---|
 | 1. First line | One bold sentence that says what happened and names the thing, with its numbers. On an urgent message a mention comes first, on the same line: `<!here>`, or the one person the project's CLAUDE.md names instead. |
-| 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most. |
+| 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most, and a list line counts with them when it holds a sentence: it ends one with a full stop, a question mark or an exclamation mark, or runs 8 or more words with no comma or colon (counting only words with a lowercase letter, and a link as one). |
 | 3. List | The affected things, one per line, up to 5 lines, then `and N more`. |
 | 4. Error block | What the other system answered, as it sent it, in one code block of up to 500 characters cut on a word boundary. |
 | 5. Link | The last line: a link straight to the failed thing, labeled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader opens each listed thing's own page to fix it, each listed thing that has one links it on its list line instead (one link or several), or more closing lines do, each labeled with who and when (`Open Maya Ortiz's booking at 4:05 PM ET, Oct 19`). |
@@ -148,18 +148,37 @@ the bot that posts, which already tells the reader which app is speaking. Exit 0
 tell whether the first line is true, whether the link opens the failed thing, or whether the
 problem is urgent: read the rendered message once for those.
 
-## Show Dan the message before its wording merges
+## The wording is yours to choose
 
-Dan, 2026-11-30: "for all slack posts in all projects, I want to see a rendering, almost like
-/design-rounds . in fact maybe exactly like that" (claude-config#3971). He asked for a wording
-change from the first drawing he was shown, which the same text in a picker preview had not drawn
-out of him.
+Dan, 2026-12-29 (claude-config#5957): "I thought we updated it so that if there's a
+recommended/non-desctructive option, claude should just run with that without asking". A minute
+later he sent a picker approving an alert's wording as "example of one I just got". This rule
+replaces his rule of 2026-11-30 (claude-config#3971), under which every message was
+drawn for him before its wording merged. That rule put 58 of the 181 questions that reached him in
+two and a half days in front of him: 31 about wording, 27 asking whether the drawing was settled.
 
-So before a change that adds or rewords a message code posts to Slack merges, Dan is shown every
-message that change can post, drawn as Slack shows it, and chooses the wording by picker once the
-page is open. The drawing is the Slack kind of design round (`design-rounds`, "Rounds about a Slack
-message"): a spec with `"screen": "slack"`, one tab per message or per wording, and a builder that
-hands the drawing the payload the code sends.
+So for a message code posts only to our own Slack, choose the wording yourself. Write it to this
+skill, run `check_alert.py` on the message as the code renders it, and list the message under
+"Decided for you" in your reply with the words chosen, since they can be changed again at any
+time. It gets no design round, no picker about how it reads and no "Is this design settled?". No
+guard refuses such a picker, because none could tell it from a question that is his, so the rule
+is yours to keep.
+
+Still Dan's, asked as any question for him is, in words that say why it is his:
+
+- The wording of anything that reaches a customer, an email, a text, a screen or anybody outside
+  our own Slack, such as a channel shared with another company.
+- A Slack message he sends himself, and one to a named person: those are drafts, under the Slack
+  section of the global rules, and the approval of a changelog announcement stays his too.
+- Everything about a message code posts that is not its wording: whether it posts at all, which
+  channel it posts in, who it mentions or pages, how often, and a count or limit only he has.
+- An exception to a rule about alerts: one that posts on a clean day, or one that keeps its own
+  layout in the project's record.
+
+A message is drawn for him in two cases: Dan asks to see it, or it is a Slack message that reaches
+people outside our own Slack. The drawing is the Slack kind of design round (`design-rounds`,
+"Rounds about a Slack message"): a spec with `"screen": "slack"`, one tab per message or per
+wording, and a builder that hands the drawing the payload the code sends. For such a round:
 
 - **Build each message from the values the code produces**, never retyped: run the code that words
   the message (or its test) with the longest values it can produce, and put the payload it returns
@@ -218,6 +237,113 @@ checker cannot read (no date, a date that is not a day, an allowance or rule it 
 second copy of an entry) exits 2 naming the line, and the whole record is refused with it. With no
 record nothing beyond the standard is allowed. Each entry is Dan's to add, with his date: never
 add one to make a failing message pass.
+
+## What is recorded at an edit and at a commit
+
+A guard, `~/.claude/hooks/slack-message-gate.sh`, runs before every edit and every `git commit`
+(claude-config#5091). **Today it only records.** It refuses nothing and says nothing about any
+message, in every repository (its one notice is that it could not write its own record or count
+an edit). It writes what it would have held, and why, to a log on this Mac, and whether it ever
+holds anything is Dan's decision once the counts from both MacBooks are in. Nothing in this section
+is a hold yet, and nothing here asks you to wait for it.
+
+**At an edit** it asks one thing: has this session, or this agent, loaded this skill (the Skill
+tool, `/slack-alerts` typed, or a read of this file)? It asks that only about a file the repository
+lists (below), or a file that names a Slack posting method or address and is neither a test nor a
+document. It never searches the repository to work out which text reaches Slack. An edit made
+without the skill loaded is recorded as `skill-not-loaded`.
+
+**At a commit** it judges the messages themselves, in a repository that says how to print them.
+Such a repository keeps two files:
+
+- `.claude/slack-messages.json`, its declaration:
+
+      {"print": ["python3", "tools/print-slack-messages.py"],
+       "files": ["alerts/heartbeat.py", "alerts/words.json"],
+       "conversionIssue": 41,
+       "record": "slack-alerts-record.txt"}
+
+  `print` is a command, one word to an entry, that writes every message the code posts to its
+  standard output, each with the longest values the code can produce. The guard runs it from the
+  top of the repository behind `~/.claude/hooks/slack-print-fence.sh`, so it has no network, can
+  post nothing, and is refused every file write but its temp folder (`TMPDIR`, an empty folder
+  made for that run and removed after), every preference write, every signal to a program it did
+  not start, and nearly every service of the login session, the pasteboard among them. So write
+  it to read files and print, and nothing else: a print that needs more fails, and is recorded as
+  a print that failed. Of the settings in the session's environment it is handed only `PATH`,
+  `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE` and that `TMPDIR`, so it cannot read a key or token from
+  one. It has 60 seconds. `files` names
+  each file that words a message, as a path
+  from the top of the repository. `conversionIssue` is the issue that tracks the messages marked
+  `waiting`. `record` is the project's record (above), and is left out where there is none.
+- `.claude/slack-messages.printed.json`, what that command printed, committed with the change:
+
+      {"messages": [
+        {"key": "heartbeat-missed", "kind": "alert", "urgent": true,
+         "payload": {"text": "*Heartbeat missed for 2 hours*"}},
+        {"key": "queue-backlog", "kind": "alert", "urgent": false, "waiting": true,
+         "payload": {"text": "Queue is backed up", "blocks": []}}]}
+
+  `key` names the message (a letter or digit first, then letters, digits, dot, colon, dash and
+  underscore, 64 characters at most, each key once). `kind` and `urgent` are what the checker is
+  told. `payload` is exactly what Slack receives. `"waiting": true` marks a message that failed the
+  standard before the repository declared its messages and has not been reworded yet. The print
+  command never writes that mark: it lives in the committed file only. So each time the file is
+  written again from the print command, put the mark back on every message the last commit marks
+  that has not been reworded to pass.
+
+When a commit changes a listed file, the declaration, the printed file or a file that names a
+posting method, the guard prints again, compares the result with the printed file of the last
+commit, and runs `check_alert.py` on each message whose payload, kind or urgency differs: on its
+text and on the words of its blocks and attachments, as Slack shows them. A message sent as blocks
+or attachments with no text is judged on those words. A message that did not change is never
+judged, waiting or not. A commit is judged on the working tree as it stands before its command
+runs, changes the commit does not take included: a file changed but not staged, and a new file git
+does not track yet. A change the same command makes before it commits is not seen. What it records
+as something it would have held:
+
+| Recorded | What happened | What clears it |
+|---|---|---|
+| `skill-not-loaded` | an edit to a listed file, or to one naming a posting method, with this skill not loaded | load this skill before the edit |
+| `fails-checker` | a message that changed fails the standard | reword it until the checker passes |
+| `waiting-still-fails` | a waiting message changed and still fails, recorded with the conversion issue | bring a message you change up to the standard in the same change |
+| `waiting-mark-kept` | a waiting message changed and now passes, and still carries the mark | take `"waiting"` off it |
+| `waiting-mark-added` | a message carries the mark and the last commit's printed file did not hold it as waiting, with its words changed or not and whatever the checker says of it. The commit that first adds the printed file records nothing for a marked message | take the mark off and reword the message |
+| `cannot-be-judged` | a message that changed gives the checker nothing it can judge, recorded with why: `kind` (its kind is none of alert, recovery, reminder, digest, request), `mrkdwn-off` (its payload sets `"mrkdwn": false`), `part-unread` (its blocks or attachments hold a part the reading does not know, such as a table block, an attachment's `actions`, or a `plain_text` object holding markup, or are not the shape Slack takes, such as `blocks` or `attachments` that is not a list, or a block that is not an object, whatever words the rest holds), `blocks-no-words` (its text or attachments hold words and its blocks, which Slack shows in place of the text, hold none), `no-words` (no text, and no words in its blocks or attachments), `other` (the reading refused it for a reason this list does not name; none is known today) | give it a kind from the list; take `"mrkdwn": false` out; send `blocks` and `attachments` as lists of objects, and the part as a section, header, context, actions or rich text block, with markup as `mrkdwn`; put the words in the blocks or drop the blocks; or send words |
+| `words-changed-no-listed-file` | a message is new or its words differ from the last commit's printed file, and no changed file is listed in `files`. Never the commit that first adds the printed file, and never a mark added with the words unchanged | add the file that words them to `files` |
+| `print-failed`, `print-timed-out`, `print-unreadable` | the print command ended with an error, ran past its 60 seconds, or printed something that is not the format above or more than 8 MB (it is stopped as it passes that) | fix the print command |
+| `sender-added-no-declaration` | a repository with no declaration gained a file that names a posting method (one git sees as moved is not a new one) | add the two files above |
+| `declaration-unreadable` | the commit changes the declaration and it cannot be read | fix the declaration |
+| `declaration-removed` | the commit takes away the declaration the last commit held, so nothing in the repository is judged after it | keep the declaration while any code there posts to Slack |
+
+A print that failed is recorded as a print that failed, never as a failing message, and so is a
+checker that could not run. Every other record holds nothing:
+
+| Recorded | What happened | What clears it |
+|---|---|---|
+| `skill-loaded`, `judged` (each changed message as `passes`), `no-message-changed`, `sender-changed-no-declaration` | judged, and nothing to hold: the skill was loaded, each changed message passes, the print matches the last commit's printed file, or a repository with no declaration changed a file that already named a posting method | nothing to clear |
+| `nothing-to-check`, `no-listed-file-changed` | nothing to judge, counted apart: no declaration and no changed file that names a posting method, or a declaration and no changed file that is listed, names a posting method or is one of the two files, so the print was not run | nothing to clear |
+| `checker-not-run` | the checker could not be loaded or run on a changed message, or it refused the project's record (a line it cannot read, or an entry for a message the print no longer holds); a commit that held nothing and changed such a message is counted as not judged | run `check_alert.py` with the record: where it refuses a line, fix that line or take out the entry; where it does not run, run `claude-sync pull`, which installs the checker and the reading it uses |
+| `transcript-unreadable` | at an edit, the session's or agent's own transcript could not be read, so whether the skill was loaded is not known | nothing in the repository clears it |
+| `fence-failed` | the fence around the print could not be set up or shown to hold, so the print was not run | nothing in the repository clears it |
+| `printed-unreadable`, `last-printed-unreadable` | the printed file in the folder, or the last commit's, is not the format above | write it again from the print command, and put back the `waiting` marks of the last commit whose file can be read |
+| `record-unreadable` | the `record` the declaration names is not in the repository or is outside it, so no message was judged | name the record's real path in `record`, or leave `record` out where there is none |
+| `declaration-unreadable`, holding nothing | the declaration cannot be read and the commit does not change it | fix the declaration |
+| `changes-unread` | git could not list what the commit changes (a damaged index, for one) | repair the repository until `git status` works |
+| `folder-untold` | the folder the commit runs in is made as the line runs (a variable, a substitution) | name the folder in the command |
+| `not-a-repository` | the folder the commit names is in no git repository | nothing to clear |
+| `crashed`, `no-python`, `timed-out` | the guard's own failure: it raised, python3 is not on the path, or it ran past its own limit. The call goes through | nothing in the repository clears it |
+
+The rows from `checker-not-run` to `not-a-repository` are counted apart as not judged, and the
+last row as the guard's own failures. A judged commit also
+records `stale`: whether the printed file in the folder differs from what the print command
+printed, or is not there. It holds nothing; to clear it, print again, put back the `waiting` marks
+as above and commit the result. The log keeps the repository's folder name, the message's key, the rules it failed and the outcome.
+It keeps no word of any message, no path and no command.
+
+Read the counts with `python3 tools/count-slack-edits.py` from a checkout of claude-config. It
+reads `~/.claude/state/slack-message-gate/` and changes nothing. That folder is on one Mac and is
+not synced, so for both MacBooks copy the other Mac's folder over and name both.
 
 ## Around the message
 

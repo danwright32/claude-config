@@ -9,7 +9,7 @@ export const NO_WORK: OwnWork = { at: null, unread: [] }
 const COMMITTING = new Set(['commit', 'merge', 'cherry-pick', 'revert', 'rebase', 'am', 'pull'])
 
 export const mayBeOwnWork = (raw: string): boolean =>
-  (/\bgit\b/.test(raw) && /\b(commit|merge|cherry-pick|revert|rebase|am|pull)\b/.test(raw)) || (/\bgh\b/.test(raw) && /\bmerge\b/.test(raw)) || /merge-when-ready/.test(raw)
+  (/\bgit\b/.test(raw) && /\b(commit|merge|cherry-pick|revert|rebase|am|pull)\b/.test(raw)) || (/\bgh\b/.test(raw) && /\bmerge\b/.test(raw)) || /merge-when-ready/i.test(raw)
 
 const ASSIGNED = /(?:^|[\s;&|(])([A-Za-z_]\w*)=(?:"([^"$`\\]*)"|'([^'$`\\]*)'|([^\s;&|()"'$`\\]*))(?=$|[\s;&|)])/g
 const PLAIN_PATH = /^[\w./~@+ -]+$/

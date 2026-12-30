@@ -2146,6 +2146,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   noticed twice from outside without ever being closed at the source)
   SHORT: A provenance record naming the COMMIT describes what was committed, never what was compiled, so a build from a dirty checkout records a truthful lie.
 
+- **L1049. Before a script installs or deploys from a local checkout, fetch and refuse if it is
+  behind the main branch, or old code ships as a success.** (ovation#1263, 2026-12-29)
+  NO CHECK: each project has its own install or deploy command, so each must guard itself; ovation#1263 adds the first
+
 - **L417. Turning on a platform security control imposes requirements on parts of the build you
   never touched, and the resulting refusal happens only when the artifact RUNS, so a
   configuration nothing ever launches stays broken while every check that reads the
@@ -3368,6 +3372,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L955. When a write goes ahead without a value because the read for it failed, record the gap where a later run will fill it: a log line repairs nothing, and the blank reads as never given.** (slate#6834, 2026-12-29)
+  NO CHECK: no scan can tell a value left blank by a failed read from one never given
+  SHORT: If a write proceeds without a value because its read failed, queue the gap for a later run to fill: a log line repairs nothing.
 - **L1048. A step that records an outcome by reading state once, when the command that asked for it returns, records nothing once that command only queues the work, so read until the outcome is final or a deadline passes, and alarm when every reading says not yet.** (claude-config#5847, 2026-12-27)
   NO CHECK: whether a read comes before a queued outcome settles depends on the route that calls it, which no scan can see
   SHORT: Read an outcome until it is final, not once when the requesting command returns: a command that only queues the work leaves every reading at not yet.
@@ -5965,6 +5972,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L954. On a route anyone can call, key a duplicate or rate limit on the thing it protects, never on a header the caller picks: a new value escapes it.**
+  (bidspoke#6087, 2026-12-28)
+  NO CHECK: whether a caller controls the key depends on each route's own sign in
 - **L1045. A diff a reviewer or gate judges must be made with --text, --no-ext-diff and --no-textconv; otherwise the repository under review decides what is shown, and a code file git calls binary is read by nobody.**
   (claude-config#5718, 2026-12-24)
   NO CHECK: which git diff calls feed a reviewer is a design fact no scan can see
@@ -5980,6 +5990,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   (claude-config#5108, 2026-12-13)
   NO CHECK: whether a caller can set the marker depends on how the guard is reached, which no static check can see.
   SHORT: Read a test switch's marker from somewhere the guarded caller cannot set, or any program reaching the guard turns on every test seam behind it.
+- **L956. Never start a tool holding a secret from inside an untrusted checkout, since npx and tools like it run a copy committed there instead of yours.**
+  (bidspoke#6178, 2026-12-30)
+  NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as bidspoke#6178
 - **L912. A CI job that runs a pull request's own code must hold no write permission, because anything that code runs acts with the token; put writes in a separate job that runs none of it and takes the first job's output as an artifact.**
   (new-agent-onboarding#1159, 2026-12-10)
   NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as new-agent-onboarding#1159

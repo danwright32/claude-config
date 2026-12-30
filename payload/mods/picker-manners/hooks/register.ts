@@ -3,7 +3,7 @@ import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
 import { interviewRunning } from './mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, owedLeftOff, ownRepoIssues, PREFILLED, prefilled, refusal,startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
+import { asksQuiet, asksToBeInterviewed, eachFault, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, PREFILLED, prefilled, programOf, quoteServed, refusal, servedFrom, startsJob, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, withoutNeeds, withOwnCall, withSaid, withServed, withToolSaid, type OwnCall, type RanCommand } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -35,6 +35,8 @@ import { morningId, sameCall } from './mod-kit/morningpicker.ts'
 const quietRef = { plugin: 'picker-manners', key: 'quiet' } as const
 
 const saidRef = { plugin: 'picker-manners', key: 'said' } as const
+const quotedRef = { plugin: 'picker-manners', key: 'quoted' } as const
+const toolSaidRef = { plugin: 'picker-manners', key: 'toolSaid' } as const
 const interviewRef = { plugin: 'picker-manners', key: 'interview' } as const
 const interviewAtRef = { plugin: 'picker-manners', key: 'interviewAt' } as const
 const INTERVIEW_OVER = 'The interview he asked for is taken as over, after three hours without an answer from him. If it is not finished, load its skill again; if this question is still refused then, ask him in one line to type its command again.'
@@ -76,6 +78,56 @@ const keepSaid = async ($: EngineInterface, text: string): Promise<void> => {
     if (toldNotKept) return
     toldNotKept = true
     $.ui.log(`Picker manners could not keep what you typed (${errorText(err, 'picker-manners')}), so a question that quotes you may be refused in this session.`)
+  }
+}
+
+let toldToolNotKept = false
+const keepToolSaid = async ($: EngineInterface, next: (toolSaid: readonly string[]) => readonly string[]): Promise<void> => {
+  try {
+    const toolSaid = toolSaidFrom((await $.state.get(toolSaidRef)).value)
+    const now = next(toolSaid)
+    if (now !== toolSaid) await $.state.set(toolSaidRef, now)
+  } catch (err) {
+    if (toldToolNotKept) return
+    toldToolNotKept = true
+    $.ui.log(`Picker manners could not keep what a tool said about needing a person's yes (${errorText(err, 'picker-manners')}), so a question asked on a tool's words may be refused, or asked twice, in this session.`)
+  }
+}
+let toldCommandUnread = false
+const heardFrom = async ($: EngineInterface, call: OwnCall | undefined, content: unknown): Promise<string[]> => {
+  const heard = toolWordsFrom(call, content)
+  if (heard.length === 0 || call?.command === undefined) return heard
+  try {
+    const ran: RanCommand[] = []
+    for (const words of await $.modkit.commands({ command: call.command })) {
+      const program = programOf(words)
+      ran.push({ words, ...(program === 'git' ? { git: await $.modkit.git({ words }) } : program === 'gh' ? { gh: await $.modkit.gh({ words }) } : {}) })
+    }
+    return onlyPrints(ran) ? [] : heard
+  } catch (err) {
+    if (!toldCommandUnread) {
+      toldCommandUnread = true
+      $.ui.log(`Picker manners could not ask mod-kit what a command runs (${errorText(err, 'picker-manners')}), so it kept nothing of what that command said about needing a person's yes, and a question asked on those words is refused in this session. A new session loads mod-kit again.`)
+    }
+    return []
+  }
+}
+const toolSaidNow = async ($: EngineInterface): Promise<readonly string[]> => toolSaidFrom((await $.state.get(toolSaidRef)).value)
+
+let toldNotServed = false
+const keepServed = async ($: EngineInterface, judged: readonly unknown[], asked: readonly unknown[], metadata: unknown, r: unknown): Promise<void> => {
+  const result = (r as { result?: unknown }).result
+  await keepToolSaid($, toolSaid => toolWordsSpent(toolSaid, judged, metadata, result, asked))
+  const more = quoteServed(judged, metadata, result, asked)
+  if (more.length === 0) return
+  try {
+    const served = servedFrom((await $.state.get(quotedRef)).value)
+    const now = withServed(served, more)
+    if (now !== served) await $.state.set(quotedRef, now)
+  } catch (err) {
+    if (toldNotServed) return
+    toldNotServed = true
+    $.ui.log(`Picker manners could not keep which question your words were quoted for (${errorText(err, 'picker-manners')}), so the same words may get a second question asked in this session.`)
   }
 }
 
@@ -233,6 +285,13 @@ const ownDialog = async ($: EngineInterface, call: Record<string, unknown>): Pro
   return false
 }
 
+const withEachReason = async ($: EngineInterface, call: Record<string, unknown>, why: string): Promise<string> => {
+  const metadata = call.metadata as { source?: unknown } | undefined
+  if (morningId(metadata?.source) !== undefined || (await interviewNow($)) === 'running' || (await ownDialog($, call))) return why
+  const faults = eachFault((call.questions as readonly unknown[] | undefined) ?? [], metadata, (await $.state.get(saidRef)).value ?? [], servedFrom((await $.state.get(quotedRef)).value), await toolSaidNow($))
+  return faults === undefined ? why : `${why} ${faults}`
+}
+
 const morningFault = async ($: EngineInterface, call: Record<string, unknown>): Promise<string | undefined> => {
   try {
     return sameCall((await $.state.get({ plugin: 'scope-modes', key: 'morningPicker' } as never)).value, call) ? undefined : MORNING_CHANGED
@@ -268,7 +327,7 @@ export const register: Register = on => {
       quiet: (await $.state.get(quietRef)).value ?? false,
       source: (e.metadata as { source?: string } | undefined)?.source,
     })
-    if (why) return { deny: why }
+    if (why) return { deny: (e.questions ?? []).length > 1 ? await withEachReason($, e as unknown as Record<string, unknown>, why) : why }
     if (prefilled((e as { answers?: unknown }).answers)) return { deny: PREFILLED }
     if (morningId((e.metadata as { source?: unknown } | undefined)?.source) !== undefined) {
       const fault = await morningFault($, e as unknown as Record<string, unknown>)
@@ -321,7 +380,7 @@ export const register: Register = on => {
       }
     }
     const interview = await interviewNow($)
-    const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [])
+    const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [], servedFrom((await $.state.get(quotedRef)).value), await toolSaidNow($))
     if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
       if (interview !== 'over') return { deny: unstated }
       await setInterview($, false)
@@ -329,6 +388,7 @@ export const register: Register = on => {
     }
     const r = await next(sent)
     if (interview === 'running' && !r.deny && heAnswered(r)) await interviewHeard($)
+    if (interview !== 'running' && unstated === undefined && !r.deny) await keepServed($, e.questions ?? [], sent.questions ?? [], e.metadata, r)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).
@@ -429,20 +489,26 @@ export const register: Register = on => {
   }).catch(watchesOnly)
 
   const jobStarting = new Set<string>()
+  const ownCalls = new Map<string, OwnCall>()
   on('session.append', { door: 'response' }, async ($, e, next) => {
-    if (e.agentId === undefined)
-      for (const b of e.message.content) {
-        const call = b as { type?: unknown; id?: unknown; name?: unknown; input?: object }
-        if (call.type === 'tool_use' && typeof call.id === 'string' && startsJob({ ...call.input, tool: call.name })) jobStarting.add(call.id)
-      }
+    for (const b of e.message.content) {
+      const call = b as { type?: unknown; id?: unknown; name?: unknown; input?: object }
+      if (call.type !== 'tool_use' || typeof call.id !== 'string') continue
+      withOwnCall(ownCalls, call.id, ownCall(call.name, call.input))
+      if (e.agentId === undefined && startsJob({ ...call.input, tool: call.name })) jobStarting.add(call.id)
+    }
     return next(e)
   }).catch(watchesOnly)
 
   on('session.append', { door: 'tool-result' }, async ($, e, next) => {
-    const started = e.message.content.filter(b => {
-      const r = b as { type?: unknown; tool_use_id?: unknown; is_error?: unknown }
-      return r.type === 'tool_result' && jobStarting.delete(String(r.tool_use_id)) && r.is_error !== true
-    })
+    const results = e.message.content.map(b => b as { type?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown }).filter(r => r.type === 'tool_result')
+    const heard: string[] = []
+    for (const r of results) {
+      heard.push(...(await heardFrom($, ownCalls.get(String(r.tool_use_id)), r.content)))
+      ownCalls.delete(String(r.tool_use_id))
+    }
+    if (heard.length) await keepToolSaid($, toolSaid => withToolSaid(toolSaid, heard))
+    const started = results.filter(r => jobStarting.delete(String(r.tool_use_id)) && r.is_error !== true)
     if (started.length) await setInterview($, false)
     return next(e)
   }).catch(watchesOnly)

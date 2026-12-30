@@ -42,7 +42,10 @@ const modKit: { name: string; register: Register } = {
         if (r.exitCode !== 0) throw new Error(r.stderr)
         return JSON.parse(r.stdout) as boolean
       }
-      const modkit: Record<string, unknown> = { isDans }
+      const commands = async (input: unknown) => [String((input as { command?: unknown }).command ?? '').split(' ')]
+      const git = async ({ words }: { words: string[] }) => ({ sub: words[1], args: words.slice(2), dir: undefined })
+      const gh = async ({ words }: { words: string[] }) => ({ sub: words[1], act: words[2], flags: [], positionals: words.slice(3), unreadable: false })
+      const modkit: Record<string, unknown> = { isDans, commands, git, gh }
       // #1299: a mod-kit loaded before it had a member, named by a plugin in the fold,
       // kit-lacks-<member in kebab case>, since this plugin runs apart from the test's module; the
       // call site then throws in the mod itself, as the runtime words it.
@@ -128,8 +131,86 @@ test('a question that does not say why it needs Dan never reaches the dialog', K
   expect(w.reachedEngine).toEqual([])
 })
 
-const HE_ASKED = { ...QUESTION, question: `${QUESTION.question}\n\nNeeds you: you said you would choose this.` }
+const HE_ASKED = { ...QUESTION, question: "Which retention should I pick for a closed session's record?\n\nNeeds you: you said you would choose this." }
 const quoting = (quote: string) => ({ metadata: { needs: 'he-asked', quote } })
+
+test('words he typed that are not about the choice do not get a question asked as his (#5960)', KIT, async ($, on) => {
+  const w = world(on)
+  await type($ as never, 'From now on stop putting approvals on a card and ask me in a picker.')
+  await type($ as never, 'Go ahead, but let me pick the retention.')
+  const said = refused(await ask($ as never, HE_ASKED, quoting('stop putting approvals on a card and ask me in a picker')))
+  expect(said).toContain('not about this choice')
+  expect(said).toContain('ask it under that kind')
+  expect(w.reachedEngine).toEqual([])
+  expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+const PINNED = { ...QUESTION, question: 'Should the retention you pick skip pinned sessions?\n\nNeeds you: you said you would choose this.', options: [{ label: 'Skip them' }, { label: 'Include them' }] }
+
+test('one quote serves one question: once he chose an answer under it, a different question is refused and the same one is asked again (#5960)', KIT, async ($, on) => {
+  const his: { answer?: string } = { answer: '7 days' }
+  const w = world(on, his)
+  await type($ as never, 'Go ahead, but let me pick the retention.')
+  expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  const said = refused(await ask($ as never, PINNED, quoting('let me pick the retention')))
+  expect(said).toContain('One quote serves one question')
+  expect(said).toContain('taken by another one ("which retention should i pick for a closed sessions record")')
+  expect(refused(await ask($ as never, PINNED, quoting('pick the retention')))).toContain('One quote serves one question')
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+  expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  await type($ as never, 'And let me pick whether the retention skips pinned sessions.')
+  his.answer = 'Skip them'
+  expect((await ask($ as never, PINNED, quoting('let me pick whether the retention skips pinned sessions'))).deny).toBeUndefined()
+  expect(w.reachedEngine.length).toBe(3)
+})
+
+test('a quote is not spent by a question he typed at, talked past or was away for (#5960)', KIT, async ($, on) => {
+  const his: { answer?: string; response?: string; away?: true } = { answer: 'what does 7 days cost us?' }
+  const w = world(on, his)
+  await type($ as never, 'Go ahead, but let me pick the retention.')
+  await ask($ as never, HE_ASKED, quoting('let me pick the retention'))
+  delete his.answer
+  his.response = 'explain the options first'
+  await ask($ as never, HE_ASKED, quoting('let me pick the retention'))
+  delete his.response
+  his.away = true
+  await ask($ as never, HE_ASKED, quoting('let me pick the retention'))
+  delete his.away
+  expect((await ask($ as never, PINNED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  expect(w.reachedEngine.length).toBe(4)
+})
+
+test('a spent quote that could not be kept still lets the question through, and he is told once (#5960)', KIT, async ($, on) => {
+  const w = world(on, { answer: '7 days' })
+  on('state.set', async ($, e, next) => ((e as { key?: string }).key === 'quoted' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await type($ as never, 'Go ahead, but let me pick the retention.')
+  for (let i = 0; i < 2; i++) expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).result?.answers).toEqual({ [HE_ASKED.question]: '7 days' })
+  expect(w.logs.filter(l => l.includes('could not keep which question your words were quoted for')).length).toBe(1)
+})
+
+const HIS = { question: 'Delete the stored recordings? There is no backup.\n\nNeeds you: the recordings cannot be put back.', header: 'Delete', multiSelect: false, options: [{ label: 'Yes (Recommended)' }, { label: 'No' }] }
+const NOT_HIS = { ...HIS, question: 'Delete the old branch from GitHub? It was merged into main in the last release.\n\nNeeds you: this cannot be taken back.' }
+const DELETES = { metadata: { needs: 'cannot-be-undone', does: 'Yes (Recommended)' } }
+
+test('words of his that ask to choose each one still ask him after the first of them (#5960)', KIT, async ($, on) => {
+  const w = world(on, { answer: '7 days' })
+  await type($ as never, 'Go ahead, but ask me about every retention you pick.')
+  expect((await ask($ as never, HE_ASKED, quoting('ask me about every retention you pick'))).deny).toBeUndefined()
+  expect((await ask($ as never, PINNED, quoting('ask me about every retention you pick'))).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion', 'AskUserQuestion'])
+})
+
+test('a call of two questions says which one is not his, and never names the one that is (#5960)', KIT, async ($, on) => {
+  const w = world(on)
+  const said = refused(await ask($ as never, HIS, { ...DELETES, questions: [HIS, NOT_HIS] })) ?? ''
+  expect(said).toMatch(/^Ask one question per call: Dan answers pickers one at a time\./)
+  expect(said).toContain('Of the 2 questions here, 1 is not to be asked as written, and the other one passed this check.')
+  expect(said).toContain('Question 2 ("Delete the old branch from GitHub? It was merged into mai...")')
+  expect(said).not.toContain('Question 1 (')
+  expect(refused(await ask($ as never, HIS, { ...DELETES, questions: [HIS, HIS] }))).toBe('Ask one question per call: Dan answers pickers one at a time.')
+  expect(w.reachedEngine).toEqual([])
+})
 
 test('a question he said he would settle is asked only on words he typed in this session (#5715)', KIT, async ($, on) => {
   const w = world(on)
@@ -169,9 +250,123 @@ test('words he typed at a question count as his, and an answer he picked does no
   his.answer = 'keep it for 7 days, 1 day'
   await ask($ as never, { ...labeled, multiSelect: true })
   expect(refused(await ask($ as never, HE_ASKED, quoting('7 days, 1 day')))).toContain('"quote"')
-  his.answer = 'not now, ask me again before launch'
+  his.answer = 'not now, let me pick the retention before launch'
   await ask($ as never, labeled)
-  expect(refused(await ask($ as never, HE_ASKED, quoting('ask me again before launch')))).toBeUndefined()
+  expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention before launch')))).toBeUndefined()
+})
+
+const TOOL_SAID = 'Harbor intake is switched on, version 4. Testing it would send one real request, so a person has to say yes first. Nothing was sent. Nothing was saved or changed.'
+const REAL_TEST = {
+  ...QUESTION,
+  question: 'Run the one real test the save command asks for before it saves the new version of the live workflow Harbor intake?\n\nNeeds you: the save command asks for a yes.',
+  options: [{ label: 'Run the test', description: 'One real request is sent, then the version is saved.' }, { label: 'Leave it unsaved', description: 'Nothing is sent.' }],
+}
+const SECOND_TEST = { ...REAL_TEST, question: 'Run the real test of Harbor intake a second time, for the version saved after it?\n\nNeeds you: the save command asks for a yes.' }
+const toolAsked = (quote: string, needs = 'tool-asked') => ({ metadata: { needs, quote } })
+let said = 0
+const toolSays = async ($: T$, tool: string, input: object, result: unknown, { agentId, refused: isRefused = false }: { agentId?: string; refused?: boolean } = {}) => {
+  const id = `said-${++said}`
+  const { session } = $ as unknown as { session: { append: (e: never) => Promise<unknown> } }
+  const row = { origin: { kind: 'engine' }, ...(agentId ? { agentId } : {}) }
+  await session.append({ ...row, door: 'response', uuid: `${id}-call`, message: { type: 'assistant', role: 'assistant', content: [{ type: 'tool_use', id, name: tool, input }] } } as never)
+  await session.append({ ...row, door: 'tool-result', uuid: `${id}-result`, message: { type: 'user', role: 'user', content: [{ type: 'tool_result', tool_use_id: id, ...(isRefused ? { is_error: true } : {}), content: result }] } } as never)
+}
+const SAVE = { command: 'shipit save harbor-intake', description: 'Save the new version of the workflow' }
+
+test("a step a tool will not take without a person's yes is asked on the tool's own words, and refused without them (#6058)", KIT, async ($, on) => {
+  const w = world(on, { answer: 'Run the test' })
+  expect(refused(await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first')))).toContain('"tool-asked" is not true of this question. No tool or check returned those words')
+  expect(w.reachedEngine).toEqual([])
+  await toolSays($ as never, 'Bash', SAVE, TOOL_SAID)
+  expect((await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first'))).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test("the tool's words are taken under the rules' own words for the kind, and from a refusal or a list of text blocks (#6058)", KIT, async ($, on) => {
+  const w = world(on, { answer: 'Run the test' })
+  await toolSays($ as never, 'mcp__shipit__save', { workflow: 'harbor-intake' }, [{ type: 'text', text: TOOL_SAID }], { refused: true })
+  expect((await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first', "a step a tool or check will not take without a person's own yes"))).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('what git or gh said is kept from a step it would not take, and not from a read of what is stored (#6058)', KIT, async ($, on) => {
+  const w = world(on, { answer: 'Run the test' })
+  for (const command of ['git show main:notes.md', 'gh issue view 12']) await toolSays($ as never, 'Bash', { command }, TOOL_SAID)
+  expect(refused(await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first')))).toContain('No tool or check returned those words')
+  for (const command of ['git reset --hard', 'gh workflow run release.yml']) {
+    await toolSays($ as never, 'Bash', { command }, TOOL_SAID)
+    expect((await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first'))).deny).toBeUndefined()
+  }
+  expect(w.reachedEngine.length).toBe(2)
+})
+
+test('one piece of proof serves one question: once he chose an answer, the same words ask nothing more until a tool says them again (#6058)', KIT, async ($, on) => {
+  const his: { answer?: string } = { answer: 'Run the test' }
+  const w = world(on, his)
+  await toolSays($ as never, 'Bash', SAVE, TOOL_SAID)
+  expect((await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first'))).deny).toBeUndefined()
+  expect(refused(await ask($ as never, SECOND_TEST, toolAsked('a person has to say yes first')))).toContain('No tool or check returned those words')
+  expect(refused(await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first')))).toContain('No tool or check returned those words')
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+  await toolSays($ as never, 'Bash', SAVE, TOOL_SAID, { agentId: 'builder-1' })
+  expect((await ask($ as never, SECOND_TEST, toolAsked('a person has to say yes first'))).deny).toBeUndefined()
+  expect(w.reachedEngine.length).toBe(2)
+})
+
+test("the tool's words are not spent by a question he typed at or was away for (#6058)", KIT, async ($, on) => {
+  const his: { answer?: string; away?: true } = { answer: 'what would the test send?' }
+  const w = world(on, his)
+  await toolSays($ as never, 'Bash', SAVE, TOOL_SAID)
+  await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first'))
+  delete his.answer
+  his.away = true
+  await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first'))
+  delete his.away
+  his.answer = 'Run the test'
+  expect((await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first'))).deny).toBeUndefined()
+  expect(w.reachedEngine.length).toBe(3)
+})
+
+test("words the session put there itself are no proof: its own command, a file it read or printed, an agent's report, its own question (#6058)", KIT, async ($, on) => {
+  const w = world(on)
+  await toolSays($ as never, 'Bash', { command: 'echo "Testing it would send one real request, so a person has to say yes first."' }, 'Testing it would send one real request, so a person has to say yes first.')
+  await toolSays($ as never, 'Bash', { command: 'cat notes/harbor.md' }, TOOL_SAID)
+  await toolSays($ as never, 'Bash', { command: 'python3 -c print(open("notes/harbor.md").read())' }, TOOL_SAID)
+  await toolSays($ as never, 'Bash', { command: 'gh issue view 12' }, TOOL_SAID)
+  await toolSays($ as never, 'Read', { file_path: '/notes/harbor.md' }, TOOL_SAID)
+  await toolSays($ as never, 'Grep', { pattern: 'switched on' }, TOOL_SAID)
+  await toolSays($ as never, 'Agent', { prompt: 'Save the workflow.' }, TOOL_SAID)
+  await toolSays($ as never, 'AskUserQuestion', { questions: [] }, TOOL_SAID)
+  const { session } = $ as unknown as { session: { append: (e: never) => Promise<unknown> } }
+  await session.append({ origin: { kind: 'engine' }, door: 'tool-result', uuid: 'no-call', message: { type: 'user', role: 'user', content: [{ type: 'tool_result', tool_use_id: 'never-sent', content: TOOL_SAID }] } } as never)
+  await type($ as never, 'Remember that a person has to say yes first.')
+  expect(refused(await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first')))).toContain('No tool or check returned those words')
+  expect(w.reachedEngine).toEqual([])
+})
+
+test('an ordinary step is refused under it whatever a tool said about something else (#6058)', KIT, async ($, on) => {
+  const w = world(on)
+  await toolSays($ as never, 'Bash', SAVE, TOOL_SAID)
+  const MERGE = { ...QUESTION, question: 'Every check on pull request 12 is green. Merge it?\n\nNeeds you: a command asked for a yes.', options: [{ label: 'Merge it (Recommended)' }, { label: 'Wait' }] }
+  expect(refused(await ask($ as never, MERGE, toolAsked('a person has to say yes first')))).toContain('are not about this choice')
+  expect(w.reachedEngine).toEqual([])
+})
+
+test('with a mod-kit that cannot say what a command runs, nothing a command said is kept, and he is told once (#6058)', { plugins: [modKit, { name: 'kit-lacks-commands', register: (() => undefined) as Register }] }, async ($, on) => {
+  const w = world(on)
+  for (let i = 0; i < 2; i++) await toolSays($ as never, 'Bash', SAVE, TOOL_SAID)
+  expect(w.logs.filter(l => l.includes('could not ask mod-kit what a command runs')).length).toBe(1)
+  expect(refused(await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first')))).toContain('No tool or check returned those words')
+  await toolSays($ as never, 'mcp__shipit__save', { workflow: 'harbor-intake' }, TOOL_SAID)
+  expect((await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first'))).deny).toBeUndefined()
+})
+
+test('tool words that could not be kept leave every other hook working, and he is told once (#6058)', KIT, async ($, on) => {
+  const w = world(on)
+  on('state.set', async ($, e, next) => ((e as { key?: string }).key === 'toolSaid' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  for (let i = 0; i < 2; i++) await toolSays($ as never, 'Bash', SAVE, TOOL_SAID)
+  expect(w.logs.filter(l => l.includes('could not keep what a tool said')).length).toBe(1)
+  expect(refused(await ask($ as never, REAL_TEST, toolAsked('a person has to say yes first')))).toContain('No tool or check returned those words')
 })
 
 test('a message that could not be kept still goes on, and he is told once (#5715)', KIT, async ($, on) => {
@@ -335,7 +530,7 @@ test('an interview still asks one question at a time (#5715)', KIT, async ($, on
 test('more than one question in a call is refused, and so is none (one question per call)', KIT, async ($, on) => {
   const w = world(on)
   const two = (await $.tool.call({ tool: 'AskUserQuestion', questions: [QUESTION, QUESTION] } as never)) as Answered
-  expect(refused(two)).toBe('Ask one question per call: Dan answers pickers one at a time.')
+  expect(refused(two)).toMatch(/^Ask one question per call: Dan answers pickers one at a time\. None of the 2 questions here is one to ask as written\./)
   const none = (await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)) as Answered
   expect(refused(none)).toBe('Ask one question per call: Dan answers pickers one at a time.')
   expect(w.reachedEngine).toEqual([])

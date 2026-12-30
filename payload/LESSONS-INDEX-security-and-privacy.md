@@ -5,10 +5,12 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L954. On a route anyone can call, key a duplicate or rate limit on the thing it protects, never on a header the caller picks: a new value escapes it.
 - L1045. A diff a reviewer or gate judges is made with --text --no-ext-diff --no-textconv, or the repo decides what is shown.
 - L942. Store every key, token or password in a hosting env store as its encrypted secret type; plain text is readable to anyone with dashboard access.
 - L935. A trusted process must never delete, kill or excuse on the word of a file a less trusted one can write, since that file then decides for it.
 - L923. Read a test switch's marker from somewhere the guarded caller cannot set, or any program reaching the guard turns on every test seam behind it.
+- L956. Never start a tool holding a secret from inside an untrusted checkout, since npx and tools like it run a copy committed there instead of yours.
 - L912. A CI job that runs pull request code holds no write permission; do the writes in a separate job that runs none of that code.
 - L896. A record passed whole to a browser component ships every field to every visitor, so pass only the fields it reads.
 - L895. A signature must cover every field the verifier reads to pick how to verify (key id, format), or a relabel turns altered into cannot be checked.

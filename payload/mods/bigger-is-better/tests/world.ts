@@ -4,7 +4,7 @@ import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { PROCESS_SCRIPT } from '../hooks/asking.ts'
 import { BASELINE_KEY, BASELINE_RULE, PROJECTS_FILE } from '../hooks/baseline.ts'
-import { APPEND_SCRIPT, ARCHIVE_ENDED_SCRIPT, ARCHIVE_PRUNE_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, REAL_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, ARCHIVE_ENDED_SCRIPT, ARCHIVE_PRUNE_SCRIPT, MARKS_SCRIPT, PAGE_ABSENT, PAGE_OVER, PAGE_READ_SCRIPT, OFFER_LINES_SCRIPT, PAGE_SCRIPT, READ_SCRIPT, REAL_SCRIPT, ROTATE_SCRIPT, SEEN_SCRIPT } from '../hooks/records.ts'
 import { SESSION_RECORDS_SCRIPT } from '../hooks/unguarded.ts'
 import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { FIND_SCRIPT } from '../hooks/programs.ts'
@@ -229,6 +229,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const pages: Record<string, string> = {}
   const marksSought: string[] = []
   const ran: string[][] = []
+  const offersSought: string[][] = []
   const asked: Sent[] = []
   const tools: { name: string; description: string; inputSchema: unknown; isDeferred: unknown }[] = []
   const typed: Record<string, unknown>[] = []
@@ -249,6 +250,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     sessions?: unknown[]
     sessionsFail?: string
     seenFails?: string
+    offerLinesFail?: string
     getFails?: boolean
     readOfAnyKindFailsAt?: number
     setFails?: boolean
@@ -258,13 +260,15 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     archivePruneFails?: string
     onArchivePrune?: () => void
     archiveSearchFails?: string
-    rotateFails?: string
+    rotateFails?: Record<string, string>
     rotated: Record<string, string>
     screenRefuses?: string
     typedFails?: boolean
     registerFails?: boolean
     stateFails?: boolean
     stateUnread?: string[]
+    stateUnkept?: string[]
+    stateGone?: string[]
     stateLate?: { key: string; nth: number; until: Promise<void> }
     stateWritten?: { key: string; change: (value: unknown) => unknown }
     stateRefused?: string[]
@@ -350,7 +354,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     (ctl.tools === null ? { deny: 'the tools could not be listed' } : { value: (ctl.tools ?? ['Bash', 'Read', 'AskUserQuestion', 'Artifact']).map(name => ({ name, description: '', mcp: name.startsWith('mcp__') })) }) as never,
   )
   on('state.set', async ($, e, next) => {
-    if (ctl.stateFails) return { deny: 'the state could not be kept' } as never
+    if (ctl.stateFails || ctl.stateUnkept?.includes(e.key)) return { deny: 'the state could not be kept' } as never
     const versioned = (e as { ifVersion?: number }).ifVersion
     if (versioned !== undefined && ctl.stateRefused?.includes(e.key)) return { value: { isSet: false, version: versioned } } as never
     const raced = ctl.stateRaced
@@ -367,6 +371,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   })
   on('state.get', async ($, e, next) => {
     if (ctl.stateUnread?.includes(e.key)) return { deny: 'the state could not be read' } as never
+    if (ctl.stateGone?.includes(e.key)) return { value: { value: undefined, version: 0 } } as never
     const late = ctl.stateLate
     if (late === undefined || late.key !== e.key) return next(e)
     late.nth -= 1
@@ -420,6 +425,20 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       if (ctl.sessionsFail !== undefined) return answer({ exitCode: 1, stdout: '', stderr: ctl.sessionsFail })
       return answer(ok((ctl.sessions ?? []).map(s => (typeof s === 'string' ? s : JSON.stringify(s)) + '\n').join('')))
     }
+    if (argv[0] === '/bin/sh' && argv[2] === OFFER_LINES_SCRIPT) {
+      if (ctl.offerLinesFail !== undefined) return answer({ exitCode: 1, stdout: '', stderr: ctl.offerLinesFail })
+      offersSought.push(argv.slice(5))
+      const marks = argv.slice(5).map(id => `"offer":"${id}"`)
+      return answer(
+        ok(
+          (appended[argv[4] as string] ?? '')
+            .split('\n')
+            .filter(l => marks.some(mark => l.includes(mark)))
+            .map(l => `${l}\n`)
+            .join(''),
+        ),
+      )
+    }
     if (argv[0] === '/bin/sh' && argv[2] === SEEN_SCRIPT) {
       if (ctl.seenFails !== undefined) return answer({ exitCode: 1, stdout: '', stderr: ctl.seenFails })
       const folder = argv[4] as string
@@ -437,10 +456,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       return answer(ok(''))
     }
     if (argv[0] === '/bin/sh' && argv[2] === ROTATE_SCRIPT) {
-      if (ctl.rotateFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.rotateFails })
-      const file = `${argv[4]}/events.jsonl`
+      const fails = ctl.rotateFails?.[argv[7] as string]
+      if (fails !== undefined) return answer({ exitCode: 1, stdout: '', stderr: fails })
+      const file = `${argv[4]}/${argv[7]}`
       if (utf8.encode(appended[file] ?? '').length > Number(argv[6])) {
-        ctl.rotated[`${argv[4]}/rotated/${argv[5]}.events.jsonl`] = appended[file] as string
+        ctl.rotated[`${argv[4]}/rotated/${argv[5]}.${argv[7]}`] = appended[file] as string
         appended[file] = ''
       }
       return answer(ok(''))
@@ -516,7 +536,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, marksSought, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, archive, written, seedEvents, dir }
+  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, marksSought, offersSought, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, archive, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -639,7 +659,7 @@ export const engine = (store: Record<string, unknown> = {}, state: Record<string
  * `reftable` is a checkout whose refs are kept in tables: its HEAD file holds a fixed stand-in whatever `head` says the checkout is on.
  * `made` is when git made a linked worktree, in milliseconds, MADE where a test gives none: one made again at the same path has another.
  */
-export type Tree = { main: string; head: string; gitdir?: string; made?: number; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string; reftable?: true }
+export type Tree = { main: string; head: string; gitdir?: string; made?: number; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string; reftable?: true; onMain?: true; fromMain?: string[]; mergesOfMain?: string[] }
 
 /** When git made a linked worktree a test gives no time for. */
 export const MADE = 1_797_000_000_000
@@ -742,12 +762,14 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     statusFailsIn?: string[]
     worktreesFail?: boolean
     revListOutOfTime?: boolean
+    changedAt?: Record<string, number>
     mergesLand?: boolean
     goneOnMerge?: string[]
     prsHere?: Record<string, string>
     prsOnMerge?: Record<string, Record<string, unknown> | string>
     aheadOf?: Record<string, (string | { branch: string; tip: number | string })[] | string>
     heads?: Record<string, string[]>
+    contained?: Record<string, string[]>
     reflogFirst?: Record<string, number | null | string>
     sshHosts?: Record<string, string | null>
     projects?: string
@@ -805,6 +827,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   on('fs.stat', ($, e) => {
     if (tctl.statFails?.includes(e.path)) return { deny: `EACCES: permission denied, stat '${e.path}'` } as never
     for (const t of Object.values(trees)) if (t.gitdir !== undefined && e.path === `${t.gitdir}/commondir`) return { value: { kind: 'file', size: 6, mtimeMs: t.made ?? MADE, isLink: false } } as never
+    const changed = tctl.changedAt?.[e.path]
+    if (changed !== undefined) return { value: { kind: 'file', size: 6, mtimeMs: changed, isLink: false } } as never
     return { deny: `ENOENT: no such file or directory, stat '${e.path}'` } as never
   })
   on('fs.read', ($, e) => {
@@ -1019,7 +1043,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const since = Date.parse((argv.find(a => a.startsWith('--since=')) ?? '').slice('--since='.length))
         const on = beside.find(([, o]) => o.head.trim() === `ref: ${ref}`)
         if (on === undefined || Number.isNaN(since)) return answer({ exitCode: 128, stdout: '', stderr: `fatal: bad revision '${ref}'` })
-        return answer(ok((on[1].commits ?? []).some(at => Date.parse(at) >= since) ? '1111111111111111111111111111111111111111\n' : ''))
+        const { commits = [], fromMain = [], mergesOfMain = [], onMain } = on[1]
+        const without = argv.find(a => a.startsWith('^'))
+        if (without !== undefined && without !== `^refs/remotes/origin/${on[1].defaultBranch}`) return answer({ exitCode: 128, stdout: '', stderr: `fatal: bad revision '${without}'` })
+        const apart = without !== undefined
+        const held = [...(apart && onMain ? [] : commits), ...(apart ? [] : fromMain), ...(argv.includes('--no-merges') ? [] : mergesOfMain)]
+        return answer(ok(held.some(at => Date.parse(at) >= since) ? '1111111111111111111111111111111111111111\n' : ''))
       }
       if (argv.includes('for-each-ref')) {
         const listed = tctl.aheadOf?.[t.main] ?? []
@@ -1031,6 +1060,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
           return `${format.replace('%(committerdate:unix)', seconds).replace('%(refname:short)', branch)}\n`
         }
         return answer(ok(listed.map(line).join('')))
+      }
+      if (argv.includes('merge-base')) {
+        const [ref, head] = argv.slice(-2) as [string, string]
+        const within = tctl.contained?.[head]
+        if (!argv.includes('--is-ancestor') || within === undefined || !beside.some(([, o]) => o.head.trim() === `ref: ${ref}`)) return answer({ exitCode: 128, stdout: '', stderr: `fatal: Not a valid commit name ${within === undefined ? head : ref}` })
+        return answer({ exitCode: within.includes(ref.replace('refs/heads/', '')) ? 0 : 1, stdout: '', stderr: '' })
       }
       if (argv.includes('show-ref')) {
         const ahead = tctl.aheadOf?.[t.main]
@@ -1045,6 +1080,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const first = tctl.reflogFirst?.[branch]
         if (typeof first === 'string') return answer({ exitCode: 128, stdout: '', stderr: first })
         if (first === null) return answer(ok(''))
+        if (argv.includes('--format=%gd %gs')) {
+          const on = beside.find(([, o]) => o.head.trim() === `ref: refs/heads/${branch}`)?.[1]
+          const moves = [...(on?.commits ?? []).map(at => [at, 'commit: work']), ...(on?.fromMain ?? []).map(at => [at, 'merge origin/main: Fast-forward'])] as [string, string][]
+          return answer(ok([...moves.map(([at, did]) => `${branch}@{${Math.floor(Date.parse(at) / 1000)}} ${did}\n`), `${branch}@{${Math.floor(T0 / 1000)}} branch: Created from main\n`].join('')))
+        }
         const entry = (at: number) => `${branch}@{${Math.floor(at / 1000)}}\n`
         return answer(ok(first === undefined ? entry(tip) : first < tip ? `${entry(tip)}${entry(first)}` : entry(first)))
       }
@@ -1171,6 +1211,13 @@ export const end = async ($: T$, w: TW) => {
 /** A call of the batch tool, which words the keep or build bigger questions waiting as one. */
 export const batched = async ($: T$, input: object, id = 'b1', extra: object = {}) => (await $.tool.call({ tool: 'mcp__bigger-is-better__batch', tool_use_id: id, ...input, ...extra } as never)) as R
 
+type KeptBatch = { rows: Record<string, unknown>[]; question: { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] } }
+export const batchInFormat1 = (kept: unknown, question: string) => {
+  const b = kept as KeptBatch
+  const options = b.question.options.map(o => ({ label: o.label.replace('leave each as it stands', 'keep each as built'), description: o.description.replace(/^.*?You get: /, 'You get: ') }))
+  return { ...b, v: 1, rows: b.rows.map(({ reached: _, ...r }) => r), question: { ...b.question, question, options } }
+}
+
 /** A night that built `n` jobs as asked, each with a bigger version kept: one released through the tools, the rest kept as that one was. */
 export const night = async ($: T$, on: On, n: number) => {
   const w = treeWorld($, on)
@@ -1186,7 +1233,10 @@ export const night = async ($: T$, on: On, n: number) => {
   await end($, w)
   const first = w.store['owed:t1'] as { parts: { about: { what: string } } }
   const made = w.store['offer:o1'] as { offer: Record<string, unknown> }
+  const file = `${w.dir}/decisions.jsonl`
+  const line = w.decisions().find(l => l.kind === 'offered' && l.offer === 'o1')
   for (let k = 2; k <= n; k++) {
+    w.appended[file] = `${w.appended[file] ?? ''}${JSON.stringify({ ...line, offer: `o${k}` })}\n`
     w.store[`offer:o${k}`] = { ...made, id: `o${k}`, offer: { ...made.offer, subject: `making report ${k} faster` } }
     w.store[`owed:t${k}`] = { ...first, id: `t${k}`, offer: `o${k}`, parts: { ...first.parts, about: { ...first.parts.about, what: `The bigger version of making report ${k} faster` } } }
   }

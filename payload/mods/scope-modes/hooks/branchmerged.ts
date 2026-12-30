@@ -17,9 +17,10 @@ const within = async (reads: MergedReads, dir: string, sha: string, of: string):
   return r.exitCode === 0 ? true : r.exitCode === 1 ? false : null
 }
 
-const localTip = async (reads: Pick<MergedReads, 'run'>, dir: string, branch: string): Promise<string | null> => {
+const localTip = async (reads: Pick<MergedReads, 'run'>, dir: string, branch: string): Promise<string | 'none' | null> => {
   const r = await reads.run(['git', '-C', dir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
   const sha = r.stdout.trim()
+  if (r.exitCode === 1 && sha === '' && r.stderr.trim() === '') return 'none'
   return r.exitCode === 0 && SHA.test(sha) ? sha.toLowerCase() : null
 }
 
@@ -75,6 +76,7 @@ export const branchMergedBy =
     const own = at.dir === null ? null : ((await reads.repoOf(at.dir))?.toLowerCase() ?? null)
     const repo = at.repo ?? (at.to === undefined ? own : await pushedTo(reads, at.dir, at.to))
     const tip = at.remote ? (repo === null ? null : await remoteTip(reads, repo, branch)) : await localTip(reads, at.dir as string, branch)
+    if (tip === 'none') return at.replaces === true ? true : null
     if (tip === null) return null
     if (tip === 'gone') return true
     const sameRepo = repo !== null && repo === own
@@ -114,7 +116,7 @@ export const spareBranchBy =
   (reads: Pick<MergedReads, 'run'>) =>
   async (dir: string, branch: string, gone: readonly string[]): Promise<Spare | null> => {
     const tip = await localTip(reads, dir, branch)
-    if (tip === null) return null
+    if (tip === null || tip === 'none') return null
     const own = `refs/heads/${branch}`.toLowerCase()
     const worktrees = linesOf(await reads.run(['git', '-C', dir, 'worktree', 'list', '--porcelain']))
     if (worktrees === null) return null

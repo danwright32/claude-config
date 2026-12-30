@@ -1,7 +1,7 @@
 {
   "name": "ask-before-saving",
   "version": "0.1.0",
-  "description": "Has Claude ask Dan, in Claude Code's own dialog, before lasting memory (the memory folder, MEMORY.md, CLAUDE.md, AGENTS.md, LESSONS.md) is removed and before a lessons file is written, where a new lesson is approved only in the durable lesson check's picker, and refuses a subagent's write of lasting memory. The question it asked before every other save (for good, just this session, or not at all) is switched off (#4336): the main session saves to the memory folder, MEMORY.md, CLAUDE.md and AGENTS.md unasked, but for a command naming one of them where the mod cannot name every file it writes (a program's own code, a patch, xargs, a script handed the file).",
+  "description": "Has Claude ask Dan, in Claude Code's own dialog, before lasting memory (the memory folder, MEMORY.md, CLAUDE.md, AGENTS.md, LESSONS.md) is removed and before a lessons file is written, where a new lesson is approved only in the durable lesson check's picker, and refuses a subagent's write of lasting memory. The question it asked before every other save (for good, just this session, or not at all) is switched off (#4336): the main session saves to the memory folder, MEMORY.md, CLAUDE.md and AGENTS.md unasked, but for a command naming one of them where the mod cannot name every file it writes (a program's own code, a patch, xargs, a script handed the file). Where the words of such a command do not name the file it writes, it is refused and the session is sent to Edit or Write first, and Dan is asked only once that has been tried (#5959).",
   "author": { "name": "Dan Wright" },
   "types": "./types/index.d.ts",
   "dependencies": ["mod-kit"]

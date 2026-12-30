@@ -42,6 +42,8 @@ hook that slow is killed and the command goes unscreened.
       commands, and for such a text only the crude cut can read or one made as the line runs (a
       filter's output); see read(), read_crudely(), command_rest(), gh_path(), git_path(),
       rtk_field() and wrapped().
+  shell-words.py read-lists <first record> <reading> bytes|characters [places ['<lengths>']]   stdin: a whole command
+      the read reading, a list to a field in place of a record to a command (claude-config#5714).
   shell-words.py read-each <how many>   stdin: that many whole commands, each ended by 0x1e
       each command's read reading, in one python start. Printed first, ended by 0x1e, is one word
       for each command, a space between: x where its reading raised, else "<exit code>:<pieces>",
@@ -6495,6 +6497,11 @@ def read(s):
     its own it is more than one command; a script run by its path or sourced (`direct`, `source`,
     claude-config#1623) holds none, so it can be alone as any plain command can.
     """
+    rows, rc = _read_rows(s)
+    return "".join("\x1c".join(row if row[-1] else row[:-1]) + "\x1e" for row in rows), rc
+
+
+def _read_rows(s):
     _SUB_BODIED[0] = []
     try:
         records, crude = _records(s, "", 0)
@@ -6532,15 +6539,215 @@ def read(s):
         place = name_place(words, rest)
         fields = (d, t, "\x1f".join(words), git_dir(rest), "1" if not container and alone(t) else "0",
                   rest, assigns, field, wrap, place)
-        # The last field is written only for a command that has one, so a record of any other
-        # command is the record it always was for a copy of lib/push-scope.sh that reads ten.
         moves = folder_moves(t, words, rest, wrap, place)
         if moves and commented(t):
             moves = ""
         if bodied and not out:
             moves = "\x1d".join(([moves] if moves else []) + ["F:" + name for name in bodied])
-        out.append("\x1c".join(fields + ((moves,) if moves else ())) + "\x1e")
-    return "".join(out), 3 if crude else 0
+        out.append(fields + (moves,))
+    return out, 3 if crude else 0
+
+
+CUTS_A_LIST = re.compile("[\x00\x01\x1c\x1e\x7f]")
+LIST_FIELDS = (0, 1, 2, 3, 5, 6, 7, 8, 9, 10)
+LOSES_A_BREAK = frozenset((6, 7, 8))
+
+
+LONGEST_FILED = 600
+NO_DIGIT_OF_64 = re.compile(b"[^0-9a-zA-Z@_]")
+DIGITS_OF_64 = {digit: k for k, digit in enumerate(b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@_")}
+
+
+def filed_number(text):
+    held = text.encode("utf-8", "replace")
+    number = len(held)
+    if number > 240:
+        held = held[:120] + held[-120:]
+    for i in range(0, len(held) + -len(held) % 60, 30):
+        digits = NO_DIGIT_OF_64.sub(b"", held[i:i + 30]).ljust(30, b"0")
+        for j in (0, 10, 20):
+            ten = 0
+            for digit in digits[j:j + 10]:
+                ten = ten * 64 + DIGITS_OF_64[digit]
+            number = (number * 1000003 + ten) % 2147483647
+    return number
+
+
+def _filed_by_length(kinds, size, by_number=frozenset()):
+    places = {}
+    for texts, start, odd in kinds:
+        for k, text in enumerate(texts, start):
+            places.setdefault(size(text) * 2 + odd, []).append((" %d" % k, text))
+    out = []
+    long_ones = []
+    for at, held in places.items():
+        whole = "".join(place for place, _ in held)
+        if len(whole) <= LONGEST_FILED and at not in by_number:
+            out += [str(at), whole]
+            continue
+        numbered = {}
+        for place, text in held:
+            numbered.setdefault(filed_number(text), []).append(place)
+        long_ones += [(number, at & 1, "%d %d" % (at, number), "".join(some)) for number, some in numbered.items()]
+    for _, _, where, some in sorted(long_ones):
+        out += [where, some]
+    return out
+
+
+SETS_NAMES = ("export", "declare", "local", "readonly", "typeset")
+ADDS_TO_A_NAME = re.compile(r"[^\W\d]\w*\+=")
+CLOSES_A_BODY = re.compile(r"[^!-~]*\}")
+OWN_WORDS = re.compile(r"\$\{?[@*]|\$\{?\d")
+NAME_HELD = re.compile(r"\w+")
+PROGRAM_MADE = re.compile(r'[ \t\n]*"?[$`]')
+NAMES_A_CLIENT = re.compile(r"(?:\A|[ \t\n/])(?:curl|wget)(?:[ \t\n]|\Z)")
+HOLDS_A_BLANK = re.compile(r"[ \t\n\r\f\v]")
+RUNS_ALONE = frozenset(("curl", "wget", "npm"))
+RUNS_THE_NEXT = frozenset(("bash", "sh", "zsh", "python", "python3", "eval", "source"))
+RUNS_A_SCRIPT = frozenset(("run", "run-script"))
+NAMED_PROGRAM = re.compile(r"\$\{?[^\W\d]")
+
+
+def _made_subcommand(field):
+    return field.startswith("git\x1d") and _made_as_run(field.split("\x1d", 2)[1])
+
+
+def _about_names(row, _):
+    return "F:" in row[10] or row[5].startswith("alias")
+
+
+def _about_functions(row, known):
+    if not known[1]:
+        return False
+    text, words, rest, field, wrap, moves = row[1], row[2], row[5], row[7], row[8], row[10]
+    if "F:" in moves or "V:" in moves or CLOSES_A_BODY.match(text) or _made_subcommand(field):
+        return True
+    if not wrap and (not field or field.startswith("capitals\x1d")) and OWN_WORDS.search(words):
+        return True
+    front = text.rfind(rest) if rest else -1
+    return "{" in (text if front < 0 else text[:front])
+
+
+def _about_hidden(row, _):
+    return (row[5].startswith("trap") and "push" in row[5]) or (row[7].startswith("git\x1d") and "{" in row[7])
+
+
+def _about_pushes(row, _):
+    return "push" in row[2] or "push" in row[6] or _made_subcommand(row[7])
+
+
+def _about_unplaced(row, _):
+    field, wrap = row[7], row[8]
+    return ((field.startswith("git\x1d") and field.split("\x1d", 3)[2] != "") or field.startswith("capitals\x1d")
+            or wrap.startswith(BRACE + "\x1d") or wrap.endswith("\x1d" + WHY_VARIABLE) or "trap" in row[5])
+
+
+def _about_values(row, _):
+    return bool(row[6]) or row[5].lstrip().startswith(SETS_NAMES) or ADDS_TO_A_NAME.match(row[5]) is not None
+
+
+def _about_programs(row, known):
+    programs = known[0]
+    return bool(programs) and not programs.isdisjoint(NAME_HELD.findall(row[6] + "\x1f" + row[2]))
+
+
+def _about_subcommands(row, _):
+    return row[7].startswith("git\x1d")
+
+
+def _about_requests(row, _):
+    return row[7].startswith("gh\x1d")
+
+
+def _program_is_made(row):
+    return PROGRAM_MADE.match(row[5]) is not None
+
+
+def _names_a_made_number(command):
+    start = command.find("/pulls/") + len("/pulls/")
+    end = command.rfind("/merge")
+    return start >= len("/pulls/") and end > start and _made_as_run(command[start:end])
+
+
+def _hands_words_on(words):
+    words = words.split("\x1f")
+    for k, word in enumerate(words):
+        last = k + 1 == len(words)
+        program = word.rsplit("/", 1)[-1]
+        if program == "su" and not last:
+            return True
+        if k == 0 or HOLDS_A_BLANK.search(word):
+            continue
+        if "gh" in word or program in RUNS_ALONE:
+            return True
+        if not last and (program in RUNS_THE_NEXT or (program in RUNS_A_SCRIPT and words[k + 1] == "merge")):
+            return True
+    return False
+
+
+def _names_filled_in(rows):
+    names = set()
+    for row in rows:
+        if _program_is_made(row):
+            names.update(NAME_HELD.findall(row[5].split(None, 1)[0]))
+        if row[7].startswith("gh\x1d"):
+            for word in row[7].split("\x1d", 3)[1:3]:
+                if _made_as_run(word):
+                    names.update(NAME_HELD.findall(word))
+    return names
+
+
+def _about_routes(row, known):
+    if (_program_is_made(row) or row[7].startswith("gh\x1d") or NAMES_A_CLIENT.search(row[5])
+            or _names_a_made_number(row[5]) or _hands_words_on(row[2])):
+        return True
+    if row[5] and not row[5].lstrip().startswith(SETS_NAMES):
+        return False
+    return bool(known[2]) and not known[2].isdisjoint(NAME_HELD.findall(row[6] + "\x1f" + row[2]))
+
+
+PLACES_FOR = (_about_names, _about_functions, _about_hidden, _about_pushes, _about_unplaced, _about_values,
+              _about_programs, _about_subcommands, _about_requests, _about_routes)
+
+
+def _programs_named_by_a_variable(rows):
+    names = set()
+    for row in rows:
+        words = row[2].split("\x1f")
+        at = int(row[9]) if row[9].isdigit() else 0
+        if at < len(words) and NAMED_PROGRAM.match(words[at]):
+            names.update(NAME_HELD.findall(words[at]))
+    return names
+
+
+def places_of(rows, first):
+    known = (_programs_named_by_a_variable(rows), any("F:" in row[10] for row in rows), _names_filled_in(rows))
+    lists = [[k for k, row in enumerate(rows, first) if about(row, known)] for about in PLACES_FOR]
+    return ([str(len(some)) for some in lists] + [str(sum(some)) for some in lists]
+            + [" ".join(map(str, some)) for some in lists] + ["end"])
+
+
+def read_lists(raw, first, reading, in_bytes, places=False, by_number=frozenset()):
+    data = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8", errors="replace").read()
+    rows, rc = _read_rows(data)
+    if b"\r" in raw or data.encode("utf-8", "replace") != raw or any(CUTS_A_LIST.search(field) for row in rows for field in row):
+        return "records\x1e" + "".join("\x1c".join(row if row[-1] else row[:-1]) + "\x1e" for row in rows) + "end", rc
+    alone = [row for row in rows if row[4] == "1" and row[1] != data]
+    size = (lambda text: len(text.encode("utf-8", "replace"))) if in_bytes else len
+    columns = []
+    for field in LIST_FIELDS:
+        column = [row[field] for row in rows]
+        column += [""] * len(alone) if field == 0 else [row[field] for row in alone]
+        if field in LOSES_A_BREAK:
+            column = [one[:-1] if one.endswith("\n") else one for one in column]
+        columns.append(column + ["end"])
+    filed = _filed_by_length((([row[1] for row in rows], first, 1), ([row[1] for row in alone], reading + 1, 0)), size, by_number)
+    blocks = [["lists", str(len(rows)), str(len(alone)), str(len(filed))]]
+    copies = [str(first + len(rows) + k) for k in range(len(alone))]
+    columns.append(copies + ["0"] * len(alone) + ["1"] * len(alone) + filed + ["end"])
+    if places:
+        columns.append(places_of(rows, first))
+    return "\x1c".join(["\x1e".join(block) for block in blocks + columns] + ["end"]), rc
 
 
 # ---- a folder change the commands reading does not follow (claude-config#5300) -------------------
@@ -7381,6 +7588,17 @@ def data_call_spans(s, declared, home, guarded):
 
 def main(argv):
     mode = argv[1] if len(argv) > 1 else ""
+    if mode == "read-lists":
+        try:
+            first, reading, unit = int(argv[2]), int(argv[3]), argv[4]
+        except (IndexError, ValueError):
+            return 64
+        if unit not in ("bytes", "characters"):
+            return 64
+        by_number = frozenset(int(at) for at in (argv[6] if len(argv) > 6 else "").split() if at.isdigit())
+        text, rc = read_lists(sys.stdin.buffer.read(), first, reading, unit == "bytes", argv[5:6] == ["places"], by_number)
+        sys.stdout.write(text)
+        return rc
     data = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read()
     if mode == "words":
         sys.stdout.write("\x1f".join(command_words(data)))
@@ -7527,7 +7745,7 @@ def main(argv):
         assigns, rest = split(data)
         sys.stdout.write("".join(a + "\n" for a in assigns) + "\x1f\n" + rest)
     else:
-        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, ways-untried ['<folder>'] < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' ['<the word in front of it>'] < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
+        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, ways-untried ['<folder>'] < text, read-lists <first record> <reading> bytes|characters [places ['<lengths>']] < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' ['<the word in front of it>'] < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
         return 64
     return 0
 
