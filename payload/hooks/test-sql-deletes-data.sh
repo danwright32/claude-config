@@ -24,7 +24,7 @@ trap 'rm -rf "$WORK"' EXIT
 HOME_A="$WORK/home"
 mkdir -p "$HOME_A"
 
-first_rows="$(python3 -I -B - "$LIB" 2>&1 <<'PY'
+cat > "$WORK/first-cases.py" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("sd", sys.argv[1])
 sd = importlib.util.module_from_spec(spec)
@@ -145,7 +145,7 @@ print("a statement that deletes is told before one that cannot be told\t" + ("ok
 got = sd.judge_sql(None)
 print("a statement that is not text cannot be told\t" + ("ok" if got[0] == sd.UNKNOWN else "got " + got[0]))
 PY
-)"
+first_rows="$(python3 -I -B "$WORK/first-cases.py" "$LIB" 2>&1)"
 first_cases=0
 while IFS=$'\t' read -r label result; do
   [ -n "$label" ] && { check "$label" "$result"; first_cases=$((first_cases + 1)); }
@@ -512,7 +512,7 @@ talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabas
 sends "a tool that carries no shell command is not read as one" "$PASSES" "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" tool=Monitor
 sends "a dry run sent through the Monitor tool is no dry run" 'refuse|False|True|*|*no dry run*' "$T"
-got="$(python3 -I -B - "$DIR/lib/db-apply-approval.py" "$DIR/../mods/scope-modes/hooks/commandtools.ts" "$LIB" "$DIR/../mods/scope-modes/hooks/nightdatabase.ts" <<'PY'
+cat > "$WORK/same-lists.py" <<'PY'
 import importlib.util, os, re, sys
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("ap", sys.argv[1])
@@ -536,7 +536,7 @@ unread = dict(re.findall(r"(\w+): \{ what: '([^']*)'", block.group(1))) if block
 ours = {name: what for name, (what, _) in sd.NIGHT_UNREAD.items()}
 print("same" if unread and unread == ours else "the mod refuses unread " + repr(unread) + ", the reader " + repr(ours))
 PY
-)"
+got="$(python3 -I -B "$WORK/same-lists.py" "$DIR/lib/db-apply-approval.py" "$DIR/../mods/scope-modes/hooks/commandtools.ts" "$LIB" "$DIR/../mods/scope-modes/hooks/nightdatabase.ts")"
 case "$got" in
   same) check "the tools read for a shell command, and the connector tools refused unread, are the ones the sleep guard lists" ok ;;
   "no mod") echo "unmeasured: the tools read for a shell command and the connector tools refused unread, against the sleep guard's lists: no mods/scope-modes/hooks/commandtools.ts beside this suite's folder" ;;
