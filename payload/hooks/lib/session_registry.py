@@ -4,6 +4,7 @@
 A record that cannot be read is never read as no session (L215): it answers "unknown", and every
 caller keeps whatever it was about to give up.
 """
+import calendar
 import glob
 import hashlib
 import json
@@ -12,6 +13,7 @@ import re
 import io
 import subprocess
 import sys
+import time
 
 DEAD_MS = 5 * 60_000  # the session registry's own rule for a session that has gone quiet
 SESSION_ID = re.compile(r"^[A-Za-z0-9-]+$")
@@ -64,6 +66,16 @@ def started(pid):
     return start_of(r.stdout) if r.returncode == 0 else None
 
 
+def written_before_start(record, pid):
+    start = started(pid)
+    if start is None:
+        return False
+    try:
+        return os.stat(record).st_mtime < calendar.timegm(time.strptime(start, "%a %b %d %H:%M:%S %Y"))
+    except (OSError, ValueError):
+        return False
+
+
 class Processes:
     def __init__(self, path):
         self.running, self.unread = {}, None
@@ -76,16 +88,22 @@ class Processes:
             m = PROCESS_RECORD.match(name)
             if not m or not is_running(int(m.group(1))):
                 continue
+            full = os.path.join(path, name)
             try:
-                with open(os.path.join(path, name), errors="replace") as fh:
+                with open(full, errors="replace") as fh:
                     r = json.load(fh)
-                sid = r["sessionId"]
-                if not SESSION_ID.match(sid):
-                    raise ValueError("session id")
             except FileNotFoundError:
                 continue
-            except Exception:
-                self.unread = "the record of the running process %s names no session this reader can tell" % m.group(1)
+            except OSError as e:
+                fault = "could not be opened (%s)" % (e.strerror or e)
+            except Exception as e:
+                fault = "is not JSON (%s)" % e
+            else:
+                sid = r.get("sessionId") if isinstance(r, dict) else None
+                fault = None if isinstance(sid, str) and SESSION_ID.match(sid) else "holds no session id this reader accepts"
+            if fault:
+                if not written_before_start(full, int(m.group(1))):
+                    self.unread = "the record of the running process %s names no session this reader can tell: %s %s" % (m.group(1), full, fault)
                 continue
             recorded = start_of(r.get("procStart"))
             actual = started(int(m.group(1))) if recorded is not None else None

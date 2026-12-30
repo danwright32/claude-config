@@ -88,7 +88,13 @@ printf '{"pid":%s,"sessionId":"silent"}' "$alive" > "$PROCS/$alive.json"
 eq "a process record with no start time" "" "$(ended silent)"
 printf '{"pid":' > "$PROCS/$alive.json"
 eq "a running process whose record cannot be read, which may be this session's" "" "$(ended silent)"
-eq "and its claim is unknown, naming that record" "unknown	it has been silent for 20 minutes, and the record of the running process $alive names no session this reader can tell" "$(claim silent)"
+case "$(claim silent)" in "unknown	it has been silent for 20 minutes, and the record of the running process $alive names no session this reader can tell: /"*"/conf/sessions/$alive.json is not JSON ("*")") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: its claim is not unknown naming that record's file and what is wrong with it: $(claim silent)" ;; esac
+chmod 000 "$PROCS/$alive.json"
+case "$(claim silent)" in *"/conf/sessions/$alive.json could not be opened (Permission denied)") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: a record that may not be opened is not said as that, apart from one that is not JSON: $(claim silent)" ;; esac
+chmod 600 "$PROCS/$alive.json"
+printf '{"pid":%s,"sessionId":"not an id"}' "$alive" > "$PROCS/$alive.json"
+case "$(claim silent)" in *"/conf/sessions/$alive.json holds no session id this reader accepts") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: a record with no session id is not said as that: $(claim silent)" ;; esac
+printf '{"pid":' > "$PROCS/$alive.json"
 case "$(places)" in *"$alive names no session"*"may be missing"*) passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: the places are given although the unread record may be a session's the registry does not list: $(places)" ;; esac
 record silent "$SILENT" "$SILENT"
 eq "control: one that closed has ended whatever cannot be read" "silent " "$(ended silent)"
@@ -103,6 +109,12 @@ printf '#!/bin/sh\nexit 7\n' > "$T/bin/ps"; chmod +x "$T/bin/ps"
 process "$alive" silent "Mon Jan  5 09:00:00 2026"
 eq "control: read by the real ps that process record names another process" "silent " "$(ended silent)"
 eq "a ps that fails" "" "$(PATH="$T/bin:$PATH" ended silent)"
+printf '{"pid":' > "$PROCS/$alive.json"
+eq "control: a damaged record written after its process started may be this session's" "" "$(ended silent)"
+touch -t 202001010000 "$PROCS/$alive.json"
+eq "a damaged record last written before the process now holding its number started is not that process's, and hides nobody" "silent " "$(ended silent)"
+eq "and every place is still given" "self-0000=/work/self-0000 " "$(places)"
+eq "where that process's start cannot be read, the same record still reads as open" "" "$(PATH="$T/bin:$PATH" ended silent)"
 rm -rf "$PROCS"
 eq "no folder of process records" "" "$(ended silent)"
 case "$(places)" in *"process records"*"could not be read"*"may be missing"*) passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: the places are given although no process record could be read: $(places)" ;; esac

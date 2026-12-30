@@ -1002,12 +1002,13 @@ about 280 MB a day, so a count of agent activity can reach back two weeks. The r
 `hooks/lib/keep_rules.py`. In short:
 
 - **Session notes** (`~/.claude/state/session-notes/<project>/<session>/`). A session has ended
-  when the session registry does not show it open, no process of its own is running AND no file in
-  its notes folder was written for 3 days. A process record that cannot be read keeps every session
-  whose registry record does not say it closed. Then each folder inside a task folder taking 1 MB or more goes, unless it is a git checkout
-  or mostly images or documents, and so do tar files. Every other file (handoff.md, evidence.md,
-  tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and a link is never followed or
-  removed. A folder not named like a session id is never touched.
+  when its registry record says it closed, or when that record has been silent for five minutes or
+  is not there and no process of its own is running, AND in either case no file in its notes folder
+  was written for 3 days. A process record that cannot be read keeps every session whose registry
+  record does not say it closed. Then each folder inside a task folder taking 1 MB or more goes,
+  unless it is a git checkout or mostly images or documents, and so do tar files. Every other file
+  (handoff.md, evidence.md, tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and
+  a link is never followed or removed. A folder not named like a session id is never touched.
 - **Transcripts** (`~/.claude/projects/`). Removed once last written more than 14 days ago: subagent
   transcripts (`subagents/**/agent-*.jsonl` and their `.meta.json`) in every project, and, in a
   project folder keyed to a worktree (`-claude-worktrees-`) or to a headless run under
@@ -1032,7 +1033,8 @@ Two more lists are written beside it on every run, in the same shape, for two th
 removes and `/disk-clean` offers with a tick (Dan, 2026-11-19, both recorded on #3235):
 
 - `open-leftovers.tsv` ("Offer after 7 idle days"): in each open session, one known only by its
-  running process included (`lib/session_registry.py`), the folders the notes rule would remove had the session ended. One function, `judge_folder`, is the
+  running process included (`lib/session_registry.py`), the folders the notes rule would remove had
+  the session ended. One function, `judge_folder`, is the
   definition of bulky for the rule that removes and for this list. A task folder that is a git
   checkout is left out, and so is one that is, or holds, the working folder an open session's
   registry or process record names. When a record of either kind that may be an open session's
@@ -11464,7 +11466,8 @@ others. The only cleanup runs when any session holds a merge:
 a held file untouched for two days is removed only if its session has ended, as the session registry
 (`~/.claude/state/sessions`, the `session-registry` mod) tells it through `lib/session_registry.py`,
 the same reading the sleep queue uses: closed, or silent for over five minutes or no longer in the
-registry with no process of its own running (#1787, #4564). A session left open and idle for days has no turn end to rewrite its file, so the
+registry with no process of its own running (#1787, #4564). A session left open and idle for days
+has no turn end to rewrite its file, so the
 file's age alone proves nothing, and its hold stays. Any doubt keeps the file too: no `python3`, a
 registry or a record that cannot be read, or a registry that does not show the session doing the
 cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
@@ -17292,7 +17295,8 @@ Two decisions of 2026-11-19, both recorded on #3235, are behind that:
   was written is simply no row. The page says these folders are unmeasured, and offers none, when
   the list is missing, is not whole, is dated in the future or is over two days old by the file's
   own time, or when the keep rules wrote that they could not decide (the session registry or
-  Claude Code's process records could not be read). `claude-sync remove-leftovers` writes a new list. Because the list can be a day
+  Claude Code's process records could not be read). `claude-sync remove-leftovers` writes a new
+  list. Because the list can be a day
   old, a folder whose session is open now is never offered, whatever the list says.
 - **Removing them: "Allow it".** `disk-remove.sh` refuses everything under `~/.claude/state`
   whatever a category says, with this one exception: a folder exactly four levels under
@@ -19275,10 +19279,13 @@ quizzes (#1787). That reader also counts a silent record, or a running session w
 open while Claude Code's own record of its process (`~/.claude/sessions/<pid>.json`) names a process
 still running with the same start time, or one whose start time cannot be compared. Where the
 process record or the folder of them cannot be read, it says so and never that the session ended,
-and the queue, the stale worktree removal and the daily keep rules each name what they could not
-read and take nothing on its account (#4564). The mod's own list goes by the stamp alone. Records
-are written whole and moved into place; one that cannot be read is named, never read as no
-session. A transcript lookup that fails (a check or a search that errors or is cut
+naming the record's file and what is wrong with it (it could not be opened, it is not JSON, or it
+holds no session id), and the queue, the stale worktree removal and the daily keep rules each name
+what they could not read and take nothing on its account (#4564). A damaged record last written
+before the process now holding its number started is not that process's record and is passed
+over; where that start cannot be read it still counts as unread. The mod's own list goes by the
+stamp alone. Records are written whole and moved into place; one that cannot be read is named,
+never read as no session. A transcript lookup that fails (a check or a search that errors or is cut
 off) gives no path and says why in the list's `transcriptUnread`, never read as not found, and is
 looked for again on the next read (#1636).
 

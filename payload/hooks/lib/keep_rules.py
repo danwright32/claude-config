@@ -205,9 +205,6 @@ def plan_notes(home, now, plan):
     if registry.missing:
         notes_failed(plan, "%s, so no session could be told to have ended and the notes rule removed nothing" % registry.missing)
         return
-    # The working folders the registry's open sessions name, for plan_open. A record that may be a
-    # live session's and cannot be read may name any folder, so then nothing in an open session is
-    # listed, and the list says why.
     records, damaged, unread = registry.open_records(None)
     if damaged:
         plan.open_unknown = "the session registry holds a record that may be an open session's and cannot be read (%s), so which folders open sessions are working in is not known" % damaged[0]
@@ -359,9 +356,6 @@ def plan_transcripts(home, now, plan):
             old_file(p, st, cutoff, kind, plan)
 
 
-# The kind of each session record, as the transcripts rule tells them apart. The last three are the
-# kinds it removes; OWN_SESSION is Dan's own session transcript, which it never touches. Named here so
-# tools/record-copy.py, which copies records before a count, sorts them by this rule and no copy of it.
 OWN_SESSION = "transcripts: own session"
 SUBAGENT_KIND = "transcripts: subagent"
 WORKTREE_KIND = "transcripts: worktree run"
