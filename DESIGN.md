@@ -6369,7 +6369,8 @@ every merge helper and by both Macs' syncs.
   first sight, kept per Mac so a later run on the same Mac keeps it. No time the other Mac wrote is
   compared with this Mac's clock, so clock drift between the Macs changes nothing; the cost is that
   a reader that starts late waits a whole lease time from its first look. The holder renews every
-  minute, a tenth of its ten minute lease, so only a Mac that stopped loses it.
+  minute, a tenth of its ten minute lease, so only a Mac that stopped loses it, or a run in one
+  step longer than the lease (#6032).
 - **After this Mac's turn, before the update.** The local queue still orders the runs of one Mac
   (fair, first come), and only its holder asks GitHub, so a line of waiters on one Mac costs one
   reader of the lease. Taken before the update and the ready, so neither Mac updates or starts a run

@@ -52,7 +52,7 @@ sh_waiting(){
       sh_wait "Head ${head:0:7}: waiting for the turn both Macs share to merge in $slug, which goes next to $ST_NEXT${ST_NEXT_HOST:+ on $ST_NEXT_HOST}, whose run asked for it first ($line)." \
         " That run last renewed its place in line $(dur $(( $1 - ST_NEXT_SEEN ))) ago, and loses it at $(st_et "$ST_NEXT_LAPSE") unless it renews it again." ;;
     stalled*)
-      sh_wait "Head ${head:0:7}: waiting for the turn both Macs share to merge in $slug, which $who holds but has stopped renewing its lease (its Mac may be asleep, or its run stopped); $line." \
+      sh_wait "Head ${head:0:7}: waiting for the turn both Macs share to merge in $slug, which $who holds but has stopped renewing its lease (its Mac may be asleep, its run may have stopped, or one step of it may be taking that long); $line." \
         " Not renewed for $(dur "$age"); it lapses at $(st_et "$ST_LAPSE_AT"), and the next in line takes the turn then." ;;
     *)
       sh_wait "Head ${head:0:7}: waiting for the turn both Macs share to merge in $slug, which $who holds; $line." \
