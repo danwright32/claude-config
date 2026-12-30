@@ -46,6 +46,7 @@ jobs:
           claude_bin="$(bash tools/install-claude-code.sh "$RUNNER_TEMP/claude-code" --newest)"
           "$claude_bin" --version | awk '{ print $1 }' > "$RUNNER_TEMP/mods-logs/version"
           echo "MODS_CLAUDE=$claude_bin" >> "$GITHUB_ENV"
+          printf 'CHECK_MODS_RELEASED=%s\n' "$(cat "$RUNNER_TEMP/claude-code/released" 2>/dev/null)" >> "$GITHUB_ENV"
 
       - name: Install the pinned Claude Code, for the guard's proofs beside the newest
         # The version the pull request checks pin (#5079). The proofs run on both in this one job, so a

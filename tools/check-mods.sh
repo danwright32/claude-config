@@ -22,10 +22,6 @@
 #   6  CHECK_MODS_REQUIRE_CLAUDE=1 promised a working claude and the mods could not be checked with
 #      one: 3 or 4 above, where the caller installed Claude Code for exactly this (#3297).
 #
-# A whole folder passing on a claude records that build as the one the mods last passed on, in this
-# Mac's ~/.claude/state (CHECK_MODS_LAST_PASSED moves it, set empty turns it off), and a whole folder
-# run on another build says so in its first line (#3297, LAST_PASSED below).
-#
 # check-mods.sh <mods dir> <mod> [<mod> ...] checks only the named mods of the folder, each exactly as
 # above (#3622): the real tree's parts. Such a run records nothing by itself; given CHECK_MODS_ROUND,
 # it joins its round, and the part completing a whole pass of the folder records it
@@ -265,18 +261,6 @@ done
 # there, but only while that file is in place: each is listed by mod and event in BYPASS_KNOWN with
 # the issue deciding it, so depending on the file is a decision, never an accident. Filesystem only, so it holds on CI's runner too; where a claude binary is found,
 # the list is compared with that build's own routes below.
-#
-# Each line: the route, a tab, and the first build known to route it (0 for every build #875 met).
-# Builds differ (#1185): 2.1.299 added prompt.attachment and session.compact, which 2.1.296 did not
-# route (2.1.297 and 2.1.298 were never measured). 2.1.331 added session.info and session.redact
-# (#3508), measured on 2026-11-23 against the builds then installed on the personal MacBook: 2.1.327
-# to 2.1.330 do not route them (2.1.300 to 2.1.326 were never measured). 2.1.333 added
-# state.get{plugin=engine} (#4012), measured on 2026-11-30 against the builds then installed on the
-# personal MacBook: 2.1.331 and 2.1.332 do not route it, and 2.1.333 routes every other route listed
-# here and none besides. The hook check just below
-# uses EVERY route whatever build is installed, so a hook that is dead on the newest build fails on
-# every Mac and on CI; only the comparison with an installed build further down holds that build to
-# the routes listed for it.
 #
 # A route can carry a matcher, written as Claude Code writes it (session.append{door=attachment}):
 # the guard's handler then hears only the calls whose fields match, and so does a mod's hook with
@@ -1056,8 +1040,18 @@ routes_in_source(){
   ' "$1"
 }
 routes_from="$bin_file"; routes_why=""
+tag_is_late=""
+release_age(){
+  case "${CHECK_MODS_RELEASED:-}" in "$cc_now "*) ;; *) return 1 ;; esac
+  perl -MTime::Local=timegm -e '
+    my ($at, $now) = @ARGV;
+    $at =~ /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?Z$/ or exit 1;
+    my $then = eval { timegm($6, $5, $4, $3, $2 - 1, $1) };
+    exit 1 unless defined $then && $then <= $now;
+    print $now - $then' "${CHECK_MODS_RELEASED#* }" "$(date +%s)" 2>/dev/null
+}
 read_published_routes(){
-  local url folder status rc why
+  local url folder status rc why age
   if [ -z "$cc_now" ]; then
     routes_why="its version could not be read, so there is no tag to ask for the published source at"; return 1
   fi
@@ -1073,7 +1067,18 @@ read_published_routes(){
   fi
   case "$status" in
     200) ;;
-    404) routes_why="for $url GitHub has no such file at the tag v$cc_now (HTTP 404), which a release can lack for some hours after it ships"; return 1 ;;
+    404)
+      routes_why="for $url GitHub has no such file at the tag v$cc_now (HTTP 404), which a release can lack for some hours after it ships"
+      [ "${CHECK_MODS_REQUIRE_ROUTES:-}" = 1 ] || return 1
+      if ! age="$(release_age)"; then
+        routes_why="$routes_why. When it was released could not be read, so this may be more than a late tag"
+      elif [ "$age" -lt 86400 ]; then
+        tag_is_late=1
+        routes_why="$routes_why. It was released $((age / 3600)) hours ago, and the tag is waited for until 24, so this fails nothing yet"
+      else
+        routes_why="$routes_why. It was released $((age / 3600)) hours ago, longer than a tag has been late"
+      fi
+      return 1 ;;
     *) routes_why="for $url GitHub answered HTTP ${status:-(nothing)}"; return 1 ;;
   esac
   if ! routes_read="$(routes_in_source "$folder/register.ts" 2>"$folder/said")" || [ -z "$routes_read" ]; then
@@ -1092,7 +1097,7 @@ elif [ "${CHECK_MODS_PUBLISHED:-}" = off ]; then
 elif read_published_routes; then
   echo "check-mods: this Claude Code build ($cc_now) holds no security default route as text, so its routes were read from $routes_from."
 fi
-if [ -z "$routes_read" ] && [ "${CHECK_MODS_REQUIRE_ROUTES:-}" = 1 ]; then
+if [ -z "$routes_read" ] && [ "${CHECK_MODS_REQUIRE_ROUTES:-}" = 1 ] && [ -z "$tag_is_late" ]; then
   echo "check-mods: FAILED: no security default route was found in $bin_file, and $routes_why. So the list of bypassed events was not compared with this build, though CHECK_MODS_REQUIRE_ROUTES=1 asks that it is." >&2
   failed=1
 elif [ -z "$routes_read" ]; then
@@ -1112,7 +1117,7 @@ else
     added="$(LC_ALL=C comm -13 <(printf '%s\n' "$list" | grep -v '^$') <(printf '%s\n' "$now" | grep -v '^$') | paste -sd' ' -)"
     dropped="$(LC_ALL=C comm -23 <(printf '%s\n' "$list" | grep -v '^$') <(printf '%s\n' "$now" | grep -v '^$') | paste -sd' ' -)"
     if [ -n "$added$dropped" ]; then
-      echo "check-mods: this Claude Code build (${cc_now:-version unread})'s security default routes past the user tier$said_as: $(printf '%s\n' "$now" | paste -sd' ' -). The list in tools/check-mods.sh for this build differs${added:+ (not listed: $added)}${dropped:+ (listed, no longer routed: $dropped)}. Update $list_name (each route with the first build that routes it), then check every mod hook on the events that changed."
+      echo "check-mods: FAILED: this Claude Code build (${cc_now:-version unread})'s security default routes past the user tier$said_as: the list in tools/check-mods.sh for this build differs${added:+ (not listed: $added)}${dropped:+ (listed, no longer routed: $dropped)}. Update $list_name (each route with the first build that routes it), then check every mod hook on the events that changed. All it routes so: $(printf '%s\n' "$now" | paste -sd' ' -)."
       failed=1
     fi
   }
@@ -1123,7 +1128,7 @@ else
     [ -n "$doc" ] || continue
     if printf '%s\n' "$found" | grep -qxF "$doc"; then continue; fi
     case "$doc" in *\{*) ;; *) printf '%s\n' "$found" | awk -v d="$doc{" 'index($0, d) == 1 { f = 1 } END { exit !f }' && continue ;; esac
-    echo "check-mods: the documentation names $doc as a route Claude Code's built-in security default sends past the user tier on this build (${cc_now:-version unread}), and the reading of $routes_from did not find it in any shape it reads. Either it is written in a shape the reading does not know, so a mod's hook on it is not checked, or this build does not route it. Find which before changing a list in tools/check-mods.sh."
+    echo "check-mods: FAILED: the documentation names $doc as a route Claude Code's built-in security default sends past the user tier on this build (${cc_now:-version unread}), and the reading of $routes_from did not find it in any shape it reads. Either it is written in a shape the reading does not know, so a mod's hook on it is not checked, or this build does not route it. Find which before changing a list in tools/check-mods.sh."
     failed=1
   done <<< "$(routes_for_build "$cc_now" "$DOCUMENTED_ROUTES_SINCE")"
 fi
@@ -1228,7 +1233,7 @@ timeouts_of(){
     }
     { row = "" }'
 }
-unmeasured=0; off_reason=""; timed_mods=""
+unmeasured=0; off_reason=""; timed_mods=""; answered=0; refused=0
 
 for i in "${!mods[@]}"; do
   d="${mods[$i]}"; name="$(basename "$d")"
@@ -1240,15 +1245,16 @@ for i in "${!mods[@]}"; do
     unmeasured=1; off_reason="$off"
     continue
   fi
+  answered=$((answered + 1))
   if [ "$rc" -ne 0 ]; then
     echo "check-mods: $name refused by claude plugin validate: $(reason "$out" "$rc") ($(load_average_note)); $(kept_note "$name" plugin-validate "$out")"
-    failed=1
+    failed=1; refused=1
     continue
   fi
   deaf="$(deaf_pane "$out")"
   if [ -n "$deaf" ]; then
     echo "check-mods: $name draws side panes it never opens, and Claude Code asks it about none: its hook $deaf hears only panes $name opened itself. Name the owners in the matcher, { component: 'Pane', plugin: '*' } for every mod's (#3285)"
-    failed=1
+    failed=1; refused=1
     continue
   fi
   # Its own tests only: what the engine generates under .claude-plugin/types/ is not the mod's.
@@ -1274,7 +1280,7 @@ for i in "${!mods[@]}"; do
       if [ -n "$timed" ] && [ "$timed_n" -eq "$fail_n" ] && ! printf '%s\n' "$out" | grep -qE '^ *[1-9][0-9]* errors?$|^error: '; then
         timed_mods="$timed_mods${timed_mods:+; }$name: $timed"
       else
-        failed=1
+        failed=1; refused=1
       fi
       continue
     fi
@@ -1292,7 +1298,7 @@ echo "check-mods: $scope"
 if [ -n "$cc_now" ] && [ -n "$pinned_build" ] && [ "$cc_now" != "$pinned_build" ]; then
   echo "check-mods: the pinned type files are from Claude Code $pinned_build, not the $cc_now installed here, which changes no verdict above. To type check against $cc_now's own, run bash tools/refresh-claude-code-types.sh once a mod has loaded on it, then run tests/test-mods.sh and commit the result."
 fi
-if { [ "$whole_folder" -eq 1 ] || [ -n "$round" ]; } && { [ "$failed" -eq 1 ] || { [ -z "$timed_mods" ] && [ "$unmeasured" -eq 0 ]; }; }; then
+if { [ "$whole_folder" -eq 1 ] || [ -n "$round" ]; } && [ "$unmeasured" -eq 0 ] && [ "$answered" -eq "$n" ] && { [ -z "$timed_mods" ] || [ "$refused" -eq 1 ]; }; then
   last_measured_write "$cc_now" || true
 fi
 if [ -n "$timed_mods" ] && [ "$failed" -eq 0 ]; then

@@ -1430,7 +1430,7 @@ run7e "$TMPROOT/claude-notel" 2.1.332
 [ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: telemetry.log{to=collector}' \
   && check "a build no longer routing telemetry.log for the collector fails, naming it" ok \
   || check "a build no longer routing telemetry.log for the collector fails, naming it" "exit=$code out=$out"
-printf '%s\n' "$out" | grep -q '^check-mods: the documentation names telemetry.log as a route' \
+printf '%s\n' "$out" | grep -q '^check-mods: FAILED: the documentation names telemetry.log as a route' \
   && check "and the documentation's naming it is said on a line of its own" ok \
   || check "and the documentation's naming it is said on a line of its own" "$out"
 # session.identity written with other names, a handler refusing or routing, is still every call.
@@ -1800,6 +1800,46 @@ part_run a2 fine
   && check "#5162 every part of the round that first measures a build says it, and the next round does not" ok \
   || check "#5162 every part of the round that first measures a build says it, and the next round does not" "first=$first_said second=$second_said next round: $out"
 
+OFFC="$TMPROOT/claude-off"
+printf '#!/bin/bash\n[ "$1" = --version ] && { echo "$FAKE_CC_VERSION (Claude Code)"; exit 0; }\necho "hooks modules are turned off here (disableAllHooks)"; exit 1\n' > "$OFFC"; chmod +x "$OFFC"
+static_beside(){
+  mkmod "$TMPROOT/ms-$1" "$1"; mkmod "$TMPROOT/ms-$1" bare
+  printf 'x\n' > "$TMPROOT/ms-$1/$1/hooks/a.test.ts"; rm "$TMPROOT/ms-$1/bare/tsconfig.json"
+}
+static_beside fine; static_beside hangs
+not_measured(){
+  local name="$1"; shift
+  rm -f "$RECT.measured"; runt "$@"
+  [ "$code" -eq 1 ] && grep -q '^check-mods: .*has no tsconfig.json\|^check-mods: writes hooks settings.write' <<< "$out" && [ ! -e "$RECT.measured" ] \
+    && check "#5162 $name is not recorded as checked on that build" ok \
+    || check "#5162 $name is not recorded as checked on that build" "exit=$code record=$(cat "$RECT.measured" 2>/dev/null) out=$out"
+}
+not_measured "a run with hooks modules switched off, beside a static failure," "$TMPROOT/ms-fine" 2.1.351 CLAUDE_BIN="$OFFC"
+not_measured "a run whose tests only timed out, beside a static failure," "$TMPROOT/ms-hangs" 2.1.351
+not_measured "a run that never asked Claude Code about one of its mods" "$TMPROOT/ms-fine" 2.1.351
+rm -f "$RECT.measured"
+runt "$MSET" 2.1.351 CHECK_MODS_BYPASS_KNOWN="$TMPROOT/known5162.tsv"
+[ "$code" -eq 1 ] && grep -q 'writes hooks settings.write' <<< "$out" && [ "$(cut -f1 "$RECT.measured" 2>/dev/null)" = 2.1.351 ] \
+  && check "#5162 a run that asked Claude Code about every mod is recorded, a static failure beside it or not" ok \
+  || check "#5162 a run that asked Claude Code about every mod is recorded, a static failure beside it or not" "exit=$code record=$(cat "$RECT.measured" 2>/dev/null) out=$out"
+
+released(){ perl -MPOSIX=strftime -e 'print $ARGV[0], " ", strftime("%Y-%m-%dT%H:%M:%S.123Z", gmtime($ARGV[1] - $ARGV[2]))' "$1" "$(date +%s)" "$2"; }
+late_tag(){
+  local name="$1" gives="$2" when="$3" want_code="$4" want="$5"
+  runpg "$gives" "$NOTEXT" 2.1.358 CHECK_MODS_REQUIRE_ROUTES=1 CHECK_MODS_RELEASED="$when"
+  [ "$code" -eq "$want_code" ] && grep "^check-mods: $([ "$want_code" -eq 0 ] && echo UNMEASURED || echo FAILED): no security default route was found" <<< "$out" | grep -qF -- "$want" \
+    && check "#5162 where the routes are required, $name" ok \
+    || check "#5162 where the routes are required, $name" "exit=$code released=$when out=$out"
+}
+late_tag "a missing tag of a release 23 hours old is said and fails nothing" 404 "$(released 2.1.358 82800)" 0 'It was released 23 hours ago'
+late_tag "a tag still missing 25 hours after the release fails" 404 "$(released 2.1.358 90000)" 1 'It was released 25 hours ago'
+late_tag "a missing tag fails when nothing says when the release was" 404 "" 1 'When it was released could not be read'
+late_tag "a missing tag fails when the time given is another release's" 404 "$(released 2.1.357 7200)" 1 'When it was released could not be read'
+late_tag "a missing tag fails when the time given is not one" 404 "2.1.358 yesterday" 1 'When it was released could not be read'
+late_tag "a missing tag fails when the time given is no real date" 404 "2.1.358 2026-13-45T00:00:00Z" 1 'When it was released could not be read'
+late_tag "a missing tag fails when the time given has not come yet" 404 "$(released 2.1.358 -7200)" 1 'When it was released could not be read'
+late_tag "another answer from GitHub fails however new the release" 503 "$(released 2.1.358 7200)" 1 'GitHub answered HTTP 503'
+
 RT="$TMPROOT/real-part"; mkdir -p "$RT"
 for m in hangs words fine; do mkdir -p "$RT/$m/payload"; ln -s "$TMPROOT/mt-$m" "$RT/$m/payload/mods"; done
 cat "$FAKET" > "$RT/claude"; printf '# cc-plugin-sec-default@builtin\n' >> "$RT/claude"; chmod +x "$RT/claude"
@@ -1839,6 +1879,10 @@ real_part fine 1 CHECK_MODS_REQUIRE_ROUTES=1 CURL_GIVES=404
 [ "$(asked)" -eq 1 ] && grep -q '^FAIL: every mod of part 1' <<< "$out" && grep -q '^check-mods: FAILED: no security default route was found' <<< "$out" \
   && check "#5162 and fails when it could not be read, on a line the nightly report copies" ok \
   || check "#5162 and fails when it could not be read, on a line the nightly report copies" "asked=$(cat "$CURL_CALLS") out=$out"
+real_part fine 1 CHECK_MODS_REQUIRE_ROUTES=1 CURL_GIVES=404 CHECK_MODS_RELEASED="$(released 2.1.335 7200)"
+[ "$(asked)" -eq 1 ] && grep -q '^PASSED: every mod of part 1' <<< "$out" && grep -q '^SUITE-PART-UNMEASURED .*It was released 2 hours ago' <<< "$out" \
+  && check "#5162 and passes, saying the routes were not measured, while the release is too new to have its tag" ok \
+  || check "#5162 and passes, saying the routes were not measured, while the release is too new to have its tag" "asked=$(cat "$CURL_CALLS") out=$out"
 real_part fine 2 CHECK_MODS_REQUIRE_ROUTES=1 CURL_GIVES=404
 [ "$(asked)" -eq 0 ] && grep -q '^PASSED: every mod of part 2' <<< "$out" \
   && check "#5162 while the other parts ask for nothing, so one unread build is one failure" ok \

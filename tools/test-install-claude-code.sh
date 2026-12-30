@@ -40,7 +40,8 @@ cat > "$NPM" <<'STUB'
 echo "$*" >> "$NPM_LOG"
 if [ "$1" = view ]; then
   [ -n "${STUB_VIEW_FAIL:-}" ] && { echo "npm error network" >&2; exit 1; }
-  echo "${STUB_NEWEST:-2.1.999}"; exit 0
+  if [ "$3" = time ]; then printf '%s\n' "${STUB_TIMES:-}"; else echo "${STUB_NEWEST:-2.1.999}"; fi
+  exit 0
 fi
 if [ "$1" = install ]; then
   [ -n "${STUB_INSTALL_FAIL:-}" ] && { echo "npm error 404 Not Found" >&2; exit 1; }
@@ -112,6 +113,19 @@ run_install STUB_VIEW_FAIL=1 bash "$INSTALL" "$TMPROOT/cc7" --newest
 [ "$code" -eq 1 ] && ! grep -q '^install' "$NPM_LOG" && [ -z "$out" ] \
   && check "#3297 --newest with npm not answering installs nothing and fails" ok \
   || check "#3297 --newest with npm not answering installs nothing and fails" "exit=$code out=$out npm: $(cat "$NPM_LOG")"
+run_install STUB_NEWEST=2.1.333 STUB_TIMES='{
+  "modified": "2026-12-20T01:00:00.000Z",
+  "2.1.332": "2026-12-18T01:02:03.004Z",
+  "2.1.333": "2026-12-19T05:06:07.008Z"
+}' bash "$INSTALL" "$TMPROOT/cc9" --newest
+[ "$code" -eq 0 ] && [ "$out" = "$TMPROOT/cc9/node_modules/.bin/claude" ] && [ "$(cat "$TMPROOT/cc9/released" 2>/dev/null)" = "2.1.333 2026-12-19T05:06:07.008Z" ] \
+  && [ "$(grep '^view .* time' "$NPM_LOG")" = 'view @anthropic-ai/claude-code time --json --offline' ] \
+  && check "#5162 --newest leaves when that release came out beside it, from what npm already holds" ok \
+  || check "#5162 --newest leaves when that release came out beside it, from what npm already holds" "exit=$code out=$out released=$(cat "$TMPROOT/cc9/released" 2>/dev/null) npm: $(cat "$NPM_LOG")"
+run_install STUB_NEWEST=2.1.333 STUB_TIMES='{ "2.1.3330": "2026-12-19T05:06:07.008Z" }' bash "$INSTALL" "$TMPROOT/cc9" --newest
+[ "$code" -eq 0 ] && [ ! -e "$TMPROOT/cc9/released" ] && grep -q 'does not say when 2.1.333 was released' <<< "$err" \
+  && check "#5162 with no time for that release it says so, keeps no older answer and still installs" ok \
+  || check "#5162 with no time for that release it says so, keeps no older answer and still installs" "exit=$code released=$(cat "$TMPROOT/cc9/released" 2>/dev/null) err=$err"
 # The real file, read by the real parser: one exact version.
 inst env NPM_BIN="$NPM" NPM_LOG="$NPM_LOG" bash "$INSTALL" "$TMPROOT/cc8"
 real_version="$(sed -nE 's/.*@anthropic-ai\/claude-code@([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' "$NPM_LOG")"
@@ -389,10 +403,15 @@ grep -q 'bash tools/install-claude-code\.sh .* --newest)"$' <<< "$dtests" && gre
   && grep -q 'bash tests/test-mods-load-engine\.sh' <<< "$dtests" \
   && check "#3297 the daily run installs the newest release and runs the real tree and the load test on it" ok \
   || check "#3297 the daily run installs the newest release and runs the real tree and the load test on it" "not found in its tests job"
+download_switch="$(sed -nE 's/^elif \[ "\$\{([A-Z_]+):-\}" = off \]; then$/\1/p' "$ROOT/tools/check-mods.sh")"
 routes_step="$(awk '/^      - / { if (s ~ /bash tests\/test-mods\.sh/) printf "%s", s; s = "" } { s = s $0 "\n" } END { if (s ~ /bash tests\/test-mods\.sh/) printf "%s", s }' <<< "$dtests")"
-grep -qE "^          CHECK_MODS_REQUIRE_ROUTES:[[:space:]]*'1'[[:space:]]*$" <<< "$routes_step" && ! grep -qF 'CHECK_MODS_PUBLISHED' <<< "$routes_step" \
+grep -qE "^          CHECK_MODS_REQUIRE_ROUTES:[[:space:]]*'1'[[:space:]]*$" <<< "$routes_step" && [ -n "$download_switch" ] && ! grep -qF "$download_switch" <<< "$dtests" \
   && check "#5162 the daily run requires the security default's routes to be read, so a build nobody could read fails it" ok \
   || check "#5162 the daily run requires the security default's routes to be read, so a build nobody could read fails it" "step: $routes_step"
+newest_step="$(awk '/^      - / { if (s ~ /install-claude-code\.sh .* --newest/) printf "%s", s; s = "" } { s = s $0 "\n" }' <<< "$dtests")"
+grep -qF "printf 'CHECK_MODS_RELEASED=%s\\n' \"\$(cat \"\$RUNNER_TEMP/claude-code/released\" 2>/dev/null)\" >> \"\$GITHUB_ENV\"" <<< "$newest_step" \
+  && check "#5162 the daily run hands on when the newest release came out, so a tag that is only late fails nothing" ok \
+  || check "#5162 the daily run hands on when the newest release came out, so a tag that is only late fails nothing" "step: $newest_step"
 cp "$LOGS/test-mods.log" "$TMPROOT/test-mods.log.kept"
 unread_line="$(grep -oE 'echo "check-mods: FAILED: no security default route was found' "$ROOT/tools/check-mods.sh" | sed 's/^echo "//')"
 printf "FAIL: every mod of part 1 of 7 in payload/mods passes Claude Code's own checks: exit=1 out=check-mods: 4 of 4 mods type checked\n%s in /x/claude, and GitHub answered HTTP 503\nSUITE-RESULT passed=0 failed=1\n" "$unread_line" > "$LOGS/test-mods.log"
@@ -400,6 +419,28 @@ report RESULT=failure
 case "$(cat "$GH_LOG.body" 2>/dev/null)" in *'test-mods: check-mods: FAILED: no security default route was found in /x/claude, and GitHub answered HTTP 503'*)
   check "#5162 and the issue says so in the words check-mods.sh prints" ok ;;
   *) check "#5162 and the issue says so in the words check-mods.sh prints" "line: $unread_line body: $(cat "$GH_LOG.body" 2>/dev/null)" ;; esac
+RF="$TMPROOT/routes-differ"; mkdir -p "$RF/mods/one/.claude-plugin" "$RF/mods/one/hooks"
+printf '{ "name": "one", "version": "0.1.0", "description": "x" }\n' > "$RF/mods/one/.claude-plugin/plugin.json"
+printf '{ "modules": ["./register.ts"] }\n' > "$RF/mods/one/hooks/hooks.json"
+printf 'export const register = () => {}\n' > "$RF/mods/one/hooks/register.ts"
+printf '{ "extends": "./.claude-plugin/types/tsconfig.json" }\n' > "$RF/mods/one/tsconfig.json"
+printf '#!/bin/bash\nexit 0\n' > "$RF/tsc"
+{ printf '#!/bin/bash\n[ "$1" = --version ] && echo "2.1.340 (Claude Code)"\nexit 0\n'
+  sed -n '/^BYPASSED_ROUTES_SINCE="/,/"$/p' "$ROOT/tools/check-mods.sh" | sed 's/^BYPASSED_ROUTES_SINCE="//; s/"$//' | cut -f1 | grep -v '[{*]\|^session\.compact$' \
+    | sed 's/.*/# e("&",(n,o,t)=>t.to(o,"append"))/'
+  printf '# e("brand.new",(n,o,t)=>t.to(o,"append"))\n'; } > "$RF/claude"
+chmod +x "$RF/tsc" "$RF/claude"
+{ echo "FAIL: every mod of part 1 of 7 in payload/mods passes Claude Code's own checks: exit=1 out=check-mods: 1 of 1 mods type checked"
+  CHECK_MODS_LAST_PASSED= CHECK_MODS_FAILURE_OUTPUT= CLAUDE_BIN="$RF/claude" TSC_BIN="$RF/tsc" bash "$ROOT/tools/check-mods.sh" "$RF/mods" 2>&1; } > "$LOGS/test-mods.log"
+report RESULT=failure
+body="$(cat "$GH_LOG.body" 2>/dev/null)"
+grep '^test-mods: check-mods: ' <<< "$body" | grep 'routes past the user tier:' | grep 'not listed: brand\.new' | grep -q 'no longer routed: .*session\.compact' \
+  && grep '^test-mods: check-mods: ' <<< "$body" | grep -q 'routes past the user tier for some of their calls:.*no longer routed: ' \
+  && check "#5162 the issue says which routes were added and which were dropped, for either list" ok \
+  || check "#5162 the issue says which routes were added and which were dropped, for either list" "body: $body log: $(cat "$LOGS/test-mods.log")"
+grep '^test-mods: check-mods: ' <<< "$body" | grep -q 'the documentation names session\.compact as a route' \
+  && check "#5162 and which documented route the reading did not find" ok \
+  || check "#5162 and which documented route the reading did not find" "body: $body"
 cp "$TMPROOT/test-mods.log.kept" "$LOGS/test-mods.log"
 # The real tree is checked in parts (#3622): each suite sourcing tests/mods-real-tree.sh is a part, and
 # a part the daily run left out would leave its mods untried on the newest release with nothing red.
