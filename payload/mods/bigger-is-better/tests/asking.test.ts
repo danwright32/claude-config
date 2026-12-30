@@ -727,7 +727,7 @@ test('rule 5: a cut hook whose dialog on a question gave words Dan typed writes 
 
 const BATCH = 'mcp__bigger-is-better__batch'
 const WHY = 'Each was a small fix.'
-const KEEP_EACH = 'None of these: keep each as built (Recommended)'
+const KEEP_EACH = 'None of these: leave each as it stands (Recommended)'
 type Row = Kept & { answer?: { chose: string; session?: string } }
 const rowAt = (w: TW, id: string) => w.store[`owed:${id}`] as Row
 const labelsOf = (call: Call) => (call.questions[0]?.options as { label: string }[]).map(o => o.label)
@@ -787,7 +787,7 @@ test("rule 1: while one session's dialog on a batch is open each row holds the r
   expect(turn?.block).toBeUndefined()
   expect(notHeld(w)).toMatchObject([{ owed: ['t1', 't2'], why: 'asked-elsewhere', session: 's2' }])
   expect(w.asked).toHaveLength(1)
-  expect(said(told)).toContain('Dan kept both as built: no bigger version is built. Recorded on t1 and t2.')
+  expect(said(told)).toContain('Dan left both as they stand: no bigger version is built. Recorded on t1 and t2.')
   for (const id of ['t1', 't2']) {
     expect(rowAt(w, id)).toMatchObject({ v: rest, answer: { chose: 'keep', session: 's1' } })
     expect(rowAt(w, id).asking).toBeUndefined()
@@ -877,7 +877,7 @@ for (const [how, called] of [
   test(`rule 3: a hook cut ${how} leaves this session's record of an open dialog on no row, and never clears a record another session's process wrote`, KIT_SCOPE_LIVE, async ($, on) => {
     const w = await night($, on, 3)
     const rows = ['t1', 't2', 't3'].map(id => JSON.parse(JSON.stringify(rowAt(w, id))) as Kept & { parts: { wording: number; about: { what: string } } })
-    const b = batchOf({ id: 'b1', at: AT, session: 's1', rows: rows.map(q => ({ id: String(q.id), wording: q.parts.wording, job: q.parts.about.what, gets: '' })), recommended: [], why: WHY })
+    const b = batchOf({ id: 'b1', at: AT, session: 's1', rows: rows.map(q => ({ id: String(q.id), wording: q.parts.wording, job: q.parts.about.what, gets: '', reached: 'committed' as const })), recommended: [], why: WHY })
     const open = (q: Kept, asking: object) => ({ ...q, v: 7, under: q.v, asking })
     const c = engine({ 'owed:t1': open(rows[0] as Kept, OWN_ASKING), 'owed:t2': open(rows[1] as Kept, OTHER_ASKING), 'owed:t3': open(rows[2] as Kept, OWN_ASKING) }, { owedBatch: b })
     c.ctl.running[OTHER.pid] = OTHER.started
@@ -948,7 +948,7 @@ test("a hook cut after a batch with some rows recorded names the rows that hold 
   expect(r.result).toEqual(x.dialog.result)
   expect(failures(c)).toEqual([expect.stringContaining(`${FAILED}record Dan's answers to batch b1 (it ran out of time), so his answer is recorded for t1 and t2 but not for t3, and the decisions.jsonl lines for t1 and t2, which were missing, are now written;`)])
   expect(told).toContain(`Dan chose ${BIGGER_TOO} for Making report 2 faster`)
-  expect(told).toContain('The other 1 is kept as built. Recorded on t1 and t2.')
+  expect(told).toContain('The other 1 is left as it stands. Recorded on t1 and t2.')
   expect(told).toContain(`Start nothing on the strength of his answer for t3 (Making report 3 faster). Tell Dan so in one line, then ask him again for that row only: call ${BATCH} again`)
   expect(told).not.toContain('with the same call')
   // The reason was for building t2 bigger, which is recorded, so it is not handed back for a recommendation to keep.
@@ -964,7 +964,7 @@ test("a hook cut after a batch with some rows recorded names the rows that hold 
 
   const two = engine(storeOf({ t1: x.after.t1, t2: x.during.t2, t3: x.during.t3 }), { owedBatch: x.kept })
   const rest = await cutAfter(two, x.call, x.dialog)
-  expect(rest.told).toContain('Dan kept it as built: no bigger version is built. Recorded on t1.')
+  expect(rest.told).toContain('Dan left it as it stands: no bigger version is built. Recorded on t1.')
   expect(rest.told).toContain(`Start nothing on the strength of his answer for t2 (Making report 2 faster) and t3 (Making report 3 faster). Tell Dan so in one line, then ask him again for those rows only: call ${BATCH} again`)
   // The rows left still carry the whole recommendation, so its reason is handed back with it.
   expect(rest.told).toContain(`Call it with exactly this input: {"bigger":["t2"],"why":"${WHY}"}`)
@@ -976,7 +976,7 @@ test("a hook cut after a batch with some rows recorded names the rows that hold 
   x.w.store['owed:t3'] = x.before.t3
   const again = await batched($, { ...(handedIn(told) as object), why: 'It is the last one.' }, 'b2')
   expect(again.deny).toBeUndefined()
-  expect(labelsOf(callIn(said(again)))).toEqual(['None: keep it as built (Recommended)', 'Making report 3 faster'])
+  expect(labelsOf(callIn(said(again)))).toEqual(['None: leave it as it stands (Recommended)', 'Making report 3 faster'])
 })
 
 test('a hook cut after a batch with no row recorded says so of every row, and asks again with the same call while the batch is kept and through the tool once it is ended (#4644)', KIT_SCOPE_LIVE, async ($, on) => {
@@ -1012,7 +1012,7 @@ test("a hook cut after a batch with every row recorded says each answer stands, 
       expect.stringContaining(`${FAILED}finish answering after Dan's answers to batch b1 (it failed), so his answer for each of its 3 rows stands in the guard's store, and the decisions.jsonl lines for t1, t2 and t3, which were missing, are now written`),
     ])
     expect(told).toContain(`Dan chose ${BIGGER_TOO} for Making report 2 faster`)
-    expect(told).toContain('The other 2 are kept as built. Recorded on t1, t2 and t3.')
+    expect(told).toContain('The other 2 are left as they stand. Recorded on t1, t2 and t3.')
     for (const never of ['Start nothing', 'ask him again', 'not recorded', HANDED_INPUT]) expect(told).not.toContain(never)
     expect(answered(c)).toEqual([['owed-answered', 't1', 'keep'], ['owed-answered', 't2', 'bigger'], ['owed-answered', 't3', 'keep']])
     expect(unanswered(c)).toEqual([])
