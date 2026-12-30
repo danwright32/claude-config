@@ -107,6 +107,7 @@ check-zsh-words.sh|main||export||G='git -C /x/y'; \$G status
 check-command-rules.sh|main||gh|auth|switch
 check-command-rules.sh|main||rg||-rl foo .
 check-command-rules.sh|main||git|stash|pop
+superseded-rerun-gate.sh|main||gh|run|rerun 5
 "
 
 NL=$'\n'

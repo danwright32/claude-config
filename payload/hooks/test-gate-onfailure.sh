@@ -82,6 +82,7 @@ REFUSING=(
   check-screenshot-window.sh
   check-wrapped-commands.sh
   stacked-branch-delete-gate.sh
+  superseded-rerun-gate.sh
   scratchpad-subagent-gate.sh
   monitor-action-gate.sh
   handback-claims-gate.sh
