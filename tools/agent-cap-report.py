@@ -22,11 +22,6 @@ between: a gap of over five minutes with no command open ends one active stretch
 next. Counting first line to last overstated running time by 43% on 2026-11-09. An agent whose
 lines in the window span under 30 seconds never really ran and is left out (`dropped_short`).
 
-A transcript is not written in time order, so its records are put in order before they are read. A
-message queued for the agent carries the time it was queued, which can be hours before the agent
-started when it was copied in from the session that started it, so it is never the agent running: it
-is counted in `queued_messages` and used for nothing else (claude-config#6003).
-
 Lines:
 
     WINDOW          the window, its length in days, the cap judged and the timezone for days
@@ -57,9 +52,7 @@ Known limits, to carry into any reading:
 
 Exits 1 with NO TRANSCRIPTS ROOT, WINDOW IS EMPTY, NEEDS AN OFFSET or NO AGENTS IN WINDOW rather
 than print an empty report, which would read as a quiet week (L90). A transcript that cannot be
-opened is counted in `unreadable`, and a line that is not JSON in `bad_lines`. A stretch that ends
-before it starts is a fault in this tool: NEGATIVE RUNNING TIME gives the count, those transcripts
-are left out of every figure, and the report exits 1. Read only.
+opened is counted in `unreadable`, and a line that is not JSON in `bad_lines`. Read only.
 """
 import argparse
 import bisect
