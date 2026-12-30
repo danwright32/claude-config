@@ -128,15 +128,15 @@ const SAID_LATER = 'each is said by a later look, or listed at the next session 
 
 // ---- What GitHub is asked ----
 
-type Merged = { number: number; at: number }
+type Merged = { number: number; at: number; head?: string }
+const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 const sinceOnly = (merged: readonly Merged[], sinceMs: number): Merged[] => merged.filter(m => m.at >= sinceMs).sort((a, b) => a.at - b.at)
-// One pull request of gh's answer: its merge, or none where it says it has not merged. One that
-// does not say whether or when it merged throws: left out, it would read as not merged.
 const mergesOf = (p: unknown, merged: (p: Record<string, unknown>) => unknown): Merged[] => {
   const is = isFields(p) ? merged(p) : undefined
   if (is === false) return []
   if (!isFields(p) || is !== true || !isCount(p.number) || !isTime(p.mergedAt)) throw new Error('gh listed a pull request without saying whether or when it merged')
-  return [{ number: p.number, at: Date.parse(p.mergedAt) }]
+  const head = typeof p.headRefOid === 'string' && COMMIT.test(p.headRefOid) ? { head: p.headRefOid } : {}
+  return [{ number: p.number, at: Date.parse(p.mergedAt), ...head }]
 }
 // What gh answers a question asked in `main`, as any account it is logged in to. Throws where none answers.
 async function answered($: EngineInterface, main: string, args: string[]): Promise<unknown> {
@@ -145,9 +145,8 @@ async function answered($: EngineInterface, main: string, args: string[]): Promi
   return JSON.parse(r.stdout)
 }
 
-// The pull requests of `branch` merged since `sinceMs`, earliest first, as GitHub lists them. Throws where it cannot be asked.
-async function branchMerged($: EngineInterface, main: string, branch: string, sinceMs: number): Promise<Merged[]> {
-  const listed = await answered($, main, ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
+export async function branchMerged($: EngineInterface, main: string, branch: string, sinceMs: number): Promise<Merged[]> {
+  const listed = await answered($, main, ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt,headRefOid', '--limit', '20'])
   if (!Array.isArray(listed)) throw new Error("gh's answer does not read as a list of pull requests")
   return sinceOnly(
     listed.flatMap((p: unknown) => mergesOf(p, () => true)),
