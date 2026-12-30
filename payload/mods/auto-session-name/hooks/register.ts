@@ -415,9 +415,9 @@ const noteConnected = async ($: EngineInterface, entry: string) => {
   })
 }
 
-const forgetByHand = async ($: EngineInterface) => {
+const forgetByHand = async ($: EngineInterface, olderThanMs: number) => {
   const now = await $.clock.now()
-  await update($, cur => (cur?.offByHandAt && now - cur.offByHandAt >= LOOK_MS ? { ...cur, offByHandAt: null } : undefined))
+  await update($, cur => (cur?.offByHandAt && now - cur.offByHandAt >= olderThanMs ? { ...cur, offByHandAt: null } : undefined))
 }
 
 let opening: string | null = null
@@ -429,7 +429,7 @@ const look = async ($: EngineInterface) => {
     await noteLabel($, here, live)
     return noteAccount($, here)
   }
-  if (live?.entry && here.offByHandAt) await forgetByHand($)
+  if (live?.entry && here.offByHandAt) await forgetByHand($, LOOK_MS)
   if (await confirm($, here, live)) return
   const noted = await noteName($, here, live)
   const rec = noted && (await noteLabel($, noted, live))
@@ -640,6 +640,15 @@ export const register: Register = on => {
         }
       }
     }
+  })
+
+  on('command.run', { command: 'remote-control' }, async ($, e, next) => {
+    try {
+      await forgetByHand($, 0)
+    } catch (err) {
+      $.ui.log(`${WHO} couldn't note that you turned Remote Control back on (${errText(err)}), so it may not connect this session again if that connection is lost.`)
+    }
+    return next(e)
   })
 
   on('session.append', { door: 'command' }, async ($, e, next) => {

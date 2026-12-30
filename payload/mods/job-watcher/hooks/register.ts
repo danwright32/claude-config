@@ -490,14 +490,36 @@ const traceGroup = async ($: EngineInterface, outputPath: string): Promise<numbe
   return Array.isArray(groups) && groups.length === 1 ? (groups[0] ?? null) : null
 }
 
+const writersOf = async ($: EngineInterface, outputPath: string): Promise<number[] | 'unknown'> => {
+  let r
+  try {
+    r = await $.process.run(['lsof', '-F', 'pa', outputPath], { timeoutMs: 10_000 })
+  } catch {
+    return 'unknown'
+  }
+  if (r.exitCode === 1 && !r.stdout.trim() && !r.stderr.trim()) return []
+  if (r.exitCode !== 0) return 'unknown'
+  const modes = new Map<number, string[]>()
+  let pid: number | undefined
+  for (const line of r.stdout.split('\n')) {
+    if (line.startsWith('p')) {
+      pid = Number(line.slice(1))
+      if (!(pid > 0)) return 'unknown'
+      modes.set(pid, [])
+    } else if (line.startsWith('a') && pid !== undefined) modes.get(pid)?.push(line.slice(1))
+  }
+  const held = [...modes]
+  if (!held.length || held.some(([, m]) => !m.length || m.some(x => !['r', 'w', 'u'].includes(x)))) return 'unknown'
+  return held.filter(([, m]) => m.some(x => x !== 'r')).map(([p]) => p)
+}
+
 const hasEnded = async ($: EngineInterface, pgid: number | null): Promise<boolean> => (await runsNow($, pgid)) === false
 
-// Whether a job's process group runs now, measured: macOS ps prints its processes, or exits 1 and
-// prints nothing at all once none is left. Anything else, an untraced job included, is unknown.
-const runsNow = async ($: EngineInterface, pgid: number | null): Promise<boolean | undefined> => {
-  if (pgid === null) return undefined
+const runsNow = async ($: EngineInterface, pgid: number | null): Promise<boolean | undefined> => (pgid === null ? undefined : anyRuns($, ['-g', String(pgid)]))
+
+const anyRuns = async ($: EngineInterface, which: string[]): Promise<boolean | undefined> => {
   try {
-    const r = await $.process.run(['ps', '-g', String(pgid), '-o', 'pid='], { timeoutMs: 10_000 })
+    const r = await $.process.run(['ps', ...which, '-o', 'pid='], { timeoutMs: 10_000 })
     if (r.exitCode === 0 && r.stdout.trim()) return true
     if (r.exitCode === 1 && !r.stdout.trim() && !r.stderr.trim()) return false
     return undefined
@@ -531,19 +553,44 @@ const groupMembers = async ($: EngineInterface, pgid: number): Promise<Member[] 
 }
 
 const isClaudeCode = (m: Member) => m.name.split('/').pop() === 'claude'
-const stoppableOf = (group: number, members: Member[]): NonNullable<JobWatch['stoppable']> => {
-  const own = new Set<number>()
-  const claude = members.some(isClaudeCode)
-  const leaderRuns = members.some(m => m.pid === group)
-  for (let grew = !claude && !leaderRuns; grew; ) {
+const withDescendants = <M extends { pid: number; parent: number }>(roots: number[], members: M[], joins: (m: M) => boolean = () => true): Set<number> => {
+  const found = new Set(roots)
+  for (let grew = true; grew; ) {
     grew = false
     for (const m of members) {
-      if (own.has(m.pid) || isClaudeCode(m) || !(m.parent === 1 || own.has(m.parent))) continue
-      own.add(m.pid)
+      if (found.has(m.pid) || !found.has(m.parent) || !joins(m)) continue
+      found.add(m.pid)
       grew = true
     }
   }
+  return found
+}
+const stoppableOf = (group: number, members: Member[]): NonNullable<JobWatch['stoppable']> => {
+  const claude = members.some(isClaudeCode)
+  const leaderRuns = members.some(m => m.pid === group)
+  const orphans = claude || leaderRuns ? [] : members.filter(m => m.parent === 1).map(m => m.pid)
+  const own = withDescendants(orphans, members)
   return { group, whole: own.size === members.length, own: members.filter(m => own.has(m.pid)).map(m => m.pid), claude }
+}
+
+const OWN_UNREAD = 'could not read which running processes belong to which job'
+const CLAUDE_ALONGSIDE = 'a Claude Code process is still running alongside, so the session may not have ended'
+type OwnProcesses = { pids: number[] } | { unjudged: string }
+const ownProcesses = async ($: EngineInterface, outputPath: string, group: number): Promise<OwnProcesses> => {
+  const writers = await writersOf($, outputPath)
+  const members = await groupMembers($, group)
+  if (writers === 'unknown' || members === 'unknown') return { unjudged: OWN_UNREAD }
+  if (members === 'none') return { pids: [] }
+  const roots = members.filter(m => writers.includes(m.pid)).map(m => m.pid)
+  if (!roots.length) return { pids: [] }
+  if (members.some(isClaudeCode)) return { unjudged: CLAUDE_ALONGSIDE }
+  const own = withDescendants(roots, members)
+  return { pids: members.filter(m => own.has(m.pid)).map(m => m.pid) }
+}
+const ownHaveEnded = async ($: EngineInterface, outputPath: string, group: number, pids: number[]): Promise<boolean> => {
+  if ((await anyRuns($, ['-p', pids.join(',')])) !== false) return false
+  const left = await ownProcesses($, outputPath, group)
+  return 'pids' in left && !left.pids.length
 }
 
 type SessionProcess = { pid: number; group: number }
@@ -556,6 +603,11 @@ const sessionProcess = async ($: EngineInterface): Promise<SessionProcess | unde
   return knownSessionProcess
 }
 const isSessionGroup = async ($: EngineInterface, pgid: number): Promise<boolean> => (await sessionProcess($))?.group === pgid
+const whoseGroup = async ($: EngineInterface, pgid: number | null): Promise<Pick<Job, 'inSessionGroup'>> => {
+  const session = pgid === null ? undefined : await sessionProcess($)
+  return session ? { inSessionGroup: session.group === pgid } : {}
+}
+const mayShareGroup = (job: Job): boolean => job.inSessionGroup !== false
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const startSecondOf = (lstart: string): number | undefined => {
@@ -578,21 +630,13 @@ const sessionMembers = async ($: EngineInterface, group: number): Promise<Sessio
   return members
 }
 const holdsOnlySession = (members: SessionMember[], session: SessionProcess, calledAt: number | undefined, recordedAt: number): boolean => {
-  const known = new Set([session.pid])
   const couldBeJobShell = ({ startSecond }: SessionMember) => {
     if (startSecond === undefined) return true
     const beforeCall = calledAt !== undefined && startSecond < Math.floor(calledAt / 1000)
     const afterRecord = startSecond > Math.floor(recordedAt / 1000)
     return !beforeCall && !afterRecord
   }
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const m of members) {
-      if (known.has(m.pid) || !known.has(m.parent) || (m.parent === session.pid && couldBeJobShell(m))) continue
-      known.add(m.pid)
-      grew = true
-    }
-  }
+  const known = withDescendants([session.pid], members, m => !(m.parent === session.pid && couldBeJobShell(m)))
   return members.some(m => m.pid === session.pid) && members.every(m => known.has(m.pid))
 }
 
@@ -927,8 +971,19 @@ const ended = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet =
   if (found !== 'ended' && live()) w.measured = found
   return found === 'ended'
 }
+const recordGroup = async ($: EngineInterface, job: Job, pgid: number, live: Live) => {
+  const whose = await whoseGroup($, pgid)
+  if (!live() || (pgid === job.pgid && whose.inSessionGroup === undefined)) return
+  await changeJobs($, list => {
+    const current = list.get(job.id)
+    if (!current) return false
+    list.set(job.id, { ...current, pgid, ...whose })
+    return true
+  })
+}
 const measure = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet: boolean): Promise<'ended' | 'runs' | 'unknown'> => {
   if (job.pgid !== null) {
+    if (job.inSessionGroup === undefined) await recordGroup($, job, job.pgid, live)
     const runs = await jobRunsNow($, job)
     if (runs || (runs === undefined && (await isSessionGroup($, job.pgid)))) await readStoppable($, w, job.pgid, live)
     else if (live()) delete w.stoppable
@@ -939,17 +994,8 @@ const measure = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet
   // One group alone holding the file is the job's; two or more (a reader beside it) cannot be told
   // apart, so the job stays untraced rather than take a guess.
   if (Array.isArray(groups) && groups.length === 1 && groups[0] !== undefined) {
-    // Only the group is written, onto the record as it is now: a keep that landed while this look
-    // waited is kept (L443).
     const group = groups[0]
-    if (live()) {
-      await changeJobs($, list => {
-        const current = list.get(job.id)
-        if (!current) return false
-        list.set(job.id, { ...current, pgid: group })
-        return true
-      })
-    }
+    await recordGroup($, job, group, live)
     await readStoppable($, w, group, live)
     return 'runs'
   }
@@ -1267,19 +1313,6 @@ const noteReminded = (id: unknown) => {
   }
 }
 
-// A kept job is protected only while its session is open (Dan, 2026-10-04): once that session has
-// closed, a kept leftover is judged like any other, and its quiet flag no longer exempts it.
-// Leftover jobs (Dan, 2026-10-04). At session start, each job a closed session recorded that is still
-// alive is judged with no question to Dan: Haiku first, Sonnet when Haiku gives no usable verdict,
-// and left running (judged again next session start) when neither can. A job is stopped by the
-// process group traced through its output file, never by its command text (L1011), and only while
-// that file is still held by the group the session recorded. Dan sees one dim line afterwards.
-//
-// What makes a job a leftover (#706): the Claude Code process that started it has gone, measured
-// from the job's own process group, never from what the registry says of its session. A /clear
-// closes the record while the process goes on watching its jobs, and a Mac waking from sleep leaves
-// every session unseen for a while; neither makes a running process's jobs fair game. The registry's
-// closed list only says which records to read.
 // #2550: the current Haiku first. A dated id is retired out from under the watcher, and every verdict
 // then quietly comes from the second judge, which is why a judge giving no verdict is said (judge).
 const JUDGES = ['claude-haiku-5-5', 'claude-sonnet-5-5']
@@ -1412,15 +1445,15 @@ const judgeOne = async ($: EngineInterface, job: Leftover, now: number, claims: 
     return unjudged
   }
   const group = job.pgid
+  const unread: Outcome = mayShareGroup(job) ? { ...unjudged, why: OWN_UNREAD } : unjudged
   if (groups === 'unknown') {
     if (await hasEnded($, group)) return undefined
-    return (await ownedByRunning($, group)) === true ? undefined : unjudged
+    return (await ownedByRunning($, group)) === true ? undefined : unread
   }
-  // Its own group no longer holds the file: the job has ended, whatever else reads the file.
   if (!groups.includes(group)) return undefined
   const owner = await ownedByRunning($, group)
   if (owner === true) return undefined
-  if (owner === 'unknown') return unjudged
+  if (owner === 'unknown') return unread
   const held = await claim($, claims, job, now)
   if (held === 'taken') return undefined
   if (held === 'unknown') return unjudged
@@ -1438,6 +1471,11 @@ const judgeClaimed = async ($: EngineInterface, job: Leftover, group: number, no
   const held = await groupsHolding($, job.outputPath)
   if (held === 'nobody' || (Array.isArray(held) && !held.includes(group))) return undefined
   if ((await ownedByRunning($, group)) === true) return undefined
+  if (mayShareGroup(job)) {
+    const own = await ownProcesses($, job.outputPath, group)
+    if ('unjudged' in own) return { kind: 'unjudged', name: short, why: own.unjudged, session: job.session }
+    if (!own.pids.length) return undefined
+  }
   const stat = await statFile($, job.outputPath)
   const tail = await run($, ['tail', '-c', '4096', job.outputPath])
   const size = stat?.size
@@ -1464,20 +1502,24 @@ const judgeClaimed = async ($: EngineInterface, job: Leftover, group: number, no
   // The verdict alone never stops a job: only one the watcher measured as stuck (repeating one line,
   // or silent past ten minutes), so text in the output cannot talk the judge into a kill.
   if (!v.stop || !stuck) return { kind: 'left', name: v.name, session: job.session }
-  // Checked again just before the stop: the model's answer took time, and a group can end and its
-  // number be reused meanwhile.
   const still = await groupsHolding($, job.outputPath)
   if (still === 'nobody' || (Array.isArray(still) && !still.includes(group))) return undefined
-  if (still === 'unknown') return { kind: 'unjudged', name: v.name, session: job.session }
+  if (still === 'unknown') return { kind: 'unjudged', name: v.name, ...(mayShareGroup(job) ? { why: OWN_UNREAD } : {}), session: job.session }
+  const own = mayShareGroup(job) ? await ownProcesses($, job.outputPath, group) : undefined
+  if (own && 'unjudged' in own) return { kind: 'unjudged', name: v.name, why: own.unjudged, session: job.session }
+  if (own && !own.pids.length) return undefined
+  const targets = own ? own.pids.map(String) : [`-${group}`]
   let killed
   try {
-    killed = await $.process.run(['/bin/kill', '-TERM', `-${group}`], { timeoutMs: 10_000 })
+    killed = await $.process.run(['/bin/kill', '-TERM', ...targets], { timeoutMs: 10_000 })
   } catch (err) {
     return { kind: 'stopFailed', name: v.name, why: message(err), session: job.session }
   }
-  if (killed.exitCode !== 0) return { kind: 'stopFailed', name: v.name, why: killed.stderr.trim() || `kill exited ${killed.exitCode}`, session: job.session }
+  const refused = killed.exitCode === 0 ? undefined : killed.stderr.trim() || `kill exited ${killed.exitCode}`
+  if (!own && refused !== undefined) return { kind: 'stopFailed', name: v.name, why: refused, session: job.session }
   await $.clock.sleep(STOP_SETTLE_MS)
-  if (!(await hasEnded($, group))) return { kind: 'stopFailed', name: v.name, why: 'it was still running after the stop signal', session: job.session }
+  const isOver = own ? await ownHaveEnded($, job.outputPath, group, own.pids) : await hasEnded($, group)
+  if (!isOver) return { kind: 'stopFailed', name: v.name, why: refused ?? 'it was still running after the stop signal', session: job.session }
   return { kind: 'stopped', name: v.name, session: job.session }
 }
 
@@ -1835,11 +1877,13 @@ export const register: Register = on => {
         try {
           const owner = agentId === undefined ? undefined : { id: agentId, name: await agentName($, agentId) }
           const logs = await redirectLogs($, started.id, String(input.command ?? ''))
+          const pgid = await traceGroup($, started.outputPath)
           const record: Job = {
             id: started.id,
             command: String(input.command ?? ''),
             outputPath: started.outputPath,
-            pgid: await traceGroup($, started.outputPath),
+            pgid,
+            ...(await whoseGroup($, pgid)),
             startedAt: await $.clock.now(),
             ...(calledAt === undefined ? {} : { calledAt }),
             ...(owner ? { owner } : {}),
