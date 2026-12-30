@@ -19525,8 +19525,9 @@ that session's next message. In that gap the mod runs `/remote-control` with the
 which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
 (#5821), and leaves the name on this Mac as it was. It does the same for a connection lost with no
 switch, as four sessions' were at their first message after the switch of 2026-12-29. It does this
-only for a session that was connected and has a name, and never during a turn, when the command
-would wait and find the session connected, or while a dialog is open, when it would queue behind it.
+only for a session that was connected and has a name, and never while a dialog is open, when it
+would queue behind it. A command a mod runs waits for the end of a turn, so while a turn runs the
+session types `/remote-control` into its own Terminal tab instead (#6015, below).
 It waits until the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude
 Code goes on treating the session as connected for a while, and a `/remote-control` that comes too
 soon opens a menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to
@@ -19540,6 +19541,20 @@ has not answered in 3 minutes, or when the connection it opened is lost within 5
 later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;
 when the third try fails too, one line says so. An entry Claude Code opens itself in the meantime is
 named as above.
+Typing during a turn (#6015, approved by Dan on 2026-12-30 without the keystroke guard's question):
+the only text it can type is `/remote-control`, a constant in `hooks/typing.ts`, always with no name
+after it. It finds the one Terminal tab whose screen (tty) is its own and brings no window forward.
+It types only when no dialog is open on two reads a quarter of a second apart, no call is still
+waiting on its permission check, and no question, plan or connected tool is under way; every call
+that starts while it types waits until the command has run, 8 seconds at most. A half typed message
+is set aside with Ctrl+S first, and comes back by itself with its images and its cursor. Words typed
+in that same instant are kept from being sent with the command in them and put back. With nothing in
+the box a backspace goes first, which leaves an empty `!` mode. A session outside Terminal, on a
+screen no tab or two tabs show, suspended, or using vim keys waits for its turn to end, as does one
+whose three tries (the same waits as above) fail, and the debug log and the session's state say why.
+One message set aside already and another half typed also waits, since a second Ctrl+S would lose the
+first; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside. The new
+entry gets the session's name when the turn ends, by the `/rename` above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
@@ -19559,7 +19574,7 @@ text, so the record is also what confirms a new name took. Checks that keep fail
 
 </td><td>
 
-#635, #1067, #1085, #1123, #5752, #5821
+#635, #1067, #1085, #1123, #5752, #5821, #6015
 
 </td></tr>
 <tr><td>

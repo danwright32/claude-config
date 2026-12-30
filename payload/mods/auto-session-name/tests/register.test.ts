@@ -18,7 +18,25 @@ type Repo = { root: string; remote: string | null } | null | 'throws'
 type LiveRecord = { sessionId?: string; bridgeSessionId?: string; name?: string; nameSource?: string; status?: string }
 type Connect = 'opens' | 'disconnects' | 'slow' | 'late' | 'silent' | 'canceled' | 'refused' | 'throws'
 type Account = { accountUuid: string; organizationUuid: string }
-type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean; accountFailsAt?: number; label?: string; labelFails?: boolean; connect?: Connect | Connect[] }
+type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean; accountFailsAt?: number; label?: string; labelFails?: boolean; connect?: Connect | Connect[]; terminal?: Partial<Terminal> }
+type Step = 'process' | 'find' | 'box' | 'again'
+type Terminal = {
+  app: string
+  found: string
+  process: string
+  box: { text: string; cursor: number }
+  hasDialog: boolean
+  editor: string
+  fails: Partial<Record<'find' | 'type', 'missing' | 'refused' | 'hangs'>>
+  atStep: Partial<Record<Step, () => void | Promise<unknown>>>
+  onType: (how: string) => Promise<void>
+  finds: number
+  isAsked?: boolean
+  models: number
+  onCheck?: () => Promise<void>
+  onTool?: () => Promise<void>
+  typed: string[]
+}
 
 const modKit: { name: string; register: Register } = {
   name: 'mod-kit',
@@ -135,9 +153,30 @@ const world = (on: On, o: Opts = {}) => {
     isOpened: false,
     label: o.label as string | undefined,
     labelSets: 0,
+    terminal: {
+      app: o.terminal ? 'Apple_Terminal' : 'other',
+      found: 'tab 300 1\nunread\n',
+      process: '41 ttys004  S+\n',
+      box: { text: '', cursor: 0 },
+      hasDialog: false,
+      editor: 'normal',
+      fails: {},
+      atStep: {},
+      onType: async () => {},
+      finds: 0,
+      models: 0,
+      typed: [],
+      ...o.terminal,
+    } as Terminal,
+  }
+  const answers = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: exitCode ? 'Not authorized to send Apple events to Terminal.' : '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
+  const step = (at: Step) => w.terminal.atStep[at]?.()
+  const failing = (how: 'missing' | 'refused' | 'hangs') => {
+    if (how === 'refused') return answers('', 1)
+    return { deny: how === 'missing' ? 'no such file: /usr/bin/osascript' : 'timed out after 6000 ms' } as never
   }
   const clock = mock.clock(on, { now: T0 })
-  on('env.get', ($, e) => ({ value: e.name === 'HOME' ? HOME : e.name === LABEL ? w.label : undefined }) as never)
+  on('env.get', ($, e) => ({ value: e.name === 'HOME' ? HOME : e.name === 'TERM_PROGRAM' ? w.terminal.app : e.name === LABEL ? w.label : undefined }) as never)
   on('env.set', ($, e) => {
     if (e.name !== LABEL) return { deny: `these tests do not stand in ${e.name}` } as never
     w.labelSets += 1
@@ -174,7 +213,25 @@ const world = (on: On, o: Opts = {}) => {
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   // mod-kit's repository reader, as the stand-in above asks it: mod-kit's own copy (#951).
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
+    if (e.argv[0] === '/bin/sh') {
+      step('process')
+      return answers(w.terminal.process)
+    }
+    if (e.argv[0] === '/usr/bin/osascript') {
+      const isTyping = String(e.argv[2]).includes('do script')
+      const how = w.terminal.fails[isTyping ? 'type' : 'find']
+      if (!isTyping) {
+        w.terminal.finds += 1
+        await step('find')
+        return how ? failing(how) : answers(w.terminal.found)
+      }
+      expect(e.argv.slice(3, 6)).toEqual(['/dev/ttys004', '300', '1'])
+      w.terminal.typed.push(e.argv[6] as string)
+      if (how) return failing(how)
+      await w.terminal.onType(e.argv[6] as string)
+      return answers('typed\n')
+    }
     if (e.argv[0] === '__modkit' && e.argv[1] === 'account') {
       w.accountReads += 1
       if (w.isAccountUnreadable || w.accountReads === o.accountFailsAt) return { deny: 'the login file is busy' } as never
@@ -234,6 +291,30 @@ const world = (on: On, o: Opts = {}) => {
     return {}
   })
   on('session.append', ($, e, next) => next(e))
+  on('config.list', () => ({ value: [{ key: 'editor', value: w.terminal.editor }] }) as never)
+  on('prompt.read', () => ({ value: w.terminal.box }) as never)
+  on('prompt.fill', ($, e) => {
+    if (e.text === '') step(w.terminal.isAsked ? 'again' : 'box')
+    w.terminal.isAsked = e.text === '' && !w.terminal.isAsked
+    if (w.terminal.hasDialog) return { isFilled: false, refusal: 'dialog', text: '', cursor: 0 } as never
+    if (e.mode !== 'append') w.terminal.box = { text: e.text, cursor: e.cursor ?? e.text.length }
+    else if (e.text) w.terminal.box = { text: w.terminal.box.text + e.text, cursor: w.terminal.box.text.length + e.text.length }
+    return { isFilled: true, ...w.terminal.box } as never
+  })
+  on('prompt.edit', ($, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }) as never)
+  on('prompt.change', ($, e) => ({ text: e.text }) as never)
+  on('tool.check', async () => {
+    await w.terminal.onCheck?.()
+    return { decision: 'allow' } as never
+  })
+  on('tool.run' as 'tool.call', async () => {
+    await w.terminal.onTool?.()
+    return { result: 'ok' } as never
+  })
+  on('command.run', { command: 'model' }, () => {
+    w.terminal.models += 1
+    return {}
+  })
   on('classic.UserPromptSubmit', () => ({}))
   // The engine beneath prompt.submit: the prompt enters as it arrived, unless the test drops it.
   on('prompt.submit', ($, e) => (o.dropsPrompts ? { drop: 'held by a guard' } : { text: e.text }) as never)
@@ -2587,4 +2668,369 @@ test('a connection that comes back by itself after the tries ran out is connecte
   await looks(w)
   expect(w.connects.length).toBe(4)
   expect((w.live as LiveRecord).bridgeSessionId).toBe('named-4')
+})
+
+type InTurn = {
+  tool: { call: (e: never) => Promise<unknown>; run: (e: never) => Promise<unknown> }
+  prompt: { edit: (e: never) => Promise<unknown>; change: (e: never) => Promise<unknown>; submit: (e: never) => Promise<{ drop?: string }> }
+  command: { run: (e: never) => Promise<{ text?: string }> }
+}
+const SECOND = 1_000
+const RECONNECT = '/remote-control'
+const edits = ($: T, w: World, inputText: string, more: Record<string, unknown> = {}) => {
+  const { text, cursor } = w.terminal.box
+  return ($ as unknown as InTurn).prompt.edit({ origin: TYPED, text, cursor, start: cursor, end: cursor, inputText, ...more } as never)
+}
+const changes = ($: T, kind: string, text = '') => ($ as unknown as InTurn).prompt.change({ text, cursor: text.length, origin: { kind } } as never)
+const runs = ($: T, command: string, args = '') => ($ as unknown as InTurn).command.run({ command, args, origin: TYPED } as never)
+const takesTyping = ($: T, w: World) => {
+  w.terminal.onType = async how => {
+    const kept = w.terminal.box
+    if (how === 'draft') {
+      w.terminal.box = { text: '', cursor: 0 }
+      await changes($, 'clear')
+    }
+    await edits($, w, RECONNECT)
+    await runs($, 'remote-control')
+    if (how === 'draft') {
+      w.terminal.box = kept
+      await changes($, 'engine', kept.text)
+    }
+  }
+}
+const isBusy = async ($: T, on: On, terminal: Partial<Terminal> = {}, more: Opts = {}) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal, ...more })
+  takesTyping($, w)
+  await named($, w)
+  await looks(w)
+  await turnStarts($)
+  switchesAway(w)
+  return w
+}
+
+test('a switch during a turn connects the session at once, by typing /remote-control with no name (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await looks(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+  expect(w.connects).toEqual([''])
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  await w.clock.advance(20 * MIN)
+  expect(w.terminal.typed.length).toBe(1)
+  expect(args(w)).toEqual(['First name'])
+  await turnEnds($)
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'First  name'])
+  expect(w.connects.length).toBe(1)
+  expect(w.logs).toEqual([])
+})
+
+test('a half typed message is set aside first and is back afterwards (#6015)', withKit, async ($, on) => {
+  const draft = { text: 'one\ntwo [Image #1] three', cursor: 5 }
+  const w = await isBusy($, on, { box: draft })
+  await looks(w)
+  expect(w.terminal.typed).toEqual(['draft'])
+  expect(w.terminal.box).toEqual(draft)
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  expect(w.logs).toEqual([])
+})
+
+test('an idle session is connected as before, and nothing is typed (#6015)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal: {} })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  await looks(w)
+  expect(w.connects).toEqual(['First name'])
+  expect(w.terminal.finds).toBe(0)
+  expect(w.terminal.typed).toEqual([])
+})
+
+for (const [what, terminal, why] of [
+  ['another terminal app', { app: 'vscode' }, 'it is not in a Terminal window'],
+  ['no screen of its own', { process: '41 ??  S\n' }, 'its process has no Terminal screen'],
+  ['a screen no tab shows', { found: 'unread\n' }, 'no Terminal tab shows this session (1 windows could not be read)'],
+  ['a screen two tabs show', { found: 'tab 300 1\ntab 301 1\n' }, "2 Terminal tabs show this session's screen"],
+  ['another process on its screen', { process: '7 ttys004  S+\n' }, 'the process on that screen is not this session'],
+  ['its process suspended', { process: '41 ttys004  T\n' }, 'its process is not in front on its screen'],
+  ['vim keys', { editor: 'vim' }, 'its prompt box takes vim keys'],
+  ['osascript missing', { fails: { find: 'missing' } }, 'no such file'],
+  ['Terminal refusing the script', { fails: { find: 'refused' } }, 'Not authorized'],
+  ['a script that hangs', { fails: { find: 'hangs' } }, 'timed out'],
+] as [string, Partial<Terminal>, string][]) {
+  test(`a session with ${what} waits for its turn to end, and the reason is recorded (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on, terminal)
+    await w.clock.advance(60 * MIN)
+    await w.clock.settle()
+    expect(w.terminal.typed).toEqual([])
+    expect(w.terminal.finds <= 3).toBe(true)
+    expect(w.debug.filter(l => l.includes('It tries again while the turn runs')).length).toBe(2)
+    expect(w.debug.filter(l => l.includes('waits for its turn to end')).length).toBe(1)
+    expect(w.debug.join('\n')).toContain(why)
+    await turnEnds($)
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+    expect(w.logs).toEqual([])
+  })
+}
+
+for (const at of ['process', 'find', 'box', 'again'] as Step[]) {
+  test(`a question that opens at the ${at} step stops the typing, and the next look tries again (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    w.terminal.atStep[at] = () => {
+      w.terminal.hasDialog = true
+      w.live = { ...(w.live as LiveRecord), status: 'waiting' }
+    }
+    await w.clock.advance(10 * MIN)
+    await w.clock.settle()
+    expect(w.terminal.typed).toEqual([])
+    w.terminal.atStep = {}
+    w.terminal.hasDialog = false
+    w.live = { ...(w.live as LiveRecord), status: 'busy' }
+    await untilTyped(w)
+    expect(w.terminal.typed).toEqual(['empty'])
+    expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  })
+}
+
+const holds = ($: T, w: World, tool: string, id: string, isAllowed: Promise<void>, done: Promise<void>) => {
+  w.terminal.onCheck = () => isAllowed
+  w.terminal.onTool = () => done
+  return ($ as unknown as InTurn).tool.call({ tool, tool_use_id: id } as never)
+}
+const untilTyped = async (w: World) => {
+  for (let s = 0; s < 60 && !w.terminal.typed.length; s++) {
+    await w.clock.advance(SECOND)
+    await w.clock.settle()
+  }
+}
+const gate = () => {
+  let open = () => {}
+  const wait = new Promise<void>(done => (open = done))
+  return { wait, open }
+}
+
+test('nothing is typed while a call may still ask Dan, and it is once the call runs (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const isAllowed = gate()
+  const isDone = gate()
+  const call = holds($, w, 'Bash', 'u1', isAllowed.wait, isDone.wait)
+  await looks(w)
+  expect(w.terminal.typed).toEqual([])
+  isAllowed.open()
+  await oneLook(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+  isDone.open()
+  await call
+})
+
+test('nothing is typed while a question is being asked, even before it is drawn (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const isDone = gate()
+  const call = holds($, w, 'AskUserQuestion', 'u1', Promise.resolve(), isDone.wait)
+  await looks(w)
+  expect(w.terminal.typed).toEqual([])
+  isDone.open()
+  await call
+  await oneLook(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+})
+
+test('a question asked while it types waits until the command has run (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const order: string[] = []
+  w.terminal.onTool = async () => void order.push('question')
+  let question: Promise<unknown> | undefined
+  w.terminal.onType = async () => {
+    question = ($ as unknown as InTurn).tool.call({ tool: 'AskUserQuestion', tool_use_id: 'u9' } as never)
+    await w.clock.settle()
+    order.push('command')
+    await runs($, 'remote-control')
+  }
+  await untilTyped(w)
+  await question
+  expect(order).toEqual(['command', 'question'])
+})
+
+test('a command that never runs holds a question for a few seconds at most, and is tried again a minute later (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  let isAsked = false
+  w.terminal.onType = async () => {
+    void ($ as unknown as InTurn).tool.call({ tool: 'AskUserQuestion', tool_use_id: 'u9' } as never).then(() => (isAsked = true))
+  }
+  await untilTyped(w)
+  expect(w.terminal.typed.length).toBe(1)
+  expect(isAsked).toBe(false)
+  await w.clock.advance(7 * SECOND)
+  await w.clock.settle()
+  expect(isAsked).toBe(true)
+  await w.clock.advance(20 * SECOND)
+  expect(w.terminal.typed.length).toBe(1)
+  await w.clock.advance(60 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed.length).toBe(3)
+  await turnEnds($)
+  await looks(w)
+  expect(w.connects).toEqual(['First name'])
+  expect(w.logs).toEqual([])
+})
+
+for (const how of ['missing', 'refused', 'hangs'] as const) {
+  test(`typing that ends as ${how} leaves the session to be connected when its turn ends (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on, { fails: { type: how } })
+    await w.clock.advance(60 * MIN)
+    await w.clock.settle()
+    expect(w.terminal.typed.length).toBe(3)
+    await turnEnds($)
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+  })
+}
+
+test('nothing is typed while a connected tool runs, since it can open a question of its own (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const isDone = gate()
+  const call = holds($, w, 'mcp__lab__ping', 'u1', Promise.resolve(), isDone.wait)
+  await looks(w)
+  expect(w.terminal.typed).toEqual([])
+  isDone.open()
+  await call
+  await oneLook(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+})
+
+test('a message Dan sent does not count as one set aside, whichever is heard first (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await changes($, 'clear')
+  await send($, 'carry on')
+  await w.clock.advance(11 * SECOND)
+  await send($, 'and this')
+  await changes($, 'clear')
+  w.terminal.box = { text: 'half typed', cursor: 10 }
+  await looks(w)
+  expect(w.terminal.typed).toEqual(['draft'])
+})
+
+test('a message set aside earlier is never replaced by a half typed one (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await changes($, 'clear')
+  await w.clock.advance(11 * SECOND)
+  w.terminal.box = { text: 'a second message', cursor: 16 }
+  await looks(w)
+  expect(w.terminal.typed).toEqual([])
+  w.terminal.box = { text: '', cursor: 0 }
+  await oneLook(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+})
+
+test('words typed in the same instant are not sent, and are put back as they were (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  let sent: { drop?: string } | undefined
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: 'half typed', cursor: 4 }
+    await edits($, w, RECONNECT)
+    const damaged = `half${RECONNECT} typed`
+    w.terminal.box = { text: '', cursor: 0 }
+    sent = await ($ as unknown as InTurn).prompt.submit({ text: damaged, origin: TYPED, wait: false } as never)
+    w.terminal.box = { text: damaged, cursor: damaged.length }
+  }
+  await looks(w)
+  await w.clock.advance(2 * SECOND)
+  await w.clock.settle()
+  expect(sent?.drop).toContain('not sent')
+  expect(w.terminal.box).toEqual({ text: 'half typed', cursor: 4 })
+  takesTyping($, w)
+  await w.clock.advance(2 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual(['empty', 'draft'])
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+})
+
+test('a slash command typed in the same instant does not run, and is put back (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: '/model haiku', cursor: 12 }
+    await edits($, w, RECONNECT)
+    w.terminal.box = { text: '', cursor: 0 }
+    await runs($, 'model', `haiku${RECONNECT}`)
+  }
+  await looks(w)
+  await w.clock.advance(2 * SECOND)
+  await w.clock.settle()
+  expect(w.terminal.models).toBe(0)
+  expect(w.terminal.box.text).toBe('/model haiku')
+})
+
+test("a message that names the command is Dan's own at any other time (#6015)", withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await looks(w)
+  const r = await ($ as unknown as InTurn).prompt.submit({ text: 'what does /remote-control do', origin: TYPED, wait: false } as never)
+  expect(r.drop).toBe(undefined)
+})
+
+test('a half typed message that does not come back is said, with how to get it (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { box: { text: 'half typed', cursor: 10 } })
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    await runs($, 'remote-control')
+  }
+  await looks(w)
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('Ctrl+S')
+})
+
+test('a turn that ends before the typing leaves the session to the usual way (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  let ended: Promise<unknown> | undefined
+  w.terminal.atStep.find = () => (ended ??= turnEnds($))
+  await looks(w)
+  expect(w.terminal.typed).toEqual([])
+  await oneLook(w)
+  expect(w.connects).toEqual(['First name'])
+})
+
+test('a turn that ends while it types still connects the session, once (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const types = w.terminal.onType
+  w.terminal.onType = async how => {
+    await turnEnds($)
+    await types(how)
+  }
+  await w.clock.advance(10 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual(['empty'])
+  expect(w.connects).toEqual([''])
+})
+
+test('a session disconnected by hand while its tab is looked for is not connected (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  let said: Promise<unknown> | undefined
+  w.terminal.atStep.find = () => void (said ??= says($, DISCONNECTED))
+  await looks(w)
+  await said
+  await w.clock.advance(20 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual([])
+  expect(w.connects).toEqual([])
+})
+
+test('a session that connects itself while its tab is looked for is not typed into, since that would open a menu (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  w.terminal.atStep.find = () => opens(w, 'e2')
+  await looks(w)
+  expect(w.terminal.typed).toEqual([])
+})
+
+test('a typed connection that never opens an entry is tried again a minute later (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, {}, { connect: ['silent', 'opens'] })
+  await looks(w)
+  expect(w.terminal.typed.length).toBe(1)
+  await oneLook(w)
+  expect(w.terminal.typed.length).toBe(1)
+  await w.clock.advance(2 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed.length).toBe(2)
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-2')
 })

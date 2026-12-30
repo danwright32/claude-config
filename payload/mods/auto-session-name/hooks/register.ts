@@ -1,10 +1,13 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { errorText } from './mod-kit/skew.ts'
+import { watchesOnly } from './mod-kit/hold.ts'
 import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
 import { accountKey, automaticTitle, gapAfter, isDisconnectByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, lostSoon, mayTry, openedAfter, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
+import { callChecked, callEnds, callStarts, findTab, isTyping, noteBox, noteEdit, stopsCommand, stopsMessage, typeInTab, type Typed } from './midturn.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
+import { isLeft } from './typing.ts'
 
 const MOD = 'auto-session-name'
 const WAIT_MS = 10 * 60_000
@@ -370,6 +373,52 @@ const noteOpened = async ($: EngineInterface) => {
 }
 const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, opened: Infinity, failed: Infinity }
 
+const noteTyped = async ($: EngineInterface, tried: Try, typed: Typed) => {
+  const at = await $.clock.now()
+  const why = typed.outcome === 'connected' ? undefined : typed.why
+  await update($, cur => {
+    if (cur?.typed?.account !== tried.account || cur.typed.at !== tried.at || cur.typed.outcome === 'opened') return undefined
+    if (typed.outcome !== 'not typed') return { ...cur, typed: { ...cur.typed, outcome: typed.outcome, at, why } }
+    return { ...cur, typed: triesOf(tried) > 1 ? { ...cur.typed, outcome: 'failed', count: triesOf(tried) - 1, at: 0, why } : null }
+  })
+  if (typed.outcome !== 'failed') return
+  const next = isLastTry(tried) ? 'This session now waits for its turn to end' : 'It tries again while the turn runs'
+  debug($, `could not connect to the Claude app during a turn (try ${triesOf(tried)}: ${why}). ${next}`)
+}
+
+let lastNotTyped = ''
+const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, account: string) => {
+  const now = await $.clock.now()
+  const { rec: cur } = await read($)
+  const tried = cur?.typed?.outcome === 'opened' ? lostSoon({ ...cur.typed, count: triesOf(cur.typed) }, account, now) : cur?.typed
+  if (!mayTry(tried, now)) return
+  const mine: Try = { account, outcome: 'asked', at: now, count: triesOf(tried) + 1 }
+  const isSame = (r: Rec | null) => r?.seen?.entry === rec.seen.entry && !r.offByHandAt
+  let isMine = false
+  await update($, r => {
+    isMine = isSame(r) && r?.typed?.at === cur?.typed?.at && r?.typed?.outcome === cur?.typed?.outcome
+    return r && isMine ? { ...r, typed: mine } : undefined
+  })
+  if (!isMine) return
+  let typed: Typed
+  try {
+    const tab = await findTab($)
+    typed = isLeft(tab)
+      ? { outcome: 'failed', why: tab.left }
+      : await typeInTab($, tab, async () => {
+          const live = await readLive($)
+          if (!isSame((await read($)).rec) || !live || live.entry) return 'this session no longer needs it'
+          if (live.isWaiting) return 'a dialog is open'
+          return (await isTurnRunning($)) ? '' : 'the turn has ended'
+        })
+  } catch (err) {
+    typed = { outcome: 'failed', why: errText(err) }
+  }
+  if (typed.outcome === 'not typed' && typed.why !== lastNotTyped) debug($, `did not type /remote-control: ${typed.why}. The next look tries again`)
+  lastNotTyped = typed.outcome === 'not typed' ? typed.why : ''
+  await noteTyped($, mine, typed)
+}
+
 const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live) => {
   const account = accountKey(await $.modkit.account())
   if (!account) return
@@ -380,7 +429,7 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   const held = await update($, cur => {
     isGivenUp = false
     if (cur?.seen?.entry !== rec.seen.entry) return undefined
-    if (account !== before.account) return { ...cur, gap, byName: null, opened: null }
+    if (account !== before.account) return { ...cur, gap, byName: null, opened: null, typed: null }
     if (cur.byName && cur.byName.outcome !== 'opened') return { ...cur, gap }
     const lost = lostSoon(cur.opened, account, now)
     isGivenUp = !!lost && isLastTry(lost)
@@ -390,7 +439,11 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   if (tried && isGivenUp) notConnected($, `the connection was lost soon after the last of ${triesOf(tried)} tries`)
   if (tried && now - tried.at >= waitFor[tried.outcome]) return noteResult($, tried, 'failed', 'no connection opened')
   const name = plainName(rec, live)
-  if (!name || !isSettled(gap, now) || !mayTry(tried, now) || live.isWaiting || (await isTurnRunning($))) return
+  const typed = held?.typed
+  const isTypedOnItsWay = typed?.outcome === 'asked' || typed?.outcome === 'connected'
+  if (typed && isTypedOnItsWay && now - typed.at >= waitFor[typed.outcome]) return noteTyped($, typed, { outcome: 'failed', why: 'no connection opened' })
+  if (!name || !isSettled(gap, now) || !mayTry(tried, now) || live.isWaiting || isTypedOnItsWay) return
+  if (await isTurnRunning($)) return connectMidTurn($, rec, account)
   const mine: Try = { account, outcome: 'asked', at: now, count: triesOf(tried) + 1 }
   let isMine = false
   await update($, cur => {
@@ -409,9 +462,12 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
 
 const noteConnected = async ($: EngineInterface, entry: string) => {
   const now = await $.clock.now()
-  await update($, cur => {
+  await update($, was => {
+    const isNewlyOpen = !!was?.typed && was.typed.outcome !== 'opened'
+    const cur: Rec | null = was?.typed && isNewlyOpen ? { ...was, typed: { ...was.typed, outcome: 'opened', at: now } } : was
     if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
-    return cur?.gap ? { ...cur, gap: null } : undefined
+    if (cur?.gap) return { ...cur, gap: null }
+    return cur && isNewlyOpen ? cur : undefined
   })
 }
 
@@ -590,8 +646,12 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    const isDans = await dansWords($, e.origin)
+    const stopped = isDans && isTyping() ? stopsMessage($, e.text) : null
+    if (stopped) return { drop: stopped }
+    if (isDans) await noteBox($, { kind: 'sent' })
     const result = await next(e)
-    if (result.drop !== undefined || !(await dansWords($, e.origin))) return result
+    if (result.drop !== undefined || !isDans) return result
     const hasImages = (e.attachments ?? []).some(a => a.type === 'image')
     try {
       await update($, cur => {
@@ -607,9 +667,13 @@ export const register: Register = on => {
   })
 
   on('command.run', async ($, e, next) => {
+    const isDans = await dansWords($, e.origin)
+    const stopped = isDans && isTyping() ? stopsCommand($, e.command, e.args) : null
+    if (stopped) return { text: stopped }
+    if (isDans) await noteBox($, { kind: 'sent' })
     const result = await next(e)
     const args = e.args.trim()
-    if (!args || e.command === 'rename' || !(await dansWords($, e.origin))) return result
+    if (!args || e.command === 'rename' || !isDans) return result
     try {
       await update($, cur => {
         if (!cur) return undefined
@@ -656,12 +720,39 @@ export const register: Register = on => {
     if (!isDisconnectByHand(e)) return result
     try {
       const now = await $.clock.now()
-      await update($, cur => (cur ? { ...cur, offByHandAt: now, gap: null, byName: null, opened: null } : undefined))
+      await update($, cur => (cur ? { ...cur, offByHandAt: now, gap: null, byName: null, opened: null, typed: null } : undefined))
     } catch (err) {
       $.ui.log(`${WHO} couldn't note that you disconnected this session from the Claude app (${errText(err)}), so it may connect it again.`)
     }
     return result
   })
+
+  on('prompt.edit', async ($, e, next) => {
+    noteEdit(e)
+    return next(e)
+  })
+
+  on('prompt.change', async ($, e, next) => {
+    const result = await next(e)
+    if (e.origin.kind === 'clear') await noteBox($, { kind: 'cleared', text: e.text })
+    if (e.origin.kind === 'engine') await noteBox($, { kind: 'restored', text: e.text })
+    return result
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const key = await callStarts(e.tool_use_id, e.tool)
+    try {
+      return await next(e)
+    } finally {
+      callEnds(key)
+    }
+  }).catch(watchesOnly)
+
+  on('tool.check', async ($, e, next) => {
+    const verdict = await next(e)
+    callChecked(e.tool_use_id, await $.clock.now())
+    return verdict
+  }).catch(watchesOnly)
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) return next(e)

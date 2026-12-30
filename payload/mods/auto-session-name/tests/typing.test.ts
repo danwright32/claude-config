@@ -1,0 +1,73 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { asideAfter, COMMAND, FIND_SCRIPT, isDamaged, isLeft, NOTHING_ASIDE, processOf, tabOf, TYPE_SCRIPT, withoutCommand, wordsAround, type Edit } from '../hooks/typing.ts'
+
+const TTY = '/dev/ttys004'
+const edit = (e: Partial<Edit>): Edit => ({ text: '', cursor: 0, start: 0, end: 0, inputText: COMMAND, ...e })
+
+test('the only words the script can type are /remote-control, with no name (#6015)', () => {
+  const typed = [...TYPE_SCRIPT.matchAll(/do script (.*) in t$/gm)].map(m => m[1])
+  expect(typed).toEqual([`(character id 19) & "/remote-control"`, `(character id 127) & "/remote-control"`])
+  expect(FIND_SCRIPT).not.toContain('do script')
+  for (const script of [FIND_SCRIPT, TYPE_SCRIPT]) {
+    expect(script).not.toContain('activate')
+    expect(script).not.toContain('frontmost')
+  }
+})
+
+test('neither script starts Terminal when it is not open (#6015)', () => {
+  for (const script of [FIND_SCRIPT, TYPE_SCRIPT]) expect(script.split('\n')[1]).toContain('if application "Terminal" is not running then return "closed"')
+})
+
+test("the session's screen is read from its own process (#6015)", () => {
+  expect(processOf('26453 ttys005  Rs+ \n')).toEqual({ pid: '26453', tty: '/dev/ttys005', isInFront: true })
+  expect(processOf('26453 ttys005  T\n')).toEqual({ pid: '26453', tty: '/dev/ttys005', isInFront: false })
+  expect(processOf('26453 ??  S+\n')?.tty).toBe('')
+  expect(processOf('')).toBe(null)
+})
+
+test('one tab with the session is used, and none, two or a closed Terminal are not (#6015)', () => {
+  expect(tabOf('tab 300 1\nunread\n', TTY)).toEqual({ tty: TTY, window: '300', index: '1' })
+  for (const [found, why] of [
+    ['', 'no Terminal tab shows this session'],
+    ['unread\nunread\n', 'no Terminal tab shows this session (2 windows could not be read)'],
+    ['tab 300 1\ntab 301 2\n', "2 Terminal tabs show this session's screen"],
+    ['closed', 'Terminal is not open'],
+  ] as const) {
+    const r = tabOf(found, TTY)
+    expect(isLeft(r) && r.left).toBe(why)
+  }
+})
+
+test('text is damaged when the command is joined to other words (#6015)', () => {
+  expect(isDamaged('half typed/remote-control')).toBe(true)
+  expect(isDamaged('half/remote-control typed')).toBe(true)
+  expect(isDamaged('/remote-control')).toBe(false)
+  expect(isDamaged('half typed')).toBe(false)
+})
+
+test("a person's words come back exactly, wherever the cursor was (#6015)", () => {
+  expect(withoutCommand('half typed/remote-control', edit({ text: 'half typed', cursor: 10, start: 10, end: 10 }))).toEqual({ text: 'half typed', cursor: 10 })
+  expect(withoutCommand('one\ntwo/remote-control', null)).toEqual({ text: 'one\ntwo', cursor: 7 })
+  expect(withoutCommand('half/remote-control typed', edit({ text: 'half typed', cursor: 4, start: 4, end: 4 }))).toEqual({ text: 'half typed', cursor: 4 })
+  expect(withoutCommand('pic [Image #1] /remote-control', edit({ text: 'pic [Image #1]', cursor: 14, start: 14, end: 14, inputText: ' /remote-control' }))).toEqual({ text: 'pic [Image #1]', cursor: 14 })
+  expect(withoutCommand('half typed/remote-control and more', edit({ text: 'half typed', cursor: 10, start: 10, end: 10 })).text).toBe('half typed and more')
+})
+
+test('a letter typed in the same instant is kept, before the command, after it or under the backspace (#6015)', () => {
+  expect(wordsAround(edit({ inputText: 'x/remote-control' })).text).toBe('x')
+  expect(wordsAround(edit({ inputText: '/remote-controly' })).text).toBe('y')
+  expect(wordsAround(edit({ text: 'x', cursor: 1, start: 0, end: 1 })).text).toBe('x')
+  expect(wordsAround(edit({})).text).toBe('')
+})
+
+test('an emptied box counts as a message set aside until something is sent or comes back (#6015)', () => {
+  const held = asideAfter(NOTHING_ASIDE, { kind: 'cleared', text: '', at: 100_000 })
+  expect(held.isHeld).toBe(true)
+  expect(asideAfter(held, { kind: 'sent', at: 100_300 }).isHeld).toBe(false)
+  expect(asideAfter(held, { kind: 'sent', at: 160_000 }).isHeld).toBe(true)
+  expect(asideAfter(held, { kind: 'restored', text: 'back', at: 160_000 }).isHeld).toBe(false)
+  expect(asideAfter(held, { kind: 'cleared', text: 'typed ahead', at: 160_000 })).toEqual(held)
+  const sent = asideAfter(NOTHING_ASIDE, { kind: 'sent', at: 100_000 })
+  expect(asideAfter(sent, { kind: 'cleared', text: '', at: 100_050 }).isHeld).toBe(false)
+})
