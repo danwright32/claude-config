@@ -3864,9 +3864,24 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   does not read. The reader found 2,099 pickers shown to Dan and 275 refused by a guard in the
   same turns, which is the count's own check that the field it reads (`toolDenialKind` on the
   picker's result) is still there.
-  Not built, and why: a pin where no picker was refused (the issue asks for the pin only there, so
-  a turn held once that ends on its question again, with no picker tried, ends unpinned); a new
-  look for the pinned row (a design is Dan's); a question in the middle of a reply.
+  What is pinned, and what takes it off (changed in review, 2026-12-30, from Dan's words above).
+  As first built the question was pinned only where a guard had refused a picker in the turn, so a
+  held turn that ended on its question again with no picker tried ended unpinned, the one case he
+  would miss. Now a held turn that ends on a question to him again has it pinned, picker or no
+  picker, and the hold says so; a session held wrongly is told to end without the question, since
+  ending on it again pins it. A held turn that ends on no question pins nothing, unless a guard
+  refused a picker after the hold, when the question it was held for is pinned.
+  As first built any picker the main conversation got back took every pinned question off, so
+  answering an unrelated picker removed one still waiting. Now a picker takes off only the pinned
+  question it asks, and only when he answered it: the picker's question must hold at least half
+  of the pinned question's words of four letters or more, and at least two (`isAbout`, with a
+  short list of words said of anything left out). The match errs toward leaving the pin up, since
+  his next message takes it off anyway; taking a waiting question off is the costly mistake. A
+  picker he closed, one he gave no answer to and one that closed while he was away take nothing
+  off (the result's `isError`, its `answers` and its `afkTimeoutMs`, as the area check reads them).
+  Not built, and why: a new look for the pinned row (a design is Dan's); a question in the middle
+  of a reply; taking an earlier pinned question off when the same turn ends on a reworded one (two
+  rows can then stand until his next message, since dropping one that may still wait is worse).
 
 ### The band, shared by every mod
 

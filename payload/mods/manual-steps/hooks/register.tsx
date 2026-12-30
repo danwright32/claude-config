@@ -8,7 +8,7 @@ import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
 import { ASK_TOOL, PROSE_MARK, REFUSED_MARK, TURN_TIMEOUT_MS, refusalAsk, turnOf, turnRead, unreadStep, type TurnAt, type TurnPrinted } from './turn.ts'
-import { clipped, questionAtStop, questionHold } from './question.ts'
+import { answeredIn, clipped, isAbout, questionAtStop, questionHold } from './question.ts'
 import { saysNoneNow, saysNothingFromRefusal, waitingPhrase } from './waiting.ts'
 import { apartFromTyped, onCard, typedCommands } from './typed.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
@@ -951,13 +951,19 @@ const pinQuestion = async ($: EngineInterface, question: string): Promise<void> 
   if (why) $.ui.log(`Manual steps could not show Dan the question this turn ended on, so it is only in the reply: ${why}`)
 }
 
-const holdsQuestion = (card: StepsCard | null): boolean => card !== null && card.steps.some(s => s.isQuestion === true && !s.finished)
+type Asks = (question: string) => boolean
 
-const dropQuestions = async ($: EngineInterface): Promise<void> => {
-  if (!holdsQuestion((await $.state.get(cardRef)).value ?? null)) return
+const anyQuestion: Asks = () => true
+
+const isAskedBy = (step: StepsStep, asks: Asks): boolean => step.isQuestion === true && !step.finished && asks(step.title)
+
+const holdsQuestion = (card: StepsCard | null, asks: Asks = anyQuestion): boolean => card !== null && card.steps.some(s => isAskedBy(s, asks))
+
+const dropQuestions = async ($: EngineInterface, asks: Asks = anyQuestion): Promise<void> => {
+  if (!holdsQuestion((await $.state.get(cardRef)).value ?? null, asks)) return
   const isDropped = await change($, card => {
-    if (!card || !holdsQuestion(card)) return { card, out: false }
-    const next = { ...card, steps: card.steps.filter(s => !(s.isQuestion === true && !s.finished)) }
+    if (!card || !holdsQuestion(card, asks)) return { card, out: false }
+    const next = { ...card, steps: card.steps.filter(s => !isAskedBy(s, asks)) }
     return { card: nextStep(next) === undefined ? null : next, out: true }
   })
   if (isDropped) await refresh($)
@@ -1279,7 +1285,9 @@ export const register: Register = on => {
 
   on('tool.call', { tool: ASK_TOOL }, async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId === undefined && r.deny === undefined && interactive) await dropQuestions($)
+    if (e.agentId !== undefined || r.deny !== undefined || r.isError === true || !interactive) return r
+    const answered = answeredIn(r.result)
+    if (answered.length) await dropQuestions($, pinned => answered.some(asked => isAbout(pinned, asked)))
     return r
   }).catch(watchesOnly)
 
@@ -1372,7 +1380,7 @@ export const register: Register = on => {
       else if (p.action === 'copy-link') await pressCopy($, i, 'url', e.surface)
       else await pressDone($, i)
     }
-    return { value: { isAnswered: true } }
+    return { value: { asks: true } }
   })
 
   on('command.run', { command: 'steps' }, async $ => {

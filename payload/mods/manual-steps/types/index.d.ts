@@ -46,7 +46,7 @@ export type StepsStep = {
   isSessionOnly?: boolean
   /** Drawn with no Done (#3770): the step is done by an act that ends the session, so a press could only start a turn. */
   isNoDone?: boolean
-  /** A question a turn ended on after its picker was refused (#6073): taken off the card when Dan answers in the session. */
+  /** A question to Dan that a held turn ended on again (#6073): taken off the card when he sends a message or answers a picker that asks it. */
   isQuestion?: boolean
   /**
    * The session that pinned it, by its id (#3770): set when the steps tool pins the step or another

@@ -3230,9 +3230,17 @@ const sleeper: { name: string; register: Register } = {
 }
 const withSleeper = { plugins: [modKit, sleeper] }
 const pickers = (on: On) =>
-  on('tool.call', { tool: 'AskUserQuestion' }, ($, e) =>
-    (JSON.stringify(e).includes('NO-TRUE-REASON') ? { deny: 'The picker gives no reason that is true of it.' } : { result: 'Dan chose the first.', text: 'Dan chose the first.' }) as never,
-  )
+  on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => {
+    const sent = e as unknown as { questions?: { question: string }[]; picks?: string; ends?: string }
+    if (JSON.stringify(e).includes('NO-TRUE-REASON')) return { deny: 'The picker gives no reason that is true of it.' } as never
+    if (sent.ends === 'closed') return { result: { questions: sent.questions ?? [], answers: Object.fromEntries((sent.questions ?? []).map(q => [q.question, 'Yes'])) }, isError: true, text: 'Dan closed the picker without answering.' } as never
+    const questions = sent.questions ?? []
+    const answers = sent.ends === 'away' ? {} : Object.fromEntries(questions.map(q => [q.question, sent.picks ?? 'Yes']))
+    return { result: sent.ends === 'away' ? { questions, answers, afkTimeoutMs: 60000 } : { questions, answers }, text: 'The picker came back.' } as never
+  })
+const ABOUT_THE_FILES = 'List the files in reports-inbox once with the Harbor uploads connection?\n\nNeeds you: it reads a folder nothing has read before'
+const ABOUT_SOMETHING_ELSE = 'Which issue should be worked next?\n\nNeeds you: which issue is worked next'
+const asks = ($: Engine, question: string, over: object = {}) => call($, 'AskUserQuestion', { questions: [{ question }], ...over })
 const typed = ($: Engine, kind: string, text = 'Yes, go ahead.') => ($ as unknown as { prompt: { submit: (e: object) => Promise<unknown> } }).prompt.submit({ text, origin: { kind } })
 const afterRefusal = (reply = REFUSED_PICKER_REPLY) => [prompt(), pickerCall('a1'), pickerRefused('a1'), wrote(reply)].join('\n')
 const pinnedQuestion = async ($: Engine, w: { turn: unknown }, reply = REFUSED_PICKER_REPLY) => {
@@ -3241,15 +3249,27 @@ const pinnedQuestion = async ($: Engine, w: { turn: unknown }, reply = REFUSED_P
   return turnStop($, reply)
 }
 
-test('a turn that ends on a question to Dan with no picker tried is held once, told its two ways on, and pins nothing (#6073)', withKit, async ($, on) => {
+test('a turn that ends on a question to Dan with no picker tried is held once and told its two ways on, and ending on it again pins it (#6073)', withKit, async ($, on) => {
   const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
   await start($)
   const first = await turnStop($, NO_PICKER_REPLY)
   expect(first.block).toMatch(QUESTION_HOLD)
   expect(first.block).toContain('"Decided for you"')
   expect(first.block).toContain('picker with a reason that is true')
+  expect(first.block).toContain('end the turn without it')
+  expect(await band($)).toBeUndefined()
   w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), wrote(NO_PICKER_REPLY)].join('\n')
   expect((await turnStop($, NO_PICKER_REPLY, true)).block).toBeUndefined()
+  expect((await bandText($))[1]).toMatch(/^1\. Do you want me to file and build both fixes in the tools repository: .*\?  \[done-1\]$/)
+})
+
+test('a held turn that ends on no question, with no picker refused after the hold, pins nothing (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  const decided = '**Decided for you**\n\nI filed and built both fixes. Close the two pull requests to undo it.'
+  w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), wrote(decided)].join('\n')
+  expect((await turnStop($, decided, true)).block).toBeUndefined()
   expect(await band($)).toBeUndefined()
 })
 
@@ -3316,17 +3336,59 @@ test('a pinned question leaves the other steps of the card where they were when 
   expect(text[1]).toBe('1. Turn on the WAF rule  [done-1]')
 })
 
-test('a pinned question goes when Dan answers a picker, and stays through a refused picker and a subagent picker (#6073)', withKit, async ($, on) => {
+test('a pinned question goes when Dan answers a picker that asks it (#6073)', withKit, async ($, on) => {
   const { w } = world(on, { turn: afterRefusal() })
   pickers(on)
   await start($)
   await pinnedQuestion($, w)
-  expect(await call($, 'AskUserQuestion', { reason: 'NO-TRUE-REASON' })).toMatch(/^refused: /)
-  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
-  await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 't9', agentId: 'agent-1' } as never)
-  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
-  await call($, 'AskUserQuestion', {})
+  await asks($, ABOUT_THE_FILES)
   expect(await band($)).toBeUndefined()
+})
+
+test('a pinned question stays through a picker about something else that Dan answers (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  await asks($, ABOUT_SOMETHING_ELSE)
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+})
+
+test('a pinned question stays through a picker that asks it and that Dan closed, gave no answer to, or was away for (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  await asks($, ABOUT_THE_FILES, { ends: 'closed' })
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+  await asks($, ABOUT_THE_FILES, { picks: '  ' })
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+  await asks($, ABOUT_THE_FILES, { ends: 'away' })
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+})
+
+test('a pinned question stays through a refused picker and a subagent picker that ask it (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  expect(await asks($, ABOUT_THE_FILES, { reason: 'NO-TRUE-REASON' })).toMatch(/^refused: /)
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+  await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 't9', agentId: 'agent-1', questions: [{ question: ABOUT_THE_FILES }] } as never)
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+})
+
+test('of two pinned questions, an answered picker takes off only the one it asks (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  await pinnedQuestion($, w, NO_PICKER_REPLY)
+  expect((await bandText($)).join('\n')).toContain(REFUSED_PICKER_QUESTION)
+  await asks($, ABOUT_THE_FILES)
+  const left = (await bandText($)).join('\n')
+  expect(left).not.toContain(REFUSED_PICKER_QUESTION)
+  expect(left).toContain('Do you want me to file and build both fixes')
 })
 
 test('a question whose picker Dan answered after it was written is not held (#6073)', withKit, async ($, on) => {
@@ -3409,9 +3471,11 @@ test('a turn held for a question is not held again where its record never shows 
   expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
 })
 
-test('a turn read with no prompt in it is held for a question only outside a chain a Stop hook already started (#6073)', withKit, async ($, on) => {
+test('a turn read with no prompt in it is held for a question only outside a chain a Stop hook already started, where it is pinned (#6073)', withKit, async ($, on) => {
   world(on, { turn: wrote(NO_PICKER_REPLY) })
   await start($)
-  expect((await turnStop($, NO_PICKER_REPLY, true)).block).toBeUndefined()
   expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  expect(await band($)).toBeUndefined()
+  expect((await turnStop($, NO_PICKER_REPLY, true)).block).toBeUndefined()
+  expect((await bandText($))[1]).toContain('Do you want me to file and build both fixes')
 })

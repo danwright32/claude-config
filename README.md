@@ -21690,12 +21690,18 @@ hold begins with its own mark, `QUESTION_MARK`, which is no mark of the steps ch
 hold stands in for the other) and kept in the session's state as well, so a record that never
 shows the hold cannot hold the turn twice. The hold names the two ways on: take the
 recommendation and list it under "Decided for you" with how to reverse it, or ask in a picker
-with a reason that is true. A turn that ends again with a picker refused by a guard in it (the
-picker's result carries `toolDenialKind`, which the reader now prints) has the question pinned on
-the steps card, as the row any added step is, for this session alone; where no picker was
-refused the turn ends and nothing is pinned. The pinned question is taken off the card, never
-marked done, when Dan sends a message (`$.modkit.isDans`) or answers a picker in the main
-conversation. Nothing is held or pinned in a session with nobody at its prompt, in sleep mode
+with a reason that is true. A held turn that ends on a question to him again has that question
+pinned on the steps card, as the row any added step is, for this session alone, whether or not a
+picker was tried. So has the question the turn was held for when a guard refused a picker after
+the hold (the picker's result carries `toolDenialKind`, which the reader now prints) and the
+reply only points back at it. A held turn that ends on no question, with no picker refused after
+the hold, pins nothing, so a session held wrongly is told to end without the question. The pinned
+question is taken off the card, never marked done, when Dan sends a message (`$.modkit.isDans`),
+or when he answers a picker in the main conversation that asks it: the picker's question holds
+at least half of the pinned question's words of four letters or more, and at least two
+(`isAbout`). In doubt the pin stays up, since his next message takes it off. A picker he closed,
+gave no answer to or was away for, a refused one, a subagent's and one about something else take
+nothing off. Nothing is held or pinned in a session with nobody at its prompt, in sleep mode
 (`$.scopeModes.isAsleep`), in a turn that could not be read, or when the check itself fails,
 which the log says. `tools/question-hold-count.ts` counts, with the mod's own reader and check,
 the turns of the last days it would hold, and prints counts only.

@@ -160,9 +160,8 @@ export type QuestionEnd = { does: 'nothing' } | { does: 'hold'; question: string
 export const questionEnd = (last: string | null, asking: Asking, isLastRead: boolean): QuestionEnd => {
   const question = last === null ? null : questionAtEnd(last)
   if (!asking.isAsked) return question === null || (isLastRead && asking.isAnsweredSince) ? { does: 'nothing' } : { does: 'hold', question }
-  if (asking.isAnsweredAfterAsk) return { does: 'nothing' }
-  if (question !== null && asking.refused > 0) return { does: 'pin', question }
-  const heldFor = asking.refusedAfterAsk > 0 && asking.askedOf !== null ? questionAtEnd(asking.askedOf) : null
+  if (question !== null) return isLastRead && asking.isAnsweredSince ? { does: 'nothing' } : { does: 'pin', question }
+  const heldFor = asking.refusedAfterAsk > 0 && !asking.isAnsweredAfterAsk && asking.askedOf !== null ? questionAtEnd(asking.askedOf) : null
   return heldFor === null ? { does: 'nothing' } : { does: 'pin', question: heldFor }
 }
 
@@ -174,9 +173,32 @@ export const questionAtStop = (out: string, last: string | null, wasAsked: (prom
   return { ...end, promptId: turn.promptId }
 }
 
+const WORD = /[\p{L}\p{N}]+/gu
+const WORD_MIN = 4
+const SAID_OF_ANYTHING = new Set(['want', 'with', 'this', 'that', 'these', 'those', 'have', 'will', 'would', 'should', 'could', 'shall', 'from', 'them', 'they', 'your', 'what', 'which', 'when', 'then', 'into', 'also', 'both', 'using'])
+
+const wordsOf = (text: string): Set<string> => new Set((text.toLowerCase().match(WORD) ?? []).filter(w => w.length >= WORD_MIN && !SAID_OF_ANYTHING.has(w)))
+
+export const isAbout = (pinned: string, asked: string): boolean => {
+  const ours = wordsOf(pinned)
+  if (ours.size < 2) return false
+  const theirs = wordsOf(asked)
+  const shared = [...ours].filter(w => theirs.has(w)).length
+  return shared >= Math.max(2, Math.ceil(ours.size / 2))
+}
+
+const isGiven = (answer: unknown): boolean => (typeof answer === 'string' ? answer.trim() !== '' : Array.isArray(answer) && answer.length > 0)
+
+export const answeredIn = (result: unknown): string[] => {
+  if (typeof result !== 'object' || result === null) return []
+  const out = result as { answers?: unknown; afkTimeoutMs?: unknown }
+  if (out.afkTimeoutMs !== undefined || typeof out.answers !== 'object' || out.answers === null) return []
+  return Object.entries(out.answers).flatMap(([question, answer]) => (isGiven(answer) ? [question] : []))
+}
+
 const CLIP = 120
 
 export const clipped = (question: string, max: number): string => (question.length > max ? `${question.slice(0, max - 3).trimEnd()}...` : question)
 
 export const questionHold = (question: string): string =>
-  `${QUESTION_MARK} ("${clipped(question, CLIP)}"), where he can miss it. Take your own recommendation, do it and list it under "Decided for you" with how to reverse it, or ask it in a picker with a reason that is true. If the picker is refused, end on the question and it is pinned on his steps card. Not a question for him: end the turn again.`
+  `${QUESTION_MARK} ("${clipped(question, CLIP)}"), where he can miss it. Take your own recommendation, do it and list it under "Decided for you" with how to reverse it, or ask it in a picker with a reason that is true. A turn that ends on the question again has it pinned on his steps card. Not a question for him: end the turn without it.`
