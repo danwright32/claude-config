@@ -14,12 +14,6 @@ Dan, 2026-11-18, each from a picker recorded on #3235:
 THE NOTES RULE, as a reader can check it against a folder:
   A session folder is ~/.claude/state/session-notes/<project>/<session id>/. Anything else under the
   notes root (a folder not named like a session id, a file, a link) is never touched.
-  The session has ENDED when both hold, read from two different sources so neither can end a live
-  session alone (L345):
-    1. the session registry (~/.claude/state/sessions, the session-registry mod's) can be read and
-       does not show it open, read by lib/session_registry.py, the one reading of that rule (L261);
-    2. no file anywhere in its notes folder has been written for QUIET_DAYS (3) days (read from files
-       and links, never from a folder's own time, which this job's own removals move).
   In an ended session, BULKY LEFTOVERS are removed:
     - a folder inside a task folder (<session>/<task>/<folder>) taking 1 MB or more on disk, unless
       it is a git checkout (a .git file or folder at its top: it may hold commits or edits that exist
@@ -31,18 +25,6 @@ THE NOTES RULE, as a reader can check it against a folder:
   Everything else is a WRITTEN NOTE and stays: every other file directly in the session folder or in
   a task folder (handoff.md, evidence.md, tests.txt, pr-body.md, logs, corpora), every folder under
   1 MB, and every link, which is never followed and never removed.
-
-WHAT IT LISTS AND NEVER REMOVES, for /disk-clean to offer with a tick (Dan, 2026-11-19, each from a
-picker recorded on #3235). Each is a file in state/keep-rules written by `remove`, in the shape of
-readable-folders.tsv below, because a disk-clean script may not run python:
-  - open-leftovers.tsv ("Offer after 7 idle days"): in a session the registry shows OPEN, every
-    folder the rule above would remove from a task folder had the session ended. One definition of
-    bulky, this file's (judge_folder). A task folder that is, or holds, the working folder an open
-    session's registry record names is left out whole. Whether the task folder has been idle for 7
-    days is /disk-clean's to read, on the day it is asked.
-  - kept-checkouts.tsv ("Offer when git says safe"): in a session that has ENDED, every task folder,
-    and every folder in one, that the rule above keeps because it is a git checkout. Whether git
-    says it is safe to go is /disk-clean's to ask.
 
 THE TRANSCRIPTS RULE, under ~/.claude/projects/<project>/:
   Removed once last written more than TRANSCRIPT_DAYS (14) days ago:
@@ -64,8 +46,7 @@ Modes, so the one that removes cannot be mistaken for the one that looks (L206):
                                                writes the same list of folders readable-folders
                                                prints to state/keep-rules/readable-folders.tsv,
                                                which /disk-clean reads in place of running this
-                                               (Dan, 2026-11-19: "Daily file, no list change"),
-                                               and the two lists above beside it.
+                                               (Dan, 2026-11-19: "Daily file, no list change").
 
 Time is handed in with --now (seconds since the epoch), so a test sets the clock rather than
 waiting for it. CLAUDE_HOME names the config folder (default ~/.claude).
@@ -109,8 +90,6 @@ READABLE_HEADER = "readable-folders"
 READABLE_VERSION = 1
 # Why a git checkout is kept. kept-checkouts.tsv lists exactly what an ended session keeps for it.
 GIT_KEEP = "is a git checkout, which may hold work that exists nowhere else"
-# The two lists of what this job never removes and /disk-clean may offer with a tick (the docstring).
-# Each has the shape of the list above under a header of its own, and is the file <header>.tsv.
 OPEN_HEADER = "open-leftovers"
 CHECKOUT_HEADER = "kept-checkouts"
 LOG_ROTATE_BYTES = 5 * 1024 * 1024
@@ -229,9 +208,12 @@ def plan_notes(home, now, plan):
     # The working folders the registry's open sessions name, for plan_open. A record that may be a
     # live session's and cannot be read may name any folder, so then nothing in an open session is
     # listed, and the list says why.
-    records, damaged = registry.open_records(None)
+    records, damaged, unread = registry.open_records(None)
     if damaged:
         plan.open_unknown = "the session registry holds a record that may be an open session's and cannot be read (%s), so which folders open sessions are working in is not known" % damaged[0]
+    if unread:
+        plan.open_unknown = unread
+        notes_failed(plan, unread)
     cwds = []
     for r in records:
         for key in ("cwd", "repoRoot"):
@@ -270,7 +252,7 @@ def plan_session(sp, sess, registry, now, plan, cwds=()):
         plan.keep.append(("a folder in it cannot be read (%s), so whether it was written to lately cannot be told" % unread[0], sp, total))
         return
     if state == "open":
-        plan.keep.append(("live session: the session registry shows it open", sp, total))
+        plan.keep.append(("live session: open by the session registry or by its running process", sp, total))
         if plan.open_unknown is None:
             plan_open(sp, plan, cwds)
         return
@@ -347,12 +329,6 @@ def plan_task(tp, plan):
 
 
 def plan_open(sp, plan, cwds):
-    """A session the registry shows OPEN: nothing in it is removed, and nothing here plans a removal.
-    It records, for open-leftovers.tsv, each folder judge_folder calls bulky in each of its task
-    folders (Dan, 2026-11-19, recorded on #3235: "Offer after 7 idle days"). A task folder that is
-    itself a git checkout is left out whole, as plan_task keeps it whole, and so is one that is, or
-    holds, a working folder an open session's registry record names: that is somebody's place of
-    work however long its files have sat."""
     for task in entries(sp):
         tp = os.path.join(sp, task)
         if not is_dir(lst(tp)) or lst(os.path.join(tp, ".git")) is not None:
@@ -490,11 +466,6 @@ def report(plan, home, now):
 
 
 def folder_lines(plan, folders, undecided=None):
-    """The lines of one list for /disk-clean: `folder<TAB>bytes<TAB>path` for each of `folders`,
-    (path, bytes) pairs. When the notes rule could not decide (the registry cannot be read), or
-    `undecided` says why this one list could not be made, the one line `unmeasured<TAB>why` instead,
-    so a reader never takes an unread registry for no such folders. Returns (lines, decided). A path
-    a line cannot carry (a tab, a newline, or bytes that are not UTF-8) is left out."""
     why = list(plan.notes_failures) + ([undecided] if undecided else [])
     if why:
         return ["unmeasured\t%s" % " ".join(why).replace("\t", " ").replace("\n", " ")], False

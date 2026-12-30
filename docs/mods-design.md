@@ -2122,11 +2122,13 @@ changing it:
   `unstarted`, written only by `next` when the worktree could not be made just now) and
   the ones before it are the history the attempts count is read from (L27). An entry with no start
   time is dated by its file (L409).
-- A claim whose session has ended, has been silent five minutes (the registry's own rule) or was
-  never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
-  the claim held (L215), and a missing registry refuses the queue. A damaged registry record
-  changed in the last five minutes refuses the queue, since it may be a live session's; an older
-  one is ignored, as the registry's own prune treats it.
+- A claim is free when its session closed, or when it has been silent five minutes or was never
+  recorded and no process of its own is running (#4564), and taking it over is a new attempt. A
+  record that cannot be read, the session's or that of a running process that may be its own, keeps
+  the claim held (L215), and a missing registry refuses the queue. So does a damaged registry record
+  changed in the last five minutes, or whose session may still be running, since it may be a live
+  session's; any other is ignored, as the registry's own prune treats it. So does a running process
+  whose record cannot be read, since its session may be on one of the issues.
 - `claims` prints every claim of the night as JSON lines, the seam the report (#835) reads; parking
   at two attempts or two hours is the driver's (#844), read from the `attempts=` the claim prints.
 - Every claim and every end also writes its note for the report (#905), from `sleep-queue.sh`
