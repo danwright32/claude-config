@@ -111,6 +111,10 @@ refuse() {   # $1 = outcome  $2 = detail  $3 = judged
     echo "Note: the judge was shown this push's commit subjects with no note on how to read them" >&2
     echo "and no list of the paths changed in the range this gate judges, because $PC_NOTE_OFF." >&2
   fi
+  if [ -n "${PC_ORDER_OFF:-}" ]; then
+    echo "Note: the reviewer was shown the tests in path order, not the ones that name the code first," >&2
+    echo "because $PC_ORDER_OFF. Every rule above was applied the same way." >&2
+  fi
   pc_record "$1" "$(with_left_out "${2:-}" "${3:-}")" "${3:-}" || echo "(This refusal could not be written to the gate's record, $(pc_ledger_path).)" >&2
   exit 2
 }
@@ -629,19 +633,6 @@ comment_note() {
   printf '%s' "$COMMENT_UNREAD"
 }
 
-# ---------------------------------------------------------------------------
-# 4b. The tests this branch already pushed (claude-config#2153).
-# ---------------------------------------------------------------------------
-# A branch that pushes its failing tests first and the code after was refused, because only the
-# pushed commits were read: on 2026-11-03 a work branch's migration and code came in two pushes
-# after its database tests, and each was called untested. So the test files the branch changed
-# since it left the default branch (their merge base), and this push does not carry, count as tests
-# too, and their diffs follow the push's own in what the judge is shown. The source judged is still
-# only the push's. Where that base cannot be worked out (no default branch known, no merge base, a
-# git call that fails), no earlier test is counted and the push is judged as before on its own
-# tests, the conservative side, with BRANCH_NOTE saying why for a refusal to carry. A stacked
-# branch judged from its base (claude-config#3444) counts no earlier tests at all: its range
-# already starts at the base's head, and the base's test files are the base's, not this branch's.
 EARLIER_TESTS=(); earlier_list=""; EARLIER_DIFF=""; BRANCH_BASE=""; BRANCH_NOTE=""; BRANCH_DEF=""
 branch_tests() {
   local names f
@@ -905,19 +896,23 @@ close()
 sys.stdout.buffer.write(b"".join(n + b"\n" for n in sorted(names) if n))' "$1"
 }
 order_tests_for() {
-  local dir ordered
-  [ "$t_len" -gt "$t_budget" ] || return 0
-  dir="$(mktemp -d)" || return 0
+  local dir ordered code=0
+  dir="$(mktemp -d)" || { PC_ORDER_OFF="the gate could not make a scratch folder"; return 0; }
   printf '%s' "$1" > "$dir/files"
   printf '%s' "$code_diff" > "$dir/code"
   printf '%s' "$own_tests" > "$dir/own"
   printf '%s' "$EARLIER_DIFF" > "$dir/earlier"
-  if ordered="$(python3 "$HOOK_DIR/lib/tests-in-order.py" "$dir" "$OWN_HEADING" "$EARLIER_HEADING" 2>/dev/null)" \
-      && [ "$(bytes_of "$ordered")" -ge "$t_len" ]; then
+  ordered="$(python3 "$HOOK_DIR/lib/tests-in-order.py" "$dir" "$OWN_HEADING" "$EARLIER_HEADING" 2>"$dir/err")" || code=$?
+  if [ "$code" -ne 0 ]; then
+    PC_ORDER_OFF="lib/tests-in-order.py ended with code $code: $(tail -n 1 "$dir/err" | tail -c 120)"
+  elif [ "$(bytes_of "$ordered")" -lt "$t_len" ]; then
+    PC_ORDER_OFF="lib/tests-in-order.py gave back $(bytes_of "$ordered") of $t_len bytes"
+  else
     diff_tests="$ordered"
   fi
   rm -rf "$dir"
 }
+tests_do_not_fit() { [ "$t_len" -gt "$t_budget" ]; }
 cut_tests() {
   t_len="$(bytes_of "$diff_tests")"
   test_diff=""; [ "$t_budget" -eq 0 ] || test_diff="$(printf '%s' "$diff_tests" | head -c "$t_budget")"
@@ -933,7 +928,10 @@ cut_tests() {
     t_label="TEST FILE CHANGES (TRUNCATED: the first $t_budget of $t_len bytes. Cut partway or not shown at all: $tests_cut. The gate shows the rest of the test changes to further reviewers, so judge only from the test changes shown here: a change that nothing shown here tests is untested here):"
   fi
 }
-[ "$c_len" -gt "$c_budget" ] || order_tests_for "$(printf '%s' "$diff_code" | files_past_cut 0)"
+PC_ORDER_OFF=""
+if [ "$c_len" -le "$c_budget" ] && tests_do_not_fit; then
+  order_tests_for "$(printf '%s' "$diff_code" | files_past_cut 0)"
+fi
 cut_tests
 c_label="THE REST OF THE DIFF (everything that is not a test file, shown whole):"
 [ -n "$diff_code$test_diff" ] || allow empty
@@ -992,8 +990,6 @@ EOF
 
 test_list_str="$test_list"; [ -n "$test_list_str" ] || test_list_str="  none"
 source_list_str="$source_list"; [ -n "$source_list_str" ] || source_list_str="  none"
-# The tests the branch pushed earlier (step 4b) are named apart from the push's own, so the judge
-# can tell which changes it is judging (only the push's) from which tests it may count (both).
 earlier_str=""
 [ -n "$earlier_list" ] && earlier_str="$(printf 'TEST FILES ALREADY ON THIS BRANCH, pushed earlier (they count as tests too):\n%s' "$earlier_list")"$'\n'
 PC_NOTE_BLOCK=""; PC_NOTE_FAULT=1
@@ -1509,8 +1505,11 @@ judge_code_part() {
   CP_I="$1"
   local wave_size="$2"
   code_diff="$(cat "$CP_DIR/part.$CP_I")"
-  order_tests_for "$(cat "$CP_DIR/part.$CP_I.files")"
-  cut_tests
+  if tests_do_not_fit; then
+    order_tests_for "$(cat "$CP_DIR/part.$CP_I.files")"
+    printf '%s' "$PC_ORDER_OFF" > "$CP_DIR/unordered.$CP_I"
+    cut_tests
+  fi
   c_label="THE REST OF THE DIFF (everything that is not a test file; part $CP_I of $code_parts: the code this push changes is too large for one reading, so the gate shows it to $code_parts reviewers, a part each, and this part holds changes to $(part_files "$CP_I"). Judge only the changes shown in this part: a change that the commit messages or the lists above name and this part does not show is judged by the reviewer who is shown it):"
   source_list_str="$(only_in_part "$source_list")"
   [ -n "$source_list_str" ] || source_list_str="  none"
@@ -1616,6 +1615,7 @@ i=1
 while [ "$i" -le "$parts_started" ]; do
   part_state="$(cat "$CP_DIR/state.$i" 2>/dev/null)"
   part_why="$(cat "$CP_DIR/why.$i" 2>/dev/null)"
+  [ -n "$PC_ORDER_OFF" ] || PC_ORDER_OFF="$(cat "$CP_DIR/unordered.$i" 2>/dev/null)"
   [ "$(cat "$CP_DIR/judged.$i" 2>/dev/null)" = judged ] && parts_judged=judged
   part_meta=""; [ -f "$CP_DIR/meta.$i" ] && IFS= read -r part_meta < "$CP_DIR/meta.$i"
   IFS='|' read -r PC_JUDGE_START PC_JUDGE_END PC_JUDGE_BYTES PC_JUDGE_MS PC_JUDGE_COST <<META_EOF

@@ -5,7 +5,11 @@ import sys
 
 SECTION = re.compile(rb"^(?=diff --git )", re.M)
 ONE_WORD = re.compile(rb"[A-Z]?[a-z0-9]+|[A-Z0-9]+")
-TEST_FILE = re.compile(rb"^\+\+\+ b/(?:.*/)?([^/\t\n]+)", re.M)
+CONTINUES = b"(this file continues from the reading before)"
+PATH_LINES = tuple(
+    re.compile(line, re.M)
+    for line in (rb"^\+\+\+ b/([^\t\n]+)", rb"^rename to ([^\t\n]+)", rb"^--- a/([^\t\n]+)", rb"^diff --git a/(.+) b/\1$")
+)
 DEFINES = re.compile(
     rb"""
     ^\s*(?:(?:export|default|public|private|internal|fileprivate|static|final|override|mutating|nonisolated|async|@\w+)\s+)*
@@ -30,6 +34,8 @@ def changed_functions(code):
     for line in code.split(b"\n"):
         if line.startswith(b"diff --git "):
             inside, in_hunk = None, False
+        elif line.startswith(CONTINUES):
+            in_hunk = True
         elif line.startswith(b"@@"):
             inside, in_hunk = defined_in(line.split(b"@@", 2)[-1]), True
         elif in_hunk:
@@ -42,13 +48,16 @@ def changed_functions(code):
 def names_of(files, code):
     whole = {os.path.basename(f) for f in files}
     stems = {f.rsplit(b".", 1)[0] or f for f in whole}
-    telling = {n for n in stems | changed_functions(code) if not ONE_WORD.fullmatch(n)}
-    return whole | telling, stems
+    return {n for n in whole | stems | changed_functions(code) if not ONE_WORD.fullmatch(n)}, stems
 
 
-def subject_of(section):
-    found = TEST_FILE.search(section)
-    stem = found.group(1).rsplit(b".", 1)[0] if found else b""
+def path_of(section):
+    header = section.split(b"\n@@", 1)[0]
+    return next((found.group(1) for found in (line.search(header) for line in PATH_LINES) if found), b"")
+
+
+def subject_of(path):
+    stem = os.path.basename(path).rsplit(b".", 1)[0]
     stem = re.sub(rb"^tests?[-_.]", b"", stem)
     return re.sub(rb"(?:[-_.](?:tests?|spec|cases)|Tests?)$", b"", stem)
 
@@ -75,9 +84,10 @@ def main():
     names, stems = names_of(read(folder, "files").splitlines(), read(folder, "code"))
     runs = {}
     for carrier in ("own", "earlier"):
-        for section in filter(None, SECTION.split(read(folder, carrier))):
-            near = subject_of(section) in stems or any(holds_word(section, n) for n in names)
-            runs.setdefault((not near, carrier), []).append(section if section.endswith(b"\n") else section + b"\n")
+        sections = [(path_of(s), s) for s in SECTION.split(read(folder, carrier)) if s]
+        near = {path for path, s in sections if subject_of(path) in stems or any(holds_word(s, n) for n in names)}
+        for path, section in sections:
+            runs.setdefault((path not in near, carrier), []).append(section if section.endswith(b"\n") else section + b"\n")
     under = "own"
     for key in sorted(runs, key=lambda k: (k[0], k[1] != "own")):
         if key[1] != under:

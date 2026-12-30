@@ -73,8 +73,17 @@ for path in glob.glob(sys.argv[3] + "/tests/*"):
 print("%d of %d" % (len(want - seen), len(want)) if want - seen or not want else "none")' "$JUDGE_LOG" "$1" "$2"
 }
 judge_push() {
-  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$1" "git push"
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$1" "git push" ${2:+"$2"}
 }
+section_of() {
+  local path="$1"; shift
+  printf 'diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1 +1,2 @@\n' "$path" "$path" "$path" "$path"
+  printf '+%s\n' "$@"
+}
+ordered() {
+  python3 "$DIR/lib/tests-in-order.py" "$1" OWN EARLIER 2>&1 | sed -n 's/^+T: //p' | paste -sd ' ' -
+}
+new_unit() { UNIT="$(mktemp -d "$TMPROOT/unit.XXXXXX")"; : > "$UNIT/files"; : > "$UNIT/code"; : > "$UNIT/own"; : > "$UNIT/earlier"; }
 LATE_BLOCK='{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"the late change\"]}"}'
 late_untested() { printf '%s\t%s\nLATE_CODE\t%s\n' "$LATER_CALL" "$COVERED_NONE" "$LATE_BLOCK" > "$RULES"; }
 
@@ -94,6 +103,39 @@ judge_push "$W"
 same "$(calls_in "$JUDGE_LOG")" 1 "#5817 (control) code of 8 KB is read as one part"
 same "$(tests_in "$(first_reading_of LATE_CODE)")" "run zm-shape zz-file ab-plain ac-words ad-bulk" \
   "#5817 code read whole beside tests too large for one reading is first shown the tests that name it"
+
+new_log span; : > "$RULES"
+W="$(mk_repo)"
+(
+  cd "$W" || exit 1
+  mkdir -p lib tests
+  { code_of head 50; code_of tail 10; } > lib/span.js
+  cases_of plain 6 > tests/ab-plain.test.js
+  cases_of bulk 20 > tests/ad-bulk.test.js
+  cases_of head 1 'check(headShape());' > tests/zy-head.test.js
+  cases_of tail 1 'check(tailShape());' > tests/zz-tail.test.js
+  git add lib tests && git commit -qm "one large file with its tests"
+) >/dev/null 2>&1
+judge_push "$W"
+same "$(calls_in "$JUDGE_LOG")" 2 "#5817 (control) one file is read in two parts"
+same "$(tests_in "$(first_reading_of HEAD_CODE)")" "zy-head ab-plain ad-bulk" "#5817 the part that starts a file is first shown the test of a function it holds"
+same "$(tests_in "$(first_reading_of TAIL_CODE)")" "zz-tail ab-plain ad-bulk" "#5817 the part that continues a file is first shown the test of a function it holds"
+
+new_unit; echo lib/span.js > "$UNIT/files"
+printf 'diff --git a/lib/span.js b/lib/span.js\n(this file continues from the reading before)\n function cutInside() {\n   one();\n+  two();\n }\n' > "$UNIT/code"
+{ section_of tests/aa.test.js "T: aa"; section_of tests/zz.test.js "T: zz" "cutInside();"; } > "$UNIT/own"
+same "$(ordered "$UNIT")" "zz aa" "#5817 a change after a cut belongs to the function the part's opening shows"
+
+new_unit; echo lib/late.js > "$UNIT/files"
+{
+  section_of tests/mm.test.js "T: mm-committed"; section_of tests/nn.test.js "T: nn"
+  section_of tests/mm.test.js "T: mm-pending" 'load("late.js")'
+} > "$UNIT/own"
+same "$(ordered "$UNIT")" "mm-committed mm-pending nn" "#5817 the two diffs of one test file move together, in their own order"
+
+new_unit; printf 'bin/run\nMakefile\n' > "$UNIT/files"
+{ section_of tests/aa.test.js "T: aa" "run it from the Makefile"; section_of tests/run.test.js "T: run"; section_of tests/test-Makefile.sh "T: make"; } > "$UNIT/own"
+same "$(ordered "$UNIT")" "run make aa" "#5817 a file of one plain word and no ending counts only through the test named after it"
 
 for pre in aa z; do
   new_log "untested.$pre"; late_untested
@@ -122,15 +164,50 @@ judge_push "$W"
 same "$(tests_text "$JUDGE_LOG/call.1")" "$(git -C "$W" diff '@{u}' HEAD -- tests)" \
   "#5817 tests that fit one reading are sent as git gives them, in path order"
 
+COUNTED="$TMPROOT/counted"; mkdir -p "$COUNTED"
+STARTS="$TMPROOT/python-starts"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$STARTS" "$(PATH="$PATH_NOCLAUDE" command -v python3)" > "$COUNTED/python3"
+chmod +x "$COUNTED/python3"
+starts_for_order() { grep -Ec 'names\.add\(section_name|tests-in-order\.py' "$STARTS"; }
+new_log count-fits; : > "$STARTS"
+W="$(mk_repo)"; seed_source_and_test "$W"
+judge_push "$W" "$COUNTED:$PATH_STUB"
+same "$(starts_for_order)" 0 "#5817 programs started to order or cut tests that fit one reading"
+if [ -s "$STARTS" ]; then ok; else bad "#5817 (control) no program start was counted at all, so the count of none proves nothing"; fi
+new_log count-fits-parts; : > "$STARTS"
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib tests && code_of early 30 > lib/early.js && code_of late 30 > lib/late.js && cases_of file 1 'load("../lib/late.js");' > tests/zz-file.test.js && git add lib tests && git commit -qm "two files and a small test" ) >/dev/null 2>&1
+judge_push "$W" "$COUNTED:$PATH_STUB"
+same "$(calls_in "$JUDGE_LOG")" 2 "#5817 (control) the push with a small test is read in two parts"
+same "$(starts_for_order)" 0 "#5817 programs started to order or cut tests that fit beside every part"
+new_log count-cut; : > "$STARTS"
+W="$(mk_repo)"; seed_parts "$W" 8 z
+judge_push "$W" "$COUNTED:$PATH_STUB"
+if [ "$(starts_for_order)" -ge 2 ]; then ok; else bad "#5817 (control) tests that do not fit started $(starts_for_order) programs to order and cut them, so the count cannot see them"; fi
+case "$(ledger_last 14)" in *"in path order"*) bad "#5817 the record says the ordering failed where it worked: [$(ledger_last 14)]" ;; *) ok ;; esac
+
 BROKEN="$TMPROOT/broken-hooks"; mkdir -p "$BROKEN"
 cp "$HOOK" "$BROKEN/"; cp -RL "$DIR/lib" "$BROKEN/lib"
 ORDERER="$BROKEN/lib/tests-in-order.py"
 for how in missing fails short; do
   case "$how" in
-    missing) rm -f "$ORDERER" ;;
-    fails) printf 'import sys\nprint("x" * 100000)\nsys.exit(3)\n' > "$ORDERER" ;;
-    short) printf 'print("diff --git a/tests/zz-file.test.js b/tests/zz-file.test.js")\n' > "$ORDERER" ;;
+    missing) rm -f "$ORDERER"; why="No such file" ;;
+    fails) printf 'import sys\nprint("x" * 100000)\nsys.exit("the ordering broke")\n' > "$ORDERER"; why="the ordering broke" ;;
+    short) printf 'print("diff --git a/tests/zz-file.test.js b/tests/zz-file.test.js")\n' > "$ORDERER"; why="gave back [0-9]+ of [0-9]+ bytes" ;;
   esac
+  for late_kb in 8 30; do
+    new_log "passed.$how.$late_kb"; : > "$RULES"
+    W="$(mk_repo)"; seed_parts "$W" "$late_kb" z
+    HOOK="$BROKEN/require-tests-before-push.sh" judge_push "$W"
+    want_code 0 "#5817 ($how, $late_kb KB) a push every reading passes is allowed with the ordering broken"
+    if grep -Eq "in path order.*$why" <<< "$(ledger_last 14)"; then ok; else bad "#5817 ($how, $late_kb KB) the record of a pass does not say the ordering failed and why: [$(ledger_last 14)]"; fi
+    new_log "refused.$how.$late_kb"; late_untested
+    HOOK="$BROKEN/require-tests-before-push.sh" judge_push "$W"
+    want_code 2 "#5817 ($how, $late_kb KB) an untested change is refused with the ordering broken"
+    want_stderr "in path order" "#5817 ($how, $late_kb KB) the refusal says the tests were shown in path order"
+    want_stderr "$why" "#5817 ($how, $late_kb KB) the refusal says why"
+    if grep -Eq "in path order.*$why" <<< "$(ledger_last 14)"; then ok; else bad "#5817 ($how, $late_kb KB) the record of a refusal does not say the ordering failed and why: [$(ledger_last 14)]"; fi
+  done
   new_log "broken.$how"; late_untested
   W="$(mk_repo)"; seed_parts "$W" 30 z
   HOOK="$BROKEN/require-tests-before-push.sh" judge_push "$W"

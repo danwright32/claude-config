@@ -10928,13 +10928,17 @@ When the tests do not all fit one reading, each part of the code is first shown 
 that name it, then the rest in path order (#5817); code read whole counts as one part.
 `hooks/lib/tests-in-order.py` decides, from the diffs the gate already holds. A test names a part
 when its diff, its own path included, holds as a whole word the name of a file changed in the part,
-with its ending or without, or the name of a function the part changes. A name that is one plain
-word (`run`, `main`, `index`, `commands`) counts only with its ending, or where the test file itself
-is named after it (`run.test.js` for `run.js`). Tests pushed earlier on the branch are put in order
+with its ending or without, or the name of a function the part changes. In a part that continues a
+file, a change ahead of the first function belongs to the last one the repeated lines at its top
+show. A name that is one plain word (`run`, `main`, `index`, `commands`) counts only with its
+ending, or where the test file itself is named after it (`run.test.js` for `run.js`, or for a file
+named `run` with no ending). Two diffs of one test file, committed and not yet committed, move
+together in their own order. Tests pushed earlier on the branch are put in order
 the same way, each run of tests under a heading that says which push carried it. The order never
 decides a verdict: every test change is still read beside a part before that part is refused as
 untested, and where the ordering fails or hands back less than it was given, the tests are read in
-path order. Tests that fit one reading are sent as before. Measured on 2026-12-30 on 75 pushes this
+path order, which the gate's record and a refusal both say, with why. Tests that fit one reading are
+sent as before, and nothing is started to order them. Measured on 2026-12-30 on 75 pushes this
 Mac's record held from 2026-12-07 to 2026-12-29, each rebuilt as a push of its whole branch and run
 through both gates with a stand in judge: 194 parts had their tests cut, and 170 of those held a
 change whose test is known without asking the order (from the commit that made it, or from a suite
@@ -11323,7 +11327,9 @@ The test judge counts the tests a branch pushed earlier, not only those in the p
 2026-11-03 a work branch pushed its failing database tests first and its migration and code in two
 later pushes, and the gate refused both as untested. Now every test file the branch changed since
 it left the default branch (their merge base), and this push does not carry, is listed to the judge
-under its own heading with its diff after the push's own tests, and counts as a test for the push.
+under its own heading and counts as a test for the push. Its diff comes after the push's own tests
+when they all fit one reading; when they do not, the tests that name the code come first, whichever
+push carried them (#5817).
 The changes judged are still only the push's, so the judge still has to find a test that would fail
 if each were reverted. The zero test refusal, made without a model, now needs no test in the push
 and none earlier on the branch. When the merge base cannot be worked out (no default branch known,
@@ -11387,12 +11393,13 @@ test at all, refused with no judge asked), `pass` and `block` (the judge's verdi
 change beside a change called untested, could not read every part of the code, whether for the
 cap on parts, its own split failing or a part's reading failing or timing out, or could not have
 a comment push with no test read). In front of the gate's own detail the line says what the gate
-read less of: `no note on the commit subjects (why)` when the judge read the subjects with no
+read less of: `tests shown in path order (why)` when the ordering of the tests failed (#5817), then
+`no note on the commit subjects (why)` when the judge read the subjects with no
 note (#3901), then `range started at the head of <base>` for a stacked range (#3444), then
 `range started after <commit>, passed on an earlier push of this branch` (#4555). The detail is
-cut at 400 characters, and these go in front so the cut takes from the gate's own detail first,
-the no note words first of all: behind them a stacked start with a very long branch name loses
-its end before they do. They say where the range started, never that it was judged, since an
+cut at 400 characters, and these go in front so the cut takes from the gate's own detail first:
+behind the first two a stacked start with a very long branch name loses
+its end before they do. The last two say where the range started, never that it was judged, since an
 override, a fail open or an empty push records the same words and judged nothing, and
 `pc_base_judged` reads the outcome and the tree columns, never this text. One kind of line is
 written the other way round since #5703: a refusal for running out of time keeps its why first,
