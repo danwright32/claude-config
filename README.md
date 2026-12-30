@@ -21704,7 +21704,8 @@ at least half of the pinned question's words of four letters or more, and at lea
 (`isAbout`). In doubt the pin stays up, since his next message takes it off. A picker he closed,
 gave no answer to or was away for, a refused one, a subagent's and one about something else take
 nothing off, and neither does one whose text he could not read whole (`askFault`, from the mod's
-copy of `hooks/shown.ts`, judged before his answer is read). Nothing is held or pinned in a session with nobody at its prompt, in sleep mode
+copy of `hooks/shown.ts`, judged before his answer is read). Nothing is held or pinned in a
+session with nobody at its prompt, in sleep mode
 (`$.scopeModes.isAsleep`), in a turn that could not be read, or when the check itself fails,
 which the log says. `tools/question-hold-count.ts` counts, with the mod's own reader and check,
 the turns of the last days it would hold, and prints counts only.
