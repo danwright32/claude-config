@@ -1257,15 +1257,17 @@ ps__places_whole() {
 PS__SIGNS=$']!"#$%&\'()*+,./:;<=>?@[\\^`{|}~'
 PS__NAME_LETTER="[^${PS__SIGNS}"$' \t\n\r\f\v\x1c\x1d\x1e\x1f-]'
 PS__NAME_START="[^]0123456789${PS__NAME_LETTER#???}"
-PS__SETS_A_NAME=$'\x1e'"([^${PS__SIGNS}[:alnum:]_"$'\x1e-]*(export|declare|local|readonly|typeset)|'"${PS__NAME_START}${PS__NAME_LETTER}*[+]=)"
-PS__NAMED_PROGRAM=$'\x1e[ \t\n]*["\'\\\n]*[$]["\'\\\n]*[{]?["\'\\\n]*'"${PS__NAME_START}"
+PS__BLANK=$'([ \t\n\r\f\v]|\xc2\x85|\xc2\xa0|\xe1\x9a\x80|\xe2\x80\x80|\xe2\x80\x81|\xe2\x80\x82|\xe2\x80\x83|\xe2\x80\x84|\xe2\x80\x85|\xe2\x80\x86|\xe2\x80\x87|\xe2\x80\x88|\xe2\x80\x89|\xe2\x80\x8a|\xe2\x80\xa8|\xe2\x80\xa9|\xe2\x80\xaf|\xe2\x81\x9f|\xe3\x80\x80)'
+PS__SETS_A_NAME=$'\x1e'"(${PS__BLANK}*(export|declare|local|readonly|typeset)|${PS__NAME_START}${PS__NAME_LETTER}*[+]=)"
+PS__NAMED_PROGRAM=$'\x1e[$][{]?'"${PS__NAME_START}"
+PS__QUOTED_PROGRAM=$'\x1e[ \t\n]*["\'\\\n$]*[$]["\'\\\n{]*'"${PS__NAME_START}"
 PS__TRAPS_A_PUSH=$'\x1etra(p[^\x1e]*)?push'
 PS__GIT_BRACE=$'\x1egit\x1d[^\x1e]*[{]'
 PS__GIT_MADE=$'\x1egit\x1d[^\x1d\x1e]*[$`]'
 PS__GIT_UNPLACED=$'\x1e(capitals\x1d|git\x1d[^\x1d\x1e]*\x1d[^\x1d\x1e])'
 PS__RUN_UNREAD=$'\x1e(brace\x1d|[^\x1e]*\x1dits command is a variable or a substitution, known only as it runs\x1e)'
 ps__places_missed() {
-  local IFS=$'\x1e' held=$'\x1e'
+  local IFS=$'\x1e' held=$'\x1e' k at
   case "$1" in
     names)
       case "${PS__R_MOVE[*]:$2:$3}" in *F:*) return 0 ;; esac
@@ -1295,8 +1297,17 @@ ps__places_missed() {
       held+="${PS__R_CMD[*]:$2:$3}"
       [[ "$held" =~ $PS__SETS_A_NAME ]]; return ;;
     programs)
-      held+="${PS__R_WORDS[*]:$2:$3}"$'\x1e'"${PS__R_CMD[*]:$2:$3}"
-      [[ "$held" =~ $PS__NAMED_PROGRAM ]]; return ;;
+      held+="${PS__R_WORDS[*]:$2:$3}"
+      [[ "$held" =~ $PS__NAMED_PROGRAM ]] && return 0
+      held=$'\x1e'"${PS__R_CMD[*]:$2:$3}"
+      [[ "$held" =~ $PS__QUOTED_PROGRAM ]] || return 1
+      for ((k = $2; k < $2 + $3; k++)); do
+        held="${PS__R_WORDS[$k]}"; at="${PS__R_AT[$k]}"
+        case "$at" in ''|*[!0-9]*) at=0 ;; esac
+        while [ "$at" -gt 0 ]; do held="${held#*$'\x1f'}"; at=$((at - 1)); done
+        [[ $'\x1e'"$held" =~ $PS__NAMED_PROGRAM ]] && return 0
+      done
+      return 1 ;;
     subcommands)
       held+="${PS__R_TOOL[*]:$2:$3}"
       case "$held" in *$'\x1e'git$'\x1d'*) return 0 ;; esac

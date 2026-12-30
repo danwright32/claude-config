@@ -113,6 +113,7 @@ pushes|git log "$A"; rtk legit $B; echo '$C'; A=pus ls h
 unplaced|git log; rtk legit x; bash tool.sh; echo 'known only as it runs'; ls brace
 programs|A=1; ls "$dir"; B=2 ls; export C=3; sudo ls $D
 programs|"$@" x; $(which ls) a; $1 b
+programs|" $X" a; sudo " $X" b
 subcommands|ls git; rtk legit; echo 'git log'; GIT log; echo push
 requests|ls gh; rtk high; echo 'gh pr view'; echo merge
 ROWS
@@ -245,23 +246,67 @@ echo F: V:; ls
 cd "$1"; ls
 echo "a\nexport B"; ls
 echo 'a\n$X b'; ls
+ls; sudo " $X" a
+ls; '"$X"' a
+ls; sudo '"$X"' a; "'$X'" b
+ls; "'$X'" a
+ls; sudo "'$X'" a
+ls; \\"$X a; \\'$X b
+ls; sudo \\"$X a
+ls; ""$X a
+ls; ''"$X" a; sudo ''"$X" b
+ls; sudo "a"$X b
+ls; "$"{X} a
+ls; "$"'X' a; $\\X b
+ls; $"$X" a
+ls; ${!X} a; "$ X" b
+ls; '\n$X' a; "\n$X" b
+ls; sudo \\\n$X a
+ls; "$'X'" a
+ls; \0303\0251export A
+ls; \0342\0200\0224export A
+ls; \0342\0200\0224+=x
+ls; \0302\0262+=x
+ls; \0303\0251$X a
+ls; \0302\0240$X a
+ls; \0302\0240alias a=b
+ls; $\0342\0200\0224 a
+ls; $\0302\0262 a
+ls; sudo "$"{X} a
+ls; sudo "$"'X' a; sudo $\\X b
+ls; sudo $"$X" a
+ls; sudo $''$X a
+ls; sudo "\n$X" a
+ls; sudo -u b env A=1 "$X" a
+ls; sudo ${X} a
 TEXTS
-swept=0; swept_held=0; swept_bare=0
+wider_than_the_rule='values|ls; \0342\0200\0224+=x
+programs|ls; $\0342\0200\0224 a
+'
+swept=0; swept_held=0; swept_bare=0; excepted=0
 ps__forget; ps__read "echo a first reading"
 for what in "${held_texts[@]}"; do
-  what="$(printf '%b' "$what")"; off=""
+  written="$what"; what="$(printf '%b' "$what")"; off=""
   ps__read "$what"
   placed="${PS__M_PLACES[$PS__HIT]-}"
   if [ -z "$placed" ]; then fail "control: [$what] was read with no places"; continue; fi
+  IFS=$'\x1e' read -r -d '' -a counts <<< "$placed" || :
   for at in UTF-8 C; do
     in_locale "$at" || off+=" (the $at locale did not take effect)"
+    k=0
     for walk in names functions hidden pushes unplaced values programs subcommands requests; do
-      PS__M_PLACES[$PS__HIT]="$placed"; ps__places "$walk"; listed="${#PS__PLACES[@]}"
+      listed="${counts[$k]}"; k=$((k + 1))
       PS__M_PLACES[$PS__HIT]="$no_places"; ps__places "$walk"; swept=$((swept + 1))
       if [ "$listed" = 0 ]; then
-        swept_bare=$((swept_bare + 1)); [ "${#PS__PLACES[@]}" = 0 ] || off+=" $walk in $at (the reader lists none, and the check walks all)"
+        swept_bare=$((swept_bare + 1)); [ "${#PS__PLACES[@]}" != 0 ] || continue
+        case $'\n'"$wider_than_the_rule" in
+          *$'\n'"$walk|$written"$'\n'*) excepted=$((excepted + 1)) ;;
+          *) off+=" $walk in $at (the reader lists none, and the check walks all)" ;;
+        esac
       else
         swept_held=$((swept_held + 1)); [ "${#PS__PLACES[@]}" = "${PS__M_COUNT[$PS__HIT]}" ] || off+=" $walk in $at (the reader lists $listed, and the check believes none)"
+        PS__M_PLACES[$PS__HIT]="$placed"; ps__places "$walk"
+        [ "${#PS__PLACES[@]}" = "$listed" ] || off+=" $walk in $at (the reader counts $listed, and the walk is given ${#PS__PLACES[@]})"
       fi
     done
     locale_back
@@ -271,6 +316,7 @@ for what in "${held_texts[@]}"; do
 done
 if [ "$swept" -gt 1500 ] && [ "$swept_held" -gt 300 ] && [ "$swept_bare" -gt 300 ]; then pass
 else fail "control: only $swept lists were compared, $swept_held of them holding a command and $swept_bare holding none"; fi
+if [ "$excepted" = 4 ]; then pass; else fail "$excepted checks were wider than their rule where the test allows it, and 4 are named: two texts, in two locales"; fi
 
 echo "merge-reader-places: a script's file is read once, for the functions it defines and for its pushes (#5926)"
 
