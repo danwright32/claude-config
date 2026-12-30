@@ -73,6 +73,49 @@ class UnseenNeed(unittest.TestCase):
         self.assertEqual((line["passed"], line["kinds"], line["need"]["decision"]), (True, [], "merge"))
         self.assertIn("no verification run is needed", line["need"]["why"])
 
+    def in_block_mode(self):
+        self.areas_at[t.BASE]["mode"] = "block"
+
+    def test_a_block_mode_merge_no_check_judged_is_counted_with_its_mode(self):
+        self.in_block_mode()
+        self.merged(8, t.T0 + t.DAY, DOCS)
+        self.merged(9, t.T0 + 2 * t.DAY, CODE)
+        out = self.count()
+        self.assertEqual((out["ok"], out["added"], out["skipped"]), (True, [8, 9], {}))
+        self.assertEqual([(e["passed"], e["kinds"], e["need"]["decision"], e["mode"]) for e in map(self.latest, (8, 9))],
+                         [(True, [], "merge", "block"), (False, ["no-record", "unseen-merge"], "run", "block")])
+
+    def test_a_block_mode_merge_is_in_the_rate_after_a_switch_back_to_warn(self):
+        self.in_block_mode()
+        for n in range(200, 210):
+            self.merged(n, t.T0 + n, CODE)
+        self.count()
+        for n in range(300, 300 + v.TALLY_WINDOW - 10):
+            self.tallied(n, t.T0 + 11 * t.DAY + n, passed=True)
+        self.assertEqual(v.tally_rate(t.SLUG, home=self.home), (v.TALLY_WINDOW - 10) / v.TALLY_WINDOW)
+
+    def test_a_block_mode_merge_that_could_not_be_read_is_not_a_pass_and_keeps_its_mode_once_judged(self):
+        self.in_block_mode()
+        self.merged(8, t.T0 + t.DAY, DOCS)
+        self.broken["pr view 8"] = "gh: Server Error (HTTP 502)"
+        self.count()
+        line = self.latest(8)
+        self.assertEqual((line["passed"], line["kinds"], line["need"]["decision"], line["mode"]),
+                         (False, ["unseen-merge"], "unread", "block"))
+        del self.broken["pr view 8"]
+        self.assertEqual(self.count(self.now + t.DAY)["judged"], [8])
+        self.assertEqual((self.latest(8)["passed"], self.latest(8)["mode"]), (True, "block"))
+
+    def test_a_merge_whose_mode_cannot_be_read_is_not_a_pass_and_says_why(self):
+        self.areas_at[t.BASE] = "{not json"
+        self.merged(8, t.T0 + t.DAY, DOCS)
+        out = self.count()
+        self.assertEqual((out["added"], out["skipped"]), ([8], {}))
+        line = self.latest(8)
+        self.assertEqual((line["passed"], line["kinds"], line["need"]["decision"], line.get("mode")),
+                         (False, ["unseen-merge"], "unread", None))
+        self.assertIn("areas.json", line["need"]["why"])
+
     def test_a_run_record_counts_only_where_it_was_posted_before_the_merge(self):
         for posted, passed, decision in ((-60, True, "merge"), (60, False, "run")):
             with self.subTest(posted), tempfile.TemporaryDirectory() as tmp:

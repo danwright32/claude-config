@@ -1634,11 +1634,14 @@ test('carried steps another open session\'s card holds are that session\'s to pi
 })
 
 test('with the record of who holds each step unreadable, carried steps are asked about as before, and why is in the log (#4593)', withAll, async ($, on) => {
-  const { clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, owners: 'the session registry could not be read' })
+  const { clock, logs, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, owners: 'the session registry could not be read' })
   await start($)
   await says($, 'Add the goal box')
   await workedAndQuiet($, clock)
   expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  const said = logs.filter(l => l.includes("which session's card holds each carried step could not be read"))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain('the session registry could not be read')
 })
 
 test('the prompt asking for carried steps to be checked says what to do in words the session can act on, and stays short (#3817)', async () => {

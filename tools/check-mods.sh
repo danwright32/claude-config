@@ -22,10 +22,6 @@
 #   6  CHECK_MODS_REQUIRE_CLAUDE=1 promised a working claude and the mods could not be checked with
 #      one: 3 or 4 above, where the caller installed Claude Code for exactly this (#3297).
 #
-# A whole folder passing on a claude records that build as the one the mods last passed on, in this
-# Mac's ~/.claude/state (CHECK_MODS_LAST_PASSED moves it, set empty turns it off), and a whole folder
-# run on another build says so in its first line (#3297, LAST_PASSED below).
-#
 # check-mods.sh <mods dir> <mod> [<mod> ...] checks only the named mods of the folder, each exactly as
 # above (#3622): the real tree's parts. Such a run records nothing by itself; given CHECK_MODS_ROUND,
 # it joins its round, and the part completing a whole pass of the folder records it
@@ -167,23 +163,18 @@ if [ -z "$bin" ]; then
 fi
 cc_now=""
 [ -n "$bin" ] && [ -x "$bin" ] && cc_now="$("$bin" --version 2>/dev/null | head -n 1 | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
-# WHICH BUILD EVERY MOD LAST PASSED ON, ON THIS MAC (#3297). On 2026-11-18 Claude Code 2.1.328
-# arrived on the personal MacBook and two of the secret guard's tests failed from then on with no
-# commit to blame; three builders each spent time showing the failure was not theirs, because nothing
-# said Claude Code had changed since the suite last passed. So a whole folder passing on a claude
-# records that build, and the next whole folder run on another build says so in its first line.
-# One line, the build, a tab and the date, in this Mac's ~/.claude/state, which the sync never
-# carries: each Mac's record is about the build it runs. Written only by a run, never by hand, and
-# kept here rather than in a library this script would source, since the area check lets this script
-# run by its texts (payload/mods/area-check/hooks/named.ts). CHECK_MODS_LAST_PASSED names another
-# file (tests/mods-harness.sh points every fixture at none), and set empty turns both the note and the
-# record off.
 LAST_PASSED="${CHECK_MODS_LAST_PASSED-$HOME/.claude/state/mods-last-passed.tsv}"
-last_passed_note(){   # $1 = build installed now: one line when the mods last passed on another
-  local was="" when=""
+LAST_MEASURED="${LAST_PASSED:+$LAST_PASSED.measured}"
+last_passed_note(){
+  local was="" when="" seen="" seen_on="" seen_round=""
   [ -n "$LAST_PASSED" ] && [ -n "${1:-}" ] && [ -f "$LAST_PASSED" ] || return 0
   IFS=$'\t' read -r was when < "$LAST_PASSED" 2>/dev/null || true
   [ -n "$was" ] && [ "$was" != "$1" ] || return 0
+  [ ! -f "$LAST_MEASURED" ] || IFS=$'\t' read -r seen seen_on seen_round < "$LAST_MEASURED" 2>/dev/null || true
+  if [ "$seen" = "$1" ] && { [ -z "$round" ] || [ "$seen_round" != "$round" ]; }; then
+    echo "check-mods: the mods were already checked on Claude Code $1${seen_on:+ on $seen_on} on this Mac, and have not all passed on it since: they last passed on $was${when:+ on $when}."
+    return 0
+  fi
   echo "check-mods: Claude Code changed since the mods last passed on this Mac: they passed on Claude Code $was${when:+ on $when}, and $1 is installed now. Read a failure below as that change first, before looking for a commit to blame."
 }
 last_passed_write(){   # $1 = build: written beside the record and moved over it, so a run killed halfway leaves the old one
@@ -195,42 +186,42 @@ last_passed_write(){   # $1 = build: written beside the record and moved over it
   echo "check-mods: the pass above could not be recorded in $LAST_PASSED as the build the mods last passed on." >&2
   return 1
 }
-# A PART'S PASS, PUT TOGETHER WITH THE REST OF ITS ROUND (#3622). The record above still says one
-# thing: every mod in the folder passed on that build on this Mac. A part checks only some, so it never
-# writes the record from its own pass. It leaves the mods it passed and the build in a file of its
-# round (CHECK_MODS_ROUND, the run the parts belong to), written whole and then moved into place, and
-# then reads every file of the round: when they name every mod now in the folder, all on the build
-# installed now, the round is one whole pass and the record is written, by last_passed_write as a
-# whole run writes it. A failing or unmeasured part leaves no file, so its round never records.
-# There is no lock to be left held by a part that dies (L409): each part writes its own file before it
-# reads the others, so of two finishing at once the one reading last sees both, and if both do, both
-# move the same line into place. A part killed before its file is moved in leaves only a file named
-# .writing.*, which is never read. A round that never completed is removed after a day by the next
-# part to write one.
-round_pass_write(){   # $1 = build
-  local rounds="$LAST_PASSED.rounds" rd tmp passed missing m
-  [ -n "$LAST_PASSED" ] && [ -n "${1:-}" ] && [ -n "$round" ] || return 0
+last_measured_write(){
+  local tmp="" seen=""
+  [ -n "$LAST_MEASURED" ] && [ -n "${1:-}" ] || return 0
+  [ ! -f "$LAST_MEASURED" ] || IFS=$'\t' read -r seen _ < "$LAST_MEASURED" 2>/dev/null || true
+  [ "$seen" != "$1" ] || return 0
+  mkdir -p "$(dirname "$LAST_MEASURED")" 2>/dev/null && tmp="$(mktemp "$LAST_MEASURED.XXXXXX" 2>/dev/null)" \
+    && printf '%s\t%s\t%s\n' "$1" "$(date +%Y-%m-%d)" "$round" > "$tmp" && mv -f "$tmp" "$LAST_MEASURED" && return 0
+  [ -z "$tmp" ] || rm -f "$tmp"
+  echo "check-mods: this run could not be recorded in $LAST_MEASURED as the build the mods were last checked on." >&2
+  return 1
+}
+round_covers_folder(){
+  local kind="$1" build="$2" unsaid="$3" rounds="$LAST_PASSED.rounds" rd tmp="" covered m
+  [ -n "$LAST_PASSED" ] && [ -n "$build" ] && [ -n "$round" ] || return 1
   rd="$rounds/$round"
-  if ! mkdir -p "$rd" 2>/dev/null || ! tmp="$(mktemp "$rd/.writing.XXXXXX" 2>/dev/null)"; then
-    echo "check-mods: the pass above could not be recorded in round $round in $rounds, so this round will not record the build the mods last passed on." >&2
+  if ! { mkdir -p "$rd" 2>/dev/null && tmp="$(mktemp "$rd/.writing.XXXXXX" 2>/dev/null)" \
+    && printf '%s\n' "${mods[@]}" | sed 's#.*/##' | awk -v b="$build" '{ print b "\t" $0 }' > "$tmp" && mv -f "$tmp" "$rd/$kind.${tmp##*.}"; }; then
+    [ -z "$tmp" ] || rm -f "$tmp"
+    echo "check-mods: $unsaid" >&2
     return 1
   fi
   find "$rounds" -mindepth 1 -maxdepth 1 -type d ! -name "$round" -mtime +0 -exec rm -rf {} + 2>/dev/null
-  if ! { printf '%s\n' "${mods[@]}" | sed 's#.*/##' | awk -v b="$1" '{ print b "\t" $0 }' > "$tmp" && mv -f "$tmp" "$rd/part.${tmp##*.}"; }; then
-    rm -f "$tmp"
-    echo "check-mods: the pass above could not be recorded in round $round in $rounds, so this round will not record the build the mods last passed on." >&2
-    return 1
-  fi
-  passed="$(find "$rd" -mindepth 1 -maxdepth 1 -type f -name 'part.*' 2>/dev/null | grep -E '/part\.[A-Za-z0-9]{6}$' \
-    | while IFS= read -r f; do cat "$f" 2>/dev/null; done | awk -F'\t' -v b="$1" '$1 == b { print $2 }' | LC_ALL=C sort -u)"
-  missing=0
+  covered="$(find "$rd" -mindepth 1 -maxdepth 1 -type f -name "$kind.*" 2>/dev/null | grep -E "/$kind\.[A-Za-z0-9]{6}\$" \
+    | while IFS= read -r f; do cat "$f" 2>/dev/null; done | awk -F'\t' -v b="$build" '$1 == b { print $2 }' | LC_ALL=C sort -u)"
   for m in "${folder_mods[@]}"; do
-    printf '%s\n' "$passed" | grep -qxF "$m" || { missing=1; break; }
+    grep -qxF "$m" <<< "$covered" || return 1
   done
-  [ "$missing" -eq 0 ] || return 0
+}
+round_answered_write(){
+  round_covers_folder answered "$1" "what Claude Code answered above could not be recorded in round $round in $LAST_PASSED.rounds, so this round will not record the build the mods were last checked on." || return 0
+  last_measured_write "$1"
+}
+round_pass_write(){
+  round_covers_folder part "$1" "the pass above could not be recorded in round $round in $LAST_PASSED.rounds, so this round will not record the build the mods last passed on." || return 0
   last_passed_write "$1" || return 1
-  rm -rf "$rd" 2>/dev/null
-  return 0
+  rm -rf "$LAST_PASSED.rounds/$round" 2>/dev/null
 }
 # The note is said by a whole folder's run, and by a part of a round, whose round is a whole one.
 { [ "$whole_folder" -eq 1 ] || [ -n "$round" ]; } && last_passed_note "$cc_now"
@@ -260,18 +251,6 @@ done
 # the issue deciding it, so depending on the file is a decision, never an accident. Filesystem only, so it holds on CI's runner too; where a claude binary is found,
 # the list is compared with that build's own routes below.
 #
-# Each line: the route, a tab, and the first build known to route it (0 for every build #875 met).
-# Builds differ (#1185): 2.1.299 added prompt.attachment and session.compact, which 2.1.296 did not
-# route (2.1.297 and 2.1.298 were never measured). 2.1.331 added session.info and session.redact
-# (#3508), measured on 2026-11-23 against the builds then installed on the personal MacBook: 2.1.327
-# to 2.1.330 do not route them (2.1.300 to 2.1.326 were never measured). 2.1.333 added
-# state.get{plugin=engine} (#4012), measured on 2026-11-30 against the builds then installed on the
-# personal MacBook: 2.1.331 and 2.1.332 do not route it, and 2.1.333 routes every other route listed
-# here and none besides. The hook check just below
-# uses EVERY route whatever build is installed, so a hook that is dead on the newest build fails on
-# every Mac and on CI; only the comparison with an installed build further down holds that build to
-# the routes listed for it.
-#
 # A route can carry a matcher, written as Claude Code writes it (session.append{door=attachment}):
 # the guard's handler then hears only the calls whose fields match, and so does a mod's hook with
 # one. A hook hears a route's calls unless the two name one field with different values, so a hook on
@@ -298,6 +277,7 @@ session.compact	2.1.299
 session.identity	0
 session.info	2.1.331
 session.redact	2.1.331
+settings.*	2.1.336
 settings.read	0
 skill.prompt	0
 state.get{plugin=engine}	2.1.333
@@ -896,28 +876,13 @@ if [ -z "$bin" ] || [ ! -x "$bin" ]; then
   exit 3
 fi
 
-# The lists of bypassed events above, against the routes this build's security default really has
-# (#875, L41, #3697), whatever the minifier names its variables. Each is one registration in its
-# code, in one of three shapes, with or without a matcher before the handler:
-#   e("classic.*",(n,o,t)=>t.to(o,"append"))                              routes every call
-#   e("session.append",{door:"attachment"},(n,o,t)=>t.to(o,"append"))     the same, with a matcher
-#   e("session.identity",(n,o,t)=>C?se(t.origin.plugin):t.to(o,"append")) refuses or routes: every call
-#   e("ui.log",(n,o,t)=>C?t.to(o,"append"):t(o))                          routes or passes on: some calls
-# A conditional handler whose other branch calls the tier beneath, or hands it on, routes some calls;
-# one whose other branch does neither routes every call. A handler with a body in braces, or async,
-# is not read (2.1.332's tool.check, tool.register and the like, which run the tier beneath too).
-# A build that adds a route would leave a new dead hook unflagged, and one that drops one would flag
-# a hook that now runs, so either difference fails, for each list. Read from the file the command
-# resolves to; a file holding no route at all (a stub, another build layout) is said, not passed.
 bin_file="$(readlink -f "$bin" 2>/dev/null || printf '%s' "$bin")"
-# Which build this is decides which routes it is held to (#1185); cc_now was read once, at the top.
 rid='[A-Za-z_$][A-Za-z0-9_$]*'
 rval='("[A-Za-z0-9_.-]*"|![01])'
 rhead="[A-Za-z_\$]\\(\"[A-Za-z.*]+\",(\\{[A-Za-z]+:$rval(,[A-Za-z]+:$rval)*\\},)?\\($rid,$rid,$rid\\)=>"
 rto="$rid\\.to\\($rid,\"append\"\\)"
 rcall="$rid\\([^();{}?:]*\\)"
 rcond='[^?,;{}]*\?'
-# Each route found, a tab, and every or some.
 routes_read="$(LC_ALL=C grep -a -o -E "$rhead($rto\\)|$rcond$rto:$rcall\\)|$rcond$rcall:$rto\\))" "$bin_file" 2>/dev/null \
   | perl -ne '
       next unless /^.\("([^"]+)",(?:\{([^{}]*)\},)?\(([\w\$]+),([\w\$]+),([\w\$]+)\)=>(.*)\)$/;
@@ -935,34 +900,224 @@ routes_read="$(LC_ALL=C grep -a -o -E "$rhead($rto\\)|$rcond$rto:$rcall\\)|$rcon
       } else { next }
       print "$key\t$how\n";
     ' | LC_ALL=C sort -u || true)"
-if [ -z "$routes_read" ]; then
-  echo "check-mods: UNMEASURED: no security default route was found in $bin_file, so the list of bypassed events was not compared with this build. The list in tools/check-mods.sh still applies." >&2
+GUARD_NAME='cc-plugin-sec-default@builtin'
+routes_in_source(){
+  perl -e '
+    sub unknown { print STDERR "$_[0]\n"; exit 3 }
+    open(my $h, "<", $ARGV[0]) or unknown("it could not be opened: $!");
+    my $src = do { local $/; <$h> } // "";
+    my ($single, $double, $template) = (qr/(?:[^\x27\\\n]|\\.)*/s, qr/(?:[^"\\\n]|\\.)*/s, qr/(?:[^\x60\\]|\\.)*/s);
+    my (@tok, @open, %close, @depth, %how);
+    my $prev = "";
+    pos($src) = 0;
+    while (pos($src) < length $src) {
+      next if $src =~ m{\G(?:\s+|//[^\n]*|/\*.*?\*/)}gcs;
+      if ($src =~ /\G(?:\x27($single)\x27|"($double)"|\x60($template)\x60)/gc) {
+        push @tok, { kind => "text", text => $1 // $2 // $3 }; $prev = "text";
+      } elsif ($prev =~ /^(?:|return|[(,=:\[!&|?{};>])$/ && $src =~ m{\G/(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[a-z]*}gc) {
+        push @tok, { kind => "pattern", text => "" }; $prev = "pattern";
+      } elsif ($src =~ /\G([\w\$]+)/gc) {
+        push @tok, { kind => "word", text => $1 }; $prev = $1;
+      } else {
+        $src =~ /\G(=>|\?\?|\?\.(?!\d)|&&|\|\||.)/gcs;
+        push @tok, { kind => "mark", text => $1 }; $prev = substr($1, -1);
+      }
+    }
+    my %pair = (")" => "(", "]" => "[", "}" => "{");
+    for my $i (0 .. $#tok) {
+      my $t = $tok[$i];
+      if ($t->{kind} eq "mark" && exists $pair{$t->{text}}) {
+        my $o = pop @open;
+        unknown("its brackets do not balance") unless defined $o && $tok[$o]{text} eq $pair{$t->{text}};
+        $close{$o} = $i;
+      }
+      $depth[$i] = @open;
+      push @open, $i if $t->{kind} eq "mark" && $t->{text} =~ /^[(\[{]$/;
+    }
+    unknown("its brackets do not balance") if @open;
+    sub is { my ($i, $text) = @_; $i >= 0 && $i <= $#tok && $tok[$i]{kind} ne "text" && $tok[$i]{text} eq $text }
+    sub said {
+      my ($from, $to, $texts) = @_;
+      my $s = "";
+      for my $t (@tok[$from .. $to]) {
+        my $w = $t->{kind} eq "text" ? ($texts || $t->{text} eq "append" ? "\"$t->{text}\"" : "\"\"") : $t->{kind} eq "pattern" ? "/./" : $t->{text};
+        $s .= " " if $s =~ /[\w\$]$/ && $w =~ /^[\w\$]/;
+        $s .= $w;
+      }
+      return $s;
+    }
+    sub hands_on { my ($s, $next) = @_; $s =~ /(?<![\w\$.])\Q$next\E(?![\w\$.])/ }
+    sub halves {
+      my ($s) = @_;
+      my ($deep, $asked, $cut, $nested) = (0, undef, undef, 0);
+      while ($s =~ /("[^"]*"|\?\?|\?\.|[(\[{}\])?:])/g) {
+        my $m = $1;
+        if ($m =~ /^[(\[{]$/) { $deep++ }
+        elsif ($m =~ /^[)\]}]$/) { $deep-- }
+        elsif ($deep == 0 && $m eq "?") { if (defined $asked) { $nested++ } else { $asked = pos $s } }
+        elsif ($deep == 0 && $m eq ":" && defined $asked) { if ($nested) { $nested-- } else { $cut = pos $s; last } }
+      }
+      return () unless defined $cut;
+      return (substr($s, $asked, $cut - 1 - $asked), substr($s, $cut));
+    }
+    sub how_of {
+      my ($named, $from, $to) = @_;
+      my ($async, $many, $names, $rest) = said($from, $to) =~ /^(async ?)?(?:function(\*)?(?: ?[\w\$]+)?)?[(]([\w\$,]*)[)](?:=>)?(.+)$/s
+        or unknown("the handler of $named is not written out where it is registered");
+      my (undef, $event, $next) = split /,/, $names;
+      return "" unless defined $next;
+      my $past = "$next.to($event,\"append\")";
+      my $plain;
+      if ($rest !~ /^\{/) { $plain = $rest }
+      elsif ($rest =~ /^\{(const .+[^\w\$])?return\b ?(.+?);?\}$/s) {
+        my ($before, $answer) = ($1 // "", $2);
+        $plain = $answer unless "$before$answer" =~ /\b(?:return|if|for|while|switch|try|throw|await)\b/ || hands_on($before, $next);
+      }
+      if (defined $plain && !$async && !$many) {
+        return "every" if $plain eq $past;
+        my ($yes, $no) = halves($plain);
+        if (defined $no && ($yes eq $past || $no eq $past)) {
+          return hands_on($yes eq $past ? $no : $yes, $next) ? "some" : "every";
+        }
+      }
+      return $rest =~ /(?<![\w\$.])\Q$next\E\.to\(/ && !hands_on($rest, $next) ? "every" : "";
+    }
+    my ($start) = grep { is($_, "function") && is($_ - 1, "export") && is($_ + 1, "register") && is($_ + 2, "(") } 0 .. $#tok;
+    unknown("it exports no function named register") unless defined $start && $tok[$start + 3]{kind} eq "word";
+    my $on = $tok[$start + 3]{text};
+    my $body = $close{$start + 2} + 1;
+    $body++ until $body > $#tok || is($body, "{");
+    unknown("it exports no function named register") if $body > $#tok;
+    my ($inner, $from) = ($depth[$body] + 1, $body + 1);
+    for (my $i = $from; $i < $close{$body}; $i++) {
+      next unless is($i, $on) && !is($i - 1, ".");
+      unknown("it hands its registrar on") unless is($i + 1, "(");
+      my $since = join " ", map { $tok[$_]{kind} eq "text" ? "\"\"" : $tok[$_]{text} } grep { $depth[$_] == $inner } $from .. $i - 1;
+      unknown("it registers a hook under a condition or in a loop")
+        if $depth[$i] != $inner || $since =~ /\b(?:if|else|for|while|do|switch)\b/ || $since =~ /(?:&&|\|\||\?\??|[:=,]|=>)$/;
+      my $end = $close{$i + 1};
+      my (@args, $begun);
+      $begun = $i + 2;
+      for my $j ($i + 2 .. $end) {
+        next unless $j == $end || ($depth[$j] == $inner + 1 && is($j, ","));
+        push @args, [$begun, $j - 1] if $j > $begun;
+        $begun = $j + 1;
+      }
+      my $named = @args && $args[0][0] == $args[0][1] && $tok[$args[0][0]]{kind} eq "text" ? $tok[$args[0][0]]{text} : "";
+      unknown("it registers a hook with no event written out") unless $named =~ /^!?(?:[A-Za-z][\w.-]*(?:\.\*)?|\*)$/ && (@args == 2 || @args == 3);
+      my $how = how_of($named, @{ $args[-1] });
+      if ($how) {
+        my $key = $named;
+        if (@args == 3) {
+          my $value = qr/"[^",{}]*"|true|false|![01]/;
+          my ($fields) = said(@{ $args[1] }, 1) =~ /^\{(\w+:$value(?:,\w+:$value)*),?\}$/
+            or unknown("the matcher of $named is not written out as names and values");
+          my @p;
+          for (split /,/, $fields) {
+            my ($k, $v) = split /:/, $_, 2;
+            $v =~ s/^"(.*)"$/$1/; $v = "true" if $v eq "!0"; $v = "false" if $v eq "!1";
+            push @p, "$k=$v";
+          }
+          $key .= "{" . join(",", sort @p) . "}";
+        }
+        $how{"$key\t$how"} = 1;
+      }
+      $i = $end; $from = $end + 1;
+    }
+    unknown("no hook in it sends an event past the user tier") unless %how;
+    print "$_\n" for sort keys %how;
+  ' "$1"
+}
+routes_from="$bin_file"; routes_why=""
+tag_is_late=""
+release_age(){
+  case "${CHECK_MODS_RELEASED:-}" in "$cc_now "*) ;; *) return 1 ;; esac
+  perl -MTime::Local=timegm -e '
+    my ($at, $now) = @ARGV;
+    $at =~ /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?Z$/ or exit 1;
+    my $then = eval { timegm($6, $5, $4, $3, $2 - 1, $1) };
+    exit 1 unless defined $then && $then <= $now;
+    print $now - $then' "${CHECK_MODS_RELEASED#* }" "$(date +%s)" 2>/dev/null
+}
+read_published_routes(){
+  local url folder status rc why age
+  if [ -z "$cc_now" ]; then
+    routes_why="its version could not be read, so there is no tag to ask for the published source at"; return 1
+  fi
+  url="https://raw.githubusercontent.com/anthropics/claude-code/v$cc_now/mods/sec-default/hooks/register.ts"
+  folder="$scratch/.published"
+  if [ -z "$scratch" ] || ! mkdir "$folder" 2>/dev/null; then
+    routes_why="no new folder could be made to download $url to"; return 1
+  fi
+  status="$(curl -q -sS --proto '=https' --connect-timeout 10 --max-time 30 --max-filesize 2000000 -o "$folder/register.ts" -w '%{http_code}' "$url" 2>"$folder/said")"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    why="$(tr '\n' ' ' < "$folder/said" | sed 's/ *$//')"
+    routes_why="of $url the download did not finish (curl exit $rc${why:+: $why})"; return 1
+  fi
+  case "$status" in
+    200) ;;
+    404)
+      routes_why="for $url GitHub has no such file at the tag v$cc_now (HTTP 404), which a release can lack for some hours after it ships"
+      [ "${CHECK_MODS_REQUIRE_ROUTES:-}" = 1 ] || return 1
+      if ! age="$(release_age)"; then
+        routes_why="$routes_why. When it was released could not be read, so this may be more than a late tag"
+      elif [ "$age" -lt 86400 ]; then
+        tag_is_late=1
+        routes_why="$routes_why. It was released $((age / 3600)) hours ago, and the tag is waited for until 24, so this fails nothing yet"
+      else
+        routes_why="$routes_why. It was released $((age / 3600)) hours ago, longer than a tag has been late"
+      fi
+      return 1 ;;
+    *) routes_why="for $url GitHub answered HTTP ${status:-(nothing)}"; return 1 ;;
+  esac
+  if ! routes_read="$(routes_in_source "$folder/register.ts" 2>"$folder/said")" || [ -z "$routes_read" ]; then
+    routes_read=""
+    why="$(tr '\n' ' ' < "$folder/said" | sed 's/ *$//')"
+    routes_why="$url was downloaded and its shape is not known: ${why:-it was read as nothing, with no reason given}"; return 1
+  fi
+  routes_from="$url"
+}
+if [ -n "$routes_read" ]; then
+  :
+elif ! LC_ALL=C grep -a -q -F "$GUARD_NAME" "$bin_file" 2>/dev/null; then
+  routes_why="it does not name $GUARD_NAME either, so no published source was asked for"
+elif [ "${CHECK_MODS_PUBLISHED:-}" = off ]; then
+  routes_why="the published source was not asked for (CHECK_MODS_PUBLISHED=off)"
+elif read_published_routes; then
+  echo "check-mods: this Claude Code build ($cc_now) holds no security default route as text, so its routes were read from $routes_from."
+fi
+if [ -z "$routes_read" ] && [ "${CHECK_MODS_REQUIRE_ROUTES:-}" = 1 ] && [ -z "$tag_is_late" ]; then
+  echo "check-mods: FAILED: no security default route was found in $bin_file, and $routes_why. So the list of bypassed events was not compared with this build, though CHECK_MODS_REQUIRE_ROUTES=1 asks that it is." >&2
+  failed=1
+elif [ -z "$routes_read" ]; then
+  echo "check-mods: UNMEASURED: no security default route was found in $bin_file, and $routes_why. So the list of bypassed events was not compared with this build. The list in tools/check-mods.sh still applies." >&2
 else
   if [ -z "$cc_now" ]; then
     echo "check-mods: could not read which Claude Code build $bin is (from $bin --version), so its security default routes were compared with every route listed in tools/check-mods.sh, as the newest build's are." >&2
   fi
-  # $1 = how (every or some)  $2 = the list  $3 = its name  $4 = what the routes are said as
   compare_routes(){
-    local now list added dropped
-    now="$(printf '%s\n' "$routes_read" | awk -F'\t' -v h="$1" '$2 == h { print $1 }')"
-    list="$(routes_for_build "$cc_now" "$2" | LC_ALL=C sort -u)"
+    local how="$1" listed="$2" list_name="$3" said_as="$4" now list added dropped
+    now="$(printf '%s\n' "$routes_read" | awk -F'\t' -v h="$how" '$2 == h { print $1 }')"
+    list="$(routes_for_build "$cc_now" "$listed" | LC_ALL=C sort -u)"
+    if [ "$routes_from" = "$bin_file" ] && printf '%s\n' "$list" | grep -qxF 'settings.*' && ! printf '%s\n' "$now" | grep -qxF 'settings.*'; then
+      list="$(printf '%s\n' "$list" | grep -vxF 'settings.*')"
+      echo "check-mods: the reading of a program's own text does not know the shape of the route settings.*, so that one was not compared with this build."
+    fi
     added="$(LC_ALL=C comm -13 <(printf '%s\n' "$list" | grep -v '^$') <(printf '%s\n' "$now" | grep -v '^$') | paste -sd' ' -)"
     dropped="$(LC_ALL=C comm -23 <(printf '%s\n' "$list" | grep -v '^$') <(printf '%s\n' "$now" | grep -v '^$') | paste -sd' ' -)"
     if [ -n "$added$dropped" ]; then
-      echo "check-mods: this Claude Code build (${cc_now:-version unread})'s security default routes past the user tier$4: $(printf '%s\n' "$now" | paste -sd' ' -). The list in tools/check-mods.sh for this build differs${added:+ (not listed: $added)}${dropped:+ (listed, no longer routed: $dropped)}. Update $3 (each route with the first build that routes it), then check every mod hook on the events that changed."
+      echo "check-mods: FAILED: this Claude Code build (${cc_now:-version unread})'s security default routes past the user tier$said_as: the list in tools/check-mods.sh for this build differs${added:+ (not listed: $added)}${dropped:+ (listed, no longer routed: $dropped)}. Update $list_name (each route with the first build that routes it), then check every mod hook on the events that changed. All it routes so: $(printf '%s\n' "$now" | paste -sd' ' -)."
       failed=1
     fi
   }
   compare_routes every "$BYPASSED_ROUTES_SINCE" BYPASSED_ROUTES_SINCE ""
   compare_routes some "$BYPASSED_SOME_SINCE" BYPASSED_SOME_SINCE " for some of their calls"
-  # A route the documentation names that this reading did not find, in any shape or either list, is
-  # said on a line of its own (#3697): the reading may be missing a shape, which nothing else shows.
   found="$(printf '%s\n' "$routes_read" | cut -f1)"
   while IFS= read -r doc; do
     [ -n "$doc" ] || continue
     if printf '%s\n' "$found" | grep -qxF "$doc"; then continue; fi
     case "$doc" in *\{*) ;; *) printf '%s\n' "$found" | awk -v d="$doc{" 'index($0, d) == 1 { f = 1 } END { exit !f }' && continue ;; esac
-    echo "check-mods: the documentation names $doc as a route Claude Code's built-in security default sends past the user tier on this build (${cc_now:-version unread}), and the reading of $bin_file did not find it in any shape it reads. Either it is written in a shape the reading does not know, so a mod's hook on it is not checked, or this build does not route it. Find which before changing a list in tools/check-mods.sh."
+    echo "check-mods: FAILED: the documentation names $doc as a route Claude Code's built-in security default sends past the user tier on this build (${cc_now:-version unread}), and the reading of $routes_from did not find it in any shape it reads. Either it is written in a shape the reading does not know, so a mod's hook on it is not checked, or this build does not route it. Find which before changing a list in tools/check-mods.sh."
     failed=1
   done <<< "$(routes_for_build "$cc_now" "$DOCUMENTED_ROUTES_SINCE")"
 fi
@@ -1054,7 +1209,20 @@ deaf_pane(){   # $1 = validate output
   printf '%s\n' "$1" | grep ' calls: ' | grep -qE '\$\.ui\.open([^A-Za-z]|$)' && return 0
   printf '%s' "$hook"
 }
-unmeasured=0; off_reason=""
+timeouts_of(){
+  printf '%s\n' "$1" | LC_ALL=C awk '
+    /^\(fail\) / { row = $0; next }
+    row != "" && /^ +Error: timed out after [0-9]+ ms$/ {
+      limit = $(NF - 1); took = limit
+      if (match(row, /\[[0-9.]+ms\]$/)) { took = substr(row, RSTART + 1, RLENGTH - 4) }
+      if (took + 0 >= limit + 0) {
+        sub(/^\(fail\) /, "", row); sub(/ \[[0-9.]+ms\]$/, "", row)
+        print row " (its limit is " limit " ms)"
+      }
+    }
+    { row = "" }'
+}
+unmeasured=0; off_reason=""; timed_mods=""; answered=0; refused=0
 
 for i in "${!mods[@]}"; do
   d="${mods[$i]}"; name="$(basename "$d")"
@@ -1066,15 +1234,16 @@ for i in "${!mods[@]}"; do
     unmeasured=1; off_reason="$off"
     continue
   fi
+  answered=$((answered + 1))
   if [ "$rc" -ne 0 ]; then
     echo "check-mods: $name refused by claude plugin validate: $(reason "$out" "$rc") ($(load_average_note)); $(kept_note "$name" plugin-validate "$out")"
-    failed=1
+    failed=1; refused=1
     continue
   fi
   deaf="$(deaf_pane "$out")"
   if [ -n "$deaf" ]; then
     echo "check-mods: $name draws side panes it never opens, and Claude Code asks it about none: its hook $deaf hears only panes $name opened itself. Name the owners in the matcher, { component: 'Pane', plugin: '*' } for every mod's (#3285)"
-    failed=1
+    failed=1; refused=1
     continue
   fi
   # Its own tests only: what the engine generates under .claude-plugin/types/ is not the mod's.
@@ -1088,9 +1257,20 @@ for i in "${!mods[@]}"; do
       continue
     fi
     if [ "$rc" -ne 0 ]; then
-      echo "check-mods: $name failed claude plugin test: $(reason "$out" "$rc") ($(load_average_note)); $(kept_note "$name" plugin-test "$out")"
+      timed="$(timeouts_of "$out")"; timed_said=""
+      if [ -n "$timed" ]; then
+        timed_n="$(printf '%s\n' "$timed" | grep -c .)"; fail_n="$(printf '%s\n' "$out" | grep -cE '^\(fail\) ')"
+        timed="$(printf '%s\n' "$timed" | LC_ALL=C sed -n '1,5p' | LC_ALL=C paste -sd';' - | LC_ALL=C sed 's/ ms);/ ms); /g')"
+        [ "$timed_n" -le 5 ] || timed="$timed; and $((timed_n - 5)) more"
+        timed_said="; $timed_n of its $fail_n failing test$([ "$fail_n" -eq 1 ] || printf s) timed out: $timed"
+      fi
+      echo "check-mods: $name failed claude plugin test: $(reason "$out" "$rc")$timed_said ($(load_average_note)); $(kept_note "$name" plugin-test "$out")"
       failing_part "$out" | sed 's/^/check-mods:   /'
-      failed=1
+      if [ -n "$timed" ] && [ "$timed_n" -eq "$fail_n" ] && ! printf '%s\n' "$out" | grep -qE '^ *[1-9][0-9]* errors?$|^error: '; then
+        timed_mods="$timed_mods${timed_mods:+; }$name: $timed"
+      else
+        failed=1; refused=1
+      fi
       continue
     fi
   fi
@@ -1106,6 +1286,17 @@ echo "check-mods: $scope"
 # build the mods last passed on (#3297).
 if [ -n "$cc_now" ] && [ -n "$pinned_build" ] && [ "$cc_now" != "$pinned_build" ]; then
   echo "check-mods: the pinned type files are from Claude Code $pinned_build, not the $cc_now installed here, which changes no verdict above. To type check against $cc_now's own, run bash tools/refresh-claude-code-types.sh once a mod has loaded on it, then run tests/test-mods.sh and commit the result."
+fi
+if [ "$unmeasured" -eq 0 ] && [ "$answered" -eq "$n" ] && { [ -z "$timed_mods" ] || [ "$refused" -eq 1 ]; }; then
+  if [ "$whole_folder" -eq 1 ]; then
+    last_measured_write "$cc_now" || true
+  elif [ -n "$round" ]; then
+    round_answered_write "$cc_now" || true
+  fi
+fi
+if [ -n "$timed_mods" ] && [ "$failed" -eq 0 ]; then
+  echo "check-mods: TIMED OUT: every failing test in this run reached its time limit, and nothing else failed, so no check here came out wrong: $timed_mods ($(load_average_note)). Look first at how busy the machine was and at what the test waits for, before the Claude Code version or a commit."
+  failed=1
 fi
 [ "$failed" -eq 1 ] && exit 1
 if [ "$unmeasured" -eq 1 ]; then

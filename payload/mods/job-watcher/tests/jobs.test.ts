@@ -318,6 +318,18 @@ describe('the line Dan sees after leftovers are judged', () => {
     expect(leftoverLine([{ kind: 'unjudged', name: 'dev server', session: 'a' }], [])).toBe('1 leftover job not judged, left running (dev server).')
     expect(leftoverLine([{ kind: 'stopFailed', name: 'curl loop', why: 'kill: Operation not permitted', session: 'a' }], [])).toBe('1 leftover job could not be stopped (curl loop).')
   })
+  test('jobs not judged for a reason are named together with it, apart from those with none (#5952)', () => {
+    expect(
+      leftoverLine(
+        [
+          { kind: 'unjudged', name: 'curl loop', why: 'could not read which running processes belong to which job', session: 'a' },
+          { kind: 'unjudged', name: 'dev server', session: 'a' },
+          { kind: 'unjudged', name: 'test run', why: 'could not read which running processes belong to which job', session: 'a' },
+        ],
+        [],
+      ),
+    ).toBe('1 leftover job not judged, left running (dev server); 2 leftover jobs not judged, left running (curl loop, test run): could not read which running processes belong to which job.')
+  })
   test('several of a kind are counted and named together', () => {
     expect(
       leftoverLine(

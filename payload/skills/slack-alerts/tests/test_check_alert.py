@@ -57,6 +57,11 @@ LINKED_NAMES = tuple(
 
 # name: (kind, urgent, the message)
 GOOD = {
+    "a full phone number and a run number": ("alert", False, "\n".join([
+        "*The text to +12125550147 was not sent today*",
+        "It failed in run 52739403551.",
+        "<https://example.com/texts/88|Open text>",
+    ])),
     "a plain alert": ("alert", False, "\n".join([
         "*Pull request 641 has a check stuck on pending*",
         "A CI re-run finished without reporting its result.",
