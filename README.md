@@ -10879,8 +10879,8 @@ what one reading holds beside the tests (three quarters of a reading, 45,000 byt
 are large too, and more when they are small), a file whole in one part where it fits. Each part
 is judged as a push of its own, in its own process, 16 at once in waves
 (`REQUIRE_TESTS_PARTS_AT_ONCE` can lower that, never raise it): its first reading holds that part
-beside the first of the tests, and its further readings hold it beside the rest of them, up to the
-same 40 for each part, the parts of one wave sharing the 16 at once. The
+beside the first of the tests (which come first is below, #5817), and its further readings hold it
+beside the rest of them, up to the same 40 for each part, the parts of one wave sharing the 16 at once. The
 judge of a part is told which part it holds and to judge only the changes shown in it. The push
 passes only when every part passed, and that pass is written to the record of passed pushes like
 any other, with `code read in N parts` in the ledger. A part the judge calls untested refuses the
@@ -10923,6 +10923,26 @@ parts of 30,000 bytes, on 86,184 bytes of code and 69,206 of tests: 4 parts, 12 
 seconds both times it was run, against 13 and 15 seconds for the three readings the gate made
 before; it sent 586 KB where it sent 172 KB and cost $0.45 and $0.69 where it cost $0.14 and
 $0.20.
+
+When the tests do not all fit one reading, each part of the code is first shown the changed tests
+that name it, then the rest in path order (#5817); code read whole counts as one part.
+`hooks/lib/tests-in-order.py` decides, from the diffs the gate already holds. A test names a part
+when its diff, its own path included, holds as a whole word the name of a file changed in the part,
+with its ending or without, or the name of a function the part changes. A name that is one plain
+word (`run`, `main`, `index`, `commands`) counts only with its ending, or where the test file itself
+is named after it (`run.test.js` for `run.js`). Tests pushed earlier on the branch are put in order
+the same way, each run of tests under a heading that says which push carried it. The order never
+decides a verdict: every test change is still read beside a part before that part is refused as
+untested, and where the ordering fails or hands back less than it was given, the tests are read in
+path order. Tests that fit one reading are sent as before. Measured on 2026-12-30 on 75 pushes this
+Mac's record held from 2026-12-07 to 2026-12-29, each rebuilt as a push of its whole branch and run
+through both gates with a stand in judge: 194 parts had their tests cut, and 170 of those held a
+change whose test is known without asking the order (from the commit that made it, or from a suite
+named after the file). For 135 of the 170 the first reading lacked such a test in path order, and
+for 118 in the new order, so about one second reading in eight goes away and most stay: in 162
+parts the tests that name the part are themselves more than the first reading has room for, 4.8
+times as much at the median. On the largest of those pushes (470,402 bytes of tests in 24 files)
+the ordering took about 30 ms a part, 24 of them Python starting (median of seven runs).
 
 A Python file whose only change REMOVES comment lines or blank lines needs no test, and since
 #5703 the gate takes it out of the push before anything is judged, whether or not the push carries
@@ -11078,7 +11098,8 @@ all seven 747 at load averages of 30 to 97, and 90 and 466 at load averages of 1
 the Mac's load more than the gate: the seven make about 170 gate runs between them, and one run of a
 small tested push took 1.62 seconds on main's gate and 1.65 on this one (means of six runs each,
 measured 2026-12-24 at a load average near 30). The cases of #5703 itself are in
-`test-require-tests-before-push-code.sh`. The helpers that check a reading was not shown
+`test-require-tests-before-push-code.sh`, and those of the order the tests are shown in (#5817) in
+`test-require-tests-push-order.sh`, on the same harness. The helpers that check a reading was not shown
 something (`unshown` in the harness, `in_no_call` in the merged suite) search every reading's log:
 parts are read at once, so the first log is whichever part wrote first. The split left the first
 suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
