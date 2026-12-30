@@ -9457,6 +9457,17 @@ What picker manners does:
   one that fails, with its fault, saying the others passed. Before that only the first question was
   ever read, and a call of several never reached the reason check at all. An interview that is
   running and a call under the morning's source get the plain refusal, as before.
+- Since #6058 a reason is read before it is judged (`needsRead` in `mod-kit/hooks/needsdan.ts`): the
+  rules' own words and the plain variants of a kind's name that sessions gave are the kind they mean,
+  through the one table `READ_AS`, and `tool-asked` is the kind for a step a tool or a check will not
+  take without a person's own yes. Its proof is words the mod heard from a tool in that session: the
+  two `session.append` hooks keep each call's own words until its result comes back, in memory only,
+  and from the result only the few words around a place that says a person's yes is needed
+  (`yesNeededIn`), never where the call itself held them or where the shell command only printed what
+  is stored (`onlyPrints`, asked of `$.modkit.commands`, with `$.modkit.git` and `$.modkit.gh` reading
+  those two programs, so only their reading forms count), into `$.state` under `toolSaid`, forty at
+  most. The words are taken out once he has chosen an answer under them (`toolWordsSpent`). README,
+  "Since #6058 there is a tenth kind", has the bounds and what is not kept.
 - A reason has to be true of its question (`untrueReason` in `mod-kit/hooks/needsdan.ts`; README,
   "Every other question has to say why it needs him"). Since #5960, after a count of the questions
   asked in 14 days, "he asked" needs a quote that is about the choice (two shared words that are not
