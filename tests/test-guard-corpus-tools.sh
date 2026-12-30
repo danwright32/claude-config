@@ -210,6 +210,13 @@ else
   else
     check "#5949 the tally says how far back each kind of record reaches" "$(printf '%s\n' "$out" | head -3)"
   fi
+  mkdir -p "$TMP/home/zzuser/.claude/projects/-Users-zzuser-shut"; chmod 000 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-shut"
+  shut="$(invented "$TOOLS/refusals.py" 2>/dev/null)"
+  chmod 755 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-shut"; rmdir "$TMP/home/zzuser/.claude/projects/-Users-zzuser-shut"
+  case "$shut" in
+    *"folders of records that could not be listed, so left out too: 1;"*) check "#5949 a folder of records that cannot be listed is in the tally" ok ;;
+    *) check "#5949 a folder of records that cannot be listed is in the tally" "$(printf '%s\n' "$shut" | sed -n 1p)" ;;
+  esac
   # The dump reads a transcript a second time for the folder each call ran in. One that fails there,
   # after the first read found refusals in it, is unread too, never refusals with no folder.
   out="$(invented -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import extract; extract.c.scan = lambda path: [{"id": "toolu_zz"}]; print(extract.scan(sys.argv[2]))' "$TOOLS" "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl" 2>&1)"

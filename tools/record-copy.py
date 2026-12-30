@@ -35,8 +35,11 @@ def measure(home, now, days, wanted):
     return reading, None
 
 
-def refusal(short, now, days):
-    lines = []
+def refusal(short, now, days, log_unread):
+    if not short and not log_unread:
+        return None
+    lines = ["Refused: the removal log at %s could not be read, so how much of the window the daily cleanup already "
+             "removed is not known." % path for path in log_unread]
     for k in short:
         if k.oldest is None:
             lines.append("Refused: there are no %s at all, so a count of them would read nothing." % k.name)
@@ -58,6 +61,8 @@ def refusal(short, now, days):
     if empty:
         narrower.append("leave out %s with --kinds" % " and ".join(k.key for k in empty))
     accept = "run again with --accept-shorter to go on, and the window each kind really has is stated"
+    if log_unread:
+        narrower.append("make the removal log readable")
     lines.append("To count anyway, %s. Nothing was copied." % (("%s, or %s" % (" and ".join(narrower), accept)) if narrower else accept))
     return "\n".join(lines)
 
@@ -131,6 +136,7 @@ def do_copy(home, reading, label, keep_free):
                          % (k.name, len(k.files), day_of(first), day_of(last), reading.real_window(k)))
         else:
             lines.append("  %s: no files in the window; %s." % (k.name, reading.real_window(k)))
+    lines += reading.log_lines()
     lines.append("Files by the day they were last written:")
     for d in sorted(by_day):
         lines.append("  %s  %d" % (d, by_day[d]))
@@ -212,16 +218,14 @@ def main(argv):
     if reading is None:
         print("record-copy: %s. Nothing was copied." % why)
         return 1
-    short = reading.short()
+    refused = refusal(reading.short(), now, days, reading.log_unread)
     if mode == "report":
         print(reading.statement())
-        if short and not accept:
-            print(refusal(short, now, days))
-            return 3
-        return 0
-    if short and not accept:
-        print(refusal(short, now, days))
+    if refused and not accept:
+        print(refused)
         return 3
+    if mode == "report":
+        return 0
     return do_copy(home, reading, label, keep_free)
 
 

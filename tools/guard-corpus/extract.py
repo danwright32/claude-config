@@ -39,7 +39,7 @@ def scan(path):
     return hits
 
 if __name__ == "__main__":
-    paths = list(c.files())
+    paths, unlisted = c.files()
     seen, unread = {}, 0
     with Pool(8) as pool:
         for found in pool.imap_unordered(scan, paths, chunksize=64):
@@ -58,4 +58,4 @@ if __name__ == "__main__":
     for h in seen.values():
         if h.get("tool") == "Bash" and h.get("command"):
             by[h["guard"]] = by.get(h["guard"], 0) + 1
-    print(f"transcripts read {len(paths) - unread}; could not be read, so left out of every count here {unread}; refused or held calls {len(seen)}; Bash commands written {n}; by guard {by}; cutoff {c.CUTOFF}Z")
+    print(f"transcripts read {len(paths) - unread}; could not be read, so left out of every count here {unread}; folders of records that could not be listed, so left out too {unlisted}; refused or held calls {len(seen)}; Bash commands written {n}; by guard {by}; cutoff {c.CUTOFF}Z")

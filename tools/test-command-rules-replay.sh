@@ -74,6 +74,10 @@ PY
 
 run(){ out="$(python3 "$TOOL" "$@" 2>&1)"; rc=$?; }
 
+mkdir -p "$P/-proj-shut"; chmod 000 "$P/-proj-shut"
+run --root "$P"
+chmod 755 "$P/-proj-shut"; rmdir "$P/-proj-shut"
+check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" "$out"
 run --root "$P"
 exits "#5333 a replay of the last 30 days ends well" 0 "$rc" "$out"
 check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"

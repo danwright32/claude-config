@@ -68,6 +68,15 @@ import transcript_records
 now = float(sys.argv[2])
 print(transcript_records.read(since=now - 5 * 86400, now=now, say=None).statement())
 PY
+cat > "$WORK/until.py" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import transcript_records
+now = float(sys.argv[2])
+first, last = (now - float(days) * 86400 for days in sys.argv[3].split(","))
+print(transcript_records.read(since=first, until=last, now=now, say=None).statement())
+PY
 cat > "$WORK/missing.py" <<'PY'
 import sys
 sys.dont_write_bytecode = True
@@ -106,7 +115,7 @@ says "window: worktree and temporary folder runs" "$RUNS: 2 files in the window"
 says "window: which reach 12 days" "the window it really has is 12.0 days (30 asked)"
 says "window: says in words that the window asked for is longer than the records reach" "THE WINDOW ASKED FOR (30 days) IS LONGER THAN THE RECORDS REACH: "
 says "window: and names each kind with its reach" "own sessions 29.0 days, agent records 13.0 days, $RUNS 12.0 days"
-says "window: counts the plugin log apart, with its own age, as left out" "Left out: 1 .jsonl file that is a plugin log and no transcript, the oldest 261.0 days back"
+says "window: counts the plugin log apart, with its own age, as left out" "Left out of every count: 1 .jsonl file that is no transcript, the oldest 261.0 days back"
 same "window: no line gives 261 days as the reach of a kind" 1 "$(printf '%s\n' "$out" | grep -c 261)"
 says "window: says there is no removal log to read" "No removal log at $LOG"
 out="$(reader window --days 10 2>&1)"
@@ -141,6 +150,32 @@ says "a transcript under a name no session has today is read, never dropped" "$P
 says "and said" "Read too: 1 file in the place of a transcript under a name Claude Code gives none"
 
 plant
+rec "$P/-Users-x-proj/$OWN2/subagents/workflows/w1/journal.jsonl" 20
+rec "$P/-Users-x-proj/$OWN2/subagents/model-calls/calls.jsonl" 21
+rec "$P/-Users-x-proj--claude-worktrees-w1/$RUN1/subagents/workflows/w1/journal.jsonl" 22
+rec "$P/-Users-x-proj--claude-worktrees-w1/$RUN1/subagents/agent-a5.jsonl" 3
+out="$(reader paths --days 30 2>"$WORK/said")"
+silent "a workflow's journal is no agent's transcript" "journal.jsonl"
+silent "nor is any other log beside the agents" "calls.jsonl"
+says "an agent of a worktree run still is one" "$RUN1/subagents/agent-a5.jsonl"
+out="$(cat "$WORK/said")"
+says "a workflow's journal does not lengthen what agent records reach" "agent records: 3 files in the window; the oldest was last written 2026-11-08"
+says "nor what worktree runs reach" "$RUNS 12.0 days"
+says "and all of them are counted as left out" "Left out of every count: 4 .jsonl files that are no transcripts, the oldest 261.0 days back"
+silent "and none is called a transcript under another name" "Read too"
+
+plant
+out="$(script until 10,9 2>&1)"
+says "a window that ended before now: its own length and both its ends" "Window asked for: 1 day, from 2026-11-11 12:00 EST to 2026-11-12 12:00 EST."
+says "a window that ended before now: reached by every kind" "Every kind reaches back to the start of that window"
+says "a window that ended before now: what is in hand was written since it began" "agent records: 2 files last written since it began"
+out="$(script until 20,5 2>&1)"
+says "a window that ended before now, begun before the records: the part each kind has" "the window it really has is 8.0 days (15 asked)"
+says "a window that ended before now, begun before the records: said in words" "THE WINDOW ASKED FOR BEGINS BEFORE THE RECORDS DO: agent records from 2026-11-08 12:00 EST, $RUNS from 2026-11-09 12:00 EST"
+out="$(script until 28,27 2>&1)"
+says "a window that ended before the records began: none of it is here" "it has none of that window"
+
+plant
 rec "$P/-Users-x-proj/$OWN1/subagents/agent-old.jsonl" 25
 mkdir -p "$H/state/keep-rules"
 {
@@ -163,13 +198,17 @@ chmod 000 "$LOG"
 out="$(reader window --days 5 2>&1)"
 chmod 600 "$LOG"
 says "removal log that cannot be opened: said, never taken for no removals" "The removal log at $LOG could not be read"
+chmod 000 "$LOG"
+out="$(script kinds 2>/dev/null)"
+chmod 600 "$LOG"
+says "removal log that cannot be opened: said among the bare numbers too" "folders_unread=0 removal_log_unread=1"
 
 plant
 out="$(script kinds 2>"$WORK/said")"
 says "import: the transcripts, and the two halves of them" "all 5 agents 2 sessions 3"
 says "import: the files by kind" "own=1 agent=3 run=2"
 says "import: the transcripts older than the window, for a count that says how many it passed over" "older $OWN2.jsonl"
-says "import: the reach of each kind as bare numbers, for a line only numbers may stand on" "fields own_days=29.0 agent_days=13.0 run_days=12.0"
+says "import: the reach of each kind as bare numbers, for a line only numbers may stand on" "fields own_days=29.0 agent_days=13.0 run_days=12.0 folders_unread=0 removal_log_unread=0"
 out="$(cat "$WORK/said")"
 says "import: the windows are stated with nothing asked for" "agent records: 3 files in the window"
 out="$(script since 2>"$WORK/said")"
@@ -188,6 +227,7 @@ silent "unreadable folder, command line: prints no path" "$OWN1"
 out="$(script kinds 2>&1)"
 chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
 says "unreadable folder, import: handed to the caller" "unread 1"
+says "unreadable folder, import: among the bare numbers too" "folders_unread=1"
 says "unreadable folder, import: the statement says what is missing" "1 folder of records could not be read"
 chmod 000 "$P/-Users-x-proj--claude-worktrees-w1"
 out="$(script nameless 2>&1)"

@@ -1064,9 +1064,13 @@ is installed with the hooks and works from any repository:
   files are in the window, how far back that kind really reaches, how many the daily cleanup removed
   and when it last did (from `removed.log`), and in capitals when the window asked for is longer
   than that. The Python form prints it on standard error by itself, so a count cannot forget it.
-- Plugin logs are counted, named and left out. A transcript under a name Claude Code does not use
-  today is read and said. A folder that cannot be listed stops the command, and is in
-  `reading.unread` for a Python caller.
+- A window that ended before now is asked for with both its ends (`since` and `until`, as seconds),
+  and what is said is the part of that window each kind has.
+- A `.jsonl` file that is no transcript is left out, and how many there were is said: a plugin's log,
+  or a workflow's `journal.jsonl` beside its agents, where only a file named `agent-<id>.jsonl` is
+  read. A main session under a name Claude Code does not use today is read and said. A folder that
+  cannot be listed stops the command, and is in `reading.unread` for a Python caller, which says it
+  or counts it.
 
 `hooks/count-script-notice.sh` runs after every script a session writes, by a file tool or in a
 heredoc. When the script lists `~/.claude/projects` itself, it tells the session the reader's name
@@ -1080,14 +1084,15 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule:
   project, session or agent. In JavaScript and TypeScript that is seen only where the path is spelled
   in one place. Stars that span every session are met, whatever the path ends in.
 - It cannot see a script that is handed the folder on its command line and never names it, one that
-  gets its list from another script, `python3 -c`, or any other language. A pattern it cannot spell at
-  all, handed to glob from a variable, is taken for one session and nothing is said.
+  gets its list from another script, `python3 -c`, or any other language. A pattern is spelled from
+  the text the script holds, in a name, a list or a table, or looped over. One that comes from outside
+  the script (its command line, a file) is taken for one session and nothing is said.
 - A script it cannot read goes ahead and is said to be unread.
 
 The counting tools under `tools/` all take their files from the reader and print its lines with
 their results (`tools/lib/session-records.ts` is the TypeScript half). `tools/cache-usage.py --post`,
 `tools/lesson-citations.py` and `tools/review-before-pr-count.py`, whose output is held to a fixed
-form, give the days each kind reaches as numbers in it. Tests:
+form, give the days each kind reaches, and how many folders could not be listed, as numbers in it. Tests:
 `hooks/test-transcript-records.sh`, `hooks/test-count-script-notice.sh`.
 
 #### Copy the records before a count (#3413)
@@ -1103,7 +1108,8 @@ be made again first runs `tools/record-copy.py`, which finds the records through
   only by this user, and prints how many files it holds for each date. The count reads that copy.
 - Both refuse a window longer than a kind asked for reaches (`--kinds own,agent,run`), unless
   `--accept-shorter`, when they state the window each kind really has. A record left behind when
-  others of its age were removed does not lengthen what its kind reaches (#5949).
+  others of its age were removed does not lengthen what its kind reaches (#5949). A removal log that
+  cannot be read is refused the same way, and an accepted copy says so in its `COPY.txt`.
 - The copy lives in `~/.claude/state`, which the sync never carries, the keep rules never walk, and
   `/disk-clean` never offers. Nothing removes a copy: delete it with the `rm -rf` line it prints
   once the count is finished.

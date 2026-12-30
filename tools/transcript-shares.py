@@ -485,13 +485,13 @@ def read_transcript(job, out):
     return out
 
 
-def find_files(root, projects, since):
+def find_files(root, projects, since, until):
     """(matched project count, [(path, problem or None)], files older than the window,
     [(folder, problem)] for folders that could not be listed, whose transcripts are unknown, and the
     statement of how far back each kind of record reaches)."""
     names = {n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n))
              and (not projects or any(p in n for p in projects))}
-    reading = transcript_records.read(root=root, since=since.timestamp(), say=None)
+    reading = transcript_records.read(root=root, since=since.timestamp(), until=until.timestamp(), say=None)
 
     def wanted(paths):
         return [p for p in paths if os.path.relpath(p, reading.root).split(os.sep)[0] in names]
@@ -580,7 +580,7 @@ def main(argv):
         print("\n".join(out + ["NO TRANSCRIPTS ROOT: %s" % a.root]))
         return 1
     try:
-        nproj, found, old, unlisted, reach = find_files(a.root, a.project, since)
+        nproj, found, old, unlisted, reach = find_files(a.root, a.project, since, until)
     except OSError as e:
         print("\n".join(out + ["NO TRANSCRIPTS ROOT: %s cannot be listed: %s" % (a.root, e.strerror or e)]))
         return 1

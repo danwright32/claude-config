@@ -407,7 +407,8 @@ def main(argv):
     projects = sorted({r["project"] for r in rows if r["project"] != "claude-config"})
     alias = {p: "other-%d" % (i + 1) for i, p in enumerate(projects)}
     alias["claude-config"] = "claude-config"
-    print(transcript_records.read(root=a.root, since=since_at.timestamp(), say=None).statement(name_folders=False))
+    print(transcript_records.read(root=a.root, since=since_at.timestamp(), until=until_at.timestamp(), say=None)
+          .statement(name_folders=False))
     print("WINDOW\tsince=%s\tuntil=%s" % (a.since, a.until))
     print("FILES\ttranscripts=%d\toutside_window=%d\tunreadable=%d\tin_window_no_requests=%d\tin_window_measured=%d\tuntyped=%d"
           % (len(paths), before, unreadable, empty, len(rows), untyped))

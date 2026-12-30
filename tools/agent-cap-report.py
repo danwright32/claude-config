@@ -315,7 +315,7 @@ def main():
     everything = []
     unreadable = 0
     try:
-        reading = transcript_records.read(root=a.root, since=since, say=None)
+        reading = transcript_records.read(root=a.root, since=since, until=until, say=None)
     except transcript_records.NoRecords as e:
         refuse(f"NO TRANSCRIPTS ROOT: {e}.")
     print(reading.statement(name_folders=False))

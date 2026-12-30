@@ -36,7 +36,11 @@ def when(t):
 
 
 def days_text(d):
-    return "%d days" % d if d == int(d) else "%.1f days" % d
+    return "%s %s" % (days_figure(d), "day" if d == 1 else "days")
+
+
+def days_figure(d):
+    return "%d" % d if d == int(d) else "%.1f" % d
 
 
 def reach_text(r):
@@ -76,15 +80,17 @@ class Kind:
 
 
 class Reading:
-    def __init__(self, root, now, days, wanted):
-        self.root, self.now, self.days = root, now, days
-        self.start = None if days is None else now - days * DAY
+    def __init__(self, root, now, start, until, wanted):
+        self.root, self.now, self.start, self.until = root, now, start, until
+        self.end = now if until is None else until
+        self.days = None if start is None else round((self.end - start) / DAY, 6)
         self.kinds = [Kind(key, name) for key, name, _ in KINDS if key in wanted]
         self.unread = []
         self.other_names = 0
-        self.plugin_logs, self.oldest_plugin_log = 0, None
+        self.left_out, self.oldest_left_out = 0, None
         self.log = os.path.join(os.path.dirname(root), "state", "keep-rules", "removed.log")
         self.log_said = None
+        self.log_unread = []
         self.log_bad_lines = 0
 
     def paths(self, only="all"):
@@ -101,56 +107,77 @@ class Reading:
 
     def reach_fields(self):
         reaches = [(k.key, k.reach(self.now)) for k in self.kinds]
-        return ["%s_days=%s" % (key, "n/a" if r is None else "%.1f" % r) for key, r in reaches]
+        return ["%s_days=%s" % (key, "n/a" if r is None else "%.1f" % r) for key, r in reaches] + [
+            "folders_unread=%d" % len(self.unread), "removal_log_unread=%d" % len(self.log_unread)]
 
     def short(self):
-        if self.days is None:
+        if self.start is None:
             return []
-        return [k for k in self.kinds if k.reach(self.now) is None or k.reach(self.now) < self.days]
+        return [k for k in self.kinds if k.whole_from() is None or k.whole_from() > self.start]
 
     def real_window(self, k):
-        r = k.reach(self.now)
-        if r is None:
+        whole_from = k.whole_from()
+        if whole_from is None:
             return "there are none at all"
-        if r < self.days:
-            return "the window it really has is %s (%s asked)" % (reach_text(r), days_text(self.days)[:-len(" days")])
-        return "the window it really has is %s" % days_text(self.days)
+        if whole_from <= self.start:
+            return "the window it really has is %s" % days_text(self.days)
+        if self.until is not None and whole_from >= self.end:
+            return "it has none of that window"
+        return "the window it really has is %s (%s asked)" % (
+            reach_text(max(0.0, (self.end - whole_from) / DAY)), days_figure(self.days))
+
+    def window_text(self):
+        if self.start is None:
+            return "No window was asked for."
+        return "Window asked for: %s, from %s%s." % (
+            days_text(self.days), when(self.start), "" if self.until is None else " to " + when(self.until))
+
+    def short_text(self, short):
+        if self.until is None:
+            return "THE WINDOW ASKED FOR (%s) IS LONGER THAN THE RECORDS REACH: %s. A count over it reads only those days of them." % (
+                days_text(self.days), ", ".join(
+                    "%s %s" % (k.name, "none" if k.oldest is None else reach_text(k.reach(self.now))) for k in short))
+        return "THE WINDOW ASKED FOR BEGINS BEFORE THE RECORDS DO: %s. A count over it reads only what was written since then." % (
+            ", ".join("%s %s" % (k.name, "none at all" if k.oldest is None else "from " + when(k.whole_from())) for k in short))
+
+    def log_lines(self, name_folders=True):
+        out = []
+        if self.log_said:
+            said = self.log_said if name_folders else self.log_said.replace(" at " + self.log, "")
+            out.append("%s, so what was removed is known only by the oldest record left." % said)
+        if self.log_bad_lines:
+            out.append("%s of the removal log could not be read." % files_text(self.log_bad_lines, "line", "lines"))
+        return out
 
     def statement(self, name_folders=True):
-        asked = self.days is not None
+        asked = self.start is not None
+        in_hand = "" if not asked else " in the window" if self.until is None else " last written since it began"
         out = ["Session records%s, as of %s. %s" % (
-            " under " + self.root if name_folders else "", when(self.now),
-            "Window asked for: %s, from %s." % (days_text(self.days), when(self.start)) if asked else "No window was asked for.")]
+            " under " + self.root if name_folders else "", when(self.now), self.window_text())]
         for k in self.kinds:
             if k.oldest is None:
                 line = "  %s: none at all" % k.name
             else:
                 line = "  %s: %s%s; the oldest was last written %s (%s back)%s" % (
-                    k.name, files_text(len(k.files), "file", "files"), " in the window" if asked else "", when(k.oldest),
+                    k.name, files_text(len(k.files), "file", "files"), in_hand, when(k.oldest),
                     reach_text((self.now - k.oldest) / DAY), "; " + self.real_window(k) if asked else "")
             if k.removed:
                 line += "; " + k.removals_text()
             out.append(line + ".")
         short = self.short()
         if short:
-            out.append("  THE WINDOW ASKED FOR (%s) IS LONGER THAN THE RECORDS REACH: %s. A count over it reads only those days of them."
-                       % (days_text(self.days), ", ".join(
-                           "%s %s" % (k.name, "none" if k.oldest is None else reach_text(k.reach(self.now))) for k in short)))
+            out.append("  " + self.short_text(short))
         elif asked:
-            out.append("  Every kind reaches back the %s asked for." % days_text(self.days))
+            out.append("  Every kind reaches back %s." % (
+                "the %s asked for" % days_text(self.days) if self.until is None else "to the start of that window"))
         if self.other_names:
             out.append("  Read too: %s in the place of a transcript under a name Claude Code gives none."
                        % files_text(self.other_names, "file", "files"))
-        if self.plugin_logs:
-            out.append("  Left out: %s, the oldest %s back." % (
-                files_text(self.plugin_logs, ".jsonl file that is a plugin log and no transcript",
-                           ".jsonl files that are plugin logs and no transcripts"),
-                reach_text((self.now - self.oldest_plugin_log) / DAY)))
-        if self.log_said:
-            said = self.log_said if name_folders else self.log_said.replace(" at " + self.log, "")
-            out.append("  %s, so what was removed is known only by the oldest record left." % said)
-        if self.log_bad_lines:
-            out.append("  %s of the removal log could not be read." % files_text(self.log_bad_lines, "line", "lines"))
+        if self.left_out:
+            out.append("  Left out of every count: %s, the oldest %s back." % (
+                files_text(self.left_out, ".jsonl file that is no transcript", ".jsonl files that are no transcripts"),
+                reach_text((self.now - self.oldest_left_out) / DAY)))
+        out += ["  " + line for line in self.log_lines(name_folders)]
         if self.unread:
             named = "; ".join(self.unread[:5]) + ("; and %d more" % (len(self.unread) - 5) if len(self.unread) > 5 else "")
             out.append("  %s could not be read, so what they hold is missing%s." % (
@@ -162,7 +189,7 @@ class Reading:
 def part_of(parts):
     if len(parts) == 2:
         return "sessions"
-    if len(parts) > 3 and "subagents" in parts[2:-1]:
+    if len(parts) > 3 and "subagents" in parts[2:-1] and keep_rules.SUBAGENT_FILE.match(parts[-1]):
         return "agents"
     return None
 
@@ -206,20 +233,27 @@ def gather(reading):
         in_window = reading.start is None or written is None or written >= reading.start
         (k.older if not in_window else k.files if plain else k.no_plain_files).append(Record(path, st, part))
 
+    def leave_out(st):
+        if stat.S_ISREG(st.st_mode):
+            reading.left_out += 1
+            if reading.oldest_left_out is None or st.st_mtime < reading.oldest_left_out:
+                reading.oldest_left_out = st.st_mtime
+
     sorted_already = set()
     for path, st, rule_kind in keep_rules.transcript_files(reading.root, reading.unread):
         sorted_already.add(path)
-        take(KEY_OF[rule_kind], path, st, part_of(parts(path)) if path.endswith(".jsonl") else None, st.st_mtime)
+        part = part_of(parts(path)) if path.endswith(".jsonl") else None
+        if part is None and path.endswith(".jsonl"):
+            leave_out(st)
+            continue
+        take(KEY_OF[rule_kind], path, st, part, st.st_mtime)
     for path, st in jsonl_entries(reading.root, reading.unread):
         if path in sorted_already:
             continue
         where = parts(path)
         part = part_of(where)
         if part is None:
-            if stat.S_ISREG(st.st_mode):
-                reading.plugin_logs += 1
-                if reading.oldest_plugin_log is None or st.st_mtime < reading.oldest_plugin_log:
-                    reading.oldest_plugin_log = st.st_mtime
+            leave_out(st)
             continue
         reading.other_names += 1
         key = "run" if keep_rules.run_folder(where[0]) else ("own" if part == "sessions" else "agent")
@@ -237,6 +271,7 @@ def read_removals(reading):
             continue
         except OSError as e:
             reading.log_said = "The removal log at %s could not be read (%s)" % (path, e.strerror or e)
+            reading.log_unread.append(path)
             found = True
             continue
         found = True
@@ -255,11 +290,13 @@ def read_removals(reading):
         reading.log_said = "No removal log at %s" % reading.log
 
 
-def read(root=None, days=None, since=None, kinds=None, now=None, say=sys.stderr):
+def read(root=None, days=None, since=None, until=None, kinds=None, now=None, say=sys.stderr):
     root = os.path.join(keep_rules.claude_home(), "projects") if root is None else os.path.abspath(root)
     now = time.time() if now is None else now
-    if since is not None:
-        days = (now - since) / DAY
+    if until is not None and until >= now:
+        until = None
+    if since is None and days is not None:
+        since = (now if until is None else until) - days * DAY
     unknown = [k for k in kinds or () if k not in KEYS]
     if unknown:
         raise ValueError("%s is not a kind of record; the kinds there are: %s" % (", ".join(unknown), ", ".join(KEYS)))
@@ -270,7 +307,7 @@ def read(root=None, days=None, since=None, kinds=None, now=None, say=sys.stderr)
         raise NoRecords("the records folder %s is a link, and a link is never followed, so nothing was counted" % root)
     if not keep_rules.is_dir(st):
         raise NoRecords("%s is not a folder, so there is no records folder to count" % root)
-    reading = Reading(root, now, days, kinds or KEYS)
+    reading = Reading(root, now, since, until, kinds or KEYS)
     gather(reading)
     read_removals(reading)
     if say is not None:

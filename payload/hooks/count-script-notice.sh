@@ -12,7 +12,7 @@ case "$after_the_transcripts_own_path" in *.claude*projects*) ;; *) exit 0 ;; es
 case "$after_the_transcripts_own_path" in *'"file_path"'*|*'<<'*) ;; *) exit 0 ;; esac
 
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_context_json() {
-  printf '{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "%s"}}\n' "${2//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; }
+  printf '{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "%s"}}\n' "${2//[^A-Za-z0-9 .,:;()\/_=+#~-]/}"; }
 
 did_not_run() {
   hook_context_json PostToolUse "COUNT SCRIPT CHECK DID NOT RUN: $1. If this call wrote a count of session records, take its files from ~/.claude/hooks/lib/transcript_records.py rather than by listing ~/.claude/projects."

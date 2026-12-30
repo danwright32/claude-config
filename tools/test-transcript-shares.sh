@@ -147,6 +147,7 @@ exit_is "a run that measured something exits 0" "$rc" 0
 check "the window is stated in the zone it was given in" \
   $'WINDOW\tsince=2026-03-02T00:00:00-05:00\tuntil=2026-03-09T00:00:00-04:00\ttz=America/New_York' "$out"
 check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
+check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 7.0 days, from 2026-03-02" "$out"
 check "what was read is counted, so a zero can be told from an empty input" \
   $'INPUT\tprojects=1\tfiles_found=5\tfiles_older_than_window=1\tfiles_read=3\tfiles_with_requests_in_window=3\trequests_in_window=8\tunreadable=1\tmalformed_lines=1\tuntimed_requests=0' "$out"
 check "an unreadable file is named" $'UNREADABLE\t'"$P/-fx-alpha/gone.jsonl" "$out"

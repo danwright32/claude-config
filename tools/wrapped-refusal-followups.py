@@ -306,7 +306,7 @@ def main(argv):
     host = socket.gethostname().split(".")[0]
 
     try:
-        reading = transcript_records.read(root=a.root, since=since, say=None)
+        reading = transcript_records.read(root=a.root, since=since, until=until, say=None)
         paths, reach = reading.paths("sessions"), reading.statement(name_folders=False)
         paths += [p for p in reading.paths("agents") if os.path.basename(os.path.dirname(p)) == "subagents"]
     except transcript_records.NoRecords:

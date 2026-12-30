@@ -737,7 +737,8 @@ def main(argv):
         return 1
 
     try:
-        reading = transcript_records.read(root=a.root, since=since.timestamp(), say=None)
+        reading = transcript_records.read(root=a.root, since=since.timestamp(),
+                                          until=until.timestamp() if a.now else None, say=None)
     except transcript_records.NoRecords as e:
         print("NO TRANSCRIPTS ROOT" if a.post else "NO TRANSCRIPTS ROOT: %s" % e)
         return 1

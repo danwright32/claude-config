@@ -81,6 +81,20 @@ mkdir -p "$P/-Users-x-Slate/made-up-plugin"
 printf '{"invented":"log"}\n' > "$P/-Users-x-Slate/made-up-plugin/injections.jsonl"
 counts="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>/dev/null)"
 check "#5949 a plugin's log is not one of the transcripts read" "$(grep -o ' READ [0-9]* ' <<< "$out")" "$counts"
+mkdir -p "$P/-Users-x-shut"; chmod 000 "$P/-Users-x-shut"
+shut="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>/dev/null | grep '^HOST ')"
+chmod 755 "$P/-Users-x-shut"; rmdir "$P/-Users-x-shut"
+unread_in(){ grep -o ' UNREAD [0-9]*' <<< "$1" | tr -dc '0-9'; }
+check "#5949 a folder of records that cannot be listed is unread in the header the other Mac gets" "$(( $(unread_in "$counts") + 1 ))" "$(unread_in "$shut")"
+faulty="$(python3 -B -c '
+import runpy, socket, sys
+def broken():
+    raise RuntimeError("an invented fault while counting")
+socket.gethostname = broken
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")' "$TOOL" --projects "$P" --days 60 --ledger "$LEDGER" 2>&1 >/dev/null)"
+check_not "#5949 a count that breaks says only what broke, since the re-rank job keeps the first 300 characters" "Session records" "$faulty"
+check "#5949 and that is there" "an invented fault while counting" "$faulty"
 check "#5949 the header stays the first line of the counts, where claude-sync reads it" "HOST " "${counts%%$'\n'*}"
 check "L1: two sessions of prose, three mentions, one review" $'L1\t2\t3\t1' "$(row "$out" L1)"
 check "L2: one session of prose (the claude-config session is not counted)" $'L2\t1\t1\t0' "$(row "$out" L2)"

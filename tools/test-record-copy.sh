@@ -104,6 +104,18 @@ out="$(run report --days 16 --kinds agent)"
 ok "#5949 removal log: what the cleanup removed is said" 'has "2 removed by the daily cleanup, the last on 2026-11-20" "$out"'
 out="$(run copy --days 14 --label removed --kinds agent)"; rc=$?
 ok "#5949 removal log: a window it does not cut into is still copied" "[ $rc -eq 0 ] && has 'Copied 3 record files' \"\$out\""
+printf 'a line cut sho\n' >> "$H/state/keep-rules/removed.log"
+out="$(run copy --days 14 --label cut --kinds agent)"
+ok "#5949 removal log: a line of it that cannot be read is said with the copy" "has '1 line of the removal log could not be read' \"\$out\""
+chmod 000 "$H/state/keep-rules/removed.log"
+out="$(run copy --days 14 --label locked --kinds agent)"; rc=$?
+ok "#5949 removal log that cannot be read: the copy is refused, since what was removed is not known" "[ $rc -eq 3 ] && has 'Refused: the removal log at' \"\$out\" && has 'Nothing was copied' \"\$out\""
+out="$(run report --days 14 --kinds agent)"; rc=$?
+ok "#5949 removal log that cannot be read: the report is refused too" "[ $rc -eq 3 ]"
+out="$(run copy --days 14 --label locked --kinds agent --accept-shorter)"; rc=$?
+ok "#5949 removal log that cannot be read: accepted, the copy goes on and says so" "[ $rc -eq 0 ] && has 'could not be read' \"\$out\""
+ok "#5949 removal log that cannot be read: and COPY.txt keeps it" "grep -q 'The removal log at .* could not be read' \"$COPIES\"/locked-*/COPY.txt"
+chmod 600 "$H/state/keep-rules/removed.log"
 
 # ---- go on anyway: the copy states the shorter window it really has ----
 plant

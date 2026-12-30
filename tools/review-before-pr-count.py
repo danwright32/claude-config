@@ -414,6 +414,8 @@ def print_reach(reading):
             sys.stdout.write("%7d  whole days back that the %s reach\n" % (reach, REACHES[kind.key]))
     if reading.unread:
         sys.stdout.write("%7d  folders of records that could not be listed, so not counted below\n" % len(reading.unread))
+    if reading.log_unread:
+        sys.stdout.write("%7d  removal logs that could not be read, so the days above may be too many\n" % len(reading.log_unread))
 
 
 # --- planted rows: records written here, whose answers are known ---

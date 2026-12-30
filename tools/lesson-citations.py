@@ -19,7 +19,8 @@ sessions but in prose in 13. That ranking measured annotation habit, so this one
 Plus the PR lessons review's own citations, from the ledger it keeps (--ledger, default
 ~/.claude/state/ai-review/citations.tsv), counted as the number of reviews citing each lesson.
 
-Prints a header line (host, window, files read, unread, excluded by reason, REACH, how many days back
+Prints a header line (host, window, files read, unread, which counts the files that could not be read
+and the folders that could not be listed, excluded by reason, REACH, how many days back
 each kind of record really reaches, so counts over 60 days say how much of them is there, and AT, the
 UTC instant the counts describe, which is --now when given), then one line per
 lesson, tab separated: lesson, prose sessions, prose mentions, reviews citing, then END. Prints
@@ -92,10 +93,11 @@ def main(argv):
     samples = []
 
     try:
-        reading = transcript_records.read(root=a.projects, days=a.days, now=now)
+        reading = transcript_records.read(root=a.projects, days=a.days, now=now, say=None)
     except transcript_records.NoRecords as e:
         print(f"NOTHING READ: {e}")
         return 1
+    unread += len(reading.unread)
     for f in reading.paths():
         try:
             if os.path.getmtime(f) < cutoff:
@@ -171,6 +173,7 @@ def main(argv):
     ex = " ".join(f"{k}={v}" for k, v in excluded.items())
     print(f"HOST {host} DAYS {a.days} READ {read} UNREAD {unread} EXCLUDED {ex} LEDGER {ledger_state} DISMISSED {dismissed}"
           f" REACH {' '.join(reading.reach_fields())} AT {stamp}")
+    print(reading.statement(), file=sys.stderr)
     if read == 0:
         print("NOTHING READ: no transcript in the window could be read, so these counts measure nothing")
         return 1

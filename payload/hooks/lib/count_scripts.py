@@ -5,6 +5,7 @@ sys.dont_write_bytecode = True
 
 import ast
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -36,12 +37,28 @@ NEXT_COMMAND = re.compile(r"&&|\|\||;")
 SCRIPT_TEXT = r"""(?P<text>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"""
 SCRIPT_COMMENT = re.compile(SCRIPT_TEXT + r"|/\*.*?\*/|(?m:(?:^|(?<=\s))//[^\n]*)", re.S)
 SCRIPT_JOINS = re.compile(r"\b(?:join|resolve)\((?:[^()]|\(\))*$")
-SCRIPT_NEXT_PART = re.compile(r"""\s*([,+])\s*(?:(['"`])([^'"`\n]*)\2|[\w.$\[\]]+)""")
+SCRIPT_NEXT_PART = re.compile(r"""\s*([,+])\s*(?:(['"`])([^'"`\n]*)\2|([\w.$\[\]]+))""")
 SCRIPT_FOLDER = re.compile(r"""\.claude(?:/|['"`]\s*,\s*['"`])projects(?=['"`/])""")
+SCRIPT_HOLE = re.compile(r"\$\{\s*([A-Za-z_$][\w$]*)\s*\}|\$\{[^}]*\}")
+SCRIPT_QUOTED = r"""(?:'[^'\n]*'|"[^"\n]*"|`[^`$]*`)"""
+SCRIPT_ARRAY = r"\[(?:%s|[^\]'\"`])*\]" % SCRIPT_QUOTED
+SCRIPT_NAMED = re.compile(r"\b([A-Za-z_$][\w$]*)\s*(?::\s*[\w\[\]<>]+\s*)?=\s*(%s|%s)" % (SCRIPT_QUOTED, SCRIPT_ARRAY))
+SCRIPT_LOOPED = re.compile(r"\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+of\s+(%s|[A-Za-z_$][\w$]*)" % SCRIPT_ARRAY)
+SCRIPT_MAPPED = re.compile(r"(%s|\b[A-Za-z_$][\w$]*)\.(?:map|flatMap|forEach)\(\s*(?:async\s*)?\(?\s*([A-Za-z_$][\w$]*)" % SCRIPT_ARRAY)
 SCRIPT_LISTS = re.compile(r"\b(?:readdir|readdirSync|opendir|opendirSync|glob|globSync|scandir)\s*\(|\bnew\s+(?:Bun\.)?Glob\b")
 SHELL_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#[^\n]*")
 SHELL_VARIABLE = re.compile(r"(?m)^\s*(?:export\s+|local\s+|readonly\s+)?([A-Za-z_]\w*)=[^\n]*\.claude/projects[\"'}]*\s*(?:$|[;&])")
-SHELL_LISTS = re.compile(r"\b(?:find|ls|rg|grep\s+-[a-zA-Z]*[rR][a-zA-Z]*)\s[^\n|;]*")
+SHELL_LISTS = re.compile(r"\b(find|ls|rg|grep)(?=\s)")
+SHELL_REST = re.compile(r"""(?:'[^'\n]*'|"(?:\\.|[^"\\\n])*"|\\\n|[^\n|;])*""")
+SHELL_RECURSIVE = re.compile(r"\s(?:-[a-zA-Z0-9]*[rR][a-zA-Z0-9]*|--(?:dereference-)?recursive|--directories=recurse)(?=\s)")
+SHELL_HOLE = re.compile(r"\$(?:\{(\w+)\}|\{[^}]*\}|(\w+))")
+SHELL_NAMED = re.compile(r"""(?:^|(?<=[\s;&|(]))([A-Za-z_]\w*)=('[^'\n]*'|"[^"\n]*"|[^\s;&|'"()]+)""")
+SHELL_LOOPED = re.compile(r"\bfor\s+([A-Za-z_]\w*)\s+in\s+([^\n;]*)")
+SHELL_WORD = re.compile(r"""'[^'\n]*'|"[^"\n]*"|[^\s'"]+""")
+FORMAT_HOLE = re.compile(r"\{[^{}]*\}")
+PERCENT_HOLE = re.compile(r"%(?:\(\w*\))?[-#0-9.]*[sdr]")
+HOLDERS = (ast.Tuple, ast.List, ast.Set, ast.Dict)
+SAME_ITEMS = {"list", "tuple", "set", "frozenset", "sorted", "reversed", "iter"}
 
 
 class Unread(Exception):
@@ -69,10 +86,24 @@ def on_itself(call):
     return isinstance(call.func, ast.Name)
 
 
+def fewest(texts):
+    return set(sorted(texts, key=lambda t: (not FOLDER.search(t), ".claude" not in t, t != "~", "*" not in t, t))[:MOST_TEXTS])
+
+
+def spelled(text, hole, texts_of):
+    out, end = {""}, 0
+    for found in hole.finditer(text):
+        name = next((g for g in found.groups() if g), None)
+        here = texts_of.get(name) or {UNKNOWN}
+        out = fewest({before + text[end:found.start()] + t for before in out for t in here})
+        end = found.end()
+    return {before + text[end:] for before in out}
+
+
 class PathReader:
     def __init__(self, tree):
         self.nodes = list(ast.walk(tree))
-        self.texts_of, self.being_read = {}, set()
+        self.texts_of, self.holders_of, self.being_read = {}, {}, set()
         self.functions = {n.name: n for n in self.nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
         for _ in range(MOST_ROUNDS):
             before = self.known()
@@ -82,24 +113,51 @@ class PathReader:
                 break
 
     def known(self):
-        return sum(len(texts) for texts in self.texts_of.values())
+        return ({name: set(texts) for name, texts in self.texts_of.items()},
+                {name: len(holders) for name, holders in self.holders_of.items()})
 
     def put(self, name, node):
-        got = [t for t in sorted(self.text(node)) if ".claude" in t or t in ("~", UNKNOWN)]
-        have = self.texts_of.setdefault(name, set()) if got else set()
-        for text in got:
-            if len(have) < MOST_TEXTS:
-                have.add(text)
+        got = self.text(node) - {""}
+        if got:
+            self.texts_of[name] = fewest(self.texts_of.get(name, set()) | got)
+        for holder in self.holders(node):
+            self.holders_of.setdefault(name, {})[id(holder)] = holder
+
+    def put_all(self, target, value):
+        if dotted(target):
+            self.put(dotted(target), value)
+        elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
+            for part, part_value in zip(target.elts, value.elts):
+                self.put_all(part, part_value)
+
+    def holders(self, node):
+        if isinstance(node, HOLDERS):
+            return [node]
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            return list(self.holders_of.get(dotted(node), {}).values())
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return self.holders(node.left) + self.holders(node.right)
+        if isinstance(node, ast.Call) and called(node) in SAME_ITEMS and node.args:
+            return self.holders(node.args[0])
+        return []
+
+    def items(self, node):
+        if isinstance(node, ast.Call) and called(node) == "enumerate" and node.args:
+            return [ast.Tuple(elts=[ast.Constant(value=None), item]) for item in self.items(node.args[0])]
+        if isinstance(node, ast.Call) and called(node) in ("items", "values") and isinstance(node.func, ast.Attribute):
+            dicts = [h for h in self.holders(node.func.value) if isinstance(h, ast.Dict)]
+            pairs = [(key, value) for held in dicts for key, value in zip(held.keys, held.values) if key is not None]
+            return [ast.Tuple(elts=[key, value]) if called(node) == "items" else value for key, value in pairs]
+        return [item for held in self.holders(node)
+                for item in (held.keys if isinstance(held, ast.Dict) else held.elts) if item is not None]
 
     def learn(self, node):
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                pairs = [(target, node.value)]
-                if isinstance(target, (ast.Tuple, ast.List)) and isinstance(node.value, (ast.Tuple, ast.List)):
-                    pairs = zip(target.elts, node.value.elts)
-                for name, value in pairs:
-                    if dotted(name):
-                        self.put(dotted(name), value)
+                self.put_all(target, node.value)
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            for item in self.items(node.iter):
+                self.put_all(node.target, item)
         elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
             if node.value is not None and dotted(node.target):
                 self.put(dotted(node.target), node.value)
@@ -134,9 +192,14 @@ class PathReader:
     def joined(self, parts, between):
         out = {""}
         for i, part in enumerate(parts):
-            out = {before + (between if i else "") + text for before in out for text in self.text(part)}
-            out = set(sorted(out, key=lambda t: (not FOLDER.search(t), t))[:MOST_TEXTS])
+            out = fewest({before + (between if i else "") + text for before in out for text in self.text(part)})
         return out
+
+    def filled(self, template, hole, values):
+        place = itertools.count()
+        numbered, fields = hole.subn(lambda found: UNKNOWN + "<%d>" % next(place), template)
+        texts_of = {str(i): self.text(value) for i, value in enumerate(values)} if fields == len(values) else {}
+        return spelled(numbered, re.compile(UNKNOWN + r"<(\d+)>"), texts_of)
 
     def text(self, node):
         if isinstance(node, ast.Constant):
@@ -150,7 +213,11 @@ class PathReader:
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
             left = node.left
             if isinstance(left, ast.Constant) and isinstance(left.value, str):
-                return {re.sub(r"%[-#0-9.]*[sdr]", UNKNOWN, left.value)}
+                return self.filled(left.value, PERCENT_HOLE, node.right.elts if isinstance(node.right, ast.Tuple) else [node.right])
+        if isinstance(node, ast.Subscript):
+            values = [value for held in self.holders(node.value)
+                      for value in (held.values if isinstance(held, ast.Dict) else held.elts)]
+            return fewest(set().union(*(self.text(value) for value in values))) or {UNKNOWN}
         if isinstance(node, ast.BoolOp):
             return set().union(*(self.text(value) for value in node.values))
         if isinstance(node, ast.IfExp):
@@ -171,6 +238,8 @@ class PathReader:
         text_join = name == "join" and attribute and isinstance(call.func.value, ast.Constant)
         if name in ("join", "Path") and call.args and not text_join:
             return self.joined(call.args, "/")
+        if name == "format" and attribute and isinstance(call.func.value, ast.Constant) and isinstance(call.func.value.value, str):
+            return self.filled(call.func.value.value, FORMAT_HOLE, [] if call.keywords else call.args)
         if name in ("get", "getenv", "pop") and len(call.args) > 1:
             return self.text(call.args[1]) | {UNKNOWN}
         if name == "home":
@@ -187,7 +256,7 @@ class PathReader:
                 if isinstance(node, ast.Return) and node.value is not None:
                     out |= self.text(node.value)
             self.being_read.discard(name)
-            return set(sorted(out)[:MOST_TEXTS]) or {UNKNOWN}
+            return fewest(out) or {UNKNOWN}
         return {UNKNOWN}
 
     def listed(self, call):
@@ -255,22 +324,44 @@ def line_at(text, place):
 
 def script_below(code, folder):
     rest = re.compile(r"[^'\"`\n]*").match(code, folder.end())
-    below = re.sub(r"\$\{[^}]*\}", UNKNOWN, rest.group(0))
+    below = rest.group(0)
     joins = SCRIPT_JOINS.search(code, max(0, folder.start() - 200), folder.start()) is not None
     place = rest.end() + 1
     while True:
         part = SCRIPT_NEXT_PART.match(code, place)
         if part is None or (part.group(1) == "," and not joins):
             return below
-        below += ("/" if part.group(1) == "," else "") + (UNKNOWN if part.group(2) is None else part.group(3))
+        below += ("/" if part.group(1) == "," else "") + ("${%s}" % part.group(4) if part.group(2) is None else part.group(3))
         place = part.end()
+
+
+def script_texts(code):
+    arrays, texts_of = {}, {}
+
+    def put(name, value):
+        got = {quoted[1:-1] for quoted in re.findall(SCRIPT_QUOTED, value) or arrays.get(value, [])} - {""}
+        if got:
+            texts_of[name] = fewest(texts_of.get(name, set()) | got)
+
+    for name, value in SCRIPT_NAMED.findall(code):
+        if value.startswith("["):
+            arrays.setdefault(name, []).extend(re.findall(SCRIPT_QUOTED, value))
+        else:
+            put(name, value)
+    for name, value in SCRIPT_LOOPED.findall(code):
+        put(name, value)
+    for value, name in SCRIPT_MAPPED.findall(code):
+        put(name, value)
+    return texts_of
 
 
 def script_lines(text):
     code = without(SCRIPT_COMMENT, text)
     if READER in code or ".jsonl" not in code:
         return []
-    if all(one_session(script_below(code, folder)) for folder in SCRIPT_FOLDER.finditer(code)):
+    texts_of = script_texts(code)
+    if all(one_session(below) for folder in SCRIPT_FOLDER.finditer(code)
+           for below in spelled(script_below(code, folder), SCRIPT_HOLE, texts_of)):
         return []
     return [line_at(code, found.start()) for found in SCRIPT_LISTS.finditer(code)][:1]
 
@@ -281,12 +372,20 @@ def shell_lines(text):
         return []
     names = "".join(r"|\$\{?%s\b" % name for name in SHELL_VARIABLE.findall(code))
     folder = re.compile(r"(?:\.claude/projects(?=[\s\"'/}]|$)%s)([^\s|;&)]*)" % names)
+    texts_of = {}
+    for name, value in SHELL_NAMED.findall(code) + SHELL_LOOPED.findall(code):
+        got = {word.strip("'\"") for word in SHELL_WORD.findall(value) if "$" not in word and "`" not in word} - {""}
+        if got:
+            texts_of[name] = fewest(texts_of.get(name, set()) | got)
 
-    def below(found):
-        return re.sub(r"\$(?:\{[^}]*\}|\w+)", UNKNOWN, re.sub(r"^\}|[\"']", "", found.group(1)))
+    def lists_folder(found):
+        rest = SHELL_REST.match(code, found.end()).group(0)
+        if found.group(1) == "grep" and not SHELL_RECURSIVE.search(rest):
+            return False
+        return any(not one_session(below) for named in folder.finditer(rest)
+                   for below in spelled(re.sub(r"^\}|[\"']", "", named.group(1)), SHELL_HOLE, texts_of))
 
-    return [line_at(code, found.start()) for found in SHELL_LISTS.finditer(code)
-            if any(not one_session(below(named)) for named in folder.finditer(found.group(0)))]
+    return sorted({line_at(code, found.start()) for found in SHELL_LISTS.finditer(code) if lists_folder(found)})
 
 
 LINES_OF = {PYTHON: python_lines, SCRIPT: script_lines, SHELL: shell_lines}

@@ -119,7 +119,8 @@ def scan(path):
 
 def files():
     try:
-        return transcript_records.read(root=ROOT, days=31, now=NOW.timestamp()).paths()
+        reading = transcript_records.read(root=ROOT, days=31, now=NOW.timestamp())
+        return reading.paths(), len(reading.unread)
     except transcript_records.NoRecords as e:
         sys.exit(f"refusals: {e}")
 
@@ -362,7 +363,7 @@ def secret_kind(cmd):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "tally"
-    paths = list(files())
+    paths, unlisted = files()
     seen, unread = {}, 0
     with Pool(8) as pool:
         for found in pool.imap_unordered(scan, paths, chunksize=64):
@@ -371,7 +372,7 @@ def main():
                 continue
             for h in found:
                 seen.setdefault(h["id"], h)
-    print(f"transcripts read: {len(paths) - unread}; could not be read, so left out of every count below: {unread}; records since {CUTOFF}Z; distinct refused or held tool calls: {len(seen)}")
+    print(f"transcripts read: {len(paths) - unread}; could not be read, so left out of every count below: {unread}; folders of records that could not be listed, so left out too: {unlisted}; records since {CUTOFF}Z; distinct refused or held tool calls: {len(seen)}")
     by = {}
     for h in seen.values():
         by.setdefault(h["guard"], []).append(h)

@@ -203,6 +203,127 @@ print(len(glob.glob(os.path.expanduser(f"~/.claude/projects/*/*{SUFFIX}"))))
 PY
 says "python, stars over every session with an ending this cannot spell" "$READER_LINE"
 
+wrote pattern.py <<'PY'
+import glob, os
+ROOT = os.path.expanduser("~/.claude/projects")
+PATTERN = "*/*.jsonl"
+print(len(glob.glob(os.path.join(ROOT, PATTERN))))
+PY
+says "python, a pattern kept in a name of its own" "$READER_LINE"
+
+wrote pattern-handed-in.py <<'PY'
+from pathlib import Path
+def every(root, pattern):
+    return list(root.rglob(pattern))
+print(len(every(Path.home() / ".claude" / "projects", "*.jsonl")))
+PY
+says "python, a pattern handed to a helper" "$READER_LINE"
+
+wrote pattern-loop.py <<'PY'
+import glob, os
+ROOT = os.path.expanduser("~/.claude/projects")
+for pat in ("*/*.jsonl", "*/*/subagents/*.jsonl"):
+    print(len(glob.glob(os.path.join(ROOT, pat))))
+PY
+says "python, patterns looped over" "$READER_LINE"
+
+wrote pattern-comprehension.py <<'PY'
+import glob, os
+ROOT = os.path.expanduser("~/.claude/projects")
+PATTERNS = [("own", "*/*.jsonl"), ("agents", "*/*/subagents/*.jsonl")]
+print({kind: len(glob.glob(os.path.join(ROOT, pat))) for kind, pat in PATTERNS})
+PY
+says "python, pairs looped over in a comprehension" "$READER_LINE"
+
+wrote pattern-dict.py <<'PY'
+import glob, os
+ROOT = os.path.expanduser("~/.claude/projects")
+PATTERNS = {"own": "*/*.jsonl", "agents": "*/*/subagents/*.jsonl"}
+for kind, pat in PATTERNS.items():
+    print(kind, len(glob.glob(os.path.join(ROOT, pat))))
+PY
+says "python, patterns kept in a table and looped over" "$READER_LINE"
+
+wrote pattern-picked.py <<'PY'
+import glob, os
+ROOT = os.path.expanduser("~/.claude/projects")
+PATTERNS = {"own": "*/*.jsonl"}
+print(len(glob.glob(os.path.join(ROOT, PATTERNS["own"]))))
+PY
+says "python, a pattern picked from a table" "$READER_LINE"
+
+for filled in '"%s/*/*.jsonl" % ROOT' '"{}/*/*.jsonl".format(ROOT)' '"%s/%s" % (ROOT, "*/*.jsonl")'; do
+  wrote pattern-filled.py <<< "import glob, os
+ROOT = os.path.expanduser('~/.claude/projects')
+print(len(glob.glob($filled)))"
+  says "python, the folder filled into a pattern by $filled" "$READER_LINE"
+done
+wrote pattern-filled-one.py <<'PY'
+import glob, os, sys
+ROOT = os.path.expanduser("~/.claude/projects")
+print(glob.glob("%s/*/%s.jsonl" % (ROOT, sys.argv[1])))
+PY
+quiet "python, one session's id filled into a pattern is told nothing"
+
+wrote pattern-session.py <<'PY'
+import glob, os
+ROOT = os.path.expanduser("~/.claude/projects")
+SESSION = "11111111-1111-4111-8111-111111111111"
+for part in (SESSION + ".jsonl", SESSION + "/subagents/*.jsonl"):
+    print(glob.glob(os.path.join(ROOT, "*", part)))
+PY
+quiet "python, one session's id kept in a name is told nothing"
+
+wrote pattern-const.ts <<'TS'
+import { globSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+const PATTERN = '*/*.jsonl'
+console.log(globSync(join(homedir(), '.claude', 'projects', PATTERN)).length)
+TS
+says "typescript, a pattern kept in a name of its own" "$COMMAND_LINE"
+
+wrote pattern-loop.ts <<'TS'
+import { globSync } from 'node:fs'
+import { homedir } from 'node:os'
+for (const pat of ['*/*.jsonl', '*/*/subagents/*.jsonl']) console.log(globSync(`${homedir()}/.claude/projects/${pat}`).length)
+TS
+says "typescript, patterns looped over" "$COMMAND_LINE"
+
+wrote pattern.sh <<'SH'
+PATTERN='*/*.jsonl'
+ls ~/.claude/projects/$PATTERN | wc -l
+SH
+says "a shell script with its pattern in a name of its own" "$COMMAND_LINE"
+
+wrote pattern-loop.sh <<'SH'
+for pat in '*/*.jsonl' '*/*/subagents/*.jsonl'; do
+  ls ~/.claude/projects/$pat | wc -l
+done
+SH
+says "a shell script that loops over patterns" "$COMMAND_LINE"
+
+for grep_call in "grep -n -r invented" "grep -l -R invented" "grep --recursive invented" "grep --dereference-recursive -c invented" "grep -A3 -rn invented"; do
+  wrote search.sh <<< "$grep_call ~/.claude/projects | wc -l"
+  says "a shell script with $grep_call" "$COMMAND_LINE"
+done
+wrote search.sh <<< "grep -rlE 'one|two' ~/.claude/projects | wc -l"
+says "a shell script whose search holds a bar in quotes" "$COMMAND_LINE"
+wrote search.sh <<'SH'
+find \
+  ~/.claude/projects -name '*.jsonl' | wc -l
+SH
+says "a shell script whose command goes on over two lines" "$COMMAND_LINE"
+wrote search.sh <<'SH'
+for sid in "$@"; do
+  sid="${sid%.jsonl}"
+  ls ~/.claude/projects/*/"$sid".jsonl
+done
+SH
+quiet "a shell script that looks up the sessions it is given is told nothing"
+wrote search.sh <<< "grep -c invented ~/.claude/projects | sort -r"
+quiet "a grep of no folder beside a sort -r is told nothing"
+
 wrote session-prefix.py <<'PY'
 import glob, os, sys
 print(glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sys.argv[1]}*.jsonl")))
@@ -347,6 +468,8 @@ mkdir -p "$WORK/alone"; cp "$HOOK" "$WORK/alone/"
 out="$(bash "$WORK/alone/count-script-notice.sh" < "$WORK/given.json" 2>/dev/null)"; rc=$?
 exits "without its libraries: goes ahead" 0
 says "without its libraries: says it did not run, and which one is missing" "COUNT SCRIPT CHECK DID NOT RUN: lib/count_scripts.py is missing"
+says "without its libraries: names the reader where it is" " ~/.claude/hooks/lib/transcript_records.py "
+says "without its libraries: and the folder where it is" " ~/.claude/projects."
 
 . "$DIR/lib/settings-file.sh"
 wired="$(python3 -I - "$(hook_settings_file "$DIR/..")" <<'PY'

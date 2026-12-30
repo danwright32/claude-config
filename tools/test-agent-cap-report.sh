@@ -107,6 +107,10 @@ is "a window with agents in it exits 0" 0 "$rc"
 check "the window, its length and the cap judged are stated" \
   $'WINDOW\tsince=2026-11-10T00:00:00+00:00\tuntil=2026-11-11T00:00:00+00:00\tdays=1.0\tcap=2\ttz=America/New_York' "$out"
 check "#5949 how far back the agent records reach is stated with the result" "agent records: " "$out"
+check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 1 day, from " "$out"
+mkdir -p "$P/-proj-shut/s9/subagents"; chmod 000 "$P/-proj-shut"
+check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" "$(run --cap 2)"
+chmod 755 "$P/-proj-shut"; rm -rf "$P/-proj-shut"
 # 640 + 480 + 240 = 1360 seconds = 0.38 hours. The pause, the day before and the 5 second agent are out.
 # Set by the fixture, not measured.
 check "agent hours count running time only, and what was left out is said" \

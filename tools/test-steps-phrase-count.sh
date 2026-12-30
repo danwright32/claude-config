@@ -137,6 +137,11 @@ out="$(node "$TOOL" --projects "$W/projects" --where 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "the count runs, exit 0" ok || check "the count runs, exit 0" "exit=$code: $out"
 has "two records read, the old one and the subagent's passed over" "$out" "2 session records last written in 30 days read"
 has "#5949 how far back each kind of record reaches is stated with the result" "$out" "agent records: "
+mkdir -p "$W/projects/shut"; chmod 000 "$W/projects/shut"
+shut="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
+chmod 755 "$W/projects/shut"; rmdir "$W/projects/shut"
+[ "$code" -ne 0 ] && check "#5949 a folder of records that cannot be listed stops the count" ok || check "#5949 a folder of records that cannot be listed stops the count" "exit=$code"
+has "#5949 and the count says why" "$shut" "1 folder of records could not be read"
 has "fourteen turns, the one kept in both records counted once" "$out" "; 14 turns of the main conversation, 1 more kept in a second record and counted once."
 has "the one only you can do: said in 2, newly read in 1, would newly hold 1" "$out" 'phrase "the one only you can do": said in 2; newly read in 1; would newly hold at most 1.'
 has "step left for you: said in 3, one of them in a turn the main conversation pinned a step in, so it would newly hold 2" "$out" 'phrase "step left for you": said in 3; newly read in 3; would newly hold at most 2.'
