@@ -4,7 +4,6 @@
 A record that cannot be read is never read as no session (L215): it answers "unknown", and every
 caller keeps whatever it was about to give up.
 """
-import calendar
 import glob
 import hashlib
 import json
@@ -13,7 +12,10 @@ import re
 import io
 import subprocess
 import sys
-import time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os_clock  # noqa: E402
 
 DEAD_MS = 5 * 60_000  # the session registry's own rule for a session that has gone quiet
 SESSION_ID = re.compile(r"^[A-Za-z0-9-]+$")
@@ -57,22 +59,26 @@ def is_running(pid):
     return True
 
 
-def started(pid):
+def start_said(pid, **zone):
     try:
         r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, errors="replace", timeout=PS_SECONDS, env=dict(os.environ, LC_ALL="C", TZ="UTC0"))
+                           text=True, errors="replace", timeout=PS_SECONDS, env=dict(os.environ, LC_ALL="C", **zone))
     except (OSError, subprocess.SubprocessError):
         return None
     return start_of(r.stdout) if r.returncode == 0 else None
 
 
+def started(pid):
+    return start_said(pid, TZ="UTC0")
+
+
 def written_before_start(record, pid):
-    start = started(pid)
+    start = os_clock.lstart(start_said(pid) or "")
     if start is None:
         return False
     try:
-        return os.stat(record).st_mtime < calendar.timegm(time.strptime(start, "%a %b %d %H:%M:%S %Y"))
-    except (OSError, ValueError):
+        return os.stat(record).st_mtime < os_clock.on_wall(start)
+    except (OSError, os_clock.Unread):
         return False
 
 
