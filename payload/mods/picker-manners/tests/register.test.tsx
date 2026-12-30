@@ -187,15 +187,15 @@ test('a spent quote that could not be kept still lets the question through, and 
 })
 
 const HIS = { question: 'Delete the stored recordings? There is no backup.\n\nNeeds you: the recordings cannot be put back.', header: 'Delete', multiSelect: false, options: [{ label: 'Yes (Recommended)' }, { label: 'No' }] }
-const NOT_HIS = { ...HIS, question: 'Run the new version once on the empty test group? No one is called.\n\nNeeds you: this cannot be taken back.' }
+const NOT_HIS = { ...HIS, question: 'Delete the old branch from GitHub? It was merged into main in the last release.\n\nNeeds you: this cannot be taken back.' }
 const DELETES = { metadata: { needs: 'cannot-be-undone', does: 'Yes (Recommended)' } }
 
-test('a question whose own words say nobody is called is not asked as one that cannot be undone, and a delete with no way back is (#5960)', KIT, async ($, on) => {
-  const w = world(on)
-  expect(refused(await ask($ as never, NOT_HIS, DELETES))).toContain('The question itself says "No one is called"')
-  expect(w.reachedEngine).toEqual([])
-  expect((await ask($ as never, HIS, DELETES)).deny).toBeUndefined()
-  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+test('words of his that ask to choose each one still ask him after the first of them (#5960)', KIT, async ($, on) => {
+  const w = world(on, { answer: '7 days' })
+  await type($ as never, 'Go ahead, but ask me about every retention you pick.')
+  expect((await ask($ as never, HE_ASKED, quoting('ask me about every retention you pick'))).deny).toBeUndefined()
+  expect((await ask($ as never, PINNED, quoting('ask me about every retention you pick'))).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion', 'AskUserQuestion'])
 })
 
 test('a call of two questions says which one is not his, and never names the one that is (#5960)', KIT, async ($, on) => {
@@ -203,7 +203,7 @@ test('a call of two questions says which one is not his, and never names the one
   const said = refused(await ask($ as never, HIS, { ...DELETES, questions: [HIS, NOT_HIS] })) ?? ''
   expect(said).toMatch(/^Ask one question per call: Dan answers pickers one at a time\./)
   expect(said).toContain('Of the 2 questions here, 1 is not to be asked as written, and the other one passed this check.')
-  expect(said).toContain('Question 2 ("Run the new version once on the empty test group? No one...")')
+  expect(said).toContain('Question 2 ("Delete the old branch from GitHub? It was merged into mai...")')
   expect(said).not.toContain('Question 1 (')
   expect(refused(await ask($ as never, HIS, { ...DELETES, questions: [HIS, HIS] }))).toBe('Ask one question per call: Dan answers pickers one at a time.')
   expect(w.reachedEngine).toEqual([])

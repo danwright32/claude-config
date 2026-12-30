@@ -56,47 +56,15 @@ const sameQuote = (a: string, b: string, said: readonly string[]): boolean => {
     return startsOf(one, words).some(i => startsOf(other, words).some(j => i < j + other.length && j < i + one.length))
   })
 }
+const EACH_ONE = /\b(?:each|every\w*|all|any\w*|always|whenever|both|from now on)\b/
 const takenBy = (c: Checked): Served | undefined => {
   const now = servedBy(c.quote, c.question)
-  return now === undefined ? undefined : (c.served ?? []).find(s => s.question !== now.question && sameQuote(s.quote, now.quote, c.said))
+  return now === undefined || EACH_ONE.test(now.quote) ? undefined : (c.served ?? []).find(s => s.question !== now.question && sameQuote(s.quote, now.quote, c.said))
 }
 const QUESTION_SHOWN = 80
 const shown = (text: string): string => (text.length > QUESTION_SHOWN ? `${text.slice(0, QUESTION_SHOWN - 3).trimEnd()}...` : text)
 
-const UNSURE = String.raw`if|unless|until|when|whether|while|once|after|before|provided|should|might|may|could|usually|normally|often|sometimes|probably|likely|hopefully|expect\w*|suppos\w*|assum\w*|believ\w*|think|hop(?:e|es|ed|ing)|mode|first|firstly|initially`
-const NOT_SAID = String.raw`${UNSURE}|not|never|hardly|barely|nothing|none|no|neither|nor|few|\w+n['\u2019]t`
-const earlierInSentence = (words: string): string => String.raw`(?<!\b(?:${words})\b[^.?!\n]*)`
-const DONE = String.raw`(?:called|dialed|sent|texted|emailed|messaged|posted|notified|contacted|charged|billed|saved|stored|written|changed|deleted|removed|touched|published|queued|(?:switched|turned) on)`
-const TO_ANYONE = String.raw`(?:\s+(?:at all|to (?:anyone|anybody)|anywhere))?`
-const CLAUSE_ENDS = String.raw`(?=\s*(?:[.?!;,)\n]|$))`
-const NOTHING_HAPPENS = [
-  String.raw`\b(?:no one|nobody|nothing|none of (?:it|them))\s+(?:is|are|gets|will be|would be)\s+(?:(?:ever|actually|really)\s+)?${DONE}(?:(?:\s*,\s*|\s+(?:or|and|nor)\s+)${DONE})*`,
-  String.raw`\b(?:sends|calls|posts|saves|changes|deletes|writes|charges|stores|touches|contacts|notifies|emails|texts)\s+(?:nothing|no one|nobody)`,
-  String.raw`\b(?:they|these|those|we|runs|tests|steps|and|both|all)\s+(?:send|call|post|save|change|delete|write|charge|store|touch|contact|notify|email|text)\s+(?:nothing|no one|nobody)`,
-].join('|')
-const GOES_BACK = [
-  String.raw`\bcan\s+(?:(?:all|each|both|always|easily|still|simply|later)\s+)?be\s+(?:undone|put back|restored|reverted|reversed|rolled back|brought back|(?:switched|turned|set|changed|moved) back)\b(?!\s+(?:only|unless|if|until|except|but|by hand|manually|partly|in part)\b)`,
-  String.raw`\b(?:brings|puts|switches|turns|rolls|sets|changes|moves)\s+(?:it|them|that|this|each|both)\s+(?:(?:all|straight|right)\s+)?back\b`,
-  String.raw`\b(?:is|are|stays?|remains?)\s+(?:(?:fully|easily|completely)\s+)?reversible\b`,
-].join('|')
-const SAYS_HARMLESS = new RegExp(`${earlierInSentence(UNSURE)}(?:${NOTHING_HAPPENS})${TO_ANYONE}${CLAUSE_ENDS}|${earlierInSentence(NOT_SAID)}(?:${GOES_BACK})`, 'gi')
-const NAMED_IN_QUOTES = /"[^"\n]{1,120}"|\u201c[^\u201d\n]{1,120}\u201d/g
-const PLAIN_REQUEST = /\bsen(?:ds?|t|ding)\s+(?:(?:an?|one|the|its|this|that|single|real|test|plain|empty|get|head|https?|\d+)\s+){0,4}requests?\b/gi
-const REAL_ACT = new RegExp(
-  [
-    String.raw`\b(?:calls?|called|calling|dial\w*|phon(?:e|es|ed|ing)|voicemails?|texts?|texted|texting|sms|whatsapp|emails?|emailed|emailing|messag\w+|posts?|posted|posting|publish\w*|announc\w*|broadcast\w*|notif\w*|alerts?|invit\w*|mail(?:s|ed|ing|er|ers)?|sen(?:d|ds|t|ding|der|ders)|deliver\w*|forward(?:s|ed|ing)?|repl(?:y|ies|ied|ying)|dms?|pings?|pinged)\b`,
-    String.raw`\b(?:leads?|customers?|clients?|people|persons?|prospects?|members?|users?|advisors?|agents?|teammates?|vendors?|partners?|recipients?|subscribers?|patients?|contacts?|borrowers?|applicants?|buyers?|sellers?|guests?|staff|employees?|managers?|everyone|everybody|anyone|anybody|someone|somebody)\b`,
-    String.raw`\breal\s+(?!(?:tests?|requests?|runs?|starts?|time|check)\b)\w+`,
-    String.raw`\b(?:charg\w*|pay(?:s|ing|ments?|outs?)?|paid|bill(?:s|ed|ing)?|invoic\w*|refund\w*|spend\w*|spent|costs?|purchas\w*|buys?|buying|bought|subscri\w*|fees?|credits?)\b|\$\s?\d`,
-    String.raw`\b(?:delet\w*|remov\w*|drop(?:s|ped|ping)?|eras\w*|wip(?:e|es|ed|ing)|purg\w*|truncat\w*|overwr\w*|destroy\w*|clear(?:s|ed|ing)?|revok\w*|rotat\w*|reset\w*|uninstall\w*|terminat\w*|kill\w*|discard\w*|expir\w*|cancel\w*|replac\w*|archiv\w*)\b`,
-    String.raw`\b(?:databases?|tables?|rows?|records?|columns?|migrations?|backups?|secrets?|tokens?|passwords?|credentials?|recordings?|supabase|snowflake|salesforce)\b`,
-    String.raw`\b(?:submit\w*|sign(?:s|ed|ing)?|accept\w*|agree\w*|transfer\w*|wir(?:e|es|ed|ing)|withdraw\w*|deposit\w*|order(?:s|ed|ing)?|book(?:s|ed|ing)?|releas\w*|force[- ]?push\w*|rewrit\w*|clos(?:e|es|ed|ing)|shut(?:s|ting)? down|disabl\w*|suspend\w*|unsubscrib\w*|grant\w*|shar(?:e|es|ed|ing)|expos\w*)\b`,
-  ].join('|'),
-  'i',
-)
-const NO_WAY_BACK = /\b(?:cannot|can['\u2019]?t|can not|not|never|no way to|won['\u2019]?t|nobody can|impossible to)\b[^.?!\n]{0,40}\b(?:put back|undone|undo|revers\w*|recover\w*|restor\w*|taken back|unsent|recalled|brought back|rolled back|reverted)\b|\b(?:irreversibl\w*|unrecoverabl\w*|permanent\w*|for good|forever|for ever|no undo|no backups?|only copy|nowhere else|final)\b/i
-const SEVERAL_STEPS = /(?:^|\s)\d{1,2}[.)]\s+\S|\b(?:first|firstly|then|afterwards?|after that|next|later|followed by|secondly?|third|step (?:\d|one|two|three)|phase \d|stage \d|as well as|and also)\b/im
-
+const NAMED_IN_QUOTES = /"[^"\n]+"|\u201c[^\u201d\n]+\u201d/g
 const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:(?!(?:from|on|for|in|to|off|of)\b)[^\s.?!]+\s+){0,4}branch(?:es)?\b(?!\s+(?:protections?|rules?|rulesets?)\b)|\bbranch(?:es)?\b(?:\s+(?!(?:protections?|rules?|rulesets?)\b)\S+)?\s+(?:is|are|was|were|has|have)\b[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
 const TREE_AND_BRANCH_GO = /\b(?:delet|remov)\w*\b[^.?!]*\b(?:worktree|working copy|checkout)(?:\s+of\s+[^\s.?!]+)?\s+and\s+(?:its|the|their)\s+branch(?:es)?\b/i
 const WORK_IS_SAFE = /\balready in (?:#\d+|main\b)|\bno work (?:is|would be|gets) lost\b|\bmerged\b|\bshipped\b|\brestor\w+|\bthrowaway\b|\bpull request is closed\b|\bclosed pull request\b/i
@@ -165,29 +133,18 @@ const branchFault = (c: Checked): string | undefined =>
     ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
     : undefined
 
-const harmlessFault = (c: Checked): string | undefined => {
-  const says = `${c.question}\n${c.does?.text ?? ''}`.replace(NAMED_IN_QUOTES, ' ')
-  const stated = says.match(SAYS_HARMLESS)?.[0]
-  if (stated === undefined) return undefined
-  const asked = c.whole.replace(NAMED_IN_QUOTES, ' ').replace(SAYS_HARMLESS, ' ')
-  const named = withReason(c, c.whole).replace(NAMED_IN_QUOTES, ' ').replace(SAYS_HARMLESS, ' ').replace(PLAIN_REQUEST, ' ')
-  return REAL_ACT.test(named) || NO_WAY_BACK.test(asked) || SEVERAL_STEPS.test(asked)
-    ? undefined
-    : `The question itself says "${stated.trim()}", and names no call, message, charge, delete or other act that cannot be put back. Do what those words are true of. Anything else here that cannot be put back is still his: ask about it on its own, in words that name it.`
-}
-
 const heAskedFault = (c: Checked): string | undefined => {
   if (!quotesHim(c.quote, c.said)) return `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`
   if (sharedWords(String(c.quote), c.whole.replace(NAMED_IN_QUOTES, ' ')) < ABOUT_WORDS_MIN)
     return `His words given as "quote" are not about this choice: they share fewer than ${ABOUT_WORDS_MIN} words that are not common ones with the question and its answers. Quote the words where he asked to choose this himself.`
   const taken = takenBy(c)
-  return taken === undefined ? undefined : `One quote serves one question, and his words given as "quote" are taken by another one ("${shown(taken.question)}"). Quote the words where he asked to choose this one himself.`
+  return taken === undefined ? undefined : `One quote serves one question, and his words given as "quote" are taken by another one ("${shown(taken.question)}"). Quote the words where he asked to choose this one himself, or, where he asked to choose each one, the words that say so.`
 }
 
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'only-dan-knows': c =>
     c.recommends ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
-  'cannot-be-undone': c => branchFault(c) ?? harmlessFault(c),
+  'cannot-be-undone': branchFault,
   'customer-record': c =>
     ON_STANDING.test(c.whole) && !PAST_STANDING.test(withReason(c)) && !OTHER_SYSTEM.test(withReason(c))
       ? 'He gave a standing answer for Supabase and Snowflake statements and migrations: run it the /db-apply way, which asks him where that answer is missing, and say how many rows it changed.'
