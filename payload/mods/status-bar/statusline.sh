@@ -4,14 +4,6 @@
 # Claude Code runs it with the session's JSON on stdin, as the statusLine setting's command:
 #   "statusLine": { "type": "command", "command": "bash ~/.claude/mods/status-bar/statusline.sh", "refreshInterval": 30 }
 #
-# The always-shown facts, settled with Dan on 2026-10-04 (docs/mods-design.md "Status bar (#610)"),
-# in this order, all grey: project (with its Supabase project where it has one, #697), 5 hour
-# limit, weekly limit, cache time left, model and effort, account and org. The one exception is a
-# limit's share past its threshold (Dan, 2026-10-05): amber over 70% on the 5 hour limit or over 85%
-# on the weekly, red at 100%, the number alone. Everything else that needs a look is not
-# here: the mod draws it in amber in the band above the prompt, since a mod's own status line is
-# drawn as a warning notice and cannot be grey.
-#
 # Where each fact comes from:
 #   limits, model, effort   the JSON on stdin, as Claude Code has them, except that a full week
 #                           shows the five hour limit full too (see below); this line shows no
@@ -160,6 +152,16 @@ fi
 limit 5h "$five_shown" "$five_reset" 70
 limit week "$week_shown" "$week_reset" 85
 
+src=""
+case "$sid" in
+  ''|*[!A-Za-z0-9-]*) ;;
+  *) src="$(jq -c 'if .v == 1 and has("account") then .account else empty end' "$HOME/.claude/state/status-bar/$sid.json" 2>/dev/null)" ;;
+esac
+login="$HOME/.claude.json"
+[ -n "$src" ] || [ ! -f "$login" ] || src="$(jq -c '.oauthAccount // {}' "$login" 2>/dev/null)"
+ids="$(printf '%s' "$src" | jq -r 'select(.accountUuid and .organizationUuid) | "\(.accountUuid):\(.organizationUuid)"' 2>/dev/null)"
+[ -n "$five_shown$week_shown" ] || [ "$src" = "{}" ] || parts+=("5h and week limits unknown")
+
 # The cache: an id that is not one is never made into a path.
 cache="unknown"
 case "$sid" in
@@ -187,23 +189,13 @@ if [ -n "$model" ]; then
   if [ -n "$effort" ]; then parts+=("$model ($effort)"); else parts+=("$model"); fi
 fi
 
-# The session's account as the mod recorded it at session start (#815): an object, {} for no
-# claude.ai login, or null for a login file it could not read then, which is said as unknown rather
-# than replaced by whatever the Mac is logged in to now (L11).
 # The plan each organizationType names (#1156), the account room's table in
 # payload/mods/account-room/hooks/plan.ts (Claude Code's own values, measured 2026-10-13). Kept on
 # this one line, which tests/test-status-bar-statusline.sh reads and holds to that table key for key.
 plans='{"claude_team":"Team","claude_max":"Max","claude_pro":"Pro","claude_enterprise":"Enterprise"}'
-src=""
-case "$sid" in
-  ''|*[!A-Za-z0-9-]*) ;;
-  *) src="$(jq -c 'if .v == 1 and has("account") then .account else empty end' "$HOME/.claude/state/status-bar/$sid.json" 2>/dev/null)" ;;
-esac
-login="$HOME/.claude.json"
 if [ "$src" = null ]; then
   parts+=("account unknown")
 elif [ -n "$src" ] || [ -f "$login" ]; then
-  [ -n "$src" ] || src="$(jq -c '.oauthAccount // {}' "$login" 2>/dev/null)"
   if [ -n "$src" ] && account="$(printf '%s' "$src" | jq -r '[(.displayName // .emailAddress // empty), (.organizationName // empty)] | map(select(. != "")) | join(", ")' 2>/dev/null)"; then
     # The plan, shown after the name and org when there is no nickname (#1156): its name from the
     # table, else the value as it came, control bytes removed and trimmed as the account room does,
@@ -214,7 +206,6 @@ elif [ -n "$src" ] || [ -f "$login" ]; then
     # SHA-256 over "<account id>:<org id>". No nickname, a skipped one (null) or a file that cannot
     # be read leaves the name and org as they are.
     nick=""
-    ids="$(printf '%s' "$src" | jq -r 'select(.accountUuid and .organizationUuid) | "\(.accountUuid):\(.organizationUuid)"' 2>/dev/null)"
     nicks="$HOME/.claude/mods/account-room-nicknames.json"
     if [ -n "$ids" ] && [ -f "$nicks" ] && command -v shasum >/dev/null 2>&1; then
       key="$(printf '%s' "$ids" | shasum -a 256 | cut -c1-16)"
@@ -239,3 +230,15 @@ for p in "${parts[@]}"; do
   if [ -z "$line" ]; then line="$p"; else line="$line | $p"; fi
 done
 say "$line"
+
+notice=""
+case "$sid" in
+  ''|*[!A-Za-z0-9-]*) ;;
+  *)
+    if ! notice="$(printf '%s' "$input" | python3 -I -B "$(dirname "${BASH_SOURCE[0]}")/credits.py" "$HOME/.claude/state/status-bar/$sid.credits.json" "$ids" 2>/dev/null)"; then
+      notice=""
+      if [ "${five_shown:-0}" -ge 100 ] || [ "${week_shown:-0}" -ge 100 ]; then notice="Usage credits unknown: the check did not finish"; fi
+    fi
+    ;;
+esac
+[ -z "$notice" ] || printf '\n%s%s%s' "$AMBER" "$notice" "$RESET"

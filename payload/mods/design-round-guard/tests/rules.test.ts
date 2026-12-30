@@ -2734,17 +2734,6 @@ test('#2161, #2845: the held #2141 edit passes, and so does any reason a message
   expect(changeOf([], 'commands.ts', plus(HELD_2141_BEFORE, row), plus(HELD_2141_AFTER, row, 'export const shownWhy = ($: EngineInterface, line: Line) => row($, printed(line).unresolved)'))).toBe('look')
 })
 
-// #2223: reading a mod hook file costs time in step with its size. Every edit to a 180 KB hook file
-// took about a second through the hook on a quiet Mac, and past five seconds under load, because
-// readMod and drawnOf scanned the whole file again once for each function, local and call in it.
-// Judged by growth between two sizes of the same code, never by a wall clock budget: four times the
-// file took about eleven times as long before the fix; in step with size it is about four.
-// The cost is judged by the MEDIAN ratio over seven rounds, each timing the small and the large size
-// back to back (#2790). A starved Mac pauses a run in the middle of one size and not the other, and the
-// wall clock counts that wait as work (ratios of 7 to 14 on a loaded Mac, against about four). A pause
-// in the large run raises one round's ratio and a pause in the small run lowers it, so the median, which
-// three rounds of either kind cannot move, is used rather than the least (a delayed small run would
-// let a real regression pass) or the greatest. The bound of six is not loosened.
 test('#2223: four times as much mod hook code takes under six times as long to read (it took about eleven)', () => {
   const chunk = (i: number) => [
     `const pick${i} = (rows: string[]) => rows.map(r => r.trim()).filter(r => r.split(',').length > 1 && r !== 'none')`,
@@ -2770,15 +2759,15 @@ test('#2223: four times as much mod hook code takes under six times as long to r
     return performance.now() - start
   }
   timed(10)
-  const ratios: number[] = []
+  let small = Infinity
+  let large = Infinity
   for (let round = 0; round < 7; round++) {
-    const small = timed(100)
-    const large = timed(400)
-    expect(small).toBeGreaterThan(0)
-    ratios.push(large / small)
+    small = Math.min(small, timed(100))
+    large = Math.min(large, timed(400))
   }
-  const middle = [...ratios].sort((a, b) => a - b)[3] ?? Infinity
-  expect({ ratio: Math.round(middle * 10) / 10, under: middle < 6 }).toEqual({ ratio: expect.any(Number), under: true })
+  expect(small).toBeGreaterThan(0)
+  const ratio = large / small
+  expect({ ratio: Math.round(ratio * 10) / 10, under: ratio < 6 }).toEqual({ ratio: expect.any(Number), under: true })
 })
 
 // #2726: Claude Code runs every mod in one hooks worker and replaces it when a heartbeat goes
