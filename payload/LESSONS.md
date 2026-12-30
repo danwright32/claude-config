@@ -2146,6 +2146,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   noticed twice from outside without ever being closed at the source)
   SHORT: A provenance record naming the COMMIT describes what was committed, never what was compiled, so a build from a dirty checkout records a truthful lie.
 
+- **L1049. Before a script installs or deploys from a local checkout, fetch and refuse if it is
+  behind the main branch, or old code ships as a success.** (ovation#1263, 2026-12-29)
+  NO CHECK: each project has its own install or deploy command, so each must guard itself; ovation#1263 adds the first
+
 - **L417. Turning on a platform security control imposes requirements on parts of the build you
   never touched, and the resulting refusal happens only when the artifact RUNS, so a
   configuration nothing ever launches stays broken while every check that reads the
