@@ -38,6 +38,7 @@ EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 READ_MAX = 1024 * 1024
 FILES_MAX = 400
 PRINT_MAX = 8 * 1024 * 1024
+PRINT_KEEPS = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE")
 KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 PLAIN = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 RULE = re.compile(r"[a-z]+(?:-[a-z]+)*")
@@ -477,7 +478,8 @@ def printed_now(root, command):
             try:
                 code = fenced_run([fence, "run", folder] + command, seconds,
                                   full=lambda: os.fstat(out.fileno()).st_size > PRINT_MAX, stdout=out, cwd=root,
-                                  env=dict(os.environ, TMPDIR=folder))
+                                  env=dict(((name, os.environ[name]) for name in PRINT_KEEPS if name in os.environ),
+                                           TMPDIR=folder))
             except OSError:
                 raise PrintFault("print-failed", "not-started")
             except subprocess.TimeoutExpired:

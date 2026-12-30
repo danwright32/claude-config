@@ -270,7 +270,9 @@ Such a repository keeps two files:
   made for that run and removed after), every preference write, every signal to a program it did
   not start, and nearly every service of the login session, the pasteboard among them. So write
   it to read files and print, and nothing else: a print that needs more fails, and is recorded as
-  a print that failed. It has 60 seconds. `files` names
+  a print that failed. Of the settings in the session's environment it is handed only `PATH`,
+  `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE` and that `TMPDIR`, so it cannot read a key or token from
+  one. It has 60 seconds. `files` names
   each file that words a message, as a path
   from the top of the repository. `conversionIssue` is the issue that tracks the messages marked
   `waiting`. `record` is the project's record (above), and is left out where there is none.
@@ -295,7 +297,10 @@ posting method, the guard prints again, compares the result with the printed fil
 commit, and runs `check_alert.py` on each message whose payload, kind or urgency differs: on its
 text and on the words of its blocks and attachments, as Slack shows them. A message sent as blocks
 or attachments with no text is judged on those words. A message that did not change is never
-judged, waiting or not. What it records as something it would have held:
+judged, waiting or not. A commit is judged on the working tree as it stands before its command
+runs, changes the commit does not take included: a file changed but not staged, and a new file git
+does not track yet. A change the same command makes before it commits is not seen. What it records
+as something it would have held:
 
 | Recorded | What happened | What clears it |
 |---|---|---|

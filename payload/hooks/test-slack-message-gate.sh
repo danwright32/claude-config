@@ -1046,6 +1046,31 @@ commit "$R"
 quiet "a commit whose changes git cannot list"
 is "a commit whose changes git cannot list is recorded as that, and holds nothing" "changes-unread false" "$(got '.outcome + " " + (.hold | tostring)')"
 
+echo "the print is handed a few settings by name, and none of the session's others"
+repo handed
+cat > "$R/print.py" <<'PY'
+import json
+import os
+
+MAY_HOLD = {"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "PWD", "OLDPWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"}
+keys = [
+    os.environ.get("SLACK_FIXTURE_TOKEN", "none-given"),
+    "others-%d" % len(set(os.environ) - MAY_HOLD),
+    "kept-" + "-".join(name for name in ("PATH", "HOME", "TMPDIR") if os.environ.get(name)),
+    "locale-" + os.environ.get("LC_ALL", "unset"),
+]
+print(json.dumps({"messages": [{"key": key, "kind": "alert", "urgent": False, "payload": {"text": "x"}} for key in keys]}))
+PY
+jq '.print = ["python3", "print.py"]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+bash_json "$R" "git commit -q -m words"
+OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" SLACK_FIXTURE_TOKEN=invented-key-5091 LC_ALL=C bash "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+RC=$?
+quiet "a commit made with an invented setting in the session"
+is "a setting the session holds does not reach the print, so the print cannot give its value as a key" \
+  "kept-PATH-HOME-TMPDIR locale-C none-given others-0" "$(got '.messages | map(.key) | sort | join(" ")')"
+is "and the invented value is nowhere in the log" 0 "$(grep -c 'invented-key-5091' "$LOG/log.jsonl")"
+
 echo "the skill names every record the code writes"
 IFS= read -r -d '' names_written <<'PY' || true
 import re

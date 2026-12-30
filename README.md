@@ -13965,6 +13965,10 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   inside a sandbox) nothing is run and the commit is recorded as `fence-failed`, the guard's own
   fault, which holds nothing and is counted apart as not judged. It is a second
   profile beside `no-network-run.sh`'s because a sandbox cannot be started inside another.
+  The print is handed six settings by name and no other the session holds: `PATH`, `HOME`,
+  `LANG`, `LC_ALL`, `LC_CTYPE` and the `TMPDIR` above. So a key or token kept in the session's
+  environment cannot be printed as a message key and reach the log, and a print that needs
+  another setting fails or prints without it.
   **What it does not stop:** the command can read any file, which only reaches its output, and
   nothing from the output is logged but each message's key: up to 64 letters, digits, dots,
   underscores, colons and hyphens as the command wrote them, so whatever it puts in a key is in
@@ -14415,6 +14419,8 @@ repositories: it asks GitHub about the run the command names.
   same tag, since GitHub gives the tag where a branch would be: rerunning one tag's deploy after
   a later tag has deployed is not caught. A `rerequestCheckSuite` mutation written into a `gh api
   graphql` call is refused as one the gate cannot judge, and one read from a file is not seen. A
+  rerun written inside a script file the command runs (`bash redeploy.sh`, or `./land.sh` holding
+  `gh run rerun <id>`) is not read, so it goes through unjudged. A
   rerun behind a `cd` to a folder that cannot be read, or is not there, is refused unless it names
   its repository. A deploy started on an old commit, and a
   deploy command run from a checkout behind its branch, are not looked for. There is no override:
