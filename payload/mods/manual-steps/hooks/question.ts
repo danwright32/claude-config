@@ -177,7 +177,7 @@ const WORD = /[\p{L}\p{N}]+/gu
 const WORD_MIN = 4
 const SAID_OF_ANYTHING = new Set(['want', 'with', 'this', 'that', 'these', 'those', 'have', 'will', 'would', 'should', 'could', 'shall', 'from', 'them', 'they', 'your', 'what', 'which', 'when', 'then', 'into', 'also', 'both', 'using'])
 
-const wordsOf = (text: string): Set<string> => new Set((text.toLowerCase().match(WORD) ?? []).filter(w => w.length >= WORD_MIN && !SAID_OF_ANYTHING.has(w)))
+const wordsOf = (text: string): Set<string> => new Set((text.toLowerCase().match(counted(WORD)) ?? []).filter(w => w.length >= WORD_MIN && !SAID_OF_ANYTHING.has(w)))
 
 export const isAbout = (pinned: string, asked: string): boolean => {
   const ours = wordsOf(pinned)
