@@ -65,6 +65,7 @@ case "$behavior" in
   did-not-read) echo "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh could not read what the commits change, so this push was not checked" ;;
   did-not-run) echo "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh found no lessons file" ;;
   crash) exit 1 ;;
+  hang) sleep 60 ;;
 esac
 exit 0
 STAND
@@ -109,11 +110,11 @@ check "a push only the compared copy refuses is newly refused" "newly refused: 2
 check "a push only main's copy refuses is newly allowed" "newly allowed: 1" "$out"
 check "a push the compared copy could not read is unread, in a refusing hook and in the advisory" "unread: 2" "$out"
 check "a hook that ends another way is counted apart" "differing some other way: 1" "$out"
-check "the style hook is counted apart" "  style: asked 4, same 3 (other words 0), newly refused 0, newly allowed 1, unread 0, other 0" "$out"
-check "the deferral hook is counted apart" "  deferrals: asked 4, same 3 (other words 0), newly refused 1, newly allowed 0, unread 0, other 0" "$out"
-check "the grep hook is counted apart" "  quiet inverted grep: asked 4, same 2 (other words 0), newly refused 0, newly allowed 0, unread 1, other 1" "$out"
-check "the doc hook is counted apart" "  doc issue references: asked 4, same 4 (other words 1), newly refused 0, newly allowed 0, unread 0, other 0" "$out"
-check "the advisory is counted apart, and one that did not run for a reason of its own in both copies is the same verdict" "  lessons advisory: asked 4, same 2 (other words 0), newly refused 1, newly allowed 0, unread 1, other 0" "$out"
+check "the style hook is counted apart" "  style: asked 4, same 3 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
+check "the deferral hook is counted apart" "  deferrals: asked 4, same 3 (other words 0), newly refused 1, newly allowed 0, unread 0, out of time 0, other 0" "$out"
+check "the grep hook is counted apart" "  quiet inverted grep: asked 4, same 2 (other words 0), newly refused 0, newly allowed 0, unread 1, out of time 0, other 1" "$out"
+check "the doc hook is counted apart" "  doc issue references: asked 4, same 4 (other words 1), newly refused 0, newly allowed 0, unread 0, out of time 0, other 0" "$out"
+check "the advisory is counted apart, and one that did not run for a reason of its own in both copies is the same verdict" "  lessons advisory: asked 4, same 2 (other words 0), newly refused 1, newly allowed 0, unread 1, out of time 0, other 0" "$out"
 check_eq "the count changes nothing in the repository it is given" "$before" "$after"
 check_eq "the repository is left on the branch it was on" "secretbranch" "$(quiet_git -C "$REPO" branch --show-current)"
 
@@ -128,12 +129,13 @@ same verdict: N (of those, said in other words: N)
 newly refused: N
 newly allowed: N
 unread: N
+ran past the time its hook is given: N
 differing some other way: N
-  style: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N
-  deferrals: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N
-  quiet inverted grep: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N
-  doc issue references: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N
-  lessons advisory: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N'
+  style: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N
+  deferrals: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N
+  quiet inverted grep: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N
+  doc issue references: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N
+  lessons advisory: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N'
 check_eq "the count prints its fixed lines and numbers, and nothing else" "$TEMPLATE" "$(sed 's/[0-9][0-9]*/N/g' <<< "$out")"
 for word in "$WORK" secretrepo secretbranch secretfile three; do
   check_not "the count prints no name, path, branch or line from the repository ($word)" "$word" "$out"
@@ -163,6 +165,17 @@ cp "$WORK/cut.tsv" "$(ls "$WORK/results-c"/*.tsv)"
 run_count "$WORK/results-c" --ranges 4 "$REPO"
 check "a range a stopped run left half asked is asked again whole" "pushes asked, one for each range and hook: 20" "$out"
 check_eq "and only the ranges not finished are asked" "15" "$(wc -l < "$B/asked.log" | tr -d ' ')"
+
+printf '%s\n' "check-style-guide.sh four hang" > "$M/rules"
+: > "$B/rules"
+out="$(bash "$TOOL" --results "$WORK/results-h" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 1 --hook-seconds 10 "$REPO" 2>&1)"; rc=$?
+check "a hook that runs past the time it is given is stopped and counted apart, not as a verdict" "ran past the time its hook is given: 1" "$out"
+check "and the hook it was is named" "  style: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 1, other 0" "$out"
+check "and the other hooks are still asked" "same verdict: 4 " "$out"
+check_eq "and it does not fail the count" "0" "$rc"
+out="$(bash "$TOOL" --results "$WORK/results-h" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --hook-seconds 0 "$REPO" 2>&1)"; rc=$?
+check_eq "a time of no seconds is refused" "2" "$rc"
+: > "$M/rules"
 
 SRC="$WORK/src"
 plain_repo "$SRC" one two three four

@@ -97,7 +97,10 @@ if grep -q '^lib/new.txt$' "$TMPROOT/same-files" && grep -qF "$ODD" "$TMPROOT/sa
 else no "#3925 (control) an ordinary push of a changed, a moved, an oddly named, a binary and a left out file lists five files, got [$(tr '\n' ' ' < "$TMPROOT/same-files")]"; fi
 for same in names patch narrow; do
   if [ -s "$TMPROOT/$same-plain" ] && cmp -s "$TMPROOT/$same-plain" "$TMPROOT/$same-read"; then ok
-  else no "#3925 an ordinary push: the $same the reader gives differ from what the pinned git in the checkout prints: $(diff "$TMPROOT/$same-plain" "$TMPROOT/$same-read" | head -8 | tr '\n' '|')"; fi
+  else
+    diff "$TMPROOT/$same-plain" "$TMPROOT/$same-read" > "$TMPROOT/$same-differ"
+    no "#3925 an ordinary push: the $same the reader gives differ from what the pinned git in the checkout prints: $(head -n 8 "$TMPROOT/$same-differ")"
+  fi
 done
 case "$(LC_ALL=C tr -d '\0' < "$TMPROOT/patch-read")" in
   *$'\n'"+++ b/$ODD"$'\n'*) ok ;;

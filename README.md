@@ -3407,7 +3407,10 @@ copies of the five hooks the same `git push`: main's and this checkout's. It pri
 (pushes asked, same verdict, newly refused, newly allowed, unread, each hook apart), never a name,
 a path, a branch or a line of code, and how many of the given checkouts hold one of the settings
 above or a committed rule that hides text. It ends with exit 1 when any push main's copy refuses
-is allowed by the other. `--results` is kept so a stopped count goes on where it was; `--scratch`
+is allowed by the other. Each hook is held to the time `settings.hooks.json` gives it (30 seconds,
+60 for the doc gate; `--hook-seconds` sets another) through `lib/bounded-run.sh`, and a push either
+copy ran past it on is counted apart as no verdict: without the bound main's advisory ran 19
+minutes on one real range (measured on 2026-12-30) and the count stood still. `--results` is kept so a stopped count goes on where it was; `--scratch`
 is thrown away. Suite: `tools/test-push-gate-reader-count.sh`.
 
 ### The lessons advisory on every push

@@ -3,6 +3,8 @@ set -uo pipefail
 
 GATES=(check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-doc-issue-refs.sh lessons-advisory.sh)
 GATE_WORDS=("style" "deferrals" "quiet inverted grep" "doc issue references" "lessons advisory")
+HOOK_SECONDS=(30 30 30 60 30)
+ONE_BOUND=unset
 RANGES=200
 RESULTS=""
 SCRATCH=""
@@ -23,7 +25,8 @@ stand in that calls every issue closed.
 
 It prints totals only: no repository's name, no path, no branch and no line of code. The lessons
 advisory never refuses a push, so for it "refused" means it said a finding and "allowed" that it
-said none. "unread" is a push the compared copy could not read through lib/push-git.sh.
+said none. "unread" is a push the compared copy could not read through lib/push-git.sh. A push
+either copy ran past its time on is counted apart and is no verdict.
 
   --results <folder>      Kept. One file of finished ranges for each repository, so a count that
                           was stopped goes on from where it was. It costs hours to make again, so
@@ -34,6 +37,9 @@ said none. "unread" is a push the compared copy could not read through lib/push-
   --main-hooks <folder>   Main's hooks. Left out, they are exported from where this checkout left
                           origin/main.
   --branch-hooks <folder> The hooks to compare with main's. Left out, this checkout's payload/hooks.
+  --hook-seconds <number> How long one hook may run. Left out, the time payload/settings.hooks.json
+                          gives each (30 seconds, 60 for doc issue references). A hook that runs
+                          past it is stopped, as a real push would stop it, and counted apart.
 
 Exit 0 when no push main's hooks refuse is allowed by the other copy, 1 when one is, 2 when the
 count could not be made.
@@ -49,6 +55,7 @@ while [ "$#" -gt 0 ]; do
     --ranges) RANGES="${2:-}"; shift 2 ;;
     --main-hooks) MAIN_HOOKS="${2:-}"; shift 2 ;;
     --branch-hooks) BRANCH_HOOKS="${2:-}"; shift 2 ;;
+    --hook-seconds) ONE_BOUND="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     --) shift; while [ "$#" -gt 0 ]; do REPOS+=("$1"); shift; done ;;
     -*) usage >&2; fail "unknown option $1" ;;
@@ -58,6 +65,11 @@ done
 [ "${#REPOS[@]}" -gt 0 ] || { usage >&2; fail "no repository folder was given"; }
 [ -n "$RESULTS" ] && [ -n "$SCRATCH" ] || { usage >&2; fail "--results and --scratch are both needed"; }
 case "$RANGES" in ''|*[!0-9]*|0) fail "--ranges takes a whole number above zero" ;; esac
+if [ "$ONE_BOUND" != unset ]; then
+  case "$ONE_BOUND" in ''|*[!0-9]*) fail "--hook-seconds takes a whole number above zero" ;; esac
+  [ "$((10#$ONE_BOUND))" -gt 0 ] || fail "--hook-seconds takes a whole number above zero"
+  for index in "${!HOOK_SECONDS[@]}"; do HOOK_SECONDS[$index]="$((10#$ONE_BOUND))"; done
+fi
 mkdir -p "$RESULTS" "$SCRATCH" || fail "the results or the scratch folder could not be made"
 RESULTS="$(cd "$RESULTS" && pwd -P)" || fail "the results folder could not be entered"
 SCRATCH="$(cd "$SCRATCH" && pwd -P)" || fail "the scratch folder could not be entered"
@@ -69,6 +81,9 @@ REAL_HOME="${HOME:-}"
 LESSONS="${LESSONS_FILE:-$REAL_HOME/.claude/LESSONS.md}"
 USER_CONFIG="${GIT_CONFIG_GLOBAL:-}"
 if [ -z "$USER_CONFIG" ] && [ -f "$REAL_HOME/.gitconfig" ]; then USER_CONFIG="$REAL_HOME/.gitconfig"; fi
+
+. "$OWN_REPO/payload/hooks/lib/bounded-run.sh" 2>/dev/null
+declare -F bounded_run >/dev/null || fail "payload/hooks/lib/bounded-run.sh could not be loaded, so no hook could be held to its time"
 
 plain_git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@"; }
 
@@ -90,7 +105,8 @@ done
 STUBS="$SCRATCH/stand-ins"
 mkdir -p "$STUBS" "$SCRATCH/home" || fail "the scratch folder could not be written"
 printf '%s\n' '#!/bin/sh' 'printf '"'"'{"state":"CLOSED","title":"a stand in"}\n'"'"'' > "$STUBS/gh"
-chmod +x "$STUBS/gh"
+printf '%s\n' '#!/bin/sh' 'exec bash "$1" < "$2" > "$3" 2> "$4"' > "$SCRATCH/run-hook"
+chmod +x "$STUBS/gh" "$SCRATCH/run-hook"
 
 main_ref_of() {
   local repo="$1" ref
@@ -155,12 +171,18 @@ PY
 }
 
 verdict_of() {
-  local hooks="$1" gate="$2" clone="$3" tmp="$SCRATCH/tmp" out rc=0 err words verdict
+  local hooks="$1" gate="$2" clone="$3" seconds="$4" tmp="$SCRATCH/tmp" out rc err words verdict
+  local -a held=(PATH="$STUBS:$PATH" HOME="$SCRATCH/home" TMPDIR="$tmp" LESSONS_FILE="$LESSONS" GIT_TERMINAL_PROMPT=0 LANG="${LANG:-en_US.UTF-8}")
+  [ -z "$USER_CONFIG" ] || held+=(GIT_CONFIG_GLOBAL="$USER_CONFIG")
   rm -rf "$tmp"
   mkdir -p "$tmp" || return 1
-  out="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$clone" \
-    | env -i PATH="$STUBS:$PATH" HOME="$SCRATCH/home" TMPDIR="$tmp" LESSONS_FILE="$LESSONS" GIT_TERMINAL_PROMPT=0 LANG="${LANG:-en_US.UTF-8}" \
-        ${USER_CONFIG:+GIT_CONFIG_GLOBAL="$USER_CONFIG"} bash "$hooks/$gate" 2>"$SCRATCH/said")" || rc=$?
+  printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$clone" > "$SCRATCH/asked"
+  : > "$SCRATCH/out"
+  : > "$SCRATCH/said"
+  bounded_run "$seconds" env -i "${held[@]}" "$SCRATCH/run-hook" "$hooks/$gate" "$SCRATCH/asked" "$SCRATCH/out" "$SCRATCH/said"
+  rc="$BOUNDED_RC"
+  if [ "$rc" -eq 124 ]; then printf 'timeout 0'; return 0; fi
+  out="$(cat "$SCRATCH/out" 2>/dev/null)"
   err="$(cat "$SCRATCH/said" 2>/dev/null)"
   words="$(printf '%s\n%s' "$out" "$err" | cksum | tr -d ' ')"
   case "$gate" in
@@ -211,8 +233,8 @@ count_repository() {
     mv "$record.next" "$record"
     for index in "${!GATES[@]}"; do
       gate="${GATES[$index]}"
-      main_said="$(verdict_of "$MAIN_HOOKS" "$gate" "$clone")" || main_said="error 0"
-      branch_said="$(verdict_of "$BRANCH_HOOKS" "$gate" "$clone")" || branch_said="error 0"
+      main_said="$(verdict_of "$MAIN_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" || main_said="error 0"
+      branch_said="$(verdict_of "$BRANCH_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" || branch_said="error 0"
       printf '%s %s %s %s\n' "$commit" "$index" "$main_said" "$branch_said" >> "$record"
     done
   done <<< "$list"
@@ -246,8 +268,10 @@ for repo in "${REPOS[@]}"; do
   count_repository "$top" "$key"
 done
 
-SAME=(); WORDS=(); REFUSED=(); ALLOWED=(); UNREAD=(); OTHER=(); ASKED=()
-for index in "${!GATES[@]}"; do SAME[$index]=0; WORDS[$index]=0; REFUSED[$index]=0; ALLOWED[$index]=0; UNREAD[$index]=0; OTHER[$index]=0; ASKED[$index]=0; done
+SAME=(); WORDS=(); REFUSED=(); ALLOWED=(); UNREAD=(); TIMED=(); OTHER=(); ASKED=()
+for index in "${!GATES[@]}"; do
+  SAME[$index]=0; WORDS[$index]=0; REFUSED[$index]=0; ALLOWED[$index]=0; UNREAD[$index]=0; TIMED[$index]=0; OTHER[$index]=0; ASKED[$index]=0
+done
 ranges_asked=0
 ranges_unplaced=0
 not_counted=0
@@ -264,7 +288,8 @@ for key in ${KEYS[@]+"${KEYS[@]}"}; do
     while read -r _ index main_verdict main_words branch_verdict branch_words; do
       [ -n "${branch_words:-}" ] || continue
       ASKED[$index]=$((ASKED[$index] + 1))
-      if [ "$branch_verdict" = unread ]; then UNREAD[$index]=$((UNREAD[$index] + 1))
+      if [ "$main_verdict" = timeout ] || [ "$branch_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
+      elif [ "$branch_verdict" = unread ]; then UNREAD[$index]=$((UNREAD[$index] + 1))
       elif [ "$main_verdict" = "$branch_verdict" ]; then
         SAME[$index]=$((SAME[$index] + 1))
         [ "$main_words" = "$branch_words" ] || WORDS[$index]=$((WORDS[$index] + 1))
@@ -287,10 +312,12 @@ printf 'same verdict: %s (of those, said in other words: %s)\n' "$(total "${SAME
 printf 'newly refused: %s\n' "$(total "${REFUSED[@]}")"
 printf 'newly allowed: %s\n' "$(total "${ALLOWED[@]}")"
 printf 'unread: %s\n' "$(total "${UNREAD[@]}")"
+printf 'ran past the time its hook is given: %s\n' "$(total "${TIMED[@]}")"
 printf 'differing some other way: %s\n' "$(total "${OTHER[@]}")"
 for index in "${!GATES[@]}"; do
-  printf '  %s: asked %s, same %s (other words %s), newly refused %s, newly allowed %s, unread %s, other %s\n' \
-    "${GATE_WORDS[$index]}" "${ASKED[$index]}" "${SAME[$index]}" "${WORDS[$index]}" "${REFUSED[$index]}" "${ALLOWED[$index]}" "${UNREAD[$index]}" "${OTHER[$index]}"
+  printf '  %s: asked %s, same %s (other words %s), newly refused %s, newly allowed %s, unread %s, out of time %s, other %s\n' \
+    "${GATE_WORDS[$index]}" "${ASKED[$index]}" "${SAME[$index]}" "${WORDS[$index]}" "${REFUSED[$index]}" "${ALLOWED[$index]}" "${UNREAD[$index]}" \
+    "${TIMED[$index]}" "${OTHER[$index]}"
 done
 if [ "$(total "${ASKED[@]}")" -eq 0 ]; then
   printf 'push-gate-reader-count: no push was asked, so this is not a count\n' >&2
