@@ -570,6 +570,8 @@ in that repository. When he asks to settle one, call AskUserQuestion with
 back each question that waits. A deeper fix or on return question is asked once you have
 recommended an answer, so one still waiting on your recommendation comes with the call that gives
 it, and is asked with the input that call hands back; any other comes with the call that asks it.
+Where the call that gives your recommendation says his standing answer took the question, it
+hands back no input and nothing is asked (#5958, item 5 of "While Dan is away").
 
 ## While Dan is away
 
@@ -588,8 +590,9 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    offer still waits, and nothing built under a release counts as his choice of a version. Say in
    your report that the bigger version waits as the guard's question.
 4. On his return the guard lists the question at the next session start in that repository, and
-   stops that session's turn end with the question to ask, in its own words: stop at what was
-   built, or build the bigger version too. It is asked once you have recommended an answer, and
+   stops that session's turn end with the question to ask, in its own words: stop there, or build
+   the bigger version too. The question says how far the job got: merged, committed but not
+   merged, started, or that the guard could not tell. It is asked once you have recommended an answer, and
    the hold says how. Building the bigger version is a new job with an offer of its own. Where
    git shows nothing was built under the release, the question offers both versions again. Where
    no version of the offer takes anything away or deletes a file, the version he chooses there
@@ -604,6 +607,24 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    chose, the guard says that pick stands: claim the offer and build that version. Where it
    holds the other version, the guard records no pick: tell him both answers, and build nothing
    on either until he says which one stands.
+5. Under his standing answer for versions (2026-12-22) the question of a job that was built is
+   not asked where the answer you recommend stands for a version the offer tool would have taken
+   for him: stopping at what was built stands for the version he asked for, and building the
+   bigger version too stands for the bigger one. The recommend tool, and the batch tool for each
+   of its rows, records that answer as his standing answer's, shows him one line and tells you
+   what follows: do that, and list it under "Decided for you" with the answer not taken. He is
+   still asked where that version fails a condition of "Under his standing answer", which the
+   guard judges with what the offer's own line in the decision log says of where its messages
+   go: an alert whose messages go only to our own Slack is taken like any other job, and a job
+   of any kind that sends a message anywhere else is his. He is asked too where the offer was
+   sent again in place of an earlier offer's pick, where that line is missing or cannot be read, where nothing was built
+   or the guard could not tell whether it was built or merged, where you recommend looking for a bigger version of a job that
+   had none, where he typed at the question or was asked it by itself and left it unanswered,
+   where it is a row of the batch the guard still keeps or last ended (he may have been shown
+   it there and left it unanswered, or it still waits its turn in a batch he ticks himself),
+   where it is a row of a batch he typed at or left unanswered in an earlier session (the
+   guard keeps that on the question itself), where he ticks the rows himself, and where the
+   offer is gone, unreadable, answered or changed.
 
 ## The result
 

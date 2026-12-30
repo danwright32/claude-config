@@ -1,4 +1,10 @@
-/** A save to lasting memory, a removal of it (#3402), or a run that only hands it to a script (#3811), refused until Claude asks Dan in Claude Code's dialog and he answers (#777). */
+/**
+ * A save to lasting memory, a removal of it (#3402), or a run that only hands it to a script
+ * (#3811), refused until Claude asks Dan in Claude Code's dialog and he answers (#777). Since #5959
+ * also a command whose words do not name the file it writes: one waiting for an Edit or a Write to
+ * be tried before Dan is asked (`editTried` false), and one he answered Not at all or Just this
+ * session to (`declined`), kept so that the same command sent again is told his answer.
+ */
 export type AskBeforeSavingQuestion = {
   /** The refused call's tool_use_id, which the dialog's `metadata.source` names. */
   id: string
@@ -24,6 +30,8 @@ export type AskBeforeSavingQuestion = {
    * question is then the run's own, with its own two answers, and never a save's.
    */
   run?: AskBeforeSavingRun
+  editTried?: boolean
+  declined?: 'Not at all' | 'Just this session'
 }
 
 /**
@@ -125,6 +133,7 @@ export type AskBeforeSavingApproval = {
    */
   lesson?: string
   standing?: string
+  editFirst?: true
   /**
    * Set beside `lesson` when the picker showed Dan that lesson's check line (#3245; Dan, 2026-11-19:
    * "Yes, cover the check line"), as he read it (rules.ts checkLine): the entry that adds this rule
@@ -202,7 +211,9 @@ declare module 'claude-code' {
     /**
      * In $.state so a reload of the mod keeps them, and dropped at session end: the refused saves
      * (and since #3402 the refused removals, and since #3811 the runs, a shell command that only
-     * hands a lasting memory file to a script) waiting for Claude to ask Dan in the dialog, the
+     * hands a lasting memory file to a script) waiting for Claude to ask Dan in the dialog, with,
+     * since #5959, the commands that hide their target and wait for an Edit or a Write to be tried
+     * first, and the ones he declined, the
      * rules he gave for this session only, his latest message, read for the words that already
      * make a rule permanent, and the saves he answered For good that Claude has yet to send again
      * (and the runs he answered Run it, #3811, `run` set), beside the lessons he answered Add to

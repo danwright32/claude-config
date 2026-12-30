@@ -23,7 +23,7 @@ cost_limit() {
     short-budget) cost_limit one-lesson "$platform" ;;
     suite-cold) case "$platform" in Darwin) echo 67 ;; *) echo line:1.178:2.25:53.5:0.0768 ;; esac ;;
     suite-live) case "$platform" in Darwin) echo 74 ;; *) echo line:1.293:2.25:53.5:0.0768 ;; esac ;;
-    own-suite) case "$platform" in Darwin) echo 10 ;; *) echo 12 ;; esac ;;
+    own-suite) case "$platform" in Darwin) echo 10 ;; *) echo 14 ;; esac ;;
     own-suite-folder) echo 63 ;;
     *) echo "no cost limit is set for $1" >&2; return 1 ;;
   esac

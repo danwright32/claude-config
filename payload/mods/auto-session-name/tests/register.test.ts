@@ -115,6 +115,8 @@ const world = (on: On, o: Opts = {}) => {
     connects: [] as string[],
     connected: () => {},
     disconnect: async () => {},
+    turnEnd: undefined as (() => unknown) | undefined,
+    turnStart: undefined as (() => unknown) | undefined,
     dropped: -Infinity,
     menus: 0,
     logs: [] as string[],
@@ -236,8 +238,8 @@ const world = (on: On, o: Opts = {}) => {
   // The engine beneath prompt.submit: the prompt enters as it arrived, unless the test drops it.
   on('prompt.submit', ($, e) => (o.dropsPrompts ? { drop: 'held by a guard' } : { text: e.text }) as never)
   on('classic.SessionStart', () => ({}))
-  on('turn.complete', ($, e) => ({ text: e.answer }))
-  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', ($, e) => (w.turnEnd ? w.turnEnd() : { text: e.answer }) as never)
+  on('turn.start', ($, e) => (w.turnStart ? w.turnStart() : { turnId: e.turnId }) as never)
   on('ui.log', ($, e) => {
     ;(e.to === 'debug' ? w.debug : w.logs).push(e.text)
     return { value: undefined }
@@ -2295,6 +2297,69 @@ test('a session that loses its connection at the first message after a switch is
   expect((w.live as LiveRecord).bridgeSessionId).toBe('named-2')
   expect(w.menus).toBe(0)
   expect(w.logs).toEqual([])
+})
+
+const otherModFails = () => {
+  throw new Error('another mod failed')
+}
+for (const [how, turnEnd] of [
+  ['never finishes', () => never()],
+  ['fails', otherModFails],
+] as const)
+  test(`a session is connected again after a turn when another mod's work at its end ${how} (#5821)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+    await named($, w)
+    await looks(w)
+    await turnStarts($)
+    switchesAway(w)
+    await looks(w)
+    expect(w.connects).toEqual([])
+    w.turnEnd = turnEnd
+    void turnEnds($).catch(() => {})
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+    expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  })
+
+for (const [how, turnStart] of [
+  ['never finishes', () => never()],
+  ['fails', otherModFails],
+] as const)
+  test(`a session is not connected during a turn when another mod's work at its start ${how} (#5821)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+    await named($, w)
+    await looks(w)
+    w.turnStart = turnStart
+    void turnStarts($).catch(() => {})
+    switchesAway(w)
+    await looks(w)
+    expect(w.connects).toEqual([])
+    await turnEnds($)
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+  })
+
+test('a session waiting for its first name gets it at the end of a turn where another mod fails (#5821)', withKit, async ($, on) => {
+  const w = world(on, { messages: [] })
+  await start($, w)
+  await w.clock.advance(10 * MIN)
+  await sends($, w, (exchange()[0] as Msg).text)
+  w.messages.push(exchange()[1] as Msg)
+  w.turnEnd = otherModFails
+  await turnEnds($).catch(() => undefined)
+  await w.clock.settle()
+  expect(w.renames.map(r => r.args)).toEqual(['Auto session name mod'])
+})
+
+test('a subagent ending its work does not end the main turn (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  await turnStarts($)
+  switchesAway(w)
+  await turnEnds($, 'agent-1')
+  await looks(w)
+  expect(w.connects).toEqual([])
 })
 
 test('a connection lost with no switch and no disconnect by hand is connected again (#5821)', withKit, async ($, on) => {

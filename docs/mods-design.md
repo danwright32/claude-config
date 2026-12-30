@@ -1272,6 +1272,15 @@ and open to his correction.
   open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
   dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
   the phone app writes that line was not measured; if it does not, that session is connected again.
+  At the next switch that day, with this on, 14 sessions lost their entry in the middle of a turn or
+  with a dialog open. The mod connected 9 of them, 5 to 45 seconds after a turn of theirs ended, and
+  Dan connected 5 by hand. Four of those 5 were still in the turn the switch found them in. The fifth
+  had no turn running for 4 minutes and was never tried. This mod noted a turn's end only after every
+  mod beneath it had finished its own work at that end, so one that was slow or failed left the turn
+  read as running. A test reproduces that; that it is what held the fifth was not proven. The end is
+  now noted first, and so is a turn's start, which a slow mod could otherwise leave unnoted while the
+  turn ran. A command Dan types connects a session during a turn, and a mod's own waits for the
+  turn's end (#6015).
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
@@ -5641,10 +5650,11 @@ and how that code would behave everywhere again. What was decided at build:
   (`Targets.asked`),
   and the save question, the run question (#3811), the note under Dan's permanent words, the
   refusal while he sleeps and the refusal of an early question (#3293) all read that one answer.
-- **A command the reader could not read is still asked about.** Nothing says it is a save, and the
-  question about it is the only thing that stops a removal of lasting memory inside it, which the
+- **A command the reader could not read is still refused.** Nothing says it is a save, and the
+  refusal of it is the only thing that stops a removal of lasting memory inside it, which the
   removal's own question never sees (#3021, #3493). Letting it through would have switched off part
-  of the removal question, which he did not ask for.
+  of the removal question, which he did not ask for. Since #5959 its first refusal carries no
+  question (the last point of this list).
 - **A removal is asked about as before, and a subagent's save is refused as before.** Neither is the
   question he named. The refusal a subagent gets no longer says Dan will be asked, since the main
   session now saves unasked. A command that removes lasting memory and also saves to one of the four
@@ -5654,30 +5664,61 @@ and how that code would behave everywhere again. What was decided at build:
   the world: Claude Code's environment with `ASK_BEFORE_SAVING_EVERYWHERE` set to `1` asks about
   every place again. A test written with `asking` (`tests/asking.ts`) runs in that world, and one
   written with `test` runs the mod as it ships. Nothing on either Mac sets the variable.
-- **The memory section says only where a lesson is approved.** The sentence added for #3293, telling
-  every session to send a save and then ask, is not added any more (rules.ts `memoryNote`).
-- **A program's own code is still asked about** (Dan, 2026-12-03, in a picker: "Keep asking on
+- **The memory section says where a lesson is approved, and to save with Edit or Write.** The
+  sentence added for #3293, telling every session to send a save and then ask, is not added any
+  more (rules.ts `memoryNote`). Since #5959 one sentence is added in its place: save lasting memory
+  with Edit or Write, never with a script or a program.
+- **A program's own code is still refused** (Dan, 2026-12-03, in a picker: "Keep asking on
   program code (Recommended)"). A deletion a program does in its own code (`python3 -c "import os;
   os.remove('CLAUDE.md')"`) was only ever caught as a save, so with the question off it ran
   unasked. Where a program the reader read (inline or on standard input, any interpreter it knows)
-  names one of the four places and the reader cannot name every file it writes, the question is
-  asked as before. Where the reader does name every file it writes (`targets`, #830:
+  names one of the four places and the reader cannot name every file it writes, the program is
+  refused as before. Where the reader does name every file it writes (`targets`, #830:
   `open('CLAUDE.md','a').write(...)`), the program is a save it can read and is not asked about:
   mod-kit gives `targets` only when every write in the text is named, and a program that also
   removes, renames or truncates a file is given none (measured: a write beside an `os.remove` is
-  read as a guess and asked about). A program that only reads the file is no write at all.
+  read as a guess and refused). A program that only reads the file is no write at all.
 - **So is every other command where the reader cannot name every file it writes.** Three more
   routes were measured asked about before #4336 and unasked after it: a patch that deletes the
   file (`git apply`, `patch`), a name handed over by `xargs` (`echo CLAUDE.md | xargs rm`), and a
   script file handed the file (`python3 tidy.py CLAUDE.md`, the run question of #3811). He asked
   for the save question to go, not for a deletion of lasting memory to run unasked, so the
-  orchestrating session took the conservative reading of his pick and each is asked about again,
+  orchestrating session took the conservative reading of his pick and each is refused again,
   with a target the words cannot name beside a mention of the file (#743). One flag in
   `lastingTargets`, `unnamed`, is set by every such write that names lasting memory, whether or
   not a plain write beside it names the same file. What stays unasked is a save the reader can
   name: a Write, an Edit, a redirect, `tee`, `cp`, `sed -i`, a variable the command set, a `cd`,
   and a program read as only writing the files it names. None of the mod's existing tests of a
   plain save was asked about by the flag: the two tests it changed were a patch and a script file.
+- **A command whose words do not name the file it writes is sent to Edit or Write before Dan is
+  asked** (#5959; Dan, 2026-12-29: "I'm still getting a lot of pickers"). Each such refusal had
+  become a picker he answered yes to, for a save an Edit or a Write makes unasked. The command is
+  refused exactly as before, and only what its refusal says comes next has changed. This is the
+  refusal that says "its words do not name the file it writes" (`Targets.guessed`): a program's
+  own code, a command the reader could not read, a name handed to `xargs`, a patch given inline,
+  and a target the words cannot name beside a mention of the file. The rule, in `register.ts`
+  (`sentToEditFirst`) and `rules.ts`:
+  - The first refusal says to make the save with Edit or Write on the file it changes, and what a
+    command that is no save should do. It carries no question and no id to ask one under.
+  - The mod's own picker for the command is refused until the mod has seen the main session send
+    an Edit or a Write to lasting memory after that refusal (`editTried` on the waiting entry).
+    Any lasting memory file counts, since the mod's guess at the file is unreliable for exactly
+    these commands, and the try counts whatever becomes of it, so a save is never left with no
+    way forward (L665). A refusal says "seen", never "sent": an Edit another guard refuses first
+    never reaches this mod.
+  - After a try, the same command sent again gets the question in the words it had before, and a
+    For good lets it run once. A For good that lapses unused says so and sends the session back
+    to Edit or Write.
+  - After a Not at all or a Just this session, the same command sent again is told what he
+    answered (`declined`), and is neither asked about again nor sent to Edit or Write.
+  - Refused with no question, as before: a shell write of `~/.claude/LESSONS.md`, and a lesson
+    entry, which goes to the lesson picker.
+  - Asked at once, as before: any other command that hides its target and mentions a `LESSONS.md`
+    (an Edit of one is itself asked about), a run, a removal, a patch file whose names the reader reads, a write beside a
+    script, and every save where `ASK_BEFORE_SAVING_EVERYWHERE` is set.
+  - While Dan is asleep the first refusal is the same and nothing is noted for his morning, since
+    nothing waits on him. A subagent's command is refused as before, in words that promise no
+    question.
 
 **Asked in Claude Code's own dialog, in plain words, and never for a subagent** (#777, Dan,
 2026-10-05: "I thought standing rule questions were going to be claude pickers, not the mod
@@ -11565,7 +11606,15 @@ due, and records only his own choice.
   handing back the exact input; an id that names no open question is refused with each question
   that waits in this repository and its call. Only a label Dan chose in the dialog is recorded:
   words he typed, an empty answer and a dialog that closed by itself record nothing, and the
-  question is still owed. His answer is written on the store's version and read back, then
+  question is still owed. The one exception is his standing answer (#5671 for a question on a
+  result, #5958 for the on return question of a job that was built): the recommend tool, and the
+  batch tool for each of its rows, records the answer recommended as the standing answer's, with
+  no dialog, where every condition of README "Standing answers" holds. A question he was asked
+  and left unanswered is not settled that way: one asked by itself holds `lastAsked`, and one
+  asked in a batch holds `askedInBatch` in the store, so a later session, which has none of the
+  batch state, still asks it. The exceptions are a batch whose hook was cut before it wrote that
+  record (#6010) and a write of it that failed, which is said as a failure: either leaves no
+  `askedInBatch`, so a later session can settle its rows. His answer is written on the store's version and read back, then
   logged as `owed-answered` with `chose` one of `patch`, `deeper`, `keep`, `bigger` or
   `look-again`, and since #4403 `asked` where nothing was built. "Start the deeper fix" and
   "Build the bigger version too" (until #4403 "Build the deeper fix" and "Build the bigger one
@@ -13019,7 +13068,9 @@ whose frames and fixture disagree.
   session's recommendation on it. `mcp__bigger-is-better__recommend`, for the main session only,
   takes `question`, `why`, `reply` and `recommend` in that order, keeps the answer recommended
   with its one line of why at the question's next wording number, and hands back the input that
-  asks him. It loads on demand, so every sentence naming it says to load it with ToolSearch.
+  asks him. Where his standing answer takes the answer recommended (#5671, #5958), it records
+  that answer, says so and hands back no input, and nothing is asked. It loads on demand, so
+  every sentence naming it says to load it with ToolSearch.
   The hook on AskUserQuestion refuses a question with no recommendation, and one whose newest
   typed entry has no reply, naming the tool, the answers and the question as it stands. The
   tool refuses a `why` or a `reply` the dialog would cut, saying how many characters its row
@@ -14149,20 +14200,48 @@ parts holds for these.
   the patch, skip the deeper fix", which left a recommendation of it 26 characters of reason).
   One asked before the patch was seen to merge is worded again when it is, at a new wording
   number and without its recommendation.
-- **Whether anything was built under a release is measured** (`builtUnder`): a branch an agent
-  was handed under the release, a commit on the job's branch since the release
-  (`git rev-list -n 1 --since=<the release's time> <branch>`), or a checkout of that branch with
-  a changed file. It answers built, nothing or unknown, unknown where git does not answer or the
-  branch is gone. Until Dan is first shown the question it is measured again each time it is
+- **How far a release got is measured** (`builtUnder`), on each branch an agent was handed under
+  the release, or on the job's own branch where none was. Until #5792 any work at all was worded
+  as built. Now it answers one of six:
+  - **merged:** GitHub lists a pull request of the branch merged since the release
+    (`branchMerged` in `hooks/merged.ts`), and the branch holds no work later than the last of
+    them. It is asked only where git found work or could not read the branch, which is what a
+    merged and deleted branch looks like.
+  - **committed:** a commit of the branch's own since the release, or since its last merge: one
+    that is no merge commit and is not on the remote's default branch, which mod-kit names
+    (`git rev-list -n 1 --no-merges --since=<the time> ^refs/remotes/origin/<default> <branch>`).
+  - **started:** no such commit, and a checkout of the branch with a changed file, or a branch an
+    agent claimed with nothing on it yet. After a merge, only a file changed later than it counts.
+  - **merge-unknown:** there may be work, and GitHub was not asked or did not answer, or git could
+    not compare the branch with the remote's default branch, or a changed file has no time to set
+    beside a merge, or every commit is already on the default branch with no pull request to say
+    how, and the branch's reflog shows commits made on it or cannot be read.
+  - **unknown:** git does not answer or the branch is gone, and no merged pull request is found.
+  - **nothing:** also a branch that only took in a default branch that moved after the release.
+
+  With several branches the job is said to be as far as the least far of those that hold work, so
+  merged means each of them is. Where one cannot be read and another holds work, it is
+  merge-unknown. GitHub's answer is kept two minutes for a branch, and a failure two minutes for
+  the repository, so one outage costs one wait and not one for each question. A failure leaves a
+  `released-merge-unread` line in `events.jsonl`, and the question itself says it could not tell.
+  An answer that could not be kept is used all the same and leaves a `released-merge-unkept` line.
+  One turn end, session start or batch call asks GitHub at most eight times (`MERGE_ASKS`). Past
+  that a branch is read from its last answer, however old, and is merge-unknown where it has none.
+  Asking Dan a batch checks its words again without asking GitHub.
+  Until Dan is first shown the question it is measured again each time it is
   about to be held for, noted, asked, recommended on or listed, and worded again where its
   words changed, at a new wording number and without its recommendation; a recommendation sent
   for the older words is refused with the question as it now stands.
-  - **Built, a bigger version kept:** "The bigger version of <job>: build it as well?", with
-    the day it was built, the bigger version's Risk and Recurring cost in the offer's words
+  - **Merged, committed or started, a bigger version kept:** "The bigger version of <job>: build
+    it as well?", with which it is ("What you asked for is merged.", "What you asked for is
+    committed but not merged." or "What you asked for is started but not committed."), the day it
+    went ahead, the bigger version's Risk and Recurring cost in the offer's words
     (`versionsSaid`, a read only export of `hooks/offer.ts`) and what it promises. "Build the
-    bigger version too" is a new job with an offer of its own.
-  - **Built, no bigger version offered:** "<Job>: look for a bigger version of it?", with why
-    none was offered. An offer of no bigger version holds no name for its job, so the job is
+    bigger version too" is a new job with an offer of its own. The other answer is "Stop at what
+    was built", or "Stop at what you asked for" where the job is only started.
+  - **The same with no bigger version offered:** "<Job>: look for a bigger version of it?", with
+    how far it got and why none was offered. The other answer is "Leave it as built", or "Leave it
+    as asked" where the job is only started. An offer of no bigger version holds no name for its job, so the job is
     "the job on <branch> in <repository>" and the day's fact ends with what was asked for.
   - **Nothing built** (Dan, 2026-12-06: "Ship it, file a follow-up (Recommended)" and "Day as
     the first fact (Recommended)"): "No version of <job> was built: build which?", in lower
@@ -14177,7 +14256,8 @@ parts holds for these.
     constructor draws such a question closed up, and no other question sets it.
   - **Unknown** (Dan, 2026-12-06: "Say it couldn't tell (Recommended)"): the question is never
     worded as built. Its facts say it went ahead as he asked and "The guard could not tell
-    whether it was built.", and either answer tells the session to find that out first.
+    whether it was built." (or "whether it was merged.", where work was found), and either answer
+    tells the session to find that out first.
 - **A pick given on return** (#4556; Dan chose it as a follow up to #4403 on 2026-12-06: "Ship
   it, file a follow-up (Recommended)"). Until then an answer to the nothing built question was
   no pick, so the session made the offer again and he picked twice. Now "Build the bigger
@@ -14277,16 +14357,18 @@ parts holds for these.
 - **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
   (Recommended)"). Each release the list is about to name is measured and put into words
   first, so git runs once for each waiting release at each start where Dan is at the prompt.
-  The list says "what was built as asked ..." only where something was built, and "what was to
-  be built as asked ..." where nothing was, where the guard could not tell, and where the
-  question could not be put into words.
+  The list says "what was built as asked ..." only where the work is merged or committed, "what
+  was started as asked ..." where it is only started, and "what was to be built as asked ..." where
+  nothing was, where the guard could not tell, and where the question could not be put into words.
 - **The weekly review counts an on return question from the day it is kept.** A `released`
   line was never counted as due, so one left unanswered never showed as overdue (R14).
 - **The settled design** is the same page as #4402's, `docs/design/bigger-is-better-questions.html`,
   redrawn for these four as the guard words them. The decisions that changed (D4, D8, D9, D11,
   D12, D21 and D28 to D31) keep what they said before in their reasons. The fixture marks the
   nothing built sample `closed`, and `tests/owed-asked.test.ts` holds the four samples to what
-  the guard draws for them, to the character.
+  the guard draws for them, to the character. D29, D30 and their two samples were changed again on
+  2026-12-29, when #5792 had the guard say how far a job got: Dan chose "Change it and merge",
+  which #5792 records, and no design round was run.
 - **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of these
   questions and the write that words a record as PARTS, and the writes of a job's own record
   under a kind of their own, RECORD. No picker is listed as not moved, and a list that relists
@@ -14299,16 +14381,19 @@ parts holds for these.
 The morning of 2026-12-06 asked 16 on return questions one picker each, and Dan chose to keep what
 was built 16 times. `mcp__bigger-is-better__batch` (`hooks/batch.ts`, wired in `hooks/owed.ts`) asks
 every on return question that is due, released and unanswered, with the answers "Build the bigger
-version too" and "Keep what was built", in one picker under `bigger-is-better-owed:<batch id>`. The
+version too" and one that leaves the job as it is, in one picker under
+`bigger-is-better-owed:<batch id>`. Since #5792 it says "2 jobs went ahead as you asked" and never
+that they were built, and each row says how far its own job got, measured as the batch is made:
+merged; committed, not merged; started, not committed; or how far it got is not known. The
 session passes `bigger`, the ids it recommends building bigger, and `why`, one line. Up to three
 questions are tick boxes with an answer that ticks none. More than three are one stated answer
-("Keep all 16 as built", or "Build the bigger version of 1 and 2") beside "Choose which myself",
+("Leave all 16 as they stand", or "Build the bigger version of 1 and 2") beside "Choose which myself",
 after which the tool called again with `choose` asks them as tick boxes, three to a picker, each answer
 naming the call for the next (#5123). Past eight rows the guard also prints every row's name in the transcript
 before the dialog. Each row is recorded exactly as a single pick is (`changedOwed` and the
 `owed-answered` line), with what was recommended, and only from Dan's choice in that dialog: a typed
 reply and a closed dialog record nothing, and None ticked beside a job is settled by the same question of
-two answers the morning's pickers use (#5794). One left unticked is kept as built, which the question
+two answers the morning's pickers use (#5794). One left unticked is left as it stands, which the question
 says. The batch is kept in the guard's own
 state (`owedBatch`), one a session. The turn end hold names the tool where two or more such
 questions are due. After a night of sleep mode it is asked the same way, in its own picker, once the
@@ -14317,6 +14402,17 @@ morning's own are answered. The note the guard writes for the morning carries `g
 twice. Since #4582 the batch's dialog counts as a dialog on each of its rows: a question Dan is being
 asked in another session is left out of the batch, and each row holds this session's record while the
 dialog is open ("One dialog on a question or an offer at a time", below).
+
+Since #5841 a job nothing was built for is no row of it. Every other due question of a release
+waiting there is handed back beside the batch, or beside its refusal, to be asked by itself, each
+with its own call however many there are: one
+whose job had nothing built, one whose offer held no bigger version, and one Dan typed at that has
+no reply yet. The question put to Dan says nothing of them, the session's answer names them, and
+one `owed-not-batched` line in `events.jsonl` holds their ids. How far a job got is measured as the
+batch is made, so a row whose words were kept from an earlier reading is left out too. Until then
+such a question was dropped from the answer with no word of it. Such a job is never settled with the
+rows his standing answer takes (#5958): it is handed back even where every row was settled. A row
+whose merge the guard could not tell is asked, not settled (`merge-unknown` in `owed-standing-none`).
 
 Since #4644 a hook cut after a batch's dialog closed answers row by row (`unfinishedBatch` in
 `hooks/owed.ts`). Until then the catch read the store
