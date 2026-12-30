@@ -10071,7 +10071,10 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   A read that fails, or is stopped at its limit, is UNREAD with its reason, never no growth: the
   edit waiting on it says why, and so does each later edit that has no reading (`not read within 7
   seconds, and the read before it failed (...)`). An edit that joined a read which then failed
-  starts one more, once, inside its own deadline, as it did before.
+  starts one more, once, inside its own deadline, as it did before. A git print that was cut is
+  the exception to both ("What is too large", below): a later edit at that commit that day is
+  answered at once with the cut alone, and neither it nor an edit that joined the read starts
+  another.
   The limit sits under the 60 seconds Claude Code waits for a hook's process when a headless turn
   ends (measured: with a child still running, the next turn and the session's exit each came 60
   seconds after the turn's result, against 1 second with none, and no child was left once the
@@ -10126,8 +10129,13 @@ observing half, so it has no surface of its own: no card, no question, nothing d
     that ran out of time waiting on a read, and its record names the read that failed. Unread lets
     through an edit that only its growth would have held, and that is accepted: part of a history
     read as the whole is a wrong number that reads as a measurement, where unread says what was
-    not measured. The other holds still stand: a file an open issue names is held, and so is a
-    write to a folder whose files could not be listed.
+    not measured. No hold an issue makes is lost where only the history or the line counts were
+    cut: the list of files was read whole, so it is remembered with the cut and issues are matched
+    against it as ever, a file beside one an issue names included. Where the list itself was cut
+    there is no list, as after any read that failed: an issue still holds the file it names, by
+    its path, a suffix of it or its basename, and the one hold lost is the one through another
+    file in the same folder, since no other file's name can be resolved. A write to a folder is
+    held either way.
   - **What it changes, estimated from this Mac's log.** From 2026-12-12 to 12-29, 24 of the 55 first
     edits a new or reloaded session made in a repository were judged with growth unread. All 24 came
     within a day of an earlier edit in the same repository, so each would have found a kept reading.

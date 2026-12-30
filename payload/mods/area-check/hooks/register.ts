@@ -284,12 +284,12 @@ const issuesFor = async ($: EngineInterface, repo: string, d: Deadline): Promise
 }
 
 type Reading = GrowthReading & { keptAt?: string }
-type RankFacts = (Reading & { madeAt?: string; readFailed?: string }) | { unread: string; sha: string | null }
+type RankFacts = (Reading & { madeAt?: string; readFailed?: string }) | { unread: string; sha: string | null; listed?: string[] }
 type GrowthRead = { key: string; done: Promise<Reading | { unread: string }> }
 const READINGS_KEPT = 8
 const readings = new Map<string, Reading>()
 const growthReads = new Map<string, GrowthRead>()
-const growthFailures = new Map<string, { why: string; cutAt?: string }>()
+const growthFailures = new Map<string, { why: string; cutAt?: string; listed?: string[] }>()
 const keptFaults = new Map<string, string>()
 const heldBy = new Map<string, boolean>()
 const growthWaits = new Map<string, Map<string, Deadline>>()
@@ -372,24 +372,24 @@ const keepReading = async ($: EngineInterface, root: string, reading: Reading) =
 }
 
 const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): Promise<Reading | { unread: string }> => {
+  let listing: Promise<string[]> | undefined
   try {
     const own: Deadline = { at: (await $.clock.now()) + GROWTH_READ_MS }
-    const [log, tree] = await Promise.all([
-      gitIn($, own, root, ['log', head, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']),
-      gitIn($, own, root, ['ls-tree', '-r', '--name-only', head]),
-    ])
+    listing = gitIn($, own, root, ['ls-tree', '-r', '--name-only', head]).then(tree => tree.split('\n').filter(Boolean))
+    const [log, tracked] = await Promise.all([gitIn($, own, root, ['log', head, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']), listing])
     const growth = parseNumstat(log)
     const bar = barFor(repo)
     const cands = sizeCandidates(growth, bar)
     const sizes = cands.length ? parseLineCounts(await gitIn($, own, root, ['grep', '-c', '', head, '--', ...cands], [0, 1]), head) : {}
-    const reading: Reading = { key, repo, rev, rule: RULE_VERSION, at: await $.clock.now(), sha: head, ranked: rank(growth, sizes, bar), tracked: tree.split('\n').filter(Boolean) }
+    const reading: Reading = { key, repo, rev, rule: RULE_VERSION, at: await $.clock.now(), sha: head, ranked: rank(growth, sizes, bar), tracked }
     holdReading(reading)
     growthFailures.delete(repo)
     $.clock.after(0, () => void keepReading($, root, reading).catch(err => failed($, root, err, 'unkept')))
     return reading
   } catch (err) {
     const unread = err instanceof Late ? `not read within ${GROWTH_READ_MS / 1000} seconds` : msg(err)
-    growthFailures.set(repo, { why: unread, ...(err instanceof Cut ? { cutAt: key } : {}) })
+    const listed = err instanceof Cut ? await listing?.catch(() => undefined) : undefined
+    growthFailures.set(repo, { why: unread, ...(err instanceof Cut ? { cutAt: key } : {}), ...(listed ? { listed } : {}) })
     return { unread }
   }
 }
@@ -416,8 +416,12 @@ const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBra
     const kept = readings.get(repo)
     const use = readingUse(kept, { repo, rev, sha: head, now })
     if (kept && use === 'same') return kept
-    const known = growthFailures.get(repo)
-    if (known?.cutAt === key) return { unread: known.why, sha }
+    const cutKnown = (): RankFacts | undefined => {
+      const known = growthFailures.get(repo)
+      return known?.cutAt === key ? { unread: known.why, sha: head, ...(known.listed ? { listed: known.listed } : {}) } : undefined
+    }
+    const cut = cutKnown()
+    if (cut) return cut
     const askWhetherHeld = (r: Reading) => {
       if (r.sha !== head) void branchHolds($, d, root, head, r.sha).catch(() => false)
     }
@@ -430,6 +434,8 @@ const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBra
         if ('ranked' in r && r.key === key) return r
         if ('ranked' in r) askWhetherHeld(r)
         failure = 'unread' in r ? r.unread : failure
+        const ended = cutKnown()
+        if (ended) return ended
         if (!joined) break
         joined = false
       }
@@ -643,7 +649,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
       ? gitIn($, d, b.root, ['merge-base', 'HEAD', `origin/${b.defaultBranch}`]).then(s => s.trim() || null).catch(() => null)
       : Promise.resolve(null),
   ])
-  const tracked = 'tracked' in ranked && (!ranked.madeAt || ranked.madeAt === ranked.sha) ? ranked.tracked : []
+  const tracked = 'tracked' in ranked ? (!ranked.madeAt || ranked.madeAt === ranked.sha ? ranked.tracked : []) : (ranked.listed ?? [])
   const bar = barFor(repo)
   const matches = issues.state === 'unread' ? [] : issuesNaming(rel, issues.issues, tracked, bar.folderMax)
   const own = [...new Set([...b.issues, ...goal.issues])]
