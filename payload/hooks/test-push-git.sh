@@ -329,6 +329,22 @@ mkdir "$TMPROOT/kept"
 pg_close "$TMPROOT/kept" 2>/dev/null; rc=$?
 same "closing a folder the reader did not make is refused" "$PG_UNREAD:kept" "$rc:$([ -d "$TMPROOT/kept" ] && printf kept)"
 
+RULES="$TMPROOT/committed-rules"
+cp -R "$T" "$RULES"
+printf '*.sh -diff merge=union\n' > "$RULES/.gitattributes"
+printf 'echo RULED\n' >> "$RULES/bad.sh"
+git -C "$RULES" add .gitattributes bad.sh
+git -C "$RULES" commit -qm "rules of its own"
+RULED="$(git -C "$RULES" rev-parse HEAD)"
+case "$(git -C "$RULES" diff "$HEADC" "$RULED")" in *'+echo RULED'*) bad "fixture: a committed -diff rule was meant to hide the line from plain git" ;; *) ok ;; esac
+case "$(alone "$RULES" range "$HEADC" "$RULED")" in *'+echo RULED'*) ok ;; *) bad "a comparison follows no committed -diff rule" ;; esac
+git -C "$RULES" merge-tree --write-tree --no-messages "$RULED" "$MAIN" >/dev/null
+same "fixture: plain git follows a committed merge=union rule and finds no conflict" 0 $?
+pg_open "$RULES"
+pg_merge "$PG_DIR" "$RULED" "$MAIN" >/dev/null
+same "a merge follows no committed merge=union rule, and says it conflicts" 1 $?
+pg_close "$PG_DIR"
+
 L="$TMPROOT/linked"
 cp -R "$T" "$TMPROOT/linked-main"
 git -C "$TMPROOT/linked-main" worktree add -q --detach "$L" "$PUSHED" 2>/dev/null
