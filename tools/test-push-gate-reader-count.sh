@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+export GIT_ALLOW_PROTOCOL=file
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+unset GIT_EXTERNAL_DIFF
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TOOL="$DIR/push-gate-reader-count.sh"
+HOOKS="$DIR/../payload/hooks"
+GATES=(check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-doc-issue-refs.sh lessons-advisory.sh)
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/push-gate-reader-count-test.XXXXXXXX")" || exit 1
+WORK="$(cd "$WORK" && pwd -P)"
+case "${WORK%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$WORK'" >&2; exit 2 ;; esac
+trap 'rm -rf "$WORK"' EXIT
+pass=0; fail=0
+ok(){ pass=$((pass + 1)); }
+bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
+check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:1800}"; fi; }
+check_not(){ if [[ "$3" == *"$2"* ]]; then bad "$1"; echo "  expected not to contain: $2"; else ok; fi; }
+check_eq(){ if [[ "$2" == "$3" ]]; then ok; else bad "$1"; echo "  expected: $2"; echo "  actual:   ${3:0:1800}"; fi; }
+
+quiet_git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git "$@"; }
+commit_in() {
+  local repo="$1" subject="$2"
+  quiet_git -C "$repo" add -A >/dev/null 2>&1
+  quiet_git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$subject" >/dev/null 2>&1
+}
+plain_repo() {
+  local repo="$1" subject
+  shift
+  mkdir -p "$repo/app"
+  quiet_git -C "$repo" init -q -b main
+  printf 'zero\n' > "$repo/app/secretfile.txt"
+  commit_in "$repo" zero
+  for subject in "$@"; do
+    printf '%s\n' "$subject" >> "$repo/app/secretfile.txt"
+    commit_in "$repo" "$subject"
+  done
+}
+
+stand_ins() {
+  local dir="$1" gate
+  mkdir -p "$dir"
+  cat > "$dir/stand-in" <<'STAND'
+#!/usr/bin/env bash
+dir="$(cd "$(dirname "$0")" && pwd)"
+gate="$(basename "$0")"
+cwd="$(sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p')"
+subject="$(git -C "$cwd" log -1 --format=%s HEAD 2>/dev/null)"
+printf '%s %s %s\n' "$gate" "$subject" "$(cat "$cwd/.git/objects/info/alternates" 2>/dev/null)" >> "$dir/asked.log"
+behavior="$(awk -v g="$gate" -v s="$subject" '$1 == g && $2 == s { print $3 }' "$dir/rules")"
+case "$behavior" in
+  refuse) echo "PUSH BLOCKED: a finding" >&2; exit 2 ;;
+  reworded) echo "PUSH BLOCKED: the same finding in other words" >&2; exit 2 ;;
+  unread) echo "PUSH BLOCKED: $gate could not read the repository, so the commits were not judged" >&2; exit 2 ;;
+  say) echo "LESSONS ADVISORY: a finding" ;;
+  did-not-read) echo "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh could not read what the commits change, so this push was not checked" ;;
+  did-not-run) echo "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh found no lessons file" ;;
+  crash) exit 1 ;;
+esac
+exit 0
+STAND
+  for gate in "${GATES[@]}"; do cp "$dir/stand-in" "$dir/$gate"; chmod +x "$dir/$gate"; done
+  : > "$dir/rules"
+  : > "$dir/asked.log"
+}
+
+M="$WORK/main-hooks"; B="$WORK/branch-hooks"
+stand_ins "$M"; stand_ins "$B"
+run_count() {
+  local results="$1"
+  shift
+  out="$(bash "$TOOL" --results "$results" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" "$@" 2>&1)"; rc=$?
+}
+snapshot() {
+  (cd "$1" && find . | LC_ALL=C sort | cksum)
+  quiet_git -C "$1" for-each-ref
+  quiet_git -C "$1" config --local --list
+  quiet_git -C "$1" rev-parse HEAD
+  quiet_git -C "$1" stash list
+  cksum "$1/app/secretfile.txt" | cut -d ' ' -f 1,2
+}
+
+REPO="$WORK/checkout-named-secretrepo"
+plain_repo "$REPO" one two three four
+quiet_git -C "$REPO" checkout -q -b secretbranch
+printf '%s\n' "check-style-guide.sh two refuse" "check-style-guide.sh three refuse" "check-deferrals.sh two refuse" \
+  "check-doc-issue-refs.sh four refuse" "lessons-advisory.sh four did-not-run" > "$M/rules"
+printf '%s\n' "check-style-guide.sh two refuse" "check-deferrals.sh two refuse" "check-deferrals.sh three refuse" \
+  "check-grep-quiet-invert.sh one unread" "check-grep-quiet-invert.sh three crash" "check-doc-issue-refs.sh four reworded" \
+  "lessons-advisory.sh one say" "lessons-advisory.sh two did-not-read" "lessons-advisory.sh four did-not-run" > "$B/rules"
+before="$(snapshot "$REPO")"
+run_count "$WORK/results-a" "$REPO"
+after="$(snapshot "$REPO")"
+
+check_eq "a push main's copy refuses and the other allows ends the count with exit 1" "1" "$rc"
+check "every range but the first commit is asked" "merged ranges asked: 4 (could not be checked out: 0)" "$out"
+check "one push is asked for each range and hook" "pushes asked, one for each range and hook: 20" "$out"
+check "the same verdict is counted, and the same verdict in other words within it" "same verdict: 14 (of those, said in other words: 1)" "$out"
+check "a push only the compared copy refuses is newly refused" "newly refused: 2" "$out"
+check "a push only main's copy refuses is newly allowed" "newly allowed: 1" "$out"
+check "a push the compared copy could not read is unread, in a refusing hook and in the advisory" "unread: 2" "$out"
+check "a hook that ends another way is counted apart" "differing some other way: 1" "$out"
+check "the style hook is counted apart" "  style: asked 4, same 3 (other words 0), newly refused 0, newly allowed 1, unread 0, other 0" "$out"
+check "the deferral hook is counted apart" "  deferrals: asked 4, same 3 (other words 0), newly refused 1, newly allowed 0, unread 0, other 0" "$out"
+check "the grep hook is counted apart" "  quiet inverted grep: asked 4, same 2 (other words 0), newly refused 0, newly allowed 0, unread 1, other 1" "$out"
+check "the doc hook is counted apart" "  doc issue references: asked 4, same 4 (other words 1), newly refused 0, newly allowed 0, unread 0, other 0" "$out"
+check "the advisory is counted apart, and one that did not run for a reason of its own in both copies is the same verdict" "  lessons advisory: asked 4, same 2 (other words 0), newly refused 1, newly allowed 0, unread 1, other 0" "$out"
+check_eq "the count changes nothing in the repository it is given" "$before" "$after"
+check_eq "the repository is left on the branch it was on" "secretbranch" "$(quiet_git -C "$REPO" branch --show-current)"
+
+TEMPLATE='repositories given: N (not a repository: N, could not be counted: N)
+checkouts holding a local git setting of #N or a replace ref: N
+checkouts whose main branch marks a file that starts as text binary by a committed rule: N
+checkouts whose main branch sends a file through a converter this Mac has set: N
+checkouts whose committed rules could not be read: N
+merged ranges asked: N (could not be checked out: N)
+pushes asked, one for each range and hook: N
+same verdict: N (of those, said in other words: N)
+newly refused: N
+newly allowed: N
+unread: N
+differing some other way: N
+  style: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N
+  deferrals: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N
+  quiet inverted grep: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N
+  doc issue references: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N
+  lessons advisory: asked N, same N (other words N), newly refused N, newly allowed N, unread N, other N'
+check_eq "the count prints its fixed lines and numbers, and nothing else" "$TEMPLATE" "$(sed 's/[0-9][0-9]*/N/g' <<< "$out")"
+for word in "$WORK" secretrepo secretbranch secretfile three; do
+  check_not "the count prints no name, path, branch or line from the repository ($word)" "$word" "$out"
+done
+borrowed="$(LC_ALL=C grep -c " $REPO/.git/objects\$" "$B/asked.log")"
+check_eq "every push is asked in a clone that borrows the repository's objects" "20" "$borrowed"
+check_eq "the clones are gone when the count ends" "" "$(find "$WORK/scratch" -maxdepth 1 -name 'clone-*')"
+
+printf '%s\n' "check-style-guide.sh two refuse" "check-style-guide.sh three refuse" "check-deferrals.sh two refuse" > "$B/rules"
+printf '%s\n' "check-style-guide.sh two refuse" "check-style-guide.sh three refuse" > "$M/rules"
+run_count "$WORK/results-b" "$REPO"
+check_eq "with no push newly allowed the count ends with exit 0" "0" "$rc"
+check "and says none was" "newly allowed: 0" "$out"
+check "a newly refused push does not fail the count" "newly refused: 1" "$out"
+
+: > "$B/asked.log"
+run_count "$WORK/results-c" --ranges 2 "$REPO"
+check "a count of fewer ranges asks the newest" "merged ranges asked: 2 " "$out"
+check_eq "and asks each hook once for each" "10" "$(wc -l < "$B/asked.log" | tr -d ' ')"
+check_eq "and they are the newest two" "2" "$(LC_ALL=C grep -cE '^check-style-guide.sh (four|three) ' "$B/asked.log")"
+run_count "$WORK/results-c" --ranges 4 "$REPO"
+check "a count taken up again covers every range" "merged ranges asked: 4 " "$out"
+check_eq "and asks only the ranges the first run did not finish" "20" "$(wc -l < "$B/asked.log" | tr -d ' ')"
+head -n 7 "$WORK/results-c"/*.tsv > "$WORK/cut.tsv"
+cp "$WORK/cut.tsv" "$(ls "$WORK/results-c"/*.tsv)"
+: > "$B/asked.log"
+run_count "$WORK/results-c" --ranges 4 "$REPO"
+check "a range a stopped run left half asked is asked again whole" "pushes asked, one for each range and hook: 20" "$out"
+check_eq "and only the ranges not finished are asked" "15" "$(wc -l < "$B/asked.log" | tr -d ' ')"
+
+SRC="$WORK/src"
+plain_repo "$SRC" one two three four
+quiet_git clone -q "$SRC" "$WORK/behind" 2>/dev/null
+quiet_git -C "$WORK/behind" reset -q --hard HEAD~2
+run_count "$WORK/results-d" "$WORK/behind"
+check "the ranges are those of the main branch as origin has it, not of a checkout behind it" "merged ranges asked: 4 " "$out"
+
+ROOT="$WORK/root-only"
+plain_repo "$ROOT"
+run_count "$WORK/results-e" "$ROOT"
+check_eq "a count that asked no push is refused as no count" "2" "$rc"
+check "and says so" "no push was asked" "$out"
+mkdir -p "$WORK/not-a-repo"
+run_count "$WORK/results-f" "$WORK/not-a-repo" "$REPO"
+check "a folder that is no repository is counted as one, and the rest are asked" "repositories given: 2 (not a repository: 1, could not be counted: 0)" "$out"
+check_eq "and does not fail the count" "0" "$rc"
+out="$(bash "$TOOL" --results "$WORK/results-g" --scratch "$WORK/scratch" 2>&1)"; rc=$?
+check_eq "no repository folder is refused" "2" "$rc"
+out="$(bash "$TOOL" --scratch "$WORK/scratch" "$REPO" 2>&1)"; rc=$?
+check_eq "no results folder is refused" "2" "$rc"
+out="$(bash "$TOOL" --results "$WORK/results-g" --scratch "$WORK/scratch" --ranges 0 "$REPO" 2>&1)"; rc=$?
+check_eq "no ranges is refused" "2" "$rc"
+rm -f "$B/check-deferrals.sh"
+run_count "$WORK/results-g" "$REPO"
+check_eq "a copy of the hooks with one missing is refused" "2" "$rc"
+cp "$B/stand-in" "$B/check-deferrals.sh"; chmod +x "$B/check-deferrals.sh"
+
+settings_line() { run_count "$WORK/results-s-$1" --ranges 1 "$2"; LC_ALL=C grep '^checkouts' <<< "$out"; }
+NONE="checkouts holding a local git setting of #3925 or a replace ref: 0"
+HELD="checkouts holding a local git setting of #3925 or a replace ref: 1"
+bent() { local repo="$WORK/bent-$1"; plain_repo "$repo" one; printf '%s' "$repo"; }
+repo="$(bent plain)"
+check "a checkout with none of the settings is counted as holding none" "$NONE" "$(settings_line plain "$repo")"
+repo="$(bent color)"; quiet_git -C "$repo" config color.ui always
+check "color.ui always is counted" "$HELD" "$(settings_line color "$repo")"
+repo="$(bent auto)"; quiet_git -C "$repo" config color.ui auto
+check "color.ui auto is not" "$NONE" "$(settings_line auto "$repo")"
+repo="$(bent external)"; quiet_git -C "$repo" config diff.external /usr/bin/true
+check "diff.external is counted" "$HELD" "$(settings_line external "$repo")"
+repo="$(bent textconv)"; quiet_git -C "$repo" config diff.words.textconv cat
+check "a textconv driver is counted" "$HELD" "$(settings_line textconv "$repo")"
+repo="$(bent big)"; quiet_git -C "$repo" config core.bigFileThreshold 1
+check "core.bigFileThreshold is counted" "$HELD" "$(settings_line big "$repo")"
+repo="$(bent nodiff)"; printf '%s\n' '*.txt -diff' > "$repo/.git/info/attributes"
+check "-diff in .git/info/attributes is counted" "$HELD" "$(settings_line nodiff "$repo")"
+repo="$(bent replace)"
+quiet_git -C "$repo" replace "$(quiet_git -C "$repo" rev-parse HEAD:app/secretfile.txt)" "$(quiet_git -C "$repo" rev-parse HEAD~1:app/secretfile.txt)"
+check "a replace ref is counted" "$HELD" "$(settings_line replace "$repo")"
+repo="$(bent env)"
+check "GIT_EXTERNAL_DIFF in the environment is counted" "$HELD" "$(GIT_EXTERNAL_DIFF=/usr/bin/true settings_line env "$repo")"
+
+MARKED="checkouts whose main branch marks a file that starts as text binary by a committed rule: 1"
+UNMARKED="checkouts whose main branch marks a file that starts as text binary by a committed rule: 0"
+CONVERTED="checkouts whose main branch sends a file through a converter this Mac has set: 1"
+UNCONVERTED="checkouts whose main branch sends a file through a converter this Mac has set: 0"
+repo="$WORK/rule-text"; plain_repo "$repo"; printf '%s\n' 'app/secretfile.txt binary' > "$repo/.gitattributes"; commit_in "$repo" one
+said="$(settings_line rule-text "$repo")"
+check "a committed rule that marks a text file binary is counted" "$MARKED" "$said"
+check "and is not counted as a converter" "$UNCONVERTED" "$said"
+repo="$WORK/rule-image"; plain_repo "$repo"; printf 'a\0b\n' > "$repo/app/picture.png"; printf '%s\n' '*.png binary' > "$repo/.gitattributes"; commit_in "$repo" one
+check "a committed rule on a file that holds a null byte hides no text, and is not counted" "$UNMARKED" "$(settings_line rule-image "$repo")"
+repo="$WORK/rule-converter"; plain_repo "$repo"; printf '%s\n' '*.txt diff=words' > "$repo/.gitattributes"; commit_in "$repo" one
+check "a committed converter this Mac has no program for is not counted" "$UNCONVERTED" "$(settings_line rule-converter-unset "$repo")"
+quiet_git -C "$repo" config diff.words.textconv cat
+check "a committed converter this Mac has a program for is counted" "$CONVERTED" "$(settings_line rule-converter "$repo")"
+
+EM="$(printf '\342\200\224')"
+REAL="$WORK/real"
+plain_repo "$REAL" clean
+printf 'const label = "please wait %s loading";\n' "$EM" > "$REAL/app/copy.ts"
+commit_in "$REAL" dash
+printf 'const hidden = "please wait %s loading";\n' "$EM" > "$REAL/app/hidden.ts"
+printf '%s\n' 'app/hidden.ts binary' > "$REAL/.gitattributes"
+commit_in "$REAL" hidden
+out="$(LESSONS_FILE="$WORK/no-lessons.md" bash "$TOOL" --results "$WORK/results-real" --scratch "$WORK/scratch" --main-hooks "$HOOKS" --branch-hooks "$HOOKS" "$REAL" 2>&1)"; rc=$?
+check_eq "the real hooks asked against themselves end the count with exit 0" "0" "$rc"
+check "and agree on every push" "same verdict: 15 (of those, said in other words: 0)" "$out"
+style_refusals="$(LC_ALL=C grep -c '^[0-9a-f]* 0 refuse [0-9]* refuse [0-9]*$' "$WORK/results-real"/*.tsv)"
+check_eq "the real style hook judges each replayed push: it refuses the one with a dash and the one whose dash a committed rule marks binary, and allows the clean one" "2" "$style_refusals"
+check_eq "and the replay reads no push as unread" "0" "$(LC_ALL=C grep -c ' unread ' "$WORK/results-real"/*.tsv)"
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[[ "$fail" -eq 0 ]]

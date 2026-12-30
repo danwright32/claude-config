@@ -7,8 +7,8 @@
 # the PATH to see each one refuse, or say it could not read, instead.
 #
 #   failing_git_listing <dir> [committed|staged|diff|untracked] [<case pattern>]
-#       writes <dir>/git. committed (the default) fails `git diff --name-only --diff-filter=ACMR
-#       <from> HEAD`, the listing of the committed range (pc_files_since); staged fails `git diff
+#       writes <dir>/git. committed (the default) fails
+#       the listing of the committed range (pc_files_since); staged fails `git diff
 #       --cached --name-only --diff-filter=ACMR`, the listing of the index a pending commit takes.
 #       diff fails the diffs pc_diff reads, every `git diff ... -- <pathspecs>` that is not a
 #       --name-only listing, or with a pattern only those whose arguments, joined by spaces with a

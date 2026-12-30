@@ -3332,8 +3332,8 @@ last pushed.
 
 A push gate that runs git in the checkout gets answers the checkout's config, attributes, environment,
 replace refs and short names can change. `hooks/lib/push-git.sh` is the reader that takes only the
-objects from the checkout, and the commits it is told. No gate calls it yet; the gates move onto it in
-later changes. `pg_open <folder>` sets `PG_DIR` to an empty git folder that borrows the repository's
+objects from the checkout, and the commits it is told. Five gates and `lib/push-changes.sh` read commits
+through it (#3925, below); the rest move onto it in later changes. `pg_open <folder>` sets `PG_DIR` to an empty git folder that borrows the repository's
 objects, `pg_diff`, `pg_names`, `pg_merge`, `pg_attributes`, `pg_commit` and `pg_ask` ask in it, and
 `pg_close "$PG_DIR"` removes it. The shell that opens a reading must live until it closes it. Commits
 are given as full ids, and `pg_commit` turns `HEAD` or a full `refs/...` name into one. Exit 1 is git's
@@ -3341,6 +3341,74 @@ own no (the merge conflicts, the reference is not there, the commit is no ancest
 (`PG_UNREAD`) means it could not be read, never that nothing changed, so a caller checks the exit code
 before the text: a comparison that failed partway has already printed some of it. The folder of a
 reader that was killed is removed by the next reading.
+
+### The push gates that read commits through the reader (#3925)
+
+`check-style-guide.sh`, `check-deferrals.sh`, `check-grep-quiet-invert.sh`,
+`check-doc-issue-refs.sh` and `lessons-advisory.sh` read what a push's commits hold (the patch, the
+list of names, a file as the commit at HEAD has it) through `lib/push-git.sh`. So do
+`pc_files_since`, `pc_diff_since` and the committed half of `pc_diff` in `lib/push-changes.sh`,
+which the test gate, the simplify gate and the scanners gate call. Each used to ask git in the
+checkout. There `color.ui always`, `diff.external`, a textconv program or `-diff` in
+`.git/info/attributes`, `core.bigFileThreshold`, `GIT_EXTERNAL_DIFF` in the environment, or a
+replace ref on a file's contents took a branch's own added line out of what the gate read, and the
+push went through unjudged (#3925, and the contents half of #3942).
+
+A gate opens one reading a run, in its own shell and only when there are commits to read, keeps the
+folder in a variable of its own, and closes it in its `EXIT` trap, so every way out closes it, a
+refusal included. Where a range starts still comes from `ps_merge_base`, `ps_pending_base` and
+`ps_merged_apart` in the checkout (later changes move those); the commit they answer goes to the
+reader as a full id. A reading that fails is never taken for no change. The four gates that refuse
+a push refuse it, naming what could not be read and the override that gate already has, and the
+advisory says `LESSONS ADVISORY DID NOT RUN`. Before this change those four gates threw away a
+failed `git diff` or `git show` and let the push through as one with nothing in it.
+
+What an ordinary push can newly meet:
+
+- A file the repository's own committed `.gitattributes` marks `binary`, or sends through a
+  converter, is compared as it stands, because the reader reads no attributes. A line in
+  it that breaks a rule is now refused. A file that holds a null byte is still binary to these five
+  gates: none of them asks for `--text`.
+- A clone that lacks an object the commits name (a partial clone) cannot be read, and is refused.
+
+`lib/push-changes.sh` has `pc_reading_open [folder]`, which opens a reading a gate holds for its run
+(`PC_READING`, `PC_HEAD`), and `pc_reading_close`. `require-tests-before-push.sh` holds one. With
+none held, `pc_files_since` and `pc_diff_since` open and close their own for each call, which is
+what `simplify-before-push.sh` and `scanners-before-push.sh` do today. Both functions return 3 when
+the commits could not be read. A name with a letter outside ASCII is still written as it is.
+
+Not moved: the reads of a commit the command has not made yet (`git diff --cached`,
+`git diff HEAD -- <file>`, a new file against nothing). They need the working tree, which the
+reader cannot answer (#6068).
+
+`test-push-gate-git-reads.sh` fails when one of the five gate files, one of those three functions,
+or the test gate's read of a branch's earlier tests reads commits with git in the checkout: a
+`show`, `log`, `ls-tree`, `cat-file`, `rev-list`, `diff-tree`, `blame` or `grep`, a `diff` that
+names any commit but a lone `HEAD`, or git run from a list of words. It also fails on a gate file
+that never opens and closes a reading. It judges those files and functions, not the libraries they
+load, and it reads a command from words it can see, so a subcommand held in a variable is not seen.
+
+`lib/bent-git-fixture.sh` builds a repository with one commit not yet pushed and bends it one way
+at a time: the six settings of #3925, a replace ref on the file's contents, and the two committed
+rules. The suite of each of the five gates, and `test-push-changes-reader.sh` for
+`lib/push-changes.sh`, runs the same rows from it. For each bending: plain git in the fixture
+really loses the line (so the row is about something), the gate still catches it, and a clean
+change still passes. Then: a reading that fails refuses, on a bad line and on a clean one, and one
+reading is open while the commits are read and none is left after each way out.
+`test-push-changes-reader.sh` also holds that an ordinary push (a changed file, a renamed one, a
+name outside ASCII, a file with a null byte) comes back from `pc_files_since` and `pc_diff` byte
+for byte as plain git gives it.
+
+`tools/push-gate-reader-count.sh` counts what the move changes for real pushes. It takes
+repository folders and changes nothing in them. For each of the newest 200 commits on the first
+parent line of a repository's main branch (as origin has it) it sets a throwaway clone that borrows the
+repository's objects to that commit, with the commit before it as what origin holds, and asks two
+copies of the five hooks the same `git push`: main's and this checkout's. It prints totals only
+(pushes asked, same verdict, newly refused, newly allowed, unread, each hook apart), never a name,
+a path, a branch or a line of code, and how many of the given checkouts hold one of the settings
+above or a committed rule that hides text. It ends with exit 1 when any push main's copy refuses
+is allowed by the other. `--results` is kept so a stopped count goes on where it was; `--scratch`
+is thrown away. Suite: `tools/test-push-gate-reader-count.sh`.
 
 ### The lessons advisory on every push
 
@@ -11029,7 +11097,11 @@ path it cannot read from the code, or any git command but those reads (`git cat-
 `git rev-parse` are not judged). The simplify gate's one read in Python, `git show HEAD:<file>`
 for its whole file check (#1722), is handed the pinned settings in `SIMPLIFY_GIT_PINNED`; no
 setting was found to change what that read prints, so this keeps it in the scan's form and was
-not measured as changing a verdict.
+not measured as changing a verdict. The list of files and the patch of the commits a push carries
+no longer run in the checkout at all: `pc_files_since` and `pc_diff_since` ask the reader in
+`lib/push-git.sh`, and the same suite holds them and five more gates to it (#3925, under "The push
+gates that read commits through the reader"). The pinned form is what the reads of a commit not
+yet made still use.
 
 Without the pins the repository under review decided what the gate saw (L1045). Its settings for
 prefixes, color and blank lines changed the shape of the diff, so the search for comment only
