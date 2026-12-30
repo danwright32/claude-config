@@ -292,8 +292,8 @@ no second version, nothing at all), deletes no file, adds no recurring cost and 
 control, and the job is not a visual design, the guard records it as chosen by that answer and
 shows him a line, which names anything both versions take away. An alert or automated message, and
 any other job that says where it sends one, is settled only where its `sentTo` is our own Slack
-(Dan, 2026-12-27, #5884), since he sees a Slack message's wording in a design round before it
-merges. The tool's answer then says which version to build and hands you no picker: claim it, build
+(Dan, 2026-12-27, #5884), since the wording of a message code posts only to our own Slack is the
+session's to choose and can be changed again at any time (Dan, 2026-12-29, claude-config#5957). The tool's answer then says which version to build and hands you no picker: claim it, build
 it, and list it under "Decided for you" in the reply with the version not taken. Where he wants the
 other one, send the whole offer again with `replaces` set to that offer's id: he is then asked, and
 his answer is the one built, even after a claim. State those facts as they are: a cost or a control

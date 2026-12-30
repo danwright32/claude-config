@@ -9,6 +9,7 @@ const ran = (exitCode: number, stdout = ''): Ran => ({ exitCode, stdout, stderr:
 
 type World = {
   tip?: string | null
+  tipExit?: number
   remote?: unknown
   pulls?: unknown
   inside?: Record<string, number>
@@ -22,7 +23,7 @@ type World = {
 const reader = (w: World) =>
   branchMergedBy({
     run: async argv => {
-      if (argv.includes('rev-parse')) return w.tip === null ? ran(1) : ran(0, `${w.tip ?? TIP}\n`)
+      if (argv.includes('rev-parse')) return w.tip === null ? ran(w.tipExit ?? 1) : ran(0, `${w.tip ?? TIP}\n`)
       if (argv.includes('get-url')) {
         const url = w.urls?.[argv[argv.length - 1] as string]
         return url === undefined ? ran(2) : ran(0, `${url}\n`)
@@ -123,6 +124,17 @@ describe('whether the work on a branch is merged', () => {
     expect(await reader({ pulls: [pull(TIP, true, 'another')] })(local, 'x')).toBe(false)
     expect(await reader({ pulls: [pull(TIP, true, 'another'), pull(TIP, true)] })(local, 'x')).toBe(true)
     expect(await reader({ pulls: [{ head: { sha: TIP }, merged_at: '2026-12-01T00:00:00Z' }] })(local, 'x')).toBe(null)
+  })
+
+  test('a branch a forced rename would replace loses nothing where git says no such branch exists, and only then (#5852)', async () => {
+    const replaced = { dir: '/w', remote: false, replaces: true as const }
+    expect(await reader({ tip: null })(replaced, 'fresh')).toBe(true)
+    expect(await reader({ tip: null })(local, 'fresh')).toBe(null)
+    expect(await reader({ tip: null, tipExit: 128 })(replaced, 'fresh')).toBe(null)
+    expect(await reader({ tip: null, tipExit: 0 })(replaced, 'fresh')).toBe(null)
+    expect(await reader({ pulls: [] })(replaced, 'x')).toBe(false)
+    expect(await reader({ pulls: [pull(TIP, true)] })(replaced, 'x')).toBe(true)
+    expect(await reader({ tip: null })({ dir: '/w', remote: true, replaces: true as const }, 'fresh')).not.toBe(true)
   })
 
   test('what cannot be read is told apart from work that is not merged', async () => {

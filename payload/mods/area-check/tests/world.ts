@@ -110,7 +110,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   const logs: string[] = []
   const appended: Record<string, string> = {}
   const passed: string[] = []
-  const timeouts: number[] = []
+  const limits: [string, number][] = []
   const cards: Record<string, unknown>[] = []
   const asked: { question: string; options: { label: string }[] }[] = []
   const notes: Record<string, unknown>[] = []
@@ -135,6 +135,10 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     pathsFails?: boolean
     refuse?: boolean
     slowLogOnce?: boolean
+    logMs?: number
+    logsRunning: number
+    logsPeak: number
+    logLimits: (number | undefined)[]
     // mod-kit's shell reader failing (#2142), and the default branch's 90 days in place of NUMSTAT.
     writesThrows?: boolean
     // mod-kit's shell reader answering from a table of recorded answers, by command, in place of
@@ -207,6 +211,9 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     issues: init.issues ?? ISSUES,
     gh: () => ({ exitCode: 0, stdout: JSON.stringify(ctl.issues), stderr: '' }),
     sha: SHA,
+    logsRunning: 0,
+    logsPeak: 0,
+    logLimits: [],
     goal: init.goal ?? null,
   }
   const clock = mock.clock(on, { now: T0 })
@@ -356,7 +363,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     }
     if (argv[0] === '__sessions') return answer(ok(JSON.stringify({ open: [{ sessionId: 's1', transcriptPath: '/t/s1.jsonl' }], closed: [], unreadable: [], selfId: 's1' })))
     ran.push(line)
-    if (typeof timeoutMs === 'number') timeouts.push(timeoutMs)
+    if (typeof timeoutMs === 'number') limits.push([line, timeoutMs])
     // The read of one branch's decisions (#2143): the decision files, any .rotating file, then the
     // log, filtered as READ_SCRIPT's awk filters them (the repo suite proves the real script).
     if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT && argv[4] === dir) {
@@ -413,17 +420,26 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
         const base = ctl.bases[argv[4] as string]
         return answer(base ? ok(`${base}\n`) : { exitCode: 128, stdout: '', stderr: `fatal: Not a valid object name ${argv[4]}` })
       }
-      if (sub === 'log origin/main --since=90.days --numstat -M --format=%x1e%s') {
-        if (ctl.slowLogOnce) {
-          ctl.slowLogOnce = false
-          // Killed at the timeout it was given, as $.process.run is (lessons review of adb5a9e):
-          // the shared ranking then fails by a rejection, not by running out of time.
-          const wait = DEADLINE_MS + 500
-          if (timeoutMs !== undefined && timeoutMs < wait) {
+      if (sub === 'log origin/main --since=90.days --numstat -M --format=%x1e%s' && ctl.logMs !== undefined) {
+        const answered = ctl.numstat ?? NUMSTAT
+        ctl.logLimits.push(timeoutMs)
+        ctl.logsRunning += 1
+        ctl.logsPeak = Math.max(ctl.logsPeak, ctl.logsRunning)
+        try {
+          if (timeoutMs !== undefined && timeoutMs < ctl.logMs) {
             await clock.sleep(timeoutMs)
             return { deny: `git log was still running after ${timeoutMs} ms` } as never
           }
-          await clock.sleep(wait)
+          await clock.sleep(ctl.logMs)
+          return answer(ok(answered))
+        } finally {
+          ctl.logsRunning -= 1
+        }
+      }
+      if (sub === 'log origin/main --since=90.days --numstat -M --format=%x1e%s') {
+        if (ctl.slowLogOnce) {
+          ctl.slowLogOnce = false
+          await clock.sleep(DEADLINE_MS + 500)
         }
         return answer(ok(ctl.numstat ?? NUMSTAT))
       }
@@ -454,7 +470,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   const judged = () => records().filter(r => r.kind === 'judged')
   // Every file the mod appended to, by its path (#2906).
   const written = () => Object.keys(appended).filter(f => appended[f])
-  return { clock, ctl, ran, logs, passed, timeouts, store, files, records, judged, written, cards, asked, notes, holds, tools, toolDescriptions }
+  return { clock, ctl, ran, logs, passed, limits, store, files, records, judged, written, cards, asked, notes, holds, tools, toolDescriptions }
 }
 
 export type T$ = { tool: { call: (e: never) => Promise<unknown> }; session: { start: (e: never) => Promise<unknown> }; prompt: { submit: (e: never) => Promise<unknown> } }
