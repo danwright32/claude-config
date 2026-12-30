@@ -203,8 +203,8 @@ measured was 30,934 bytes. It neither measures nor counts an awk, jq, sed or `de
 handed over from a Python, JavaScript or TypeScript source, nor anything in a Markdown, JSON or
 Swift file. After a program a variable names it reads `-e`, `-c` and a run of option letters that
 ends in c (`"$SH" -euc`), and no run that ends in e (`"$PERL" -ne '...'`), which reads the same as
-the `-ne` of a test. The remedy is to hand the program over in a file, on standard input or on a descriptor.
-There is no list of files let off.
+the `-ne` of a test. The remedy is to hand the program over in a file, on standard input or on a
+descriptor. There is no list of files let off.
 
 A suite runs at the opening check only when a line of it begins with `OPENING_CHECK_ONLY=` and
 its reason. The gate finds that line in every suite's whole text (it cannot be a comment, and a
@@ -5417,8 +5417,8 @@ words. The merge library asks for `ps_handed_push` on the line that loads the sh
 a copy of that file cut above the handed reading stops the merge library loading and every
 merge gate refuses, where it would otherwise ask a question that is not there and refuse no
 handed push. The handed reading sits above `ps_base_ref`, which stays the last function the
-shared reader defines. `ps_is_git_push`, which the push hooks ask, answers as it did until the third phase
-(claude-config#5765). For this phase the reading as it stood in the merge library is kept in
+shared reader defines. `ps_is_git_push`, which the push hooks ask, answers as it did until the third
+phase (claude-config#5765). For this phase the reading as it stood in the merge library is kept in
 `merge-handed-fixtures/reading-before.sh`, which no hook loads, and
 `test-merge-handed-beside.sh` asks both side by side over every case of
 `merge-handed-fixtures/cases.txt` (597 commands, each asked in a script file and the 519 that
