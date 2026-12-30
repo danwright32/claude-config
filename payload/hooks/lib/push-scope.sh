@@ -2453,7 +2453,7 @@ def add_named(text):
     return False
 EVERYTHING = {"-A", "--all", "--no-ignore-removal", ".", "./", ":/", "*"}
 TRACKED_ONLY = {"-u", "--update"}
-REDIRECT = re.compile(r"\d*(>>?|<<?)&?")
+REDIRECT = re.compile(r"\d*(&>>?\|?|>>?&?\|?|<<?&?)")
 # A segment of plain words only: nothing in it can start a second command or stand for other text.
 PLAIN = re.compile(r"[A-Za-z0-9_./=+,:@%~ \t-]*\Z")
 # A quoted run of those same characters, which the shell reads as the words themselves. A quote
