@@ -903,8 +903,9 @@ def unanswered_readers(mod):
 # skips one that throws, and a tool.call or tool.check hook with no catch then lets the call run
 # unjudged. So each such registration ends in one of the catches mod-kit's hooks/hold.ts builds,
 # spelled as that file's header shows, and this reads the registrations to hold them to it.
-GUARD_CATCH = {"tool.call": ("cutCall", "cutOwn"), "tool.check": ("cutCheck",)}
-# A site whose answer also decides whether a call runs, with no shared catch written for it yet.
+GUARD_CATCH = {"tool.call": ("cutCall", "cutOwn"), "tool.check": ("cutCheck",), "tool.run": ("a catch hooks/hold.ts does not have for that event yet",)}
+# A site whose answer also decides whether a call runs, with no shared catch that refuses there
+# written for it yet. A tool.run hook that only watches needs none and ends in watchesOnly (#6015).
 GUARD_UNBUILT = ("tool.run", "tool.judge")
 CATCH_OPEN = re.compile(r"\s*\.\s*catch\s*\(")
 CATCH_KIT = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*(cutCall|cutCheck|cutOwn)\s*\(")
@@ -1003,6 +1004,13 @@ def _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold):
     return (kind if refuses else "watch"), None
 
 
+def _watches_the_run(code, m, event):
+    """Whether a registration is a tool.run hook that ends in watchesOnly."""
+    end = closing(code, m.end() - 1)
+    caught = CATCH_OPEN.match(code, end) if event == "tool.run" and end is not None else None
+    return bool(caught and CATCH_WATCH.match(code, caught.end()))
+
+
 def guard_catches(mod, kit_hold=None):
     """Each tool hook of a mod that does not end in a shared catch: ([rel:line<TAB>why], how many
     tool hooks were read, by the catch each ends in). A hook this cannot read is one of the first,
@@ -1033,7 +1041,7 @@ def guard_catches(mod, kit_hold=None):
                 read["none of them"] += 1
                 found.append(f"{at}\tits event is not a plain string, so whether it is a tool hook cannot be read")
                 continue
-            if event in GUARD_UNBUILT:
+            if event in GUARD_UNBUILT and not _watches_the_run(code, m, event):
                 read["none of them"] += 1
                 found.append(f"{at}\ta {event} hook decides whether a call runs, and hooks/hold.ts has no catch for that event yet: add one there, with its test, before registering this")
                 continue

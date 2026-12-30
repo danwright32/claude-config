@@ -51,7 +51,8 @@
 #   - one declared watchesOnly whose own lines answer a refusal (a deny, a decision) or answer the
 #     call themselves (a result): such a hook is a guard or an own tool hook, and says so;
 #   - a tool.run or tool.judge hook, which also decides whether a call runs and has no shared catch
-#     written for it yet;
+#     that refuses there written for it yet. A tool.run hook that only watches ends in watchesOnly
+#     and passes, held to the same reading of its own lines as any other watcher (#6015);
 #   - a registration whose event is not a plain string, or that cannot be read to its end: what
 #     cannot be read is never passed over.
 #
