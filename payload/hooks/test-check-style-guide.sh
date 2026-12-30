@@ -962,6 +962,29 @@ git -C "$W" -c user.email=t@t.t -c user.name=t -c commit.gpgsign=false commit -q
 run_style_hook "$E2E" "cd $W && git push -u origin feat"
 want_style_code 2 "#3015 and a first push still reads the branch's own line"
 
+. "$DIR/lib/bent-git-fixture.sh"
+bent_tally() { if [ "$2" = ok ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: $1 ($2)"; fi; }
+bent_run() {
+  run_style_hook "$E2E" "cd $1 && git push"
+  BGF_RC="$STYLE_CODE"; BGF_SAID="$STYLE_MSG"
+}
+bent_caught() {
+  bent_run "$1"
+  case "$BGF_RC" in
+    0) return 1 ;;
+    2) case "$BGF_SAID" in *"app/copy.ts"*) return 0 ;; esac ;;
+  esac
+  return 3
+}
+BENT_PUSHED='const label = "Loading";
+'
+BENT_CLEAN='const label = "Loading, please wait";
+'
+bgf_rows "$WORKDIR/bent" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BAD
+" "please wait" bent_caught bent_tally
+bgf_reading_rows "$WORKDIR/bent-reading" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BAD
+" bent_run bent_tally 2 diff "PUSH BLOCKED" "could not read" "SKIP_STYLE_CHECK=1"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

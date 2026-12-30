@@ -783,6 +783,34 @@ run_hook "$BIN" "$R" "git push"
 want_code 2 "the same claim made outside the quote, in the same file, is still refused"
 want_says "docs/design.md:3" "and the refusal names the live claim's line"
 
+. "$DIR/lib/bent-git-fixture.sh"
+BENT_BIN="$(mk_bin)"; set_state "$BENT_BIN" 1041 CLOSED "Add privacy policy links to the booker"
+bent_tally() { if [ "$2" = ok ]; then ok; else bad "$1 ($2)"; fi; }
+bent_run() {
+  git -C "$1" remote set-url origin "$GH_URL" >/dev/null 2>&1
+  run_hook "$BENT_BIN" "$1" "git push"
+  BGF_RC="$CODE"; BGF_SAID="$MSG"
+}
+bent_caught() {
+  bent_run "$1"
+  case "$BGF_RC" in
+    0) return 1 ;;
+    2) case "$BGF_SAID" in *"docs/pii.md:2"*) return 0 ;; esac ;;
+  esac
+  return 3
+}
+BENT_PUSHED='Baseline doc.
+'
+bgf_rows "$WORKDIR/bent" docs/pii.md "$BENT_PUSHED" "$PAST_DOC
+" "$PENDING_DOC
+" "privacy link" bent_caught bent_tally
+bgf_reading_rows "$WORKDIR/bent-names" docs/pii.md "$BENT_PUSHED" "$PAST_DOC
+" "$PENDING_DOC
+" bent_run bent_tally 2 diff "PUSH BLOCKED" "could not read" "SKIP_DOC_REFS_CHECK=1"
+bgf_reading_rows "$WORKDIR/bent-contents" docs/pii.md "$BENT_PUSHED" "$PAST_DOC
+" "$PENDING_DOC
+" bent_run bent_tally 2 cat-file "PUSH BLOCKED" "could not read" "SKIP_DOC_REFS_CHECK=1"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

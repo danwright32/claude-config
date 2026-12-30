@@ -1203,6 +1203,34 @@ out=$(run_hook "git push" "$R" PATH="$WORK/topless-git:$PATH")
 assert_contains "#4050 a top git cannot name is said, never passed over in silence" 'could not find the top of the repository' "$out"
 assert_absent "#4050 and no advice is given on a push that was not read" 'L11' "$out"
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/bent-git-fixture.sh"
+bent_tally() { if [ "$2" = ok ]; then PASS=$((PASS+1)); echo "PASS: $1"; else FAIL=$((FAIL+1)); echo "FAIL: $1 ($2)"; fi; }
+bent_run() {
+  BGF_RC=0
+  BGF_SAID="$(run_hook "git push" "$1" ${BGF_HELD:+TMPDIR="$BGF_HELD"})" || BGF_RC=$?
+}
+bent_caught() {
+  bent_run "$1"
+  [ "$BGF_RC" -eq 0 ] || return 3
+  case "$BGF_SAID" in
+    *L11*) return 0 ;;
+    *[![:space:]]*) return 3 ;;
+  esac
+  return 1
+}
+BENT_PUSHED='export const a = 1;
+'
+BENT_CLEAN='export const a = 2;
+'
+BENT_BAD='try {
+  await send()
+} catch (e) {
+  return []
+}
+'
+bgf_rows "$WORK/bent" src/send.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" "return []" bent_caught bent_tally
+bgf_reading_rows "$WORK/bent-reading" src/send.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" bent_run bent_tally 0 diff "LESSONS ADVISORY DID NOT RUN" "could not read"
+
 echo "passed: $PASS, failed: $FAIL"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

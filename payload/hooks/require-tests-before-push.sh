@@ -232,6 +232,8 @@ PC_PUSH=1
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+pc_reading_open . 2>/dev/null
+trap pc_reading_close EXIT
 
 # ---------------------------------------------------------------------------
 # 3. The files the push carries: the committed range plus, when the command commits before it
@@ -669,7 +671,7 @@ NAMES_EOF
   # Read here, before the zero test floor, so an earlier test whose diff cannot be shown (git
   # failing, or every one of them generated content the judge is never shown) counts for nothing
   # rather than sending the judge a push with no test in front of it.
-  if ! EARLIER_DIFF="$(ps_git_read diff ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} "$BRANCH_BASE" HEAD -- "${EARLIER_TESTS[@]}" "${PC_EXCLUDES[@]}" 2>/dev/null)" \
+  if ! EARLIER_DIFF="$(pc_diff_since "$BRANCH_BASE" "${EARLIER_TESTS[@]}")" \
      || [ -z "$EARLIER_DIFF" ]; then
     EARLIER_TESTS=(); earlier_list=""; EARLIER_DIFF=""; BRANCH_BASE=""
     BRANCH_NOTE="git could not show the diff of the tests this branch changed since it left $BRANCH_DEF"

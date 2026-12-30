@@ -187,7 +187,31 @@ else
 fi
 # A repo with a single commit has no HEAD~1 either; judge against the empty tree so the
 # push's whole content is read rather than nothing.
-[ -n "$mb" ] || mb="$(git hash-object -t tree /dev/null 2>/dev/null)"
+mb_is_commit=1
+[ -n "$mb" ] || { mb_is_commit=0; mb="$(git hash-object -t tree /dev/null 2>/dev/null)"; }
+
+reading_refusal() {
+  echo "PUSH BLOCKED: check-doc-issue-refs.sh could not read $1, so the docs the commits of this push carry were not checked for a claim that an issue is still pending, and a push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again." >&2
+  echo "OVERRIDE, this one push: SKIP_DOC_REFS_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
+{ . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
+  || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
+pg_open "$top" || reading_refusal "the repository at $top"
+reading="$PG_DIR"
+WORK=""
+leave() {
+  pg_close "$reading"
+  case "${WORK%/}" in ''|/|"${HOME%/}") ;; *) rm -rf "$WORK" ;; esac
+}
+trap leave EXIT
+head_id="$(pg_commit "$reading" HEAD)"
+case "$?" in
+  0) ;;
+  1) head_id="" ;;
+  *) reading_refusal "which commit HEAD names in $top" ;;
+esac
 
 # What a merge of the default branch brought in is set apart (claude-config#2185), by the one
 # helper the test and simplify gates use (lib/push-changes.sh, #2028). A branch pushed once that
@@ -205,14 +229,22 @@ if . "$HOOK_DIR/lib/push-changes.sh" 2>/dev/null && declare -F pc__set_apart_mer
   pc__set_apart_merged
   from="${PC_FROM:-$mb}"
   merge_unsplit="$PC_MERGE_UNSPLIT"
-elif [ -n "$(git rev-list --merges -n 1 "$mb..HEAD" 2>/dev/null)" ]; then
-  merge_unsplit="lib/push-changes.sh, which sets apart what a merge of main brought in, is missing beside this hook"
+elif [ "$mb_is_commit" -eq 1 ] && [ -n "$head_id" ]; then
+  merges="$(pg_ask "$reading" rev-list --merges -n 1 "$mb..$head_id")" \
+    || reading_refusal "whether the commits from $mb to HEAD hold a merge"
+  [ -z "$merges" ] || merge_unsplit="lib/push-changes.sh, which sets apart what a merge of main brought in, is missing beside this hook"
 fi
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/claude-doc-refs.XXXXXXXX")" || exit 0
+case "${WORK%/}" in ''|/|"${HOME%/}") exit 0 ;; esac
 
 # Two sources, each read where its content lives: committed paths from HEAD, and, when
 # this command commits before it pushes, the working tree paths that commit would take.
-committed_paths=""
-[ -n "$from" ] && committed_paths="$(git diff --name-only --diff-filter=AMR "$from" HEAD 2>/dev/null)"
+: > "$WORK/committed-names"
+if [ -n "$from" ] && [ -n "$head_id" ]; then
+  pg_names "$reading" "$from" "$head_id" --diff-filter=AMR > "$WORK/committed-names" \
+    || reading_refusal "which files the commits from $from to HEAD change"
+fi
 # The pending side is the index plus what the shared reader says the commit takes beyond it
 # (claude-config#457). Any add made this read every untracked file, so another session's untracked
 # doc was judged as this commit's.
@@ -235,35 +267,36 @@ if [ "$commit_in_chain" -eq 1 ]; then
 $(printf '%s\n' "$pending_list" | tail -n +2)"
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/claude-doc-refs.XXXXXXXX")" || exit 0
-case "${WORK%/}" in ''|/|"${HOME%/}") exit 0 ;; esac
-trap 'rm -rf "$WORK"' EXIT
-
 : > "$WORK/candidates"
 doc_count=0
-scan_one() {  # $1 = path, $2 = committed | pending
-  if [ "$2" = committed ]; then
-    git show "HEAD:$1" 2>/dev/null | python3 "$SCANNER" --stdin "$1" 2>/dev/null
-  else
-    [ -f "$1" ] && python3 "$SCANNER" --stdin "$1" < "$1" 2>/dev/null
+committed_doc() {
+  if pg_ask "$reading" cat-file blob "$head_id:$1" > "$WORK/doc" 2> "$WORK/doc.said"; then
+    python3 "$SCANNER" --stdin "$1" < "$WORK/doc" 2>/dev/null
+    return 0
   fi
+  case "$(pg_ask "$reading" ls-tree "$head_id" -- "$1" 2>/dev/null)" in "160000 commit "*) return 0 ;; esac
+  cat "$WORK/doc.said" >&2
+  return 3
 }
 seen_paths=""
-# The source word and the path are split on the single space between them; the path keeps
-# any spaces of its own because it is the last field.
-loop_input="$(
-  printf '%s\n' "$committed_paths" | sed '/^$/d; s/^/committed /'
-  printf '%s\n' "$pending_paths" | sed '/^$/d; s/^/pending /'
-)" || true
-while IFS=' ' read -r src p; do
-  [ -n "$p" ] || continue
-  is_doc_path "$p" || continue
-  case "$seen_paths" in *"|$p|"*) continue ;; esac
-  seen_paths="${seen_paths}|$p|"
+one_doc() {
+  is_doc_path "$1" || return 0
+  case "$seen_paths" in *"|$1|"*) return 0 ;; esac
+  seen_paths="${seen_paths}|$1|"
   doc_count=$((doc_count + 1))
-  scan_one "$p" "$src" >> "$WORK/candidates"
+  if [ "$2" = committed ]; then
+    committed_doc "$1" >> "$WORK/candidates" || reading_refusal "$1 as the commit at HEAD holds it"
+  elif [ -f "$1" ]; then
+    python3 "$SCANNER" --stdin "$1" < "$1" 2>/dev/null >> "$WORK/candidates"
+  fi
+}
+while IFS= read -r -d '' p; do
+  one_doc "$p" committed
+done < "$WORK/committed-names"
+while IFS= read -r p; do
+  [ -z "$p" ] || one_doc "$p" pending
 done <<LOOP_INPUT
-$loop_input
+$pending_paths
 LOOP_INPUT
 
 # Nothing this push carries is a doc: say nothing, cost nothing.

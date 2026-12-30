@@ -177,8 +177,22 @@ if [ -n "$mb" ]; then
     "whole "*) merge_unsplit="${apart#whole }" ;;
   esac
 fi
+reading_refusal() {
+  echo "PUSH BLOCKED: check-style-guide.sh could not read $1, so the commits this push carries were not judged for an em dash, en dash or emoji, and a push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again, or, for this one command: SKIP_STYLE_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
 committed_diff=""
-[ -n "$from" ] && committed_diff="$(git diff "$from" HEAD -- . "${EXCLUDES[@]}" 2>/dev/null)"
+if [ -n "$from" ]; then
+  { . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
+    || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
+  pg_open "$top" || reading_refusal "the repository at $top"
+  reading="$PG_DIR"
+  trap 'pg_close "$reading"' EXIT
+  head_id="$(pg_commit "$reading" HEAD)" || reading_refusal "which commit HEAD names in $top"
+  committed_diff="$(pg_diff "$reading" "$from" "$head_id" -- . "${EXCLUDES[@]}")" \
+    || reading_refusal "what the commits from $from to HEAD change"
+fi
 
 # The PENDING content, when this command commits before it pushes.
 #

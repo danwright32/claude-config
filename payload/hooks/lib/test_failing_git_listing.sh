@@ -21,7 +21,7 @@ failing_git_listing(){
   local dir="$1" which="${2:-committed}" real pattern
   real="$(command -v git 2>/dev/null)" || return 1
   case "$which" in
-    committed) pattern='*" diff --name-only --diff-filter=ACMR "*" HEAD "' ;;
+    committed) pattern='*" diff --name-only --diff-filter=ACMR "*" "*" "' ;;
     staged)    pattern='*" diff --cached --name-only --diff-filter=ACMR "' ;;
     diff)      pattern='*" diff "*" -- "*'; [ -n "${3:-}" ] && pattern="$3" ;;
     untracked) pattern='*" ls-files --others "*' ;;

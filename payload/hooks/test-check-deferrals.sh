@@ -778,6 +778,25 @@ commit_file "$W" src/feat.ts $'export const feat = 1;\n// good enough for now\n'
 run_push "$W" "git push -u origin feat"
 want_rc 2 "#3015 and a first push still reads the branch's own line"
 
+. "$DIR/lib/bent-git-fixture.sh"
+bent_run() {
+  run_push "$1" "git push"
+  BGF_RC="$RC"; BGF_SAID="$MSG"
+}
+bent_caught() {
+  bent_run "$1"
+  case "$BGF_RC" in
+    0) return 1 ;;
+    2) case "$BGF_SAID" in *"src/a.ts:2: for now:"*) return 0 ;; esac ;;
+  esac
+  return 3
+}
+BENT_PUSHED=$'export const a = 1;\n'
+BENT_CLEAN=$'export const a = 1;\n// the lock comes with the outbox\n'
+BENT_BAD=$'export const a = 1;\n// good enough for now, the lock comes with the outbox\n'
+bgf_rows "$WORK/bent" src/a.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" "good enough for now" bent_caught check
+bgf_reading_rows "$WORK/bent-reading" src/a.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" bent_run check 2 diff "PUSH BLOCKED" "could not read" "SKIP_DEFERRAL_CHECK=1"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

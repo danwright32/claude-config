@@ -111,8 +111,71 @@ def findings(root, name):
             yield "%s:%d: ps_git_read %s prints a patch without PC_DIFF_AS_WRITTEN: %s" % (name, number, match.group(1), line.strip()[:120])
 
 
+HOLDS = "show|log|ls-tree|grep|diff-tree|diff-index|blame|whatchanged|format-patch|rev-list|cat-file|archive"
+IN_CHECKOUT = re.compile(r'(?<![\w./$-])(?:git|ps_git_read)((?:\s+' + OPTION + r')*)\s+(diff|' + HOLDS + r')(?![\w-])(.*)')
+ENDS = re.compile(r'\s\d*[<>]|[)|;&]')
+STARTS = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*[({]')
+
+
+def names_a_commit(rest):
+    before = rest.split(" -- ")[0]
+    before = ENDS.split(before)[0]
+    words = before.split()
+    if "--cached" in words or "--no-index" in words:
+        return False
+    for word in words:
+        if word.startswith("-") or "[@]" in word:
+            continue
+        if word.strip('"') != "HEAD":
+            return True
+    return False
+
+
+def scoped_lines(root, entry):
+    name, _, function = entry.partition("::")
+    path = os.path.join(root, name)
+    if not os.path.isfile(path):
+        return name, function, None
+    lines, inside, seen = [], not function, not function
+    for number, line in code_lines(path):
+        if function:
+            start = STARTS.match(line)
+            if start and start.group(1) == function:
+                inside, seen = True, True
+                continue
+            if inside and line in ("}", ")"):
+                inside = False
+                continue
+        if inside:
+            lines.append((number, line))
+    return name, function, (lines if seen else None)
+
+
+def committed_findings(root, entry):
+    name, function, lines = scoped_lines(root, entry)
+    where = name + ("::" + function if function else "")
+    if lines is None:
+        yield "%s: is not there, so no read in it was judged" % where
+        return
+    text = "\n".join(line for _, line in lines)
+    if not function and not ("pg_open" in text and "pg_close" in text):
+        yield "%s: never opens a reading of the commits (pg_open) and closes it (pg_close)" % where
+    for number, line in lines:
+        for match in IN_CHECKOUT.finditer(line):
+            read = match.group(2)
+            if read == "diff" and not names_a_commit(match.group(3)):
+                continue
+            yield "%s:%d: git %s reads what the commits hold in the checkout, where its settings can answer for git, and not through the one reader (pg_diff, pg_names or pg_ask in lib/push-git.sh): %s" % (name, number, read, line.strip()[:120])
+        if WORDS.search(line):
+            yield "%s:%d: git run from a list of words reads in the checkout, and not through the one reader in lib/push-git.sh: %s" % (name, number, line.strip()[:120])
+
+
 def main():
     root = sys.argv[2]
+    if sys.argv[1] == "committed":
+        found = [finding for entry in sys.argv[3:] for finding in committed_findings(root, entry)]
+        print("\n".join(found))
+        return 1 if found else 0
     names = files_on_path(root, sys.argv[3:])
     if sys.argv[1] == "files":
         print("\n".join(names))
@@ -238,6 +301,74 @@ PINS="$( . "$DIR/lib/push-scope.sh" 2>/dev/null; printf '%s\n' ${PS_GIT_PINNED[@
 for pin in core.quotePath=false diff.ignoreSubmodules=untracked diff.autoRefreshIndex=true submodule.recurse=false grep.fullName=false grep.patternType=default grep.extendedRegexp=false grep.lineNumber=false grep.column=false color.ui=false color.diff=false color.grep=false diff.relative=false diff.noprefix=false diff.mnemonicPrefix=false diff.srcPrefix=a/ diff.dstPrefix=b/ diff.suppressBlankEmpty=false diff.renames=true diff.algorithm=myers diff.indentHeuristic=true diff.context=3 diff.interHunkContext=0 diff.submodule=short diff.orderFile=/dev/null log.showSignature=false; do
   case $'\n'"$PINS"$'\n' in *$'\n'"$pin"$'\n'*) ok ;; *) bad "the pinned form in lib/push-scope.sh does not hold $pin" ;; esac
 done
+READER_GATES=(check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-doc-issue-refs.sh lessons-advisory.sh
+  lib/push-changes.sh::pc_files_since lib/push-changes.sh::pc_diff_since lib/push-changes.sh::pc_diff require-tests-before-push.sh::branch_tests)
+committed_found="$(scan committed "$DIR" "${READER_GATES[@]}")"; committed_rc=$?
+if [ "$committed_rc" -eq 0 ] && [ -z "$committed_found" ]; then ok; else
+  bad "#3925 a push gate reads what the commits hold another way than through the one reader (lib/push-git.sh), so a setting of the checkout can change what it reads:$(printf '\n%s' "$committed_found" | sed '2,$s/^/  /')"
+fi
+
+reader_gate() {
+  rm -rf "$FX"; mkdir -p "$FX"
+  printf '%s\n' 'pg_open "$top" || exit 2' 'trap '"'"'pg_close "$reading"'"'"' EXIT' "$1" > "$FX/gate.sh"
+}
+committed_in() {
+  reader_gate "$2"
+  local out rc
+  out="$(scan committed "$FX" gate.sh)"; rc=$?
+  if [ "$rc" -eq 1 ] && [ -n "$out" ]; then ok; else bad "#3925 the scan passed $1: [$out] (exit $rc)"; fi
+}
+pending_in() {
+  reader_gate "$2"
+  local out rc
+  out="$(scan committed "$FX" gate.sh)"; rc=$?
+  if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok; else bad "#3925 the scan refused $1: [$out] (exit $rc)"; fi
+}
+
+committed_in "the style gate's read as main has it" 'committed_diff="$(git diff "$from" HEAD -- . "${EXCLUDES[@]}" 2>/dev/null)"'
+committed_in "the deferral gate's read as main has it" 'committed_diff="$(git diff "${CTX[@]}" "$from" HEAD -- . "${EXCLUDES[@]}" 2>/dev/null)"'
+committed_in "the grep gate's read as main has it" 'diff="$(git diff "$from" HEAD 2>/dev/null)"'
+committed_in "the doc gate's list of names as main has it" 'committed_paths="$(git diff --name-only --diff-filter=AMR "$from" HEAD 2>/dev/null)"'
+committed_in "the doc gate's read of a file as main has it" 'git show "HEAD:$1" 2>/dev/null | python3 "$SCANNER" --stdin "$1" 2>/dev/null'
+committed_in "the doc gate's look for a merge as main has it" 'elif [ -n "$(git rev-list --merges -n 1 "$mb..HEAD" 2>/dev/null)" ]; then'
+committed_in "the advisory's read as main has it" 'raw="$(git diff "${diff_opts[@]}" "$from" HEAD 2>/dev/null)"'
+committed_in "the list of files in lib/push-changes.sh as main has it" 'ps_git_read diff --name-only --diff-filter=ACMR "$1" HEAD 2>/dev/null'
+committed_in "the patch in lib/push-changes.sh as main has it" 'ps_git_read diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" "$PC_FROM" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 3'
+committed_in "the test gate's read of earlier tests as main has it" 'if ! EARLIER_DIFF="$(ps_git_read diff ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} "$BRANCH_BASE" HEAD -- "${EARLIER_TESTS[@]}" "${PC_EXCLUDES[@]}" 2>/dev/null)"; then :; fi'
+committed_in "a range written as one word" 'git diff "$from..HEAD"'
+committed_in "the working tree compared with a commit before HEAD" 'git diff HEAD~1 -- "$f"'
+committed_in "a read behind the command builtin" 'command git diff "$a" "$b"'
+committed_in "a git log" 'subject="$(git log -1 --format=%s HEAD)"'
+committed_in "a git cat-file" 'git cat-file blob "$id"'
+committed_in "a git ls-tree" 'git -C "$top" ls-tree -r HEAD'
+committed_in "git run from a list of words" 'python3 -c "import subprocess; subprocess.run([\"git\", \"show\", \"HEAD:\" + path])"'
+
+pending_in "the reader's own patch" 'committed_diff="$(pg_diff "$reading" "$from" "$head_id" -- . "${EXCLUDES[@]}")" || reading_refusal "what the commits change"'
+pending_in "the reader's own names" 'pg_names "$reading" "$from" "$head_id" --diff-filter=AMR > "$WORK/committed-names"'
+pending_in "the reader asked for a file" 'if pg_ask "$reading" cat-file blob "$head_id:$1" > "$WORK/doc"; then :; fi'
+pending_in "the reader asked for a list with a setting of its own" 'pg_ask "$PC__DIR" -c core.quotePath=false diff --name-only --diff-filter=ACMR "$1" "$PC__HEAD" 2>/dev/null || rc=3'
+pending_in "the staged changes" 'pending_diff="$(git diff --cached -- . "${EXCLUDES[@]}" 2>/dev/null)"'
+pending_in "a tracked file against HEAD, then against the index" '$(git -C "$top" diff HEAD -- "$f" "${EXCLUDES[@]}" 2>/dev/null || git -C "$top" diff -- "$f" "${EXCLUDES[@]}" 2>/dev/null)"'
+pending_in "the whole working tree against HEAD" '$(git diff HEAD 2>/dev/null)"'
+pending_in "a new file against nothing" 'git diff --no-index "${CTX[@]}" /dev/null "$1" 2>/dev/null | awk '"'"'NR <= 4000'"'"
+pending_in "a pinned read of the working tree" 'ps_git_read diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 4'
+pending_in "whether git tracks a file" 'if git -C "$top" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then :; fi'
+pending_in "a git call that reads no content" 'top="$(git rev-parse --show-toplevel 2>/dev/null)"; mb="$(git hash-object -t tree /dev/null)"'
+
+rm -rf "$FX"; mkdir -p "$FX"
+printf '%s\n' 'committed_diff="$(some_reader "$from")"' > "$FX/gate.sh"
+out="$(scan committed "$FX" gate.sh)"; rc=$?
+case "$out" in *"never opens a reading"*) ok ;; *) bad "#3925 the scan passed a gate that opens no reading: [$out] (exit $rc)" ;; esac
+out="$(scan committed "$FX" gone.sh)"; rc=$?
+case "$rc $out" in "1 "*"is not there"*) ok ;; *) bad "#3925 the scan passed a gate file that is not there: [$out] (exit $rc)" ;; esac
+printf '%s\n' 'one() {' '  git diff "$1" HEAD' '}' 'two() {' '  git diff HEAD' '}' > "$FX/lib.sh"
+out="$(scan committed "$FX" lib.sh::one)"; rc=$?
+case "$rc $out" in "1 lib.sh:2:"*) ok ;; *) bad "#3925 the scan passed a read of the commits inside the one function it was pointed at: [$out] (exit $rc)" ;; esac
+out="$(scan committed "$FX" lib.sh::two)"; rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok; else bad "#3925 the scan judged a function by the function before it: [$out] (exit $rc)"; fi
+out="$(scan committed "$FX" lib.sh::three)"; rc=$?
+case "$rc $out" in "1 "*"is not there"*) ok ;; *) bad "#3925 the scan passed a function that is not there: [$out] (exit $rc)" ;; esac
+
 FLAGS="$( . "$DIR/lib/push-changes.sh" 2>/dev/null; printf '%s\n' ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} )"
 for flag in --src-prefix=a/ --dst-prefix=b/ --no-color --text --no-ext-diff --no-textconv; do
   case $'\n'"$FLAGS"$'\n' in *$'\n'"$flag"$'\n'*) ok ;; *) bad "PC_DIFF_AS_WRITTEN in lib/push-changes.sh does not hold $flag" ;; esac

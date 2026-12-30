@@ -61,13 +61,62 @@ PC_EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
   ':(exclude)*.[wW][eE][bB][pP]' ':(exclude)*.[iI][cC][oO]' ':(exclude)*.[hH][eE][iI][cC]')
 PC_DIFF_AS_WRITTEN=(--src-prefix=a/ --dst-prefix=b/ --no-color --text --no-ext-diff --no-textconv)
 
-# ---- which files the push carries ----
-# The files added, copied, modified or renamed between $1 (a commit or tree) and HEAD, one per line,
-# relative to the repository root; fails when git does. One listing for the push's own range in
-# pc_resolve and for the tests a branch pushed earlier, which the test gate reads since
-# claude-config#2153.
-pc_files_since() {   # $1 = commit or tree
-  ps_git_read diff --name-only --diff-filter=ACMR "$1" HEAD 2>/dev/null
+declare -F pg_open >/dev/null || . "$_PC_LIB/push-git.sh" 2>/dev/null || :
+PC_READING=""
+PC_HEAD=""
+
+pc_reading_open() {
+  PC_READING=""
+  PC_HEAD=""
+  declare -F pg_open >/dev/null || return 3
+  pg_open "${1:-.}" || return 3
+  PC_READING="$PG_DIR"
+  PC_HEAD="$(pg_commit "$PC_READING" HEAD)" || PC_HEAD=""
+}
+
+pc_reading_close() {
+  [ -n "${PC_READING:-}" ] || return 0
+  pg_close "$PC_READING"
+  PC_READING=""
+  PC_HEAD=""
+}
+
+pc__reading() {
+  PC__OWN=0
+  PC__DIR="${PC_READING:-}"
+  PC__HEAD="${PC_HEAD:-}"
+  declare -F pg_open >/dev/null || return 3
+  if [ -z "$PC__DIR" ]; then
+    pg_open . || return 3
+    PC__DIR="$PG_DIR"
+    PC__OWN=1
+  fi
+  [ -n "$PC__HEAD" ] || PC__HEAD="$(pg_commit "$PC__DIR" HEAD)" || { pc__reading_done; return 3; }
+}
+
+pc__reading_done() {
+  [ "${PC__OWN:-0}" -eq 1 ] || return 0
+  PC__OWN=0
+  pg_close "$PC__DIR" || :
+}
+
+pc_files_since() {
+  local rc=0
+  pc__reading 2>/dev/null || return 3
+  pg_ask "$PC__DIR" -c core.quotePath=false diff --name-only --diff-filter=ACMR "$1" "$PC__HEAD" 2>/dev/null || rc=3
+  pc__reading_done
+  return "$rc"
+}
+
+pc_diff_since() {
+  local from="$1" rc=0
+  local -a ctx=()
+  shift
+  [ -n "${PC_DIFF_CONTEXT:-}" ] && ctx=("-U$PC_DIFF_CONTEXT")
+  pc__reading 2>/dev/null || return 3
+  pg_ask "$PC__DIR" -c core.quotePath=false diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" "$from" "$PC__HEAD" -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || rc=3
+  pc__reading_done
+  return "$rc"
 }
 
 # pc_resolve: run in the directory the push runs in (ps_repo_dir's answer). Sets:
@@ -491,7 +540,7 @@ pc_diff() {   # $@ = pathspecs (a path, ".", or ":(exclude)..." items)
   local -a ctx=()
   [ -n "${PC_DIFF_CONTEXT:-}" ] && ctx=("-U$PC_DIFF_CONTEXT")
   if [ -n "${PC_FROM:-}" ]; then
-    ps_git_read diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" "$PC_FROM" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 3
+    pc_diff_since "$PC_FROM" "$@" || return 3
   fi
   [ "${PC_COMMIT_IN_CHAIN:-0}" -eq 1 ] || return 0
   ps_git_read diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 4

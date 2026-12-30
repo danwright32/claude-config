@@ -167,7 +167,22 @@ fi
 
 raw=""
 pending_widened=0
-[ -n "$from" ] && raw="$(git diff "${diff_opts[@]}" "$from" HEAD 2>/dev/null)"
+LINES_FILE=""
+reading=""
+leave() {
+  [ -z "$reading" ] || pg_close "$reading"
+  [ -z "$LINES_FILE" ] || rm -f "$LINES_FILE" "$LINES_FILE.code" "$LINES_FILE.markers" "$LINES_FILE.flags"
+}
+trap leave EXIT
+if [ -n "$from" ]; then
+  { . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
+    || did_not_run "could not load lib/push-git.sh, the one reader of commits the push hooks share (reinstall the hooks with claude-sync pull)"
+  pg_open "$repo_root" 2>/dev/null || did_not_run "could not read the repository at $repo_root"
+  reading="$PG_DIR"
+  head_id="$(pg_commit "$reading" HEAD 2>/dev/null)" || did_not_run "could not read which commit HEAD names in $repo_root"
+  raw="$(pg_diff "$reading" "$from" "$head_id" "${diff_opts[@]}" 2>/dev/null)" \
+    || did_not_run "could not read what the commits from $from to HEAD change"
+fi
 if [ "$commit_in_chain" -eq 1 ]; then
   raw="$raw
 $(git diff "${diff_opts[@]}" --cached 2>/dev/null)"
@@ -624,8 +639,6 @@ findings=""
 # One scratch file for the whole scan, removed on the way out. Named, so a run killed part way
 # through leaves something attributable rather than an anonymous file (claude-config#36).
 LINES_FILE="$(mktemp "${TMPDIR:-/tmp}/claude-sync-work.advisory.XXXXXXXX")"
-# The destructive trigger keeps its readings of these lines beside them (trig_destructive_judged).
-trap 'rm -f "$LINES_FILE" "$LINES_FILE.code" "$LINES_FILE.markers" "$LINES_FILE.flags"' EXIT
 for i in "${!TRIG_IDS[@]}"; do
   hit_files=""
   while IFS= read -r f; do
