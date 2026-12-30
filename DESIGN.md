@@ -2010,8 +2010,8 @@ live watcher appends to it throughout a run, and an append is the one change tha
 A suite that starts `run-all-tests.sh` against fixture suites hands those runs a config folder of
 their own (#1970): it sources `lib/fixture-runner-home.sh` and calls `fixture_runner_home` once,
 before its first launch, which plants every store the runner reads from `CLAUDE_HOME` (each with a
-little content, so a fixture run still compares real files) and points `CLAUDE_HOME` and the Mac
-store seams under a throwaway directory. Before it, the fixture runs in `test-run-all-tests.sh` (151
+little content, so a fixture run still compares real files) and points `CLAUDE_HOME`, the Mac store
+seams and the suite timing store under a throwaway directory. Before it, the fixture runs in `test-run-all-tests.sh` (151
 of them in one traced full run on 2026-10-31, and no other suite's) bracketed the real `~/.claude`,
 and a suite run on its own, the way builders run one, has no enclosing run to leave them to, so a
 sync install or a settings save landing in one fixture run's window failed an unrelated case. What
