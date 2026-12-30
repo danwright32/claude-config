@@ -162,6 +162,9 @@ test('a question noted overnight is settled with one of its noted choices, or in
 
 test('a row whose reason is not on the short list, or is not true of it, is not asked (#5715)', () => {
   expect(problem({ rows: [row('7.1', { needs: 'security' })] }, offers('7.1'))).toContain('row 7.1 gives "needs" as "security", which is no reason to ask Dan')
+  const toolAsked = problem({ rows: [row('7.1', { needs: 'tool-asked', quote: 'a person has to say yes first' })] }, offers('7.1'))
+  expect(toolAsked).toContain('row 7.1 gives "needs" as "tool-asked", which no morning row is asked under')
+  expect(toolAsked).not.toContain('the reasons are cannot-be-undone, message-to-people, customer-record, loosens-access, spending, design, only-dan-knows, plan, he-asked, tool-asked')
   expect(problem({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix, whose work was merged' })] }, offers('9.1'))).toContain('restore')
   expect(ok({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix' })] }, offers('9.1')).rows).toHaveLength(1)
   expect(problem({ rows: [row('7.1', { needs: 'only-dan-knows' })] }, offers('7.1'))).toContain('recommends an answer')

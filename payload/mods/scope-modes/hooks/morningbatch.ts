@@ -1,5 +1,5 @@
 import { MORNING_SOURCE, TICKED_ONLY, TICK_ROWS, noneLabel, rowsTicked, settleQuestion, ticksIn, type MorningCall, type MorningQuestion } from './mod-kit/morningpicker.ts'
-import { NEEDS, isNeedsKind, untrueReason } from './mod-kit/needsdan.ts'
+import { ROW_NEEDS, isNeedsKind, untrueReason } from './mod-kit/needsdan.ts'
 
 export const MORNING_TOOL = 'mcp__scope-modes__morning_picker'
 const RECOMMENDED = ' (Recommended)'
@@ -24,7 +24,9 @@ export const listOf = (items: readonly string[]): string => (items.length <= 1 ?
 const ROW_N = /^(?:3|4|7|8|9)\.\d{1,3}$/
 
 const reasonFault = (r: Record<string, unknown>, n: string, said: readonly string[]): string | undefined => {
-  if (!isNeedsKind(r.needs)) return `row ${n} gives "needs" as ${JSON.stringify(r.needs)}, which is no reason to ask Dan (the reasons are ${Object.keys(NEEDS).join(', ')}): leave "needs" out and the row is settled on your recommendation`
+  if (!isNeedsKind(r.needs)) return `row ${n} gives "needs" as ${JSON.stringify(r.needs)}, which is no reason to ask Dan (the reasons are ${ROW_NEEDS.join(', ')}): leave "needs" out and the row is settled on your recommendation`
+  if (!ROW_NEEDS.includes(r.needs))
+    return `row ${n} gives "needs" as "${r.needs}", which no morning row is asked under (the reasons of a row are ${ROW_NEEDS.join(', ')}): its proof is the words of a tool, which a row does not carry. Leave the row out and ask it in an AskUserQuestion picker of its own, with those words as "quote"`
   const says = String(r.says ?? '')
   const untrue = untrueReason(r.needs, { recommends: r.recommend === true, ...(n.startsWith('3.') ? {} : { does: { text: says, taken: r.recommend === true } }), question: says, labels: [], whole: [says, r.control, r.yes, r.no].filter(x => typeof x === 'string').join('\n'), quote: r.quote, said })
   return untrue === undefined ? undefined : `row ${n}: "${r.needs}" is not true of it. ${untrue} ${r.needs === 'he-asked' ? 'Where another kind is true of it, give that one. Where none is, leave' : 'Leave'} "needs" out and the row is settled on your recommendation`

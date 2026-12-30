@@ -14309,6 +14309,37 @@ until he says it again. A refused quote tells the session to ask under the kind 
 question where one is, and to settle it only where none is, so a question that is his for another reason
 is never kept from him by this rule.
 
+Since #6058 there is a tenth kind, `tool-asked`, for a step a tool or a check will not take without a
+person's own yes: a command that sends one real test before it saves a change to something live, a run
+that starts only on the words of whoever said yes, a review only a person may override. Its proof is the
+words that say so, given as `quote`, and the mod has to have heard them from a tool in that session. It
+keeps little of what tools return: only the words around a sentence that says a person's yes is needed
+("a person has to say yes first", "only an owner may override it", "needs the user's approval", "without
+the words of the person who said yes", `YES_NEEDED` in `mod-kit/hooks/needsdan.ts`), twenty words either
+side, four such places a result and forty in all, in the mod's own state for the session (`toolSaid`) and
+never on disk. A whole result is never kept. Nothing is kept from a tool that only reads (Read, Grep, Glob,
+a web fetch or search, a skill), from an agent's report, from a question, where the words were already in
+the call that got them, or from a shell command that only prints what is stored or runs code written in
+the call itself (`onlyPrints` in `hooks/pickers.ts`, over mod-kit's reading of the command: `cat`, `grep`,
+`gh issue view`, `git show`, `python3 -c`). On the 131 questions refused in the week before it, that last
+rule and the four words below took the questions a session could have got through on words it had only
+read from 77 to 14, of which 6 were the real case. The quote has to hold the sentence that says a yes is needed, and what the tool said
+around it has to share four words that are not common ones with the question and its answers, counted
+by their stems, so the words of one refusal do not get another step asked. Once he has chosen an answer
+the words are used up, and they ask nothing more until a tool says them again. A morning row is never
+asked under this kind, since a row carries no tool's words (`ROW_NEEDS`). What a session can still fake
+is written on #6058's pull request: a script that prints such words from a file returns them as a tool
+would, and a command that runs a program beside its prints keeps what the prints said.
+
+The same change reads a reason given in the words of the rules, or in a plain variant of a kind's own name
+that sessions gave in the week before it ("designs", "new spending", "facts only he has", "plan
+approval"), as the kind it means, through one table (`READ_AS` in `mod-kit/hooks/needsdan.ts`). The kind
+still has to be true of the question, and a risk still needs `does`. A word that could mean two kinds
+("asked", "approval") is not guessed: the refusal names both. A reason the guard does not know is still
+refused, and the refusal says first which name is closest where one is. `payload/CLAUDE.md` lists the
+guard's names beside its words, and `tests/test-needs-names-in-rules.sh` (`tools/check-needs-names.ts`)
+fails when the two lists differ or when the rule's words beside a name are not read as that kind.
+
 "Cannot be undone" got no new rule. One that refused a question saying "nothing is sent" or "it can be put
 back" was built and taken out again before it merged: over the 41 questions of that kind in the 14 days
 to 2026-12-29, and 6,111 other questions of those days, it refused none, and the review found wordings

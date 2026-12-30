@@ -1,8 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ASKED, WAKING, type Asked } from './asked-questions.ts'
-import { NEEDS } from '../hooks/mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, heldToReadable, issuesNamedIn, needsFault, owedLeftOff, ownRepoIssues, quoteServed, refusal, servedFrom, typedIn, unreadRefusal, withoutNeeds, withServed, writtenOnIssue } from '../hooks/pickers.ts'
+import { NEEDS, needsRead, ownWordsOf, withoutToolWords, yesNeededIn } from '../hooks/mod-kit/needsdan.ts'
+import { asksQuiet, asksToBeInterviewed, heldToReadable, issuesNamedIn, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, quoteServed, refusal, servedFrom, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, withOwnCall, withoutNeeds, withServed, withToolSaid, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
   question: "How long should the registry keep a closed session's record?",
@@ -36,8 +36,9 @@ describe('needsFault', () => {
 
   test('a question with a reason on the list that nothing in it contradicts is asked', () => {
     for (const needs of Object.keys(NEEDS)) {
-      const question = needs === 'plan' ? put('Approve this plan?') : needs === 'he-asked' ? put('Which day should it launch?') : STATED
-      expect(needsFault(question, { needs, does: optionLabels(question)[0], quote: 'I want to pick the launch day myself' }, SAID)).toBeUndefined()
+      const question = needs === 'plan' ? put('Approve this plan?') : needs === 'he-asked' ? put('Which day should it launch?') : needs === 'tool-asked' ? put('Approve the launch of the Harbor release?') : STATED
+      const quote = needs === 'tool-asked' ? 'an owner must approve it' : 'I want to pick the launch day myself'
+      expect(needsFault(question, { needs, does: optionLabels(question)[0], quote }, SAID, [], yesNeededIn('The Harbor release is held: an owner must approve it before the launch.', ''))).toBeUndefined()
     }
   })
   test('security, which issues to file and other databases are no longer reasons to ask (#5715)', () => {
@@ -435,6 +436,173 @@ describe('needsFault', () => {
     expect(withoutNeeds('It is off today.\nNeeds you: this deletes a stored file. Keep the old flag?')).toBe('It is off today.\nKeep the old flag?')
     expect(withoutNeeds('It is off today.\nNeeds you: this deletes a stored file. Choose which flag to keep.')).toBe('It is off today.\nChoose which flag to keep.')
     expect(withoutNeeds('Keep the old flag?\n\nNeeds you: this deletes a stored file. Nothing holds a copy.')).toBe('Keep the old flag?\n\nNothing holds a copy.')
+  })
+})
+
+describe("a step a tool will not take without a person's own yes (#6058)", () => {
+  const TOOL_SAID = 'Harbor intake is switched on, version 4. Testing it would send one real request, so a person has to say yes first. Nothing was sent. Nothing was saved or changed.'
+  const QUOTE = 'a person has to say yes first'
+  const SAVE = { command: 'shipit save harbor-intake', description: 'Save the new version of the workflow' }
+  const kept = yesNeededIn(TOOL_SAID, ownWordsOf(SAVE))
+  const one = (question: string, options: readonly string[] = ['Yes', 'No']) => [{ question: `${question}\n\nNeeds you: a command asks for your yes.`, header: 'Pick', multiSelect: false, options: options.map(label => ({ label })) }]
+  const REAL_TEST = one('Run the one real test the save command asks for before it saves the new version of the live workflow Harbor intake?', ['Run the test', 'Leave it unsaved'])
+  const under = (quote?: string) => ({ needs: 'tool-asked', ...(quote === undefined ? {} : { quote }) })
+
+  test("the question is asked when the tool's own words are given, and refused without them", () => {
+    expect(kept.length).toBe(1)
+    expect(needsFault(REAL_TEST, under(QUOTE), [], [], kept)).toBeUndefined()
+    expect(needsFault(REAL_TEST, under(QUOTE), [], [], [])).toContain('"tool-asked" is not true of this question. No tool or check returned those words')
+    expect(needsFault(REAL_TEST, under(), [], [], kept)).toContain('"tool-asked" is not true of this question. Give the words of the tool or check as "quote"')
+    expect(needsFault(REAL_TEST, under(QUOTE), [], [], [])).toContain('ask it under that kind')
+  })
+  test('words that say no yes is needed are no proof, though a tool returned them', () => {
+    const said = needsFault(REAL_TEST, under('Nothing was saved or changed'), [], [], kept)
+    expect(said).toContain("do not say that a person's yes is needed")
+  })
+  test("words that came only from the session's own call, or that Dan typed, are no proof", () => {
+    expect(yesNeededIn(QUOTE, ownWordsOf({ command: `echo "${QUOTE}"` }))).toEqual([])
+    expect(yesNeededIn(`Refused: ${QUOTE}.`, ownWordsOf({ command: 'shipit save', description: `It will say ${QUOTE}` }))).toEqual([])
+    expect(needsFault(REAL_TEST, under(QUOTE), [`Remember that ${QUOTE}.`], [], [])).toContain('No tool or check returned those words')
+  })
+  test('an ordinary step the session may take itself is still refused under it', () => {
+    for (const q of ['Every check on pull request 12 is green. Merge it?', 'Should I run the query that only reads the orders table?', 'Save the reply to the vendor as a draft?']) {
+      expect(needsFault(one(q), under(QUOTE), [], [], [])).toContain('No tool or check returned those words')
+      expect(needsFault(one(q), under(QUOTE), [], [], kept)).toContain('are not about this choice')
+    }
+  })
+  test('the words of the tool put in the question in quotes do not make them about it', () => {
+    expect(needsFault(one(`Merge pull request 12? A command said "${TOOL_SAID}"`), under(QUOTE), [], [], kept)).toContain('are not about this choice')
+  })
+  test('one piece of proof serves one question: the words a question was asked on are taken out, once for each time a tool said them', () => {
+    expect(withoutToolWords(kept, QUOTE)).toEqual([])
+    expect(withoutToolWords([...kept, ...kept], QUOTE)).toEqual(kept)
+    expect(withoutToolWords(kept, 'only an owner may approve this release')).toEqual(kept)
+    expect(withoutToolWords(kept, undefined)).toEqual(kept)
+    const two = [REAL_TEST[0], one('Run the same real test of Harbor intake a second time before the save?')[0]]
+    const said = needsFault(two, under(QUOTE), [], [], kept) ?? ''
+    expect(said).toContain('Question 2')
+    expect(said).not.toContain('Question 1')
+    expect(needsFault(two, under(QUOTE), [], [], [...kept, ...kept])).toBeUndefined()
+    const asked = String(REAL_TEST[0]?.question)
+    expect(toolWordsSpent(kept, REAL_TEST, under(QUOTE), { answers: { [asked]: 'Run the test' } })).toEqual([])
+    expect(toolWordsSpent(kept, REAL_TEST, under(QUOTE), { answers: { [asked]: 'what would it send?' } })).toEqual(kept)
+    expect(toolWordsSpent(kept, REAL_TEST, under(QUOTE), { answers: {}, afkTimeoutMs: 60_000 })).toEqual(kept)
+    expect(toolWordsSpent(kept, REAL_TEST, { needs: 'design', quote: QUOTE }, { answers: { [asked]: 'Run the test' } })).toEqual(kept)
+  })
+  test('what is kept of a tool result is the few words around the ones that say so, never the whole of it', () => {
+    const filler = Array.from({ length: 4000 }, (_, i) => `row${i} holds a value`).join('. ')
+    const long = yesNeededIn(`${filler}. ${TOOL_SAID} ${filler}.`, '')
+    expect(long.length).toBe(1)
+    expect(long[0]).toContain(QUOTE)
+    expect((long[0] ?? '').split(' ').length).toBeLessThanOrEqual(70)
+    expect(yesNeededIn(filler, '')).toEqual([])
+    expect(yesNeededIn('The owner approved the release on Monday.', '')).toEqual([])
+    const many = Array.from({ length: 30 }, (_, i) => `Step ${i}: only a reviewer may approve it. ${Array.from({ length: 80 }, () => 'pad').join(' ')}`).join(' ')
+    expect(yesNeededIn(many, '').length).toBeLessThanOrEqual(4)
+  })
+  test('a command that only prints what is stored, or runs code the session wrote in the call, is told from one that runs a program', () => {
+    for (const printed of [[['cat', 'notes.md']], [['cd', '/work'], ['grep', '-n', 'yes', 'notes.md'], ['head', '-5']], [['gh', 'issue', 'view', '12']], [['git', '-C', '/work', 'show', 'main:notes.md']], [['python3', '-c', 'print(1)']], [['node', '-', '<<EOT']], [['/bin/cat', 'x'], ['date']], []])
+      expect({ printed, only: onlyPrints(printed) }).toEqual({ printed, only: true })
+    for (const ran of [[['shipit', 'save', 'harbor-intake']], [['cd', '/work'], ['node', 'scripts/shipit.ts', 'save'], ['tail', '-40']], [['git', '-C', '/work', 'push', 'origin', 'main']], [['gh', 'pr', 'merge', '12']], [['bash', 'scripts/release.sh']]])
+      expect({ ran, only: onlyPrints(ran) }).toEqual({ ran, only: false })
+  })
+  test('what a tool said is kept only from a call that could have refused: not from a read, an agent, a question, or a call too long to compare', () => {
+    const said = 'Held: an owner must approve it before it ships.'
+    expect(toolWordsFrom(ownCall('mcp__shipit__save', { workflow: 'harbor' }), said).length).toBe(1)
+    expect(toolWordsFrom(ownCall('Bash', { command: 'shipit save' }), [{ type: 'text', text: said }]).length).toBe(1)
+    for (const tool of ['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Skill', 'Agent', 'AskUserQuestion']) expect(toolWordsFrom(ownCall(tool, {}), said)).toEqual([])
+    expect(toolWordsFrom(undefined, said)).toEqual([])
+    expect(toolWordsFrom(ownCall('Bash', { command: `shipit save ${'x '.repeat(30_000)}` }), said)).toEqual([])
+    expect(toolWordsFrom(ownCall('mcp__shipit__save', { note: said }), said)).toEqual([])
+    expect(ownCall('Bash', { command: 'shipit save' }).command).toBe('shipit save')
+    expect(ownCall('mcp__shipit__save', { command: 'x' }).command).toBeUndefined()
+    const waiting = new Map<string, ReturnType<typeof ownCall>>()
+    for (let i = 0; i < 500; i++) withOwnCall(waiting, `call-${i}`, ownCall('Bash', { command: 'shipit save' }))
+    expect(waiting.size).toBe(200)
+    expect(waiting.has('call-499')).toBe(true)
+    expect(withToolSaid([], Array.from({ length: 90 }, (_, i) => `words ${i}`)).length).toBe(40)
+    expect(toolSaidFrom([said, 7, null])).toEqual([said])
+    expect(toolSaidFrom('x')).toEqual([])
+  })
+  test('the ways a tool says it: a person has to approve, only a person may override, not without the words of whoever said yes', () => {
+    for (const said of [
+      'This release is held: an owner must approve it before it ships.',
+      'The review failed. Only a person may override it.',
+      'The command refuses to start a run without the words of the person who said yes to that run.',
+      'Review required: at least 1 approving review is required by reviewers with write access.',
+      'BEFORE overriding you MUST explain to the user and wait for their yes.',
+    ])
+      expect(yesNeededIn(said, '').length).toBe(1)
+    for (const said of ['Approved by the owner on Monday.', 'A person signed in.', 'It must finish before the next run.', 'yes'])
+      expect(yesNeededIn(said, '')).toEqual([])
+  })
+})
+
+describe("a reason given in the rules' own words (#6058)", () => {
+  const put = (question: string, options: readonly string[] = ['Yes', 'No']) => [{ question: `${question}\n\nNeeds you: this one is yours to settle.`, header: 'Pick', multiSelect: false, options: options.map(label => ({ label })) }]
+  const READ: Readonly<Record<string, string>> = {
+    'anything that cannot be put back': 'cannot-be-undone',
+    'cannot be put back': 'cannot-be-undone',
+    'cannot be undone': 'cannot-be-undone',
+    'what other people are sent': 'message-to-people',
+    'sent-to-others': 'message-to-people',
+    messages: 'message-to-people',
+    'the record of a real customer or lead': 'customer-record',
+    'letting somebody or something in that could not get in before': 'loosens-access',
+    'lets something in': 'loosens-access',
+    'letting something past a check': 'loosens-access',
+    access: 'loosens-access',
+    'new spending': 'spending',
+    'new-spending': 'spending',
+    designs: 'design',
+    'facts only he has': 'only-dan-knows',
+    'facts only Dan has': 'only-dan-knows',
+    'facts-only-dan-has': 'only-dan-knows',
+    facts: 'only-dan-knows',
+    'the plan approval above': 'plan',
+    'plan approval': 'plan',
+    'plan-approval': 'plan',
+    "a step a tool or check will not take without a person's own yes": 'tool-asked',
+  }
+  test("the rules' words, and the plain variants of a kind's name that sessions gave, are read as the kind they mean", () => {
+    for (const [words, kind] of Object.entries(READ)) expect({ words, read: needsRead(words) }).toEqual({ words, read: { kind } })
+    for (const kind of Object.keys(NEEDS)) expect(needsRead(kind)).toEqual({ kind })
+  })
+  test('a reason read from those words still has to be true of the question', () => {
+    expect(needsFault(put('Who owns this account?', ['Sales (Recommended)', 'Support']), { needs: 'facts only he has' })).toContain('"only-dan-knows" is not true of this question. It recommends an answer')
+    expect(needsFault(put('Who owns this account?', ['Sales', 'Support']), { needs: 'facts only he has' })).toBeUndefined()
+    expect(needsFault(put('Go ahead with the cleanup?'), { needs: 'plan approval' })).toContain('"plan" is not true of this question. It names no plan')
+    expect(needsFault(put('Approve this plan?'), { needs: 'plan approval' })).toBeUndefined()
+    expect(needsFault(put('Which wording should the empty box show?', ['No channel picked', 'Sent by direct message']), { needs: 'designs' })).toBeUndefined()
+    expect(needsFault(put('Save the reply to the vendor as a draft?'), { needs: 'what other people are sent' })).toContain('"message-to-people" is not true of this question. Saving a draft sends nothing')
+  })
+  test('a risk read from those words still needs the answer that does it', () => {
+    const paid = put('Start the paid plan of the mail service?', ['Start it (Recommended)', 'Stay on the free one'])
+    expect(needsFault(paid, { needs: 'new spending' })).toContain('"spending" needs the answer that does it')
+    expect(needsFault(paid, { needs: 'new spending', does: 'Start it' })).toBeUndefined()
+    expect(needsFault(paid, { needs: 'new spending', does: 'Stay on the free one' })).toContain('The answer you recommend does not do that')
+  })
+  test('a word that could mean two kinds is not guessed: the refusal names both', () => {
+    for (const [needs, a, b] of [['asked', 'he-asked', 'tool-asked'], ['approval', 'plan', 'tool-asked']] as const) {
+      const said = needsFault(put('Approve this plan?'), { needs, quote: 'I want to approve this plan myself' }, ['I want to approve this plan myself']) ?? ''
+      expect(said).toMatch(new RegExp(`^Nothing was asked: "${needs}" could mean "${a}" \\(.+\\) or "${b}" \\(.+\\), and the guard does not guess\\.`))
+      expect(needsRead(needs)).toEqual({ given: needs, either: [a, b], closest: [] })
+    }
+  })
+  test('a reason the guard does not know is still refused, and the refusal says first which name is closest', () => {
+    for (const [needs, closest] of [['customer', 'customer-record'], ['record', 'customer-record'], ['desing', 'design'], ['spend', 'spending']] as const) {
+      const said = needsFault(put('Who owns this account?', ['Sales', 'Support']), { needs }) ?? ''
+      const first = `Nothing was asked: "${needs}" is no reason the guard knows. The closest is "${closest}" (`
+      expect(said.slice(0, first.length)).toBe(first)
+      expect(said).toContain('this question does not say why it needs Dan')
+    }
+    for (const needs of ['security', 'issues', 'which issues are filed or worked next', 'next-issue', 'other', 'choice', 'decision', 'screen', 'a guard refused twice; only Dan can choose between waiting and the review override'])
+      expect(needsFault(put('Who owns this account?', ['Sales', 'Support']), { needs })).toMatch(/^Nothing was asked: this question does not say why it needs Dan/)
+  })
+  test('a kind read from other words is the one a quote is spent under', () => {
+    const question = put('Which day should it launch?', ['Monday', 'Friday'])
+    const asked = String(question[0]?.question)
+    expect(quoteServed(question, { needs: 'he asked', quote: 'pick the launch day myself' }, { answers: { [asked]: 'Monday' } }).length).toBe(1)
   })
 })
 
