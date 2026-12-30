@@ -4545,7 +4545,7 @@ test('a bigger pick merged where the session ran no merge is found from GitHub a
   expect(of(w.events(), 'result-missing')).toMatchObject([{ offer: 'o1', pr: 34, by: 'github' }])
   const asked = w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list')
   expect(asked).toHaveLength(2)
-  expect(asked[0]).toEqual(['gh', 'pr', 'list', '--head', BRANCH, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
+  expect(asked[0]).toEqual(['gh', 'pr', 'list', '--head', BRANCH, '--state', 'merged', '--json', 'number,mergedAt,headRefOid', '--limit', '20'])
   w.tctl.lists[BRANCH] = 'HTTP 502: bad gateway'
   await result($, ONE_TEN)
   await again($, w, 's5')

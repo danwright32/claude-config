@@ -82,7 +82,7 @@
       "sentence": "The bigger version of the faster report page: build it as well?",
       "facts": [
         [
-          "What you asked for was built on 2026-12-03, while you slept."
+          "What you asked for is merged. It went ahead on 2026-12-03, while you slept."
         ],
         [
           "Risk: the new query may get a figure wrong (checked against the old page)"
@@ -100,7 +100,7 @@
         "Build the bigger version too",
         "Stop at what was built"
       ],
-      "question": "The bigger version of the faster report page: build it as well?\n\nWhat you asked for was built on 2026-12-03, while you slept.\n\nRisk: the new query may get a figure wrong (checked against the old page)\n\nRecurring cost: none\n\nYou get: Loads in 0.6 s, down from 3.7 s now\n\nRecommended: Build the bigger version too. Far faster, at no new cost."
+      "question": "The bigger version of the faster report page: build it as well?\n\nWhat you asked for is merged. It went ahead on 2026-12-03, while you slept.\n\nRisk: the new query may get a figure wrong (checked against the old page)\n\nRecurring cost: none\n\nYou get: Loads in 0.6 s, down from 3.7 s now\n\nRecommended: Build the bigger version too. Far faster, at no new cost."
     },
     "returnNone": {
       "name": "on return, none offered",
@@ -108,7 +108,7 @@
       "sentence": "The job on rename-export in app: look for a bigger version of it?",
       "facts": [
         [
-          "It was built as you asked on 2026-12-03, while you were away: Rename the export button to Download."
+          "What you asked for is merged. It went ahead on 2026-12-03, while you were away: Rename the export button to Download."
         ],
         [
           "No bigger version was offered then: the label is set in one place."
@@ -120,7 +120,7 @@
         "Look for a bigger version",
         "Leave it as built"
       ],
-      "question": "The job on rename-export in app: look for a bigger version of it?\n\nIt was built as you asked on 2026-12-03, while you were away: Rename the export button to Download.\n\nNo bigger version was offered then: the label is set in one place.\n\nRecommended: Look for a bigger version. It would check the 3 other buttons."
+      "question": "The job on rename-export in app: look for a bigger version of it?\n\nWhat you asked for is merged. It went ahead on 2026-12-03, while you were away: Rename the export button to Download.\n\nNo bigger version was offered then: the label is set in one place.\n\nRecommended: Look for a bigger version. It would check the 3 other buttons."
     },
     "returnNothing": {
       "name": "on return, nothing built",
