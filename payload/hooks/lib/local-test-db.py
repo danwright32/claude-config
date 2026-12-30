@@ -39,9 +39,7 @@ FETCHES = {"curl", "wget", "scp", "rsync", "dd"}
 GIT_REPLACES_FILES = {"checkout", "restore", "reset", "stash", "switch", "pull", "merge", "rebase", "cherry-pick",
                       "revert", "am", "apply"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
-WRITES_NOTHING = re.compile(r"[0-9]*>&[0-9-]|&?[0-9]*>\s*/dev/null")
-REPLACES_A_FILE = re.compile(r">|\b(?:tee|" + "|".join(sorted(COPIES | FETCHES)) + r")\b|\bgit\b.*\b(?:"
-                             + "|".join(sorted(GIT_REPLACES_FILES)) + r")\b")
+GIVEN_A_LINE = re.compile(r"-[a-z]*c[a-z]*\Z")
 OUTPUT = re.compile(r"[0-9]*(?:>|>>|>\||<>|&>|&>>)\Z")
 DESCRIPTOR = re.compile(r"[0-9]*>&\Z")
 
@@ -309,7 +307,7 @@ class Walk:
         self.said.extend(self.just_said)
         self.just_said = [raw if text is None else text] + ([heredoc[2]] if heredoc is not None else [])
         if text is None:
-            return self.command_in_part(raw, in_pipeline, heredoc, piped)
+            return self.command_in_part(raw, in_pipeline)
         redirects = []
         try:
             words = self.words.shell_split(self.reader.strip_redirects(text, redirects))
@@ -336,7 +334,7 @@ class Walk:
     def sets_the_shell(self, words):
         return words[0] in ("cd", "set") or all(self.words.ASSIGNMENT.match(w) for w in words)
 
-    def command_in_part(self, raw, in_pipeline, heredoc, piped):
+    def command_in_part(self, raw, in_pipeline):
         try:
             redirects = []
             words = self.words.shell_split(self.reader.strip_redirects(raw, redirects))
@@ -357,12 +355,9 @@ class Walk:
             return False
         if "psql" in words:
             self.verdicts[raw.strip()] = NOT_READABLE
-        if any(writes_a_file(op, target) and target.strip() != "/dev/null" for op, target in redirects):
+        if not self.only_reads(words) or any(
+                writes_a_file(op, target) and target.strip() != "/dev/null" for op, target in redirects):
             self.any_file_may_have_changed = True
-        if not self.only_reads(words):
-            if self.names_one_of(words, COPIES | {"tee"}):
-                self.any_file_may_have_changed = True
-            self.note_program(words, redirects, heredoc, piped)
         return True
 
     def shell_stays_known(self, words, conditional, uses_a_value=False):
@@ -413,18 +408,16 @@ class Walk:
     def names_one_of(self, words, programs):
         return any(os.path.basename(w) in programs for w in words)
 
-    def a_shell_replaces_a_file(self, words, redirects, heredoc, piped):
-        if not self.names_one_of(words, SHELLS):
-            return False
-        given = "\n".join([" ".join(words)] + [target for op, target in redirects if op == "<<<"]
-                          + ([heredoc[2]] if heredoc is not None else []))
-        return piped or bool(REPLACES_A_FILE.search(WRITES_NOTHING.sub(" ", given)))
+    def a_shell_is_given_lines(self, words, redirects, heredoc, piped):
+        return self.names_one_of(words, SHELLS) and (
+            piped or heredoc is not None or any(op == "<<<" for op, _ in redirects)
+            or any(GIVEN_A_LINE.match(w) for w in words))
 
     def note_program(self, words, redirects, heredoc, piped):
         self.a_program_ran = True
         if (self.names_one_of(words, FETCHES) or words[:2] == ["docker", "cp"]
                 or self.names_one_of(words, {"git"}) and GIT_REPLACES_FILES & set(words)
-                or self.a_shell_replaces_a_file(words, redirects, heredoc, piped)):
+                or self.a_shell_is_given_lines(words, redirects, heredoc, piped)):
             self.any_file_may_have_changed = True
             return
         named = [w for w in words[1:] if not w.startswith("-")]

@@ -14657,8 +14657,9 @@ leaves the call to the rules above:
   2026-12-30: "It should just approve"). Until then any earlier `sed -i` or script made the hook ask. It
   still asks when the earlier steps' own words, a heredoc of theirs or a file they are given holds
   anything on the list below; when the file is copied over from one it cannot read, or written by a
-  redirect or `tee`, in a line handed to a shell too; after a fetch, a `dd` or a git command that replaces
-  files (`checkout`, `restore`, `pull`); and when it is not there yet.
+  redirect or `tee`; after a fetch, a `dd` or a git command that replaces files (`checkout`, `restore`,
+  `pull`); after a step whose words are known only as it runs, or a line handed to a shell (`bash -c`), since
+  neither can be read in full; and when it is not there yet.
 - **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
   a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
   that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
@@ -14666,8 +14667,9 @@ leaves the call to the rules above:
 What this cannot see: SQL that builds such a name from pieces, a function already in the test
 database that reaches out when it is called, a script earlier in the command that replaces the
 container with another of the same name, and a script that puts such SQL into the file without the name
-standing in the command or in the script's own text. When the hook does ask about a run in a container,
-the question says which of these rules it failed.
+standing in the command or in the script's own text. When the hook does ask about a run in a container
+that the command writes out itself, not inside a line handed to a shell, the question says which of these
+rules it failed.
 
 Of 62 database commands recorded from builders on the work MacBook, the hook asked about 45 before and
 32 after (2026-12-27). Some of the 32 name files since deleted, which ask because they cannot be read,
