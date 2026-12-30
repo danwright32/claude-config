@@ -40,7 +40,8 @@ GIT_REPLACES_FILES = {"checkout", "restore", "reset", "stash", "switch", "pull",
                       "revert", "am", "apply"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 WRITES_NOTHING = re.compile(r"[0-9]*>&[0-9-]|&?[0-9]*>\s*/dev/null")
-REPLACES_A_FILE = re.compile(r">|\b(?:tee|" + "|".join(sorted(COPIES | FETCHES)) + r")\b")
+REPLACES_A_FILE = re.compile(r">|\b(?:tee|" + "|".join(sorted(COPIES | FETCHES)) + r")\b|\bgit\b.*\b(?:"
+                             + "|".join(sorted(GIT_REPLACES_FILES)) + r")\b")
 OUTPUT = re.compile(r"[0-9]*(?:>|>>|>\||<>|&>|&>>)\Z")
 DESCRIPTOR = re.compile(r"[0-9]*>&\Z")
 
@@ -92,7 +93,8 @@ def reaches_out(text):
         follows(line, PSQL_OUTPUT, "|") or follows(line, PSQL_COMMAND, "`") for line in lowered.split("\n"))
 
 
-CANNOT_FOLLOW = "another step in the command cannot be followed, or could change which container or folder it runs in"
+CANNOT_FOLLOW = ("the run itself or another step in the command cannot be followed, or could change which container "
+                 "or folder it runs in")
 NOT_LOCAL = "its container is gone, or is not clearly a local test database"
 NAMES_ANOTHER_HOST = "it names another host or connection, or has an option this hook cannot follow"
 NOT_READABLE = "part of the run, or of the statements it is given, could not be read as it will run"
@@ -251,6 +253,7 @@ class Walk:
         self.any_file_may_have_changed = False
         self.a_program_ran = False
         self.said = []
+        self.just_said = []
         self.something_said_reaches_out = False
         self.steps = 0
         self.verdicts = {}
@@ -303,9 +306,8 @@ class Walk:
         if FUNCTION.match(raw) or SETS_A_VARIABLE.search(raw):
             return False
         text = self.reader.expand(raw, self.env)
-        self.said.append(raw if text is None else text)
-        if heredoc is not None:
-            self.said.append(heredoc[2])
+        self.said.extend(self.just_said)
+        self.just_said = [raw if text is None else text] + ([heredoc[2]] if heredoc is not None else [])
         if text is None:
             return self.command_in_part(raw, in_pipeline, heredoc, piped)
         redirects = []
@@ -355,7 +357,7 @@ class Walk:
             return False
         if "psql" in words:
             self.verdicts[raw.strip()] = NOT_READABLE
-        if any(writes_a_file(op, target) for op, target in redirects):
+        if any(writes_a_file(op, target) and target.strip() != "/dev/null" for op, target in redirects):
             self.any_file_may_have_changed = True
         if not self.only_reads(words):
             if self.names_one_of(words, COPIES | {"tee"}):
