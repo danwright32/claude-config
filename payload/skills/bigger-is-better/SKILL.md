@@ -607,9 +607,11 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    holds the other version, the guard records no pick: tell him both answers, and build nothing
    on either until he says which one stands.
    The question says how far the job got: merged, committed but not merged, started, or that the
-   guard could not tell. For a job that is only started, the answer that stops there is "Stop at
-   what you asked for" where a bigger version was offered and "Leave it as asked" where none was,
-   since nothing is committed yet.
+   guard could not tell. Started covers three cases: some work is not committed yet, the job merged
+   and a file was changed on its branch afterwards, or an agent took the job and its branch holds
+   nothing yet. That last one is never asked as a job nothing was built for. For a started job, the
+   answer that stops there is "Stop at what you asked for" where a bigger version was offered and
+   "Leave it as asked" where none was.
 5. Under his standing answer for versions (2026-12-22) the question of a job that was built is
    not asked where the answer you recommend stands for a version the offer tool would have taken
    for him: stopping at what was built stands for the version he asked for, and building the
