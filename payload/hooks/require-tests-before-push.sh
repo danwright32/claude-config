@@ -796,12 +796,12 @@ if [ "${#TEST_PATHSPEC[@]}" -gt 0 ]; then
   diff_tests="$(pc_diff "${TEST_PATHSPEC[@]}")" \
     || { rc=$?; fail_open "could not read the diff of the tests this push carries: git failed reading $(pc_diff_failure "$rc")"; }
 fi
-# Then the tests the branch pushed earlier (step 4b), after the push's own so those are what the
-# first call is shown first, under a heading the rubric names. Their diff is the branch's whole
-# change to each since it left the default branch, which this push does not touch.
+own_tests="$diff_tests"
+OWN_HEADING="MORE TESTS CARRIED BY THIS PUSH (new or modified existing tests, not pushed earlier):"
+EARLIER_HEADING="TESTS ALREADY ON THIS BRANCH (pushed earlier, changed since the branch left $BRANCH_DEF; they count as tests for this push):"
 if [ "${#EARLIER_TESTS[@]}" -gt 0 ]; then
   diff_tests="${diff_tests:+$diff_tests
-}TESTS ALREADY ON THIS BRANCH (pushed earlier, changed since the branch left $BRANCH_DEF; they count as tests for this push):
+}$EARLIER_HEADING
 $EARLIER_DIFF"
 fi
 
@@ -885,7 +885,6 @@ else
   [ "$t_budget" -gt "$t_len" ] && t_budget=$t_len
 fi
 c_budget=$(( DIFF_BUDGET - t_budget ))
-test_diff=""; [ "$t_budget" -eq 0 ] || test_diff="$(printf '%s' "$diff_tests" | head -c "$t_budget")"
 code_diff="$(printf '%s' "$diff_code" | head -c "$c_budget")"
 
 files_past_cut() {
@@ -905,20 +904,37 @@ for i, line in enumerate(lines):
 close()
 sys.stdout.buffer.write(b"".join(n + b"\n" for n in sorted(names) if n))' "$1"
 }
-tests_cut=""; tests_cut_lines=""
-if [ "$t_len" -gt "$t_budget" ]; then
-  tests_cut_lines="$(printf '%s' "$diff_tests" | files_past_cut "$t_budget")"
-  [ -n "$tests_cut_lines" ] || tests_cut_lines="(a test file past the cut)"
-  tests_cut="$(printf '%s' "$tests_cut_lines" | tr '\n' ' ')"
-fi
-if [ -z "$tests_cut" ]; then
-  t_label="TEST FILE CHANGES (new OR modified existing tests in this push, every one of them shown whole):"
-else
-  # The rest of the tests is shown to further calls (#1998), so this one is asked to judge only what
-  # it was shown. It was told a change whose test might be in the unseen files could not be called
-  # untested, which invited a pass resting on tests nobody had read.
-  t_label="TEST FILE CHANGES (TRUNCATED: the first $t_budget of $t_len bytes. Cut partway or not shown at all: $tests_cut. The gate shows the rest of the test changes to further reviewers, so judge only from the test changes shown here: a change that nothing shown here tests is untested here):"
-fi
+order_tests_for() {
+  local dir ordered
+  [ "$t_len" -gt "$t_budget" ] || return 0
+  dir="$(mktemp -d)" || return 0
+  printf '%s' "$1" > "$dir/files"
+  printf '%s' "$code_diff" > "$dir/code"
+  printf '%s' "$own_tests" > "$dir/own"
+  printf '%s' "$EARLIER_DIFF" > "$dir/earlier"
+  if ordered="$(python3 "$HOOK_DIR/lib/tests-in-order.py" "$dir" "$OWN_HEADING" "$EARLIER_HEADING" 2>/dev/null)" \
+      && [ "$(bytes_of "$ordered")" -ge "$t_len" ]; then
+    diff_tests="$ordered"
+  fi
+  rm -rf "$dir"
+}
+cut_tests() {
+  t_len="$(bytes_of "$diff_tests")"
+  test_diff=""; [ "$t_budget" -eq 0 ] || test_diff="$(printf '%s' "$diff_tests" | head -c "$t_budget")"
+  tests_cut=""; tests_cut_lines=""
+  if [ "$t_len" -gt "$t_budget" ]; then
+    tests_cut_lines="$(printf '%s' "$diff_tests" | files_past_cut "$t_budget")"
+    [ -n "$tests_cut_lines" ] || tests_cut_lines="(a test file past the cut)"
+    tests_cut="$(printf '%s' "$tests_cut_lines" | tr '\n' ' ')"
+  fi
+  if [ -z "$tests_cut" ]; then
+    t_label="TEST FILE CHANGES (new OR modified existing tests in this push, every one of them shown whole):"
+  else
+    t_label="TEST FILE CHANGES (TRUNCATED: the first $t_budget of $t_len bytes. Cut partway or not shown at all: $tests_cut. The gate shows the rest of the test changes to further reviewers, so judge only from the test changes shown here: a change that nothing shown here tests is untested here):"
+  fi
+}
+[ "$c_len" -gt "$c_budget" ] || order_tests_for "$(printf '%s' "$diff_code" | files_past_cut 0)"
+cut_tests
 c_label="THE REST OF THE DIFF (everything that is not a test file, shown whole):"
 [ -n "$diff_code$test_diff" ] || allow empty
 
@@ -1493,6 +1509,8 @@ judge_code_part() {
   CP_I="$1"
   local wave_size="$2"
   code_diff="$(cat "$CP_DIR/part.$CP_I")"
+  order_tests_for "$(cat "$CP_DIR/part.$CP_I.files")"
+  cut_tests
   c_label="THE REST OF THE DIFF (everything that is not a test file; part $CP_I of $code_parts: the code this push changes is too large for one reading, so the gate shows it to $code_parts reviewers, a part each, and this part holds changes to $(part_files "$CP_I"). Judge only the changes shown in this part: a change that the commit messages or the lists above name and this part does not show is judged by the reviewer who is shown it):"
   source_list_str="$(only_in_part "$source_list")"
   [ -n "$source_list_str" ] || source_list_str="  none"
