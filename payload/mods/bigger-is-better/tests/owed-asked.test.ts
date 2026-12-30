@@ -839,6 +839,19 @@ test("#5792: a changed file on the job's own branch takes nothing from what its 
   expect((await worded($, w)).text).toContain(wentAhead('What you asked for is merged.'))
 })
 
+for (const [who, shared, says] of [
+  ['the job alone uses that branch', false, wentAhead('What you asked for is merged.')],
+  ['another released job shares that branch', true, 'The guard could not tell whether it was merged.'],
+] as const)
+  test(`#5792: a job merged from its own branch is not said to be only started for a file changed there afterwards, where its agents' branches hold nothing: ${who}`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await released($, on, TWO, BUILT, { status: ' M notes.md' })
+    await claimedBy(w, 'agent-a')
+    if (shared) w.store['owed:t2'] = { ...kept(w, 't1'), id: 't2', offer: 'o2' }
+    w.tctl.lists[JOB_BRANCH] = MERGED_PR
+    w.tctl.changedAt = { [`${APP}/notes.md`]: T0 + 2 * HOUR }
+    expect((await worded($, w)).text).toContain(says)
+  })
+
 const TAKEN_IN = 'a'.repeat(40)
 const MERGED_AT_HEAD = [{ ...MERGED_PR[0], headRefOid: TAKEN_IN }]
 const UNSURE = 'The guard could not tell whether it was merged.'

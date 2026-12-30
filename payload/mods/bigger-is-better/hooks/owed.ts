@@ -1195,8 +1195,8 @@ const together = (reached: readonly Built[]): Built => {
   return (['committed', 'merged', 'started'] as const).find(has) ?? 'nothing'
 }
 
-const besideAgents = (own: Built, isShared: boolean, agents: Built): Built => {
-  if (own === 'started') return 'nothing'
+const besideAgents = (reached: Built, hasMerged: boolean, isShared: boolean, agents: Built): Built => {
+  const own = reached !== 'started' ? reached : hasMerged ? 'merged' : 'nothing'
   if (!isShared || own === 'nothing') return own
   if (agents === 'committed' || agents === 'merged') return 'nothing'
   return own === 'unknown' ? 'unknown' : 'merge-unknown'
@@ -1232,7 +1232,7 @@ async function builtUnder($: EngineInterface, o: Owed, asks: MergeAsks = mergeAs
     }
   }
   const agents = settled.slice(0, handed.length)
-  const own = settled.slice(handed.length).map(b => besideAgents(b, isShared, together(agents)))
+  const own = settled.slice(handed.length).map((b, i) => besideAgents(b, read[handed.length + i]?.merge !== undefined, isShared, together(agents)))
   const built = together([...agents, ...own])
   return built === 'nothing' ? 'started' : built
 }

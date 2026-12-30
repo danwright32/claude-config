@@ -14390,13 +14390,16 @@ parts holds for these.
   - **unknown:** git does not answer or the branch is gone, and no merged pull request is found.
   - **nothing:** also a branch that only took in a default branch that moved after the release.
 
-  With several branches (`together`), committed on any of them is committed, and merged means each
-  that holds work is. Where one cannot be read and another holds work, or one merged and another
-  holds only changed files, it is merge-unknown. Started is said only where none shows more.
+  With several branches (`together`), one whose merge could not be told makes the whole job
+  merge-unknown, even where another is committed. So does one that cannot be read beside one that
+  holds work, and one that merged beside one that holds only changed files. Otherwise committed on
+  any of them is committed, and merged means each that holds work is. Started is said only where none
+  shows more.
   - **The job's own branch beside the agents'** (`besideAgents`): changed files on it say nothing of
-    the job, since the session that released it works there too. Where another released job shares
-    that branch, its commits cannot be told apart: they add nothing to what an agent committed or
-    merged, and where no agent did either the job is merge-unknown, never started.
+    the job, since the session that released it works there too, so once it has merged a file changed
+    there later leaves it merged. Where another released job shares that branch, its commits cannot
+    be told apart: they add nothing to what an agent committed or merged, and where no agent did
+    either the job is merge-unknown, never started.
   - **An agent's branch taken into another of the job's branches that merged** (`takenInto`) is
     merged where its tip is in the last commit that pull request held (`headRefOid`, by
     `git merge-base --is-ancestor`). Where that is not so or cannot be read it is merge-unknown,
