@@ -3644,6 +3644,52 @@ test('a half typed message that came back and was then changed is not said to be
   expect(w.logs).toEqual([])
 })
 
+test('a half typed message seen back only as Dan types on in it is not said to be missing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { box: { text: 'half typed', cursor: 10 } })
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: '', cursor: 0 }
+    await edits($, w, RECONNECT)
+    w.terminal.box = { text: '', cursor: 0 }
+    await runs($, 'remote-control')
+    w.terminal.box = { text: 'half typed', cursor: 10 }
+    await edits($, w, '!')
+    w.terminal.box = { text: 'something else', cursor: 14 }
+  }
+  await looks(w)
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(w.terminal.typed).toEqual(['draft'])
+  expect(w.logs).toEqual([])
+})
+
+test('a half typed message only seen before it was set aside is still said to be missing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { box: { text: 'half typed', cursor: 10 } })
+  w.terminal.onType = async () => {
+    await fills($, w, 'completion', 'half typed')
+    w.terminal.box = { text: '', cursor: 0 }
+    await edits($, w, RECONNECT)
+    w.terminal.box = { text: '', cursor: 0 }
+    await runs($, 'remote-control')
+  }
+  await looks(w)
+  await w.clock.advance(5 * SECOND)
+  await w.clock.settle()
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('Ctrl+S')
+})
+
+test('an old message Dan brings up once the command has run is left alone (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const typing = w.terminal.onType
+  w.terminal.onType = async how => {
+    await typing(how)
+    await fills($, w, 'history', 'an old message')
+  }
+  await afterTyping(w)
+  expect(w.terminal.box.text).toBe('an old message')
+  expect(w.logs).toEqual([])
+})
+
 for (const [what, happens] of [
   ['connects itself', ($, w) => opens(w, 'e2')],
   ['is disconnected by hand', $ => says($, DISCONNECTED)],

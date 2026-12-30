@@ -309,7 +309,7 @@ async function returnCursor($: EngineInterface, draft: Box): Promise<void> {
 
 async function checkDraft($: EngineInterface, was: Watch, draft: Box): Promise<void> {
   const isThere = async () => !was.draft || was.isBack || (await $.prompt.read()).text.includes(was.draft)
-  if (await sleepUntil($, BACK_MS, isThere)) return was.draft === draft.text ? returnCursor($, draft) : undefined
+  if (await sleepUntil($, BACK_MS, isThere)) return returnCursor($, draft)
   await noteBox($, { kind: 'cleared', text: was.draft })
   $.ui.log(`${WHO} set your half typed message aside to reconnect this session, and it has not come back by itself. Press Ctrl+S in the empty prompt box to bring it back.`)
 }
