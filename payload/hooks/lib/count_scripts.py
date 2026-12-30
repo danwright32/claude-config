@@ -189,7 +189,7 @@ def met(name, lines):
 
 
 def unread(name, why):
-    return ("COUNT SCRIPT COULD NOT BE READ: %s names ~/.claude/projects, and it could not be read (%s), so whether it lists "
+    return ("COUNT SCRIPT COULD NOT BE READ: %s holds both .claude and projects, and it could not be read (%s), so whether it lists "
             "the folder itself is not known. If it is a count: %s" % (name, why, WHAT_TO_WRITE))
 
 
@@ -200,7 +200,7 @@ def judged(script):
     try:
         lines = LINES_OF[language](text)
     except Unread as e:
-        return unread(name, "not valid %s: %s" % (language, e)) if NAMED.search(text) else None
+        return unread(name, "not valid %s: %s" % (language, e))
     source = text.split("\n")
     names_folder = any(NAMED.search(t) for t in wrote)
     if not names_folder and wrote != [text]:
@@ -221,7 +221,7 @@ def notice(payload):
     try:
         said = [judged(script) for script in fed_scripts(command)]
     except Unread as e:
-        return unread("a script in this command", e) if NAMED.search(command) else None
+        return unread("a script in this command", e)
     return "\n\n".join(text for text in said if text)
 
 

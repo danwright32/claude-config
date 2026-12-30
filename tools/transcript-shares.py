@@ -50,13 +50,14 @@ counted and named, and END then says `complete=no`:
 
 - MALFORMED, per file: lines that are not JSON, are nested too deep to parse, or carry an id that is
   not a string. The line is skipped and the rest of the file is read.
-- UNREADABLE: a file that cannot be opened, a folder that cannot be listed, and a file whose read
+- UNREADABLE: a file that cannot be opened, a folder that cannot be listed or is a link, and a file whose read
   fails part way. For the last, NOTHING from that file is counted (a partial transcript would carry
   a wrong context into every share), and the line says after which line it failed.
 
-Output is tab separated: WINDOW, INPUT, UNREADABLE, MALFORMED, TOTAL, HOOKNUMBERS, then KIND,
+Output is tab separated: WINDOW, REACH, INPUT, UNREADABLE, MALFORMED, TOTAL, HOOKNUMBERS, then KIND,
 INFERRED, SNAPSHOT, NOT_SENT, HOOK, SHARE, READS and WORDS per kind, SESSION for the largest main sessions,
-COMPACTIONS, END.
+COMPACTIONS, END. The lines under REACH are sentences, not columns: how far back each kind of record
+goes, over every project whatever --project names.
 """
 import argparse
 import collections
@@ -503,8 +504,10 @@ def find_files(root, projects, since, until):
             return e.strerror or str(e)
         return None
 
+    linked = [os.path.join(root, n) for n in names if os.path.islink(os.path.join(root, n))]
     return (len(names), [(p, problem(p)) for p in wanted(reading.paths())], len(wanted(reading.older())),
-            [(p, "folder cannot be listed") for p in wanted(reading.unread)], reading.statement(name_folders=False))
+            [(p, "folder cannot be listed") for p in wanted(reading.unread)]
+            + [(p, "a link, which is never followed") for p in linked], reading.statement(name_folders=False))
 
 
 def home_relative(path):
@@ -587,7 +590,7 @@ def main(argv):
     except transcript_records.NoRecords as e:
         print("\n".join(out + ["NO TRANSCRIPTS ROOT: %s" % e]))
         return 1
-    out.append(reach)
+    out += ["REACH\tevery project, whatever --project names:", reach]
     jobs = [(p, since, until) for p, err in found if err is None]
     if a.jobs > 1 and len(jobs) > 1:
         from multiprocessing import Pool

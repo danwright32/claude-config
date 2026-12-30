@@ -171,11 +171,12 @@ def main(argv):
 
     host = socket.gethostname().split(".")[0]
     ex = " ".join(f"{k}={v}" for k, v in excluded.items())
+    if read == 0:
+        print("NOTHING READ: no transcript in the window could be read, so these counts measure nothing")
     print(f"HOST {host} DAYS {a.days} READ {read} UNREAD {unread} EXCLUDED {ex} LEDGER {ledger_state} DISMISSED {dismissed}"
           f" REACH {' '.join(reading.reach_fields())} AT {stamp}")
     print(reading.statement(), file=sys.stderr)
     if read == 0:
-        print("NOTHING READ: no transcript in the window could be read, so these counts measure nothing")
         return 1
     for n in sorted(set(sessions) | set(mentions) | set(reviews)):
         print(f"L{n}\t{sessions.get(n, 0)}\t{mentions.get(n, 0)}\t{reviews.get(n, 0)}")

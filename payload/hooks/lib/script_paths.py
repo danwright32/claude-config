@@ -379,12 +379,9 @@ class TreeReader:
                 yield from self.run(node)
 
     def run(self, call):
-        given = [a for a in call.args if isinstance(a, (ast.List, ast.Tuple))]
-        if isinstance(call.args[0], (ast.List, ast.Tuple)):
-            words = call.args[0].elts
-        elif given:
-            words = [call.args[0]] + given[0].elts
-        else:
+        held = [[h.elts for h in self.holders(a) if isinstance(h, (ast.List, ast.Tuple))] for a in call.args]
+        commands = held[0] or [[call.args[0]] + words for words in next(filter(None, held[1:]), [])]
+        if not commands:
             for text in self.text(call.args[0]):
                 if ".claude" in text:
                     try:
@@ -392,8 +389,9 @@ class TreeReader:
                     except Unread:
                         continue
                     yield from (listing._replace(line=call.lineno) for listing in found)
-            return
-        yield from command_listings(call.lineno, [Word({text.replace("*", QUOTED_STAR) for text in self.text(w)}) for w in words], set())
+        for words in filter(None, commands):
+            yield from command_listings(
+                call.lineno, [Word({text.replace("*", QUOTED_STAR) for text in self.text(w)}) for w in words], set())
 
     def spelled(self):
         for node in self.nodes:

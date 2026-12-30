@@ -473,6 +473,20 @@ out = subprocess.run("find ~/.claude/projects -name '*.jsonl' | wc -l", shell=Tr
 import os, subprocess
 ROOT = os.path.expanduser("~/.claude/projects")
 out = subprocess.check_output(["find", ROOT, "-name", "*.jsonl"])
+### met py B a shell command whose parts are held in a name
+import os, subprocess
+ROOT = os.path.expanduser("~/.claude/projects")
+cmd = ["find", ROOT, "-name", "*.jsonl"]
+out = subprocess.run(cmd, capture_output=True)
+### quiet py L4 one session's id in parts held in a name
+import os, subprocess, sys
+cmd = ["find", os.path.expanduser("~/.claude/projects"), "-name", sys.argv[1] + ".jsonl"]
+out = subprocess.run(cmd, capture_output=True)
+### met py C an empty list handed to a call of the same name
+import glob, os
+def call(names): return names
+db.run([])
+paths = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))
 ### met py B in two steps
 import os
 ROOT = os.path.expanduser("~/.claude/projects")
@@ -609,6 +623,15 @@ console.log(execSync(`find ${root} -name '*.jsonl' | wc -l`).toString())
 import { spawnSync } from 'node:child_process'
 const root = process.env.HOME + '/.claude/projects'
 console.log(spawnSync('find', [root, '-name', '*.jsonl']).stdout)
+### met ts B a shell command whose arguments are held in a name
+import { spawnSync } from 'node:child_process'
+const root = process.env.HOME + '/.claude/projects'
+const args = [root, '-name', '*.jsonl']
+console.log(spawnSync('find', args, { encoding: 'utf8' }).stdout)
+### met ts C an empty list handed to a call of the same name
+stmt.run([])
+const root = process.env.HOME + '/.claude/projects'
+for (const p of readdirSync(root)) for (const f of readdirSync(join(root, p))) if (f.endsWith('.jsonl')) console.log(f)
 ### met ts C a block straight after the call that starts the walk
 const files: string[] = [];
 const walk = (dir: string, depth: number) => {
@@ -865,6 +888,13 @@ PY
 exits "a script it cannot read goes ahead" 0
 says "a script it cannot read is said to be unread" "COULD NOT BE READ"
 says "and the reader is named all the same" "$READER_LINE"
+wrote broken-split.py <<'PY'
+import os
+CLAUDE = os.path.expanduser("~/.claude")
+for folder, _, names in os.walk(os.path.join(CLAUDE, "projects")
+    print(names)
+PY
+says "nor is one that splits the path over two names passed in silence" "COULD NOT BE READ"
 wrote broken-other.py <<'PY'
 print("nothing about sessions"
 PY

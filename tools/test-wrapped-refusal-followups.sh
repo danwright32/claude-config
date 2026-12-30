@@ -94,7 +94,7 @@ L="$WORK/ledger"; mkdir -p "$L"
   printf 'not a row\n'
 } > "$L/refusals.tsv"
 
-run(){ python3 "$TOOL" --root "$P" --ledger "$L/refusals.tsv" --since 2026-10-23 --until 2026-11-04 "$@" 2>&1; }
+run(){ TZ=America/New_York python3 "$TOOL" --root "$P" --ledger "$L/refusals.tsv" --since 2026-10-23 --until 2026-11-04 "$@" 2>&1; }
 out="$(run)"; rc=$?
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; echo "${out:0:3000}"; }
 

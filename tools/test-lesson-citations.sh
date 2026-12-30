@@ -125,6 +125,10 @@ out="$(python3 "$TOOL" --projects "$WORK/nothing" --days 60 --ledger "$LEDGER" 2
 check "no transcript read says so" "NOTHING READ" "$out"
 [ "$rc" -ne 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: nothing read must not exit 0"; }
 
+mkdir -p "$WORK/no-records"
+out="$(python3 "$TOOL" --projects "$WORK/no-records" --days 60 --ledger "$LEDGER" 2>/dev/null)"
+check "#5949 the reason nothing was read comes first, where the re-rank job's cut keeps it" "NOTHING READ" "${out:0:60}"
+
 # THE TIME STAMP (claude-config#566). The monthly re-rank adds both Macs' counts together and refuses
 # when either Mac's are stale, so every header says WHEN it was counted, from the clock the counter
 # was given, never one it reads behind the caller's back (L130).
