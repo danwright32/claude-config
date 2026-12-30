@@ -2739,11 +2739,16 @@ const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, 
   const told: string[] = []
   const handed: string[] = []
   const answers = (result.result as { answers?: unknown } | undefined)?.answers
-  const { given, unread } = await numbersGiven($)
-  const found = answeredIn(input.questions, answers, given)
-  for (const { n, answer } of given.size || unread !== null ? unmatchedIn(input.questions, answers, given) : []) {
+  const { given, asksIt, unread } = await numbersGiven($)
+  const found = answeredIn(input.questions, answers, asksIt)
+  const why = (n: string): string => {
+    const had = given.get(n)
+    if (had) return `its words are not those of the question this session numbered ${n} ("${had.q.text}")`
+    return unread === null ? 'this session numbered none so' : `the rows this session's morning holds could not be read (${unread})`
+  }
+  for (const { n, answer } of given.size || unread !== null ? unmatchedIn(input.questions, answers, asksIt) : []) {
     told.push(notMatched(n, answer))
-    handed.push(`${n} is recorded for no question: ${unread === null ? 'this session numbered none so' : `the rows this session's morning holds could not be read (${unread})`}. His answer is "${answer}": go by it now, and a later morning may offer that question again.`)
+    handed.push(`${n} is recorded for no question: ${why(n)}. His answer is "${answer}": go by it now, and a later morning may offer that question again.`)
   }
   for (const { n, answer } of found) {
     const recorded = await recordQuestion($, (await sleepPaths($)).dir, n, answer)
@@ -2887,16 +2892,21 @@ const noteProposalFiled = async ($: EngineInterface, dir: string, result: { text
 
 const BACKLOG_MS = 14 * 24 * 60 * MIN
 const REST_MS = 24 * 60 * MIN
+const LOOKS_FOR_SHARING = REPORT_WAIT_MINUTES + 5
 let backlogChecked = false
+let backlogLooks = 0
 const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   if (backlogChecked || reading.state === 'asleep' || reading.state === 'awake-here' || reading.state === 'unreadable') return
   if (morningInFlight || askingMorning || (await nightNow($))) return
   backlogChecked = true
+  if ((await lookBack($)) === 'not shared yet' && ++backlogLooks < LOOKS_FOR_SHARING) backlogChecked = false
+}
+const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> => {
   const mine = (await repoOf($)).slug
-  if (!mine) return
+  if (!mine) return 'done'
   const p = await sleepPaths($)
   const ls = await run($, ['ls', p.notes])
-  if (ls.exitCode !== 0) return
+  if (ls.exitCode !== 0) return 'done'
   const now = await $.clock.now()
   const claimedIssues: ProposedIssue[] = []
   const questions: NightQuestion[] = []
@@ -2917,6 +2927,8 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   const quiet: NightQuestion[] = []
   const quietMine: NightQuestion[] = []
   const needsUnread: UnreadNight[] = []
+  const nowhere = new Set<string>()
+  let found: 'done' | 'not shared yet' = 'done'
   for (const name of nights) {
     const generation = name.slice(0, -'.jsonl'.length)
     const at = startOf(name)
@@ -2938,6 +2950,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
     const mineHere = read.issues.filter(i => repoKey(i.repo) === mine)
     const offered = await offeredDir($, generation)
     const wasSplit = await $.fs.exists(`${offered}/${SPLIT_BY_REPOSITORY}`).catch(() => false)
+    if (!wasSplit && at === latest && now - at <= REST_MS) found = 'not shared yet'
     const askedBefore = !wasSplit && (await $.fs.exists(`${offered}/${keyFile(mine)}`).catch(() => false))
     const asks = [...read.questions, ...(at === latest ? [] : read.skipped.map(unskipped))]
     seats ??= await nightSeats($, self)
@@ -2957,6 +2970,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
           if (fact !== null) settled.push(`${r.text}: not asked, since ${fact}`)
           else (isLook ? look : parked).push(r.text)
         }
+      for (const r of rows.taken) if (r.repo === null) nowhere.add(r.text)
     }
     if (at === latest) quiet.push(...read.skipped)
     if (at === latest) for (const q of read.skipped) if ((q.by === null || (seats && !seats.some(seat => seat.id === q.by))) && repoKey(q.repo) === mine) quietMine.push(q)
@@ -2974,12 +2988,13 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   if (!issues.length && !stillAsked.length && !rowsHere && !sorted.filed.length && !sorted.notFiled.length) {
     for (const s of settled) $.ui.log(`From an earlier night, ${s}.`)
     if (needsUnread.length) $.ui.log(rowsUnreadTold(mine, needsUnread))
-    return
+    return found
   }
+  const aboutNone = [...stillAsked.map(q => q.text), ...look, ...parked].some(text => nowhere.has(text))
   const lead =
     issues.length || stillAsked.length || rowsHere
-      ? `${rowsHere ? "Proposals, questions and rows of the night's report" : 'Proposals and questions'} for ${mine} from an earlier night were never put to Dan, since no session in it was open when that night ended: take them up now, as below.`
-      : `Proposals for ${mine} from an earlier night, which no session in it was open to take up, turn out to be filed, or left unfiled, already.`
+      ? `${rowsHere ? "Proposals, questions and rows of the night's report" : 'Proposals and questions'} for ${mine}${aboutNone ? ', and about no one repository,' : ''} from an earlier night: no session had taken them up when this one looked, so take them up now, as below.`
+      : `Proposals for ${mine} from an earlier night, which no session had taken up when this one looked, turn out to be filed, or left unfiled, already.`
   const unreadRows = needsUnread.length ? ` ${rowsUnreadSaid(mine, needsUnread)}` : ''
   try {
     await whileHeld(heldBy($, 'earlier night', "the prompt offering an earlier night's proposals"), () => $.prompt.submit({
@@ -3006,6 +3021,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
     $.ui.log(`scope-modes: ${mine}'s proposals from an earlier night were claimed but could not be offered (${msg(err)}); they are in that night's report`, { to: 'debug' })
     if (needsUnread.length) $.ui.log(rowsUnreadTold(mine, needsUnread))
   }
+  return found
 }
 
 // ---- What a session held while asleep (#1284): its decisions are in hooks/nightheld.ts ----
@@ -6971,7 +6987,7 @@ export const register: Register = on => {
       }
       // A picker whose answer is recorded below is asked only in words Dan can read (#3321, unread.ts);
       // a refused one never reached him and counts neither way, as any other refusal.
-      const unreadPicker = tool === 'AskUserQuestion' ? unreadMorningPicker(input, (await numbersGiven($)).given) : undefined
+      const unreadPicker = tool === 'AskUserQuestion' ? unreadMorningPicker(input, (await numbersGiven($)).asksIt) : undefined
       if (unreadPicker !== undefined) return { deny: unreadPicker } as Awaited<ReturnType<typeof next>>
       if (tool === 'AskUserQuestion' && input.agentId === undefined) {
         const already = await answeredBeforeAsking($, input, ownMorning)

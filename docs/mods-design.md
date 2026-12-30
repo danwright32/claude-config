@@ -2869,7 +2869,10 @@ filing itself and says which it left (#5715).
 - Rows nobody claimed, because the session
   they were left to closed first, are taken by the next session started in that repository; a row about
   no repository only once the night is a day old, so a session at its first minute never takes it from
-  the one that ended sleep. A session whose own morning is still owed looks at no earlier night until
+  the one that ended sleep. A session opened before the night was shared out (`_rows` not there yet)
+  counts as open to the one sharing it, so it looks again each minute until `_rows` is there, 20 looks
+  at most and only for the latest night while that is under a day old; what it took on one look it
+  never offers on the next. A session whose own morning is still owed looks at no earlier night until
   that morning has gone in, so it never offers that night's rows as an earlier night's. An earlier
   night's `needs.json` that cannot be read is said once for the repository (`_unread_<repository>`
   beside the claims): with whatever else that session is offered, or on screen where that is nothing.
@@ -2880,10 +2883,15 @@ filing itself and says which it left (#5715).
   `stillOpen` uses it at wake and for an earlier night, and `answeredBeforeAsking` uses it as a picker
   of 3.n questions is about to open. It reads every saved answer (`state/sleep/answered/`), then the
   decision comments and the ticked Open questions of the issues the question names, each issue read
-  once however many questions name it.
+  once however many questions name it. Of a posted answer and a ticked one the newer is his.
   - It matches by the issue and the words, never by a number a session gave: a picker the morning tool
     did not build is held to a 3.n question only where the words after the number are that question's,
-    so an unrelated picker that opens "3.1" is asked. `questionKey` leaves out
+    so an unrelated picker that opens "3.1" is asked, and its answer is recorded and posted for no
+    question and said so. `asksNumbered` in `hooks/answered.ts` is the one comparison, before he is
+    asked and once he has answered. It takes the forms the morning block shows (a colon after the
+    number, the question's own repository, issue or folder in front, the block's notes in brackets
+    after) and lines a session adds under the question; more words on the question's own line, or
+    another place in front, make it another picker. `questionKey` leaves out
     the issue in front, the choices after, case, spacing, markup, quote marks and closing punctuation;
     one other word is another question. Measured on 349 different night questions and 214 saved
     answers: no two questions differed only by what is left out, so nothing looser was needed, and a
@@ -14468,6 +14476,9 @@ batch is made, so a row whose words were kept from an earlier reading is left ou
 such a question was dropped from the answer with no word of it. Such a job is never settled with the
 rows his standing answer takes (#5958): it is handed back even where every row was settled. A row
 whose merge the guard could not tell is asked, not settled (`merge-unknown` in `owed-standing-none`).
+A batch now keeps how far each job got and is kept as format 2. One a session still holds in format 1
+from before an update is read in the words Dan was asked in, each row's job as not known, so his
+answer to it is recorded and its rows still count as asked.
 
 Since #4644 a hook cut after a batch's dialog closed answers row by row (`unfinishedBatch` in
 `hooks/owed.ts`). Until then the catch read the store

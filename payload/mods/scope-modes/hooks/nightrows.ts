@@ -76,6 +76,7 @@ export type Taking = { generation: string | null; self: string; waker: boolean; 
 export const rowTaker = (io: RowIo, o: Taking) => {
   const claims = new Map<string, Promise<boolean>>()
   const left: LeftRow[] = []
+  const taken: LeftRow[] = []
   let marked: Promise<unknown> | undefined
   const claim = async (generation: string, key: string): Promise<boolean> => {
     const got = await io.claim(generation, key)
@@ -95,8 +96,9 @@ export const rowTaker = (io: RowIo, o: Taking) => {
       if (!claims.has(key)) claims.set(key, claim(o.generation, key))
       mine = (await claims.get(key)) === true
     }
-    if (!mine && r.skipped === undefined) left.push({ ...row, text: r.text })
+    if (mine) taken.push({ ...row, text: r.text })
+    else if (r.skipped === undefined) left.push({ ...row, text: r.text })
     return mine
   }
-  return { takes, left }
+  return { takes, taken, left }
 }

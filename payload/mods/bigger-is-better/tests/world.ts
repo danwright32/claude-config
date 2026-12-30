@@ -1204,6 +1204,13 @@ export const end = async ($: T$, w: TW) => {
 /** A call of the batch tool, which words the keep or build bigger questions waiting as one. */
 export const batched = async ($: T$, input: object, id = 'b1', extra: object = {}) => (await $.tool.call({ tool: 'mcp__bigger-is-better__batch', tool_use_id: id, ...input, ...extra } as never)) as R
 
+type KeptBatch = { rows: Record<string, unknown>[]; question: { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] } }
+export const batchInFormat1 = (kept: unknown, question: string) => {
+  const b = kept as KeptBatch
+  const options = b.question.options.map(o => ({ label: o.label.replace('leave each as it stands', 'keep each as built'), description: o.description.replace(/^.*?You get: /, 'You get: ') }))
+  return { ...b, v: 1, rows: b.rows.map(({ reached: _, ...r }) => r), question: { ...b.question, question, options } }
+}
+
 /** A night that built `n` jobs as asked, each with a bigger version kept: one released through the tools, the rest kept as that one was. */
 export const night = async ($: T$, on: On, n: number) => {
   const w = treeWorld($, on)

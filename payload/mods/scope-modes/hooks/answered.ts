@@ -1,7 +1,7 @@
 import { decisionIn, sameText, type Decision } from './bedtime.ts'
 import { asSettled, etDateOf, itemChoices, openQuestionsIn, questionWords } from './mod-kit/openquestions.ts'
 import type { ItemState, Named } from './settled.ts'
-import { repoKey } from './wake.ts'
+import { repoKey, type NightQuestion } from './wake.ts'
 
 const EDGE_MARKS = /^[`*_"'(\[]+|[`*_"')\].,;:!?]+$/g
 const bare = (word: string) => word.replace(EDGE_MARKS, '') || word
@@ -18,6 +18,31 @@ export const questionKey = (text: string): string =>
 export const sameQuestion = (a: string, b: string): boolean => {
   const key = questionKey(a)
   return key !== '' && key === questionKey(b)
+}
+
+const PLACE = /^([\w.-]+\/[\w.-]+)(?:\s?#(\d+)(?: and #\d+)*)?:\s*/
+const ASIDE = /\s*\([^()]*\)$/
+const placeKey = (repo: string, issue: number | string | null | undefined) => `${repoKey(repo)}#${issue ?? ''}`
+const placed = (text: string): { place: string | null; words: string } => {
+  const m = PLACE.exec(text)
+  return m ? { place: placeKey(m[1] as string, m[2]), words: text.slice(m[0].length) } : { place: null, words: text }
+}
+const withoutAsides = (line: string): string[] => {
+  const cut = line.replace(ASIDE, '')
+  return cut === line ? [line] : [line, ...withoutAsides(cut)]
+}
+
+export type NumberedQuestion = { q: Pick<NightQuestion, 'text' | 'repo' | 'issue' | 'cwd' | 'unchecked'>; repo: string | null }
+
+export const asksNumbered = (afterNumber: string, { q, repo }: NumberedQuestion): boolean => {
+  const said = afterNumber.replace(/\p{Cf}/gu, '').replace(/^\s*[:.)]?\s*/, '')
+  const folder = q.cwd ? `${q.cwd}: ` : ''
+  const asked = placed(folder && said.startsWith(folder) ? said.slice(folder.length) : said)
+  const own = placed(q.text)
+  const places = [own.place, ...[q.repo, repo].flatMap(r => (r ? [placeKey(r, null), placeKey(r, q.issue)] : []))]
+  if (asked.place !== null && !places.includes(asked.place)) return false
+  const words = q.unchecked ? asked.words.replace(` (${q.unchecked})`, '') : asked.words
+  return [words, ...withoutAsides((words.split('\n')[0] ?? '').trimEnd())].some(w => sameQuestion(w, own.words))
 }
 
 type Dated = Decision & { by: string }
@@ -244,6 +269,7 @@ export const answersReader = (io: AnswerIo): AnswersReader => {
     if (!('open' in known)) return known
     const unchecked = [...known.unchecked]
     const unread: { on: string; why: string }[] = []
+    let his: (DansAnswer & { date: string }) | undefined
     for (const [item, read] of await Promise.all(q.named.map(async n => [n, await issue(n)] as const))) {
       const on = `${item.repo}#${item.number}`
       if ('unread' in read) {
@@ -252,7 +278,7 @@ export const answersReader = (io: AnswerIo): AnswersReader => {
       }
       for (const how of ['posted', 'ticked'] as const) {
         const d = read[how].filter(x => sameQuestion(x.question, q.text)).sort(byDate).pop()
-        if (d) return { his: { answer: d.answer, date: d.date, how, on } }
+        if (d && (his === undefined || d.date > his.date)) his = { answer: d.answer, date: d.date, how, on }
       }
       const doubt = read.doubted.find(x => sameQuestion(x.question, q.text))
       if (doubt) {
@@ -260,7 +286,7 @@ export const answersReader = (io: AnswerIo): AnswersReader => {
         unchecked.push(`${on} holds an answer to it by ${doubt.by || 'an account GitHub did not name'}, and whether that is one of Dan's accounts could not be checked${'unread' in accountsRead ? ` (${accountsRead.unread})` : ''}`)
       }
     }
-    return { open: true, unchecked, unread }
+    return his === undefined ? { open: true, unchecked, unread } : { his }
   }
   return { issue, state, saved, answered, lookAgain: () => void (kept = undefined) }
 }

@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Sessions, SessionsList, SessionsRecord } from '../types/index.d.ts'
 import { remember } from './bounded.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
-import { NOT_LOOKED, mayHaveStamped, mayRun, processesIn } from './processes.ts'
+import { LOOK_MS, NOT_LOOKED, mayHaveStamped, mayRun, processesIn } from './processes.ts'
 import type { Processes } from './processes.ts'
 
 const DEAD_MS = 5 * 60_000
@@ -406,8 +406,8 @@ export const register: Register = on => {
           list: d => built.fs.list(d),
           read: p => built.fs.read(p),
           exists: p => built.fs.exists(p),
-          run: (argv, init) => built.process.run(argv, init),
-          after: (ms, fn) => built.clock.after(ms, fn),
+          run: argv => built.process.run(argv, { timeoutMs: LOOK_MS }),
+          clock: { after: (ms, fn) => built.clock.after(ms, fn) },
         },
         `${h}/.claude/sessions`,
       )
@@ -529,8 +529,6 @@ export const register: Register = on => {
       } else return { id, took: false }
       expectNew = false
       release(rec)
-      // The beat a start begins, begun here where no start has: a record nobody stamps reads closed
-      // after five minutes, to every other session.
       if (!beating) {
         built.clock.every(BEAT_MS, () => beat(() => built.clock.now()))
         beating = true

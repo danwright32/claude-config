@@ -7,8 +7,8 @@ import { recordsAnswer, unreadMorningPicker } from '../hooks/unread.ts'
 // asked. The refused character is made from its code point, never written here.
 
 const zw = String.fromCodePoint(0x200b)
-const none: ReadonlySet<string> = new Set()
-const asked: ReadonlySet<string> = new Set(['3.1', '3.2'])
+const none = () => false
+const asked = (n: string) => ['3.1', '3.2'].includes(n)
 const question = (text: string, labels: string[] = ['Keep it', 'Drop it']) => ({ question: text, header: 'Morning', multiSelect: false, options: labels.map(label => ({ label, description: 'What it does.' })) })
 
 test('a picker is one whose answer is recorded only when it names a number this session offered', () => {

@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { BATCH_DESCRIPTION, OWED_SOURCE, RECOMMEND_DESCRIPTION, readOwed } from '../hooks/owed.ts'
 import { reviewLines, tally } from '../hooks/review.ts'
 import { NONE, TWO, withPath } from './fixtures.ts'
-import { APP, KIT_SCOPE_LIVE, T0, ask, batched, end, night, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, KIT_SCOPE_LIVE, T0, ask, batchInFormat1, batched, end, night, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const RELEASE = 'mcp__bigger-is-better__release'
 const RECOMMEND = 'mcp__bigger-is-better__recommend'
@@ -487,6 +487,18 @@ test('#5958: rows he chose to tick himself that wait past the first three are hi
   expect(said(r)).toContain('worded 5 questions as one')
   expect(said(r)).not.toContain('standing answer')
   for (const id of ['t1', 't2', 't3', 't4', 't5']) expect(kept(w, id).answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(batchedBefore(w)).toEqual(['t1', 't2', 't3', 't4', 't5'])
+})
+
+test('#5958: the rows of a batch kept in the format before are his too, and a later batch call settles none of them', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 5)
+  w.tctl.standing = standing('versions')
+  const asked = `3 jobs built as you asked while you were gone, with 2 more to choose after these. Tick each bigger version to build next. One left unticked is kept as built.\n\nRecommended: tick None, and keep each as built. ${WHY}`
+  w.ctl.stateWritten = { key: 'owedBatch', change: v => batchInFormat1(v, asked) }
+  expect((await batched($, { bigger: [], why: WHY, choose: true })).deny).toBeUndefined()
+  const r = await batched($, { bigger: [], why: WHY }, 'b2')
+  expect(said(r)).toContain('worded 5 questions as one')
   expect(decided(w)).toEqual([])
   expect(batchedBefore(w)).toEqual(['t1', 't2', 't3', 't4', 't5'])
 })

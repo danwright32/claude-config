@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { answersIt, answersReader, sameQuestion, tickedAnswers, type Accounts, type Asked } from '../hooks/answered.ts'
+import { answersIt, answersReader, asksNumbered, sameQuestion, tickedAnswers, type Accounts, type Asked } from '../hooks/answered.ts'
 import { decisionComment, settledComment } from '../hooks/bedtime.ts'
 import { asSettled } from '../hooks/mod-kit/openquestions.ts'
 
@@ -64,6 +64,22 @@ describe('two wordings are one question only when their words are the same (#539
       expect([other, sameQuestion('Keep the limit at 5?', other)]).toEqual([other, false])
     expect(sameQuestion('', '')).toBe(false)
     expect(sameQuestion('Drop a.b?', 'Drop a.c?')).toBe(false)
+  })
+})
+
+describe('a picker is a night question only where the words after its number are that question\'s (#5399)', () => {
+  const night = (over: object = {}, repo: string | null = 'o/r') => ({ q: { text: 'Keep the limit at 5?', repo: 'o/r', issue: 7, cwd: null, ...over }, repo })
+  test('the forms the morning block shows, and what a session adds after the words, are that question', () => {
+    for (const words of [' Keep the limit at 5?', ': Keep the limit at 5?', '. keep the limit at `5`', ' o/r: Keep the limit at 5?', ' O/R #7: Keep the limit at 5?', ' o/r#7: Keep the limit at 5?', ' Keep the limit at 5? (noted with no choices)', ' Keep the limit at 5? (choices: Yes / No)', ' Keep the limit at 5?\n\nNo choices were noted with it.', ' Keep the limit at 5?\n\nRecommended: Keep it. It holds.'])
+      expect([words, asksNumbered(words, night())]).toEqual([words, true])
+    expect(asksNumbered(' /w/one: Keep the limit at 5?', night({ repo: null, issue: null, cwd: '/w/one' }))).toBe(true)
+    expect(asksNumbered(' o/r: Keep the limit at 5?', night({ repo: null, issue: null, cwd: '/w/one' }))).toBe(true)
+    expect(asksNumbered(' o/r #7: Keep the limit at 5? (HTTP 502 (twice)) (choices: Yes / No)', night({ unchecked: 'HTTP 502 (twice)' }))).toBe(true)
+    expect(asksNumbered(' Drop the table?', night({ text: 'o/r#9: Drop the table?' }))).toBe(true)
+  })
+  test('other words, more words on the same line, another place or no words are not', () => {
+    for (const words of ['', ' ', ' Move the import?', ' Keep the limit at 6?', ' Keep the limit at 5 and the cap?', ' Keep the limit at 5? And drop the cap?', ' a/b: Keep the limit at 5?', ' o/r #8: Keep the limit at 5?', ' o/r#8: Keep the limit at 5?', ' /w/two: Keep the limit at 5?', '.2 Keep the limit at 5?'])
+      expect([words, asksNumbered(words, night())]).toEqual([words, false])
   })
 })
 
@@ -141,6 +157,15 @@ describe('whether Dan has answered a question is read in one place (#5399)', () 
   test('a decision posted on the issue is found, the latest where he changed his mind', async () => {
     const w = world({ issues: { 'o/r#3': { comments: [{ body: decided('Keep the limit at 5?', 'Yes', '2026-12-16') }, { body: decided('Keep the limit at 5?', 'No', '2026-12-18') }] } } })
     expect(await w.answered(asked())).toEqual({ his: { answer: 'No', date: '2026-12-18', how: 'posted', on: 'o/r#3' } })
+  })
+  test('where one answer is posted and another ticked, the newer is his, on whichever of the issues it names', async () => {
+    const ticked = (answer: string, date: string) => `## Open questions\n\n- [x] Keep the limit at 5? (answered ${date} ET: ${answer})\n`
+    const both = (tick: string, post: string) => world({ issues: { 'o/r#3': { body: ticked('No', tick), comments: [{ body: decided('Keep the limit at 5?', 'Yes', post) }] } } }).answered(asked())
+    expect(await both('2026-12-18', '2026-12-16')).toEqual({ his: { answer: 'No', date: '2026-12-18', how: 'ticked', on: 'o/r#3' } })
+    expect(await both('2026-12-16', '2026-12-18')).toMatchObject({ his: { answer: 'Yes', how: 'posted' } })
+    expect(await both('2026-12-18', '2026-12-18')).toMatchObject({ his: { answer: 'Yes', how: 'posted' } })
+    const w = world({ issues: { 'o/r#3': { comments: [{ body: decided('Keep the limit at 5?', 'Yes', '2026-12-16') }] }, 'o/r#4': { body: ticked('No', '2026-12-18') } } })
+    expect(await w.answered(asked({ named: [{ repo: 'o/r', number: 3 }, { repo: 'o/r', number: 4 }] }))).toMatchObject({ his: { answer: 'No', on: 'o/r#4' } })
   })
   test('a question ticked with his answer in the Open questions is found', async () => {
     const w = world({ issues: { 'o/r#3': { body: '## Open questions\n\n- [x] Keep the limit at 5? (answered 2026-12-17 ET: Yes, for now (see #9))\n- [ ] Rename it?\n' } } })

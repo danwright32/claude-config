@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { answerKey } from '../hooks/bedtime.ts'
-import { answeredIn, distinctQuestions, judgeNamed, linkNumber, linksIn, namedItems, notAQuestion, settledKey } from '../hooks/settled.ts'
+import { answeredIn, distinctQuestions, judgeNamed, linkNumber, linksIn, namedItems, notAQuestion, settledKey, unmatchedIn } from '../hooks/settled.ts'
 import { proposalsIn, type NightQuestion } from '../hooks/wake.ts'
 import { DISTINCT_FIXTURES, NOT_A_QUESTION_FIXTURES } from './night-question-fixtures.ts'
 
@@ -133,7 +133,14 @@ describe("settledKey: an answer is kept where the before bed round keeps one", (
 })
 
 describe('answeredIn: the 3.n questions Dan answered in a morning picker', () => {
-  const offered = new Set(['3.1', '3.2'])
+  const offered = (n: string) => ['3.1', '3.2'].includes(n)
+  test('of two questions under one number the one whose words match is answered, and the other is not', () => {
+    const qs = [{ question: '3.1 Move the import?' }, { question: '3.1 Keep the old flag?' }]
+    const answers = { '3.1 Move the import?': 'Now', '3.1 Keep the old flag?': 'Keep it' }
+    const flag = (_n: string, words: string) => words === ' Keep the old flag?'
+    expect(answeredIn(qs, answers, flag)).toEqual([{ n: '3.1', answer: 'Keep it' }])
+    expect(unmatchedIn(qs, answers, flag)).toEqual([{ n: '3.1', answer: 'Now' }])
+  })
   test('a picker whose question starts with its number, answered, is answered', () => {
     const qs = [{ question: '3.1 Apply the migration in PR #52?' }, { question: '3.2 Keep the old flag?' }]
     expect(answeredIn(qs, { '3.1 Apply the migration in PR #52?': 'Apply it', '3.2 Keep the old flag?': '' }, offered)).toEqual([{ n: '3.1', answer: 'Apply it' }])

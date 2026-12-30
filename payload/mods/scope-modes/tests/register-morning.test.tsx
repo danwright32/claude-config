@@ -814,7 +814,7 @@ test('a repository with no live session at wake keeps its proposals for the next
   await clock.settle()
   const offered = w.prompts.filter(p => p.includes('Bid totals round twice'))
   expect(offered.length).toBe(1)
-  expect(offered[0]).toMatch(/^Proposals and questions for acme\/bidspoke from an earlier night were never put to Dan, since no session in it was open when that night ended: take them up now, as below\./)
+  expect(offered[0]).toMatch(/^Proposals and questions for acme\/bidspoke from an earlier night: no session had taken them up when this one looked, so take them up now, as below\./)
   expect(offered[0]).not.toContain('Date parse drops the zone')
   await clock.advance(3 * MIN)
   expect(w.prompts.filter(p => p.includes('Bid totals round twice')).length).toBe(1)
@@ -1093,7 +1093,8 @@ test('a proposal GitHub already holds is shown as already filed with its number,
   const said = w.prompts.filter(p => p.includes(BIDS_TITLE))
   expect(said.length).toBe(1)
   expect(said[0]).toContain(`5.1 Acme/Bidspoke#4643: ${BIDS_TITLE}`)
-  expect(said[0]).not.toMatch(/were never put to Dan/)
+  expect(said[0]).toMatch(/^Proposals for acme\/bidspoke from an earlier night, which no session had taken up when this one looked, turn out to be filed, or left unfiled, already\./)
+  expect(said[0]).not.toMatch(/take them up now/)
   // Asked of the repository named, open and closed since the night before the proposal's.
   expect(w.dupChecks).toEqual([['acme/bidspoke', '--like', BIDS_TITLE, '--closed-since', '1969-12-31']])
   // A close match only resembles: it is shown with its number for Dan to correct, never recorded as

@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { sameQuestion } from './answered.ts'
+import { asksNumbered } from './answered.ts'
 import { sameCall } from './mod-kit/morningpicker.ts'
 import { NEEDS } from './mod-kit/needsdan.ts'
 import { askFault } from './mod-kit/shown.ts'
@@ -8,7 +8,7 @@ import { dirsOf } from './mergedeploy.ts'
 import type { HeldDelivery } from './nightheld.ts'
 import { expandCommands } from './nightbans.ts'
 import { ghWords, type Cmd } from './nobuild.ts'
-import { settledKey, type ItemState, type Named } from './settled.ts'
+import { numberedWords, settledKey, type AsksIt, type ItemState, type Named } from './settled.ts'
 import { lookKinds, questionRow, sameRows, type NightQuestion } from './wake.ts'
 import { mergeRunOf, movesFolder } from './winddown.ts'
 
@@ -162,9 +162,13 @@ export async function numberAsked($: EngineInterface, asked: readonly Numbered[]
   })
   return [...now.values()].map(a => a.q)
 }
-export async function numbersGiven($: EngineInterface): Promise<{ given: Set<string>; unread: string | null }> {
+const asksNow = (n: string, words: string): boolean => {
+  const had = numbered.get(n)
+  return had !== undefined && asksNumbered(words, had)
+}
+export async function numbersGiven($: EngineInterface): Promise<{ given: ReadonlyMap<string, Numbered>; asksIt: AsksIt; unread: string | null }> {
   const unread = await readRows($)
-  return { given: new Set(numbered.keys()), unread: unread === null ? null : unread.unread }
+  return { given: new Map(numbered), asksIt: asksNow, unread: unread === null ? null : unread.unread }
 }
 export async function questionNumbered($: EngineInterface, n: string): Promise<Numbered | undefined> {
   await readRows($)
@@ -178,19 +182,8 @@ export async function numberedIn($: EngineInterface, questions: unknown): Promis
   const asked = numberedWords(questions)
   if (!asked.length) return new Map()
   await readRows($)
-  return new Map(
-    asked.flatMap(({ n, words }) => {
-      const had = numbered.get(n)
-      return had !== undefined && sameQuestion(words, had.q.text) ? [[n, had] as const] : []
-    }),
-  )
+  return new Map(asked.filter(a => asksNow(a.n, a.words)).map(a => [a.n, numbered.get(a.n) as Numbered] as const))
 }
-const numberedWords = (questions: unknown): { n: string; words: string }[] =>
-  (Array.isArray(questions) ? questions : []).flatMap(q => {
-    const m = /^\s*(3\.\d+)\b([\s\S]*)$/.exec(String((q as { question?: unknown } | null)?.question ?? ''))
-    return m ? [{ n: m[1] as string, words: (m[2] as string).trim() }] : []
-  })
-const askedNumbers = (questions: unknown): string[] => numberedWords(questions).map(q => q.n)
 const heldSaid = (lead: string, last: boolean): string => {
   const one = tickedBefore.length === 1
   return `${lead}He ticked ${tickedBefore.join('; ')} in the pickers he answered before. Do ${one ? 'it' : 'each'} now, checking first that it is still needed${last ? '.' : `: ${one ? 'it does' : 'they do'} not wait on the rows still owed to him.`}`
@@ -226,9 +219,10 @@ const putSaidOf = (built: ReadonlySet<string>, named: readonly string[] = []): s
   return put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where he gave none, or it did not reach you or could not be posted.` : ''
 }
 export async function askedAlone($: EngineInterface, questions: unknown): Promise<void> {
-  const asked = askedNumbers(questions)
-  if (!asked.length) return
+  const numberedHere = numberedWords(questions)
+  if (!numberedHere.length) return
   await changeRows($, () => {
+    const asked = numberedHere.filter(a => asksNow(a.n, a.words)).map(a => a.n)
     for (const n of asked) if (morningRows?.required.has(n)) hisQuestions.add(n)
     nowPut(asked)
   })

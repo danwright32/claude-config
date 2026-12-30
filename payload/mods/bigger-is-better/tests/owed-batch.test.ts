@@ -4,7 +4,7 @@ import { CHOOSE } from '../hooks/batch.ts'
 import { NONE_OF_THEM, TICKED_ONLY } from '../hooks/mod-kit/morningpicker.ts'
 import { OWED_SOURCE } from '../hooks/owed.ts'
 import { handedKey } from '../hooks/handed.ts'
-import { APP, KIT_SCOPE_LIVE, T0, ask, batched as batch, end, night, onBranch, said, type R, type TW } from './world.ts'
+import { APP, KIT_SCOPE_LIVE, T0, ask, batchInFormat1, batched as batch, end, night, onBranch, said, type R, type TW } from './world.ts'
 
 const BATCH = 'mcp__bigger-is-better__batch'
 const WHY = 'Each was a small fix.'
@@ -149,6 +149,36 @@ test('#5841: a question Dan typed at, and one he was shown whose job now holds n
   expect(beside).toContain('t2 and t3 are not in this batch')
   expect(beside).toContain('"question": "t2"')
   expect(beside).toContain('"question": "t3"')
+})
+
+test('#5841: a batch whose reason could not be drawn is refused with the questions left out of it still handed over', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  untouched(w, 3)
+  const refused = (await batch($, { bigger: [], why: 'Each was a <b>small</b> fix.' })).deny
+  expect(refused).toContain('Give a shorter "why".')
+  expect(refused).toContain('t3 is not in this batch')
+  expect(refused).toContain('"question": "t3"')
+})
+
+test('a batch asked in the words of the format before is recorded from his answer', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const asked = '2 jobs were built as you asked while you were gone, each with a bigger version on offer. Tick each bigger version to build next. One left unticked is kept as built.\n\nRecommended: tick Making report 2 faster. Each was a small fix.'
+  const questions: Question[] = []
+  w.ctl.stateWritten = {
+    key: 'owedBatch',
+    change: v => {
+      const before = batchInFormat1(v, asked)
+      questions.push(before.question)
+      return before
+    },
+  }
+  const call = callIn(await batch($, { bigger: ['t2'], why: WHY }))
+  w.ctl.answer = 'Making report 2 faster (Recommended)'
+  const told = await ask($, { ...call, questions })
+  expect(told.deny).toBeUndefined()
+  expect(said(told)).toContain('Recorded on t1 and t2.')
+  expect(kept(w, 't1').answer).toMatchObject({ chose: 'keep' })
+  expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger' })
 })
 
 test('#5841: a job whose branch only took in a default branch that moved after the release is no row of the batch', KIT_SCOPE_LIVE, async ($, on) => {

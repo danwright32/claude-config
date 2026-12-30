@@ -2726,7 +2726,7 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
       ...(input.choose === true ? { left: { ids: later, bigger: bigger.filter(x => later.includes(x)) } } : {}),
     })
     const unread = askFault({ questions: [b.question] })
-    if (unread !== undefined) return { deny: `${told ? `${told} ` : ''}${unread.what} would not reach Dan as written: ${unread.fault}. ${told ? `Of the ${many(open.length, 'question')} left, none was asked` : 'Nothing was asked'}. Give a shorter "why".` }
+    if (unread !== undefined) return { deny: `${told ? `${told} ` : ''}${unread.what} would not reach Dan as written: ${unread.fault}. ${told ? `Of the ${many(open.length, 'question')} left, none was asked` : 'Nothing was asked'}. Give a shorter "why".${beside}` }
     await $.state.set(batchRef, b)
     await event($, 'owed-batched', { batch: b.id, owed: asked, form: b.form, recommended: b.recommended })
     const source = `${OWED_SOURCE}:${b.id}`

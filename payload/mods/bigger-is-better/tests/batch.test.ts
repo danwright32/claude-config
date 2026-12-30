@@ -105,6 +105,55 @@ test('a batch is read back from what was kept only where it reads as one', () =>
   for (const bad of [undefined, null, {}, { ...b, v: 1 }, { ...b, rows: b.rows.map(({ reached: _, ...r }) => r) }, { ...b, rows: b.rows.map(r => ({ ...r, reached: 'built' })) }, { ...b, rows: [] }, { ...b, rows: [{ id: 't1' }] }, { ...b, question: 'x' }, { ...b, form: 'other' }, { ...b, recommended: ['t9'] }]) expect(readBatch(bad)).toBeUndefined()
 })
 
+const keptBefore = (n: number, recommended: string[], form: 'ticks' | 'stated', question: { question: string; options: { label: string; description: string }[] }) => ({
+  v: 1,
+  id: 'b1',
+  at: '2026-12-06T12:00:00.000Z',
+  session: 's1',
+  form,
+  rows: rows(n).map(({ reached: _, ...r }) => r),
+  recommended,
+  why: 'Each was a small fix.',
+  question: { question: question.question, header: 'On return', multiSelect: form === 'ticks', options: question.options },
+})
+const TICKS_BEFORE = keptBefore(3, ['t2'], 'ticks', {
+  question: '3 jobs were built as you asked while you were gone, each with a bigger version on offer. Tick each bigger version to build next. One left unticked is kept as built.\n\nRecommended: tick Making report 2 faster. Each was a small fix.',
+  options: [
+    { label: 'Making report 2 faster (Recommended)', description: 'You get: report 2 loads in 0.4 seconds' },
+    { label: 'Making report 1 faster', description: 'You get: report 1 loads in 0.4 seconds' },
+    { label: 'Making report 3 faster', description: 'You get: report 3 loads in 0.4 seconds' },
+    { label: 'None of these: keep each as built', description: 'No bigger version is built.' },
+  ],
+})
+const STATED_BEFORE = keptBefore(4, ['t1'], 'stated', {
+  question:
+    '4 jobs were built as you asked while you were gone, each with a bigger version on offer:\n1. Making report 1 faster\n2. Making report 2 faster\n3. Making report 3 faster\n4. Making report 4 faster\n\nRecommended: build the bigger version of 1, and keep the other 3 as built. Each was a small fix.',
+  options: [
+    { label: 'Build the bigger version of 1 (Recommended)', description: 'Each is a new job, offered to you first. The rest are kept as built.' },
+    { label: 'Keep all 4 as built', description: 'No bigger version is built.' },
+    { label: CHOOSE, description: 'Nothing is recorded yet. They are asked next, up to three at a time.' },
+  ],
+})
+
+test('a batch kept in the format before still reads, in the words Dan was asked in, and his answer to it is taken', () => {
+  const ticks = readBatch(TICKS_BEFORE)
+  expect(ticks?.question).toEqual(TICKS_BEFORE.question)
+  expect(ticks?.rows.map(r => [r.id, r.reached])).toEqual([['t1', 'unknown'], ['t2', 'unknown'], ['t3', 'unknown']])
+  if (ticks === undefined) throw new Error('the ticks kept before were not read')
+  expect(answered(ticks, 'Making report 2 faster (Recommended), Making report 3 faster')).toEqual({ chose: { t1: 'keep', t2: 'bigger', t3: 'bigger' } })
+  expect(answered(ticks, 'None of these: keep each as built')).toEqual({ chose: { t1: 'keep', t2: 'keep', t3: 'keep' } })
+  const settle = batchOf({ ...ticks, settles: ['t3'] })
+  expect(readBatch(JSON.parse(JSON.stringify(settle)))).toEqual(settle)
+  const stated = readBatch(STATED_BEFORE)
+  expect(stated?.question).toEqual(STATED_BEFORE.question)
+  if (stated === undefined) throw new Error('the stated answer kept before was not read')
+  expect(answered(stated, 'Keep all 4 as built')).toEqual({ chose: { t1: 'keep', t2: 'keep', t3: 'keep', t4: 'keep' } })
+  expect(answered(stated, 'Build the bigger version of 1 (Recommended)')).toEqual({ chose: { t1: 'bigger', t2: 'keep', t3: 'keep', t4: 'keep' } })
+  expect(answered(stated, CHOOSE)).toEqual({ none: 'choose' })
+  expect(readBatch({ ...TICKS_BEFORE, question: batch(3, ['t2']).question })).toBeUndefined()
+  expect(readBatch({ ...TICKS_BEFORE, v: 3 })).toBeUndefined()
+})
+
 test('a batch settling a None ticked beside rows asks one question of two answers, and is read back as kept (#5794)', () => {
   const b = batchOf({ ...batch(3, ['t2'], { ids: ['t4'], bigger: [] }), settles: ['t1', 't2'] })
   expect(b.question.multiSelect).toBe(false)

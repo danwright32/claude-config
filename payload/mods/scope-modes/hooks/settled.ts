@@ -123,18 +123,24 @@ export const judgeNamed = (named: readonly { item: Named; state: ItemState }[]):
 export const settledKey = (repo: string | null, q: { issue: number | null; text: string; cwd?: string | null }): string =>
   answerKey(repo === null && q.cwd ? q.cwd : repoKey(repo), q.issue ?? 0, q.text)
 
-const answeredNumbers = (questions: unknown, answers: unknown): { n: string; answer: string }[] => {
-  if (!Array.isArray(questions) || !answers || typeof answers !== 'object') return []
-  const out: { n: string; answer: string }[] = []
-  for (const q of questions as { question?: unknown }[]) {
-    const asked = String(q?.question ?? '')
-    const n = /^\s*(3\.\d+)\b/.exec(asked)?.[1]
-    if (!n || out.some(o => o.n === n)) continue
-    const given = (answers as Record<string, unknown>)[asked]
+export type NumberedWords = { n: string; words: string; question: string }
+export const numberedWords = (questions: unknown): NumberedWords[] =>
+  (Array.isArray(questions) ? (questions as ({ question?: unknown } | null)[]) : []).flatMap(q => {
+    const question = String(q?.question ?? '')
+    const m = /^\s*(3\.\d+)\b([\s\S]*)$/.exec(question)
+    return m ? [{ n: m[1] as string, words: m[2] as string, question }] : []
+  })
+
+export type AsksIt = (n: string, words: string) => boolean
+type Answer = { n: string; answer: string }
+const answersTo = (asked: readonly NumberedWords[], answers: unknown): Answer[] =>
+  asked.flatMap(({ n, question }) => {
+    const given = answers && typeof answers === 'object' ? (answers as Record<string, unknown>)[question] : undefined
     const picked = (Array.isArray(given) ? given.map(String) : typeof given === 'string' ? [given] : []).map(s => s.trim()).filter(Boolean)
-    if (picked.length) out.push({ n, answer: picked.join(', ') })
-  }
-  return out
+    return picked.length ? [{ n, answer: picked.join(', ') }] : []
+  })
+export const answeredIn = (questions: unknown, answers: unknown, asksIt: AsksIt): Answer[] => {
+  const found = answersTo(numberedWords(questions).filter(a => asksIt(a.n, a.words)), answers)
+  return found.filter((a, k) => found.findIndex(b => b.n === a.n) === k)
 }
-export const answeredIn = (questions: unknown, answers: unknown, offered: ReadonlySet<string>): { n: string; answer: string }[] => answeredNumbers(questions, answers).filter(a => offered.has(a.n))
-export const unmatchedIn = (questions: unknown, answers: unknown, offered: ReadonlySet<string>): { n: string; answer: string }[] => answeredNumbers(questions, answers).filter(a => !offered.has(a.n))
+export const unmatchedIn = (questions: unknown, answers: unknown, asksIt: AsksIt): Answer[] => answersTo(numberedWords(questions).filter(a => !asksIt(a.n, a.words)), answers)

@@ -3,8 +3,8 @@ export type ProcessIo = {
   list: (dir: string) => Promise<readonly { name: string }[]>
   read: (path: string) => Promise<string>
   exists: (path: string) => Promise<boolean>
-  run: (argv: string[], init: { timeoutMs: number }) => Promise<{ exitCode: number; stdout: string; isStdoutTruncated: boolean }>
-  after: (ms: number, fn: () => void) => { cancel: () => void }
+  run: (argv: string[]) => Promise<{ exitCode: number; stdout: string; isStdoutTruncated: boolean }>
+  clock: { after: (ms: number, fn: () => void) => { cancel: () => void } }
 }
 
 export const NOT_LOOKED: Processes = { running: new Map(), unread: null }
@@ -14,7 +14,7 @@ export const mayHaveStamped = (processes: Processes, sessionId: string, at: numb
   return began === undefined ? processes.unread !== null : began === null || began <= at
 }
 
-const LOOK_MS = 5_000
+export const LOOK_MS = 5_000
 const RECORD_NAME = /^([1-9][0-9]*)\.json$/
 const SESSION_ID = /^[A-Za-z0-9-]+$/
 const START = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$/
@@ -33,7 +33,7 @@ const earlier = (a: number | null, b: number | null): number | null => (a === nu
 
 const startsOf = async (io: ProcessIo, pids: string[]): Promise<Map<string, string> | null> => {
   const argv = ['/usr/bin/env', 'LC_ALL=C', 'TZ=UTC0', '/bin/ps', '-o', 'pid=,lstart=', '-p', [ALWAYS_RUNNING, ...pids].join(',')]
-  const ps = await io.run(argv, { timeoutMs: LOOK_MS }).catch(() => null)
+  const ps = await io.run(argv).catch(() => null)
   if (ps === null || ps.exitCode !== 0 || ps.isStdoutTruncated) return null
   const starts = new Map<string, string>()
   for (const row of ps.stdout.split('\n')) {
@@ -91,7 +91,7 @@ const look = async (io: ProcessIo, dir: string): Promise<Processes> => {
 export const processesIn = async (io: ProcessIo, dir: string): Promise<Processes> => {
   let timer: { cancel: () => void } | undefined
   const late = new Promise<Processes>(resolve => {
-    timer = io.after(LOOK_MS, () => resolve(unread(`${dir} and ps gave no answer within ${LOOK_MS / 1000} seconds`)))
+    timer = io.clock.after(LOOK_MS, () => resolve(unread(`${dir} and ps gave no answer within ${LOOK_MS / 1000} seconds`)))
   })
   return Promise.race([look(io, dir), late]).finally(() => timer?.cancel())
 }

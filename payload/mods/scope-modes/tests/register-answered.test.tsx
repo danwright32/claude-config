@@ -4,7 +4,7 @@ import type { On } from 'claude-code'
 import { decisionComment } from '../hooks/bedtime.ts'
 import { answerKey } from '../hooks/bedtime.ts'
 import { asleepRecord, closingChecks, command, CURRENT, MIN, type Opts, type Session, SLEEP, start, T0, type $T, withDeps, wokeElsewhere, world } from './engine-harness.tsx'
-import { answeredAt, asked3018, EARLIER, IN_LEDGER, LISTS_PATH, listsFile, morningOf, offeredLedger } from './register-shared.ts'
+import { answeredAt, asked3018, ctxOf, EARLIER, IN_LEDGER, LISTS_PATH, listsFile, morningOf, offeredLedger } from './register-shared.ts'
 
 const GENERATION = `${T0 - 5 * MIN}-s9`
 const NOTES = `${SLEEP}/notes/${GENERATION}.jsonl`
@@ -291,6 +291,50 @@ test("a picker of another kind that opens with an answered question's number is 
   expect((await askWith($, alone('3.1', 'keep the limit at `5`'), 'q2')).deny).toContain('Not asked: 3.1')
 })
 
+const keptAnswers = (w: { files: Record<string, string> }) => Object.keys(w.files).filter(f => f.startsWith(`${SLEEP}/answered/`)).map(f => JSON.parse(w.files[f] as string) as { text: string; answer: string })
+
+for (const [what, note] of [
+  ['that names an issue', about(LIMIT)],
+  ['that names none', noted({ repo: 'o/r', text: LIMIT, options: ['Keep it', 'Drop it'] })],
+] as const)
+  test(`an unrelated picker that opens with the number of a night question ${what} is never kept or posted as Dan's answer to it, says so, and leaves that question to be asked (#5399)`, withDeps, async ($, on) => {
+    const { w } = await wakeUp($, on, { ask: 'Drop it', files: night([note]) })
+    const r = await askWith($, alone('3.1', 'Move the import step before the export?'), 'q1')
+    expect(w.asked).toHaveLength(1)
+    expect(w.comments).toEqual([])
+    expect(keptAnswers(w)).toEqual([])
+    expect(ctxOf(r)).toContain(`3.1 is recorded for no question: its words are not those of the question this session numbered 3.1 ("${LIMIT}"). His answer is "Drop it": go by it now`)
+    expect(w.drawn.join('\n')).toContain('Your answer to 3.1, "Drop it", could not be matched to its question')
+    expect((await callTool($, { rows: [] }, 'm1')).deny).toContain('3.1 is missing')
+    await askWith($, alone('3.1', LIMIT), 'q2')
+    expect(keptAnswers(w)).toEqual([expect.objectContaining({ text: LIMIT, answer: 'Drop it' })])
+  })
+
+for (const [form, note, words] of [
+  ['3.1: <words>', about(LIMIT), `3.1: ${LIMIT}`],
+  ['3.1 o/r: <words>', noted({ repo: 'o/r', text: LIMIT, options: ['Keep it', 'Drop it'] }), `3.1 o/r: ${LIMIT}`],
+  ['3.1 o/r #7: <words>', about(LIMIT), `3.1 o/r #7: ${LIMIT}`],
+  ['3.1 <folder>: <words>', noted({ cwd: '/repo', text: LIMIT, options: ['Keep it', 'Drop it'] }), `3.1 /repo: ${LIMIT}`],
+] as const)
+  test(`a picker in the form "${form}" is that question: his answer is recorded for it, and once answered elsewhere it is not asked (#5399)`, withDeps, async ($, on) => {
+    const { w } = await wakeUp($, on, { ask: 'Drop it', files: night([note]) })
+    const picker = { questions: [{ ...alone('3.1', '').questions[0], question: words }] }
+    const r = await askWith($, picker, 'q1')
+    expect(ctxOf(r)).not.toContain('recorded for no question')
+    expect(keptAnswers(w)).toEqual([expect.objectContaining({ text: LIMIT, answer: 'Drop it' })])
+    expect((await askWith($, picker, 'q2')).deny).toContain('Not asked: 3.1')
+    expect(w.asked).toHaveLength(1)
+  })
+
+test("the block's own line for a night question, copied whole into a picker, is that question (#5399)", withDeps, async ($, on) => {
+  const { w, m } = await wakeUp($, on, { ask: 'Drop it', issueViewFails: 'HTTP 502', files: night([about(LIMIT), about(COLOR, { options: undefined })]) })
+  const lines = rowsOf(m, 3)
+  expect(lines[0]).toMatch(/^3\.1 o\/r #7: Keep the limit at 5\? \(whether .*HTTP 502\) \(choices: Keep it \/ Drop it\)$/)
+  expect(lines[1]).toMatch(/\(noted with no choices\)$/)
+  for (const [k, line] of lines.entries()) await askWith($, { questions: [{ ...alone('3.1', '').questions[0], question: line }] }, `q${k}`)
+  expect(keptAnswers(w).map(a => a.text).sort()).toEqual([COLOR, LIMIT].sort())
+})
+
 test("a goal issue's body and comments are read with the full limit, since they can be long (#5399)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...GOAL_REPO, issueBodies: { 7: OPEN_LIMIT }, issueAnswers: { [`o/r#7: ${LIMIT}`]: 'Drop it' } })
   await start($ as never, clock)
@@ -433,6 +477,39 @@ test("rows left for a repository whose session closed before asking them are off
   expect(rowsOf(m, 8)).toEqual(['8.1 Failed exampleco/ledger#5: the scheduled run went red'])
   expect(m).not.toMatch(/acme\/third|The disk filled up|o\/r#30/)
   expect((await callTool($, { rows: [] }, 'm1')).deny).toContain('8.1')
+})
+
+test('a session opened before the night was shared out looks again until it is, so the rows left to it are asked, each once (#4931)', withDeps, async ($, on) => {
+  const generation = `${T0 - 2 * MIN}-s9`
+  const needs = THREE.replace(JSON.stringify(GENERATION), JSON.stringify(generation))
+  const { w, clock } = world(on, { remote: LEDGER, files: { [`${SLEEP}/notes/${generation}.jsonl`]: `${QUESTIONS.join('\n')}\n`, [`${SLEEP}/notes/${generation}.needs.json`]: needs } })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(w.prompts.join('\n')).not.toContain('exampleco/ledger#5')
+  w.files[`${SLEEP}/offered/${generation}/_rows`] = 's3'
+  for (let i = 0; i < 3; i++) await clock.advance(MIN)
+  await clock.settle()
+  for (const text of ['Round totals up?', 'exampleco/ledger#5']) expect([text, w.prompts.filter(p => p.includes(text)).length]).toEqual([text, 1])
+})
+
+test('a night nobody ever shares out is looked at for only so long by a session opened after it (#4931)', withDeps, async ($, on) => {
+  const generation = `${T0 - 2 * MIN}-s9`
+  const { w, clock } = world(on, { remote: LEDGER, files: { [`${SLEEP}/notes/${generation}.jsonl`]: 'not json\n' } })
+  await start($ as never, clock)
+  for (let i = 0; i < 25; i++) await clock.advance(MIN)
+  await clock.settle()
+  expect(w.logs.filter(l => l.includes("line(s) of an earlier night's notes could not be read"))).toHaveLength(20)
+})
+
+test('rows about no repository that a session takes up are said to be about none, and the lead says only that no session had taken them up (#4931)', withDeps, async ($, on) => {
+  const generation = `${T0}-s8`
+  const { w, clock } = world(on, { remote: LEDGER, files: { [`${SLEEP}/notes/${generation}.jsonl`]: `${noted({ by: 's9', text: 'Which copy?' })}\n`, [`${SLEEP}/offered/${generation}/_rows`]: 's3' } })
+  await clock.advance(25 * 60 * MIN)
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(earlierNight(w)[0]).toMatch(/^Proposals and questions for exampleco\/ledger, and about no one repository, from an earlier night: no session had taken them up when this one looked, so take them up now, as below\./)
 })
 
 closingChecks({ holds: ['bedtime', 'earlier night', 'morning'], ownAsksOver: 0 })
