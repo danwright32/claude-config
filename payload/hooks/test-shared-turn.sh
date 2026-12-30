@@ -214,6 +214,174 @@ check_has "R5: a remote that does not answer is unread" "rc=2" "$out"
 check_has "R5: and names the bound" "did not answer within 1s" "$out"
 if [ "$took_rc" = 0 ]; then pass; else fail "R5: the read was not stopped at its bound ($WALL_SAID)"; fi
 
+echo "Q1. the turn goes to whoever asked first, on either Mac (#5935)"
+places(){ git -C "$REMOTE" for-each-ref --format='%(refname)' refs/merge-turn/line 2>/dev/null | grep -c . || true; }
+more_macs_fresh(){ fresh_remote; rm -rf "$WORK/mac-d" "$WORK/old-a" "$WORK/old-b"; }
+more_macs_fresh
+mac a 'st_take 1000 "#1 (one)" 600 3600' >/dev/null
+check_eq "Q1: a free turn nobody waits for is taken without a place in line" "0" "$(places)"
+mac b 'st_take 1010 "#2 (two)" 600 3600'; check_eq "Q1: the other Mac's run waits" "1" "$?"
+check_eq "Q1: and its place is on GitHub, where both Macs read it" "1" "$(places)"
+mac a 'st_leave' >/dev/null
+mac a 'st_take 1020 "#3 (three)" 600 3600'; check_eq "Q1: the Mac that just let go cannot take the free turn ahead of the waiter" "1" "$?"
+check_eq "Q1: so the turn stays free for that waiter" "" "$(tip)"
+out="$(mac a 'st_read 1021 3600; echo "$ST_AHEAD|$ST_NEXT|$ST_NEXT_HOST"')"
+check_eq "Q1: the run held back reads who goes first, and on which Mac" "1|#2|test-mac" "$out"
+mac b 'st_take 1030 "#2 (two)" 600 3600'; check_eq "Q1: the waiter takes it at its next look" "0" "$?"
+check_eq "Q1: and gives up its place, leaving only the run behind it in line" "1" "$(places)"
+mac b 'st_leave' >/dev/null
+mac a 'st_take 1040 "#3 (three)" 600 3600'; check_eq "Q1: then the next in line takes it" "0" "$?"
+check_eq "Q1: and the line is empty" "0" "$(places)"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+for m in b c d; do mac "$m" "st_take 1001 '#2' 600 3600" >/dev/null; done
+mac a 'st_leave' >/dev/null
+got=""; for m in d c b; do mac "$m" "st_take 1002 '#2' 600 3600"; got="$got$?"; done
+check_eq "Q1: of three waiting, only the one that asked first gets the turn, whoever looks first" "110" "$got"
+
+echo "Q2. a waiter that stops renewing its place loses it"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'ST_LINE_TTL=300; st_take 1000 "#2" 600 3600' >/dev/null
+mac a 'st_leave' >/dev/null
+mac c 'st_take 1001 "#3" 600 3600'; check_eq "Q2: a waiter just seen is waited behind" "1" "$?"
+mac c 'st_take 1300 "#3" 600 3600'; check_eq "Q2: and still is 299 s later" "1" "$?"
+mac c 'st_take 1301 "#3" 600 3600'; check_eq "Q2: not renewed for the 300 s its place lasts, it is passed over" "0" "$?"
+check_eq "Q2: and its place is taken out of the line" "0" "$(places)"
+mac b 'st_take 1310 "#2" 600 3600'; check_eq "Q2: a waiter that wakes up later joins again" "1" "$?"
+check_eq "Q2: with a place of its own" "1" "$(places)"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'ST_LINE_TTL=300; st_take 1000 "#2" 600 3600' >/dev/null
+mac c 'st_take 1001 "#3" 600 3600' >/dev/null
+for t in 1130 1260 1390 1520; do mac b "ST_LINE_TTL=300; st_take $t '#2' 600 3600" >/dev/null; mac c "st_take $t '#3' 600 3600" >/dev/null; done
+mac a 'st_leave' >/dev/null
+mac c 'st_take 1530 "#3" 600 3600'; check_eq "Q2: one that keeps renewing keeps its place, 530 s on" "1" "$?"
+mac b 'st_take 1531 "#2" 600 3600'; check_eq "Q2: and gets the turn" "0" "$?"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st_take 1000 "#2" 3600 3600' >/dev/null
+mac a 'st_leave' >/dev/null
+mac c 'st_take 1000 "#3" 600 3600' >/dev/null
+mac c 'st_take 2199 "#3" 600 3600'; check_eq "Q2: no place outlasts 20 minutes unrenewed, whatever lease its run asks for" "1" "$?"
+mac c 'st_take 2200 "#3" 600 3600'; check_eq "Q2: at 20 minutes it is passed over" "0" "$?"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st_take 1000 "#2" 600 3600; st_place_leave'; check_eq "Q2: a waiter that stops gives up its place" "0" "$?"
+check_eq "Q2: at once" "0" "$(places)"
+
+echo "Q3. a place in line that cannot be written is said, and never read as the turn"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+printf '#!/bin/sh\ncase "$1" in refs/merge-turn/line/*) echo "no line here" >&2; exit 1 ;; esac\n' > "$REMOTE/hooks/update"; chmod +x "$REMOTE/hooks/update"
+out="$(mac b 'st_take 1001 "#2" 600 3600; echo "rc=$? $ST_ERR"')"
+check_has "Q3: it is a failure to write" "rc=2" "$out"
+check_has "Q3: named as its place in line" "place in line" "$out"
+check_eq "Q3: and the holder's lease stands" "#1" "$(holder_of_tip)"
+
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'eval "real_move() $(declare -f st__move | tail -n +2)"; st__move(){ real_move "$@"; return 2; }; st_take 1001 "#2" 600 3600' >/dev/null
+check_eq "Q3: (fixture) a place landed though its run was told it could not be written" "2 1" "$? $(places)"
+mac b 'st_take 1010 "#2" 600 3600'; check_eq "Q3: its run's next look, in another process, waits" "1" "$?"
+check_eq "Q3: in the place it already has, never a second one behind itself" "1" "$(places)"
+mac a 'st_leave' >/dev/null
+mac b 'st_take 1020 "#2" 600 3600'; check_eq "Q3: so it takes the turn as soon as it is free" "0" "$?"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st__move(){ return 2; }; st_take 1001 "#2" 600 3600' >/dev/null
+mac b 'st_take 1010 "#2" 600 3600'; check_eq "Q3: one whose place never landed joins at its next look" "1 1" "$? $(places)"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st_take 1001 "#2" 600 3600' >/dev/null
+mac b 'st_place_leave'; check_eq "Q3: a run that kept its place in a file gives it up from another process" "0 0" "$? $(places)"
+
+places_of(){ git -C "$REMOTE" for-each-ref --format='%(refname:lstrip=3)' refs/merge-turn/line 2>/dev/null | cut -d_ -f3 | tr '\n' ' '; }
+fail_moves='eval "real_move() $(declare -f st__move | tail -n +2)"; left=$FAILS; st__move(){ [ "$left" -le 0 ] || { left=$((left - 1)); ST_ERR="GitHub did not answer"; return 2; }; real_move "$@"; }'
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st_take 1001 "#2" 600 3600' >/dev/null
+check_eq "Q3: (fixture) a place stands for pull request 2" "2 " "$(places_of)"
+FAILS=1 mac b "$fail_moves"'; st_place_leave && exit 5; st_take 1200 "sync from mac b #3" 600 3600'
+check_eq "Q3: (#6032) a place an earlier pull request could not give up is never renewed for the next one in the same run" "1 3 " "$? $(places_of)"
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'st_take 1001 "#2" 600 3600' >/dev/null
+out="$(FAILS=9 mac b "$fail_moves"'; st_take 1200 "#3" 600 3600; echo "rc=$? $ST_ERR"')"
+check_has "Q3: (#6032) one that still cannot be given up is a failure to write" "rc=2" "$out"
+check_has "Q3: (#6032) naming the pull request it was for" "the place in line of #2" "$out"
+check_eq "Q3: (#6032) and is not taken for the new one" "2 " "$(places_of)"
+mac b 'st_take 1210 "#3" 600 3600'; check_eq "Q3: (#6032) the next run gives it up and joins with its own" "1 3 " "$? $(places_of)"
+
+more_macs_fresh
+mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+mac b 'ST_LINE_TTL=300; st_take 1000 "#2" 600 3600; first="$ST_PLACE"
+  for t in 1119 1130 1260 1390; do st_place_renew "$t" "#2" || exit 6; [ "$t" != 1119 ] || [ "$ST_PLACE_AT" = 1000 ] || exit 7; done
+  [ "$ST_PLACE" = "$first" ] && [ "$ST_PLACE_AT" = 1390 ]'
+check_eq "Q3: (#6032) a place is renewed with no look at the turn, each time one is due and never before" "0" "$?"
+mac b 'st_place_renew 5000 "#2" && [ -n "$ST_PLACE" ]'; check_eq "Q3: (#6032) a run with no place in hand renews none" "1" "$?"
+mac b 'eval "real_move() $(declare -f st__move | tail -n +2)"; st_read 1400 0; p="$ST_PLACE"; st__move(){ real_move "$@"; return 2; }; st_place_renew 1520 "#2"; r1=$?
+  st__move(){ real_move "$@"; }; st_place_renew 1530 "#2"; echo "$r1 $? $([ "$ST_PLACE" = "$p" ] && echo kept)"' > "$WORK/renew-out"
+check_eq "Q3: (#6032) a renewal that landed though the run was told it failed costs it no place" "2 0 kept" "$(cat "$WORK/renew-out")"
+
+echo "Q4. two takers racing with a line standing never both hold the turn"
+both=0; wrong=0
+for i in 1 2 3 4 5 6; do
+  more_macs_fresh
+  mac a 'st_take 1000 "#1" 600 3600' >/dev/null
+  ( mac b 'st_take 1001 "#2" 600 3600' >/dev/null ) & ( mac c 'st_take 1001 "#3" 600 3600' >/dev/null ) & wait
+  mac a 'st_leave' >/dev/null
+  ( mac b 'st_take 1002 "#2" 600 3600'; echo "$?" > "$WORK/race-a" ) &
+  ( mac c 'st_take 1002 "#3" 600 3600'; echo "$?" > "$WORK/race-b" ) &
+  wait
+  r="$(cat "$WORK/race-a")$(cat "$WORK/race-b")"
+  case "$r" in 00) both=$((both + 1)) ;; 01|10) ;; *) wrong=$((wrong + 1)) ;; esac
+done
+check_eq "Q4: in 6 rounds of two that joined together, none where both held it" "0" "$both"
+check_eq "Q4: and each time exactly one of them did" "0" "$wrong"
+
+echo "Q5. one Mac on the scripts from before the line, the other on these"
+old(){
+  local m="$1"; shift
+  ( . "$HOOK_DIR/merge-when-ready-fixtures/shared-turn-before-5948.sh"
+    st_open acme/widget "$REMOTE" "$WORK/old-$m" || { echo "open: $ST_ERR"; exit 9; }
+    st_load "$WORK/old-$m/held" 2>/dev/null || true
+    eval "$*"; rc=$?
+    st_save "$WORK/old-$m/held"; st_close
+    exit "$rc" )
+}
+more_macs_fresh
+old a 'declare -F st__place_keep'; check_eq "Q5: (fixture) the old scripts know nothing of a line" "1" "$?"
+old a 'st_take 1000 "#1 old" 600 3600'; check_eq "Q5: the old Mac takes a free turn" "0" "$?"
+mac b 'st_take 1010 "#2 new" 600 3600'; check_eq "Q5: the new Mac waits for it" "1" "$?"
+check_eq "Q5: in line" "1" "$(places)"
+old a 'st_renew 1060'; check_eq "Q5: the old holder still renews with a line standing" "0" "$?"
+mac b 'st_take 1070 "#2 new" 600 3600'; check_eq "Q5: and is still waited for" "1" "$?"
+old a 'st_leave'; check_eq "Q5: and still gives the turn back" "0" "$?"
+mac b 'st_take 1080 "#2 new" 600 3600'; check_eq "Q5: the new Mac then takes it" "0" "$?"
+old a 'st_take 1090 "#3 old" 600 3600'; check_eq "Q5: the old Mac waits while the new one holds it" "1" "$?"
+mac c 'st_take 1091 "#4 new" 600 3600' >/dev/null
+mac b 'st_leave' >/dev/null
+old a 'st_take 1100 "#3 old" 600 3600'; check_eq "Q5: the old Mac, which reads no line, takes a turn it finds free, as before" "0" "$?"
+mac c 'st_take 1101 "#4 new" 600 3600'; check_eq "Q5: and the new Mac's waiter never takes it from under that run" "1" "$?"
+check_eq "Q5: the lease is the old Mac's alone" "#3 old" "$(holder_of_tip)"
+mac c 'st_take 1700 "#4 new" 600 3600'; check_eq "Q5: an old Mac that stops renewing is waited for 599 s" "1" "$?"
+mac c 'st_take 1701 "#4 new" 600 3600'; check_eq "Q5: and no longer, so the new Mac is not stuck" "0" "$?"
+old a 'st_renew 1702'; check_eq "Q5: the old Mac learns it lost the turn at its next renewal" "1" "$?"
+old a 'st_take 1703 "#3 old" 600 3600' >/dev/null
+old a 'st_take 2302 "#3 old" 600 3600'; check_eq "Q5: a new Mac that stops renewing is waited for too" "1" "$?"
+old a 'st_take 2303 "#3 old" 600 3600'; check_eq "Q5: and no longer, so the old Mac is not stuck" "0" "$?"
+both=0; none=0
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  more_macs_fresh
+  ( old a 'st_take 1000 "#1 old" 600 3600'; echo "$?" > "$WORK/race-a" ) &
+  ( mac b 'st_take 1000 "#2 new" 600 3600'; echo "$?" > "$WORK/race-b" ) &
+  wait
+  case "$(cat "$WORK/race-a")$(cat "$WORK/race-b")" in 00) both=$((both + 1)) ;; 01|10) ;; *) none=$((none + 1)) ;; esac
+done
+check_eq "Q5: in 10 races of an old and a new taker, none where both held it" "0" "$both"
+check_eq "Q5: and none where neither did" "0" "$none"
+
 echo "the times said are US Eastern"
 out="$( . "$LIB"; st_et 1766422800 )"
 check_has "st_et says ET" "ET" "$out"

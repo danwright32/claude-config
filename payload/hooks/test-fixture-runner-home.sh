@@ -60,7 +60,7 @@ for bad in "" "/" "$FAKEHOME" "$FAKEHOME/.claude" "$FAKEHOME/"; do
 done
 
 # ---- 2. What the folder carries: every store the runner reads, with content, and every seam ----
-got="$(bash -c '. "$1" || exit 9; fixture_runner_home "$2" || exit 8; for v in CLAUDE_HOME SYNC_CLONE_REGISTRY SYNC_ZSHRC SYNC_WATCH_PID_FILE SYNC_HOLD_FILE; do printf "%s=%s\n" "$v" "${!v-unset}"; done' _ "$LIB" "$T/carry")"; code=$?
+got="$(bash -c '. "$1" || exit 9; fixture_runner_home "$2" || exit 8; for v in CLAUDE_HOME SYNC_CLONE_REGISTRY SYNC_ZSHRC SYNC_WATCH_PID_FILE SYNC_HOLD_FILE HOOK_TESTS_TIMINGS; do printf "%s=%s\n" "$v" "${!v-unset}"; done' _ "$LIB" "$T/carry")"; code=$?
 [ "$code" -eq 0 ] \
   && check "#1970 the library plants a folder under a throwaway directory" ok \
   || check "#1970 the library plants a folder under a throwaway directory" "exit=$code out=$got"
@@ -68,9 +68,9 @@ bad_seams=""
 while IFS= read -r line; do
   case "${line#*=}" in "$T/carry/"*) ;; *) bad_seams="$bad_seams $line" ;; esac
 done <<< "$got"
-[ -z "$bad_seams" ] && [ "$(printf '%s\n' "$got" | grep -c .)" = 5 ] \
-  && check "#1970 and it points CLAUDE_HOME and every Mac store seam inside it" ok \
-  || check "#1970 and it points CLAUDE_HOME and every Mac store seam inside it" "outside it:$bad_seams (all: $got)"
+[ -z "$bad_seams" ] && [ "$(printf '%s\n' "$got" | grep -c .)" = 6 ] \
+  && check "#1970 #5158 and it points CLAUDE_HOME, every Mac store seam and the suite timing store inside it" ok \
+  || check "#1970 #5158 and it points CLAUDE_HOME, every Mac store seam and the suite timing store inside it" "outside it:$bad_seams (all: $got)"
 # The stores are the runner's own list, read from the runner, so a store added to that list and not
 # planted here is named on the day it is added (L96). The two globs are checked by their planted files.
 missing=""
@@ -120,7 +120,7 @@ chmod +x "$T/fx/test-waiter.sh"
 {
   printf '#!/usr/bin/env bash\n'
   printf 'if [ "${1:-}" = own ]; then . "%s" || exit 3; fixture_runner_home "%s" || exit 3; fi\n' "$LIB" "$T/suite-scratch"
-  printf 'HOOK_TESTS_ROOT="%s" HOOK_TESTS_TIMINGS= HOOK_TESTS_BUDGET=4 bash "%s" "%s" > "%s" 2>&1\n' "$T/fx" "$RUNNER" "$T/fx" "$T/fx.out"
+  printf 'HOOK_TESTS_ROOT="%s" HOOK_TESTS_BUDGET=4 bash "%s" "%s" > "%s" 2>&1\n' "$T/fx" "$RUNNER" "$T/fx" "$T/fx.out"
 } > "$T/suite/test-starts-the-runner.sh"
 chmod +x "$T/suite/test-starts-the-runner.sh"
 
@@ -141,7 +141,7 @@ run_directly(){ # run_directly <own|real> -> the suite's exit code; the fixture 
     -u HOOK_TESTS_LIVE_BRACKETED -u HOOK_TESTS_LIVE_BRACKETED_RUN \
     -u SYNC_CLONE_REGISTRY -u SYNC_ZSHRC -u SYNC_WATCH_PID_FILE -u SYNC_HOLD_FILE \
     -u HOOK_TESTS_DEADLINE -u HOOK_TESTS_DEADLINE_RESERVE -u HOOK_TESTS_JOB_STARTED -u HOOK_TESTS_NOW \
-    -u GITHUB_ACTIONS -u GITHUB_WORKFLOW_REF -u GITHUB_JOB \
+    -u GITHUB_ACTIONS -u GITHUB_WORKFLOW_REF -u GITHUB_JOB -u HOOK_TESTS_TIMINGS -u XDG_CACHE_HOME \
     HOME="$RH" CLAUDE_ISSUE_SPOOL_DIR="$T/spool" HOOK_TESTS_FLAKY_OUTPUT="$T/flaky" \
     bash "$T/suite/test-starts-the-runner.sh" "$1" > /dev/null 2>&1
   rc=$?
@@ -165,6 +165,12 @@ case "$out_real" in
   *) check "#1970 (control) a fixture run left on the real folder calls that write pollution" "exit=$code_real out=$out_real" ;;
 esac
 
+MAC_STORE="$RH/.cache/claude-config/suite-timings"
+[ -f "$MAC_STORE/test-waiter.sh" ] \
+  && check "#5158 (control) a fixture run left on the Mac's own stores writes its made up suite into the timing store there" ok \
+  || check "#5158 (control) a fixture run left on the Mac's own stores writes its made up suite into the timing store there" "the store holds: $(ls -A "$MAC_STORE" 2>&1)"
+rm -rf "$RH/.cache"
+
 run_directly own; code_own=$?
 out_own="$(cat "$T/fx.out" 2>/dev/null)"
 seen_home="$(sed -n 1p "$T/fx.seen" 2>/dev/null)"
@@ -181,6 +187,13 @@ case "$out_own" in
     check "#1970 and the fixture run says nothing about the real folder" "out=$out_own" ;;
   *) check "#1970 and the fixture run says nothing about the real folder" ok ;;
 esac
+left_own="$(find "$RH/.cache" -type f 2>/dev/null)"
+[ -z "$left_own" ] \
+  && check "#5158 a fixture run handed a folder of its own leaves no entry in the Mac's timing store" ok \
+  || check "#5158 a fixture run handed a folder of its own leaves no entry in the Mac's timing store" "it left: $left_own"
+[ -f "$T/suite-scratch/mac/suite-timings/test-waiter.sh" ] \
+  && check "#5158 and its timing went to the throwaway store" ok \
+  || check "#5158 and its timing went to the throwaway store" "that store holds: $(ls -A "$T/suite-scratch/mac/suite-timings" 2>&1)"
 case "$seen_home|$seen_reg" in
   "$T/suite-scratch/claude-home|$T/suite-scratch/mac/claude-sync-clones") check "#1970 and the fixture suite was handed the throwaway folder and register" ok ;;
   *) check "#1970 and the fixture suite was handed the throwaway folder and register" "handed CLAUDE_HOME=$seen_home SYNC_CLONE_REGISTRY=$seen_reg" ;;

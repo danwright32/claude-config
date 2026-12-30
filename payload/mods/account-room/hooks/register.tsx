@@ -4,39 +4,19 @@ import type { AccountRoomAsking, AccountRoomPhase, AccountRoomSession, AccountRo
 import type { ModKitAccount } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { isRepoName, notRepoName } from './github.ts'
 import { planOf, planText } from './plan.ts'
-import { loadNicknames, settleNicknames, writeNickname } from './nicknames-io.ts'
+import { LOOK_EVERY_MS, fableRead, isDue, loadFable, newestKept, outcomePath, readUsage, readingOf, serializeOutcome } from './fable-week.ts'
+import type { FableKept, FableOutcome, FableRead } from './fable-week.ts'
+import { loadNicknames, settleNicknames, writeNickname, writeWhole } from './nicknames-io.ts'
 import type { NicknamesIo } from './nicknames-io.ts'
 import { macName, readEveryMac, writeMacFile } from './readings-io.ts'
 import type { ReadingsIo } from './readings-io.ts'
 import { accountMoved, expire, holding, loopEnded, noLoops, replyArrived, requestAhead } from './replies.ts'
 import type { Loops } from './replies.ts'
-import { card, fromRateLimits, nameOf, notShown, notShownLine, triggered, verdict } from './room.ts'
+import { card, fableTimes, fromRateLimits, nameOf, notShown, notShownLine, triggered, verdict, verdictTimes } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
 import { isShown } from './board.ts'
 import { accountKey, combine, hiddenPath, isWorthWriting, merge, moved, nicknamesPath, parseHidden, withAccount, withSighting } from './store.ts'
 import type { MacFile } from './store.ts'
-
-// The account room (#659). Behaviour agreed with Dan on 2026-10-04 (the issue); the look and every
-// sentence settled in design rounds the same day (docs/mods-design.md "Account room (#659)").
-//
-// - A rate limit figure is recorded under the account and org the session is on only when it is
-//   known to be that account's own (#3979): the limits were seen to change between two steps of a
-//   turn whose requests all went after the session last saw its account (replies.ts), and the
-//   login file still names that account afterwards. The session's account is read at its start and
-//   moved when mod-kit raises a login (a /login here, or one made elsewhere and seen at the next
-//   prompt, #1235, L175), or when that later look finds another. Figures go to this Mac's readings
-//   file in the private readings repository on GitHub (#750).
-// - When this account reaches 95% on the 5 hour limit or 90% weekly, a boxed card in the band names
-//   the account with the most room, from every Mac's readings, with Switch and Dismiss.
-// - Switch signs claude.ai out in the browser (signOut below, route still to be proven), then
-//   opens the sign in page with that account's email filled in.
-// - The first session on an account not seen before asks once for a nickname; /accounts rename or
-//   the account limits app changes one later. Nicknames live in the claude-sync payload, so both Macs share them.
-//
-// The one recorder of rate limits: the status bar draws its 5 hour and weekly figures from Claude
-// Code's status line JSON in statusline.sh and records nothing. This mod reads the limits Claude
-// Code holds ($.session.usage) at each step of a turn, never at a measurement or a reply row, whose
-// place among a reply's events is not known.
 
 const MOD = 'account-room'
 const PANE = 'account-room-nickname'
@@ -85,6 +65,11 @@ let switching = false
 let started_: { home: string; isInteractive: boolean } | undefined
 // The session has ended (not a /clear): nothing follows a /login for it any more.
 let ended = false
+let isReadingFable = false
+let fableLook: { id: string; at: number; seen: string } | undefined
+const ownFable = new Map<string, FableKept>()
+let fableTicker: { cancel: () => void } | undefined
+let isTickingFable = false
 let ticker: { cancel: () => void } | undefined
 let lastBest: Account | undefined
 // This Mac's readings file as this session last read or wrote it, with its sha: what the next
@@ -220,6 +205,15 @@ const clearRow = async ($: EngineInterface) => {
   await $.modkit.clearBandRow({ mod: MOD, id: 'room' }).catch(err => once($, 'band-clear', `account-room: the band could not be updated: ${message(err)}`, true))
 }
 
+const fableKept = async ($: EngineInterface, s: AccountRoomSession): Promise<FableKept> =>
+  newestKept(await loadFable({ read: path => readText($, path) }, s.home, s.id), ownFable.get(s.id))
+
+const liveOf = async ($: EngineInterface, s: AccountRoomSession): Promise<{ live: Reading | undefined; kept: FableKept }> => {
+  const kept = await fableKept($, s)
+  const read = kept.outcome?.read
+  return { kept, live: combine((await $.state.get(readingRef)).value ?? undefined, read ? readingOf(read) : undefined) }
+}
+
 /**
  * What the card shows now, from this session's live reading and every Mac's readings. The other
  * Macs' readings, which can wait on GitHub, are read before the pass joins the queue the progress
@@ -230,16 +224,17 @@ const clearRow = async ($: EngineInterface) => {
  */
 const recompute = async ($: EngineInterface) => {
   const first = (await $.state.get(sessionRef)).value
-  const low = !!first && first.isInteractive && !(await $.state.get(dismissedRef)).value && triggered((await $.state.get(readingRef)).value ?? undefined, await $.clock.now()).length > 0
+  const low = !!first && first.isInteractive && !(await $.state.get(dismissedRef)).value && triggered((await liveOf($, first)).live, await $.clock.now()).length > 0
   const readings = low ? await loadReadings($) : undefined
   return serial(async () => {
     const s = (await $.state.get(sessionRef)).value
     if (!s || !s.isInteractive) return
-    const live = (await $.state.get(readingRef)).value ?? undefined
+    const { live, kept } = await liveOf($, s)
     const now = await $.clock.now()
     if ((await $.state.get(dismissedRef)).value || !triggered(live, now).length) {
       lastBest = undefined
       shown = undefined
+      stopFableTicker()
       // A failure belongs to the low spell it happened in; the next one starts with the offer.
       if (!switching) await $.state.set(phaseRef, { kind: 'idle' })
       await clearRow($)
@@ -271,27 +266,50 @@ const recompute = async ($: EngineInterface) => {
     const others = [...accounts.values()].filter(a => a.id !== s.id && isShown(a.id, false, hidden)).map(a => ({ ...a, nickname: nameFor(a.id) }))
     const v = verdict(here, others, now)
     lastBest = v.kind === 'room' ? v.best : undefined
-    shown = { verdict: v, offset: await offsetsFor($, v, now), unavailable }
+    const fable = fableRead(kept, now)
+    shown = { verdict: v, offset: await offsetsFor($, v, fable, now), unavailable, fable }
+    if (fable.kind !== 'reading' || ended) stopFableTicker()
+    else fableTicker ??= $.clock.every(1000, () => void tickFable($))
     await draw($, phase, now)
   })
 }
 
-/** The offset in force at every instant the card shows, plus now, read once per pass. */
-const offsetsFor = async ($: EngineInterface, v: Verdict, now: number): Promise<Offset> => {
-  const instants = new Set<number>([now])
-  if (v.kind === 'room') for (const l of [v.best.reading?.five, v.best.reading?.week]) if (l?.resetsAt) instants.add(l.resetsAt)
-  if (v.kind === 'no-room' && v.soonest) instants.add(v.soonest.at)
+const stopFableTicker = () => {
+  fableTicker?.cancel()
+  fableTicker = undefined
+}
+
+const tickFable = async ($: EngineInterface) => {
+  if (isTickingFable) return
+  isTickingFable = true
+  try {
+    const s = (await $.state.get(sessionRef)).value
+    if (s && fableRead(await fableKept($, s), await $.clock.now()).kind === 'reading') await tick($)
+    else {
+      stopFableTicker()
+      await recompute($)
+    }
+  } catch (err) {
+    once($, 'fable-tick', `Account room: the Fable week's row could not be kept up to date: ${message(err)}`)
+  } finally {
+    isTickingFable = false
+  }
+}
+
+const offsetsFor = async ($: EngineInterface, v: Verdict, fable: FableRead, now: number): Promise<Offset> => {
+  const instants = new Set<number>([now, ...verdictTimes(v, now)])
+  if (v.kind !== 'none') for (const at of fableTimes(v.here, fable, now)) instants.add(at)
   const known = new Map<number, number | null>()
   for (const at of instants) known.set(at, await offsetOf($, at === now ? undefined : at))
   return at => (known.has(at) ? (known.get(at) as number | null) : (known.get(now) ?? null))
 }
 
 // What the card last showed, so a progress tick redraws the seconds without reading every file again.
-let shown: { verdict: Verdict; offset: Offset; unavailable: Unavailable[] } | undefined
+let shown: { verdict: Verdict; offset: Offset; unavailable: Unavailable[]; fable: FableRead } | undefined
 
 const draw = async ($: EngineInterface, phase: AccountRoomPhase, now: number) => {
   if (!shown) return
-  const c = card({ verdict: shown.verdict, phase, now, offset: shown.offset, unavailable: shown.unavailable, ...(unsaved ? { unsaved } : {}) })
+  const c = card({ verdict: shown.verdict, phase, now, offset: shown.offset, unavailable: shown.unavailable, fable: shown.fable, ...(unsaved ? { unsaved } : {}) })
   try {
     // An older mod-kit without the 'room' slot refuses the row, which is said below.
     await $.modkit.bandRow({ mod: MOD, id: 'room', slot: 'room', lines: c.lines, frame: c.frame })
@@ -638,51 +656,92 @@ const hear = ($: EngineInterface, kind: 'first' | 'next' | 'row' | 'end', agentI
   }).catch(err => once($, 'hear-failed', `Account room: a step of a turn could not be heard, so its figures are not recorded: ${message(err)}`))
 }
 
-/**
- * Limits seen to change while every request under way was this account's: this session's reading,
- * this Mac's file, the card. Filed only when they differ from what the session already holds, and
- * only once a look at the login file made now still names the session's account, so the requests
- * went between two looks that agree (#3979). A file naming another account moves the session's
- * record to it and files these limits under neither; one that cannot be read files nothing.
- */
-const takeIn = async ($: EngineInterface, reading: Reading, era: number) => {
-  const s = (await $.state.get(sessionRef)).value
-  if (!s || loops.era !== era) return
-  if (!moved((await $.state.get(readingRef)).value ?? undefined, reading)) return
+const isStillOn = async ($: EngineInterface, s: AccountRoomSession, era: number, leftUndone: string): Promise<boolean> => {
   let acct: ModKitAccount | null
   try {
     acct = await $.modkit.account()
   } catch (err) {
-    $.ui.log(`account-room: mod-kit could not read the login file, so a rate limit reading was not recorded: ${message(err)}`, { to: 'debug' })
-    return
+    $.ui.log(`account-room: mod-kit could not read the login file, so ${leftUndone}: ${message(err)}`, { to: 'debug' })
+    return false
   }
   if (acct === null) {
-    $.ui.log('account-room: ~/.claude.json could not be read, so a rate limit reading was not recorded', { to: 'debug' })
-    return
+    $.ui.log(`account-room: ~/.claude.json could not be read, so ${leftUndone}`, { to: 'debug' })
+    return false
   }
   const named = typeof acct.accountUuid === 'string' && typeof acct.organizationUuid === 'string' ? await accountKey(acct.accountUuid, acct.organizationUuid) : ''
   if (named !== s.id) {
     const found = acct
     void serialLogin(() => followLogin($, found))
+    return false
+  }
+  const still = (await $.state.get(sessionRef)).value
+  return loops.era === era && still?.id === s.id
+}
+
+const readFable = async ($: EngineInterface) => {
+  const s = (await $.state.get(sessionRef)).value
+  if (!s?.isInteractive) return
+  const now = await $.clock.now()
+  if (fableLook?.id === s.id && Math.abs(now - fableLook.at) < LOOK_EVERY_MS) return
+  const kept = await fableKept($, s)
+  const seen = `${kept.startedAt} ${kept.outcome?.startedAt}`
+  const isNews = fableLook?.id !== s.id || fableLook.seen !== seen
+  fableLook = { id: s.id, at: now, seen }
+  if (!isDue(kept, now)) {
+    if (isNews) await recompute($)
     return
   }
-  // The awaits above let a login be followed meanwhile.
-  const still = (await $.state.get(sessionRef)).value
-  if (loops.era !== era || !still || still.id !== s.id) return
-  // Limit by limit, so a response reporting one window keeps the other (L510).
+  const { era } = loops
+  if (!(await isStillOn($, s, era, 'the usage report was not asked for'))) return
+  ownFable.set(s.id, { startedAt: now })
+  const reading = readUsage({ run: (argv, init) => $.process.run(argv, init) }, s.home, s.id, now)
+  await recompute($).catch(err => once($, 'fable-draw', `Account room: the card could not be drawn while the Fable week is read: ${message(err)}`))
+  const got = await reading
+  if (got.kind === 'not-ours') {
+    ownFable.delete(s.id)
+    await recompute($)
+    return
+  }
+  if (ended) return
+  const isSame = await isStillOn($, s, era, 'what the usage report answered was not used')
+  const last = kept.outcome?.read
+  const outcome: FableOutcome =
+    got.kind === 'read' && isSame
+      ? { startedAt: now, read: got.read }
+      : { startedAt: now, ...(last ? { read: last } : {}), failed: got.kind === 'failed' ? got.why : 'this account could not be confirmed as still signed in after it' }
+  ownFable.set(s.id, { startedAt: now, outcome })
+  await writeWhole(namesIo($), s.home, outcomePath(s.home, s.id), serializeOutcome(outcome)).catch(err =>
+    once($, 'fable-save', `Account room: what the last read of the Fable week found could not be kept, so other sessions do not see it: ${message(err)}`),
+  )
+  if (got.kind === 'read' && isSame) {
+    await drawBeside($, started(record($, s, readingOf(got.read))))
+    return
+  }
+  if (got.kind === 'failed' && isSame) once($, `fable-read:${s.id}:${last?.at}`, `Account room: the Fable week could not be read, so its figure is not updated: ${got.why}. It is read again after 30 minutes.`)
+  await recompute($)
+}
+
+const lookAtFable = ($: EngineInterface) => {
+  if (isReadingFable) return
+  isReadingFable = true
+  readFable($)
+    .catch(err => once($, 'fable-failed', `Account room: the Fable week's figure could not be taken in: ${message(err)}`))
+    .finally(() => {
+      isReadingFable = false
+    })
+}
+
+const takeIn = async ($: EngineInterface, reading: Reading, era: number) => {
+  const s = (await $.state.get(sessionRef)).value
+  if (!s || loops.era !== era) return
+  if (!moved((await $.state.get(readingRef)).value ?? undefined, reading)) return
+  if (!(await isStillOn($, s, era, 'a rate limit reading was not recorded'))) return
   await serialLive(async () => {
     await $.state.set(readingRef, combine((await $.state.get(readingRef)).value ?? undefined, reading) as Reading)
   })
   await drawBeside($, started(record($, s, reading)))
 }
 
-/**
- * The card drawn while this Mac's write to GitHub runs on its own queue, and drawn again once the
- * write lands, so a slow or hung GitHub never holds back the card's first appearance; what the write
- * did (a save that failed, or one that cleared an earlier failure) shows on the redraw (#758). Every
- * reading that changes the live figures comes through here, so a pass that found the account turned
- * low while it read leaves the card to this one, which starts at once rather than after the write.
- */
 const drawBeside = async ($: EngineInterface, write: Promise<void>) => {
   await recompute($)
   try {
@@ -756,10 +815,12 @@ export const register: Register = (on, options) => {
   // once, never dropped (L73). The model's stream is never carried: turn.step is not heard (#2726).
   on('turn.start', ($, e, next) => {
     hear($, 'first', e.agentId)
+    lookAtFable($)
     return next(e)
   })
   on('session.append', { door: 'tool-result' }, ($, e, next) => {
     hear($, 'next', e.agentId)
+    lookAtFable($)
     return next(e)
   })
   on('session.append', { door: 'response' }, ($, e, next) => {
@@ -874,6 +935,7 @@ export const register: Register = (on, options) => {
     // A /clear ends only the conversation; the session, and the account a /login is landing, go on.
     if (e.reason !== 'clear') ended = true
     stopTicker()
+    stopFableTicker()
     await clearRow($)
     return next(e)
   })

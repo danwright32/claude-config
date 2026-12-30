@@ -6839,7 +6839,8 @@ tickets under this Mac's own state (`~/.claude/state/merge-turns/<owner>/<name>/
 each claimed with `ln` so two runs racing never take the same place. A ticket names its run's pid and
 start time, so one whose run has gone (or whose pid was reused) is passed over at once, and a run
 waiting passes over a holder that has held the turn for an hour (`MWR_TURN_HOLD_SECONDS`, a
-setting), which then joins the line again; the turn is asked again just before the gates, so a run
+setting; time it spends waiting for the turn both Macs share is not counted, because each look at
+that turn starts its hour again), which then joins the line again; the turn is asked again just before the gates, so a run
 that lost it never merges under the one that has it. Different repositories have different queues.
 It orders only this Mac's helpers: the other MacBook's, a typed merge and GitHub's merge queue never
 see it, and settling still answers those. Where drafts wait for their turn, the run holding it also
@@ -10878,8 +10879,8 @@ what one reading holds beside the tests (three quarters of a reading, 45,000 byt
 are large too, and more when they are small), a file whole in one part where it fits. Each part
 is judged as a push of its own, in its own process, 16 at once in waves
 (`REQUIRE_TESTS_PARTS_AT_ONCE` can lower that, never raise it): its first reading holds that part
-beside the first of the tests, and its further readings hold it beside the rest of them, up to the
-same 40 for each part, the parts of one wave sharing the 16 at once. The
+beside the first of the tests (which come first is below, #5817), and its further readings hold it
+beside the rest of them, up to the same 40 for each part, the parts of one wave sharing the 16 at once. The
 judge of a part is told which part it holds and to judge only the changes shown in it. The push
 passes only when every part passed, and that pass is written to the record of passed pushes like
 any other, with `code read in N parts` in the ledger. A part the judge calls untested refuses the
@@ -10922,6 +10923,31 @@ parts of 30,000 bytes, on 86,184 bytes of code and 69,206 of tests: 4 parts, 12 
 seconds both times it was run, against 13 and 15 seconds for the three readings the gate made
 before; it sent 586 KB where it sent 172 KB and cost $0.45 and $0.69 where it cost $0.14 and
 $0.20.
+
+When the tests do not all fit one reading, each part of the code is first shown the changed tests
+that name it, then the rest in path order (#5817); code read whole counts as one part.
+`hooks/lib/tests-in-order.py` decides, from the diffs the gate already holds. A test names a part
+when its diff, its own path included, holds as a whole word the name of a file changed in the part,
+with its ending or without, or the name of a function the part changes. In a part that continues a
+file, a change ahead of the first function belongs to the last one the repeated lines at its top
+show. A file name that is one plain word (`run`, `index`, `commands`) counts only with its ending,
+or where the test file itself is named after it (`run.test.js` for `run.js`, or for a file named
+`run` with no ending). A function name that is one plain word (`main`) never counts. Two diffs of one test file, committed and not yet committed, move
+together in their own order. Tests pushed earlier on the branch are put in order
+the same way, each run of tests under a heading that says which push carried it. The order never
+decides a verdict: every test change is still read beside a part before that part is refused as
+untested, and where the ordering fails or hands back less than it was given, the tests are read in
+path order, which the gate's record and a refusal both say, with why. Tests that fit one reading are
+sent as before, and nothing is started to order them. Measured on 2026-12-30 on 75 pushes this
+Mac's record held from 2026-12-07 to 2026-12-29, each rebuilt as a push of its whole branch and run
+through both gates with a stand in judge: 194 parts had their tests cut, and 170 of those held a
+change whose test is known without asking the order (from the commit that made it, or from a suite
+named after the file). For 135 of the 170 the first reading lacked such a test in path order, and
+for 118 in the new order, so about one second reading in eight goes away and most stay: in 162
+parts the tests that name the part are themselves more than the first reading has room for, 4.8
+times as much at the median. On the largest of those pushes (470,402 bytes of tests in 24 files)
+the ordering took 25 to 31 ms a part, 22 of them Python starting (medians of seven runs). 25 of the
+194 parts continue a file; reading the functions in those moved no first reading in these pushes.
 
 A Python file whose only change REMOVES comment lines or blank lines needs no test, and since
 #5703 the gate takes it out of the push before anything is judged, whether or not the push carries
@@ -11077,7 +11103,8 @@ all seven 747 at load averages of 30 to 97, and 90 and 466 at load averages of 1
 the Mac's load more than the gate: the seven make about 170 gate runs between them, and one run of a
 small tested push took 1.62 seconds on main's gate and 1.65 on this one (means of six runs each,
 measured 2026-12-24 at a load average near 30). The cases of #5703 itself are in
-`test-require-tests-before-push-code.sh`. The helpers that check a reading was not shown
+`test-require-tests-before-push-code.sh`, and those of the order the tests are shown in (#5817) in
+`test-require-tests-push-order.sh`, on the same harness. The helpers that check a reading was not shown
 something (`unshown` in the harness, `in_no_call` in the merged suite) search every reading's log:
 parts are read at once, so the first log is whichever part wrote first. The split left the first
 suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
@@ -11301,7 +11328,9 @@ The test judge counts the tests a branch pushed earlier, not only those in the p
 2026-11-03 a work branch pushed its failing database tests first and its migration and code in two
 later pushes, and the gate refused both as untested. Now every test file the branch changed since
 it left the default branch (their merge base), and this push does not carry, is listed to the judge
-under its own heading with its diff after the push's own tests, and counts as a test for the push.
+under its own heading and counts as a test for the push. Its diff comes after the push's own tests
+when they all fit one reading; when they do not, the tests that name the code come first, whichever
+push carried them (#5817).
 The changes judged are still only the push's, so the judge still has to find a test that would fail
 if each were reverted. The zero test refusal, made without a model, now needs no test in the push
 and none earlier on the branch. When the merge base cannot be worked out (no default branch known,
@@ -11365,12 +11394,13 @@ test at all, refused with no judge asked), `pass` and `block` (the judge's verdi
 change beside a change called untested, could not read every part of the code, whether for the
 cap on parts, its own split failing or a part's reading failing or timing out, or could not have
 a comment push with no test read). In front of the gate's own detail the line says what the gate
-read less of: `no note on the commit subjects (why)` when the judge read the subjects with no
+read less of: `tests shown in path order (why)` when the ordering of the tests failed (#5817), then
+`no note on the commit subjects (why)` when the judge read the subjects with no
 note (#3901), then `range started at the head of <base>` for a stacked range (#3444), then
 `range started after <commit>, passed on an earlier push of this branch` (#4555). The detail is
-cut at 400 characters, and these go in front so the cut takes from the gate's own detail first,
-the no note words first of all: behind them a stacked start with a very long branch name loses
-its end before they do. They say where the range started, never that it was judged, since an
+cut at 400 characters, and these go in front so the cut takes from the gate's own detail first:
+behind the first two a stacked start with a very long branch name loses
+its end before they do. The last two say where the range started, never that it was judged, since an
 override, a fail open or an empty push records the same words and judged nothing, and
 `pc_base_judged` reads the outcome and the tree columns, never this text. One kind of line is
 written the other way round since #5703: a refusal for running out of time keeps its why first,
@@ -13451,8 +13481,9 @@ on the personal MacBook on 2026-12-28, against 4.6 to 6.1 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
 standard deviation over three, since nine runs make a single window). Those nine runs judged the
-one suite that held every cost case. The cases are in four suites now, each judged alone in place
-of the joined line (#5901), and the limit came down from 75 units to 63 in the proportion the Mac's
+one suite that held every cost case. The cases are in three suites of their own now, and each of the
+four commands (those three and `test-slack-drafts-only-gate.sh`) is judged alone in place of the
+joined line (#5901), and the limit came down from 75 units to 63 in the proportion the Mac's
 readings of the two gave (39.6 against 47), so the share the line is held to stays where it was
 (#4953 refits it). own-suite kept its name and its line of 0.800 through that change: each run's
 share is of the limit that run printed, so the older readings in the window are never held to the
@@ -15075,7 +15106,12 @@ not sent for a skill whose folder one of its test files names, and when one piec
 recorded seconds add up past a third of the cost ceiling, naming the file to move and the piece to
 take it. So a new test file is refused until its line is added, with the seconds it took. To run
 one skill's alone: `python3 payload/hooks/lib/skill-python-tests.py payload/skills/<skill>`, or one
-file by its path. Beside it,
+file by its path. It exits 0 when every test passed, 1 on a failure, 2 on a path it will not run and
+3 when nothing failed but a file was left unmeasured. A file is unmeasured when it is ended at its
+limit (`SKILL_PY_TESTS_TIMEOUT`) while the load average is above the core count: it is
+named with both figures and counted neither passed nor failed, and its piece prints
+`SUITE-DEADLINE-UNMEASURED`, so the run does not pass and CI fails it. Ended at a load at or below
+the core count, or one that cannot be read, it is a failure (#5378). Beside it,
 `test-skill-integrity.sh` fails on a relative link in a skill's markdown that reaches no file and on
 a file shaped like a test that nothing runs, and `test-skill-helper-exits.sh` on a skill helper that
 can report success when it failed (claude-config#676, #677). That includes a long running process
@@ -15989,17 +16025,49 @@ read, giving it back only if it still names the holder's own. It is read and wri
   both. While another holds it, the helper says who, on which Mac, how long, and when the lease
   lapses, as working (renewed lately) or stalled (not renewed for half its lease time), and the
   heartbeat says it is still waiting between.
-- The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) while it works, and
-  once more just before the merge; a renewal that finds the lease taken over merges nothing and
-  waits for the turn again. It gives the lease back when it exits, merged or stopped.
+- Runs on both Macs take it in the order they asked (claude-config#5935). A run that finds the turn
+  held writes its place as a ref of its own under `refs/merge-turn/line/`, read in the same
+  `ls-remote` as the lease, and a free turn is taken only by the run whose place is first. A run
+  that lets go has no place, so it cannot take the turn again ahead of a run already waiting. Only
+  the run at the front of its own Mac's line asks, so with pull requests waiting on both Macs the
+  Macs take turns. A waiting helper renews its place every two minutes
+  (`MWR_SHARED_LINE_RENEW_SECONDS`), paused for GitHub's rate limit or not (claude-config#6032), and
+  loses it after five without a renewal
+  (`MWR_SHARED_LINE_TTL_SECONDS`), judged as a lapsed lease is; the next run to look removes it.
+  A place is for one pull request: a run that finds one left behind for another gives it up and
+  joins the line with its own, and until it has given it up it takes no turn.
+  A sync pull request that is closed, conflicts with main, or no longer needs its turn gives its
+  place up at the sync's next run.
+  The sync looks every ten minutes, so its place lasts 20 minutes, the most any place lasts, and a
+  free turn can stand up to ten minutes until its next look. Each of these is a setting,
+  not a measurement. A place that cannot be written at a look counts as a failed try to read or
+  write the turn. One the helper cannot renew between looks, as in a rate limit pause, is said once
+  and tried again a minute later, and counts toward no stop.
+- A Mac whose scripts are from before the line reads only the lease, which has not changed. No two
+  merges hold the turn at once, but that Mac takes a free turn without looking at the line, and
+  the other cannot see it waiting, so until both have updated, the turn goes to whichever looks
+  first, as it did before.
+- A run that no longer has its place in its own Mac's line gives the shared turn, or its place in
+  the shared line, back at once (claude-config#5948): passed over after its hour, its place found
+  gone, waiting for the branch it is stacked on, or merged. It checks for that at every look and
+  every renewal, the one just before the merge included.
+- The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) in every wait, the
+  suites it runs on this Mac for what the checks left untested included. Once a minute has passed it
+  also renews before each merge gate, and before it downloads the list of those suites, clones the
+  branch, picks them and deals them (claude-config#6032). It renews
+  once more just before the merge. A renewal that finds the lease gone merges nothing and
+  waits for the turn again, saying whether another holder has it and how long the run had gone
+  without renewing. Suites running then are stopped at once, count as no pass, and run again once
+  the turn is held. No separate process renews the lease, so a helper stuck in one step still loses
+  the turn when the lease ends. It gives the lease back when it exits, merged or stopped.
 - A lease stops counting once its holder stops renewing it: each Mac judges that on its own clock,
   from when it first saw the lease unchanged, after the lease's time (`MWR_SHARED_TURN_TTL_SECONDS`,
   ten minutes, for the helper). So a Mac that sleeps holding the turn holds the other up for at
   most that long, and the two Macs' clocks never need to agree. A holder renewing for longer than
   an hour (`MWR_TURN_HOLD_SECONDS`) is passed over, as on one Mac.
 - A lease that cannot be read or written is never read as free: the helper tries again at its next
-  look, and three failures in a row (`MWR_SHARED_TURN_TRIES`) stop it, saying why, with nothing
-  merged. Every git call is stopped after 30 seconds (`SHARED_TURN_GIT_SECONDS`, a setting and
+  look, or a minute later where it was renewing a lease it holds, and three failures in a row
+  (`MWR_SHARED_TURN_TRIES`) stop it, saying why, with nothing merged. Every git call is stopped after 30 seconds (`SHARED_TURN_GIT_SECONDS`, a setting and
   not a measurement).
 - Where the switch is off or missing nothing changes and no lease is read. The switch is read once
   a run, at the run's turn, for every pull request (phase 3 read it only for a draft). A read of it
@@ -16026,8 +16094,10 @@ read, giving it back only if it still names the holder's own. It is read and wri
   and marks a draft ready, and the skipped suite read just after is waited past as above.
 
 Each Mac keeps what it has seen of the lease in `~/.claude/state/merge-turns-shared/<owner>/<name>/`
-(never synced). To see who holds the turn: `git ls-remote https://github.com/<owner>/<name>.git
-refs/merge-turn/lease`, and the commit's message names the holder. Not measured before shipping:
+(never synced). To see who holds the turn and who waits: `git ls-remote
+https://github.com/<owner>/<name>.git 'refs/merge-turn/*'`. The lease's commit message names the
+holder, and each place is named by its order, how many seconds it lasts, its pull request, a random
+number and its Mac. Not measured before shipping:
 the real count of runs per pull request, which is measured once enough pull requests have merged
 under it.
 
@@ -18078,7 +18148,11 @@ fallback for a session where no line arrived.
   overlapped, and the days a usage limit reached an agent. It prints counts and working folder
   names only, never command text, and refuses with a named reason (exit 1) rather than print an
   empty report. `AT_CAP` is an upper bound on what the cap cost: a session at the cap with nothing
-  queued reads the same as one with work waiting.
+  queued reads the same as one with work waiting. A transcript's records are read in time order,
+  and a message queued for an agent never counts as the agent running, since it carries the time it
+  was queued, often before the agent started (#6003). A stretch that still ends before it starts is
+  said as `NEGATIVE RUNNING TIME` with a count and exit 1. Readings taken before #6003 used the
+  order of the file, so their running times and agents at once are not comparable with later ones.
 - Tests: `hooks/test-agent-cap.sh`, which also scans the payload's documents and fails on one that
   writes a cap out by hand (seen failing on planted copies first),
   `skills/production-ready/test-production-audit.sh` for the workflow's ceiling, and
@@ -19530,7 +19604,18 @@ session or by the account room's Switch at the next prompt or re-read of the con
 Code keeps one credential per Mac (#1235), and from the one fact only the mod knows (when the prompt
 cache goes cold, an hour after the last main request, cleared by a compaction or `/clear`), which
 the mod writes to `~/.claude/state/status-bar/<session>.json` (never synced, deleted when the
-session ends; a file it cannot write is said once in a dim line). In the band, through mod-kit: a
+session ends; a file it cannot write is said once in a dim line). A claude.ai session handed no
+limit figures reads `5h and week limits unknown` where they sit. Under that line, in amber, `Likely
+on usage credits since 1:04 PM ET` (#4348): this session's own 5 hour or weekly figure is at 100 and
+two answers of the main conversation have arrived since the line saw it there, the time being the
+first one's. `credits.py` beside the script judges it at each refresh from the figures in Claude
+Code's JSON and the answers in the session's transcript, never an agent's and never a refusal, and
+keeps its place in `~/.claude/state/status-bar/<session>.credits.json` (deleted with the other
+file). It goes when the figure drops, its reset passes or the account changes, and a 100 whose reset
+time was held under another account before a switch starts nothing. It says `Likely` because a full
+limit with answers still arriving is evidence and not the bill, and it cannot see Fable drawing on
+credits below both limits. At 100, a transcript it cannot read or a check that did not finish is
+said there as `Usage credits unknown`, with which of the two it was. In the band, through mod-kit: a
 scope mode in bold, a failing or running PR (kept as last read, with its age, when a refresh fails;
 asked about while its checks run at the wait the one polling policy, `hooks/lib/gh-poll.sh`, gives,
 a minute that doubles to three while nothing on the PR changes and starts again on a change, and at
@@ -19580,7 +19665,7 @@ at anything else is left alone and named by `claude-sync status`.
 
 </td><td>
 
-#610, #697, #706, #772, #759, #784, #815, #1014, #1596
+#610, #697, #706, #772, #759, #784, #815, #1014, #1596, #4348
 
 </td></tr>
 <tr><td>
@@ -21692,7 +21777,12 @@ the job was recorded (#5003). The turn end is never refused. Leftovers are judge
 only once the Claude Code process that started them has gone (read from the job's process group,
 never from the registry), by one session at a time (a claim folder in
 `~/.claude/state/job-watcher/claims`), by
-Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A judge that
+Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A stop ends the
+whole process group only when the job's record says that group is not its session's own. In a group
+that is the session's, or that the record says nothing of, other leftovers may be running too, so
+only the processes there that write the job's output file, and their descendants, are stopped. Where
+those cannot be read, or a Claude Code process still runs in the group, the job is left running and
+the line says it was not judged and why (#5952). A judge that
 gives no verdict (refused, unanswered, or an answer that is no verdict) is said in the debug log by
 model and why, so a retired first judge is not silent (#2550). Each job
 records the background agent that started it, and its reminders and notices go to that agent while
@@ -21877,7 +21967,8 @@ and week readings skip one. Each Mac
 writes only its own files, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
 file's sha so a stale write is refused, never forced), and only when a figure the card shows moved,
-the account last seen is another one or its newest reading is over 10 minutes old. The accounts
+the account last seen is another one, or a limit was read again and the reading of it in the file is
+over 10 minutes old (each limit by its own time, #4404). The accounts
 deleted on a Mac are in its own `readings/.deleted-<LocalHostName>.json` beside it (#5849). The mod
 reads every Mac's files only while the card is up,
 keeping a good read for a minute, and keeps one figure per account and window: the one read later,
@@ -21889,22 +21980,29 @@ and this Mac's own is rewritten once as version 2. The build before this one can
 a Mac not yet updated names the updated Mac's readings as unavailable, until it updates. gh must be
 logged in on each Mac to an
 account that can see the repository. Whatever GitHub could not give (a file, the whole folder, this
-Mac's own save) is named in the card in gh's words, never dropped. At 95% on the 5 hour limit or 90%
-weekly, a boxed card in the band names the account with the most weekly room among those with more
-room on the limit that triggered it, with Switch (sign claude.ai out in the browser, confirmed, then
-`claude auth login --email`) and Dismiss (this session only). Under the name it gives each limit
-that has a figure as percent used, the Fable week among them, and the clock time they were read
+Mac's own save) is named in the card in gh's words, never dropped. At 95% on the 5 hour limit, 90%
+weekly or 90% of the Fable week, a boxed card in the band names the account with the most weekly
+room among those with more room on the limit that triggered it, with Switch (sign claude.ai
+out in the browser, confirmed, then `claude auth login --email`) and Dismiss (this session only).
+Under the name it gives each limit that has a figure as percent used, the Fable week among them, and
+the clock time they were read
 ("12% of 5 hour used · 35% of week used · 20% of Fable week used · as of 3:09 PM", #3979). An
 account is offered only when it has room by the one judgment the account limits board ranks with
 (`hasRoom` in `hooks/board.ts`): read within the last 8 days, and no limit showing 100%. A limit
-with no figure is not judged, and nothing reads a Fable week yet, so until the lookups exist the
-card judges on the 5 hour and the week. Otherwise the card says no other account has room, or that
-none has more room when one has room and no more of it than this account, with the soonest reset,
-every account with no reading yet and every account not read for 8 days ("was last seen" and the
-date). The first session on an account asks once for a
-nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the login's
-`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one, and
-so does the account limits app's Settings window, which can also delete an account (#5849).
+with no figure is left out of that judgment, but an account with no figure for a limit that raised
+the card is not offered. The Fable week comes from Claude Code's own usage report
+(`claude -p /usage`, which spends no tokens), read while a session with a screen works and at most
+once in 30 minutes for each account on a Mac, however many sessions are open (`hooks/fable-week.ts`,
+`bin/usage-read.py`, #4404). The card's last line about limits gives this account's own Fable week,
+amber from 85% used, and says when it was read, that a first read is running, or why it could not be
+read. A read that fails is tried again after 30 minutes. With no account to offer, the card says no
+other account has room, or that none has more room when one has room and no more of it than this
+account, with the soonest reset, every account with no reading at all, every account that would be
+offered if a limit that raised the card had been read for it, and every account not read
+for 8 days ("was last seen" and the date). The first session on an account
+asks once for a nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the
+login's `organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes
+one, and so does the account limits app's Settings window, which can also delete an account (#5849).
 Nicknames are `mods/account-room-nicknames.json` in the payload, so both Macs share them; each entry
 carries the time it was recorded, so two Macs' answers merge entry by entry (a name beats a skip,
 the later of two names stands), and a copy the sync set aside as `.conflict-<Mac>` is merged back at
@@ -22072,7 +22170,13 @@ under the home folder's state, and nothing in the checkout: it adds its round's 
 `mods-last-passed.tsv.rounds/<round>/`, removes the folders of other rounds there more than a day
 old, and, once its round names every mod of the folder, writes the record itself and removes its
 own round's folder (with `CHECK_MODS_LAST_PASSED` in the environment too, the record and the
-rounds are where that names). No command can give a round or move the record, since any setting in
+rounds are where that names). A part of a round for whose mods Claude Code answered, passing or
+failing, adds a second file there naming them. A whole folder's run, and the part that completes its
+round's answers, also writes `mods-last-passed.tsv.measured` beside that record (#5162), the first
+time Claude Code answered on that build for every mod of the folder, a run that failed on timeouts
+alone not counted as an answer.
+For a build that holds no routes as text, any run also downloads the guard's published source into
+its temporary folder. No command can give a round or move the record, since any setting in
 front of the script holds the run. Only `tools/check-mods.sh` takes names; the other script let
 through by name is held on a second word as before.
 Anything else is judged as before: a script of that name in another repository or elsewhere in the
@@ -23344,12 +23448,21 @@ runner's report: "Claude Code changed since the mods last passed on this Mac". T
 each check only some mods, so none writes it from its own pass: each part of one run of
 `run-all-tests.sh` joins that run's round (`CHECK_MODS_ROUND`, from the run id), leaves a file
 naming the mods it passed and the build, and reads the round's files; the part that finds every mod
-in the folder passed on the build installed now writes the record. A failing part leaves no file,
-two parts finishing at once each write before they read so the last to read records, and a part
+in the folder passed on the build installed now writes the record. A failing part leaves no such
+file, two parts finishing at once each write before they read so the last to read records, and a part
 killed halfway leaves only a file never read. A part run by hand joins no round. A red with no commit
 to blame then reads as Claude Code's change first: on 2026-11-18, 2.1.328 turned two secret guard
-tests red and three builders each had to show it was not theirs. `CHECK_MODS_LAST_PASSED` moves the
-record, set empty it is off, and the mods suites' harness, `tests/mods-harness.sh`, turns it off for
+tests red and three builders each had to show it was not theirs. It is said only until the mods have
+been measured on that build (#5162): a second record beside the first,
+`mods-last-passed.tsv.measured`, holds the build last checked, its date and its round, so later runs
+say instead that the mods were already checked on it and which build they last passed on. It is
+written only when Claude Code's own validate and tests answered for every mod of the run. A run that
+was UNMEASURED, that never asked about one of its mods, or whose tests failed on timeouts alone
+leaves it as it was, whatever else failed beside them. In a round no part writes it for itself: each
+leaves a file naming the mods Claude Code answered for, and the record is written once those files
+name every mod in the folder, so a part that never got an answer keeps the build unrecorded.
+`CHECK_MODS_LAST_PASSED` moves both
+records, set empty they are off, and the mods suites' harness, `tests/mods-harness.sh`, turns it off for
 every fixture.
 Handed one mod's own folder (`bash tools/check-mods.sh payload/mods/scope-modes`), it checks that
 mod alone, reading its dependencies from the folder holding it. A folder holding no mod at all
@@ -23369,6 +23482,10 @@ when each message has three lines (from 6 when it has two), whole messages past 
 itself still gives the count. That reaches the run's own
 output, the job log on GitHub's runner, where the kept file goes with the runner. A test's name can
 hold any word the reason looks for, so a passing row is never read as one.
+A failing test whose message is the runner's own `Error: timed out after <n> ms`, and which ran that
+long, is named on the line as a timeout with its limit (#5162). When every failure of a run is one, a
+`TIMED OUT:` line says so and the real tree's failure opens with it rather than with the note that
+Claude Code changed; the run still fails.
 `CHECK_MODS_FAILURE_OUTPUT` moves the folder, or set empty keeps nothing and the line says so.
 `tests/mods-harness.sh` points it at its own throwaway folder for every fixture of the mods suites,
 and leaves only the real tree parts' runs over the real `payload/mods` writing to the real one.
@@ -23379,7 +23496,8 @@ the user tier every mod loads in (#875): every `classic.*` event, `prompt.sectio
 and `session.redact` (#3508). Some routes carry a matcher, written as Claude Code writes it
 (#3697): `session.append{door=attachment}`, `{door=hook-context}` and `{door=compaction}`,
 `telemetry.log{to=collector}` and, since 2.1.333, `state.get{plugin=engine}`, the `state.get`
-calls whose plugin is `engine` (#4012); and `session.identity` is refused to a mod's caller and
+calls whose plugin is `engine` (#4012). Since 2.1.336 every settings event is routed or refused
+(`settings.*`, #5162), so no call of one reaches a mod; and `session.identity` is refused to a mod's caller and
 routed for every other, so no call of it reaches a mod either. A hook with a matcher is keyed by
 the part a route reads (`session.append{door=hook-context}`), and a hook hears a route unless the
 two name one field with different values, so a `session.append` hook with no door is reported for
@@ -23418,6 +23536,31 @@ compared on its own. A route the documentation names (the admin page's table of 
 run, read on 2026-11-25, and the guard's readme) that the reading does not find in any shape fails
 on a line of its own, since it means either a shape the reading does not know or a build that no
 longer routes it.
+Recent builds hold none of that as text (measured on 2.1.346, 2.1.347, 2.1.353, 2.1.357 and 2.1.358,
+#5162). Anthropic publishes the same source, tagged per release, so for a program that names the
+guard and holds no route, `check-mods.sh` downloads one file, `mods/sec-default/hooks/register.ts` of
+`github.com/anthropics/claude-code` at the installed version's own tag, and reads the routes from
+that (Dan, 2026-12-29: "Let it download the file"). Nothing is downloaded for a program that still
+holds the text. The request carries nothing of ours, the file goes to a new folder removed at the end
+of the run, and it is parsed and never run. That reading knows handlers in braces too, so it is the
+one that finds `settings.*`, and a program's own text is not held to that route. In the published
+source a handler that passes some calls on in any other way than a plain condition (`tool.offer`,
+`tool.check`, `agent.spawn` and the like) is on neither list, as before.
+A read that fails says which it was: no network, no such file at that tag (a release can ship hours
+before its tag), another answer from GitHub, a file whose shape is not known, a version that could
+not be read, or a program that does not name the guard. Each is UNMEASURED, never read as no routes
+and never answered from another version's file. `CHECK_MODS_REQUIRE_ROUTES=1`, set in the daily run
+on the newest release, makes it a failure. That line, and each line naming a difference in the
+routes, starts `check-mods: FAILED:`, which that run's issue copies. One case fails nothing there: no
+file at the tag of a release under 24 hours old, since the tag is then only late. The run says the
+routes were not measured and how old the release is, and nothing is posted. Older than that, or with
+an age that cannot be read, it fails. The age is `CHECK_MODS_RELEASED` (a version and its release
+time), which the run takes from `released`, the file `tools/install-claude-code.sh --newest` leaves
+beside the install, read from the answer npm already holds from naming the newest release, so
+nothing more is downloaded.
+No suite reaches the network: the real tree's parts set `CHECK_MODS_PUBLISHED=off`, and part 1 says
+the routes were not measured, except in that daily run, where part 1 alone reads the file. To compare
+the build on a Mac, run `bash tools/check-mods.sh payload/mods/<any mod>`.
 It also type checks each mod strictly (#758), as the mod's own `tsconfig.json` says, with the
 TypeScript compiler pinned in `tools/typescript` (#803; TypeScript 7.0.2, installed on CI before the
 suites; `TSC_BIN` overrides it, and `tsc` on the path is the last resort). A checkout without it, as

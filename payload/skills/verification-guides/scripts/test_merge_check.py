@@ -1,11 +1,3 @@
-"""Tests for merge_check.py, the merge check's judgment (claude-config#1529), and the readers it added
-to verification.py (drives, every record across a pull request's comments, the warn tally).
-
-Every refusal is seen on a bundle built to trip it, and its kind is asserted, because distinct causes
-must stay distinct messages (L11). The hook that gathers a bundle from GitHub has its own suite,
-hooks/test-require-verification-run.sh, which drives the real hook end to end.
-"""
-
 import difflib
 import glob
 import json
@@ -15,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -1679,15 +1672,19 @@ class WarnMode(unittest.TestCase):
         self.assertIn("would pass", out["text"])
         self.assertTrue(v.tally_read(SLUG, home=self.f.home)[7]["passed"])
 
-    def test_block_mode_never_tallies(self):
-        self.f.areas = areas_doc(mode="block")
-        self.f.judge()
-        self.assertEqual(v.tally_read(SLUG, home=self.f.home), {})
-
     def test_the_tally_is_keyed_by_pull_request(self):
         for _ in range(3):
             self.f.judge()
         self.assertEqual(len(v.tally_read(SLUG, home=self.f.home)), 1)
+
+    def test_a_warn_line_holds_what_it_always_held(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+        self.f.judge()
+        with open(v.tally_file(SLUG, home=self.f.home)) as f:
+            line = json.loads(f.read())
+        self.assertIsNotNone(v._utc_seconds(line.pop("at")))
+        self.assertEqual(line, {"schema": "verification-tally/1", "repo": SLUG, "pr": 7, "head_sha": HEAD,
+                                "passed": False, "kinds": ["failing-record"]})
 
     def test_the_verdict_says_the_rate_rule_and_never_a_count_to_ask_at(self):
         out = self.f.judge()
@@ -1698,6 +1695,149 @@ class WarnMode(unittest.TestCase):
         out = self.f.judge()
         self.assertIn("would have passed, against", out["text"])
         self.assertIn("moves %d points" % v.TALLY_MOVE_POINTS, out["text"])
+
+
+class BlockModeIsTallied(unittest.TestCase):
+    PASSES = "PR #7 at 1111111: Every area it touches (invoices) has a passing verification run at its head."
+    REFUSES = ("Refusing to merge PR #7 at 1111111 until every area it touches has a passing verification run there. Judged"
+               " against .claude/verification/areas.json and its guides on main at 3333333, which this pull request"
+               " cannot change:\n- invoices: %s\nDeliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>.")
+    WARNS = ("Verification merge check, warn mode (.claude/verification/areas.json on main at 3333333 says mode warn), so"
+             " this merge is allowed. PR #7 at 1111111 %s\nRecorded in the warn tally for acme/widget: 1 pull request"
+             " judged; the pass rate is measured once 50 have been, and Dan is asked about block mode only when it moves."
+             " The merges no hook saw (made on the GitHub website, by another tool, or with ALLOW_UNVERIFIED_MERGE=1 at"
+             " a head the gate had not judged) have not been counted yet, so that rate may read high.")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.f = Fixture(self.tmp.name)
+
+    def run_fails(self):
+        self.f.comments = [comment(record(fail=("C2",)))]
+
+    def run_passes(self):
+        self.f.comments = [comment(record())]
+
+    def tally(self):
+        return v.tally_read(SLUG, home=self.f.home)
+
+    def lines(self):
+        path = v.tally_file(SLUG, home=self.f.home)
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return [json.loads(line) for line in f]
+
+    def no_tally_can_be_written(self):
+        write(v.tally_dir(self.f.home), "a file where the folder would be")
+
+    def test_an_allowed_merge_is_in_the_tally(self):
+        self.assertEqual(self.f.judge()["decision"], "allow")
+        self.assertEqual({pr: (e["passed"], e["kinds"], e["head_sha"], e["mode"]) for pr, e in self.tally().items()},
+                         {7: (True, [], HEAD, "block")})
+
+    def test_a_refused_merge_is_in_the_tally(self):
+        self.run_fails()
+        self.assertEqual(self.f.judge()["decision"], "refuse")
+        self.assertEqual({pr: (e["passed"], e["kinds"], e["head_sha"], e["mode"]) for pr, e in self.tally().items()},
+                         {7: (False, ["failing-record"], HEAD, "block")})
+
+    def test_a_refused_merge_that_later_passes_counts_once_as_a_pass(self):
+        for pr in range(100, 99 + v.TALLY_WINDOW):
+            v.tally_append(SLUG, pr, HEAD, True, [], home=self.f.home)
+        self.run_fails()
+        self.f.judge()
+        self.assertEqual(v.tally_rate(SLUG, home=self.f.home), (v.TALLY_WINDOW - 1) / v.TALLY_WINDOW)
+        self.run_passes()
+        self.f.judge()
+        self.assertEqual(self.tally()[7]["passed"], True)
+        self.assertEqual(v.tally_progress(SLUG, home=self.f.home)["judged"], v.TALLY_WINDOW)
+        self.assertEqual(v.tally_rate(SLUG, home=self.f.home), 1.0)
+
+    def test_the_same_merge_judged_twice_counts_once(self):
+        for judge, passed in ((self.run_fails, False), (self.run_passes, True)):
+            with self.subTest(passed=passed):
+                judge()
+                self.f.judge()
+                self.f.judge()
+                self.assertEqual({pr: e["passed"] for pr, e in self.tally().items()}, {7: passed})
+                self.assertEqual(v.tally_progress(SLUG, home=self.f.home)["judged"], 1)
+
+    def test_two_checks_at_the_same_moment_leave_two_whole_lines_and_one_verdict(self):
+        self.run_fails()
+        self.f.save()
+        both_open, opened, answers = threading.Barrier(2, timeout=30), os.open, []
+
+        def open_together(path, *args, **kw):
+            fd = opened(path, *args, **kw)
+            if str(path) == v.tally_file(SLUG, home=self.f.home):
+                both_open.wait()
+            return fd
+
+        with mock.patch.object(os, "open", open_together):
+            checks = [threading.Thread(target=lambda: answers.append(mc.verdict(self.f.dir, home=self.f.home)))
+                      for _ in range(2)]
+            for t in checks:
+                t.start()
+            for t in checks:
+                t.join(60)
+        self.assertEqual([a["decision"] for a in answers], ["refuse", "refuse"])
+        self.assertEqual(answers[0]["text"], answers[1]["text"])
+        self.assertEqual([(e["pr"], e["passed"]) for e in self.lines()], [(7, False), (7, False)])
+        self.assertEqual(v.tally_summary(SLUG, home=self.f.home)["unreadable_lines"], 0)
+        self.assertEqual(v.tally_progress(SLUG, home=self.f.home)["judged"], 1)
+
+    def test_a_tally_that_cannot_be_written_changes_no_answer_and_is_said(self):
+        for judge in (self.run_fails, self.run_passes):
+            judge()
+            before = self.f.judge()
+            shutil.rmtree(v.tally_dir(self.f.home), ignore_errors=True)
+            self.no_tally_can_be_written()
+            after = self.f.judge()
+            os.remove(v.tally_dir(self.f.home))
+            with self.subTest(decision=before["decision"]):
+                same = [k for k in before if k not in ("text", "say")]
+                self.assertEqual({k: after[k] for k in same}, {k: before[k] for k in same})
+                self.assertTrue(after["text"].startswith(before["text"] + "\n"), after["text"])
+                said = after["text"][len(before["text"]):]
+                self.assertIn("The merge tally could not be written (", said)
+                self.assertIn("this verdict counts toward nothing", said)
+                self.assertIs(after["say"], True)
+
+    def test_asked_before_the_merge_nothing_is_tallied_and_nothing_is_said_of_it(self):
+        self.no_tally_can_be_written()
+        self.f.save()
+        self.assertEqual(mc.verdict(self.f.dir, home=self.f.home, record=False)["text"], self.PASSES)
+        os.remove(v.tally_dir(self.f.home))
+        mc.verdict(self.f.dir, home=self.f.home, record=False)
+        self.assertEqual(self.lines(), [])
+
+    def test_a_tally_from_before_block_mode_was_recorded_still_reads_and_is_added_to(self):
+        write(v.tally_file(SLUG, home=self.f.home), "".join(json.dumps(
+            {"schema": "verification-tally/1", "repo": SLUG, "pr": pr, "head_sha": OLD, "at": "2026-11-01T00:00:00Z",
+             "passed": pr != 7, "kinds": [] if pr != 7 else ["no-record"]}) + "\n" for pr in (6, 7)))
+        self.f.judge()
+        self.assertEqual({pr: (e["passed"], e["head_sha"], e.get("mode")) for pr, e in self.tally().items()},
+                         {6: (True, OLD, None), 7: (True, HEAD, "block")})
+        self.assertEqual(v.tally_summary(SLUG, home=self.f.home)["unreadable_lines"], 0)
+
+    def test_what_the_check_answers_and_its_words_are_the_same_in_both_modes(self):
+        for mode, judge, decision, say, words in (
+                ("block", self.run_passes, "allow", False, self.PASSES),
+                ("block", self.run_fails, "refuse", False, self.REFUSES),
+                ("warn", self.run_passes, "allow", True, self.WARNS % (
+                    "would pass: every area it touches (invoices) has a passing verification run at its head.")),
+                ("warn", self.run_fails, "allow", True, self.WARNS % "would be refused in block mode:\n- invoices: %s")):
+            with self.subTest(mode=mode, decision=decision):
+                self.f.areas = areas_doc(mode=mode)
+                judge()
+                out = self.f.judge()
+                shutil.rmtree(v.tally_dir(self.f.home), ignore_errors=True)
+                found = tuple(p["message"] for p in out["problems"])
+                self.assertEqual((out["mode"], out["decision"], out["say"]), (mode, decision, say))
+                pictures = "\n" + out["screenshots"]["note"] if mode == "warn" else ""
+                self.assertEqual(out["text"], (words % found if found else words) + pictures)
 
 
 class WarnNeedsARun(unittest.TestCase):
@@ -1940,7 +2080,7 @@ class WarnNeedsARun(unittest.TestCase):
         self.assertEqual((out["mode"], out["decision"], kinds(out)), ("block", "refuse", ["no-record"]))
         self.assertIn("until every area it touches has a passing verification run there", out["text"])
         self.assertNotIn("no verification run was attempted", out["text"])
-        self.assertEqual(v.tally_read(SLUG, home=self.f.home), {})
+        self.assertEqual(v.tally_read(SLUG, home=self.f.home)[7]["kinds"], ["no-record"])
 
 
 class NeedAndTheGateAgree(unittest.TestCase):
@@ -1985,7 +2125,7 @@ class Tally(unittest.TestCase):
     def add(self, pr, passed=False, kinds_=("egress-unmeasured",), slug=SLUG):
         v.tally_append(slug, pr, HEAD, passed, list(kinds_), home=self.home)
 
-    def judged(self, n, rate, every=60, kinds_=("no-record",)):
+    def judged(self, n, rate, every=60, kinds_=("no-record",), **more):
         """n new pull requests judged `every` seconds apart, the first round(n * rate) of each ten
         passing, so any window of them holds that rate."""
         path = v.tally_file(SLUG, home=self.home)
@@ -1993,9 +2133,9 @@ class Tally(unittest.TestCase):
         with open(path, "a") as f:
             for i in range(n):
                 passed = (i % 10) < round(rate * 10)
-                f.write(json.dumps({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": self.next_pr, "head_sha": HEAD,
-                                    "at": iso(self.t), "passed": passed,
-                                    "kinds": [] if passed else list(kinds_)}) + "\n")
+                f.write(json.dumps(dict({"schema": v.TALLY_SCHEMA, "repo": SLUG, "pr": self.next_pr, "head_sha": HEAD,
+                                         "at": iso(self.t), "passed": passed,
+                                         "kinds": [] if passed else list(kinds_)}, **more)) + "\n")
                 self.next_pr += 1
                 self.t += every
 
@@ -2121,14 +2261,45 @@ class Tally(unittest.TestCase):
         self.assertEqual([d["why"] for d in v.tally_due(home=self.home, now=self.t)], ["held"])
 
     def test_held_high_with_no_merge_judged_since_is_asked_once_however_long_it_stands(self):
-        # A repository switched to block stops adding to its warn tally, and a quiet one adds
-        # nothing: a held rate that nothing new has been judged against is not asked again.
         self.judged(50, 0.9)
         self.judged(60, 0.9, every=DAY // 6)
         asked = self.t
         self.assertEqual(len(v.tally_due(home=self.home, now=asked, mark=True)), 1)
         for week in (1, 2, 3):
             self.assertEqual(v.tally_due(home=self.home, now=asked + week * 7 * DAY + 60), [], "week %d" % week)
+
+    def test_a_repository_in_block_mode_is_measured_and_never_asked_to_switch(self):
+        self.judged(50, 0.3)
+        self.judged(50, 0.6, mode="block")
+        self.assertEqual(v.tally_rate(SLUG, home=self.home), 0.6)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+        self.judged(110, 1.0, every=DAY // 6, mode="block")
+        self.assertEqual(v.tally_rate(SLUG, home=self.home), 1.0)
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+
+    def test_a_merge_no_hook_saw_counted_after_the_switch_does_not_bring_the_question_back(self):
+        self.judged(50, 0.3)
+        self.judged(50, 0.6, mode="block")
+        self.judged(1, 1.0, merged_at=iso(T0), need={"decision": "merge", "why": ""})
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+
+    def test_the_mode_is_that_of_the_last_merge_whoever_judged_it(self):
+        self.judged(50, 0.3)
+        self.judged(50, 0.6)
+        self.assertEqual([d["why"] for d in v.tally_due(home=self.home, now=self.t)], ["moved"])
+        last = self.t
+        self.judged(1, 1.0, merged_at=iso(last), mode="block", need={"decision": "merge", "why": ""})
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+        self.judged(1, 1.0, merged_at=iso(T0), need={"decision": "merge", "why": ""})
+        self.assertEqual(v.tally_due(home=self.home, now=self.t), [])
+        self.judged(1, 1.0, merged_at=iso(last + 60), need={"decision": "merge", "why": ""})
+        self.assertEqual([d["why"] for d in v.tally_due(home=self.home, now=self.t)], ["moved"])
+
+    def test_a_repository_back_in_warn_mode_is_asked_again(self):
+        self.judged(50, 0.3)
+        self.judged(50, 0.6, mode="block")
+        self.judged(1, 1.0)
+        self.assertEqual([d["why"] for d in v.tally_due(home=self.home, now=self.t)], ["moved"])
 
     def test_a_repeated_pull_request_counts_once_with_its_latest_verdict(self):
         for _ in range(7):
@@ -2319,9 +2490,7 @@ class UnseenMerges(unittest.TestCase):
         self.merged(6, T0 + DAY, base="main")
         self.assertEqual(self.count()["added"], [5])
 
-    def test_a_merge_the_gate_would_not_have_tallied_is_not_counted_and_its_reason_is_kept(self):
-        # The warn tally holds what the gate judges in warn mode: a base with no areas.json has not
-        # opted in, and one in block mode is not tallied.
+    def test_only_a_merge_whose_base_has_not_opted_in_is_left_out(self):
         self.areas_at["4" * 40] = areas_doc(mode="block")
         self.areas_at["6" * 40] = "{not json"
         self.merged(5, T0 + DAY, base_sha="5" * 40)
@@ -2329,8 +2498,9 @@ class UnseenMerges(unittest.TestCase):
         self.merged(7, T0 + DAY, base_sha="6" * 40)
         self.merged(8, T0 + DAY)
         out = self.count()
-        self.assertEqual(out["added"], [8])
-        self.assertEqual(out["skipped"], {"not-opted-in": 1, "block-mode": 1, "areas-invalid": 1})
+        self.assertEqual((out["added"], out["skipped"]), ([6, 7, 8], {"not-opted-in": 1}))
+        self.assertEqual({pr: e.get("mode") for pr, e in v.tally_read(SLUG, home=self.home).items()},
+                         {1: None, 6: "block", 7: None, 8: None})
 
     def test_a_listing_github_did_not_answer_for_adds_nothing_and_is_said(self):
         self.merged(8, T0 + DAY)
