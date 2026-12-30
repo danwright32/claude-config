@@ -148,18 +148,37 @@ the bot that posts, which already tells the reader which app is speaking. Exit 0
 tell whether the first line is true, whether the link opens the failed thing, or whether the
 problem is urgent: read the rendered message once for those.
 
-## Show Dan the message before its wording merges
+## The wording is yours to choose
 
-Dan, 2026-11-30: "for all slack posts in all projects, I want to see a rendering, almost like
-/design-rounds . in fact maybe exactly like that" (claude-config#3971). He asked for a wording
-change from the first drawing he was shown, which the same text in a picker preview had not drawn
-out of him.
+Dan, 2026-12-29 (claude-config#5957): "I thought we updated it so that if there's a
+recommended/non-desctructive option, claude should just run with that without asking". A minute
+later he sent a picker approving an alert's wording as "example of one I just got". This rule
+replaces his rule of 2026-11-30 (claude-config#3971), under which every message was
+drawn for him before its wording merged. That rule put 58 of the 181 questions that reached him in
+two and a half days in front of him: 31 about wording, 27 asking whether the drawing was settled.
 
-So before a change that adds or rewords a message code posts to Slack merges, Dan is shown every
-message that change can post, drawn as Slack shows it, and chooses the wording by picker once the
-page is open. The drawing is the Slack kind of design round (`design-rounds`, "Rounds about a Slack
-message"): a spec with `"screen": "slack"`, one tab per message or per wording, and a builder that
-hands the drawing the payload the code sends.
+So for a message code posts only to our own Slack, choose the wording yourself. Write it to this
+skill, run `check_alert.py` on the message as the code renders it, and list the message under
+"Decided for you" in your reply with the words chosen, since they can be changed again at any
+time. It gets no design round, no picker about how it reads and no "Is this design settled?". No
+guard refuses such a picker, because none could tell it from a question that is his, so the rule
+is yours to keep.
+
+Still Dan's, asked as any question for him is, in words that say why it is his:
+
+- The wording of anything that reaches a customer, an email, a text, a screen or anybody outside
+  our own Slack, such as a channel shared with another company.
+- A Slack message he sends himself, and one to a named person: those are drafts, under the Slack
+  section of the global rules, and the approval of a changelog announcement stays his too.
+- Everything about a message code posts that is not its wording: whether it posts at all, which
+  channel it posts in, who it mentions or pages, how often, and a count or limit only he has.
+- An exception to a rule about alerts: one that posts on a clean day, or one that keeps its own
+  layout in the project's record.
+
+A message is drawn for him in two cases: Dan asks to see it, or it is a Slack message that reaches
+people outside our own Slack. The drawing is the Slack kind of design round (`design-rounds`,
+"Rounds about a Slack message"): a spec with `"screen": "slack"`, one tab per message or per
+wording, and a builder that hands the drawing the payload the code sends. For such a round:
 
 - **Build each message from the values the code produces**, never retyped: run the code that words
   the message (or its test) with the longest values it can produce, and put the payload it returns
