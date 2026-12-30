@@ -24091,8 +24091,9 @@ or `--db-url`) is refused, because it empties it. A word after a bare `--` is no
 replaced your answer of 2026-12-29 on the same issue). A `supabase db push` or `supabase migration
 up` is no longer counted as a deploy, so it runs in a repository listed `mergeOnly` as well as one
 listed `mayDeploy`; a repository that waits tonight, or has no entry, still refuses it, and no
-build still refuses it by day. A dry run writes nothing and goes ahead everywhere. Deploying a
-function, setting a secret and `supabase db reset` keep the answers they had.
+build still refuses it by day. A dry run writes nothing and goes ahead everywhere, and so does a
+push or a migration up asked only for its help (`--help` or `-h` before any bare `--`). Deploying
+a function, setting a secret and `supabase db reset` keep the answers they had.
 
 Before a push runs, one reader (`hooks/lib/sql-deletes-data.py`) reads every migration file the
 push would apply, and the push runs only when none of them deletes data. The files are the ones
@@ -24102,10 +24103,13 @@ push the same way. The directory is the project the CLI itself would use: the ne
 the working folder up that holds `supabase/config.toml`, or the one `--workdir` or
 `SUPABASE_WORKDIR` names. The working folder is the one the session's shell is in when the call is
 made, which follows a `cd` sent in an earlier call (measured 2026-12-30, Claude Code 2.1.358). A
-dry run counts for 30 minutes. The client is sent by its name: one run by a path
-(`./node_modules/.bin/supabase`, a `psql` by its full path) is read like any other, and a push or a
-dry run sent that way is not the whole of its command, so the push is refused with the way to send
-it. `--dry-run` after a bare `--` is no flag, so that push is a real one. Whatever the night judge
+dry run counts for 30 minutes, and one stamped more than two seconds ahead of this Mac's clock
+does not count at all. The client is sent by its name, or by its path in one of the folders the
+system and Homebrew install programs in (`/opt/homebrew/bin/supabase`, `/usr/local/bin/supabase`),
+which reads as the name does. A client run by any other path (`./node_modules/.bin/supabase`, a
+Cellar path) is read for what it deletes like any other, but a push or a dry run sent that way is
+not the whole of its command, so the push is refused with the way to send it. `--dry-run` after a
+bare `--` is no flag, so that push is a real one. Whatever the night judge
 counts as a database change must reach a verdict here: a call it counts in which the reader finds
 no such command is refused, never passed. By day the same reader lets a clean push through without a question
 (`hooks/db-write-ask.sh`) and asks you about any other, naming the file and the statement. At night
@@ -24124,19 +24128,30 @@ push again.
   `dblink_send_query`, `dblink_open`, `query_to_xml` and its two siblings, and `ts_stat`
   (`RUNS_ITS_TEXT` in the reader is the one list). Only the argument that holds the statement is
   read, so a job named for a drop is a name.
-- Cannot be told, and is held the same way: dynamic `EXECUTE` in a `DO` block, a column whose type
+- Cannot be told, and is held the same way: dynamic `EXECUTE` in a `DO` block (one whose text is
+  a plain literal included, #6052), a column whose type
   changes, text handed to one of those functions that is built and not written out, a call of a
   function any file of the push defines, before or after the call and through any chain of
   functions, with a delete in its body or in a language the reader does not read, a trigger the
-  push makes on such a function when the push also runs a statement that can set it off, an event
-  trigger, aggregate, operator or cast made on one, a `DO` block in another language, a drop of a
+  push makes on such a function when the push also runs a statement that can set it off, a
+  function that returns `trigger` which the push defines or replaces with such a body when the
+  push also runs a statement (its trigger may already be in the database), an event trigger
+  function defined or replaced with such a body, an event
+  trigger, aggregate, operator or cast made on one, a row written to `cron.job` or an update that
+  sets its `command`, a `DO` block in another language, a drop of a
   kind the reader does not know, a file it cannot read or that does not parse (an unterminated
   string or comment, a psql backslash command), and a push the files of which cannot be
-  established: no dry run in this session, one older than 30 minutes, a dry run piped or
+  established: no dry run in this session, one older than 30 minutes or stamped ahead of the
+  clock, a dry run piped or
   redirected, a file added or changed in the migrations folder since the dry run, a migrations
   folder that cannot be found, a `supabase migration repair`, `migration down`, `db reset` or
   relink since it, sent by this session, by any of its agents or by a shell script one of them
-  ran, a statement since it that writes to `schema_migrations`, `--db-url`, `--include-seed`,
+  ran (an agent's transcript is read wherever it sits below the session's `subagents` folder, a
+  workflow's run folder included), a push by an agent whose own transcript is missing, cannot be
+  read or is a link, a folder of agent transcripts that cannot be listed or is a link, a linked
+  agent transcript changed since the dry run (a link is never followed, and one left alone since
+  before the dry run is passed over),
+  a statement since it that writes to `schema_migrations`, `--db-url`, `--include-seed`,
   `--include-roles`, a different `--include-all`, a push beside another command, and `supabase
   migration up` aimed at a database that is not on this Mac.
 - Deletes nothing: the same words in a comment, a string that is stored or printed and not run, a
@@ -24150,14 +24165,18 @@ push again.
   since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
   goes ahead.
 - What the reader cannot see: what a function, trigger or rule already in the database does when a
-  statement fires it; a function that runs its text and is not on the reader's list; a trigger
+  statement fires it, unless the push itself defines or replaces a trigger function as above; a
+  function that is no trigger function, replaced with a deleting body, that something already in
+  the database calls; a function that runs its text and is not on the reader's list; a trigger
   made in the same change whose function deletes, where nothing in the change sets it off (a
   later write does); anything applied to the database, by another session or by hand, between the
-  dry run and the push; a repair made by a program that is no shell script (a Python or Node
-  script, a package script); what a package script or a script file pushes (a push inside a
-  package script is still a deploy, refused where the repository only merges); a client behind a
-  launcher such as `pnpm`, `yarn` or an alias; a file changed in the instant between the reading
-  and the push; and a client the environment redirects. Code the guard cannot read at all still goes ahead, as before.
+  dry run and the push; a repair made after the dry run by a program that is no shell script (a
+  Python or Node script, a package script, `make`), and a connection file (`pooler-url`,
+  `config.toml`, an env file) rewritten after it (#6051); what a package script or a script file
+  pushes (a push inside a package script is still a deploy, refused where the repository only
+  merges); a client behind a launcher such as `pnpm`, `yarn`, `mise` or an alias (#6046); a file
+  changed in the instant between the reading and the push; and a client the environment
+  redirects. Code the guard cannot read at all still goes ahead, as before.
 - A guard that cannot run its reader refuses and says why: the reader missing from `~/.claude`,
   no `python3`, an answer that cannot be read, or no answer inside seven seconds.
 
