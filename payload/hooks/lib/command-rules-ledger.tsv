@@ -19,6 +19,7 @@ rule	Never a bare `open`	open-app-named	-
 rule	WITH the front window flag	bbedit-front-window	-
 hook	never sent or scheduled	hooks/slack-drafts-only-gate.sh	-
 hook	saved as a draft the moment it is shown	mods/is-it-live	-
+hook	Ask Dan only what needs him	mods/picker-manners	-
 hook	is NOT word-split in zsh	hooks/check-zsh-words.sh	-
 hook	pre-push hook rejects the ENTIRE Bash call	hooks/check-style-guide.sh	-
 hook	A slash command only Dan can type is a manual step	mods/manual-steps	-
