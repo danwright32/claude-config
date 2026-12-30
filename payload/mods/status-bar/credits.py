@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 
 WINDOWS = ("five_hour", "seven_day")
 FULL = 100
-ANSWERS_NEEDED = 2
 TAIL_BYTES = 1 << 20
 IDS_KEPT = 20
 UNREADABLE = "Usage credits unknown: this session's transcript could not be read"
@@ -92,8 +91,11 @@ def main_answer(row):
     message = d.get("message")
     if not isinstance(message, dict) or message.get("model") == "<synthetic>" or not message.get("id"):
         return None
-    at = datetime.datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
-    return message["id"], at
+    try:
+        at = datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return message["id"], at.timestamp()
 
 
 def read_answers(path, offset):

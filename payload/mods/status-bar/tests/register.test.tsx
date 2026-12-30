@@ -162,6 +162,7 @@ type World = {
   // #2100: why mod-kit refuses a hold or a letting go, or empty when it takes them.
   holdFails: string
   releaseFails: string
+  sessionId: string
 }
 const world = (on: On, init: Partial<World> = {}) => {
   const w: World = {
@@ -180,6 +181,7 @@ const world = (on: On, init: Partial<World> = {}) => {
     mkdirFails: '',
     holdFails: '',
     releaseFails: '',
+    sessionId: 's1',
     ...init,
   }
   // #2100: each hold taken, each letting go and each compaction, in the order they happened.
@@ -275,7 +277,7 @@ const world = (on: On, init: Partial<World> = {}) => {
   })
   // A turn beginning, just before its first model request (#2726).
   on('turn.start', ($, e) => ({ turnId: e.turnId }) as never)
-  on('session.id', () => ({ value: 's1' }) as never)
+  on('session.id', () => ({ value: w.sessionId }) as never)
   on('session.root', () => ({ value: '/repo' }) as never)
   on('session.usage', () => ({ value: { startedAt: T0, context: { window: w.window, percent: w.usage, ...(w.tokens === undefined ? {} : { tokens: w.tokens }) }, rateLimits: [] } }) as never)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -1719,6 +1721,19 @@ test('a clean end deletes what the usage credits line kept for the session, and 
   await $.session.end({ sessionId: 's1', reason: 'exit' } as never)
   expect(files[`${DIR}/s1.credits.json`]).toBeUndefined()
   expect(files[`${DIR}/s2.credits.json`]).toBe('{}')
+})
+
+test('a changed session id deletes both files kept under the old one, and no other session\'s (#4348)', withKit, async ($, on) => {
+  const { w, files, clock } = world(on)
+  await start($, clock)
+  files[`${DIR}/s1.credits.json`] = '{}'
+  files[`${DIR}/s3.credits.json`] = '{}'
+  w.sessionId = 's2'
+  await clock.advance(MIN)
+  expect(files[`${DIR}/s2.json`]).toBeDefined()
+  expect(files[`${DIR}/s1.json`]).toBeUndefined()
+  expect(files[`${DIR}/s1.credits.json`]).toBeUndefined()
+  expect(files[`${DIR}/s3.credits.json`]).toBe('{}')
 })
 
 // The scope modes mod (#616) and away and home (#621), standing in: Bash commands become calls.

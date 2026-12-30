@@ -297,8 +297,8 @@ case "$out" in *"status line"*"could not read"*) check "unreadable input is name
 TR="$TMPROOT/transcripts"; mkdir -p "$TR"
 row(){
   local extra="${3:-}"; [ -n "$extra" ] || extra='{}'
-  jq -nc --arg id "$1" --arg ts "$(date -u -r "$2" +%Y-%m-%dT%H:%M:%S.000Z)" --argjson extra "$extra" \
-    '{type:"assistant",isSidechain:false,timestamp:$ts,message:{id:$id,model:"claude-opus-5-5",role:"assistant",content:[{type:"text",text:"invented"}]}} * $extra'
+  jq -nc --arg id "$1" --argjson at "$2" --argjson extra "$extra" \
+    '{type:"assistant",isSidechain:false,timestamp:($at | todate),message:{id:$id,model:"claude-opus-5-5",role:"assistant",content:[{type:"text",text:"invented"}]}} * $extra'
 }
 credits_facts(){
   printf '{"v":1,"sessionId":"%s","cacheExpiresAt":null,"account":{"accountUuid":"%s","organizationUuid":"org-1","displayName":"Dan","organizationName":"Personal"}}\n' "$1" "$2" > "$H/.claude/state/status-bar/$1.json"
@@ -354,6 +354,15 @@ credits_facts c3 acct-1; credits_run c3 "$TR/new.jsonl" 100 50 0; alone "a sessi
 
 credits_facts c7 acct-1; credits_run c7 "$TR/moved.jsonl" 100 50 0; row o1 $((NOW + 5)) > "$TR/moved.jsonl"
 credits_run c7 "$TR/moved.jsonl" 100 50 10; credits_run c7 "$T" 100 50 20; alone "a transcript that changed place brings none of its old answers with it"
+
+B="$TR/undated.jsonl"; : > "$B"; credits_facts c8 acct-1; credits_run c8 "$B" 100 50 0
+row u1 $((NOW + 55)) | jq -c 'del(.timestamp)' >> "$B"; row u2 $((NOW + 56)) '{"timestamp":"not a time"}' >> "$B"; row u3 $((NOW + 57)) '{"timestamp":7}' >> "$B"
+row u4 $((NOW + 60)) >> "$B"
+credits_run c8 "$B" 100 50 61; alone "answers with no time, or one that cannot be read, are skipped"
+offset="$(jq -r .offset "$H/.claude/state/status-bar/c8.credits.json")"; size="$(wc -c < "$B" | tr -d ' ')"
+[ "$offset" = "$size" ] && check "and are not read again" ok || check "and are not read again" "offset=$offset size=$size"
+row u5 $((NOW + 62)) >> "$B"; credits_run c8 "$B" 100 50 63
+[ "$second" = "$NOTICE" ] && check "and the answers after them still count" ok || check "and the answers after them still count" "$out"
 
 credits_run c4 "$TR" 100 50 0
 [ "$second" = "Usage credits unknown: this session's transcript could not be read" ] && check "at the limit, a transcript that cannot be read is said" ok || check "at the limit, a transcript that cannot be read is said" "$out"
