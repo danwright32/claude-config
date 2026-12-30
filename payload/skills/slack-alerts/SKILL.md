@@ -293,11 +293,13 @@ Such a repository keeps two files:
         {"key": "queue-backlog", "kind": "alert", "urgent": false, "waiting": true,
          "payload": {"text": "Queue is backed up", "blocks": []}}]}
 
-  `key` names the message (letters, digits, dot, colon, dash and underscore, 64 at most, each key
-  once). `kind` and `urgent` are what the checker is told. `payload` is exactly what Slack
-  receives. `"waiting": true` marks a message that failed the standard before the repository
-  declared its messages and has not been reworded yet. The print command never writes that mark:
-  it lives in the committed file only.
+  `key` names the message (a letter or digit first, then letters, digits, dot, colon, dash and
+  underscore, 64 characters at most, each key once). `kind` and `urgent` are what the checker is
+  told. `payload` is exactly what Slack receives. `"waiting": true` marks a message that failed the
+  standard before the repository declared its messages and has not been reworded yet. The print
+  command never writes that mark: it lives in the committed file only. So each time the file is
+  written again from the print command, put the mark back on every message the last commit marks
+  that has not been reworded to pass.
 
 When a commit changes a listed file, the declaration, the printed file or a file that names a
 posting method, the guard prints again, compares the result with the printed file of the last
@@ -330,7 +332,7 @@ checker that could not run. Every other record holds nothing:
 | `checker-not-run` | the checker could not be loaded or run on a changed message; a commit that held nothing and changed such a message is counted as not judged | run `claude-sync pull`, which installs the checker and the reading it uses |
 | `transcript-unreadable` | at an edit, the session's or agent's own transcript could not be read, so whether the skill was loaded is not known | nothing in the repository clears it |
 | `fence-failed` | the fence around the print could not be set up or shown to hold, so the print was not run | nothing in the repository clears it |
-| `printed-unreadable`, `last-printed-unreadable` | the printed file in the folder, or the last commit's, is not the format above | write it again from the print command |
+| `printed-unreadable`, `last-printed-unreadable` | the printed file in the folder, or the last commit's, is not the format above | write it again from the print command, and put back the `waiting` marks of the last commit whose file can be read |
 | `record-unreadable` | the `record` the declaration names is not in the repository, is outside it, or cannot be read as the project's record, so no message was judged | name the record's real path in `record`, or leave `record` out where there is none |
 | `declaration-unreadable`, holding nothing | the declaration cannot be read and the commit does not change it | fix the declaration |
 | `changes-unread` | git could not list what the commit changes (a damaged index, for one) | repair the repository until `git status` works |
@@ -341,8 +343,8 @@ checker that could not run. Every other record holds nothing:
 The rows from `checker-not-run` to `not-a-repository` are counted apart as not judged, and the
 last row as the guard's own failures. A judged commit also
 records `stale`: whether the printed file in the folder differs from what the print command
-printed, or is not there. It holds nothing; print again and commit the result to clear it. The
-log keeps the repository's folder name, the message's key, the rules it failed and the outcome.
+printed, or is not there. It holds nothing; to clear it, print again, put back the `waiting` marks
+as above and commit the result. The log keeps the repository's folder name, the message's key, the rules it failed and the outcome.
 It keeps no word of any message, no path and no command.
 
 Read the counts with `python3 tools/count-slack-edits.py` from a checkout of claude-config. It
