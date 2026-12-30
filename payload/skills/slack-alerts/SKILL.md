@@ -76,6 +76,16 @@ again, the retry schedule, the runbook) already has a home in the code and the r
 - Sentence case, plain words, and commas, colons and full stops for punctuation.
 - A credential inside the other system's answer (a token, a key, a password) is cut out of the
   error block. A cleaner the project already runs on error text stays in place.
+- A person's phone number is never shown in full, in any slot, the error block and a link's label
+  included: show at most its last 4 digits (`the number ending 0147`). The checker's `phone-number`
+  rule refuses any run of 10 or more digits, with or without spaces, dots, hyphens, slashes or
+  parentheses between them. These pass, since they can be told apart: the hidden address of an http or
+  https link (a number in a `tel:` link is refused), a Slack channel, user or message id, a date, a date and time, a timestamp, an amount after its
+  currency sign, a count with commas, a server's address, and an id joined to letters. In code
+  (backticks or the error block) a run of digits is an id, so there only a number that starts with
+  a plus, or has the 10 digit shape of a US number with or without its leading 1, is refused. An
+  address shown in the open is judged only for a number that starts with a plus or is written in
+  its 3, 3 and 4 digit groups.
 
 ## Examples
 
@@ -224,8 +234,9 @@ the checker, one entry per line: the date, the alert's key, and what that alert 
   such as `8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3`, may stand alone on a list line after a label saying
   what it is (`Queue row: ` and the id). An id with no label, in a sentence, or with more words
   after it fails. A short number such as `Queue row: 4817` passes with no record at all.
-- `exempt` and one rule: that alert is not judged on that one rule, such as `bare-url` for an
-  alert that keeps the address of the page it is about. Every other rule still applies.
+- `exempt` and any rule but `empty` and `phone-number`: that alert is not judged on that one rule,
+  such as `bare-url` for an alert that keeps the address of the page it is about. Every other rule
+  still applies.
 
 The project's test passes the record with every message it renders:
 
