@@ -53,7 +53,7 @@ ENDS = {"at": None}
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOKS = os.path.dirname(HERE)
 USAGE = ("usage: slack-messages.py judge (a PreToolUse payload on standard input) | limits | sender-pattern | "
-         "fence-proof <sandbox tool> <profile> <folder>")
+         "fence-proof <sandbox tool> <the profile's text> <folder>")
 
 
 class OutOfTime(BaseException):
@@ -501,15 +501,16 @@ def printed_now(root, command):
 
 
 def design_rounds():
-    folder = os.path.join(os.path.dirname(HOOKS), "skills", "design-rounds")
-    if not os.path.isfile(os.path.join(folder, "chrome_frame.py")):
+    path = os.path.join(os.path.dirname(HOOKS), "skills", "design-rounds", "chrome_frame.py")
+    if not os.path.isfile(path):
         return None
-    sys.path.insert(0, folder)
+    spec = importlib.util.spec_from_file_location("chrome_frame", path)
+    frame = importlib.util.module_from_spec(spec)
     try:
-        import chrome_frame
+        spec.loader.exec_module(frame)
     except ImportError:
         return None
-    return chrome_frame
+    return frame
 
 
 def recorded_app(frame, root):
@@ -766,7 +767,7 @@ def fence_proof(sandbox, profile, folder):
         if free != 0 or not os.path.exists(canary) or not arrived(FENCE_PROBE_SECONDS):
             return stop("the fence could not be checked: with no fence, the check's own write and connection did "
                         "not both arrive (it ended %s), so a refused one would prove nothing." % free)
-        fenced = probe([sandbox, "-D", "FENCE=" + folder, "-f", profile])
+        fenced = probe([sandbox, "-D", "FENCE=" + folder, "-p", profile])
         if os.path.lexists(canary):
             return stop("the fence did NOT stop a write outside %s." % folder)
         if arrived(0):

@@ -648,8 +648,9 @@ is "the fence refuses a folder that already holds something" 64 "$?"
 is "the fence refuses a folder not given by its whole path" 64 "$?"
 "$HERE/slack-print-fence.sh" prove / > /dev/null 2>&1
 is "the fence refuses the top of the disk" 64 "$?"
-is "the fence's profile is a file of its own that denies the network, every write, preferences, signals and named services" 6 "$(grep -c -x -e '(deny network\*)' -e '(deny file-write\*)' -e '(deny user-preference-write)' -e '(deny signal)' -e '(allow signal (target same-sandbox))' -e '(deny mach-lookup)' "$HERE/lib/slack-print-fence.sb" 2> /dev/null)"
-is "the fence's profile lets nothing out of the sandbox" 0 "$(grep -c 'no-sandbox' "$HERE/lib/slack-print-fence.sb" 2> /dev/null)"
+is "the fence's profile, kept in the fence itself, denies the network, every write, preferences, signals and named services" 6 "$(grep -c -x -e '(deny network\*)' -e '(deny file-write\*)' -e '(deny user-preference-write)' -e '(deny signal)' -e '(allow signal (target same-sandbox))' -e '(deny mach-lookup)' "$HERE/slack-print-fence.sh" 2> /dev/null)"
+is "the fence's profile lets nothing out of the sandbox" 0 "$(grep -c 'no-sandbox' "$HERE/slack-print-fence.sh" 2> /dev/null)"
+is "the fence hands the sandbox tool its profile as text, with no file of its own to go missing" "1 0" "$(grep -c -- ' -p "\$PROFILE" ' "$HERE/slack-print-fence.sh") $(ls "$HERE/lib" | grep -c '\.sb$')"
 
 echo "git settings that name a program start none"
 plain_repo settings

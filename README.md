@@ -13949,7 +13949,9 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   the format of both files and what clears each reason.
 - **The print command runs fenced.** The declaration is text no gate has read, and the hook runs
   before any permission check, so the command runs inside a macOS sandbox
-  (`lib/slack-print-fence.sb`). It refuses every file write but one empty folder made for that
+  (its profile is text inside `slack-print-fence.sh`, handed to `sandbox-exec` with `-p`, so
+  there is no profile file to go missing). It refuses every file write but one empty folder made
+  for that
   run, given to it as `TMPDIR` and removed after; the network; a preference write; a signal to any
   program the command did not start; the programs that hand work to something outside (`open`,
   `osascript`, `launchctl`, `crontab`, `shortcuts`); and every named service of the login session,

@@ -14,9 +14,10 @@ COMMIT_AS_A_WORD='commit([^A-Za-z]|$)'
 EDITED_PATH='"(file_path|notebook_path)"[[:space:]]*:[[:space:]]*"(/[^"\\]*)"'
 SENDER_WORDS='[sS][lL][aA][cC][kK]|[cC][hH][aA][tT][._]'
 
+payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
+
 names() {
-  local LC_ALL=C
-  [[ $payload =~ $1 ]]
+  payload_match "$payload" "$1"
 }
 
 tell_session() {
@@ -46,7 +47,7 @@ guard_failed() {
 
 edit_needs_reading() {
   local LC_ALL=C path dir written
-  [[ $payload =~ $EDITED_PATH ]] || return 0
+  payload_match "$payload" "$EDITED_PATH" || return 0
   path="${BASH_REMATCH[2]}"
   written=${payload#*\"tool_input\"}
   [[ ${written%%"$path"*}${written#*"$path"} =~ $SENDER_WORDS ]] && return 0
