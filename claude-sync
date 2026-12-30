@@ -7207,6 +7207,7 @@ sync_turn_open(){
 sync_turn_hold(){
   local now rc=0 why
   now="$(sync_turn_now)"
+  sync_turn_unline "$1" "$SPR_N"
   if ! sync_turn_open "$1"; then
     echo "claude-sync: sync pull request #$SPR_N was not merged on this run, because the turn both Macs share to merge in $1 could not be read: $SYNC_TURN_WHY." >&2
     sync_pr_set_state unreadable "the turn both Macs share could not be read: $SYNC_TURN_WHY"
@@ -7232,7 +7233,14 @@ sync_turn_hold(){
       fi
       st_close; return 0 ;;
     1)
-      why="waits for the turn both Macs share to merge in $1, which $ST_HOLDER on $ST_HOST holds (its lease lapses at $(st_et "$ST_LAPSE_AT") unless it is renewed)"
+      why="waits for the turn both Macs share to merge in $1, which"
+      if ! st_free_now; then
+        why="$why $ST_HOLDER on $ST_HOST holds (its lease lapses at $(st_et "$ST_LAPSE_AT") unless it is renewed)"
+      elif [ "$ST_AHEAD" -gt 0 ]; then
+        why="$why goes next to $ST_NEXT on $ST_NEXT_HOST, whose run asked for it first (it loses its place at $(st_et "$ST_NEXT_LAPSE") unless it renews it)"
+      else
+        why="$why another run took just before this one and has already given back, so the next look asks for it again"
+      fi
       echo "Sync pull request #$SPR_N $why."
       sync_pr_set_state waiting-turn "$why"
       st_close; return 1 ;;
@@ -7243,8 +7251,25 @@ sync_turn_hold(){
       st_close; return 1 ;;
   esac
 }
+sync_turn_unline(){
+  local why="" n=""
+  [ -f "$SYNC_TURN_DIR/place" ] || return 0
+  IFS=_ read -r _ _ n _ < "$SYNC_TURN_DIR/place" || true
+  [ "$n" != "${2:-}" ] || return 0
+  if ! sync_turn_open "$1"; then why="$SYNC_TURN_WHY"
+  else
+    st_place_leave || why="$ST_ERR"
+    st_close
+  fi
+  if [ -z "$why" ]; then
+    echo "Sync pull request #$n no longer waits for the turn both Macs share to merge in $1, so it gave up its place in line."
+  else
+    echo "claude-sync: sync pull request #$n no longer waits for the turn both Macs share to merge in $1, but its place in line could not be given up: $why. It lapses by itself within $(duration_in_words "${ST_LINE_TTL_MAX:-1200}")." >&2
+  fi
+}
 sync_turn_leave(){
   local rc=0
+  sync_turn_unline "$1"
   [ -f "$SYNC_TURN_FILE" ] || return 0
   if ! sync_turn_open "$1"; then
     echo "claude-sync: the turn both Macs share to merge in $1 could not be given back: $SYNC_TURN_WHY. Its lease lapses by itself within $(duration_in_words "$SYNC_TURN_TTL")." >&2

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# send-gate: scans CLAUDE.md skills/slack-alerts/ skills/design-rounds/ skills/bigger-is-better/ skills/orchestrate/
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

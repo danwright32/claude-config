@@ -1272,6 +1272,15 @@ and open to his correction.
   open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
   dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
   the phone app writes that line was not measured; if it does not, that session is connected again.
+  At the next switch that day, with this on, 14 sessions lost their entry in the middle of a turn or
+  with a dialog open. The mod connected 9 of them, 5 to 45 seconds after a turn of theirs ended, and
+  Dan connected 5 by hand. Four of those 5 were still in the turn the switch found them in. The fifth
+  had no turn running for 4 minutes and was never tried. This mod noted a turn's end only after every
+  mod beneath it had finished its own work at that end, so one that was slow or failed left the turn
+  read as running. A test reproduces that; that it is what held the fifth was not proven. The end is
+  now noted first, and so is a turn's start, which a slow mod could otherwise leave unnoted while the
+  turn ran. A command Dan types connects a session during a turn, and a mod's own waits for the
+  turn's end (#6015).
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
@@ -2909,7 +2918,7 @@ filing itself and says which it left (#5715).
   eight, a file cannot be read, or the record of a night that may be the one before cannot be read
   (`last_morning` in `hooks/lib/sleep-report.py`). Since #5715 (Dan, 2026-12-24) a row is asked only
   where it carries `needs`, a reason on the short list picker manners holds every question to
-  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. A risk is asked only on a row the session recommends ticking, save a 3.n question, whose two answers may either of them take it. Every other row but
+  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. Those include the one of #5960: a "he asked" row's quote has to be about the row. One quote may still serve several rows of one morning, since the rows are judged without the record of what a quote has served. A risk is asked only on a row the session recommends ticking, save a 3.n question, whose two answers may either of them take it. Every other row but
   one already put to Dan, which is asked again, is settled by the tool on the session's own `recommend`: the tool says which to do now and which to leave, and
   the session lists each under "Decided for you". A 3.n question settled this way carries `answer`, one
   of its noted choices or, where it was noted with none, what the session settled on; it is recorded with
@@ -9367,7 +9376,28 @@ needed an interactive check first); Dan chose to stay with the dialog.
 What picker manners does:
 
 - One question per call (CLAUDE.md) is enforced: a call with more, or with none, is refused, by
-  name, to Claude, with no exception (#5123). A call under the morning's source
+  name, to Claude, with no exception (#5123). Since #5960 the refusal of a call with several also
+  judges every question's reason by its own words (`eachFault` in `hooks/pickers.ts`) and names each
+  one that fails, with its fault, saying the others passed. Before that only the first question was
+  ever read, and a call of several never reached the reason check at all. An interview that is
+  running and a call under the morning's source get the plain refusal, as before.
+- A reason has to be true of its question (`untrueReason` in `mod-kit/hooks/needsdan.ts`; README,
+  "Every other question has to say why it needs him"). Since #5960, after a count of the questions
+  asked in 14 days, "he asked" needs a quote that is about the choice (two shared words that are not
+  common ones, the first sentence of the "Needs you:" line and double quoted spans left out), and one quote serves one
+  question, save words that ask to choose each one, which are never used up. The record of which
+  question a quote served is written by the hook only after Dan chose an answer under a reason that
+  passed, into the mod's own `$.state` under `quoted`, beside `said`: one session, never on disk. A
+  question he typed at, dismissed or left unanswered writes nothing, so asking it again, reworded or
+  not, is never refused for it. A later session starts with neither list, so a quote from an earlier
+  session fails the older rule (words he typed in this session) and is refused until he says it
+  again. Where the record cannot be written he is told once in a dim line and the question is asked:
+  the side that asks him. A second rule, refusing "cannot be undone" where the question says nothing
+  is sent or that it can be put back, was built and taken out before the merge. It refused none of the
+  41 real questions of that kind, and it told a real act from a harmless one by a list of words, which
+  missed "empty", "prune" and a deletion named in quotes. A real act let through unasked cannot be put
+  back, and a harmless question asked costs him one click (L648).
+- A call under the morning's source
   (`scope-modes-morning:<id>`) needs no reason of its own, since scope modes checked each row's, and is
   asked only where it is, to the letter, the one that mod keeps in its own state: any other is refused
   saying its rows are still owed and how to be handed the right one.
