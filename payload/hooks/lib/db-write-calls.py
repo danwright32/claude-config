@@ -1058,14 +1058,19 @@ def _line(command, judge, sw, depth, plain=None, cwd=""):
         found = _run(sw.command_words(strip_redirects(rest)), judge, sw, depth, here)
         if found and depth == 0 and not wrapper and "docker" in text:
             if throwaway is None:
-                throwaway = _throwaway_runs(command, sw, cwd)
-            if LOOP_BODY.sub("", text.strip()) in throwaway:
+                throwaway, cannot_follow = _throwaway_runs(command, sw, cwd)
+            why = throwaway.get(LOOP_BODY.sub("", text.strip()), cannot_follow)
+            if why is None:
                 continue
+            if why and IN_A_CONTAINER.search(text):
+                clause, statement = found[0]
+                found[0] = (clause + "; it is not passed as a local test run because " + why, statement)
         out.extend(found)
     return out
 
 
 LOOP_BODY = re.compile(r"\Ado\s+")
+IN_A_CONTAINER = re.compile(r"\bdocker\s+exec\b.*\bpsql\b", re.S)
 _containers = []
 
 
@@ -1085,9 +1090,10 @@ def _throwaway_runs(command, sw, cwd):
             _containers.append(lib.Containers())
         reader = types.SimpleNamespace(expand=_script_expand, name_ok=_script_name_ok, read_file=read_statement_file,
                                        strip_redirects=strip_redirects, psql=PSQL)
-        return lib.runs_in_throwaway(_script_tree(command, sw, cwd), reader, sw, _containers[0], cwd or "")
+        return (lib.why_not_in_throwaway(_script_tree(command, sw, cwd), reader, sw, _containers[0], cwd or ""),
+                lib.CANNOT_FOLLOW)
     except Exception:
-        return frozenset()
+        return {}, ""
 
 
 def plain_supabase(command, sw, cwd):

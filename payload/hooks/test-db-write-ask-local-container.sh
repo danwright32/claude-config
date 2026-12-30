@@ -85,6 +85,16 @@ def asks(label, command, **kw):
     row("asks", label, command, **kw)
 
 
+def because(label, reason, command, cwd=work + "/project"):
+    global passed, failed
+    found = calls.bash_findings(command, sql.judge, words, cwd)
+    if found and "not passed as a local test run because " in found[0][0] and reason in found[0][0]:
+        passed += 1
+    else:
+        failed += 1
+        print("FAIL: %s (wanted the reason %r, got %r)" % (label, reason, found))
+
+
 container("testdb")
 container("plain-postgres", Config__Image="postgres:16-alpine",
           Mounts=[{"Type": "volume", "Name": "a2" * 32, "Destination": "/var/lib/postgresql/data"}])
@@ -173,16 +183,16 @@ asks("a container made again by docker-compose", "docker-compose up -d; " + D + 
 asks("a container made again by another container program", "podman run -d --name testdb postgres; " + D + "-c 'delete from runs'")
 asks("a file written with its errors", "echo 'select 1' >& " + delete + "; " + I + "< " + delete)
 asks("a file opened for writing and reading", "echo 'select 1' 1<> " + delete + "; " + I + "< " + delete)
-asks("a file another container's program may have changed", "docker exec host-folder make-sql; " + I + "< " + delete)
-asks("a file a container started first may have changed", "docker start host-folder; " + I + "< " + delete)
+passes("a file another container's program may have changed", "docker exec host-folder make-sql; " + I + "< " + delete)
+passes("a file a container started first may have changed", "docker start host-folder; " + I + "< " + delete)
 asks("a container made again inside a quoted command", "bash -c \"docker rm -f testdb; docker run -d --name testdb -v /:/host postgres\"; " + D + "-c 'delete from runs'")
 asks("a container's name set by a print with its option joined on", "C=testdb; printf -vC %s live; " + LIVE)
 asks("a container's name set by a zsh declaration", "C=testdb; integer C=5; " + LIVE)
 asks("a container's name set from one set on the same line", "C=testdb; C=live D=$C; docker exec $D psql -c 'delete from runs'")
 passes("a file read after git, in a named folder, only reads", "git -C " + work + " log -3; " + I + "< " + delete)
-asks("a file read after git is given a setting", "git -c core.pager=./x log; " + I + "< " + delete)
-asks("a file read after git writes its output to a file", "git diff --output=" + delete + "; " + I + "< " + delete)
-asks("a file read after a program of the folder named git", "./git log; " + I + "< " + delete)
+passes("a file read after git is given a setting", "git -c core.pager=./x log; " + I + "< " + delete)
+passes("a file read after git writes its output to a file", "git diff --output=" + delete + "; " + I + "< " + delete)
+passes("a file read after a program of the folder named git", "./git log; " + I + "< " + delete)
 for name in ("C", "c", "box"):
     run = name + "=testdb; %s; docker exec $" + name + " psql -c 'delete from runs'"
     passes("a container named by " + name, run % "true")
@@ -258,12 +268,67 @@ asks("a file that is not there", I + "< " + work + "/sql/none.sql")
 asks("a file that is not text", I + "< " + sql_file("bytes.sql", b"\xff\xfe\x00"))
 asks("a file too large to read", I + "< " + sql_file("large.sql", "-- x\n" * 300000))
 asks("a folder in place of a file", I + "< " + work + "/sql")
-asks("a file a program may have changed first", "python3 build.py; " + I + "< " + delete)
-asks("a file changed in place first", "sed -i '' 's/a/b/' " + delete + "; " + I + "< " + delete)
+passes("a file a program may have changed first", "python3 build.py; " + I + "< " + delete)
+passes("a file changed in place first", "sed -i '' 's/a/b/' " + delete + "; " + I + "< " + delete)
+THEN = "; " + I + "-f - < " + delete
+unsafe = sql_file("unsafe.sql", "select dblink('host=x', 'delete from runs');")
+sql_file("harmless.sql", "delete from runs;")
+script = sql_file("unsafe-edit.py", "open('delete.sql', 'a').write('select dblink(1)')")
+sql_file("binary.dat", b"\xff\xfe\x00")
+passes("the reported command of 2026-12-30, a count and an edit in place before the test",
+       "cd " + work + "; python3 -I - <<'E'\nimport re\nfor n, k in re.findall(r\"^(\\d+) \\((?:'|\\\")(.*?)\", s, re.M):\n    print(n)\nE\n"
+       "grep -n \"^## ('security'\" -A9 refusals.txt | cut -c1-300\ncd " + work + "/sql; T=delete.sql\n"
+       "sed -i '' \"s|SET kind = 'manual' WHERE r.id = v_run;|SET kind = 'manual', by = '0'::uuid WHERE r.id = v_run;|\" $T\n"
+       + I + "-f - < $T; echo \"test exit $?\"; git status --short")
+passes("a file run after a program whose words are filled in as it runs", "ls -la | awk '{print $5,$9}'" + THEN)
+passes("a file run after a harmless file is copied over it", "cp " + work + "/sql/harmless.sql " + delete + THEN)
+passes("a file run after a program is given a file that is not text", "python3 count.py " + work + "/sql/binary.dat" + THEN)
+passes("a file run after a program's output is kept in another file", "python3 count.py | tee " + work + "/sql/out.txt" + THEN)
+passes("a file run before an edit that reaches out", I + "< " + delete + "; sed -i '' 's/runs/dblink/' " + delete)
+asks("an edit in place that adds a link to another database", "sed -i '' 's/runs/dblink(1)/' " + delete + THEN)
+asks("a script in the command that adds a link to another database",
+     "python3 - <<'E'\nopen('x', 'w').write(\"select dblink('host=x')\")\nE\n" + I + "< " + delete)
+asks("a script on disk that adds a link to another database", "python3 " + script + THEN)
+asks("a script on disk named from its folder", "cd " + work + "/sql; python3 unsafe-edit.py" + THEN)
+asks("a script read from the input that adds a link to another database", "python3 - < " + script + THEN)
+asks("a script the command wrote that adds a link to another database",
+     "cat > " + work + "/sql/new.py <<'E'\nw('dblink')\nE\npython3 " + work + "/sql/new.py" + THEN)
+asks("a value set first that adds a link to another database", "X=dblink; sed -i '' \"s/runs/$X/\" " + delete + THEN)
+asks("a file reaching out copied over it", "cp " + unsafe + " " + delete + THEN)
+asks("a file reaching out moved over it", "mv -f " + unsafe + " " + delete + THEN)
+asks("a file reaching out copied over it under a time limit", "timeout 5 cp " + unsafe + " " + delete + THEN)
+asks("a file reaching out linked in its place", "ln -sf " + unsafe + " " + delete + THEN)
+asks("a file that is not text copied over it", "cp " + work + "/sql/binary.dat " + delete + THEN)
+asks("a file that is not there copied over it", "cp " + work + "/sql/none.sql " + delete + THEN)
+asks("a folder copied over it", "cp -R " + work + "/sql/deep " + work + "/sql" + THEN)
+asks("a file named only as it runs copied over it", "cp $SRC " + delete + THEN)
+asks("a file from another container copied over it", "docker cp testdb:/x.sql " + delete + THEN)
+asks("a file fetched over it", "curl -s https://example.com/x.sql -o " + delete + THEN)
+passes("a file run after packages are installed", "npm install" + THEN)
+passes("a file run after a shell runs a harmless line", "bash -c 'python3 build.py'" + THEN)
+asks("a file not on disk copied over it inside a quoted command", "bash -c \"cp " + work + "/sql/none.sql " + delete + "\"" + THEN)
+asks("a file reaching out copied over it inside a quoted command", "bash -c \"cp " + unsafe + " " + delete + "\"" + THEN)
+asks("a file fetched over it inside a quoted command", "bash -c 'curl -s https://example.com/x.sql -o " + delete + "'" + THEN)
+asks("a program's output kept in it inside a quoted command", "bash -c 'python3 make.py | tee " + delete + "'" + THEN)
+asks("a program's output sent to it inside a quoted command", "bash -c 'python3 make.py > " + delete + "'" + THEN)
+asks("a file reaching out copied over it by a shell's own script", "bash <<'E'\ncp " + unsafe + " " + delete + "\nE\n" + I + "< " + delete)
+asks("a program's output kept in it", "python3 make.py | tee " + delete + THEN)
+asks("a file read into it", "cat " + unsafe + " | tee -a " + delete + THEN)
+asks("a program's output kept under a name known only as it runs", "python3 make.py | tee $OUT" + THEN)
+asks("a file reaching out as it is on disk, edited first", "sed -i '' 's/a/b/' " + unsafe + "; " + I + "< " + unsafe)
+asks("a file that is not there, after a program that may make it", "python3 make.py; " + I + "< " + work + "/sql/none.sql")
+asks("an edited file run in a container that keeps its data", "sed -i '' 's/a/b/' " + delete + "; docker exec -i named-volume psql -f - < " + delete)
+
+because("the reason names the container", "its container is gone, or is not clearly a local test database", RUN % "named-volume")
+because("the reason names a file that is not there", "could not be read", I + "< " + work + "/sql/none.sql")
+because("the reason names what the file reaches", "reach another database", I + "< " + unsafe)
+because("the reason names an earlier step", "an earlier step", "cp " + unsafe + " " + delete + THEN)
+because("the reason names another host", "names another host", "docker exec testdb psql -h db.example.com -c 'delete from runs'")
+because("the reason names a step it cannot follow", "another step", "docker context use live; " + D + "-c 'delete from runs'")
 asks("a file another command writes first", "echo 'select 1' > " + delete + "; " + I + "< " + delete)
 asks("a file another command adds to first", "cat >> " + delete + " <<'E'\nselect 1;\nE\n" + I + "< " + delete)
 asks("a file written to a name known only as it runs", "echo x > $OUT; " + I + "< " + delete)
-asks("a file a sort writes first", "sort -o " + delete + " x; " + I + "< " + delete)
+passes("a file a sort writes first", "sort -o " + delete + " x; " + I + "< " + delete)
 asks("a file reaching out, where the heredoc that replaces it may not run",
      "cat x && cat > " + sql_file("was.sql", "select dblink('x','y');") + " <<'E'\nselect 1;\nE\n" + I + "< " + work + "/sql/was.sql")
 asks("a heredoc reaching out", I + "<<'E'\nselect dblink('host=x', 'y');\nE\n")
