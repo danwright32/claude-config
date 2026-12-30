@@ -1,6 +1,8 @@
 import type { AccountRoomLimit, AccountRoomPhase, AccountRoomReading, AccountRoomStop } from '../types/index.d.ts'
 import { WINDOWS, effective, hasRoom, judgment, nameOf, showing, shownOf } from './board.ts'
 import type { WindowKey } from './board.ts'
+import { OLD_MS, READ_EVERY_MS, notReadBack } from './fable-week.ts'
+import type { FableRead } from './fable-week.ts'
 
 // The account room's judgments (#659), pure so each is tested on its own. Behaviour is the spec
 // agreed with Dan on 2026-10-04 (issue #659); the look and every sentence are the design rounds of
@@ -15,12 +17,8 @@ const DAY = 24 * 60 * MIN
 export type Which = WindowKey
 /** Each limit as the card names it. */
 const LABEL: Record<Which, string> = { five: '5 hour', week: 'week', fable: 'Fable week' }
-/**
- * The card appears at 95% on the 5 hour limit or 90% on the weekly one (the spec). A window with no
- * entry never raises it.
- */
-export const TRIGGER: Readonly<Partial<Record<Which, number>>> = { five: 95, week: 90 }
-// The engine's own names for the windows a session's limits carry. It names no Fable week.
+export const TRIGGER: Readonly<Record<Which, number>> = { five: 95, week: 90, fable: 90 }
+const FABLE_AMBER_AT = 85
 const KIND: Record<string, Which> = { five_hour: 'five', seven_day: 'week' }
 
 /** One limit as read, and one account's figures at one moment: declared once, in the contract. */
@@ -73,12 +71,7 @@ const resetWords = (l: NotShown, now: number, offset: Offset): string => {
 export const notShownLine = (l: NotShown, now: number, offset: Offset): string =>
   `Account room: Claude Code handed this session a limit it does not show yet: ${l.kind}, ${shownOf(l.used)}% used, ${resetWords(l, now, offset)}.`
 
-/** Which limits of this account's own reading have reached the trigger. */
-export const triggered = (r: Reading | undefined, now: number): Which[] =>
-  WINDOWS.filter(w => {
-    const at = TRIGGER[w]
-    return at !== undefined && (effective(r?.[w], now) ?? -1) >= at
-  })
+export const triggered = (r: Reading | undefined, now: number): Which[] => WINDOWS.filter(w => (effective(r?.[w], now) ?? -1) >= TRIGGER[w])
 
 /**
  * Whether another account is worth switching to: it has room, by the judgment the board ranks it
@@ -106,19 +99,20 @@ export type Soonest = { account: Account; limit: Which; at: number }
 /** An account not read for too long to be offered, with when its newest figure was read. */
 export type Stale = { account: Account; since: number }
 
+export type Unjudged = { account: Account; limit: Which }
+
 export type Verdict =
   | { kind: 'none' }
   | { kind: 'room'; here: Account; best: Account }
-  | { kind: 'no-room'; here: Account; soonest?: Soonest; unread: Account[]; stale: Stale[]; withRoom: Account[] }
+  | { kind: 'no-room'; here: Account; soonest?: Soonest; unread: Account[]; stale: Stale[]; withRoom: Account[]; unjudged: Unjudged[] }
 
-/**
- * What the card says: nothing below the trigger; else the qualifying account with the most weekly
- * room (then the most 5 hour room, then the newest reading); else that none qualifies, with the
- * soonest reset, every account with no reading yet and every account not read for too long to
- * judge, so a missing or an old reading never reads as a full account (L622). `withRoom` holds the
- * accounts that have room by the judgment the board ranks with and did not qualify, so the card
- * never says an account lacks room that the board shows with it.
- */
+const unjudgedOn = (a: Account, here: Reading, on: readonly Which[], now: number): Unjudged[] => {
+  const isUnread = (w: Which) => effective(a.reading?.[w], now) === undefined
+  const limit = on.find(isUnread)
+  if (limit === undefined || !qualifies(a, here, on.filter(w => !isUnread(w)), now)) return []
+  return [{ account: a, limit }]
+}
+
 export const verdict = (here: Account, others: readonly Account[], now: number): Verdict => {
   const on = triggered(here.reading, now)
   if (!on.length || !here.reading) return { kind: 'none' }
@@ -143,7 +137,7 @@ export const verdict = (here: Account, others: readonly Account[], now: number):
     const j = judgment(a, now)
     return j.kind === 'stale' ? [{ account: a, since: j.since }] : []
   })
-  return { kind: 'no-room', here, ...(soonest ? { soonest } : {}), unread, stale, withRoom: rest.filter(a => hasRoom(a, now)) }
+  return { kind: 'no-room', here, ...(soonest ? { soonest } : {}), unread, stale, withRoom: rest.filter(a => hasRoom(a, now)), unjudged: rest.flatMap(a => unjudgedOn(a, mine, on, now)) }
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -184,7 +178,7 @@ export const clockText = (at: number, now: number, offset: Offset): string => {
 export type Phase = AccountRoomPhase
 
 /** The parts of a band line, as mod-kit draws them. */
-export type Part = { text: string; color?: string; dim?: boolean } | { button: string; label: string }
+export type Part = { text: string; color?: string; dim?: boolean; wrap?: true } | { button: string; label: string }
 export type Card = { lines: Part[][]; frame: { kind: 'box' } }
 
 export type Unavailable = { mac: string | null; why: string }
@@ -197,23 +191,61 @@ const GAP = { text: '  ' }
 const SPACE = { text: ' ' }
 const SEP = ' · '
 
-/**
- * The figures line: each limit that has a figure as the percent used every surface shows, then the
- * clock time the oldest of them was read, so the line never dates a figure later than it was read.
- */
+const oldestShown = (a: Account, now: number): number | undefined => {
+  const readAts = WINDOWS.flatMap(w => showing(a.reading, w, now)?.readAt ?? [])
+  return readAts.length ? Math.min(...readAts) : undefined
+}
+
 const figures = (a: Account, now: number, offset: Offset): string => {
-  const r = a.reading
-  if (!r) return ''
-  const parts: string[] = []
-  let oldest: number | undefined
-  for (const w of WINDOWS) {
-    const s = showing(r, w, now)
-    if (!s) continue
-    parts.push(`${s.used}% of ${LABEL[w]} used`)
-    oldest = Math.min(oldest ?? Infinity, s.readAt)
-  }
+  const parts = WINDOWS.flatMap(w => {
+    const s = showing(a.reading, w, now)
+    return s ? [`${s.used}% of ${LABEL[w]} used`] : []
+  })
+  const oldest = oldestShown(a, now)
   if (oldest !== undefined) parts.push(`as of ${clockText(oldest, now, offset)}`)
   return parts.join(SEP)
+}
+
+export const verdictTimes = (v: Verdict, now: number): number[] => {
+  if (v.kind === 'room') {
+    const at = oldestShown(v.best, now)
+    return at === undefined ? [] : [at]
+  }
+  return v.kind === 'no-room' ? [...(v.soonest ? [v.soonest.at] : []), ...v.stale.map(s => s.since)] : []
+}
+
+const secondsSince = (since: number, now: number): string => `${Math.max(0, Math.floor((now - since) / 1000))}s`
+
+export const fableTimes = (here: Account, read: FableRead, now: number): number[] => {
+  const readAt = showing(here.reading, 'fable', now)?.readAt
+  const resetsAt = here.reading?.fable?.resetsAt
+  return [...(readAt === undefined ? [] : [readAt]), ...(typeof resetsAt === 'number' ? [resetsAt] : []), ...(read.kind === 'failed' ? [read.at, read.at + READ_EVERY_MS] : [])]
+}
+
+const fableRow = (here: Account, read: FableRead, now: number, offset: Offset): Part[] => {
+  const at = (when: number) => clockText(when, now, offset)
+  const mine = "This account's Fable week"
+  const row = (text: string, isAmber = false): Part[] => [{ text, wrap: true, ...(isAmber ? { color: AMBER } : {}) }]
+  const failed = read.kind === 'failed' ? `could not be read at ${at(read.at)}: ${read.why}${SEP}tried again from ${at(read.at + READ_EVERY_MS)}` : ''
+  const lost = read.kind === 'unreadable' ? notReadBack(read.why) : ''
+  const limit = here.reading?.fable
+  const shown = showing(here.reading, 'fable', now)
+  if (!limit || !shown) {
+    if (read.kind === 'reading') return row(`${mine} is being read for the first time… ${secondsSince(read.since, now)}`)
+    if (lost) return row(`${mine} is not known: ${lost}`)
+    return row(failed ? `${mine} ${failed}` : `${mine} has not been read yet`)
+  }
+  const isAmber = shown.used >= FABLE_AMBER_AT
+  const figure = `This account: ${shown.used}% of ${LABEL.fable} used${SEP}as of ${at(shown.readAt)}`
+  const isFilledByWeek = shown.used !== shownOf(effective(limit, now) ?? 0)
+  if (isFilledByWeek) return row(figure, isAmber)
+  const hasReset = limit.resetsAt !== null && limit.resetsAt <= now
+  const isOld = hasReset || now - shown.readAt > OLD_MS
+  const again = failed || lost || (read.kind === 'reading' && isOld ? `being read again… ${secondsSince(read.since, now)}` : '')
+  const tail = again ? `${SEP}${again}` : ''
+  if (hasReset) return row(`${mine} reset at ${at(limit.resetsAt as number)} and has not been read since${tail}`)
+  if (isOld) return row(`${mine} was last read at ${at(shown.readAt)}, ${shown.used}% used then${tail}`, isAmber)
+  return row(`${figure}${tail}`, isAmber)
 }
 
 const listed = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`)
@@ -234,13 +266,7 @@ export const STOPPED: Record<AccountRoomStop, string> = {
   interrupted: 'A reload cut Switch off before the sign out was confirmed. Nothing else was changed.',
 }
 
-/**
- * The boxed card in the band (design rounds 1 to 3 and the wording rounds): an amber lead line with
- * its buttons, then one line of figures or of the soonest reset. While Switch works the lead itself
- * is the progress with elapsed seconds and the buttons go; a Switch stopped at the sign out turns it
- * red, saying why (STOPPED).
- */
-export const card = (f: { verdict: Verdict; phase: Phase; now: number; offset: Offset; unavailable: readonly Unavailable[]; unsaved?: Unsaved }): Card => {
+export const card = (f: { verdict: Verdict; phase: Phase; now: number; offset: Offset; unavailable: readonly Unavailable[]; unsaved?: Unsaved; fable?: FableRead }): Card => {
   const v = f.verdict
   const lines: Part[][] = []
   if (v.kind === 'room') {
@@ -263,9 +289,11 @@ export const card = (f: { verdict: Verdict; phase: Phase; now: number; offset: O
       info.push(`${who} ${LABEL[v.soonest.limit]} resets first, at ${clockText(v.soonest.at, f.now, f.offset)}`)
     }
     if (v.unread.length) info.push(`${listed(v.unread.map(nameOf))} ${v.unread.length === 1 ? 'has' : 'have'} no reading yet and may have room`)
+    for (const u of v.unjudged) info.push(`${nameOf(u.account)} has no ${LABEL[u.limit]} reading yet and may have room`)
     for (const s of v.stale) info.push(`${nameOf(s.account)} was last seen ${clockText(s.since, f.now, f.offset)} and may have room`)
-    if (info.length) lines.push([{ text: info.join(SEP) }])
+    if (info.length) lines.push([{ text: info.join(SEP), ...(v.unjudged.length ? { wrap: true } : {}) }])
   }
+  if (v.kind !== 'none' && f.fable) lines.push(fableRow(v.here, f.fable, f.now, f.offset))
   // Readings GitHub could not give, and this Mac's own that could not be saved, are said, never
   // dropped (the spec, L215). Their wording and place were not part of a design round: see
   // docs/mods-design.md.

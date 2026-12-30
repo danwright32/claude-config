@@ -53,6 +53,7 @@ export type WatchedJob = {
   command: string
   outputPath: string
   pgid: number | null
+  inSessionGroup?: boolean
   startedAt: number
   calledAt?: number
   kept?: WatchedJobKept

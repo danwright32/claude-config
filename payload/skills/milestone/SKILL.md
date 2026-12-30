@@ -57,7 +57,7 @@ On approval, run the helper for real:
 
     bash ~/.claude/skills/milestone/create-milestone.sh "<owner/name>" <plan.json>
 
-It prints `MILESTONE <url>` and one `ISSUE <url>` per phase. Relay the milestone URL to the user.
+It prints `MILESTONE <url>` and one `ISSUE <url>` per phase, with an `ISSUE-NOTE` line for anything `gh` warned about on an issue it filed and an `ISSUE-FAILED` line giving the reason for one it did not. Relay the milestone URL to the user.
 
 ## Single issue, not a whole feature
 For one issue that just needs the right milestone (the common case, including the end-of-turn issue review), skip the plan JSON and use the resolver directly. Every issue-filing path shares it, and a PreToolUse gate blocks a `gh issue create` with no `--milestone`:
