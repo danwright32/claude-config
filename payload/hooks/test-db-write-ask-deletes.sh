@@ -100,6 +100,16 @@ sends "a push that includes the seed is asked about" 'ask|*--include-seed*' "$T"
 sends "a push to the database on this Mac stays with auto mode's check" 'none|' "$T" "supabase db push --local"
 sends "a push to the database on this Mac whose output is piped on stays with auto mode's check too" 'none|' "$T" "supabase db push --local 2>&1 | tail -5"
 sends "a push to the linked database whose output is piped on is asked about, as not the whole of its command" 'ask|*not the whole of its command*' "$T" "supabase db push 2>&1 | tail -5"
+says_not() {
+  local label="$1" phrase="$2" got
+  got="$(decide "${HOOK_UNDER_TEST:-$HOOK}" Bash "$(bash_input "$4")" "$3")"
+  case "$got" in *"$phrase"*) check "$label" "it says: ${got:0:500}" ;; ask*) check "$label" ok ;; *) check "$label" "wanted a question, got ${got:0:300}" ;; esac
+}
+sends "a lone push run by a path to the CLI is asked about, naming the path and the CLI by its name alone" 'ask|*./node_modules/.bin/supabase*by its name alone*' "$T" "./node_modules/.bin/supabase db push"
+says_not "and the question does not call it part of a longer command" "not the whole" "$T" "./node_modules/.bin/supabase db push"
+sends "a lone push whose --workdir starts with ~ is asked about, naming the value and a way without the flag" 'ask|*--workdir (~/app)*cd to that folder*with no --workdir*' "$T" "supabase db push --workdir ~/app"
+says_not "and that question does not call it part of a longer command either" "not the whole" "$T" "supabase db push --workdir ~/app"
+sends "a push started through npx is asked about as not the whole of its command, which names a program that starts it" 'ask|*not the whole of its command*a program that starts*' "$T" "npx supabase db push"
 sends "a dry run is not asked about" 'none|' "$NONE_T" "$DRY"
 
 sends "a lone supabase db query delete is still approved by the standing answer" 'allow|*' "$NONE_T" "supabase db query --linked --yes 'delete from runs'"

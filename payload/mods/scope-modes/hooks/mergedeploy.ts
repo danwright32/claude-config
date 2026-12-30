@@ -638,9 +638,9 @@ export const pinnedMergesOf = (night: unknown, commands: Cmd[], places: (Place |
 
 /** Every repository closed tonight, as one sentence for /sleep's answer, or empty. */
 export const closedSentence = (night: NightRepos): string => {
-  if (night.listWhy) return ` Merging and deploying are off for every repository tonight: ${night.listWhy}.`
+  if (night.listWhy) return ` Merging, deploying and database changes are off for every repository tonight: ${night.listWhy}.`
   if (!night.closed.length) return ''
-  return ` No merge and no deploy tonight in ${night.closed.map(c => `${c.repo} (${c.why})`).join('; ')}.`
+  return ` No merge, no deploy and no database change tonight in ${night.closed.map(c => `${c.repo} (${c.why})`).join('; ')}.`
 }
 
 /**
@@ -650,7 +650,7 @@ export const closedSentence = (night: NightRepos): string => {
  */
 export const refusalOf = (act: Act, policy: Policy, form?: PinnedForm): string | undefined => {
   if (act.kind === 'push-default') return 'a direct push to a default branch is never made overnight; push a branch and open a PR'
-  if (policy.kind === 'closed') return `${policy.why}, so tonight it neither merges nor deploys`
+  if (policy.kind === 'closed') return `${policy.why}, so tonight it ${act.kind === 'database' ? 'applies no database change, as it ' : ''}neither merges nor deploys`
   if (act.kind === 'deploy' && policy.kind === 'merge-only') return `${policy.repo} may merge overnight but never deploy`
   if (needsPinnedForm(act, policy))
     return form

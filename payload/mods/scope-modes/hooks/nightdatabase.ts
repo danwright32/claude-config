@@ -106,8 +106,10 @@ export const readAnswer = (r: { exitCode: number; stdout: string; stderr: string
 const sentence = (why: string) => why.trim().replace(/[.\s]+$/, '')
 
 export const databaseDeny = (r: DatabaseRefusal, kept: boolean): string => {
-  if (r.retry)
-    return `Refused: sleep mode is on, and this did not ${r.what} yet: ${sentence(r.why)}. Nothing waits for Dan while that can settle it: do as it says, and if the push is refused again for a file that deletes data or cannot be told, leave it for the morning.`
+  if (r.retry) {
+    const again = /\bpush\b/.test(r.what) ? 'if the push is refused again for a file that deletes data or cannot be told' : 'if it is then refused as one that deletes data or cannot be told'
+    return `Refused: sleep mode is on, and this did not ${r.what} yet: ${sentence(r.why)}. Nothing waits for Dan while that can settle it: do as it says, and ${again}, leave it for the morning.`
+  }
   const waits = r.deletes ? 'A database change that deletes data waits for Dan.' : 'A database change that cannot be told to delete nothing waits for Dan.'
   const next = kept ? `${KEPT} Leave it for the morning and carry on with other work` : ' Leave it for the morning, note it for the morning report, and carry on with other work'
   return `Refused: sleep mode is on, and this did not ${r.what}: ${sentence(r.why)}. ${waits}${next}; do not make the change another way.`

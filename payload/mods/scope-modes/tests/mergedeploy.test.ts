@@ -903,6 +903,15 @@ describe('what a command does, by effect', () => {
     const here: Where = { ...ON_BRANCH, scripts: { migrate: cmds('supabase db push') } }
     expect(acts('npm run migrate', here)).toEqual([{ kind: 'deploy', what: 'run the migrate script, which would deploy with supabase' }])
   })
+  test('a valued Supabase flag takes the word after it, so the words past it are still the command (#5964)', () => {
+    for (const c of ['supabase --profile x migration up', 'supabase --profile x db push', 'supabase -o json db push --linked', 'supabase --dns-resolver https migration up', 'supabase --network-id n db push', 'supabase db --schema public push', 'npx supabase --profile x db push', 'supabase --output-format json --profile x db push'])
+      expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
+    expect(acts('supabase --profile x migration up')).toEqual([{ kind: 'database', what: 'apply database changes with supabase migration up' }])
+    for (const c of ['supabase -p db push', 'supabase --workdir app db push', 'supabase --profile=x db push', 'supabase -s db push']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
+    for (const c of ['supabase db push --password --dry-run', 'supabase db push --password --help', 'supabase migration up -p -h', 'supabase db push --dry-run=false --password --dry-run', 'supabase db push --dry-run --password --dry-run=false']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
+    for (const c of ['supabase --profile x db push --dry-run', 'supabase --profile x db push --help', 'supabase --profile x db diff', 'supabase --profile db status']) expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
+    for (const c of ['supabase --profile x functions deploy f', 'supabase --profile x secrets set A=b', 'supabase --profile x db reset', 'supabase -p functions deploy f']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['deploy'] })
+  })
   test('a push or migration up asked only for its help is no database change, and one whose help word follows a bare -- still is (#5964)', () => {
     for (const c of ['supabase db push --help', 'supabase db push -h', 'supabase migration up --help', 'npx supabase db push --help', 'supabase --help db push', 'supabase db push --linked -h -- x']) expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
     for (const c of ['supabase db push -- --help', 'supabase db push -- -h', 'supabase migration up -- --help', 'supabase db push --helpful']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
@@ -911,9 +920,10 @@ describe('what a command does, by effect', () => {
     const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false }, { repo: 'o/live', mergeDeploys: true }], mayDeploy: ['o/open'] })), [{ repo: 'o/waits', why: 'the before bed question about o/waits was not answered' }])
     const database = { kind: 'database' as const, what: 'apply database changes with supabase db push' }
     expect(['o/r', 'o/live', 'o/open'].map(repo => refusalOf(database, policyOf(night, repo)))).toEqual([undefined, undefined, undefined])
-    expect(refusalOf(database, policyOf(night, 'o/unlisted'))).toMatch(/neither merges nor deploys/)
-    expect(refusalOf(database, policyOf(night, 'o/waits'))).toBe('the before bed question about o/waits was not answered, so tonight it neither merges nor deploys')
-    expect(refusalOf(database, policyOf(night, undefined))).toBe('which repository this reaches could not be told, so tonight it neither merges nor deploys')
+    expect(refusalOf(database, policyOf(night, 'o/unlisted'))).toMatch(/, so tonight it applies no database change, as it neither merges nor deploys$/)
+    expect(refusalOf({ kind: 'merge', what: 'merge a PR' }, policyOf(night, 'o/unlisted'))).toMatch(/, so tonight it neither merges nor deploys$/)
+    expect(refusalOf(database, policyOf(night, 'o/waits'))).toBe('the before bed question about o/waits was not answered, so tonight it applies no database change, as it neither merges nor deploys')
+    expect(refusalOf(database, policyOf(night, undefined))).toBe('which repository this reaches could not be told, so tonight it applies no database change, as it neither merges nor deploys')
     expect(refusalOf(database, policyOf(undefined, 'o/r'))).toMatch(/carries no merge and deploy lists/)
     const judge = (command: string, own: string | undefined) => {
       const commands = cmds(command)
@@ -927,7 +937,7 @@ describe('what a command does, by effect', () => {
     expect(judge('supabase migration up', 'o/r')).toBeUndefined()
     expect(judge('supabase db push --dry-run', 'o/unlisted')).toBeUndefined()
     expect(judge('supabase db push', 'o/unlisted')?.deny).toMatch(/^Blocked overnight: this would apply database changes with supabase db push, and o\/unlisted is on neither list/)
-    expect(judge('supabase db push', 'o/unlisted')?.deny).toMatch(/so tonight it neither merges nor deploys\. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work\.$/)
+    expect(judge('supabase db push', 'o/unlisted')?.deny).toMatch(/so tonight it applies no database change, as it neither merges nor deploys\. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work\.$/)
     expect(judge('supabase db push', 'o/unlisted')?.deny).not.toMatch(/PR/)
     expect(judge('gh pr merge 5 --squash', 'o/unlisted')?.deny).toMatch(/Leave the green PR open and write a note for the morning report/)
     expect(judge('supabase functions deploy hello', 'o/r')?.deny).toMatch(/^Blocked overnight: this would deploy with supabase, and o\/r may merge overnight but never deploy/)
@@ -941,11 +951,11 @@ describe('what a command does, by effect', () => {
     expect(judgeNightChange(night, what, 'o/unlisted')).toEqual({
       what,
       repo: 'o/unlisted',
-      why: 'o/unlisted is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys',
-      deny: 'Blocked overnight: this would apply a migration with apply_migration, and o/unlisted is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.',
+      why: 'o/unlisted is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys',
+      deny: 'Blocked overnight: this would apply a migration with apply_migration, and o/unlisted is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.',
     })
-    expect(judgeNightChange(night, what, 'o/waits')?.why).toBe('the before bed question about o/waits was not answered, so tonight it neither merges nor deploys')
-    expect(judgeNightChange(night, what, undefined)?.why).toBe('which repository this reaches could not be told, so tonight it neither merges nor deploys')
+    expect(judgeNightChange(night, what, 'o/waits')?.why).toBe('the before bed question about o/waits was not answered, so tonight it applies no database change, as it neither merges nor deploys')
+    expect(judgeNightChange(night, what, undefined)?.why).toBe('which repository this reaches could not be told, so tonight it applies no database change, as it neither merges nor deploys')
     expect(judgeNightChange(undefined, what, 'o/r')?.why).toMatch(/carries no merge and deploy lists/)
   })
   // #2124: a wrangler command that only reads (the live Worker's deployments and versions, its

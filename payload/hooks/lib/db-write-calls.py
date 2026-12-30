@@ -724,8 +724,7 @@ def _base(word):
     return word.rsplit("/", 1)[-1]
 
 
-def _shell_client(prog, words, judge):
-    """The findings for one run of psql, mysql, mariadb or sqlite3, from its words."""
+def _client_words(prog, words):
     spec = STATEMENT_CLIENTS[prog]
     statements, before, files, seen, positional = [], [], [], set(), []
     unknown = None
@@ -783,6 +782,12 @@ def _shell_client(prog, words, judge):
                 break
             unknown = "-" + ch
             break
+    return statements, before, files, seen, positional, unknown
+
+
+def _shell_client(prog, words, judge):
+    spec = STATEMENT_CLIENTS[prog]
+    statements, before, files, seen, positional, unknown = _client_words(prog, words)
     if unknown is not None:
         return [(prog + " has an option this hook does not know (" + unknown + "), so which word is "
                  "its statement could not be told and the call could not be classified as read only", None)]
@@ -926,6 +931,10 @@ def _project_root(start):
         at = up
 
 
+def project_root(here):
+    return _project_root(here)
+
+
 def _workdir(here, flags):
     given = [value for name, _, value in flags if name == "--workdir"]
     if not given:
@@ -947,6 +956,10 @@ def read_statement_file(here, name, flags):
             return None, ("it is named relative to a directory that is not the project's own, and which of the "
                           "two the CLI reads it from is not something this hook resolves")
         name = os.path.join(here, name)
+    return _read_text(name)
+
+
+def _read_text(name):
     try:
         if not stat.S_ISREG(os.stat(name).st_mode):
             return None, "it is not a regular file"
@@ -1938,6 +1951,92 @@ def _past_fetchers(words):
     while words and _base(words[0]) in FETCHERS:
         words = [w for k, w in enumerate(words[1:]) if k or not w.startswith("-")]
     return words
+
+
+def _client_file(here, name):
+    if not name or "$" in name or "`" in name or name.startswith("~"):
+        return None, "its name is filled in only as the command runs"
+    if name == "-":
+        return None, "it is the client's input, which is not in the command"
+    if not os.path.isabs(name):
+        if not here.startswith("/") or "$" in here or "`" in here:
+            return None, "the folder it is named from could not be told"
+        name = os.path.join(here, name)
+    return _read_text(name)
+
+
+def _run_files(words, here, sw, depth=0):
+    words = _past_fetchers(words)
+    if not words:
+        return []
+    prog = _base(words[0])
+    if prog in STATEMENT_CLIENTS:
+        _, _, files, _, _, unknown = _client_words(prog, words)
+        if unknown is not None:
+            return [(prog, None, "the run has an option this hook does not know (" + unknown + "), so which "
+                     "word names its file could not be told")]
+        return [(name,) + _client_file(here, name) for name in files]
+    if prog == "supabase":
+        path, flags = _supabase_words(words, SUPABASE_VALUED)
+        at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
+        if at is None or path[0] == "inspect" or path[at:at + 2] != ["db", "query"]:
+            return []
+        if not here.startswith("/") or "$" in here or "`" in here:
+            return [(value, None, "the folder it is named from could not be told")
+                    for name, _, value in flags if name in ("-f", "--file")]
+        return [(value,) + read_statement_file(here, value, flags) for name, _, value in flags if name in ("-f", "--file")]
+    if prog not in CARRIERS or depth >= MAX_DEPTH:
+        return []
+    need, carried = CARRIERS[prog], []
+    for k in range(1, len(words)):
+        if need and not need & set(words[1:k]):
+            continue
+        w = words[k]
+        if _base(w) in CLIENTS:
+            carried = _run_files(words[k:], "", sw, depth + 1)
+            break
+        if len(w.split()) > 1 and CLIENT_WORD.search(w):
+            carried.extend(statement_files(sw.every_command(w, ""), sw, depth + 1))
+    return [(name, None, "it is read where " + prog + " runs the client, which this hook does not reach")
+            for name, _, _ in carried]
+
+
+def statement_files(records, sw, depth=0):
+    out = []
+    for d, text, _, _, _ in records:
+        if CLIENT_WORD.search(text):
+            out.extend(_run_files(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])), d, sw, depth))
+    return out
+
+
+NOT_WHOLE = ("it is not the whole of its command (another command, a pipe, a redirection, a program that starts "
+             "the CLI or a shell variable is in the command with it)")
+LONE_PUSH = "send `supabase db push` as the whole of its command with only cd before it, after its dry run"
+
+
+def unread_push(command, sw, cwd):
+    here = cwd if isinstance(cwd, str) else ""
+    plain = plain_supabase(command, sw, here)
+    if plain is not None:
+        flags = _supabase_words(sw.command_words(plain[1]), SUPABASE_VALUED)[1]
+        given = [value for name, _, value in flags if name == "--workdir"]
+        if given and _workdir(plain[0], flags) is None:
+            what = ("its --workdir (" + given[-1][:80] + ") starts with ~ or holds a shell variable, which this hook "
+                    "does not fill in") if given[-1] else "its --workdir names no folder"
+            return what, ("cd to that folder and send `supabase db push` with no --workdir, as the whole of its "
+                          "command with only that cd before it, after its dry run sent the same way")
+        return NOT_WHOLE, LONE_PUSH
+    try:
+        runs = [r for r in sw.every_command(command, here) if sw.cd_target(r[1]) is None]
+    except Exception:
+        return NOT_WHOLE, LONE_PUSH
+    named = sw.script_file(runs[0][3]) if len(runs) == 1 else None
+    if named is not None and _base(named) == "supabase" and not REDIRECT.search(runs[0][1]):
+        return ("it is run by a path to the CLI (" + named[:120] + "), a file this hook does not open",
+                "send `supabase db push`, the CLI by its name alone, as the whole of its command with only cd "
+                "before it, after its dry run sent the same way; a CLI found only at that path is not one this "
+                "hook can follow")
+    return NOT_WHOLE, LONE_PUSH
 
 
 def plain_run(command, sw, cwd):

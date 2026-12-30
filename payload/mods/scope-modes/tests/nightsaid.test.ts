@@ -104,8 +104,8 @@ describe('what every session is told at night, from one list (#5964)', () => {
     expect(changes.map(sent => ('command' in sent ? sent.command : 'tool' in sent ? sent.tool.split('__').pop() : ''))).toEqual(['supabase db push', 'supabase migration up', 'apply_migration', 'execute_sql'])
     for (const sent of changes) {
       expect({ sent, refused: await everyJudge(sent, READER_PASSES, NIGHT) }).toEqual({ sent, refused: undefined })
-      expect(await everyJudge(sent, READER_PASSES, WAITS)).toMatch(/and the before bed question about o\/r was not answered, so tonight it neither merges nor deploys/)
-      expect(await everyJudge(sent, READER_PASSES, ON_NO_LIST)).toMatch(/and o\/r is on neither list in .*, so tonight it neither merges nor deploys/)
+      expect(await everyJudge(sent, READER_PASSES, WAITS)).toMatch(/and the before bed question about o\/r was not answered, so tonight it applies no database change, as it neither merges nor deploys/)
+      expect(await everyJudge(sent, READER_PASSES, ON_NO_LIST)).toMatch(/and o\/r is on neither list in .*, so tonight it applies no database change, as it neither merges nor deploys/)
     }
   })
   test('a statement through the connector that only reads is no database change, and runs wherever the session is (#5964)', async () => {

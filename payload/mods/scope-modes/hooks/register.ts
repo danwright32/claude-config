@@ -1482,15 +1482,12 @@ const deployStop = async ($: EngineInterface, record: SleepRecord, pinned: Pinne
   return undefined
 }
 
-// A repository closed for the night, as the report's question for Dan (#835 renders questions):
-// which list it belongs on, and why tonight it neither merges nor deploys. Without a repository
-// (the lists file could not be read) the question is about the file itself.
 const closedNote = (repo: string | undefined, why: string, at: number, by: string) => ({
   kind: 'question',
   at,
   by,
   ...(repo ? { repo } : {}),
-  questions: [repo ? `${repoQuestion(repo)} Tonight it neither merges nor deploys: ${why}.` : `Merging and deploying were off for every repository tonight: ${why}. Fix ${REPO_LIST_FILE}.`],
+  questions: [repo ? `${repoQuestion(repo)} Tonight it neither merges nor deploys, and applies no database change: ${why}.` : `Merging, deploying and database changes were off for every repository tonight: ${why}. Fix ${REPO_LIST_FILE}.`],
 })
 
 // A repository first met after sleep began (on neither list, never asked at bedtime) is noted once a

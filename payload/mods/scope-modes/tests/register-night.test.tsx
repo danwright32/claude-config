@@ -155,7 +155,7 @@ test('a worker repository on neither list is asked about at bedtime, and the ans
   expect(JSON.parse(w.files[LISTS_PATH] as string)).toEqual({ v: 1, mergeOnly: [{ repo: 'Acme-Corp/storefront', mergeDeploys: true }], mayDeploy: ['o/r'] })
   // The storefront repository is seen only by the work account, and is found there rather than closed.
   expect(recordOf(w).repos).toEqual({ mayDeploy: ['o/r'], mergeOnly: [{ repo: 'Acme-Corp/storefront', mergeDeploys: true }], closed: [] })
-  expect(r.text).not.toMatch(/No merge and no deploy/)
+  expect(r.text).not.toMatch(/No merge, no deploy/)
   expect(await call($ as never, bash('npx wrangler deploy'))).toBe('ran')
   expect(await call($ as never, bash('gh pr merge 12 --squash'))).toBe('ran')
 })
@@ -177,10 +177,10 @@ test('a question left unanswered for 10 minutes closes that repository for the n
   const pending = command($ as never, 'sleep')
   await clock.advance(10 * MIN)
   const r = await pending
-  expect(r.text).toMatch(/No merge and no deploy tonight in o\/r \(the question about o\/r was not answered in 10 minutes\)\./)
+  expect(r.text).toMatch(/No merge, no deploy and no database change tonight in o\/r \(the question about o\/r was not answered in 10 minutes\)\./)
   expect(recordOf(w).repos).toEqual({ mayDeploy: [], mergeOnly: [], closed: [{ repo: 'o/r', why: 'the question about o/r was not answered in 10 minutes' }] })
   expect(closedNotes(w).map(n => n.repo)).toEqual(['o/r'])
-  expect(closedNotes(w)[0]?.questions).toEqual(['Choose "Merge, never deploy" only if a merge there does not itself deploy. Overnight in o/r, what may Claude do? Tonight it neither merges nor deploys: the question about o/r was not answered in 10 minutes.'])
+  expect(closedNotes(w)[0]?.questions).toEqual(['Choose "Merge, never deploy" only if a merge there does not itself deploy. Overnight in o/r, what may Claude do? Tonight it neither merges nor deploys, and applies no database change: the question about o/r was not answered in 10 minutes.'])
   // This Mac's lists file is untouched: the question is asked again next time.
   expect(JSON.parse(w.files[LISTS_PATH] as string)).toEqual({ v: 1, mergeOnly: [], mayDeploy: [] })
   expect(await call($ as never, bash('gh pr merge 12 --squash'))).toMatch(
@@ -196,9 +196,9 @@ test('a lists file that is missing closes every repository, and asks nothing', w
   const { w, clock } = world(on, { githubRepos: { default: ['o/r'] } })
   await start($ as never, clock)
   const r = await command($ as never, 'sleep')
-  expect(r.text).toMatch(asRegExp('Merging and deploying are off for every repository tonight: mods/sleep-repos.local.json is missing.'))
+  expect(r.text).toMatch(asRegExp('Merging, deploying and database changes are off for every repository tonight: mods/sleep-repos.local.json is missing.'))
   expect(w.asked).toEqual([])
-  expect(closedNotes(w).map(n => n.questions)).toEqual([['Merging and deploying were off for every repository tonight: mods/sleep-repos.local.json is missing. Fix mods/sleep-repos.local.json.']])
+  expect(closedNotes(w).map(n => n.questions)).toEqual([['Merging, deploying and database changes were off for every repository tonight: mods/sleep-repos.local.json is missing. Fix mods/sleep-repos.local.json.']])
   expect(await call($ as never, bash('gh pr merge 12'))).toMatch(asRegExp('Blocked overnight: this would merge a PR, and mods/sleep-repos.local.json is missing, so tonight'))
 })
 
@@ -675,17 +675,17 @@ test("asleep, a migration or a statement that writes through the connector is he
   const closed = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], closed: [] }), night: { [DELETES_READER]: READER_PASSES } })
   await start($ as never, closed.clock)
   expect(await call($ as never, MIGRATION as never)).toBe(
-    'Blocked overnight: this would apply a migration with apply_migration, and o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.',
+    'Blocked overnight: this would apply a migration with apply_migration, and o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.',
   )
   expect(await call($ as never, WRITES as never)).toMatch(/^Blocked overnight: this would change a database with execute_sql, and o\/r is on neither list in mods\/sleep-repos\.local\.json/)
   expect(closed.w.readerAsked).toEqual([])
   expect(((s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as { label: string; call: string; why?: string }[]).map(h => [h.label, h.call.split(' ')[0], h.why])).toEqual([
-    ['apply a migration with apply_migration', MIGRATION.tool, 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys'],
-    ['change a database with execute_sql', WRITES.tool, 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys'],
+    ['apply a migration with apply_migration', MIGRATION.tool, 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys'],
+    ['change a database with execute_sql', WRITES.tool, 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys'],
   ])
   expect(await call($ as never, READS as never)).toBe('ran')
   expect(closed.w.readerAsked.length).toBe(1)
-  expect(await call($ as never, bash('supabase db push', 'w3'))).toMatch(/so tonight it neither merges nor deploys\. Leave the database change unapplied and write a note for the morning report/)
+  expect(await call($ as never, bash('supabase db push', 'w3'))).toMatch(/so tonight it applies no database change, as it neither merges nor deploys\. Leave the database change unapplied and write a note for the morning report/)
 })
 
 test("asleep, a connector change an agent sends is held to the lists by the repository of the agent's own folder (#5964)", withDeps, async ($, on) => {
@@ -723,7 +723,7 @@ test('asleep, a dry run goes ahead in any repository, and a call that names no d
 test('asleep, a database change in a repository closed tonight is refused before any reader is asked (#5964)', withDeps, async ($, on) => {
   const closed = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], closed: [] }), night: { [DELETES_READER]: READER_PASSES } })
   await start($ as never, closed.clock)
-  expect(await call($ as never, bash('supabase db push'))).toMatch(asRegExp('Blocked overnight: this would apply database changes with supabase db push, and o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys.'))
+  expect(await call($ as never, bash('supabase db push'))).toMatch(asRegExp('Blocked overnight: this would apply database changes with supabase db push, and o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys.'))
   expect(await call($ as never, bash('supabase migration up', 'c2'))).toMatch(/^Blocked overnight: this would apply database changes with supabase migration up/)
   expect(closed.w.readerAsked).toEqual([])
 })

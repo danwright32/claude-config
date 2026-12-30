@@ -534,13 +534,24 @@ with open(sys.argv[4], encoding="utf-8", errors="replace") as f:
     block = re.search(r"const UNREAD_TOOLS[^=]*=\s*\{(.*?)\n\}", f.read(), re.S)
 unread = dict(re.findall(r"(\w+): \{ what: '([^']*)'", block.group(1))) if block else None
 ours = {name: what for name, (what, _) in sd.NIGHT_UNREAD.items()}
-print("same" if unread and unread == ours else "the mod refuses unread " + repr(unread) + ", the reader " + repr(ours))
+if not unread or unread != ours:
+    print("the mod refuses unread " + repr(unread) + ", the reader " + repr(ours))
+    raise SystemExit
+spec = importlib.util.spec_from_file_location("calls", sys.argv[5])
+calls = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(calls)
+with open(sys.argv[6], encoding="utf-8", errors="replace") as f:
+    line = re.search(r"SUPABASE_VALUED[^=]*=\s*new Set\(\[([^\]]*)\]\)", f.read())
+valued = set(re.findall(r"'([^']+)'", line.group(1))) if line else set()
+ours = set(calls.SUPABASE_VALUED)
+print("same" if valued == ours else "the mod's Supabase flags that take a value are " + repr(sorted(valued)) + ", the hooks' " + repr(sorted(ours)))
 PY
-got="$(python3 -I -B "$WORK/same-lists.py" "$DIR/lib/db-apply-approval.py" "$DIR/../mods/scope-modes/hooks/commandtools.ts" "$LIB" "$DIR/../mods/scope-modes/hooks/nightdatabase.ts")"
+got="$(python3 -I -B "$WORK/same-lists.py" "$DIR/lib/db-apply-approval.py" "$DIR/../mods/scope-modes/hooks/commandtools.ts" "$LIB" "$DIR/../mods/scope-modes/hooks/nightdatabase.ts" "$DIR/lib/db-write-calls.py" "$DIR/../mods/scope-modes/hooks/nobuild.ts")"
+SAME_LISTS="the tools read for a shell command, the connector tools refused unread and the Supabase flags that take a value are the ones the sleep guard lists"
 case "$got" in
-  same) check "the tools read for a shell command, and the connector tools refused unread, are the ones the sleep guard lists" ok ;;
-  "no mod") echo "unmeasured: the tools read for a shell command and the connector tools refused unread, against the sleep guard's lists: no mods/scope-modes/hooks/commandtools.ts beside this suite's folder" ;;
-  *) check "the tools read for a shell command, and the connector tools refused unread, are the ones the sleep guard lists" "${got:0:300}" ;;
+  same) check "$SAME_LISTS" ok ;;
+  "no mod") echo "unmeasured: the tools read for a shell command, the connector tools refused unread and the Supabase flags that take a value, against the sleep guard's lists: no mods/scope-modes/hooks/commandtools.ts beside this suite's folder" ;;
+  *) check "$SAME_LISTS" "${got:0:400}" ;;
 esac
 
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)"
@@ -554,6 +565,18 @@ sends "a dry run goes ahead" "$PASSES" "$NONE_T" "supabase db push --dry-run"
 sends "a push beside another command is refused as not the whole of its command" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "supabase db push && echo done"
 sends "a push piped into another command is refused as not the whole of its command" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "supabase db push 2>&1 | tail -5"
 sends "a push in a command the reader cannot read is refused" 'refuse|False|*' "$T" 'eval "$RUNNER supabase db push"'
+lacks() {
+  local label="$1" phrase="$2" got; shift 2
+  got="$(night "$@")"
+  case "$got" in *"$phrase"*) check "$label" "it says: ${got:0:400}" ;; refuse*) check "$label" ok ;; *) check "$label" "wanted a refusal, got ${got:0:300}" ;; esac
+}
+sends "a lone push run by a path to the CLI is refused, naming the path and the CLI by its name alone" 'refuse|False|True|run supabase db push|*./node_modules/.bin/supabase*by its name alone*' "$T" "./node_modules/.bin/supabase db push"
+lacks "and it is not called part of a longer command" "not the whole" Bash "$(bash_in "./node_modules/.bin/supabase db push")" "$PROJ" "$T"
+sends "a lone push whose --workdir starts with ~ is refused, naming the value and a way without the flag" 'refuse|False|True|run supabase db push|*--workdir (~/app)*cd to that folder*with no --workdir*' "$T" "supabase db push --workdir ~/app"
+lacks "and it is not called part of a longer command either" "not the whole" Bash "$(bash_in "supabase db push --workdir ~/app")" "$PROJ" "$T"
+lacks "nor is it told to send the push with only cd before it and the same flag" "the push's own flags" Bash "$(bash_in "supabase db push --workdir ~/app")" "$PROJ" "$T"
+sends "a lone push whose --workdir names no folder is refused the same way" 'refuse|False|True|run supabase db push|*--workdir*names no folder*with no --workdir*' "$T" "supabase db push --workdir="
+sends "a push started through npx is refused as not the whole of its command, which names a program that starts it" 'refuse|False|True|run supabase db push|*not the whole*a program that starts*' "$T" "npx supabase db push"
 
 AGENT_DIR="$WORK/t/subagents"
 mkdir -p "$AGENT_DIR"
@@ -620,11 +643,11 @@ run "a command naming no database client goes ahead" "$PASSES" "ls -la && rm -rf
 run "a quoted program name is read as the shell runs it" 'refuse|True|*' "'psql' -c 'delete from runs'"
 
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 002_note.sql 003_drop.sql)"
-sends "a push by a path to the CLI in node_modules is refused, saying to send it whole" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "./node_modules/.bin/supabase db push"
-sends "a push by a path with no dot before it is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "node_modules/.bin/supabase db push"
-sends "a push by a CLI in the folder is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "./supabase db push"
-sends "a push by a CLI under the home folder is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "~/bin/supabase db push"
-sends "a push by a CLI in a Cellar folder is refused the same way" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "/opt/homebrew/Cellar/supabase/2.50.0/bin/supabase db push"
+sends "a push by a path to the CLI in node_modules is refused, saying to send it by its name alone" 'refuse|False|True|run supabase db push|*by a path to the CLI*by its name alone*' "$T" "./node_modules/.bin/supabase db push"
+sends "a push by a path with no dot before it is refused the same way" 'refuse|False|True|run supabase db push|*by a path to the CLI*by its name alone*' "$T" "node_modules/.bin/supabase db push"
+sends "a push by a CLI in the folder is refused the same way" 'refuse|False|True|run supabase db push|*by a path to the CLI*by its name alone*' "$T" "./supabase db push"
+sends "a push by a CLI under the home folder is refused the same way" 'refuse|False|True|run supabase db push|*by a path to the CLI*by its name alone*' "$T" "~/bin/supabase db push"
+sends "a push by a CLI in a Cellar folder is refused the same way" 'refuse|False|True|run supabase db push|*by a path to the CLI*by its name alone*' "$T" "/opt/homebrew/Cellar/supabase/2.50.0/bin/supabase db push"
 run "a delete sent with supabase db query by a path to the CLI is refused" 'refuse|True|False|run a statement with db query|*deletes data*' "./node_modules/.bin/supabase db query 'delete from runs' --linked"
 run "supabase migration down by a path to the CLI is refused as deleting" 'refuse|True|False|run supabase migration down|*' "node_modules/.bin/supabase migration down --linked"
 run "a delete sent with psql by its full path is refused" 'refuse|True|False|run a statement with psql|*deletes data*' "/opt/homebrew/opt/libpq/bin/psql -c 'delete from runs'"
@@ -694,6 +717,33 @@ talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabas
 sends "a statement on the table of applied migrations sent after the dry run makes it stale" 'refuse|False|True|*|*schema_migrations*after the dry run*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="psql -c 'select 1 from runs'"
 sends "another statement sent after the dry run does not (the control)" "$PASSES" "$T"
+printf "delete from supabase_migrations.schema_migrations where version = '003';\n" > "$WORK/unrecord.sql"
+printf 'select version from supabase_migrations.schema_migrations;\n' > "$WORK/versions.sql"
+printf 'update runs set a = 1;\n' > "$WORK/other.sql"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db query --linked -f $WORK/unrecord.sql"
+sends "a db query file that deletes from the table of applied migrations, sent after the dry run, makes it stale" 'refuse|False|True|*|*schema_migrations*unrecord.sql*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="cd $WORK && supabase db query --file=unrecord.sql --linked"
+sends "the same file named after a cd, with --file=, makes it stale too" 'refuse|False|True|*|*schema_migrations*unrecord.sql*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="psql -f $WORK/unrecord.sql"
+sends "a psql file that deletes from that table, sent after the dry run, makes it stale" 'refuse|False|True|*|*schema_migrations*unrecord.sql*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="npx supabase db query --linked -f $WORK/unrecord.sql && ls"
+sends "the same file sent through npx beside another command makes it stale" 'refuse|False|True|*|*schema_migrations*unrecord.sql*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db query --linked -f $WORK/gone.sql"
+sends "a db query file that cannot be read, sent after the dry run, makes it stale" 'refuse|False|True|*|*gone.sql*could not be read*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="psql --file $WORK/gone.sql"
+sends "a psql file that cannot be read, sent after the dry run, makes it stale" 'refuse|False|True|*|*gone.sql*could not be read*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then='psql -f "$UNRECORD"'
+sends "a psql file named by a shell variable, sent after the dry run, makes it stale" 'refuse|False|True|*|*could not be read*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db query --linked -f $WORK/versions.sql"
+sends "a db query file that only reads that table does not (the control)" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="psql -f $WORK/other.sql"
+sends "a psql file of another statement does not (the control)" "$PASSES" "$T"
+talk "$T" s1 cmd="supabase db query --linked -f $WORK/unrecord.sql" cwd="$PROJ" at=-10 out="done"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" mode=a
+sends "such a file sent before the dry run does not make it stale" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=-10 out="$(dry_out 001_first.sql)" then="supabase db query --linked -f $WORK/unrecord.sql" thenat=-5
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" mode=a
+sends "and a new dry run after such a file counts again" "$PASSES" "$T"
 mkdir -p "$PROJ/scripts"
 printf '#!/bin/bash\nsupabase migration repair --status reverted "$1"\n' > "$PROJ/scripts/unapply.sh"
 printf '#!/bin/bash\necho hello\n' > "$PROJ/scripts/hello.sh"
@@ -832,6 +882,12 @@ expect "the same from a cd to the project goes ahead" "$PASSES" Bash "$(bash_in 
 expect "one beside another command there is still refused" 'refuse|True|*' Bash "$(bash_in "supabase db query --linked 'delete from runs' && ls")" "$TEST_R" "$TRUST_T"
 expect "one sent to another database by --db-url there is still refused" 'refuse|True|*' Bash "$(bash_in "supabase db query --db-url postgres://h/d 'delete from runs'")" "$TEST_R" "$TRUST_T"
 expect "one typed into supabase db query in a project not on the list is still refused" 'refuse|True|*' Bash "$(bash_in "supabase db query --linked 'delete from runs'")" "$PROJ" "$TRUST_T"
+mkdir -p "$TEST_R/apps/web"
+: > "$TEST_R/supabase/config.toml"
+expect "a delete through the connector on an approved test project, sent from a folder under the project, goes ahead" "$PASSES" "$SQL" '{"project_id": "testprojectref000001", "query": "delete from runs"}' "$TEST_R/apps/web" "$TRUST_T"
+expect "a delete through the connector on another project from that folder is still refused" 'refuse|True|*' "$SQL" '{"project_id": "exampleprojectref000", "query": "delete from runs"}' "$TEST_R/apps/web" "$TRUST_T"
+sends "a deleting push from that folder goes ahead, as it did before the connector matched it" "$PASSES" "$TRUST_T" "supabase db push" "$TEST_R/apps/web"
+expect "a delete typed into supabase db query from that folder goes ahead, as it did too" "$PASSES" Bash "$(bash_in "supabase db query --linked 'delete from runs'")" "$TEST_R/apps/web" "$TRUST_T"
 [ -e "$HOME_A/.claude/state/supabase-test-projects/approved" ] && check "the night reader writes nothing on the record of approved lines" "it wrote one" || check "the night reader writes nothing on the record of approved lines" ok
 
 got="$(printf 'not json' | python3 -I -B "$LIB" night)"

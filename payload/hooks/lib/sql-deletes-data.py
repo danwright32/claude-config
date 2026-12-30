@@ -15,7 +15,6 @@ TARGET_FLAGS = {"--linked", "--db-url", "--project-ref"}
 TRUE_WORDS = {"true", "1", "t"}
 DRY_HINT = ("Run `supabase db push --dry-run` in that directory first, as the whole of its command with only "
             "cd before it and the push's own flags, then send the push again")
-LONE_HINT = "send `supabase db push` as the whole of its command with only cd before it, after its dry run"
 NIGHT_TOOLS = {"execute_sql", "apply_migration"}
 NIGHT_UNREAD = {
     "merge_branch": ("merge a database branch with merge_branch", "it applies the migrations of a branch to its production project,"),
@@ -580,10 +579,18 @@ def push_verdict(workdir, flags, session_id, transcript_path, agent_id, calls, s
                          "which files it applies, is not something this reader can tell")
     if "--linked" in names and not _flag_on(flags, "--linked"):
         return UNKNOWN, "it carries --linked written as off, so where it goes is not something this reader can tell"
+    read = {}
+
+    def records(command, cwd):
+        if (command, cwd) not in read:
+            read[(command, cwd)] = sw.every_command(command, cwd, scripts=[])
+        return read[(command, cwd)]
+
     try:
         files, why, settles = ap.pending_push(workdir, _flag_on(flags, "--include-all"), session_id, transcript_path,
                                               agent_id, lambda c, w: calls.dry_push_run(c, sw, w),
-                                              lambda c, w: [t for _, t, _, _, _ in sw.every_command(c, w, scripts=[])])
+                                              lambda c, w: [t for _, t, _, _, _ in records(c, w)],
+                                              files_run=lambda c, w: calls.statement_files(records(c, w), sw))
     except Exception as e:
         files, why, settles = None, "the session's dry runs could not be read (" + type(e).__name__ + ")", False
     if files is None:
@@ -678,8 +685,9 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
             if is_test:
                 continue
         if client == "push":
-            return _refuse("run supabase db push", "it is not the whole of its command, so which files it applies "
-                           "could not be read; " + LONE_HINT, False, True)
+            why, how = calls.unread_push(command, sw, cwd)
+            return _refuse("run supabase db push", why + ", so which files it applies could not be read; " + how,
+                           False, True)
         if client == "migration up":
             return _refuse("run supabase migration up", "it goes to a database that is not on this Mac, and "
                            "which files it applies there is not something this reader can tell; use `supabase db "
@@ -743,7 +751,8 @@ def _night(payload, reached):
         if isinstance(project, str) and project:
             ap = _load("db_apply_approval_shared", "db-apply-approval.py")
             try:
-                is_test, _ = ap.on_test_project(cwd, [], session_id, transcript_path, True, None, ref=project)
+                root = calls.project_root(cwd) if cwd.startswith("/") else cwd
+                is_test, _ = ap.on_test_project(root, [], session_id, transcript_path, True, None, ref=project)
             except Exception:
                 is_test = False
             if is_test:

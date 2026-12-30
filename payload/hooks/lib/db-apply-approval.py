@@ -584,7 +584,7 @@ def _dry_list(text):
     return names
 
 
-def _unsettles(command, is_shell, cwd, texts_run):
+def _unsettles(command, is_shell, cwd, texts_run, files_run=None):
     shown = " ".join(command.split())[:80]
     if APPLIED_TABLE in command and WRITES_ROWS.search(command):
         return "a command that can change " + APPLIED_TABLE + ", the table of applied migrations (" + shown + "),"
@@ -602,6 +602,19 @@ def _unsettles(command, is_shell, cwd, texts_run):
         if ("supabase" in text and UNDOES_A_DRY_RUN.search(text)) or (APPLIED_TABLE in text and WRITES_ROWS.search(text)):
             return ("a command that can change which migrations are pending (" + " ".join(text.split())[:80]
                     + ", run by " + shown + ")")
+    if files_run is None:
+        return None
+    try:
+        files = files_run(command, cwd if isinstance(cwd, str) else "")
+    except Exception as e:
+        return "a command whose statement files could not be read (" + type(e).__name__ + ": " + shown + ")"
+    for name, text, why in files:
+        if text is None:
+            return ("a statement file that could not be read (" + str(name)[:120] + ": " + str(why)[:200]
+                    + "), run by " + shown + ",")
+        if APPLIED_TABLE in text and WRITES_ROWS.search(text):
+            return ("a statement file that can change " + APPLIED_TABLE + ", the table of applied migrations ("
+                    + str(name)[:120] + ", run by " + shown + "),")
     return None
 
 
@@ -673,7 +686,8 @@ def _changed_agents(files, links, walked, sent):
     return out, None, False
 
 
-def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dry_run, texts_run=None, now_ns=None):
+def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dry_run, texts_run=None, now_ns=None,
+                 files_run=None):
     if not isinstance(transcript_path, str) or not transcript_path.endswith(".jsonl"):
         return None, "this session's transcript could not be read (it names no transcript file)", False
     files, links, why = _agent_files(transcript_path)
@@ -720,7 +734,7 @@ def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dr
     for at, cwd, command, is_shell in ran:
         if at is not None and at < sent:
             continue
-        unsettled = _unsettles(command, is_shell, cwd, texts_run)
+        unsettled = _unsettles(command, is_shell, cwd, texts_run, files_run)
         if unsettled is not None:
             return None, unsettled + " was sent after the dry run", True
     names = _dry_list(text)

@@ -159,6 +159,12 @@ describe('what a refused database change is told (#5964)', () => {
       'Refused: sleep mode is on, and this did not run supabase db push yet: no dry run of /repo was found in this session. Run `supabase db push --dry-run` in that directory first, then send the push again. Nothing waits for Dan while that can settle it: do as it says, and if the push is refused again for a file that deletes data or cannot be told, leave it for the morning.',
     )
   })
+  test('one a rewriting would settle is told so in words that fit a call with no push in it', () => {
+    expect(databaseDeny({ what: 'run a database command', why: 'line 2 holds a # this reader cannot tell from a comment. Write the command on one line', deletes: false, retry: true }, false)).toBe(
+      'Refused: sleep mode is on, and this did not run a database command yet: line 2 holds a # this reader cannot tell from a comment. Write the command on one line. Nothing waits for Dan while that can settle it: do as it says, and if it is then refused as one that deletes data or cannot be told, leave it for the morning.',
+    )
+    expect(databaseDeny({ what: 'run supabase migration up', why: 'it goes to a database that is not on this Mac; use `supabase db push`, after its dry run', deletes: false, retry: true }, false)).not.toMatch(/if the push is refused again/)
+  })
   test('the card says the same in fewer words', () => {
     expect(databaseCard({ what: 'run supabase db push', why: 'x', deletes: true, retry: false })).toEqual({ guard: 'Sleep mode', reason: 'Dan is asleep, so this would not run supabase db push: it deletes data.', safeWay: 'Claude leaves it for the morning and carries on.' })
     expect(databaseCard({ what: 'run supabase db push', why: 'x', deletes: false, retry: false })).toEqual({ guard: 'Sleep mode', reason: 'Dan is asleep, so this would not run supabase db push: whether it deletes data cannot be told.', safeWay: 'Claude leaves it for the morning and carries on.' })
