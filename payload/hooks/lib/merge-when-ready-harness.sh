@@ -463,6 +463,7 @@ case "$*" in
   # artifacts have expired.
   "run download"*)
     fail_read download
+    if [ -s "$ST/on-download" ]; then s="$(cat "$ST/on-download")"; : > "$ST/on-download"; eval "$s" >/dev/null; fi
     id="$(printf '%s\n' "$*" | awk '{ print $3 }')"
     dir="$(printf '%s\n' "$*" | sed -nE 's/.*--dir ([^ ]+).*/\1/p')"
     [ -d "$ST/artifacts-$id" ] || { echo "no valid artifacts found to download" >&2; exit 1; }

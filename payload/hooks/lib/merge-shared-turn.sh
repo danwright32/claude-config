@@ -84,8 +84,8 @@ sh_check(){
   st_take "$t" "#$pr${branch:+ ($branch)}" "$SH_TTL" "$TURN_HOLD"; rc=$?
   turn_restart "$t"
   case "$rc" in
-    0) sh_fails=0; sh_gave=""; sh_took "$t"; return 0 ;;
-    1) sh_fails=0; sh_waiting "$t"; return 1 ;;
+    0) sh_fails=0; sh_unplaced=""; sh_gave=""; sh_took "$t"; return 0 ;;
+    1) sh_fails=0; sh_unplaced=""; sh_waiting "$t"; return 1 ;;
   esac
   sh_failed "read or written"
   sh_wait "Head ${head:0:7}: the turn both Macs share to merge in $slug could not be read or written (try $sh_fails of $SH_TRIES): $ST_ERR. Trying again at the next look." ""

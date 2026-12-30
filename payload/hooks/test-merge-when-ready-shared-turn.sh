@@ -341,6 +341,31 @@ out="$(MWR_LINE_LOOK_SECONDS=30 run 7 --squash)"; rc=$?
 check_eq "#6032 a place in line that cannot be renewed is said once, however many tries fail" "1" "$(grep -c "Could not renew #7's place in line for the turn both Macs share" <<< "$out")"
 check_eq "#6032 and stops nothing: it merges once GitHub answers" "0 1" "$rc $(count gh-calls 'pr merge')"
 
+cat > "$WORKDIR/outages.sh" <<EOS
+#!/usr/bin/env bash
+now=\$(cat "$ST/clock"); read -r stage until < "$ST/outage" 2>/dev/null || stage=0
+away(){
+  cp "$ST/limited" "$ST/view-fails"; mv "$LEASE_REPO" "$LEASE_REPO.away"
+  printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"resources":{"core":{"limit":5000,"remaining":4989,"reset":%s},"graphql":{"limit":5000,"remaining":0,"reset":%s}}}\n' "\$((now + 3600))" "\$((now + 400))" > "$ST/probe"
+  echo "\$1 \$((now + 400))" > "$ST/outage"
+}
+case "\$stage" in
+  0) away 1 ;;
+  1) [ "\$now" -lt "\$until" ] || { mv "$LEASE_REPO.away" "$LEASE_REPO"; $OTHER renew; echo "2 0" > "$ST/outage"; } ;;
+  2) away 3 ;;
+  3) [ "\$now" -lt "\$until" ] || { mv "$LEASE_REPO.away" "$LEASE_REPO"; $OTHER leave; echo "4 0" > "$ST/outage"; } ;;
+esac
+EOS
+fresh "$OLD" 0 "$GREEN"; other_fresh; rm -f "$ST/outage"; printf '%s' "$DUT_ON" > "$ST/dut"
+printf '%s\n' "$LIMITED" > "$ST/limited"
+$OTHER take >/dev/null
+for i in $(seq 1 60); do on_sleep "bash '$WORKDIR/outages.sh' >/dev/null"; done
+out="$(MWR_LINE_LOOK_SECONDS=30 run 7 --squash)"; rc=$?
+[ ! -d "$LEASE_REPO.away" ] || mv "$LEASE_REPO.away" "$LEASE_REPO"
+check_eq "#6032 (fixture) two outages came, with a look that GitHub answered between them" "4 0" "$(cat "$ST/outage")"
+check_eq "#6032 a second outage is said too, though the look between them is what renewed the place" "2" "$(grep -c "Could not renew #7's place in line for the turn both Macs share" <<< "$out")"
+check_eq "#6032 and it merges" "0 1" "$rc $(count gh-calls 'pr merge')"
+
 HOOK_RAN="$WORKDIR/pre-push-ran"
 printf '#!/bin/sh\necho ran >> "%s"\n' "$HOOK_RAN" > "$REPO/.git/hooks/pre-push"; chmod +x "$REPO/.git/hooks/pre-push"
 line_refused(){ printf '#!/bin/sh\ncase "$1" in refs/merge-turn/line/*) echo "no line here" >&2; exit 1 ;; esac\n' > "$LEASE_REPO/hooks/update"; chmod +x "$LEASE_REPO/hooks/update"; }

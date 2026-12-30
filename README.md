@@ -16009,7 +16009,9 @@ read, giving it back only if it still names the holder's own. It is read and wri
   place up at the sync's next run.
   The sync looks every ten minutes, so its place lasts 20 minutes, the most any place lasts, and a
   free turn can stand up to ten minutes until its next look. Each of these is a setting,
-  not a measurement. A place that cannot be written counts as a failed read of the turn.
+  not a measurement. A place that cannot be written at a look counts as a failed try to read or
+  write the turn. One the helper cannot renew between looks, as in a rate limit pause, is said once
+  and tried again a minute later, and counts toward no stop.
 - A Mac whose scripts are from before the line reads only the lease, which has not changed. No two
   merges hold the turn at once, but that Mac takes a free turn without looking at the line, and
   the other cannot see it waiting, so until both have updated, the turn goes to whichever looks
@@ -16019,8 +16021,9 @@ read, giving it back only if it still names the holder's own. It is read and wri
   gone, waiting for the branch it is stacked on, or merged. It checks for that at every look and
   every renewal, the one just before the merge included.
 - The holder renews its lease every minute (`MWR_SHARED_TURN_RENEW_SECONDS`) in every wait, the
-  suites it runs on this Mac for what the checks left untested included, and before each merge gate
-  it asks and before it picks those suites once a minute has passed (claude-config#6032). It renews
+  suites it runs on this Mac for what the checks left untested included. Once a minute has passed it
+  also renews before each merge gate, and before it downloads the list of those suites, clones the
+  branch, picks them and deals them (claude-config#6032). It renews
   once more just before the merge. A renewal that finds the lease gone merges nothing and
   waits for the turn again, saying whether another holder has it and how long the run had gone
   without renewing. Suites running then are stopped at once, count as no pass, and run again once

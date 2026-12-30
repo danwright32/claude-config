@@ -1335,6 +1335,7 @@ untested_step(){
   ut_cleanup
   ut_dir="$(mktemp -d "${TMPDIR:-/tmp}/mwr-untested.XXXXXX" 2>/dev/null)" || { ut_dir=""; ut_refuse "no folder could be made to run the suites the checks left untested."; }
   ut_q="$run"
+  sh_tick
   with_retries "the record of what each part did not test from workflow run $run$ut_via" ut_dl_read; rrc=$?
   [ "$rrc" -eq 5 ] && { ut_cleanup; return 1; }
   if [ "$rrc" -eq 3 ]; then
@@ -1355,6 +1356,7 @@ untested_step(){
 
   # The head's own tree, in a clone of its own that borrows this checkout's objects.
   origin_is_slug || ut_refuse "this checkout's origin is not $slug, so the head cannot be fetched here to run the suites."
+  sh_tick
   borrow_clone "$ut_dir/wt" || ut_refuse "no clone could be made to run the suites in."
   if ! out="$(git_as "$ut_dir/wt" fetch -q --no-tags "$origin_url" "+refs/pull/$pr/head:refs/mwr/head" "+refs/heads/$base:refs/mwr/base" 2>&1)"; then
     ut_refuse "fetching #$pr's head and $base to run the suites here failed (${out:0:300})."
@@ -1394,6 +1396,7 @@ untested_step(){
   # name alone. A file changed at the head is named against the head's tree, and one deleted
   # against the tree it was deleted from.
   ut_rc=0
+  sh_tick
   touched_suites_pick "$ut_dir" "$ut_dir/wt" "this pull request" || ut_rc=$?
   case "$ut_rc" in
     0) ;;

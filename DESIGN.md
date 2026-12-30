@@ -6465,8 +6465,10 @@ On 2026-12-29 the helper merging #6017 ran 21 suites on its own Mac for 10m 41s,
 itself. The line it printed said the Mac was most likely asleep, and the power log showed no sleep.
 
 - **Renewed wherever the helper spends time, by the helper itself.** The suites loop renews on each
-  pass, and `phase_local`, which every merge gate passes through, does as each piece of local work
-  starts. Both ask `sh_tick`, which does nothing until a minute has passed since the last renewal.
+  pass, `phase_local`, which every merge gate passes through, does as each piece of local work
+  starts, and so does each step that gets the suites ready. All ask `sh_tick`. It first checks this
+  Mac's own line and gives the shared turn back at once if the run's place there is lost. Otherwise
+  it renews the lease, or the run's place in the shared line, and tries no more than once a minute.
 - **No process of its own keeps the lease.** One that renewed for as long as the helper lived would
   cover a step of any length, but a helper stuck for good would then hold both Macs. So one step
   that alone lasts longer than the lease still loses the turn.

@@ -79,11 +79,33 @@ check_eq "#6032 at its next renewal, long before their bound" "gone" "$(cat "$ST
 check_eq "#6032 R2: the suites run again once the turn is its own again, only those reach their end, and it merges" "2 1 0 1" "$(count runner-calls started) $(count runner-calls ended) $rc $(count gh-calls 'pr merge')"
 check_eq "#6032 R2: nothing having merged before the other Mac gave the turn back" "yes" "$(after_leave "$(first_merge_at)")"
 
+PICK_BIN="$WORKDIR/pick-bin"; mkdir -p "$PICK_BIN"
+printf '#!/bin/sh\nexport ST=%q\nreal=%q\n' "$ST" "$(command -v awk)" > "$PICK_BIN/awk"
+cat >> "$PICK_BIN/awk" <<'EOS'
+step=""
+case "$*" in
+  *'$2 == "" { print $1 }') step="$ST/on-clone" ;;
+  *'why=changed by this pull request'*) step="$ST/on-pick" ;;
+esac
+if [ -n "$step" ] && [ -s "$step" ]; then mv "$step" "$step.now"; sh "$step.now" >/dev/null 2>&1 </dev/null; fi
+exec "$real" "$@"
+EOS
+chmod +x "$PICK_BIN/awk"
+later_take(){ printf '%s; %s take\n' "$(clock_on 400)" "$OTHER" > "$ST/$1"; }
+
+suites_fresh; rm -f "$ST/on-pick.now"
+printf '%s' "$OTHER take;$(clock_on 400)" > "$ST/on-verify-gate"
+later_take on-pick
+out="$(PATH="$PICK_BIN:$PATH" MWR_MAX_POLLS=3 suites_run)"; rc=$?
+check_eq "#6032 (fixture) the pick took 400 s" "yes" "$([ -e "$ST/on-pick.now" ] && echo yes || echo no)"
+check_eq "#6032 R1: a last gate of 400 s and then 400 s picking the suites never cost the run its turn" "1 1" "$(other_got take)"
+check_eq "#6032 R1: and it merges" "0 1" "$rc $(count gh-calls 'pr merge')"
+
 suites_fresh
 printf '%s' "$OTHER take;$(clock_on 400)" > "$ST/on-verify-gate"
-printf '%s; %s take\n' "$(clock_on 400)" "$OTHER" > "$ST/on-runner-deal"
-out="$(MWR_MAX_POLLS=3 suites_run)"; rc=$?
-check_eq "#6032 R1: a last gate of 400 s and then 400 s choosing the suites never cost the run its turn" "1 1" "$(other_got take)"
+later_take on-download; later_take on-clone; later_take on-pick; later_take on-runner-deal
+out="$(PATH="$PICK_BIN:$PATH" MWR_MAX_POLLS=3 suites_run)"; rc=$?
+check_eq "#6032 R1: nor do 400 s each of the last gate, the download, the clone, the pick and the deal, one after another" "1 1 1 1 1" "$(other_got take)"
 check_eq "#6032 R1: and it merges" "0 1" "$rc $(count gh-calls 'pr merge')"
 
 suites_fresh
