@@ -10079,9 +10079,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   edit waiting on it says why, and so does each later edit that has no reading (`not read within 7
   seconds, and the read before it failed (...)`). An edit that joined a read which then failed
   starts one more, once, inside its own deadline, as it did before. A git print that was cut is
-  the exception to both ("What is too large", below): a later edit at that commit that day is
-  answered at once with the cut alone, and neither it nor an edit that joined the read starts
-  another.
+  the exception to both ("What is too large", below): a later edit in the same session at that
+  commit that day is answered at once with the cut alone, and neither it nor an edit that joined
+  the read starts another.
   The limit sits under the 60 seconds Claude Code waits for a hook's process when a headless turn
   ends (measured: with a child still running, the next turn and the session's exit each came 60
   seconds after the turn's result, against 1 second with none, and no child was left once the
