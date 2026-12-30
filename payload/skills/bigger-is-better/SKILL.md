@@ -214,14 +214,13 @@ so what you recommend is written after what it rests on.
    `risk`, `removes` (a list, one entry for each thing people use that it takes away, empty when it
    takes nothing), `removesPaths` (a list, the path of each file it deletes, written from the root
    of the repository exactly as git names it, one file to an entry and never a folder or a pattern;
-   empty or left out when it deletes no file), `recurringCost` ("none" when there is none),
-   `recurringCostKind` (beside any cost but "none", what kind of cost it is, below) and
+   empty or left out when it deletes no file), `recurringCost` ("none" when there is none) and
    `safetyControls` ("none touched" when it touches none). With two versions, also `gets` (what it
    gets once built, as `text`, with its `number` where there is one), `change` (the change it
    makes from `now`, only where there is a `now`), `plan` (in plain words, at most 600
    characters), `breaks` (what could break, in a few words) and `noticedBy` (who would notice, in
    words that complete "noticed by").
-4. **`bigger`**, the best this job could realistically be: the same fields, its own `change`,
+4. **`bigger`**, the best this job could realistically be: the same seven fields, its own `change`,
    `plan`, `breaks` and `noticedBy`, then `ceilingBasis` (what you measured, read or counted to
    know this is the ceiling), then `ceilingLabel` (`measured` or `estimated`), then `promises`
    (`text`, and where the promise is a number, `number`, `unit` and `direction`, which is `higher`
@@ -237,18 +236,19 @@ Where the version asked for is already at its ceiling, send `noBigger` with its 
 measured, read or counted) in place of `bigger`, and leave out `subject`, `now`, `reason`,
 `recommended` and every field above marked as for two versions.
 
-A version whose `recurringCost` is anything but "none" says what kind of cost that is, in
+Each version, `asked` and `bigger` alike, takes one field more beside its `recurringCost`. A version
+whose `recurringCost` is anything but "none" says what kind of cost that is, in
 `recurringCostKind` (Dan, 2026-12-30, #6071: "I thought we updated it to always choose the
 recommended choice on nondestructive actions", of an offer put to him for three minutes of checks):
 
-- `machine time`: only more time of a machine, a check or a model on something already paid for
-  whatever its use, such as this Mac or a plan with no charge by use.
-- `new spending`: anything that adds to a bill, such as a paid service, a higher plan or checks
-  billed by the minute.
-- `upkeep`: something a person must keep doing.
+- machine time (only more time of a machine, a check or a model on something already paid for
+  whatever its use, such as this Mac or a plan with no charge by use)
+- new spending (anything that adds to a bill, such as a paid service, a higher plan or checks
+  billed by the minute)
+- upkeep (something a person must keep doing)
 
 A cost of more than one kind is the first of new spending, upkeep and machine time that it is. A
-cost of "none" needs no kind, and takes only `none` where one is said. The guard refuses an offer
+cost of "none" needs no kind, and takes only none where one is said. The guard refuses an offer
 whose cost has no kind, a kind outside the list, or a kind and a cost that disagree. Word a cost of
 machine time as the time it is and name no price, no paid service and no work for a person in it:
 one that does is asked of Dan whatever its kind says. The kind is kept beside the offer, never in
