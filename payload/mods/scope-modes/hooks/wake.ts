@@ -69,7 +69,6 @@ export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: 
       // when bedtime began.
       const skippedAt = whenOf(n.skippedAt)
       const skipped = n.why === SKIPPED_AT_BEDTIME ? { skipped: { at: skippedAt ?? whenOf(n.at), exact: skippedAt !== null } } : {}
-      // One another guard noted as its own is asked through that guard, which records the answer itself (#4561).
       const guard = str(n.guard)
       if (guard !== null && str(n.owed) !== null) {
         guarded.push({ guard, id: str(n.owed) as string, by: where.by, repo: where.repo, cwd: where.cwd })

@@ -511,6 +511,58 @@ for (const [what, answer, typed] of [
   })
 }
 
+test('#5958: the rows of a batch whose dialog he dismissed are his in a later session too', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const first = await batched($, { bigger: [], why: WHY })
+  w.ctl.askDenied = 'The user dismissed the question'
+  const dismissed = await ask($, callIn(first))
+  expect(dismissed.deny).toBe('The user dismissed the question')
+  w.ctl.askDenied = undefined
+  for (const id of ['t1', 't2']) expect(row(w, id).askedInBatch).toBeDefined()
+  w.ctl.stateGone = BATCH_STATE
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: [], why: WHY }, 'b2')
+  expect(said(r)).toContain('worded 2 questions as one')
+  for (const id of ['t1', 't2']) expect(kept(w, id).answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(askedBefore(w, 'asked-in-batch')).toEqual(['t1', 't2'])
+})
+
+test('#5958: a row he answered in a batch whose answer could not be kept is his in a later session too', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const first = await batched($, { bigger: [], why: WHY })
+  w.ctl.answer = (callIn(first).questions as { options: { label: string }[] }[])[0]?.options[0]?.label
+  w.ctl.whileOpen = () => {
+    w.tctl.faultsOn = 'owed:t1'
+    w.tctl.writeFailsAt = 1
+  }
+  const told = await ask($, callIn(first))
+  w.ctl.whileOpen = undefined
+  expect(said(told)).toContain('t1 was not recorded')
+  expect(kept(w, 't1').answer).toBeUndefined()
+  expect(kept(w, 't2').answer).toMatchObject({ chose: 'keep' })
+  expect(row(w, 't1').askedInBatch).toBeDefined()
+  w.ctl.stateGone = BATCH_STATE
+  w.tctl.standing = standing('versions')
+  const r = await recommend($, 't1', 'keep')
+  expect(callIn(r).metadata).toEqual({ source: `${OWED_SOURCE}:t1` })
+  expect(kept(w, 't1').answer).toBeUndefined()
+  expect(decided(w)).toEqual([])
+  expect(askedBefore(w, 'asked-in-batch')).toEqual(['t1'])
+})
+
+test('#5958: a question another session asks him between the read and the write of his standing answer stays his', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  w.tctl.standing = standing('versions')
+  const mark = { at: new Date(T0).toISOString(), session: 's2', batch: 'b9' }
+  w.tctl.race = { key: 'owed:t1', value: { ...(w.store['owed:t1'] as object), askedInBatch: mark } }
+  await batched($, { bigger: [], why: WHY })
+  expect(w.tctl.race).toBeUndefined()
+  expect(row(w, 't1').askedInBatch).toEqual(mark)
+  expect(kept(w, 't1').answer).toBeUndefined()
+  expect(kept(w, 't2').answer).toMatchObject({ chose: 'keep', by: 'standing' })
+})
+
 test('#5958: rows waiting past the first three of a batch he ticks himself are his in a later session too, once he answered the first three', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 5)
   const first = await batched($, { bigger: [], why: WHY, choose: true })

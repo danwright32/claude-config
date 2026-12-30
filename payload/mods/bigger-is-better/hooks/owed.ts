@@ -1485,7 +1485,6 @@ async function noted($: EngineInterface, held: Owed): Promise<void> {
   if (!hasWords(o)) return
   await step($, `note the question on ${o.id} for the morning report`, 'it is asked at a later turn end or session start instead', async () => {
     const { text, options } = recordedText(o)
-    // The note names the guard and the question, so the morning asks it through the guard, which records the answer itself.
     const r = await ($ as unknown as { scopeModes: Scope }).scopeModes.sleepNote({ kind: 'question', cwd: o.main, text, options, guard: MOD, owed: o.id })
     if (r?.isNoted !== true) return
     const at = iso(await $.clock.now())
@@ -2096,12 +2095,15 @@ async function standingOn($: EngineInterface, o: Owed, chose: string, looked: Lo
   return { standing, shows: `${decided}. Say so for the other answer, ${other}`, listed: `, with the answer not taken, ${other}` }
 }
 
+const askedSince = (was: Owed, read: Owed): boolean =>
+  was.askedInBatch?.at !== read.askedInBatch?.at || was.parts?.lastAsked?.at !== read.parts?.lastAsked?.at || was.parts?.typed.length !== read.parts?.typed.length
+
 async function standingRecorded($: EngineInterface, o: Owed, chose: string, standing: StandingAnswer): Promise<Owed | undefined> {
   const held = await step($, `record what Dan's standing answer chose on ${o.id}`, 'he is asked instead', async () => {
     const at = iso(await $.clock.now())
     const session = await $.session.id()
     const next = await changedOwed($, o.id, was =>
-      was.answer !== undefined || was.asking !== undefined || was.parts?.wording !== o.parts?.wording ? undefined : { ...was, answer: { at, session, chose, wording: was.parts?.wording, recommended: chose, ...byStanding(standing) } },
+      was.answer !== undefined || was.asking !== undefined || was.parts?.wording !== o.parts?.wording || askedSince(was, o) ? undefined : { ...was, answer: { at, session, chose, wording: was.parts?.wording, recommended: chose, ...byStanding(standing) } },
     )
     if (next === undefined) return undefined
     const back = (await owedAt($, o.id)).owed
@@ -2140,6 +2142,8 @@ const settledTold = (done: readonly { o: Owed; chose: string; listed: string }[]
   const rows = done.map(d => `${d.o.id}: ${labelOf(d.o, d.chose)}${d.listed}, so ${d.o.parts?.answers.find(a => a.chose === d.chose)?.tells ?? 'it is recorded.'}`)
   return `${whoChose(first.o.answer)} for ${many(n, 'question')}, as you recommended, so he is not asked ${n === 1 ? 'it' : 'them'}. ${rows.join(' ')} List each under "Decided for you" in your reply, with its answer not taken.`
 }
+
+const rowsAndLeft = (b: Batch): string[] => [...b.rows.map(row => row.id), ...(b.left?.ids ?? [])]
 
 async function askedInBatch($: EngineInterface, b: Batch, ids: readonly string[], typed: boolean): Promise<void> {
   for (const id of ids)
@@ -2693,7 +2697,7 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
   const unanswered = async (why: string, said: string): Promise<R> => {
     await event($, 'owed-unanswered', { batch: b.id, why })
     await closedOnEach($, open.rows, open.own)
-    await askedInBatch($, b, [...b.rows.map(row => row.id), ...(b.left?.ids ?? [])], why === 'typed')
+    await askedInBatch($, b, rowsAndLeft(b), why === 'typed')
     return say(said)
   }
   if (out.afkTimeoutMs !== undefined) return unanswered('closed-by-itself', `Dan did not answer: the dialog closed by itself while he was away, so ${still}. When he is back, ${again}.`)
@@ -2749,7 +2753,7 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
     await $.state.set(endedRef, b as never)
     await $.state.set(batchRef, null as never)
   })
-  await askedInBatch($, b, b.left?.ids ?? [], false)
+  await askedInBatch($, b, rowsAndLeft(b).filter(id => !done.some(d => d.o.id === id)), false)
   const said = [
     ...batchTold(b, done),
     ...(unlined.length ? [`The ${DECISIONS} line for ${listOf(unlined)} is still missing: ${unlined.length === 1 ? 'that answer stands' : 'those answers stand'} in the guard's store.`] : []),
@@ -2919,6 +2923,7 @@ async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: 
   // The write of an answer takes a row's record off with it; any other end of the dialog leaves it to this.
   if (r.deny !== undefined || r.isError) {
     await closedOnEach($, open.rows, open.own)
+    await askedInBatch($, b, rowsAndLeft(b), false)
     return r
   }
   return batchRecorded($, r, b, open)

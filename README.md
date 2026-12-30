@@ -14208,10 +14208,11 @@ himself, where the question is a row of the batch the guard still keeps
 or the one it last ended (`owedBatch` and `owedBatchEnded` in its state, which last one session) or
 a row still waiting its turn in a batch he ticks himself (the batch's `left`), and where the offer is
 gone, unreadable, answered or no longer the one the question was worded from. A later session holds
-none of that state, so a batch he typed at, left unanswered or let close by itself is also kept on
-each of its questions in the store (`askedInBatch`: when, in which session and batch, and `typed`
-where he typed), on the rows shown and on the rows still waiting, and the rows left waiting once he
-answered the first three of a batch he ticks himself get the same record. A question that holds it
+none of that state, so a batch he typed at, dismissed, left unanswered or let close by itself is also
+kept on each of its questions in the store (`askedInBatch`: when, in which session and batch, and
+`typed` where he typed), on the rows shown and on the rows still waiting. Once he answers a batch, a
+row whose answer could not be kept and the rows left waiting in a batch he ticks himself get the same
+record, and his standing answer is written only where none was added since it was read. A question that holds it
 is asked in every later session. The record is written once the dialog's result is read, so a
 dialog whose hook was cut before that leaves none, and only the session's own state covers it. Each
 question left to him this way writes an `owed-standing-none` line with its reason to the guard's
