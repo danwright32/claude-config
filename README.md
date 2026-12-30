@@ -11823,11 +11823,18 @@ alone, from an empty cache of its own, and the row own-suite is the dearest one'
 suite added under the same names is judged with no list to edit. On 2026-12-28 the dearest read 6.9
 to 7.5 units on the personal MacBook over 7 rounds and the control, the gate as it was before
 #3255, 20.5 to 21.9 on the same command, at loads of 5 to 85. Its limit is 10 units on macOS, from
-those readings, and 12 on Linux, worked out: the Mac's readings of the joined line and of the one
-suite before the split, set against main's runs of the same two, put a GitHub runner 15 to 24
-percent above the Mac, so the dearest at about 8.3 to 8.9 there and the control's least near 19. A
-passing run prints every suite's reading in a note of its own, which is where to read the Linux
-figure from.
+those readings, and 14 on Linux (#5975): the highest reading GitHub's runners gave, 12.5, plus 15
+percent, the rule one-lesson's limit was set by. On 2026-12-29 the row was judged 13 times there after
+#5943, in 12 runs, with the gate and these suites unchanged in every one, at 7.4 to 12.5 units, the
+middle one 8.7: 8.7, 10.1 and 12.5 on an EPYC 9V45, 8.4 to 9.6 on a 9V74, 8.5 and 8.9 on a Xeon
+6975P-C, 9.0 on a 6973P-C and 7.4 on an EPYC 7763. The 8.7 and the 12.5 were the same code on the
+same processor type, so the runner made the difference. #5943 had worked 12 out from the Mac's
+readings, and main failed on the 12.5. The one limit serves every type: the control read 21.2 or
+more on each. What it catches differs by type, since the same work is fewer units on a slower
+runner. A gate 39 percent dearer than the type's middle reading fails on the 9V45, 56 on the
+6973P-C, 61 on the 6975P-C, 65 on the 9V74 and 89 on the 7763; a smaller rise is left to the line
+main's last nine runs are held to. A passing run prints every suite's reading in a note of its own,
+which is where to read the next Linux figure from.
 `test-slack-drafts-gate-helper-copies.sh` holds those copies equal, naming the suite and the helper
 when two differ.
 
@@ -19457,7 +19464,18 @@ session or by the account room's Switch at the next prompt or re-read of the con
 Code keeps one credential per Mac (#1235), and from the one fact only the mod knows (when the prompt
 cache goes cold, an hour after the last main request, cleared by a compaction or `/clear`), which
 the mod writes to `~/.claude/state/status-bar/<session>.json` (never synced, deleted when the
-session ends; a file it cannot write is said once in a dim line). In the band, through mod-kit: a
+session ends; a file it cannot write is said once in a dim line). A claude.ai session handed no
+limit figures reads `5h and week limits unknown` where they sit. Under that line, in amber, `Likely
+on usage credits since 1:04 PM ET` (#4348): this session's own 5 hour or weekly figure is at 100 and
+two answers of the main conversation have arrived since the line saw it there, the time being the
+first one's. `credits.py` beside the script judges it at each refresh from the figures in Claude
+Code's JSON and the answers in the session's transcript, never an agent's and never a refusal, and
+keeps its place in `~/.claude/state/status-bar/<session>.credits.json` (deleted with the other
+file). It goes when the figure drops, its reset passes or the account changes, and a 100 whose reset
+time was held under another account before a switch starts nothing. It says `Likely` because a full
+limit with answers still arriving is evidence and not the bill, and it cannot see Fable drawing on
+credits below both limits. At 100, a transcript it cannot read or a check that did not finish is
+said there as `Usage credits unknown`, with which of the two it was. In the band, through mod-kit: a
 scope mode in bold, a failing or running PR (kept as last read, with its age, when a refresh fails;
 asked about while its checks run at the wait the one polling policy, `hooks/lib/gh-poll.sh`, gives,
 a minute that doubles to three while nothing on the PR changes and starts again on a change, and at
@@ -19507,7 +19525,7 @@ at anything else is left alone and named by `claude-sync status`.
 
 </td><td>
 
-#610, #697, #706, #772, #759, #784, #815, #1014, #1596
+#610, #697, #706, #772, #759, #784, #815, #1014, #1596, #4348
 
 </td></tr>
 <tr><td>

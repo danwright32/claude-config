@@ -357,10 +357,9 @@ const cannotSave = ($: EngineInterface, why: string) => {
   $.ui.log(`Status bar couldn't save the cache time for the status line, so it may show it out of date: ${why}`)
 }
 
-// This session's facts for the status line script, written whole and moved into place so the
-// script never reads half a file. After a /clear the session id changes, and the old file goes. A
-// write that fails (an unwritable or full disk) is said, never thrown: nothing after it stops, not
-// the refresh being armed at session start, the band, or a turn ending (#697).
+const removeSessionFiles = ($: EngineInterface, home: string, id: string) =>
+  $.process.run(['rm', '-f', `${dirOf(home)}/${id}.json`, `${dirOf(home)}/${id}.credits.json`]).catch(() => undefined)
+
 const writeFacts = async ($: EngineInterface) => {
   if (!home) return
   try {
@@ -373,7 +372,7 @@ const writeFacts = async ($: EngineInterface) => {
     await $.fs.write(tmp, JSON.stringify(facts))
     const mv = await $.process.run(['mv', '-f', tmp, `${dirOf(home)}/${id}.json`])
     if (mv.exitCode !== 0) throw new Error(mv.stderr.trim() || `mv exited ${mv.exitCode}`)
-    if (writtenId && writtenId !== id) await $.process.run(['rm', '-f', `${dirOf(home)}/${writtenId}.json`]).catch(() => undefined)
+    if (writtenId && writtenId !== id) await removeSessionFiles($, home, writtenId)
     writtenId = id
   } catch (err) {
     cannotSave($, msg(err))
@@ -1015,7 +1014,7 @@ export const register: Register = on => {
     // ends only the conversation, and the session's account is still the one a /login is landing.
     if (e.reason !== 'clear') ended = true
     if (home && SESSION_ID.test(e.sessionId)) {
-      await $.process.run(['rm', '-f', `${dirOf(home)}/${e.sessionId}.json`]).catch(() => undefined)
+      await removeSessionFiles($, home, e.sessionId)
       if (writtenId === e.sessionId) writtenId = undefined
     }
     // A /clear starts a new conversation, whose cache starts cold, and ends any turn. A Compact queued
