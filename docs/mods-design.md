@@ -936,10 +936,10 @@ plainest reading of the decisions above:
   earlier copy. There the leftover's own processes alone are
   stopped: those in the group that `lsof` shows writing its output file, and their descendants there.
   A process that only reads the file (a `tail -f`) is not the job's. The job is not judged, and Dan's
-  line says why, when those processes cannot be read, when another process in the group writes a log
-  the job recorded (#6021), or when a Claude Code process still runs in the
-  group, since the session may then still be open. It counts as stopped only once each process
-  signaled is gone and nothing in the group writes its output, whatever `kill` answered: a poll
+  line says why, when those processes cannot be read, or when a Claude Code process still runs in the
+  group, since the session may then still be open. It is not judged either, with no reason given,
+  when another process in the group writes a log the job recorded (#6021). It counts as stopped only
+  once each process signaled is gone and nothing in the group writes its output, whatever `kill` answered: a poll
   loop's `sleep` can end by itself between the read and the signal. A process the job started that
   outlived its shell and writes elsewhere cannot be shown to be the job's, so it is left running.
 - **One session judges a leftover.** A session claims a leftover by making a folder for it under
@@ -966,12 +966,14 @@ plainest reading of the decisions above:
   list names takes that status; a job the stopping agent started that its own list leaves out reads
   as no longer known; another's job left out, or a list that cannot be read, says nothing. That
   word never ends a job: only the measure of its process group (or of who writes its output
-  file or a log it recorded) does, as before. Measured on 2.1.309 (2026-10-23): Claude Code reports a job completed as soon as
-  its shell exits, while a process the shell started runs on in the job's group holding its output
-  file, and TaskStop then answers "is not running (status: completed)", or "No task found with ID"
+  file or a log it recorded) does, as before. Measured on 2.1.309 (2026-10-23): Claude Code reports
+  a job completed as soon as its shell exits, while a process the shell started runs on in the job's
+  group holding its output file, and TaskStop then answers "is not running (status: completed)", or "No task found with ID"
   for an id it no longer knows. So a job Claude Code has finished whose group still runs is named
   as finished, with the group and `kill -TERM -<group>` as the remedy instead of TaskStop (L111);
-  one whose group cannot be read is named as such, never as running and never dropped. A job an
+  one whose group cannot be read is named as such, never as running and never dropped. One with no
+  group on record whose output or log is still written is said to be written, with no signal to
+  send (#6004). A job an
   agent left that is measured as ended is said to this conversation once, with Claude Code's last
   status for it where it gave one, then never named again, since the agent that would have read
   Claude Code's own report has ended. The status bar lists it until it is measured as ended, then

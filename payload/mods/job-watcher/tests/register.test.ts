@@ -1680,7 +1680,7 @@ test("a leftover sharing its session's group whose output is written from a grou
   expect(w.logs).toEqual([`1 leftover job not judged, left running (${shortCommand(CURL)}): ${OWN_UNREAD}.`])
 })
 
-test("a process that only reads a leftover's output in the shared group is never stopped with it (#5952)",withDeps, async ($, on) => {
+test("a process that only reads a leftover's output in the shared group is never stopped with it (#5952)", withDeps, async ($, on) => {
   const w = await judgeTogether($, on, [stuckJob({ readers: [9221] })], [sharing(1, CURL)])
   expect(w.kills).toEqual([['-TERM', '9210', '9211']])
 })
@@ -1729,6 +1729,16 @@ const LEFT_UNREAD: Record<string, { job?: Partial<Job>; log: Partial<LeftLog>; o
     job: { pgid: 9100, members: LEFT_TOGETHER, writers: [] },
     log: { writers: [9220] },
     over: { pgid: 9100, inSessionGroup: true },
+  },
+  "its session's group is shared and still runs, and its log is not there": {
+    job: { pgid: 9100, members: LEFT_TOGETHER, writers: [] },
+    log: { missing: true },
+    over: { pgid: 9100, inSessionGroup: true },
+  },
+  "its session's group is shared and lsof cannot say what writes its log": {
+    job: { pgid: 9100, members: LEFT_TOGETHER, writers: [] },
+    log: { writers: [9220], accessUnread: 'error' },
+    over: { pgid: 9100, inSessionGroup: true },
     why: OWN_UNREAD,
   },
 }
@@ -1769,7 +1779,7 @@ for (const [when, { job, log, over }] of Object.entries(LEFT_ENDED)) {
   })
 }
 
-test('a leftover stopped by its own processes counts as stopped when one had already ended, and not while one still runs (#5952)',withDeps, async ($, on) => {
+test('a leftover stopped by its own processes counts as stopped when one had already ended, and not while one still runs (#5952)', withDeps, async ($, on) => {
   const w = await judgeTogether(
     $,
     on,
@@ -1796,7 +1806,21 @@ for (const [when, { job, why }] of Object.entries(AFTER_STOP)) {
   })
 }
 
-test("a job's record says its process group is its own (#5952)", withDeps, async ($, on) => {
+test('a leftover whose log another process in the shared group writes once it was stopped is recorded as still running, never as unread (#6021)', withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 60 * MIN })
+  const isStopped = () => w.kills.length > 0
+  const w: ReturnType<typeof world> = world(on, [stuckJob(), devServer()], {
+    sessions: { closed: [closedRec('old', [sharing(1, CURL, { logs: [MLOG] }), sharing(2, DEV)])] },
+    logs: { [MLOG]: { size: 40, mtime: 60, get writers() { return isStopped() ? [9230] : [] } } },
+    verdict: stopCurlOnly,
+  })
+  await start($)
+  await judged(clock)
+  expect(w.kills).toEqual([['-TERM', '9210', '9211']])
+  expect(w.debug.filter(l => l.includes('could not stop leftover job'))).toEqual(['job-watcher: could not stop leftover job curl loop: it was still running after the stop signal'])
+})
+
+test("a job's record says its process group is its own (#5952)",withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
   const w = world(on, { tail: 'running\n', size: 8, pgid: 600 }, { session: SESSION })
   await startSessionJob($, false)
@@ -2294,7 +2318,60 @@ for (const [when, { job, pgid }] of Object.entries(TRACED)) {
   })
 }
 
-test('an untraced job is seen to end once only a reader is left on its output (#6004)', withDeps, async ($, on) => {
+const IN_SESSION_GROUP: Partial<Job> = { writers: [9110], writerGroups: { 9110: 9100 } }
+test("a job piped through tail in the session's own group is never called quiet or untraced while something writes its output, and is seen to end (#6004)", withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const job: Job = { tail: '', size: 0, ...IN_SESSION_GROUP }
+  const w = world(on, job, { session: SESSION })
+  await startSessionJob($, false, 'npm test | tail -5')
+  await clock.advance(MIN + 1)
+  expect(noticesOf(await $.tool.call(STATUS))).toBe('')
+  await clock.advance(30 * MIN)
+  expect(noticesOf(await $.tool.call(STATUS))).toBe('')
+  expect((await jobsOf($)).map(j => j.state)).toEqual(['running'])
+  expect((lastRecs(w)[0] as { pgid?: unknown }).pgid).toBe(null)
+  job.gone = true
+  await clock.advance(MIN)
+  expect(await jobsOf($)).toEqual([])
+})
+
+test('an untraced job piped through tail whose writers cannot be read is still called untraced and judged by its output (#6004)', withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  world(on, { tail: '', size: 0, accessUnread: 'error' }, { session: SESSION })
+  await startSessionJob($, false, 'npm test | tail -5')
+  await clock.advance(MIN + 1)
+  expect(noticesOf(await $.tool.call(STATUS))).toContain('whether it has ended is unknown')
+  await clock.advance(10 * MIN)
+  expect(noticesOf(await $.tool.call(STATUS))).toMatch(/no new output for 1\d minutes/)
+})
+
+test('a finished job with no group of its own whose output is still written is said to be written, never unreadable, with no kill advised (#6004)', withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  const job: Job = { tail: '', size: 0, ...IN_SESSION_GROUP }
+  world(on, job, { session: SESSION })
+  await startSessionJob($, false)
+  await notify($, 'job1')
+  expect(contextOf(await $.tool.call(STATUS))).toBe(
+    'Claude Code has finished background job job1 (npm test), but something still writes its output file or a log it recorded. TaskStop has no task to stop: keep it with mcp__job-watcher__keep_job and a reason if it is still needed; it is dropped once nothing writes its output file or a log it recorded.',
+  )
+  job.accessUnread = 'error'
+  expect(contextOf(await $.tool.call(STATUS))).toContain('whether anything it started still runs could not be read: it could not be traced to a process group.')
+})
+
+for (const [left, over, said] of [
+  ['still writes its output', {}, 'It is still running, and the watcher is still watching it.'],
+  ['ended as it was asked', { goneOnStop: true }, 'It has ended since, so there is nothing left to stop.'],
+] as const) {
+  test(`a refused stop of a job with no group of its own that ${left} says so (#6004)`, withDeps, async ($, on) => {
+    const clock = mock.clock(on, { now: 0 })
+    world(on, { tail: REPEATING, size: 9000, stop: 'refused', ...IN_SESSION_GROUP, ...over }, { session: SESSION })
+    await startSessionJob($, false, LOOP)
+    await clock.advance(MIN + 1)
+    expect(noticesOf(await $.tool.call(STATUS))).toContain(said)
+  })
+}
+
+test('an untraced job is seen to end once only a reader is left on its output (#6004)',withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
   world(on, { tail: 'done\n', size: 5, writers: [], readers: [9100] }, { session: SESSION })
   await start($)
