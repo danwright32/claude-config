@@ -2483,7 +2483,7 @@ async function batchable($: EngineInterface): Promise<{ found: { owed: Owed; row
   const alone: Owed[] = []
   const elsewhere: { id: string; asking: Asking }[] = []
   const asks = mergeAsks()
-  const waiting =(await allOwed($)).owed.filter(o => o.answer === undefined && o.kind === 'released' && (o.session === session || o.main === here))
+  const waiting = (await allOwed($)).owed.filter(o => o.answer === undefined && o.kind === 'released' && (o.session === session || o.main === here))
   for (const o of waiting.sort((a, b) => a.at.localeCompare(b.at))) {
     const worded = await wordedOr($, await passDue($, o), asks)
     if (worded.due === undefined || worded.answer !== undefined) continue
