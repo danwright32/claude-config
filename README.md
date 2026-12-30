@@ -14188,8 +14188,9 @@ nothing at all), deletes no file, adds no recurring cost and touches no safety c
 a visual design, and nothing in it says it cannot be undone. An offer of an alert or automated message
 has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
 job that says it sends a message anywhere else is asked about too. The line Dan is shown names what
-both versions take away. A Slack alert has been settled since 2026-12-27 (#5884), because Dan sees its
-wording before it merges. Where Dan wants the other version, the offer sent again with `replaces` is
+both versions take away. A Slack alert has been settled since 2026-12-27 (#5884): the
+wording of a message code posts only to our own Slack is the session's to choose (2026-12-29, #5957),
+and it can be changed again at any time. Where Dan wants the other version, the offer sent again with `replaces` is
 asked of him.
 
 A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
@@ -14201,7 +14202,12 @@ Every other question has to say why it needs him: picker manners refuses one who
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
 sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop
 questions like this and get it to just choose the recommend version without my input") the kinds are a
-short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). A design is taken as given. A risk (something that cannot be undone, a customer's record,
+short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). A design is taken as given. The
+kinds a session is shown say that the wording of a message code posts only to our own Slack is not one of them
+(2026-12-29, #5957), and that is all the mod does about it: no guard refuses a picker about such wording. One was built
+and taken out, because on 185 real pickers it caught 5 of the 31 about Slack wording, and a review found 15 questions
+that were his which it would have refused. The rule is the session's to keep.
+A risk (something that cannot be undone, a customer's record,
 looser access, new spending) is asked only where the answer the session recommends is the one that takes it: metadata `does`
 names that answer by its label (Dan, 2026-12-25, of ten questions asked that morning: "could've been
 solved automatically by just following the recommend choice"). The rest are plain rules, with no model:
@@ -17829,7 +17835,9 @@ neither file, several recorded apps with none chosen in `"app"`, an app that is 
 picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
 the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
 and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
-a round is run: before a change that adds or rewords a message code posts to Slack merges.
+a round is run: when Dan asks to see a message drawn, and for a Slack message that reaches people
+outside our own Slack. The wording of a message code posts only to our
+own Slack is the session's to choose without asking him (#5957).
 
 **The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of
 a Slack round says what its message is (`"kind"`, `"urgent"` on an alert and on a reminder, and

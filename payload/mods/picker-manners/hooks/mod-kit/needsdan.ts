@@ -1,10 +1,12 @@
+const BUT_OWN_SLACK = ', other than the wording of a message code posts only to our own Slack'
+
 export const NEEDS = {
   'cannot-be-undone': 'it deletes, overwrites or changes something that cannot be put back',
-  'message-to-people': 'it decides what other people are sent or shown',
+  'message-to-people': `it decides what other people are sent or shown${BUT_OWN_SLACK}`,
   'customer-record': 'it changes the record of a real customer or lead',
   'loosens-access': 'it lets somebody or something in, past a check, or see data, that could not before',
   spending: 'it adds a new cost',
-  design: 'it settles how something looks or reads to the people who use it',
+  design: `it settles how something looks or reads to the people who use it${BUT_OWN_SLACK}`,
   'only-dan-knows': 'it asks for a fact, a goal or a preference only he has',
   plan: 'it approves the plan of a piece of work before its first change',
   'he-asked': 'he asked in this session to choose this himself, with his own words given as "quote" beside "needs"',
