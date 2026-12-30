@@ -5,6 +5,8 @@ import re
 import sys
 
 CLEAN, DELETES, UNKNOWN, EXEMPT = "clean", "deletes", "unknown", "exempt"
+WIRES, RUNS = "wires", "runs"
+SETTLE_MAX = 8
 FILE_MAX = 4 << 20
 SHOWN = 200
 DEPTH_MAX = 6
@@ -43,6 +45,23 @@ MEMBERSHIP_ALTERS = {"publication", "extension"}
 NAMES_A_ROUTINE = {"function", "procedure", "routine", "aggregate"}
 RUNS_NO_ROUTINE = {"grant", "revoke", "comment", "drop"}
 READ_BODIES = {"plpgsql", "sql"}
+EVERY_PLACE = None
+RUNS_ITS_TEXT = {"schedule": ("cron", "command", -1), "schedule_in_database": ("cron", "command", 2),
+                 "alter_job": ("cron", "command", 2), "dblink": (None, None, EVERY_PLACE),
+                 "dblink_exec": (None, None, EVERY_PLACE), "dblink_send_query": (None, None, EVERY_PLACE),
+                 "dblink_open": (None, None, EVERY_PLACE), "query_to_xml": (None, "query", 0),
+                 "query_to_xmlschema": (None, "query", 0), "query_to_xml_and_xmlschema": (None, "query", 0),
+                 "ts_stat": (None, "sqlquery", 0)}
+NAMES_A_TABLE = {"into", "table", "only", "exists", "on", "references", "copy", "view", "with", "recursive", "analyze", "vacuum"}
+PLAIN_VALUES = {"true", "false", "null", "default"}
+ESCAPED_STRINGS = ("e", "E", "u", "U")
+MADE_SKIPS = {"or", "replace", "constraint"}
+MADE_ON_A_ROUTINE = {"event": "an event trigger", "aggregate": "an aggregate", "operator": "an operator",
+                     "cast": "a cast"}
+BLOCK_WORDS = {"then", "else", "elsif", "loop", "begin", "when"}
+RUNS_NOTHING = {"create", "alter", "drop", "grant", "revoke", "comment", "set", "reset", "begin", "commit", "start",
+                "end", "abort", "rollback", "savepoint", "release", "lock", "security", "notify", "listen",
+                "unlisten", "discard", "show"}
 
 
 class Unreadable(Exception):
@@ -171,8 +190,28 @@ def _defined(frag, risky, depth):
     bodies = [frag[k][1] for k in range(1, len(frag)) if frag[k][0] in ("string", "dollar") and words[k - 1] == "as"]
     if language is not None and language not in READ_BODIES:
         risky.add(name)
-    elif any(_findings(body, risky, depth + 1) for body in bodies):
+    elif any(v != RUNS for body in bodies for v, _, _ in _findings(body, risky, depth + 1)):
         risky.add(name)
+
+
+def _runs(text, frag):
+    head = frag[0][1] if frag[0][0] == "word" else None
+    if head not in RUNS_NOTHING:
+        return True
+    if head != "create":
+        return False
+    words = [t[1] for t in frag[1:6] if t[0] == "word"]
+    if "materialized" in words:
+        return True
+    d = 0
+    for t in frag:
+        if t[0] == "op" and t[1] == "(":
+            d += 1
+        elif t[0] == "op" and t[1] == ")":
+            d = max(0, d - 1)
+        elif d == 0 and t[0] == "word" and t[1] == "as" and "table" in words:
+            return True
+    return False
 
 
 def _scan(text, frag, risky, depth, out):
@@ -189,6 +228,91 @@ def _scan(text, frag, risky, depth, out):
 
     def add(verdict, why):
         out.append((verdict, _shown(text, frag), why))
+
+    def text_runner(k):
+        if kind(k) not in ("word", "qident") or op(k + 1) != "(" or frag[k][1] not in RUNS_ITS_TEXT:
+            return None
+        name, first = frag[k][1], k
+        if op(k - 1) == "." and kind(k - 2) in ("word", "qident"):
+            schema, first = frag[k - 2][1], k - 2
+            if RUNS_ITS_TEXT[name][0] not in (None, schema):
+                return None
+            name = schema + "." + name
+        if word(first - 1) in NAMES_A_TABLE or names_a_routine(k):
+            return None
+        return name, RUNS_ITS_TEXT[frag[k][1]]
+
+    def call_args(k):
+        args, now, d = [], [], 0
+        for j in range(k + 1, n):
+            t = frag[j]
+            if t[0] == "op" and t[1] == "(":
+                d += 1
+            elif t[0] == "op" and t[1] == ")":
+                if d == 0:
+                    return args + [now]
+                d -= 1
+            elif t[0] == "op" and t[1] == "," and d == 0:
+                args.append(now)
+                now = []
+                continue
+            now.append(t)
+        return None
+
+    def handed(name, spec, k):
+        args = call_args(k + 1)
+        if args is None:
+            add(UNKNOWN, "it hands " + name + " text to run in a call that never closes, so the text cannot be read")
+            return
+        _, param, place = spec
+        for at, a in enumerate(args):
+            if (len(a) >= 3 and a[0][0] in ("word", "qident") and a[1][0] == "op" and a[2][0] == "op"
+                    and a[1][1] + a[2][1] in ("=>", ":=")):
+                if place is not EVERY_PLACE and a[0][1] != param:
+                    continue
+                a = a[3:]
+            elif place is not EVERY_PLACE and at != (place if place >= 0 else len(args) + place):
+                continue
+            while (len(a) >= 4 and a[-1][0] == "word" and a[-2][0] == "op" and a[-2][1] == ":"
+                   and a[-3][0] == "op" and a[-3][1] == ":"):
+                a = a[:-3]
+            if len(a) == 2 and a[0][0] == "op" and a[0][1] in "+-" and a[1][0] == "num":
+                continue
+            if not a or (len(a) == 1 and (a[0][0] == "num" or (a[0][0] == "word" and a[0][1] in PLAIN_VALUES))):
+                continue
+            if len(a) != 1 or a[0][0] not in ("string", "dollar"):
+                add(UNKNOWN, "it hands " + name + ", which runs the text it is given, a value built as the "
+                    "statement runs, so what that text does cannot be read")
+                continue
+            if a[0][0] == "string" and text[a[0][2]:a[0][2] + 1] in ESCAPED_STRINGS and "\\" in a[0][1]:
+                add(UNKNOWN, "it hands " + name + ", which runs the text it is given, a string with backslash "
+                    "escapes, which this reader does not work out")
+                continue
+            for v, _, why in _findings(a[0][1], risky, depth + 1):
+                if v in (DELETES, UNKNOWN):
+                    add(v, why + ", in the text it hands " + name + ", which runs the text it is given")
+                elif v == WIRES:
+                    out.append((v, _shown(text, frag), why))
+
+    def made(k):
+        what = next((word(j) for j in range(k + 1, min(n, k + 5)) if word(j) not in MADE_SKIPS), None)
+        if what == "trigger":
+            for j in range(k + 1, n - 1):
+                if word(j) == "execute" and word(j + 1) in ("function", "procedure"):
+                    name, j = None, j + 2
+                    while kind(j) in ("word", "qident"):
+                        name = frag[j][1]
+                        if op(j + 1) != ".":
+                            break
+                        j += 2
+                    if name in risky:
+                        out.append((WIRES, _shown(text, frag), name))
+                    return
+        elif what in MADE_ON_A_ROUTINE:
+            name = next((frag[j][1] for j in range(k + 1, n) if kind(j) in ("word", "qident") and frag[j][1] in risky), None)
+            if name is not None:
+                add(UNKNOWN, "it makes " + MADE_ON_A_ROUTINE[what] + " that runs " + name[:60] + ", which this change "
+                    "defines with a body that deletes data or cannot be read, and what sets it off cannot be told")
 
     def names_a_routine(k):
         if word(0) in RUNS_NO_ROUTINE:
@@ -207,10 +331,13 @@ def _scan(text, frag, risky, depth, out):
         depths.append(d)
         if t[0] == "op" and t[1] == "(":
             d += 1
-    table_at, membership = None, False
+    table_at, membership = None, None
     i = 0
     while i < n:
         x = word(i)
+        runner = text_runner(i)
+        if runner is not None:
+            handed(runner[0], runner[1], i)
         if x is None:
             if op(i) == "\\":
                 add(UNKNOWN, "it holds a backslash outside a string, as a client command does (\\i runs a file), "
@@ -239,7 +366,7 @@ def _scan(text, frag, risky, depth, out):
                     add(UNKNOWN, "it changes a column's type (ALTER COLUMN ... TYPE), which can lose data, and "
                         "whether this one does cannot be told")
             elif y in MEMBERSHIP_ALTERS:
-                membership = True
+                membership = i
             elif y == "attribute":
                 add(UNKNOWN, "it changes the type of a type's attribute, which can lose data, and whether this "
                     "one does cannot be told")
@@ -253,7 +380,7 @@ def _scan(text, frag, risky, depth, out):
                                  or (word(i - 2) == "column" and word(i - 3) == "alter"))
                 if not ((y == "constraint" and not column_action) or (column_action and y in COLUMN_KEEPS)):
                     add(DELETES, "it drops a column (ALTER TABLE ... DROP)")
-            elif not membership:
+            elif membership is None or depths[i] != depths[membership]:
                 cascade = any(t[0] == "word" and t[1] == "cascade" for t in frag[i + 1:])
                 if y == "materialized":
                     add(DELETES, "it drops a materialized view (DROP MATERIALIZED VIEW)")
@@ -286,6 +413,10 @@ def _scan(text, frag, risky, depth, out):
                 else:
                     out.extend(_findings(frag[j][1], risky, depth + 1))
                 i = j
+        elif x == "create":
+            made(i)
+        elif x in BLOCK_WORDS:
+            membership = None
         elif x == "standard_conforming_strings":
             add(UNKNOWN, "it names standard_conforming_strings, which changes how every later string is read")
         elif x in risky and op(i + 1) == "(" and not names_a_routine(i):
@@ -305,36 +436,68 @@ def _findings(text, risky, depth=0):
     for frag in _fragments(toks):
         _defined(frag, risky, depth)
         _scan(text, frag, risky, depth, out)
+        if depth == 0 and _runs(text, frag):
+            out.append((RUNS, _shown(text, frag), None))
     return out
 
 
-def judge_sql(text, risky=None):
+def _settled(texts):
+    risky = set()
+    for _ in range(SETTLE_MAX):
+        before = len(risky)
+        founds = [None if text is None else _findings(text, risky) for text in texts]
+        if len(risky) == before:
+            return founds
+    return None
+
+
+def _judged(texts, unread):
+    try:
+        founds = _settled(texts)
+    except RecursionError:
+        return [(UNKNOWN, None, "it is nested deeper than this reader follows")] * len(texts)
+    if founds is None:
+        return [(UNKNOWN, None, "the functions this change defines call each other in a chain longer than this "
+                 "reader follows")] * len(texts)
+    runs = next((s for found in founds if found is not None for v, s, _ in found if v == RUNS), None)
+    out = []
+    for k, found in enumerate(founds):
+        if found is None:
+            out.append((UNKNOWN, None, unread[k]))
+            continue
+        pick = next((f for verdict in (DELETES, UNKNOWN) for f in found if f[0] == verdict), None)
+        wired = next((f for f in found if f[0] == WIRES), None)
+        if pick is None and wired is not None and runs is not None:
+            pick = (UNKNOWN, wired[1], "it makes a trigger that runs " + wired[2][:60] + ", which this change defines "
+                    "with a body that deletes data or cannot be read, and the same change also runs a statement "
+                    "that can set the trigger off (" + runs[:SHOWN // 2] + ")")
+        out.append(pick or (CLEAN, None, None))
+    return out
+
+
+def judge_sql(text):
     if not isinstance(text, str):
         return UNKNOWN, None, "it is not text"
-    try:
-        found = _findings(text, set() if risky is None else risky)
-    except RecursionError:
-        return UNKNOWN, None, "it is nested deeper than this reader follows"
-    for verdict in (DELETES, UNKNOWN):
-        for v, statement, why in found:
-            if v == verdict:
-                return v, statement, why
-    return CLEAN, None, None
+    return _judged([text], [None])[0]
 
 
-def judge_file(path, risky=None):
+def _file_text(path):
     try:
         with open(path, "rb") as f:
             data = f.read(FILE_MAX + 1)
     except OSError as e:
-        return UNKNOWN, None, "it could not be read (" + type(e).__name__ + ")"
+        return None, "it could not be read (" + type(e).__name__ + ")"
     if len(data) > FILE_MAX:
-        return UNKNOWN, None, "it is larger than " + str(FILE_MAX) + " bytes, more than this reader reads"
+        return None, "it is larger than " + str(FILE_MAX) + " bytes, more than this reader reads"
     try:
-        text = data.decode("utf-8", "strict")
+        return data.decode("utf-8", "strict"), None
     except UnicodeDecodeError:
-        return UNKNOWN, None, "it is not UTF-8 text"
-    return judge_sql(text, risky)
+        return None, "it is not UTF-8 text"
+
+
+def judge_files(paths):
+    read = [_file_text(path) for path in paths]
+    return _judged([text for text, _ in read], [why for _, why in read])
 
 
 def _flag_on(flags, name):
@@ -382,9 +545,8 @@ def push_verdict(workdir, flags, session_id, transcript_path, agent_id, calls, s
 
 
 def _files_verdict(files):
-    risky, unknown = set(), None
-    for path in files:
-        verdict, statement, why = judge_file(path, risky)
+    unknown = None
+    for path, (verdict, statement, why) in zip(files, judge_files(files)):
         if verdict == DELETES:
             return DELETES, said(verdict, os.path.basename(path), statement, why)
         if verdict == UNKNOWN and unknown is None:
@@ -525,9 +687,7 @@ def main(argv):
         sys.stdout.write(json.dumps(answer))
         return 0
     if argv[1:2] == ["judge"]:
-        risky = set()
-        for path in argv[2:]:
-            verdict, statement, why = judge_file(path, risky)
+        for path, (verdict, statement, why) in zip(argv[2:], judge_files(argv[2:])):
             sys.stdout.write(json.dumps({"file": path, "verdict": verdict, "statement": statement, "why": why}) + "\n")
         return 0
     sys.stderr.write("usage: sql-deletes-data.py night < payload.json | judge <file>...\n")

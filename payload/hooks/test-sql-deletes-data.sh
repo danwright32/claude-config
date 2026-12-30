@@ -144,6 +144,121 @@ print("a statement that is not text cannot be told\t" + ("ok" if got[0] == sd.UN
 PY
 )
 
+cat > "$WORK/more-cases.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sd", sys.argv[1])
+sd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sd)
+F_DEL = "create function f() returns void language plpgsql as $$ begin delete from t; end $$; "
+W_DEL = "create function w() returns trigger language plpgsql as $$ begin delete from audit; return new; end $$; "
+DELETES = [
+    ("a delete handed to cron.schedule in quotes", "select cron.schedule('nightly', '0 3 * * *', 'DELETE FROM t')"),
+    ("a truncate handed to cron.schedule in dollar quotes", "select cron.schedule('nightly', '0 3 * * *', $job$ truncate t $job$)"),
+    ("a delete handed to cron.schedule by a named argument",
+     "select cron.schedule(job_name => 'n', schedule => '* * * * *', command => 'delete from t')"),
+    ("a delete handed to a quoted cron.schedule", 'select "cron"."schedule"(\'n\', \'* * * * *\', \'delete from t\')'),
+    ("a delete handed to cron.schedule_in_database", "select cron.schedule_in_database('n', '* * * * *', 'delete from t', 'postgres')"),
+    ("a delete handed to cron.alter_job", "select cron.alter_job(7, command := 'delete from t')"),
+    ("a delete handed to cron.alter_job in its third place", "select cron.alter_job(7, null, 'delete from t')"),
+    ("a delete handed to cron.alter_job for a job looked up by name",
+     "select cron.alter_job(job_id := (select jobid from cron.job where jobname = 'n'), command := $$delete from t$$)"),
+    ("a drop handed to dblink_exec", "select dblink_exec('dbname=x', 'DROP TABLE t')"),
+    ("a delete handed to dblink", "select * from dblink('dbname=x', 'delete from t returning 1') as r(a int)"),
+    ("a delete handed to query_to_xml", "select query_to_xml('DELETE FROM t RETURNING 1', true, true, '')"),
+    ("a delete handed to query_to_xml_and_xmlschema",
+     "select pg_catalog.query_to_xml_and_xmlschema('delete from t returning 1', true, true, '')"),
+    ("a delete handed to cron.schedule in a DO block", "do $$ begin perform cron.schedule('n', '* * * * *', 'delete from t'); end $$"),
+    ("a delete handed to cron.schedule with a cast", "select cron.schedule('n', '* * * * *', 'delete from t'::text)"),
+    ("a drop behind a column named alter with the alias extension",
+     "do $$ begin if (select alter extension from t limit 1) is null then drop table x; end if; end $$"),
+    ("a drop after a column named alter with the alias publication",
+     "do $$ begin if alter publication then drop table x; end if; end $$"),
+]
+UNKNOWN = [
+    ("text built for cron.schedule", "select cron.schedule('n', '* * * * *', 'delete from ' || tbl)"),
+    ("text made by format for cron.schedule", "select cron.schedule('n', '* * * * *', format('delete from %I', t))"),
+    ("a variable handed to dblink_exec", "select dblink_exec(conn, q)"),
+    ("an escape string handed to cron.schedule", "select cron.schedule('n', '* * * * *', E'del\\x65te from t')"),
+    ("two strings side by side handed to query_to_xml", "select query_to_xml('delete from'\n ' t returning 1', true, true, '')"),
+    ("a cron.schedule call that never closes", "select cron.schedule('n', '* * * * *', 'select 1'"),
+    ("text handed to cron.schedule that calls a function this change defines with a delete",
+     F_DEL + "select cron.schedule('n', '* * * * *', 'select f()')"),
+    ("a function defined after the function that calls it",
+     "create function g() returns void language plpgsql as $$ begin perform f(); end $$; " + F_DEL + "select g()"),
+    ("a function called before the text defines it", "select f(); " + F_DEL),
+    ("a chain of three functions defined in reverse",
+     "create function a() returns void language sql as $$ select b() $$; "
+     "create function b() returns void language sql as $$ select c() $$; "
+     "create function c() returns void language sql as $$ truncate t $$; select a()"),
+    ("a chain of functions longer than this reader settles",
+     "; ".join("create function f%d() returns void language sql as $$ select f%d() $$" % (k, k + 1) for k in range(40))
+     + "; create function f40() returns void language sql as $$ truncate t $$; select f0()"),
+    ("a trigger made on a deleting function, then a row inserted",
+     W_DEL + "create trigger tr after insert on a for each row execute function w(); insert into a values (1)"),
+    ("a trigger made with execute procedure on a deleting function, then a function called",
+     W_DEL + "create trigger tr after insert on a for each row execute procedure public.w(); select touch()"),
+    ("a row inserted before a constraint trigger is made on a deleting function",
+     "insert into a values (1); " + W_DEL + "create constraint trigger tr after insert on a for each row execute function w()"),
+    ("a trigger made on a deleting function in a DO block that also updates",
+     W_DEL + "do $$ begin create trigger tr after update on a for each row execute function w(); update a set id = 2; end $$"),
+    ("an event trigger made on a deleting function",
+     "create function w() returns event_trigger language plpgsql as $$ begin delete from audit; end $$; "
+     "create event trigger et on ddl_command_end execute function w()"),
+    ("an aggregate made on a deleting function",
+     "create function f(int, int) returns int language plpgsql as $$ begin delete from t; return 1; end $$; "
+     "create aggregate agg(int) (sfunc = f, stype = int)"),
+    ("an operator made on a deleting function",
+     "create function f(int, int) returns bool language plpgsql as $$ begin delete from t; return true; end $$; "
+     "create operator === (function = f, leftarg = int, rightarg = int)"),
+    ("a cast made on a deleting function",
+     "create function f(int) returns text language plpgsql as $$ begin delete from t; return ''; end $$; "
+     "create cast (int as text) with function f(int)"),
+]
+CLEAN = [
+    ("a read handed to cron.schedule", "select cron.schedule('nightly', '0 3 * * *', 'select 1')"),
+    ("a web call handed to cron.schedule every five minutes",
+     "select cron.schedule('n', '*/5 * * * *', $$ select net.http_post('https://example.com') $$)"),
+    ("a job taken off the schedule", "select cron.unschedule('nightly')"),
+    ("a cron job named for a drop", "select cron.schedule('drop-old-partitions', '10 8 * * *', 'select 1')"),
+    ("a cron job named like a delete", "select cron.schedule_in_database('delete from logs', '10 8 * * *', 'select 1', 'postgres')"),
+    ("a read handed to cron.alter_job for a job looked up by name",
+     "select cron.alter_job(job_id := (select jobid from cron.job where jobname = 'n'), command := $$select 1$$)"),
+    ("a cron job whose schedule alone changes", "select cron.alter_job(7, schedule => '0 4 * * *')"),
+    ("a delete in a string handed to format", "select format('delete from t')"),
+    ("a delete in a string stored as a value", "insert into notes (body) values ('delete from t')"),
+    ("a table named schedule",
+     "create table schedule (id int, command text); insert into schedule (id) values (1); create index on schedule (id)"),
+    ("a function named schedule in another schema", "select app.schedule(x)"),
+    ("a read handed to dblink", "select * from dblink('dbname=x', 'select 1') as r(a int)"),
+    ("execute granted on cron.schedule", "grant execute on function cron.schedule(text, text, text) to r"),
+    ("two functions that delete nothing, defined in reverse and called",
+     "create function g() returns void language plpgsql as $$ begin perform f(); end $$; "
+     "create function f() returns void language plpgsql as $$ begin insert into t values (1); end $$; select g()"),
+    ("a trigger made on a deleting function with nothing else run",
+     W_DEL + "create trigger tr after insert on a for each row execute function w(); alter table a add column c int"),
+    ("a trigger made on a function that deletes nothing, then a row inserted",
+     "create function w() returns trigger language plpgsql as $$ begin new.at := now(); return new; end $$; "
+     "create trigger tr before insert on a for each row execute function w(); insert into a values (1)"),
+    ("an aggregate made on a function that deletes nothing",
+     "create function f(int, int) returns int language sql as $$ select $1 + $2 $$; create aggregate agg(int) (sfunc = f, stype = int)"),
+    ("a table taken out of an extension", "alter extension e drop table t"),
+    ("a table taken out of a publication in a DO block", "do $$ begin alter publication p drop table t; end $$"),
+]
+for want, cases in ((sd.DELETES, DELETES), (sd.UNKNOWN, UNKNOWN), (sd.CLEAN, CLEAN)):
+    for label, sql in cases:
+        got, statement, why = sd.judge_sql(sql)
+        named = want == sd.CLEAN or (isinstance(why, str) and why)
+        print(label + " reads as " + want + "\t" + ("ok" if got == want and named else "got " + got + ": " + str(why)[:120]))
+got = sd.judge_sql("select cron.schedule('nightly', '0 3 * * *', 'delete from t')")
+print("a statement handed to a function is told as handed to it\t"
+      + ("ok" if got[0] == sd.DELETES and "cron.schedule" in str(got[2]) and "DELETE FROM" in str(got[2]) else "told " + repr(got[2])))
+PY
+more_cases=0
+while IFS=$'\t' read -r label result; do
+  [ -n "$label" ] && { check "$label" "$result"; more_cases=$((more_cases + 1)); }
+done < <(python3 -I -B "$WORK/more-cases.py" "$LIB")
+[ "$more_cases" -eq 55 ] && check "all 55 cases of text handed to a function, functions out of order and triggers were run" ok || check "all 50 cases of text handed to a function, functions out of order and triggers were run" "ran $more_cases"
+
 FILES="$WORK/files"
 mkdir -p "$FILES"
 printf 'create table a (id int);\n' > "$FILES/clean.sql"
@@ -156,6 +271,20 @@ got="$(judged "$FILES/clean.sql" "$FILES/drops.sql" "$FILES/notutf8.sql" "$FILES
 [ "$got" = "clean deletes unknown unknown" ] && check "files are judged one by one: clean, deleting, not text and missing" ok || check "files are judged one by one: clean, deleting, not text and missing" "got: $got"
 got="$(judged "$FILES/defines.sql" "$FILES/calls.sql")"
 [ "$got" = "clean unknown" ] && check "a later file calling a function an earlier file defines with a delete cannot be told" ok || check "a later file calling a function an earlier file defines with a delete cannot be told" "got: $got"
+got="$(judged "$FILES/calls.sql" "$FILES/defines.sql")"
+[ "$got" = "unknown clean" ] && check "an earlier file calling a function a later file defines with a delete cannot be told" ok || check "an earlier file calling a function a later file defines with a delete cannot be told" "got: $got"
+printf 'create function g() returns void language plpgsql as $$ begin perform f(); end $$;\n' > "$FILES/outer.sql"
+printf 'select g();\n' > "$FILES/callsouter.sql"
+got="$(judged "$FILES/outer.sql" "$FILES/callsouter.sql" "$FILES/defines.sql")"
+[ "$got" = "clean unknown clean" ] && check "a call of a function whose body calls one a later file defines with a delete cannot be told" ok || check "a call of a function whose body calls one a later file defines with a delete cannot be told" "got: $got"
+got="$(judged "$FILES/outer.sql" "$FILES/callsouter.sql")"
+[ "$got" = "clean clean" ] && check "the same call with no deleting function among the files is clean (the control)" ok || check "the same call with no deleting function among the files is clean (the control)" "got: $got"
+printf 'create function w() returns trigger language plpgsql as $$ begin delete from audit; return new; end $$;\ncreate trigger tr after insert on a for each row execute function w();\n' > "$FILES/wires.sql"
+printf 'insert into a values (1);\n' > "$FILES/inserts.sql"
+got="$(judged "$FILES/wires.sql" "$FILES/clean.sql")"
+[ "$got" = "clean clean" ] && check "a trigger on a deleting function with no data changed among the files is clean" ok || check "a trigger on a deleting function with no data changed among the files is clean" "got: $got"
+got="$(judged "$FILES/inserts.sql" "$FILES/wires.sql")"
+[ "$got" = "clean unknown" ] && check "a trigger on a deleting function and a row inserted by another file cannot be told" ok || check "a trigger on a deleting function and a row inserted by another file cannot be told" "got: $got"
 python3 -I -B "$LIB" >/dev/null 2>&1
 [ $? -eq 2 ] && check "the reader run with no mode exits 2" ok || check "the reader run with no mode exits 2" "it did not"
 
