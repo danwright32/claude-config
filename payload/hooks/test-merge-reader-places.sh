@@ -14,6 +14,11 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
+. "$HOOK_DIR/lib/test_bad_byte_locale.sh" || {
+  echo "FAIL: $(basename "$0"): lib/test_bad_byte_locale.sh is missing, so there is no UTF-8 locale to ask in. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 mpr_make_feat
 mpr_gates
 
@@ -21,14 +26,12 @@ MERGE="gh pr me""rge"
 PUSH="git pu""sh"
 
 had_all="${LC_ALL+set}"; was_all="${LC_ALL-}"
+UTF8_LOCALE="$(bad_byte_locale)" || :
 in_locale() {
-  local letter=$'\xc3\xa9' name
+  local letter=$'\xc3\xa9'
   if [ "$1" = C ]; then LC_ALL=C; export LC_ALL; [ "${#letter}" = 2 ]; return; fi
-  for name in en_US.UTF-8 C.UTF-8; do
-    LC_ALL="$name"; export LC_ALL
-    [ "${#letter}" != 1 ] || return 0
-  done
-  return 1
+  LC_ALL="$UTF8_LOCALE"; export LC_ALL
+  [ "${#letter}" = 1 ]
 }
 locale_back() {
   if [ -n "$had_all" ]; then LC_ALL="$was_all"; export LC_ALL; else unset LC_ALL; fi
@@ -295,7 +298,7 @@ done <<'ROWS'
 1|ls; echo a
 1|npm run merge-ready -- 7
 1|cat scripts/merge-when-green.sh
-1|python tools/wait_for_checks.py 7
+1|python3 tools/wait_for_checks.py 7
 0|ls; npm run merge -- 7
 0|A=1 ./scripts/merge-when-green.sh 7
 0|bash scripts/merge-when-green.sh 7
