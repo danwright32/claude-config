@@ -56,10 +56,14 @@ export const leftToOthersSaid = (rows: readonly LeftRow[], seatsRead = true): Le
   }
 }
 
-export const rowsUnreadSaid = (repo: string, nights: readonly { why: string; report: string }[]): string => {
-  const one = nights.length === 1
-  return `Rows of ${nights.length} earlier night${one ? "'s report" : "s' reports"} could not be read (${[...new Set(nights.map(n => n.why))].join('; ')}), so any about ${repo} are not listed here: tell Dan in one line that ${one ? 'that report' : 'those reports'} may hold some (${nights.map(n => n.report).join(', ')}).`
-}
+export const unreadRowsKey = (repo: string): string => `_unread_${repo}`
+export type UnreadNight = { why: string; report: string }
+const rowsUnread = (nights: readonly UnreadNight[]): string =>
+  `Rows of ${nights.length} earlier night${nights.length === 1 ? "'s report" : "s' reports"} could not be read (${[...new Set(nights.map(n => n.why))].join('; ')})`
+export const rowsUnreadSaid = (repo: string, nights: readonly UnreadNight[]): string =>
+  `${rowsUnread(nights)}, so any about ${repo} are not listed here: tell Dan in one line that ${nights.length === 1 ? 'that report' : 'those reports'} may hold some (${nights.map(n => n.report).join(', ')}).`
+export const rowsUnreadTold = (repo: string, nights: readonly UnreadNight[]): string =>
+  `${rowsUnread(nights)}, so any about ${repo} were not put to you: they are still in ${nights.map(n => n.report).join(', ')}.`
 
 export type NightRow = { by: string | null; repo: string | null; cwd: string | null; text: string; skipped?: unknown }
 export type RowIo = {

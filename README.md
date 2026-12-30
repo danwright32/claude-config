@@ -23761,7 +23761,7 @@ how many rows went to other sessions, with those rows listed to it as not to be 
 other sessions wait to put their mornings to you until the night's report is finished, so a row
 only the end of the night shows is never missed. A report that
 cannot be finished stops the wait as soon as the session that ended sleep finds that out. If
-nothing says so for 15 minutes, one waiting session hands over what that session would have, and
+nothing says so for a quarter of an hour, one waiting session hands over what that session would have, and
 tells you the report is unfinished. Each repository's proposals are claimed for the night
 (`~/.claude/state/sleep/offered/`), so no two sessions take them up.
 A repository with no session open when sleep ends keeps its proposals, and a session that closed

@@ -1,4 +1,5 @@
 import type { EngineInterface } from 'claude-code'
+import { sameQuestion } from './answered.ts'
 import { sameCall } from './mod-kit/morningpicker.ts'
 import { NEEDS } from './mod-kit/needsdan.ts'
 import { askFault } from './mod-kit/shown.ts'
@@ -174,12 +175,22 @@ export async function questionsOf($: EngineInterface, rows: readonly TickRow[]):
   return new Map(rows.filter(r => r.of === undefined || isNumberedHere(r)).flatMap(r => (numbered.has(r.n) ? [[r.n, numbered.get(r.n) as Numbered] as const] : [])))
 }
 export async function numberedIn($: EngineInterface, questions: unknown): Promise<Map<string, Numbered>> {
-  const asked = askedNumbers(questions)
+  const asked = numberedWords(questions)
   if (!asked.length) return new Map()
   await readRows($)
-  return new Map(asked.flatMap(n => (numbered.has(n) ? [[n, numbered.get(n) as Numbered] as const] : [])))
+  return new Map(
+    asked.flatMap(({ n, words }) => {
+      const had = numbered.get(n)
+      return had !== undefined && sameQuestion(words, had.q.text) ? [[n, had] as const] : []
+    }),
+  )
 }
-const askedNumbers = (questions: unknown): string[] => (Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined)
+const numberedWords = (questions: unknown): { n: string; words: string }[] =>
+  (Array.isArray(questions) ? questions : []).flatMap(q => {
+    const m = /^\s*(3\.\d+)\b([\s\S]*)$/.exec(String((q as { question?: unknown } | null)?.question ?? ''))
+    return m ? [{ n: m[1] as string, words: (m[2] as string).trim() }] : []
+  })
+const askedNumbers = (questions: unknown): string[] => numberedWords(questions).map(q => q.n)
 const heldSaid = (lead: string, last: boolean): string => {
   const one = tickedBefore.length === 1
   return `${lead}He ticked ${tickedBefore.join('; ')} in the pickers he answered before. Do ${one ? 'it' : 'each'} now, checking first that it is still needed${last ? '.' : `: ${one ? 'it does' : 'they do'} not wait on the rows still owed to him.`}`
@@ -248,8 +259,12 @@ export async function addMorningQuestions($: EngineInterface, questions: readonl
   const added = [...questions.map((q, k) => [questionRow(q, k), q.options ?? []] as [string, readonly string[] | undefined]), ...reportRows(report)]
   await changeRows($, () => {
     const put = new Set(morningRows?.put)
-    for (const [n] of added) put.delete(n)
-    morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts: new Set(morningRows?.facts) }
+    const facts = new Set(morningRows?.facts)
+    for (const [n] of added) {
+      put.delete(n)
+      if (!n.startsWith('3.')) facts.delete(n)
+    }
+    morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts }
   })
 }
 

@@ -2826,8 +2826,11 @@ filing itself and says which it left (#5715).
 - Rows nobody claimed, because the session
   they were left to closed first, are taken by the next session started in that repository; a row about
   no repository only once the night is a day old, so a session at its first minute never takes it from
-  the one that ended sleep. An earlier night's `needs.json` that cannot be read is said with whatever
-  else that session is offered. With the open sessions unread, each session asks what it noted.
+  the one that ended sleep. A session whose own morning is still owed looks at no earlier night until
+  that morning has gone in, so it never offers that night's rows as an earlier night's. An earlier
+  night's `needs.json` that cannot be read is said once for the repository (`_unread_<repository>`
+  beside the claims): with whatever else that session is offered, or on screen where that is nothing.
+  With the open sessions unread, each session asks what it noted.
 - A question Dan answered is not asked again (#5399). On 2026-12-18 he answered two questions in one
   session's morning picker, and an hour later another session was handed the same two. One reader,
   `answersReader` in `hooks/answered.ts`, says whether he has answered: the before bed round uses it,
@@ -2835,7 +2838,9 @@ filing itself and says which it left (#5715).
   of 3.n questions is about to open. It reads every saved answer (`state/sleep/answered/`), then the
   decision comments and the ticked Open questions of the issues the question names, each issue read
   once however many questions name it.
-  - It matches by the issue and the words, never by a number a session gave. `questionKey` leaves out
+  - It matches by the issue and the words, never by a number a session gave: a picker the morning tool
+    did not build is held to a 3.n question only where the words after the number are that question's,
+    so an unrelated picker that opens "3.1" is asked. `questionKey` leaves out
     the issue in front, the choices after, case, spacing, markup, quote marks and closing punctuation;
     one other word is another question. Measured on 349 different night questions and 214 saved
     answers: no two questions differed only by what is left out, so nothing looser was needed, and a

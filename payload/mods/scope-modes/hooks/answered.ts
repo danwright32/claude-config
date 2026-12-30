@@ -158,31 +158,37 @@ export type AnswerIo = {
 }
 
 const ISSUE_FIELDS = 'state,labels,body,url,comments,author'
+export const STATE_FIELDS = 'state,labels'
 const why = (err: unknown) => (err instanceof Error ? err.message : String(err))
 const several = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 export type AnswersReader = {
   issue: (item: Named) => Promise<IssueFacts | { unread: string }>
+  state: (item: Named) => Promise<Pick<IssueFacts, 'state' | 'closed' | 'labels'> | { unread: string }>
   saved: (q: Asked) => Promise<Verdict>
   answered: (q: Asked) => Promise<Verdict>
   lookAgain: () => void
 }
 
 export const answersReader = (io: AnswerIo): AnswersReader => {
-  const issues = new Map<string, Promise<IssueFacts | { unread: string }>>()
+  type Facts = Promise<IssueFacts | { unread: string }>
+  const issues = new Map<string, Facts>()
+  const states = new Map<string, Facts>()
   let accounts: Promise<Accounts> | undefined
   const accountsOnce = () => (accounts ??= io.accounts().catch((err: unknown) => ({ unread: why(err) })))
-  const issue = (item: Named) => {
-    const key = `${repoKey(item.repo)}#${item.number}`
-    const had = issues.get(key)
+  const itemKey = (item: Named) => `${repoKey(item.repo)}#${item.number}`
+  const readOnce = (into: Map<string, Facts>, item: Named, fields: string): Facts => {
+    const had = into.get(itemKey(item))
     if (had) return had
     const read = io
-      .view(item, ISSUE_FIELDS)
+      .view(item, fields)
       .then(r => ('unread' in r ? r : issueFacts(item.repo, r.stdout, accountsOnce)))
       .catch((err: unknown) => ({ unread: why(err) }))
-    issues.set(key, read)
+    into.set(itemKey(item), read)
     return read
   }
+  const issue = (item: Named) => readOnce(issues, item, ISSUE_FIELDS)
+  const state = (item: Named) => issues.get(itemKey(item)) ?? readOnce(states, item, STATE_FIELDS)
   type Read = SavedAnswer | SessionAnswer | { unread: string }
   type Kept = { records: Map<string, Read>; unlisted?: string }
   let kept: Promise<Kept> | undefined
@@ -256,7 +262,7 @@ export const answersReader = (io: AnswerIo): AnswersReader => {
     }
     return { open: true, unchecked, unread }
   }
-  return { issue, saved, answered, lookAgain: () => void (kept = undefined) }
+  return { issue, state, saved, answered, lookAgain: () => void (kept = undefined) }
 }
 
 export const unreadSaid = (u: { on: string; why: string }): string => `whether ${u.on} holds Dan's answer already could not be checked with GitHub: ${u.why}`

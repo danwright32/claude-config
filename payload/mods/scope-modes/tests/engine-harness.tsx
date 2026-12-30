@@ -586,8 +586,8 @@ export const world = (on: On, o: Opts = {}) => {
     asked: [] as string[],
     /** Each question as the dialog showed it, with any line under it saying what it recommends (#4734). */
     askedFull: [] as string[],
-    /** The timeout each read of an issue's state was given, in order (#2585: /sleep reads while Dan waits). */
     issueViewTimeouts: [] as (number | undefined)[],
+    issueReadTimeouts: [] as (number | undefined)[],
     /** The choices each question offered, in the order asked (#836). */
     askedOptions: [] as string[][],
     /** Every comment posted on an issue (#836). */
@@ -1087,7 +1087,7 @@ export const world = (on: On, o: Opts = {}) => {
         return other ? ok(JSON.stringify(other)) : fail(1, 'no pull requests found')
       }
       if (a[0] === 'issue' && a[1] === 'view' && (gh as { garbled?: boolean }).garbled) return ok('<html>rate limited</html>')
-      if (a[0] === 'issue' && a[1] === 'view' && / state,labels\b/.test(argv.join(' '))) w.issueViewTimeouts.push(e.init?.timeoutMs)
+      if (a[0] === 'issue' && a[1] === 'view' && / state,labels\b/.test(argv.join(' '))) (/ state,labels,/.test(argv.join(' ')) ? w.issueReadTimeouts : w.issueViewTimeouts).push(e.init?.timeoutMs)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFails) return fail(1, o.issueViewFails)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFailsOn?.[Number(a[2])]) return fail(1, o.issueViewFailsOn[Number(a[2])] as string)
       if (a[0] === 'issue' && a[1] === 'view') return ok(JSON.stringify({ state: gh.issues[Number(a[2])] ?? 'OPEN', labels: (o.issueLabels?.[Number(a[2])] ?? []).map(name => ({ name })), body: o.issueBodies?.[Number(a[2])] ?? 'The issue.\n\n## Open questions\n\nNone', comments: (o.issueComments?.[Number(a[2])] ?? []).map(c => (typeof c === 'string' ? { body: c } : c)), author: { login: o.issueAuthors?.[Number(a[2])] ?? 'o' }, url: `https://github.com/o/r/${o.pullNumbers?.includes(Number(a[2])) ? 'pull' : 'issues'}/${a[2]}` }))

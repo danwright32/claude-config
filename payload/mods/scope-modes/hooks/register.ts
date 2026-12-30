@@ -8,8 +8,8 @@ import { commitFolders, commitsRead, mayBeOwnWork, mergedAtOf, mergesRun, newest
 import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeployStore } from './deploynight.ts'
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { COPIED, answeredSaid, answersReader, questionKey, sessionSaid, unreadSaid, type AnswersReader, type Asked as AnswerAsk, type DansAnswer } from './answered.ts'
-import { HANDED_UNFINISHED, REPORT_WAIT_MINUTES, SPLIT_BY_REPOSITORY, leftToOthersSaid, mainFolderOf, rowTaker, rowsUnreadSaid, type RowIo, type Seat as NightSeat } from './nightrows.ts'
+import { COPIED, STATE_FIELDS, answeredSaid, answersReader, questionKey, sessionSaid, unreadSaid, type AnswersReader, type Asked as AnswerAsk, type DansAnswer } from './answered.ts'
+import { HANDED_UNFINISHED, REPORT_WAIT_MINUTES, SPLIT_BY_REPOSITORY, leftToOthersSaid, mainFolderOf, rowTaker, rowsUnreadSaid, rowsUnreadTold, unreadRowsKey, type RowIo, type Seat as NightSeat, type UnreadNight } from './nightrows.ts'
 import { unreadMorningPicker } from './unread.ts'
 import type {
   ScopeModes,
@@ -1039,7 +1039,7 @@ const answersRead = ($: EngineInterface, dir: string): AnswersReader =>
     has: name => $.fs.exists(`${dir}/answered/${name}`),
     read: name => $.fs.read(`${dir}/answered/${name}`),
     view: async (item, fields) => {
-      const got = await ghAnyAccount($, ['issue', 'view', String(item.number), '--repo', item.repo, '--json', fields], undefined, undefined, STATE_MS)
+      const got = await ghAnyAccount($, ['issue', 'view', String(item.number), '--repo', item.repo, '--json', fields], undefined, undefined, fields === STATE_FIELDS ? STATE_MS : RUN_MS)
       return 'stdout' in got ? got : { unread: ghSaid(got.failures.find(f => !notFoundOnGitHub(f)) ?? (got.failures[0] as GhRun)) }
     },
     accounts: async () => {
@@ -1228,7 +1228,7 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   const unchecked = new Map<string, string>()
   for (const k of new Set([...open, ...guards].map(keyOf))) {
     const q = [...open, ...guards].find(x => keyOf(x) === k) as IssueQuestion
-    const facts = await reader.issue({ repo: q.repo, number: q.issue })
+    const facts = await reader.state({ repo: q.repo, number: q.issue })
     if ('unread' in facts) {
       rank.set(k, 5)
       unchecked.set(k, facts.unread)
@@ -2890,6 +2890,7 @@ const REST_MS = 24 * 60 * MIN
 let backlogChecked = false
 const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   if (backlogChecked || reading.state === 'asleep' || reading.state === 'awake-here' || reading.state === 'unreadable') return
+  if (morningInFlight || askingMorning || (await nightNow($))) return
   backlogChecked = true
   const mine = (await repoOf($)).slug
   if (!mine) return
@@ -2915,7 +2916,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   const settled: string[] = []
   const quiet: NightQuestion[] = []
   const quietMine: NightQuestion[] = []
-  const needsUnread: { why: string; report: string }[] = []
+  const needsUnread: UnreadNight[] = []
   for (const name of nights) {
     const generation = name.slice(0, -'.jsonl'.length)
     const at = startOf(name)
@@ -2945,7 +2946,8 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
       for (const q of asks) if (await rows.takes('asks', q)) questions.push(q)
       const needs = !wasSplit || holdsRows ? null : await needsOfNight($, generation)
       if (needs !== null && 'unread' in needs) {
-        needsUnread.push({ why: needs.unread, report: nightReportOf(p.home, generation) })
+        const said = await claimNight($, generation, unreadRowsKey(mine))
+        if (said !== 'taken' && said !== 'own') needsUnread.push({ why: needs.unread, report: nightReportOf(p.home, generation) })
         $.ui.log(`scope-modes: the rows of an earlier night's report could not be read (${needs.unread}), so any about ${mine} wait in it`, { to: 'debug' })
       } else if (needs !== null)
         for (const r of [...needs.look, ...needs.parked]) {
@@ -2971,6 +2973,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   if (stillAsked.length || rowsHere) await addMorningQuestions($, stillAsked, { look, parked })
   if (!issues.length && !stillAsked.length && !rowsHere && !sorted.filed.length && !sorted.notFiled.length) {
     for (const s of settled) $.ui.log(`From an earlier night, ${s}.`)
+    if (needsUnread.length) $.ui.log(rowsUnreadTold(mine, needsUnread))
     return
   }
   const lead =
@@ -3001,6 +3004,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
     }))
   } catch (err) {
     $.ui.log(`scope-modes: ${mine}'s proposals from an earlier night were claimed but could not be offered (${msg(err)}); they are in that night's report`, { to: 'debug' })
+    if (needsUnread.length) $.ui.log(rowsUnreadTold(mine, needsUnread))
   }
 }
 

@@ -205,8 +205,8 @@ describe("morningPrompt's judge: the session that ends the night reads the whole
   })
   test('the rows another session asks are listed as data, and left out of what it may put to Dan from the report (#4931)', () => {
     const left = morningPrompt({ worker: true, issues: [], lessons: [], judge: { path: NIGHT }, needsUnfinished: true, leftToOthers: { said: 'One row is asked elsewhere, numbered 13.n.', rows: ['o/two: The run went red'] } })
-    expect(left).toContain('Put to Dan anything else in it that needs him, except the rows numbered 13.n, which another session asks, such as')
-    expect(left).toContain('go through any row not listed here, except the rows numbered 13.n, which another session asks.')
+    expect(left).toContain('Put to Dan anything else in it that needs him, except the rows another session asks, whether numbered 13.n or only counted, such as')
+    expect(left).toContain('go through any row not listed here, except the rows another session asks, whether numbered 13.n or only counted.')
     const [before, block] = left.split(DATA_OPEN)
     expect(block).toContain('\n13.1 o/two: The run went red\n')
     expect(before).toContain('One row is asked elsewhere, numbered 13.n.')
@@ -251,7 +251,7 @@ describe("morningPrompt's judge: the session that ends the night reads the whole
   })
   test("a wake that left the report unread is put to Dan with his next message, naming the report's path", () => {
     expect(reportUnreadNote(NIGHT)).toBe(
-      `The night's report was not read at wake, so what in it needs Dan has not been put to him. Before anything else, tell him that in one line, then read the whole night's report at ${NIGHT} with the Read tool and put to him, as AskUserQuestion pickers, only what in it needs him, was not already put to him this morning and was not numbered 13.n that morning as asked by another session. ${notesAreData("The night's report's lines")}`,
+      `The night's report was not read at wake, so what in it needs Dan has not been put to him. Before anything else, tell him that in one line, then read the whole night's report at ${NIGHT} with the Read tool and put to him, as AskUserQuestion pickers, only what in it needs him, was not already put to him this morning and is not a row that morning left to another session, whether numbered 13.n or only counted. ${notesAreData("The night's report's lines")}`,
     )
   })
 })

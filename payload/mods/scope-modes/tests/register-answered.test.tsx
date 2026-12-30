@@ -4,16 +4,20 @@ import type { On } from 'claude-code'
 import { decisionComment } from '../hooks/bedtime.ts'
 import { answerKey } from '../hooks/bedtime.ts'
 import { asleepRecord, closingChecks, command, CURRENT, MIN, type Opts, type Session, SLEEP, start, T0, type $T, withDeps, wokeElsewhere, world } from './engine-harness.tsx'
-import { answeredAt, asked3018, EARLIER, IN_LEDGER, LISTS_PATH, listsFile, morningOf, NIGHT_REPORT, offeredLedger } from './register-shared.ts'
+import { answeredAt, asked3018, EARLIER, IN_LEDGER, LISTS_PATH, listsFile, morningOf, offeredLedger } from './register-shared.ts'
 
-const NOTES = `${SLEEP}/notes/g0.jsonl`
-const NEEDS = `${SLEEP}/notes/g0.needs.json`
+const GENERATION = `${T0 - 5 * MIN}-s9`
+const NOTES = `${SLEEP}/notes/${GENERATION}.jsonl`
+const NEEDS = `${SLEEP}/notes/${GENERATION}.needs.json`
+const NIGHT_REPORT = `${SLEEP}/notes/${GENERATION}.report.md`
+const OFFERED = `${SLEEP}/offered/${GENERATION}/`
 const TOOL = 'mcp__scope-modes__morning_picker'
-const noted = (n: Record<string, unknown>) => JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, kind: 'question', by: 's1', ...n })
+const noted = (n: Record<string, unknown>) => JSON.stringify({ v: 1, generation: GENERATION, at: T0 - MIN, kind: 'question', by: 's1', ...n })
 const LIMIT = 'Keep the limit at 5?'
 const COLOR = 'Keep the color blue?'
 const about = (text: string, n: Record<string, unknown> = {}) => noted({ repo: 'o/r', issue: 7, text, options: ['Keep it', 'Drop it'], ...n })
-const night = (notes: readonly string[], files: Record<string, string> = {}) => ({ [CURRENT]: asleepRecord({ workers: ['s1'] }), [NOTES]: `${notes.join('\n')}\n`, ...files })
+const night = (notes: readonly string[], files: Record<string, string> = {}) => ({ [CURRENT]: asleepRecord({ generation: GENERATION, workers: ['s1'] }), [NOTES]: `${notes.join('\n')}\n`, ...files })
+const earlierNight = (w: { prompts: string[] }) => w.prompts.filter(p => p.includes('from an earlier night'))
 const saved = (r: Record<string, unknown> = {}) => JSON.stringify({ repo: 'o/r', issue: 7, text: LIMIT, answer: 'Keep it', at: T0 - MIN, by: 's2', ...r })
 const decided = (question: string, by: Record<string, unknown> = { authorAssociation: 'OWNER' }) => ({ body: decisionComment(question, 'Keep it', '1969-12-30', 'morning'), ...by })
 const wakeUp = async ($: unknown, on: On, o: Opts) => {
@@ -181,7 +185,7 @@ test("an earlier night's question answered since under other words' marks is nam
 const inFolder = (sessionId: string, repoRoot: string): Session => ({ sessionId, repoRoot, extra: { 'scope-modes': { isInteractive: true } } })
 const THREE = JSON.stringify({
   v: 1,
-  generation: 'g0',
+  generation: GENERATION,
   final: true,
   rows: [
     { section: 'parked', text: 'Parked o/r#30: two hours with no fix', by: null, repo: 'o/r' },
@@ -200,9 +204,9 @@ test('at wake the session that ended the night asks its own repository and the o
   expect(rowsOf(m, 8)).toEqual(['8.1 Parked o/r#30: two hours with no fix'])
   expect(m).toContain("2 of the night's rows are put to Dan by a session open in the repository each is about, or by the one that noted it, not by this one (exampleco/ledger: 2)")
   expect(rowsOf(m, 13)).toEqual(['13.1 exampleco/ledger: Failed exampleco/ledger#5: the scheduled run went red', '13.2 exampleco/ledger: Round totals up?'])
-  expect(m).toContain('Put to Dan anything else in it that needs him, except the rows numbered 13.n, which another session asks, such as')
+  expect(m).toContain('Put to Dan anything else in it that needs him, except the rows another session asks, whether numbered 13.n or only counted, such as')
   expect(m).toContain(NIGHT_REPORT)
-  expect(Object.keys(w.files).filter(f => f.includes('/offered/g0/') && /ledger/.test(f))).toEqual([])
+  expect(Object.keys(w.files).filter(f => f.startsWith(OFFERED) && /ledger/.test(f))).toEqual([])
 })
 
 test('a session nobody sits at is no session of its repository: its rows go to the session that ended the night (#4931)', withDeps, async ($, on) => {
@@ -241,7 +245,7 @@ test('a session nobody sits at takes no row of its own at wake, since it can ask
   await clock.settle()
   expect(morningOf(w)).toHaveLength(1)
   expect(w.prompts.join('\n')).not.toContain('Which copy?')
-  expect(Object.keys(w.files).filter(f => f.includes('/offered/g0/asks_'))).toEqual([])
+  expect(Object.keys(w.files).filter(f => f.startsWith(`${OFFERED}asks_`))).toEqual([])
 })
 
 test("an earlier night's report rows that cannot be read are said with what is offered (#5873)", withDeps, async ($, on) => {
@@ -254,6 +258,46 @@ test("an earlier night's report rows that cannot be read are said with what is o
   const m = w.prompts.find(p => p.includes('from an earlier night')) as string
   expect(rowsOf(m, 3)).toHaveLength(1)
   expect(m).toContain("Rows of 1 earlier night's report could not be read (the night's report has not written it)")
+})
+
+test("an earlier night's report rows that cannot be read are said on screen once where nothing else is offered, and by no later session there (#5873)", withDeps, async ($, on) => {
+  const generation = `${T0 - 2 * MIN}-s9`
+  const files = { [`${SLEEP}/notes/${generation}.jsonl`]: '\n', [`${SLEEP}/offered/${generation}/_rows`]: 's3' }
+  const { w, clock } = world(on, { remote: LEDGER, files })
+  await start($ as never, clock)
+  for (let i = 0; i < 3; i++) await clock.advance(MIN)
+  await clock.settle()
+  expect(w.prompts).toEqual([])
+  const said = `Rows of 1 earlier night's report could not be read (the night's report has not written it), so any about exampleco/ledger were not put to you: they are still in ${SLEEP}/notes/${generation}.report.md.`
+  expect(w.drawn.filter(l => l.includes('could not be read'))).toEqual([said])
+})
+
+test("an earlier night's unread report rows another session said already are not said again (#5873)", withDeps, async ($, on) => {
+  const generation = `${T0 - 2 * MIN}-s9`
+  const files = { [`${SLEEP}/notes/${generation}.jsonl`]: '\n', [`${SLEEP}/offered/${generation}/_rows`]: 's3', [`${SLEEP}/offered/${generation}/_unread_exampleco_ledger`]: 's3' }
+  const { w, clock } = world(on, { remote: LEDGER, files })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(w.prompts).toEqual([])
+  expect(w.drawn.filter(l => l.includes('could not be read'))).toEqual([])
+})
+
+test("a picker of another kind that opens with an answered question's number is asked, since its words are not that question's (#5399)", withDeps, async ($, on) => {
+  const { w } = await wakeUp($, on, { files: night([about(LIMIT)]) })
+  w.files[`${SLEEP}/answered/elsewhere.json`] = saved({ at: T0 + MIN })
+  expect((await askWith($, alone('3.1', 'Move the import step before the export?'), 'q1')).deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+  expect((await askWith($, alone('3.1', 'keep the limit at `5`'), 'q2')).deny).toContain('Not asked: 3.1')
+})
+
+test("a goal issue's body and comments are read with the full limit, since they can be long (#5399)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...GOAL_REPO, issueBodies: { 7: OPEN_LIMIT }, issueAnswers: { [`o/r#7: ${LIMIT}`]: 'Drop it' } })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(w.asked).toEqual([`o/r#7: ${LIMIT}`])
+  expect(w.issueReadTimeouts).toEqual([20_000])
+  expect(w.issueViewTimeouts).toEqual([])
 })
 
 test('the session in another repository asks only the rows of that one, and what the session that ended the night has claimed is asked nowhere else (#4931)', withDeps, async ($, on) => {
@@ -273,7 +317,7 @@ test('the session in another repository asks only the rows of that one, and what
 const UNFINISHED = THREE.replace('"final":true', '"final":false')
 const LATE_ROW = 'Failed exampleco/ledger#6: only the end of the night shows it'
 const FINISHED = JSON.stringify({ ...JSON.parse(THREE), rows: [...JSON.parse(THREE).rows, { section: 'look', text: LATE_ROW, by: null, repo: 'exampleco/ledger' }] })
-const HANDED_UNFINISHED = `${SLEEP}/offered/g0/_unfinished`
+const HANDED_UNFINISHED = `${OFFERED}_unfinished`
 const inLedger = async ($: unknown, on: On, o: Opts = {}) => {
   const { w, clock } = world(on, { remote: LEDGER, origins: { '/w/one': 'git@github.com:o/r.git' }, open: [inFolder('s2', '/w/one')], files: night(QUESTIONS, { [NEEDS]: UNFINISHED }), ...o })
   await start($ as never, clock)
@@ -289,15 +333,32 @@ const inLedger = async ($: unknown, on: On, o: Opts = {}) => {
 test("a session that did not end the night waits for its finished report, so a row only the end of the night shows is asked (#4931)", withDeps, async ($, on) => {
   const { w, minutes } = await inLedger($, on)
   await minutes(3)
-  expect(morningOf(w)).toEqual([])
+  expect(w.prompts).toEqual([])
   w.files[NEEDS] = FINISHED
   await minutes(1)
   expect(morningOf(w)).toHaveLength(1)
   const m = morningOf(w)[0] as string
+  expect(rowsOf(m, 3).map(l => l.slice(4))).toEqual([expect.stringContaining('Round totals up?')])
   expect(rowsOf(m, 7)).toEqual([`7.1 ${LATE_ROW}`])
   expect(rowsOf(m, 8)).toEqual(['8.1 Failed exampleco/ledger#5: the scheduled run went red'])
   expect(m).not.toContain('was not finished')
   expect(Object.keys(w.files)).not.toContain(HANDED_UNFINISHED)
+  await minutes(3)
+  expect(w.prompts).toEqual([m])
+})
+
+test("the night a waiting session's own morning still owes is left to that morning: an earlier night is offered only after it, and nothing is asked twice (#4931)", withDeps, async ($, on) => {
+  const older = `${T0 - 10 * MIN}-s8`
+  const { w, minutes } = await inLedger($, on, { files: night(QUESTIONS, { [NEEDS]: UNFINISHED, [`${SLEEP}/notes/${older}.jsonl`]: `${noted({ generation: older, by: 's8', repo: 'exampleco/ledger', text: 'Drop the old column?' })}\n` }) })
+  await minutes(3)
+  expect(w.prompts).toEqual([])
+  w.files[NEEDS] = FINISHED
+  await minutes(3)
+  expect(morningOf(w)).toHaveLength(1)
+  expect(w.prompts.indexOf(morningOf(w)[0] as string)).toBe(0)
+  expect(earlierNight(w)).toHaveLength(1)
+  expect(rowsOf(earlierNight(w)[0] as string, 3).map(l => l.slice(4))).toEqual([expect.stringContaining('Drop the old column?')])
+  for (const text of ['Round totals up?', LATE_ROW, 'exampleco/ledger#5', 'Drop the old column?']) expect(w.prompts.filter(p => p.includes(text))).toHaveLength(1)
 })
 
 test('the session that ended the night, its report not finished, says so and lets the others go on with the rows there are (#4931)', withDeps, async ($, on) => {
@@ -308,7 +369,7 @@ test('the session that ended the night, its report not finished, says so and let
 })
 
 test('a night that ended by itself with a report that could not be finished is handed over at the next minute, with no wait (#4931)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { reportFails: { render: 'the disk is full' }, files: { ...night(QUESTIONS, { [NEEDS]: UNFINISHED }), [CURRENT]: asleepRecord({ workers: ['s1'], until: T0 + MIN / 2 }) } })
+  const { w, clock } = world(on, { reportFails: { render: 'the disk is full' }, files: { ...night(QUESTIONS, { [NEEDS]: UNFINISHED }), [CURRENT]: asleepRecord({ generation: GENERATION, workers: ['s1'], until: T0 + MIN / 2 }) } })
   await start($ as never, clock)
   await clock.advance(MIN)
   await clock.advance(MIN)
@@ -331,9 +392,10 @@ test('a session told the report will not be finished asks its own rows at once, 
 test('a report nobody finishes is waited for fifteen minutes, and then one session hands over what the one that ended the night would have, saying it is unfinished (#4931)', withDeps, async ($, on) => {
   const { w, minutes } = await inLedger($, on)
   await minutes(14)
-  expect(morningOf(w)).toEqual([])
+  expect(w.prompts).toEqual([])
   await minutes(2)
   expect(morningOf(w)).toHaveLength(1)
+  expect(earlierNight(w)).toEqual([])
   const m = morningOf(w)[0] as string
   expect(rowsOf(m, 7)).toEqual(['7.1 Merged overnight in acme/third', '7.2 The disk filled up overnight'])
   expect(rowsOf(m, 8)).toEqual(['8.1 Failed exampleco/ledger#5: the scheduled run went red'])
@@ -345,13 +407,14 @@ test('a report nobody finishes is waited for fifteen minutes, and then one sessi
 test('a report that cannot be read is waited for too, and said once the wait is over (#4931)', withDeps, async ($, on) => {
   const { w, minutes } = await inLedger($, on, { files: night(QUESTIONS, { [NEEDS]: 'not json' }) })
   await minutes(14)
-  expect(morningOf(w)).toEqual([])
+  expect(w.prompts).toEqual([])
   await minutes(2)
   expect(morningOf(w)[0]).toContain('could not be read here (it is not JSON)')
+  expect(earlierNight(w)).toEqual([])
 })
 
 test('a session that finishes the report after another stopped waiting for it hands over every row itself, and says some may have been asked (#4931)', withDeps, async ($, on) => {
-  const { m } = await wakeUp($, on, { open: [inFolder('s2', '/w/ledger')], origins: { '/w/ledger': LEDGER }, files: night(QUESTIONS, { [NEEDS]: FINISHED, [HANDED_UNFINISHED]: 's2', [`${SLEEP}/offered/g0/rows_exampleco_ledger___none`]: 's2' }) })
+  const { m } = await wakeUp($, on, { open: [inFolder('s2', '/w/ledger')], origins: { '/w/ledger': LEDGER }, files: night(QUESTIONS, { [NEEDS]: FINISHED, [HANDED_UNFINISHED]: 's2', [`${OFFERED}rows_exampleco_ledger___none`]: 's2' }) })
   expect(rowsOf(m, 7)).toEqual(['7.1 Merged overnight in acme/third', '7.2 The disk filled up overnight', `7.3 ${LATE_ROW}`])
   expect(rowsOf(m, 8)).toEqual(['8.1 Parked o/r#30: two hours with no fix', '8.2 Failed exampleco/ledger#5: the scheduled run went red'])
   expect(m).toContain("Another session stopped waiting for this night's report before it was finished, so it may have put some of these rows to Dan already")
@@ -359,7 +422,7 @@ test('a session that finishes the report after another stopped waiting for it ha
 
 test("rows left for a repository whose session closed before asking them are offered once by the next session opened there (#4931)",withDeps, async ($, on) => {
   const generation = `${T0 - 2 * MIN}-s9`
-  const needs = THREE.replace('"g0"', JSON.stringify(generation))
+  const needs = THREE.replace(JSON.stringify(GENERATION), JSON.stringify(generation))
   const files = { [`${SLEEP}/notes/${generation}.jsonl`]: `${QUESTIONS.join('\n')}\n`, [`${SLEEP}/notes/${generation}.needs.json`]: needs, [`${SLEEP}/offered/${generation}/_rows`]: 's3' }
   const { w, clock } = world(on, { remote: LEDGER, files })
   await start($ as never, clock)

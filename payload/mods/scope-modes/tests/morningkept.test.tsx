@@ -49,6 +49,31 @@ const KEPT = (n: string, text: string) => ({
   numbered: [[n, { q: { by: 's1', repo: 'o/r', issue: null, cwd: null, text, options: ['Keep it', 'Drop it'] }, repo: 'o/r' }]],
 })
 
+test("a row of an earlier night's report takes nothing from an old row that had its number: it is asked with its recommendation (#5873)", withDeps, async ($, on) => {
+  const generation = `${T0 - 2 * MIN}-s9`
+  const rows = [
+    { section: 'look', text: 'Merged overnight in o/r', by: null, repo: 'o/r' },
+    { section: 'parked', text: 'Parked o/r#30: two hours with no fix', by: null, repo: 'o/r' },
+  ]
+  refusing(on, new Set(), { morningRows: { ...KEPT('3.1', LIMIT), required: [], facts: ['3.1', '7.1', '8.1'] } })
+  const { w, clock } = world(on, {
+    files: {
+      [`${SLEEP}/notes/${generation}.jsonl`]: '\n',
+      [`${SLEEP}/notes/${generation}.needs.json`]: JSON.stringify({ v: 1, generation, final: true, rows }),
+      [`${SLEEP}/offered/${generation}/_rows`]: 's3',
+    },
+  })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(w.prompts).toHaveLength(1)
+  const { deny, result } = await callTool($, { rows: [tick('7.1'), tick('8.1')] }, 'm1')
+  expect(deny).toBeUndefined()
+  const asked = pickerIn(result).questions[0]?.question
+  expect(asked).toContain('Recommended: tick 7.1 and 8.1.')
+  expect(asked).not.toContain('yours to say')
+})
+
 test('rows that could not be read are never written over: nothing is stored until they are read, and then both the ones kept before and the new ones are there (#5873)', withDeps, async ($, on) => {
   const seen: Record<string, unknown>[] = []
   const off = new Set(['morningRows'])
@@ -142,4 +167,4 @@ test("a turn that ends while the kept pickers cannot be read still says the nigh
   expect(ctxOf(await say($ as never, 'morning'))).toContain(`${REPORT_UNREAD}, so what in it needs Dan has not been put to him.`)
 })
 
-closingChecks({ holds: ['morning'] })
+closingChecks({ holds: ['earlier night', 'morning'] })
