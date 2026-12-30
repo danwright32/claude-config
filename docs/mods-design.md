@@ -479,7 +479,7 @@ request in it.
 Whose call it is (#4383, built 2026-12-04). The guard took "another session" to be every open
 record whose id differs from the registry's `selfId`. A registry module that has not finished
 starting (a fresh load, standing rule 6) answers `selfId` null while this session's own record
-still reads open for up to five minutes, and one whose start failed answers null for good. Every
+still reads open (for as long as its process runs, since #5990), and one whose start failed answers null for good. Every
 record then differed, this session's own included, so a builder's edit was refused as colliding
 with its own parent session, which was named as the other session and could not be told.
 Reproduced in the harness: with `selfId` null the judge was told "Other session me". So the guard
@@ -1159,8 +1159,9 @@ actions, since it may belong to a live session (pickers).
 No stamp is written while the Mac sleeps, so for about a minute after it wakes every live session's
 last stamp is old. The registry judged by that stamp alone, so every session read as closed, and one
 starting in that minute archived the others' records. A record is now open when it is not closed and
-was stamped within five minutes, or its process is still running. This is the rule #4564 gives the
-shell hooks' reader, `hooks/lib/session_registry.py`.
+was stamped within five minutes, or its process is still running. #5990 changed the mod only: the
+shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #4564, and before that
+change it judges by the five minutes alone.
 
 - **How a running process is told.** Claude Code keeps `~/.claude/sessions/<pid>.json` for each
   process, holding its `sessionId` and `procStart`, the start as `ps` words it in UTC. One `ps` asks
@@ -2156,8 +2157,9 @@ changing it:
   `unstarted`, written only by `next` when the worktree could not be made just now) and
   the ones before it are the history the attempts count is read from (L27). An entry with no start
   time is dated by its file (L409).
-- A claim whose session has ended, has been silent five minutes (the registry's own rule) or was
-  never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
+- A claim whose session has ended, has gone quiet by the shell reader's rule
+  (`hooks/lib/session_registry.py`: silent five minutes, and with #4564 no process still running) or
+  was never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
   the claim held (L215), and a missing registry refuses the queue. A damaged registry record
   changed in the last five minutes refuses the queue, since it may be a live session's; an older
   one is ignored, as the registry's own prune treats it.
