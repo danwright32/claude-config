@@ -189,6 +189,12 @@ describe('the merge helper, read as the gh pr merge it runs', () => {
     expect(reads.filter(r => helpersIn(r).length)).toEqual([])
     expect(mergeHelperArgs({ words: [] })).toBeUndefined()
   })
+  test('the helper is found under any letter case of its name, as a disk that ignores case finds it (#5481)', () => {
+    for (const run of ['bash ~/.claude/hooks/lib/Merge-When-Ready.sh 12 --repo o/r', '~/.claude/hooks/lib/MERGE-WHEN-READY.SH 12 --repo o/r', 'source ./merge-when-ready.SH 12 --repo o/r'])
+      expect({ run, read: helperIn(run) }).toMatchObject({ run, read: { sub: 'pr', act: 'merge', positionals: ['12'], named: 'o/r', unreadable: false } })
+    expect(helperIn(`python3 -c 'import subprocess; subprocess.run(["bash", "x/Merge-When-Ready.sh"])'`)).toMatchObject({ unreadable: true, named: null })
+    expect(['bash Merge-When-Ready.sh.bak 12', 'bash /x/My-Merge-When-Ready.sh 12', 'cat Merge-When-Ready.sh'].filter(r => helpersIn(r).length)).toEqual([])
+  })
   test('a repository flag the helper hands gh with no value is one that cannot be read', () => {
     expect(helperIn(`bash ${H} 12 -R`)).toMatchObject({ named: null, unreadable: false })
   })

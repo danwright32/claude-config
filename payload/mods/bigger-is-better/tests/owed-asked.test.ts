@@ -785,7 +785,7 @@ test('#5792: with no bigger version offered, the question says how far the job g
 const NOT_KNOWN: [string, (w: TW) => void][] = [
   ['GitHub does not answer', w => void (w.tctl.lists[JOB_BRANCH] = 'HTTP 502')],
   ['GitHub lists a pull request without its merge time', w => void (w.tctl.lists[JOB_BRANCH] = [{ number: 31 }])],
-  ['git keeps no name for the default branch', w => void (w.trees[APP] = onBranch(JOB_BRANCH, [12], { commits: BUILT, noOriginHead: true }))],
+  ['git keeps no name for the default branch', w => void (w.trees[APP] = onBranch(JOB_BRANCH, [12], { commits: BUILT, defaultBranch: null }))],
   ['every commit is on the default branch and no pull request says how', w => void (w.trees[APP] = onBranch(JOB_BRANCH, [12], { commits: BUILT, onMain: true }))],
 ]
 for (const [why, set] of NOT_KNOWN)

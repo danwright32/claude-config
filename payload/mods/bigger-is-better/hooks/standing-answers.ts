@@ -50,12 +50,15 @@ export const readSentTo = (offer: Record<string, unknown>, sentTo: unknown): { s
   return { problem: `${sentTo === undefined ? 'missing "sentTo"' : '"sentTo" is outside its list'}, which says where a message the job sends goes, one of: ${SENT_TO.join('; ')}` }
 }
 
-export const settledPick = (offer: AnyOffer, sentTo?: SentTo): StoredPick | undefined => {
-  if (offer.kindOfWork === 'visual design' || sentTo === 'anywhere else' || (offer.whatItIsFor === MESSAGE && sentTo === undefined)) return undefined
-  const version = 'bigger' in offer ? offer[offer.recommended] : offer.asked
-  const other = 'bigger' in offer ? offer[offer.recommended === 'bigger' ? 'asked' : 'bigger'] : undefined
+export type VersionName = 'asked' | 'bigger'
+
+export const standingTakes = (offer: AnyOffer, name: VersionName, sentTo?: SentTo): boolean => {
+  if (offer.kindOfWork === 'visual design' || sentTo === 'anywhere else' || (offer.whatItIsFor === MESSAGE && sentTo === undefined)) return false
+  if (!('bigger' in offer) && name === 'bigger') return false
+  const version = 'bigger' in offer ? offer[name] : offer.asked
+  const other = 'bigger' in offer ? offer[name === 'bigger' ? 'asked' : 'bigger'] : undefined
   const goneEitherWay = new Set(other?.removes.map(plainly))
-  const undoable =
+  return (
     version.removes.every(entry => goneEitherWay.has(plainly(entry))) &&
     'removesPaths' in version &&
     Array.isArray(version.removesPaths) &&
@@ -63,6 +66,10 @@ export const settledPick = (offer: AnyOffer, sentTo?: SentTo): StoredPick | unde
     saysNone(version.recurringCost, 'none') &&
     saysNone(version.safetyControls, 'none touched') &&
     ![version.what, version.risk, ...version.removes, 'plan' in version ? version.plan : '', 'breaks' in version ? version.breaks : ''].some(text => CANNOT_BE_PUT_BACK.test(String(text)))
-  if (!undoable) return undefined
+  )
+}
+
+export const settledPick = (offer: AnyOffer, sentTo?: SentTo): StoredPick | undefined => {
+  if (!standingTakes(offer, 'bigger' in offer ? offer.recommended : 'asked', sentTo)) return undefined
   return 'bigger' in offer ? offer.recommended : 'none-bigger-confirmed'
 }
