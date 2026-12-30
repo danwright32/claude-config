@@ -311,7 +311,7 @@ describe('morningPrompt in every session: its own questions and approvals as row
   })
   test('the keep or build bigger questions the other guard noted are asked through that guard, in a picker of its own after the rows, never as 3.n (#4561, #5123)', () => {
     const g = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], questions: [q], guardOwed: 16 })
-    expect(g).toContain('16 of the night\'s questions are the bigger is better guard\'s own, which records an answer only from its own picker, so they are not in the block below: after this morning\'s pickers, call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and ask him with AskUserQuestion and exactly the input it hands back.')
+    expect(g).toContain('16 of the night\'s questions are the bigger is better guard\'s own, which records an answer from its own picker, or from his standing answer with no picker, so they are not in the block below: after this morning\'s pickers, call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and ask him with AskUserQuestion and exactly the input it hands back, where it hands one back: the rows his standing answer took are not asked.')
     const alone = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], guardOwed: 1 })
     expect(alone).toContain('1 of the night\'s questions is the bigger is better guard\'s own')
     expect(alone).toContain('after a short summary of the night in the chat, call mcp__bigger-is-better__batch')
@@ -324,14 +324,14 @@ describe('morningPrompt in every session: its own questions and approvals as row
   test('a guard question a closed session noted where this session cannot ask it is told to Dan as waiting there, never asked and never dropped (#4561)', () => {
     const one = morningPrompt({ worker: true, offers: true, issues: [], lessons: [], guardWaits: ['/gone'] })
     expect(one).toContain(
-      '1 keep or build bigger question of the bigger is better guard was noted by a session that has closed, in the folder numbered 12.n in the block below. The guard records an answer only from its own picker and asks it in a session working there, so never ask it here: tell Dan in one line of your summary that it waits there.',
+      '1 keep or build bigger question of the bigger is better guard was noted by a session that has closed, in the folder numbered 12.n in the block below. The guard records an answer from its own picker, or from his standing answer with no picker, and settles it in a session working there, so never ask it here: tell Dan in one line of your summary that it waits there.',
     )
     expect(one).toContain('\n12.1 /gone: 1 question\n')
     expect(one).toContain("the folders where the bigger is better guard's questions wait (12.n)")
     expect(one).toContain('told to Dan in one line as waiting for a session there (12.n), never asked or put in a picker')
     expect(one).not.toContain('mcp__bigger-is-better__batch')
     const three = morningPrompt({ worker: true, offers: true, issues: [], lessons: [], guardWaits: ['/gone', null, '/gone'] })
-    expect(three).toContain('3 keep or build bigger questions of the bigger is better guard were noted by a session that has closed, in the folders numbered 12.n in the block below. The guard records an answer only from its own picker and asks each in a session working there, so never ask one here: tell Dan in one line of your summary that they wait there.')
+    expect(three).toContain('3 keep or build bigger questions of the bigger is better guard were noted by a session that has closed, in the folders numbered 12.n in the block below. The guard records an answer from its own picker, or from his standing answer with no picker, and settles each in a session working there, so never ask one here: tell Dan in one line of your summary that they wait there.')
     expect(three).toContain('\n12.1 /gone: 2 questions\n12.2 a folder the note does not name: 1 question\n')
     expect(morningPrompt({ worker: true, offers: true, issues: [], lessons: [] })).not.toContain('noted by a session that has closed')
   })
