@@ -19879,25 +19879,24 @@ box with no text in `insert` mode, which leaves the cursor where it is. After bo
 once more that the session is still disconnected, was not disconnected by hand, and is still in a
 turn. It refuses while the keyboard is somewhere the look says nothing about. A pane of any mod, or
 the band above the prompt, takes typed keys while the look still finds the box free: measured on
-2026-12-30, a pane's text field was given the command and submitted it. The mod hears a pane
-take and lose the keyboard from `ui.open`, `ui.focus`, `ui.close` and `isFocused` in its drawing. It
+2026-12-30, a pane's text field was given the command and submitted it. The mod hears a pane take
+and lose the keyboard from `ui.open`, `ui.focus`, `ui.close` and `isFocused` in its drawing. It
 hears the band take it from `ui.focus`, and does not hear the band let go, since only mod-kit may
 hook the band's drawing (#610), nor Escape out of a pane drawn by a mod that loads earlier. After
 either it waits until something is typed at the prompt. The history search (Ctrl+R), the transcript
 view (Ctrl+O) and the external editor (Ctrl+G) are known from the key that opens them, and over from
 the next hint line drawn or edit at the prompt. A turn that was already running when the mod loaded
 is not typed into, since calls it made earlier were not seen. Once no call may ask, tool calls that
-start, slash
-commands other than `/remote-control` and panes that ask for the keyboard wait: until the command
-has run, and at most 8 seconds when it is not seen to run, which includes a script that ran out of
-its 3 seconds. It does not type when its checks have used up 3 of those 8. What the wait cannot hold
-is a dialog opened by no call and no slash command (a menu opened by a key such as Esc Esc, a
-permission request of the sandbox or of another agent, a question asked by an organization's own
-mod): Claude Code tells a mod of those only once they are open, so one that opens between the last
-look and the Return, about half a second and at most 3, takes the Return, which picks its marked
-answer. In that same gap a pane given the keyboard by hand takes the command into its field, and a
-session that connects by itself gets the `/remote-control` menu. Anything that opens after the 8
-seconds takes the keys too, if Terminal delivers them that late. A question another of these mods
+start, slash commands other than `/remote-control` and panes that ask for the keyboard wait: until
+the command has run, and at most 8 seconds when it is not seen to run, which includes a script that
+ran out of its 3 seconds. It does not type when its checks have used up 3 of those 8. What the wait
+cannot hold is a dialog opened by no call and no slash command (a menu opened by a key such as Esc
+Esc, a permission request of the sandbox or of another agent, a question asked by an organization's
+own mod): Claude Code tells a mod of those only once they are open, so one that opens between the
+last look and the Return, about half a second and at most 3, takes the Return, which picks its
+marked answer. In that same gap a pane given the keyboard by hand takes the command into its field,
+and a session that connects by itself gets the `/remote-control` menu. Anything that opens after the
+8 seconds takes the keys too, if Terminal delivers them that late. A question another of these mods
 asks from a timer is a tool call, and waits. A history search opened in that gap, or never heard to
 open (its key bound to a chord, or read in one burst with others), takes the letters as its search.
 With a half typed message nothing changed when that was measured; with an empty box an old message
@@ -19924,10 +19923,11 @@ in the record (`nameSource` is `derived`), the known name is set again as it was
 Code refuses to set, or to drop, is said once each. A session with no name clears the label it was
 started with, and `hooks/session-label-unset.sh` (SessionStart, tests in
 `hooks/test-session-label-unset.sh`) keeps it out of every Bash command, so a Claude session
-started from another one's command never opens under that one's name. A running turn holds all of
-this back as it does the first name. The same look is what records the session's name and account,
-so a rename from the phone is picked up within 15 seconds, and stops a first name still to come.
-The session after a `/clear`, or one resumed inside a running session, is followed from its first
+started from another one's command never opens under that one's name. A running turn holds the
+naming back as it does the first name; the connection itself is typed during the turn as said above,
+where the session can be typed into. The same look is what records the session's name and account,
+so a rename from the phone is picked up within 15 seconds, and stops a first name still to come. The
+session after a `/clear`, or one resumed inside a running session, is followed from its first
 event; it is still not named by itself, only at its next new entry under another account. The entry
 and account last handled are kept in the session's state, and the account in its store for the
 newest 2,000 sessions, so a session resumed under another account counts as switched. Where the

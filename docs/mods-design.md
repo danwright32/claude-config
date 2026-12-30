@@ -407,9 +407,12 @@ and settles its own surfaces in rounds of its own before it is built.
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does
    not import under that name from `./mod-kit/hold.ts`, a copy of `hold.ts` that is not mod-kit's,
-   or `watchesOnly` on a hook whose own lines refuse, decide or answer the call. A `tool.judge` or
-   `tool.run` hook fails too until `hold.ts` has a catch for it, and a registration it cannot read
-   is a failure, never a pass. It cannot see a watcher that refuses through a function it calls.
+   or `watchesOnly` on a hook whose own lines refuse, decide or answer the call. A `tool.run` hook
+   passes in one shape alone (#6015): it ends in `watchesOnly`, and its handler, written in place,
+   answers `next(e)` itself on its only path, after at most handing `e.tool_use_id` to functions of
+   the mod's own. Any other `tool.run` hook and every `tool.judge` hook fail until `hold.ts` has a
+   catch for them, and a registration it cannot read is a failure, never a pass. It cannot see a
+   `tool.call` or `tool.check` watcher that refuses through a function it calls.
    `tests/test-mod-guard-catch.sh` runs it on a fixture for each of those, on `payload/mods`, on the
    real style check with its catch taken off, and against Claude Code's own list of each mod's tool
    hooks (`claude plugin validate --json`) where Claude Code is installed. The trade is stated
@@ -1343,8 +1346,10 @@ and open to his correction.
   switch of 2026-12-29 one session was disconnected by hand and connected by hand 2 seconds later,
   and that entry was gone within a second, so a look, which comes every 15 seconds, could miss it.
   The command clears it before it runs, since a disconnect goes through the same command and writes
-  its line after. Every other lost entry is connected again, switch or not, once the turn and any
-  open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
+  its line after. Every other lost entry is connected again, switch or not. A session in Terminal
+  types `/remote-control` into its own tab while its turn runs (#6015, approved by Dan on
+  2026-12-30), three times at most in a turn whose connections keep being lost; one that cannot be
+  typed into is connected once the turn and any open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
   dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
   the phone app writes that line was not measured; if it does not, that session is connected again.
   At the next switch that day, with this on, 14 sessions lost their entry in the middle of a turn or
