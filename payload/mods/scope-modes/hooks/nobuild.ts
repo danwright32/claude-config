@@ -171,7 +171,18 @@ const wranglerHelp = (a: string[]): boolean => {
 const wranglerReads = (a: string[]): boolean =>
   WRANGLER_READS.has(a[0] ?? '') || WRANGLER_GROUP_READS.get(a[0] ?? '')?.has(a[1] ?? '') === true || wranglerHelp(a)
 
-// Deploy tools, each with the subcommands that only read or run locally.
+const SUPABASE_DATABASE_CHANGES = ['db push', 'migration up']
+const supabaseWords = (a: string[]): string[] => a.filter((w, i) => !isFlag(w) && a[i - 1] !== '--workdir')
+const supabaseDryRun = (a: string[]): boolean => a.reduce((dry, w) => (w === '--dry-run' ? true : w.startsWith('--dry-run=') ? /^(?:1|t|true)$/i.test(w.slice('--dry-run='.length)) : dry), false)
+const supabaseDatabaseChange = (a: string[]): string | undefined => {
+  const sub = supabaseWords(a).slice(0, 2).join(' ')
+  return SUPABASE_DATABASE_CHANGES.includes(sub) && !(sub === 'db push' && supabaseDryRun(a)) ? sub : undefined
+}
+const supabaseDeploys = (a: string[]): boolean => {
+  const [group, sub] = supabaseWords(a)
+  return supabaseDatabaseChange(a) !== undefined || (group === 'db' && sub === 'reset') || (group === 'functions' && sub === 'deploy') || (group === 'secrets' && sub === 'set')
+}
+
 export const DEPLOYERS: Record<string, (args: string[]) => boolean> = {
   wrangler: a => !wranglerReads(a),
   vercel: a => !['dev', 'ls', 'list', 'logs', 'inspect', 'whoami', 'login', 'pull', 'env'].includes(a[0] ?? ''),
@@ -179,7 +190,7 @@ export const DEPLOYERS: Record<string, (args: string[]) => boolean> = {
   firebase: a => a[0] === 'deploy',
   fly: a => a[0] === 'deploy',
   flyctl: a => a[0] === 'deploy',
-  supabase: a => (a[0] === 'db' && ['push', 'reset'].includes(a[1] ?? '')) || (a[0] === 'functions' && a[1] === 'deploy') || (a[0] === 'migration' && a[1] === 'up') || (a[0] === 'secrets' && a[1] === 'set'),
+  supabase: supabaseDeploys,
   terraform: a => ['apply', 'destroy', 'import'].includes(a[0] ?? ''),
   pulumi: a => ['up', 'destroy'].includes(a[0] ?? ''),
   kubectl: a => ['apply', 'delete', 'rollout', 'scale', 'set', 'patch', 'replace', 'create'].includes(a[0] ?? ''),
@@ -203,14 +214,19 @@ export const runnerScript = (words: string[]): string | undefined => {
   return script && !isFlag(script) && !RUNNER_OWN.has(script) ? script : undefined
 }
 
-/**
- * What one command would deploy, by its words, as the action ("deploy with wrangler", "run npm
- * run deploy"), or undefined. No build refuses it, and sleep mode's overnight judge refuses it in a
- * repository not allowed to deploy (mergedeploy.ts): one list of deploy tools for both (L613).
- */
-export const deployWith = (words: string[]): string | undefined => {
-  // npx and bunx only fetch and run the tool named after them.
+const pastFetchers = (words: string[]): string[] => {
   while (['npx', 'bunx'].includes(name(words[0]))) words = words.slice(1).filter((w, i) => i > 0 || !isFlag(w))
+  return words
+}
+
+export const databaseChange = (words: string[]): string | undefined => {
+  const tool = pastFetchers(words)
+  const sub = name(tool[0]) === 'supabase' ? supabaseDatabaseChange(tool.slice(1)) : undefined
+  return sub === undefined ? undefined : `apply database changes with supabase ${sub}`
+}
+
+export const deployWith = (words: string[]): string | undefined => {
+  words = pastFetchers(words)
   const cmd = name(words[0])
   const deployer = DEPLOYERS[cmd]
   if (deployer && deployer(words.slice(1))) return `deploy with ${cmd}`

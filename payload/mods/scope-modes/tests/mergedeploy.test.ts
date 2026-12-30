@@ -870,7 +870,9 @@ describe('what a command does, by effect', () => {
   })
   test('deploys: the deploy tools no build knows, gh workflow run, a dispatch, and a package script by name or by body', () => {
     expect(kinds('npx wrangler deploy')).toEqual(['deploy'])
-    expect(kinds('supabase db push')).toEqual(['deploy'])
+    expect(kinds('supabase functions deploy hello')).toEqual(['deploy'])
+    expect(kinds('supabase db reset')).toEqual(['deploy'])
+    expect(kinds('supabase secrets set A=b')).toEqual(['deploy'])
     expect(kinds('npm run deploy')).toEqual(['deploy'])
     // A script named publish is a deploy script by name; bare `npm publish` is npm's own publish.
     expect(kinds('npm run publish')).toEqual(['deploy'])
@@ -891,6 +893,39 @@ describe('what a command does, by effect', () => {
     expect(kinds('npm test', { ...ON_BRANCH, scripts: { unreadable: 'not JSON' } })).toEqual(['deploy'])
     // No package.json: nothing to run.
     expect(kinds('npm run build')).toEqual([])
+  })
+  test('a database push or migration up is a database change, never a deploy, and a dry run is neither (#5964)', () => {
+    for (const c of ['supabase db push', 'npx supabase db push --linked', 'supabase --workdir app db push', 'supabase db push --dry-run=false', 'supabase migration up', 'cd app && supabase db push'])
+      expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
+    expect(acts('supabase db push')).toEqual([{ kind: 'database', what: 'apply database changes with supabase db push' }])
+    expect(acts('supabase migration up')).toEqual([{ kind: 'database', what: 'apply database changes with supabase migration up' }])
+    for (const c of ['supabase db push --dry-run', 'supabase db push --linked --dry-run=true', 'supabase db diff', 'supabase migration list', 'supabase status']) expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
+    const here: Where = { ...ON_BRANCH, scripts: { migrate: cmds('supabase db push') } }
+    expect(acts('npm run migrate', here)).toEqual([{ kind: 'deploy', what: 'run the migrate script, which would deploy with supabase' }])
+  })
+  test('a database change is refused only where the repository is closed tonight (#5964)', () => {
+    const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false }, { repo: 'o/live', mergeDeploys: true }], mayDeploy: ['o/open'] })), [{ repo: 'o/waits', why: 'the before bed question about o/waits was not answered' }])
+    const database = { kind: 'database' as const, what: 'apply database changes with supabase db push' }
+    expect(['o/r', 'o/live', 'o/open'].map(repo => refusalOf(database, policyOf(night, repo)))).toEqual([undefined, undefined, undefined])
+    expect(refusalOf(database, policyOf(night, 'o/unlisted'))).toMatch(/neither merges nor deploys/)
+    expect(refusalOf(database, policyOf(night, 'o/waits'))).toBe('the before bed question about o/waits was not answered, so tonight it neither merges nor deploys')
+    expect(refusalOf(database, policyOf(night, undefined))).toBe('which repository this reaches could not be told, so tonight it neither merges nor deploys')
+    expect(refusalOf(database, policyOf(undefined, 'o/r'))).toMatch(/carries no merge and deploy lists/)
+    const judge = (command: string, own: string | undefined) => {
+      const commands = cmds(command)
+      return judgeNight(
+        night,
+        commands,
+        commands.map(() => ({ ...ON_BRANCH, own })),
+      )
+    }
+    expect(judge('supabase db push', 'o/r')).toBeUndefined()
+    expect(judge('supabase migration up', 'o/r')).toBeUndefined()
+    expect(judge('supabase db push --dry-run', 'o/unlisted')).toBeUndefined()
+    expect(judge('supabase db push', 'o/unlisted')?.deny).toMatch(/^Blocked overnight: this would apply database changes with supabase db push, and o\/unlisted is on neither list/)
+    expect(judge('supabase functions deploy hello', 'o/r')?.deny).toMatch(/^Blocked overnight: this would deploy with supabase, and o\/r may merge overnight but never deploy/)
+    expect(judge('supabase db reset', 'o/r')?.deny).toMatch(/may merge overnight but never deploy/)
+    expect(judge('supabase secrets set A=b', 'o/r')?.deny).toMatch(/may merge overnight but never deploy/)
   })
   // #2124: a wrangler command that only reads (the live Worker's deployments and versions, its
   // logs, its help) is not a deploy, and every command that changes a Worker, or that the list

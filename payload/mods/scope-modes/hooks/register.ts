@@ -57,6 +57,8 @@ import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, prima
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, namesPush, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
+import { asksReader, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, type DatabaseRefusal } from './nightdatabase.ts'
+import { nightSaid } from './nightsaid.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
@@ -1670,6 +1672,24 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
     { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}), read: text => readCommands($, text), adminMerge },
     lookOf($),
   )
+}
+const nightDatabaseRefusal = async ($: EngineInterface, tool: string, input: Record<string, unknown>, agentId: unknown, read?: Cmd[]): Promise<DatabaseRefusal | undefined> => {
+  try {
+    const raw = commandOf(tool, input)
+    const commands = raw ? (read ?? (await readCommands($, raw))) : []
+    if (!asksReader(tool, raw, commands)) return undefined
+    const odd = otherCase(commands)
+    if (odd) return odd
+    const self = await $.session.id()
+    const transcript = (await ownTranscript($, self)).path ?? (await $.sessions.list()).open.find(o => o.sessionId === self)?.transcriptPath ?? null
+    const agent = typeof agentId === 'string' && agentId ? agentId : undefined
+    const at = agent === undefined ? await $.session.cwd() : ((await $.agent.list()) as readonly { id: string; cwd?: unknown }[]).find(x => x.id === agent)?.cwd
+    const cwd = typeof at === 'string' ? at : ''
+    const home = (await $.env.get('HOME')) ?? ''
+    return readAnswer(await run($, readerArgv(home), READER_MS, undefined, readerPayload({ tool, raw, args: toolArgs(input), cwd, session: self, transcript, agent })))
+  } catch (err) {
+    return readerFailed(msg(err))
+  }
 }
 const overnightDeny = (what: string, kept = false) =>
   `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept ? ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.' : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
@@ -6047,6 +6067,12 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
       await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Dan is asleep, so this would not ${what}.`, safeWay: 'Claude leaves it for the morning and carries on.' })
       return { deny: overnightDeny(what, kept) }
     }
+    const database = await nightDatabaseRefusal($, tool, input, input.agentId, commands)
+    if (database) {
+      const kept = !database.retry && (await keepBanned($, tool, input, raw, database.what))
+      await $.modkit.blocked({ toolUseId, ...databaseCard(database) })
+      return { deny: databaseDeny(database, kept) }
+    }
   }
   return cleanupsLet.length ? { cleanups: cleanupsLet } : undefined
 }
@@ -6090,10 +6116,10 @@ const SCOPE_NOTE: Record<ScopeModesScope, string> = {
 const AWAY_NOTE = `Dan is away from the Mac: ${MODE_DEF.away.will} (${PAGE_TOOL}). Do not ${MODE_DEF.away.willNot}. ${MODE_DEF.away.stillFine}`
 // What Claude is told on each prompt while the Mac sleeps: only what phase 1 does (L703).
 const sleepPromptNote = (r: SleepRecord, self: string, now: number) =>
-  `Sleep mode is on until ${endSaid(r.until, now)}. ${r.workers?.includes(self) ? `This session is enrolled to work overnight. ${WORKER_NOTE}` : 'This session is not one of the overnight workers.'} ${ASLEEP_DELIVERY}`
+  `Sleep mode is on until ${endSaid(r.until, now)}. ${r.workers?.includes(self) ? `This session is enrolled to work overnight. ${WORKER_NOTE}` : 'This session is not one of the overnight workers.'} ${nightSaid()} ${ASLEEP_DELIVERY}`
 // What phase 3 (#834) does for a worker, and only that (L703).
 const WORKER_NOTE =
-  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. The one exception is a refusal that says auto mode's safety check gave no verdict, or that a guard ran out of time: follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md."
+  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. Two exceptions: for a refusal that says auto mode's safety check gave no verdict, or that a guard ran out of time, follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md. A refusal that itself says how to send the call again is followed as it says."
 const HOME_NOTE = `Dan is back at the Mac: ${MODE_DEF.home.will} (${PAGE_TOOL}).`
 
 // Whether a prompt is Dan's own words, asked of mod-kit's one reader (#1135). One that cannot answer
@@ -7128,6 +7154,8 @@ export const register: Register = on => {
       return leave(`a permission prompt for ${tool} could not be judged overnight (${msg(err)}), so it was left for Dan`)
     }
     if (what) return { decision: { behavior: 'deny', message: overnightDeny(what) } }
+    const database = await nightDatabaseRefusal($, tool, input, e.agent_id)
+    if (database) return { decision: { behavior: 'deny', message: databaseDeny(database, false) } }
     const beneath = await next(e)
     if (beneath.decision) return beneath
     return { ...beneath, decision: { behavior: 'allow' } }

@@ -41,12 +41,24 @@ an item Dan said to leave for the morning.
 
 ### 2. Find the blocked steps the plan needs
 
-Overnight, sleep mode refuses a production write, a secret write, switching a job or workflow on,
-and anything else Dan bans while he sleeps, unless his own words approve it. For each item, list
-every such step the session's plan already calls for, each as one specific action naming what it
-acts on: `applying migration 0346 to production with supabase db push from the #6123 worktree`,
-`switching on the Cometly feed check workflow if its dry step test passes`. One action each, never a
-class of actions ("any migration", "deploys"). A step the plan does not call for is not approved.
+Two checks can stop a step overnight, and words in a goal reach only one of them.
+
+Sleep mode itself refuses the four things Dan bans while he sleeps (a message to a person, a force
+push or deleting unmerged work, changing a password or a key, deleting or switching off something
+in an outside service), a deploy command where the repository only merges, and a database change
+that deletes data or that cannot be told to delete nothing (claude-config#5964). No words in a goal
+lift any of those: such a step waits for the morning, so plan around it and approve nothing for it.
+A database change that deletes nothing needs no approval: sleep mode lets `supabase db push` run
+where the repository is listed to merge, once its dry run in the same session shows files that
+delete nothing. Nor does a merge whose required checks are green, where the repository allows one.
+
+Auto mode's own safety check is the other, and it does read his words: it can refuse a step it
+judges risky, such as switching a job or workflow on, or a write a project's own rule blocks,
+unless he asked for that specific action. For each item, list every such step the session's plan
+already calls for, each as one specific action naming what it acts on: `applying migration 0346 to
+production with supabase db push from the #6123 worktree`, `switching on the Cometly feed check
+workflow if its dry step test passes`. One action each, never a class of actions ("any migration",
+"deploys"). A step the plan does not call for is not approved.
 
 ### 3. Run the script
 

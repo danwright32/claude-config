@@ -725,6 +725,28 @@ if tool == "Bash":
     # Applicable only in a command that holds nothing else but cd, by both of the reader readings
     # since #3472, so letting it through lets nothing else through with it.
     pushes = [f for f in found if calls.is_applicable(f)]
+    must_ask, read_clean, deletes_lib = [], [], []
+    def held(f, why):
+        told = (f[0] + ", and " + why, f[1])
+        if calls.is_second_reading(f):
+            told = calls.SecondReading(told)
+        must_ask.append(told)
+        return told
+    def push_files(f):
+        if not deletes_lib:
+            deletes_lib.append(part("sql_deletes_data_shared", "sql-deletes-data.py"))
+        lib, lib_why = deletes_lib[0]
+        if lib is None:
+            return None, "whether the files it applies delete data could not be read: " + lib_why
+        try:
+            verdict, told = lib.push_verdict(f.workdir, f.flags, d.get("session_id"), d.get("transcript_path"),
+                                             d.get("agent_id"), calls, sw, ap)
+        except Exception as e:
+            return None, "whether the files it applies delete data could not be read (" + type(e).__name__ + ")"
+        return ("clean" if verdict == lib.CLEAN else "exempt" if verdict == lib.EXEMPT else None), told
+    found = [held(f, "which files it applies cannot be told, because it is not the whole of its command: send "
+                  "`supabase db push` with only cd before it, after its dry run (claude-config#5964)")
+             if calls.night_client(f) == "push" and not calls.is_applicable(f) else f for f in found]
     if pushes:
         ap, ap_why = part("db_apply_approval_shared", "db-apply-approval.py")
         kept, released = [], []
@@ -754,17 +776,23 @@ if tool == "Bash":
                                          lambda c, w: calls.dry_push_dir(c, sw, w))
                 except Exception as e:
                     ok, why = False, "whether Dan applied it could not be checked (" + type(e).__name__ + ")"
+            files, files_why = (None, None) if ok or f.file is not None else push_files(f)
             if ok:
                 released.append(why)
-            else:
+            elif files == "clean":
+                read_clean.append("supabase db push applies only files that delete nothing: " + files_why)
+            elif f.file is not None or files == "exempt":
                 kept.append((f[0] + ", and no /db-apply Apply covers it: " + why
                              + ("" if test_why is None else "; nor a test project: " + test_why), f[1]))
-        if not kept and not released:
+            else:
+                kept.append(held(f, "no /db-apply Apply covers it: " + why + "; and " + files_why))
+        if not kept and not released and not read_clean:
             leave("pass\x1f" + plain(*UNKEPT))
         if not kept:
-            release("db-write-ask.sh lets this through: " + "; ".join(released) + " (claude-config#2763)")
+            release("db-write-ask.sh lets this through: " + "; ".join(released + read_clean)
+                    + " (claude-config#" + ("2763" if released else "5964") + ")")
         found = kept
-    uncovered = [f for f in found if standing(calls.standing_run_database(f, command)) is None]
+    uncovered = [f for f in found if any(f is m for m in must_ask) or standing(calls.standing_run_database(f, command)) is None]
     if not uncovered:
         whole = not SPLIT and calls.whole_supabase_write(command, found, sw, cwd if isinstance(cwd, str) else "")
         settle(calls.standing_run_database(found[0], command), whole)
@@ -779,7 +807,7 @@ if tool == "Bash":
     # it (claude-config#3472): a # that cannot be told from a comment, or a run that is not the
     # whole of its command once the shell reads on past a #.
     issues = ((["2536"] if len(deploys) < len(found) else []) + (["2660"] if deploys else [])
-              + (["2763"] if pushes else []) + (["3472"] if any(calls.is_second_reading(f) for f in found) else []))
+              + (["2763"] if pushes else []) + (["5964"] if must_ask else []) + (["3472"] if any(calls.is_second_reading(f) for f in found) else []))
     ask("; ".join(shown) + ("; and " + str(more) + " more in the same command" if more else ""),
         ", claude-config#".join(issues), " and ".join(kinds))
 

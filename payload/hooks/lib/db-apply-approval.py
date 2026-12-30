@@ -391,10 +391,24 @@ def _pickers(transcript_path, session_id, source, word, unread=None, deadline=No
     """applies(), for the pickers of one source that Dan answered with one word. deadline is
     _picker_faults'. whole keeps each picker's input as the dialog got it (answered_asks), where
     applies() keeps its metadata and the dry runs before it."""
+    return _read_by_dan(_walk(transcript_path, session_id, source, word, whole)[0], word, unread, deadline)
+
+
+def _result_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = [p.get("text") for p in content if isinstance(p, dict) and p.get("type") == "text"]
+        if parts and all(isinstance(p, str) for p in parts):
+            return "\n".join(parts)
+    return None
+
+
+def _walk(transcript_path, session_id, source, word, whole=False, undone=None):
     found, asked, dries, dry_sent = [], {}, [], {}
     with open(transcript_path, "rb") as f:
         for raw in f:
-            use = b"AskUserQuestion" in raw or b"dry-run" in raw
+            use = b"AskUserQuestion" in raw or b"dry-run" in raw or (undone is not None and UNDOES_A_DRY_RUN_BYTES.search(raw))
             waiting = list(asked) + list(dry_sent)
             if not use and not (waiting and b"tool_result" in raw and any(k in raw for k in waiting)):
                 continue
@@ -425,11 +439,14 @@ def _pickers(transcript_path, session_id, source, word, unread=None, deadline=No
                     if (isinstance(uid, str) and uid and isinstance(command, str) and "dry-run" in command
                             and sent is not None and isinstance(e.get("cwd"), str)):
                         dry_sent[uid.encode("utf-8", "surrogatepass")] = (sent, e["cwd"], command)
+                    if (undone is not None and isinstance(command, str) and "supabase" in command
+                            and UNDOES_A_DRY_RUN.search(command)):
+                        undone.append((sent, command))
                 elif item.get("type") == "tool_result" and isinstance(item.get("tool_use_id"), str):
                     key = item["tool_use_id"].encode("utf-8", "surrogatepass")
                     dry = dry_sent.pop(key, None)
                     if dry is not None and not item.get("is_error"):
-                        dries.append(dry)
+                        dries.append(dry + (_result_text(item.get("content")),))
                     pair = asked.pop(key, None)
                     result = e.get("toolUseResult")
                     if pair is not None and _answered(pair[0], result, item.get("is_error"), word):
@@ -438,7 +455,7 @@ def _pickers(transcript_path, session_id, source, word, unread=None, deadline=No
                         shown = result.get("questions")
                         got = dict(pair[0], questions=shown) if isinstance(shown, list) and shown else pair[0]
                         found.append((got, got if whole else (pair[0]["metadata"], pair[1])))
-    return _read_by_dan(found, word, unread, deadline)
+    return found, dries
 
 
 def _pending_why_not(pending, name):
@@ -465,33 +482,149 @@ def _dry_run_why_not(dries, workdir, folder, names, dry_dir):
     """None when a dry run of workdir's migrations came before the Apply, and nothing in folder
     (holding the .sql files names) has changed since it was sent, else why not (claude-config#2829).
     The latest such dry run is the one judged: the list on the picker was copied from it."""
-    here = os.path.realpath(workdir)
-    sent, unread = None, None
-    for at, cwd, command in dries:
-        try:
-            d = dry_dir(command, cwd) if dry_dir is not None else None
-        except Exception as e:
-            d, unread = None, type(e).__name__
-        if d is not None and os.path.realpath(d) == here:
-            sent = at
-    if sent is None and unread is not None:
+    latest, unread = _latest_dry(dries, workdir, dry_dir)
+    if latest is None and unread is not None:
         return ("a command naming --dry-run before Dan's Apply could not be read (" + unread
                 + "), so whether it was a dry run of this project could not be told")
-    if sent is None:
+    if latest is None:
         return ("no dry run of this project's migrations finished in this session before Dan's Apply, "
                 "so the list of what the push would send was never shown to him")
+    changed, why = _changed_since(folder, names, latest[0][0])
+    if why is not None:
+        return why
+    if changed:
+        return (changed + " written, renamed or added after "
+                "the dry run Dan saw, so the push could send what that dry run did not list")
+    return None
+
+
+def _latest_dry(dries, workdir, read):
+    here = os.path.realpath(workdir)
+    latest, unread = None, None
+    for dry in dries:
+        try:
+            got = read(dry[2], dry[1]) if read is not None else None
+        except Exception as e:
+            got, unread = None, type(e).__name__
+        d = got[0] if isinstance(got, tuple) else got
+        if d is not None and os.path.realpath(d) == here:
+            latest = (dry, got)
+    return latest, unread
+
+
+def _changed_since(folder, names, sent):
     changed = []
     for n in names:
         try:
             if os.stat(os.path.join(folder, n)).st_ctime_ns >= sent:
                 changed.append(n)
         except OSError as e:
-            return n + " could not be read (" + type(e).__name__ + ")"
+            return None, n + " could not be read (" + type(e).__name__ + ")"
+    if not changed:
+        return None, None
+    shown = ", ".join(n[:120] for n in changed[:20]) + (", and more" if len(changed) > 20 else "")
+    return shown + (" was" if len(changed) == 1 else " were"), None
+
+
+UNDOES_A_DRY_RUN = re.compile(r"\bmigrations?[\s\\]+(?:repair|down)\b|\bdb[\s\\]+reset\b")
+UNDOES_A_DRY_RUN_BYTES = re.compile(rb"\bmigrations?[\s\\n]+(?:repair|down)\b|\bdb[\s\\n]+reset\b")
+PLAIN_SQL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,250}\.sql")
+AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
+DRY_LIST_HEAD = "Would push these migrations:"
+DRY_LIST_LINE = re.compile(r"\s*\u2022\s*(\S+)\s*")
+
+
+def _dry_list(text):
+    if not isinstance(text, str):
+        return None
+    lines = text.splitlines()
+    records = [line.strip() for line in lines if line.strip().startswith("{") and '"dryRun"' in line]
+    if len(records) != 1:
+        return None
+    try:
+        got = json.loads(records[0])
+    except ValueError:
+        return None
+    if not isinstance(got, dict) or got.get("dryRun") is not True:
+        return None
+    names = got.get("migrations")
+    if not isinstance(names, list) or not all(isinstance(n, str) and PLAIN_SQL.fullmatch(n) for n in names):
+        return None
+    if got.get("seeds") != [] or got.get("roles") != [] or got.get("upToDate") is not (not names):
+        return None
+    listed, listing = [], False
+    for line in lines:
+        if line.strip() == DRY_LIST_HEAD:
+            listing = True
+            continue
+        if listing:
+            m = DRY_LIST_LINE.fullmatch(line)
+            if m is None:
+                listing = False
+            else:
+                listed.append(m.group(1))
+    if listed != names or len(set(names)) != len(names):
+        return None
+    return names
+
+
+def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dry_run):
+    paths = [transcript_path]
+    if (isinstance(agent_id, str) and AGENT_ID.fullmatch(agent_id) and isinstance(transcript_path, str)
+            and transcript_path.endswith(".jsonl")):
+        paths.append(os.path.join(transcript_path[:-len(".jsonl")], "subagents", "agent-" + agent_id + ".jsonl"))
+    dries, undone = [], []
+    for k, path in enumerate(paths):
+        try:
+            dries.extend(_walk(path, session_id, SOURCE, APPLY, undone=undone)[1])
+        except (OSError, TypeError, ValueError) as e:
+            if k == 0:
+                return None, "this session's transcript could not be read (" + type(e).__name__ + ")", False
+    dries.sort(key=lambda dry: dry[0])
+    latest, unread = _latest_dry(dries, workdir, dry_run)
+    if latest is None:
+        if unread is not None:
+            return None, "a command naming --dry-run in this session could not be read (" + unread + ")", True
+        return None, "no dry run of this directory's migrations finished in this session", True
+    (sent, _, _, text), (_, dry_all) = latest
+    if bool(dry_all) != bool(include_all):
+        return None, ("this session's last dry run of it was sent " + ("with" if dry_all else "without")
+                      + " --include-all and the push is sent " + ("with" if include_all else "without")
+                      + " it, so the two do not send the same files"), True
+    later = [command for at, command in undone if at is None or at >= sent]
+    if later:
+        return None, ("a command that can change which migrations are pending ("
+                      + " ".join(later[0].split())[:80] + ") was sent after the dry run"), True
+    names = _dry_list(text)
+    if names is None:
+        return None, "the list its last dry run printed could not be read", True
+    folder = os.path.join(workdir, "supabase", "migrations")
+    try:
+        present = sorted(n for n in os.listdir(folder) if n.endswith(".sql"))
+    except OSError as e:
+        if names:
+            return None, "supabase/migrations could not be read (" + type(e).__name__ + ")", False
+        present = []
+    missing = [n for n in names if n not in present]
+    if missing:
+        return None, missing[0][:120] + ", which the dry run lists, is not in supabase/migrations", True
+    links = [n for n in names if os.path.islink(os.path.join(folder, n))]
+    if links:
+        return None, links[0][:120] + " is a link, and what it points at can change with no trace in the folder", False
+    changed, why = _changed_since(folder, present, sent)
+    if why is not None:
+        return None, why, False
     if changed:
-        shown = ", ".join(n[:120] for n in changed[:20]) + (", and more" if len(changed) > 20 else "")
-        return (shown + (" was" if len(changed) == 1 else " were") + " written, renamed or added after "
-                "the dry run Dan saw, so the push could send what that dry run did not list")
-    return None
+        return None, (changed + " written, renamed or added after the dry run, so the push could send what "
+                      "that dry run did not list"), True
+    try:
+        if os.stat(os.path.join(workdir, "supabase", ".temp", "project-ref")).st_ctime_ns >= sent:
+            return None, "the project it is linked to was set after the dry run", True
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        return None, "supabase/.temp/project-ref could not be read (" + type(e).__name__ + ")", False
+    return [os.path.join(folder, n) for n in names], None, False
 
 
 def _why_not(meta, dries, ref, folder, names, file, workdir, dry_dir):
@@ -756,7 +889,7 @@ def _unapproved(workdir, ref, deadline, session_id=None, transcript_path=None, a
             "only once he has, whatever commit, merge, pull, rebase or cherry pick carried it to HEAD. " + HOW_TO_TRUST)
 
 
-def on_test_project(workdir, flags, session_id=None, transcript_path=None, agent=True, unkept=None):
+def on_test_project(workdir, flags, session_id=None, transcript_path=None, agent=True, unkept=None, ref=None):
     """(True, the ref) when a `supabase db query -f` run in workdir with flags goes to a project its
     checkout marks as test (TEST_LIST, claude-config#2643), else (False, why not). Fails closed: a
     list missing, unreadable, not text, larger than TEST_LIST_BYTES, other than what git has committed
@@ -768,9 +901,12 @@ def on_test_project(workdir, flags, session_id=None, transcript_path=None, agent
     why = _flags_why_not(flags, QUERY_FLAGS, "a test project's list covers only a run")
     if why is not None:
         return False, why
-    ref, why = _linked_ref(workdir)
     if ref is None:
-        return False, why
+        ref, why = _linked_ref(workdir)
+        if ref is None:
+            return False, why
+    elif not isinstance(ref, str) or not REF.fullmatch(ref):
+        return False, "the call names no project ref"
     path = os.path.join(workdir, TEST_LIST)
     try:
         with open(path, "rb") as f:

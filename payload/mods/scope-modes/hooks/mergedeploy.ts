@@ -1,7 +1,7 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
 import { plainHelperLine } from './mod-kit/helperline.ts'
-import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
+import { databaseChange, deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall } from './overnight.ts'
 import { FILE_COMMIT } from './nightbans.ts'
 import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
@@ -222,7 +222,7 @@ export const policyOf = (night: unknown, repo: string | undefined): Policy => {
  * one. `rewrite` is how the command is written so that it can be read (#3272), where the act is only
  * that it could not be: the refusal says it, since a refused call is otherwise sent no other way.
  */
-export type Act = { kind: 'merge' | 'deploy' | 'push-default'; what: string; repo?: string | null; rewrite?: string }
+export type Act = { kind: 'merge' | 'deploy' | 'database' | 'push-default'; what: string; repo?: string | null; rewrite?: string }
 
 /**
  * A package.json's scripts as the judge needs them: each script's body as the commands mod-kit's
@@ -406,8 +406,10 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
   const synced = syncCall(words)?.sub
   if (synced === 'pull') out.push({ kind: 'deploy', what: 'run claude-sync pull, which installs the config' })
   else if (synced !== undefined && SYNC_INSTALLS_OR_SENDS.has(synced)) out.push({ kind: 'deploy', what: `run claude-sync ${synced}, which installs or sends the config` })
-  const deploys = deployWith(words)
-  if (deploys) out.push({ kind: 'deploy', what: deploys })
+  const database = databaseChange(words)
+  const deploys = database ? undefined : deployWith(words)
+  if (database) out.push({ kind: 'database', what: database })
+  else if (deploys) out.push({ kind: 'deploy', what: deploys })
   else {
     const script = runnerScript(words)
     if (script) {

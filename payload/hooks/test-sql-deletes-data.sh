@@ -1,0 +1,437 @@
+#!/usr/bin/env bash
+set -uo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB="$DIR/lib/sql-deletes-data.py"
+pass=0
+fail=0
+check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
+
+if [ ! -f "$LIB" ]; then
+  echo "FAIL: there is no lib/sql-deletes-data.py beside this suite at $DIR"
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
+
+WORK="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$WORK"' EXIT
+HOME_A="$WORK/home"
+mkdir -p "$HOME_A"
+
+while IFS=$'\t' read -r label result; do
+  [ -n "$label" ] && check "$label" "$result"
+done < <(python3 -I -B - "$LIB" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sd", sys.argv[1])
+sd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sd)
+DELETES = [
+    ("a table dropped", "drop table t"),
+    ("a table dropped with if exists and cascade", "DROP TABLE IF EXISTS public.t CASCADE"),
+    ("a foreign table dropped", "drop foreign table ft"),
+    ("a schema dropped", "drop schema s"),
+    ("a database dropped", "drop database d"),
+    ("a materialized view dropped", "drop materialized view mv"),
+    ("everything a role owns dropped", "drop owned by r"),
+    ("a column dropped", "alter table t drop column c"),
+    ("a column dropped without the word column", "alter table t drop c"),
+    ("a column dropped with if exists", "ALTER TABLE t DROP COLUMN IF EXISTS c"),
+    ("a column dropped after a constraint in one statement", "alter table t drop constraint c, drop column d"),
+    ("a column dropped after a default in one statement", "alter table t alter column c drop default, drop column d"),
+    ("a column dropped from a table named alter", "alter table alter drop column c"),
+    ("a column dropped from a foreign table", "alter foreign table ft drop column c"),
+    ("an attribute of a type dropped", "alter type ty drop attribute a"),
+    ("a table emptied", "truncate t"),
+    ("a table emptied with table only", "truncate table only t"),
+    ("a table with a quoted name emptied", 'truncate "T"'),
+    ("rows deleted", "delete from t where id = 1"),
+    ("rows deleted in mixed case across lines", "DeLeTe\n  FROM\n t"),
+    ("rows deleted behind a CTE", "with d as (delete from t returning *) select * from d"),
+    ("rows deleted behind EXPLAIN ANALYZE", "explain analyze delete from t"),
+    ("a MERGE with a delete", "merge into t using s on t.id = s.id when matched then delete"),
+    ("a partition detached", "alter table t detach partition p"),
+    ("a partition dropped", "drop table p_2020"),
+    ("rows deleted in a DO block", "do $$ begin delete from t; end $$"),
+    ("a table emptied in a DO block that names its language first", "do language plpgsql $$ begin truncate t; end $$"),
+    ("a table dropped in a DO block inside a DO block", "do $a$ begin execute 1; do $b$ begin drop table t; end $b$; end $a$"),
+    ("a function dropped with cascade", "drop function f() cascade"),
+    ("a view dropped with cascade", "drop view v cascade"),
+    ("a type dropped with cascade", "drop type ty cascade"),
+    ("a delete after a comment", "-- a note\ndelete from t"),
+    ("a delete after a string that ends in a doubled quote", "select 'it''s'; delete from t"),
+    ("a drop after an escape string holding a backslash", "select e'\\\\' ; drop table t"),
+    ("a drop after a block comment holding a comment", "/* a /* b */ c */ drop table t"),
+    ("a delete after a dollar quoted string", "select $x$ text $x$; delete from t"),
+]
+UNKNOWN = [
+    ("a statement made as it runs in a DO block", "do $$ begin execute 'x'; end $$"),
+    ("a statement built with format in a DO block", "do $$ begin execute format('drop table %I', n); end $$"),
+    ("a prepared statement run", "execute gone(1)"),
+    ("a DO block in another language", "do $$ x $$ language plv8"),
+    ("a column's type changed", "alter table t alter column c type int using c::int"),
+    ("a column's type changed with set data type", "alter table t alter c set data type text"),
+    ("an extension dropped", "drop extension e"),
+    ("a sequence dropped", "drop sequence s"),
+    ("something unknown dropped", "drop frobnicator f"),
+    ("a string that never closes", "select 'unterminated"),
+    ("a dollar quoted string that never closes", "select $a$ x"),
+    ("a comment that never closes", "/* x"),
+    ("a quoted name that never closes", 'select "x'),
+    ("a quote just after a backslash", "select 'a\\'; drop table t; --'"),
+    ("a client command", "select 1; \\i other.sql"),
+    ("a change to how strings are read", "set standard_conforming_strings = off"),
+    ("a call of a function the same text defines with a delete",
+     "create function f() returns void language plpgsql as $$ begin delete from t; end $$; select f()"),
+    ("a call of a function the same text defines in another language",
+     "create function g() returns void language plpython3u as $$ x $$; select public.g()"),
+    ("a call of a quoted function the same text defines with a truncate",
+     'create function "F"() returns void language sql as $$ truncate t $$; select "F"()'),
+    ("a DO block nested past the depth read", "do $a$ do $b$ do $c$ do $d$ do $e$ do $f$ do $g$ do $h$ select 1 $h$ $g$ $f$ $e$ $d$ $c$ $b$ $a$"),
+]
+CLEAN = [
+    ("a drop in a line comment", "-- drop table t\nselect 1"),
+    ("a delete in a block comment", "/* delete from t */ select 1"),
+    ("a drop in a string", "select 'drop table t'"),
+    ("a truncate in a COMMENT ON", "comment on table t is 'truncate t'"),
+    ("a delete in the body of a function", "create or replace function f() returns void language sql as $$ delete from t $$"),
+    ("a truncate in the body of a procedure", "create procedure p() language plpgsql as $$ begin truncate t; end $$"),
+    ("a function with a delete that is defined and granted, never called",
+     "create function f() returns void language plpgsql as $$ begin delete from t; end $$; grant execute on function f() to r; drop function if exists public.f()"),
+    ("a function dropped", "drop function f()"),
+    ("a policy dropped", "drop policy p on t"),
+    ("a trigger dropped", "drop trigger tg on t"),
+    ("a trigger dropped with cascade", "drop trigger if exists tg on t cascade"),
+    ("an index dropped", "drop index i"),
+    ("an index dropped with cascade", "drop index i cascade"),
+    ("a view dropped", "drop view v"),
+    ("a constraint dropped", "alter table t drop constraint c"),
+    ("a constraint dropped from a domain", "alter domain d drop constraint c"),
+    ("a default dropped", "alter table t alter column c drop default"),
+    ("not null dropped", "alter table t alter c drop not null"),
+    ("a table taken out of a publication", "alter publication p drop table t"),
+    ("a trigger on delete or truncate", "create trigger tg after delete or truncate on t for each row execute function f()"),
+    ("a trigger before truncate", "create trigger tg before truncate on t execute procedure f()"),
+    ("delete and truncate granted", "grant delete, truncate on t to r"),
+    ("truncate revoked", "revoke truncate on t from r"),
+    ("a policy for delete", "create policy p on t for delete using (true)"),
+    ("a foreign key that cascades on delete", "alter table t add constraint fk foreign key (a) references u on delete cascade"),
+    ("an update", "update t set a = 1"),
+    ("an insert that does nothing on conflict", "insert into t values (1) on conflict do nothing"),
+    ("execute granted on a function", "grant execute on function f() to r"),
+    ("a column added and indexed", "alter table t add column c int; create index i on t (c)"),
+    ("an escape string holding a quote", "select E'it\\'s', 'x'"),
+    ("a temporary table dropped at commit", "create temp table tmp on commit drop as select 1"),
+    ("a column named for a keyword", 'select "drop", "delete" from t'),
+    ("no statement", ""),
+]
+for want, cases in ((sd.DELETES, DELETES), (sd.UNKNOWN, UNKNOWN), (sd.CLEAN, CLEAN)):
+    for label, sql in cases:
+        got, statement, why = sd.judge_sql(sql)
+        named = want == sd.CLEAN or (isinstance(why, str) and why)
+        print(label + " reads as " + want + "\t" + ("ok" if got == want and named else "got " + got + ": " + str(why)[:120]))
+got = sd.judge_sql("alter table t add c int;\n  delete\n from   runs  where id = 7;\nselect 1")
+print("the statement named is the one that deletes, on one line\t" + ("ok" if got[1] == "delete from runs where id = 7" else "named " + repr(got[1])))
+got = sd.judge_sql("do $$ begin execute 'x'; end $$; drop table t")
+print("a statement that deletes is told before one that cannot be told\t" + ("ok" if got[0] == sd.DELETES else "got " + got[0]))
+got = sd.judge_sql(None)
+print("a statement that is not text cannot be told\t" + ("ok" if got[0] == sd.UNKNOWN else "got " + got[0]))
+PY
+)
+
+FILES="$WORK/files"
+mkdir -p "$FILES"
+printf 'create table a (id int);\n' > "$FILES/clean.sql"
+printf 'drop table a;\n' > "$FILES/drops.sql"
+printf 'select 1 \xff\xfe;\n' > "$FILES/notutf8.sql"
+printf 'create function f() returns void language sql as $$ delete from a $$;\n' > "$FILES/defines.sql"
+printf 'select f();\n' > "$FILES/calls.sql"
+judged() { python3 -I -B "$LIB" judge "$@" | python3 -c 'import json, sys; print(" ".join(json.loads(l)["verdict"] for l in sys.stdin))'; }
+got="$(judged "$FILES/clean.sql" "$FILES/drops.sql" "$FILES/notutf8.sql" "$FILES/missing.sql")"
+[ "$got" = "clean deletes unknown unknown" ] && check "files are judged one by one: clean, deleting, not text and missing" ok || check "files are judged one by one: clean, deleting, not text and missing" "got: $got"
+got="$(judged "$FILES/defines.sql" "$FILES/calls.sql")"
+[ "$got" = "clean unknown" ] && check "a later file calling a function an earlier file defines with a delete cannot be told" ok || check "a later file calling a function an earlier file defines with a delete cannot be told" "got: $got"
+python3 -I -B "$LIB" >/dev/null 2>&1
+[ $? -eq 2 ] && check "the reader run with no mode exits 2" ok || check "the reader run with no mode exits 2" "it did not"
+
+PROJ="$WORK/proj"
+MIGS="$PROJ/supabase/migrations"
+mkdir -p "$MIGS" "$PROJ/supabase/.temp" "$WORK/elsewhere/supabase/migrations"
+printf 'exampleprojectref000' > "$PROJ/supabase/.temp/project-ref"
+printf 'create table a (id int);\n' > "$MIGS/001_first.sql"
+printf 'alter table a add column note text;\n' > "$MIGS/002_note.sql"
+printf 'alter table a drop column note;\n' > "$MIGS/003_drop.sql"
+printf 'do $$ begin execute format(%s, 1); end $$;\n' "'select %s'" > "$MIGS/004_dynamic.sql"
+printf 'select 1;\n' > "$WORK/read.sql"
+printf 'delete from a;\n' > "$WORK/delete.sql"
+
+now_iso() { python3 -c 'import datetime, sys; print((datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=float(sys.argv[1]))).isoformat(timespec="milliseconds").replace("+00:00", "Z"))' "${1:-0}"; }
+
+talk() {
+  python3 - "$@" <<'PY'
+import datetime, json, sys
+path, sid = sys.argv[1:3]
+opts = dict(a.split("=", 1) for a in sys.argv[3:])
+
+
+def stamp(seconds):
+    t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=float(seconds))
+    return t.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def call(uid, command, cwd, at, out, err=False):
+    return [
+        {"type": "assistant", "sessionId": sid, "timestamp": stamp(at), "cwd": cwd, "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": uid, "name": "Bash", "input": {"command": command, "description": "d"}}]}},
+        {"type": "user", "sessionId": sid, "timestamp": stamp(at), "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": uid, "content": out, "is_error": err}]}},
+    ]
+
+
+lines = [{"type": "user", "sessionId": sid, "message": {"role": "user", "content": "push the migrations"}}]
+if "cmd" in opts:
+    lines += call("toolu_dry1", opts["cmd"], opts["cwd"], opts.get("at", "600"), opts.get("out", ""), opts.get("err") == "1")
+if "then" in opts:
+    lines += call("toolu_then1", opts["then"], opts["cwd"], opts.get("thenat", "601"), "done")
+with open(path, opts.get("mode", "w")) as f:
+    for l in lines:
+        f.write(json.dumps(l) + "\n")
+PY
+}
+dry_out() {
+  python3 - "$@" <<'PY'
+import json, sys
+names = sys.argv[1:]
+out = ["Initialising login role...", "DRY RUN: migrations will *not* be pushed to the database.", "Connecting to remote database..."]
+if names:
+    out += ["Would push these migrations:"] + [" \u2022 " + n for n in names]
+else:
+    out += ["Remote database is up to date."]
+out += [json.dumps({"upToDate": not names, "dryRun": True, "migrations": names, "seeds": [], "roles": [],
+                    "message": "Finished supabase db push."}, separators=(",", ":")),
+        "A new version of Supabase CLI is available: v3.8.0 (currently installed v2.117.0)"]
+print("\n".join(out))
+PY
+}
+night() {
+  python3 -c 'import json, sys
+p = {"tool": sys.argv[1], "input": json.loads(sys.argv[2]), "cwd": sys.argv[3], "session_id": "s1", "transcript_path": sys.argv[4]}
+if len(sys.argv) > 5 and sys.argv[5]:
+    p["agent_id"] = sys.argv[5]
+print(json.dumps(p))' "$@" | (cd "$WORK" && env -u CLAUDE_HOME HOME="$HOME_A" python3 -I -B "${READER:-$LIB}" night) | python3 -c '
+import json, sys
+t = sys.stdin.read()
+try:
+    a = json.loads(t)
+except ValueError:
+    print("unparsed|||" + t[:200])
+    raise SystemExit
+print("|".join([str(a.get("verdict")), str(a.get("deletes", "")), str(a.get("retry", "")), str(a.get("what", "")), str(a.get("why", ""))]))'
+}
+bash_in() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1]}))' "$1"; }
+expect() {
+  local label="$1" want="$2" got; shift 2
+  got="$(night "$@")"
+  # shellcheck disable=SC2254
+  case "$got" in $want) check "$label" ok ;; *) check "$label" "wanted $want, got ${got:0:500}" ;; esac
+}
+sends() { expect "$1" "$2" Bash "$(bash_in "${4:-supabase db push}")" "${5:-$PROJ}" "$3" "${6:-}"; }
+PASSES='pass||||'
+
+NONE_T="$WORK/none.jsonl"
+talk "$NONE_T" s1
+T="$WORK/t.jsonl"
+DRY='supabase db push --dry-run'
+
+sends "a push with no dry run in the session is refused, saying to run one" 'refuse|False|True|run supabase db push|*no dry run*supabase db push --dry-run*' "$NONE_T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql 002_note.sql)"
+sends "a push whose dry run lists files that delete nothing goes ahead" "$PASSES" "$T"
+sends "the same push from a cd to the project goes ahead" "$PASSES" "$T" "cd $PROJ && supabase db push" "$WORK/elsewhere"
+sends "the same push with --linked and --yes goes ahead" "$PASSES" "$T" "supabase db push --linked --yes"
+sends "the same push named by --workdir goes ahead" "$PASSES" "$T" "supabase db push --workdir $PROJ" "$WORK/elsewhere"
+talk "$T" s1 cmd="cd $PROJ && $DRY --linked" cwd="$WORK/elsewhere" out="$(dry_out 001_first.sql)"
+sends "a dry run sent from a cd to the project counts" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out)"
+sends "a push whose dry run found nothing to push goes ahead" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 002_note.sql 003_drop.sql)"
+sends "a push of a file that drops a column is refused, naming the file and the statement" 'refuse|True|False|run supabase db push|003_drop.sql deletes data*alter table a drop column note*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 002_note.sql 004_dynamic.sql)"
+sends "a push of a file that cannot be told is refused, naming it" 'refuse|False|False|run supabase db push|004_dynamic.sql cannot be told*EXECUTE*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 004_dynamic.sql 003_drop.sql)"
+sends "a file that deletes is told before one that cannot be told" 'refuse|True|False|*|003_drop.sql deletes data*' "$T"
+
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=-600 out="$(dry_out 001_first.sql)"
+touch "$MIGS/001_first.sql"
+sends "a push after a migration file changed since the dry run is refused as stale" 'refuse|False|True|*|*001_first.sql*after the dry run*supabase db push --dry-run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=-600 out="$(dry_out 002_note.sql)"
+sends "a file the dry run did not list, changed since it, makes the dry run stale too" 'refuse|False|True|*|*001_first.sql*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a dry run stamped after every file is not stale (the control for the two above)" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=0 out="$(dry_out 001_first.sql)"
+sends "a dry run stamped now, after every file was last written, is not stale (the control for the next)" "$PASSES" "$T"
+printf 'exampleprojectref000' > "$PROJ/supabase/.temp/project-ref"
+sends "a project linked after the dry run makes it stale" 'refuse|False|True|*|*the project it is linked to was set after the dry run*supabase db push --dry-run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql 009_gone.sql)"
+sends "a file the dry run lists that is not in the folder is refused" 'refuse|False|True|*|*009_gone.sql*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out ../../../read.sql)"
+sends "a listed name that is no plain file name is refused" 'refuse|False|*|*|*list*' "$T"
+ln -s "$WORK/read.sql" "$MIGS/005_link.sql"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 005_link.sql)"
+sends "a listed file that is a link is refused" 'refuse|False|*|*|*005_link.sql*link*' "$T"
+rm -f "$MIGS/005_link.sql"
+
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="Would push these migrations:
+ 001_first.sql"
+sends "a dry run whose list cannot be read is refused" 'refuse|False|True|*|*list*could not be read*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql | sed 's/001_first.sql"/002_note.sql"/')"
+sends "a dry run whose two lists disagree is refused" 'refuse|False|True|*|*list*could not be read*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql | sed 's/"seeds":\[\]/"seeds":["seed.sql"]/')"
+sends "a dry run that lists a seed is refused" 'refuse|False|True|*|*list*could not be read*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" err=1
+sends "a dry run that failed is no dry run" 'refuse|False|True|*|*no dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$WORK/elsewhere" at=600 out="$(dry_out 001_first.sql)"
+sends "a dry run of another directory is no dry run of this one" 'refuse|False|True|*|*no dry run*' "$T"
+talk "$T" s2 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a dry run of another session is no dry run of this one" 'refuse|False|True|*|*no dry run*' "$T"
+talk "$T" s1 cmd="$DRY 2>&1 | tail -15" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a dry run piped into another command is not the whole of its command, so it does not count" 'refuse|False|True|*|*no dry run*' "$T"
+talk "$T" s1 cmd="$DRY --db-url postgresql://u:p@db.other-host.example/app" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a dry run of another database by its address does not count" 'refuse|False|True|*|*no dry run*' "$T"
+talk "$T" s1 cmd="$DRY --include-all" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a dry run with --include-all does not cover a push without it" 'refuse|False|True|*|*--include-all*' "$T"
+sends "a dry run with --include-all covers a push with it" "$PASSES" "$T" "supabase db push --include-all"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a dry run without --include-all does not cover a push with it" 'refuse|False|True|*|*--include-all*' "$T" "supabase db push --include-all"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="supabase migration repair --status reverted 003" thenat=601
+sends "a migration repair sent after the dry run makes it stale" 'refuse|False|True|*|*repair*after*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)" then="supabase migration list" thenat=601
+sends "a migration list sent after the dry run does not (the control)" "$PASSES" "$T"
+
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+sends "a push to another database by its address is refused" 'refuse|False|False|*|*--db-url*' "$T" "supabase db push --db-url postgresql://u:p@db.other-host.example/app"
+sends "a push that includes the seed is refused" 'refuse|False|False|*|*--include-seed*' "$T" "supabase db push --include-seed"
+sends "a push that includes roles is refused" 'refuse|False|False|*|*--include-roles*' "$T" "supabase db push --include-roles"
+sends "a push with --linked written as off is refused" 'refuse|False|False|*|*--linked*' "$T" "supabase db push --linked=false"
+sends "a push to the database on this Mac goes ahead" "$PASSES" "$NONE_T" "supabase db push --local"
+sends "a push naming both --local and --linked is not local" 'refuse|*' "$NONE_T" "supabase db push --local --linked"
+sends "a dry run goes ahead" "$PASSES" "$NONE_T" "supabase db push --dry-run"
+sends "a push beside another command is refused as not the whole of its command" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "supabase db push && echo done"
+sends "a push piped into another command is refused as not the whole of its command" 'refuse|False|True|run supabase db push|*not the whole*' "$T" "supabase db push 2>&1 | tail -5"
+sends "a push in a command the reader cannot read is refused" 'refuse|False|*' "$T" 'eval "$RUNNER supabase db push"'
+
+AGENT_DIR="$WORK/t/subagents"
+mkdir -p "$AGENT_DIR"
+talk "$AGENT_DIR/agent-a1b2c3.jsonl" s1 cmd="$DRY" cwd="$PROJ" at=600 out="$(dry_out 001_first.sql)"
+cp "$NONE_T" "$WORK/t.jsonl"
+sends "a subagent's push is judged by the dry run in its own transcript, beside the session's" "$PASSES" "$WORK/t.jsonl" "supabase db push" "$PROJ" a1b2c3
+sends "the session's own push is not judged by a subagent's dry run" 'refuse|False|True|*|*no dry run*' "$WORK/t.jsonl"
+sends "an agent id that is no plain name reads no file" 'refuse|False|True|*|*no dry run*' "$WORK/t.jsonl" "supabase db push" "$PROJ" "../t/subagents/agent-a1b2c3"
+sends "a transcript that is not there is refused" 'refuse|False|*' "$WORK/absent.jsonl"
+
+run() { expect "$1" "$2" Bash "$(bash_in "$3")" "${4:-$PROJ}" "$NONE_T"; }
+run "supabase migration up, which goes to the database on this Mac, goes ahead" "$PASSES" "supabase migration up"
+run "supabase migration up --local goes ahead" "$PASSES" "supabase migration up --local"
+run "supabase migration up of the linked project is refused, naming supabase db push" 'refuse|False|True|run supabase migration up|*supabase db push*' "supabase migration up --linked"
+run "supabase migration up of a database by its address is refused" 'refuse|False|True|run supabase migration up|*' "supabase migration up --db-url postgresql://u:p@db.other-host.example/app"
+run "supabase migration down of the linked project is refused as deleting" 'refuse|True|False|run supabase migration down|*' "supabase migration down --linked --last 1 --yes"
+run "supabase migration down --local goes ahead" "$PASSES" "supabase migration down --local --last 1"
+run "supabase migration list goes ahead" "$PASSES" "supabase migration list"
+run "supabase migration repair keeps its answer: this reader refuses nothing" "$PASSES" "supabase migration repair --status applied 001"
+run "supabase db reset keeps its answer: this reader refuses nothing" "$PASSES" "supabase db reset --linked"
+run "a function deploy keeps its answer: this reader refuses nothing" "$PASSES" "supabase functions deploy f --no-verify-jwt"
+
+run "a delete sent with supabase db query is refused" 'refuse|True|False|run a statement with db query|*deletes data*delete from runs*' "supabase db query --linked 'delete from runs'"
+run "an update sent with supabase db query goes ahead" "$PASSES" "supabase db query --linked 'update runs set a = 1'"
+run "a read sent with supabase db query goes ahead" "$PASSES" "supabase db query --linked 'select 1'"
+run "a delete sent to the database on this Mac goes ahead" "$PASSES" "supabase db query --local 'delete from runs'"
+run "a delete sent with no word on where is refused" 'refuse|True|*' "supabase db query 'delete from runs'"
+run "a delete in a file sent with supabase db query is refused" 'refuse|True|False|*|*delete from a*' "supabase db query --linked -f $WORK/delete.sql"
+run "a read in a file sent with supabase db query goes ahead" "$PASSES" "supabase db query --linked -f $WORK/read.sql"
+run "a file sent with supabase db query beside another command cannot be told" 'refuse|False|False|*' "supabase db query --linked -f $WORK/read.sql && echo done"
+run "a statement held in a variable cannot be told" 'refuse|False|False|*' 'supabase db query --linked "$SQL"'
+run "a delete beside a local one is still refused" 'refuse|True|*' "supabase db query --local 'select 1' && supabase db query --linked 'delete from runs'"
+run "a subcommand of supabase db the reader does not know cannot be told" 'refuse|False|False|*' "supabase db frobnicate --linked"
+
+run "a delete sent with psql is refused" 'refuse|True|False|run a statement with psql|*deletes data*' "psql \"\$DATABASE_URL\" -c 'delete from runs'"
+run "a truncate sent with psql to an address on this Mac is refused: the address does not say where it goes" 'refuse|True|*' "psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -c 'truncate runs'"
+run "an update sent with psql goes ahead" "$PASSES" "psql \"\$DATABASE_URL\" -c 'update runs set a = 1'"
+run "a read sent with psql goes ahead" "$PASSES" "psql -c 'select 1'"
+run "a file sent with psql cannot be told" 'refuse|False|False|*' "psql -f $WORK/read.sql"
+run "psql reading its input cannot be told" 'refuse|False|False|*' "psql"
+run "a psql statement held in a variable cannot be told" 'refuse|False|False|*' 'psql -c "$SQL"'
+run "a psql the reader cannot read cannot be told" 'refuse|False|*' 'eval "$RUNNER psql -c x"'
+run "a delete sent through another client is not this reader's to refuse" "$PASSES" "sqlite3 app.db 'delete from runs'"
+run "a command that only names psql in a message goes ahead" "$PASSES" "git commit -m 'psql was slow, supabase too'"
+run "a command naming no database client goes ahead" "$PASSES" "ls -la && rm -rf build"
+run "a quoted program name is read as the shell runs it" 'refuse|True|*' "'psql' -c 'delete from runs'"
+
+SQL=mcp__claude_ai_Supabase__execute_sql
+MIG=mcp__claude_ai_Supabase__apply_migration
+tool() { expect "$1" "$2" "$3" "$4" "${5:-$PROJ}" "$NONE_T"; }
+tool "a delete through the connector is refused" 'refuse|True|False|run a statement with execute_sql|*deletes data*delete from runs*' "$SQL" '{"project_id": "exampleprojectref000", "query": "delete from runs"}'
+tool "an update through the connector goes ahead" "$PASSES" "$SQL" '{"project_id": "exampleprojectref000", "query": "update runs set a = 1"}'
+tool "a read through the connector goes ahead" "$PASSES" "$SQL" '{"project_id": "exampleprojectref000", "query": "select 1"}'
+tool "a migration that drops a table is refused" 'refuse|True|False|run a statement with apply_migration|*' "$MIG" '{"project_id": "exampleprojectref000", "name": "m", "query": "drop table runs"}'
+tool "a migration that creates a table goes ahead" "$PASSES" "$MIG" '{"project_id": "exampleprojectref000", "name": "m", "query": "create table t (id int)"}'
+tool "a migration that changes a column type cannot be told" 'refuse|False|False|*' "$MIG" '{"project_id": "exampleprojectref000", "name": "m", "query": "alter table t alter c type int"}'
+tool "a delete through another Supabase server is refused" 'refuse|True|*' mcp__supabase__execute_sql '{"query": "delete from runs"}'
+tool "a delete through a Supabase server whose name also holds another database is refused" 'refuse|True|*' mcp__supabase_snowflake_bridge__execute_sql '{"query": "delete from runs"}'
+tool "a statement that is a list cannot be told" 'refuse|False|False|*' "$SQL" '{"project_id": "exampleprojectref000", "query": ["delete", "from", "runs"]}'
+tool "a call with no statement cannot be told" 'refuse|False|False|*' "$MIG" '{"project_id": "exampleprojectref000", "name": "m"}'
+tool "a delete on a Snowflake server is not this reader's to refuse" "$PASSES" mcp__claude_ai_Snowflake__sql_exec_tool '{"sql": "delete from t"}'
+tool "another tool of a Supabase server goes ahead" "$PASSES" mcp__claude_ai_Supabase__list_tables '{"project_id": "exampleprojectref000"}'
+tool "a tool that is neither goes ahead" "$PASSES" Read '{"file_path": "/tmp/x"}'
+
+TEST_R="$WORK/testproj"
+mkdir -p "$TEST_R/supabase/.temp" "$TEST_R/supabase/migrations" "$TEST_R/.claude"
+printf 'testprojectref000001' > "$TEST_R/supabase/.temp/project-ref"
+printf 'drop table a;\n' > "$TEST_R/supabase/migrations/001_drop.sql"
+printf 'testprojectref000001\n' > "$TEST_R/.claude/supabase-test-projects"
+git -C "$TEST_R" init -q -b main
+git -C "$TEST_R" add -f .claude/supabase-test-projects
+git -C "$TEST_R" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m list
+TRUST_T="$WORK/trust.jsonl"
+talk "$TRUST_T" s1 cmd="$DRY" cwd="$TEST_R" at=600 out="$(dry_out 001_drop.sql)"
+sends "a deleting push to a project whose list line Dan has not approved is refused" 'refuse|True|*' "$TRUST_T" "supabase db push" "$TEST_R"
+expect "a delete through the connector on such a project is refused" 'refuse|True|*' "$SQL" '{"project_id": "testprojectref000001", "query": "delete from runs"}' "$TEST_R" "$TRUST_T"
+python3 - "$TRUST_T" "$TEST_R/.claude/supabase-test-projects" testprojectref000001 <<'PY'
+import json, sys
+path, listed, ref = sys.argv[1:4]
+q = "Trust " + ref + " as a test project?"
+ask = {"questions": [{"question": q, "header": "Test project", "multiSelect": False,
+                      "options": [{"label": "Trust", "description": "d"}, {"label": "Cancel", "description": "d"}]}],
+       "metadata": {"source": "db-test-project", "list": listed, "project_ref": ref}}
+with open(path, "a") as f:
+    f.write(json.dumps({"type": "assistant", "sessionId": "s1", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "toolu_trust1", "name": "AskUserQuestion", "input": ask}]}}) + "\n")
+    f.write(json.dumps({"type": "user", "sessionId": "s1", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_trust1", "content": "answered", "is_error": False}]},
+        "toolUseResult": {"questions": ask["questions"], "answers": {q: "Trust"}, "annotations": {}}}) + "\n")
+PY
+sends "a deleting push to a project on the approved test project list goes ahead" "$PASSES" "$TRUST_T" "supabase db push" "$TEST_R"
+expect "a delete through the connector on an approved test project goes ahead" "$PASSES" "$SQL" '{"project_id": "testprojectref000001", "query": "delete from runs"}' "$TEST_R" "$TRUST_T"
+expect "a delete through the connector on another project is still refused there" 'refuse|True|*' "$SQL" '{"project_id": "exampleprojectref000", "query": "delete from runs"}' "$TEST_R" "$TRUST_T"
+expect "a delete with supabase db query on an approved test project goes ahead" "$PASSES" Bash "$(bash_in "supabase db query --linked -f $WORK/delete.sql")" "$TEST_R" "$TRUST_T"
+[ -e "$HOME_A/.claude/state/supabase-test-projects/approved" ] && check "the night reader writes nothing on the record of approved lines" "it wrote one" || check "the night reader writes nothing on the record of approved lines" ok
+
+got="$(printf 'not json' | python3 -I -B "$LIB" night)"
+case "$got" in *'"verdict": "refuse"'*failed*) check "a payload that is not JSON is refused, saying the reader failed" ok ;; *) check "a payload that is not JSON is refused, saying the reader failed" "got: ${got:0:300}" ;; esac
+got="$(printf '[1]' | python3 -I -B "$LIB" night)"
+case "$got" in *'"verdict": "refuse"'*) check "a payload that is no object is refused" ok ;; *) check "a payload that is no object is refused" "got: ${got:0:300}" ;; esac
+ALONE="$WORK/alone"
+mkdir -p "$ALONE"
+cp "$LIB" "$ALONE/sql-deletes-data.py"
+READER="$ALONE/sql-deletes-data.py" expect "a reader whose shared libraries are missing refuses, saying it failed" 'refuse|False|*|*|*failed*' Bash "$(bash_in "supabase db push")" "$PROJ" "$NONE_T"
+READER="$ALONE/sql-deletes-data.py" expect "and it refuses a call naming no client the same way" 'refuse|False|*|*|*failed*' Bash "$(bash_in "ls")" "$PROJ" "$NONE_T"
+cp "$DIR/lib/db-write-calls.py" "$DIR/lib/shell-words.py" "$DIR/lib/local-test-db.py" "$ALONE/" 2>/dev/null
+printf 'raise RuntimeError("broken")\n' > "$ALONE/db-apply-approval.py"
+READER="$ALONE/sql-deletes-data.py" expect "a reader whose approval library is broken refuses" 'refuse|False|*|*|*failed*' Bash "$(bash_in "supabase db push")" "$PROJ" "$NONE_T"
+
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

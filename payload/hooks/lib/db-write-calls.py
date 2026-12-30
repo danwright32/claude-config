@@ -252,6 +252,8 @@ MAX_DEPTH = 4
 # a larger one is asked about unread. The hook has ten seconds in all.
 STATEMENT_FILE_MAX = 1 << 20
 NO_STATEMENT = "its statements are not in the command, so it reads them from its input"
+UNREAD_COMMAND = "a database client is named in a command"
+NOT_A_SUBCOMMAND = " is not a subcommand this hook knows"
 SHELL_VALUE = "it holds a shell variable or a substitution, known only as it runs"
 # A psql variable (:name, :'name', :"name"), which psql fills in before the statement runs. A cast
 # (::text) and a time ('12:30') are not one.
@@ -613,7 +615,7 @@ def standing_run_database(finding, command):
     why = finding[0]
     if OTHER_ADDRESS.search(re.sub(r"\\\n|[\"'\\]", "", command)) or is_function_deploy(finding) or unsure_fix(finding) is not None or BILLED_SUPABASE_RUN.match(why):
         return None
-    if why.startswith("a database client is named in a command"):
+    if why.startswith(UNREAD_COMMAND):
         if re.search(r"functions|deploy|create", command):
             return None
         named = {CLIENT_DATABASES.get(m.group(0)) for m in CLIENT_WORD.finditer(command)}
@@ -903,7 +905,7 @@ def _supabase_state(path):
         return []
     if sub in changes:
         return [(name + " " + changes[sub], None)]
-    return [(name + " is not a subcommand this hook knows, so whether it changes a database could "
+    return [(name + NOT_A_SUBCOMMAND + ", so whether it changes a database could "
              "not be told", None)]
 
 
@@ -974,7 +976,7 @@ def _supabase_db(path, files, dry, judge, here=None, flags=()):
         return []
     group, sub, rest = path[at], path[at + 1], path[at + 2:]
     name = "supabase " + ("db" if group == "db" else "migration") + " " + sub
-    unknown = [(name + " is not a subcommand this hook knows, so the call could not be classified as "
+    unknown = [(name + NOT_A_SUBCOMMAND + ", so the call could not be classified as "
                 "read only", None)]
     if group != "db":
         if sub in SUPABASE_MIGRATION_READS:
@@ -1046,7 +1048,7 @@ def _line(command, judge, sw, depth, plain=None, cwd=""):
             # calls measured), and a script file is given its arguments as data (`bash
             # issue-spool.sh note . "psql was slow"`), its own commands being in the file.
             if not sw.script_file(why) and CLIENT_WORD.search(sw.bare(text)):
-                out.append(("a database client is named in a command this hook cannot read (" + why
+                out.append((UNREAD_COMMAND + " this hook cannot read (" + why
                             + "), so the call could not be classified as read only", None))
             continue
         passed = []
@@ -1852,17 +1854,91 @@ def dry_push_dir(command, sw, cwd):
 
 
 def _dry_push_dir(command, sw, cwd):
-    """dry_push_dir()'s answer by one reading of the command, whichever sw gives."""
+    found = _dry_push(command, sw, cwd, DRY_RUN_FLAGS)
+    return None if found is None else found[0]
+
+
+def _flag_on(flags, flag):
+    on = False
+    for name, eq, value in flags:
+        if name == flag:
+            on = not eq or value.lower() in TRUE_WORDS
+    return on
+
+
+def _dry_push(command, sw, cwd, allowed):
     plain = plain_supabase(command, sw, cwd)
     if plain is None:
         return None
     here, text = plain
     path, flags = _supabase_words(sw.command_words(text), SUPABASE_VALUED)
-    if path != ["db", "push"] or not _dry(flags) or not {name for name, _, _ in flags} <= DRY_RUN_FLAGS:
+    if path != ["db", "push"] or not _dry(flags) or not {name for name, _, _ in flags} <= allowed:
         return None
-    if any(name == "--linked" and eq and value.lower() not in ("true", "1", "t") for name, eq, value in flags):
+    if any(name == "--linked" and eq and value.lower() not in TRUE_WORDS for name, eq, value in flags):
         return None
-    return _workdir(here, flags)
+    workdir = _workdir(here, flags)
+    return None if workdir is None else (workdir, _flag_on(flags, "--include-all"))
+
+
+PENDING_DRY_FLAGS = DRY_RUN_FLAGS | {"--include-all"}
+
+
+def dry_push_run(command, sw, cwd):
+    found = _dry_push(command, sw, cwd, PENDING_DRY_FLAGS)
+    if found is None:
+        return None
+    sure, fault = asked_reading(sw, lambda: _dry_push(command, sw, cwd, PENDING_DRY_FLAGS))
+    if fault is not None:
+        raise (CannotAsk if fault is CANNOT_SAY else UnsureLine)(fault)
+    return found if sure == found else None
+
+
+NIGHT_CLIENTS = (("supabase db push ", "push"), ("supabase migration up ", "migration up"),
+                 ("supabase migration down ", "migration down"), ("supabase db query ", "db query"),
+                 ("psql ", "psql"))
+SUPABASE_TARGETS = {"--linked", "--db-url", "--project-ref"}
+LOCAL_BY_DEFAULT = (["migration", "up"], ["migrations", "up"])
+
+
+def night_client(finding):
+    why = finding[0]
+    if not isinstance(why, str) or is_function_deploy(finding):
+        return None
+    if why.startswith(UNREAD_COMMAND):
+        return "unread"
+    for head, client in NIGHT_CLIENTS:
+        if why.startswith(head):
+            return "unread" if NOT_A_SUBCOMMAND in why else client
+    if why.startswith(("supabase db ", "supabase migration ")) and NOT_A_SUBCOMMAND in why:
+        return "unread"
+    return None
+
+
+def supabase_runs_local(command, sw, cwd):
+    here = cwd if isinstance(cwd, str) else ""
+    try:
+        if sw.read_crudely(command, here):
+            return False
+        records = sw.every_command(command, here)
+    except Exception:
+        return False
+    local = False
+    for _, text, wrapper, why, _ in records:
+        if not CLIENT_WORD.search(text):
+            continue
+        if why or wrapper:
+            return False
+        words = sw.command_words(strip_redirects(sw.command_rest(text, [])[0]))
+        if not words or _base(words[0]) != "supabase" or any("$" in w or "`" in w for w in words):
+            return False
+        path, flags = _supabase_words(words, SUPABASE_VALUED)
+        if {name for name, _, _ in flags} & SUPABASE_TARGETS:
+            return False
+        at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
+        if not _flag_on(flags, "--local") and (at is None or path[at:at + 2] not in LOCAL_BY_DEFAULT):
+            return False
+        local = True
+    return local
 
 
 class SecondReading(tuple):
@@ -1975,7 +2051,7 @@ def _bash_findings(command, judge, sw, cwd):
     return found
 
 
-UNTOLD = ("a database client is named in a command only a crude cut can read, which may leave out a "
+UNTOLD = (UNREAD_COMMAND + " only a crude cut can read, which may leave out a "
           "command it hands a shell (one made as the line runs, one deeper than the reader follows, "
           "or one behind a quote that never closes), so the call could not be classified as read only")
 
