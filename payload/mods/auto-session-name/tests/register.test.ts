@@ -6,6 +6,7 @@ import { githubRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { keysGoElsewhere } from '../hooks/midturn.ts'
 import { register } from '../hooks/register.ts'
+import { losesImage } from '../hooks/typing.ts'
 
 const MIN = 60_000
 const MENU_MS = 11_000
@@ -3665,6 +3666,35 @@ test('a half typed message only seen before it was set aside is still said to be
   await w.clock.settle()
   expect(w.logs.length).toBe(1)
   expect(w.logs[0]).toContain('Ctrl+S')
+})
+
+test('an old message brought up once the letters have reached the box is left alone (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  w.terminal.onType = async () => {
+    await edits($, w, RECONNECT)
+    await fills($, w, 'history', 'an old message')
+  }
+  await afterTyping(w)
+  expect(w.terminal.box.text).toBe('an old message')
+  expect(w.logs).toEqual([])
+})
+
+test('words typed on just before a search takes the letters come back whole (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { box: { text: 'half typed', cursor: 10 } })
+  w.terminal.onType = async () => {
+    await edits($, w, ' and more')
+    await fills($, w, 'history', 'an old message')
+  }
+  await afterTyping(w)
+  expect(w.terminal.box.text).toBe('half typed and more')
+  expect(w.logs.length).toBe(1)
+})
+
+test('an image is lost only when the box no longer holds its mark (#6015)', () => {
+  expect(losesImage('see [Image #1]', '')).toBe(true)
+  expect(losesImage('see [Image #1]', 'see [Image #2]')).toBe(true)
+  expect(losesImage('see [Image #1]', 'now [Image #1]')).toBe(false)
+  expect(losesImage('no image', '')).toBe(false)
 })
 
 test('an old message Dan brings up once the command has run is left alone (#6015)', withKit, async ($, on) => {

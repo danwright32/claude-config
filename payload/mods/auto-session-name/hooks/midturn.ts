@@ -121,7 +121,7 @@ export async function noteChange($: EngineInterface, e: { text: string; origin: 
 type Watch = { edit: Edit | null; isSeen: boolean; isDamaged: boolean; draft: string; isBack: boolean; recalled: string | null; wake: () => void }
 let watch: Watch | null = null
 const isOver = (w: Watch) => w.isSeen || w.isDamaged
-const isRecalled = (w: Watch) => w.recalled !== null && !w.edit && !isOver(w)
+const isRecalled = (w: Watch) => w.recalled !== null && !w.edit
 const seeDraft = (w: Watch, text: string): void => {
   if (w.edit && text.includes(w.draft)) w.isBack = true
 }
