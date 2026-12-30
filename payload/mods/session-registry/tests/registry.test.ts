@@ -64,7 +64,7 @@ type WorldOpts = {
   cwd?: () => string
   // A read of a file that is there and fails, by path, for as long as the path is named here.
   readFails?: Record<string, string>
-  ps?: Record<number, string> | { deny: string } | { exitCode: number; stdout: string }
+  ps?: Record<number, string> | { deny: string } | { exitCode: number; stdout: string } | { hangs: (limitMs: number) => Promise<void> }
 }
 const world = (on: On, opts: WorldOpts = {}) => {
   const files: Record<string, string> = { ...(opts.files ?? {}) }
@@ -222,6 +222,11 @@ const world = (on: On, opts: WorldOpts = {}) => {
     if (e.argv.includes('/bin/ps')) {
       asksOfPs.push(e.argv as string[])
       const ps = opts.ps ?? {}
+      if ('hangs' in ps) {
+        const limit = (e.init as { timeoutMs: number }).timeoutMs
+        await ps.hangs(limit)
+        return { deny: `ps did not answer within ${limit / 1000} seconds` } as never
+      }
       if ('deny' in ps) return { deny: ps.deny } as never
       if ('exitCode' in ps) return { value: { ...ps, stderr: 'ps: it failed', isStdoutTruncated: false, isStderrTruncated: false } } as never
       const started: Record<number, string> = { 1: 'Wed Dec 31 00:00:00 1969', ...ps }
@@ -387,7 +392,6 @@ test("a reload of the mod keeps this session's record: its start, its edits and 
   expect(own.closedAt).toBeNull()
 })
 
-// Quiet ten minutes, past the five that count as closed, but too recent for the cleanup to archive.
 const QUIET_RECORD = JSON.stringify({ v: 1, sessionId: 's1', cwd: '/repo/app', repoRoot: '/repo', startedAt: 80 * MIN, lastSeen: 90 * MIN, closedAt: null, transcriptPath: null, edits: ['/repo/old.ts'], extra: {} })
 for (const [what, text] of [
   ['a damaged record', '{ not a record'],
@@ -1317,8 +1321,6 @@ test("a mod whose start failed goes on with this session's record at the next ca
   expect(ids(l.open)).toEqual(['s1'])
   await call($, 'edit /repo/b.ts')
   expect(w.own()).toMatchObject({ startedAt: 10 * MIN, edits: ['/repo/a.ts', '/repo/b.ts'] })
-  // The beat the failed start never began: one write a minute, and the record still open past the
-  // five minutes a record nobody stamps is counted closed after.
   const before = w.writes.length
   await w.clock.advance(MIN + 1)
   expect(w.writes.length - before).toBe(1)
@@ -1701,6 +1703,68 @@ test('a look at the running processes that never answers holds a start no longer
   w.unhangList()
   expect(whereIs(w, 'long')).toBe('sessions')
   expect(w.logs.filter(t => t.startsWith(TOLD) && t.includes('no answer within 5 seconds')).length).toBe(1)
+})
+
+test('a ps that never answers is cut off before the look is, so the debug log says it was ps, also where the listing before it was slow (#5990)', withConsumer, async ($, on) => {
+  let reached = (_limitMs: number) => undefined as void
+  const limitOfPs = new Promise<number>(resolve => (reached = resolve))
+  let cutOff = () => undefined as void
+  const isCutOff = new Promise<void>(resolve => (cutOff = resolve))
+  const hangs = (limitMs: number) => {
+    reached(limitMs)
+    return isCutOff
+  }
+  const w = world(on, { files: { ...quietRecords, ...quietProcesses }, ps: { hangs } })
+  const listing = w.holdList(PROCESSES)
+  const starting = start($)
+  await listing.reached
+  await w.clock.advance(900)
+  listing.release()
+  await w.clock.advance(await limitOfPs)
+  cutOff()
+  await starting
+  expect(whereIs(w, 'long')).toBe('sessions')
+  expect(w.logs.filter(t => t.startsWith(TOLD)).map(t => t.includes('ps did not say which processes run'))).toEqual([true])
+})
+
+const OWN_UNLOADED = { [`${DIR}/s1.json`]: QUIET_RECORD, [`${DIR}/slow.json`]: recOf('slow', { lastSeen: NOW - MIN }), [`${PROCESSES}/41.json`]: processOf('s1') }
+
+test("a list from a mod loaded afresh has one 8 seconds for the look at its own quiet record and for its reads, so it refuses in its own words before Claude Code's 10 (#5990)", withConsumer, async ($, on) => {
+  const w = world(on, { files: OWN_UNLOADED, ps: running })
+  w.hangList(PROCESSES)
+  w.hang(`${DIR}/slow.json`)
+  const pending = call($, 'list')
+  await w.listHangReached
+  await w.clock.advance(5_001)
+  await w.hangReached
+  await w.clock.advance(3_000)
+  w.unhang()
+  expect(await pending).toMatch(/^list failed: session-registry read \d of 2 session records within 8 seconds/)
+  w.unhangList()
+})
+
+test('a list from a mod loaded afresh whose look and reads end inside the one 8 seconds still answers (#5990)', withConsumer, async ($, on) => {
+  const w = world(on, { files: OWN_UNLOADED, ps: running })
+  w.hangList(PROCESSES)
+  w.hang(`${DIR}/slow.json`)
+  const pending = call($, 'list')
+  await w.listHangReached
+  await w.clock.advance(5_001)
+  await w.hangReached
+  await w.clock.advance(2_900)
+  w.unhang()
+  expect(ids((JSON.parse(await pending) as Listed).open)).toEqual(['s1', 'slow'])
+  w.unhangList()
+})
+
+test('a list from a mod loaded afresh that cannot read its own record in 8 seconds says that is what it was waiting for (#5990)', withConsumer, async ($, on) => {
+  const w = world(on, { files: OWN_UNLOADED, ps: running })
+  w.hang(`${DIR}/s1.json`)
+  const pending = call($, 'list')
+  await w.hangReached
+  await w.clock.advance(8_001)
+  w.unhang()
+  expect(await pending).toBe("list failed: session-registry could not go on with this session's own record within 8 seconds, so it gives no list")
 })
 
 test('a list cut off while it asks which quiet sessions still run says that is what it was waiting for (#5990)', withConsumer, async ($, on) => {

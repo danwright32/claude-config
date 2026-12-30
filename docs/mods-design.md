@@ -1186,7 +1186,9 @@ change it judges by the five minutes alone.
   stamps.
 - **What it costs.** Nothing while every open record is stamped. Otherwise one listing, one `ps` and
   one read for each Claude Code process, kept for a minute; a look that could not read everything is
-  not kept.
+  not kept. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
+  asked of a copy of the mod that holds no record yet has one eight seconds for taking its own
+  record up, the look included, and for its reads, short of the ten Claude Code gives it.
 
 ## The remaining mods' surfaces (#613 to #621), settled 2026-10-04
 

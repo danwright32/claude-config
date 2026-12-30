@@ -19247,9 +19247,10 @@ minute; while it cannot be read, a quiet session counts as open and its record i
 said once in the debug log (#5990). A record that ended over an hour ago moves at the
 next session start to `~/.claude/state/sessions-archive/<the UTC day it ended>`, never deleted on
 the way, unless it still names background jobs, which the job watcher reads for its full 7 days; a
-day's folder goes once that whole day is 7 days past (#633). The list reads again only the open
-records and files the folder listing shows changed, and answers inside a limit of its own, short of
-the engine's, or refuses, which the collision guard turns into a refusal of the call (#911). A
+day's folder goes once that whole day is 7 days past (#633). The list reads again only the records
+stamped within five minutes and files the folder listing shows changed, and answers inside a limit
+of its own, short of the engine's, or refuses, which the collision guard turns into a refusal of the
+call (#911). A
 list Claude Code itself cuts off, at the limit it gives any call to another mod (10 seconds,
 measured 2026-10-05, docs/mods-design.md standing rule 4), the collision guard asks once more, and
 judges the call on the second answer as it would have on the first; a second silence refuses the
@@ -19272,7 +19273,9 @@ held, never dropped (#4476; `tools/check-mod-registry-caller.sh` fails a contrac
 or a reader that would let a list name no session). Read through
 `$.sessions` by the collision guard, the job watcher and the goal tracker, and from the shell hooks
 through `hooks/lib/session_registry.py` by the sleep queue and the merge quiz's cleanup of held
-quizzes (#1787). Records are written whole and moved into place; one that cannot be read is named,
+quizzes (#1787). That reader does not yet look at running processes: it judges a quiet session by
+the five minutes alone, until #4564. Records are written whole and moved into place; one that
+cannot be read is named,
 never read as no session. A transcript lookup that fails (a check or a search that errors or is cut
 off) gives no path and says why in the list's `transcriptUnread`, never read as not found, and is
 looked for again on the next read (#1636).

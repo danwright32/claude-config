@@ -14,7 +14,9 @@ export const mayHaveStamped = (processes: Processes, sessionId: string, at: numb
   return began === undefined ? processes.unread !== null : began === null || began <= at
 }
 
-export const LOOK_MS = 5_000
+const LOOK_MS = 5_000
+const PS_MARGIN_MS = 1_000
+export const PS_MS = LOOK_MS - PS_MARGIN_MS
 const RECORD_NAME = /^([1-9][0-9]*)\.json$/
 const SESSION_ID = /^[A-Za-z0-9-]+$/
 const START = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$/

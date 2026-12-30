@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Sessions, SessionsList, SessionsRecord } from '../types/index.d.ts'
 import { remember } from './bounded.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
-import { LOOK_MS, NOT_LOOKED, mayHaveStamped, mayRun, processesIn } from './processes.ts'
+import { NOT_LOOKED, PS_MS, mayHaveStamped, mayRun, processesIn } from './processes.ts'
 import type { Processes } from './processes.ts'
 
 const DEAD_MS = 5 * 60_000
@@ -406,7 +406,7 @@ export const register: Register = on => {
           list: d => built.fs.list(d),
           read: p => built.fs.read(p),
           exists: p => built.fs.exists(p),
-          run: argv => built.process.run(argv, { timeoutMs: LOOK_MS }),
+          run: argv => built.process.run(argv, { timeoutMs: PS_MS }),
           clock: { after: (ms, fn) => built.clock.after(ms, fn) },
         },
         `${h}/.claude/sessions`,
@@ -616,15 +616,7 @@ export const register: Register = on => {
       list: async (): Promise<SessionsList> => {
         // After a /clear, this session is the new conversation from the first read (#735).
         if (expectNew) await catchUp(false)
-        const selfId = await asker()
-        const h = home ?? (await built.env.get('HOME'))
-        const out: SessionsList = { open: [], closed: [], unreadable: [], selfId }
-        if (!h) {
-          out.unreadable.push('the sessions folder (HOME is not set)')
-          return out
-        }
-        const now = await built.clock.now()
-        const dir = dirOf(h)
+        const isTakingUp = rec === undefined
         let stopped = false
         let timer: { cancel: () => void } | undefined
         const sinceFirstAsked = new Promise<'expired'>(resolve => {
@@ -633,6 +625,21 @@ export const register: Register = on => {
             resolve('expired')
           })
         })
+        const asked = await Promise.race([asker().then(selfId => ({ selfId })), sinceFirstAsked]).catch((err: unknown) => {
+          timer?.cancel()
+          throw err
+        })
+        if (asked === 'expired')
+          throw new Error(`session-registry could not go on with this session's own record within ${LIST_MS / 1000} seconds, so it gives no list`)
+        const h = home ?? (await built.env.get('HOME'))
+        const out: SessionsList = { open: [], closed: [], unreadable: [], selfId: asked.selfId }
+        if (!h) {
+          timer?.cancel()
+          out.unreadable.push('the sessions folder (HOME is not set)')
+          return out
+        }
+        const now = await built.clock.now()
+        const dir = dirOf(h)
         const listingFailures: string[] = []
         let entries: Listing[] | null = null
         try {
@@ -713,7 +720,7 @@ export const register: Register = on => {
 
         let read = 0
         let isLooking = false
-        const expired = firstFailed
+        const expired = firstFailed || isTakingUp
           ? sinceFirstAsked
           : new Promise<'expired'>(resolve => {
               timer?.cancel()
