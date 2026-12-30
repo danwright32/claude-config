@@ -374,6 +374,11 @@ const noteOpened = async ($: EngineInterface) => {
 }
 const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, opened: Infinity, failed: Infinity }
 
+const sayTypedFailed = ($: EngineInterface, tried: Try, why: string) => {
+  const next = isLastTry(tried) ? 'Nothing more is typed, and the session connects once no turn is running' : 'It is tried again'
+  debug($, `could not connect to the Claude app by typing (try ${triesOf(tried)}: ${why}). ${next}`)
+}
+
 const noteTyped = async ($: EngineInterface, tried: Try, typed: Typed) => {
   const at = await $.clock.now()
   const why = typed.outcome === 'connected' ? undefined : typed.why
@@ -382,16 +387,14 @@ const noteTyped = async ($: EngineInterface, tried: Try, typed: Typed) => {
     if (typed.outcome !== 'not typed') return { ...cur, typed: { ...cur.typed, outcome: typed.outcome, at, why } }
     return { ...cur, typed: triesOf(tried) > 1 ? { ...cur.typed, outcome: 'failed', count: triesOf(tried) - 1, at: 0, why } : null }
   })
-  if (typed.outcome !== 'failed') return
-  const next = isLastTry(tried) ? 'This session now waits for its turn to end' : 'It tries again while the turn runs'
-  debug($, `could not connect to the Claude app during a turn (try ${triesOf(tried)}: ${why}). ${next}`)
+  if (typed.outcome === 'failed') sayTypedFailed($, tried, typed.why)
 }
 
 let lastNotTyped = ''
 const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, account: string) => {
   const now = await $.clock.now()
   const { rec: cur } = await read($)
-  const tried = cur?.typed?.outcome === 'opened' ? lostSoon({ ...cur.typed, count: triesOf(cur.typed) }, account, now) : cur?.typed
+  const tried = cur?.typed
   if (!mayTry(tried, now)) return
   const mine: Try = { account, outcome: 'asked', at: now, count: triesOf(tried) + 1 }
   const isSame = (r: Rec | null) => r?.seen?.entry === rec.seen.entry && !r.offByHandAt
@@ -420,6 +423,11 @@ const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, acc
   await noteTyped($, mine, typed)
 }
 
+const typedNow = (typed: Try | null | undefined, account: string, now: number): Try | null => {
+  if (typed?.outcome === 'opened') return lostSoon({ ...typed, count: triesOf(typed) }, account, now)
+  return typed?.account === account ? typed : null
+}
+
 const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live) => {
   const account = accountKey(await $.modkit.account())
   if (!account) return
@@ -427,15 +435,20 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   const before = { account: rec.seen.account, since: now, ...rec.gap }
   const gap = gapAfter(before, account, now)
   let isGivenUp = false
+  let lostTyped: Try | null = null
   const held = await update($, cur => {
     isGivenUp = false
+    lostTyped = null
     if (cur?.seen?.entry !== rec.seen.entry) return undefined
-    if (account !== before.account) return { ...cur, gap, byName: null, opened: null, typed: null }
-    if (cur.byName && cur.byName.outcome !== 'opened') return { ...cur, gap }
+    const typed = typedNow(cur.typed, account, now)
+    if (cur.typed?.outcome === 'opened') lostTyped = typed
+    if (account !== before.account) return { ...cur, gap, byName: null, opened: null, typed }
+    if (cur.byName && cur.byName.outcome !== 'opened') return { ...cur, gap, typed }
     const lost = lostSoon(cur.opened, account, now)
     isGivenUp = !!lost && isLastTry(lost)
-    return { ...cur, gap, opened: null, byName: lost && { ...lost, isSaid: isGivenUp } }
+    return { ...cur, gap, typed, opened: null, byName: lost && { ...lost, isSaid: isGivenUp } }
   })
+  if (lostTyped) sayTypedFailed($, lostTyped, 'the connection was lost soon after it opened')
   const tried = held?.byName
   if (tried && isGivenUp) notConnected($, `the connection was lost soon after the last of ${triesOf(tried)} tries`)
   if (tried && now - tried.at >= waitFor[tried.outcome]) return noteResult($, tried, 'failed', 'no connection opened')
@@ -465,7 +478,8 @@ const noteConnected = async ($: EngineInterface, entry: string) => {
   const now = await $.clock.now()
   await update($, was => {
     const isNewlyOpen = !!was?.typed && was.typed.outcome !== 'opened'
-    const cur: Rec | null = was?.typed && isNewlyOpen ? { ...was, typed: { ...was.typed, outcome: 'opened', at: now } } : was
+    const isByName = !!was?.byName && was.byName.outcome !== 'opened' && was.byName.at >= (was.typed?.at ?? 0)
+    const cur: Rec | null = was?.typed && isNewlyOpen ? { ...was, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now } } : was
     if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
     if (cur?.gap) return { ...cur, gap: null }
     return cur && isNewlyOpen ? cur : undefined

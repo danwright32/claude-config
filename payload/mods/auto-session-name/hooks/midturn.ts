@@ -16,6 +16,7 @@ const WATCH_MS = 10_000
 const BACK_MS = 2_000
 const STEP_MS = 100
 const OSASCRIPT = '/usr/bin/osascript'
+const EVENT_TIMED_OUT = '(-1712)'
 const OWN_PROCESS = ['/bin/sh', '-c', '/bin/ps -o pid=,tty=,stat= -p $PPID']
 const DIALOG_IN_THE_CALL = /^(AskUserQuestion|EnterPlanMode|ExitPlanMode|SetGoal|mcp__.*)$/
 
@@ -145,11 +146,12 @@ export const noteHint = (isShell: boolean): void => {
 }
 
 async function sleepUntil($: EngineInterface, ms: number, isDone: () => boolean | Promise<boolean>): Promise<boolean> {
-  for (let waited = 0; waited < ms; waited += STEP_MS) {
-    if (await isDone()) return true
+  const until = (await $.clock.now()) + ms
+  while (!(await isDone())) {
+    if ((await $.clock.now()) >= until) return false
     await $.clock.sleep(STEP_MS)
   }
-  return isDone()
+  return true
 }
 
 async function fill($: EngineInterface, box: Box): Promise<void> {
@@ -206,12 +208,14 @@ export function stopsCommand($: EngineInterface, command: string, args: string):
   return `${STOPPED}, so /${command} did not run. Your words go back in the prompt box.`
 }
 
-async function run($: EngineInterface, argv: string[], timeoutMs: number): Promise<{ said: string } | Left> {
+async function run($: EngineInterface, argv: string[], timeoutMs: number): Promise<{ said: string } | (Left & { hasNotRun: boolean })> {
   try {
     const r = await $.process.run(argv, { timeoutMs })
-    return r.exitCode === 0 ? { said: r.stdout } : { left: `${argv[0]} failed: ${r.stderr.trim() || `exit ${r.exitCode}`}` }
+    if (r.exitCode === 0) return { said: r.stdout }
+    return { left: `${argv[0]} failed: ${r.stderr.trim() || `exit ${r.exitCode}`}`, hasNotRun: r.exitCode > 0 && !r.stderr.includes(EVENT_TIMED_OUT) }
   } catch (err) {
-    return { left: `${argv[0]} could not run: ${errText(err)}` }
+    const why = errText(err)
+    return { left: `${argv[0]} could not run: ${why}`, hasNotRun: /no such file/i.test(why) }
   }
 }
 
@@ -225,7 +229,8 @@ export async function findTab($: EngineInterface): Promise<Tab | Left> {
   if (!process?.tty) return { left: 'its process has no Terminal screen' }
   if (!process.isInFront) return { left: 'its process is not in front on its screen' }
   const [home, id] = await Promise.all([$.env.get('HOME'), $.session.id()])
-  const record = await $.fs.read(`${home}/.claude/sessions/${process.pid}.json`).catch(() => '')
+  const record = await $.fs.read(`${home}/.claude/sessions/${process.pid}.json`).catch((err: unknown) => ({ left: `its session record could not be read (${errText(err)})` }))
+  if (typeof record !== 'string') return record
   if (!liveOf(record, id)) return { left: 'the process on that screen is not this session' }
   const found = await run($, [OSASCRIPT, '-e', FIND_SCRIPT, process.tty], FIND_MS)
   return isLeft(found) ? found : tabOf(found.said, process.tty)
@@ -288,6 +293,11 @@ async function press($: EngineInterface, tab: Tab, draft: Box, openHold: () => v
     watch = null
     openHold()
     return { outcome: 'failed', why: answer === 'moved' ? 'another tab took its place' : 'Terminal was closed' }
+  }
+  if (isLeft(said) && said.hasNotRun && !isOver(mine)) {
+    watch = null
+    openHold()
+    return { outcome: 'failed', why: answer }
   }
   if (!isOver(mine)) await Promise.race([woken, $.clock.sleep(SEEN_MS)])
   void afterwards($, mine, draft)

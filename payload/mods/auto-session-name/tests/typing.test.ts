@@ -92,6 +92,29 @@ test('sending a message leaves an earlier one set aside, with its own text (#601
   expect(asideAfter(sent, { kind: 'restored', text: 'message A', at: 102_000 }).isHeld).toBe(false)
 })
 
+test('a slow prompt box does not stretch the wait for a message set aside (#6015)', async () => {
+  let at = 0
+  let saidAt = 0
+  let holdEnds = () => {}
+  const box = async () => {
+    at += 400
+    return { isFilled: true, text: at < 2_000 ? 'half typed' : '', cursor: 0 }
+  }
+  const $ = {
+    clock: { now: async () => at, sleep: async (ms: number) => void (at += ms), after: (_: number, open: () => void) => void (holdEnds = open) },
+    prompt: { read: box, fill: box },
+    process: { run: async () => ({ exitCode: 0, stdout: 'typed', stderr: '' }) },
+    state: { get: async () => ({ value: undefined }), set: async () => undefined },
+    ui: { log: (_: string, how?: unknown) => void (how || (saidAt = at)) },
+  }
+  noteTurnStart()
+  await typeInTab($ as never, { tty: TTY, window: '1', index: '1' }, async () => '')
+  for (let i = 0; i < 2_000 && !saidAt; i += 1) await null
+  holdEnds()
+  expect(saidAt > 0).toBe(true)
+  expect(saidAt < 18_000).toBe(true)
+})
+
 test('a timer that fails leaves no call held (#6015)', async () => {
   const $ = { clock: { now: async () => 0, sleep: async () => undefined, after: () => { throw new Error('no timers') } } }
   noteTurnStart()

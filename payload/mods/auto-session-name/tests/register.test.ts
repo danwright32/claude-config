@@ -23,6 +23,7 @@ type Connect = 'opens' | 'disconnects' | 'slow' | 'late' | 'silent' | 'canceled'
 type Account = { accountUuid: string; organizationUuid: string }
 type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean; accountFailsAt?: number; label?: string; labelFails?: boolean; connect?: Connect | Connect[]; terminal?: Partial<Terminal> }
 type Step = 'process' | 'find' | 'box' | 'again'
+type Fails = 'missing' | 'refused' | 'hangs' | 'late'
 type Terminal = {
   app: string
   found: string
@@ -30,7 +31,7 @@ type Terminal = {
   box: { text: string; cursor: number }
   hasDialog: boolean
   editor: string
-  fails: Partial<Record<'find' | 'type', 'missing' | 'refused' | 'hangs'>>
+  fails: Partial<Record<'find' | 'type', Fails>>
   atStep: Partial<Record<Step, () => void | Promise<unknown>>>
   onType: (how: string) => Promise<void>
   typeAnswer?: string
@@ -179,10 +180,11 @@ const world = (on: On, o: Opts = {}) => {
       ...o.terminal,
     } as Terminal,
   }
-  const answers = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: exitCode ? 'Not authorized to send Apple events to Terminal.' : '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
+  const answers = (stdout: string, exitCode = 0, stderr = exitCode ? 'Not authorized to send Apple events to Terminal. (-1743)' : '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } }) as never
   const step = (at: Step) => w.terminal.atStep[at]?.()
-  const failing = (how: 'missing' | 'refused' | 'hangs') => {
+  const failing = (how: Fails) => {
     if (how === 'refused') return answers('', 1)
+    if (how === 'late') return answers('', 1, 'execution error: Terminal got an error: AppleEvent timed out. (-1712)')
     return { deny: how === 'missing' ? 'no such file: /usr/bin/osascript' : 'timed out after 6000 ms' } as never
   }
   const onWithNow = ((event: string, hook: (...given: unknown[]) => unknown) =>
@@ -2146,7 +2148,7 @@ test('a session with no name yet is left to Claude Code at a switch (#5821)', wi
   expect(w.connects).toEqual([])
 })
 
-test('a switch during a turn waits for the turn to end, so the command never sits in a queue (#5821)', withKit, async ($, on) => {
+test('outside Terminal, a switch during a turn waits for the turn to end, so the command never sits in a queue (#5821)', withKit, async ($, on) => {
   const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
   await named($, w)
   await looks(w)
@@ -2386,7 +2388,7 @@ test('the account a session was connected under by name is remembered at the fir
   expect(w.store['session:s1']).toEqual({ account: 'other:org' })
 })
 
-test('a session that loses its connection at the first message after a switch is connected again when the turn ends (#5821)', withKit, async ($, on) => {
+test('outside Terminal, a session that loses its connection at the first message after a switch is connected again when the turn ends (#5821)', withKit, async ($, on) => {
   const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
   await named($, w)
   await looks(w)
@@ -2431,7 +2433,7 @@ for (const [how, turnStart] of [
   ['never finishes', () => never()],
   ['fails', otherModFails],
 ] as const)
-  test(`a session is not connected during a turn when another mod's work at its start ${how} (#5821)`, withKit, async ($, on) => {
+  test(`a session outside Terminal is not connected during a turn when another mod's work at its start ${how} (#5821)`, withKit, async ($, on) => {
     const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
     await named($, w)
     await looks(w)
@@ -2824,8 +2826,8 @@ for (const [what, terminal, why] of [
     await w.clock.settle()
     expect(w.terminal.typed).toEqual([])
     expect(w.terminal.finds <= 3).toBe(true)
-    expect(w.debug.filter(l => l.includes('It tries again while the turn runs')).length).toBe(2)
-    expect(w.debug.filter(l => l.includes('waits for its turn to end')).length).toBe(1)
+    expect(w.debug.filter(l => l.includes('It is tried again')).length).toBe(2)
+    expect(w.debug.filter(l => l.includes('Nothing more is typed')).length).toBe(1)
     expect(w.debug.join('\n')).toContain(why)
     await turnEnds($)
     await looks(w)
@@ -2850,6 +2852,119 @@ for (const at of ['process', 'find', 'box', 'again'] as Step[]) {
     await untilTyped(w)
     expect(w.terminal.typed).toEqual(['empty'])
     expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  })
+}
+
+const losesEach = async (w: World, minutes: number, afterLooks: number) => {
+  let seen = 0
+  for (let i = 0; i < minutes * 4; i += 1) {
+    await oneLook(w)
+    seen = (w.live as LiveRecord).bridgeSessionId ? seen + 1 : 0
+    if (seen < afterLooks) continue
+    drops(w)
+    seen = 0
+  }
+}
+for (const [when, afterLooks] of [
+  ['at once', 1],
+  ['after a minute', 4],
+  ['after 4 minutes', 16],
+] as const) {
+  test(`connections typed in one long turn that are each lost ${when} are typed three times in all (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    await losesEach(w, 3 * 60, afterLooks)
+    expect(w.terminal.typed.length).toBe(3)
+    expect((w.live as LiveRecord).bridgeSessionId).toBe(undefined)
+    expect(w.debug.filter(l => l.includes('lost soon after')).length).toBe(3)
+  })
+}
+
+test('a switch to yet another account in the same turn has its own three tries (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await losesEach(w, 30, 1)
+  expect(w.terminal.typed.length).toBe(3)
+  w.account = { accountUuid: 'third', organizationUuid: 'org' }
+  await losesEach(w, 60, 1)
+  expect(w.terminal.typed.length).toBe(6)
+})
+
+test('typed connections that each last more than 5 minutes are typed again each time (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await losesEach(w, 60, 24)
+  expect(w.terminal.typed.length > 4).toBe(true)
+})
+
+test('after a typing script that ran out of time, letters that arrive late are still looked for (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { fails: { type: 'late' }, box: { text: 'half typed', cursor: 10 } })
+  await untilTyped(w)
+  await fills($, w, 'history', 'an old message')
+  await w.clock.advance(20 * SECOND)
+  await w.clock.settle()
+  expect(w.terminal.box.text).toBe('half typed')
+  expect(w.logs.length).toBe(1)
+})
+
+test('an entry the session opens itself gives a used up turn no more typing when it is lost soon too (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await losesEach(w, 30, 1)
+  expect(w.terminal.typed.length).toBe(3)
+  opens(w, 'its-own')
+  await losesEach(w, 60, 2)
+  expect(w.terminal.typed.length).toBe(3)
+})
+
+test('a connection by name between two turns gives the next turn its own typing tries (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await losesEach(w, 30, 1)
+  expect(w.terminal.typed.length).toBe(3)
+  await turnEnds($)
+  while (!(w.live as LiveRecord).bridgeSessionId) await oneLook(w)
+  await oneLook(w)
+  await turnStarts($)
+  drops(w)
+  await w.clock.advance(3 * MIN)
+  await w.clock.settle()
+  expect(w.terminal.typed.length).toBe(4)
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-5')
+})
+
+test('a typed connection still missing when the turn has ended is not said to be tried while the turn runs (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, {}, { connect: ['silent', 'opens'] })
+  await looks(w)
+  expect(w.terminal.typed.length).toBe(1)
+  await turnEnds($)
+  await w.clock.advance(3 * MIN)
+  await w.clock.settle()
+  const said = w.debug.filter(l => l.includes('no connection opened'))
+  expect(said.length).toBe(1)
+  expect(said[0]).not.toContain('turn')
+})
+
+test('a session record that cannot be read is said to be unreadable, not to be of another session (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  w.terminal.atStep.process = () => {
+    w.live = undefined
+  }
+  await looks(w)
+  expect(w.terminal.typed).toEqual([])
+  expect(w.debug.join('\n')).toContain('its session record could not be read (')
+  expect(w.debug.join('\n')).not.toContain('is not this session')
+})
+
+for (const [what, type] of [
+  ['could not be started', 'missing'],
+  ['Terminal refused', 'refused'],
+] as const) {
+  test(`after a typing script that ${what}, what Dan does at the prompt is his own (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on, { fails: { type }, box: { text: 'half typed', cursor: 10 } })
+    await untilTyped(w)
+    expect(w.terminal.typed).toEqual(['draft'])
+    await fills($, w, 'clear', '')
+    await fills($, w, 'history', 'an old message')
+    await w.clock.advance(20 * SECOND)
+    await w.clock.settle()
+    expect(w.terminal.box.text).toBe('an old message')
+    expect(w.logs).toEqual([])
   })
 }
 
