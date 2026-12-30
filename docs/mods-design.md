@@ -1278,8 +1278,9 @@ and open to his correction.
   had no turn running for 4 minutes and was never tried. This mod noted a turn's end only after every
   mod beneath it had finished its own work at that end, so one that was slow or failed left the turn
   read as running. A test reproduces that; that it is what held the fifth was not proven. The end is
-  now noted first. A command Dan types connects a session during a turn, and a mod's own waits for
-  the turn's end (#6015).
+  now noted first, and so is a turn's start, which a slow mod could otherwise leave unnoted while the
+  turn ran. A command Dan types connects a session during a turn, and a mod's own waits for the
+  turn's end (#6015).
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what

@@ -666,14 +666,15 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) return next(e)
     await turn.ended(turnStore($))
-    const result = await next(e)
-    $.clock.after(0, () => void inBackground($, () => attempt($)))
-    return result
+    try {
+      return await next(e)
+    } finally {
+      $.clock.after(0, () => void inBackground($, () => attempt($)))
+    }
   })
 
   on('turn.start', async ($, e, next) => {
-    const result = await next(e)
     if (!e.agentId) await turn.started(turnStore($), e.turnId)
-    return result
+    return next(e)
   })
 }
