@@ -468,7 +468,8 @@ saying an earlier read had already been asked twice, so a call's reads cannot ea
 (the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
 why). Every case this guard's tests held before that day gives the same answer after it.
 
-A session silent for five minutes counts as closed; its latest request is read from its transcript,
+A session silent for five minutes with no process still running counts as closed ("A session still
+running is open", below, #5990); its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
 Claude Code's folder for the session's starting directory, else by its session id, and only if that
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
@@ -1114,6 +1115,39 @@ A closed session's record is kept 7 days after it closed, a crashed one 7 days a
 seen, then deleted at session start, never on a read. A damaged record older than 7 days by its
 file's age is deleted too, named in one dim grey line; a newer damaged record still stops guarded
 actions, since it may belong to a live session (pickers).
+
+### A session still running is open (#5990), built 2026-12-30
+
+No stamp is written while the Mac sleeps, so for about a minute after it wakes every live session's
+last stamp is old. The registry judged by that stamp alone, so every session read as closed, and one
+starting in that minute archived the others' records. A record is now open when it is not closed and
+was stamped within five minutes, or its process is still running. This is the rule #4564 gives the
+shell hooks' reader, `hooks/lib/session_registry.py`.
+
+- **How a running process is told.** Claude Code keeps `~/.claude/sessions/<pid>.json` for each
+  process, holding its `sessionId` and `procStart`, the start as `ps` words it in UTC. One `ps` asks
+  about every process number there at once, and about process 1, which always runs, so an answer
+  without it is a `ps` that failed. A process whose start differs from its record's is another
+  program under a reused number.
+- **What cannot be read keeps a session open.** The folder, `ps`, a running process's record or its
+  session id: while any of them cannot be read, or the look takes over five seconds, every quiet
+  session that did not close cleanly counts as open and its record stays, said once in the debug
+  log. A missing start leaves the process running. The file is undocumented, so a Claude Code that
+  drops it shows as that line. A folder that is there and names no process reads as nothing running,
+  which is the rule from before.
+- **Where it is asked.** The list, the archive at a session start and the search for a transcript
+  (made for every session the list calls open) ask the one rule. A session's own record on disk is
+  gone on with only where its process also began before the last stamp, so a session resumed after a
+  crash still starts a record of its own (#1703), and a crashed record due for the archive goes there
+  first. A record the module already holds needs no look: it is this process that asks.
+- **Where it is not asked.** Whether an unchanged file is read again turns on the stamp alone, since
+  a quiet record's text is the same whether its process runs or not. A damaged record goes by its
+  file's age: it stops guarded actions, so one kept for as long as processes cannot be read would
+  stop them for good, and a running session writes its record again within a minute. The beat only
+  stamps.
+- **What it costs.** Nothing while every open record is stamped. Otherwise one listing, one `ps` and
+  one read for each Claude Code process, kept for a minute; a look that could not read everything is
+  not kept.
 
 ## The remaining mods' surfaces (#613 to #621), settled 2026-10-04
 
