@@ -742,7 +742,10 @@ def main(argv):
     except transcript_records.NoRecords as e:
         print("NO TRANSCRIPTS ROOT" if a.post else "NO TRANSCRIPTS ROOT: %s" % e)
         return 1
-    out = ["\t".join(["WINDOW", "since=%s" % iso(since), "until=%s" % iso(until)] + reading.reach_fields()),
+    agents = reading.paths("agents")
+    subagents = [p for p in agents if os.path.basename(os.path.dirname(p)) == "subagents"]
+    left_out = ["workflow_agents_left_out=%d" % (len(agents) - len(subagents))] if len(agents) > len(subagents) else []
+    out = ["\t".join(["WINDOW", "since=%s" % iso(since), "until=%s" % iso(until)] + reading.reach_fields() + left_out),
            reading.statement()]
     rule_files, rule_missing = measure_rules(a.rules)
     for p, chars in rule_files:
@@ -754,8 +757,7 @@ def main(argv):
     out.append("RULES\ttotal\tfiles=%d\tchars=%d\tapprox_tokens=%d (chars/4, an estimate)"
                % (len(rule_files), rule_chars, rule_tokens))
 
-    paths = reading.paths("sessions")
-    paths += [p for p in reading.paths("agents") if os.path.basename(os.path.dirname(p)) == "subagents"]
+    paths = reading.paths("sessions") + subagents
     counters = {"malformed": 0, "unreadable": 0, "lines": 0, "untimed": 0}
     rows, unmeasured = [], []
     kinds = {kind: {"usages": [], "transcripts": 0, "unmeasured": 0, "over": 0, "per": [],

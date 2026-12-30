@@ -373,6 +373,431 @@ glob(process.env.HOME + '/.claude/projects/*/*.jsonl', done)
 TS
 says "typescript, a listing handed something after the path" "$COMMAND_LINE"
 
+wrote split.py <<'PY'
+import os
+CLAUDE = os.path.expanduser("~/.claude")
+print(sum(len(names) for _, _, names in os.walk(os.path.join(CLAUDE, "projects"))))
+PY
+says "a path split over two names, through the hook" "$READER_LINE"
+
+cat > "$WORK/shapes.py" <<'PY'
+import re, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import count_scripts
+rows = re.split(r"(?m)^### (met|quiet) (py|ts|sh) (.*)\n", open(sys.argv[2]).read())[1:]
+for want, ending, label, body in zip(rows[::4], rows[1::4], rows[2::4], rows[3::4]):
+    try:
+        said = count_scripts.notice({"tool_name": "Write", "tool_input": {"file_path": "/invented/x." + ending, "content": body}})
+        got = "quiet" if not said else "met" if said.startswith("COUNT SCRIPT: ") else "unread"
+    except Exception as e:
+        got = "stopped by a " + type(e).__name__
+    print("%s\t%s: %s, wanted %s" % ("ok" if got == want else "wrong", ending + ", " + label, got, want))
+PY
+cat > "$WORK/shapes.txt" <<'ROWS'
+### met py A3 joined from two names
+import os
+CLAUDE = os.path.expanduser("~/.claude")
+for d, _, names in os.walk(os.path.join(CLAUDE, "projects")): print(d)
+### met py A3 pathlib from two names
+from pathlib import Path
+CLAUDE = Path.home() / ".claude"
+print(len(list((CLAUDE / "projects").rglob("*.jsonl"))))
+### met py A3 the folder's name in a name
+import os
+NAME = "projects"
+print(os.listdir(os.path.join(os.path.expanduser("~"), ".claude", NAME)))
+### met py A4 a trailing slash
+import glob, os
+ROOT = os.path.expanduser("~/.claude/projects/")
+print(len(glob.glob(ROOT + "*/*.jsonl")))
+### met py A5 a call over several lines
+import glob
+import os
+print(len(glob.glob(
+    os.path.join(
+        os.path.expanduser("~"),
+        ".claude",
+        "projects",
+        "*",
+        "*.jsonl",
+    )
+)))
+### met py A2 parts joined by a slash
+import glob, os
+print(len(glob.glob("/".join([os.environ["HOME"], ".claude", "projects", "*", "*.jsonl"]))))
+### met py A6 a fallback for an argument
+import os, sys
+root = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.claude/projects")
+for d, _, names in os.walk(root): print(d)
+### met py A6 a fallback for the environment
+import os
+root = os.environ.get("ROOT") or os.path.expanduser("~/.claude/projects")
+print(len(list(os.scandir(root))))
+### met py A8 root_dir beside the pattern
+import glob, os
+ROOT = os.path.expanduser("~/.claude/projects")
+print(len(glob.glob("*/*.jsonl", root_dir=ROOT, recursive=True)))
+### met py A9 the working folder moved there
+import glob, os
+os.chdir(os.path.expanduser("~/.claude/projects"))
+print(len(glob.glob("*/*.jsonl")))
+### met py A9 the working folder moved there, listed as a dot
+import os
+os.chdir(os.path.expanduser("~/.claude/projects"))
+print(sum(1 for _ in os.walk(".")))
+### met py A10 kept in a class
+import os
+class Count:
+    root = os.path.expanduser("~/.claude/projects")
+    def run(self):
+        return list(os.walk(self.root))
+### met py A10 kept in a table
+import os
+PATHS = {"records": os.path.expanduser("~/.claude/projects")}
+print(list(os.walk(PATHS["records"])))
+### met py B a listing by keyword
+import os
+print(list(os.walk(top=os.path.expanduser("~/.claude/projects"))))
+### met py B Path.walk
+from pathlib import Path
+print(list((Path.home() / ".claude" / "projects").walk()))
+### met py B a listing imported under another name
+import os
+from glob import glob as every
+print(every(os.path.expanduser("~/.claude/projects/*/*.jsonl")))
+### met py B a shell command in one string
+import subprocess
+out = subprocess.run("find ~/.claude/projects -name '*.jsonl' | wc -l", shell=True, capture_output=True)
+### met py B a shell command in parts
+import os, subprocess
+ROOT = os.path.expanduser("~/.claude/projects")
+out = subprocess.check_output(["find", ROOT, "-name", "*.jsonl"])
+### met py B in two steps
+import os
+ROOT = os.path.expanduser("~/.claude/projects")
+for project in os.listdir(ROOT):
+    for name in os.listdir(os.path.join(ROOT, project)):
+        if name.endswith(".jsonl"): print(name)
+### met py B in two steps by pathlib
+from pathlib import Path
+for project in (Path.home() / ".claude" / "projects").iterdir():
+    for f in project.glob("*.jsonl"): print(f)
+### met py C a hash inside quotes
+import os
+MARK = "Closes #12"; print(list(os.walk(os.path.expanduser("~/.claude/projects"))))
+### quiet py C only in a docstring
+"""It never lists ~/.claude/projects."""
+import os
+print(os.listdir("/invented"))
+### quiet py C a row that is made from itself
+import os
+ROOT = os.path.expanduser("~/.claude/projects")
+row = ["a", "2"]
+row = [row[0], int(row[1])]
+name = row[0]
+print(ROOT, name, os.listdir("/invented"))
+### quiet py L2 the first characters of an id
+import glob, os
+print(glob.glob(os.path.expanduser("~/.claude/projects/*/3bbb3342*.jsonl")))
+### quiet py L3 an id inside stars
+import glob, os, sys
+print(glob.glob(os.path.expanduser(f"~/.claude/projects/*/*{sys.argv[1]}*.jsonl")))
+### quiet py L4 an id handed to find
+import os, subprocess, sys
+print(subprocess.check_output(["find", os.path.expanduser("~/.claude/projects"), "-name", sys.argv[1] + ".jsonl"]))
+### quiet py L5 one agent
+from pathlib import Path
+print(list((Path.home() / ".claude/projects").rglob("agent-a977a4ab*.jsonl")))
+### quiet py L6 one id tried in each project
+import os, sys
+ROOT = os.path.expanduser("~/.claude/projects")
+for project in os.listdir(ROOT):
+    path = os.path.join(ROOT, project, sys.argv[1] + ".jsonl")
+    if os.path.exists(path): print(path)
+### quiet py L6 one id tried in each project by pathlib
+import sys
+from pathlib import Path
+for project in (Path.home() / ".claude" / "projects").iterdir():
+    path = project / f"{sys.argv[1]}.jsonl"
+    if path.exists(): print(path)
+### quiet py L7 the memory notes
+import glob, os
+print(glob.glob(os.path.expanduser("~/.claude/projects/*/memory/*.md")))
+### met ts A1 one string
+import { readdirSync } from 'node:fs'
+console.log(readdirSync(process.env.HOME + '/.claude/projects').filter((n) => n.endsWith('.jsonl')))
+### met ts A3 joined from two names
+import { readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+const claude = join(homedir(), '.claude')
+const root = join(claude, 'projects')
+for (const p of readdirSync(root)) for (const f of readdirSync(join(root, p))) if (f.endsWith('.jsonl')) console.log(f)
+### met ts A3 a template from two names
+import { globSync } from 'node:fs'
+const claude = `${process.env.HOME}/.claude`
+console.log(globSync(`${claude}/projects/*/*.jsonl`).length)
+### met ts A4 a trailing slash
+import { globSync } from 'node:fs'
+const root = process.env.HOME + '/.claude/projects/'
+console.log(globSync(root + '*/*.jsonl').length)
+### met ts A5 a call over several lines
+import { readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+const names = readdirSync(
+  path.join(
+    homedir(),
+    '.claude',
+    'projects',
+  ),
+  { recursive: true },
+).filter((n) => String(n).endsWith('.jsonl'))
+### met ts A6 a fallback for an argument
+import { readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+const root = process.argv[2] ?? `${homedir()}/.claude/projects`
+console.log(readdirSync(root, { recursive: true }).filter((n) => String(n).endsWith('.jsonl')).length)
+### met ts A7 a helper that walks
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+  e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith('.jsonl') ? [join(dir, e.name)] : [])
+console.log(walk(join(process.env.HOME!, '.claude', 'projects')).length)
+### met ts A7 a function with a typed parameter
+import * as fs from 'node:fs'
+async function every(dir: string, days = 30): Promise<string[]> {
+  const names = await fs.promises.readdir(dir, { recursive: true })
+  return names.filter((n: string) => n.endsWith('.jsonl'))
+}
+every(process.env.HOME + '/.claude/projects').then((all) => console.log(all.length))
+### met ts A8 cwd beside the pattern
+import { globSync } from 'node:fs'
+import { homedir } from 'node:os'
+const cwd = homedir() + '/.claude/projects'
+console.log(globSync('*/*.jsonl', { cwd }).length)
+### met ts A9 the working folder moved there
+import { globSync } from 'node:fs'
+process.chdir(process.env.HOME + '/.claude/projects')
+console.log(globSync('*/*.jsonl').length)
+### met ts A10 kept in an object
+import { readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+const paths = { records: homedir() + '/.claude/projects', ending: '.jsonl' }
+console.log(readdirSync(paths.records))
+### met ts A10 kept in a class
+import { readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+class Count {
+  private root = homedir() + '/.claude/projects'
+  run(): string[] {
+    return readdirSync(this.root).filter((n) => n.endsWith('.jsonl'))
+  }
+}
+### met ts B Bun's Glob
+const root = process.env.HOME + '/.claude/projects'
+for await (const f of new Bun.Glob('*/*.jsonl').scan({ cwd: root })) console.log(f)
+### met ts B a listing imported under another name
+import { readdirSync as list } from 'node:fs'
+console.log(list(process.env.HOME + '/.claude/projects').filter((n) => n.endsWith('.jsonl')))
+### met ts B a shell command in one string
+import { execSync } from 'node:child_process'
+const root = `${process.env.HOME}/.claude/projects`
+console.log(execSync(`find ${root} -name '*.jsonl' | wc -l`).toString())
+### met ts B a shell command in parts
+import { spawnSync } from 'node:child_process'
+const root = process.env.HOME + '/.claude/projects'
+console.log(spawnSync('find', [root, '-name', '*.jsonl']).stdout)
+### met ts C a block straight after the call that starts the walk
+const files: string[] = [];
+const walk = (dir: string, depth: number) => {
+  for (const n of readdirSync(dir)) {
+    const p = `${dir}/${n}`;
+    if (n.endsWith(".jsonl")) files.push(p);
+    else if (depth < 3) walk(p, depth + 1);
+  }
+}
+walk("/Users/x/.claude/projects", 0)
+{
+  console.log(files.length);
+}
+### met py C one listing helper handed the folder and many places under it
+import os
+ROOT = os.path.expanduser("~/.claude/projects")
+def names(path):
+    return sorted(os.listdir(path))
+def walk(path, key, depth):
+    for name in names(path):
+        walk(os.path.join(path, name), key, depth + 1)
+        walk(os.path.join(path, key), key, depth + 1)
+        walk(os.path.join(path, name, ".git"), key, depth + 1)
+walk(ROOT, input(), 0)
+### met ts C two slashes inside quotes
+import { readdirSync } from 'node:fs'
+const page = 'https://example.com'; console.log(readdirSync(process.env.HOME + '/.claude/projects').filter((n) => n.endsWith('.jsonl')))
+### met ts C a regular expression that holds a quote
+import { readdirSync } from 'node:fs'
+const quoted = (s: string) => s.replace(/'/g, '').split(/["`]/)
+console.log(quoted('x'), readdirSync(process.env.HOME + '/.claude/projects').filter((n) => /\.jsonl$/.test(n)))
+### quiet ts C only in words
+import { readdirSync } from 'node:fs'
+console.log('it never lists ~/.claude/projects, whose files are .jsonl', readdirSync('/invented'))
+### quiet ts L1 one session built up over several lines
+import { readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+const root = join(homedir(), '.claude', 'projects')
+const [project, session] = process.argv.slice(2)
+const folder = join(root, project)
+const agents = join(folder, session, 'subagents')
+console.log(readdirSync(agents).filter((n) => n.endsWith('.jsonl')))
+### quiet ts L4 an id handed to find
+import { execSync } from 'node:child_process'
+const id = process.argv[2]
+console.log(execSync(`find ~/.claude/projects -name '${id}.jsonl'`).toString())
+### quiet ts L6 one id tried in each project
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+const root = join(process.env.HOME!, '.claude', 'projects')
+const id = process.argv[2]
+const found = readdirSync(root).map((p) => join(root, p, `${id}.jsonl`)).find((f) => existsSync(f))
+### met sh A3 split over two names
+CLAUDE="$HOME/.claude"
+find "$CLAUDE/projects" -name '*.jsonl' | wc -l
+### met sh A3 a name made from another
+CLAUDE=~/.claude
+ROOT=$CLAUDE/projects
+ls -t "$ROOT"/*/*.jsonl | sort
+### met sh A4 a trailing slash
+ROOT="$HOME/.claude/projects/"
+find "$ROOT" -name '*.jsonl' | wc -l
+### met sh A4 a trailing slash taken off
+ROOT="$HOME/.claude/projects/"
+find "${ROOT%/}" -name '*.jsonl' | wc -l
+### met sh A6 a fallback for an argument
+ROOT="${1:-$HOME/.claude/projects}"
+find "$ROOT" -name '*.jsonl' | wc -l
+### met sh A7 handed to a function
+count() {
+  find "$1" -name '*.jsonl' | wc -l
+}
+count ~/.claude/projects
+### met sh A9 the working folder moved there
+cd ~/.claude/projects || exit 1
+ls -t */*.jsonl | wc -l
+### met sh A9 the working folder moved there by a name
+ROOT=~/.claude/projects
+cd "$ROOT" && find . -name '*.jsonl' | wc -l
+### met sh B expanded in a for list
+for f in ~/.claude/projects/*/*.jsonl; do echo "$f"; done
+### met sh B expanded in a for list, from a name
+ROOT="$HOME/.claude/projects"
+for f in "$ROOT"/*/*.jsonl; do
+  echo "$f"
+done
+### met sh B expanded for any command
+wc -l ~/.claude/projects/*/*.jsonl
+### met sh B expanded for a search of one level
+grep -c invented ~/.claude/projects/*/*.jsonl
+### met sh B expanded into an array
+files=("$HOME"/.claude/projects/*/*.jsonl)
+echo "${#files[@]}"
+### met sh B inside a substitution
+n=$(find ~/.claude/projects -name '*.jsonl' | wc -l)
+echo "$n"
+### met sh B inside backquotes
+n=`ls ~/.claude/projects | wc -l`
+### met sh B fed to a loop
+while read -r f; do echo "$f"; done < <(find ~/.claude/projects -name '*.jsonl')
+### met sh B in a branch
+if [ -d ~/.claude/projects ]; then find ~/.claude/projects -name '*.jsonl'; fi
+### met sh B handed to a shell in quotes
+bash -c 'find ~/.claude/projects -name "*.jsonl" | wc -l'
+### met sh B python in a heredoc
+echo counting
+python3 - <<'PY'
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+PY
+### met sh B in two steps
+for project in ~/.claude/projects/*/; do
+  ls "$project"*.jsonl | wc -l
+done
+### met sh C a hash inside quotes
+grep -rl "Closes #12" ~/.claude/projects | wc -l
+### met sh C a hash inside a word
+ls ~/.claude/projects | sed s/#//
+### met sh C a semicolon inside quotes
+rg -c "one; two" ~/.claude/projects
+### quiet sh C after code, in a comment
+echo done # find ~/.claude/projects -name '*.jsonl'
+### quiet sh C in words that are printed
+echo "run: find ~/.claude/projects/*/*.jsonl to see them"
+### quiet sh C in a case
+case "$1" in
+  */.claude/projects/*/*.jsonl) echo record ;;
+esac
+[[ "$1" == */.claude/projects/*/*.jsonl ]] && echo record
+### quiet sh C a page written by the script
+cat > /invented/page.txt <<'EOF'
+find ~/.claude/projects -name '*.jsonl'
+EOF
+### quiet sh L2 the first characters of an id
+wc -l ~/.claude/projects/*/3bbb3342*.jsonl
+### quiet sh L3 an id inside stars
+for f in ~/.claude/projects/*/*"$1"*.jsonl; do echo "$f"; done
+### quiet sh L4 an id handed to find
+SID="$1"
+find ~/.claude/projects -name "$SID*.jsonl"
+### quiet sh L4 an id handed to rg and grep
+rg -l invented ~/.claude/projects -g "*$1*"
+grep -rl invented ~/.claude/projects --include="$1.jsonl"
+### quiet sh L4 a whole id handed to find
+find "$HOME/.claude/projects" -type f -name '11111111-1111-4111-8111-111111111111.jsonl'
+### quiet sh L5 one agent
+tail -1 ~/.claude/projects/*/*/subagents/agent-a977a4ab*.jsonl
+### quiet sh L6 one id tried in each project
+for project in ~/.claude/projects/*/; do
+  [ -f "$project$1.jsonl" ] && echo "$project$1.jsonl"
+done
+### quiet sh L7 the memory notes
+cat ~/.claude/projects/*/memory/*.md
+### quiet sh a function's words are not the script's
+log() { echo "$1"; }
+log "looking"
+ls ~/.claude/projects/*/"$1".jsonl
+### quiet sh two functions that each call their folder root
+records() { local root="$1"; [ -d "$root" ] && echo "$root is there"; }
+notes() {
+  local root="$1"
+  for f in "$root"/*.jsonl; do echo "$f"; done
+}
+records ~/.claude/projects
+notes /invented
+### met py B in two steps, each listing guarded
+import os
+records = os.path.expanduser("~/.claude/projects")
+for project in sorted(os.listdir(records)):
+    folder = os.path.join(records, project)
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        continue
+    for name in names:
+        if name.endswith(".jsonl"): print(os.path.join(folder, name))
+name = input()
+### quiet sh the folder only checked for
+[ -d ~/.claude/projects ] && du -sh ~/.claude/projects
+ROWS
+judged="$(python3 -I "$WORK/shapes.py" "$DIR/lib" "$WORK/shapes.txt" 2>&1)"
+while IFS=$'\t' read -r verdict label; do
+  out="$label"
+  if [ "$verdict" = ok ]; then yes; else no "a shape read wrong: $verdict $label"; fi
+done <<< "$judged"
+out="$(printf '%s\n' "$judged" | tail -3)"
+if [ "$(printf '%s\n' "$judged" | grep -c .)" -eq "$(grep -c '^### ' "$WORK/shapes.txt")" ]; then yes; else no "every shape was judged"; fi
+
 ran <<'CMD'
 tee /invented/tally.py <<'EOF' > /dev/null
 import glob, os
@@ -470,6 +895,15 @@ exits "without its libraries: goes ahead" 0
 says "without its libraries: says it did not run, and which one is missing" "COUNT SCRIPT CHECK DID NOT RUN: lib/count_scripts.py is missing"
 says "without its libraries: names the reader where it is" " ~/.claude/hooks/lib/transcript_records.py "
 says "without its libraries: and the folder where it is" " ~/.claude/projects."
+
+mkdir -p "$WORK/part/lib"; cp "$HOOK" "$WORK/part/"; cp "$DIR/lib/hook-notice.sh" "$DIR/lib/push-scope.sh" "$WORK/part/lib/"
+for library in count_scripts.py script_paths.py script_tree.py shell-words.py; do
+  out="$(bash "$WORK/part/count-script-notice.sh" < "$WORK/given.json" 2>/dev/null)"; rc=$?
+  says "without lib/$library: says which one is missing" "COUNT SCRIPT CHECK DID NOT RUN: lib/$library is missing"
+  cp "$DIR/lib/$library" "$WORK/part/lib/"
+done
+out="$(bash "$WORK/part/count-script-notice.sh" < "$WORK/given.json" 2>/dev/null)"; rc=$?
+says "with all four beside it, the check runs" "$READER_LINE"
 
 . "$DIR/lib/settings-file.sh"
 wired="$(python3 -I - "$(hook_settings_file "$DIR/..")" <<'PY'

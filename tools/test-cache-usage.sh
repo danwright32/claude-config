@@ -71,6 +71,11 @@ out="$(run)"; rc=$?
 
 check "the window is stated" $'WINDOW\tsince=2026-10-16T00:00:00Z\tuntil=2026-10-23T00:00:00Z' "$out"
 check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
+absent "#5949 with no workflow agents, none are said to be left out" "workflow_agents_left_out" "$out"
+mkdir -p "$P/-proj-a/sess1/subagents/workflows/run1"
+printf '{}\n' > "$P/-proj-a/sess1/subagents/workflows/run1/agent-w1.jsonl"
+check "#5949 a workflow's agents, which this does not measure, are said to be left out" $'\tworkflow_agents_left_out=1' "$(run | grep '^WINDOW')"
+rm -rf "$P/-proj-a/sess1/subagents/workflows"
 check "a main session row counts a split message once and skips the synthetic one" \
   $'SESSION\tmain\tsess1\t-proj-a\tentrypoint=cli\trequests=2\tinput=15\tcache_read=1000\tcache_write=1200\thit_rate=45.1%\tfirst_write=1000\tfirst_read=0' "$out"
 check "an assistant line with no usage is counted on its row" $'lines_without_usage=1' "$out"

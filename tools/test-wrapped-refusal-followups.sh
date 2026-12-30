@@ -197,5 +197,26 @@ out="$(python3 "$TOOL" --root "$WORK/empty" --ledger "$L/refusals.tsv" --since 2
 [ "$rc" -ne 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: an empty root exits 0"; }
 check "an empty root says it measured nothing" "no Bash call found" "$out"
 
+ln -s "$P" "$WORK/linked"
+printf 'x\n' > "$WORK/a-file"
+while IFS='|' read -r root said; do
+  out="$(python3 "$TOOL" --root "$WORK/$root" --ledger "$L/refusals.tsv" --since 2026-10-23 --until 2026-11-04 2>&1)"; rc=$?
+  [ "$rc" -ne 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: #5949 the root $root exits 0"; }
+  check "#5949 the root $root says why nothing was read" "$said" "$out"
+  absent "#5949 and does not print the path ($root)" "$WORK" "$out"
+done <<'EOF'
+not-there|There is no records folder at the path given
+linked|The records folder at the path given is a link
+a-file|The path given is not a folder
+EOF
+
+F="$WORK/workflow"
+mkdir -p "$F"
+cp -R "$P/." "$F/"
+mkdir -p "$F/-proj-a/s1/subagents/workflows/run1"
+printf '%s\n' '{"type":"assistant","timestamp":"2026-10-25T15:00:00Z","message":{"content":[{"type":"tool_use","id":"w1","name":"Bash","input":{"command":"ls"}}]}}' > "$F/-proj-a/s1/subagents/workflows/run1/agent-w.jsonl"
+out="$(python3 "$TOOL" --root "$F" --ledger "$L/refusals.tsv" --since 2026-10-23 --until 2026-11-04 2>&1)"
+check "#5949 the Bash calls of a workflow's agents are counted" "Bash calls: 18" "$out"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -307,10 +307,9 @@ def main(argv):
 
     try:
         reading = transcript_records.read(root=a.root, since=since, until=until, say=None)
-        paths, reach = reading.paths("sessions"), reading.statement(name_folders=False)
-        paths += [p for p in reading.paths("agents") if os.path.basename(os.path.dirname(p)) == "subagents"]
-    except transcript_records.NoRecords:
-        paths, reach = [], "There is no folder of session records where --root points."
+        paths, reach = reading.paths(), reading.statement(name_folders=False)
+    except transcript_records.NoRecords as e:
+        paths, reach = [], e.unnamed[0].upper() + e.unnamed[1:] + "."
     sequences, calls, results, bad, files = read_transcripts(paths, since)
     in_period = [c for c, (ts, _) in calls.items() if ts is not None and since <= ts < until]
     print("Wrapped command refusals and what came next on %s, %s %s to %s %s (%d days, the last day not included)"

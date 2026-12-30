@@ -28,7 +28,9 @@ Record = namedtuple("Record", "path st part")
 
 
 class NoRecords(Exception):
-    pass
+    def __init__(self, said, root):
+        super().__init__(said % root)
+        self.unnamed = said % "the path given"
 
 
 def when(t):
@@ -302,11 +304,11 @@ def read(root=None, days=None, since=None, until=None, kinds=None, now=None, say
         raise ValueError("%s is not a kind of record; the kinds there are: %s" % (", ".join(unknown), ", ".join(KEYS)))
     st = keep_rules.lst(root)
     if st is None:
-        raise NoRecords("there is no records folder at %s, so there is nothing to count" % root)
+        raise NoRecords("there is no records folder at %s, so there is nothing to count", root)
     if stat.S_ISLNK(st.st_mode):
-        raise NoRecords("the records folder %s is a link, and a link is never followed, so nothing was counted" % root)
+        raise NoRecords("the records folder at %s is a link, and a link is never followed, so nothing was counted", root)
     if not keep_rules.is_dir(st):
-        raise NoRecords("%s is not a folder, so there is no records folder to count" % root)
+        raise NoRecords("%s is not a folder, so there is no records folder to count", root)
     reading = Reading(root, now, since, until, kinds or KEYS)
     gather(reading)
     read_removals(reading)

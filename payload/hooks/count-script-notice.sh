@@ -8,7 +8,8 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 
 payload="$(cat 2>/dev/null || true)"
 after_the_transcripts_own_path="${payload#*\"tool_input\"}"
-case "$after_the_transcripts_own_path" in *.claude*projects*) ;; *) exit 0 ;; esac
+case "$after_the_transcripts_own_path" in *.claude*) ;; *) exit 0 ;; esac
+case "$after_the_transcripts_own_path" in *projects*) ;; *) exit 0 ;; esac
 case "$after_the_transcripts_own_path" in *'"file_path"'*|*'<<'*) ;; *) exit 0 ;; esac
 
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_context_json() {
@@ -19,7 +20,9 @@ did_not_run() {
   exit 0
 }
 
-[ -f "$HOOK_DIR/lib/count_scripts.py" ] || did_not_run "lib/count_scripts.py is missing beside this hook"
+for library in count_scripts.py script_paths.py script_tree.py shell-words.py; do
+  [ -f "$HOOK_DIR/lib/$library" ] || did_not_run "lib/$library is missing beside this hook"
+done
 command -v python3 >/dev/null 2>&1 || did_not_run "python3 is not on PATH"
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && payload="$(ps_clean_payload "$payload")"
 

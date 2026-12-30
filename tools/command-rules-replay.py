@@ -136,8 +136,8 @@ def main(argv):
         reading = transcript_records.read(root=args.root, days=None if cutoff_at == float("-inf") else args.days,
                                           now=now, say=None)
         paths, reach = sorted(reading.paths()), reading.statement(name_folders=False)
-    except transcript_records.NoRecords:
-        paths, reach = [], "there is no folder of session records where --root points"
+    except transcript_records.NoRecords as e:
+        paths, reach = [], e.unnamed
     print("Replay of the rules of check-command-rules.sh over recorded Bash commands (claude-config#5333)")
     print("window: the last %g days, records from %s UTC on" % (args.days, cutoff))
     print(reach)

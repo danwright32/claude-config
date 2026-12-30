@@ -1074,19 +1074,22 @@ is installed with the hooks and works from any repository:
 
 `hooks/count-script-notice.sh` runs after every script a session writes, by a file tool or in a
 heredoc. When the script lists `~/.claude/projects` itself, it tells the session the reader's name
-and the line to write. It never refuses: of 293 past scripts naming the folder it meets 234, and 10 of
-those are no count at all. `hooks/lib/count_scripts.py` holds the rule:
+and the line to write. It never refuses: of 293 past scripts naming the folder it meets 239, and 15 of
+those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the paths
+`script_paths.py` works out (`script_tree.py` reads JavaScript, `shell-words.py` shell):
 
-- It meets a Python script that calls glob, rglob, iterdir, os.walk, os.listdir or os.scandir on the
-  folder or anything under it, a JavaScript or TypeScript one that names the folder and `.jsonl` and
-  reads a folder, and a shell one with find, ls, rg or `grep -r` on it.
-- It says nothing of a script that takes its files from the reader, or of one whose path names one
-  project, session or agent. In JavaScript and TypeScript that is seen only where the path is spelled
-  in one place. Stars that span every session are met, whatever the path ends in.
-- It cannot see a script that is handed the folder on its command line and never names it, one that
-  gets its list from another script, `python3 -c`, or any other language. A pattern is spelled from
-  the text the script holds, in a name, a list or a table, or looped over. One that comes from outside
-  the script (its command line, a file) is taken for one session and nothing is said.
+- It meets a script that lists the folder, or anything under it that spans sessions, however the path
+  is spelled: whole, joined, split over names, from a working folder, or by an option such as
+  `root_dir` or `cwd`. In Python and JavaScript that is any call that walks, reads or globs a folder,
+  and a shell command either runs. In shell it is find, ls, rg or `grep -r` on it, or a `*` the shell
+  opens itself, in any command or loop. JavaScript is read only when it names `.jsonl`.
+- It says nothing of a script that takes its files from the reader, or of one that looks up one
+  project, session or agent, one id tried in each project included.
+- It does not see a program other than those four that walks the folder by itself, such as fd, du or
+  tar, a script given as `python3 -c` or `node -e`, `pushd`, any other language, or a script that is
+  handed the folder and never names it.
+- A path or pattern that comes from outside the script (its command line, a file) is taken for one
+  session and nothing is said, and a script that walks every session and keeps one afterwards is met.
 - A script it cannot read goes ahead and is said to be unread.
 
 The counting tools under `tools/` all take their files from the reader and print its lines with
@@ -6400,7 +6403,8 @@ counts as real. Nothing is deleted from the record.
 
 The record cannot say how many Bash calls its refusals were out of, or whether a refusal taught
 anything. `python3 tools/wrapped-refusal-followups.py --since <day> --until <day>` reads this Mac's
-transcripts for both: every Bash call in the period, each refusal the gate wrote back, the shape
+transcripts for both: every Bash call in the period, those of a workflow's agents included, each
+refusal the gate wrote back, the shape
 today's gate gives each refused command (it reruns the gate itself on it, with a throwaway record),
 the script a script-file refusal names (by name only for the shared config's own installed files),
 and what came next per episode: the git, gh or rtk part run on its own, an override, or neither
