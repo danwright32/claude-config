@@ -33,6 +33,38 @@ const quotesHim = (quote: unknown, said: readonly string[]): boolean => {
   return words.split(' ').length >= QUOTE_WORDS_MIN && said.some(message => ` ${plainWords(message)} `.includes(` ${words} `))
 }
 
+const ABOUT_WORDS_MIN = 2
+const COMMON = new Set(
+  'a about after again all also am an and any anything are as ask asked asking at be because been before being but by can cant could dan did didnt do does doesnt doing done dont for from get give go going good had has have he her here him his how i id if ill im in instead into is isnt it its ive just know let lets like make may me more my need needs no not now of off ok on one only or other our out over please put really right say see set she should so some something sure take than that thats the their them then there these they thing things this those to too up us use very want was way we were what whats when where which who why will with wont work would yes you your youre'.split(' '),
+)
+const substance = (text: string): Set<string> => new Set(plainWords(text).split(' ').filter(word => word.length > 1 && !COMMON.has(word)))
+const sharedWords = (quote: string, text: string): number => {
+  const asked = substance(text)
+  return [...substance(quote)].filter(word => asked.has(word)).length
+}
+
+export type Served = { quote: string; question: string }
+export const servedBy = (quote: unknown, question: string): Served | undefined => (typeof quote === 'string' ? { quote: plainWords(quote), question: plainWords(question) } : undefined)
+
+const startsOf = (run: readonly string[], message: readonly string[]): number[] =>
+  message.flatMap((_, at) => (run.every((word, i) => message[at + i] === word) ? [at] : []))
+const sameQuote = (a: string, b: string, said: readonly string[]): boolean => {
+  if (` ${a} `.includes(` ${b} `) || ` ${b} `.includes(` ${a} `)) return true
+  const [one, other] = [a.split(' '), b.split(' ')]
+  return said.some(message => {
+    const words = plainWords(message).split(' ')
+    return startsOf(one, words).some(i => startsOf(other, words).some(j => i < j + other.length && j < i + one.length))
+  })
+}
+const EACH_ONE = /\b(?:each|every\w*|all|any\w*|always|whenever|both|from now on)\b/
+const takenBy = (c: Checked): Served | undefined => {
+  const now = servedBy(c.quote, c.question)
+  return now === undefined || EACH_ONE.test(now.quote) ? undefined : (c.served ?? []).find(s => s.question !== now.question && !EACH_ONE.test(s.quote) && sameQuote(s.quote, now.quote, c.said))
+}
+const QUESTION_SHOWN = 80
+const shown = (text: string): string => (text.length > QUESTION_SHOWN ? `${text.slice(0, QUESTION_SHOWN - 3).trimEnd()}...` : text)
+
+const NAMED_IN_QUOTES = /"[^"\n]+"|\u201c[^\u201d\n]+\u201d/g
 const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:(?!(?:from|on|for|in|to|off|of)\b)[^\s.?!]+\s+){0,4}branch(?:es)?\b(?!\s+(?:protections?|rules?|rulesets?)\b)|\bbranch(?:es)?\b(?:\s+(?!(?:protections?|rules?|rulesets?)\b)\S+)?\s+(?:is|are|was|were|has|have)\b[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
 const TREE_AND_BRANCH_GO = /\b(?:delet|remov)\w*\b[^.?!]*\b(?:worktree|working copy|checkout)(?:\s+of\s+[^\s.?!]+)?\s+and\s+(?:its|the|their)\s+branch(?:es)?\b/i
 const WORK_IS_SAFE = /\balready in (?:#\d+|main\b)|\bno work (?:is|would be|gets) lost\b|\bmerged\b|\bshipped\b|\brestor\w+|\bthrowaway\b|\bpull request is closed\b|\bclosed pull request\b/i
@@ -79,7 +111,7 @@ const PAST_STANDING = new RegExp(
 )
 const OTHER_SYSTEM = /\b(?:salesforce|regal|hubspot)\b/i
 
-export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[]; recommends: boolean; does?: { text: string; taken: boolean } }
+export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[]; served?: readonly Served[]; recommends: boolean; does?: { text: string; taken: boolean } }
 
 const RISKS: readonly NeedsKind[] = ['cannot-be-undone', 'customer-record', 'loosens-access', 'spending']
 export const isRisk = (needs: NeedsKind): boolean => RISKS.includes(needs)
@@ -96,13 +128,23 @@ const sentAgainFault = (c: Checked): string | undefined =>
         ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
         : undefined
 
+const branchFault = (c: Checked): string | undefined =>
+  (BRANCH_GOES.test(withReason(c)) || TREE_AND_BRANCH_GO.test(withReason(c))) && WORK_IS_SAFE.test(withReason(c)) && !WORK_MAY_BE_LOST.test(withReason(c))
+    ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
+    : undefined
+
+const heAskedFault = (c: Checked): string | undefined => {
+  if (!quotesHim(c.quote, c.said)) return `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`
+  if (sharedWords(String(c.quote), c.whole.replace(NAMED_IN_QUOTES, ' ')) < ABOUT_WORDS_MIN)
+    return `His words given as "quote" are not about this choice: they share fewer than ${ABOUT_WORDS_MIN} words that are not common ones with the question and its answers. Quote the words where he asked to choose this himself.`
+  const taken = takenBy(c)
+  return taken === undefined ? undefined : `One quote serves one question, and his words given as "quote" are taken by another one ("${shown(taken.question)}"). Quote the words where he asked to choose this one himself, or, where he asked to choose each one, the words that say so.`
+}
+
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'only-dan-knows': c =>
     c.recommends ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
-  'cannot-be-undone': c =>
-    (BRANCH_GOES.test(withReason(c)) || TREE_AND_BRANCH_GO.test(withReason(c))) && WORK_IS_SAFE.test(withReason(c)) && !WORK_MAY_BE_LOST.test(withReason(c))
-      ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
-      : undefined,
+  'cannot-be-undone': branchFault,
   'customer-record': c =>
     ON_STANDING.test(c.whole) && !PAST_STANDING.test(withReason(c)) && !OTHER_SYSTEM.test(withReason(c))
       ? 'He gave a standing answer for Supabase and Snowflake statements and migrations: run it the /db-apply way, which asks him where that answer is missing, and say how many rows it changed.'
@@ -119,8 +161,7 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
       ? 'Saving a draft sends nothing: save it, and tell him where it is.'
       : undefined,
   plan: c => (/\bplans?\b/i.test(c.question) ? undefined : 'It names no plan he would be approving.'),
-  'he-asked': c =>
-    quotesHim(c.quote, c.said) ? undefined : `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`,
+  'he-asked': heAskedFault,
 }
 
 export const untrueReason = (needs: NeedsKind, c: Checked): string | undefined =>

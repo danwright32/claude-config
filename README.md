@@ -14261,7 +14261,35 @@ solved automatically by just following the recommend choice"). The rest are plai
 a fact only he has recommends no answer, a branch GitHub can restore or whose work is already elsewhere
 is no deletion, a guard that ran out of time, a check left as strict as it was and a command that only
 reads let nobody in, and "he asked to choose this himself" quotes three words or more he typed in that
-session. A "(Recommended)" label, or leaving it off,
+session.
+
+Since #5960 that quote also has to be about the choice, and it serves one question. It is about the
+choice where it shares two words or more that are not common ones with the question and its answers. The
+first sentence of the "Needs you:" line and anything the question puts in double quotes are left out of
+that count, so repeating his words there is no way past. Once he has chosen an answer to a question asked under a
+quote, a different question under the same words, or under words that overlap them in the message he
+typed, is refused. The same question asked again is not, and a question he typed at, dismissed or left
+unanswered spends nothing, so asking it again in better words still reaches him. Words that ask to
+choose each one ("each", "every", "all", "any", "always", "whenever", "both", "from now on") are never
+used up, so every question they are about still reaches him. Which question a quote
+served is kept in the mod's own state for the session (`quoted`, beside `said`) and never on disk. A later
+session has neither, so a quote from an earlier session matches nothing he typed there and is refused
+until he says it again. A refused quote tells the session to ask under the kind that is true of the
+question where one is, and to settle it only where none is, so a question that is his for another reason
+is never kept from him by this rule.
+
+"Cannot be undone" got no new rule. One that refused a question saying "nothing is sent" or "it can be put
+back" was built and taken out again before it merged: over the 41 questions of that kind in the 14 days
+to 2026-12-29, and 6,111 other questions of those days, it refused none, and the review found wordings
+that got a real deletion past it. So a harmless sentence in such a question settles nothing, and he is
+asked. Of the 45 "he asked" questions of those 14 days, 18 carried no quote, which the rule of #5715
+refuses already. Of the 27 that carried one it refuses 20 whose quote was not about the choice and 3
+under a quote that had served another question (counting each earlier question as answered), and still
+asks 4.
+
+Every question of a call is judged by its own words. A call of several questions is still refused whole,
+since he answers one at a time, and the refusal names each question whose reason fails, with its fault,
+and says that the others passed. A "(Recommended)" label, or leaving it off,
 gets no other kind of question through. A question sent with its answers already filled in is refused,
 since Dan never sees it and its words would be kept as his. The
 end of turn issue review files its issues without a picker. What the check cannot see is a reason that is
@@ -17881,9 +17909,9 @@ refuses, writing nothing, a round naming no project, a project folder that is no
 neither file, several recorded apps with none chosen in `"app"`, an app that is not recorded, and a
 picture that is missing, outside the project, not a picture or over 512 KB. `make-settled.py` takes
 the kind the same way. `test-slack-round.sh` holds it, measuring the drawing in the hidden Chrome,
-and `example-slack/` is a working round. The global rules and the `slack-alerts` skill say when such
-a round is run: when Dan asks to see a message drawn, and for a Slack message that reaches people
-outside our own Slack. The wording of a message code posts only to our
+and `example-slack/` is a working round. The global rules give one case for such a round, a drawing
+Dan asks to see. The `slack-alerts` skill names that case and a second, a Slack message that reaches
+people outside our own Slack. The wording of a message code posts only to our
 own Slack is the session's to choose without asking him (#5957).
 
 **The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of
