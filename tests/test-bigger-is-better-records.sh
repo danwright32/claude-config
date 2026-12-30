@@ -21,7 +21,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=28
+EXPECTED=29
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -498,6 +498,35 @@ const seeded = () => {
   say('the pruning of the archive file never drops the line of a pass that had ended, however old, still drops a line as old of a pass that had not ended and of an offer, and the search finds that ended pass afterwards',
     pruned.status === 0 && pruned.stdout.trim() === '2' && after.length === 2 && after[0] === endedOld && after[1] === recent && found.status === 0 && found.stdout === 'pass:0a1b2c\n',
     `pruned=${pruned.status}:${pruned.stdout.trim()}:${(pruned.stderr ?? '').trim().slice(0, 160)} lines=${after.length}:${after.map(l => l.slice(0, 90)).join(' | ')} found=${found.status}:${JSON.stringify(found.stdout)}`)
+}
+{
+  n++
+  const h = home()
+  const d = `${h}/.claude-bigger-is-better`
+  const none = run(R.offerLinesArgv(d, ['o1']))
+  const made = tree(h)
+  append(h, undefined, DECISIONS, { offer: 'o1', kindOfWork: 'bug fix' })
+  append(h, undefined, DECISIONS, { offer: 'o10' })
+  append(h, undefined, DECISIONS, { owed: 't1', question: 'the "offer":"o1" of last night' })
+  append(h, undefined, DECISIONS, { offer: 'o1', replaces: 'o0' })
+  append(h, undefined, DECISIONS, { offer: 'o2' })
+  append(h, undefined, DECISIONS, { offer: 'o3' })
+  const before = text(`${d}/${DECISIONS}`)
+  const found = run(R.offerLinesArgv(d, ['o1']))
+  const several = run(R.offerLinesArgv(d, ['o3', 'o9', 'o1']))
+  const three = linesIn(several.stdout).lines.map(l => l.offer).join(',')
+  const got = linesIn(found.stdout).lines.filter(l => l.offer === 'o1')
+  const other = run(R.offerLinesArgv(d, ['o9']))
+  const literal = run(R.offerLinesArgv(d, ['o.']))
+  if (isRoot) unmeasured("the search for an offer's lines", 'running as root, which no file mode refuses')
+  else {
+    chmodSync(`${d}/${DECISIONS}`, 0o000)
+    const refused = run(R.offerLinesArgv(d, ['o1']))
+    chmodSync(`${d}/${DECISIONS}`, 0o644)
+    say("the search for offers' lines hands back each line naming one of them and no other offer's, oldest first, for one offer or several in one call, nothing for a file not there or an offer never named, reads the id as plain text, changes nothing, and fails saying why on a file it cannot read",
+      none.status === 0 && none.stdout === '' && made === '' && found.status === 0 && got.length === 2 && got[0].kindOfWork === 'bug fix' && got[1].replaces === 'o0' && !found.stdout.includes('"o10"') && several.status === 0 && three === 'o1,o1,o3' && other.status === 0 && other.stdout === '' && literal.status === 0 && literal.stdout === '' && text(`${d}/${DECISIONS}`) === before && refused.status !== 0 && refused.stdout === '' && refused.stderr.trim() !== '',
+      `none=${none.status} "${none.stdout}" made=${made} several=${several.status}:${three} found=${found.status} got=${got.length} out=${found.stdout.slice(0, 300)} other=${other.status} "${other.stdout}" literal=${literal.status} "${literal.stdout.slice(0, 80)}" refused=${refused.status} "${(refused.stderr ?? '').trim().slice(0, 120)}"`)
+  }
 }
 console.log(`DONE\t${n}`)
 JS
