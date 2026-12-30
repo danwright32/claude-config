@@ -345,6 +345,9 @@ agent_refused "#5269 push --force behind a variable and a number" '$TIMEOUT 30 g
 agent_refused "#5269 push --force behind a quoted variable and an option" '"$ENV" -i git push --force'
 agent_refused "#5269 push --force behind a variable, an option and its number" '$NICE -n 5 git push --force'
 agent_refused "#5269 commit --amend in the string of a shell behind a variable and its options" "\$SUDO -u me bash -c 'git commit --amend --no-edit'"
+agent_refused "#5269 commit --amend behind a variable, its option and git by a quoted path that opens like a redirection" '$SUDO -u me ">/x/git" commit --amend'
+agent_refused "#5269 commit --amend behind a variable, its option and git by a path that opens with a brace" '$SUDO -u me {/x/git commit --amend'
+agent_refused "#5269 commit --amend behind three words that are git only behind a brace, which use up no reading" '$SUDO -u me {git a {git b {git c git commit --amend'
 agent_refused "#5269 push --force behind four variables" '$A $B $C $D git push --force'
 agent_refused "#5269 commit --amend behind six variables" '$A $B $C $D $E $F git commit --amend'
 agent_refused "#5269 push --force two rebases deep, each behind a variable" '$X rebase --exec '\''$X rebase --exec "git push --force" HEAD~1'\'' HEAD~1'

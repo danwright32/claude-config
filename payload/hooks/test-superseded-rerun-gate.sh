@@ -463,6 +463,25 @@ OUT="$(cd "$REPO" && PATH="$BIN:$PATH" FAKE_GH_DIR="$FX" HOOK_TIME_OFF=1 bash "$
 if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then ok; else bad "an Edit that writes the words: expected a silent pass, got exit $RC: ${OUT:0:300}"; fi
 never_asked "unread calls"
 
+echo "a rerun whose word only a pair of braces makes is judged, with lib/brace-pair.sh there, gone and cut short"
+scenario success
+refused "a rerun whose word a pair of braces makes" "gh run {--repo=o/r,rer}un 100" "number 42" "has succeeded"
+scenario success
+passed "control: a pair that makes no rerun" "ls src/{a,b}"
+never_asked "control: a pair that makes no rerun"
+. "$DIR/lib/hooks-without.sh" || bad "lib/hooks-without.sh is missing beside this suite"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORK/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORK/bp-$bp_how"
+  HOOK="$WORK/bp-$bp_how/superseded-rerun-gate.sh"
+  scenario success
+  refused "a rerun whose word a pair of braces makes, with lib/brace-pair.sh $bp_how" "gh run {--repo=o/r,rer}un 100" "number 42" "has succeeded"
+  scenario success
+  passed "control: a pair that makes no rerun, with lib/brace-pair.sh $bp_how" "ls src/{a,b}"
+  never_asked "control: a pair that makes no rerun, with lib/brace-pair.sh $bp_how"
+done
+HOOK="$KEPT_HOOK"
+
 echo "the judge superseded_rerun_gate.py answers by its exit code: 0 a pass, 3 a refusal, 4 a command it could not read"
 JUDGE="$DIR/superseded_rerun_gate.py"
 judge_exit(){
@@ -489,7 +508,8 @@ OWN_LINE='sys.dont_write_bytecode = True'
 judge_from_a_copy(){
   local copy="$WORK/$1" how="$2"
   mkdir -p "$copy/lib"
-  cp "$DIR/lib/shell-words.py" "$DIR/lib/unsure-reading.py" "$copy/lib/"
+  "$REAL_PY" -B "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$copy/lib" shell-words.py unsure-reading.py > /dev/null \
+    || bad "the judge's readers install into a copy of the hooks ($1): lib/install-hook-libs.py refused them"
   if [ "$how" = without-its-line ]; then
     grep -v -x -F -- "$OWN_LINE" "$JUDGE" > "$copy/superseded_rerun_gate.py"
   else

@@ -253,6 +253,12 @@ def _words_behind(tail):
         i = end
 
 
+def _argument_names_git(word):
+    plain = sw._plain_word(word) or ""
+    only_behind_an_opener = plain[:1] in ("(", "{") and "/" not in plain
+    return not only_behind_an_opener and sw.git_read([plain]) is not None
+
+
 def _commands_behind(tail):
     s, words, _whole = _words_behind(tail)
     texts, gits, strings = [], 0, 0
@@ -261,7 +267,7 @@ def _commands_behind(tail):
             break
         word = s[i:end]
         if "git" in word:
-            if at and gits < READS_BEHIND and (sw._plain_word(word) or "").rsplit("/", 1)[-1] == "git":
+            if at and gits < READS_BEHIND and _argument_names_git(word):
                 gits += 1
                 texts.append(s[i:])
         elif ("c" in word and word[0] in "-'\"" and strings < READS_BEHIND and s[end:].strip()
