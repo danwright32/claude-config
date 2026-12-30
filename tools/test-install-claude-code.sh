@@ -434,11 +434,11 @@ chmod +x "$RF/tsc" "$RF/claude"
   CHECK_MODS_LAST_PASSED= CHECK_MODS_FAILURE_OUTPUT= CLAUDE_BIN="$RF/claude" TSC_BIN="$RF/tsc" bash "$ROOT/tools/check-mods.sh" "$RF/mods" 2>&1; } > "$LOGS/test-mods.log"
 report RESULT=failure
 body="$(cat "$GH_LOG.body" 2>/dev/null)"
-grep '^test-mods: check-mods: ' <<< "$body" | grep 'routes past the user tier:' | grep 'not listed: brand\.new' | grep -q 'no longer routed: .*session\.compact' \
-  && grep '^test-mods: check-mods: ' <<< "$body" | grep -q 'routes past the user tier for some of their calls:.*no longer routed: ' \
+awk '/^test-mods: check-mods: / && /routes past the user tier:/ && /not listed: brand\.new/ && /no longer routed: .*session\.compact/ { f = 1 } END { exit !f }' <<< "$body" \
+  && grep -q '^test-mods: check-mods: .*routes past the user tier for some of their calls:.*no longer routed: ' <<< "$body" \
   && check "#5162 the issue says which routes were added and which were dropped, for either list" ok \
   || check "#5162 the issue says which routes were added and which were dropped, for either list" "body: $body log: $(cat "$LOGS/test-mods.log")"
-grep '^test-mods: check-mods: ' <<< "$body" | grep -q 'the documentation names session\.compact as a route' \
+grep -q '^test-mods: check-mods: .*the documentation names session\.compact as a route' <<< "$body" \
   && check "#5162 and which documented route the reading did not find" ok \
   || check "#5162 and which documented route the reading did not find" "body: $body"
 cp "$TMPROOT/test-mods.log.kept" "$LOGS/test-mods.log"

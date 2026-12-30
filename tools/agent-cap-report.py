@@ -50,8 +50,8 @@ Known limits, to carry into any reading:
 - Agents started by a workflow run sit in `subagents/workflows/<run>/`. They are counted in
   `workflow_agents` and left out of every other figure, as the 2026-11-09 baseline left them out.
 
-Exits 1 with NO TRANSCRIPTS ROOT, WINDOW IS EMPTY, NEEDS AN OFFSET or NO AGENTS IN WINDOW rather
-than print an empty report, which would read as a quiet week (L90). A transcript that cannot be
+Exits 1 naming why rather than print an empty report, which would read as a quiet week (L90), and
+exits 1 after a report that holds a negative running time. A transcript that cannot be
 opened is counted in `unreadable`, and a line that is not JSON in `bad_lines`. Read only.
 """
 import argparse

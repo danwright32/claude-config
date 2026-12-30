@@ -9761,8 +9761,9 @@ Where this differs from the entries above, this wins.
   the card's offer ask the same question of an account: not read for more than 8 days; no figure
   at all; a limit that shows as 100%; or room, the smallest across the limits that have a figure.
   The card offers only an account with room by that judgment, and asks one thing more of it: more
-  room than the account in use on each limit that raised the card. A limit with no figure is not
-  judged, so an account whose Fable week was never read is offered on the 5 hour and the week alone.
+  room than the account in use on each limit that raised the card. A limit with no figure is left
+  out of the judgment of room. So an account whose Fable week was never read is offered on the 5 hour
+  and the week alone while the Fable week did not raise the card, and is not offered when it did.
 - **The board's order with a limit never read** (`rank` and `order` in `hooks/board.ts`). An
   account with a limit that has no figure is still "a limit never read": it says so, and it sits
   below every account with room on every limit and above the accounts at a limit. Inside that

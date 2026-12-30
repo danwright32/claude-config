@@ -78,7 +78,7 @@ fi
 if [ "$mode" = --newest ]; then
   rm -f "$folder/released"
   released="$("$NPM" view "$PACKAGE" time --json --offline 2>/dev/null | tr -d '[:space:]' \
-    | grep -oE "\"${version//./\\.}\":\"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z\"" | head -n 1 | cut -d'"' -f4)"
+    | grep -oE "\"${version//./\\.}\":\"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z\"" | awk -F'"' 'NR == 1 { print $4 }')"
   if [ -n "$released" ] && printf '%s %s\n' "$version" "$released" > "$folder/released"; then
     say "$version was released at $released."
   else
