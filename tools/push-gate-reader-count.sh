@@ -373,6 +373,9 @@ was_refused() {
   esac
 }
 
+gave_verdict() { case "$1" in error|not-run|timeout|unread) return 1 ;; *) return 0 ;; esac; }
+
+judged_by_both=0
 SAME=(); WORDS=(); REFUSED=(); ALLOWED=(); UNREAD=(); TIMED=(); OTHER=(); NEITHER=(); ASKED=()
 for index in "${!GATES[@]}"; do
   SAME[$index]=0; WORDS[$index]=0; REFUSED[$index]=0; ALLOWED[$index]=0; UNREAD[$index]=0; TIMED[$index]=0; OTHER[$index]=0; NEITHER[$index]=0; ASKED[$index]=0
@@ -393,6 +396,7 @@ for key in ${KEYS[@]+"${KEYS[@]}"}; do
     while read -r _ index main_verdict main_words branch_verdict branch_words stamp; do
       [ "${stamp:-}" = "$STAMP" ] || continue
       ASKED[$index]=$((ASKED[$index] + 1))
+      if gave_verdict "$main_verdict" && gave_verdict "$branch_verdict"; then judged_by_both=$((judged_by_both + 1)); fi
       if [ "$main_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
       elif was_refused "$index" "$main_verdict" && got_through "$index" "$branch_verdict"; then ALLOWED[$index]=$((ALLOWED[$index] + 1))
       elif [ "$branch_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
@@ -432,9 +436,9 @@ if [ "$(total "${ASKED[@]}")" -eq 0 ]; then
   printf 'push-gate-reader-count: no push was asked, so this is not a count\n' >&2
   exit 2
 fi
-if [ "$(($(total "${NEITHER[@]}") + $(total "${TIMED[@]}")))" -eq "$(total "${ASKED[@]}")" ]; then
+[ "$(total "${ALLOWED[@]}")" -eq 0 ] || exit 1
+if [ "$judged_by_both" -eq 0 ]; then
   printf 'push-gate-reader-count: no push was judged by both copies, so this is not a count\n' >&2
   exit 2
 fi
-[ "$(total "${ALLOWED[@]}")" -eq 0 ] || exit 1
 exit 0

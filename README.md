@@ -3494,7 +3494,8 @@ parent line of a repository's main branch (as origin has it) it sets a throwaway
 repository's objects to that commit, with the commit before it as what origin holds, and asks two
 copies of the five hooks the same `git push`: main's and this checkout's. It prints totals only
 (pushes asked, same verdict, newly refused, newly allowed, unread, judged by neither copy, each hook
-apart; a count neither copy judged a push of ends with exit 2), never a name, a path, a branch or a line of code, and how many of the given checkouts hold one of the settings
+apart; a count with no push that both copies judged ends with exit 2, unless one was newly allowed),
+never a name, a path, a branch or a line of code, and how many of the given checkouts hold one of the settings
 above or a committed rule that hides text. The committed rules are read through `lib/push-git.sh`,
 so a rule only the checkout holds neither counts as one nor hides one, and a read git fails is
 counted under "could not be read". It ends with exit 1 when any push main's copy refuses gets
