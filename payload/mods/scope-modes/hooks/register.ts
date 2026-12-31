@@ -1394,7 +1394,7 @@ const mergeDeployRefusal =async ($: EngineInterface, night: unknown, commands: C
   if (!needsOf(commands).branch && !commands.some(c => c.mergeHelper) && !judgeNight(night, commands, commands.map(() => null), undefined, raw)) return { over: undefined, pinned: [] }
   const needs = needsOf(commands)
   const home = (await $.env.get('HOME')) ?? ''
-  const dirs = dirsOf(commands, (await senderFolder($, agentId)).cwd || (await $.session.cwd()), home, raw)
+  const dirs = dirsOf(commands, (await senderFolder($, agentId)).cwd || NO_FOLDER, home, raw)
   const read = new Map<string, Place>()
   const placeAt = async (dir: string): Promise<Place> => {
     const known = read.get(dir)

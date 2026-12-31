@@ -721,6 +721,7 @@ test("asleep, a push or a migration up an agent sends by Bash is held to the lis
   await start($ as never, clock)
   expect(await call($ as never, { tool: 'Bash', command: 'supabase db push', tool_use_id: 'p1', agentId: 'a1' } as never)).toMatch(/^Blocked overnight: this would apply database changes with supabase db push, and o\/unlisted is on neither list/)
   expect(await call($ as never, { tool: 'Bash', command: 'supabase migration up', tool_use_id: 'p2', agentId: 'a1' } as never)).toMatch(/^Blocked overnight: this would apply database changes with supabase migration up, and o\/unlisted is on neither list/)
+  expect(await call($ as never, { tool: 'Bash', command: 'supabase migration up', tool_use_id: 'p5', agentId: 'a9' } as never)).toMatch(/^Blocked overnight: this would apply database changes with supabase migration up, and which repository this reaches could not be told/)
   expect(w.readerAsked).toEqual([])
   expect(await call($ as never, { tool: 'Bash', command: 'supabase db push', tool_use_id: 'p3', agentId: 'a3' } as never)).toBe('ran')
   expect(await call($ as never, bash('supabase db push', 'p4'))).toBe('ran')
