@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 PG_UNREAD=3
-PG_DIR=""
 PG_SAID=""
 
 pg__said() { PG_SAID="$1"; printf 'push-git: %s\n' "$1" >&2; }
+
+if [ -n "${PG_DIR:-}" ] && [ -f "$PG_DIR/from" ] && [ -d "$PG_DIR/git" ]; then
+  pg__said "lib/push-git.sh was loaded again while a reading was open at '$PG_DIR', and loading it empties PG_DIR, so that reading is read and closed only by a caller that kept its folder in a variable of its own"
+fi
+PG_DIR=""
 
 pg__git() (
   git_folder="$1"

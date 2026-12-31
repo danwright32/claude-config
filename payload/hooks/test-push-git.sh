@@ -595,6 +595,13 @@ case "$why" in "no folder could be made in $TMPROOT/nowhere") ok ;; *) bad "#392
 pg_open "$T" 2>/dev/null
 same "#3925 an open that works leaves no reason from the one before" "" "${PG_SAID-unset}"
 pg_close "$PG_DIR"
+again="$( ( pg_open "$T" 2>/dev/null; held="$PG_DIR"; . "$LIB" 2>"$TMPROOT/again-said"; printf '%s|%s|%s' "$PG_DIR" "$held" "${PG_SAID:-}"; pg_close "$held" 2>/dev/null ) )"
+again_held="${again#|}"; again_held="${again_held%%|*}"
+case "$again" in "|$again_held|"*"was loaded again while a reading was open at '$again_held'"*) ok ;; *) bad "#3925 loading the reader again while a reading is open leaves in PG_SAID that the reading is forgotten, and names it (got [$again])" ;; esac
+case "$again_held" in */push-git.[0-9]*.*) ok ;; *) bad "(control) the reading loaded over was a real one (got [$again_held])" ;; esac
+case "$(cat "$TMPROOT/again-said")" in "push-git: "*"was loaded again while a reading was open at '$again_held'"*) ok ;; *) bad "#3925 and says so where the caller's reader sees it (got [$(cat "$TMPROOT/again-said")])" ;; esac
+same "#3925 loading the reader again with no reading open says nothing" "|" "$( ( . "$LIB" 2>&1; printf '%s|%s' "$PG_DIR" "${PG_SAID:-}" ) )"
+same "#3925 loading the reader with PG_DIR naming a folder that is no reading says nothing" "|" "$( ( PG_DIR="$TMPROOT"; . "$LIB" 2>&1; printf '%s|%s' "$PG_DIR" "${PG_SAID:-}" ) )"
 got="$(TMPDIR="$TMPROOT/nowhere" alone "$T" patch 2>/dev/null)"; rc=$?
 unread "no place to make a folder" "$rc" "$got"
 NOMKTEMP="$TMPROOT/no-mktemp"
