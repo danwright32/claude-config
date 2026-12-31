@@ -229,8 +229,12 @@ says "removal log: the rotated half of the log is read too, and the other files 
 silent "removal log: a removed notes folder is no record of any kind" "2026-11-20 12:00 EST, so records"
 says "removal log: a line that cannot be read is said" "1 line of the removal log could not be read"
 says "removal log: a removal long ago does not lengthen a reach, runs still reach 12 days" "the window it really has is 12.0 days (30 asked)"
+out="$(reader window --days 10 2>&1)"
+silent "removal log: with a line unread, no kind is said to reach the whole window" "Every kind reaches back"
+says "removal log: with a line unread, only what the oldest records show is said" "The oldest record of every kind goes back the 10 days asked for, and what was removed since is not all known"
 if locks_out "a removal log that cannot be opened" "$LOG"; then
   out="$(reader window --days 5 2>&1)"
+  silent "removal log that cannot be opened: no kind is said to reach the whole window" "Every kind reaches back"
   says "removal log that cannot be opened: said, never taken for no removals" "The removal log at $LOG could not be read"
   out="$(script kinds 2>/dev/null)"
   chmod 600 "$LOG"

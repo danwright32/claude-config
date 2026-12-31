@@ -78,7 +78,7 @@ ledger is said to have none, which is not the same answer as a ledger with nothi
            --pr-figures reads them too, since a subagent can open a pull request.
 --hooks    the hooks folder whose lib/ the reading comes from (default: payload/hooks beside this
            script's checkout).
-Exit 0 counted; 2 wrong arguments or a library missing; 3 the planted rows came out wrong.
+Exit 0 counted; 2 wrong arguments, a library missing or the records folder not read; 3 the planted rows came out wrong.
 """
 import argparse
 import collections
@@ -394,8 +394,8 @@ def read_records(records, since, hooks):
         fail(2, "the shared reader of session records is not in %s/lib (%s)" % (hooks, e))
     try:
         reading = transcript_records.read(root=records, since=since, say=None)
-    except transcript_records.NoRecords:
-        fail(2, "the records folder could not be listed")
+    except transcript_records.NoRecords as e:
+        fail(2, e.unnamed)
     if reading.root in reading.unread:
         fail(2, "the records folder could not be listed")
     return reading

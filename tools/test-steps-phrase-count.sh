@@ -220,6 +220,12 @@ lacks "and the home folder's path is not printed" "$out" "$W/home"
 out="$(HOME="$W/home" node "$TOOL" --projects "$W/home/missing" 2>&1)"
 has "the folder that cannot be read is printed the same way" "$out" "~/missing could not be read"
 lacks "and its error does not print the home folder either" "$out" "$W/home"
+mkdir -p "$W/home/linked"
+dashed="$(printf '%s' "$W/home" | tr -c 'A-Za-z0-9' '-')"
+ln -s "$W/home/kept" "$W/home/linked/$dashed-proj"
+out="$(HOME="$W/home" node "$TOOL" --projects "$W/home/linked" 2>&1)"
+has "a project folder that was not read is named from the tilde" "$out" "~/linked/~-proj"
+lacks "and never by the home folder's path as Claude Code writes it into the name" "$out" "$dashed"
 out="$(node "$TOOL" --days nine 2>&1)"; code=$?
 [ "$code" -eq 2 ] && check "an argument it does not understand exits 2" ok || check "an argument it does not understand exits 2" "exit=$code"
 

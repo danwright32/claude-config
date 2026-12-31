@@ -357,7 +357,11 @@ check_eq "figures that come out wrong on the planted rows exit 3" "3" "$rc"
 check "naming the figure" "pushed: planted 2, counted" "$out"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$WORK/no-such-records" 2>&1)"; rc=$?
 check_eq "a records folder that is not there is refused, never counted as no pull requests" "2" "$rc"
-check "saying the folder could not be read" "the records folder could not be listed" "$out"
+check "saying the folder is not there" "there is no records folder at the path given" "$out"
+mkdir -p "$WORK/records-linked-to"; ln -s "$WORK/records-linked-to" "$WORK/records-linked"
+linked="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$WORK/records-linked" 2>&1)"; rc=$?
+check_eq "a records folder that is a link is refused too" "2" "$rc"
+check "with its own reason" "is a link, and a link is never followed" "$linked"
 check_not "and printing no figure that would read as a real zero" "pull requests gh pr create opened, found in the records" "$out"
 NOPR="$WORK/records-none"; mkdir -p "$NOPR/proj"; printf '%s\n' '{"type":"user","message":{"role":"user","content":"go"}}' > "$NOPR/proj/s.jsonl"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$NOPR" 2>&1)"; rc=$?

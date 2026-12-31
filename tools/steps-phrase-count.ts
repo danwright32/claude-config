@@ -268,12 +268,13 @@ export const countOf = (seen: ReadonlyMap<string, Judged>): Count => {
   return count
 }
 
-/** `text` with the home folder's path, as given and as node tidies it, written as a tilde. */
 export const fromTilde = (text: string, home: string = homedir()): string => {
   let out = text
   for (const h of new Set([home, normalize(home)])) {
     const bare = h.replace(/\/+$/, '')
-    if (bare) out = out.split(bare).join('~')
+    if (!bare) continue
+    const asClaudeCodeNamesAProjectFolder = bare.replace(/[^A-Za-z0-9]/g, '-')
+    out = out.split(bare).join('~').split(asClaudeCodeNamesAProjectFolder).join('~')
   }
   return out
 }

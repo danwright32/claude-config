@@ -193,8 +193,9 @@ class Reading:
         if short:
             out.append("  " + self.short_text(short))
         elif asked:
-            out.append("  Every kind reaches back %s." % (
-                "the %s asked for" % days_text(self.days) if self.until is None else "to the start of that window"))
+            whole = "the %s asked for" % days_text(self.days) if self.until is None else "to the start of that window"
+            out.append(("  The oldest record of every kind goes back %s, and what was removed since is not all known."
+                        if self.log_unread or self.log_bad_lines else "  Every kind reaches back %s.") % whole)
         if self.other_names:
             out.append("  Read too: %s in the place of a transcript under a name Claude Code gives none."
                        % files_text(self.other_names, "file", "files"))
