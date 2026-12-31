@@ -90,23 +90,31 @@ export async function catchUp($: EngineInterface): Promise<boolean> {
   return isDone
 }
 
-async function isOver($: EngineInterface, id: string, call: Call, status: string | undefined, now: number): Promise<boolean> {
+async function isOver($: EngineInterface, id: string, call: Call, agents: readonly { id: string; status: string }[] | null, now: number): Promise<boolean> {
+  const status = agents?.find(agent => agent.id === call.agentId)?.status
   if (status && AGENT_IS_OVER.has(status)) return true
   const rows = call.agentId === null ? await $.session.messages() : await $.session.messages({ agentId: call.agentId })
   if (Array.isArray(rows) && rows.some(row => row.toolUses.some(use => use.tool_use_id === id && use.text !== undefined))) return true
-  return call.agentId !== null && !status && now - call.at > UNSEEN_MS
+  return agents !== null && call.agentId !== null && !status && now - call.at > UNSEEN_MS
 }
 
 export async function dropLostCalls($: EngineInterface): Promise<void> {
   const lost = Object.entries(known.calls).filter(([, call]) => mayAsk(call) && call.heardBy !== copy)
   if (!lost.length) return
+  const unread = (err: unknown) => $.ui.log(`${MOD}: could not tell whether a call an earlier copy of this mod heard is over (${errorText(err, MOD)})`, { to: 'debug' })
+  const now = await $.clock.now()
+  let agents: Awaited<ReturnType<typeof $.agent.list>> | null = null
   try {
-    const [agents, now] = await Promise.all([$.agent.list(), $.clock.now()])
-    for (const [id, call] of lost) {
-      if (await isOver($, id, call, agents.find(agent => agent.id === call.agentId)?.status, now)) await hear({ kind: 'ends', id })
-    }
+    agents = await $.agent.list()
   } catch (err) {
-    $.ui.log(`${MOD}: could not tell whether a call an earlier copy of this mod heard is over (${errorText(err, MOD)})`, { to: 'debug' })
+    unread(err)
+  }
+  for (const [id, call] of lost) {
+    try {
+      if (await isOver($, id, call, agents, now)) await hear({ kind: 'ends', id })
+    } catch (err) {
+      unread(err)
+    }
   }
 }
 

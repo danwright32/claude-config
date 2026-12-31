@@ -4551,6 +4551,46 @@ test('a request by name that still opens nothing once its turn is over fails thr
   expect(hasFailed()).toBe(true)
 })
 
+test('a request by name behind a turn is no failed try while whether that turn runs cannot be read (#6138)', withKit, async ($, on) => {
+  const turnRecord = failsToRead(on)
+  const { w } = await asksByName($, on)
+  await reloads($)
+  turnRecord.isUnreadable = true
+  await settles(w, 10 * MIN)
+  expect(w.terminal.typed).toEqual([])
+  expect(reasons(w).some(r => /by name failed/.test(r.why))).toBe(false)
+})
+
+test('a copy loaded just after a long turn gives the request that waited behind it three minutes of its own (#6138)', withKit, async ($, on) => {
+  const { w } = await asksByName($, on, { terminal: { app: 'vscode' } })
+  const hasFailed = () => reasons(w).some(r => r.why.startsWith('try 1 by name failed'))
+  await settles(w, 10 * MIN)
+  await turnEnds($)
+  await reloads($)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(false)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(true)
+})
+
+test('a request by name that opens the entry before it answers is what connected a session nothing could be typed in (#6138)', withKit, async ($, on) => {
+  const { w, idle } = await asksByName($, on, { terminal: { app: 'vscode' }, connect: 'slow' })
+  await looks(w)
+  await turnEnds($)
+  idle.open()
+  await looks(w)
+  w.connected()
+  await looks(w)
+  expect(w.connects).toEqual(['First name'])
+  expect(args(w)).toEqual(['First name'])
+  drops(w)
+  await settles(w, 2 * MIN)
+  w.connected()
+  await looks(w)
+  expect(args(w)).toEqual(['First name'])
+  expect(tries(w)).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
+})
+
 test('a request by name that opens nothing with no turn running fails after three minutes (#6138)', withKit, async ($, on) => {
   const stuck = gate()
   const wait = { asked: 0, idle: stuck.wait, isConnected: () => false }

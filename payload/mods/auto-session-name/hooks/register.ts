@@ -386,13 +386,10 @@ const noteOpened = async ($: EngineInterface) => {
 const ANSWER_MS = 13_000
 const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, opened: Infinity, failed: Infinity }
 
-let turnSeenAt = 0
+let turnSeenAt: number | null = null
 const isOverdue = async ($: EngineInterface, tried: Try, now: number): Promise<boolean> => {
   if (tried.outcome !== 'asked') return now - tried.at >= waitFor[tried.outcome]
-  if ((await turnState($)) === 'running') {
-    turnSeenAt = now
-    return false
-  }
+  if (turnSeenAt === null || (await turnState($)) !== 'over') turnSeenAt = now
   return now - Math.max(tried.at, turnSeenAt) >= waitFor.asked
 }
 
@@ -406,8 +403,8 @@ const noteTyped = async ($: EngineInterface, tried: Try, typed: Typed) => {
   const why = typed.outcome === 'connected' ? undefined : typed.why
   await update($, cur => {
     if (cur?.typed?.account !== tried.account || cur.typed.at !== tried.at || cur.typed.outcome === 'opened') return undefined
-    if (typed.outcome !== 'not typed') return { ...cur, typed: { ...cur.typed, outcome: typed.outcome, at, why } }
-    return { ...cur, typed: triesOf(tried) > 1 ? { ...cur.typed, outcome: 'failed', count: triesOf(tried) - 1, at: 0, why } : null }
+    if (typed.outcome !== 'not typed') return { ...cur, typed: { ...cur.typed, outcome: typed.outcome, at, why, isUntyped: typed.outcome === 'failed' && typed.isUntyped } }
+    return { ...cur, typed: triesOf(tried) > 1 ? { ...cur.typed, outcome: 'failed', count: triesOf(tried) - 1, at: 0, why, isUntyped: true } : null }
   })
   if (typed.outcome === 'failed') sayTypedFailed($, tried, typed.why)
 }
@@ -437,7 +434,7 @@ const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, acc
     const tab = await findTab($)
     const running = await turn.running(turnStore($)).catch(() => '')
     typed = isLeft(tab)
-      ? { outcome: 'failed', why: tab.left }
+      ? { outcome: 'failed', why: tab.left, isUntyped: true }
       : !running
       ? { outcome: 'not typed', why: running === null ? 'the turn has ended' : 'whether the turn still runs could not be read' }
       : await typeInTab($, tab, running, async () => {
@@ -527,10 +524,11 @@ const noteConnected = async ($: EngineInterface, entry: string) => {
   const now = await $.clock.now()
   await update($, was => {
     const isNewlyOpen = !!was?.typed && (was.typed.outcome !== 'opened' || was.typed.entry !== entry)
-    const afterTyping = was?.byName && was.byName.outcome !== 'failed' && was.byName.at >= (was.typed?.at ?? 0) ? was.byName : null
-    const isByName = afterTyping?.outcome === 'connected'
+    const mayBeTyped = !!was?.typed && !was.typed.isUntyped
+    const asked = was?.byName && was.byName.outcome !== 'failed' && (!mayBeTyped || was.byName.at >= (was.typed?.at ?? 0)) ? was.byName : null
+    const isByName = asked?.outcome === 'connected' || (!!asked && !mayBeTyped)
     const cur: Rec | null =
-      was?.typed && isNewlyOpen ? { ...was, byName: afterTyping, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry } } : was
+      was?.typed && isNewlyOpen ? { ...was, byName: asked, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry, isUntyped: false } } : was
     if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
     if (cur?.gap) return { ...cur, gap: null }
     return cur && isNewlyOpen ? cur : undefined
@@ -656,6 +654,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     toldBackground = false
     turn.forget()
+    turnSeenAt = null
     await loads($)
     const result = await next(e)
     const [id, now] = await Promise.all([$.session.id(), $.clock.now()])

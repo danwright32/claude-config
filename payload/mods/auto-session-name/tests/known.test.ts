@@ -34,7 +34,7 @@ test('an event that changes nothing leaves the record as it is, so nothing is wr
 
 const session = () => {
   const kept: Record<string, { value: unknown; version: number }> = {}
-  const s = { typed: [] as string[], isBroken: false, writes: 0, misses: 0, agents: [] as { id: string; status: string }[] | null, rows: {} as Record<string, unknown[]>, passes: (ms: number) => void (at += ms) }
+  const s = { typed: [] as string[], isBroken: false, writes: 0, misses: 0, agents: [] as { id: string; status: string }[] | null, rows: {} as Record<string, unknown[]>, unreadable: '', passes: (ms: number) => void (at += ms) }
   const refuse = () => {
     if (s.isBroken) throw new Error('state store unavailable')
   }
@@ -60,7 +60,12 @@ const session = () => {
         return s.agents
       },
     },
-    session: { messages: async (of: { agentId?: string } = {}) => s.rows[of.agentId ?? 'main'] ?? { deny: 'not one of this session' } },
+    session: {
+      messages: async (of: { agentId?: string } = {}) => {
+        if (of.agentId && of.agentId === s.unreadable) throw new Error('no transcript')
+        return s.rows[of.agentId ?? 'main'] ?? { deny: 'not one of this session' }
+      },
+    },
     process: { run: async (argv: string[]) => (s.typed.push(argv.at(-1) as string), { exitCode: 0, stdout: 'closed', stderr: '' }) },
     ui: { log: () => {} },
   } as never
@@ -147,6 +152,27 @@ for (const tool of ['Bash', 'AskUserQuestion']) {
     at.s.rows.main = asked('done')
     await at.types()
     expect(at.s.typed).toEqual(['empty'])
+  })
+}
+
+for (const [what, breaks] of [
+  ["another call's transcript cannot be read", at => void (at.s.unreadable = 'a1')],
+  ['the agents cannot be listed', at => void (at.s.agents = null)],
+] as [string, (at: Session) => void][]) {
+  test(`a lost call whose result is in the transcript is over though ${what} (#6138)`, async () => {
+    const at = session()
+    await loads(at.$)
+    await noteTurnStart('t')
+    await callStarts('u0', 'Bash', { id: 'a1', at: 0 })
+    await callStarts('u1', 'Bash')
+    at.s.agents = [{ id: 'a1', status: 'running' }]
+    at.s.rows.a1 = asked()
+    at.s.rows.main = asked('done')
+    await loads(at.$)
+    breaks(at)
+    expect(why(await at.types())).toContain('a call may still ask')
+    expect(Object.keys((at.kept.known?.value as Known).calls)).toEqual(['u0'])
+    await noteAgentTurn('a1')
   })
 }
 

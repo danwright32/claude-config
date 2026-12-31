@@ -235,7 +235,7 @@ export async function findTab($: EngineInterface): Promise<Tab | Left> {
   return isLeft(found) ? found : tabOf(found.said, process.tty)
 }
 
-export type Typed = { outcome: 'connected' } | { outcome: 'failed'; why: string } | { outcome: 'not typed'; why: string }
+export type Typed = { outcome: 'connected' } | { outcome: 'failed'; why: string; isUntyped?: true } | { outcome: 'not typed'; why: string }
 const notTyped = (why: string): Typed => ({ outcome: 'not typed', why })
 const DIALOG = 'a dialog is open'
 const STILL_ASKS = 'a call may still ask a question'
@@ -300,12 +300,12 @@ async function press($: EngineInterface, tab: Tab, draft: Box, openHold: () => v
   if (answer === 'moved' || answer === 'closed') {
     watch = null
     openHold()
-    return { outcome: 'failed', why: answer === 'moved' ? 'another tab took its place' : 'Terminal was closed' }
+    return { outcome: 'failed', why: answer === 'moved' ? 'another tab took its place' : 'Terminal was closed', isUntyped: true }
   }
   if (isLeft(said) && said.hasNotRun && !isOver(mine)) {
     watch = null
     openHold()
-    return { outcome: 'failed', why: answer }
+    return { outcome: 'failed', why: answer, isUntyped: true }
   }
   if (!isOver(mine)) await Promise.race([woken, $.clock.sleep(SEEN_MS)])
   void afterwards($, mine, draft)
