@@ -16,12 +16,9 @@ export const PROSE_MARK = 'Your reply leaves Dan a step in prose'
 export const REFUSED_MARK = 'The permission check refused a call of yours in this turn'
 /** The words this mod's block for a turn it could not read to its start begins with (#3860). */
 export const UNREAD_MARK = 'Manual steps could not read this whole turn'
-/**
- * Every block this mod gives: the prose one, the page one (#1811), the refused call one (#3842) and
- * the unread turn one (#3860). A turn holding any is blocked by this mod again only for a call
- * refused after it.
- */
 const MARKS = [PROSE_MARK, PAGE_MARK, REFUSED_MARK, UNREAD_MARK]
+export const QUESTION_MARK = 'Your reply ends on a question to Dan in plain text'
+export const ASK_TOOL = 'AskUserQuestion'
 
 // #3842: a call the permission check refused, read from Claude Code's own record of its result and
 // never from words. The record of a refused call carries `toolDenialKind`, measured on 2026-11-27
@@ -88,29 +85,6 @@ export const OUT_BYTES = 3_000_000
 /** The reader's words for the limit it stopped at, as its `stopped` line carries them. */
 const STOPS = ['bytes', 'time', 'output']
 
-// What perl runs: the window, read by seeking to its start, cut to Claude's text records whole and each
-// user record cut to its promptId and whether it is this mod's own block, so the answer stays small
-// however large the tool results in the window are. Only an unescaped key matches, so the same words
-// inside a tool result, which a transcript holds escaped, do not. Perl, not tail and awk: on the last
-// 4 MB of a 200 MB transcript macOS's `tail -c` took 140 ms, reading the whole file, and awk 90 to 125
-// ms over its long lines, where perl reads and filters it in 15 (measured 2026-10-23). The byte count,
-// the file, the steps tool and the marks are its arguments, never part of its text.
-// #3842: the record of a call the permission check refused is printed whole, being small, so its kind
-// is read from the record itself; and a call of the steps tool with no text beside it is printed as a
-// mark of its own, so a step pinned after a refusal is seen in its place in the turn.
-// #3860: three more things are read. A refused call's record too long to print whole is cut down to
-// its top level fields by `top`, which steps over strings and nested values, so the kind is still
-// read from the record itself. Each tool result is printed with the id of its call and whether it
-// is an error, and each steps tool call with every id its record holds (its own among them), so a
-// call that failed is told from one that pinned a step. And when the window does not hold a record
-// of another prompt, the turn began before it: the reader then walks back from the window's start,
-// a chunk at a time, printing the same records without Claude's texts, until it meets a record of
-// another prompt or the transcript's first byte, or has gone `$far` bytes or `$ms` milliseconds,
-// or holds as much as it may print with the window's records (`$out` bytes in all), where it
-// prints a line saying it stopped and at which of the three. A line the window's first byte lands
-// inside is read by that walk, whole; one that byte begins is the window's own. So the read starts
-// one byte before the window: a line that ends there is the walk's, cut off at its newline. The
-// walk's records are met newest first and printed oldest first.
 const TURN_READ = [
   'use Time::HiRes ();',
   'my ($n, $far, $ms, $out, $f, $tool, @marks) = @ARGV;',
@@ -152,6 +126,12 @@ const TURN_READ = [
   '      if ($win) { $ids{$id} = 1; $turn = $id; } elsif (!defined $turn) { $turn = $id; } elsif ($id ne $turn) { $bound = 1; }',
   '    }',
   '    my $res = $l =~ /"tool_use_id":"([^"]*)"/ ? qq(,"resultOf":"$1","isError":) . (index($l, q{"is_error":true}) >= 0 ? "true" : "false") : "";',
+  '    my $dk = $res ne "" ? index($l, q{"toolDenialKind":"}) : -1;',
+  '    my $den = $dk >= 0 && substr($l, $dk + 18, 48) =~ /^([a-z-]+)"/ ? qq(,"denial":"$1") : "";',
+  '    my $tur = $res ne "" ? index($l, q{"toolUseResult":}) : -1;',
+  '    my $away = $tur >= 0 && index($l, q{"afkTimeoutMs":}, $tur) >= 0 ? q(,"isAway":true) : "";',
+  '    my $tick = $tur >= 0 && index($l, q{"multiSelect":true}, $tur) >= 0 && index($l, q{"multiSelect":false}, $tur) < 0;',
+  '    my $none = $tur >= 0 && $away eq "" && !$tick && index($l, q{"answers":{}}, $tur) >= 0 && substr($l, $tur) !~ /"response":"(?: |\\\\[ntrf])*(?:[^" \\\\]|\\\\[^ntrf])/ ? q(,"isEmpty":true) : "";',
   `    if (index($l, q{"toolDenialKind":"${REFUSED_KIND}"}) >= 0) {`,
   `      return $l if length($l) <= ${REFUSED_BYTES};`,
   '      my %v = top($l);',
@@ -163,15 +143,22 @@ const TURN_READ = [
   '      }',
   '    }',
   '    my $pid = defined $id ? qq(,"promptId":"$id") : "";',
-  '    my $ours = index($l, q{"content":"Stop hook feedback:}) >= 0 && grep({ index($l, $_) >= 0 } @marks) ? "true" : "false";',
-  '    return qq({"type":"user"$pid,"isOurs":$ours$res}\n);',
+  '    my $isHook = index($l, q{"content":"Stop hook feedback:}) >= 0;',
+  '    my $ours = $isHook && grep({ index($l, $_) >= 0 } @marks) ? "true" : "false";',
+  `    my $hook = $isHook ? q(,"isHook":true) . (index($l, q{${QUESTION_MARK}}) >= 0 ? q(,"isAsked":true) : "") : "";`,
+  '    my $int = index($l, q{"text":"[Request interrupted by user}) >= 0 ? q(,"isInterrupt":true) : "";',
+  '    return qq({"type":"user"$pid,"isOurs":$ours$res$den$away$none$hook$int}\n);',
   '  }',
   '  return undef if index($l, q{"type":"assistant"}) < 0;',
   '  return $l if $win && index($l, q{"type":"text"}) >= 0;',
-  '  return undef unless index($l, q{"type":"tool_use"}) >= 0 && index($l, qq{"name":"$tool"}) >= 0;',
+  '  return undef unless index($l, q{"type":"tool_use"}) >= 0;',
+  '  my $pin = index($l, qq{"name":"$tool"}) >= 0;',
+  `  my $ask = index($l, q{"name":"${ASK_TOOL}"}) >= 0;`,
+  '  return undef unless $pin || $ask;',
+  `  return $l if $win && $ask && length($l) <= ${REFUSED_BYTES};`,
   '  my $side = index($l, q{"isSidechain":true}) >= 0 ? "true" : "false";',
   '  my $calls = join(",", map { qq("$_") } $l =~ /"id":"([^"]*)"/g);',
-  '  return qq({"type":"assistant","isSidechain":$side,"isPinning":true,"callIds":[$calls]}\n);',
+  '  return qq({"type":"assistant","isSidechain":$side) . ($pin ? q(,"isPinning":true) : "") . ($ask ? q(,"isAsking":true) : "") . qq(,"callIds":[$calls]}\n);',
   '}',
   'sub stopped { return qq({"type":"reader","isCutShort":true,"at":"$_[0]"}\n); }',
   'my (@win, @back, $stopped);',
@@ -214,7 +201,6 @@ const TURN_READ = [
 export type TurnRead = {
   /** What Claude wrote in the turn, one entry per record, oldest first. */
   texts: string[]
-  /** One of this mod's own blocks is already in the turn. */
   isOurs: boolean
   /** The prompt the turn answers, or null when the window held no record of it. */
   promptId: string | null
@@ -240,23 +226,43 @@ export type TurnRead = {
   stoppedAt: string | null
 }
 
-type Block = { type?: unknown; name?: unknown; id?: unknown; tool_use_id?: unknown; is_error?: unknown }
-type Rec = {
+export type Block = { type?: unknown; name?: unknown; id?: unknown; input?: unknown; tool_use_id?: unknown; is_error?: unknown }
+export type Rec = {
   type?: unknown
   promptId?: unknown
   isOurs?: unknown
   isSidechain?: unknown
   isPinning?: unknown
+  isAsking?: unknown
   callIds?: unknown
   resultOf?: unknown
   isError?: unknown
+  denial?: unknown
+  isAway?: unknown
+  isEmpty?: unknown
+  toolUseResult?: unknown
+  isHook?: unknown
+  isAsked?: unknown
+  isInterrupt?: unknown
   isCutShort?: unknown
   at?: unknown
   toolDenialKind?: unknown
+  timestamp?: unknown
   message?: { content?: unknown }
 }
 
-const blocksOf = (r: Rec): Block[] => {
+export const recordsIn = (out: string): Rec[] =>
+  out.split('\n').flatMap(line => {
+    if (!line.trim()) return []
+    try {
+      const o: unknown = JSON.parse(line)
+      return o && typeof o === 'object' ? [o as Rec] : []
+    } catch {
+      return []
+    }
+  })
+
+export const blocksOf = (r: Rec): Block[] => {
   const c = r.message?.content
   return Array.isArray(c) ? c.filter((b): b is Block => Boolean(b) && typeof b === 'object') : []
 }
@@ -280,29 +286,15 @@ const failedIds = (r: Rec): string[] => {
   return blocksOf(r).flatMap(b => (b.type === 'tool_result' && b.is_error === true && typeof b.tool_use_id === 'string' ? [b.tool_use_id] : []))
 }
 
-const textOf = (r: Rec): string | null => {
+export const textOf = (r: Rec): string | null => {
   const c = r.message?.content
   if (!Array.isArray(c)) return null
   const parts = c.flatMap(b => (b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string' ? [(b as { text: string }).text] : []))
   return parts.length ? parts.join('\n\n') : null
 }
 
-/**
- * The turn now ending, from what the reader printed: its texts, whether this mod already blocked in
- * it, the prompt it answers, and the calls in it the permission check refused (#3842), those left
- * with no steps tool call after them and all of them.
- */
 export const turnIn = (out: string): TurnRead => {
-  const recs: Rec[] = []
-  for (const line of out.split('\n')) {
-    if (!line.trim()) continue
-    try {
-      const o: unknown = JSON.parse(line)
-      if (o && typeof o === 'object') recs.push(o as Rec)
-    } catch {
-      // A line that does not parse is no record. The reader prints whole lines only.
-    }
-  }
+  const recs = recordsIn(out)
   let promptId: string | null = null
   let isOurs = false
   const texts: string[] = []
@@ -398,7 +390,14 @@ export type TurnRun = (argv: string[]) => Promise<{ exitCode: number; stdout: st
 export type TurnAt = ({ state: 'read' } & TurnRead) | { state: 'unreadable'; why: string; isUnfinished: boolean }
 
 /** The turn now ending in the transcript at this path, its records found by the perl `run` starts. */
-export const turnAt = async (transcript: string, run: TurnRun): Promise<TurnAt> => {
+export const turnAt = async (transcript: string, run: TurnRun): Promise<TurnAt> => turnOf(await turnRead(transcript, run))
+
+export type TurnUnreadable = { state: 'unreadable'; why: string; isUnfinished: boolean }
+export type TurnPrinted = { state: 'printed'; out: string } | TurnUnreadable
+
+export const turnOf = (printed: TurnPrinted): TurnAt => (printed.state === 'printed' ? { state: 'read', ...turnIn(printed.out) } : printed)
+
+export const turnRead = async (transcript: string, run: TurnRun): Promise<TurnPrinted> => {
   if (!transcript) return { state: 'unreadable', why: 'no transcript was given', isUnfinished: false }
   let r: Awaited<ReturnType<TurnRun>>
   try {
@@ -413,26 +412,12 @@ export const turnAt = async (transcript: string, run: TurnRun): Promise<TurnAt> 
   if (r.exitCode !== 0) return { state: 'unreadable', why: r.stderr.trim() || `the transcript reader exited ${r.exitCode}`, isUnfinished: !r.stderr.startsWith(`${transcript}: `) }
   // Cut short, it lost the turn's last records, which are what it is read for.
   if (r.isStdoutTruncated) return { state: 'unreadable', why: 'the transcript reader printed more than could be read whole', isUnfinished: true }
-  return { state: 'read', ...turnIn(r.stdout) }
+  return { state: 'printed', out: r.stdout }
 }
 
 /** What the turn's end asks about calls the permission check refused. */
 export type RefusalAsk = { ask: 'none' } | { ask: 'refused'; calls: number } | { ask: 'unread' }
 
-/**
- * What to ask at this turn end about refused calls (#3842, #3860). `said` is everything Claude
- * wrote in the turn, its last message included; `isHeld` whether this mod already blocked in the
- * turn, or in this chain of turn ends when the turn could not be read; `answers` whether some of
- * these texts say in one line that nothing is Dan's to do.
- *
- * A refusal no turn end has asked about is asked about, held already or not, unless Claude said
- * the line after it: the line said for an earlier refusal does not answer a later one, and only
- * the refusals it does not answer are counted. With none,
- * a turn that could not be read to its start is said to be unread, since a refusal in the stretch
- * never read would otherwise pass as no refusal. That is not said when the turn was already held,
- * when a step pinned in the part that was read answers whatever came before it, or when the line
- * was said anywhere in the part that was read.
- */
 export const refusalAsk = (turn: TurnAt, said: readonly string[], isHeld: boolean, answers: (said: readonly string[]) => boolean): RefusalAsk => {
   if (turn.state === 'unreadable') return turn.isUnfinished && !isHeld && !answers(said) ? { ask: 'unread' } : { ask: 'none' }
   if (turn.refusedUnasked > 0) {
