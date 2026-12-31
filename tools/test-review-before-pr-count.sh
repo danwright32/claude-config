@@ -307,6 +307,13 @@ check_not "no title is printed" "OKAPITITLE" "$out"
 check_not "no pull request address is printed" "acme/widget" "$out"
 check_eq "GitHub was asked once a pull request, the failed opening never" "6" "$(grep -c '^pr view' "$PR_GH_LOG")"
 check_eq "nothing it read was changed" "$prbefore" "$(find "$PRREC" -type f -exec shasum {} + | sort -k2)"
+check_eq "#5949 every record could be opened, and that is said beside the figures" "0" "$(count_of "$out" "records that could not be opened, so what was opened in them is not counted below")"
+ln -s "$WORK/nowhere" "$PRREC/proj/dangling.jsonl"
+dangling="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$PRREC" 2>&1)"; rc=$?
+rm "$PRREC/proj/dangling.jsonl"
+check_eq "#5949 a record that cannot be opened does not stop the figures" "0" "$rc"
+check_eq "#5949 it is counted beside them" "1" "$(count_of "$dangling" "records that could not be opened, so what was opened in them is not counted below")"
+check_eq "#5949 and the pull requests in the others are still found" "6" "$(count_of "$dangling" "pull requests gh pr create opened, found in the records")"
 # Which headlines are a merge of the base, asked of the tool's own test: the ones git and GitHub
 # write, and the four a session writes by hand: `Merge <base> into ` and `Merge <base>, with `
 # (claude-config#5136), `Merge <base>: ` and `Merge <base> after ` (claude-config#5640).

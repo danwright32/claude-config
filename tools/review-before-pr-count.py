@@ -690,16 +690,12 @@ EASTERN = "America/New_York"
 
 
 def pr_openings(paths, parser, ra):
-    """The pull requests gh pr create opened, read from every record handed in, a subagent's
-    included:(owner/name, number) for each Bash call the guard's test reads as one
-    opening whose answer was no error, from the last pull request address that answer printed.
-    gh pr create that fails on a pull request already open prints that one's address too, as an
-    error, so an error answer opens nothing."""
-    found = set()
+    found, unopened = set(), 0
     for path in paths:
         try:
             handle = open(path, "rb")
         except OSError:
+            unopened += 1
             continue
         calls = set()
         with handle:
@@ -725,7 +721,7 @@ def pr_openings(paths, parser, ra):
                         addresses = PR_URL.findall(ra.said(block))
                         if addresses:
                             found.add((addresses[-1][0].lower(), int(addresses[-1][1])))
-    return found
+    return found, unopened
 
 
 def gh_pull(repo, number):
@@ -876,9 +872,10 @@ def main():
         return
     if args.pr_figures:
         reading = read_records(args.records, start, args.hooks)
-        pulls = pr_openings(reading.paths(), parser, ra)
+        pulls, unopened = pr_openings(reading.paths(), parser, ra)
         parser.close()
         print_reach(reading)
+        sys.stdout.write("%7d  records that could not be opened, so what was opened in them is not counted below\n" % unopened)
         print_pr_figures(pr_figures(pulls, start, end, gh_pull), args.first, args.last)
         return
     since = time.time() - args.days * 86400

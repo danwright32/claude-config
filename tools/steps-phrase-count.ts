@@ -306,7 +306,13 @@ const main = (): number => {
     reach = statement
     for (const path of paths) {
       const name = basename(path)
-      const wholeRecordAndOneByte = statSync(path).size + 1
+      let wholeRecordAndOneByte = 0
+      try {
+        wholeRecordAndOneByte = statSync(path).size + 1
+      } catch {
+        unread++
+        continue
+      }
       const [cmd, ...argv] = turnReadArgv(path, wholeRecordAndOneByte)
       const r = spawnSync(cmd as string, argv, { encoding: 'utf8', maxBuffer: 2 ** 31 - 1 })
       if (r.error && (r.error as { code?: string }).code === 'ENOENT') {

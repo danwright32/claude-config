@@ -859,6 +859,16 @@ root = os.path.expanduser("~/.claude")
 root += "/projects"
 root += "/*/*.jsonl"
 print(len(glob.glob(root)))
+### met py D a path joined on in place
+from pathlib import Path
+root = Path.home() / ".claude"
+root /= "projects"
+print(len(list(root.rglob("*.jsonl"))))
+### quiet py D another folder joined on in place
+from pathlib import Path
+root = Path.home() / ".claude"
+root /= "projects-old"
+print(len(list(root.rglob("*.jsonl"))))
 ### met ts D a name added to
 import { readdirSync } from 'node:fs'
 let root = process.env.HOME + '/.claude'

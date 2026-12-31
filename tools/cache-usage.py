@@ -746,7 +746,7 @@ def main(argv):
     agents = reading.paths("agents")
     subagents = [p for p in agents if os.path.basename(os.path.dirname(p)) == "subagents"]
     left_out = ["workflow_agents_left_out=%d" % (len(agents) - len(subagents))] if len(agents) > len(subagents) else []
-    out = ["\t".join(["WINDOW", "since=%s" % iso(since), "until=%s" % iso(until)] + reading.reach_fields() + left_out),
+    out = ["\t".join(["WINDOW", "since=%s" % iso(since), "until=%s" % iso(until)] + reading.window_fields() + left_out),
            reading.statement()]
     rule_files, rule_missing = measure_rules(a.rules)
     for p, chars in rule_files:
@@ -838,8 +838,8 @@ def main(argv):
 
     if not kinds["main"]["usages"] and not kinds["subagent"]["usages"]:
         if a.post:
-            print("NO REQUESTS IN WINDOW: between %s and %s, the records reaching back %s"
-                  % (iso(since), iso(until), " ".join(reading.reach_fields())))
+            print("NO REQUESTS IN WINDOW: between %s and %s, of which each kind of record has %s"
+                  % (iso(since), iso(until), " ".join(reading.window_fields())))
             return 1
         print("\n".join(out))
         print("NO REQUESTS IN WINDOW: no transcript under %s recorded a usage field between %s and %s"

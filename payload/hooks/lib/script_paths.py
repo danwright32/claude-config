@@ -208,8 +208,9 @@ class TreeReader:
                 self.put_all(target, node.value)
         elif isinstance(node, ast.AugAssign):
             name = dotted(node.target)
-            if name and isinstance(node.op, ast.Add):
-                self.put_texts(name, added(self.texts_of.get(name, set()), self.text(node.value)))
+            if name and isinstance(node.op, (ast.Add, ast.Div)):
+                ends = joined([{"/" if isinstance(node.op, ast.Div) else ""}, self.text(node.value)])
+                self.put_texts(name, added(self.texts_of.get(name, set()), ends))
         elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
             if dotted(node.target):
                 self.put_texts(dotted(node.target), self.item_texts(node.iter))

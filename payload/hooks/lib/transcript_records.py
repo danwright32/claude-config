@@ -127,9 +127,20 @@ class Reading:
         return [r.path for r in sorted(got, key=lambda r: (r.part == "agents", r.path))]
 
     def reach_fields(self):
-        reaches = [(k.key, k.reach(self.now)) for k in self.kinds]
-        return ["%s_days=%s" % (key, "n/a" if r is None else "%.1f" % r) for key, r in reaches] + [
-            "folders_unread=%d" % len(self.unread), "removal_log_unread=%d" % len(self.log_unread)]
+        return self.days_fields("days", lambda k: k.reach(self.now))
+
+    def window_fields(self):
+        return self.days_fields("window_days", self.days_of_window)
+
+    def days_fields(self, name, days_of):
+        days = [(k.key, days_of(k)) for k in self.kinds]
+        return ["%s_%s=%s" % (key, name, "n/a" if d is None else "%.1f" % d) for key, d in days] + [
+            "folders_unread=%d" % len(self.unread), "removal_log_unread=%d" % len(self.log_unread),
+            "removal_log_bad_lines=%d" % self.log_bad_lines]
+
+    def days_of_window(self, k):
+        whole_from = k.whole_from()
+        return None if whole_from is None else max(0.0, (self.end - max(whole_from, self.start)) / DAY)
 
     def short(self):
         if self.start is None:
@@ -153,7 +164,7 @@ class Reading:
         if self.until is not None and whole_from >= self.end:
             return "it has none of that window"
         return "the window it really has is %s%s (%s asked)%s" % (
-            reach_text(max(0.0, (self.end - whole_from) / DAY)), "" if self.removals_all_known() else " at most",
+            reach_text(self.days_of_window(k)), "" if self.removals_all_known() else " at most",
             days_figure(self.days), "" if self.removals_all_known() else ", since what was removed is not all known")
 
     def window_text(self):

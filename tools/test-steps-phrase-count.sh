@@ -145,6 +145,11 @@ if locks_out "a folder of records that cannot be listed" "$W/projects/shut"; the
   has "#5949 and the count says why" "$shut" "1 folder of records could not be read"
 fi
 chmod 755 "$W/projects/shut"; rmdir "$W/projects/shut"
+ln -s "$W/nowhere" "$W/projects/two/dangling.jsonl"
+dangling="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
+rm "$W/projects/two/dangling.jsonl"
+[ "$code" -eq 0 ] && check "#5949 a record whose size cannot be asked does not stop the count" ok || check "#5949 a record whose size cannot be asked does not stop the count" "exit=$code"
+has "#5949 it is counted as one that could not be read, beside the two that were" "$dangling" "2 session records last written in 30 days read in $W/projects, 1 more could not be read; 14 turns"
 mkdir -p "$W/no-python"; ln -s "$(command -v node)" "$W/no-python/node"
 gone="$(PATH="$W/no-python" node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
 rm -rf "$W/no-python"

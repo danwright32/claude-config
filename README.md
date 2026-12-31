@@ -1106,8 +1106,9 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the
 The counting tools under `tools/` all take their files from the reader and print its lines with
 their results (`tools/lib/session-records.ts` is the TypeScript half). `tools/cache-usage.py --post`,
 `tools/lesson-citations.py` and `tools/review-before-pr-count.py`, whose output is held to a fixed
-form, give the days each kind reaches, and how many folders could not be listed or are links, as
-numbers in it. Tests:
+form, give the days each kind reaches (`cache-usage.py`: the days of the window asked for that each
+kind has), how many folders could not be listed or are links, and how many removal logs or lines of
+them could not be read, as numbers in it. Tests:
 `hooks/test-transcript-records.sh`, `hooks/test-count-script-notice.sh`.
 
 #### Copy the records before a count (#3413)
