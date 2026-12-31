@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# Tests that the launch order of a full run does not depend on which lane a suite was given in the
-# run before (claude-config#3388).
-#
-# The runner launches longest first and gives lane 1, the first launch, the largest share of the
-# budget. A suite that divides its own work by that share (tests/test-claude-sync.sh,
-# tests/test-hang-wait-suites-gate.sh, payload/hooks/test-gates-fail-closed.sh) finishes far sooner
-# in lane 1: the sync suite took about 7 minutes there and 23 to 27 outside it on the 18 core Mac.
-# The record kept only the last wall clock, so a run that gave it lane 1 recorded it as quick, the
-# next run launched it third or sixth and recorded it as slow, and the order alternated across all
-# nine runs measured on 2026-11-20 and 21 (#2589).
-#
-# Every fixture suite here finishes at once, so each one, launched first, measures what a sharding
-# suite measures in lane 1: much less than its record from an ordinary lane. The store is
-# read back with the runner's own key, so nothing here agrees with a scheme only this file believes in.
-#
-# What each fixture suite reads as its time is set through HOOK_TESTS_SUITE_SECONDS, never left to the
-# clock (claude-config#4116): a suite that does nothing reads 0 or 1 by where a second boundary falls,
-# and more at a load average of 100, so a row left to the clock asserts about the machine's load.
-#
-# Its own file rather than more lines in test-run-all-tests.sh, which #2463 is splitting.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -440,14 +420,14 @@ for n in big mid long1 long2 q16 q15 q3 q0 unmeasured; do
   printf 'printf "%%s\\n" "${HOOK_TESTS_SLOTS:-unset}" > "$(dirname "$0")/%s.slots"\n' "$n" >> "$FX9/suites/test-$n.sh"
 done
 failed_store() { printf '%s/.failed-lately' "$1"; }
-failed_at() { # failed_at <store> <name> <days ago>...
+failed_at() {
   local st n d
   st="$(failed_store "$1")"; n="$2"; shift 2
   mkdir -p "$st"
   for d in "$@"; do : > "$st/$(( NOW9 - d * DAY )).$RANDOM.$(key "$n")"; done
 }
 failures_kept() { find "$(failed_store "$1")" -type f -name "*.$(key "$2")" 2>/dev/null | grep -c . || true; }
-seed9() { # seed9 -> a fresh store holding QF_SEED
+seed9() {
   local pair
   rm -rf "$ST9"; mkdir -p "$ST9"
   for pair in $QF_SEED; do
@@ -457,7 +437,7 @@ seed9() { # seed9 -> a fresh store holding QF_SEED
 }
 run9() { HOOK_TESTS_NOW="$NOW9" run_fixture "$FX9" "$ST9" 8 "${1:-4}"; }
 names() { local n out=""; for n in "$@"; do out="$out${out:+ }test-$n.sh"; done; printf '%s' "$out"; }
-expect_order() { # expect_order <row> <what the run printed> <name>...
+expect_order() {
   local row="$1" got want
   got="$(order_of "$2")"; shift 2
   want="$(names "$@")"
@@ -560,7 +540,7 @@ out="$(HOOK_TESTS_NOW="$NOW9" run_fixture "$FX11" "$ST11")"
 expect_order "#5892 at most ten long suites go early for failing often, so a day when everything failed does not push the quick ones back" \
   "$out" $want11 quick often12 often11
 
-sort_alone() ( # sort_alone [losing] -> what launch_first_sort prints for three suites, one step of it losing a row when asked
+sort_alone() (
   TIMINGS=""
   suite_key_set() { _key="${1##*/}"; }
   . "$DIR/lib/launch-first.sh"

@@ -294,11 +294,16 @@ check "and the verdict names the suite as failed" "FAILED: tests/test-alpha.sh: 
 echo "a first reading main clears does not hold the branch (claude-config#5892)"
 mk earlymain
 main_moves tests/test-alpha.sh.fails "1"
-: > "$RUNNER_HOLD"
-bash "$CHECK" --dir "$REPO" > "$W/earlymain.out" 2>&1 &
+: > "$RUNNER_HOLD"; : > "$W/base-hold"
+RUNNER_BASE_HOLD="$W/base-hold" bash "$CHECK" --dir "$REPO" > "$W/earlymain.out" 2>&1 &
 early_pid=$!
 hang_wait 'grep -q "First reading" "$W/earlymain.out" 2>/dev/null || ! kill -0 "$early_pid" 2>/dev/null'
 rm -f "$RUNNER_HOLD"
+hang_wait 'grep -q "on origin/main itself, 1 of 1 finished" "$W/earlymain.out" 2>/dev/null || ! kill -0 "$early_pid" 2>/dev/null'
+on_main="$(grep 'on origin/main itself, 1 of 1 finished' "$W/earlymain.out")"
+rm -f "$W/base-hold"
+check "the run on main itself was seen with its suite finished" "1 of 1 finished" "$on_main"
+check_not "and its failure there is not called a first reading of the branch" "First reading" "$on_main"
 wait "$early_pid"; early_rc=$?
 check "the failure is named as a first reading" "First reading, not the verdict: 1 ended in an error so far (test-alpha.sh)" "$(cat "$W/earlymain.out")"
 check_eq "and the check still passes, because main fails it too" "0" "$early_rc"

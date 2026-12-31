@@ -16336,8 +16336,9 @@ not depend on how busy the Mac is (#1937); it is refused the same way.
 It also arms a backstop (`hooks/lib/run-backstop.sh`) wherever the deadline came from the CI job, or
 `HOOK_TESTS_BACKSTOP_RESERVE` is set. A deadline handed down by the run around this one arms none, and
 leaves the backstop to that run. The backstop marks itself armed (`backstop.armed` in the run's work
-folder) once its own checks have passed, and only then does the run say it has one. Otherwise the run
-says it has none and why, and still runs every suite (#6109). `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
+folder) once its own checks have passed, and only then does the run say it has one. A backstop that ended
+unarmed means the run says it has none and why; one still not armed after 30 seconds means the run says
+it does not promise a stop. Either way it still runs every suite (#6109). `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
 `150`), the backstop names every suite still running and stops it. After that the run starts no
 further suite and no flake recheck, and names each suite it did not start as not run (#5699). A red
 CI job's note marks both kinds, `test-x.sh STOPPED BY THE RUN` and `test-x.sh NOT STARTED`, so the

@@ -1640,12 +1640,12 @@ first_reading_in(){
     END { if (n) printf "First reading, not the verdict: %d ended in an error so far (%s%s), before any rerun.", n, names, (n > 10 ? " and " (n - 10) " more" : "") }' "$1" 2>/dev/null
 }
 runner_wait(){
-  local said now reading told=""
+  local said now reading="" told=""
   said="$(date +%s)"
   while job_running "$runner_pid"; do
     if out_of_time; then return 1; fi
     now="$(date +%s)"
-    reading="$(first_reading_in "$1")"
+    [ "${4:-}" != branch ] || reading="$(first_reading_in "$1")"
     if [ $(( now - said )) -ge "$BEAT" ] || [ "$reading" != "$told" ]; then
       say "STILL RUNNING: $3, $(finished_in "$1") of $2 finished.${reading:+ $reading}"
       said="$now"; told="$reading"
@@ -1868,7 +1868,7 @@ DIRECT
       runner_start "$wt" "$work/deal" "$kept" "$work/runner.exit"
       note_group "$runner_pid"
       printf '%s' "$live" | write_record running || say "The record could not be told what this run started, so a later run could not stop it if this one were killed."
-      if ! runner_wait "$kept" "$k" "the whole repository suites on $short"; then
+      if ! runner_wait "$kept" "$k" "the whole repository suites on $short" branch; then
         stopped="the whole repository suites ($(finished_in "$kept") of $k had finished$(parts_unfinished "$kept"))"
       else
         wait "$runner_pid" 2> "$work/runner.exit.wait"
