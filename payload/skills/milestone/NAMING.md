@@ -296,9 +296,9 @@ Reading them:
 - A step of a valuable feature is not `p1` because the feature is. The next step that can start now
   is; later steps are `p2`.
 
-`priority-levels.tsv`, beside this file, is the one home of these meanings. The scripts read it, and
-`test-priority-levels.sh` fails when this table, the end of turn review or `/next-issue` says
-anything else. To change a meaning, change it there, move the old words to its last column so the
+`priority-levels.tsv`, beside this file, is the one home of these meanings. The scripts read it, the
+end of turn review sends the session to it, and `test-priority-levels.sh` fails when this table or
+`/next-issue` says anything else. To change a meaning, change it there, move the old words to its last column so the
 labels already on GitHub are recognized and refreshed, then follow the test.
 
 If a repo does not have the labels yet, create them first. Idempotent, safe to
