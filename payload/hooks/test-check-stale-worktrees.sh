@@ -574,7 +574,6 @@ nwt build/b-figures "$NAPPS/proj-7"                     # no PR at all, its comm
 npush(){ GIT_COMMITTER_DATE="2026-01-01T00:00:00 +0000" G -C "$1" push -q origin "$2" >/dev/null 2>&1; }
 npush "$NAPPS/proj-7" build/b-figures
 
-# Kept.
 nwt build/a-told-lines "$SCR/task/wt"                   # a scratchpad worktree, carried by a local batch branch
 G -C "$NREPO" branch batch/abc build/a-told-lines
 nwt feat/601-unique "$NAPPS/proj-wt-2"                  # a commit found nowhere else
@@ -619,7 +618,7 @@ check_eq "#2309 a run that removed worktrees exits 1" 1 "$RC"
 check "#2309 a sibling folder worktree merged into main is removed" "removed $(cd "$NAPPS" && pwd -P)/proj-wt-1 [feat/600-sib]: every commit on it is also on a remote branch" "$OUT"
 check_eq "#2309 its folder is gone" no "$(ngone "$NAPPS/proj-wt-1")"
 check_eq "#2309 its branch is kept" 0 "$(G -C "$NREPO" rev-parse -q --verify feat/600-sib >/dev/null; echo $?)"
-check "#6045 a scratchpad worktree whose commits only a local batch branch holds is kept" "scratchpad/task/wt [build/a-told-lines]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch, and none of the newest 400 merged pull requests is known to hold them" "$OUT"
+check "#6045 a scratchpad worktree whose commits only a local batch branch holds is kept" "scratchpad/task/wt [build/a-told-lines]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch and not known to be held by any of the newest 400 merged pull requests" "$OUT"
 check_eq "#6045 and is still there" yes "$(ngone "$SCR/task/wt")"
 check "#2309 a batch carried branch with a closed PR, on main by another route, is removed" "removed send-to [feat/551-send-to]: every commit on it is also on a remote branch" "$OUT"
 check_eq "#2309 its folder is gone" no "$(ngone "$NWT/send-to")"
@@ -629,7 +628,7 @@ check "#2309 a detached worktree at a main commit is removed" "proj-sql [no bran
 check_eq "#2309 its folder is gone" no "$(ngone "$NAPPS/proj-sql")"
 check "#2309 the summary counts the removed" "removed 4 of" "$OUT"
 
-check "#2309 a branch with a commit found nowhere else is kept" "proj-wt-2 [feat/601-unique]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch, and none of the newest 400 merged pull requests is known to hold them" "$OUT"
+check "#2309 a branch with a commit found nowhere else is kept" "proj-wt-2 [feat/601-unique]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch and not known to be held by any of the newest 400 merged pull requests" "$OUT"
 check "#2309 uncommitted changes keep a worktree whose work landed" "proj-c-dirty [build/c-dirty]: it holds 1 uncommitted change(s)" "$OUT"
 check "#2309 an untracked file keeps it too" "proj-d-untracked [build/d-untracked]: it holds 1 uncommitted change(s)" "$OUT"
 check_eq "#2309 with the untracked file still there" new "$(cat "$NAPPS/proj-d-untracked/new.txt")"
@@ -691,7 +690,7 @@ ucopy(){ G -C "$UREPO" worktree add -q -b "$1" "$UWT/$2" "$3" >/dev/null 2>&1; }
 udrop(){ G -C "$UREPO" worktree remove --force "$UWT/$1" >/dev/null 2>&1; G -C "$UREPO" branch -q -D "$2" >/dev/null 2>&1; }
 ugone(){ [ -e "$UWT/$1" ] && echo no || echo yes; }
 cp "$GH_MERGED" "$TMP/merged.before-6045"; : >"$GH_MERGED"
-UNHELD="1 commit(s) on it are on no remote branch, and none of the newest 400 merged pull requests is known to hold them"
+UNHELD="1 commit(s) on it are on no remote branch and not known to be held by any of the newest 400 merged pull requests"
 UNREAD="1 of those merged at a commit this repository does not have, so whether one of them did cannot be read"
 
 uadd fix/6045-unpushed builder
@@ -730,7 +729,7 @@ find "$UWT" -exec touch -t 202601010000 {} + 2>/dev/null
 grep -v "$(printf '\t710$')" "$GH_MERGED" >"$TMP/merged.cut"
 GH_MERGED="$TMP/merged.cut" STALE_WT_LIMIT=4 run "$UREPO"
 check "#6045 a review copy whose pull request is past the end of the merged list is kept, naming how many were read" \
-  "keeping done-review [review/710-merged]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch, and none of the newest 4 merged pull requests is known to hold them; $UNREAD" "$OUT"
+  "keeping done-review [review/710-merged]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch and not known to be held by any of the newest 4 merged pull requests; $UNREAD" "$OUT"
 check_not "#6045 and is not called stale" "STALE done-review" "$OUT"
 
 mkdir -p "$TMP/shim-nobatch"

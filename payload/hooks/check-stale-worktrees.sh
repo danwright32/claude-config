@@ -593,7 +593,7 @@ for i in "${!paths[@]}"; do
         unheld)
           away=""
           [ "${hx:-0}" = 0 ] || away="; $hx of those merged at a commit this repository does not have, so whether one of them did cannot be read"
-          echo "  keeping $name [$b]: $why, and $hn commit(s) on it are on no remote branch, and none of the newest $LIMIT merged pull requests is known to hold them$away"
+          echo "  keeping $name [$b]: $why, and $hn commit(s) on it are on no remote branch and not known to be held by any of the newest $LIMIT merged pull requests$away"
           continue ;;
         *) echo "  keeping $name [$b]: $why, and git could not say whether its commits are on a remote branch or in a merged pull request"; continue ;;
       esac
