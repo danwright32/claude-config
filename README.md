@@ -2833,7 +2833,10 @@ becomes with `exec bash`, when one of them landed or runs a file that landed. A 
 ten of the suites source, today only `lib/suite-deadline.sh`, is not followed, since it would tie
 every suite to whatever it runs (Dan, 2026-12-23), and a change to it picks only the suites that run
 it by its path. What it cannot see is a file reached with no path written out, such as a hook read
-from the settings, so a harness that does that names them. What landed is the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
+from the settings, so a harness that does that names them. A suite run in parts
+(`<suite>-part<n>.sh` beside `<suite>.sh`) is chosen whole, every installed part of it, when any
+part is chosen (#5668, "Tests" below gives the rule). What landed is
+the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
 not payload files, so the hooks section of `settings.json` is read as `settings.hooks.json` and the
 rest (agent types, shared and status line settings, rtk's config) are left out, since each is written
 here from payload files that are in the log themselves when they change. On top of those, every suite
@@ -6584,8 +6587,10 @@ job is a part whose runner named its failed suites (the `Suites failed` annotati
 `run-all-tests.sh` writes on a red CI job, marking FLAKY each suite that passed when run again,
 `lib/suites-failed-note.sh`) or the fan in red only because a part was, none of those suites is one
 the pull request touches (the same rule the untested step uses, `lib/touched-suites.sh`, read
-against the head's tree in a throwaway clone), and main's latest finished run of the workflow
-passed, the helper updates the branch past it and says so in one line. An up to date head red the
+against the head's tree in a throwaway clone; a failed part of a suite run in parts is read with
+the suite file it runs, so it is the pull request's when that file names a file it changes, and
+when the pull request changes another part of the suite, #5668), and main's latest finished run of
+the workflow passed, the helper updates the branch past it and says so in one line. An up to date head red the
 same way has its failed jobs rerun once (`gh run rerun <run> --failed`), never a second time for a
 run already on a later attempt or queued or running again, and the newest run is then judged as
 every run is. A pull request gets one such update and one such rerun at most, each recorded before
@@ -8216,6 +8221,31 @@ the background, does this, in order:
    this Mac on 2026-12-20, one after another, before the real tree run (`tests/test-mods.sh` and
    the `tests/test-mods-real-tree-*.sh` suites) had its present seven parts, so a branch that
    changes a mod waits a few minutes longer at the opening.
+   A suite run in parts is run whole (#5668). `tests/test-claude-sync.sh` run by its own path is
+   part 1 alone, and each `tests/test-claude-sync-part<n>.sh` beside it runs one more part, naming
+   only the suite file and the deadline library (`lib/suite-deadline.sh`). The pick rule chooses
+   every part with any part ("Tests" below), whichever pick chose the first, a suite the push gate
+   lists included. Before a pass is said,
+   every part the head's runner deals of a suite with a part chosen must have a result line,
+   chosen or not: that is read from the runner's own list, never from what the pick chose. A part
+   that failed, could not run, has no result line or was not run is named with its suite, as
+   `tests/test-claude-sync.sh part 2 of 17 (tests/test-claude-sync-part2.sh)`, in its `FAILED`
+   line, in the line that says the branch is not ready, and in the record. A run stopped at the
+   check's own deadline says, for each suite run in parts, which parts had not finished, read
+   from the runner's progress lines. A part that fails the same checks on origin's main is said
+   as `MAIN IS RED` and is not held against the branch, the rule for every suite.
+   Until #5690 a branch
+   that changed `claude-sync` had the suite file chosen for naming it and no other part, and until
+   #5668 a branch that changed one part's file had that part alone chosen: on
+   2026-12-22 the check passed `fix/5018-shared-turn` at 925673f on part 1 alone, and of the 96
+   passes recorded from 2026-12-14 to 2026-12-25, 4 had run the suite in part and none had run
+   it whole. The other 16 parts were recorded at 1,554 to 2,682 seconds in the four runs of
+   2026-12-25 that ran all 17, and at 2,960 by this Mac's runner that day, so a check that
+   picks the suite runs 9 to 16 minutes longer at three suites at once. The whole suite was
+   recorded at 3,090 of the 5,400 seconds the ceiling below allows at the default deadline. Of
+   the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less at the seconds
+   recorded on 2026-12-25, and with the whole suite 1 does, so a branch that picks the suite is
+   usually refused at once with the deadline that fits, and run again with it.
    What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
    2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
    5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
@@ -15416,7 +15446,21 @@ notice itself is cut by GitHub at 4096 characters, so it is not the list), belie
 their lines number what the notice's first line counts, and chooses the suites the pull request
 changed, that name a file it changed as a path (a slash, then the shortest end of the file's path
 no other file in the head's tree has), or that reach one through the libraries they source or the
-suite they become, by the same rule a receive picks by (`lib/touched-suites.sh`). A file the pull request deletes is a changed file too
+suite they become, by the same rule a receive picks by (`lib/touched-suites.sh`). A suite run in
+parts is one suite to this rule (#5668): a file named `<suite>-part<n>.sh` beside `<suite>.sh` is a
+part of it, as `tests/test-claude-sync-part2.sh` is of `tests/test-claude-sync.sh`, and the suite
+file is its part 1. When the suite file or any part is changed, or names or reaches a changed file,
+every part among the suites being chosen from is chosen. A part that reaches the change itself,
+through the suite file it becomes, says that; any other says which part it runs with and why that
+one was chosen. A part is read with the suite file it runs even where that file is not one of the
+suites being chosen from, so a part the checks left untested still runs here when only the suite
+file names the change. Until #5668 a change to one part's file chose that part alone. A part the
+pull request deletes chooses the suite file and the parts that remain, each saying the part is
+deleted: the suite file still counts its parts, and can hold rows that read each one. A suite
+divided into files under other names, each sourcing one shared library
+(`test-pr-opening-check-ci.sh` and its fellows), is not run in parts to this rule: each file is a
+suite of its own, and a change to the library or to what it reads picks every one of them by what
+they reach. A file the pull request deletes is a changed file too
 (#3403): it is named the same way against the tree the head left the base at, where it still is,
 and a suite naming it is run, saying the file is deleted. Such a suite often fails until it is
 brought up to date, and that refuses the merge like any other failure, so the suite is mended in

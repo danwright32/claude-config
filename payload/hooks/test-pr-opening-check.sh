@@ -262,7 +262,7 @@ mk_readers readers
 run
 check_eq "the check exits 1" "1" "$RC"
 check "it runs the two suites that name the library beside the ones the push gate lists" "Running 4 whole repository suites" "$OUT"
-check "saying how many it picked, and why" "(2 the push gate lists, 2 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
+check "saying how many it picked, and why" "(2 the push gate lists, 2 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does, each with every part of its suite where that is run in parts)" "$OUT"
 check "it names the suite main changed as failed, by its path" "FAILED: tests/test-widget-rows.sh:" "$OUT"
 check "and the suite naming the library that main never changed (claude-config#5515)" "FAILED: tests/test-widget-other.sh:" "$OUT"
 check "and says the branch is not ready, counting both" "is not ready to open. 2 failed: " "$OUT"
@@ -310,6 +310,85 @@ G fetch -q origin; G checkout -q -B feat/x origin/main
 printf 'answer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b"
 OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
 check "a suite that reaches the changed library through another is counted for the library the branch changed (#5690)" "1 more picked for what this branch changes, most of them for payload/hooks/lib/widget.sh (1)) took 3s one after another" "$OUT"
+
+echo "a branch whose fault shows only in part 2 of a suite run in parts does not pass (claude-config#5668)"
+SPLIT_PICKED="more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does, each with every part of its suite where that is run in parts)"
+mk_split split
+widget_answers "answer b"; G commit -q -am "the library answers b"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it runs every part of the suite beside the two the gate lists, and says why" "Running 5 whole repository suites (2 the push gate lists, 3 $SPLIT_PICKED" "$OUT"
+check "it names the suite and the part that failed, with the part's own file" "FAILED: tests/test-split.sh part 2 of 3 (tests/test-split-part2.sh):" "$OUT"
+check "and says the branch is not ready, naming the suite and the part" "is not ready to open. 1 failed: tests/test-split.sh part 2 of 3 (tests/test-split-part2.sh). What each said" "$OUT"
+check_not "the first part passed, so it is not named as failed" "FAILED: tests/test-split.sh part 1" "$OUT"
+check_not "nor the third" "FAILED: tests/test-split.sh part 3" "$OUT"
+check_not "main passes part 2 with main's library, so main is not called red" "MAIN IS RED" "$OUT"
+verdict
+check_eq "no pass is recorded" "1" "$VRC"
+check "and the record names the suite and the part" "tests/test-split.sh part 2 of 3 (tests/test-split-part2.sh)" "$VOUT"
+
+echo "a suite run in parts passes when every part does (claude-config#5668)"
+mk_split splitpass
+widget_answers "answer a" "answer b"; G commit -q -am "the library answers b too"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "after running all three parts beside the two the gate lists" "All 5 whole repository suites passed" "$OUT"
+
+echo "a branch that changes one part of a suite has the suite file and its other parts run (claude-config#5668)"
+mk_split splitpart
+printf 'exit 1\n' >> "$REPO/tests/test-split-part3.sh"; G commit -q -am "a line after part 3 hands over"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "it runs the three parts beside the two the gate lists" "Running 5 whole repository suites (2 the push gate lists, 3 more picked" "$OUT"
+check "and all pass" "All 5 whole repository suites passed" "$OUT"
+
+echo "a part the runner's report leaves out is held against the branch by suite and part (claude-config#5668)"
+mk_split splitshort
+widget_answers "answer a" "answer b"; printf 'test-split-part3.sh\n' > "$REPO/runner-leaves-out"
+G add -A; G commit -q -m "the library answers b too, and the runner leaves part 3 out"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "it names the suite and the part with no result" "FAILED: tests/test-split.sh part 3 of 3 (tests/test-split-part3.sh): the runner's report holds no result line for it" "$OUT"
+check_not "and no pass is said" "whole repository suites passed" "$OUT"
+
+echo "a part the pick left out is held against the branch, whatever picked the others (claude-config#5668)"
+mk_split splitunpicked
+printf 'exit 1\n' >> "$REPO/tests/test-split-part3.sh"; G commit -q -am "a line after part 3 hands over"
+cp -RL "$DIR/lib" "$W/lib-short"
+printf '%s\n' 'touched_suites_whole(){ awk -F"\t" '"'"'FILENAME == ARGV[1] { if (!($1 in w)) w[$1] = $2; next } ($0 in w) { print $0 "\t" w[$0] }'"'"' "$2" "$3"; }' >> "$W/lib-short/touched-suites.sh"
+OUT="$(bash "$W/lib-short/pr-opening-check.sh" --dir "$REPO" 2>&1)"; RC=$?
+check "(fixture) a pick that takes a suite's parts one by one runs the changed part alone" "Running 3 whole repository suites" "$OUT"
+check_eq "the check exits 1" "1" "$RC"
+check "it names the suite and each part that was not run, the suite file's own among them" "FAILED: tests/test-split.sh part 1 of 3: it was not among the 3 suites run here, and a suite run in parts passes only when every part of it does" "$OUT"
+check "the second as well" "FAILED: tests/test-split.sh part 2 of 3 (tests/test-split-part2.sh): it was not among the 3 suites run here" "$OUT"
+check_not "and no pass is said" "whole repository suites passed" "$OUT"
+rm -rf "$W/lib-short"
+
+echo "the parts of a suite count toward the cost a run takes on, by the file that chose them (claude-config#5668)"
+mk_split splitceiling
+widget_answers "answer a" "answer b"; G commit -q -am "the library answers b too"
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=4 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "the check exits 1" "1" "$RC"
+check "it names the cost of all five and the file that chose the three parts" "FAILED: the suites chosen: the 5 suites chosen (2 the push gate lists, 3 more picked for what this branch changes, most of them for payload/hooks/lib/widget.sh (3)) took 5s one after another when last measured on this Mac, past the 4s" "$OUT"
+
+echo "a branch that deletes one part of a suite has the suite file and the parts that remain run (claude-config#5668)"
+mk_split splitdeleted
+G rm -q tests/test-split-part3.sh; G commit -q -m "part 3 is deleted"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "it runs the two parts that remain beside the two the gate lists" "Running 4 whole repository suites (2 the push gate lists, 2 more picked" "$OUT"
+check "and all pass" "All 4 whole repository suites passed" "$OUT"
+
+echo "a part that could not run here is held against the branch by suite and part (claude-config#5668)"
+mk_split splitnotrun
+widget_answers "answer a" "answer b"; printf 'SUITE-UNMEASURED no Chrome here\n' > "$REPO/tests/test-split.sh.part3.says"
+G add -A; G commit -q -m "the library answers b too, and part 3 cannot measure here"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "(fixture) the runner said the part could not run, and that the rest passed" "ALL 4 SUITES THAT COULD RUN PASSED, and 1 could not run here" "$(cat "$(printf '%s\n' "$OUT" | sed -n 's/.*What each said is in \([^ ]*\)\. .*/\1/p' | sed -n 1p)" 2>/dev/null)"
+check "it names the suite and the part that could not run, with the runner's line" "FAILED: tests/test-split.sh part 3 of 3 (tests/test-split-part3.sh): it could not be run or measured here (NOT RUN test-split-part3.sh could not measure: no Chrome here), which is not a pass" "$OUT"
+check "and says the branch is not ready, naming it" "is not ready to open. 1 failed: tests/test-split.sh part 3 of 3 (tests/test-split-part3.sh). What each said" "$OUT"
+check_not "and no pass is said" "whole repository suites passed" "$OUT"
 
 echo "a suite the push gate does not list that the branch itself changes is run (claude-config#5515)"
 mk changedsuite
@@ -403,7 +482,7 @@ G add -A; G commit -q -m "change a mod"
 run
 check_eq "a change under the folder: the check exits 1" "1" "$RC"
 check "it runs the marked suite beside the two listed" "Running 3 whole repository suites" "$OUT"
-check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
+check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does, each with every part of its suite where that is run in parts)" "$OUT"
 check "and names the marked suite as failed, by its path" "FAILED: tests/test-parts.sh:" "$OUT"
 check_not "a mark in a comment is no mark" "test-commented.sh" "$OUT"
 

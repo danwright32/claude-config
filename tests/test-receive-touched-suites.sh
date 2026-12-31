@@ -3,17 +3,7 @@
 #
 # A whole run of the installed suites can outlast the receive's limit on a busy Mac (DESIGN.md), so a
 # receive runs only the installed suites the files it wrote touch, picked by the rule the merge
-# helper shares (lib/touched-suites.sh), and the nightly full run checks every suite. This suite
-# holds:
-#   1. A pull that changes one library runs only the suite that names it, and the record and the
-#      closing line say it ran that one of all the suites, and which.
-#   2. A pull writing a file the rule cannot place (one missing from the config's own list of files)
-#      runs every suite.
-#   3. A suite the last run did not pass is run again by the next receive whatever that receive
-#      touches, so a run of a few suites never hides a failure the last run found.
-#   4. A pull no suite names runs nothing, says so, and leaves the record as it was.
-#   5. A run of a few suites keeps its results beside its own output, never in the folder a full
-#      run holds the slot for, which a run without the slot could empty under it.
+# helper shares (lib/touched-suites.sh), and the nightly full run checks every suite.
 #
 # Everything runs as a fixture home: CLAUDE_HOME and SYNC_REPO are throwaways in WORK, the repository
 # is a git repository so its list of files can be read, and the REAL runner and its library are
@@ -177,6 +167,27 @@ check "a pull that cannot read a library a suite loads runs every suite (#5690)"
 $out5"
 check "and the record says which suite and which library (#5690)" \
   "head -1 '$R/.hook-tests' | grep -q '	scope=all	scope_why=.*test-ts-e.sh.*lib/ts-lost.sh'" "$(head -1 "$R/.hook-tests")"
+
+printf ': found again\n' > "$R/payload/hooks/lib/ts-lost.sh"
+printf '#!/usr/bin/env bash\necho "p${SUITE_PART:-1}" >> "%s/runs"\ncase "${SUITE_PART:-1}" in 2) . "$(dirname "$0")/lib/ts-p.sh" ;; esac\necho "SUITE-RESULT passed=1 failed=0"\n' "$T" > "$R/payload/hooks/test-ts-p.sh"
+printf '#!/usr/bin/env bash\nSUITE_PART=2 exec bash "$(dirname "$0")/test-ts-p.sh"\n' > "$R/payload/hooks/test-ts-p-part2.sh"
+chmod +x "$R/payload/hooks/test-ts-p.sh" "$R/payload/hooks/test-ts-p-part2.sh"
+printf ': p\n' > "$R/payload/hooks/lib/ts-p.sh"; commit eight
+out6a="$(ts_pull)"
+check "(fixture) a pull that adds a suite run in two parts, and brings back the lost library, runs both parts and suite e, and passes" \
+  "[ \"\$(ran)\" = 'e p1 p2 ' ] && grep -q '^outcome=passed' '$R/.hook-tests'" "ran: $(ran)
+$out6a"
+printf ': p, changed\n' > "$R/payload/hooks/lib/ts-p.sh"; commit nine
+out6="$(ts_pull)"
+check "#5668 a pull changing a library only the suite file names runs every part of that suite" "[ \"\$(ran)\" = 'p1 p2 ' ]" "ran: $(ran)
+$out6"
+check "#5668 and the record says it ran two of the seven suites" \
+  "head -1 '$R/.hook-tests' | grep -q '	scope=some	chosen=2	of=7'" "$(head -1 "$R/.hook-tests")"
+check "#5668 and lists the second part as passed" "grep -qE '^suite	test-ts-p-part2\\.sh	ok	[0-9]+s\$' '$R/.hook-tests'" "$(cat "$R/.hook-tests")"
+printf ': after the hand over\n' >> "$R/payload/hooks/test-ts-p-part2.sh"; commit ten
+out7="$(ts_pull)"
+check "#5668 a pull changing one part of that suite runs the suite file and the part" "[ \"\$(ran)\" = 'p1 p2 ' ]" "ran: $(ran)
+$out7"
 
 echo ""
 echo "PASS=$pass FAIL=$fail"
