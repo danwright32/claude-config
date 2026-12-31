@@ -937,9 +937,10 @@ def _behind_subscripted_settings(text):
     return (kept, s.lstrip(), cut_inside) if subscripted else None
 
 
-REDIRECTION_IN_FRONT = re.compile(r"\d*(&>>?|>>&|>&|>>|<>|<<<|<<-?|<&|<|>)\|?(.*)\Z", re.S)
+REDIRECTION_IN_FRONT = re.compile(r"(\d*)(&>>?|>>&|>&|>>|<>|<<<|<<-?|<&|<|>)\|?(.*)\Z", re.S)
 A_NAME_IN_THE_SHELLS_FOLDER = re.compile(r"[A-Za-z0-9_.+-]+\Z")
 JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR = re.compile(r"[012-]\Z")
+BASH_SENDS_TO_A_FILE_WITH_A_JOIN_FROM = ("", "1")
 
 
 REDIRECTION_BEHIND_A_CD = re.compile(r"\d*[<>]|&>")
@@ -954,17 +955,20 @@ def _words_as_written(text):
 
 def _past_a_redirection_that_always_opens(words, bare, i):
     opens = REDIRECTION_IN_FRONT.match(words[i])
-    if not opens or bare is None or bare[i] < opens.start(2):
+    if not opens or bare is None or bare[i] < opens.start(3):
         return None
-    operator, target = opens.group(1), opens.group(2)
+    descriptor, operator, target = opens.groups()
     past = i + 1
     if not target:
         if past >= len(words):
             return None
         target, past = words[past], past + 1
+    if operator in ("<&", ">&"):
+        if JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR.match(target):
+            return past, None
+        if operator == "<&" or descriptor not in BASH_SENDS_TO_A_FILE_WITH_A_JOIN_FROM:
+            return None
     if operator == "<<<" or target == "/dev/null":
-        return past, None
-    if operator in ("<&", ">&") and JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR.match(target):
         return past, None
     if operator.startswith("<") and operator != "<>":
         return None

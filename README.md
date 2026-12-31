@@ -9809,6 +9809,18 @@ those was measured with these forms. A caller that takes a line for one command 
 `every_command()` hands it one record (`_bbedit_open` in `lib/announce-approval.py`) is handed
 two for these forms, before and now, so it never takes such a line for the open it allows.
 
+The reading of what a line hands a shell does not look behind those two forms either. It takes
+the setting or the closing word for the name of the command in front of the pipe, so for `A[1]=x
+echo 'git push --force origin x' | bash` and `if true; { true } echo 'gh pr merge 7' | bash` it
+cannot tell what the shell is handed and gives no record of the push or the merge. It says so of
+the whole line, as it does of a pipe from a program it does not know: the reading is the crude
+one (exit 3), which every gate answers as a line it could not read. `db-write-ask.sh` asks about
+a write piped that way, and about a read beside such a pipe that it passes when the pipe is
+typed plainly (`A[1]=x echo true | bash; supabase db query --linked "select ..."`), measured on
+2026-12-31; main's reader gives both lines the same exit code. Reading the name past the two forms there would let
+such a line through where main asks, so it is left as it is, and the suite holds the exit code
+and the gate's answer for both pipes.
+
 Behind a subscripted setting the reading follows only `cd` and `builtin cd` written right behind
 the settings, with any reserved word in front of them (`A[1]=x cd sub`, `time A[1]=x B=2 builtin
 cd sub`), where bash and zsh both move. It names every other `cd` there as a change of folder it
@@ -9844,7 +9856,17 @@ it was (`<missing cd sub; git push` pushes from the session's folder, and `<miss
 push` pushes nothing), and the reader cannot see the disk. So it passes over only a redirection
 that opens wherever the line is typed: one that writes or appends to a plain name in the shell's
 own folder, one to or from `/dev/null`, a here string, and one that joins or closes descriptor 0,
-1 or 2. A `cd` behind any other is named as a change of folder the reading does not follow, as
+1 or 2. `>&` and `<&` are read by the descriptor in front of them too. `>&o` and `1>&o` send the
+output and the errors to a file in both shells and are passed over. With any other descriptor
+(`2>&o`, `0>&/dev/null`, `3>& o`) bash calls the redirection ambiguous and stays where zsh moves,
+and `<&/dev/null` leaves bash where it was and stops zsh. The reader followed each of those from
+the day it began to pass over a redirection in front of a `cd` until 2026-12-31 (main never did),
+and a push behind one was judged in `sub`; now it passes over none of them, in front of the `cd`
+or behind it. Every operator the reader knows was run under both shells that day with no
+descriptor and with 0, 1, 2 and 3, with and without a bar, to a name, to `/dev/null`, to three
+descriptors and to a dash, joined and apart, in front of a `cd`, in front of its folder and
+behind it, 5,760 lines: with a redirection in front of the `cd` the reader follows none that a
+shell stays for, where it followed 44. A `cd` behind any other is named as a change of folder the reading does not follow, as
 all of them were before: a file read with `<` (the reader cannot tell `<i` from `<missing`), a
 heredoc, a file in another folder, one named by a variable, a tilde or a pattern, another
 descriptor, `.`, `..` and a number. So are a `cd` into the very name a redirection in front of it
@@ -9876,7 +9898,11 @@ redirection writes still moves nothing (`>| cd sub`). One case is read wrong: wh
 name is a folder already or cannot be written, the shell stays and the reader follows (`>docs cd
 sub` beside a folder `docs`). Main reads a redirection behind a `cd` the same way, and that is
 left as it was: `cd sub >docs` and `cd sub <missing` are followed into `sub`, though both shells
-stay. A `cd` that ends a pipeline is read as the same `cd` with no redirection is, on main and
+stay, and so are `cd sub 2>&o` and `cd 2>&o sub` with nothing in front of the `cd`, where bash
+stays. Of the 5,760 lines above, 102 with the redirection behind the folder and 107 with it in
+front of the folder are followed while a shell stays, on main and here. A descriptor in front of `&>` is read
+as on main too: `2&>o cd sub` runs a command named `2` in bash and moves zsh, and the reader
+places what follows in the session's folder and names no change of folder. A `cd` that ends a pipeline is read as the same `cd` with no redirection is, on main and
 here: followed, as zsh runs it, where bash runs it in a shell of its own and stays (`true | >o cd
 sub`, as `true | cd sub`). Measured on 2026-12-31 with bash 3.2.57 and zsh 5.9.
 
@@ -9885,7 +9911,7 @@ with the shells that run it, and every one run under the bash and zsh this machi
 time limit. Each shell runs in a process group of its own. A line that outlasts the limit has its
 whole group ended and fails the suite by name, since no row can say what the shell ran of it. With
 no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
-runs are then compared with no shell. A merge behind a `cd`, 165 lines of it, is run the same
+runs are then compared with no shell. A merge behind a `cd`, 191 lines of it, is run the same
 way with a stand in that records its folder: the reader must place the merge where each shell ran
 it or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
@@ -9897,19 +9923,20 @@ shapes), and a sample of the forms at the gates: 20 at `no-verify-gate.sh` and
 `amend-force-push-gate.sh`, and 11 at every merge gate. Nine pushes behind a `cd` with a
 redirection of both streams are judged in the folder the push gates ask for (`ps_repo_dir` in
 `lib/push-scope.sh`); one whose folder is no repository is refused there and at
-`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`. Fourteen pushes
+`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`. Sixteen pushes
 behind a `cd` with a redirection in front of it are judged in the same way in the folder the
-`cd` names and twelve in the session's folder (the `cd` is a file's name, or stands behind a
-redirection that can fail or behind a quoted word that only looks like one); three whose folder
+`cd` names and nineteen in the session's folder (the `cd` is a file's name, or stands behind a
+redirection that can fail, one bash refuses, or a quoted word that only looks like one); three whose folder
 is no repository are refused there, one of them at `push-scope-notice.sh` too, and two `eval`
 forms at `check-wrapped-commands.sh`. Six pushes behind a `cd` with a quoted setting or reserved
 word in front of it are judged there too, four in the session's folder and two in the folder the
-`cd` names. Fifteen merges behind a `cd` with a redirection in front of it are asked of
+`cd` names. Eighteen merges behind a `cd` with a redirection in front of it are asked of
 `lib/merge-target.sh`, and `block-red-merge.sh` no longer answers one of them as a merge beside a
 change of folder. A write to a database and a `gh pr create` are put behind a subscripted
 setting and behind a closing word, five lines each, at `db-write-ask.sh` and at `creates_pr` in
 `lib/session-open-prs.py`, the two callers of `every_command()` tried on 2026-12-31: each must answer as it
 answers the command typed plainly, with three and four lines that hold nothing for it to find.
+Two writes piped into a shell from behind those forms must be asked about there too.
 
 The forms are also put together by the suite, so that a pair nobody wrote down is still run.
 Seventeen things that can stand in front of a command (a subscripted setting with and without a
@@ -9925,7 +9952,10 @@ things behind the `cd` (a redirection that can fail, a second word, the folder's
 written to), 108 lines, under the same rule. A redirection is also written in each of three
 places among two of `builtin`, a setting, `time` and `!`, 96 lines, since both shells stay for
 some orders of those (`builtin >o A=1 cd sub`, `! time >o cd sub`): 1,068 lines in all. That
-covers two of the written things together, and three only in those 96 lines. It does not cover
+covers two of the written things together, and three only in those 96 lines. Each of the twelve
+redirection operators the reader knows is also written in front of a `cd` with no descriptor
+and, but for the two that open on an ampersand, with 0, 1, 2 and 3, to a name, to `/dev/null`,
+to a descriptor and to a dash, 208 lines more under the same rule. It does not cover
 a thing not in the lists. `noglob` is left out of the second list: bash has no such command, so
 it stays where zsh moves, and the reader follows the `cd` as it did before. The counts are the
 suite's own, read from its lists on 2026-12-31.
@@ -9980,7 +10010,8 @@ Not read still, each a cause of its own: a word `env` takes for a setting that t
 (`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), zsh's
 `>!` with a blank behind it (`>! o gh pr merge 7`, where bash runs `o`), and a subscripted name
 a gate reads the plain name of (zsh takes `HUSKY[1]=0` for a change to `HUSKY`; the reader gives
-the setting as written). Not placed where bash runs it still: a merge behind `noglob cd sub`,
+the setting as written). What a command behind a subscripted setting or a closing word pipes
+into a shell is not read either, and the reading says so (above). Not placed where bash runs it still: a merge behind `noglob cd sub`,
 which zsh moves for and bash, having no `noglob`, does not; the reader follows the `cd`, as before.
 
 ### Gates that ask the reader which lines it is unsure of
