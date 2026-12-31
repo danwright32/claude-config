@@ -165,23 +165,19 @@ near_zero_run() { # near_zero_run <runnerup> <q1> <q2> <q3> <q4> <q5> -> the lau
   for n in q1 q2 q3 q4 q5; do printf '%s 1 1\n' "$1" > "$ST5/$(key "$n")"; shift; done
   order_of "$(run_fixture "$FX5" "$ST5")"
 }
-NZ_NAMES="test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh test-q5.sh"
+NZ_NAMES="test-lead.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh test-q5.sh test-runnerup.sh"
 order_n1="$(near_zero_run 3 1 0 1 0 1)"
 order_n2="$(near_zero_run 3 0 1 0 1 0)"
 order_n3="$(near_zero_run 3 0 0 0 0 0)"
 [ "$order_n1" = "$NZ_NAMES" ] && [ "$order_n2" = "$NZ_NAMES" ] && [ "$order_n3" = "$NZ_NAMES" ] \
   && check "#3674 suites recorded at 0 and 1 seconds launch in name order, whichever of them reads 1" ok \
   || check "#3674 suites recorded at 0 and 1 seconds launch in name order, whichever of them reads 1" "'$order_n1', '$order_n2', '$order_n3', expected '$NZ_NAMES' each time"
-# Only 0 and 1 are the same reading: a suite recorded at 2 ran for more than a whole second, so it
-# still launches ahead of the ones at 0 and 1.
 order_n4="$(near_zero_run 3 1 0 2 1 0)"
-[ "$order_n4" = "test-lead.sh test-runnerup.sh test-q3.sh test-q1.sh test-q2.sh test-q4.sh test-q5.sh" ] \
-  && check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" ok \
-  || check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" "order was '$order_n4'"
-# And a real change of cost reorders the top: the last of them by name, and among the smallest
-# files, given a record above the lead's (planted, not measured) leads the run.
+[ "$order_n4" = "test-lead.sh test-q1.sh test-q2.sh test-q4.sh test-q5.sh test-q3.sh test-runnerup.sh" ] \
+  && check "#3674 a suite recorded at 2 seconds is told apart from suites at 0 and 1, and launches after them" ok \
+  || check "#3674 a suite recorded at 2 seconds is told apart from suites at 0 and 1, and launches after them" "order was '$order_n4'"
 order_n5="$(near_zero_run 3 0 0 0 0 9)"
-[ "$order_n5" = "test-q5.sh test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh" ] \
+[ "$order_n5" = "test-q5.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh test-runnerup.sh test-lead.sh" ] \
   && check "#3674 a suite whose record rises to 9 seconds launches first" ok \
   || check "#3674 a suite whose record rises to 9 seconds launches first" "order was '$order_n5'"
 
@@ -432,6 +428,151 @@ case "$code_nodir:$out_nodir" in
   1:*"is not a directory"*) check "#4116 a set reading folder that is not there is refused" ok ;;
   *) check "#4116 a set reading folder that is not there is refused" "exit=$code_nodir out=$out_nodir" ;;
 esac
+
+FX9="$TMPROOT/quick-first"
+ST9="$TMPROOT/quick-first-store"
+NOW9=2000000000
+DAY=86400
+QF_SEED="big:100 mid:60 long1:40 long2:30 q16:16 q15:15 q3:3 q0:0"
+mkdir -p "$FX9/suites"
+for n in big mid long1 long2 q16 q15 q3 q0 unmeasured; do
+  mk_suite "$FX9/suites" "$n"
+  printf 'printf "%%s\\n" "${HOOK_TESTS_SLOTS:-unset}" > "$(dirname "$0")/%s.slots"\n' "$n" >> "$FX9/suites/test-$n.sh"
+done
+failed_store() { printf '%s/.failed-lately' "$1"; }
+failed_at() { # failed_at <store> <name> <days ago>...
+  local st n d
+  st="$(failed_store "$1")"; n="$2"; shift 2
+  mkdir -p "$st"
+  for d in "$@"; do : > "$st/$(( NOW9 - d * DAY )).$RANDOM.$(key "$n")"; done
+}
+failures_kept() { find "$(failed_store "$1")" -type f -name "*.$(key "$2")" 2>/dev/null | grep -c . || true; }
+seed9() { # seed9 -> a fresh store holding QF_SEED
+  local pair
+  rm -rf "$ST9"; mkdir -p "$ST9"
+  for pair in $QF_SEED; do
+    printf '%s 1 1\n' "${pair#*:}" > "$ST9/$(key "${pair%:*}")"
+    reads "$FX9" "${pair%:*}" "${pair#*:}"
+  done
+}
+run9() { HOOK_TESTS_NOW="$NOW9" run_fixture "$FX9" "$ST9" 8 "${1:-4}"; }
+names() { local n out=""; for n in "$@"; do out="$out${out:+ }test-$n.sh"; done; printf '%s' "$out"; }
+expect_order() { # expect_order <row> <what the run printed> <name>...
+  local row="$1" got want
+  got="$(order_of "$2")"; shift 2
+  want="$(names "$@")"
+  [ "$got" = "$want" ] && check "$row" ok || check "$row" "order was '$got', expected '$want'"
+}
+
+seed9
+out="$(run9)"; code=$?
+expect_order "#5892 the longest suite leads, then every suite of 15 seconds or less, shortest first, then the rest longest first and the unmeasured last" \
+  "$out" big q0 q3 q15 mid long1 long2 q16 unmeasured
+check "#5892 and every suite still runs" "$([ "$code" -eq 0 ] && grep -qx 'ALL 9 SUITES PASSED' <<< "$out" && echo ok || echo "exit=$code out=$out")"
+check "#5892 the longest suite holds the largest share of the budget, not a quick one" \
+  "$([ "$(cat "$FX9/suites/big.slots" 2>/dev/null)" = 4 ] && echo ok || echo "big was granted '$(cat "$FX9/suites/big.slots" 2>/dev/null)' of 8")"
+case "$out" in
+  *"launched first is not the one"*) check "#5892 and a run ordered this way is not reported as led by the wrong suite" "out=$out" ;;
+  *) check "#5892 and a run ordered this way is not reported as led by the wrong suite" ok ;;
+esac
+
+seed9
+out="$(run9 1)"
+expect_order "#5892 with one suite at a time there is no share to keep, so the quick ones go before the longest" \
+  "$out" q0 q3 q15 big mid long1 long2 q16 unmeasured
+case "$out" in
+  *"launched first is not the one"*) check "#5892 and that run is not reported as led by the wrong suite" "out=$out" ;;
+  *) check "#5892 and that run is not reported as led by the wrong suite" ok ;;
+esac
+
+seed9; failed_at "$ST9" long2 1 2; failed_at "$ST9" long1 1 2 3; failed_at "$ST9" q15 1; failed_at "$ST9" mid 1; failed_at "$ST9" unmeasured 1 2
+out="$(run9)"
+expect_order "#5892 a quick suite that failed lately goes first, then long ones that failed twice or more, most failures first; one failure moves no long suite and a suite with no time stays last" \
+  "$out" big q15 long1 long2 q0 q3 mid q16 unmeasured
+
+seed9; failed_at "$ST9" long2 15 16 17; failed_at "$ST9" q15 15; failed_at "$ST9" long1 1 15
+out="$(run9)"
+expect_order "#5892 a failure older than 14 days no longer moves a suite" "$out" big q0 q3 q15 mid long1 long2 q16 unmeasured
+
+seed9; printf 'not a folder\n' > "$(failed_store "$ST9")"
+out="$(run9)"; code=$?
+expect_order "#5892 a record of failures that cannot be read means longest first throughout" "$out" big mid long1 long2 q16 q15 q3 q0 unmeasured
+check "#5892 and does not fail the run" "$([ "$code" -eq 0 ] && echo ok || echo "exit=$code out=$out")"
+case "$out" in
+  *"$(failed_store "$ST9")"*"could not be read"*"longest first"*) check "#5892 and is said" ok ;;
+  *) check "#5892 and is said" "out=$out" ;;
+esac
+
+rm -rf "$ST9"; mkdir -p "$ST9"; failed_at "$ST9" q3 1 2 3
+size_order="$(names $(for n in big mid long1 long2 q16 q15 q3 q0 unmeasured; do printf '%s %s\n' "$(wc -c < "$FX9/suites/test-$n.sh" | tr -d ' ')" "$n"; done | sort -k1,1nr -k2,2 | awk '{ print $2 }'))"
+out="$(run9)"
+check "#5892 a machine with no timing records keeps its order by file size, whatever has failed" \
+  "$([ "$(order_of "$out")" = "$size_order" ] && echo ok || echo "order was '$(order_of "$out")', expected '$size_order'")"
+
+FX10="$TMPROOT/failures"
+ST10="$TMPROOT/failures-store"
+mkdir -p "$ST10" "$FX10/suites"
+mk_suite "$FX10/suites" passes
+printf '#!/usr/bin/env bash\necho "FAIL: one"\necho "SUITE-RESULT passed=1 failed=1"\nexit 1\n' > "$FX10/suites/test-fails.sh"
+printf '#!/usr/bin/env bash\nif [ -e "%s" ]; then echo "SUITE-RESULT passed=1 failed=0"; exit 0; fi\n: > "%s"\necho "FAIL: once"\necho "SUITE-RESULT passed=0 failed=1"\nexit 1\n' \
+  "$FX10/flaked" "$FX10/flaked" > "$FX10/suites/test-flakes.sh"
+chmod +x "$FX10/suites"/*.sh
+out="$(HOOK_TESTS_NOW="$NOW9" HOOK_TESTS_FLAKE_RECHECK=1 run_fixture "$FX10" "$ST10")"; code=$?
+got="fails $(failures_kept "$ST10" fails), flakes $(failures_kept "$ST10" flakes), passes $(failures_kept "$ST10" passes)"
+check "#5892 a run records one failure for each suite that failed its first run, a flaky one too, and none for a suite that passed" \
+  "$([ "$code" -eq 1 ] && [ "$got" = "fails 1, flakes 1, passes 0" ] && echo ok || echo "exit=$code, kept: $got, out=$out")"
+record_left="$(ls "$ST10" | tr '\n' ' ')"
+check "#5892 and the failures sit apart from the timing records, whose names stay one per suite" \
+  "$([ "$record_left" = "$(key fails) $(key flakes) $(key passes) " ] && echo ok || echo "the store lists: $record_left")"
+
+failed_at "$ST10" fails 1 2 3 4 5 6 7 8 9 10 11 12; failed_at "$ST10" passes 3 20 30
+HOOK_TESTS_NOW="$NOW9" HOOK_TESTS_FLAKE_RECHECK=0 run_fixture "$FX10" "$ST10" > /dev/null
+oldest="$(find "$(failed_store "$ST10")" -type f -name "*.$(key fails)" | sed 's#.*/##; s/\..*//' | sort -n | awk 'NR == 1')"
+check "#5892 no more than the newest 10 failures of a suite are kept" \
+  "$([ "$(failures_kept "$ST10" fails)" -eq 10 ] && [ "${oldest:-0}" -eq $(( NOW9 - 8 * DAY )) ] && echo ok || echo "$(failures_kept "$ST10" fails) kept, the oldest $(( (NOW9 - ${oldest:-0}) / DAY )) days old")"
+check "#5892 and one past 14 days is removed, beside a newer one that stays" \
+  "$([ "$(failures_kept "$ST10" passes)" -eq 1 ] && echo ok || echo "$(failures_kept "$ST10" passes) kept")"
+
+rm -rf "$ST10"; mkdir -p "$ST10"
+HOOK_TESTS_NOW="$NOW9" HOOK_TESTS_FLAKE_RECHECK=0 run_fixture "$FX10" "$ST10" > "$TMPROOT/both-a" & both_a=$!
+HOOK_TESTS_NOW="$NOW9" HOOK_TESTS_FLAKE_RECHECK=0 run_fixture "$FX10" "$ST10" > "$TMPROOT/both-b" & both_b=$!
+wait "$both_a" "$both_b"
+check "#5892 two runs writing at once each leave their failure" \
+  "$([ "$(failures_kept "$ST10" fails)" -eq 2 ] && echo ok || echo "$(failures_kept "$ST10" fails) kept: $(cat "$TMPROOT/both-a" "$TMPROOT/both-b")")"
+
+rm -rf "$ST10"; mkdir -p "$ST10"; printf 'not a folder\n' > "$(failed_store "$ST10")"
+out="$(HOOK_TESTS_NOW="$NOW9" HOOK_TESTS_FLAKE_RECHECK=0 run_fixture "$FX10" "$ST10")"; code=$?
+check "#5892 a failure that could not be recorded is said, and the run's verdict is what it was" \
+  "$([ "$code" -eq 1 ] && grep -q "could not be recorded in $(failed_store "$ST10")" <<< "$out" && grep -q '^1 of 3 SUITES FAILED: test-fails.sh$' <<< "$out" && echo ok || echo "exit=$code out=$out")"
+
+FX11="$TMPROOT/ten-long"
+ST11="$TMPROOT/ten-long-store"
+mkdir -p "$ST11"
+mk_suite "$FX11/suites" lead; printf '500 1 1\n' > "$ST11/$(key lead)"
+want11="lead"
+for n in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  mk_suite "$FX11/suites" "often$n"; printf '%s 1 1\n' "$(( 100 + 10#$n ))" > "$ST11/$(key "often$n")"
+  failed_at "$ST11" "often$n" 1 2
+  [ "$n" -gt 10 ] || want11="$want11 often$n"
+done
+mk_suite "$FX11/suites" quick; printf '2 1 1\n' > "$ST11/$(key quick)"
+out="$(HOOK_TESTS_NOW="$NOW9" run_fixture "$FX11" "$ST11")"
+expect_order "#5892 at most ten long suites go early for failing often, so a day when everything failed does not push the quick ones back" \
+  "$out" $want11 quick often12 often11
+
+sort_alone() ( # sort_alone [losing] -> what launch_first_sort prints for three suites, one step of it losing a row when asked
+  TIMINGS=""
+  suite_key_set() { _key="${1##*/}"; }
+  . "$DIR/lib/launch-first.sh"
+  [ "${1:-}" != losing ] || cut() { command cut "$@" | sed 1d; }
+  printf '1\t100\t5\t0\t/x/test-a.sh\n1\t50\t5\t1\t/x/test-b.sh\n1\t2\t5\t2\t/x/test-c.sh\n' | launch_first_sort 4 2>&1
+)
+whole="$(sort_alone)"; whole_rc=$?
+lost="$(sort_alone losing)"; lost_rc=$?
+check "#5892 the control: three suites are put in order" \
+  "$([ "$whole_rc" -eq 0 ] && [ "$(awk -F'\t' '{ printf "%s ", $5 }' <<< "$whole")" = "/x/test-a.sh /x/test-c.sh /x/test-b.sh " ] && echo ok || echo "exit $whole_rc: $whole")"
+check "#5892 an order that lost a suite is refused, so the run keeps the order that names them all" \
+  "$([ "$lost_rc" -eq 1 ] && grep -q 'without losing one' <<< "$lost" && ! grep -q '/x/test-' <<< "$lost" && echo ok || echo "exit $lost_rc: $lost")"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

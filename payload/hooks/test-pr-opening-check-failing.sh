@@ -271,6 +271,38 @@ check_eq "released, the first run passes" "0" "$slow_rc"
 verdict
 check_eq "and the verdict is a pass" "0" "$VRC"
 
+check_not "a run in which nothing has failed says nothing of a failure" "First reading" "$(cat "$W/slow.out")"
+
+echo "a suite that ends in an error is named as it happens, as a first reading and never as the verdict (claude-config#5892)"
+mk early
+printf '1\n' > "$REPO/tests/test-alpha.sh.fails"; G add -A; G commit -q -m "break alpha"
+: > "$RUNNER_HOLD"
+PR_OPENING_CHECK_BEAT_SECONDS=100000 bash "$CHECK" --dir "$REPO" > "$W/early.out" 2>&1 &
+early_pid=$!
+hang_wait 'grep -q "STILL RUNNING" "$W/early.out" 2>/dev/null || ! kill -0 "$early_pid" 2>/dev/null'
+early_said="$(cat "$W/early.out")"
+check "it is said while the rest still run, without waiting for the next beat" "1 of 2 finished. First reading, not the verdict: 1 ended in an error so far (test-alpha.sh), before any rerun." "$early_said"
+check_not "that line is no verdict on the suite" "FAILED: tests/test-alpha.sh" "$early_said"
+verdict
+check_eq "and the gate still reads the check as running" "3" "$VRC"
+check_eq "it is said once, not on every look" "1" "$(grep -c 'First reading' <<< "$early_said")"
+rm -f "$RUNNER_HOLD"
+wait "$early_pid"; early_rc=$?
+check_eq "released, the run fails" "1" "$early_rc"
+check "and the verdict names the suite as failed" "FAILED: tests/test-alpha.sh: " "$(cat "$W/early.out")"
+
+echo "a first reading main clears does not hold the branch (claude-config#5892)"
+mk earlymain
+main_moves tests/test-alpha.sh.fails "1"
+: > "$RUNNER_HOLD"
+bash "$CHECK" --dir "$REPO" > "$W/earlymain.out" 2>&1 &
+early_pid=$!
+hang_wait 'grep -q "First reading" "$W/earlymain.out" 2>/dev/null || ! kill -0 "$early_pid" 2>/dev/null'
+rm -f "$RUNNER_HOLD"
+wait "$early_pid"; early_rc=$?
+check "the failure is named as a first reading" "First reading, not the verdict: 1 ended in an error so far (test-alpha.sh)" "$(cat "$W/earlymain.out")"
+check_eq "and the check still passes, because main fails it too" "0" "$early_rc"
+
 echo "two runs of one head started together: one runs, and the other starts nothing"
 mk twice
 export REVIEW_HOLD="$W/review-hold"; : > "$REVIEW_HOLD"
