@@ -163,7 +163,10 @@
 #      based on it could not be moved, GitHub could not be read, the branch holds commits the
 #      merge did not, or no signed in account can delete it (claude-config#2629); running it again
 #      finishes the branch
-#   64 refused its arguments, was run outside a checkout, was given a read key nobody typed in front
+#   64 refused its arguments, was run outside a checkout, was run with --repo from a checkout that
+#      is not that repository's (another repository's, one with no origin, or one whose origin
+#      does not read as a GitHub address), before any call to GitHub or place in line
+#      (claude-config#5822, see folder_check), was given a read key nobody typed in front
 #      of it (claude-config#1673), or was passed no merge method for a repository that allows more
 #      than one (or does not say which)
 #
@@ -396,7 +399,7 @@ log_result(){   # $1 = the exit
     1) m="stopped, needing a person; nothing was merged by this stop" ;;
     3) m="out of time while still waiting; nothing was merged, and running the same command again resumes" ;;
     4) m="merged, but the branch was left in place; running the same command again finishes it" ;;
-    64) m="refused its arguments; nothing was merged" ;;
+    64) m="refused before it began, for its arguments or the folder it was run from; nothing was merged" ;;
     129|130|143) m="stopped by a signal; nothing was merged by this run unless a line above says it merged" ;;
     *) m="ended unexpectedly; read the lines above before assuming anything merged" ;;
   esac
@@ -650,6 +653,37 @@ for t in gh jq git; do
 done
 slug="${repo:-$(mt_remote_slug)}"
 [ -n "$slug" ] || usage "this checkout has no GitHub origin; name the repository with --repo owner/name."
+folder_named=""
+folder_names_slug(){
+  local a="$1" rc=1
+  local url_re='^(https?|ssh)://([^/@]+@)?(ssh\.)?github\.com(:[0-9]+)?/([a-z0-9_.-]+/[a-z0-9_.-]+)$'
+  local scp_re='^([^/@:]+@)?github\.com:([a-z0-9_.-]+/[a-z0-9_.-]+)$'
+  folder_named=""
+  shopt -s nocasematch
+  while [ "${a%/}" != "$a" ]; do a="${a%/}"; done
+  [[ "$a" != *.git ]] || a="${a%????}"
+  if [[ "$a" =~ $url_re ]]; then folder_named="${BASH_REMATCH[5]}"
+  elif [[ "$a" =~ $scp_re ]]; then folder_named="${BASH_REMATCH[2]}"; fi
+  [[ -n "$folder_named" && "$folder_named" == "$slug" ]] && rc=0
+  shopt -u nocasematch
+  return "$rc"
+}
+folder_check(){
+  local raw read_as named
+  local why="the repository --repo names, and the lessons review reads the branch from the folder this is run in. Run it again from a checkout of $slug."
+  local end="It stopped before taking a place in line to merge, and nothing was merged."
+  raw="$(git config --get remote.origin.url 2>/dev/null)"
+  [ -n "$raw" ] || usage "this folder ($top) is a checkout with no origin, so it is not known to be a checkout of $slug, $why $end"
+  folder_names_slug "$raw" && return 0
+  named="$folder_named"
+  if read_as="$(git remote get-url origin 2>/dev/null)" && [ "$read_as" != "$raw" ]; then
+    folder_names_slug "$read_as" && return 0
+    [ -n "$named" ] || named="$folder_named"
+  fi
+  [ -n "$named" ] || usage "the origin of this folder ($top) does not read as the address of a GitHub repository (git remote get-url origin shows it there), so the folder is not known to be a checkout of $slug, $why $end"
+  usage "this folder ($top) is a checkout of $named, not of $slug, $why Only if $named and $slug are one repository, renamed or moved, which this helper cannot tell, set this checkout's origin to the address of $slug (git remote set-url origin <address>) and run it again here. $end"
+}
+[ -z "$repo" ] || folder_check
 
 # The clock is a seam like the sleep (L524): MWR_NOW names a command printing epoch seconds, under the
 # test marker only (see NOW_CMD). A read that gives no time is asked again, up to three reads in all
