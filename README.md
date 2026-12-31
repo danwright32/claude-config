@@ -25186,7 +25186,8 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a
    machine, turning maintenance mode on, and an update that sets `paused` all count.
 
-So labels, milestones, editing and closing issues, comments in any repository, rerunning checks,
+So labels, milestones, editing and closing issues, comments in any repository, rerunning checks
+in a repository that may deploy (in any other, only a pull request's run, once a night: #4919),
 deleting a merged branch, database writes that delete nothing (below), any page in Chrome and code the guard cannot read all go
 ahead. Deleting a label or a milestone itself counts under 4, while taking one off an issue does
 not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,

@@ -2758,7 +2758,7 @@ for one) is still asked once at bedtime and closed if unanswered.
   changes nothing, so the refusal says so and is kept for the morning. A rate limit, a server
   error, a time out and no login stay refusals to send again, and so does a 404 from one account
   beside any other failure from another. So does a 404 where not every account was asked
-  (`apiFailureOf`, from what mod-kit's `askAnyAccount` records): `gh auth status` listed no
+  (`apiFailureOf`, from what mod-kit's `askAnyAccount` records): `gh auth status` did not list the
   accounts, or gh gave no token, or an empty one, for an account it lists. The refusal then says
   which, since the run may be one that account can see.
   A rerun is read in every form mod-kit's reader gives (`rerunOf`: `gh run rerun <run id>`, with
