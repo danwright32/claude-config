@@ -4,6 +4,8 @@
     skill-audit.py links <skills folder>
     skill-audit.py unrun <skills folder> <repository root>
     skill-audit.py exits <skills folder>
+    skill-audit.py length <skills folder>
+    skill-audit.py whole <one skill's folder>
 
 Every skill is found by walking the folder on disk, never from what git tracks: a check reading
 the index cannot see the file being written, which is the one it exists to judge (L456). Nothing
@@ -50,8 +52,14 @@ exits  A helper must not report success when it failed. Three shapes are refused
        S1  a `gh issue create` in a helper with no `--milestone` or no label: the issue field gate
            only sees commands typed in a session, so a script's own call goes past it.
 
+length No SKILL.md is longer than a compaction puts back (claude-config#6130). It is counted in bytes,
+       with room left for the line Claude Code puts in front of a skill.
+
+whole  Prints one skill with each part moved to a file beside it put back under the paragraph of
+       SKILL.md that starts `**Read [<file>](<file>)`, for a suite that reads what the skill says.
+
 Prints one line per finding (and per U1), then a summary line (`LINKS ...`, `UNRUN ...`,
-`EXITS ... findings=N unjudged=M`).
+`EXITS ... findings=N unjudged=M`, `LENGTH ...`).
 Exit: 0 clean, 1 findings, 2 a folder is missing or holds nothing to check.
 """
 
@@ -1195,10 +1203,88 @@ def cmd_exits(argv) -> int:
     return 0 if not findings else 1
 
 
+PUT_BACK_AFTER_COMPACTION = 60000
+ROOM_FOR_THE_LINE_IN_FRONT = 1000
+LENGTH_LIMIT = PUT_BACK_AFTER_COMPACTION - ROOM_FOR_THE_LINE_IN_FRONT
+HOME_TOKEN = b"__CLAUDE_HOME__"
+LONGEST_HOME = b"x" * 40
+
+
+def cmd_length(argv) -> int:
+    if len(argv) != 1:
+        return refuse("usage: skill-audit.py length <skills folder>")
+    folder = argv[0]
+    skills = skills_in(folder)
+    if skills is None:
+        return refuse(f"no such folder: {folder}")
+    if not skills:
+        return refuse(f"{folder} holds no skills, so there was nothing to check. Refusing to pass it.")
+    read = findings = longest = 0
+    for skill in skills:
+        try:
+            with open(os.path.join(folder, skill, "SKILL.md"), "rb") as f:
+                size = len(f.read().replace(HOME_TOKEN, LONGEST_HOME))
+        except OSError as exc:
+            print(f"{skill}/SKILL.md: could not be read, so its length is not known: {exc}")
+            findings += 1
+            continue
+        read += 1
+        longest = max(longest, size)
+        if size > LENGTH_LIMIT:
+            findings += 1
+            print(f"{skill}/SKILL.md: {size} bytes, {size - LENGTH_LIMIT} over the {LENGTH_LIMIT} a skill may be. "
+                  f"After a compaction Claude Code puts back {PUT_BACK_AFTER_COMPACTION} characters of each skill at "
+                  f"most, so its last steps would be lost with nothing saying so. Move whole parts into files beside "
+                  f"it, each named in SKILL.md at the step that needs it.")
+    print(f"LENGTH skills={len(skills)} read={read} limit={LENGTH_LIMIT} longest={longest} findings={findings}")
+    return 0 if findings == 0 else 1
+
+
+POINTER = re.compile(r"^\*\*Read \[([^\]/]+\.md)\]\(\1\)")
+PART_OF = "Part of [SKILL.md](SKILL.md)"
+
+
+def moved_words(path: str) -> list:
+    lines = open(path, encoding="utf-8").read().rstrip("\n").split("\n")
+    head = next((i for i, line in enumerate(lines[:5]) if line.startswith(PART_OF)), None)
+    if head is None:
+        raise ValueError(f"it has no line starting {PART_OF!r} near its top")
+    return lines[lines.index("", head) + 1:]
+
+
+def cmd_whole(argv) -> int:
+    if len(argv) != 1:
+        return refuse("usage: skill-audit.py whole <one skill's folder>")
+    folder = argv[0]
+    try:
+        lines = open(os.path.join(folder, "SKILL.md"), encoding="utf-8").read().split("\n")
+    except OSError as exc:
+        return refuse(f"{folder}/SKILL.md could not be read: {exc}")
+    out, waiting = [], None
+    for line in lines:
+        pointer = POINTER.match(line)
+        if pointer:
+            waiting = pointer.group(1)
+        out.append(line)
+        if waiting and not line.strip():
+            try:
+                out += moved_words(os.path.join(folder, waiting)) + [""]
+            except (OSError, ValueError) as exc:
+                print(f"{waiting}: SKILL.md points at it and it could not be read: {exc}")
+                return 1
+            waiting = None
+    if waiting:
+        print(f"{waiting}: SKILL.md ends in the paragraph that points at it, with no blank line after it")
+        return 1
+    sys.stdout.write("\n".join(out))
+    return 0
+
+
 def main(argv) -> int:
-    commands = {"links": cmd_links, "unrun": cmd_unrun, "exits": cmd_exits}
+    commands = {"links": cmd_links, "unrun": cmd_unrun, "exits": cmd_exits, "length": cmd_length,
+                "whole": cmd_whole}
     if not argv or argv[0] not in commands:
-        return refuse("usage: skill-audit.py {links|unrun|exits} ...")
+        return refuse("usage: skill-audit.py {links|unrun|exits|length|whole} ...")
     return commands[argv[0]](argv[1:])
 
 

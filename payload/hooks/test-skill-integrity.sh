@@ -213,6 +213,55 @@ has "$out" "beta/SKILL.md" && bad "a sentence that merely mentions the word is n
 out="$(bare_word_lines "$SKILLS")"
 if [ -z "$out" ]; then ok; else bad "no skill under payload/skills holds a line that is only the effort word" "$out"; fi
 
+L="$TMP/length/skills"
+mkdir -p "$L/fits" "$L/longer" "$TMP/length/none"
+sized() { python3 -c 'import sys; open(sys.argv[1], "w", encoding="utf-8").write((sys.argv[3] + "x" * int(sys.argv[2]))[:int(sys.argv[2])])' "$@"; }
+limit="$(python3 "$AUDIT" length "$L" 2>&1 | sed -n 's/^LENGTH .* limit=\([0-9]*\) .*$/\1/p')"
+[ "${limit:-0}" -gt 50000 ] && [ "${limit:-0}" -lt 60000 ] && ok \
+  || bad "the limit leaves room under the 60,000 a compaction puts back (limit=${limit:-none})"
+limit="${limit:-59000}"
+rm -rf "$L/longer"
+sized "$L/fits/SKILL.md" "$limit" ''
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && has "$out" "LENGTH skills=1 read=1" && ok || bad "a skill exactly at the limit passes (rc=$rc)" "$out"
+mkdir -p "$L/longer"
+sized "$L/longer/SKILL.md" "$((limit + 1))" ''
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: $((limit + 1)) bytes" && has "$out" "LENGTH skills=2 read=2" && ok \
+  || bad "a skill one character over the limit fails, named with its length (rc=$rc)" "$out"
+has "$out" "fits/SKILL.md" && bad "the skill at the limit is not named beside it" "$out" || ok
+sized "$L/longer/SKILL.md" "$limit" 'é'
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: $((limit + 1)) bytes" && ok || bad "the length is counted in bytes, the larger count (rc=$rc)" "$out"
+sized "$L/longer/SKILL.md" "$((limit - 10))" '__CLAUDE_HOME__'
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: $((limit + 15)) bytes" && ok || bad "the token the sync writes a longer path over is counted as that path (rc=$rc)" "$out"
+rm -f "$L/longer/SKILL.md"
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: could not be read" && has "$out" "LENGTH skills=2 read=1" && ok \
+  || bad "a skill whose file could not be read fails, and is not counted as read (rc=$rc)" "$out"
+out="$(python3 "$AUDIT" length "$TMP/length/none" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && has "$out" "no skills" && ok || bad "a folder with no skills is refused by the length check (rc=$rc)" "$out"
+out="$(python3 "$AUDIT" length "$TMP/length/absent" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && has "$out" "absent" && ok || bad "a missing folder is refused by the length check by name (rc=$rc)" "$out"
+
+out="$(python3 "$AUDIT" length "$SKILLS" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ]; then ok; else bad "every skill in payload/skills is short enough to come back whole after a compaction (rc=$rc)" "$out"; fi
+grep '^LENGTH ' <<< "$out"
+on_disk="$(find "$SKILLS" -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l | tr -d ' ')"
+has "$out" " read=$on_disk " && ok || bad "it read every SKILL.md on disk, which holds $on_disk" "$out"
+
+W="$TMP/whole/skills/omega"
+mkdir -p "$W"
+printf -- '---\nname: omega\ndescription: d\n---\n\n## One\n\n**Read [one.md](one.md) before one.** Without it, one\ngoes wrong.\n\n## Two\n\nTwo stays.\n' > "$W/SKILL.md"
+printf '# Omega: one\n\nPart of [SKILL.md](SKILL.md), moved.\n\nThe moved words.\n\n- a list\n' > "$W/one.md"
+want="$(printf -- '---\nname: omega\ndescription: d\n---\n\n## One\n\n**Read [one.md](one.md) before one.** Without it, one\ngoes wrong.\n\nThe moved words.\n\n- a list\n\n## Two\n\nTwo stays.')"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = "$want" ] && ok || bad "a skill is printed whole, each moved part under the line that points at it (rc=$rc)" "$out"
+rm -f "$W/one.md"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "one.md" && ok || bad "a skill pointing at a part that is not there is refused by name (rc=$rc)" "$out"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
