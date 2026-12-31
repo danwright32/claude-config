@@ -8334,7 +8334,8 @@ beginning with how long the run has gone. The deadline, the beat and the poll ar
 `PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. At the deadline it stops everything it
 started and records no pass, and a run ended by a signal does the same and says `STOPPED` as its
 last line. The still running count is read from the runner's own progress lines. So are the suites that
-have ended in an error so far, named on that line as soon as each ends and worded as a first reading,
+have ended in an error so far, said on that line as soon as each ends (the first ten by name, the
+rest as a count) and worded as a first reading,
 never the verdict: a rerun, or main failing the same way, may still clear one (#5892). An empty
 listing, a runner that does not say every suite passed, and a suite that could not run or be
 measured are each a failure, never a pass. A head already passed is not run again: a run on it
