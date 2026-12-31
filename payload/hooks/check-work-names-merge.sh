@@ -217,7 +217,7 @@ read_view(){
     envelope=$(jq -nc --arg e "$BUDGET_SPENT" '{found: false, wrongRepo: "", notFound: false, error: $e}')
     return 1
   fi
-  envelope=$(mt_pr_view "$pr" "number,url,baseRefOid,title,body,commits" "$slug" "$repo_flag")
+  envelope=$(mt_pr_view "$pr" "number,url,baseRefOid,headRefOid,title,body,commits" "$slug" "$repo_flag")
   wn_clock_catch_up
   mt_view_class "$envelope"
 }
@@ -279,24 +279,101 @@ esac
 # or commit list is an answer that cannot be judged, never an empty one.
 shape=$(printf '%s' "$view" | jq -r 'if (.title|type) == "string" and (.body|type) == "string" and (.commits|type) == "array" then "ok" else "bad" end' 2>/dev/null)
 [ "$shape" = ok ] || deny "$WHAT: GitHub's answer about the pull request carried no title, description or commit list to read."
-# gh reads the commits through GitHub's API a page of 100 at a time and is not known to ask for the
-# next page here, so a list of 100 or more may be cut short, and the messages past it would pass
-# unread. A list that may be partial is not a clean one (L98); such a pull request is rare here.
-commit_count=$(printf '%s' "$view" | jq -r '.commits | length' 2>/dev/null)
-case "$commit_count" in ''|*[!0-9]*) commit_count=100 ;; esac
-[ "$commit_count" -lt 100 ] || deny "$WHAT: GitHub's answer listed $commit_count commits, as many as one page of it holds, so the list may be cut short and the messages past it were never read. Squash the branch to fewer commits (git reset --soft to its base and commit again, then a force push from the main session) and merge again."
 
 command -v python3 >/dev/null 2>&1 || deny "$WHAT: $(ps_detector_absent_why "python3 is not on PATH" "check-work-names-merge.sh reads the text through lib/work-names.py, so with it absent nothing here can tell a clean title from one naming a work organisation." "python3")"
 [ -f "$SCANNER" ] || deny "$WHAT: $SCANNER is missing, and it is the rule this gate applies. Restore it with claude-sync pull."
 
+VIEW_PAGE=100
+COMMITS_PAGE=100
+PAGES=""
+STREAM=""
+trap '[ -z "$PAGES" ] || rm -rf "$PAGES"; [ -z "$STREAM" ] || rm -f "$STREAM"' EXIT
+
+read_listed(){
+  local rc
+  LISTED_NO_TIME=0
+  wn_clock_catch_up
+  if [ "$SECONDS" -gt "$READ_DEADLINE" ]; then
+    MT_READ_STATE="unknown"; MT_READ_ERR="$BUDGET_SPENT"; LISTED_NO_TIME=1; return 1
+  fi
+  mt_api_read "$PAGES/answer.json" "$view_account" "$listed_path"; rc=$?
+  wn_clock_catch_up
+  return "$rc"
+}
+
+read_listed_or_deny(){
+  local what="$1" not_known="$2" rc
+  read_again read_listed; rc=$?
+  [ "$LISTED_NO_TIME" = 0 ] || deny "$WHAT: this hook's read budget of $READ_DEADLINE seconds ran out before $what could be read. $not_known."
+  case "$rc" in
+    0) [ "$MT_READ_STATE" = ok ] || deny "$WHAT: GitHub has nothing at $what ($MT_READ_ERR). $not_known." ;;
+    2) deny "$WHAT: GitHub could not be read for $what ($MT_READ_ERR), and did not answer within this hook's read budget ($READ_TRIES tries, $READ_DEADLINE seconds). $not_known." ;;
+    "$MT_SIGNIN_RC") deny "$WHAT: $(mt_signin_said "$what" "$MT_READ_ERR"). $not_known." ;;
+    "$MT_CONNECT_RC") deny "$WHAT: $(mt_connect_said "$what" "$MT_READ_ERR")$TRIED_WITHIN. $not_known." ;;
+    *) deny "$WHAT: GitHub could not be read for $what ($MT_READ_ERR). $not_known." ;;
+  esac
+}
+
+read_every_commit(){
+  local head_oid ends page=1 total="" pair stated n got=0 unread distinct pull pull_head pull_total
+  head_oid=$(printf '%s' "$view" | jq -r '.headRefOid // ""' 2>/dev/null)
+  case "$head_oid" in
+    ''|*[!0-9a-f]*) deny "$WHAT: GitHub's answer listed $commit_count commits, as many as one page of it holds, so the whole list has to be read page by page up to the pull request's head commit, and the answer named no head commit." ;;
+  esac
+  PAGES=$(mktemp -d "${TMPDIR:-/tmp}/work-names-merge-pages.XXXXXX") \
+    || { PAGES=""; deny "$WHAT: no temporary folder could be made for the pages of the pull request's commits."; }
+  : > "$PAGES/commits.jsonl"
+  ends="the base ${base_oid:0:7} and the head ${head_oid:0:7} of PR #$number in $api_slug"
+  while :; do
+    unread="Its commit list was not read whole ($got of ${total:-an unknown total} read), and a list not read whole is not a clean one"
+    listed_path="repos/$api_slug/compare/$base_oid...$head_oid?per_page=$COMMITS_PAGE&page=$page"
+    read_listed_or_deny "page $page of the commits between $ends" "$unread"
+    pair=$(jq -r 'if (.total_commits | type) == "number" and (.commits | type) == "array"
+        and all(.commits[]; (.sha | type) == "string" and (.commit.message | type) == "string")
+      then "\(.total_commits) \(.commits | length)" else "none none" end' "$PAGES/answer.json" 2>/dev/null)
+    stated="${pair%% *}"; n="${pair#* }"
+    case "$stated$n" in
+      ''|*[!0-9]*) deny "$WHAT: GitHub's answer for page $page of the commits between $ends carried no total and commit list to read. $unread." ;;
+    esac
+    [ -n "$total" ] || total="$stated"
+    [ "$stated" = "$total" ] || deny "$WHAT: GitHub stated $total commits on page 1 and $stated on page $page of the commits between $ends, so how many there are to read is not known. $unread."
+    jq -c '.commits[] | {oid: .sha, message: .commit.message}' "$PAGES/answer.json" >> "$PAGES/commits.jsonl" 2>/dev/null \
+      || deny "$WHAT: page $page of the commits between $ends could not be kept for the scanner. $unread."
+    got=$((got + n))
+    [ "$got" -lt "$total" ] || break
+    [ "$n" -eq "$COMMITS_PAGE" ] || break
+    page=$((page + 1))
+  done
+  [ "$got" -eq "$total" ] || deny "$WHAT: GitHub states $total commits between $ends, and its pages listed $got (the list ended on page $page), so the list read is not known to be whole, and a list not read whole is not a clean one."
+  distinct=$(jq -s -r 'map(.oid) | unique | length' "$PAGES/commits.jsonl" 2>/dev/null)
+  [ "$distinct" = "$total" ] || deny "$WHAT: GitHub's pages listed $got commits between $ends, and only ${distinct:-an unknown number} of them are distinct, so a commit was listed twice and another may be missing."
+
+  listed_path="repos/$api_slug/pulls/$number"
+  read_listed_or_deny "PR #$number in $api_slug, asked again after its commits were read" "Whether a push arrived while its commits were being read is not known"
+  pull=$(jq -r 'if (.head.sha | type) == "string" and (.commits | type) == "number" then "\(.head.sha) \(.commits)" else "" end' "$PAGES/answer.json" 2>/dev/null)
+  pull_head="${pull%% *}"; pull_total="${pull#* }"
+  case "$pull_head" in ''|*[!0-9a-f]*) pull="" ;; esac
+  case "$pull_total" in ''|*[!0-9]*) pull="" ;; esac
+  [ -n "$pull" ] || deny "$WHAT: GitHub's second answer about PR #$number in $api_slug named no head commit and commit count, so whether a push arrived while its commits were being read is not known."
+  [ "$pull_head" = "$head_oid" ] || deny "$WHAT: PR #$number's head was ${head_oid:0:7} when its commits were read and is ${pull_head:0:7} now, so a push arrived while they were being read and the commits it added were never read. Merge again, and they are read from the new head."
+  [ "$pull_total" = "$total" ] || deny "$WHAT: GitHub states $pull_total commits on PR #$number and $total between $ends, so which of the two lists the merge publishes is not known."
+
+  view=$(printf '%s' "$view" | jq -c --slurpfile listed "$PAGES/commits.jsonl" '.commits = $listed' 2>/dev/null)
+  [ -n "$view" ] || deny "$WHAT: the $total commits read page by page could not be put in place of the one page gh gave."
+}
+
+commit_count=$(printf '%s' "$view" | jq -r '.commits | length' 2>/dev/null)
+case "$commit_count" in ''|*[!0-9]*) commit_count="$VIEW_PAGE" ;; esac
+[ "$commit_count" -lt "$VIEW_PAGE" ] || read_every_commit
+
 STREAM=$(mktemp "${TMPDIR:-/tmp}/work-names-merge.XXXXXX") \
   || deny "$WHAT: no temporary file could be made for the pull request's text."
-trap 'rm -f "$STREAM"' EXIT
 printf '%s' "$view" | jq -j '
-  "title\u0000" + .title + "\u0000"
-  + "description\u0000" + .body + "\u0000"
-  + ([.commits[] | "commit " + ((.oid // "") | .[0:7]) + "\u0000"
-       + (.messageHeadline // "") + "\n\n" + (.messageBody // "") + "\u0000"] | join(""))' > "$STREAM" 2>/dev/null \
+  def text: split("\u0000") | join("");
+  "title\u0000" + (.title | text) + "\u0000"
+  + "description\u0000" + (.body | text) + "\u0000"
+  + ([.commits[] | ("commit " + ((.oid // "") | .[0:7]) | text) + "\u0000"
+       + ((.message // ((.messageHeadline // "") + "\n\n" + (.messageBody // ""))) | text) + "\u0000"] | join(""))' > "$STREAM" 2>/dev/null \
   || deny "$WHAT: the pull request's title, description and commit messages could not be put together for the scanner."
 
 # The scan also reads the work repository list through GitHub (--work-repos, claude-config#2111), so
