@@ -18546,8 +18546,8 @@ covers work pushed with no PR), or was in a merged pull request of any branch, o
 no branch, when its HEAD is on the default branch. A second local branch holding the same commits
 counts for nothing (#6045): a review branch cut from an unpushed branch is in the same clone, so it
 is no backup and says nothing of whether the work is finished, and each of the two once vouched for
-the other. So a branch that was never pushed and has no merged pull request keeps its worktree, and
-so does every copy of it. A review or helper worktree, whose branch is never pushed and has no pull
+the other. So a branch holding a commit that is on no remote branch and was in no merged pull
+request keeps its worktree, and so does every copy of it. A review or helper worktree, whose branch is never pushed and has no pull
 request of its own, goes once a merged pull request held its commits: its HEAD is that pull
 request's last commit as GitHub recorded it, or a commit before it. A commit of the reviewer's own,
 a merge of main among them, keeps it. A merged pull request is read from the newest

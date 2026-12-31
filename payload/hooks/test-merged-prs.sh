@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Tests for lib/merged-prs.sh, the one reading of whether a branch's work landed that
-# check-stale-worktrees.sh and claude-sync share (claude-config#1198, #1199).
-#
-# A fake gh stands in for GitHub (L2), and the repository is real, because containment is a git
-# question and only a real history can answer it.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
