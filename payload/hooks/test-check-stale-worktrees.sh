@@ -548,13 +548,6 @@ else
 fi
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 
-# --- every worktree git lists, wherever it lives (claude-config#2309) ---------
-# On 2026-11-05 one work repository held 84 worktrees, 71 of them safe to remove by hand, and the
-# sweep reached few: 23 sat in sibling folders made with `git worktree add`, 8 under a session's
-# scratchpad, 9 inside .claude/worktrees under a name the session chose, and 9 were detached. Work
-# that shipped inside a combined batch branch, its own PR closed or never opened, passed no rule at
-# all. Rules 2 to 5 are unchanged, so every case kept below would also have been kept.
-# Its own repository, with a remote, so the counts the cases above assert are not disturbed.
 NAPPS="$TMP/apps"; NREPO="$NAPPS/proj"; mkdir -p "$NREPO"; G -C "$NREPO" init -q -b main
 printf 'x\n' >"$NREPO/f.txt"; G -C "$NREPO" add f.txt; G -C "$NREPO" commit -qm base
 G init -q --bare "$TMP/remote.git"
