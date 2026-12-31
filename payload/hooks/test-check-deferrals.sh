@@ -797,6 +797,13 @@ BENT_BAD=$'export const a = 1;\n// good enough for now, the lock comes with the 
 bgf_rows "$WORK/bent" src/a.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" "good enough for now" bent_caught check
 bgf_reading_rows "$WORK/bent-reading" src/a.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" bent_run check 2 diff "PUSH BLOCKED" "could not read" "SKIP_DEFERRAL_CHECK=1"
 
+ACCENTED_DOC="$(printf 'docs/caf\303\251.md')"
+W="$(mk_repo p-accented)"
+commit_file "$W" "$ACCENTED_DOC" $'# Plan\n\nThe widget is future work.\n'
+run_push "$W" "git push"
+want_rc 2 "#3925 push hook: a committed doc named with a letter outside ASCII is judged as the markdown it is"
+want_says "$ACCENTED_DOC:3: future work:" "#3925 push hook: and the finding names the file as it is written"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

@@ -1231,6 +1231,11 @@ BENT_BAD='try {
 bgf_rows "$WORK/bent" src/send.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" "return []" bent_caught bent_tally
 bgf_reading_rows "$WORK/bent-reading" src/send.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" bent_run bent_tally 0 diff "LESSONS ADVISORY DID NOT RUN" "could not read"
 
+ACCENTED_WF="$(printf '.github/workflows/caf\303\251.yml')"
+R=$(make_repo wf-accented "$WF_JOB_NONE" "$ACCENTED_WF")
+out=$(run_hook "git push" "$R")
+assert_contains "#3925 a workflow file named with a letter outside ASCII is still read as a workflow" 'L313' "$out"
+
 echo "passed: $PASS, failed: $FAIL"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

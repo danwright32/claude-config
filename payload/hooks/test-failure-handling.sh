@@ -385,29 +385,35 @@ def shell_case(size):
 class Wrong(Exception):
     pass
 
+class Stalled(Exception):
+    pass
+
 def processor_seconds():
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     return used.ru_utime + used.ru_stime
 
 def run(text, limit):
+    clock = float(os.environ.get("FH_CLOCK_BACKSTOP") or 10 + 5 * limit)
     before = processor_seconds()
     p = subprocess.Popen(["bash", "-c", '. "$1" && fh_files', "fh", lib], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
-        out, _ = p.communicate(text.encode(), timeout=10 + 5 * limit)
+        out, _ = p.communicate(text.encode(), timeout=clock)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except OSError:
             pass
         p.communicate()
-        return None, None
+        used = processor_seconds() - before
+        if used > limit:
+            return None, None
+        raise Stalled("a scan was stopped after %.1f s by the clock having used %.2f s of the %.2f s of processor time it may take"
+                      % (clock, used, limit))
     took = processor_seconds() - before
     return (took if took <= limit else None), out.decode(errors="replace").split()
 
 def scan(case, size, limit):
-    """Seconds one scan of a size character line took, or None when it ran past limit and was
-    killed. Raises Wrong when the scan did not list the file, so it stopped reading early."""
     path, lines = case(size)
     took, got = run(diff(path, lines), limit)
     if took is not None and got != [path]:
@@ -415,8 +421,12 @@ def scan(case, size, limit):
     return took
 
 def sample(case, size):
-    """One growth reading, a one line diff, the small line and the large line scanned back to back
-    so all three meet the same load: ("starved", ...), ("small", ...), ("over", ...) or ("ratio", r)."""
+    try:
+        return timed(case, size)
+    except Stalled as e:
+        return "stalled", str(e)
+
+def timed(case, size):
     startup = scan(case, 100, 30)
     if startup is None or startup > STARVED:
         return "starved", "a one line diff took over %.1f s to scan" % STARVED
@@ -435,7 +445,7 @@ BASE = {"string": 100_000, "code": 50_000, "shell": 50_000}
 for case in (string_case, code_case, shell_case):
     name = case.__name__.replace("_case", "")
     size = BASE[name]
-    seen = {"starved": [], "small": [], "over": [], "ratio": []}
+    seen = {"starved": [], "stalled": [], "small": [], "over": [], "ratio": []}
     try:
         while True:
             got = sample(case, size)
@@ -461,6 +471,8 @@ for case in (string_case, code_case, shell_case):
         print("FAIL a %s line of %d characters %s: the scan is super linear in a long line" % (name, GROWTH * size, seen["over"][-1]))
     elif verdict == "small":
         print("FAIL a %s line of %d characters %s: the scan is super linear in a long line" % (name, size, seen["small"][-1]))
+    elif verdict == "stalled":
+        print("STALLED the %s line could not be timed, %s, so this machine is too loaded to time a long line" % (name, seen["stalled"][-1]))
     else:
         print("STARVED the %s line could not be timed, %s, so this machine is too loaded to time a long line" % (name, (seen["starved"] or ["the readings disagreed"])[-1]))
 PY
@@ -471,11 +483,21 @@ while IFS= read -r verdict; do
     '') ;;
     OK*) pass=$((pass+1)) ;;
     STARVED*) echo "SUITE-PART-UNMEASURED ${verdict#STARVED }" ;;
+    STALLED*) echo "SUITE-PART-UNMEASURED ${verdict#STALLED }" ;;
     *) fail=$((fail+1)); echo "FAIL: ${verdict#FAIL }" ;;
   esac
 done <<VERDICTS
 $long_lines
 VERDICTS
+
+printf '%s\n' 'fh_files() { local text; text="$(cat)"; [ "${#text}" -lt 5000 ] || sleep 60; LC_ALL=C sed -n "s|^+++ b/||p" <<< "$text"; }' > "$WORK/stalled-lib.sh"
+stalled="$(FH_LIB="$WORK/stalled-lib.sh" FH_CLOCK_BACKSTOP=1 python3 "$WORK/long-line.py")"
+case "$stalled" in
+  *"super linear"*|*FAIL*) fail=$((fail+1)); echo "FAIL: a scan the clock stopped, having used next to none of its processor time, is reported as a slow scan and not as a machine too loaded to time: ${stalled:0:400}" ;;
+  *) pass=$((pass+1)) ;;
+esac
+if [ "$(LC_ALL=C grep -c '^STALLED ' <<< "$stalled")" = 3 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: each of the three long lines should be said as stopped by the clock in words of its own, got: ${stalled:0:400}"; fi
 
 # Every gate that asks the question reads the lib (L261): the advisory, the push gate, the review.
 for caller in lessons-advisory.sh require-tests-before-push.sh lib/ai-review-run.py; do

@@ -369,6 +369,13 @@ printf 'x\n' > "$O/$quoted_end"; git -C "$O" add -- "$quoted_end"; git -C "$O" c
 LINES="$(pg_open "$O" && pg_name_lines "$PG_DIR" "$HEADC" "$(git -C "$O" rev-parse HEAD)" && pg_close "$PG_DIR")"
 WANT_LINES="$(printf '%s\n' '"\"ends\".py\""' 'back\slash.py' "caf$E_ACUTE.py" '"new\nline.py"' 'plain name.py' '"ta\tb.py"' 'we"ird.py')"
 same "#3955 one name a line: only a name a line cannot carry stays in quotes" "$WANT_LINES" "$LINES"
+( pg_open "$O" && pg_diff "$PG_DIR" "$HEADC" "$ODDC" -- "caf$E_ACUTE.py" && pg_close "$PG_DIR" ) > "$TMPROOT/odd-patch"
+same "a patch of a file named with a letter outside ASCII is read and the reading closed" 0 "$?"
+same "#3925 a patch names a file with a letter outside ASCII as it is, never in quotes" "+++ b/caf$E_ACUTE.py" "$(LC_ALL=C grep '^+++ ' "$TMPROOT/odd-patch")"
+case "$(git -C "$O" diff "$HEADC" "$ODDC" -- "caf$E_ACUTE.py")" in
+  *'+++ "b/caf\303\251.py"'*) ok ;;
+  *) bad "fixture for #3925: plain git was meant to quote that name in its patch" ;;
+esac
 NOT_UTF8="$(printf 'plain.py\0bad\377.py\0esc\033.py\0' | pg_lines_from_names)"
 same "a name that is not UTF-8, or holds a control byte, stays in quotes on its line" "plain.py$NL\"bad\\377.py\"$NL\"esc\\033.py\"" "$NOT_UTF8"
 zeros="$(printf '%s' "$HEADC" | tr '0-9a-f' '0')"

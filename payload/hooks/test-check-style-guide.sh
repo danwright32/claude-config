@@ -985,6 +985,20 @@ bgf_rows "$WORKDIR/bent" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BAD
 bgf_reading_rows "$WORKDIR/bent-reading" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BAD
 " bent_run bent_tally 2 diff "PUSH BLOCKED" "could not read" "SKIP_STYLE_CHECK=1"
 
+NUL_WORK="$(bgf_repo "$WORKDIR/nul" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
+{ printf 'a\0b\n'; printf '%s\n' "$BAD"; } > "$NUL_WORK/app/data.ts"
+git -C "$NUL_WORK" add app/data.ts >/dev/null 2>&1
+git -C "$NUL_WORK" -c user.name=t -c user.email=t@t.t commit -qm "a file with a null byte" >/dev/null 2>&1
+bent_run "$NUL_WORK"
+case "$BGF_RC>$BGF_SAID" in
+  '2>'*"app/data.ts"*) bent_tally "#3925 a line added in a file that holds a null byte is judged" ok ;;
+  *) bent_tally "#3925 a line added in a file that holds a null byte is judged" "the gate answered $BGF_RC and said: ${BGF_SAID:0:300}" ;;
+esac
+case "$BGF_SAID" in
+  *"ignored null byte"*) bent_tally "#3925 and the refusal carries no warning from the shell about the null byte" "it said: ${BGF_SAID:0:300}" ;;
+  *) bent_tally "#3925 and the refusal carries no warning from the shell about the null byte" ok ;;
+esac
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

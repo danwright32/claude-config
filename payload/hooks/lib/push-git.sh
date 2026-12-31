@@ -121,7 +121,7 @@ pg_diff() {
   pg__held "$dir" || return "$PG_UNREAD"
   pg__ids "$dir" "$from" "$to" || return "$PG_UNREAD"
   shift 3
-  pg_ask "$dir" diff --text "$from" "$to" "$@"
+  pg_ask "$dir" -c core.quotePath=false diff --text "$from" "$to" "$@"
 }
 
 pg_names() {
