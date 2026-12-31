@@ -251,13 +251,6 @@ const handOver = async ($: EngineInterface, carry: Carry): Promise<void> => {
   }
 }
 
-/**
- * The card as this session should be asked about it: a carried card, not yet checked here, loses
- * each step another open session's card has come to hold since (two sessions started at once both
- * carry a closed session's steps, and the first to pin them keeps them), and goes once none is left,
- * so this session is never asked to pin a step it cannot keep. A card this session pinned while Dan
- * was away is its own, and is left as it is. Unread, the record changes nothing.
- */
 const carriedHere = async ($: EngineInterface): Promise<StepsCard | null> => {
   const card = (await $.state.get(cardRef)).value ?? null
   if (!card?.isCarried || card.isPinnedAway) return card
@@ -265,12 +258,13 @@ const carriedHere = async ($: EngineInterface): Promise<StepsCard | null> => {
   if ('unread' in owners) return card
   const isTheirs = (s: StepsStep) => holdsOpen(s) && holderOf(owners.holders, ownedOf(s)) !== undefined
   if (!card.steps.some(isTheirs)) return card
-  return change($, now => {
+  const kept = await change($, now => {
     if (!now?.isCarried || now.isPinnedAway) return { card: now, out: now }
-    const steps = now.steps.filter(s => !isTheirs(s))
-    const next = steps.some(s => !s.finished) ? { ...now, steps } : null
+    const next = settled({ ...now, steps: now.steps.filter(s => !isTheirs(s)) })
     return { card: next, out: next }
   })
+  if (kept && !kept.isCarried) await refresh($)
+  return kept
 }
 
 // This session's id, which a step records as the session that pinned it (#3770: the close this
@@ -1240,8 +1234,9 @@ export const register: Register = on => {
 
   on('prompt.context', async ($, e, next) => {
     const card = await carriedHere($)
-    if (!card?.isCarried) return next(e)
-    return next({ ...e, blocks: [...e.blocks, { name: 'manualSteps', text: carriedNote(card) }] })
+    const text = card?.isCarried ? carriedNote(card) : null
+    if (text === null) return next(e)
+    return next({ ...e, blocks: [...e.blocks, { name: 'manualSteps', text }] })
   })
 
   // The turn "step N done" started, noted so its end can be judged. A turn already running when

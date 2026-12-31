@@ -197,6 +197,19 @@ describe('carriedNote', () => {
     expect(note).toMatch(/clear/)
     expect(note).not.toMatch(/or tell Dan they are all done/)
   })
+
+  const question = { title: 'Shall I rotate the keys now?', location: 'This session, at the prompt: type your answer', isQuestion: true } as const
+
+  test('names the steps alone, each by its number on the card, and never a pinned question (#6073)', () => {
+    const { steps } = made({ heading: 'Cloudflare WAF', steps: [step(), step({ title: 'Purge the cache' })] })
+    const note = carriedNote({ heading: 'Cloudflare WAF', steps: [{ ...steps[0]!, finished: 'checked' }, question, steps[1]!] })
+    expect(note?.split('\n').filter(l => l.startsWith('- '))).toEqual(['- step 3: Purge the cache (https://dash.cloudflare.com/waf)'])
+    expect(note).not.toContain('rotate the keys')
+  })
+
+  test('says nothing when only a question is left (#6073)', () => {
+    expect(carriedNote({ heading: 'Cloudflare WAF', steps: [question] })).toBeNull()
+  })
 })
 
 describe('cardLines', () => {

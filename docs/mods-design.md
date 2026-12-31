@@ -3273,8 +3273,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
 - The pane title is "Manual steps" (open: its words).
 - **A step another mod hands the card** (#1107). `$.manualSteps.add({ heading, step })` adds one
   step, read as the steps tool reads a step (a step with no link or location is refused, naming
-  it), at the end of the card pinned now under its heading, or as a card of its own; a step already
-  on the card unfinished, by its title, is not added twice. It is shown as a new card is and never
+  it), after the steps of the card pinned now and before any question pinned on it, or as a card of
+  its own. The card keeps its heading while it has a step still to do, and takes the added step's
+  when it has none; a step already on the card unfinished, by its title, is not added twice. It is shown as a new card is and never
   held while Dan is away, since the caller decides when to add; on a card carried from an earlier
   session, or one already held because he is away, it is kept and stays held with the rest, and
   the caller is answered not shown with a value saying which hold it is (`held`, #3817):
@@ -3289,7 +3290,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   alters what is kept (`keptOf` and `keepsSame` in `hooks/card.ts`), and a step for this session
   alone, added or taken back, writes nothing. A pin through the steps tool is always written,
   since it is what the session has just found left to do. A later pin through the steps tool,
-  which replaces the card, keeps such a step at its end while it is unfinished, unless the new card
+  which replaces the card, keeps such a step after its own while it is unfinished, unless the new card
   names it, since it is not Claude's to drop. `$.manualSteps.finish({ title })` finishes that
   step as checked, whichever step is open, and `$.manualSteps.withdraw({ title })` (#3770) takes it
   off as withdrawn, never as done. All three are answered by this mod's own hooks on the noun's
@@ -3885,7 +3886,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   did. Now a question with at most 250 characters after it is held when it is put to him: it
   opens with those words, says "you", asks leave ("should I", "for me to"), opens bare
   ("Proceed?") or is followed by a lean ("I recommend", "Happy to", "Either way"). One the reply
-  answers itself ("Why did it fail? Because ...") still passes. Measured the same evening over
+  answers itself ("Why did it fail? Because ...") still passes. The marks that close the question
+  (bold, italics, a quotation mark, a bracket) are left out before the text after it is read, so
+  "**Do you need to do anything?** No, nothing." passes too (2026-12-31). Measured the same evening over
   267 records, 6,756 turns and 8,826 turn ends: 149 turns held, about 21 a day, 139 ending on the
   question and 10 on a question with a sentence after it, against 147 for the check as it stood
   on the same records. All 10 of the second kind, read one by one, were questions Dan had to
@@ -3922,8 +3925,13 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   holds the one fixed line the hold gives word for word ("Not a question for Dan."). A held turn
   that ended on another question had that one pinned in place of the held one, which lost the
   held one with nothing said. Since the lessons review of 2026-12-31 both are pinned, the held
-  one first, unless the held one is let go; the same question asked again, matched either way
-  round (`isSameAsk`), is one row.
+  one first, unless the held one is let go. The same question asked again is one row, told by
+  `isSameQuestion`: the same words in the same order, with a leading "Should I", "Do you want me
+  to" and the like left out. As first built the two were one row wherever either held enough of
+  the other's telling words. That took "Shall I rotate the keys now?" for the held "Shall I delete
+  the old backups and rotate the keys?", and the held one was gone with nothing said, so the rule
+  was reversed the same day. A question asked again in other words is now two rows, which his next
+  message takes off together.
   After a hold, only what names that question lets it go (second review, 2026-12-30). As built
   for the first review, three things let a held question go with nothing said. Any picker Dan
   answered after the hold did, whatever it asked. A "Decided for you" list did when the text
@@ -4001,7 +4009,10 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   (`settled`). `steps_done` on it is refused, and a Done press and another mod's finish or
   withdraw by its title pass over it. The checks that ask whether a step is on the card
   (`stepsOnly`, `openStep`, `onCard`) do not count it, so a question covers no step left in
-  prose, no command handed over to type and no published page of steps.
+  prose, no command handed over to type and no published page of steps. The note that asks a
+  session to check carried steps and pin them again (`carriedNote`) names the steps alone, since a
+  question pinned again as a step loses its own row. A carried card whose steps another session has
+  since pinned, left with only a question, is shown at once as "A question for you".
   His message takes off only a question that was drawn (`isDrawn`, set where the band or a placed
   pane is drawn). A card carried in unchecked, or held while he was away, is not on his screen,
   and as first built his next message took a question off it that he had never seen. And a
@@ -4011,10 +4022,8 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   It answers only the question the turn was held for. As first built his message stopped every pin
   of that turn, so another question the turn then ended on was in the log and nowhere else. Now
   only the question he was held for is left out, and any other is pinned. The two are told apart
-  by `isSameQuestion`: the same words in the same order, with a leading "Should I", "Do you want
-  me to" and the like left out. `isSameAsk` is too loose here. It takes "Should I merge the pull
-  request now and delete the branch?" for the answered "Should I merge the pull request now?", and
-  two long questions that share half their words for one. The question asked again in other words
+  by the same `isSameQuestion`, so "Should I merge the pull request now and delete the branch?" is
+  not the answered "Should I merge the pull request now?". The question asked again in other words
   is pinned once more, which his next message takes off. A lost question has no such way back.
   As first built any picker the main conversation got back took every pinned question off, then
   one that held half of the pinned question's longer words. Half was too loose: an answered

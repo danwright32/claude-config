@@ -161,7 +161,6 @@ export const fold = (into: StepsCard, from: StepsCard): StepsCard => {
  */
 export const DROPPED_AFTER_MS = 2 * 60_000
 
-/** The index of the step to do next: the first not yet finished. */
 export const nextStep = (card: StepsCard): number | undefined => {
   const i = card.steps.findIndex(s => !s.finished)
   return i < 0 ? undefined : i
@@ -516,14 +515,12 @@ export const paneColumns = (card: StepsCard, drawn: DrawnAt = { now: Date.now() 
   return Math.min(MAX_PANE_COLUMNS, RULE + Math.max(...cardLines(card, drawn).map(width)))
 }
 
-/** What the next session's Claude reads about steps carried over from an earlier one in this project. */
-export const carriedNote = (card: StepsCard): string => {
-  const left = card.steps.map((s, i) => ({ s, n: i + 1 })).filter(x => !x.s.finished)
+export const carriedNote = (card: StepsCard): string | null => {
+  const left = card.steps.map((s, i) => ({ s, n: i + 1 })).filter(x => !x.s.finished && !isQuestionRow(x.s))
+  if (left.length === 0) return null
   return [
     `Manual steps carried over from an earlier session in this project, not yet shown to Dan: "${card.heading}".`,
     ...left.map(({ s, n }) => `- step ${n}: ${s.title} (${s.url ?? s.location})`),
-    // The tool is the only way out: a card whose every step is already-done is not pinned and the
-    // kept steps are cleared, where saying so in a reply would leave them to come back (#708).
     'Before they are shown, check each against the current state, then pin them again with the manual-steps steps tool, checked set for each: already-done for one you find done. Do that even when every one is done, since that is what clears the kept steps; otherwise they come back at every session start here.',
   ].join('\n')
 }

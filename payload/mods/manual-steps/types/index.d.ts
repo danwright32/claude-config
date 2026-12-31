@@ -108,8 +108,8 @@ export type StepsCard = {
 export type ManualStepsHeld = 'unchecked' | 'away'
 
 /**
- * That Claude's verdict (steps_done) finished the last open step of a card, so the card went
- * (#3864). Another mod reads it from this mod's state to act on a card worked through: the goal box
+ * That Claude's verdict (steps_done) finished the last open step of a card, so the card went, or
+ * stays with only the questions pinned on it (#3864, #6073). Another mod reads it from this mod's state to act on a card worked through: the goal box
  * asks the session about its box. A step another mod finishes or takes off through the noun writes
  * none.
  */
@@ -145,8 +145,9 @@ export type ManualStepsAdded = {
  */
 export type ManualSteps = {
   /**
-   * Adds one step to this project's card: at the end of the card pinned now, under its heading, or a
-   * card of its own under `heading` when none is. A step already on the card unfinished, by its title,
+   * Adds one step to this project's card: after the steps of the card pinned now and before any
+   * question pinned on it, or a card of its own under `heading` when none is. The card keeps its
+   * heading while it has a step still to do, and takes `heading` when it has none. A step already on the card unfinished, by its title,
    * is not added again. Shown as a new card is, never held while Dan is away: the caller decides when
    * to add. `isShown` false says why in `reason`: nobody at the prompt, the card already held, or
    * the card could not be drawn. A step added to a held card stays held with it, and `held` then

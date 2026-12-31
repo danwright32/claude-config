@@ -9,6 +9,7 @@ const RUN_MAX = 5
 const FENCE = /^\s*(?:```|~~~)/
 const QUOTE_LINE = /^\s*>/
 const CLOSERS = /^["'\u201d)\]*_\s]*$/
+const CLOSING_MARKS = /^["'\u2019\u201d)\]*_]+/
 const SENTENCE_END = /[.!?]["'\u201d)\]*_]*\s+|\n/g
 const ENDS_ASKING = /\?["'\u201d)\]*_]*$/
 const TO_DAN =
@@ -106,8 +107,9 @@ const markedAsk = (text: string, from: number, p: string): Ask | null => {
   if (at < 0) return null
   const after = p.slice(at + 1)
   const isLast = counted(CLOSERS).test(after)
+  const more = after.replace(counted(CLOSING_MARKS), '').trim()
   let start = sentenceStart(p, at)
-  if (!isLast && !(after.trim().length <= TAIL_MAX && isPutToDan(p.slice(start, at + 1), after.trim()))) return null
+  if (!isLast && !(more.length <= TAIL_MAX && isPutToDan(p.slice(start, at + 1), more))) return null
   for (let i = 1; i < RUN_MAX && start > 0; i++) {
     const earlier = p.slice(0, start).trimEnd()
     const mark = earlier.lastIndexOf('?')
@@ -420,8 +422,6 @@ const heldGone = (heldFor: string, asking: Asking, last: string | null): LetGo |
   return said.some(text => decides(text, heldFor)) ? { question: heldFor, by: 'list' } : null
 }
 
-const isSameAsk = (one: string, other: string): boolean => isAskedIn(one, other) || isAskedIn(other, one)
-
 const ASKS_FOR_LEAVE_TO = /^(?:(?:and|or|so|also|then),? )?(?:(?:should|shall|may|can|could) i|(?:do you )?want me to|would you like me to) /
 
 const askedFor = (question: string): string => withoutClosing(quotable(question)).replace(counted(ASKS_FOR_LEAVE_TO), '')
@@ -432,7 +432,7 @@ export const questionEnd = (last: string | null, asking: Asking, isLastRead: boo
   const ask = last === null ? null : askAtEnd(last)
   const since = isLastRead ? asking.answeredSince : []
   if (!asking.isAsked) return ask === null || since.length > 0 ? { does: 'nothing' } : { does: 'hold', question: ask.question }
-  const heldFor = ask !== null && asking.heldFor !== null && isSameAsk(asking.heldFor, ask.question) ? null : asking.heldFor
+  const heldFor = ask !== null && asking.heldFor !== null && isSameQuestion(asking.heldFor, ask.question) ? null : asking.heldFor
   const gone = heldFor === null ? null : heldGone(heldFor, asking, last)
   const held = gone === null ? heldFor : null
   if (ask === null) return held !== null ? { does: 'pin', question: held } : gone !== null ? { does: 'nothing', letGo: gone } : { does: 'nothing' }

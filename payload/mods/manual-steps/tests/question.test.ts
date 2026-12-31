@@ -580,10 +580,30 @@ describe('the review of the whole branch (#6073)', () => {
     expect(questionEnd('All three are written.\n\nShall I also tidy the README?', heldAsking(), true)).toEqual({ does: 'pin', question: 'Shall I also tidy the README?', held: HELD_Q })
   })
 
-  test('a held turn that ends on the same question, in the same words or in words that match either way round, pins it once', () => {
+  test('a held turn that ends on the same question, the same words in order however it is opened, pins it once', () => {
     expect(questionEnd(`Still open.\n\n${HELD_Q}`, heldAsking(), true)).toEqual({ does: 'pin', question: HELD_Q })
-    expect(questionEnd('Still open.\n\nShall I save the three rules now, or wait for the review?', heldAsking(), true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now, or wait for the review?' })
+    expect(questionEnd('Still open.\n\nDo you want me to save the **three rules** now?', heldAsking(), true)).toEqual({ does: 'pin', question: 'Do you want me to save the three rules now?' })
     expect(questionEnd('Still open.\n\nMerge?', heldAsking({ heldFor: 'Merge?' }), true)).toEqual({ does: 'pin', question: 'Merge?' })
+  })
+
+  test('a held turn that ends on a question sharing words with the held one, or on the held one reworded, pins both, the held one first', () => {
+    for (const [held, question] of [
+      ['Shall I delete the old backups and rotate the keys?', 'Shall I rotate the keys now?'],
+      ['Shall I rotate the keys now?', 'Shall I delete the old backups and rotate the keys?'],
+      [HELD_Q, 'Shall I save the three rules now, or wait for the review?'],
+    ] as const)
+      expect(questionEnd(`Still open.\n\n${question}`, heldAsking({ heldFor: held }), true)).toEqual({ does: 'pin', question, held })
+  })
+
+  test('marks that close a question are left out before the text after it is read as an answer', () => {
+    for (const asked of ['**Do you need to do anything?**', '__Do you need to do anything?__', '*Do you need to do anything?*', '_Do you need to do anything?_', '\'Do you need to do anything?\'', '\u2018Do you need to do anything?\u2019', '(Do you need to do anything?)'])
+      for (const answer of ['No, nothing.', 'Not yet.', 'Because the key ran out.']) expect({ asked, answer, found: askAtEnd(`Both are in.\n\n${asked} ${answer}`) }).toEqual({ asked, answer, found: null })
+  })
+
+  test('a marked question followed by a recommendation, or by more that is no answer, is still one to hold', () => {
+    for (const asked of ['**Which of the reports goes first?**', '__What is the better order?__', '_What is the better order?_', '\'What is the better order?\''])
+      expect({ asked, kind: askAtEnd(`Both are in.\n\n${asked} I recommend the short one.`)?.kind }).toEqual({ asked, kind: 'then-more' })
+    expect(askAtEnd('Both are in.\n\n**Do you want me to push?** No rush.')).toEqual({ question: 'Do you want me to push?', kind: 'then-more' })
   })
 
   test('a picker answered about the new question leaves the held one pinned, and one about the held one leaves the new one pinned', () => {

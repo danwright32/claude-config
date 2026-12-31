@@ -3714,6 +3714,49 @@ test('a question pinned on a card carried in and not yet checked waits unseen th
   expect(await onBand($, 'Purge the cache')).toBe(true)
 })
 
+test('a held question and a different one sharing its words, that the turn then ends on, are two rows, the held one first, and his next message takes both off (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, {}, {}, { KIT_DANS: '1' })
+  await start($)
+  const held = 'Shall I delete the old backups and rotate the keys?'
+  const ended = 'Shall I rotate the keys now?'
+  w.turn = [prompt(), wrote(`Both are ready.\n\n${held}`)].join('\n')
+  expect((await turnStop($, `Both are ready.\n\n${held}`)).block).toMatch(QUESTION_HOLD)
+  w.turn = [prompt(), wrote(`Both are ready.\n\n${held}`), questionHeld(), wrote(`Still ready.\n\n${ended}`)].join('\n')
+  expect((await turnStop($, `Still ready.\n\n${ended}`, true)).block).toBeUndefined()
+  expect((await bandText($)).filter(l => /^\d+\. /.test(l))).toEqual([`1. ${held}`, `2. ${ended}`])
+  await typed($, 'composer')
+  expect(await band($)).toBeUndefined()
+})
+
+test('a carried card holding a step and a pinned question asks for the step alone, and the question stays a question once the step is pinned again (#6073)', withKit, async ($, on) => {
+  const carried: StepsCard = { heading: 'Cloudflare WAF', steps: [{ title: 'Purge the cache', url: 'https://b.example' }] }
+  const { w } = world(on, { turn: afterRefusal() }, { [`card:${ROOT}`]: carried }, { KIT_DANS: '1' })
+  await start($)
+  await pinnedQuestion($, w)
+  const note = (await context($)).find(b => b.name === 'manualSteps')?.text ?? ''
+  expect(note.split('\n').filter(l => l.startsWith('- '))).toEqual(['- step 1: Purge the cache (https://b.example)'])
+  expect(note).not.toContain(REFUSED_PICKER_QUESTION)
+  expect(await hand($, [step({ title: 'Purge the cache', url: 'https://b.example' })])).toMatch(/^Pinned/)
+  expect(await call($, VERDICT, { step: 2, checked: 'per-you' })).toMatch(/is a question to Dan, not a step/)
+  await typed($, 'composer')
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(false)
+  expect(await onBand($, 'Purge the cache')).toBe(true)
+})
+
+test('a carried card left with only a pinned question, its steps now another session\'s, shows the question and asks for nothing (#6073)', withOwners, async ($, on) => {
+  const env: Record<string, string> = {}
+  const w = world(on, { turn: afterRefusal() }, heldBy('s9', [EDIT]), env)
+  await start($)
+  await pinnedQuestion($, w.w)
+  expect(await band($)).toBeUndefined()
+  Object.assign(w.mem, heldBy('s2', [EDIT]))
+  env.OPEN = 's2'
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+  const lines = await bandText($)
+  expect(lines[0]).toContain('A question for you')
+  expect(lines.filter(l => /^\d+\. /.test(l))).toEqual([`1. ${REFUSED_PICKER_QUESTION}`])
+})
+
 const awayAwake: { name: string; register: Register } = {
   name: 'scope-modes',
   register: on => {

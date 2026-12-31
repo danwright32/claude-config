@@ -22421,8 +22421,9 @@ that paragraph is held. So is a question with at most 250 characters after it wh
 him: it opens with words put to him ("Do you want me to", "Shall I", "Can I"), says "you", asks
 leave ("should I", "for me to"), opens bare ("Proceed?", "Which of the two?"), or is followed by
 a lean ("I recommend A."). A question the reply answers itself ("Why did it fail? Because the
-token expired.") is passed. So are a question inside a code block, a quoted line or quotation
-marks, one an earlier paragraph asks, an offer ("say so if you want X"), a decision asked for
+token expired.") is passed, in bold, italics or quotation marks as well. So are a question
+inside a code block, a quoted line or quotation marks, one an earlier paragraph asks, an offer
+("say so if you want X"), a decision asked for
 with no question mark ("Tell me which of the two you want", left out because 11 of 43 such holds
 were right when measured on 2026-12-30) and a question whose picker Dan answered or closed
 himself after it
@@ -22491,9 +22492,11 @@ under either rule, so on these records the stricter rule took wrong answers away
 way of letting a short question go was not seen once.
 A held turn that ends on another question has both
 pinned, the held one first, each unless something named here lets it go; the same question
-asked again is one row. Where the record shows the hold and not the reply before it (a reply
-further back than the reader's window), the question kept in the session's state is the one
-pinned; where the hold itself is further back than the reader goes, that question is pinned
+asked again, by the exact words above, is one row, and one asked again in other words is two,
+which his next message takes off together. Where the record shows the hold and not the reply
+before it (a reply further back than the reader's window), the question kept in the session's
+state is the one pinned; where the hold itself is further back than the reader goes, that
+question is pinned
 whatever the pickers after it asked. So a reply that only says it will wait, a reflection that
 names no question, a picker that shares too few of the question's words, and a picker that was
 refused, failed its input check, closed while he was away or came back empty all end with the
