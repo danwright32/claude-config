@@ -9,7 +9,12 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PAYLOAD="$(cd "$DIR/../.." && pwd)"
+REPO="$(bash "$DIR/../../hooks/lib/checkout-root.sh" "$DIR/../.." 2>/dev/null || true)"
+if [ -z "$REPO" ]; then
+  printf 'SUITE-NOT-RUN %s\n' "needs the repository to read every page that names a level, and $DIR/../.. is not the payload of a claude-config checkout"
+  exit 2
+fi
+PAYLOAD="$REPO/payload"
 LEVELS="$DIR/priority-levels.tsv"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -77,6 +82,10 @@ hasnt "and the gate did run" "DID NOT RUN" "$broken"
 awk 'NR <= 3' <<<"$rows" >"$TMP/copy/skills/milestone/priority-levels.tsv"
 has "a levels file cut short is said by the gate, never shown as the scale" "priority-levels.tsv could not be read" "$(refusal "$TMP/copy")"
 has "and by the milestone script" "priority-levels.tsv is missing or does not hold the five levels" "$(plan_refusal)"
+printf 'priority-p0\tb60205\tbad byte \377\tshort\tformer\n' >"$TMP/copy/skills/milestone/priority-levels.tsv"
+unreadable="$(refusal "$TMP/copy")"
+has "a levels file that is not UTF-8 still leaves the issue refused" '"deny"' "$unreadable"
+has "and is said by name" "could not be read: UnicodeDecodeError" "$unreadable"
 
 echo
 echo "passed: $pass, failed: $fail"

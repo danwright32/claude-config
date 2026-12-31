@@ -644,7 +644,7 @@ MILESTONE_FIX = (
 def priority_scale():
     path = os.path.join(_HERE, "..", "skills", "milestone", "priority-levels.tsv")
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="strict") as f:
             rows = [line.rstrip("\n").split("\t") for line in f if line.strip()]
         if [row[0] for row in rows] != ["priority-p%d" % n for n in range(5)] or not all(
                 len(row) == 5 and all(row) for row in rows):
