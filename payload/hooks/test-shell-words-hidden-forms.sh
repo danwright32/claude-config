@@ -684,8 +684,44 @@ A_CD_BOTH_SHELLS_MOVE_FOR = [
     ("( >o cd sub; gh pr merge 7 )", SUB, SUB),
     ("bash -c '>|o cd sub; gh pr merge 7'", SUB, SUB),
     ("bash -c '2>/dev/null cd sub; gh pr merge 7'", SUB, SUB),
+    (">'o' cd sub; gh pr merge 7", SUB, SUB),
+    ('>"o" cd sub; gh pr merge 7', SUB, SUB),
+    ("> 'o' cd sub; gh pr merge 7", SUB, SUB),
+    (">\\o cd sub; gh pr merge 7", SUB, SUB),
+    (">o 'cd' sub; gh pr merge 7", SUB, SUB),
+    ("'builtin' >o cd sub; gh pr merge 7", SUB, SUB),
+    ("A='1' cd sub; gh pr merge 7", SUB, SUB),
+    ("A=1 'cd' sub; gh pr merge 7", SUB, SUB),
+    ("'builtin' cd sub; gh pr merge 7", SUB, SUB),
 ]
 A_CD_THE_READING_DOES_NOT_FOLLOW = [
+    ("'A=1' cd sub; gh pr merge 7", HERE, HERE),
+    ('"A=1" cd sub; gh pr merge 7', HERE, HERE),
+    ("A'=1' cd sub; gh pr merge 7", HERE, HERE),
+    ("A\\=1 cd sub; gh pr merge 7", HERE, HERE),
+    ("B=2 'A=1' cd sub; gh pr merge 7", HERE, HERE),
+    ("'A=1' builtin cd sub; gh pr merge 7", HERE, HERE),
+    ("'time' cd sub; gh pr merge 7", HERE, HERE),
+    ("\\time cd sub; gh pr merge 7", HERE, HERE),
+    ('"time" A=1 cd sub; gh pr merge 7', HERE, HERE),
+    ("'!' cd sub; gh pr merge 7", HERE, HERE),
+    ("'>o' cd sub; gh pr merge 7", HERE, HERE),
+    ('">o" cd sub; gh pr merge 7', HERE, HERE),
+    ("\\>o cd sub; gh pr merge 7", HERE, HERE),
+    ("$'>o' cd sub; gh pr merge 7", HERE, HERE),
+    ("'>'o cd sub; gh pr merge 7", HERE, HERE),
+    ("2'>'o cd sub; gh pr merge 7", HERE, HERE),
+    ("'>' o cd sub; gh pr merge 7", HERE, HERE),
+    ("'2>/dev/null' cd sub; gh pr merge 7", HERE, HERE),
+    ("2\\>/dev/null cd sub; gh pr merge 7", HERE, HERE),
+    ("'<<<x' cd sub; gh pr merge 7", HERE, HERE),
+    (">o 'A=1' cd sub; gh pr merge 7", HERE, HERE),
+    ("'A=1' >o cd sub; gh pr merge 7", HERE, HERE),
+    ("'time' >o cd sub; gh pr merge 7", HERE, HERE),
+    (">o cd '>p' sub; gh pr merge 7", HERE, HERE),
+    (">o cd sub '>p'; gh pr merge 7", SUB, HERE),
+    ("bash -c \"'>o' cd sub; gh pr merge 7\"", HERE, HERE),
+    ("bash -c '\">o\" cd sub; gh pr merge 7'", HERE, HERE),
     ("<missing cd sub; gh pr merge 7", HERE, HERE),
     ("<missing cd sub && gh pr merge 7", NOWHERE, NOWHERE),
     (">nodir/o cd sub; gh pr merge 7", HERE, HERE),
@@ -858,6 +894,24 @@ answer("a cd that is the file a redirection writes, or that stands behind a redi
        "folder or its descriptor is missing, is not followed",
        [push_folder(line) for line in A_CD_NOT_FOLLOWED_PAST_WHAT_IS_IN_FRONT_OF_IT],
        [[""]] * len(A_CD_NOT_FOLLOWED_PAST_WHAT_IS_IN_FRONT_OF_IT))
+A_WORD_THAT_ONLY_LOOKS_LIKE_A_REDIRECTION_IN_FRONT_OF_A_CD = (
+    "'>o' cd sub; git push", '">o" cd sub; git push', "\\>o cd sub; git push", "$'>o' cd sub; git push",
+    "'>'o cd sub; git push", "2'>'o cd sub; git push", "'>' o cd sub; git push", "'2>/dev/null' cd sub; git push",
+    "2\\>/dev/null cd sub; git push", "'<<<x' cd sub; git push", ">o 'A=1' cd sub; git push", "'A=1' >o cd sub; git push",
+    "'time' >o cd sub; git push", ">o cd '>p' sub; git push", ">o cd sub '>p'; git push",
+    "bash -c \"'>o' cd sub; git push\"", "bash -c '\">o\" cd sub; git push'")
+answer("a word in front of a cd that only looks like a redirection, its operator quoted or escaped, is the name of the "
+       "command, and the cd behind it moves nothing",
+       [push_folder(line) for line in A_WORD_THAT_ONLY_LOOKS_LIKE_A_REDIRECTION_IN_FRONT_OF_A_CD],
+       [[""]] * len(A_WORD_THAT_ONLY_LOOKS_LIKE_A_REDIRECTION_IN_FRONT_OF_A_CD))
+answer("a redirection in front of a cd whose target alone is quoted or escaped is passed over",
+       [push_folder(line) for line in (">'o' cd sub && git push", '>"o" cd sub && git push', "> 'o' cd sub; git push",
+                                       ">\\o cd sub; git push", ">o 'cd' sub; git push")],
+       [["sub"]] * 5)
+answer("a quoted or escaped word behind a cd that only looks like a redirection is the folder the cd names",
+       [push_folder(line) for line in ("cd '&>o' sub && git push", "cd '>o' sub && git push", "cd \\>o sub; git push",
+                                       'cd "2>o" sub; git push')],
+       [["&>o"], [">o"], [">o"], ["2>o"]])
 answer("a cd behind a redirection that can fail is named as a change of folder the reading does not follow",
        [placed(line) for line in ("<i cd sub; gh pr merge 7", "<missing cd sub; gh pr merge 7", ">nodir/o cd sub; gh pr merge 7",
                                   ">&9 cd sub; gh pr merge 7")],
@@ -874,6 +928,54 @@ answer("a cd behind a subscripted setting moves the commands after it",
 answer("a caller that keeps a word that adds as the command's name keeps a subscripted one too",
        (names_kept.split("A[1]=x gh pr merge 7"), reads(names_kept, "A[1]=x gh pr merge 7", MERGE)),
        (([], "A[1]=x gh pr merge 7"), False))
+
+
+def texts_of_every_command(reader, line):
+    return [text for _, text, _, _, _ in reader.every_command(line)]
+
+
+def a_caller_of_every_command_reads(reader, line):
+    found = []
+    for text in texts_of_every_command(reader, line):
+        passed = []
+        found.append((reader.command_rest(text, passed)[0], [name for name, _ in passed]))
+    return found
+
+
+DROPS = "psql -c 'DROP TABLE t'"
+A_COMMAND_BEHIND_WHAT_NAMES_IT = [
+    ("A[1]=x " + DROPS, []),
+    ("A[1]+=x " + DROPS, []),
+    ("A[1]=x B=2 " + DROPS, []),
+    ("B=2 A[1]=x C=3 " + DROPS, []),
+    ("A[1]=x sudo -u me " + DROPS, ["sudo"]),
+    ("A[1]=x B[2]=y env C=3 " + DROPS, ["env"]),
+    ("if true; { true } " + DROPS, []),
+    ("if true; { true } B=2 " + DROPS, []),
+    ("if true; { true } sudo -u me " + DROPS, ["sudo"]),
+    ("if true; { true } A[1]=x " + DROPS, []),
+    ("if true; then A[1]=x " + DROPS + "; fi", []),
+    ("( A[1]=x " + DROPS + " )", []),
+]
+unseen = [line for line, runners in A_COMMAND_BEHIND_WHAT_NAMES_IT
+          if not any(rest.rstrip(" )") == DROPS and passed == runners
+                     for rest, passed in a_caller_of_every_command_reads(sw, line))]
+row(not unseen, "a caller of every_command reads the command behind a subscripted setting or a closing word from one of "
+    "the texts it is handed, with the runners in front of it, in %d lines" % len(A_COMMAND_BEHIND_WHAT_NAMES_IT),
+    "; ".join(unseen))
+answer("the text every_command hands for the command behind starts at it, after the text as it is written",
+       (texts_of_every_command(sw, "A[1]=x " + DROPS), texts_of_every_command(sw, "B=2 A[1]=x sudo -u me " + DROPS),
+        texts_of_every_command(sw, "if true; { true } B=2 " + DROPS)[2:],
+        texts_of_every_command(sw, "if true; then A[1]=x " + DROPS + "; fi")[1:3]),
+       (["A[1]=x " + DROPS, DROPS], ["B=2 A[1]=x sudo -u me " + DROPS, "B=2 sudo -u me " + DROPS],
+        ["} B=2 " + DROPS, "B=2 " + DROPS, " { true } B=2 " + DROPS],
+        [" then A[1]=x " + DROPS, "then " + DROPS]))
+answer("control: every_command hands a command behind none of these forms as it is written, and one behind a "
+       "redirection that ends on a bar as it did",
+       [texts_of_every_command(sw, line) for line in (DROPS, "B=2 " + DROPS, "echo 'A[1]=x' " + DROPS, ">|o " + DROPS)],
+       [[DROPS], ["B=2 " + DROPS], ["echo 'A[1]=x' " + DROPS], [">", "o " + DROPS, ">|o " + DROPS]])
+answer("a caller that keeps a word that adds as the command's name is handed a subscripted one as the name, once",
+       texts_of_every_command(names_kept, "A[1]=x " + DROPS), ["A[1]=x " + DROPS])
 answer("a -c string opening on a redirection is the string",
        sw.wrapped("bash -c '2>/dev/null gh pr merge 7'"), ("bash -c", "2>/dev/null gh pr merge 7", ""))
 answer("the word the reading took for the string before is still read, in a shell of its own, ahead of the string",
@@ -1253,6 +1355,28 @@ A_PUSH_THE_SESSION_FOLDER_IS_JUDGED_FOR=(
   '>nodir/o cd sub; git push origin feature'
 )
 for c in "${A_PUSH_THE_SESSION_FOLDER_IS_JUDGED_FOR[@]}"; do pushed "$c" session; done
+A_PUSH_BEHIND_A_WORD_THAT_ONLY_LOOKS_LIKE_A_REDIRECTION=(
+  "'>o' cd sub; git push origin feature"
+  '">o" cd sub; git push origin feature'
+  '\>o cd sub; git push origin feature'
+  "\$'>o' cd sub; git push origin feature"
+  "'>'o cd sub; git push origin feature"
+  "'2>/dev/null' cd sub; git push origin feature"
+  "bash -c \"'>o' cd sub; git push origin feature\""
+)
+for c in "${A_PUSH_BEHIND_A_WORD_THAT_ONLY_LOOKS_LIKE_A_REDIRECTION[@]}"; do pushed "$c" session; done
+pushed ">'o' cd sub && git push origin feature" sub
+pushed '>"o" cd sub && git push origin feature' sub
+pushed "cd '&>o' sub && git push origin feature" refused
+pushed "cd '>o' sub && git push origin feature" refused
+judged "'>o' cd sub; gh pr merge 7" session
+judged '\>o cd sub; gh pr merge 7' session
+judged ">'o' cd sub; gh pr merge 7" sub
+for c in "'A=1' cd sub; git push origin feature" 'A\=1 cd sub; git push origin feature' "'time' cd sub; git push origin feature" "'!' cd sub; git push origin feature"; do
+  pushed "$c" session
+done
+pushed "A='1' cd sub && git push origin feature" sub
+pushed "'builtin' cd sub && git push origin feature" sub
 pushed '>o cd nowhere && git push origin feature' refused
 out="$(gate push-scope-notice.sh "$FEAT" '>o cd nowhere && git push origin feature')"
 if refused "$out"; then pass; else fail "push-scope-notice.sh did not refuse [>o cd nowhere && git push origin feature], a push from a folder that is no repository: $out"; fi
@@ -1261,6 +1385,50 @@ if refused "$out"; then fail "control: push-scope-notice.sh refused a push from 
 for c in "eval '>o cd sub' && git push origin feature" "eval '>| builtin cd sub' && git push origin feature"; do
   out="$(gate check-wrapped-commands.sh "$FEAT" "$c")"
   if refused "$out"; then pass; else fail "check-wrapped-commands.sh did not refuse [$c], an eval that changes folder beside a push: $out"; fi
+done
+
+echo "hidden forms: a gate that reads every command sees the one behind a subscripted setting or a closing word (#5132)"
+
+decided() {
+  local out
+  out="$(DB_STANDING_OFF=1 gate "$1" "$FEAT" "$2")"
+  case "$out" in
+    *'"permissionDecision": "ask"'*) printf 'ask' ;;
+    *'"permissionDecision": "deny"'*) printf 'deny' ;;
+    "exit=0" | $'\nexit=0') printf 'nothing' ;;
+    *) printf 'something else: %s' "$out" ;;
+  esac
+}
+sees_behind() {
+  local hook="$1" want="$2" acts="$3" harmless="$4" got form
+  got="$(decided "$hook" "$acts")"
+  if [ "$got" = "$want" ]; then pass; else fail "control: $hook answered [$acts] typed plainly with [$got], not [$want]"; fi
+  for form in "A[1]=x $acts" "A[1]+=x B=2 $acts" "B=2 A[1]=x $acts" "if true; { true } $acts" "if true; { true } A[1]=x $acts"; do
+    got="$(decided "$hook" "$form")"
+    if [ "$got" = "$want" ]; then pass; else fail "$hook answered [$form] with [$got], not [$want] as it answers the same command typed plainly"; fi
+  done
+  for form in "$harmless" "A[1]=x $harmless" "if true; { true } $harmless"; do
+    got="$(decided "$hook" "$form")"
+    if [ "$got" = nothing ]; then pass; else fail "control: $hook answered [$form], which it has nothing to say of, with [$got]"; fi
+  done
+}
+sees_behind db-write-ask.sh ask 'supabase db query --linked "delete from runs"' 'supabase db query --linked "select id from runs"'
+opens_a_pr() {
+  python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("session_open_prs", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print("yes" if mod.creates_pr(sys.argv[2]) else "no")' "$HOOK_DIR/lib/session-open-prs.py" "$1" 2>&1
+}
+OPENS='gh pr create --title t --body b'
+for c in "$OPENS" "A[1]=x $OPENS" "A[1]+=x B=2 $OPENS" "B=2 A[1]=x $OPENS" "if true; { true } $OPENS" "if true; { true } A[1]=x $OPENS"; do
+  got="$(opens_a_pr "$c")"
+  if [ "$got" = yes ]; then pass; else fail "lib/session-open-prs.py, which reads every command, answered [$got] and not [yes] when asked whether [$c] opens a pull request"; fi
+done
+for c in 'gh pr view 7' 'A[1]=x gh pr view 7' 'if true; { true } gh pr view 7' "echo 'A[1]=x gh pr create'"; do
+  got="$(opens_a_pr "$c")"
+  if [ "$got" = no ]; then pass; else fail "control: lib/session-open-prs.py answered [$got] and not [no] when asked whether [$c] opens a pull request"; fi
 done
 
 mpr_harness_result

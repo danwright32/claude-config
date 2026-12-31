@@ -111,6 +111,7 @@ Inside a substitution quotes open afresh, so X="$(a "b c")" is one word.
 import bisect
 import functools
 import os
+import posixpath
 import re
 import shlex
 import _thread
@@ -941,9 +942,19 @@ A_NAME_IN_THE_SHELLS_FOLDER = re.compile(r"[A-Za-z0-9_.+-]+\Z")
 JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR = re.compile(r"[012-]\Z")
 
 
-def _past_a_redirection_that_always_opens(words, i):
+REDIRECTION_BEHIND_A_CD = re.compile(r"\d*[<>]|&>")
+
+
+def _words_as_written(text):
+    try:
+        return split_as_written(text)
+    except ValueError:
+        return text.split(), None
+
+
+def _past_a_redirection_that_always_opens(words, bare, i):
     opens = REDIRECTION_IN_FRONT.match(words[i])
-    if not opens:
+    if not opens or bare is None or bare[i] < opens.start(2):
         return None
     operator, target = opens.group(1), opens.group(2)
     past = i + 1
@@ -962,39 +973,40 @@ def _past_a_redirection_that_always_opens(words, i):
     return past, target
 
 
-def _rest_of_a_cd_always_opens(words, start, at_folder, files_written):
+def _rest_of_a_cd_always_opens(words, bare, start, at_folder, files_written):
     j = start
     while j < len(words):
         if j == at_folder or (j < at_folder and words[j].startswith("-")):
             j += 1
             continue
-        opened = _past_a_redirection_that_always_opens(words, j)
+        opened = _past_a_redirection_that_always_opens(words, bare, j)
         if opened is None:
             return False
         j = opened[0]
         if opened[1] is not None:
-            files_written.append(os.path.normpath(opened[1]))
+            files_written.append(posixpath.normpath(opened[1]))
     return True
 
 
-def _both_shells_run_a_cd_behind(as_typed):
-    try:
-        words = shell_split(as_typed)
-    except ValueError:
-        words = as_typed.split()
+def _both_shells_run_a_cd_behind(typed):
+    words, bare = _words_as_written(typed)
+    if bare is None:
+        return False
     met, i = [], 0
     while i < len(words) and words[i] != "cd":
-        opened = _past_a_redirection_that_always_opens(words, i)
+        opened = _past_a_redirection_that_always_opens(words, bare, i)
         if opened is not None:
             met.append(">")
             i = opened[0]
             continue
         word = "=" if ASSIGNMENT.match(words[i]) else words[i]
         if word in STAYS_IN_SHELL:
+            if bare[i] < len(word):
+                return False
             if set(met) - STAYS_IN_SHELL or (word in ("!", "time") and (word in met or "!" in met)):
                 return False
         elif word == "=":
-            if "builtin" in met:
+            if "builtin" in met or bare[i] <= words[i].index("="):
                 return False
         elif word != "builtin":
             return False
@@ -1017,29 +1029,30 @@ def cd_target(text):
             if behind[2] or not MOVES_BOTH_SHELLS_BEHIND_A_SETTING.match(behind[1]):
                 return None
             text = " ".join(behind[0] + [behind[1]])
-    as_typed = text
+    typed = text
     if ZSH_PAST:
         text = _zsh_in_shell(text)
-    try:
-        words = shell_split(text)
-    except ValueError:
-        words = text.split()
+    words, bare = _words_as_written(text)
     i, n = 0, len(words)
     files_written = []
     redirected = False
     while i < n:
-        if ASSIGNMENT.match(words[i]) or (MODIFIERS_PAST and words[i] in ZSH_IN_SHELL) or words[i] in STAYS_IN_SHELL:
+        setting = ASSIGNMENT.match(words[i])
+        if setting and (bare is None or bare[i] >= setting.end()):
             i += 1
             continue
-        opened = _past_a_redirection_that_always_opens(words, i)
+        if (MODIFIERS_PAST and words[i] in ZSH_IN_SHELL) or (words[i] in STAYS_IN_SHELL and (bare is None or bare[i] >= len(words[i]))):
+            i += 1
+            continue
+        opened = _past_a_redirection_that_always_opens(words, bare, i)
         if opened is None:
             break
         i, redirected = opened[0], True
         if opened[1] is not None:
-            files_written.append(os.path.normpath(opened[1]))
+            files_written.append(posixpath.normpath(opened[1]))
     if i >= n or words[i] != "cd":
         return None
-    if redirected and not _both_shells_run_a_cd_behind(as_typed):
+    if redirected and not _both_shells_run_a_cd_behind(typed):
         return None
     i += 1
     behind_the_cd = i
@@ -1047,12 +1060,15 @@ def cd_target(text):
         i += 1
         if words[i - 1] == "--":
             break
-    while i < n and re.match(r"\d*[<>]|&>", words[i]):
+    while i < n:
+        written = REDIRECTION_BEHIND_A_CD.match(words[i])
+        if not written or (bare is not None and bare[i] < written.end()):
+            break
         i += 2 if re.fullmatch(r"\d*[<>]+&?|&>>?", words[i]) else 1
     folder = words[i] if i < n else "~"
-    if redirected and not _rest_of_a_cd_always_opens(words, behind_the_cd, i, files_written):
+    if redirected and not _rest_of_a_cd_always_opens(words, bare, behind_the_cd, i, files_written):
         return None
-    return None if os.path.normpath(folder) in files_written else folder
+    return None if posixpath.normpath(folder) in files_written else folder
 
 
 def moved(cwd, old, target):
@@ -4025,13 +4041,35 @@ def program_field(text):
     return rest, assigns, tool_field(rest, passed) or capitals_field(rest) or rtk_field(passed)
 
 
+def _may_be_named_for_a_setting_or_a_closer(text):
+    return not ADDS_NAME and bool(SUBSCRIPTED_WORD.search(text) or (ZSH_PAST and CLOSER_FIRST.match(text.lstrip(" \t\n("))))
+
+
 def _command_behind_what_names_it(text, rest):
-    if ADDS_NAME or not (SUBSCRIPTED_WORD.search(text) or (ZSH_PAST and CLOSER_FIRST.match(text.lstrip(" \t\n(")))):
+    if not _may_be_named_for_a_setting_or_a_closer(text):
         return None
     passed = []
     with _past_subscripted_settings_and_closers():
         behind, assigns = _command_rest(text, passed, True)
     return (behind, assigns, passed) if behind.strip() and behind != rest else None
+
+
+def _text_from_the_command_behind(text, rest):
+    if not _may_be_named_for_a_setting_or_a_closer(text):
+        return text
+    behind = _command_behind_what_names_it(text, command_rest(text)[0])
+    if behind is None or behind[0] != rest:
+        return text
+    written = text.lstrip(" \t\n(")
+    if ZSH_PAST:
+        written = _past_closer(written)
+    settings = _behind_subscripted_settings(written)
+    if settings is not None:
+        written = " ".join(settings[0] + [settings[1]])
+    passed = []
+    if command_rest(written, passed)[0] == rest and [name for name, _ in passed] == [name for name, _ in behind[2]]:
+        return written
+    return rest
 
 
 # ---- commands a wrapper runs: a shell's -c string, eval, env -S (claude-config#1478) ------------
@@ -6530,9 +6568,9 @@ def every_command(s, cwd="", scripts=None, feed=True, ways_left_untried=None):
     a script's lines as commands typed on the line; feed="builtin" leaves out all but those of a
     command whose first word is `builtin`, for such a caller that does not look behind that word."""
     out, reading_around = [], getattr(_READING_AGAIN, "now", None)
-    for d, t, wrap, _, _, _, depth in _records(s, cwd, 0, scripts, fields=False, feed=feed)[0]:
+    for d, t, wrap, rest, _, _, depth in _records(s, cwd, 0, scripts, fields=False, feed=feed)[0]:
         wrapper, _, why = wrap.partition("\x1d")
-        out.append((d, t, wrapper, why, depth))
+        out.append((d, _text_from_the_command_behind(t, rest), wrapper, why, depth))
     if ways_left_untried is not None:
         ways_left_untried.append(_READING_AGAIN.last_left_ways_untried if reading_around is None else reading_around.left_ways_untried)
     return out

@@ -9780,10 +9780,34 @@ row are passed over the same way, for the command and for the subshell: zsh runs
 for i in 1; do { true } done gh pr merge 7` and of `if case x in x) { true } esac ( gh pr merge 7
 )`. So a gate that refused such
 a line by that name still does: the merge gates refuse each as a merge handed to a program no gate
-reads (#5432), measured before and after. A gate that judges the command now sees it:
-`no-verify-gate.sh` and `amend-force-push-gate.sh` passed all four forms and now refuse them. A
-caller that keeps a word that adds as the command's name (the Slack drafts gate, `ADDS_NAME`) is
-given no second record and no command as typed.
+reads (#5432), measured before and after. A gate that judges the command now sees it, by either
+of two ways of asking. One that reads the records finds the command behind in the second
+record's own fields: `no-verify-gate.sh` and `amend-force-push-gate.sh` passed all four forms and
+now refuse them. One that reads through `every_command()` is handed a text and no fields, and
+until 2026-12-31 it was handed the first record's text twice, so it found no command behind a
+subscripted setting or a closing word, as on main: `db-write-ask.sh` said nothing of `A[1]=x
+supabase db query --linked "delete from runs"` or of the same write behind `if true; { true }`,
+and the end of turn check on a session's own pull requests (`creates_pr` in
+`lib/session-open-prs.py`) did not count a `gh pr create` behind either. For the second record
+`every_command()` now hands a text that starts at the command behind
+(`_text_from_the_command_behind`): the text as written without the closing words and the
+subscripted settings (`B=2 A[1]=x sudo -u me psql` is handed as `B=2 sudo -u me psql`) where the
+reader reads the same command and the same runners from that, and the command from its own name
+on where it does not. Both now answer each form as they answer the command typed plainly. The
+first record's text is what it was, so no caller is told less than before.
+
+Two kinds of caller still do not see the command behind those two forms, as on main. A caller
+that keeps a word that adds as the command's name (the Slack drafts gate, `ADDS_NAME`) is given
+no second record and no command as typed. A caller that cuts the line itself with `commands()`
+and reads each piece with `command_rest()` gets the setting or the closing word as the command's
+name. `gh_issue_scan.py` is one, and the gates that ask it which `gh` commands a call writes
+with miss the write: `announce-label-ask.sh` refuses `gh pr edit 7 --add-label
+changelog/announce` on wording Dan has not approved and says nothing of the same edit behind
+`A[1]=x`, measured on 2026-12-31. `zsh_words_gate.py`, `work_names_publish_gate.py`,
+`lib/agent-overrides.py` and `lib/review-record-writes.py` call `commands()` too, and none of
+those was measured with these forms. A caller that takes a line for one command only where
+`every_command()` hands it one record (`_bbedit_open` in `lib/announce-approval.py`) is handed
+two for these forms, before and now, so it never takes such a line for the open it allows.
 
 Behind a subscripted setting the reading follows only `cd` and `builtin cd` written right behind
 the settings, with any reserved word in front of them (`A[1]=x cd sub`, `time A[1]=x B=2 builtin
@@ -9833,7 +9857,21 @@ the reserved words. bash takes a reserved word behind a redirection or a setting
 name (`>o ! cd sub`, `>o time cd sub`, `A=1 time >o cd sub`, `! time >o cd sub`), and both shells
 take a setting behind `builtin` for the name of a builtin there is none of (`builtin >o A=1 cd
 sub`). For each of those a push is judged in the session's folder, as on main, and
-`lib/merge-target.sh` places none of the line's merges. A `cd` that is itself the file a
+`lib/merge-target.sh` places none of the line's merges. A word is a redirection only where its
+operator is written bare. `'>o' cd sub`, `">o" cd sub`, `\>o cd sub`, `$'>o' cd sub` and
+`'2>/dev/null' cd sub` run a program named for the word in both shells, which stay. The reader
+took each for a redirection since it began to pass over one in front of a `cd` (main never
+did), and a push behind it was judged in `sub`. It now reads the words as written
+(`split_as_written`) and passes over one only where the digits, the operator and its bar are
+bare; the target may be quoted (`>'o' cd sub`, `> "o" cd sub`, `>\o cd sub`, where both shells
+move). A setting and a reserved word in front of a `cd` are read the same way, with a
+redirection in the line or without: a quoted or escaped `'A=1'`, `A\=1`, `'time'` or `'!'` is a
+command's name, and a quoted `'builtin'` or `'cd'` is the word itself. Main followed `'A=1' cd
+sub`, `'time' cd sub` and `'!' cd sub` into `sub`, where both shells stay, and judged a push
+behind one there. Behind the `cd`, a quoted word that
+only looks like a redirection is the folder the `cd` names (`cd '&>o' sub`, `cd '>o' sub`, `cd
+\>o sub`): both shells stay, and a push behind it is refused as a push from no repository, where
+main judged the second and the third in `sub`. A `cd` that is itself the file a
 redirection writes still moves nothing (`>| cd sub`). One case is read wrong: where the plain
 name is a folder already or cannot be written, the shell stays and the reader follows (`>docs cd
 sub` beside a folder `docs`). Main reads a redirection behind a `cd` the same way, and that is
@@ -9847,7 +9885,7 @@ with the shells that run it, and every one run under the bash and zsh this machi
 time limit. Each shell runs in a process group of its own. A line that outlasts the limit has its
 whole group ended and fails the suite by name, since no row can say what the shell ran of it. With
 no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
-runs are then compared with no shell. A merge behind a `cd`, 129 lines of it, is run the same
+runs are then compared with no shell. A merge behind a `cd`, 165 lines of it, is run the same
 way with a stand in that records its folder: the reader must place the merge where each shell ran
 it or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
@@ -9859,13 +9897,19 @@ shapes), and a sample of the forms at the gates: 20 at `no-verify-gate.sh` and
 `amend-force-push-gate.sh`, and 11 at every merge gate. Nine pushes behind a `cd` with a
 redirection of both streams are judged in the folder the push gates ask for (`ps_repo_dir` in
 `lib/push-scope.sh`); one whose folder is no repository is refused there and at
-`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`. Twelve pushes behind
-a `cd` with a redirection in front of it are judged in the same way in the folder the `cd` names
-and five in the session's folder (the `cd` is a file's name, or stands behind a redirection that
-can fail); one whose folder is no repository is refused there and at `push-scope-notice.sh`, and
-two `eval` forms at `check-wrapped-commands.sh`. Twelve merges behind such a `cd` are asked of
+`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`. Fourteen pushes
+behind a `cd` with a redirection in front of it are judged in the same way in the folder the
+`cd` names and twelve in the session's folder (the `cd` is a file's name, or stands behind a
+redirection that can fail or behind a quoted word that only looks like one); three whose folder
+is no repository are refused there, one of them at `push-scope-notice.sh` too, and two `eval`
+forms at `check-wrapped-commands.sh`. Six pushes behind a `cd` with a quoted setting or reserved
+word in front of it are judged there too, four in the session's folder and two in the folder the
+`cd` names. Fifteen merges behind a `cd` with a redirection in front of it are asked of
 `lib/merge-target.sh`, and `block-red-merge.sh` no longer answers one of them as a merge beside a
-change of folder.
+change of folder. A write to a database and a `gh pr create` are put behind a subscripted
+setting and behind a closing word, five lines each, at `db-write-ask.sh` and at `creates_pr` in
+`lib/session-open-prs.py`, the two callers of `every_command()` tried on 2026-12-31: each must answer as it
+answers the command typed plainly, with three and four lines that hold nothing for it to find.
 
 The forms are also put together by the suite, so that a pair nobody wrote down is still run.
 Seventeen things that can stand in front of a command (a subscripted setting with and without a
@@ -9915,6 +9959,20 @@ folder than the reader's in 98, each one a redirection that writes a name that i
 already; of the 372 at the push gates, in none. The reader's processor time over the same 4,000
 commands, at a load average of 77 to 117: 1.238 s on main and 1.363 s (10.1% more, 0.03 ms a
 command). Following such a `cd` adds 1.3% by itself (1.327 s before that change, 1.344 s after).
+
+Measured once more on 2026-12-31, after the words in front of a `cd` were read as written and
+`every_command()` came to hand the command behind. Main's reader against this one, over 145,069
+distinct commands of the last 30 days (61,877 read by both and 3,327 as the control): no record
+or unreadable mark is missing, no command main read in a folder is read in the session's, and
+one line main's reading gave the merge gates a ground to refuse is left with none. That line is
+one of this change's own probes, recorded since the count above: it holds `bash -c '>o cd sub;
+pwd'`, whose `cd` main named and this reader follows, and no `gh`, `git` or `rtk` command for a
+gate to place. The reader that followed such a `cd` against this one, over 145,158 commands:
+65,243 read by both, all the same in their records. `every_command()` hands another text for 2
+recorded commands of 145,208 (58,690 read by both and 3,460 as the control), 6 records in all,
+5 behind a closing word and 1 behind a subscripted setting, each the text of before with words
+left out; for a caller that keeps a word that adds as the command's name, none. The reader's
+processor time was not measured again.
 
 Not read still, each a cause of its own: a word `env` takes for a setting that the shell does not
 (`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), zsh's
