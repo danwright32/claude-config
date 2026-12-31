@@ -15457,7 +15457,8 @@ every part among the suites being chosen from is chosen. A part that reaches the
 through the suite file it becomes, says that; any other says which part it runs with and why that
 one was chosen. A part is read with the suite file it runs even where that file is not one of the
 suites being chosen from, so a part the checks left untested still runs here when only the suite
-file names the change. Until #5668 a change to one part's file chose that part alone. A part the
+file names the change. A part that is not one of them counts when it is changed or deleted; what it
+names is not read, since a part's own file only runs the suite file. Until #5668 a change to one part's file chose that part alone. A part the
 pull request deletes chooses the suite file and the parts that remain, each saying the part is
 deleted: the suite file still counts its parts, and can hold rows that read each one. A suite
 divided into files under other names, each sourcing one shared library

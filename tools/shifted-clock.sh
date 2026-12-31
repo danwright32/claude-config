@@ -141,7 +141,7 @@ left(){
     n=$((n + 1))
     lost=""
     if mkdir -p "$dest/run-$n"; then
-      for f in "$w"/*.out "$w"/*.watch "$w"/*.lane "$w"/*.rc "$w"/*.stopped "$w"/backstop.*; do
+      for f in "$w"/*.out "$w"/*.watch "$w"/*.lane "$w"/*.rc "$w"/*.stopped "$w"/*.stop-pids "$w"/*.ended "$w"/backstop.*; do
         [ -f "$f" ] || continue
         cp "$f" "$dest/run-$n/" 2>/dev/null || lost="$lost ${f##*/}"
       done

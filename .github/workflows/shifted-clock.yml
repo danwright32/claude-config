@@ -186,9 +186,6 @@ jobs:
         part: ${{ fromJSON(needs.deal.outputs.parts) }}
         copy: ${{ fromJSON(needs.deal.outputs.copies) }}
     runs-on: ubuntu-26.04
-    # Above every suite's limit as SUITE_WALL_SCALE below doubles it, the sync suite's included, so
-    # a suite that hangs is stopped and named before the job is canceled (#210).
-    # The deal above keeps a part's suites to at most half of it at the slowdown.
     timeout-minutes: 65
     steps:
       # First, as in tests.yml (#1901): the runner holds every flake recheck to end before this job's
