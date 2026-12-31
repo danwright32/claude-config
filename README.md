@@ -10024,6 +10024,22 @@ processor time over the same 4,000 commands, at a load average of 29 to 32, five
 way: 1.236 s on main and 1.371 s (11.0% more, 0.03 ms a command; no command over 1 ms takes
 half as long again).
 
+Measured a fourth time on 2026-12-31, after the reading behind a setting or a closing word came
+to be asked for by argument and a target with a dash was no longer followed. Main's reader
+against this one, over 141,524 distinct commands of the last 30 days (60,386 read by both and
+3,245 as the control): no record or unreadable mark is missing, no command main read in a folder
+is read in the session's, and one line main's reading gave the merge gates a ground to refuse is
+left with none, as in the count above; it holds no `gh`, `git` or `rtk` command. The reader of
+before that change against this one, over 141,563 commands: 63,655 read by both, all the same.
+Over 100,000 made up lines that day (a `cd` with each kind of redirection in front of it and
+behind it, sixteen of them with a dash, among wrappers, groups and the other forms), main's
+reader against this one: no record or unreadable mark of main's is missing, and each of the
+1,281 lines that lost a ground to refuse or changed folder was run under both shells. A shell
+ran a command in another folder than the reader's, where main had it right, in 3: a `cd` with
+`2>&o` behind its folder and a subscripted setting in front, a `cd` that ends a pipeline, and a
+second `cd` into a folder that is not there. Each is followed for a reason given above and none
+holds a dash.
+
 Not read still, each a cause of its own: a word `env` takes for a setting that the shell does not
 (`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), zsh's
 `>!` with a blank behind it (`>! o gh pr merge 7`, where bash runs `o`), and a subscripted name
