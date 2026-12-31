@@ -1072,6 +1072,280 @@ is "a setting the session holds does not reach the print, so the print cannot gi
   "kept-PATH-HOME-TMPDIR locale-C none-given others-0" "$(got '.messages | map(.key) | sort | join(" ")')"
 is "and the invented value is nowhere in the log" 0 "$(grep -c 'invented-key-5091' "$LOG/log.jsonl")"
 
+said() {
+  got '.outcome + " " + (.hold | tostring) + " " + (.parents | tostring) + " " + (.during | tostring)'
+}
+diverged() {
+  plain_repo "$1"
+  git -C "$P" checkout -q -b other
+  printf 'client.%s(channel=c, text=t)\n' "$METHOD" > "$P/src/sender.py"
+  printf 'value = 2\n' > "$P/src/app.py"
+  git -C "$P" add .
+  git -C "$P" commit -q -m "the other branch adds a sender"
+  git -C "$P" checkout -q main
+  printf 'value = 3\n' > "$P/src/app.py"
+  git -C "$P" commit -q -a -m "a change the other branch's conflicts with"
+}
+settled() {
+  printf 'value = 4\n' > "$1/src/app.py"
+  git -C "$1" add src/app.py
+}
+
+echo "a commit that ends a merge is judged on what differs from every parent"
+diverged merging
+git -C "$P" merge -q other > /dev/null 2>&1
+is "the fixture's merge stopped on a conflict" "UU src/app.py" "$(git -C "$P" status --porcelain 2> /dev/null | grep '^UU')"
+settled "$P"
+commit "$P"
+quiet "a commit that ends a merge"
+is "a sender the other branch brought in is not this commit's change, and the record says two parents" "nothing-to-check false 2 null" "$(said)"
+printf 'client.%s(channel=d, text=u)\n' "$METHOD" > "$P/src/mine.py"
+commit "$P"
+is "a sender written while the merge is ended is still this commit's" "sender-added-no-declaration true 2 null" "$(said)"
+rm "$P/src/mine.py"
+printf 'client.%s(channel=c, text=t)\nvalue = 9\n' "$METHOD" > "$P/src/sender.py"
+commit "$P"
+is "the other branch's sender, changed while the merge is ended, is a sender that changed" "sender-changed-no-declaration false 2 null" "$(said)"
+git -C "$P" checkout -q other -- src/sender.py
+git -C "$P" mv src/sender.py src/notify.py
+commit "$P"
+is "the other branch's sender, moved while the merge is ended, is not one that was added" "sender-changed-no-declaration false 2 null" "$(said)"
+git -C "$P" mv src/notify.py src/sender.py
+git -C "$P" commit -q -m merged
+printf 'value = 5\n' > "$P/src/app.py"
+commit "$P"
+is "the commit after the merge is recorded with one parent and nothing under way" "nothing-to-check false 1 null" "$(said)"
+
+diverged octopus
+git -C "$P" checkout -q -b third other~1
+printf 'client.%s(channel=e, text=v)\n' "$METHOD" > "$P/src/third.py"
+git -C "$P" add .
+git -C "$P" commit -q -m "a third branch adds a sender"
+git -C "$P" checkout -q -b fourth other~1
+printf 'four = 4\n' > "$P/src/fourth.py"
+git -C "$P" add .
+git -C "$P" commit -q -m "a fourth branch"
+git -C "$P" checkout -q main
+git -C "$P" merge -q --no-commit third fourth > /dev/null 2>&1
+is "the fixture's merge of two branches, with no conflict, waits to be ended" 2 "$(wc -l < "$P/.git/MERGE_HEAD" 2> /dev/null | tr -d ' ')"
+commit "$P"
+is "a merge of two branches ended by hand is compared with all three parents" "nothing-to-check false 3 null" "$(said)"
+
+diverged linkbase
+git -C "$P" worktree add -q "$WORK/linked" -b held main > /dev/null 2>&1
+git -C "$WORK/linked" merge -q other > /dev/null 2>&1
+settled "$WORK/linked"
+is "the fixture's linked worktree keeps the merge in its own git folder" "absent held" "$([ -e "$P/.git/MERGE_HEAD" ] && echo present || echo absent) $([ -s "$P/.git/worktrees/linked/MERGE_HEAD" ] && echo held || echo none)"
+commit "$WORK/linked"
+is "a merge ended in a linked worktree is told as a merge" "nothing-to-check false 2 null" "$(said)"
+
+echo "a state the comparison cannot see past is recorded as what it is"
+diverged unread-merge
+git -C "$P" merge -q other > /dev/null 2>&1
+settled "$P"
+printf 'not a commit\n' > "$P/.git/MERGE_HEAD"
+commit "$P"
+quiet "a commit where the merge's other parent cannot be read"
+is "a merge whose other parent cannot be read is recorded as that, and holds nothing" "merge-unread false null null" "$(said)"
+printf '%s\n' 0123456789abcdef0123456789abcdef01234567 > "$P/.git/MERGE_HEAD"
+commit "$P"
+is "a merge whose other parent is no commit here is recorded as changes git cannot list" "changes-unread false 2 null" "$(said)"
+
+diverged picking
+git -C "$P" cherry-pick other > /dev/null 2>&1
+settled "$P"
+commit "$P"
+is "a commit made during a cherry pick has one parent, is judged against it, and says what was under way" "sender-added-no-declaration true 1 cherry-pick" "$(said)"
+
+diverged rebasing
+git -C "$P" checkout -q other
+git -C "$P" rebase main > /dev/null 2>&1
+settled "$P"
+is "the fixture's rebase stopped part way" stopped "$({ [ -d "$P/.git/rebase-merge" ] || [ -d "$P/.git/rebase-apply" ]; } && echo stopped || echo none)"
+commit "$P"
+is "a commit made during a rebase says so" "sender-added-no-declaration true 1 rebase" "$(said)"
+
+diverged applying
+git -C "$P" format-patch -q -1 --stdout other > "$WORK/one.patch" 2> /dev/null
+git -C "$P" am "$WORK/one.patch" > /dev/null 2>&1
+is "the fixture's patch stopped part way" stopped "$([ -e "$P/.git/rebase-apply/applying" ] && echo stopped || echo none)"
+printf 'client.%s(channel=c, text=t)\n' "$METHOD" > "$P/src/sender.py"
+commit "$P"
+is "a commit made while a patch is applied says so, and not that a rebase was" "sender-added-no-declaration true 1 am" "$(said)"
+
+diverged reverting
+git -C "$P" checkout -q other
+git -C "$P" revert --no-commit HEAD > /dev/null 2>&1
+commit "$P"
+is "a commit made during a revert says so" "nothing-to-check false 1 revert" "$(said)"
+
+diverged squashing
+git -C "$P" merge -q --squash other > /dev/null 2>&1
+settled "$P"
+commit "$P"
+is "a commit that ends a squash has one parent, so what the branch brought in is its own change, and it says so" "sender-added-no-declaration true 1 squash" "$(said)"
+
+mkdir -p "$WORK/unborn/src"
+git init -q "$WORK/unborn"
+printf 'value = 1\n' > "$WORK/unborn/src/app.py"
+commit "$WORK/unborn"
+is "the first commit of a repository is recorded with no parent" "nothing-to-check false 0 null" "$(said)"
+bash_json "$WORK" "git commit -q -m words"
+run plain "$WORK/in.json"
+is "a commit in no repository is recorded with no word on its parents" "not-a-repository false null null" "$(said)"
+
+echo "in a repository that declares its messages, a merge is judged the same way"
+crossed() {
+  repo "$1"
+  git -C "$R" checkout -q -b other
+  printf 'notes = 2\n' > "$R/other.py"
+}
+cross() {
+  git -C "$R" commit -q -a -m "the other branch"
+  git -C "$R" checkout -q main
+  printf 'notes = 3\n' > "$R/other.py"
+  git -C "$R" commit -q -a -m "a change the other branch's conflicts with"
+  git -C "$R" merge -q other > /dev/null 2>&1
+  printf 'notes = 4\n' > "$R/other.py"
+  git -C "$R" add other.py
+}
+crossed joined
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+cross
+is "the fixture's merge is waiting to be ended, with the other branch's failing words in the folder" "1 2" "$(wc -l < "$R/.git/MERGE_HEAD" 2> /dev/null | tr -d ' ') $(grep -c 'backed up' "$R/alerts/words.json" | tr -d ' ')"
+rm -f "$WORK/plain/wrapped"
+commit "$R"
+quiet "a commit that ends a merge which brought in a failing alert"
+is "an alert the other branch reworded is not this commit's change" "no-listed-file-changed false 2 null" "$(said)"
+is "and nothing is printed for it" absent "$([ -e "$WORK/plain/wrapped" ] && echo printed || echo absent)"
+set_of "$(msg heartbeat-missed alert false "$BAD2")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R"
+is "an alert reworded while the merge is ended is judged, and only that one" "heartbeat-missed fails-checker" "$(got '.messages | map(.key + " " + .outcome) | join(",")')"
+is "and it would have been held" "judged true 2 null" "$(said)"
+set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R"
+is "one reworded to pass while the merge is ended holds nothing" "heartbeat-missed passes false" "$(got '(.messages | map(.key + " " + .outcome) | join(",")) + " " + (.hold | tostring)')"
+git -C "$R" checkout -q HEAD -- alerts/words.json
+commit "$R"
+is "words put back to this branch's own, with the other branch's printed file kept, changed no message" "no-message-changed false 2 null" "$(said)"
+git -C "$R" checkout -q other -- alerts/words.json
+rm "$R/.claude/slack-messages.json"
+commit "$R"
+is "a declaration both parents hold, taken away while the merge is ended, is still one taken away" "declaration-removed true 2 null" "$(said)"
+
+crossed unhooked
+git -C "$R" rm -q .claude/slack-messages.json
+cross
+commit "$R"
+is "a declaration the other branch took away is not one this commit takes away" "nothing-to-check false 2 null" "$(said)"
+
+crossed woven
+cat > "$R/print.py" <<'PY'
+import json
+
+first, second = (json.load(open("alerts/%s.json" % name)) for name in ("first", "second"))
+print(json.dumps({"messages": [{"key": "check-stuck", "kind": "alert", "urgent": False,
+                                "payload": {"text": first["title"] + "\n" + second["rest"]}}]}))
+PY
+jq '.print = ["python3", "print.py"] | .files = ["alerts/first.json", "alerts/second.json"]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+jq -n --arg t "${GOOD%%$'\n'*}" '{title: $t}' > "$R/alerts/first.json"
+jq -n --arg r "${GOOD#*$'\n'}" '{rest: $r}' > "$R/alerts/second.json"
+set_of "$(msg check-stuck alert false "$GOOD")" > "$R/.claude/slack-messages.printed.json"
+git -C "$R" add .
+git -C "$R" commit -q -m "one message worded by two files"
+git -C "$R" checkout -q main
+git -C "$R" merge -q other > /dev/null 2>&1
+git -C "$R" checkout -q -b other-half
+jq -n --arg r "${GOOD2#*$'\n'}" '{rest: $r}' > "$R/alerts/second.json"
+set_of "$(msg check-stuck alert false "${GOOD%%$'\n'*}"$'\n'"${GOOD2#*$'\n'}")" > "$R/.claude/slack-messages.printed.json"
+git -C "$R" commit -q -a -m "the other branch rewords the rest"
+git -C "$R" checkout -q main
+jq -n --arg t "${GOOD2%%$'\n'*}" '{title: $t}' > "$R/alerts/first.json"
+set_of "$(msg check-stuck alert false "${GOOD2%%$'\n'*}"$'\n'"${GOOD#*$'\n'}")" > "$R/.claude/slack-messages.printed.json"
+git -C "$R" commit -q -a -m "this branch rewords the title"
+git -C "$R" merge -q other-half > /dev/null 2>&1
+is "the fixture's merge stopped on the printed file alone" "UU .claude/slack-messages.printed.json" "$(git -C "$R" status --porcelain 2> /dev/null | grep '^UU')"
+git -C "$R" checkout -q --ours -- .claude/slack-messages.printed.json
+git -C "$R" add .claude/slack-messages.printed.json
+is "in the fixture every file is one parent's own, and the words are neither's" "0 0 1" "$(git -C "$R" diff --name-only HEAD -- alerts/first.json .claude | wc -l | tr -d ' ') $(git -C "$R" diff --name-only other-half -- alerts/second.json | wc -l | tr -d ' ') $(cd "$R" && python3 print.py 2> /dev/null | jq -r --arg t "$GOOD2" 'if .messages[0].payload.text == $t then 1 else 0 end' 2> /dev/null)"
+commit "$R"
+is "words no parent holds, made by joining two branches, are judged though no file differs from both parents" "check-stuck passes true" "$(got '.messages | map(.key + " " + .outcome + " " + (.changed | tostring)) | join(",")')"
+is "and the record is of a merge" "judged false 2 null" "$(said)"
+
+echo "a source module named like a test is judged, by the one rule the push gates use"
+plain_repo named
+mkdir -p "$P/src/lib" "$P/tools"
+before="$(lines)"
+edit_json "$P/src/lib/test-send.ts" "post(\"$ADDRESS\", body)" "$(transcript other)"
+run plain "$WORK/in.json"
+quiet "an edit to a module under src whose name starts with test-"
+is "an edit to a module under src whose name starts with test- leaves a record" "$((before + 2))" "$(lines)"
+is "and is judged as a sender's" "edit sender true" "$(got '.event + " " + .why + " " + (.hold | tostring)')"
+before="$(lines)"
+edit_json "$P/tools/test-x.sh" "curl \"$ADDRESS\"" "$(transcript other)"
+run plain "$WORK/in.json"
+is "a shell suite that names a posting address still leaves no line" "$before" "$(lines)"
+edit_json "$P/src/lib/send.test.ts" "expect(url).toBe(\"$ADDRESS\")" "$(transcript other)"
+run plain "$WORK/in.json"
+is "a test beside its module under src still leaves no line" "$before" "$(lines)"
+printf 'client.%s(channel=c, text=t)\n' "$METHOD" > "$P/tools/test-x.sh"
+printf 'client.%s(channel=c, text=t)\n' "$METHOD" > "$P/src/lib/send.test.ts"
+commit "$P"
+is "a commit that adds only tests naming a posting method has nothing to check" "nothing-to-check false 1 null" "$(said)"
+printf 'client.%s(channel=c, text=t)\n' "$METHOD" > "$P/src/lib/test-send.ts"
+commit "$P"
+is "a commit that adds a module under src whose name starts with test- adds a sender" "sender-added-no-declaration true 1 null" "$(said)"
+git -C "$P" add .
+git -C "$P" commit -q -m "a module named like a test"
+git -C "$P" mv src/lib/test-send.ts src/lib/send.ts
+commit "$P"
+is "moved to another name, that module is a sender that changed, not one added" "sender-changed-no-declaration false 1 null" "$(said)"
+
+echo "the guard and the push gates give one answer on what is a test"
+. "$HERE/lib/source-class.sh"
+names_file="$WORK/names"
+{
+  sed -n -E 's/^(want_(test|nottest|source|notsource)|noprog is_(test|source) (yes|no)) +"([^"]+)".*/\5/p' "$HERE/test-source-class.sh"
+  printf '%s\n' src/print-slack-messages.ts src/lib/send.test.ts src/lib/test-send.ts src/test_reset.js tools/test-x.sh \
+    hooks/test-utils.sh lib/alert-test.ts spec/alerts.rb app/__mocks__/slack.ts lib/alerts.cases.js conftest.py \
+    NOTES.md docs/alerts.txt fixtures/alerts.py lib/slack-fixtures/alerts.py
+} | sort -u > "$names_file"
+tr '\n' '\0' < "$names_file" | "$REAL_PYTHON" -I -B "$LIB" left-out > "$WORK/left-out" 2> "$WORK/err"
+is "the guard answers for each name it was asked about" "$(wc -l < "$names_file" | tr -d ' ')" "$(wc -l < "$WORK/left-out" | tr -d ' ')"
+case "$(wc -l < "$names_file" | tr -d ' ')" in
+  [0-9]|[0-9][0-9]) check "the names are the push gates' own cases and more" "only $(wc -l < "$names_file" | tr -d ' ') names were read from test-source-class.sh" ;;
+  *) check "the names are the push gates' own cases and more" ok ;;
+esac
+apart=""
+compared=0
+while IFS= read -r name <&3 && IFS= read -r answer <&4; do
+  if is_test "$name"; then push=test; else push=not; fi
+  case "$answer" in test) guard=test ;; other|judged) guard=not ;; *) guard="unsaid($answer)" ;; esac
+  compared=$((compared + 1))
+  [ "$push" = "$guard" ] || apart="$apart $name"
+done 3< "$names_file" 4< "$WORK/left-out"
+is "every name was put to both, and none is a test to one and not to the other" "$(wc -l < "$names_file" | tr -d ' ') compared, apart:" "$compared compared, apart:$apart"
+answer_for() {
+  paste "$names_file" "$WORK/left-out" | awk -F '\t' -v name="$1" '$1 == name { print $2 }'
+}
+is "a module under src named test- is judged" judged "$(answer_for src/lib/test-send.ts)"
+is "a module that prints a project's messages is judged" judged "$(answer_for src/print-slack-messages.ts)"
+is "a helper the push gates do not take for a test is judged" judged "$(answer_for hooks/test-utils.sh)"
+is "a test beside its module is a test" test "$(answer_for src/lib/send.test.ts)"
+is "a mock is a test, as it is to the push gates" test "$(answer_for app/__mocks__/slack.ts)"
+is "a document is left out for the guard's own reason" other "$(answer_for NOTES.md)"
+is "a fixture folder is left out for the guard's own reason" other "$(answer_for lib/slack-fixtures/alerts.py)"
+tree norule
+rm "$WORK/norule/hooks/lib"
+mkdir "$WORK/norule/hooks/lib"
+for f in "$HERE"/lib/*; do [ "$(basename "$f")" = source-class.sh ] || ln -s "$f" "$WORK/norule/hooks/lib/$(basename "$f")"; done
+printf 'client.%s(channel=c, text=t)\nvalue = 2\n' "$METHOD" > "$WORK/named/src/lib/send.ts"
+commit "$WORK/named" "git commit -q -m words" norule
+quiet "a commit judged where the push gates' rule is not installed"
+is "with the rule not there the guard says it failed, and calls no file a test or not" "guard crashed RuleUnread" "$(got '.event + " " + .outcome + " " + .detail')"
+
 echo "the skill names every record the code writes"
 IFS= read -r -d '' names_written <<'PY' || true
 import re

@@ -180,6 +180,16 @@ want_test "src/jobs/test_foo.py"
 want_test "src/hooks/test-deploy.sh"
 want_test "src/hooks/deploy_test.sh"
 
+want_nottest "src/print-slack-messages.ts"
+want_source  "src/print-slack-messages.ts"
+want_test "src/lib/send.test.ts"
+want_test "tools/test-x.sh"
+
+n="$(grep -c 'is_test' "$DIR/lib/slack-messages.py")"
+if [ "$n" = "1" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: lib/slack-messages.py names is_test on $n lines, expected the 1 line that asks this library what a test is (claude-config#6096)"; fi
+n="$(grep -cE 'test\[-_\]|\(test\|spec\)' "$DIR/lib/slack-messages.py")"
+if [ "$n" = "0" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: lib/slack-messages.py holds $n lines with a pattern of its own for a test file's name, expected none beside is_test here (claude-config#6096)"; fi
+
 # --- one-off analysis scripts in scripts/ are exempt from the gate ---
 want_notsource "scripts/check-menjivar.js"
 want_notsource "scripts/check-menjivar-beyond.js"
