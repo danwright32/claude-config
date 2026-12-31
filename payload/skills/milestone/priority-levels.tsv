@@ -1,0 +1,5 @@
+priority-p0	b60205	Someone cannot get work done, it is failing for customers now, or it speeds up all our work	blocks work, failing for customers now, or speeds up all work	Broken now, drop everything
+priority-p1	d93f0b	Top priority: a valuable feature, makes money, leadership asked, or a risk that is real today	valuable, makes money, leadership asked, or a risk real today	Important, do next
+priority-p2	fbca04	Normal work, and the level when nothing points higher or lower	normal, the default	Normal, the default for real work
+priority-p3	0e8a16	Backlog: worth doing, and nobody is waiting on it	backlog	Nice to have
+priority-p4	c5def5	Nice to do, and fine if it never happens	fine if it never happens	Someday, maybe never
