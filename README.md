@@ -14291,9 +14291,10 @@ is taken. Of the 83 plain machine time wordings of those three rounds, 36 are ta
 the session to be reworded: 42 for a word that is not read, nearly always a name ("A daily launchd
 job", "About 6 s more each time the style check runs"), and 5 for a time that does not say whose it
 is ("Five more seconds per deploy"). Of the 228 distinct cost lines on record on 2026-12-30 that were
-not "none", 33 read as machine time and 195 would go back if a session labeled them so. The line Dan
+not "none", 34 read as machine time and 194 would go back if a session labeled them so. The line Dan
 was asked about, "About 3 min of check time per money gate run until it is on", is one that goes
-back, and without "money" it is taken. Each of the 33 was read by hand, none of them upkeep or naming a charge.
+back, and without "money" it is taken. Each of the 34 was read by hand, none of them upkeep or naming
+a charge. The one line taken before that now goes back names GitHub.
 What the vocabulary cannot tell apart is taken on the session's label: a time or a count of machine
 work that is in fact a person's, or a billed machine's, where no word says so ("One more check per
 release", "About 30 minutes of test time a week", "About 3 min of checks per push", "A few more
