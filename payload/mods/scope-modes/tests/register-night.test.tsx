@@ -1090,10 +1090,14 @@ test('asleep, a mod-kit older than this mod refuses each call as one it cannot c
   const before = w.reached.length
   // Still fail closed: a merge it cannot read is refused, and so is every other call, since
   // without the reader none can be told apart from one that runs the merge helper.
-  for (const c of ['echo hi', 'git status', 'cd /quiet && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --squash']) expect(await call($ as never, bash(c))).toBe(SKEW_DENY)
-  expect(await call($ as never, bash('supabase db push', 'k1'))).toBe(SKEW_DENY)
+  const plain = ['echo hi', 'git status', 'cd /quiet && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --squash']
+  for (const c of plain) expect(await call($ as never, bash(c))).toBe(SKEW_DENY)
+  const named = ['supabase db push', 'su""pabase db push', "cd /quiet && p's'ql -f drop.sql", 'PS\\QL -c "drop table t"']
+  for (const [i, c] of named.entries()) expect(await call($ as never, bash(c, `k${i}`))).toBe(SKEW_DENY)
   const unread = { deletes: false, why: `the reader of what it deletes could not run (${SKEW}), so whether it deletes data cannot be told` }
-  expect(keptRows(s).map(h => [h.call, h.why, h.database])).toEqual(['echo hi', 'git status', 'cd /quiet && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --squash', 'supabase db push'].map(c => [c, SKEW, unread]))
+  expect(keptRows(s).map(h => [h.call, h.why, h.database])).toEqual([...plain.map(c => [c, SKEW, undefined]), ...named.map(c => [c, SKEW, unread])])
+  expect(await call($ as never, { ...MIGRATION, tool_use_id: 'k9' } as never)).toMatch(/^Blocked overnight: /)
+  expect(keptRows(s).at(-1)).toMatchObject({ call: `${MIGRATION.tool} ${JSON.stringify({ name: 'x', query: MIGRATION.query })}`, database: { deletes: false } })
   expect(w.reached.length).toBe(before)
   // Dan hears it once, never once a call.
   expect(w.toasts.filter(t => t.includes('out of step'))).toEqual([SKEW])

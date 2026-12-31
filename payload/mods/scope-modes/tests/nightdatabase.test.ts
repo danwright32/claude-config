@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { expandCommands } from '../hooks/nightbans.ts'
-import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
 import { readCommands } from './read.ts'
 import { DATABASE_CHANGE_CASES } from './database-change-cases.ts'
 
@@ -188,5 +188,19 @@ describe('the mark a held call keeps of what the reader of deletes said of it (#
     expect(heldMark(readerFailed('it timed out'))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (it timed out), so whether it deletes data cannot be told' })
     expect(heldMark(readAnswer({ exitCode: 0, stdout: 'Traceback', stderr: '' }))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (its answer could not be read), so whether it deletes data cannot be told' })
     expect(heldMark(unreadChange('mcp__claude_ai_Supabase__merge_branch'))?.deletes).toBe(false)
+  })
+})
+
+describe('whether a call that could not be read could name a database client (#6116)', () => {
+  test('a client spelled plainly, in any case, in quotes, split by quotes or a backslash, or across a continued line is one', () => {
+    for (const raw of ['supabase db push', 'cd /repo && PSQL -f a.sql', 'su""pabase db push', "p's'ql -c 'drop table t'", 'ps\\ql -f a.sql', 'supa\\\nbase db reset', "su$''pabase db push", 'npx "supabase" migration up'])
+      expect([raw, namesClient('Bash', raw)]).toEqual([raw, true])
+  })
+  test('a call with no such word is none, and a connector tool is one only where it changes a database', () => {
+    for (const raw of ['echo hi', 'git status', 'cd /quiet && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --squash', '']) expect([raw, namesClient('Bash', raw)]).toEqual([raw, false])
+    expect(namesClient('mcp__claude_ai_Supabase__apply_migration', '')).toBe(true)
+    expect(namesClient('mcp__claude_ai_Supabase__execute_sql', '')).toBe(true)
+    expect(namesClient('mcp__claude_ai_Supabase__list_tables', '')).toBe(false)
+    expect(namesClient('mcp__claude_ai_Slack__slack_search_public', 'supabase')).toBe(false)
   })
 })

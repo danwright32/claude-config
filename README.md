@@ -24957,8 +24957,13 @@ or `supabase db reset --linked` in a repository that applies no change tonight, 
 or `execute_sql` through the connector, a `drop table` among them), and a call refused as banned
 that also holds a database change (`git push --force && supabase db push`). A call that names no
 database client, or that the reader clears, carries no mark, so a held merge or a clean push is not
-asked about for this. A missing dry run, a reader that fails or times out, and a call that cannot be
-read are each marked as could not be told. Working out the mark never lets a call through: the
+asked about for this. A missing dry run and a reader that fails or times out are each marked as
+could not be told. So is a call whose command cannot be read at all, as when a session's mods are
+out of step, but only where its text could name a database client (`namesClient` in
+`hooks/nightdatabase.ts`: `supabase` or `psql` in any case, once quotes, backslashes and continued
+lines are taken out) or it is a connector's database tool. Every other call that cannot be read is
+still refused and still kept for the morning, without the mark, so `echo hi` is not a question about
+a database (#6133). Working out the mark never lets a call through: the
 refusal is decided before the reader is asked, and a reader that throws is a mark. A row the lists
 held keeps the lists' reason beside the mark, and with the mark it is a 9.n row, never a 4.n one,
 so every row asked every time sits under one number. The morning prompt says both reasons on the

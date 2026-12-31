@@ -59,7 +59,7 @@ import { SEND_AGAIN_RULE } from './sendagain.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, namesPush, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
-import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
@@ -1677,12 +1677,13 @@ const connectorListRefusal = async ($: EngineInterface, night: unknown, tool: st
   const { cwd } = await senderFolder($, agentId)
   return judgeNightChange(night, change, cwd ? ((await folderRepo($, cwd)) ?? undefined) : undefined)
 }
+const expandedOf = async ($: EngineInterface, raw: string): Promise<Cmd[]> => expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw))
 const nightDatabaseRefusal = async ($: EngineInterface, tool: string, input: Record<string, unknown>, agentId: unknown, expanded?: Cmd[]): Promise<DatabaseRefusal | undefined> => {
   try {
     const unread = unreadChange(tool)
     if (unread) return unread
     const raw = commandOf(tool, input)
-    const commands = raw ? (expanded ?? (await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw)))) : []
+    const commands = raw ? (expanded ?? (await expandedOf($, raw))) : []
     if (!asksReader(tool, raw, commands)) return undefined
     const odd = otherCase(commands)
     if (odd) return odd
@@ -1697,7 +1698,16 @@ const nightDatabaseRefusal = async ($: EngineInterface, tool: string, input: Rec
 }
 const heldDatabase = async ($: EngineInterface, tool: string, input: Record<string, unknown>, agentId: unknown, expanded?: Cmd[]): Promise<HeldDatabase | undefined> => {
   try {
-    return heldMark(await nightDatabaseRefusal($, tool, input, agentId, expanded))
+    const raw = commandOf(tool, input)
+    let commands = expanded
+    if (raw && commands === undefined) {
+      try {
+        commands = await expandedOf($, raw)
+      } catch (err) {
+        return namesClient(tool, raw) ? heldMark(readerFailed(msg(err))) : undefined
+      }
+    }
+    return heldMark(await nightDatabaseRefusal($, tool, input, agentId, commands))
   } catch (err) {
     return heldMark(readerFailed(msg(err)))
   }
@@ -6984,7 +6994,7 @@ export const register: Register = on => {
     if (sleeping.state === 'asleep' && raw) {
       let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
-        expanded = await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw))
+        expanded = await expandedOf($, raw)
         ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, expanded, raw, input.agentId))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:

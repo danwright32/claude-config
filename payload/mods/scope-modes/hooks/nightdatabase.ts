@@ -32,6 +32,8 @@ export const asksReader = (tool: string, raw: string, commands: readonly Cmd[]):
   return raw !== '' && (CLIENT.test(raw) || commands.some(c => c.words.some(w => CLIENT.test(w))))
 }
 
+export const namesClient = (tool: string, raw: string): boolean => asksReader(tool, raw.replace(/\\\n|\$(?=["'])|["'\\]/g, ''), [])
+
 export const unreadChange = (tool: string): DatabaseRefusal | undefined => {
   const unread = UNREAD_TOOLS[serverTool(tool) ?? '']
   return unread === undefined ? undefined : { what: unread.what, why: `${unread.does}${UNREAD}`, deletes: false, retry: false }
