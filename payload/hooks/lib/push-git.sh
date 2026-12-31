@@ -122,12 +122,61 @@ pg_ask() {
   esac
 }
 
+PG_ASSET_TYPES=(ttf otf ttc woff woff2 eot png jpg jpeg gif webp ico icns bmp tif tiff avif heic pdf docx xlsx pptx
+  zip gz tgz bz2 xz 7z jar wasm sqlite mp3 mp4 m4a mov wav ogg webm)
+
+PG__ASSET_ENDINGS=()
+
+pg__asset_endings() {
+  local small=abcdefghijklmnopqrstuvwxyz capitals=ABCDEFGHIJKLMNOPQRSTUVWXYZ type rest one before ending
+  PG__ASSET_ENDINGS=()
+  for type in "${PG_ASSET_TYPES[@]}"; do
+    ending=""
+    rest="$type"
+    while [ -n "$rest" ]; do
+      one="${rest:0:1}"
+      rest="${rest:1}"
+      case "$one" in
+        [abcdefghijklmnopqrstuvwxyz]) before="${small%%"$one"*}"; ending="$ending[$one${capitals:${#before}:1}]" ;;
+        [0123456789]) ending="$ending$one" ;;
+        *) PG__ASSET_ENDINGS=(); return 1 ;;
+      esac
+    done
+    PG__ASSET_ENDINGS+=("$ending")
+  done
+  [ "${#PG__ASSET_ENDINGS[@]}" -gt 0 ]
+}
+
+pg__asset_rules() {
+  local rules="* diff" ending
+  pg__asset_endings || return 1
+  for ending in "${PG__ASSET_ENDINGS[@]}"; do
+    rules="$rules"$'\n'"*.$ending !diff"
+  done
+  printf '%s\n' "$rules"
+}
+
+pg_asset_file() {
+  local file="${1:-}" ending nulls
+  [ -f "$file" ] || return 1
+  pg__asset_endings || return 1
+  for ending in "${PG__ASSET_ENDINGS[@]}"; do
+    case "$file" in *.$ending) ;; *) continue ;; esac
+    nulls="$(LC_ALL=C head -c 8000 "$file" 2>/dev/null | LC_ALL=C tr -cd '\000' | LC_ALL=C wc -c)" || return 1
+    [ "${nulls//[!0-9]/}" -gt 0 ] 2>/dev/null
+    return
+  done
+  return 1
+}
+
 pg_diff() {
   local dir="${1:-}" from="${2:-}" to="${3:-}"
   pg__held "$dir" || return "$PG_UNREAD"
   pg__ids "$dir" "$from" "$to" || return "$PG_UNREAD"
   shift 3
-  pg_ask "$dir" -c core.quotePath=false diff --text "$from" "$to" "$@"
+  { pg__asset_rules > "$dir/assets"; } 2>/dev/null \
+    || { pg__said "the list of asset types could not be written in $dir"; return "$PG_UNREAD"; }
+  pg_ask "$dir" -c core.quotePath=false -c core.attributesFile="$dir/assets" diff "$from" "$to" "$@"
 }
 
 pg_without_nulls() {

@@ -300,6 +300,32 @@ case "$HOOK_RC>$HOOK_MSG" in
   *) bent_tally "#3925 a file not yet committed, named with a letter outside ASCII, is named as it is written in the refusal" "the gate answered $HOOK_RC and said: ${HOOK_MSG:0:300}" ;;
 esac
 
+asset_push() {  # asset_push <name> <file under tools/> <printf format of its content> -> the work tree, the file committed
+  local work
+  work="$(bgf_repo "$WORKDIR/$1" scripts/probe.sh "$BENT_PUSHED" "$BENT_CLEAN")"
+  mkdir -p "$work/tools"
+  printf "$3" "$QV_LINE" > "$work/tools/$2"
+  git -C "$work" add tools >/dev/null 2>&1
+  git -C "$work" -c user.name=t -c user.email=t@t.t -c commit.gpgsign=false commit -qm tools >/dev/null 2>&1
+  printf '%s' "$work"
+}
+ASSET_WORK="$(asset_push asset pack.TGZ '\037\213\000\001\n%s\n')"
+case "$(git -C "$ASSET_WORK" diff --text '@{u}' HEAD -- tools | LC_ALL=C tr -d '\000')" in
+  *"+$QV_LINE"*) bent_tally "(control) the bytes of that archive, read as text, hold the construct" ok ;;
+  *) bent_tally "(control) the bytes of that archive, read as text, hold the construct" "they do not, so the next row is about nothing" ;;
+esac
+hook_run "$ASSET_WORK" "git push"
+case "$HOOK_RC" in
+  0) bent_tally "#3925 an archive git finds binary is not read as text, so bytes that spell the construct refuse nothing" ok ;;
+  *) bent_tally "#3925 an archive git finds binary is not read as text, so bytes that spell the construct refuse nothing" "the gate answered $HOOK_RC and said: ${HOOK_MSG:0:300}" ;;
+esac
+TEXT_WORK="$(asset_push asset-text notes.TGZ 'echo start\n%s\n')"
+hook_run "$TEXT_WORK" "git push"
+case "$HOOK_RC>$HOOK_MSG" in
+  '2>'*"tools/notes.TGZ: "*) bent_tally "#3925 a text file named notes.TGZ is still read and judged" ok ;;
+  *) bent_tally "#3925 a text file named notes.TGZ is still read and judged" "the gate answered $HOOK_RC and said: ${HOOK_MSG:0:300}" ;;
+esac
+
 echo ""
 if [ "$fail" -eq 0 ]; then
   echo "test-check-grep-quiet-invert: ALL PASSED ($pass checks)"

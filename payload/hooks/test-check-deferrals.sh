@@ -804,6 +804,24 @@ run_push "$W" "git push"
 want_rc 2 "#3925 push hook: a committed doc named with a letter outside ASCII is judged as the markdown it is"
 want_says "$ACCENTED_DOC:3: future work:" "#3925 push hook: and the finding names the file as it is written"
 
+W="$(mk_repo p-asset)"
+mkdir -p "$W/media"
+printf 'ftyp\000\001\n// good enough for now, the lock comes with the outbox\n' > "$W/media/Clip.MP4"
+printf 'PK\000\003\n// good enough for now, the lock comes with the outbox\n' > "$W/media/bundle.zip"
+"${G[@]}" -C "$W" add media >/dev/null 2>&1
+"${G[@]}" -C "$W" commit -qm media >/dev/null 2>&1
+case "$(git -C "$W" diff --text '@{u}' HEAD -- media | LC_ALL=C tr -d '\000')" in
+  *"+// good enough for now"*"+// good enough for now"*) check "(control) the bytes of that video and that archive, read as text, hold the phrase" ok ;;
+  *) check "(control) the bytes of that video and that archive, read as text, hold the phrase" "they do not, so the next row is about nothing" ;;
+esac
+run_push "$W" "git push"
+want_rc 0 "#3925 push hook: a video and an archive git finds binary are not read as text, so bytes that spell a phrase refuse nothing"
+W="$(mk_repo p-asset-text)"
+commit_file "$W" media/notes.MP4 $'export const a = 1;\n// good enough for now, the lock comes with the outbox\n'
+run_push "$W" "git push"
+want_rc 2 "#3925 push hook: a text file named notes.MP4 is still read and judged"
+want_says "media/notes.MP4:2:" "#3925 push hook: and the finding names it"
+
 W="$(mk_repo p-accented-new)"
 mkdir -p "$W/docs"
 printf '# Plan\n\nThe widget is future work.\n' > "$W/$ACCENTED_DOC"

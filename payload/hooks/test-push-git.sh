@@ -440,7 +440,7 @@ git -C "$NULS" commit -qm "a file holding a null byte"
 NULC="$(git -C "$NULS" rev-parse HEAD)"
 pg_open "$NULS"
 case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" | tr -d '\0')" in *'+echo HIDDENLINE'*) ok ;; *) bad "the lines a file adds are shown though it holds a null byte" ;; esac
-case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" --no-text | tr -d '\0')" in *HIDDENLINE*) bad "a caller that asks for no text of a binary file is given none" ;; *'Binary files'*) ok ;; *) bad "a caller that asks for no text of a binary file is told it differs" ;; esac
+case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" --no-text | tr -d '\0')" in *'+echo HIDDENLINE'*) ok ;; *) bad "#3925 the lines a file that is no asset adds are shown though it holds a null byte, even to a caller that asks for no text of a binary file" ;; esac
 case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" | LC_ALL=C tr -cd '\000' | wc -c | tr -d ' ')" in 0) bad "fixture for #3925: the patch of that file was meant to hold a null byte" ;; *) ok ;; esac
 got="$(pg_without_nulls pg_diff "$PG_DIR" "$HEADC" "$NULC" 2>/dev/null)"; rc=$?
 same "#3925 a patch taken without its null bytes ends as the patch did" 0 "$rc"
@@ -451,6 +451,50 @@ same "#3925 a patch that could not be read is still unread with its null bytes t
 got="$(pg_without_nulls pg_ask "$PG_DIR" merge-base --is-ancestor "$NULC" "$HEADC" 2>/dev/null)"; rc=$?
 same "#3925 git's own no is still 1 with the null bytes taken out" 1 "$rc"
 pg_close "$PG_DIR"
+
+ASSETS="$TMPROOT/assets"
+cp -R "$T" "$ASSETS"
+mkdir -p "$ASSETS/art dir" "$ASSETS/every"
+printf 'ASSETBYTES\n\0\n' > "$ASSETS/art dir/Shot.PNG"
+printf 'ASSETBYTES\n\0\n' > "$ASSETS/plan.docx"
+printf 'echo TEXTNAMEDASSET\n' > "$ASSETS/notes.ZIP"
+printf 'echo NULSOURCE\n\0\n' > "$ASSETS/tool.sh"
+printf '*.PNG diff\n*.docx diff\n*.sh -diff\n' >> "$ASSETS/.gitattributes"
+ASSET_TYPES=(${PG_ASSET_TYPES[@]+"${PG_ASSET_TYPES[@]}"})
+for type in ${ASSET_TYPES[@]+"${ASSET_TYPES[@]}"}; do
+  case "$type" in *[!a-z0-9]*|'') bad "#3925 the asset type '$type' holds something other than small letters and digits, which its rule cannot write" ;; esac
+  printf 'ASSETBYTES\n\0\n' > "$ASSETS/every/small.$type"
+  printf 'ASSETBYTES\n\0\n' > "$ASSETS/every/CAPITALS.$(printf '%s' "$type" | LC_ALL=C tr 'a-z' 'A-Z')"
+done
+git -C "$ASSETS" add .
+git -C "$ASSETS" commit -qm "assets and files named like them"
+ASSETC="$(git -C "$ASSETS" rev-parse HEAD)"
+pg_open "$ASSETS"
+got="$(pg_without_nulls pg_diff "$PG_DIR" "$HEADC" "$ASSETC" 2>/dev/null)"; rc=$?
+same "#3925 a patch that leaves assets out is read" 0 "$rc"
+same "#3925 a file git finds binary, named as an image, an office file or any listed type in small letters or capitals, is not shown as text, whatever the commit's own attributes say" \
+  0 "$(LC_ALL=C grep -c '^+ASSETBYTES' <<< "$got")"
+same "#3925 each is said to differ: the two named here and two of every listed type" \
+  "$((2 + 2 * ${#ASSET_TYPES[@]}))" "$(LC_ALL=C grep -c '^Binary files .* differ$' <<< "$got")"
+case "$got" in *"Binary files /dev/null and b/art dir/Shot.PNG differ"*) ok ;; *) bad "#3925 an image named in capitals, in a folder with a space, is said to differ" ;; esac
+for type in png jpg jpeg gif pdf docx xlsx pptx wasm sqlite woff2 zip mp4; do
+  case "$got" in *"Binary files /dev/null and b/every/small.$type differ"*) ok ;; *) bad "#3925 .$type is a listed asset type" ;; esac
+done
+case "$got" in *'+echo TEXTNAMEDASSET'*) ok ;; *) bad "#3925 a text file named notes.ZIP is still shown as text" ;; esac
+case "$got" in *'+echo NULSOURCE'*) ok ;; *) bad "#3925 a source file holding a null byte is still shown as text, though the commit's own attributes say -diff" ;; esac
+mv "$PG_DIR/assets" "$PG_DIR/assets.kept" 2>/dev/null
+mkdir "$PG_DIR/assets"
+got="$(pg_diff "$PG_DIR" "$HEADC" "$ASSETC" 2>/dev/null)"; rc=$?
+unread "a reading whose list of asset types cannot be written" "$rc" "$got"
+rmdir "$PG_DIR/assets"
+pg_close "$PG_DIR"
+{ LC_ALL=C head -c 9000 /dev/zero | LC_ALL=C tr '\000' 'a'; printf '\0\n'; } > "$ASSETS/late.png"
+asset_said=""
+for named in "art dir/Shot.PNG" plan.docx every/small.woff2 notes.ZIP tool.sh late.png no-such.png README; do
+  if pg_asset_file "$ASSETS/$named"; then asset_said="$asset_said$named=asset "; else asset_said="$asset_said$named=read "; fi
+done
+same "#3925 a file on disk is an asset only when its name ends in a listed type and its first 8000 bytes hold a null byte, as git judges it" \
+  "art dir/Shot.PNG=asset plan.docx=asset every/small.woff2=asset notes.ZIP=read tool.sh=read late.png=read no-such.png=read README=read " "$asset_said"
 
 RULES="$TMPROOT/committed-rules"
 cp -R "$T" "$RULES"

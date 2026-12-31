@@ -1259,6 +1259,23 @@ printf '%s\n' "$WF_JOB_NONE" > "$R/$ACCENTED_WF"
 out=$(run_hook "git add $ACCENTED_WF && git commit -qm wf && git push" "$R")
 assert_contains "#3925 a tracked workflow file named with a letter outside ASCII, changed and committed by the pushing command, is read as a workflow" 'L313' "$out"
 
+R=$(make_repo asset-binary 'notes' notes.txt)
+mkdir -p "$R/media"
+printf 'ftyp\000\001\napp.get("/clip", handler)\n' > "$R/media/Clip.MP4"
+git -C "$R" add media && git -C "$R" commit -qm media
+case "$(git -C "$R" diff --text '@{u}' HEAD -- media | LC_ALL=C tr -d '\000')" in
+  *'+app.get("/clip", handler)'*) PASS=$((PASS+1)); echo "PASS: (control) the bytes of that video, read as text, hold a route" ;;
+  *) FAIL=$((FAIL+1)); echo "FAIL: (control) the bytes of that video, read as text, were meant to hold a route, so the next row is about nothing" ;;
+esac
+out=$(run_hook "git push" "$R")
+case "$out" in
+  *L18*) FAIL=$((FAIL+1)); echo "FAIL: #3925 a video git finds binary is not read as text, so bytes that spell a route raise nothing ($out)" ;;
+  *) PASS=$((PASS+1)); echo "PASS: #3925 a video git finds binary is not read as text, so bytes that spell a route raise nothing" ;;
+esac
+R=$(make_repo asset-text 'app.get("/clip", handler)' media/notes.MP4)
+out=$(run_hook "git push" "$R")
+assert_contains "#3925 a text file named notes.MP4 is still read" 'L18' "$out"
+
 R=$(make_repo wf-nowhere "$WF_JOB_NONE" "$ACCENTED_WF")
 out=$(run_hook "git push" "$R" TMPDIR="$WORK/no-such-folder")
 assert_contains "#3925 a reading that could not be opened: the advisory says it did not run" 'LESSONS ADVISORY DID NOT RUN' "$out"

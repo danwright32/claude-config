@@ -1020,6 +1020,50 @@ case "$BGF_RC" in
   *) bent_tally "#3925 a font, an icon and an archive whose bytes hold an emoji sequence are let through" "the gate answered $BGF_RC and said: ${BGF_SAID:0:300}" ;;
 esac
 
+UPPER_WORK="$(bgf_repo "$WORKDIR/upper-asset" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
+mkdir -p "$UPPER_WORK/assets"
+asset_bytes > "$UPPER_WORK/assets/Shot.PNG"
+asset_bytes > "$UPPER_WORK/assets/IMG.JPG"
+asset_bytes > "$UPPER_WORK/assets/scan.PDF"
+asset_bytes > "$UPPER_WORK/assets/plan.docx"
+asset_bytes > "$UPPER_WORK/assets/Sheet.XLSX"
+asset_bytes > "$UPPER_WORK/assets/deck.pptx"
+asset_bytes > "$UPPER_WORK/assets/app.wasm"
+asset_bytes > "$UPPER_WORK/assets/store.sqlite"
+asset_commit "$UPPER_WORK"
+case "$(git -C "$UPPER_WORK" diff --text '@{u}' HEAD -- assets | python3 "$DIR/lib/style-scan.py")" in
+  *"assets/IMG.JPG"*"assets/Shot.PNG"*"assets/plan.docx"*"assets/scan.PDF"*) bent_tally "(control) the bytes of those images and office files, read as text, break the rule" ok ;;
+  *) bent_tally "(control) the bytes of those images and office files, read as text, break the rule" "the scan found nothing in them, so the next row is about nothing" ;;
+esac
+bent_run "$UPPER_WORK"
+case "$BGF_RC" in
+  0) bent_tally "#3925 an image and a PDF named in capitals, an office file, a wasm module and a database whose bytes hold an emoji sequence are let through" ok ;;
+  *) bent_tally "#3925 an image and a PDF named in capitals, an office file, a wasm module and a database whose bytes hold an emoji sequence are let through" "the gate answered $BGF_RC and said: ${BGF_SAID:0:300}" ;;
+esac
+NEW_WORK="$(bgf_repo "$WORKDIR/new-asset" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
+mkdir -p "$NEW_WORK/assets"
+asset_bytes > "$NEW_WORK/assets/Brand.WOFF2"
+run_style_hook "$E2E" "cd $NEW_WORK && git add assets && git commit -qm font && git push"
+case "$STYLE_CODE" in
+  0) bent_tally "#3925 a new font the pushing command adds and commits is let through, as it is once committed" ok ;;
+  *) bent_tally "#3925 a new font the pushing command adds and commits is let through, as it is once committed" "the gate answered $STYLE_CODE and said: ${STYLE_MSG:0:300}" ;;
+esac
+printf '%s\n' "$BAD" > "$NEW_WORK/assets/notes.WOFF2"
+run_style_hook "$E2E" "cd $NEW_WORK && git add assets && git commit -qm font && git push"
+case "$STYLE_CODE>$STYLE_MSG" in
+  '2>'*"assets/notes.WOFF2"*) bent_tally "#3925 a new text file named notes.WOFF2 that the pushing command adds and commits is still read and judged" ok ;;
+  *) bent_tally "#3925 a new text file named notes.WOFF2 that the pushing command adds and commits is still read and judged" "the gate answered $STYLE_CODE and said: ${STYLE_MSG:0:300}" ;;
+esac
+TEXT_WORK="$(bgf_repo "$WORKDIR/text-asset" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
+mkdir -p "$TEXT_WORK/assets"
+printf '%s\n' "$BAD" > "$TEXT_WORK/assets/notes.DOCX"
+asset_commit "$TEXT_WORK"
+bent_run "$TEXT_WORK"
+case "$BGF_RC>$BGF_SAID" in
+  '2>'*"assets/notes.DOCX"*) bent_tally "#3925 a text file named notes.DOCX is still read and judged" ok ;;
+  *) bent_tally "#3925 a text file named notes.DOCX is still read and judged" "the gate answered $BGF_RC and said: ${BGF_SAID:0:300}" ;;
+esac
+
 NAMED_WORK="$(bgf_repo "$WORKDIR/named" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
 mkdir -p "$NAMED_WORK/assets" "$NAMED_WORK/.git/info"
 printf '%s\n' "$BAD" > "$NAMED_WORK/assets/x.woff"
