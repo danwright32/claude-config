@@ -436,9 +436,10 @@ const keepReading = async ($: EngineInterface, root: string, reading: Reading) =
 }
 
 const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): Promise<Reading | { unread: string }> => {
+  let listing: Promise<string[]> | undefined
   try {
     const own: Deadline = { at: (await $.clock.now()) + GROWTH_READ_MS }
-    const listing = listAt($, root, repo, head).then(async list => {
+    listing = listAt($, root, repo, head).then(async list => {
       if ('files' in list) return list.files
       if (list.isCut) throw new Cut(list.unlisted)
       try {
@@ -462,6 +463,7 @@ const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: s
     return reading
   } catch (err) {
     const unread = err instanceof Late ? `not read within ${GROWTH_READ_MS / 1000} seconds` : msg(err)
+    if (err instanceof Cut) await listing?.catch(() => undefined)
     growthFailures.set(repo, { why: unread, ...(err instanceof Cut ? { cutAt: key } : {}) })
     return { unread }
   }

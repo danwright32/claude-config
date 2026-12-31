@@ -369,6 +369,18 @@ test('a list of files too slow for its own limit and then found cut by the longe
   expect(listsRun(w)).toBe(2)
 })
 
+test('an edit beside a file an issue names is held while the print of history is cut and the list of files is slower than its own limit, since the longer read of the list is waited for (#6081)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.numstat = logOf(ENGINE_KEEPS + 1)
+  w.ctl.listMs = LIST_LIMIT_MS + 500
+  beside(w)
+  const r = await editFor($ as never, w, MAIL, 'c1', DEADLINE_MS + 100)
+  expect(refusal(r)).toContain('The area check held this Edit')
+  expect(refusal(r)).toContain(`Its growth could not be read (${cutPrint('log')}).`)
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], growth: { unread: cutPrint('log') } })
+  expect(listsRun(w)).toBe(2)
+})
+
 type W = ReturnType<typeof world>
 const SLOW_LIST_MS = 1_500
 const LIST_LIMIT_MS = 2_000
