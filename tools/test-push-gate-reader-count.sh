@@ -124,7 +124,7 @@ checkouts whose main branch marks a file that starts as text binary by a committ
 checkouts whose main branch sends a file through a converter this Mac has set: N
 checkouts whose committed rules could not be read: N
 merged ranges asked: N (could not be checked out: N)
-merged ranges asked again because a copy of the hooks changed: N
+merged ranges asked again because the hooks or the time they are given changed: N
 pushes asked, one for each range and hook: N
 same verdict: N (of those, said in other words: N)
 newly refused: N
@@ -166,7 +166,7 @@ cp "$WORK/cut.tsv" "$(ls "$WORK/results-c"/*.tsv)"
 run_count "$WORK/results-c" --ranges 4 "$REPO"
 check "a range a stopped run left half asked is asked again whole" "pushes asked, one for each range and hook: 20" "$out"
 check_eq "and only the ranges not finished are asked" "15" "$(wc -l < "$B/asked.log" | tr -d ' ')"
-check "and no range is said to be asked again for a changed hook" "asked again because a copy of the hooks changed: 0" "$out"
+check "and no range is said to be asked again for a changed hook" "asked again because the hooks or the time they are given changed: 0" "$out"
 
 : > "$B/asked.log"
 run_count "$WORK/results-c" --ranges 4 "$REPO"
@@ -175,16 +175,23 @@ check "and still counts every range" "pushes asked, one for each range and hook:
 printf '%s\n' ':' >> "$B/check-style-guide.sh"
 : > "$B/asked.log"
 run_count "$WORK/results-c" --ranges 4 "$REPO"
-check "after a hook of the compared copy changes, every range is asked again and the count says how many" "asked again because a copy of the hooks changed: 4" "$out"
+check "after a hook of the compared copy changes, every range is asked again and the count says how many" "asked again because the hooks or the time they are given changed: 4" "$out"
 check_eq "and each hook is asked once for each" "20" "$(wc -l < "$B/asked.log" | tr -d ' ')"
 check "and no older answer is counted beside the new ones" "pushes asked, one for each range and hook: 20" "$out"
 mkdir -p "$M/lib"
 printf 'changed\n' > "$M/lib/push-git.sh"
 : > "$B/asked.log"
 run_count "$WORK/results-c" --ranges 2 "$REPO"
-check "after the reader beside main's copy changes, the ranges are asked again" "asked again because a copy of the hooks changed: 2" "$out"
+check "after the reader beside main's copy changes, the ranges are asked again" "asked again because the hooks or the time they are given changed: 2" "$out"
 check_eq "and only the ranges this count covers" "10" "$(wc -l < "$B/asked.log" | tr -d ' ')"
 check "and the ranges it does not cover, answered by the older copies, are not counted" "pushes asked, one for each range and hook: 10" "$out"
+: > "$B/asked.log"
+run_count "$WORK/results-c" --ranges 2 --hook-seconds 45 "$REPO"
+check "after the time a hook is given changes, the ranges are asked again" "asked again because the hooks or the time they are given changed: 2" "$out"
+check_eq "and each hook is asked once for each of them" "10" "$(wc -l < "$B/asked.log" | tr -d ' ')"
+: > "$B/asked.log"
+run_count "$WORK/results-c" --ranges 2 --hook-seconds 45 "$REPO"
+check_eq "and a count run again with that same time asks no push" "0" "$(wc -l < "$B/asked.log" | tr -d ' ')"
 rm -rf "$M/lib"
 
 printf '%s\n' "check-deferrals.sh four refuse" "lessons-advisory.sh four say" > "$M/rules"
@@ -195,6 +202,20 @@ check "the crash, and a finding the other copy's advisory did not run to say, ar
 check "the crash is counted under its hook" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
 check "and the advisory that did not run under its own" "  lessons advisory: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
 check "and neither is counted as differing some other way" "differing some other way: 0" "$out"
+
+printf '%s\n' "check-deferrals.sh four refuse" "lessons-advisory.sh four say" > "$M/rules"
+printf '%s\n' "check-deferrals.sh four unread" "lessons-advisory.sh four did-not-read" > "$B/rules"
+run_count "$WORK/results-j" --ranges 1 "$REPO"
+check_eq "a finding main's advisory says that the other copy's advisory could not read the push to say ends the count with exit 1" "1" "$rc"
+check "that push goes through with the finding lost, so it is newly allowed" "  lessons advisory: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
+check "a refusing hook that could not read the push still refuses it, so it stays unread" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 1, out of time 0, other 0" "$out"
+
+printf '%s\n' "check-deferrals.sh four refuse" > "$M/rules"
+printf '%s\n' "check-deferrals.sh four hang" "check-grep-quiet-invert.sh four hang" > "$B/rules"
+out="$(bash "$TOOL" --results "$WORK/results-t" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 1 --hook-seconds 10 "$REPO" 2>&1)"; rc=$?
+check_eq "a push main's copy refuses in time that the other copy runs past its time on ends the count with exit 1" "1" "$rc"
+check "a hook stopped at its time does not block, so that push is newly allowed" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
+check "a push main's copy allows that the other copy runs past its time on is still no verdict" "  quiet inverted grep: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 1, other 0" "$out"
 
 printf '%s\n' "check-style-guide.sh four hang" > "$M/rules"
 : > "$B/rules"

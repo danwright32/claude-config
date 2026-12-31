@@ -3343,7 +3343,10 @@ are given as full ids, and `pg_commit` turns `HEAD` or a full `refs/...` name in
 own no (the merge conflicts, the reference is not there, the commit is no ancestor). Exit 3
 (`PG_UNREAD`) means it could not be read, never that nothing changed, so a caller checks the exit code
 before the text: a comparison that failed partway has already printed some of it. The folder of a
-reader that was killed is removed by the next reading.
+reader that was killed is removed by the next reading. `pg_diff` compares every file as text
+(`--text`), so the lines a file with a null byte adds are shown, and it writes a name with a letter
+outside ASCII as it is (`core.quotePath=false`), where git's default puts it in quotes and a caller
+that cuts `b/` off the `+++` line gets a name that matches no path.
 
 ### The push gates that read commits through the reader (#3925)
 
@@ -3376,8 +3379,10 @@ What an ordinary push can newly meet:
 
 - A file the repository's own committed `.gitattributes` marks `binary`, or sends through a
   converter, is compared as it stands, because the reader reads no attributes. A line in
-  it that breaks a rule is now refused. A file that holds a null byte is still binary to these five
-  gates: none of them asks for `--text`.
+  it that breaks a rule is now refused.
+- A file that holds a null byte is compared as text by the style, deferrals and grep gates and the
+  advisory, because `pg_diff` asks for `--text`. A line added in such a file is now judged like any
+  other, where main's gates saw only that a binary file differed.
 - A clone that lacks an object the commits name (a partial clone) cannot be read. The four gates
   refuse it, the advisory says it did not run, and `scanners-before-push.sh` refuses a listing it
   could not read. `require-tests-before-push.sh` and `simplify-before-push.sh` do not refuse it:
@@ -3432,13 +3437,18 @@ copies of the five hooks the same `git push`: main's and this checkout's. It pri
 a path, a branch or a line of code, and how many of the given checkouts hold one of the settings
 above or a committed rule that hides text. The committed rules are read through `lib/push-git.sh`,
 so a rule only the checkout holds neither counts as one nor hides one, and a read git fails is
-counted under "could not be read". It ends with exit 1 when any push main's copy refuses is allowed
-by the other, and a push the other copy crashes on, or says did not run for, counts as allowed.
+counted under "could not be read". It ends with exit 1 when any push main's copy refuses gets
+through the other. That is a push the other copy allows, crashes on, says did not run for, or runs
+past its time on (a hook stopped at its time does not block), and a finding of main's advisory on a
+push the other advisory could not read (the advisory never blocks, so the finding is lost). A
+refusing hook that could not read a push still refuses it, so that stays "unread".
 Every answer is kept with a mark of both copies of the hooks (the five hooks and every file under
-`lib`). When either copy has changed, the ranges are asked again, the count says how many, and an
-answer from an older copy is never counted. Each hook is held to the time `settings.hooks.json` gives it (30 seconds,
-60 for the doc gate; `--hook-seconds` sets another) through `lib/bounded-run.sh`, and a push either
-copy ran past it on is counted apart as no verdict: without the bound main's advisory ran 19
+`lib`) and of the time each hook is given. When any of those has changed, the ranges are asked
+again, the count says how many, and an older answer is never counted. Each hook is held to the time
+`settings.hooks.json` gives it (30 seconds,
+60 for the doc gate; `--hook-seconds` sets another) through `lib/bounded-run.sh`. A push main's
+copy ran past it on is counted apart as no verdict, and so is one main's copy allows that the
+other ran past it on: without the bound main's advisory ran 19
 minutes on one real range (measured on 2026-12-30) and the count stood still. `--results` is kept so a stopped count goes on where it was; `--scratch`
 is thrown away. Suite: `tools/test-push-gate-reader-count.sh`.
 

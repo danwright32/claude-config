@@ -26,17 +26,20 @@ stand in that calls every issue closed.
 It prints totals only: no repository's name, no path, no branch and no line of code. The lessons
 advisory never refuses a push, so for it "refused" means it said a finding and "allowed" that it
 said none. "unread" is a push the compared copy could not read through lib/push-git.sh. A push
-either copy ran past its time on is counted apart and is no verdict. A push main's copy refuses
-that the compared copy crashes on, or says did not run for, got through, so it is counted as newly
-allowed.
+main's copy ran past its time on is counted apart and is no verdict, and so is one main's copy
+allows that the compared copy ran past its time on. A push main's copy refuses got through, and is
+counted as newly allowed, when the compared copy allows it, crashes on it, says it did not run for
+it, or runs past its time on it (a hook stopped at its time does not block), and when the compared
+advisory could not read it (the advisory never blocks, so the finding is lost).
 
   --results <folder>      Kept. One file of finished ranges for each repository, so a count that
                           was stopped goes on from where it was. It costs hours to make again, so
                           keep it in a session's notes folder, never in a scratch folder. Every
-                          answer is kept with a mark of both copies of the hooks: the five hooks
-                          and every file under lib, lib/push-git.sh among them. Where either copy
-                          has changed since, the ranges are asked again and the count says how
-                          many. An answer from an older copy is never counted.
+                          answer is kept with a mark of both copies of the hooks (the five hooks
+                          and every file under lib, lib/push-git.sh among them) and of the time
+                          each hook is given. Where any of those has changed since, the ranges
+                          are asked again and the count says how many. An answer from an older
+                          copy, or under another time, is never counted.
   --scratch <folder>      Thrown away. The clones, the copy of main's hooks, a throwaway home and
                           temp folder. Rebuilt in minutes, so a scratch folder is the place for it.
   --ranges <number>       How many of the newest merged ranges to ask for each repository (200).
@@ -47,8 +50,8 @@ allowed.
                           gives each (30 seconds, 60 for doc issue references). A hook that runs
                           past it is stopped, as a real push would stop it, and counted apart.
 
-Exit 0 when no push main's hooks refuse is allowed by the other copy, 1 when one is (allowed,
-crashed on, or said did not run for), 2 when the count could not be made.
+Exit 0 when no push main's hooks refuse gets through the other copy, 1 when one does, 2 when the
+count could not be made.
 USAGE
 }
 
@@ -270,7 +273,7 @@ count_repository() {
 
 main_stamp="$(stamp_of "$MAIN_HOOKS")" || fail "main's hooks could not be read to tell one copy of them from another"
 branch_stamp="$(stamp_of "$BRANCH_HOOKS")" || fail "the hooks to compare could not be read to tell one copy of them from another"
-STAMP="$(printf '%s %s' "$main_stamp" "$branch_stamp" | cksum | tr -d ' ')"
+STAMP="$(printf '%s %s %s' "$main_stamp" "$branch_stamp" "${HOOK_SECONDS[*]}" | cksum | tr -d ' ')"
 case "$STAMP" in ''|*[!0-9]*) fail "the two copies of the hooks could not be told from other copies" ;; esac
 
 ranges_again=0
@@ -300,6 +303,14 @@ for repo in "${REPOS[@]}"; do
   count_repository "$top" "$key"
 done
 
+got_through() {
+  case "$2" in
+    allow|error|not-run|timeout) return 0 ;;
+    unread) [ "${GATES[$1]}" = lessons-advisory.sh ] ;;
+    *) return 1 ;;
+  esac
+}
+
 SAME=(); WORDS=(); REFUSED=(); ALLOWED=(); UNREAD=(); TIMED=(); OTHER=(); ASKED=()
 for index in "${!GATES[@]}"; do
   SAME[$index]=0; WORDS[$index]=0; REFUSED[$index]=0; ALLOWED[$index]=0; UNREAD[$index]=0; TIMED[$index]=0; OTHER[$index]=0; ASKED[$index]=0
@@ -320,13 +331,14 @@ for key in ${KEYS[@]+"${KEYS[@]}"}; do
     while read -r _ index main_verdict main_words branch_verdict branch_words stamp; do
       [ "${stamp:-}" = "$STAMP" ] || continue
       ASKED[$index]=$((ASKED[$index] + 1))
-      if [ "$main_verdict" = timeout ] || [ "$branch_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
+      if [ "$main_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
+      elif [ "$main_verdict" = refuse ] && got_through "$index" "$branch_verdict"; then ALLOWED[$index]=$((ALLOWED[$index] + 1))
+      elif [ "$branch_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
       elif [ "$branch_verdict" = unread ]; then UNREAD[$index]=$((UNREAD[$index] + 1))
       elif [ "$main_verdict" = "$branch_verdict" ]; then
         SAME[$index]=$((SAME[$index] + 1))
         [ "$main_words" = "$branch_words" ] || WORDS[$index]=$((WORDS[$index] + 1))
       elif [ "$main_verdict" = allow ] && [ "$branch_verdict" = refuse ]; then REFUSED[$index]=$((REFUSED[$index] + 1))
-      elif [ "$main_verdict" = refuse ] && case "$branch_verdict" in allow|error|not-run) true ;; *) false ;; esac; then ALLOWED[$index]=$((ALLOWED[$index] + 1))
       else OTHER[$index]=$((OTHER[$index] + 1)); fi
     done <<< "$rows"
   done < "$RESULTS/$key.ranges"
@@ -339,7 +351,7 @@ printf 'checkouts whose main branch marks a file that starts as text binary by a
 printf 'checkouts whose main branch sends a file through a converter this Mac has set: %s\n' "$with_converter"
 printf 'checkouts whose committed rules could not be read: %s\n' "$rules_unread"
 printf 'merged ranges asked: %s (could not be checked out: %s)\n' "$ranges_asked" "$ranges_unplaced"
-printf 'merged ranges asked again because a copy of the hooks changed: %s\n' "$ranges_again"
+printf 'merged ranges asked again because the hooks or the time they are given changed: %s\n' "$ranges_again"
 printf 'pushes asked, one for each range and hook: %s\n' "$(total "${ASKED[@]}")"
 printf 'same verdict: %s (of those, said in other words: %s)\n' "$(total "${SAME[@]}")" "$(total "${WORDS[@]}")"
 printf 'newly refused: %s\n' "$(total "${REFUSED[@]}")"
