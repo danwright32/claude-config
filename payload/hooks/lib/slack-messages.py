@@ -170,7 +170,7 @@ def tests_among(names):
                          stderr=subprocess.DEVNULL, env={"PATH": os.environ.get("PATH", os.defpath)})
     if ran.returncode or len(ran.stdout) != len(names) or ran.stdout.strip(b"01"):
         raise RuleUnread()
-    return {name for name, answer in zip(names, ran.stdout.decode("ascii")) if answer == "1"}
+    return {name for name, answer in zip(names, ran.stdout.decode("ascii", "strict")) if answer == "1"}
 
 
 def left_out(names):
