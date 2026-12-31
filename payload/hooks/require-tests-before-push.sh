@@ -572,7 +572,7 @@ leave_out_comment_only() {
   done <<SOURCE_PATHS_EOF
 $source_paths
 SOURCE_PATHS_EOF
-  every="$(pc_diff "${paths[@]}")" || {
+  every="$(pg_without_nulls pc_diff "${paths[@]}")" || {
     rc=$?
     comment_search_failed "git failed reading $(pc_diff_failure "$rc")"
     return 0
@@ -587,7 +587,7 @@ SOURCE_PATHS_EOF
     [ -n "$f" ] || continue
     gate_over && time_cut "checking which files only $comment_does comments"
     case $'\n'"$source_paths" in *$'\n'"$f"$'\n'*) ;; *) continue ;; esac
-    f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pc_diff ":(literal)$f")" || {
+    f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pg_without_nulls pc_diff ":(literal)$f")" || {
       rc=$?
       COMMENT_UNREAD="${COMMENT_UNREAD}Note: the gate could not check whether $f only ${comment_does}s comment or blank lines, because"$'\n'"git failed reading $(pc_diff_failure "$rc"), so the file was judged as code."$'\n\n'
       continue
@@ -674,7 +674,7 @@ NAMES_EOF
   # Read here, before the zero test floor, so an earlier test whose diff cannot be shown (git
   # failing, or every one of them generated content the judge is never shown) counts for nothing
   # rather than sending the judge a push with no test in front of it.
-  if ! EARLIER_DIFF="$(pc_diff_since "$BRANCH_BASE" "${EARLIER_TESTS[@]}")" \
+  if ! EARLIER_DIFF="$(pg_without_nulls pc_diff_since "$BRANCH_BASE" "${EARLIER_TESTS[@]}")" \
      || [ -z "$EARLIER_DIFF" ]; then
     EARLIER_TESTS=(); earlier_list=""; EARLIER_DIFF=""; BRANCH_BASE=""
     BRANCH_NOTE="git could not show the diff of the tests this branch changed since it left $BRANCH_DEF"
@@ -700,7 +700,7 @@ if [ "$test_changed" -eq 0 ]; then
     gate_over && time_cut "checking whether this push changes only comments"
     examined=$((examined+1))
     style="$(docs_style_for "$f")"
-    f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pc_diff "$f")" \
+    f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pg_without_nulls pc_diff "$f")" \
       || { rc=$?; DOCS_UNREAD="git failed reading $(pc_diff_failure "$rc") for $f"; docs_only=0; break; }
     case "$f" in
       *.py) py_docstrings_as_comments <<< "$f_diff" | diff_docs_only "$style" ;;
@@ -789,7 +789,7 @@ msgs="$(pc_messages)"
 # its tests, or its code, missing, and a pass on the half it saw let the push through silently.
 diff_tests=""
 if [ "${#TEST_PATHSPEC[@]}" -gt 0 ]; then
-  diff_tests="$(pc_diff "${TEST_PATHSPEC[@]}")" \
+  diff_tests="$(pg_without_nulls pc_diff "${TEST_PATHSPEC[@]}")" \
     || { rc=$?; fail_open "could not read the diff of the tests this push carries: git failed reading $(pc_diff_failure "$rc")"; }
 fi
 own_tests="$diff_tests"
@@ -805,7 +805,7 @@ fi
 TEST_EXCLUDES=()
 for tp in "${TEST_PATHSPEC[@]}"; do TEST_EXCLUDES+=(":(exclude)$tp"); done
 # The mod-kit copies counted as tested (#2258) are left out too: they are not judged.
-diff_code="$(pc_diff . "${TEST_EXCLUDES[@]}" ${MODKIT_EXCLUDES[@]+"${MODKIT_EXCLUDES[@]}"} ${COMMENT_EXCLUDES[@]+"${COMMENT_EXCLUDES[@]}"})" \
+diff_code="$(pg_without_nulls pc_diff . "${TEST_EXCLUDES[@]}" ${MODKIT_EXCLUDES[@]+"${MODKIT_EXCLUDES[@]}"} ${COMMENT_EXCLUDES[@]+"${COMMENT_EXCLUDES[@]}"})" \
   || { rc=$?; fail_open "could not read the diff of the code this push carries: git failed reading $(pc_diff_failure "$rc")"; }
 
 SECTION_NAME_PY='

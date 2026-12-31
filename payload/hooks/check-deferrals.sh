@@ -202,7 +202,7 @@ if [ -n "$from" ]; then
   reading="$PG_DIR"
   trap 'pg_close "$reading"' EXIT
   head_id="$(pg_commit "$reading" HEAD)" || reading_refusal "which commit HEAD names in $top"
-  committed_diff="$(pg_diff "$reading" "$from" "$head_id" "${CTX[@]}" -- . "${EXCLUDES[@]}")" \
+  committed_diff="$(pg_without_nulls pg_diff "$reading" "$from" "$head_id" "${CTX[@]}" -- . "${EXCLUDES[@]}")" \
     || reading_refusal "what the commits from $from to HEAD change"
 fi
 

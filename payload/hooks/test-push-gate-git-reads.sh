@@ -369,6 +369,30 @@ if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok; else bad "#3925 the scan judged a 
 out="$(scan committed "$FX" lib.sh::three)"; rc=$?
 case "$rc $out" in "1 "*"is not there"*) ok ;; *) bad "#3925 the scan passed a function that is not there: [$out] (exit $rc)" ;; esac
 
+CAPTURING=(check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh lessons-advisory.sh require-tests-before-push.sh simplify-before-push.sh)
+raw_captures() {
+  local in="$1"
+  shift
+  ( cd "$in" && LC_ALL=C grep -n -E '\$\(([A-Z_]+="[^"]*" +)?(pg_diff|pc_diff|pc_diff_since) ' "$@" )
+}
+rm -rf "$FX"; mkdir -p "$FX"
+printf '%s\n' 'committed_diff="$(pg_diff "$reading" "$from" "$head_id" -- .)" || exit 2' \
+  'f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pc_diff "$f")" || exit 2' \
+  'if ! EARLIER_DIFF="$(pc_diff_since "$BRANCH_BASE" "${EARLIER_TESTS[@]}")"; then :; fi' \
+  'kept="$(pg_without_nulls pg_diff "$reading" "$from" "$head_id")" || exit 2' > "$FX/gate.sh"
+case "$(raw_captures "$FX" gate.sh | cut -d: -f1 | tr '\n' ' ')" in
+  "1 2 3 ") ok ;;
+  *) bad "(control) the look for a patch captured with its null bytes did not find the three written main's way and pass the one taken without them: [$(raw_captures "$FX" gate.sh)]" ;;
+esac
+raw="$(raw_captures "$DIR" "${CAPTURING[@]}")"
+if [ -z "$raw" ]; then ok; else
+  bad "#3925 a push gate captures a patch with its null bytes still in it, which bash 4.4 and later answers with a warning of its own inside the gate's words (take it through pg_without_nulls):$(printf '\n%s' "$raw" | cut -c1-160 | sed '2,$s/^/  /')"
+fi
+for capturing in "${CAPTURING[@]}"; do
+  if LC_ALL=C grep -q -E '\$\(([A-Z_]+="[^"]*" +)?pg_without_nulls (pg_diff|pc_diff|pc_diff_since) ' "$DIR/$capturing"; then ok
+  else bad "#3925 $capturing captures no patch through pg_without_nulls, so the row above read nothing of it"; fi
+done
+
 FLAGS="$( . "$DIR/lib/push-changes.sh" 2>/dev/null; printf '%s\n' ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} )"
 for flag in --src-prefix=a/ --dst-prefix=b/ --no-color --text --no-ext-diff --no-textconv; do
   case $'\n'"$FLAGS"$'\n' in *$'\n'"$flag"$'\n'*) ok ;; *) bad "PC_DIFF_AS_WRITTEN in lib/push-changes.sh does not hold $flag" ;; esac

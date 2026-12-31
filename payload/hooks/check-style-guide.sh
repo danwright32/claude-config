@@ -158,6 +158,20 @@ while IFS= read -r pat; do
   [ -n "$pat" ] && EXCLUDES+=(":(exclude)$pat")
 done <<< "$excl"
 
+BINARY_TYPES=(ttf otf ttc woff woff2 eot webp ico icns bmp tif tiff avif heic zip gz tgz bz2 xz 7z jar mp3 mp4 m4a mov wav ogg webm)
+BINARY_ASSETS=()
+binary_assets() {
+  local added deleted name ending type
+  while IFS=$'\t' read -r added deleted name; do
+    [ "$added" = "-" ] && [ "$deleted" = "-" ] || continue
+    case "$name" in '"'*) continue ;; *.*) ;; *) continue ;; esac
+    ending="$(printf '%s' "${name##*.}" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+    for type in "${BINARY_TYPES[@]}"; do
+      if [ "$ending" = "$type" ]; then BINARY_ASSETS+=(":(exclude,literal)$name"); break; fi
+    done
+  done <<< "$1"
+}
+
 # A whole file, in the shape the detector reads, for a file git has never seen.
 new_file_block() {  # $1 = path, one the scanner has already said is not excluded
   [ -f "$1" ] || return 0
@@ -189,7 +203,10 @@ if [ -n "$from" ]; then
   reading="$PG_DIR"
   trap 'pg_close "$reading"' EXIT
   head_id="$(pg_commit "$reading" HEAD)" || reading_refusal "which commit HEAD names in $top"
-  committed_diff="$(pg_diff "$reading" "$from" "$head_id" -- . "${EXCLUDES[@]}")" \
+  binary_stat="$(pg_ask "$reading" -c core.quotePath=false diff --no-renames --numstat "$from" "$head_id" -- . "${EXCLUDES[@]}")" \
+    || reading_refusal "which of the files the commits from $from to HEAD change are binary"
+  binary_assets "$binary_stat"
+  committed_diff="$(pg_without_nulls pg_diff "$reading" "$from" "$head_id" -- . "${EXCLUDES[@]}" ${BINARY_ASSETS[@]+"${BINARY_ASSETS[@]}"})" \
     || reading_refusal "what the commits from $from to HEAD change"
 fi
 

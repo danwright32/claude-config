@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 PG_UNREAD=3
 PG_DIR=""
+PG_SAID=""
 
-pg__said() { printf 'push-git: %s\n' "$1" >&2; }
+pg__said() { PG_SAID="$1"; printf 'push-git: %s\n' "$1" >&2; }
 
 pg__git() (
   git_folder="$1"
@@ -76,6 +77,7 @@ pg__fill() (
 pg_open() {
   local repository="${1:-}" made_in="${TMPDIR:-/tmp}" owner made rc=0
   PG_DIR=""
+  PG_SAID=""
   if [ -z "$repository" ]; then pg__said "no repository was named"; return "$PG_UNREAD"; fi
   made_in="$(CDPATH='' cd -- "$made_in" 2>/dev/null && pwd -P)" \
     || { pg__said "no folder could be made in ${TMPDIR:-/tmp}"; return "$PG_UNREAD"; }
@@ -122,6 +124,14 @@ pg_diff() {
   pg__ids "$dir" "$from" "$to" || return "$PG_UNREAD"
   shift 3
   pg_ask "$dir" -c core.quotePath=false diff --text "$from" "$to" "$@"
+}
+
+pg_without_nulls() {
+  local -a ended
+  "$@" | LC_ALL=C tr -d '\000'
+  ended=("${PIPESTATUS[@]}")
+  if [ "${ended[0]}" -ne 0 ]; then return "${ended[0]}"; fi
+  if [ "${ended[1]}" -ne 0 ]; then return "$PG_UNREAD"; fi
 }
 
 pg_names() {

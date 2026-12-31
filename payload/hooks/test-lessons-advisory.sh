@@ -1236,6 +1236,14 @@ R=$(make_repo wf-accented "$WF_JOB_NONE" "$ACCENTED_WF")
 out=$(run_hook "git push" "$R")
 assert_contains "#3925 a workflow file named with a letter outside ASCII is still read as a workflow" 'L313' "$out"
 
+out=$(run_hook "git push" "$R" TMPDIR="$WORK/no-such-folder")
+assert_contains "#3925 a reading that could not be opened: the advisory says it did not run" 'LESSONS ADVISORY DID NOT RUN' "$out"
+assert_contains "#3925 a reading that could not be opened: the notice carries the reader's own reason" "no folder could be made in $WORK/no-such-folder" "$out"
+case "$out" in
+  *"could not read the repository at"*) FAIL=$((FAIL+1)); echo "FAIL: #3925 a reading that could not be opened for want of a folder is not blamed on the repository ($out)" ;;
+  *) PASS=$((PASS+1)); echo "PASS: #3925 a reading that could not be opened for want of a folder is not blamed on the repository" ;;
+esac
+
 echo "passed: $PASS, failed: $FAIL"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -441,6 +441,15 @@ NULC="$(git -C "$NULS" rev-parse HEAD)"
 pg_open "$NULS"
 case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" | tr -d '\0')" in *'+echo HIDDENLINE'*) ok ;; *) bad "the lines a file adds are shown though it holds a null byte" ;; esac
 case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" --no-text | tr -d '\0')" in *HIDDENLINE*) bad "a caller that asks for no text of a binary file is given none" ;; *'Binary files'*) ok ;; *) bad "a caller that asks for no text of a binary file is told it differs" ;; esac
+case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" | LC_ALL=C tr -cd '\000' | wc -c | tr -d ' ')" in 0) bad "fixture for #3925: the patch of that file was meant to hold a null byte" ;; *) ok ;; esac
+got="$(pg_without_nulls pg_diff "$PG_DIR" "$HEADC" "$NULC" 2>/dev/null)"; rc=$?
+same "#3925 a patch taken without its null bytes ends as the patch did" 0 "$rc"
+case "$got" in *'+echo HIDDENLINE'*) ok ;; *) bad "#3925 a patch taken without its null bytes still holds the lines the file adds" ;; esac
+same "#3925 a patch taken without its null bytes holds none" 0 "$(pg_without_nulls pg_diff "$PG_DIR" "$HEADC" "$NULC" 2>/dev/null | LC_ALL=C tr -cd '\000' | wc -c | tr -d ' ')"
+got="$(pg_without_nulls pg_diff "$PG_DIR" "$HEADC" "${HEADC//[0-9a-f]/0}" 2>/dev/null)"; rc=$?
+same "#3925 a patch that could not be read is still unread with its null bytes taken out" "$PG_UNREAD" "$rc"
+got="$(pg_without_nulls pg_ask "$PG_DIR" merge-base --is-ancestor "$NULC" "$HEADC" 2>/dev/null)"; rc=$?
+same "#3925 git's own no is still 1 with the null bytes taken out" 1 "$rc"
 pg_close "$PG_DIR"
 
 RULES="$TMPROOT/committed-rules"
@@ -580,6 +589,12 @@ said="$(pg_open "$TMPROOT/nowhere" 2>&1 >/dev/null)"
 case "$said" in *"$TMPROOT/nowhere"*) ok ;; *) bad "an open that fails names the folder it could not read (got [$said])" ;; esac
 pg_open "$TMPROOT/nowhere" 2>/dev/null
 same "an open that fails hands back no folder" "" "$PG_DIR"
+case "${PG_SAID:-}" in "the repository at $TMPROOT/nowhere could not be read") ok ;; *) bad "#3925 an open that fails leaves its reason in PG_SAID (got [${PG_SAID:-}])" ;; esac
+why="$(TMPDIR="$TMPROOT/nowhere"; pg_open "$T" 2>/dev/null; printf '%s' "${PG_SAID:-}")"
+case "$why" in "no folder could be made in $TMPROOT/nowhere") ok ;; *) bad "#3925 an open with no place to make a folder leaves that as its reason (got [$why])" ;; esac
+pg_open "$T" 2>/dev/null
+same "#3925 an open that works leaves no reason from the one before" "" "${PG_SAID-unset}"
+pg_close "$PG_DIR"
 got="$(TMPDIR="$TMPROOT/nowhere" alone "$T" patch 2>/dev/null)"; rc=$?
 unread "no place to make a folder" "$rc" "$got"
 NOMKTEMP="$TMPROOT/no-mktemp"

@@ -179,10 +179,11 @@ leave() {
 }
 trap leave EXIT
 if [ -n "$from" ]; then
-  pg_open "$repo_root" 2>/dev/null || did_not_run "could not read the repository at $repo_root"
+  pg_open "$repo_root" 2>/dev/null \
+    || did_not_run "could not open a reading of the commits (${PG_SAID:-the reader gave no reason})"
   reading="$PG_DIR"
   head_id="$(pg_commit "$reading" HEAD 2>/dev/null)" || did_not_run "could not read which commit HEAD names in $repo_root"
-  raw="$(pg_diff "$reading" "$from" "$head_id" "${diff_opts[@]}" 2>/dev/null)" \
+  raw="$(pg_without_nulls pg_diff "$reading" "$from" "$head_id" "${diff_opts[@]}" 2>/dev/null)" \
     || did_not_run "could not read what the commits from $from to HEAD change"
 fi
 if [ "$commit_in_chain" -eq 1 ]; then

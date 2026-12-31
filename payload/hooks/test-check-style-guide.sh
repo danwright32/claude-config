@@ -999,6 +999,55 @@ case "$BGF_SAID" in
   *) bent_tally "#3925 and the refusal carries no warning from the shell about the null byte" ok ;;
 esac
 
+asset_bytes() { printf 'wOF2\000\001\002 \342\230\200 \000\n\342\234\205 \000\n'; }
+asset_commit() {
+  git -C "$1" add assets >/dev/null 2>&1
+  git -C "$1" -c user.name=t -c user.email=t@t.t -c commit.gpgsign=false commit -qm "assets" >/dev/null 2>&1
+}
+ASSET_WORK="$(bgf_repo "$WORKDIR/asset" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
+mkdir -p "$ASSET_WORK/assets"
+asset_bytes > "$ASSET_WORK/assets/brand.woff2"
+asset_bytes > "$ASSET_WORK/assets/ICON.ICO"
+asset_bytes > "$ASSET_WORK/assets/a[1].zip"
+asset_commit "$ASSET_WORK"
+case "$(git -C "$ASSET_WORK" diff --text '@{u}' HEAD -- assets | python3 "$DIR/lib/style-scan.py")" in
+  *"assets/ICON.ICO"*"assets/a[1].zip"*"assets/brand.woff2"*) bent_tally "(control) the bytes of those assets, read as text, break the rule" ok ;;
+  *) bent_tally "(control) the bytes of those assets, read as text, break the rule" "the scan found nothing in them, so the next row is about nothing" ;;
+esac
+bent_run "$ASSET_WORK"
+case "$BGF_RC" in
+  0) bent_tally "#3925 a font, an icon and an archive whose bytes hold an emoji sequence are let through" ok ;;
+  *) bent_tally "#3925 a font, an icon and an archive whose bytes hold an emoji sequence are let through" "the gate answered $BGF_RC and said: ${BGF_SAID:0:300}" ;;
+esac
+
+NAMED_WORK="$(bgf_repo "$WORKDIR/named" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
+mkdir -p "$NAMED_WORK/assets" "$NAMED_WORK/.git/info"
+printf '%s\n' "$BAD" > "$NAMED_WORK/assets/x.woff"
+printf '*.woff binary\n' > "$NAMED_WORK/assets/.gitattributes"
+printf '*.woff -diff\n' >> "$NAMED_WORK/.git/info/attributes"
+asset_commit "$NAMED_WORK"
+case "$(git -C "$NAMED_WORK" diff --numstat '@{u}' HEAD -- assets/x.woff)" in
+  "-"*) bent_tally "(control) plain git in that checkout calls the text file named x.woff binary" ok ;;
+  *) bent_tally "(control) plain git in that checkout calls the text file named x.woff binary" "it did not, so the rules of the checkout were not tried" ;;
+esac
+bent_run "$NAMED_WORK"
+case "$BGF_RC>$BGF_SAID" in
+  '2>'*"assets/x.woff"*) bent_tally "#3925 a text file named x.woff is judged, whatever rule of the checkout calls it binary" ok ;;
+  *) bent_tally "#3925 a text file named x.woff is judged, whatever rule of the checkout calls it binary" "the gate answered $BGF_RC and said: ${BGF_SAID:0:300}" ;;
+esac
+
+MIXED_WORK="$(bgf_repo "$WORKDIR/mixed" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
+mkdir -p "$MIXED_WORK/assets"
+asset_bytes > "$MIXED_WORK/assets/a[1].zip"
+printf '%s\n' "$BAD" > "$MIXED_WORK/assets/a1.zip"
+asset_commit "$MIXED_WORK"
+bent_run "$MIXED_WORK"
+case "$BGF_RC>$BGF_SAID" in
+  '2>'*"assets/a[1].zip"*) bent_tally "#3925 an asset left out takes no other file with it, and is not itself named" "the refusal names the asset: ${BGF_SAID:0:300}" ;;
+  '2>'*"assets/a1.zip"*) bent_tally "#3925 an asset left out takes no other file with it, and is not itself named" ok ;;
+  *) bent_tally "#3925 an asset left out takes no other file with it, and is not itself named" "the gate answered $BGF_RC and said: ${BGF_SAID:0:300}" ;;
+esac
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
