@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { cardFrom, cardLines, carriedNote, type DrawnAt, finish, finishedWhen, fold, keepFinished, nextStep, paneColumns, sent } from '../hooks/card.ts'
+import { cardFrom, cardLines, carriedNote, type DrawnAt, finish, finishedWhen, fold, keepAdded, keepFinished, nextStep, paneColumns, sent } from '../hooks/card.ts'
 import type { StepsCard } from '../types/index.d.ts'
 
 const step = (over: Record<string, unknown> = {}) => ({ title: 'Turn on the WAF rule', url: 'https://dash.cloudflare.com/waf', checked: 'not-done', ...over })
@@ -546,5 +546,30 @@ describe('cardLines', () => {
     const l = lines(made({ heading: 'x', steps }))
     const value = l.find(x => x.some(p => p.button === 'copy-10'))
     expect(value?.[0]).toMatchObject({ text: 'a b', indent: 4 })
+  })
+})
+
+describe('a question to Dan on the card is never a step (#6073)', () => {
+  const question = { title: 'Shall I save the three rules now?', location: 'This session, at the prompt: type your answer', isAdded: true, isSessionOnly: true, isNoDone: true, isQuestion: true }
+
+  test('no verdict is recorded on it, and the refusal says what takes it off', () => {
+    const card: StepsCard = { heading: 'x', steps: [{ title: 'Turn on the WAF rule' }, question] }
+    for (const verdict of ['checked', 'per-you', 'withdrawn', 'not-done'] as const) {
+      const r = finish(card, 2, verdict)
+      expect('refusal' in r ? r.refusal : 'recorded').toBe(
+        'Step 2 is a question to Dan, not a step, so nothing is recorded on it. It leaves the card when Dan answers it, in a message or in a picker that asks it.',
+      )
+    }
+  })
+
+  test('it is out of the order steps are recorded in, wherever it sits', () => {
+    const card: StepsCard = { heading: 'x', steps: [question, { title: 'Turn on the WAF rule' }] }
+    const r = finish(card, 2, 'checked')
+    expect('card' in r ? r.card.steps[1]?.finished : r.refusal).toBe('checked')
+  })
+
+  test('a later pin keeps it after every other step it keeps', () => {
+    const prior: StepsCard = { heading: 'x', steps: [{ title: 'a' }, question, { title: 'Close this session', isAdded: true }] }
+    expect(keepAdded({ heading: 'y', steps: [{ title: 'b' }] }, prior).steps.map(s => s.title)).toEqual(['b', 'Close this session', question.title])
   })
 })

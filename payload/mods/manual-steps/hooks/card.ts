@@ -167,6 +167,30 @@ export const nextStep = (card: StepsCard): number | undefined => {
   return i < 0 ? undefined : i
 }
 
+export const QUESTION_HEADING = 'A question for you'
+
+export const isQuestionRow = (s: StepsStep): boolean => s.isQuestion === true
+
+export const openStep = (card: StepsCard): number | undefined => {
+  const i = card.steps.findIndex(s => !s.finished && !isQuestionRow(s))
+  return i < 0 ? undefined : i
+}
+
+export const stepsOnly = (card: StepsCard): StepsCard => ({ ...card, steps: card.steps.filter(s => !isQuestionRow(s)) })
+
+export const settled = (card: StepsCard): StepsCard | null => {
+  if (openStep(card) !== undefined) return card
+  const steps = card.steps.filter(s => isQuestionRow(s) && !s.finished)
+  return steps.length ? { heading: QUESTION_HEADING, steps } : null
+}
+
+export const withStep = (card: StepsCard, added: StepsStep, heading: string): StepsCard => {
+  if (isQuestionRow(added)) return { ...card, steps: [...card.steps, added] }
+  const at = card.steps.findIndex(isQuestionRow)
+  const steps = at < 0 ? [...card.steps, added] : [...card.steps.slice(0, at), added, ...card.steps.slice(at)]
+  return { ...card, heading: openStep(card) === undefined ? heading : card.heading, steps }
+}
+
 /**
  * What the store keeps of `card` for the next session in this project, or null when nothing is
  * kept: no step for this session alone (#3770), neither mark of a held card, since the next
@@ -249,8 +273,10 @@ export const finish = (card: StepsCard, n: number, verdict: StepsVerdict, at?: n
   if (!(VERDICTS as readonly string[]).includes(verdict)) return { refusal: `"${String(verdict)}" is not one of ${VERDICTS.join(', ')}.` }
   const step = Number.isInteger(n) ? card.steps[n - 1] : undefined
   if (!step) return { refusal: `There is no step ${n}; the card has ${card.steps.length}.` }
+  if (isQuestionRow(step))
+    return { refusal: `Step ${n} is a question to Dan, not a step, so nothing is recorded on it. It leaves the card when Dan answers it, in a message or in a picker that asks it.` }
   if (step.finished) return { refusal: `Step ${n} is already finished (${finishOf(step).text}).` }
-  const open = nextStep(card)
+  const open = openStep(card)
   if (verdict !== 'withdrawn' && open !== undefined && open !== n - 1) {
     const o = card.steps[open]
     // #1239: Done can be pressed on any step, but steps are recorded in order (Dan, 2026-10-15). A
@@ -337,7 +363,7 @@ export const keepAdded = (card: StepsCard, prior: StepsCard | null | undefined):
   if (!prior || !Array.isArray(prior.steps)) return card
   const titles = new Set(card.steps.map(s => s.title))
   const kept = prior.steps.filter(s => s && s.isAdded && !s.finished && !titles.has(s.title)).map(({ isSent: _sent, ...s }) => s)
-  return kept.length ? { ...card, steps: [...card.steps, ...kept] } : card
+  return kept.length ? { ...card, steps: [...card.steps, ...kept.filter(s => !isQuestionRow(s)), ...kept.filter(isQuestionRow)] } : card
 }
 
 // A finished step's line (#886): its title, then how and when it finished. Grey, struck through, only

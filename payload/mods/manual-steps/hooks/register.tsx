@@ -3,7 +3,7 @@ import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
 import type { ManualSteps, StepsCard, StepsHeldRecord, StepsPaneId, StepsStep } from '../types/index.d.ts'
 import { holderOf, standsDown, type Holder, type OwnedStep } from './mod-kit/stepowner.ts'
-import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, paneColumns, pinnedBy, pressed, sent, unheld, untoldSteps, VERDICTS } from './card.ts'
+import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, openStep, isQuestionRow, QUESTION_HEADING, settled, stepsOnly, withStep, paneColumns, pinnedBy, pressed, sent, unheld, untoldSteps, VERDICTS } from './card.ts'
 import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
@@ -325,10 +325,20 @@ const drawnAt = async ($: EngineInterface): Promise<DrawnAt> => {
   return { now: await now($), ...(typeof zone === 'string' && zone ? { timeZone: zone } : {}) }
 }
 
-/** Shows the card in the band; the reason when mod-kit refused it. */
+const noteDrawn = async ($: EngineInterface, card: StepsCard): Promise<void> => {
+  const titles = new Set(card.steps.filter(s => isQuestionRow(s) && !s.finished && s.isDrawn !== true).map(s => s.title))
+  if (!titles.size) return
+  try {
+    await change($, held => ({ card: held === null ? held : { ...held, steps: held.steps.map(s => (isQuestionRow(s) && titles.has(s.title) ? { ...s, isDrawn: true } : s)) }, out: undefined }))
+  } catch (err) {
+    $.ui.log(`Manual steps could not record that the steps card was drawn with a question to Dan on it, so a message from him does not take the question off: ${message(err)}`)
+  }
+}
+
 const publishBand = async ($: EngineInterface, card: StepsCard): Promise<string | undefined> => {
   try {
     await $.modkit.bandRow({ mod: MOD, id: 'steps', slot: 'steps', frame: { kind: 'left-rule', color: AMBER }, lines: cardLines(card, await drawnAt($)) as never })
+    await noteDrawn($, card)
     return undefined
   } catch (err) {
     $.ui.log(`manual-steps: the steps card could not be shown in the band: ${message(err)}`, { to: 'debug' })
@@ -337,9 +347,10 @@ const publishBand = async ($: EngineInterface, card: StepsCard): Promise<string 
 }
 
 /** Shows the card in the side pane `id`, drawn by mod-kit as the band draws it (#690); the reason when mod-kit refused it. */
-const publishPane = async ($: EngineInterface, id: StepsPaneId, card: StepsCard): Promise<string | undefined> => {
+const publishPane = async ($: EngineInterface, id: StepsPaneId, card: StepsCard, isPlaced = true): Promise<string | undefined> => {
   try {
     await $.modkit.pane({ mod: MOD, id, frame: { kind: 'left-rule', color: AMBER }, lines: cardLines(card, await drawnAt($)) as never })
+    if (isPlaced) await noteDrawn($, card)
     return undefined
   } catch (err) {
     $.ui.log(`manual-steps: the steps card could not be shown in the pane: ${message(err)}`, { to: 'debug' })
@@ -363,11 +374,12 @@ const clearPane = async ($: EngineInterface, id: StepsPaneId) => {
 // is wide enough, and the follower below then moves the card out of the band (#1752). Docked, it
 // asks to be as wide as the card's lines (#708).
 const openPane = async ($: EngineInterface, id: StepsPaneId, card: StepsCard, keepWaiting = false): Promise<boolean> => {
-  if (await publishPane($, id, card)) return false
+  if (await publishPane($, id, card, false)) return false
   const opened = await $.ui
     .open({ id, title: PANE_TITLE, columns: paneColumns(card, await drawnAt($)) })
     .catch(() => ({ isPlaced: false as const, reason: 'no pane' }))
   if (opened.isPlaced) {
+    await noteDrawn($, card)
     const was = (await $.state.get(placeRef)).value ?? null
     await $.state.set(placeRef, id)
     for (const other of PANES) {
@@ -499,7 +511,7 @@ const isWaiting = async ($: EngineInterface) => {
 const publishWhere = async ($: EngineInterface, place: 'band' | StepsPaneId, card: StepsCard): Promise<string | undefined> => {
   if (isPane(place)) return publishPane($, place, card)
   const failed = await publishBand($, card)
-  if (await isWaiting($)) await publishPane($, UNASKED_PANE, card)
+  if (await isWaiting($)) await publishPane($, UNASKED_PANE, card, false)
   return failed
 }
 
@@ -508,8 +520,9 @@ const refresh = async ($: EngineInterface) => {
   const card = (await $.state.get(cardRef)).value ?? null
   if (!card || nextStep(card) === undefined) return hide($)
   const place = (await $.state.get(placeRef)).value ?? null
-  if (place === null) return
-  const failed = await publishWhere($, place, card)
+  const isUnplacedQuestion = place === null && !card.isCarried && openStep(card) === undefined
+  if (place === null && !isUnplacedQuestion) return
+  const failed = place === null ? await placeNew($, card) : await publishWhere($, place, card)
   if (failed) $.ui.toast(`The steps card could not be updated: ${failed}.`)
 }
 
@@ -526,7 +539,7 @@ const giveDoneBack = async ($: EngineInterface, n: number) => {
   // #1239: a later step pressed while an earlier one is unfinished is recorded only once the steps
   // before it are, so its Done comes back saying that rather than that Claude went quiet.
   const card = (await $.state.get(cardRef)).value ?? null
-  const open = card ? nextStep(card) : undefined
+  const open = card ? openStep(card) : undefined
   $.ui.toast(
     open !== undefined && open < n
       ? `Step ${n + 1} is not recorded until every step before it is done. Press its Done again once they are.`
@@ -600,7 +613,7 @@ const pressDone = async ($: EngineInterface, i: number) => {
   const at = running === null ? 0 : await now($)
   const n = await change($, card => {
     const s = card?.steps[i]
-    if (!card || !s || s.finished || s.isSent) return { card, out: undefined }
+    if (!card || !s || s.finished || s.isSent || isQuestionRow(s)) return { card, out: undefined }
     const marked = sent(card, i, true)
     return { card: running === null ? marked : heldFor(marked, [i], 'heldAt', at), out: i }
   })
@@ -722,10 +735,10 @@ type GoalTracker = { waitingOnYou: (input: { message: string }) => Promise<{ isS
 // one already done, neither of which reaches here. Why it was not sent, said to Claude, who can then
 // tell Dan in the reply; undefined once it was.
 const tellDan = async ($: EngineInterface, card: StepsCard): Promise<string | undefined> => {
-  const n = nextStep(card)
+  const n = openStep(card)
   const s = n === undefined ? undefined : card.steps[n]
   if (n === undefined || !s) return undefined
-  const text = `"${card.heading}" is pinned. Next, step ${n + 1} of ${card.steps.length}: ${s.title}`
+  const text = `"${card.heading}" is pinned. Next, step ${n + 1} of ${stepsOnly(card).steps.length}: ${s.title}`
   try {
     const r = await ($ as unknown as { goalTracker: GoalTracker }).goalTracker.waitingOnYou({ message: text })
     return r?.isSent === true ? undefined : r?.reason || 'the goal tracker did not say why'
@@ -739,8 +752,8 @@ const tellDan = async ($: EngineInterface, card: StepsCard): Promise<string | un
 }
 
 const left = (card: StepsCard) => {
-  const n = nextStep(card)
-  return n === undefined ? 'every step is finished' : `step ${n + 1} of ${card.steps.length} is next`
+  const n = openStep(card)
+  return n === undefined ? 'every step is finished' : `step ${n + 1} of ${stepsOnly(card).steps.length} is next`
 }
 
 const STEP_SCHEMA = {
@@ -906,11 +919,8 @@ const holdOf = (card: StepsCard) => (!card.isCarried ? ('shown' as const) : card
 type Pinned = { value: Awaited<ReturnType<ManualSteps['add']>>; deny?: undefined } | { deny: string; value?: undefined }
 
 const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0], mark: Pick<StepsStep, 'isQuestion'> = {}): Promise<Pinned> => {
-  // Steps are for a person at the prompt; a -p run or the SDK has nobody to do them.
   if (!interactive) return { value: { isShown: false, reason: 'this session has nobody at its prompt' } }
-  // Read as the steps tool reads a step, so a step with no place is refused by the same words.
   const made = cardFrom({ heading: e.heading, steps: [{ ...e.step, checked: 'not-done' }] })
-  // Refused to the caller: a hook that throws is skipped, and the caller would hear only that it did not answer.
   if ('refusal' in made) return { deny: made.refusal }
   const by = await sessionId($)
   const added = {
@@ -924,13 +934,12 @@ const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0],
   const how = await change($, card => {
     if (!card || nextStep(card) === undefined) return { card: { ...made.card, steps: [added] }, out: 'shown' as const }
     if (card.steps.some(s => !s.finished && s.title === added.title)) return { card, out: holdOf(card) }
-    return { card: { ...card, steps: [...card.steps, added] }, out: holdOf(card) }
+    return { card: withStep(card, added, made.card.heading), out: holdOf(card) }
   })
   if (how === HELD_UNCHECKED) return { value: { isShown: false, held: HELD_UNCHECKED, reason: CARRIED_HELD } }
   if (how === HELD_AWAY) return { value: { isShown: false, held: HELD_AWAY, reason: AWAY_HELD } }
   const card = (await $.state.get(cardRef)).value ?? null
   if (!card) return { value: { isShown: false, reason: 'the card was taken away as it was added' } }
-  // Where a card already shows it is drawn again; else it is placed as a new card is.
   const place = (await $.state.get(placeRef)).value ?? null
   const failed = place === null ? await placeNew($, card) : await publishWhere($, place, card)
   return { value: failed ? { isShown: false, reason: `the card could not be shown (${failed})` } : { isShown: true } }
@@ -939,21 +948,29 @@ const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0],
 const addStep: Hook<'manualSteps.add'> = ($, e) => pinStep($, e)
 
 const askedRef = { plugin: 'manual-steps', key: 'asked' } as const
-const QUESTION_HEADING = 'A question for you'
 const QUESTION_PLACE = 'This session, at the prompt: type your answer'
 const QUESTION_TITLE_MAX = 300
 
 const pinQuestion = async ($: EngineInterface, question: string): Promise<void> => {
-  const pinned = await pinStep($, { heading: QUESTION_HEADING, step: { title: clipped(question, QUESTION_TITLE_MAX), location: QUESTION_PLACE, sessionOnly: true } }, { isQuestion: true })
-  const why = pinned.deny !== undefined ? pinned.deny : pinned.value.isShown ? null : (pinned.value.reason ?? 'the card gave no reason')
-  if (why) $.ui.log(`Manual steps could not show Dan the question this turn ended on, so it is only in the reply: ${why}`)
+  const step = { title: clipped(question, QUESTION_TITLE_MAX), location: QUESTION_PLACE, sessionOnly: true, noDone: true }
+  const pinned = await pinStep($, { heading: QUESTION_HEADING, step }, { isQuestion: true })
+  if (pinned.deny === undefined && pinned.value.isShown) return
+  const why = pinned.deny ?? pinned.value.reason ?? 'the card gave no reason'
+  const isKeptUnseen = pinned.deny === undefined && pinned.value.held !== undefined
+  $.ui.log(
+    isKeptUnseen
+      ? `Manual steps keeps the question this turn was held for, or ended on, on a steps card that is not shown yet, so Dan has not seen it there: ${why}`
+      : `Manual steps could not show Dan the question this turn was held for, or ended on: ${why}`,
+  )
 }
 
-type Asks = (question: string) => boolean
+type Asks = (row: StepsStep) => boolean
 
 const anyQuestion: Asks = () => true
 
-const isAskedBy = (step: StepsStep, asks: Asks): boolean => step.isQuestion === true && !step.finished && asks(step.title)
+const isDrawnRow: Asks = row => row.isDrawn === true
+
+const isAskedBy = (step: StepsStep, asks: Asks): boolean => isQuestionRow(step) && !step.finished && asks(step)
 
 const holdsQuestion = (card: StepsCard | null, asks: Asks = anyQuestion): boolean => card !== null && card.steps.some(s => isAskedBy(s, asks))
 
@@ -1000,6 +1017,10 @@ const questionAsk = async ($: EngineInterface, printed: TurnPrinted, last: strin
       return null
     }
     if (end.does === 'pin') {
+      if (asked !== null && asked.isAnswered === true && asked.promptId === end.promptId) {
+        $.ui.log(`Manual steps pinned no question to Dan because he sent a message after the turn was held for it: "${found}"`)
+        return null
+      }
       for (const question of questions) await pinQuestion($, question)
       return null
     }
@@ -1014,10 +1035,10 @@ const questionAsk = async ($: EngineInterface, printed: TurnPrinted, last: strin
 const finishStep: Hook<'manualSteps.finish'> = async ($, e) => {
   const at = await now($)
   const isFinished = await change($, card => {
-    const i = card ? card.steps.findIndex(s => !s.finished && s.title === e.title) : -1
+    const i = card ? card.steps.findIndex(s => !s.finished && !isQuestionRow(s) && s.title === e.title) : -1
     if (!card || i < 0) return { card, out: false }
     const next = { ...card, steps: card.steps.map((s, k) => (k === i ? { ...s, isSent: false, finished: 'checked' as const, finishedAt: at } : s)) }
-    return { card: nextStep(next) === undefined ? null : next, out: true }
+    return { card: settled(next), out: true }
   })
   if (isFinished) await refresh($)
   return { value: { isFinished } }
@@ -1031,11 +1052,11 @@ const finishStep: Hook<'manualSteps.finish'> = async ($, e) => {
 const withdrawStep: Hook<'manualSteps.withdraw'> = async ($, e) => {
   const at = await now($)
   const isWithdrawn = await change($, card => {
-    const i = card ? card.steps.findIndex(s => !s.finished && s.title === e.title) : -1
+    const i = card ? card.steps.findIndex(s => !s.finished && !isQuestionRow(s) && s.title === e.title) : -1
     if (!card || i < 0) return { card, out: false }
     const isDropped = card.isCarried === true && card.steps[i]?.isSessionOnly === true
     const next = { ...card, steps: isDropped ? card.steps.filter((_, k) => k !== i) : card.steps.map((s, k) => (k === i ? { ...s, isSent: false, finished: 'withdrawn' as const, finishedAt: at } : s)) }
-    return { card: nextStep(next) === undefined ? null : next, out: true }
+    return { card: settled(next), out: true }
   })
   if (isWithdrawn) await refresh($)
   return { value: { isWithdrawn } }
@@ -1097,7 +1118,7 @@ const stepsAsk = async ($: EngineInterface, e: Parameters<Hook<'classic.Stop'>>[
     // #3842: a refused call is judged without the card, so it is still asked about.
     return refused ? { ...r, block: r.block ? `${r.block}\n\n${refused}` : refused } : r
   }
-  const shown = card && !card.isCarried ? card : null
+  const shown = card && !card.isCarried ? stepsOnly(card) : null
   // #4593: a step or a command the reply hands to another session, or one another open session's
   // card holds, is that session's: no ask here.
   const missing: string[] = []
@@ -1290,14 +1311,20 @@ export const register: Register = on => {
     if (e.agentId !== undefined || r.deny !== undefined || r.isError === true || !interactive) return r
     if (askFault(e as unknown as Record<string, unknown>) !== undefined) return r
     const answered = answeredIn(r.result)
-    if (answered.length) await dropQuestions($, pinned => answered.some(asked => isAbout(pinned, asked)))
+    if (answered.length) await dropQuestions($, row => answered.some(asked => isAbout(row.title, asked)))
     return r
   }).catch(watchesOnly)
 
   on('prompt.submit', async ($, e, next) => {
     const r = await next(e)
-    if (!interactive || !holdsQuestion((await $.state.get(cardRef)).value ?? null)) return r
-    if (await $.modkit.isDans({ origin: e.origin })) await dropQuestions($)
+    if (!interactive || r.drop !== undefined || e.command !== undefined) return r
+    const asked = (await $.state.get(askedRef)).value ?? null
+    const isHeldFor = asked !== null && asked.isAnswered !== true
+    const isShownOne = holdsQuestion((await $.state.get(cardRef)).value ?? null, isDrawnRow)
+    if (!isHeldFor && !isShownOne) return r
+    if (!(await $.modkit.isDans({ origin: e.origin }))) return r
+    if (isHeldFor) await $.state.set(askedRef, { ...asked, isAnswered: true })
+    if (isShownOne) await dropQuestions($, isDrawnRow)
     return r
   }).catch(watchesOnly)
 
@@ -1313,10 +1340,12 @@ export const register: Register = on => {
     await notePinned($)
     const prior = (await $.state.get(cardRef)).value ?? null
     const card = keepAdded(keepFinished(pinnedBy(made.card, prior, await sessionId($)), prior), prior)
-    if (nextStep(card) === undefined) {
-      await change($, () => ({ card: null, out: undefined }))
-      await hide($)
-      const n = card.steps.length
+    if (openStep(card) === undefined) {
+      const rest = settled(card)
+      await change($, () => ({ card: rest, out: undefined }))
+      if (rest === null) await hide($)
+      else await refresh($)
+      const n = stepsOnly(card).steps.length
       return { result: `${n === 1 ? 'The one step was' : `All ${n} steps were`} already done, so nothing was pinned.` }
     }
     // While Dan is away (#621) the steps are held for the held card he sees on coming home, not
@@ -1355,11 +1384,13 @@ export const register: Register = on => {
       return 'refusal' in r ? { card, out: r } : { card: r.card, out: r }
     })
     if ('refusal' in out) return { deny: out.refusal }
-    const done = nextStep(out.card) === undefined
-    if (done) await change($, () => ({ card: null, out: undefined }))
+    const done = openStep(out.card) === undefined
+    const rest = done ? settled(out.card) : out.card
+    if (done) await change($, () => ({ card: rest, out: undefined }))
     if (done) await noteEmptied($, out.card, at)
     await refresh($)
-    return { result: done ? 'Every step is finished, so the card is gone.' : `Step ${String(input.step)} recorded; ${left(out.card)}.` }
+    if (!done) return { result: `Step ${String(input.step)} recorded; ${left(out.card)}.` }
+    return { result: rest === null ? 'Every step is finished, so the card is gone.' : 'Every step is finished. The question to Dan stays pinned until he answers it.' }
   }).catch(($, e, next) => cutOwn('the manual steps mod', next))
 
   // The card's buttons, pressed by a click or by /press (#939): mod-kit raises both as modkit.press.
@@ -1369,7 +1400,7 @@ export const register: Register = on => {
   on('modkit.press', async ($, e, next) => {
     // Each button names its step (#1239); a bare one, drawn before, names the open step.
     const card = (await $.state.get(cardRef)).value ?? null
-    const p = pressed(e.element, card ? nextStep(card) : undefined)
+    const p = pressed(e.element, card ? openStep(card) : undefined)
     if (!p) return next(e)
     // Done, Copy and Open each finish well inside a noun's 10 s (#744): a state change, then a prompt
     // sent, a copy or a bounded open, so the press is answered once its work is done.
