@@ -764,7 +764,7 @@ cat list.txt | xargs -I{} sh -c 'cd app && docker exec testdb psql -c "{}"'
 FED
 run "a shell that xargs starts to run a program that is no database client goes ahead" "$PASSES" "cat list.txt | xargs -I{} sh -c 'echo psql {}'"
 run "and a database client in a shell after one that xargs started is read as any other" "$PASSES" "cat list.txt | xargs -I{} sh -c 'echo {}'; bash -c 'psql -c \"select 1\"'"
-run "xargs handing words to a program that is no database client goes ahead" "$PASSES" "git ls-files | xargs grep -l supabase"
+run "xargs handing words to a program that is no database client goes ahead" "$PASSES" "cat list.txt | xargs grep -l supabase"
 run "and so does xargs running echo with a client's name in its words" "$PASSES" "cat list.txt | xargs -I{} echo psql {}"
 
 run "a push with --dry-run after a bare -- is a push" 'refuse|False|True|run supabase db push|*no dry run*' "supabase db push -- --dry-run"
