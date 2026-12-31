@@ -3446,7 +3446,9 @@ Its message names that library and `claude-sync pull`, not yet `lib/push-git.sh`
 Not moved: the reads of a commit the command has not made yet (`git diff --cached`,
 `git diff HEAD -- <file>`, a new file against nothing). They need the working tree, which the
 reader cannot answer (#6068). Reads of commits are also still made in the checkout, with pinned
-settings or by plain git. Later phases of #3925 move them:
+settings or by plain git, and later phases of #3925 move them. This list covers only the four
+files it names. The libraries they load and the other push hooks read commits in the checkout
+too, and #6068 holds every read that is left:
 
 - `lib/push-changes.sh`: `diff --numstat`, `diff --name-status`, and `git log` for the commits and
   trees of a range, for HEAD's tree and parents, and for the subjects of the range.
