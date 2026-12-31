@@ -308,7 +308,12 @@ message reworded while the merge is ended is in neither parent's printed file an
 any other, and so are words no parent holds that come from joining two branches. "The last
 commit" in the tables below means every parent for such a commit: a file is a changed file only
 where it differs from each of them, a mark or a declaration is added or taken away only where no
-parent or every parent held it. A file that is a test by the push gates' own rule (`is_test` in
+parent or every parent held it. Two rows go parent by parent instead, so two listed files that
+each differ from only one parent count in both. `no-listed-file-changed` is recorded, and the
+print not run, only where the commit differs from some one parent in no listed file, neither of
+the two files and no file naming a posting method. `words-changed-no-listed-file` is recorded
+only where it differs from some one parent that holds a printed file in no listed file. A file
+that is a test by the push gates' own rule (`is_test` in
 `hooks/lib/source-class.sh`, which the guard asks and keeps no copy of) is never judged as a
 sender, and neither is a document or a fixtures folder. What it records as something it would have
 held:
