@@ -155,9 +155,33 @@ if [ "$late_ended" = 1 ]; then pass; else fail "the process to be timed ended be
 /usr/bin/perl "$T/conf/hooks/lib/hook-time.pl" record late-start.sh "$T/conf" "$late_pid" < /dev/null
 late_ms="$(field late-start.sh 3)"
 late_most=$(( (SECONDS - late_from + 1) * 1000 ))
-if [ -r /proc/stat ]; then late_most=$((late_most + 1000)); fi
 if [ -n "$late_ms" ] && [ "$late_ms" -ge 3800 ] && [ "$late_ms" -le "$late_most" ]; then pass; else fail "a hook that ran 4 s, its recorder started over a second in, was recorded as [$late_ms] ms, of $late_most at most"; fi
 wait "$late_pid" 2>/dev/null
+
+echo "hook-time: on Linux the hook's age is read from the kernel's own count since boot, so a clock that disagrees with the kernel's changes no time (#5911)"
+proc_age_run() {
+  local name="$1" kernel_ahead="$2" from=$SECONDS pid
+  sleep 2 &
+  pid=$!
+  mkdir -p "$T/proc/$pid"
+  printf 'cpu 0 0 0 0\nbtime %d\n' "$(( $(date +%s) + kernel_ahead - 5000 ))" > "$T/proc/stat"
+  printf '%d (an (odd) name) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 497050 0 0\n' "$pid" > "$T/proc/$pid/stat"
+  HOOK_TIME_PROC="$T/proc" /usr/bin/perl "$T/conf/hooks/lib/hook-time.pl" record "$name" "$T/conf" "$pid" < /dev/null
+  wait "$pid" 2>/dev/null
+  proc_ms="$(field "$name" 3)"
+  proc_most=$(( 30000 + (SECONDS - from + 1) * 1000 ))
+}
+mkdir -p "$T/proc"
+printf '5000.50 9000.00\n' > "$T/proc/uptime"
+proc_age_run kernel-ahead.sh 86400
+if [ -n "$proc_ms" ] && [ "$proc_ms" -ge 30000 ] && [ "$proc_ms" -le "$proc_most" ]; then pass; else fail "a hook 30 s old when its recorder started, the clock a day behind the kernel's, was recorded as [$proc_ms] ms, not 30000 to $proc_most"; fi
+proc_age_run kernel-behind.sh -10
+if [ -n "$proc_ms" ] && [ "$proc_ms" -ge 30000 ] && [ "$proc_ms" -le "$proc_most" ]; then pass; else fail "a hook 30 s old when its recorder started, the clock 10 s ahead of the kernel's, was recorded as [$proc_ms] ms, not 30000 to $proc_most"; fi
+proc_age_run kernel-year-behind.sh -31536000
+if [ -n "$proc_ms" ] && [ "$proc_ms" -ge 30000 ] && [ "$proc_ms" -le "$proc_most" ]; then pass; else fail "a hook 30 s old when its recorder started, the clock a year ahead of the kernel's, was recorded as [$proc_ms] ms, not 30000 to $proc_most"; fi
+rm -f "$T/proc/uptime"
+proc_age_run no-uptime.sh 0
+if [ -n "$proc_ms" ] && [ "$proc_ms" -lt 30000 ]; then pass; else fail "with the count since boot unreadable, the time was not counted from the recorder's own start: [$proc_ms] ms"; fi
 
 echo "hook-time: the record is capped and rotated (#5688)"
 awk 'BEGIN { for (i = 0; i < 9000; i++) print "2026-01-01T00:00:00-0500\told.sh\t1\t10\t1.0" }' > "$LOG"

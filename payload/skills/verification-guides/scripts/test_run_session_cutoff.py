@@ -2597,11 +2597,12 @@ class CutOffTests(RunFixture):
         self.assertEqual(helper.wait(timeout=30), -signal.SIGKILL)
         self.assertEqual([e["pid"] for e in rec["also_ended"]], [helper.pid], rec)
 
-    def test_setup_does_not_run_its_command_when_the_supervisor_never_recorded_it(self):
+    def setup_never_recorded(self, once_started=lambda pid: None, as_it_is_cut_off=lambda pid: None,
+                             once_cut_off=lambda child: None):
         rdir = self.a_run_on_disk()
         ran = os.path.join(self.fake, "setup-ran")
         doc = {"commands": {"setup": 'echo ran > "%s"' % ran}, "timeouts": {"setup_s": 30}}
-        told, really = [], run_session.update_receipt
+        held, really = [], run_session.update_receipt
 
         class Monitor(MonitorThatSaysClean):
             sandbox, setup_profile = self.stand_in("sandbox-exec", FAKE_SANDBOX), "/dev/null"
@@ -2610,7 +2611,7 @@ class CutOffTests(RunFixture):
                 pass
 
             def setup_started(inner, pid):
-                told.append(pid)
+                once_started(pid)
 
             def setup_ended(inner, why):
                 pass
@@ -2620,13 +2621,41 @@ class CutOffTests(RunFixture):
                 raise OSError(errno.EIO, "the supervisor was killed here")
             return really(rdir, first, **fields)
 
+        def signals_nothing(child, sig):
+            held.append(child)
+            self.addCleanup(child.wait)
+            self.addCleanup(child.kill)
+            as_it_is_cut_off(child.pid)
+            return True
+
         with mock.patch.object(run_session, "update_receipt", killed_before_the_record), \
-                mock.patch.object(run_session, "signal_own", lambda child, sig: True), \
+                mock.patch.object(run_session, "signal_own", signals_nothing), \
                 self.assertRaises(OSError):
             run_session.run_setup(rdir, run_session.read_receipt(rdir), doc, Monitor(), lambda: False)
-        _, status = os.waitpid(told[0], 0)
+        once_cut_off(held[0])
+        code = held[0].wait(timeout=IN_PROCESS_LIMIT_S)
         self.assertFalse(os.path.exists(ran), "setup ran its command though nothing recorded it")
-        self.assertEqual(os.waitstatus_to_exitcode(status), 125)
+        self.assertEqual(code, 125)
+
+    def test_setup_does_not_run_its_command_when_the_supervisor_never_recorded_it(self):
+        exit_seen = run_session.exit_seen_waitid if hasattr(os, "waitid") else run_session.exit_seen_ps
+
+        def has_exited(pid):
+            self.assertTrue(exit_seen(pid, IN_PROCESS_LIMIT_S), "setup had not exited as its supervisor was cut off")
+
+        self.setup_never_recorded(as_it_is_cut_off=has_exited)
+
+    def test_setup_that_outlives_the_supervisor_that_never_recorded_it_does_not_run_its_command(self):
+        def pause(pid):
+            os.kill(pid, signal.SIGSTOP)
+            _, status = os.waitpid(pid, os.WUNTRACED)
+            self.assertTrue(os.WIFSTOPPED(status), "setup ended before it could be paused")
+
+        def still_there(child):
+            self.assertIsNone(child.poll(), "setup ended before its supervisor was cut off")
+            child.send_signal(signal.SIGCONT)
+
+        self.setup_never_recorded(once_started=pause, once_cut_off=still_there)
 
     def test_setup_does_not_run_its_command_when_the_record_of_parents_could_not_name_it(self):
         rdir = self.a_run_on_disk()
