@@ -103,9 +103,6 @@ check_eq "and asks GitHub nothing, so it costs nothing in the common case" "" "$
 WT="$REPO/.claude/worktrees"; mkdir -p "$WT"
 REPO_REAL="$(cd "$REPO" && pwd -P)"
 merged(){ printf '%s\t%s\t%s\n' "$1" "$(G -C "$2" rev-parse "${3:-HEAD}")" "$4" >>"$GH_MERGED"; }
-# Each branch carries one commit of its own, found on no other branch, as a real agent's does. A
-# branch with none would be judged by what is on main instead (#2309), which is not what these
-# cases are about.
 add(){ G -C "$REPO" worktree add -q -b "$1" "$WT/$2" >/dev/null 2>&1; G -C "$WT/$2" commit -q --allow-empty -m "work on $1"; }
 # Files written by the fixture are seconds old, and a worktree changed recently is kept, so every
 # one is aged except the one whose recency is the point (the same check, with nothing faked).
@@ -685,9 +682,9 @@ G -C "$NREPO" worktree add -q -b fix/602-jsib "$NAPPS/proj-jsib" main >/dev/null
 run --remove --just-merged "$NAPPS/proj-jsib" "$NREPO"
 check_eq "#2309 --just-merged still refuses a worktree outside .claude/worktrees" 2 "$RC"
 check_eq "#2309 and leaves it" yes "$(ngone "$NAPPS/proj-jsib")"
-G -C "$NREPO" worktree add -q -b fix/603-jreach "$NWT/agent-jreach" main >/dev/null 2>&1
+G -C "$NREPO" worktree add -q -b fix/603-jreach "$NWT/agent-jreach" origin/main >/dev/null 2>&1
 run --remove --just-merged "$NWT/agent-jreach" "$NREPO"
-check "#2309 --just-merged keeps a worktree with no merged PR even when main holds its commits" "keeping agent-jreach [fix/603-jreach]: no merged PR has this branch" "$OUT"
+check_eq "#2309 --just-merged keeps a worktree with no merged PR even when origin's main holds its commits, and gives no other reason" 1 "$(printf '%s\n' "$OUT" | grep -c -x -F '  keeping agent-jreach [fix/603-jreach]: no merged PR has this branch')"
 check_eq "#2309 and leaves it" yes "$(ngone "$NWT/agent-jreach")"
 
 UREPO="$TMP/urepo"; mkdir -p "$UREPO"; G -C "$UREPO" init -q -b main

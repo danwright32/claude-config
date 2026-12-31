@@ -1,9 +1,3 @@
-# merged-prs.sh: whether a branch's work has landed, read from its merged pull request
-# (claude-config#1198, #1199). Sourced, never run: by check-stale-worktrees.sh, which removes the
-# agent worktrees whose work has landed, and by claude-sync, which stops telling a finished
-# worktree to pull. One reading for both, so the tool that removes a worktree and the tool that
-# calls it finished cannot disagree about which ones are finished (L261).
-#
 # WHY A MERGED PR AND NOT ANCESTRY. This repo squash merges, so no merged branch is ever an
 # ancestor of main and every local way of asking reports every branch as unmerged (L642).
 #
