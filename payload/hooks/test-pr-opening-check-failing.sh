@@ -328,6 +328,16 @@ verdict
 check_eq "the verdict is a failure" "1" "$VRC"
 if pgrep -f "$W/t-late/" >/dev/null 2>&1; then bad "the runner the stopped check started was still running when the check returned"; else ok; fi
 
+echo "a run stopped at its deadline names each part of a suite run in parts that had not finished (claude-config#5668)"
+mk_split latesplit
+widget_answers "answer a" "answer b"; G commit -q -am "the library answers b too"
+mkdir -p "$W/t-latesplit"
+OUT="$(TMPDIR="$W/t-latesplit" PR_OPENING_CHECK_DEADLINE_SECONDS=1 PR_OPENING_CHECK_SUITE_SECONDS=60 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "the check exits 1" "1" "$RC"
+check "it says it stopped at its bound while the suites ran" "STOPPED after 1s, the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on the whole repository suites" "$OUT"
+check "and names the suite and each part that had not finished" "had finished; of tests/test-split.sh, run in 3 parts, these had not finished: part 1, part 2 (tests/test-split-part2.sh), part 3 (tests/test-split-part3.sh)). Everything it started was stopped" "$OUT"
+if pgrep -f "$W/t-latesplit/" >/dev/null 2>&1; then bad "the runner the stopped check started was still running when the check returned"; else ok; fi
+
 echo "a run killed outright reads as stopped without finishing, and the verdict stops what it left running"
 mk killed
 TMPDIR="$W/t-killed" bash "$CHECK" --dir "$REPO" > "$W/killed.out" 2>&1 &

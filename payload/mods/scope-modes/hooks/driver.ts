@@ -13,6 +13,7 @@
 // count it cannot keep; a progress reading that cannot be taken counts as no progress, so the
 // breaker still trips; a usage reading missing for an hour finishes the current issue and stops.
 
+import { nightSaid } from './nightsaid.ts'
 import { overnightData } from './overnightdata.ts'
 
 const MIN = 60_000
@@ -709,6 +710,7 @@ export const overnightRules = (self: string, rootPath: string, goal: string) => 
     'If the goal names no issue, work the task itself in a worktree of its own (git worktree add under .claude/worktrees), never in the primary checkout, committing as you go and noting each step done with sleep_note (kind progress, with text), since only a claim\'s commits are read as progress; note each pull request you merge as done, as in `sleep_note \'{"kind":"done","repo":"owner/name","pr":<its number>,"text":"<what it did>"}\'` (an issue closed with no pull request: issue in place of pr), or the report calls it unaccounted for.',
     `If \`next\` prints attempts=${LIMITS.attempts + 1} or more, release that issue as parked at once and claim the next.`,
     'Work it test first, open a pull request, and follow the repository\'s own merge rules.',
+    nightSaid(),
     // #3330: a done note ends its writer's claim (sleep-queue.sh done-noted), so the rules say so.
     `When an issue is finished, or cannot be, end the claim with \`bash ~/.claude/hooks/lib/sleep-queue.sh release ${root} <issue> ${me} done|parked|failed "<why>"\` (it writes the note for the report), then claim the next of the goal's issues. A done note you write yourself with sleep_note naming the issue ends your claim on it as done too, so a finished issue is never left held and timed.`,
     // #1771, #4734: a question is asked before bed in a dialog, so it is a real question carrying

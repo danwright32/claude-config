@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   report:
-    if: github.event.workflow_run.event != 'pull_request'
+    if: github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.display_title != 'named suites at a shifted clock'
     runs-on: ubuntu-26.04
     # It ends in under a minute. The number is a backstop only, and sits above an hour because this
     # file sets no deadline for the sync suite, whose default of an hour #210 holds every job above.

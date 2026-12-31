@@ -199,6 +199,59 @@ says "and is not one of the commits not judged" "  Commits not judged: 0"
 count "$D"
 says "a log with no such commit says none" "  Commits judged with the printed file out of date: 0 (0 would have been held)"
 
+echo "a merge is said apart, and so is a record that cannot say whether it was one"
+F="$WORK/merges"
+mkdir -p "$F"
+{
+  row 2026-12-31T04:00:00Z mac-two commit m1 '{"repo": "quay", "parents": 2, "during": null, "outcome": "judged", "hold": true, "reasons": ["fails-checker"], "stale": false, "messages": [{"key": "a", "outcome": "fails-checker", "rules": ["link-missing"], "changed": true, "marked": false}]}'
+  row 2026-12-31T04:01:00Z mac-two commit m2 '{"repo": "quay", "parents": 3, "during": null, "outcome": "nothing-to-check", "hold": false, "reasons": []}'
+  row 2026-12-31T04:02:00Z mac-two commit m3 '{"repo": "quay", "parents": 1, "during": "cherry-pick", "outcome": "sender-added-no-declaration", "hold": true, "reasons": ["sender-added-no-declaration"]}'
+  row 2026-12-31T04:03:00Z mac-two commit m4 '{"repo": "quay", "parents": 1, "during": "rebase", "outcome": "nothing-to-check", "hold": false, "reasons": []}'
+  row 2026-12-31T04:04:00Z mac-two commit m5 '{"repo": "quay", "parents": 1, "during": null, "outcome": "nothing-to-check", "hold": false, "reasons": []}'
+  row 2026-12-31T04:05:00Z mac-two commit m6 '{"repo": "quay", "parents": 0, "during": null, "outcome": "nothing-to-check", "hold": false, "reasons": []}'
+  row 2026-12-31T04:06:00Z mac-two commit m7 '{"repo": "quay", "parents": null, "outcome": "merge-unread", "hold": false, "reasons": []}'
+  row 2026-12-31T04:07:00Z mac-two commit m8 '{"repo": null, "parents": null, "outcome": "not-a-repository", "hold": false, "reasons": []}'
+  row 2026-12-30T04:08:00Z mac-two commit o1 '{"repo": "quay", "outcome": "judged", "hold": true, "reasons": ["fails-checker"], "messages": [{"key": "a", "outcome": "fails-checker", "rules": ["link-missing"], "changed": true}]}'
+  row 2026-12-30T04:09:00Z mac-two commit o2 '{"repo": "quay", "outcome": "nothing-to-check", "hold": false, "reasons": []}'
+  row 2026-12-30T04:10:00Z mac-two commit o3 '{"repo": "quay", "outcome": "sender-added-no-declaration", "hold": true, "reasons": ["sender-added-no-declaration"]}'
+  row 2026-12-30T04:11:00Z mac-two commit o4 '{"repo": null, "outcome": "folder-untold", "hold": false, "reasons": []}'
+  row 2026-12-30T04:12:00Z mac-two commit o5 '{"repo": null, "outcome": "not-a-repository", "hold": false, "reasons": []}'
+  row 2026-12-30T04:13:00Z mac-two commit o6 '{"repo": "quay", "outcome": "changes-unread", "hold": false, "reasons": []}'
+} > "$F/log.jsonl"
+count "$F"
+says "every commit is still seen" "  Commits seen: 14"
+says "a record of changes git could not list is a commit not judged" "    changes-unread: 1"
+says "a merge judged on what differs from every parent is counted with the rest" "  Commits that would have been held: 4"
+says "the commits that ended a merge are said, with how many would have been held" "  Commits that ended a merge: 2 (1 would have been held)"
+says "the commits made with something else under way are said" "  Commits made during a rebase, cherry pick, revert, patch or squash: 2 (1 would have been held)"
+says "and named by what was under way" "    cherry-pick: 1"
+says "a merge whose other parent could not be read is a commit not judged" "    merge-unread: 1"
+says "the records that cannot say whether they ended a merge are counted, never guessed at" "  Commits recorded with no word on whether they ended a merge: 3 (2 would have been held)"
+says "and what that means for the counts is said" "The 3 commits recorded with no word on whether they ended a merge were compared with their first parent only (claude-config#6079). Any of the 2 that would have been held may be held only for what another branch brought in."
+is "a record of a commit in no folder or no repository, or of changes git could not list, was compared with nothing, so it is not one of them" 1 "$(grep -c 'no word on whether they ended a merge: 3 ' "$WORK/out")"
+noted() {
+  mkdir -p "$WORK/noted"
+  for id in "$@"; do grep "\"id\":\"$id\"" "$F/log.jsonl"; done > "$WORK/noted/log.jsonl"
+  count "$WORK/noted"
+}
+FIRST_PARENT_ONLY="with no word on whether they ended a merge were compared with their first parent only (claude-config#6079)."
+noted o1
+says "one such record, which would have been held, is said as one" "The 1 commit recorded with no word on whether it ended a merge was compared with its first parent only (claude-config#6079). It would have been held, and may be held only for what another branch brought in."
+noted o2
+says "one such record, which would not have been held, is said as one" "The 1 commit recorded with no word on whether it ended a merge was compared with its first parent only (claude-config#6079). It would not have been held."
+noted o1 o2
+says "two such records with one that would have been held" "The 2 commits recorded $FIRST_PARENT_ONLY The 1 that would have been held may be held only for what another branch brought in."
+noted o2 o6 o2
+says "such records with none that would have been held" "The 2 commits recorded $FIRST_PARENT_ONLY None of them would have been held."
+count "$A"
+says "a log written before merges were told apart says how many commits it cannot tell" "  Commits recorded with no word on whether they ended a merge: 5 (2 would have been held)"
+G="$WORK/told"
+mkdir -p "$G"
+grep -v '"id":"o[0-9]"' "$F/log.jsonl" > "$G/log.jsonl"
+count "$G"
+says "a log where every commit says is counted as none it cannot tell" "  Commits recorded with no word on whether they ended a merge: 0 (0 would have been held)"
+is "and nothing more is said of them" 0 "$(grep -c '^The .* commits recorded with no word' "$WORK/out")"
+
 echo "the tool only reads"
 before="$(cd "$A" && ls -la && cksum ./*)"
 count "$A"
@@ -224,6 +277,24 @@ says "a commit the guard recorded is counted" "  Commits seen: 1"
 says "its outcome is counted" "    nothing-to-check: 1"
 says "nothing the guard wrote went unread" "  Lines not read: 0"
 says "the guard finished both" "  Guard failures: crashed 0, timed-out 0, no-python 0, did not finish 0"
+says "a commit the guard recorded says whether it ended a merge" "  Commits recorded with no word on whether they ended a merge: 0 (0 would have been held)"
+git -C "$WORK/repo" checkout -q -b other
+printf 'client.%s(channel=d, text=u)\n' "$(printf 'chat.%sMessage' post)" > "$WORK/repo/src/second.py"
+printf 'one = 1\n' > "$WORK/repo/src/app.py"
+git -C "$WORK/repo" add .
+git -C "$WORK/repo" commit -q -m "the other branch adds a sender"
+git -C "$WORK/repo" checkout -q main
+printf 'one = 2\n' > "$WORK/repo/src/app.py"
+git -C "$WORK/repo" add .
+git -C "$WORK/repo" commit -q -m "a change the other branch's conflicts with"
+git -C "$WORK/repo" merge -q other > /dev/null 2>&1
+printf 'one = 3\n' > "$WORK/repo/src/app.py"
+git -C "$WORK/repo" add src/app.py
+is "the fixture's merge is waiting to be ended" 1 "$(wc -l < "$WORK/repo/.git/MERGE_HEAD" 2> /dev/null | tr -d ' ')"
+SLACK_MESSAGE_GATE_LOG_DIR="$LIVE" bash "$HOOK" < "$WORK/commit.json" > /dev/null 2>&1
+count "$LIVE"
+says "a merge the guard recorded is counted as one, and held for nothing the other branch brought in" "  Commits that ended a merge: 1 (0 would have been held)"
+says "and the commits that would have been held stay as they were" "  Commits that would have been held: 0"
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
