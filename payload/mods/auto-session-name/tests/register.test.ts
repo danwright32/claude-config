@@ -3591,6 +3591,10 @@ test('a message set aside that came back before the command met it is not called
   w.terminal.onType = async () => {
     w.terminal.box = { text: '', cursor: 0 }
     await changes($, 'clear')
+    await types($, w, 'yes')
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    await ($ as unknown as InTurn).prompt.submit({ text: 'yes', origin: TYPED, wait: false } as never)
     await fills($, w, 'engine', 'message A')
     await edits($, w, RECONNECT)
     w.terminal.box = { text: '', cursor: 0 }
