@@ -14868,7 +14868,13 @@ says, with how to take it up again. One a session starts that he did not ask for
 Supabase and Snowflake are the exception since 2026-12-22 (Dan: "I actually don't need to be asked on
 any supabase or snowflake commands either"). With his standing answer in place, `hooks/db-write-ask.sh`
 approves a statement or migration sent through either connector, and a `supabase db query` or migration
-command alone in its call, with only the options it knows. It stays silent, so auto mode's check still decides, on `supabase db push`,
+command alone in its call, with only the options it knows. A `supabase db push` is read for what it
+deletes since 2026-12-30 (#5964, under "Sleep mode"): let through when every file its dry run listed
+deletes nothing, asked about otherwise, whatever the standing answer says (a push to the database on
+this Mac, piped on or not, is not read and stays as it was; one to a project on the approved test
+list is read like any other, a clean one is let through, and the list exempts only one that does not
+read clean, which the Apply or the standing answer decides as before). It stays silent, so auto
+mode's check still decides, on
 `supabase db reset`, `supabase migration down`, a branch or project deleted or paused, `run_notebook`,
 and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
 paused one back (each is billed), about deploying a function with its
@@ -14904,7 +14910,9 @@ the statement and the project named) for:
     `env`, an assignment, `docker exec`, `ssh` or `npx` is read, and a mention (a grep pattern, an
     echo, a commit message, a heredoc body, `command -v psql`) is not. Every statement in the
     command's words is judged (`-c`, `-e`, sqlite3's words after the database file).
-  - the Supabase CLI: `db query` by its statement, `db push` unless `--dry-run`, `db reset`, and
+  - the Supabase CLI: `db query` by its statement, `db push` only when it deletes data, cannot be
+    told or cannot be read (since #5964 a lone push whose files delete nothing is let through, with
+    or without the standing answer, and a `--dry-run` was never asked about), `db reset`, and
     `migration up`, `down`, `repair` and `squash`. These are the routes `/db-apply` uses.
   - `pgcli`, `pg_restore`, `dropdb`, `mongosh` and the other clients whose statements it does not
     read: whenever one runs.
@@ -14994,13 +15002,16 @@ session. `hooks/lib/db-apply-approval.py` reads his answer from the session
 transcript, and requires the push to go to that project (its `supabase/.temp/project-ref`), the file
 to be unchanged and still the newest migration in the folder, and no flag beyond `--linked`, `--yes`,
 `--workdir` and `--debug`. One Apply holds until the session ends (Dan, 2026-11-11). Every other push
-is asked about, the question saying why no Apply covers it. The skill's ad hoc write, `supabase db
+is asked about, the question saying why no Apply covers it, but for one whose listed files all
+delete nothing, which goes through with no Apply since #5964 (under "Sleep mode"). The skill's ad hoc write, `supabase db
 query --linked --yes -f <file>` alone in its command, is let through the same way when the Apply named
 that file and project and the file is unchanged (Dan, 2026-11-11). A push sends every migration the
 database has not had, so the skill copies the dry run's list onto the picker and shows it in the
-question, and the push is let through only when that list is exactly the one migration Dan applied:
-a missing, empty or longer list, or one naming another file, is asked about, the question naming the
+question, and a push that deletes data or cannot be told is let through on his Apply only when that
+list is exactly the one migration Dan applied: for such a push a missing, empty or longer list, or
+one naming another file, is asked about, the question naming the
 other migrations, so an older migration never applied cannot ride along (Dan, 2026-11-11, #2800).
+A push whose listed files all delete nothing goes through whatever the Apply lists (#5964).
 That list holds only while the folder is as the dry run found it, so since #2829 the session must
 also hold a successful dry run of that same project directory before the Apply, as its own Bash call,
 and no `.sql` file in `supabase/migrations` may have changed since that call was sent (its status
@@ -15017,8 +15028,10 @@ the flags an Apply allows) is answered "allow", with no reason and no notice, wh
 ref per line, blank lines and lines starting with `#` ignored (Dan, 2026-11-14: a per project file,
 and a run passes silently). It fails closed: a list missing, unreadable, not text, or holding any
 other line marks nothing, and the run is asked about as before, the question saying why it is not a
-test project. An inline write, a push, `--db-url`, `--local` and a project not on the list are asked
-about as before. The list is trusted only as git has committed it: its bytes must be what `git show
+test project. An inline write, `--db-url`, `--local` and a project not on the list are asked
+about as before. A push to a listed project is read for what it deletes like any other (#5964),
+and a clean one is let through with neither. The list matters only for a push whose files do not
+read clean: the Apply or the standing answer decides that one, as each did before that reading. The list is trusted only as git has committed it: its bytes must be what `git show
 HEAD:` gives for it, so an uncommitted or untracked edit (a live ref added by a shell command
 included) is asked about until it is committed. Changing the list is not itself asked about, by an
 edit, a shell command or a commit (Dan, 2026-12-27, #5864). Those questions, from #2643 and #2989,
@@ -24744,13 +24757,160 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    machine, turning maintenance mode on, and an update that sets `paused` all count.
 
 So labels, milestones, editing and closing issues, comments in any repository, rerunning checks,
-deleting a merged branch, database writes, any page in Chrome and code the guard cannot read all go
+deleting a merged branch, database writes that delete nothing (below), any page in Chrome and code the guard cannot read all go
 ahead. Deleting a label or a milestone itself counts under 4, while taking one off an issue does
 not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,
 `gh auth setup-git`), a value written to a key value store, a call to this Mac itself, and a row
 deleted from a database by its address go ahead too. A database write made overnight is one you see
-only in the morning. The one database command refused is `supabase db reset` aimed at a live
-database (`--linked` or `--db-url`), because it empties it.
+only in the morning. `supabase db reset` aimed at a live database (`--linked`, however it is written,
+or `--db-url`) is refused, because it empties it. A word after a bare `--` is no flag, so a `--local`,
+`--dry-run` or `--help` written there lifts no ban.
+
+**A database change that deletes data waits for you** (your decision of 2026-12-30, #5964, which
+replaced your answer of 2026-12-29 on the same issue). A `supabase db push` or `supabase migration
+up` is no longer counted as a deploy, so it runs in a repository listed `mergeOnly` as well as one
+listed `mayDeploy`; a repository that waits tonight, or has no entry, still refuses it, and no
+build still refuses it by day. A dry run writes nothing and goes ahead everywhere, and so does a
+push or a migration up asked only for its help (`--help` or `-h` before any bare `--`). Deploying
+a function, setting a secret and `supabase db reset` keep the answers they had. The connector's
+`apply_migration`, and an `execute_sql` statement that is not only a read, are held to the same
+lists, by the repository of the folder the session or the agent sending it is in: where that
+repository waits tonight or has no entry, or the folder is in no repository, the call is refused
+as a push there is, and told to leave the change unapplied and note it for the morning. A push
+or a migration up an agent sends by Bash is held to the lists by the agent's own folder as well.
+
+Before a push runs, one reader (`hooks/lib/sql-deletes-data.py`) reads every migration file the
+push would apply, and the push runs only when none of them deletes data. The files are the ones
+this session's last successful `supabase db push --dry-run` of that directory listed, so the
+session sends the dry run first, as the whole of its command with only `cd` before it, then the
+push the same way. The directory is the project the CLI itself would use: the nearest folder from
+the working folder up that holds `supabase/config.toml`, or the one `--workdir` or
+`SUPABASE_WORKDIR` names. The working folder is the one the session's shell is in when the call is
+made, which follows a `cd` sent in an earlier call (measured 2026-12-30, Claude Code 2.1.358). A
+dry run counts for 30 minutes, and one stamped more than two seconds ahead of this Mac's clock
+does not count at all. The client is sent by its name, or by its path in one of the folders the
+system and Homebrew install programs in (`/opt/homebrew/bin/supabase`, `/usr/local/bin/supabase`),
+which reads as the name does. A client run by any other path (`./node_modules/.bin/supabase`, a
+Cellar path) is read for what it deletes like any other, but a push or a dry run sent that way
+cannot be read as the one run of its command, so the push is refused, naming the path and saying
+to send it by the client's name alone. A push whose `--workdir` starts with `~` or names no folder
+is refused too, naming the value and saying to `cd` to the folder and leave the flag out, since
+the same flag would be refused again. Only a push with something else in its command (another
+command, a pipe, a redirection, a program that starts the client, a shell variable) is told it is
+not the whole of its command. By day each of the three is asked about in the same words. `--dry-run` after a
+bare `--` is no flag, so that push is a real one. A flag of the client that takes a value
+(`--profile`, `--workdir`, `-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a
+test holds the guard's copy in `nobuild.ts` to) takes the word after it, so `supabase --profile x
+migration up` is counted as the database change it is, and a `--dry-run` or `--help` that is such
+a flag's value is neither a dry run nor a request for help. `supabase migrations up` is counted
+as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
+`bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
+and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
+reads `npx`. The reader finds a client behind `pnpx` and judges it, but does not take a run
+through `pnpx` to be one on this Mac, so that run is refused at night. Whatever the night judge
+counts as a database change must reach a verdict here. The judge counts over the commands as the
+merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
+a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
+the call and at its permission prompt alike, and it tells the reader each change it counted. A call
+in which the reader finds fewer than that is refused, never passed, so a push behind a word the
+reader does not read through (`chronic`, `pnpm`) waits for you. The connector's `merge_branch`,
+`rebase_branch` and `run_notebook` carry no statement to read (the migrations of a branch, a saved
+notebook), so each is refused at night as a change that cannot be told, by the guard and by the
+reader. By day the same reader lets a clean push through without a question
+(`hooks/db-write-ask.sh`) and asks you about any other, naming the file and the statement. At night
+a question would approve itself, so the push is refused in place of being asked about, and so is a
+statement that deletes sent by `supabase db query`, `psql`, or the `execute_sql` and
+`apply_migration` tools of any Supabase server. A refused change is kept for the morning like any
+other refused action; a push refused only for want of a dry run is told to run one and send the
+push again.
+
+- Deletes data: `DROP TABLE`, `SCHEMA`, `DATABASE`, `COLUMN`, `MATERIALIZED VIEW` or `OWNED`, any
+  drop with `CASCADE` that can reach one of those, `TRUNCATE`, `DELETE`, a `MERGE` that deletes, a
+  partition detached or dropped, a type's attribute dropped, and `supabase migration down`. Each is
+  read inside a `DO` block, behind `EXPLAIN ANALYZE` and inside a `WITH` as well, behind a UTF-8
+  byte order mark at the head of a file or a statement, and in text
+  handed as one plain literal, quoted or dollar quoted, to a function that runs the text it is
+  given: `cron.schedule`, `cron.schedule_in_database`, `cron.alter_job`, `dblink`, `dblink_exec`,
+  `dblink_send_query`, `dblink_open`, `query_to_xml` and its two siblings, and `ts_stat`
+  (`RUNS_ITS_TEXT` in the reader is the one list). Only the argument that holds the statement is
+  read, so a job named for a drop is a name.
+- Cannot be told, and is held the same way: dynamic `EXECUTE` in a `DO` block (one whose text is
+  a plain literal included, #6052), a column whose type
+  changes, text handed to one of those functions that is built and not written out, a call of a
+  function any file of the push defines, inside a `DO` block or not, before or after the call and
+  through any chain of
+  functions, with a delete in its body or in a language the reader does not read, a database
+  client that `xargs` or GNU `parallel` runs on words from its input (for `parallel`, from the
+  words after `:::` too), itself, in a quoted command line or inside a shell it starts (nobody
+  read those words; the two are `FEEDS_A_COMMAND` in `db-write-calls.py`, and the refusal names
+  which one), a trigger the
+  push makes on such a function when the push also runs a statement that can set it off, a
+  function that returns `trigger` which the push defines or replaces with such a body when the
+  push also runs a statement (its trigger may already be in the database), an event trigger
+  function defined or replaced with such a body, an event
+  trigger, aggregate, operator or cast made on one, a row written to `cron.job` or an update that
+  sets its `command`, a `DO` block in another language, a drop of a
+  kind the reader does not know, a file it cannot read or that does not parse (an unterminated
+  string or comment, a psql backslash command), and a push the files of which cannot be
+  established: no dry run in this session, one older than the half hour `DRY_RUN_MINUTES` sets or stamped ahead of the
+  clock, a dry run piped or
+  redirected, a file added or changed in the migrations folder since the dry run, a migrations
+  folder that cannot be found, a `supabase migration repair`, `migration down`, `db reset` or
+  relink since it (with a flag between the two words or not, as in `supabase migration --linked
+  repair`), sent by this session or by any of its agents through the Bash or the Monitor
+  tool (`COMMAND_TOOLS` in `db-apply-approval.py`, the list the guard keeps in `commandtools.ts`),
+  or by a shell script one of them
+  ran (an agent's transcript is read wherever it sits below the session's `subagents` folder, a
+  workflow's run folder included), a push by an agent whose own transcript is missing, cannot be
+  read or is a link, a folder of agent transcripts that cannot be listed or is a link, a linked
+  agent transcript changed since the dry run (a link is never followed, and one left alone since
+  before the dry run is passed over),
+  a statement since it that writes to `schema_migrations` in any capitals, a statement file since it that writes
+  to that table or cannot be read now (the `-f` or `--file` of a `supabase db query`, and the files
+  of `psql`, `mysql`, `mariadb` and `sqlite3`, each read as it stands when the push is judged; one
+  named by a shell variable, gone, or handed to a client another program carries, `docker exec`
+  or `ssh`, counts as unread), `--db-url`, `--include-seed`,
+  `--include-roles`, a different `--include-all`, a push beside another command, and a `supabase
+  migration up` that is not told to stay on this Mac. Its refusal says which of three it was: it
+  carries a target flag (`--linked`, `--db-url`, `--project-ref`), another command in the call
+  names a database client (`supabase start && supabase migration up`), or another program or a
+  shell runs it (`bash -c`, `pnpx`). The last two say to send `supabase migration up` alone.
+- Deletes nothing: the same words in a comment, a string that is stored or printed and not run, a
+  `COMMENT ON` or the body of a `CREATE FUNCTION` or `PROCEDURE` (running that function later is
+  another matter, below), and dropping a
+  function, a policy, a trigger, an index, a view, a constraint, a default or a `NOT NULL`. An
+  `UPDATE` deletes no row and goes ahead, as it did.
+- Exempt: a database on this Mac (`--local` with no other target, `supabase migration up` with no
+  target, either one through `npx`, `bunx` or `pnpm dlx` as well, a throwaway container), and a project on the
+  checkout's approved test list (`.claude/supabase-test-projects`, #3023), for a push, for a
+  `supabase db query` that is the whole of its command (a file or a statement typed into it) and
+  for a connector call that names the project (the list read is the one at the project root above
+  the folder the call is sent from, as for the other two); `psql` sent to a listed project is not exempt.
+  `psql` aimed at a loopback address is not exempt,
+  since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
+  goes ahead.
+- What the reader cannot see: what a function, trigger or rule already in the database does when a
+  statement fires it, unless the push itself defines or replaces a trigger function as above; a
+  function that is no trigger function, replaced with a deleting body, that something already in
+  the database calls; a function that runs its text and is not on the reader's list; a trigger
+  made in the same change whose function deletes, where nothing in the change sets it off (a
+  later write does); anything applied to the database, by another session or by hand, between the
+  dry run and the push; a write to `schema_migrations` after the dry run that reaches a client
+  through its input and not a file it names (`psql < file`, a pipe, a `\i` typed into it), or from
+  a file rewritten since it ran; a repair made after the dry run by a program that is no shell script (a
+  Python or Node script, a package script, `make`), and a connection file (`pooler-url`,
+  `config.toml`, an env file) rewritten after it (#6051); what a package script or a script file
+  pushes (a push inside a package script is still a deploy, refused where the repository only
+  merges); a client behind an alias or a shell function, and by day one behind a launcher such as
+  `pnpm`, `yarn` or `mise` (#6046; at night the guard counts a push behind a launcher and the
+  reader, finding none, refuses it); a file
+  changed in the instant between the reading and the push; and a client the environment
+  redirects. Code the guard cannot read at all still goes ahead, as before.
+- A guard that cannot run its reader refuses and says why: the reader missing from `~/.claude`,
+  no `python3`, an answer that cannot be read, or no answer inside seven seconds.
+
+The reader is asked only about a call that names `supabase` or `psql`, or one of those two
+connector tools, so every other call costs nothing.
 
 A merge, a deploy, a push to a default branch and the four bans are read wherever the command is
 written: typed plainly, written out in inline code (`python3 -c`, `node -e`), or run by another
