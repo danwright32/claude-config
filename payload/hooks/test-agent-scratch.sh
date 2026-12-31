@@ -457,15 +457,17 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("s", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-path, session, arrives = sys.argv[2], sys.argv[3], sys.argv[4] == "arrives"
+path, session, arrives = sys.argv[2], sys.argv[3], float(sys.argv[4])
 lines = open(path).read().splitlines(True)
 open(path, "w").writelines(lines[:-1])
-waits = []
+waits, clock = [], m.time.monotonic
 def sleep(seconds):
+    before = sum(waits)
     waits.append(seconds)
-    if arrives and len(waits) == 2:
+    if before < arrives <= sum(waits):
         open(path, "a").write(lines[-1])
 m.time.sleep = sleep
+m.time.monotonic = lambda: clock() + sum(waits)
 got = m.gate({"hook_event_name": "SubagentStop", "session_id": session, "agent_id": sys.argv[5], "agent_transcript_path": path})
 print(got[0], "waited" if waits else "did not wait")
 PY
@@ -473,10 +475,13 @@ late() {
   env HOME="$HOMEDIR" AGENT_SCRATCH_TMP="$TMPROOT" AGENT_SCRATCH_STATE="$STATE" AGENT_SCRATCH_LIMIT_KB=100 AGENT_SCRATCH_LIST_KB=100000 \
     AGENT_SCRATCH_READ_SECONDS="$3" python3 "$WORK/late.py" "$READER" "$WORK/$1.jsonl" "$S3" "$2" "$1" 2>&1
 }
-is "the stop waits for the answer, and finds the report was accepted" "$(late a-late arrives 20)" 'none waited'
+is "the stop waits for the answer, and finds the report was accepted" "$(late a-late 0.2 20)" 'none waited'
+transcript a-late-2 p-late
+used a-late-2 SubagentHandback "Done. Kept $SP/p-late." "$ACCEPTED"
+is "and an answer written 2.4 seconds into its bound of 3 is still found" "$(late a-late-2 2.4 3)" 'none waited'
 transcript a-never p-late
 used a-never SubagentHandback "Done. Kept $SP/p-late." "$ACCEPTED"
-is "and where no answer comes within its bound it says the folder" "$(late a-never never 0.5)" 'notice waited'
+is "and where no answer comes within its bound it says the folder" "$(late a-never inf 0.5)" 'notice waited'
 
 echo "  a hand back let through without naming it, then the stop"
 mkfolder p-unnamed 200 copy

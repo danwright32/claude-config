@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import session_record  # noqa: E402
 
-ANSWER_WAITS = session_record.WAITS + (1.5,)
+ANSWER_WAITS = session_record.WAITS + (1.0,)
 MAX_REFUSALS = 2
 SLACK = 2.0
 STARTED = time.monotonic()
