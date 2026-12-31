@@ -55,7 +55,10 @@ const modKit: { name: string; register: Register } = {
         // #939: a press raised by the kit's Button below, and whether a click lands; every Button here is clickable.
         press: async () => ({ isAnswered: false }),
         clickable: async () => true,
-        isDans: async () => { throw new Error("mod-kit's isDans is not stood in by these tests") },
+        isDans: async ({ origin }: { origin?: { kind?: string } }) => {
+          if (!(await built.env.get('KIT_DANS'))) throw new Error("mod-kit's isDans is not stood in by this test")
+          return origin?.kind === 'composer' || origin?.kind === 'bridge'
+        },
         typedAnswer: async () => { throw new Error("mod-kit's typedAnswer is not stood in by these tests") },
         // #2132: a hold on manual-steps' reload and its letting go, asked of the world, which keeps
         // them in order beside each prompt sent and can refuse one as mod-kit would.
@@ -195,7 +198,7 @@ const ROOT = '/repo'
 // at any width once asked for (#1752); `$.ui.panes()` lists them so, unless `panesFail`.
 // `files` is the disk the mod reads a published page from (#1811); a path not in it is missing. The
 // Artifact tool beneath publishes any page, and refuses one whose path holds REFUSED.
-type World = { opened: { exitCode: number; stderr: string } | Error; rootGone: boolean; wide: boolean; columns?: number; copied: boolean; submitFails: boolean; storeFails: boolean; root: string; repoRoot: string | null; repoFails: boolean; isAsking: boolean; placesNoPanes: boolean; panesFail: boolean; turn: string | { fails: string } | 'truncated'; files: Record<string, string>; held: string[]; holdFails: string; sessionFails: boolean }
+type World = { opened: { exitCode: number; stderr: string } | Error; rootGone: boolean; wide: boolean; columns?: number; copied: boolean; submitFails: boolean; drops?: string; storeFails: boolean; root: string; repoRoot: string | null; repoFails: boolean; isAsking: boolean; placesNoPanes: boolean; panesFail: boolean; turn: string | { fails: string } | 'truncated'; files: Record<string, string>; held: string[]; holdFails: string; sessionFails: boolean }
 const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> = {}, env: Record<string, string> = {}) => {
   const w: World = { opened: { exitCode: 0, stderr: '' }, rootGone: false, wide: false, copied: true, submitFails: false, storeFails: false, root: ROOT, repoRoot: ROOT, repoFails: false, isAsking: false, placesNoPanes: false, panesFail: false, turn: '', files: {}, held: [], holdFails: '', sessionFails: false, ...init }
   const mem: Record<string, unknown> = { ...store }
@@ -284,6 +287,7 @@ const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> 
   on('prompt.submit', ($, e) => {
     w.held.push('submit')
     if (w.submitFails) throw new Error('the prompt queue is closed')
+    if (w.drops !== undefined) return { drop: w.drops } as never
     prompts.push(e.text)
     return { text: e.text } as never
   })
@@ -1785,6 +1789,7 @@ const caller: { name: string; register: Register } = {
         return { deny: `threw: ${String((err as Error)?.message ?? err)}` }
       }
     })
+    on('command.run', { command: 'press' }, async ($, e) => ({ text: String((await $.modkit.press({ element: String(e.args), surface: 'terminal', how: 'command' } as never)).isAnswered) }))
   },
 }
 const withCaller = { plugins: [modKit, caller] }
@@ -3200,4 +3205,840 @@ test('of two pins at the same moment the earlier keeps the step (the control) (#
   await start($)
   expect(await hand($, [step({ title: EDIT.title, url: EDIT.url })])).toMatch(/^Pinned/)
   expect(typeof ownRecord(w.mem)?.pinnedAt).toBe('number')
+})
+
+const REFUSED_PICKER_REPLY =
+  'The picker for this was refused, so I am asking here.\n\nCan I list the files in `reports-inbox` once, using the "Harbor uploads" connection?'
+const REFUSED_PICKER_QUESTION = 'Can I list the files in `reports-inbox` once, using the "Harbor uploads" connection?'
+const NO_PICKER_REPLY = 'Both fixes are written up, with what each changes.\n\nDo you want me to file and build both fixes in the tools repository: the retry for the nightly copy and the label on its alert?'
+const QUESTION_HOLD = /^Your reply ends on a question to Dan in plain text/
+const pickerCall = (id: string) => JSON.stringify({ type: 'assistant', isSidechain: false, isAsking: true, callIds: [id] })
+const pickerRefused = (id: string) => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: id, isError: true, denial: 'permission-rule' })
+const pickerAnswered = (id: string) => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: id, isError: false })
+const questionHeld = () => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, isHook: true, isAsked: true })
+const sleeper: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const isAsleep = async () => {
+        const asleep = await built.env.get('ASLEEP')
+        if (asleep === 'broken') throw new Error('the sleep record could not be read')
+        return asleep === '1'
+      }
+      return { ...built, scopeModes: { isAway: async () => false, hold: async () => ({ isHeld: false }), isAsleep } }
+    })
+  },
+}
+const withSleeper = { plugins: [modKit, sleeper] }
+const pickers = (on: On) =>
+  on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => {
+    const sent = e as unknown as { questions?: { question: string }[]; picks?: string; ends?: string }
+    if (JSON.stringify(e).includes('NO-TRUE-REASON')) return { deny: 'The picker gives no reason that is true of it.' } as never
+    if (sent.ends === 'closed') return { result: { questions: sent.questions ?? [], answers: Object.fromEntries((sent.questions ?? []).map(q => [q.question, 'Yes'])) }, isError: true, text: 'Dan closed the picker without answering.' } as never
+    const questions = sent.questions ?? []
+    const answers = sent.ends === 'away' ? {} : Object.fromEntries(questions.map(q => [q.question, sent.picks ?? 'Yes']))
+    return { result: sent.ends === 'away' ? { questions, answers, afkTimeoutMs: 60000 } : { questions, answers }, text: 'The picker came back.' } as never
+  })
+const ABOUT_THE_FILES = 'List the files in reports-inbox once with the Harbor uploads connection?\n\nNeeds you: it reads a folder nothing has read before'
+const ABOUT_SOMETHING_ELSE = 'Which issue should be worked next?\n\nNeeds you: which issue is worked next'
+const asks = ($: Engine, question: string, over: object = {}) => call($, 'AskUserQuestion', { questions: [{ question }], ...over })
+const typed = ($: Engine, kind: string, text = 'Yes, go ahead.') => ($ as unknown as { prompt: { submit: (e: object) => Promise<unknown> } }).prompt.submit({ text, origin: { kind } })
+const afterRefusal = (reply = REFUSED_PICKER_REPLY) => [prompt(), pickerCall('a1'), pickerRefused('a1'), wrote(reply)].join('\n')
+const pinnedQuestion = async ($: Engine, w: { turn: unknown }, reply = REFUSED_PICKER_REPLY) => {
+  await turnStop($, reply)
+  w.turn = [afterRefusal(reply), questionHeld(), wrote(reply)].join('\n')
+  return turnStop($, reply)
+}
+
+test('a turn that ends on a question to Dan with no picker tried is held once and told its three ways on, and ending on it again pins it (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  const first = await turnStop($, NO_PICKER_REPLY)
+  expect(first.block).toMatch(QUESTION_HOLD)
+  expect(first.block).toContain('"Decided for you"')
+  expect(first.block).toContain('quoting the question word for word')
+  expect(first.block).toContain('picker with a reason that is true')
+  expect(first.block).toContain('a line by itself: Not a question for Dan.')
+  expect(await band($)).toBeUndefined()
+  w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), wrote(NO_PICKER_REPLY)].join('\n')
+  expect((await turnStop($, NO_PICKER_REPLY, true)).block).toBeUndefined()
+  expect((await bandText($))[1]).toMatch(/^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/)
+})
+
+const FILES_QUESTION_ROW = /^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/
+const heldThenSaid = async ($: Engine, w: { turn: unknown }, after: string, between: string[] = [], id = 'p1') => {
+  const as = (lines: string[]) => lines.join('\n').replaceAll('"p1"', `"${id}"`)
+  w.turn = as([prompt(), wrote(NO_PICKER_REPLY)])
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  w.turn = as([prompt(), wrote(NO_PICKER_REPLY), questionHeld(), ...between, wrote(after)])
+  expect((await turnStop($, after, true)).block).toBeUndefined()
+}
+
+const pickerAsking = (id: string, question: string, options: string[] = []) =>
+  JSON.stringify({
+    type: 'assistant',
+    isSidechain: false,
+    message: { content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question, header: 'Next', options: options.map(label => ({ label })), multiSelect: false }] } }] },
+  })
+const pickerClosed = (id: string) => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: id, isError: true, denial: 'user-rejected' })
+const BRANCH_DONE = 'The branch is rebased and the suite is green.'
+
+test('a held turn whose reply lists the decision under "Decided for you", in enough of the question\'s words, pins nothing and the log says so (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  await heldThenSaid(
+    $,
+    w,
+    '**Decided for you**\n\n- File and build both fixes in the tools repository, the retry for the nightly copy and the label on its alert: done. Close the two pull requests to undo it.',
+  )
+  expect(await band($)).toBeUndefined()
+  expect(logs.some(l => /took a question to Dan as decided under "Decided for you": "Do you want me to file and build both fixes/.test(l))).toBe(true)
+})
+
+test('a held turn in which Dan answers or closes a picker about the held question pins nothing, and the log says so (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  const about = pickerAsking('b1', 'File and build both fixes now?\n\nNeeds you: it opens two pull requests', ['The retry for the nightly copy and the label on its alert', 'Neither'])
+  for (const [i, result] of [pickerAnswered('b1'), pickerClosed('b1')].entries()) {
+    await heldThenSaid($, w, BRANCH_DONE, [about, result], `p${i + 1}`)
+    expect(await band($)).toBeUndefined()
+    expect(logs.filter(l => /took a question to Dan as asked in a picker he answered or closed: "Do you want me to file and build both fixes/.test(l))).toHaveLength(i + 1)
+  }
+})
+
+test('a held turn in which Dan answers or closes a picker about something else still has its question pinned (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const turns = [
+    [pickerCall('b1'), pickerAnswered('b1')],
+    [pickerAsking('b1', ABOUT_SOMETHING_ELSE, ['#12', '#13']), pickerAnswered('b1')],
+    [pickerAsking('b1', ABOUT_SOMETHING_ELSE, ['#12', '#13']), pickerClosed('b1')],
+  ]
+  for (const [i, between] of turns.entries()) {
+    await heldThenSaid($, w, BRANCH_DONE, between, `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(FILES_QUESTION_ROW)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+  expect(logs.filter(l => /took a question to Dan/.test(l))).toEqual([])
+})
+
+const shortHeld = async ($: Engine, w: { turn: unknown }, asked: string, after: string, between: string[] = [], id = 'p1') => {
+  const as = (lines: string[]) => lines.join('\n').replaceAll('"p1"', `"${id}"`)
+  w.turn = as([prompt(), wrote(asked)])
+  expect((await turnStop($, asked)).block).toMatch(QUESTION_HOLD)
+  w.turn = as([prompt(), wrote(asked), questionHeld(), ...between, wrote(after)])
+  expect((await turnStop($, after, true)).block).toBeUndefined()
+}
+const MERGE_PR = 'The branch is green.\n\nShould I merge the pull request now?'
+const MERGE_NOW = 'The review is still running.\n\nDo you want me to merge #6073 now or wait for the review?'
+const MERGE_IT = 'The branch is green.\n\nShould I merge it?'
+
+test('a short held question stays pinned after a picker or a list about the same work that shares only some of its words (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(MERGE_PR)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const turns: [string, string, string[], RegExp][] = [
+    [MERGE_PR, 'Reviewed.', [pickerAsking('b1', 'Which pull request should be reviewed first?', ['#12', '#13']), pickerAnswered('b1')], /^1\. Should I merge the pull request now\?/],
+    [MERGE_PR, '**Decided for you**\n- Opened a pull request for the reader fix, as a draft.', [], /^1\. Should I merge the pull request now\?/],
+    [MERGE_NOW, 'Taken.', [pickerAsking('b1', 'Round 3 of the #6073 review: which version should the builder take?', ['Asked', 'Bigger']), pickerAnswered('b1')], /^1\. Do you want me to merge #6073 now or wait for the review\?/],
+    [MERGE_NOW, '**Decided for you**\n- Filed #6090 from the #6073 review at p3: the reader drops a cut title.', [], /^1\. Do you want me to merge #6073 now or wait for the review\?/],
+  ]
+  for (const [i, [asked, after, between, row]] of turns.entries()) {
+    await shortHeld($, w, asked, after, between, `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(row)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+  expect(logs.filter(l => /took a question to Dan/.test(l))).toEqual([])
+})
+
+test('a held question of one word stays pinned after a picker or a list that only uses that word (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(MERGE_IT)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const turns: [string, string, string[], RegExp][] = [
+    ['The plan is written.\n\nProceed?', 'Taken.', [pickerAsking('b1', 'Which issue should we proceed with next?', ['#12', '#13']), pickerAnswered('b1')], /^1\. Proceed\?/],
+    ['The branch is green.\n\nMerge?', 'Done.\n\n**Decided for you**\n- Filed #6090 to merge the two readers. Close it to undo.', [], /^1\. Merge\?/],
+  ]
+  for (const [i, [asked, after, between, row]] of turns.entries()) {
+    await shortHeld($, w, asked, after, between, `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(row)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+  expect(logs.filter(l => /took a question to Dan/.test(l))).toEqual([])
+})
+
+test('a held question too short to be told by its words is let go by a picker or a list that quotes it word for word (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(MERGE_IT)].join('\n') })
+  await start($)
+  await shortHeld($, w, MERGE_IT, 'Merged.', [pickerAsking('b1', 'Should I merge it?', ['Merge', 'Leave it']), pickerAnswered('b1')])
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => /took a question to Dan as asked in a picker he answered or closed: "Should I merge it\?"/.test(l))).toHaveLength(1)
+  await shortHeld($, w, MERGE_IT, 'Merged.\n\n**Decided for you**\n- "Should I merge it?": merged it. Revert the merge commit to undo.', [], 'p2')
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => /took a question to Dan as decided under "Decided for you": "Should I merge it\?"/.test(l))).toHaveLength(1)
+})
+
+test('a hold the record shows, with the reply before it out of the reader\'s reach, pins the question the session kept (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  const wait = 'I will wait for your answer on filing both fixes before I go on.'
+  w.turn = [prompt(), questionHeld(), wrote(wait)].join('\n')
+  expect((await turnStop($, wait, true)).block).toBeUndefined()
+  expect((await bandText($))[1]).toMatch(FILES_QUESTION_ROW)
+})
+
+test('the fixed line written with no full stop, or as a list item, still lets the question go (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  for (const [i, line] of ['Not a question for Dan', '- Not a question for Dan.'].entries()) {
+    await heldThenSaid($, w, `That was me thinking aloud.\n\n${line}`, [], `p${i + 1}`)
+    expect(await band($)).toBeUndefined()
+    expect(logs.filter(l => /let a question go as not one for Dan: "Do you want me to file and build both fixes/.test(l))).toHaveLength(i + 1)
+  }
+})
+
+test('a held turn that ends on no question has the question it was held for pinned, whatever its reply says (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const replies = [
+    'I will wait for your answer on filing both fixes before I go on.',
+    'Reflection: nothing to add this turn.',
+    '**Decided for you**\n\n- Opened issue #12 at p3 in the Backlog milestone. Close it to undo.',
+    'Reflection done.\n\n**Decided for you**\n- Filed #6101 at p3 in the hooks milestone: the reader stops early on a long record.',
+    '**Decided for you**\n\nI filed and built both fixes. Close the two pull requests to undo it.',
+  ]
+  for (const [i, after] of replies.entries()) {
+    await heldThenSaid($, w, after, [], `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(FILES_QUESTION_ROW)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+})
+
+test('a held turn that says in the fixed line that it was no question for Dan pins nothing, and the log names the question let go (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  await heldThenSaid($, w, 'That was a line from the draft, quoted badly.\n\nNot a question for Dan.')
+  expect(await band($)).toBeUndefined()
+  expect(logs.some(l => /let a question go as not one for Dan: "Do you want me to file and build both fixes/.test(l))).toBe(true)
+})
+
+test('a held turn whose picker closed while Dan was away, came back empty or failed its input check has its question pinned (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const result = (more: object) => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: 'a2', ...more })
+  for (const [i, more] of [{ isError: false, isAway: true }, { isError: false, isEmpty: true }, { isError: true }].entries()) {
+    await heldThenSaid($, w, 'The picker closed with no answer, so the question above stands.', [pickerCall('a2'), result(more)], `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(FILES_QUESTION_ROW)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+})
+
+test('a question whose picker closed while Dan was away is held, where one he answered is not (#6073)', withKit, async ($, on) => {
+  const away = JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: 'a1', isError: false, isAway: true })
+  world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY), pickerCall('a1'), away].join('\n') })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+})
+
+test('the picker was refused and the question asked in plain text: held once, and ending on it again pins it on the steps card (#6073)', withKit, async ($, on) => {
+  const { w, mem } = world(on, { turn: afterRefusal() })
+  await start($)
+  expect((await turnStop($, REFUSED_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  expect(await band($)).toBeUndefined()
+  w.turn = [afterRefusal(), questionHeld(), wrote(REFUSED_PICKER_REPLY)].join('\n')
+  expect((await turnStop($, REFUSED_PICKER_REPLY, true)).block).toBeUndefined()
+  const text = await bandText($)
+  expect(text[1]).toBe(`1. ${REFUSED_PICKER_QUESTION}`)
+  expect(stored(mem)).toBeUndefined()
+})
+
+test('a picker refused only after the hold pins the question the turn was held for (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  const after = 'The picker was refused as well, so the question above stands.'
+  w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), pickerCall('a2'), pickerRefused('a2'), wrote(after)].join('\n')
+  expect((await turnStop($, after, true)).block).toBeUndefined()
+  expect((await bandText($))[1]).toMatch(/^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/)
+})
+
+test('a pinned question is one row, however many times the turn ends on it (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  await start($)
+  await pinnedQuestion($, w)
+  await turnStop($, REFUSED_PICKER_REPLY, true)
+  expect((await bandText($)).filter(l => l.includes(REFUSED_PICKER_QUESTION))).toHaveLength(1)
+})
+
+test('a pinned question is drawn as the row any step added to the card is drawn (#6073)', withCaller, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  await start($)
+  await pinnedQuestion($, w)
+  const asQuestion = await bandText($)
+  await typed($, 'composer')
+  expect(await band($)).toBeUndefined()
+  await addStep($, { title: REFUSED_PICKER_QUESTION, location: 'This session, at the prompt: type your answer', sessionOnly: true, noDone: true })
+  expect((await bandText($)).slice(1)).toEqual(asQuestion.slice(1))
+})
+
+test("a pinned question goes when Dan answers by a message, and stays through a prompt that is not his (#6073)", withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  await start($)
+  await pinnedQuestion($, w)
+  await typed($, 'task-notification', 'A background job finished.')
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+  await typed($, 'composer')
+  expect(await band($)).toBeUndefined()
+})
+
+test('a pinned question leaves the other steps of the card where they were when Dan answers (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  await start($)
+  await hand($, [step()])
+  await pinnedQuestion($, w)
+  expect((await bandText($)).some(l => l.includes(REFUSED_PICKER_QUESTION))).toBe(true)
+  await typed($, 'composer')
+  const text = await bandText($)
+  expect(text.some(l => l.includes(REFUSED_PICKER_QUESTION))).toBe(false)
+  expect(text[1]).toBe('1. Turn on the WAF rule  [done-1]')
+})
+
+test('a pinned question goes when Dan answers a picker that asks it (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  await asks($, ABOUT_THE_FILES)
+  expect(await band($)).toBeUndefined()
+})
+
+test('a pinned question stays through a picker about something else that Dan answers (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  await asks($, ABOUT_SOMETHING_ELSE)
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+})
+
+test('a pinned question stays through a picker that asks it and that Dan closed, gave no answer to, or was away for (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  await asks($, ABOUT_THE_FILES, { ends: 'closed' })
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+  await asks($, ABOUT_THE_FILES, { picks: '  ' })
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+  await asks($, ABOUT_THE_FILES, { ends: 'away' })
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+})
+
+test('a pinned question stays through an answered picker that asks it in text Dan could not read whole (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  await asks($, `${ABOUT_THE_FILES}\n\n${'It reads names, sizes and dates only. '.repeat(80)}`)
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+  await asks($, ABOUT_THE_FILES)
+  expect(await band($)).toBeUndefined()
+})
+
+test('a pinned question stays through a refused picker and a subagent picker that ask it (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  expect(await asks($, ABOUT_THE_FILES, { reason: 'NO-TRUE-REASON' })).toMatch(/^refused: /)
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+  await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 't9', agentId: 'agent-1', questions: [{ question: ABOUT_THE_FILES }] } as never)
+  expect((await bandText($))[1]).toContain(REFUSED_PICKER_QUESTION)
+})
+
+test('of two pinned questions, an answered picker takes off only the one it asks (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w)
+  await pinnedQuestion($, w, NO_PICKER_REPLY)
+  expect((await bandText($)).join('\n')).toContain(REFUSED_PICKER_QUESTION)
+  await asks($, ABOUT_THE_FILES)
+  const left = (await bandText($)).join('\n')
+  expect(left).not.toContain(REFUSED_PICKER_QUESTION)
+  expect(left).toContain('Do you want me to file and build both fixes')
+})
+
+test('a question whose picker Dan answered after it was written is not held (#6073)', withKit, async ($, on) => {
+  world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY), pickerCall('a1'), pickerAnswered('a1')].join('\n') })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toBeUndefined()
+})
+
+test('a reply that ends on a statement, an offer or a quoted question is not held (#6073)', withKit, async ($, on) => {
+  const { w } = world(on)
+  await start($)
+  for (const reply of ['Both fixes are filed and built.', 'Both fixes are filed. Say so if you want the label changed too.', 'The vendor asked:\n\n> Can you confirm which paths the rule covers?']) {
+    w.turn = [prompt(), wrote(reply)].join('\n')
+    expect((await turnStop($, reply)).block).toBeUndefined()
+  }
+})
+
+test('a session with nobody at its prompt is never held for a question (#6073)', withKit, async ($, on) => {
+  world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await $.session.start({ cwd: ROOT, surface: null, isInteractive: false } as never)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toBeUndefined()
+})
+
+test('a session in sleep mode is neither held for a question nor pinned one, and awake it is held (#6073)', withSleeper, async ($, on) => {
+  const { w, logs } = world(on, { turn: afterRefusal() }, {}, { ASLEEP: '1' })
+  await start($)
+  expect((await turnStop($, REFUSED_PICKER_REPLY)).block).toBeUndefined()
+  expect(logs.filter(l => l.includes(`left a question to Dan unheld because this session is in sleep mode: "${REFUSED_PICKER_QUESTION}"`))).toHaveLength(1)
+  w.turn = [afterRefusal(), questionHeld(), wrote(REFUSED_PICKER_REPLY)].join('\n')
+  expect((await turnStop($, REFUSED_PICKER_REPLY, true)).block).toBeUndefined()
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => l.includes('unpinned because this session is in sleep mode'))).toHaveLength(1)
+})
+
+test('a session in sleep mode whose turn ends on no question says nothing in the log (#6073)', withSleeper, async ($, on) => {
+  const { logs } = world(on, { turn: [prompt(), wrote('All three rules are saved.')].join('\n') }, {}, { ASLEEP: '1' })
+  await start($)
+  expect((await turnStop($, 'All three rules are saved.')).block).toBeUndefined()
+  expect(logs.filter(l => l.includes('sleep mode'))).toEqual([])
+})
+
+test('awake, with the scope modes mod loaded, the question is held (#6073)', withSleeper, async ($, on) => {
+  world(on, { turn: afterRefusal() }, {}, { ASLEEP: '0' })
+  await start($)
+  expect((await turnStop($, REFUSED_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+})
+
+test('the question check failing lets the turn end and says so in the log (#6073)', withSleeper, async ($, on) => {
+  const { logs } = world(on, { turn: afterRefusal() }, {}, { ASLEEP: 'broken' })
+  await start($)
+  expect((await turnStop($, REFUSED_PICKER_REPLY)).block).toBeUndefined()
+  expect(logs.some(l => /could not check this turn's end for a question to Dan, so the turn ends unchecked, on "Can I list the files.*": .*the sleep record could not be read/.test(l))).toBe(true)
+})
+
+test('a turn that could not be read is not held for a question, and the log says it went unchecked (#6073)', withKit, async ($, on) => {
+  const { logs } = world(on, { turn: { fails: '/t: No such file or directory' } })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toBeUndefined()
+  expect(logs.some(l => /could not read this turn/.test(l) && /not checked for a question to Dan/.test(l))).toBe(true)
+})
+
+test('a question hold and a step left in prose are asked about together, and neither stands in for the other (#6073)', withKit, async ($, on) => {
+  const both = `${PROSE_STEP}\n\nShall I merge #3415 once you have run it?`
+  const { w } = world(on, { turn: [prompt(), wrote(both)].join('\n') })
+  await start($)
+  const first = (await turnStop($, both)).block ?? ''
+  expect(first).toMatch(/steps tool/)
+  expect(first).toContain('Your reply ends on a question to Dan in plain text')
+  w.turn = [prompt(), wrote('Working.'), questionHeld(), wrote(PROSE_STEP)].join('\n')
+  expect((await turnStop($, PROSE_STEP, true)).block).toMatch(/steps tool/)
+  w.turn = [prompt(), wrote(PROSE_STEP), prompt(true), wrote(NO_PICKER_REPLY)].join('\n').replaceAll('"p1"', '"p2"')
+  expect((await turnStop($, NO_PICKER_REPLY, true)).block).toMatch(QUESTION_HOLD)
+})
+
+test('a question that could not be shown on the card is said in the log (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: afterRefusal() }, {}, { KIT_REFUSE: 'the band is closed' })
+  await start($)
+  await pinnedQuestion($, w)
+  expect(logs.some(l => l.includes('could not show Dan the question this turn was held for, or ended on: the card could not be shown (the band is closed)'))).toBe(true)
+})
+
+test('a turn held for a question is not held again where its record never shows the hold, and the next prompt is judged afresh (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  expect((await turnStop($, NO_PICKER_REPLY, true)).block).toBeUndefined()
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toBeUndefined()
+  w.turn = [prompt(), wrote(NO_PICKER_REPLY), prompt().replace('"p1"', '"p2"'), wrote(NO_PICKER_REPLY)].join('\n')
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+})
+
+test('a turn read with no prompt in it is held for a question only outside a chain a Stop hook already started, where it is pinned (#6073)', withKit, async ($, on) => {
+  world(on, { turn: wrote(NO_PICKER_REPLY) })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  expect(await band($)).toBeUndefined()
+  expect((await turnStop($, NO_PICKER_REPLY, true)).block).toBeUndefined()
+  expect((await bandText($))[1]).toContain('Do you want me to file and build both fixes')
+})
+
+const QUESTION_ROW = `1. ${REFUSED_PICKER_QUESTION}`
+const onBand = async ($: Engine, text: string) => (await bandText($)).some(l => l.includes(text))
+const nextPrompt = (lines: string[]) => lines.join('\n').replaceAll('"p1"', '"p2"')
+
+test('a pinned question has no Done and says nothing of waiting, and steps_done on it is refused and leaves it pinned (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  await start($)
+  await pinnedQuestion($, w)
+  expect((await bandText($)).slice(0, 2)).toEqual(['A question for you', QUESTION_ROW])
+  for (const checked of ['per-you', 'checked', 'withdrawn'])
+    expect(await call($, VERDICT, { step: 1, checked })).toBe(
+      'refused: Step 1 is a question to Dan, not a step, so nothing is recorded on it. It leaves the card when Dan answers it, in a message or in a picker that asks it.',
+    )
+  expect((await bandText($)).slice(0, 2)).toEqual(['A question for you', QUESTION_ROW])
+})
+
+test('a held turn that ends on another question has both pinned, the one it was held for first (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  const other = 'Both are filed.\n\nShall I also turn the nightly copy off until the retry ships?'
+  await heldThenSaid($, w, other)
+  const rows = (await bandText($)).filter(l => /^\d\. /.test(l))
+  expect(rows).toHaveLength(2)
+  expect(rows[0]).toMatch(/^1\. Do you want me to file and build both fixes/)
+  expect(rows[1]).toBe('2. Shall I also turn the nightly copy off until the retry ships?')
+})
+
+test('a question pinned on a card carried in and not yet checked waits unseen through a message from Dan, and goes only once the card was drawn with it on (#6073)', withKit, async ($, on) => {
+  const carried: StepsCard = { heading: 'Cloudflare WAF', steps: [{ title: 'Purge the cache', url: 'https://b.example' }] }
+  const { w, logs } = world(on, { turn: afterRefusal() }, { [`card:${ROOT}`]: carried }, { KIT_DANS: '1' })
+  await start($)
+  await pinnedQuestion($, w)
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => l.includes('keeps the question this turn was held for, or ended on, on a steps card that is not shown yet, so Dan has not seen it there'))).toHaveLength(1)
+  await typed($, 'composer')
+  expect(await hand($, [step({ title: 'Purge the cache', url: 'https://b.example' })])).toMatch(/^Pinned/)
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(true)
+  await typed($, 'composer')
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(false)
+  expect(await onBand($, 'Purge the cache')).toBe(true)
+})
+
+test('a held question and a different one sharing its words, that the turn then ends on, are two rows, the held one first, and his next message takes both off (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, {}, {}, { KIT_DANS: '1' })
+  await start($)
+  const held = 'Shall I delete the old backups and rotate the keys?'
+  const ended = 'Shall I rotate the keys now?'
+  w.turn = [prompt(), wrote(`Both are ready.\n\n${held}`)].join('\n')
+  expect((await turnStop($, `Both are ready.\n\n${held}`)).block).toMatch(QUESTION_HOLD)
+  w.turn = [prompt(), wrote(`Both are ready.\n\n${held}`), questionHeld(), wrote(`Still ready.\n\n${ended}`)].join('\n')
+  expect((await turnStop($, `Still ready.\n\n${ended}`, true)).block).toBeUndefined()
+  expect((await bandText($)).filter(l => /^\d+\. /.test(l))).toEqual([`1. ${held}`, `2. ${ended}`])
+  await typed($, 'composer')
+  expect(await band($)).toBeUndefined()
+})
+
+test('a carried card holding a step and a pinned question asks for the step alone, and the question stays a question once the step is pinned again (#6073)', withKit, async ($, on) => {
+  const carried: StepsCard = { heading: 'Cloudflare WAF', steps: [{ title: 'Purge the cache', url: 'https://b.example' }] }
+  const { w } = world(on, { turn: afterRefusal() }, { [`card:${ROOT}`]: carried }, { KIT_DANS: '1' })
+  await start($)
+  await pinnedQuestion($, w)
+  const note = (await context($)).find(b => b.name === 'manualSteps')?.text ?? ''
+  expect(note.split('\n').filter(l => l.startsWith('- '))).toEqual(['- step 1: Purge the cache (https://b.example)'])
+  expect(note).not.toContain(REFUSED_PICKER_QUESTION)
+  expect(await hand($, [step({ title: 'Purge the cache', url: 'https://b.example' })])).toMatch(/^Pinned/)
+  expect(await call($, VERDICT, { step: 2, checked: 'per-you' })).toMatch(/is a question to Dan, not a step/)
+  await typed($, 'composer')
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(false)
+  expect(await onBand($, 'Purge the cache')).toBe(true)
+})
+
+test('a carried card left with only a pinned question, its steps now another session\'s, shows the question and asks for nothing (#6073)', withOwners, async ($, on) => {
+  const env: Record<string, string> = {}
+  const w = world(on, { turn: afterRefusal() }, heldBy('s9', [EDIT]), env)
+  await start($)
+  await pinnedQuestion($, w.w)
+  expect(await band($)).toBeUndefined()
+  Object.assign(w.mem, heldBy('s2', [EDIT]))
+  env.OPEN = 's2'
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+  const lines = await bandText($)
+  expect(lines[0]).toContain('A question for you')
+  expect(lines.filter(l => /^\d+\. /.test(l))).toEqual([`1. ${REFUSED_PICKER_QUESTION}`])
+})
+
+test('a message that only reports a step done leaves a pinned question on the card, and one that says more takes it off (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  await start($)
+  await hand($, [step(), step({ title: 'Purge the cache' })])
+  await pinnedQuestion($, w)
+  for (const report of ['step 1 done', 'Step 2 done.', 'steps 1 and 2 are done']) {
+    await typed($, 'composer', report)
+    expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(true)
+  }
+  await typed($, 'composer', 'step 2 done, and yes, list them')
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(false)
+  expect(await onBand($, 'Purge the cache')).toBe(true)
+})
+
+for (const { said, isPinned, title } of [
+  { said: 'step 2 done', isPinned: true, title: 'a message that only reports a step done is no answer to a held question, which is still pinned' },
+  { said: 'step 2 done, and yes, file both', isPinned: false, title: 'a message that reports a step done and says more answers a held question, which is not pinned' },
+])
+  test(`${title} (#6073)`, withKit, async ($, on) => {
+    const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+    await start($)
+    await hand($, [step(), step({ title: 'Purge the cache' })])
+    await turnStop($, NO_PICKER_REPLY)
+    await typed($, 'composer', said)
+    w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), wrote('Step 2 is recorded.')].join('\n')
+    expect((await turnStop($, 'Step 2 is recorded.', true)).block).toBeUndefined()
+    expect(await onBand($, 'Do you want me to file and build both fixes')).toBe(isPinned)
+  })
+
+const answeredWhile = ($: Engine, on: On, key: string) => {
+  const seen = { isArmed: false, answers: 0 }
+  on('state.set', async ($s, e, next) => {
+    const r = await next(e)
+    if (!seen.isArmed || (e as { key?: string }).key !== key) return r
+    seen.isArmed = false
+    await typed($, 'composer', 'Yes, list them')
+    seen.answers++
+    return r
+  })
+  return seen
+}
+
+test('a question Dan answers while the last step is being recorded does not come back (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  const race = answeredWhile($, on, 'card')
+  await start($)
+  await hand($, [step()])
+  await pinnedQuestion($, w)
+  race.isArmed = true
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(race.answers).toBe(1)
+  expect(await band($)).toBeUndefined()
+})
+
+test('a question Dan answers while the steps are being pinned again does not come back (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  const race = answeredWhile($, on, 'pinnedAt')
+  await start($)
+  await hand($, [step()])
+  await pinnedQuestion($, w)
+  race.isArmed = true
+  expect(await hand($, [step(), step({ title: 'Purge the cache' })])).toMatch(/^Pinned/)
+  expect(race.answers).toBe(1)
+  expect((await bandText($)).filter(l => /^\d+\. /.test(l)).map(l => l.slice(0, 20))).toEqual(['1. Turn on the WAF r', '2. Purge the cache  '])
+})
+
+test('a question Dan answers while a pin stands down for another session does not come back with the card it puts back (#6073)', withOwners, async ($, on) => {
+  const env: Record<string, string> = { OPEN: 's2', KIT_DANS: '1' }
+  const { w } = world(on, { turn: afterRefusal() }, {}, env)
+  const race = answeredWhile($, on, 'card')
+  await start($)
+  await hand($, [step({ title: 'Purge the cache' })])
+  await pinnedQuestion($, w)
+  env.RACE = JSON.stringify(withField('s2', [EDIT], { pinnedAt: 0 }))
+  race.isArmed = true
+  expect(await hand($, [step({ title: EDIT.title, url: EDIT.url })])).toMatch(/^refused: /)
+  expect(race.answers).toBe(1)
+  expect(await onBand($, 'Purge the cache')).toBe(true)
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(false)
+})
+
+const awayAwake: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const isAway = async () => (await built.env.get('AWAY')) === '1'
+      return { ...built, scopeModes: { isAway, hold: async () => ({ isHeld: await isAway() }), isAsleep: async () => false } }
+    })
+  },
+}
+
+test('a question pinned on a card held while Dan was away waits unseen through a message from him, and goes only once the card was drawn with it on (#6073)', { plugins: [modKit, awayAwake] }, async ($, on) => {
+  const env: Record<string, string> = { AWAY: '1', KIT_DANS: '1' }
+  const { w, logs } = world(on, { turn: afterRefusal() }, {}, env)
+  await start($)
+  expect(await hand($, [step()])).toMatch(/Dan is away/)
+  await pinnedQuestion($, w)
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => l.includes('on a steps card that is not shown yet, so Dan has not seen it there'))).toHaveLength(1)
+  await typed($, 'bridge')
+  env.AWAY = ''
+  expect(await hand($, [step()])).toMatch(/^Pinned/)
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(true)
+  await typed($, 'composer')
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(false)
+})
+
+test('a pinned question does not stand in for a step left in prose: the step is still asked for (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  await start($)
+  await pinnedQuestion($, w)
+  w.turn = nextPrompt([prompt(), wrote(PROSE_STEP)])
+  expect((await turnStop($, PROSE_STEP)).block).toMatch(/steps tool/)
+})
+
+test('a pinned question that names a slash command does not cover that command handed to Dan to type (#6073)', withKit, async ($, on) => {
+  const asksIt = 'The brief is written.\n\nShall I start /plan-council on the import of the galleries for you?'
+  const { w } = world(on, { turn: [prompt(), wrote(asksIt)].join('\n') })
+  await start($)
+  expect((await turnStop($, asksIt)).block).toMatch(QUESTION_HOLD)
+  w.turn = [prompt(), wrote(asksIt), questionHeld(), wrote(asksIt)].join('\n')
+  await turnStop($, asksIt, true)
+  expect(await onBand($, '/plan-council')).toBe(true)
+  w.turn = nextPrompt([prompt(), wrote(TYPED_STEP)])
+  expect((await turnStop($, TYPED_STEP)).block).toMatch(/`\/plan-council`/)
+})
+
+test('a card left with only a pinned question does not cover a page of steps published again (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal(), files: { [PAGE]: STEPS_PAGE } })
+  await start($)
+  await publish($, PAGE)
+  await hand($, [step()])
+  expect((await turnStop($, PUBLISHED)).block).toBeUndefined()
+  await publish($, PAGE)
+  expect((await turnStop($, PUBLISHED)).block).toBeUndefined()
+  await pinnedQuestion($, w)
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(true)
+  await publish($, PAGE)
+  w.turn = nextPrompt([prompt(), wrote(PUBLISHED)])
+  expect((await turnStop($, PUBLISHED)).block).toMatch(/^You published a page that gives Dan steps/)
+})
+
+test('the last step recorded beside a pinned question tells the goal box, and leaves the question under its own heading (#6073)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  await start($)
+  await hand($, [step()])
+  await pinnedQuestion($, w)
+  expect((await bandText($))[0]).toBe('Cloudflare WAF  waiting on you')
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toBe('Every step is finished. The question to Dan stays pinned until he answers it.')
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+  expect((await bandText($)).slice(0, 2)).toEqual(['A question for you', QUESTION_ROW])
+  await typed($, 'composer')
+  expect(await band($)).toBeUndefined()
+  expect(sets).toHaveLength(1)
+})
+
+test('a step another mod adds after a pinned question goes before it under its own heading, and is recorded as the open step (#6073)', withCaller, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  await start($)
+  await pinnedQuestion($, w)
+  expect(await addStep($)).toEqual({ isShown: true })
+  const text = await bandText($)
+  expect(text[0]).toBe('The morning after sleep mode  waiting on you')
+  expect(text[1]).toBe(`1. ${MORNING.title}  [done-1]`)
+  expect(text.filter(l => l.includes(REFUSED_PICKER_QUESTION))).toEqual([`2. ${REFUSED_PICKER_QUESTION}`])
+  expect(await call($, VERDICT, { step: 1, checked: 'per-you' })).toBe('Every step is finished. The question to Dan stays pinned until he answers it.')
+  expect((await bandText($)).slice(0, 2)).toEqual(['A question for you', QUESTION_ROW])
+})
+
+test('a message from Dan after the hold and before the turn ends again means no pin, and the log says so (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  await typed($, 'composer')
+  w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), wrote(NO_PICKER_REPLY)].join('\n')
+  expect((await turnStop($, NO_PICKER_REPLY, true)).block).toBeUndefined()
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => l.includes('pinned no question to Dan because he sent a message after the turn was held for it: "Do you want me to file and build both fixes'))).toHaveLength(1)
+})
+
+const answeredThenEndedOn = async ($: Engine, w: { turn: unknown }, held: string, ended: string) => {
+  const first = `The checks are green.\n\n${held}`
+  const second = `That is done.\n\n${ended}`
+  w.turn = [prompt(), wrote(first)].join('\n')
+  expect((await turnStop($, first)).block).toMatch(QUESTION_HOLD)
+  await typed($, 'composer')
+  w.turn = [prompt(), wrote(first), questionHeld(), wrote(second)].join('\n')
+  expect((await turnStop($, second, true)).block).toBeUndefined()
+}
+const questionRows = async ($: Engine) => (await bandText($)).filter(l => /^\d+\. /.test(l))
+
+for (const [about, held, ended] of [
+  ['about something else', 'Should I merge the pull request now?', 'Should I delete the branch now?'],
+  ['about the same pull request, asking another thing', 'Should I merge the pull request now?', 'Should I close the pull request now?'],
+  ['about the same work, sharing most of its words', 'Should the pull request for the nightly copy retry be merged before the release?', 'Should the pull request for the nightly copy retry be split before the release?'],
+  ['that asks for more than the one he answered', 'Should I merge the pull request now?', 'Should I merge the pull request now and delete the branch?'],
+] as const)
+  test(`after a message from Dan answers a held question, a question ${about}, that the turn then ends on is pinned, and the log names only the one left out (#6073)`, withKit, async ($, on) => {
+    const { w, logs } = world(on, {}, {}, { KIT_DANS: '1' })
+    await start($)
+    await answeredThenEndedOn($, w, held, ended)
+    expect(await questionRows($)).toEqual([`1. ${ended}`])
+    const left = logs.filter(l => l.includes('because he sent a message after the turn was held for it'))
+    expect(left.every(l => l.includes(`"${held}"`) && !l.includes(ended))).toBe(true)
+  })
+
+test('after a message from Dan answers a held question, a turn that ends on another has the held one left out and named in the log, and the other pinned (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, {}, {}, { KIT_DANS: '1' })
+  await start($)
+  await answeredThenEndedOn($, w, 'Should I merge the pull request now?', 'Should I delete the branch now?')
+  expect(await questionRows($)).toEqual(['1. Should I delete the branch now?'])
+  expect(logs.filter(l => l.includes('because he sent a message after the turn was held for it'))).toEqual([
+    'Manual steps left a question to Dan unpinned because he sent a message after the turn was held for it: "Should I merge the pull request now?"',
+  ])
+})
+
+test('after a message from Dan answers a held question, the same question asked again with other opening words is not pinned (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, {}, {}, { KIT_DANS: '1' })
+  await start($)
+  await answeredThenEndedOn($, w, 'Should I merge the pull request now?', 'Do you want me to **merge the pull request now**?')
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => l.includes('because he sent a message after the turn was held for it'))).toHaveLength(1)
+})
+
+test('a prompt that is not Dan\'s, a slash command of his, or a message of his that a hook dropped, after the hold, leaves the pin to be made (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  await typed($, 'task-notification', 'A background job finished.')
+  await ($ as unknown as { prompt: { submit: (e: object) => Promise<unknown> } }).prompt.submit({ text: '/context', command: 'context', origin: { kind: 'composer' } })
+  w.drops = 'a hook beneath dropped it'
+  await typed($, 'composer')
+  w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), wrote(NO_PICKER_REPLY)].join('\n')
+  expect((await turnStop($, NO_PICKER_REPLY, true)).block).toBeUndefined()
+  expect(await onBand($, 'Do you want me to file and build both fixes')).toBe(true)
+})
+
+test('a pinned question stays through a slash command of Dan\'s and through a message of his that a hook dropped (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  await start($)
+  await pinnedQuestion($, w)
+  await ($ as unknown as { prompt: { submit: (e: object) => Promise<unknown> } }).prompt.submit({ text: '/context', command: 'context', origin: { kind: 'composer' } })
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(true)
+  w.drops = 'a hook beneath dropped it'
+  await typed($, 'composer')
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(true)
+  w.drops = undefined
+  await typed($, 'composer')
+  expect(await band($)).toBeUndefined()
+})
+
+const pressButton = async ($: Engine, element: string) =>
+  (await ($ as unknown as { command: { run: (e: object) => Promise<{ text?: string }> } }).command.run({ command: 'press', args: element })).text
+
+test('a Done press on a pinned question, or another mod finishing or withdrawing it by its title, changes nothing and sends Claude nothing (#6073)', withCaller, async ($, on) => {
+  const { w, prompts, toasts } = world(on, { turn: afterRefusal() })
+  await start($)
+  await pinnedQuestion($, w)
+  const before = await bandText($)
+  expect(before[1]).toBe(QUESTION_ROW)
+  for (const element of ['manual-steps:done-1', 'manual-steps:done']) expect(await pressButton($, element)).toBe('true')
+  expect(await finishStep($, REFUSED_PICKER_QUESTION)).toEqual({ isFinished: false })
+  expect(await askNoun($, 'WithdrawStep', { title: REFUSED_PICKER_QUESTION })).toEqual({ isWithdrawn: false })
+  expect({ prompts, held: w.held, toasts }).toEqual({ prompts: [], held: [], toasts: [] })
+  expect(await bandText($)).toEqual(before)
+  await addStep($)
+  await pressButton($, 'manual-steps:done-1')
+  expect(w.held[0]).toContain('the prompt telling Claude a step is done')
+})
+
+test('a step keeps its number when a pinned question leaves the card, whether it was pinned before the question or after it (#6073)', withCaller, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  await start($)
+  await hand($, [step()])
+  await pinnedQuestion($, w)
+  await addStep($, { title: MORNING.title, location: MORNING.location })
+  const numbered = async () => (await bandText($)).filter(l => /^\d+\. /.test(l)).map(l => l.replace(/  \[done-\d+\]$/, ''))
+  expect(await numbered()).toEqual(['1. Turn on the WAF rule', `2. ${MORNING.title}`, `3. ${REFUSED_PICKER_QUESTION}`])
+  await typed($, 'composer')
+  expect(await numbered()).toEqual(['1. Turn on the WAF rule', `2. ${MORNING.title}`])
 })
