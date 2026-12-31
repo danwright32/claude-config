@@ -17,5 +17,6 @@ esac
 _p2_scale="$(suite_deadline_scale)" || exit $?
 suite_deadline_arm 0 || exit $?
 [ "$_p2_scale" -eq 1 ] || export SUITE_WALL_SCALE="$_p2_scale"
+suite_deadline_record_goes_to "$_p2_dir/test-claude-sync.sh"
 
 SUITE_PART="$_p2_part" exec bash "$_p2_dir/test-claude-sync.sh" "$@"
