@@ -799,17 +799,7 @@ suite_seconds(){   # suite_seconds <suite path> -> whole seconds (the ranked fig
   printf '%s' "$_rec_sec"
 }
 
-# The figure the launch order compares, at the resolution a figure can be trusted to
-# (claude-config#3674). A suite's time is whole seconds read off the clock at each end of its run, so
-# one that takes a fraction of a second reads 0 or 1 by where a second boundary falls, and every run
-# writes the record the next run sorts by: two such suites would trade places from run to run. 0 and
-# 1 are the same reading and compare equal; 2 needs more than a whole second of running and is a real
-# difference. Equal figures go by file size, then by path, so suites that each take under a second
-# launch the same way every time. A suite taking between one and two seconds reads 1 or 2, and what
-# holds it still is rank_figure keeping its figure on a reading within one second (#4116), not this:
-# it ties with those suites, or leads them, by whichever reading it was first recorded at, on every
-# run. The check naming a wrong lead compares through this too, so it agrees with the order.
-rank_key(){   # rank_key <whole seconds> -> sets _rank_key
+rank_key(){
   _rank_key="$1"
   [ "$1" -gt 1 ] || _rank_key=0
 }
