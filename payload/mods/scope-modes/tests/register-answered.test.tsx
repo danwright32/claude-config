@@ -551,6 +551,35 @@ test("what an earlier night left that could not be put to him is said on screen,
   ])
 })
 
+const settledNight = (generation: string, open: readonly string[]) => ({
+  ...earlierFiles(generation, [asked3018({ repo: 'exampleco/ledger', issue: 41, text: 'Round totals up?' }), ...open]),
+  [`${SLEEP}/notes/${generation}.needs.json`]: JSON.stringify({ v: 1, generation, final: true, rows: [{ section: 'parked', text: 'Failed exampleco/ledger#5: the scheduled run went red', by: null, repo: 'exampleco/ledger', settled: 'it ran again and passed' }] }),
+  [answeredAt('exampleco/ledger', 41, 'round totals up')]: saved({ repo: 'exampleco/ledger', issue: 41, text: 'round totals up' }),
+})
+const SETTLED_SAID = [
+  'From an earlier night, Failed exampleco/ledger#5: the scheduled run went red: not asked, since it ran again and passed.',
+  expect.stringMatching(/^From an earlier night, Round totals up\?: not asked, since Dan already answered it on .*"Keep it".*\.$/),
+]
+
+test('what an earlier night left that is settled is said on screen when the prompt that carried it fails (#4931)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...IN_LEDGER, promptFails: 1, files: settledNight(`${T0 - 2 * MIN}-s9`, [asked3018({ repo: 'exampleco/ledger', issue: 41, text: 'Round taxes up?' })]) })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(w.prompts).toEqual([])
+  expect(w.drawn.filter(l => l.includes('could not be put to you'))).toEqual([expect.stringContaining('1 question (Round taxes up?)')])
+  expect(w.drawn.filter(l => l.startsWith('From an earlier night'))).toEqual(SETTLED_SAID)
+})
+
+test('what an earlier night left that is all settled is said on screen, with no prompt (#4931)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...IN_LEDGER, files: settledNight(`${T0 - 2 * MIN}-s9`, []) })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(w.prompts).toEqual([])
+  expect(w.drawn.filter(l => l.startsWith('From an earlier night'))).toEqual(SETTLED_SAID)
+})
+
 test('two minutes that overlap look back at earlier nights once between them, so what is left is offered in one prompt (#4931)', withDeps, async ($, on) => {
   let openGate: () => void = () => undefined
   const gate = new Promise<void>(resolve => (openGate = resolve))

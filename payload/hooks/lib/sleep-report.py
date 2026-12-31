@@ -48,19 +48,23 @@ Every other phase writes through sleep_note in lib/sleep.sh, never this file's n
 
 A note is an object with a `kind` (a plain lowercase word); the writer adds `v`, `generation` and,
 when the caller gave none, `at` (ms since the epoch, stamped at write time, L37). The kinds the
-report knows, and the fields each reads (every other field is kept, and shown nowhere):
+report knows, and the fields each holds (every other field is kept, and shown nowhere). A few are
+kept for whoever reads the notes file and never read here: attempts, state, limit, steps, the tool
+and text of redone, and the text of stopped and filed.
 
   start      power                          written here at /sleep
   claim      repo, issue, attempts          a worker took an issue (phase 5; written by sleep-queue.sh)
   released   repo, issue, state, text?      a claim given back, free or unstarted (sleep-queue.sh)
-  done       repo, issue?, pr?, text        finished; checked against GitHub at wake, so the
-                                            writer refuses one without an owner/name repo and
-                                            a pr or issue (#2011)
+  done       repo, issue?, pr?, text,       finished; checked against GitHub at wake, so the
+             replaces?                      writer refuses one without an owner/name repo and
+                                            a pr or issue (#2011); replaces is the kind, parked or
+                                            failed, of its session's earlier end for the issue,
+                                            which is then not listed (#1119)
   parked     repo, issue, branch?, text,    set aside with why (phase 8: 2 hours or 2 attempts);
-             driver?                        one the driver wrote (driver true) is not listed once
+             driver?, cwd?                  one the driver wrote (driver true) is not listed once
                                             the same session notes the issue done (#3276)
-  failed     repo, issue?, text             could not be done (a refusal, an error); a refusal by auto
-                                            mode's check, as scope modes notes it, also has tool,
+  failed     repo?, issue?, text, driver?,  could not be done (a refusal, an error), driver as for
+             cwd?                           parked; a refusal by auto mode's check, as scope modes notes it, also has tool,
                                             reason (as given), noVerdict (true when the check gave
                                             none), toolUseId, what (the command or file) and read
                                             (true when the call only reads) (#3158); its session's
@@ -69,15 +73,16 @@ report knows, and the fields each reads (every other field is kept, and shown no
                                             and ran: redoes lists the toolUseIds it made good (#3158)
   question   repo, issue, text, options,    something only Dan can answer, asked before bed in a
              recommended, reason,           dialog, so a question mark ends text or one of its
-             preference?                    sentences, options are at least two answers that
-                                            each say what picking it does (#1771), and
+             preference?, why?, cwd?,       sentences, options are at least two answers that
+             questions?                     each say what picking it does (#1771), and
                                             recommended names the best of them
                                             with reason as one line of why, or preference is true
                                             when the choice is only his (#4734); all required
                                             unless the note says why the before bed round left
                                             it; or cwd, questions (a list), as scope modes notes a
                                             refused question (#841)
-  save       files, rule                    a save ask before saving held for Dan (#841)
+  save       files, rule, text?             a save ask before saving held for Dan (#841); text is
+                                            shown where there is no rule
   issue      repo, title, priority?, labels?, milestone?, text
                                             a proposed issue (nothing is filed overnight): priority
                                             p0 to p4, labels a list (#837)
@@ -91,13 +96,15 @@ report knows, and the fields each reads (every other field is kept, and shown no
   usage      usage                          a reading taken at report time
   stopped    text                           a worker that stopped on purpose (queue empty, cap)
   woke, limit  reason?                      how the night ended (written by the scope modes mod)
-  outward                                   the overnight check (#834): something done overnight
-                                            that the ban list exists to stop, read from GitHub
+  outward    text, about?                   the overnight check (#834): something done overnight
+                                            that the ban list exists to stop, read from GitHub;
+                                            about is the owner/name repository the row is about
   filed      repo, issue, text              the overnight check (#3273): an issue filed overnight
                                             with every required field, in a repository worked
                                             tonight, with no open twin; said in one line under
                                             Done, never put to Dan (text is its title)
-  unmeasured                                the overnight check: a read it could not make; a stop
+  unmeasured text, limit?, about?           the overnight check: a read it could not make, with
+                                            about as for outward; a stop
                                             at its time limit is one such note, said once, whose
                                             limit keeps where it stopped as data: part, parts,
                                             partName, last {part, step, ms}, next, elapsedMs,
@@ -117,7 +124,9 @@ report knows, and the fields each reads (every other field is kept, and shown no
 local session id (CLAUDE_CODE_SESSION_ID), the id the record names its workers by (#1167). `link`, stamped by the writer when the caller gave none, is
 the claude.ai session link of the session writing it (CLAUDE_CODE_BRIDGE_SESSION_ID), so what that
 session's subagents merge is credited to it at wake (#1159). `usage` is {costUsd?, rateLimits?:
-[{kind, percentUsed, resetsAt?}]}, as $.session.usage() reads it. A note of a kind not listed is shown under Other notes.
+[{kind, percentUsed, resetsAt?}]}, as $.session.usage() reads it. `by`, `at`, `link`, `usage`, `repo`, `issue`, `pr` and `cwd` are read on a
+note of any kind: `repo` with `issue` or `pr` says that a session accounts for that close or merge.
+A note of a kind not listed is shown under Other notes.
 
 Seams for tests: SLEEP_REPORT_NOW_MS stands in for the clock, SLEEP_REPORT_GH_TOTAL_S for the
 time GitHub's reads may take together, SLEEP_REPORT_LOCK_S for how long a render waits its turn;

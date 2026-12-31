@@ -3006,9 +3006,12 @@ const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> 
   const stillAsked = await numberAsked($, asked)
   const rowsHere = look.length + parked.length
   if (stillAsked.length || rowsHere) await addMorningQuestions($, stillAsked, { look, parked })
-  if (!issues.length && !stillAsked.length && !rowsHere && !sorted.filed.length && !sorted.notFiled.length) {
+  const sayWithoutPrompt = () => {
     for (const s of settled) $.ui.log(`From an earlier night, ${s}.`)
     if (needsUnread.length) $.ui.log(rowsUnreadTold(mine, needsUnread))
+  }
+  if (!issues.length && !stillAsked.length && !rowsHere && !sorted.filed.length && !sorted.notFiled.length) {
+    sayWithoutPrompt()
     return found
   }
   const aboutNone = [...stillAsked.map(q => q.text), ...look, ...parked].some(text => nowhere.has(text))
@@ -3042,7 +3045,7 @@ const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> 
     const told = notOfferedTold(mine, msg(err), { proposals: issues.map(i => i.title ?? i.text), questions: stillAsked.map(q => q.text), rows: [...look, ...parked], reports: [...reports] })
     if (told === null) $.ui.log(`scope-modes: which of ${mine}'s proposals from an earlier night are filed or left unfiled could not be said (${msg(err)})`, { to: 'debug' })
     else $.ui.log(told)
-    if (needsUnread.length) $.ui.log(rowsUnreadTold(mine, needsUnread))
+    sayWithoutPrompt()
   }
   return found
 }
