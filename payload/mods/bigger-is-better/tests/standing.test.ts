@@ -4,7 +4,7 @@ import { RECOMMEND_TOOL } from '../hooks/owed.ts'
 import { lineOf } from '../hooks/records.ts'
 import { reviewLines, tally, type Source } from '../hooks/review.ts'
 import { standingTakes, whosePick } from '../hooks/standing-answers.ts'
-import { NONE, TWO, withPath } from './fixtures.ts'
+import { NONE, TWO, TWO_AS_SENT, withPath } from './fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
 import { FORMAT_2_PICKED } from './stored-format-2.ts'
 import { FORMAT_3_PICKED } from './stored-format-3.ts'
@@ -476,6 +476,14 @@ test('#6071: a cost of none needs no kind, and one said beside it is taken', KIT
   expect(kept(w).picked).toMatchObject({ picked: 'bigger', by: 'standing' })
   expect((await tool($, OFFER_TOOL, { tool_use_id: 'o2', ...costing('none', 'none'), subject: 'exporting rows faster' })).deny).toBeUndefined()
   expect(kept(w, 'o2').picked).toMatchObject({ picked: 'bigger', by: 'standing' })
+})
+
+test('#6071: the offer of two versions the proofs send says a kind for each version, so the tool takes it as sent and he is asked about its new spending, and the same offer with no kind is refused', KIT, async ($, on) => {
+  await opened($, on)
+  const r = await tool($, OFFER_TOOL, { tool_use_id: 'o1', ...TWO_AS_SENT })
+  expect(r.deny).toBeUndefined()
+  expect(handed(r).questions).toHaveLength(1)
+  expect((await tool($, OFFER_TOOL, { tool_use_id: 'o2', ...TWO })).deny).toContain('it is missing "bigger.recurringCostKind"')
 })
 
 test('#6071: the kind of each cost is on the decisions line and never in the stored offer', KIT, async ($, on) => {
