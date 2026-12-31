@@ -998,15 +998,17 @@ Dan's three decisions, each from a picker on 2026-11-18: session notes "Drop bul
 notes"; transcripts "Shorten only agent and test runs", kept "7 days" (his own sessions stay at
 Claude Code's 30); and it runs "By itself, with a log". On 2026-11-21, from a picker recorded on
 #3413, he raised the transcripts' 7 days to 14 ("Keep 14 days"), about 2 GB more on each Mac at
-about 280 MB a day, so a count of agent activity can reach back two weeks. The rules are
-`hooks/lib/keep_rules.py`, whose header is the checkable statement of both. In short:
+about 280 MB a day, so a count of agent activity can reach back two weeks. The rules are in
+`hooks/lib/keep_rules.py`. In short:
 
 - **Session notes** (`~/.claude/state/session-notes/<project>/<session>/`). A session has ended
-  when the session registry does not show it open AND no file in its notes folder was written for 3
-  days. Then each folder inside a task folder taking 1 MB or more goes, unless it is a git checkout
-  or mostly images or documents, and so do tar files. Every other file (handoff.md, evidence.md,
-  tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and a link is never followed or
-  removed. A folder not named like a session id is never touched.
+  when its registry record says it closed, or when that record has been silent for five minutes or
+  is not there and no process of its own is running, AND in either case no file in its notes folder
+  was written for 3 days. A process record that cannot be read keeps every session whose registry
+  record does not say it closed. Then each folder inside a task folder taking 1 MB or more goes,
+  unless it is a git checkout or mostly images or documents, and so do tar files. Every other file
+  (handoff.md, evidence.md, tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and
+  a link is never followed or removed. A folder not named like a session id is never touched.
 - **Transcripts** (`~/.claude/projects/`). Removed once last written more than 14 days ago: subagent
   transcripts (`subagents/**/agent-*.jsonl` and their `.meta.json`) in every project, and, in a
   project folder keyed to a worktree (`-claude-worktrees-`) or to a headless run under
@@ -1030,12 +1032,13 @@ is not written there, and `/disk-clean` says those folders are unmeasured.
 Two more lists are written beside it on every run, in the same shape, for two things the job never
 removes and `/disk-clean` offers with a tick (Dan, 2026-11-19, both recorded on #3235):
 
-- `open-leftovers.tsv` ("Offer after 7 idle days"): in each session the registry shows open, the
-  folders the notes rule would remove had the session ended. One function, `judge_folder`, is the
+- `open-leftovers.tsv` ("Offer after 7 idle days"): in each open session, one known only by its
+  running process included (`lib/session_registry.py`), the folders the notes rule would remove had
+  the session ended. One function, `judge_folder`, is the
   definition of bulky for the rule that removes and for this list. A task folder that is a git
   checkout is left out, and so is one that is, or holds, the working folder an open session's
-  registry record names. When a record that may be an open session's cannot be read, the list
-  says unmeasured.
+  registry or process record names. When a record of either kind that may be an open session's
+  cannot be read, the list says unmeasured.
 - `kept-checkouts.tsv` ("Offer when git says safe"): in each ended session, every task folder and
   every folder in one that the notes rule keeps because it is a git checkout.
 
@@ -3327,6 +3330,20 @@ the gate's override `SKIP_PR_REVIEW=1`, which the gate did not read. Both hooks 
 disagree about it. The same answer says when a push sent no commits at all (one that only deletes
 remote branches), and the advisory review skips those too rather than reviewing whatever the head
 last pushed.
+
+### Reading git where a checkout's settings cannot answer (#6067)
+
+A push gate that runs git in the checkout gets answers the checkout's config, attributes, environment,
+replace refs and short names can change. `hooks/lib/push-git.sh` is the reader that takes only the
+objects from the checkout, and the commits it is told. No gate calls it yet; the gates move onto it in
+later changes. `pg_open <folder>` sets `PG_DIR` to an empty git folder that borrows the repository's
+objects, `pg_diff`, `pg_names`, `pg_merge`, `pg_attributes`, `pg_commit` and `pg_ask` ask in it, and
+`pg_close "$PG_DIR"` removes it. The shell that opens a reading must live until it closes it. Commits
+are given as full ids, and `pg_commit` turns `HEAD` or a full `refs/...` name into one. Exit 1 is git's
+own no (the merge conflicts, the reference is not there, the commit is no ancestor). Exit 3
+(`PG_UNREAD`) means it could not be read, never that nothing changed, so a caller checks the exit code
+before the text: a comparison that failed partway has already printed some of it. The folder of a
+reader that was killed is removed by the next reading.
 
 ### The lessons advisory on every push
 
@@ -11530,8 +11547,9 @@ written back ahead of the rest, so one pull request whose answer keeps hanging c
 others. The only cleanup runs when any session holds a merge:
 a held file untouched for two days is removed only if its session has ended, as the session registry
 (`~/.claude/state/sessions`, the `session-registry` mod) tells it through `lib/session_registry.py`,
-the same reading the sleep queue uses: closed, silent for over five minutes, or no longer in the
-registry (#1787). A session left open and idle for days has no turn end to rewrite its file, so the
+the same reading the sleep queue uses: closed, or silent for over five minutes or no longer in the
+registry with no process of its own running (#1787, #4564). A session left open and idle for days
+has no turn end to rewrite its file, so the
 file's age alone proves nothing, and its hold stays. Any doubt keeps the file too: no `python3`, a
 registry or a record that cannot be read, or a registry that does not show the session doing the
 cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
@@ -17643,8 +17661,9 @@ Two decisions of 2026-11-19, both recorded on #3235, are behind that:
   up to a day old: a folder kept an hour ago appears tomorrow, and one that has gone since the list
   was written is simply no row. The page says these folders are unmeasured, and offers none, when
   the list is missing, is not whole, is dated in the future or is over two days old by the file's
-  own time, or when the keep rules wrote that they could not decide (the session registry could
-  not be read). `claude-sync remove-leftovers` writes a new list. Because the list can be a day
+  own time, or when the keep rules wrote that they could not decide (the session registry or
+  Claude Code's process records could not be read). `claude-sync remove-leftovers` writes a new
+  list. Because the list can be a day
   old, a folder whose session is open now is never offered, whatever the list says.
 - **Removing them: "Allow it".** `disk-remove.sh` refuses everything under `~/.claude/state`
   whatever a category says, with this one exception: a folder exactly four levels under
@@ -17971,7 +17990,9 @@ working in it, and no open Claude Code session has it, or a folder inside it, as
 (#4516). That last rule is asked by the removal at a merge too. A session that runs `cd` into a
 worktree keeps that folder between Bash calls while no process stands in it, and its registry record
 names only where it started, so where each open session is now is read from its transcript
-(`hooks/lib/session_registry.py places`); a reading that fails keeps the worktree and says why.
+(`hooks/lib/session_registry.py places`); a reading that fails keeps the worktree and says why. A
+session counts as open while its own process runs, even when its record has had no stamp for over
+five minutes because the Mac slept (#4564).
 Its work counts as kept elsewhere when its PR merged holding every commit, or when
 every commit on its branch is also on another branch, local or remote (which covers work shipped in
 a combined batch branch, or pushed with no PR), or, for a worktree on no branch, when its HEAD is on
@@ -19628,9 +19649,16 @@ held, never dropped (#4476; `tools/check-mod-registry-caller.sh` fails a contrac
 or a reader that would let a list name no session). Read through
 `$.sessions` by the collision guard, the job watcher and the goal tracker, and from the shell hooks
 through `hooks/lib/session_registry.py` by the sleep queue and the merge quiz's cleanup of held
-quizzes (#1787). That reader does not yet look at running processes: it judges a quiet session by
-the five minutes alone, until #4564. Records are written whole and moved into place; one that
-cannot be read is named,
+quizzes (#1787). That reader also counts a silent record, or a running session with no record, as
+open while Claude Code's own record of its process (`~/.claude/sessions/<pid>.json`) names a process
+still running with the same start time, or one whose start time cannot be compared. Where the
+process record or the folder of them cannot be read, it says so and never that the session ended,
+naming the record's file and what is wrong with it (it could not be opened, it is not JSON, or it
+holds no session id), and the queue, the stale worktree removal and the daily keep rules each name
+what they could not read and take nothing on its account (#4564). A damaged record last written
+before the process now holding its number started is not that process's record and is passed
+over; where that start cannot be read it still counts as unread. Records are written whole and
+moved into place; one that cannot be read is named,
 never read as no session. A transcript lookup that fails (a check or a search that errors or is cut
 off) gives no path and says why in the list's `transcriptUnread`, never read as not found, and is
 looked for again on the next read (#1636).
@@ -22158,8 +22186,15 @@ loading.
 Records every Bash background job, including a foreground call Claude Code moved there in any of its
 four ways: at its timeout, so a message could reach Claude, by the user, or left running as its turn
 stopped, read from its own words opening the result or from the task its result names (#1302); not
-Monitor tasks, which end at their own timeout. Each is recorded with its process group (traced
-through its output file, never by command text) into one list the engine holds for the session in
+Monitor tasks, which end at their own timeout. Each is recorded with its process group, traced
+from the processes writing its output file, never from one that only reads it (Claude Code reads
+every job's) and never by command text. An untraced one that nothing writes, output or
+log, has ended, and is dropped. A job stays untraced, and is looked at again each minute, only
+while something writes one of them and gives no usable group (only a log is written, two groups
+write the output, or the group is the session's own or cannot be told from it), or while what
+writes one cannot be read (#6004). Where a writer and the group it is in were read, the job is known
+to be running, though it has no group of its own on record; only where they could not be is Claude
+told that whether it has ended is unknown. They go into one list the engine holds in
 `$.state`, which outlives a hot reload of the mod: a reload runs the code again in a fresh module
 and fires `session.start` again, and a call already under way finishes in the old module, so while
 the list lived in the module the reminder named jobs the keep tool then refused as unknown and the
@@ -22183,29 +22218,40 @@ name (a variable, a pattern) are judged by the output file alone, and the leftov
 log's last change as the job's (#1976). Claude keeps a job on purpose with the `keep_job` tool and a
 reason; until then every tool result names the unkept job, a refused one included. A job Claude
 stops, or Claude Code reports ended, is dropped at once. A job is also measured by its traced
-process group before the reminder names it or it is counted as holding a subagent's stop, and
+process group, or while untraced by what writes its output file and logs, before the reminder names
+it or it is counted as holding a subagent's stop, and
 dropped once that measure says it has ended, since a subagent's end notice never reaches the hook
 that drops on it and a TaskStop of an ended job is an error result (#1387); a check that cannot
-answer keeps the job. A job traced to the session's own process group, which lasts as long as the
-session, is measured by its own processes instead: it has ended once nothing holds its output file
-or a log it writes to open (a file that is not there is held by nobody) and every process in the
+answer keeps the job. A job an earlier copy recorded under the session's own process group, which
+lasts as long as the
+session, is measured by its own processes instead: it has ended once nothing writes its output file
+or a log it recorded (a file that is not there is written by nobody) and every process in the
 group is known to be the session's. A process there that could be the job's keeps it: one left to
 launchd, or one the session started that is not known to have started before the job's call or after
 the job was recorded (#5003). The turn end is never refused. Leftovers are judged at session start
 only once the Claude Code process that started them has gone (read from the job's process group,
 never from the registry), by one session at a time (a claim folder in
 `~/.claude/state/job-watcher/claims`), by
-Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A stop ends the
+Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A leftover is
+looked for at its output file and at every log it recorded, and has ended only when each could be
+read and nothing writes any; where one is not there, only when its process group has ended too, or
+it was never traced to one. One
+whose writers could not be read, or are in a group it was not traced to, is said to be not judged,
+unless every one of those groups belongs to a running Claude Code process, when nothing is said
+(#6021). A stop ends the
 whole process group only when the job's record says that group is not its session's own. In a group
 that is the session's, or that the record says nothing of, other leftovers may be running too, so
 only the processes there that write the job's output file, and their descendants, are stopped. Where
-those cannot be read, or a Claude Code process still runs in the group, the job is left running and
-the line says it was not judged and why (#5952). A judge that
+those cannot be read, or something else there writes a log it recorded, or a Claude Code process
+still runs in the group, the job is left running and
+the line says it was not judged (#5952). It gives a reason only for a failed read or that Claude
+Code process (#6021). A judge that
 gives no verdict (refused, unanswered, or an answer that is no verdict) is said in the debug log by
 model and why, so a retired first judge is not silent (#2550). Each job
 records the background agent that started it, and its reminders and notices go to that agent while
 it runs, to this conversation once it has ended; a poll loop gone quiet is waiting, never stuck; an
-untraced entry whose output file is gone is dropped (#784). What Claude Code says of each job comes
+untraced entry whose output file is gone is dropped (#784) once nothing writes a log it recorded
+(#6021). What Claude Code says of each job comes
 from the in flight list sent with a subagent's stop and, for this conversation's own jobs, from the
 status in its task notification (#1579): a job it lists or reports as completed, failed, killed or
 stopped, or one the stopping agent started that its own list leaves out, is one Claude Code has
@@ -22213,7 +22259,9 @@ finished; a notification with no status (a Monitor event) says nothing of it. Th
 job, only the measure of its processes does; it changes how the job is named: one whose group
 still runs is named as finished with a signal as the remedy, since TaskStop then answers "not
 running" or "No task found", and one whose group cannot be read is named as unreadable, never as
-running. One in the session's own group is given no signal, only the warning never to kill it. The
+running. One in the session's own group is given no signal, only the warning never to kill it, and
+one with no group on record whose output or log is still written is said to be written, with no
+signal either (#6004). The
 remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
 job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). In a
 group of its own the job's shell is the leader, so a group whose leader still runs, or that holds
@@ -22690,8 +22738,16 @@ not finish inside the edit's deadline and no earlier reading stands in, the edit
 growth was unread and why the kept reading could not be used; where it does finish, the edit is
 judged by it and the kept one is not named.
 One over the 4,194,304 bytes a read gives back is not written, and the error kept says
-its size. Neither is one made from a git print cut at that size: it judges its own session as
-before and is kept for no other. Issues are read
+its size. A git print cut at that size is a read that failed (#6053): no reading is made from
+part of a history or a list of files. Growth is then unread wherever no earlier reading stands in:
+the edit's record and its hold say it could not be read and name the print, and for that commit
+that day the same session does not read git again. An earlier reading stands in only for an edit
+that ran out of time waiting on a read, as before: it judges that edit, and the record names the
+read that failed.
+Where only the history or the line counts were cut, the list of files is kept with the cut, so an
+issue still holds a file beside the one it names; where the list itself was cut, an issue holds
+only the file it names.
+Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it

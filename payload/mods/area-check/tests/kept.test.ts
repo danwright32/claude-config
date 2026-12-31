@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { KEPT_LOOK_MS, keptName, keptText, readKept, type GrowthReading } from '../hooks/kept.ts'
-import { DEADLINE_MS, RULE_VERSION, rankingKey } from '../hooks/rules.ts'
+import { DEADLINE_MS, GROWTH_READ_MS, RULE_VERSION, rankingKey } from '../hooks/rules.ts'
 import { weeklyLine } from '../hooks/weekly.ts'
 import { APP, DIR, ENGINE_KEEPS, ERRORS, KIT, SHA, SLACK, T0, TRACKED, editFor, growthReadLines, logsRun, refusal, world } from './world.ts'
 
@@ -198,9 +198,9 @@ test('a reading of exactly the bytes a read gives back is kept, and one a byte l
 
 const LOG_END = '\n900\t100\tsrc/big.ts'
 const logOf = (bytes: number) => `\x1e${'x'.repeat(bytes - 1 - LOG_END.length)}${LOG_END}`
-const CUT_LOG = `the growth reading could not be kept: git log printed more than the ${ENGINE_KEEPS} bytes a read gives back, so the reading is of part of it`
+const cutPrint = (git: string) => `git ${git} printed more than the ${ENGINE_KEEPS} bytes a read gives back`
 
-test('a reading made from a print of history that was cut short judges its own session as before and is never kept', KIT, async ($, on) => {
+test('a print of history that was cut short is never read as the whole history: growth is unread, and nothing is kept from it', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.numstat = logOf(ENGINE_KEEPS)
   const whole = await editFor($ as never, w, BIG, 'c1', 100)
@@ -209,21 +209,165 @@ test('a reading made from a print of history that was cut short judges its own s
   expect(w.records(ERRORS)).toEqual([])
   w.ctl.sha = NEXT
   w.ctl.numstat = logOf(ENGINE_KEEPS + 1)
-  await editFor($ as never, w, STRIPE, 'c2', 100)
-  expect(Object.keys(growthOf(w.judged()[1]))).not.toContain('unread')
-  expect(w.judged()[1]).toMatchObject({ head: NEXT })
+  const r = await editFor($ as never, w, STRIPE, 'c2', 100)
+  expect(r.result).toBe('done')
+  expect(w.judged()[1]).toMatchObject({ path: 'src/pay/stripe.ts', decision: 'quiet', head: NEXT, growth: { unread: cutPrint('log') } })
+  expect(Object.keys(growthOf(w.judged()[1]))).toEqual(['unread'])
   expect(readBack(w.ctl.kept[FILE])).toMatchObject({ sha: SHA })
-  expect(w.records(ERRORS).map(e => e.error)).toEqual([CUT_LOG])
-  expect(w.logs.join('\n')).toContain('could not keep its growth reading for later sessions')
+  expect(w.records(ERRORS)).toEqual([])
 })
 
-test('a list of files that was cut short keeps no reading either, and the failure names the list, not the size', KIT, async ($, on) => {
+test('a hold made while the print of history is cut says its growth could not be read, in the words for any growth not read', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.numstat = logOf(ENGINE_KEEPS + 1)
+  const r = await editFor($ as never, w, SLACK, 'c1', 100)
+  expect(refusal(r)).toContain('The area check held this Edit')
+  expect(refusal(r)).toContain(`Its growth could not be read (${cutPrint('log')}).`)
+  expect(refusal(r)).not.toContain('Rough:')
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held', why: ['issues'], growth: { unread: cutPrint('log') } })
+})
+
+const CUT_PRINTS: [string, (w: ReturnType<typeof world>) => void, string][] = [
+  ['the list of files', w => { w.ctl.tracked = padded(ENGINE_KEEPS) }, 'ls-tree'],
+  ['the line counts', w => { w.ctl.lines = `origin/main:src/big.ts:2400\n${'p'.repeat(ENGINE_KEEPS)}` }, 'grep'],
+  ["the default branch's commit", w => { w.ctl.sha = 'a'.repeat(ENGINE_KEEPS) }, 'rev-parse'],
+]
+for (const [what, cut, git] of CUT_PRINTS) {
+  test(`${what} cut short leaves growth unread too, naming the print that was cut, and no reading is made or kept`, KIT, async ($, on) => {
+    const w = world($, on)
+    cut(w)
+    const r = await editFor($ as never, w, BIG, 'c1', 100)
+    expect(r.result).toBe('done')
+    expect(w.judged()[0]).toMatchObject({ path: 'src/big.ts', decision: 'quiet', growth: { unread: cutPrint(git) } })
+    expect(Object.keys(growthOf(w.judged()[0]))).toEqual(['unread'])
+    expect(w.ctl.kept).toEqual({})
+    expect(w.records(ERRORS)).toEqual([])
+  })
+}
+
+test('a merge base whose print was cut is recorded as not read, never as a commit', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.bases.HEAD = 'b'.repeat(ENGINE_KEEPS)
+  const r = await editFor($ as never, w, SLACK, 'c1', 100)
+  expect(refusal(r)).toContain('The area check held this Edit')
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held', mergeBase: null, growth: { net: 8 } })
+})
+
+test('a reading an earlier session kept still judges while the print of history is cut, at its own commit and at the next', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.kept[FILE] = keptText(reading())
+  w.ctl.numstat = logOf(ENGINE_KEEPS + 1)
+  const same = await editFor($ as never, w, BIG, 'c1', 100)
+  expect(refusal(same)).toContain('Rough: grew 640 lines net in 90 days')
+  expect(w.judged()[0]).toMatchObject({ head: SHA, growthKept: new Date(READ_AT).toISOString(), growth: { net: 640 } })
+  expect(logsRun(w)).toBe(0)
+  w.ctl.sha = NEXT
+  w.ctl.logMs = SLOW_LOG_MS
+  await editFor($ as never, w, SLACK, 'c2', DEADLINE_MS + 100)
+  expect(w.judged()[1]).toMatchObject({ path: 'src/lib/slack.ts', head: NEXT, growthHead: SHA, growthKept: new Date(READ_AT).toISOString() })
+  await w.clock.advance(3_000)
+  await editFor($ as never, w, STRIPE, 'c3', 100)
+  expect(w.judged()[2]).toMatchObject({ path: 'src/pay/stripe.ts', head: NEXT, growth: { unread: cutPrint('log') } })
+  expect(logsRun(w)).toBe(1)
+  w.ctl.sha = 'eeee00'
+  await editFor($ as never, w, STRIPE, 'c4', DEADLINE_MS + 100)
+  expect(w.judged()[3]).toMatchObject({ path: 'src/pay/stripe.ts', head: 'eeee00', growthHead: SHA, growthReadFailed: cutPrint('log') })
+  expect(Object.keys(growthOf(w.judged()[3]))).not.toContain('unread')
+  expect(logsRun(w)).toBe(2)
+  expect(readBack(w.ctl.kept[FILE])).toMatchObject({ sha: SHA })
+})
+
+test('a print of history cut once is not read again for that commit that day, and a new commit or a new day is read again', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.numstat = logOf(ENGINE_KEEPS + 1)
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  expect(growthOf(w.judged()[0]).unread).toBe(cutPrint('log'))
+  const gitReads = growthReadLines(w).length
+  const again = await editFor($ as never, w, SLACK, 'c2', 100)
+  expect(refusal(again)).toContain(`Its growth could not be read (${cutPrint('log')}).`)
+  expect(w.judged()[1]).toMatchObject({ path: 'src/lib/slack.ts', head: SHA, growth: { unread: cutPrint('log') } })
+  expect(growthReadLines(w).length).toBe(gitReads)
+  expect(logsRun(w)).toBe(1)
+  w.ctl.sha = NEXT
+  await editFor($ as never, w, BIG, 'c3', 100)
+  expect(w.judged()[2]).toMatchObject({ path: 'src/big.ts', head: NEXT, growth: { unread: cutPrint('log') } })
+  expect(logsRun(w)).toBe(2)
+  await editFor($ as never, w, BIG, 'c4', 100)
+  expect(logsRun(w)).toBe(2)
+  await w.clock.advance(24 * HOUR_MS)
+  await editFor($ as never, w, BIG, 'c5', 100)
+  expect(w.judged()[4]).toMatchObject({ path: 'src/big.ts', head: NEXT, growth: { unread: cutPrint('log') } })
+  expect(logsRun(w)).toBe(3)
+})
+
+test('a growth read that failed any other way is read again by the next edit: only a cut print is remembered', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = GROWTH_READ_MS + 20_000
+  await editFor($ as never, w, STRIPE, 'c1', DEADLINE_MS + 100)
+  await w.clock.advance(GROWTH_READ_MS)
+  expect(logsRun(w)).toBe(1)
+  await editFor($ as never, w, BIG, 'c2', DEADLINE_MS + 100)
+  expect(growthOf(w.judged()[1]).unread).toContain(`the read before it failed (git log was still running after ${GROWTH_READ_MS} ms)`)
+  expect(logsRun(w)).toBe(2)
+  w.ctl.logMs = undefined
+  await w.clock.advance(GROWTH_READ_MS)
+  const r = await editFor($ as never, w, BIG, 'c3', 100)
+  expect(refusal(r)).toContain('Rough: grew 800 lines net in 90 days')
+  expect(logsRun(w)).toBe(3)
+})
+
+const MAIL = `${APP}/src/lib/mail.ts`
+const SMS = `${APP}/src/lib/sms.ts`
+const beside = (w: ReturnType<typeof world>) => {
+  w.files[MAIL] = 'x'
+  w.files[SMS] = 'x'
+}
+const LIST_READ_WHOLE: [string, (w: ReturnType<typeof world>) => void, string][] = [
+  ['the print of history', w => { w.ctl.numstat = logOf(ENGINE_KEEPS + 1) }, 'log'],
+  ['the line counts', w => { w.ctl.lines = `origin/main:src/big.ts:2400\n${'p'.repeat(ENGINE_KEEPS)}` }, 'grep'],
+]
+for (const [what, cut, git] of LIST_READ_WHOLE) {
+  test(`an edit beside a file an issue names is still held while ${what} is cut, at the first edit and at a later one that reads nothing`, KIT, async ($, on) => {
+    const w = world($, on)
+    cut(w)
+    beside(w)
+    const first = await editFor($ as never, w, MAIL, 'c1', 100)
+    expect(refusal(first)).toContain('The area check held this Edit')
+    expect(refusal(first)).toContain(`Its growth could not be read (${cutPrint(git)}).`)
+    expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], growth: { unread: cutPrint(git) } })
+    const gitReads = growthReadLines(w).length
+    const later = await editFor($ as never, w, SMS, 'c2', 100)
+    expect(refusal(later)).toContain('The area check held this Edit')
+    expect(w.judged()[1]).toMatchObject({ path: 'src/lib/sms.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], growth: { unread: cutPrint(git) } })
+    expect(growthReadLines(w).length).toBe(gitReads)
+  })
+}
+
+test('with the list of files itself cut, only the hold through a neighboring file is lost: the file an issue names is still held', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.tracked = padded(ENGINE_KEEPS)
-  const r = await editFor($ as never, w, BIG, 'c1', 100)
-  expect(refusal(r)).toContain('Rough: grew 800 lines net in 90 days')
-  expect(w.ctl.kept).toEqual({})
-  expect(w.records(ERRORS).map(e => e.error)).toEqual([CUT_LOG.replace('git log', 'git ls-tree')])
+  beside(w)
+  const neighbor = await editFor($ as never, w, MAIL, 'c1', 100)
+  expect(neighbor.result).toBe('done')
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'quiet', matches: [], growth: { unread: cutPrint('ls-tree') } })
+  const named = await editFor($ as never, w, SLACK, 'c2', 100)
+  expect(refusal(named)).toContain('The area check held this Edit')
+  expect(w.judged()[1]).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'path' }] })
+})
+
+test('an edit that joins the read a session start began, which then ends cut, is unread from that read and starts no second one', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.numstat = logOf(ENGINE_KEEPS + 1)
+  w.ctl.logMs = 2_000
+  beside(w)
+  await $.session.start({ cwd: APP, surface: 'terminal', isInteractive: true } as never)
+  await w.clock.advance(500)
+  expect(logsRun(w)).toBe(1)
+  const r = await editFor($ as never, w, MAIL, 'c1', 6_000)
+  expect(refusal(r)).toContain(`Its growth could not be read (${cutPrint('log')}).`)
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', matches: [{ n: 41, how: 'folder' }], growth: { unread: cutPrint('log') } })
+  expect(w.judged()[0]?.ms as number).toBeLessThan(2_000)
+  expect(logsRun(w)).toBe(1)
 })
 
 test('a kept reading longer than a read gives back leaves growth unread as too large to read, never as not whole', KIT, async ($, on) => {

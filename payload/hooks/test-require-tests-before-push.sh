@@ -329,6 +329,31 @@ STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}
   run_hook "$W" "git add . && git commit -m 'x' && git push"
 want_code 0 "chain: source with a test reaches the judge and passes"
 
+W="$(mk_repo)"
+( cd "$W" && mkdir -p src/lib && printf 'export const send = () => 1;\n' > src/lib/test-send.ts \
+    && git add src/lib/test-send.ts && git commit -qm send ) >/dev/null 2>&1
+SRC_PREFIX_LOG="$(mktemp -d "$TMPROOT/srcprefix.XXXXXX")"
+STUB_CLAUDE_LOG="$SRC_PREFIX_LOG" run_hook "$W" "git push"
+want_code 2 "#6026 a push changing only src/lib/test-send.ts must BLOCK as untested"
+want_stderr "adds or modifies no tests" "#6026 a push changing only src/lib/test-send.ts must BLOCK as untested"
+want_stderr "src/lib/test-send\.ts" "#6026 the refusal names src/lib/test-send.ts as the source file"
+if [ "$(calls_in "$SRC_PREFIX_LOG")" = 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #6026 a judge was called for a push with no test in it"; fi
+
+W="$(mk_repo)"
+( cd "$W" && mkdir -p src/lib && printf 'export const send = () => 1;\n' > src/lib/test-send.ts \
+    && printf 'test("send", () => { expect(send()).toBe(1); });\n' > src/lib/test-send.test.ts \
+    && git add src/lib/test-send.ts src/lib/test-send.test.ts && git commit -qm send ) >/dev/null 2>&1
+SRC_PREFIX_LOG="$(mktemp -d "$TMPROOT/srcprefix.XXXXXX")"
+STUB_CLAUDE_LOG="$SRC_PREFIX_LOG" STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' run_hook "$W" "git push"
+want_code 0 "#6026 src/lib/test-send.ts with a real test beside it passes"
+if [ "$(calls_in "$SRC_PREFIX_LOG")" -ge 1 ] && grep -q "src/lib/test-send.test.ts" "$SRC_PREFIX_LOG"/call.* 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #6026 src/lib/test-send.ts with a real test beside it was passed without a judge reading the test: $(calls_in "$SRC_PREFIX_LOG") readings"; fi
+
+W="$(mk_repo)"
+( cd "$W" && mkdir -p scripts && printf 'console.log(1);\n' > scripts/test-send.ts \
+    && git add scripts/test-send.ts && git commit -qm script ) >/dev/null 2>&1
+run_hook "$W" "git push"
+want_code 0 "#6026 (control) a push changing only scripts/test-send.ts is still a test change"
+
 mk_repo_no_upstream() {
   local root
   root="$(mktemp -d "$TMPROOT/noup.XXXXXX")"

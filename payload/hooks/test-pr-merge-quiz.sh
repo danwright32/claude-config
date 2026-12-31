@@ -1009,7 +1009,8 @@ fi
 forget_verdicts
 # The session registry the sweep of old holds asks (#1787), pointed at a fixture so no case here
 # reads the registry of the sessions really running on this Mac.
-export CLAUDE_SESSION_REGISTRY_DIR="$FIXTURE/registry"
+export CLAUDE_SESSION_REGISTRY_DIR="$FIXTURE/registry" CLAUDE_PROCESS_SESSIONS_DIR="$FIXTURE/process-sessions"
+mkdir -p "$CLAUDE_PROCESS_SESSIONS_DIR"
 SID_H="5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"
 SID_H2="6b7c8d9e-0f1a-4b2c-9d3e-4f5a6b7c8d9e"
 held_file() { printf '%s/held/%s' "$CLAUDE_QUIZ_VERDICT_DIR" "$1"; }
@@ -1141,10 +1142,6 @@ out="$(turn_end "$SID_H")"
 holds "$out" '"block"'; check $? "a ten day old hold was not quizzed once it merged (got: ${out:0:200})"
 [ ! -s "$(held_file "$SID_H")" ]; check $? "a ten day old hold was kept after its quiz was released"
 
-# The sweep of old hold files removes a file only once its SESSION has ended (#1787). A session left
-# open with no turn end for days never rewrites its file, so the file's age says nothing about whether
-# the session is still there; the session registry does (open: not closed, and beating within five
-# minutes). Every other session's hold written meanwhile runs the sweep, here SID_H's.
 SID_IDLE="7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f"     # open, idle three days: kept
 SID_CLOSED="8d9e0f1a-2b3c-4d4e-9f5a-6b7c8d9e0f1a"   # closed cleanly: removed
 SID_SILENT="9e0f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b"   # crashed, silent for an hour: removed

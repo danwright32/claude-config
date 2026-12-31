@@ -71,11 +71,11 @@ export GH_CLOSED="$TMP/closed.tsv"
 # The Mac's own sleep record and session registry are never read: a suite run on its own, outside
 # the runner, would otherwise be judged by whatever the Mac is doing tonight (#2943).
 export CLAUDE_SLEEP_RECORD="$TMP/sleep/current.json"
-export CLAUDE_SESSION_REGISTRY_DIR="$TMP/sessions"
+export CLAUDE_SESSION_REGISTRY_DIR="$TMP/sessions" CLAUDE_PROCESS_SESSIONS_DIR="$TMP/process-sessions"
 # An empty registry and transcripts folder of its own, so no session is open unless a case writes one
 # (#4516): a registry that is missing is one that cannot be read, which keeps every worktree.
 export CLAUDE_PROJECTS_DIR="$TMP/projects"
-mkdir -p "$CLAUDE_SESSION_REGISTRY_DIR" "$CLAUDE_PROJECTS_DIR"
+mkdir -p "$CLAUDE_SESSION_REGISTRY_DIR" "$CLAUDE_PROJECTS_DIR" "$CLAUDE_PROCESS_SESSIONS_DIR"
 
 OUT=""; RC=0
 run(){ : >"$GH_CALLS"; OUT="$(STALE_WT_GH="$TMP/bin/gh" bash "$SCRIPT" "$@" 2>&1)"; RC=$?; }
@@ -977,11 +977,6 @@ STALE_WT_PUSHED_HOURS=0 run --remove "$SREPO"
 check "#2988 once the push is older than the window it is removed" "removed agent-fresh [fix/806-fresh]: every commit on it is also on another branch" "$OUT"
 
 # --- #4516: a worktree an open Claude Code session is working in ------------
-# The session started somewhere else and then ran `cd` into a worktree, which Claude Code carries
-# from one Bash call to the next. Between commands nothing runs in the folder (rule 4 sees nothing),
-# and the session's registry record still names where it started. The worktree is landed, clean,
-# aged and idle, so it passes every rule the sweep had before #4516: only rule 9 keeps it. The
-# registry and the transcripts are this fixture's own, a stand in session, never a real one.
 LREPO="$TMP/lrepo"; mkdir -p "$LREPO"; G -C "$LREPO" init -q -b main
 printf 'x\n' >"$LREPO/f.txt"; G -C "$LREPO" add f.txt; G -C "$LREPO" commit -qm base
 LWT="$LREPO/.claude/worktrees"; mkdir -p "$LWT"
@@ -1026,6 +1021,20 @@ check "#4516 the removal a merge asks for keeps it too" \
   "keeping agent-live [fix/900-live]: Claude Code session s-live has it as its working folder" "$OUT"
 check_eq "#4516 and is still there" no "$(lgone agent-live)"
 
+sleep 600 &
+awake_pid=$!
+printf '{"pid":%s,"sessionId":"s-live","cwd":"%s","procStart":"%s"}\n' "$awake_pid" "$LSTART" \
+  "$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$awake_pid" | awk '{$1 = $1; print}')" >"$CLAUDE_PROCESS_SESSIONS_DIR/$awake_pid.json"
+sed "s/\"lastSeen\":$NOW_MS/\"lastSeen\":$((NOW_MS - 1200000))/" "$LREG/s-live.json" >"$LREG/s-live.new" && mv "$LREG/s-live.new" "$LREG/s-live.json"
+check "#4564 the live session's record reads as silent for twenty minutes, as it does when the Mac has slept" "\"lastSeen\":$((NOW_MS - 1200000))" "$(cat "$LREG/s-live.json")"
+lrun --remove "$LREPO"
+check "#4564 a worktree a session silent since the Mac slept is in is kept while its process runs" \
+  "keeping agent-live [fix/900-live]: Claude Code session s-live has it as its working folder" "$OUT"
+check_eq "#4564 and is still there" no "$(lgone agent-live)"
+{ kill "$awake_pid"; wait "$awake_pid"; } 2>/dev/null
+rm -f "$CLAUDE_PROCESS_SESSIONS_DIR/$awake_pid.json"
+live_record null
+
 # Where sessions are cannot be read: the worktree is kept, and the line says why, never that no
 # session is in it.
 LREG_AT="$TMP/l-no-registry" lrun --remove "$LREPO"
@@ -1037,7 +1046,7 @@ ladd fix/902-unjudged agent-unjudged 902
 printf '{"v":1,"sessionId":"s-broken",' >"$LREG/s-broken.json"
 lrun --remove "$LREPO"
 check "#4516 a registry record written in the last five minutes that cannot be read keeps a worktree no session is known to be in" \
-  "keeping agent-unjudged [fix/902-unjudged]: where each open Claude Code session is working could not be read (s-broken.json in the session registry changed in the last five minutes and cannot be read" "$OUT"
+  "keeping agent-unjudged [fix/902-unjudged]: where each open Claude Code session is working could not be read (s-broken.json in the session registry may be a live session's record and cannot be read" "$OUT"
 check_eq "#4516 and is still there" no "$(lgone agent-unjudged)"
 rm -f "$LREG/s-broken.json"
 # A live record that names no session is never taken for the asker's own and dropped: no session
