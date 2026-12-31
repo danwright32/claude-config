@@ -44,12 +44,6 @@
 # open session is on (its branch or its request names it); and any issue not opened by one of
 # Dan's GitHub accounts, since another person's issue is data, never instructions (L28).
 #
-# Claims (sleep-queue.py says how they are kept): one directory per issue under
-# ~/.claude/state/sleep/claims/GENERATION/OWNER__REPO/ISSUE, holding numbered entries each linked
-# into place whole, so two sessions reaching for one issue make exactly one owner. A claim whose
-# session has gone from the session registry is free again; the attempts count is every claim the
-# issue has had tonight, read by the overnight driver (phase 8, #844) to park an issue at two.
-#
 # Only while the Mac is asleep, judged by sleep.sh's sleep_active, the one predicate (#840). Every
 # GitHub read goes through one source, `gh` here, or the command SLEEP_QUEUE_SOURCE names, which the
 # tests use so that nothing reaches GitHub.

@@ -33,7 +33,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-area-check-weekly.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
-EXPECTED=17
+EXPECTED=19
 
 cat >"$TMP/run.mjs" <<'JS'
 import { spawnSync } from 'node:child_process'
@@ -120,6 +120,24 @@ const counted = 'loaded in 2 sessions; 2 first writes judged, 2 held; decided 1 
   n++
   const r4 = run(d, p, T + 9 * DAY)
   say('an archive rotated before the week is not read into the week', r4.out?.line?.includes('no load record in 7 days'), JSON.stringify(r4))
+}
+{
+  const edits = (count, growth, at) => Array.from({ length: count }, (_, i) => rec({ v: 2, kind: 'judged', at: iso(T - DAY), session: 's1', agent: null, repo: 'dan/app', path: `src/${at}${i}.ts`, decision: 'quiet', issues: { state: 'read', count: 2 }, matches: [], growth }))
+  const unread = { unread: 'not read within 7 seconds' }
+  const known = { net: 8, size: null, fixes: 0, rank: null, crosses: false }
+  n++
+  const d = area()
+  mkdirSync(`${d}/growth`)
+  writeFileSync(`${d}/growth/dan%2Fapp.json`, 'a kept growth reading is no record')
+  writeFileSync(`${d}/log.jsonl`, [loaded('s1'), ...edits(40, unread, 'a'), ...edits(20, known, 'b')].join('\n') + '\n')
+  const r = run(d, project(null), T)
+  say('a week judged mostly with growth unread says so with the two counts (#4595)', r.status === 0 && r.out?.line?.includes('40 of 60') && !r.out.line.includes('src/a'), JSON.stringify(r))
+
+  n++
+  const d2 = area()
+  writeFileSync(`${d2}/log.jsonl`, [loaded('s1'), ...edits(20, unread, 'a'), ...edits(40, known, 'b')].join('\n') + '\n')
+  const r2 = run(d2, project(null), T)
+  say('a week judged mostly with growth read says nothing of it (#4595)', r2.status === 0 && r2.out?.line?.includes('60 first writes judged') && !r2.out.line.includes('growing'), JSON.stringify(r2))
 }
 {
   n++

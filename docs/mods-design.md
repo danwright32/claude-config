@@ -929,16 +929,19 @@ plainest reading of the decisions above:
 - **Whose process group a leftover is in (#5952).** Claude Code starts some background jobs in the
   session's own process group (#5003), so several leftovers can share one group, and ending it would
   end them all. Reproduced on 2026-12-29 with two throwaway jobs in one group: the stop meant for the
-  stuck one ended the healthy one beside it. So each job's record says whether its group is the
-  session's own (`inSessionGroup`), measured while the session runs, when the job is recorded or by a
-  later look where it could not be read then. Only a group recorded as not the session's is ended
-  whole. In any other, a record that does not say included, the leftover's own processes alone are
+  stuck one ended the healthy one beside it. So a job's record says whether its group is the
+  session's own (`inSessionGroup`), and only a group recorded as not the session's is ended whole.
+  Since #6004 a job written from the session's own group is recorded as untraced, and an untraced
+  leftover is never stopped, so any other group, or a record that does not say, comes only from an
+  earlier copy. There the leftover's own processes alone are
   stopped: those in the group that `lsof` shows writing its output file, and their descendants there.
   A process that only reads the file (a `tail -f`) is not the job's. The job is not judged, and Dan's
   line says why, when those processes cannot be read, or when a Claude Code process still runs in the
-  group, since the session may then still be open. It counts as stopped only once each process
-  signaled is gone and nothing in the group writes its output, whatever `kill` answered: a poll
-  loop's `sleep` can end by itself between the read and the signal. A process the job started that
+  group, since the session may then still be open. It is not judged either, with no reason given,
+  when another process in the group writes a log the job recorded (#6021). It counts as stopped only
+  once each process signaled is gone and nothing in the group writes its output or a log it recorded,
+  whatever `kill` answered: a poll loop's `sleep` can end by itself between the read and the signal.
+  A process the job started that
   outlived its shell and writes elsewhere cannot be shown to be the job's, so it is left running.
 - **One session judges a leftover.** A session claims a leftover by making a folder for it under
   `~/.claude/state/job-watcher/claims` (only one session can make it) and removes it once the job
@@ -963,13 +966,15 @@ plainest reading of the decisions above:
   the in flight list (`background_tasks`, the whole session's work, each with a status). A job the
   list names takes that status; a job the stopping agent started that its own list leaves out reads
   as no longer known; another's job left out, or a list that cannot be read, says nothing. That
-  word never ends a job: only the measure of its process group (or of who holds its output file)
-  does, as before. Measured on 2.1.309 (2026-10-23): Claude Code reports a job completed as soon as
-  its shell exits, while a process the shell started runs on in the job's group holding its output
-  file, and TaskStop then answers "is not running (status: completed)", or "No task found with ID"
+  word never ends a job: only the measure of its process group (or of who writes its output
+  file or a log it recorded) does, as before. Measured on 2.1.309 (2026-10-23): Claude Code reports
+  a job completed as soon as its shell exits, while a process the shell started runs on in the job's
+  group holding its output file, and TaskStop then answers "is not running (status: completed)", or "No task found with ID"
   for an id it no longer knows. So a job Claude Code has finished whose group still runs is named
   as finished, with the group and `kill -TERM -<group>` as the remedy instead of TaskStop (L111);
-  one whose group cannot be read is named as such, never as running and never dropped. A job an
+  one whose group cannot be read is named as such, never as running and never dropped. One with no
+  group on record whose output or log is still written is said to be written, with no signal to
+  send (#6004). A job an
   agent left that is measured as ended is said to this conversation once, with Claude Code's last
   status for it where it gave one, then never named again, since the agent that would have read
   Claude Code's own report has ended. The status bar lists it until it is measured as ended, then
@@ -1020,8 +1025,10 @@ plainest reading of the decisions above:
   conversation mid turn), and said a job writing all along had had no new output since it started.
 - **Held output (#1583).** A command piped through `tail` or `head` is judged by whether its process
   group still runs, never by new output: `tail` writes nothing until its input ends, so a healthy
-  merge helper piped through `tail -6` read as stalled. One whose group cannot be read is judged
-  by its output, as before, since nothing better was measured. Chosen over telling builders to stop
+  merge helper piped through `tail -6` read as stalled. One with no group on record (it was written
+  from the session's own group, or from two) is judged by whether anything still writes its output
+  file or a log it recorded (#6004). Only one whose group or writers cannot be read is judged by
+  its output, as before, since nothing better was measured. Chosen over telling builders to stop
   piping background merges through `tail`, because a rule in a brief is a hope (L27).
 - **Output sent to a log (#1976).** A command whose standard output a redirect sends to a file of
   its own (`bash merge-when-ready.sh ... > <log> 2>&1`) never grows its output file, so on
@@ -1159,9 +1166,8 @@ actions, since it may belong to a live session (pickers).
 No stamp is written while the Mac sleeps, so for about a minute after it wakes every live session's
 last stamp is old. The registry judged by that stamp alone, so every session read as closed, and one
 starting in that minute archived the others' records. A record is now open when it is not closed and
-was stamped within five minutes, or its process is still running. #5990 changed the mod only: the
-shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #4564, and before that
-change it judges by the five minutes alone.
+was stamped within five minutes, or its process is still running. #5990 changed the mod only; the
+shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #4564.
 
 - **How a running process is told.** Claude Code keeps `~/.claude/sessions/<pid>.json` for each
   process, holding its `sessionId` and `procStart`, the start as `ps` words it in UTC. One `ps` asks
@@ -2159,12 +2165,14 @@ changing it:
   `unstarted`, written only by `next` when the worktree could not be made just now) and
   the ones before it are the history the attempts count is read from (L27). An entry with no start
   time is dated by its file (L409).
-- A claim whose session has ended, has gone quiet by the shell reader's rule
-  (`hooks/lib/session_registry.py`: silent five minutes, and with #4564 no process still running) or
-  was never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
-  the claim held (L215), and a missing registry refuses the queue. A damaged registry record
-  changed in the last five minutes refuses the queue, since it may be a live session's; an older
-  one is ignored, as the registry's own prune treats it.
+- A claim is free when its session closed, or when it has been silent five minutes or was never
+  recorded and no process of its own is running (`hooks/lib/session_registry.py`, #4564), and
+  taking it over is a new attempt. A
+  record that cannot be read, the session's or that of a running process that may be its own, keeps
+  the claim held (L215), and a missing registry refuses the queue. So does a damaged registry record
+  changed in the last five minutes, or whose session may still be running, since it may be a live
+  session's; any other is ignored, as the registry's own prune treats it. So does a running process
+  whose record cannot be read, since its session may be on one of the issues.
 - `claims` prints every claim of the night as JSON lines, the seam the report (#835) reads; parking
   at two attempts or two hours is the driver's (#844), read from the `attempts=` the claim prints.
 - Every claim and every end also writes its note for the report (#905), from `sleep-queue.sh`
@@ -9532,6 +9540,17 @@ What picker manners does:
   one that fails, with its fault, saying the others passed. Before that only the first question was
   ever read, and a call of several never reached the reason check at all. An interview that is
   running and a call under the morning's source get the plain refusal, as before.
+- Since #6058 a reason is read before it is judged (`needsRead` in `mod-kit/hooks/needsdan.ts`): the
+  rules' own words and the plain variants of a kind's name that sessions gave are the kind they mean,
+  through the one table `READ_AS`, and `tool-asked` is the kind for a step a tool or a check will not
+  take without a person's own yes. Its proof is words the mod heard from a tool in that session: the
+  two `session.append` hooks keep each call's own words until its result comes back, in memory only,
+  and from the result only the few words around a place that says a person's yes is needed
+  (`yesNeededIn`), never where the call itself held them or where the shell command only printed what
+  is stored (`onlyPrints`, asked of `$.modkit.commands`, with `$.modkit.git` and `$.modkit.gh` reading
+  those two programs, so only their reading forms count), into `$.state` under `toolSaid`, forty at
+  most. The words are taken out once he has chosen an answer under them (`toolWordsSpent`). README,
+  "Since #6058 there is a tenth kind", has the bounds and what is not kept.
 - A reason has to be true of its question (`untrueReason` in `mod-kit/hooks/needsdan.ts`; README,
   "Every other question has to say why it needs him"). Since #5960, after a count of the questions
   asked in 14 days, "he asked" needs a quote that is about the choice (two shared words that are not
@@ -10106,7 +10125,8 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   edit rarely waits. A list at the 1,000 limit is TRUNCATED and one that could not be read UNREAD,
   each with its reason, and the growth bar still applies. One growth reading is kept in memory
   for each repository, carrying the head, day and rule version that `readingUse` checks (L573,
-  #4595); a newer head's reading replaces it.
+  #4595); a newer head's reading replaces it. The same reading is kept on disk for later sessions
+  (below).
 - **The growth read runs to its end** (#4595). The read of growth (`git log --numstat -M` over 90
   days, the tracked files, the candidates' sizes) has a limit of its own, 45 seconds
   (`GROWTH_READ_MS`), and no longer the 7 second deadline of the edit that started it. On
@@ -10145,13 +10165,79 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   A read that fails, or is stopped at its limit, is UNREAD with its reason, never no growth: the
   edit waiting on it says why, and so does each later edit that has no reading (`not read within 7
   seconds, and the read before it failed (...)`). An edit that joined a read which then failed
-  starts one more, once, inside its own deadline, as it did before.
+  starts one more, once, inside its own deadline, as it did before. A git print that was cut is
+  the exception to both ("What is too large", below): a later edit in the same session at that
+  commit that day is answered at once with the cut alone, and neither it nor an edit that joined
+  the read starts another.
   The limit sits under the 60 seconds Claude Code waits for a hook's process when a headless turn
   ends (measured: with a child still running, the next turn and the session's exit each came 60
   seconds after the turn's result, against 1 second with none, and no child was left once the
   session had exited). So a headless session can end up to 45 seconds later where a read is still
   running, and no git process outlives the session. Whether a session with a person at it waits the
-  same way between turns is not measured.
+  same way between turns is not measured. A read begun at session start is not waited for: on
+  2026-12-29 two headless sessions of 8 and 9 seconds ended with theirs unfinished and nothing
+  kept, and no git process was left.
+- **The reading is kept between sessions** (#4595, Dan 2026-12-29: "Also keep the finished reading
+  between sessions"). `hooks/kept.ts` holds what is written and what is accepted back. A finished
+  read is written to `~/.claude-area-check/growth/<owner>%2F<name>.json`, beside the check's own
+  log and moved with it by `CLAUDE_AREA_CHECK_DIR`. That folder is outside `~/.claude` and
+  `claude-sync` names it nowhere, so it stays on this Mac, which it must: it holds the paths and
+  line counts of a repository, a work one included. This repository's was 409,695 bytes on
+  2026-12-29, one file for each repository.
+  - **When it is read.** Just before a growth read would begin, for 2 seconds at most
+    (`KEPT_LOOK_MS`), so a reading another session has already made at the current head saves the
+    git read too. It is then used by the rules above and no others: the same head on the same day
+    at once, an older one only as a stand in while the new read runs. The edit's record says when a
+    kept reading was made, in `growthKept`, and which commit an older one is of, in `growthHead`;
+    a hold by an older one says `read at commit <sha>, not the newest` in its `Rough:` line.
+  - **The branch must hold its commit.** A reading of another head stands in only where `git
+    merge-base --is-ancestor` finds that head behind the current one, a reading in memory
+    included. A branch rewritten since, or a commit this clone does not have, leaves it unused.
+  - **One reading, one commit.** The history, the list of files and the line counts are all read
+    at the commit `origin/<default>` named when the read began. Read by the branch's name, as they
+    were, a fetch between them mixed two heads in one reading.
+  - **What replaces it.** The next read that finishes for the repository, whichever session made
+    it. It is written beside the file and moved over it, and moved only when every byte arrived, so
+    two sessions writing at once, a session killed part way and a full disk each leave a whole
+    reading, the new one or the one before.
+  - **What removes it.** Each write removes the readings, and any unfinished write, not written for
+    two days. None is used past one day, so nothing usable goes, and a repository that is gone
+    leaves with the next reading of any other.
+  - **What is refused.** A file cut short, one that is not a reading, one of another format, rule
+    version or bar, one naming another repository or two commits, one that cannot be opened and one
+    that does not answer in time are each not used, never read as no growth, and the git read still
+    runs. Where that read finishes inside the edit's deadline the edit is judged by it and nothing
+    names the refused file. Only where it does not, and no earlier reading stands in, is the edit
+    UNREAD, its record saying which (`the reading kept on this Mac could not be used (...)`). A
+    write that fails goes to `errors.jsonl`. A shallow clone keeps no reading, since its history is not
+    the repository's.
+  - **What is too large.** One read gives back the first 4,194,304 bytes of a file and marks the
+    rest cut. A reading over that is not written, and `errors.jsonl` holds its size; a kept file
+    found over it is UNREAD as too large to read, where it read as a file cut short. A git print
+    that was cut (the history, the list of files or the line counts) is a read that failed (#6053,
+    reversing what #4595 left as it was): no reading is made from it, so none is written and
+    nothing goes to `errors.jsonl`. It is recorded where any failed read is: the edit's `judged`
+    line holds growth as unread with the print named, and a hold says so. The cut is remembered
+    for that repository, commit and day, so a later edit in the same session is unread at once and
+    that session does not read git again; every other failure is still read again. An earlier reading stands in only for an edit
+    that ran out of time waiting on a read, and its record names the read that failed. Unread lets
+    through an edit that only its growth would have held, and that is accepted: part of a history
+    read as the whole is a wrong number that reads as a measurement, where unread says what was
+    not measured. No hold an issue makes is lost where only the history or the line counts were
+    cut: the list of files was read whole, so it is remembered with the cut and issues are matched
+    against it as ever, a file beside one an issue names included. Where the list itself was cut
+    there is no list, as after any read that failed: an issue still holds the file it names, by
+    its path, a suffix of it or its basename, and the one hold lost is the one through another
+    file in the same folder, since no other file's name can be resolved. With growth unread, a
+    command that writes to a whole folder is held only where an open structural issue could hold
+    it, and passes otherwise.
+  - **What it changes, estimated from this Mac's log.** From 2026-12-12 to 12-29, 24 of the 55 first
+    edits a new or reloaded session made in a repository were judged with growth unread. All 24 came
+    within a day of an earlier edit in the same repository, so each would have found a kept reading.
+    The first part of #4595 alone reaches those that come after a session's own read has ended,
+    about 10 seconds in: 4 of the 55 came within 16 seconds of the start.
+  `tests/kept.test.ts` proves the rules on a fake disk, and `tests/test-area-check-kept-reading.sh`
+  at the repository root the two shell scripts on a real one.
 - **The record.** `~/.claude-area-check/log.jsonl`, this Mac only, appended a line at a time so two
   sessions cannot lose each other's lines: `loaded` per session start (a week with none is the mod
   not loading, never no firings, L90), `judged` per file (decision, why, the issues shown and left
@@ -10522,6 +10608,20 @@ line is a reader's one time `proceed` on a held command (#5706). The rules and t
   unreadable one, and a log none of whose lines parse are each said as that, never as zeros (L90),
   and no load record in 7 days is said as the mod not starting, not as zero firings. `lineDue` takes
   a missing, unreadable or future stamp as due, so a bad stamp costs one extra line, never silence.
+- **When most first edits were judged without growth** (#4595, Dan 2026-12-29: "have the weekly
+  review say when most changes were judged without one"). One sentence joins the line, with the two
+  counts, when more than half of the week's first edits were judged with growth unread, and nothing
+  is said otherwise. It is counted from `growth.unread` on the `judged` records, the field the check
+  writes when it had no reading. An edit judged with growth unread settles nothing, so the same file
+  is recorded again at each edit: a file is counted once for a session or agent, by its first record
+  in the week, where the line's "first writes judged" counts every record. Measured on the personal
+  MacBook's log, 2026-10-23 to 12-29: the share was 0.5% to 11% in the weeks ending by 12-20, 15%
+  to 20% in those ending 12-21 to 12-25, and 24% to 49% in those ending 12-26 to 12-29, when the
+  read hardly ever finished (552 of 564 first edits on 12-27 and 12-28 unread). Half stands clear of
+  every week the read was working in, and a whole week like those two days would pass it; no week so
+  far has. Under 50 first edits (`GROWTH_FLOOR`) it says nothing about the rate: of 15,542 first
+  edits up to 12-18, no run of 50 in a row was over half unread (40% at most), while some runs of 30
+  were. On 12-19, as the read slowed, some runs of 50 were too. The quietest week here had 607.
 - **The stamp.** `weekly-line.stamp` sits beside the log in `~/.claude-area-check`, outside the temp
   folder macOS cleans after about three and a half days. The review writes it, from the runner's
   `now`, only in the branch where its reason was delivered, so a review that failed to build its
