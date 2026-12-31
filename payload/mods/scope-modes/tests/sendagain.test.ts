@@ -61,10 +61,19 @@ describe("which refusals a sleeping session may follow when they say to send the
     expect(SAYS_AGAIN.some(r => final.includes(r.words))).toBe(false)
     expect(overnightDeny('force push')).toContain('Do not look for another way to do it; it waits for the morning.')
   })
+  test("a stop the merge helper prints is sleep mode's own where it says so after the helper's name and time, and nowhere else (#6116)", () => {
+    const held = 'Blocked overnight: sleep mode is on and holds the merge of #8 in o/r: the deploy of PR #7 could not be read yet. This refusal is not final: send the same command again in a few minutes. Nothing was merged.'
+    expect(sleepWorded(`merge-when-ready: [3m 02s] ${held}`)).toBe(true)
+    expect(sleepWorded(`merge-when-ready: [0s] ${held}`)).toBe(true)
+    expect(sleepWorded('merge-when-ready: [3m 02s] Stopped: GitHub refused the merge of #8. Run the same command again once GitHub answers, or have it approved first.')).toBe(false)
+    expect(sleepWorded(`merge-when-ready: [3m 02s] The lessons review said: ${held}`)).toBe(false)
+    expect(sleepWorded(`another-helper: [3m 02s] ${held}`)).toBe(false)
+    expect(sleepWorded('merge-when-ready: [3m 02s] Refused: sleep mode is on')).toBe(false)
+  })
   test('the rule quotes each opening, says how often each kind is followed, and keeps overrides and skip flags out', () => {
     for (const opening of SLEEP_OPENINGS) expect(SEND_AGAIN_RULE).toContain(`"${opening}"`)
     expect(SEND_AGAIN_RULE).toBe(
-      'And a refusal sleep mode itself words, one that starts "Refused: sleep mode is on", "Blocked overnight:" or "Refused (scope modes, at the permission prompt): Dan is asleep", is followed in two cases: told to send the same command again, send it each time it says so, after the wait it names; told what to do first or how to write the command, do that once, and if refused again leave it for the morning. A refusal that starts any other way is not sleep mode\'s own: apart from the no verdict rule above it stays final whatever it says, and an override or a skip flag that a refusal names is never such a way, whichever gate names it.',
+      'And a refusal sleep mode itself words, one that starts "Refused: sleep mode is on", "Blocked overnight:" or "Refused (scope modes, at the permission prompt): Dan is asleep" (the merge helper says "Blocked overnight:" after its own "merge-when-ready: [time]"), is followed in two cases: told to send or run the same command again, send it each time it says so, after the wait it names; told what to do first or how to write the command, do that once, and if refused again leave it for the morning. A refusal that starts any other way is not sleep mode\'s own: apart from the no verdict rule above it stays final whatever it says, and an override or a skip flag that a refusal names is never such a way, whichever gate names it.',
     )
   })
 })

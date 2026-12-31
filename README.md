@@ -7110,8 +7110,13 @@ that names the repository on a `mergeOnly` entry saying `deployingMerge` starts 
 the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
 it allows it. A merge it refuses stops the run with exit 1 in sleep mode's words, which say whether
 the same command may be sent again; so do a node that is missing or cannot run the mod's files and
-an answer it does not know. With no sleep record, one that cannot be read, or a repository whose
-entry does not say `deployingMerge`, the helper runs nothing new.
+an answer it does not know. Each of those three stops opens "Blocked overnight:" and not the
+helper's "Stopped:", after the helper's own "merge-when-ready: [time]", so the rule a sleeping
+session follows ("Sleep mode" below, `SEND_AGAIN_RULE`) takes it as sleep mode's own and the merge
+is sent again when the stop says so (#6116). What `bypass_sleep` hands to the helper's bypass
+refusal keeps that refusal's "Stopped: GitHub refused the merge", so a sleeping session leaves a
+merge past a required review for the morning. With no sleep record, one that cannot be read, or a
+repository whose entry does not say `deployingMerge`, the helper runs nothing new.
 
 An update the helper makes can drop the approval a pull request had, and without this the helper
 waited out the line and the checks before the merge was refused for it (claude-config#4868). So each update is armed with the review decision read just before it,
@@ -25239,8 +25244,10 @@ given that way whatever the session recommends. A row kept before the mark exist
 The refusal of a banned call whose kept row carries the mark says you are asked about it whatever
 the session would recommend, where an unmarked one says only if it needs you. One function
 (`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
-read that failed: the stored reason stays, and a mark for deleting data is never replaced by one
-that could not be told.
+read that failed. A newer hold with no mark changes nothing of the stored row. One that carries a
+mark gives the row its mark, and its own label and reason too where it brings a reason or the
+stored row had none; otherwise the stored label and reason stay. A mark for deleting data is never
+replaced by one that could not be told.
 What the session does with the call outside that tool is still held only by the prompt's words and
 the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
 reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:
@@ -25250,12 +25257,16 @@ Which refusals a sleeping session may follow is one rule (`SEND_AGAIN_RULE` in `
 said to every overnight worker by `WORKER_NOTE`, and the fourth exception of "A refused command is
 final" in `payload/skills/orchestrate/agent-rules.md`). Only a refusal sleep mode itself words is
 followed, told by how it starts: "Refused: sleep mode is on", "Blocked overnight:" or "Refused
-(scope modes, at the permission prompt): Dan is asleep". Of those, the ones that say the command may
+(scope modes, at the permission prompt): Dan is asleep". The merge helper's own stops for sleep mode
+(`deploy_stop` in `hooks/lib/merge-sleep-mode.sh`) say "Blocked overnight:" after the helper's
+"merge-when-ready: [time]", and the rule said to a worker names that form; the agent rules do not,
+since a dispatched agent never runs the merge helper. Of those, the ones that say the command may
 be sent again or how to write it are these. A database change with no dry run behind it, or one the
 reader says how to write, is done that way once. A merge held by the stop after a failed deploy
 ("This refusal is not final: send the same command again ...") is sent again each time the refusal
 says so, after the wait it names, until it goes through or the refusal says it is final for
-tonight. A call making more than one merge where a merge deploys, a merge that names no pull
+tonight; so is a merge the helper stopped because the sleep record or the mod could not be read
+("Run the same command again once that can be read or sleep mode is off"). A call making more than one merge where a merge deploys, a merge that names no pull
 request, a merge in neither pinned form, and a command that cannot be read ("you may send it
 again", "You may send it again written so that ...") are each sent again once, written as the
 refusal says. A permission prompt denied unjudged, a call whose own check failed ("Try it again
@@ -25265,8 +25276,10 @@ mod-kit's "Blocked: scope modes could not check this call") are sent again once.
 classifier's) stays final apart from the no verdict rule, and an override or a skip flag a refusal
 names is never a way to send a call again. `tests/sendagain.test.ts` in the mod builds each of those
 refusals and checks that the rule's own test covers it, and
-`payload/skills/orchestrate/test-orchestrate-skill.sh` fails when a line of the mod's hooks says to
-send a call again and has no case there.
+`payload/skills/orchestrate/test-orchestrate-skill.sh` fails when a line of the mod's hooks, or of
+`hooks/lib/merge-sleep-mode.sh`, says to send a call or run a command again and has no case, there
+or beside that check for the helper's lines, and when a stop that file words itself opens with none
+of the three openings.
 
 What the reader counts as deleting, and as a change it cannot tell:
 
