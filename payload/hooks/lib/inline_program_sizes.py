@@ -102,7 +102,7 @@ def stepped_over(b, i):
     end = word(b, i)[1]
     if b[end:end + 1] not in (b"(", b"<", b">") and b"`" not in b[i:end] and b"$(" not in b[i:end]:
         return end
-    s = b[i:i + STEP_WINDOW].decode("latin-1")
+    s = b[i:i + STEP_WINDOW].decode("latin-1", errors="strict")
     past = _shell_words._word_end(s, 0, s + "\n")
     if past is None or past >= len(s) and i + STEP_WINDOW < len(b):
         return None
