@@ -9794,7 +9794,14 @@ and the end of turn check on a session's own pull requests (`creates_pr` in
 subscripted settings (`B=2 A[1]=x sudo -u me psql` is handed as `B=2 sudo -u me psql`) where the
 reader reads the same command and the same runners from that, and the command from its own name
 on where it does not. Both now answer each form as they answer the command typed plainly. The
-first record's text is what it was, so no caller is told less than before.
+first record's text is what it was, so no caller is told less than before. A caller that keeps
+the reader's answers by their arguments was still handed one record: the reading behind the two
+forms was asked of `_command_rest` with the arguments of the first reading, so
+`check-screenshot-window.sh`, which keeps that function's answers, got the first answer back and
+passed `A[1]=x screencapture shot.png` and the same capture behind `if true; { true }`, measured
+on 2026-12-31. Which reading is made is now one of the arguments (`further`), and the gate
+refuses both. No other caller keeps the answers of a function that reads differently behind
+those forms (counted that day over the reader, the gates and `lib/`).
 
 Two kinds of caller still do not see the command behind those two forms, as on main. A caller
 that keeps a word that adds as the command's name (the Slack drafts gate, `ADDS_NAME`) is given
@@ -9866,7 +9873,15 @@ or behind it. Every operator the reader knows was run under both shells that day
 descriptor and with 0, 1, 2 and 3, with and without a bar, to a name, to `/dev/null`, to three
 descriptors and to a dash, joined and apart, in front of a `cd`, in front of its folder and
 behind it, 5,760 lines: with a redirection in front of the `cd` the reader follows none that a
-shell stays for, where it followed 44. A `cd` behind any other is named as a change of folder the reading does not follow, as
+shell stays for, where it followed 44. That grid held no target with a dash behind it or in
+front of it. At a dash behind the target bash moves a descriptor: it refuses `>&9-` where
+descriptor 9 is not open and calls `>&o-` ambiguous. At a dash in front it closes the output
+and takes the rest for the command, so `>&-x cd sub` runs a command named `x`. Bash stays for
+each where zsh writes a file of that name and moves, and the reader followed all three until
+2026-12-31. Now it passes over such a target only where it moves descriptor 0, 1 or 2 (`>&1-`,
+`1>&2-`), which both shells move for, in front of the `cd` or behind it; measured that day
+with bash 3.2.57 and zsh 5.9, and the suite's grid of operators now writes those targets too.
+A `cd` behind any other is named as a change of folder the reading does not follow, as
 all of them were before: a file read with `<` (the reader cannot tell `<i` from `<missing`), a
 heredoc, a file in another folder, one named by a variable, a tilde or a pattern, another
 descriptor, `.`, `..` and a number. So are a `cd` into the very name a redirection in front of it
@@ -9911,7 +9926,7 @@ with the shells that run it, and every one run under the bash and zsh this machi
 time limit. Each shell runs in a process group of its own. A line that outlasts the limit has its
 whole group ended and fails the suite by name, since no row can say what the shell ran of it. With
 no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
-runs are then compared with no shell. A merge behind a `cd`, 191 lines of it, is run the same
+runs are then compared with no shell. A merge behind a `cd`, 207 lines of it, is run the same
 way with a stand in that records its folder: the reader must place the merge where each shell ran
 it or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
@@ -9923,14 +9938,14 @@ shapes), and a sample of the forms at the gates: 20 at `no-verify-gate.sh` and
 `amend-force-push-gate.sh`, and 11 at every merge gate. Nine pushes behind a `cd` with a
 redirection of both streams are judged in the folder the push gates ask for (`ps_repo_dir` in
 `lib/push-scope.sh`); one whose folder is no repository is refused there and at
-`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`. Sixteen pushes
+`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`. Eighteen pushes
 behind a `cd` with a redirection in front of it are judged in the same way in the folder the
-`cd` names and nineteen in the session's folder (the `cd` is a file's name, or stands behind a
+`cd` names and twenty-four in the session's folder (the `cd` is a file's name, or stands behind a
 redirection that can fail, one bash refuses, or a quoted word that only looks like one); three whose folder
 is no repository are refused there, one of them at `push-scope-notice.sh` too, and two `eval`
 forms at `check-wrapped-commands.sh`. Six pushes behind a `cd` with a quoted setting or reserved
 word in front of it are judged there too, four in the session's folder and two in the folder the
-`cd` names. Eighteen merges behind a `cd` with a redirection in front of it are asked of
+`cd` names. Twenty merges behind a `cd` with a redirection in front of it are asked of
 `lib/merge-target.sh`, and `block-red-merge.sh` no longer answers one of them as a merge beside a
 change of folder. A write to a database and a `gh pr create` are put behind a subscripted
 setting and behind a closing word, five lines each, at `db-write-ask.sh` and at `creates_pr` in
@@ -9955,7 +9970,10 @@ some orders of those (`builtin >o A=1 cd sub`, `! time >o cd sub`): 1,068 lines 
 covers two of the written things together, and three only in those 96 lines. Each of the twelve
 redirection operators the reader knows is also written in front of a `cd` with no descriptor
 and, but for the two that open on an ampersand, with 0, 1, 2 and 3, to a name, to `/dev/null`,
-to a descriptor and to a dash, 208 lines more under the same rule. It does not cover
+to a descriptor, to a dash, to a descriptor or a name with a dash behind it and to a name behind
+a dash, 416 lines more under the same rule. Eight pushes behind a `cd` with such a dash in front
+of it are run under bash with a stand in that records its folder, and the reader must place each
+where bash ran it. It does not cover
 a thing not in the lists. `noglob` is left out of the second list: bash has no such command, so
 it stays where zsh moves, and the reader follows the `cd` as it did before. The counts are the
 suite's own, read from its lists on 2026-12-31.

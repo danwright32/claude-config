@@ -249,9 +249,12 @@ _FURTHER = _thread._local()
 
 class _past_subscripted_settings_and_closers:
 
+    def __init__(self, further=True):
+        self.further = further and not ADDS_NAME
+
     def __enter__(self):
         self.was = getattr(_FURTHER, "on", False)
-        _FURTHER.on = not ADDS_NAME
+        _FURTHER.on = self.further
 
     def __exit__(self, *raised):
         _FURTHER.on = self.was
@@ -940,6 +943,8 @@ def _behind_subscripted_settings(text):
 REDIRECTION_IN_FRONT = re.compile(r"(\d*)(&>>?|>>&|>&|>>|<>|<<<|<<-?|<&|<|>)\|?(.*)\Z", re.S)
 A_NAME_IN_THE_SHELLS_FOLDER = re.compile(r"[A-Za-z0-9_.+-]+\Z")
 JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR = re.compile(r"[012-]\Z")
+BASH_MOVES_OR_CLOSES_A_DESCRIPTOR_AT_A_DASH = re.compile(r"\A-|-\Z")
+MOVES_A_STANDARD_DESCRIPTOR = re.compile(r"[012]-\Z")
 BASH_SENDS_TO_A_FILE_WITH_A_JOIN_FROM = ("", "1")
 
 
@@ -967,6 +972,8 @@ def _past_a_redirection_that_always_opens(words, bare, i):
         if JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR.match(target):
             return past, None
         if operator == "<&" or descriptor not in BASH_SENDS_TO_A_FILE_WITH_A_JOIN_FROM:
+            return None
+        if BASH_MOVES_OR_CLOSES_A_DESCRIPTOR_AT_A_DASH.search(target) and not MOVES_A_STANDARD_DESCRIPTOR.match(target):
             return None
     if operator == "<<<" or target == "/dev/null":
         return past, None
@@ -2613,13 +2620,20 @@ def command_rest(text, passed=None):
     return _command_rest(text, passed, True)
 
 
-def _command_rest(text, passed, glue_read, headers=True):
+def _command_rest(text, passed, glue_read, headers=True, further=False):
     """command_rest, or with glue_read False the same reading without the space spaced() writes,
     for glued_script alone, which asks how a command read before claude-config#3252, or with
     headers False the same reading with no function's header passed over, for headed_string
     alone, which asks the same of a header. Kept apart from command_rest, whose two arguments are
     what a caller wrapping it passes on: the Slack drafts gate puts a wrapper of exactly that shape
     in its place to read each text once."""
+    if bool(further) == getattr(_FURTHER, "on", False):
+        return _command_rest_of_the_reading_set(text, passed, glue_read, headers)
+    with _past_subscripted_settings_and_closers(further):
+        return _command_rest_of_the_reading_set(text, passed, glue_read, headers)
+
+
+def _command_rest_of_the_reading_set(text, passed, glue_read, headers):
     s = text.lstrip()
     # A subshell or group opening a command the crude cut left whole, `( cd x && git push )` or
     # `(git push)`, is not part of it (claude-config#439): an opener glued to the name is peeled off,
@@ -4053,8 +4067,7 @@ def _command_behind_what_names_it(text, rest):
     if not _may_be_named_for_a_setting_or_a_closer(text):
         return None
     passed = []
-    with _past_subscripted_settings_and_closers():
-        behind, assigns = _command_rest(text, passed, True)
+    behind, assigns = _command_rest(text, passed, True, True, True)
     return (behind, assigns, passed) if behind.strip() and behind != rest else None
 
 

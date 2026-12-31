@@ -31,6 +31,8 @@ cat > "$STAND/where/gh" <<'EOF'
 printf '%s\n' "${PWD##*/}" >> "$STAND_IN_LOG"
 EOF
 chmod +x "$STAND/bin/gh" "$STAND/bin/git" "$STAND/where/gh"
+mkdir -p "$STAND/where-a-push"
+cp "$STAND/where/gh" "$STAND/where-a-push/git"
 
 echo "hidden forms: what bash and zsh run of each form, beside the reader's records (#5132, #5153)"
 
@@ -703,6 +705,10 @@ A_CD_BOTH_SHELLS_MOVE_FOR = [
     ("3<&1 cd sub; gh pr merge 7", SUB, SUB),
     ("2>>&o cd sub; gh pr merge 7", NOWHERE, SUB),
     (">p cd sub >&o; gh pr merge 7", SUB, SUB),
+    (">&1- cd sub; gh pr merge 7", SUB, SUB),
+    (">& 1- cd sub; gh pr merge 7", SUB, SUB),
+    ("1>&2- cd sub; gh pr merge 7", SUB, SUB),
+    (">p cd sub >&1-; gh pr merge 7", SUB, SUB),
 ]
 A_CD_THE_READING_DOES_NOT_FOLLOW = [
     ("2>&o cd sub; gh pr merge 7", HERE, SUB),
@@ -721,6 +727,18 @@ A_CD_THE_READING_DOES_NOT_FOLLOW = [
     (">p cd sub <&/dev/null; gh pr merge 7", HERE, NOWHERE),
     (">p cd 2>&o sub; gh pr merge 7", HERE, SUB),
     ("bash -c '2>&o cd sub; gh pr merge 7'", HERE, HERE),
+    (">&9- cd sub; gh pr merge 7", HERE, SUB),
+    (">& 9- cd sub; gh pr merge 7", HERE, SUB),
+    ("1>&9- cd sub; gh pr merge 7", HERE, SUB),
+    ("2>&9- cd sub; gh pr merge 7", HERE, SUB),
+    ("<&9- cd sub; gh pr merge 7", HERE, NOWHERE),
+    (">&o- cd sub; gh pr merge 7", HERE, SUB),
+    (">&1-- cd sub; gh pr merge 7", HERE, SUB),
+    (">&-x cd sub; gh pr merge 7", HERE, SUB),
+    (">& -x cd sub; gh pr merge 7", HERE, SUB),
+    (">p cd sub >&9-; gh pr merge 7", HERE, SUB),
+    (">p cd >&9- sub; gh pr merge 7", HERE, SUB),
+    ("bash -c '>&9- cd sub; gh pr merge 7'", HERE, HERE),
     ("'A=1' cd sub; gh pr merge 7", HERE, HERE),
     ('"A=1" cd sub; gh pr merge 7', HERE, HERE),
     ("A'=1' cd sub; gh pr merge 7", HERE, HERE),
@@ -880,7 +898,7 @@ EACH_OPERATOR_IN_FRONT = ("&>", "&>>", ">>&", ">&", ">>", "<>", "<<<", "<<", "<<
 A_CD_BEHIND_EACH_REDIRECTION = ["%s%s%s cd sub; gh pr merge 7" % (descriptor, operator, target)
                                 for operator in EACH_OPERATOR_IN_FRONT
                                 for descriptor in (("",) if operator.startswith("&") else ("", "0", "1", "2", "3"))
-                                for target in ("o", "/dev/null", "1", "-")]
+                                for target in ("o", "/dev/null", "1", "-", "9-", "1-", "o-", "-x")]
 misplaced, placed_somewhere, followed = [], 0, 0
 for line in A_CD_BEHIND_EACH_REDIRECTION:
     folder, named = placed(line)
@@ -895,7 +913,7 @@ for line in A_CD_BEHIND_EACH_REDIRECTION:
                              % (name, line, where, folder))
 row(not misplaced, "wherever bash or zsh runs a merge behind a cd with a redirection in front of it, for each operator with no "
     "descriptor and, but for the two that open on an ampersand, with 0, 1, 2 and 3, to a name, to /dev/null, to a "
-    "descriptor and to a dash, in %d lines, the reader "
+    "descriptor, to a dash, to a descriptor or a name with a dash behind it and to a name behind a dash, in %d lines, the reader "
     "places it in the folder it ran in or names a change of folder it does not follow" % len(A_CD_BEHIND_EACH_REDIRECTION),
     "%d misplaced, the first: %s" % (len(misplaced), "; ".join(misplaced[:4])))
 row(placed_somewhere >= len(SHELLS) * 100 and followed >= 50,
@@ -956,6 +974,32 @@ answer("a cd behind a redirection that sends the standard output and the errors 
                                        "1>& /dev/null cd sub; git push", "2>&1 cd sub; git push", "2>&- cd sub; git push",
                                        "<&- cd sub; git push", ">p cd sub >&o; git push")],
        [["sub"]] * 8)
+A_CD_BEHIND_A_DASH_BASH_MOVES_OR_CLOSES_A_DESCRIPTOR_AT = (
+    ">&9- cd sub; git push", ">& 9- cd sub; git push", "1>&9- cd sub; git push", ">&12- cd sub; git push",
+    ">&o- cd sub; git push", ">&1-- cd sub; git push", ">&-x cd sub; git push", ">& -x cd sub; git push", ">&-1 cd sub; git push",
+    "1>&-o cd sub; git push", ">p cd sub >&9-; git push", ">p cd >&9- sub; git push", "bash -c '>&9- cd sub; git push'")
+answer("a cd behind a redirection whose target ends on a dash, at which bash moves a descriptor and refuses one that is not "
+       "open, or opens on a dash, at which bash closes the output and takes the rest for the command, is not followed",
+       [push_folder(line) for line in A_CD_BEHIND_A_DASH_BASH_MOVES_OR_CLOSES_A_DESCRIPTOR_AT],
+       [[""]] * len(A_CD_BEHIND_A_DASH_BASH_MOVES_OR_CLOSES_A_DESCRIPTOR_AT))
+answer("a cd behind a redirection that moves a standard descriptor, or closes one, is followed",
+       [push_folder(line) for line in (">&1- cd sub; git push", ">& 1- cd sub; git push", "1>&2- cd sub && git push",
+                                       ">&0- cd sub; git push", ">p cd sub >&1-; git push", ">&- cd sub; git push")],
+       [["sub"]] * 6)
+A_PUSH_BASH_RUNS_WHERE_THE_LINE_STARTED = (">&9- cd sub; git push", ">& 9- cd sub; git push", "1>&9- cd sub; git push",
+                                           ">&o- cd sub; git push", ">&-x cd sub; git push", ">p cd sub >&9-; git push")
+A_PUSH_BASH_RUNS_IN_SUB = (">&1- cd sub; git push", "1>&2- cd sub; git push")
+misplaced, pushed_in = [], []
+for line in A_PUSH_BASH_RUNS_WHERE_THE_LINE_STARTED + A_PUSH_BASH_RUNS_IN_SUB:
+    where = (ran("bash", line, "where-a-push") or [NOWHERE])[0] if "bash" in SHELLS else NOWHERE
+    pushed_in.append(where)
+    if where is not NOWHERE and push_folder(line) != [READ_IN[where]]:
+        misplaced.append("bash runs the push of [%s] in %s and the reader places it in %r" % (line, where, push_folder(line)))
+row(not misplaced, "the reader places a push behind a cd with a redirection that moves a descriptor, or opens on a dash, in the "
+    "folder bash runs it in, in %d lines" % len(pushed_in), "; ".join(misplaced))
+row_of_the_measured_shells(pushed_in == [HERE] * len(A_PUSH_BASH_RUNS_WHERE_THE_LINE_STARTED) + [SUB] * len(A_PUSH_BASH_RUNS_IN_SUB),
+                           "bash runs each of those pushes where the line started when the descriptor it moves is not open or the "
+                           "target opens on a dash, and in sub when it moves a standard one", "it ran them in %r" % (pushed_in,))
 answer("a cd that is the file a redirection writes, or that stands behind a redirection that fails where its file, its "
        "folder or its descriptor is missing, is not followed",
        [push_folder(line) for line in A_CD_NOT_FOLLOWED_PAST_WHAT_IS_IN_FRONT_OF_IT],
@@ -1042,6 +1086,35 @@ answer("control: every_command hands a command behind none of these forms as it 
        [[DROPS], ["B=2 " + DROPS], ["echo 'A[1]=x' " + DROPS], [">", "o " + DROPS, ">|o " + DROPS]])
 answer("a caller that keeps a word that adds as the command's name is handed a subscripted one as the name, once",
        texts_of_every_command(names_kept, "A[1]=x " + DROPS), ["A[1]=x " + DROPS])
+answers_kept = load("shell_words_answers_kept")
+ANSWERS_KEPT_BY_THEIR_ARGUMENTS = {}
+
+
+def rest_kept_by_its_arguments(text, passed, *more, plain=answers_kept._command_rest):
+    if (text,) + more not in ANSWERS_KEPT_BY_THEIR_ARGUMENTS:
+        runners = []
+        ANSWERS_KEPT_BY_THEIR_ARGUMENTS[(text,) + more] = (plain(text, runners, *more), runners)
+    rest, runners = ANSWERS_KEPT_BY_THEIR_ARGUMENTS[(text,) + more]
+    if passed is not None:
+        passed.extend(runners)
+    return rest
+
+
+answers_kept._command_rest = rest_kept_by_its_arguments
+answer("a caller that keeps _command_rest's answers by its arguments, as the screenshot gate does, is handed the command "
+       "behind a subscripted setting and behind a closing word all the same",
+       (texts_of_every_command(answers_kept, "A[1]=x " + DROPS), texts_of_every_command(answers_kept, "A[1]=x " + DROPS),
+        texts_of_every_command(answers_kept, "B=2 A[1]=x sudo -u me " + DROPS),
+        texts_of_every_command(answers_kept, "if true; { true } B=2 " + DROPS)[2:]),
+       (["A[1]=x " + DROPS, DROPS], ["A[1]=x " + DROPS, DROPS], ["B=2 A[1]=x sudo -u me " + DROPS, "B=2 sudo -u me " + DROPS],
+        ["} B=2 " + DROPS, "B=2 " + DROPS, " { true } B=2 " + DROPS]))
+with sw._past_subscripted_settings_and_closers():
+    PLAIN_ASKED_INSIDE_THE_FURTHER_READING = sw._command_rest("A[1]=x " + DROPS, None, True)
+answer("_command_rest makes the reading its arguments ask for, whichever reading is being made around it",
+       (PLAIN_ASKED_INSIDE_THE_FURTHER_READING, sw._command_rest("A[1]=x " + DROPS, None, True),
+        sw._command_rest("A[1]=x " + DROPS, None, True, True, True), sw._command_rest("} " + DROPS, None, True, True, True)[0],
+        names_kept._command_rest("A[1]=x " + DROPS, None, True, True, True)),
+       (("A[1]=x " + DROPS, ""), ("A[1]=x " + DROPS, ""), (DROPS, "A[1]=x"), DROPS, ("A[1]=x " + DROPS, "")))
 A_PIPE_INTO_A_SHELL_FROM_BEHIND_WHAT_NAMES_IT = [
     "A[1]=x echo 'git push --force origin x' | bash",
     "A[1]+=x B=2 echo 'gh pr merge 7' | sh",
@@ -1469,6 +1542,11 @@ A_PUSH_BEHIND_A_DESCRIPTOR_JOINED_TO_A_FILE=(
 for c in "${A_PUSH_BEHIND_A_DESCRIPTOR_JOINED_TO_A_FILE[@]}"; do pushed "$c" session; done
 pushed '>&o cd sub && git push origin feature' sub
 pushed '1>&o cd sub && git push origin feature' sub
+for c in '>&9- cd sub; git push origin feature' '>& 9- cd sub; git push origin feature' '>&o- cd sub; git push origin feature' '>&-x cd sub; git push origin feature' '>p cd sub >&9-; git push origin feature'; do pushed "$c" session; done
+pushed '>&1- cd sub && git push origin feature' sub
+pushed '1>&2- cd sub && git push origin feature' sub
+judged '>&9- cd sub; gh pr merge 7' nowhere
+judged '>&1- cd sub; gh pr merge 7' sub
 judged '2>&o cd sub; gh pr merge 7' nowhere
 judged '2>&/dev/null cd sub; gh pr merge 7' nowhere
 judged '>&o cd sub; gh pr merge 7' sub
