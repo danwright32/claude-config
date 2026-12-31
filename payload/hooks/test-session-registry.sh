@@ -162,6 +162,18 @@ eq "and every claim unknown" "unknown" "$(claim closed | cut -f 1)"
 record "$SELF" "$FRESH" null
 eq "control: stamped, it is told both have ended" "closed absent " "$(ended closed absent)"
 
+echo "session-registry: a script asking for a session that only an ended process is recorded for is told nothing of the others (#6115)"
+start_over
+record silent "$SILENT" null
+eq "control: with its own process recorded, a silent session with none has ended" "silent " "$(ended silent)"
+eq "control: and its claim is gone" "gone" "$(claim silent | cut -f 1)"
+rm "$PROCS/$here.json"
+process "$dead" "$SELF" "$started"
+eq "the silent session is not among the ended ones" "" "$(ended silent)"
+said="$(claim silent)"
+eq "and its claim is unknown" "unknown" "$(cut -f 1 <<< "$said")"
+case "$said" in *"no running process for session $SELF, which is the one asking"*) passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: the reason does not name the session asking: [$said]" ;; esac
+
 echo "session-registry: the shell's reader and the mod's give one answer on one folder of process records (#6115)"
 CASES="$HERE/../mods/session-registry/tests/process-records.ts"
 cat > "$T/table.py" <<'PY'
@@ -213,7 +225,7 @@ rm -f "$PROCS"/*
 record silent "$SILENT" null
 eq "none for the session asking" "" "$(ended silent)"
 eq "nor is one the registry does not hold" "" "$(ended nowhere)"
-case "$(claim silent)" in "unknown	it has been silent for 20 minutes, and Claude Code's process records /"*"/conf/sessions name no running process for session $SELF, which the session registry saw within the last 5 minutes") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: a claim is not unknown naming the folder and the session: $(claim silent)" ;; esac
+case "$(claim silent)" in "unknown	it has been silent for 20 minutes, and Claude Code's process records /"*"/conf/sessions name no running process for session $SELF, which is the one asking") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: a claim is not unknown naming the folder and the session: $(claim silent)" ;; esac
 case "$(places)" in *"process records"*"name no running process for session $SELF"*"may be missing"*) passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: the places are given although no record names a session known to run: $(places)" ;; esac
 record silent "$SILENT" "$SILENT"
 eq "control: one that closed has still ended" "silent " "$(ended silent)"

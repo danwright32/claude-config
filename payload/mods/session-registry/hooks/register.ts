@@ -842,9 +842,11 @@ export const register: Register = on => {
           if (why === null) return lookAgain(looksLeft - 1, misses)
           if (misses + 1 < OWN_MISSES) return lookAgain(looksLeft - 1, misses + 1)
           if (rec?.extra[OWN_KEY] !== undefined) return
-          await save({ key: OWN_KEY, value: { saidUnrecorded: true } })
           $.ui.log(
             `Claude Code's own records of running sessions do not show this one (${why}). An update of Claude Code may have changed them. Until they show it, a session that has gone quiet cannot be told from one that ended, so its worktrees and issue claims are kept, and sleep mode hands out no new issues. If the next new session says this too, ask it to file an issue on claude-config.`,
+          )
+          await save({ key: OWN_KEY, value: { saidUnrecorded: true } }).catch((err: unknown) =>
+            $.ui.log(`session-registry: that this session was told its process record is missing could not be saved, so it may be told again: ${errText(err)}`, { to: 'debug' }),
           )
         }
         const lookAgain = (looksLeft: number, misses: number): void => {

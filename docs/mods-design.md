@@ -1202,9 +1202,11 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
   file's age: it stops guarded actions, so one kept for as long as processes cannot be read would
   stop them for good, and a running session writes its record again within a minute. The beat only
   stamps.
-- **What it costs.** Nothing while every open record is stamped. Otherwise one listing, one `ps` and
-  one read for each Claude Code process, kept for a minute; a look that could not read everything is
-  not kept. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
+- **What it costs.** One listing, one `ps` and one read for each Claude Code process. An interactive
+  session makes that look a minute after it starts, and up to four more times while its own record is
+  missing. A list and the cleanup at a start make it only where an open record is quiet, and keep it
+  for a minute. A look that could not read everything is not kept, and a kept one that lacks a session
+  known to run is not used, so while that lasts every ask looks again. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
   asked of a copy of the mod that holds no record yet has one eight seconds for taking its own
   record up, the look included, and for its reads, short of the ten Claude Code gives it.
 

@@ -66,6 +66,7 @@ type WorldOpts = {
   readFails?: Record<string, string>
   ps?: Record<number, string> | { deny: string } | { exitCode: number; stdout: string } | { hangs: (limitMs: number) => Promise<void> }
   isUnrecorded?: boolean
+  writeFails?: () => boolean
 }
 const PROCESSES = `${'/Users'}/x/.claude/sessions`
 const OWN_PROCESS = `${PROCESSES}/40.json`
@@ -94,6 +95,7 @@ const world = (on: On, opts: WorldOpts = {}) => {
   }
   on('fs.write', ($, e) => {
     writes.push(e.path)
+    if (opts.writeFails?.()) return { deny: 'the disk is full' } as never
     put(e.path, e.text)
     return { value: undefined }
   })
@@ -1795,7 +1797,7 @@ test('a list cut off while it asks which quiet sessions still run says that is w
   w.unhangList()
 })
 
-test('no look at the running processes is made while every open record was stamped within five minutes (#5990)', withConsumer, async ($, on) => {
+test('neither the cleanup at a start nor a list looks at the running processes while every open record was stamped within five minutes (#5990)', withConsumer, async ($, on) => {
   const files: Record<string, string> = { ...quietProcesses }
   for (let i = 0; i < 40; i++) files[`${DIR}/o${i}.json`] = recOf(`o${i}`, { lastSeen: NOW - 4 * MIN })
   for (let i = 0; i < 40; i++) files[`${DIR}/c${i}.json`] = recOf(`c${i}`, { closedAt: NOW - 2 * HOUR, lastSeen: NOW - 2 * HOUR })
@@ -1945,6 +1947,18 @@ for (const [what, files, why] of [
     expect(w.transcript.length).toBe(1)
   })
 }
+
+test("a session its process records do not show says so even where that it was said cannot be saved, and the failed save is logged as one (#6115)", withConsumer, async ($, on) => {
+  let isFull = false
+  const w = world(on, { isUnrecorded: true, writeFails: () => isFull })
+  await start($)
+  isFull = true
+  await w.clock.advance(2 * MIN + 1)
+  expect(w.transcript.length).toBe(1)
+  expect(w.transcript[0]).toContain(UNRECORDED)
+  expect(w.logs.filter(l => l.includes('could not be saved')).length).toBe(1)
+  expect(w.logs.filter(l => l.includes('could not be asked'))).toEqual([])
+})
 
 test("a mod loaded afresh in a session that has said Claude Code's records do not show it does not say it again (#6115)", withConsumer, async ($, on) => {
   const said = recOf('s1', { lastSeen: NOW - MIN, extra: { 'session-registry': { saidUnrecorded: true } } })

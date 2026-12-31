@@ -417,7 +417,7 @@ def main(argv):
             print("session_registry.py: NOW_MS must be a whole number of milliseconds, got %r" % argv[2], file=sys.stderr)
             return 2
         shorts = [l.strip() for l in io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
-        for s, st, why in claims(Registry(default_path(), now), argv[3], shorts):
+        for s, st, why in claims(Registry(default_path(), now, argv[3]), argv[3], shorts):
             print("%s\t%s\t%s" % (s, st, why))
         return 0
     if len(argv) == 4 and argv[1] == "ended":
@@ -427,7 +427,7 @@ def main(argv):
             print("session_registry.py: NOW_MS must be a whole number of milliseconds, got %r" % argv[2], file=sys.stderr)
             return 2
         sids = [l.strip() for l in io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
-        out, why = ended(Registry(default_path(), now), argv[3], sids)
+        out, why = ended(Registry(default_path(), now, argv[3]), argv[3], sids)
         if why:
             print("session_registry.py: %s" % why, file=sys.stderr)
         for s in out:
