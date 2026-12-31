@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { expandCommands } from '../hooks/nightbans.ts'
-import { asksReader, connectorChange, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
 import { readCommands } from './read.ts'
 import { DATABASE_CHANGE_CASES } from './database-change-cases.ts'
 
@@ -146,7 +146,7 @@ describe('the reader answer, read so that anything but a clear pass refuses (#59
 })
 
 describe('what a refused database change is told (#5964)', () => {
-  const KEPT = ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.'
+  const KEPT = ' This session keeps it and asks Dan about it when sleep mode ends, whatever it would recommend, so there is no need to note it or keep it anywhere else.'
   test('one that deletes data waits for Dan', () => {
     expect(databaseDeny({ what: 'run supabase db push', why: '003_drop.sql deletes data: it drops a column.', deletes: true, retry: false }, true)).toBe(
       `Refused: sleep mode is on, and this did not run supabase db push: 003_drop.sql deletes data: it drops a column. A database change that deletes data waits for Dan.${KEPT} Leave it for the morning and carry on with other work; do not make the change another way.`,
@@ -172,5 +172,35 @@ describe('what a refused database change is told (#5964)', () => {
     expect(databaseCard({ what: 'run supabase db push', why: 'x', deletes: true, retry: false })).toEqual({ guard: 'Sleep mode', reason: 'Dan is asleep, so this would not run supabase db push: it deletes data.', safeWay: 'Claude leaves it for the morning and carries on.' })
     expect(databaseCard({ what: 'run supabase db push', why: 'x', deletes: false, retry: false })).toEqual({ guard: 'Sleep mode', reason: 'Dan is asleep, so this would not run supabase db push: whether it deletes data cannot be told.', safeWay: 'Claude leaves it for the morning and carries on.' })
     expect(databaseCard({ what: 'run supabase db push', why: 'x', deletes: false, retry: true })).toEqual({ guard: 'Sleep mode', reason: 'Dan is asleep, so this would not run supabase db push as it was sent.', safeWay: 'Claude sends it again the way the refusal says.' })
+  })
+})
+
+describe('the mark a held call keeps of what the reader of deletes said of it (#6116)', () => {
+  test('a reader that says it deletes marks it as deleting, with the reader reason', () => {
+    expect(heldMark({ what: 'run supabase db push', why: 'a.sql deletes data: it drops a table', deletes: true, retry: false })).toEqual({ deletes: true, why: 'a.sql deletes data: it drops a table' })
+  })
+  test('a call the reader was not asked about, or cleared, carries no mark', () => {
+    expect(heldMark(undefined)).toBeUndefined()
+    expect(heldMark(readAnswer({ exitCode: 0, stdout: '{"verdict": "pass"}\n', stderr: '' }))).toBeUndefined()
+  })
+  test('anything else is marked as one that could not be told, with the reason: a missing dry run, a reader that failed, an answer that could not be read, a tool it cannot read', () => {
+    expect(heldMark({ what: 'run supabase db push', why: 'no dry run of /repo was found in this session', deletes: false, retry: true })).toEqual({ deletes: false, why: 'no dry run of /repo was found in this session' })
+    expect(heldMark(readerFailed('it timed out'))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (it timed out), so whether it deletes data cannot be told' })
+    expect(heldMark(readAnswer({ exitCode: 0, stdout: 'Traceback', stderr: '' }))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (its answer could not be read), so whether it deletes data cannot be told' })
+    expect(heldMark(unreadChange('mcp__claude_ai_Supabase__merge_branch'))?.deletes).toBe(false)
+  })
+})
+
+describe('whether a call that could not be read could name a database client (#6116)', () => {
+  test('a client spelled plainly, in any case, in quotes, split by quotes or a backslash, or across a continued line is one', () => {
+    for (const raw of ['supabase db push', 'cd /repo && PSQL -f a.sql', 'su""pabase db push', "p's'ql -c 'drop table t'", 'ps\\ql -f a.sql', 'supa\\\nbase db reset', "su$''pabase db push", 'npx "supabase" migration up'])
+      expect([raw, namesClient('Bash', raw)]).toEqual([raw, true])
+  })
+  test('a call with no such word is none, and a connector tool is one only where it changes a database', () => {
+    for (const raw of ['echo hi', 'git status', 'cd /quiet && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --squash', '']) expect([raw, namesClient('Bash', raw)]).toEqual([raw, false])
+    expect(namesClient('mcp__claude_ai_Supabase__apply_migration', '')).toBe(true)
+    expect(namesClient('mcp__claude_ai_Supabase__execute_sql', '')).toBe(true)
+    expect(namesClient('mcp__claude_ai_Supabase__list_tables', '')).toBe(false)
+    expect(namesClient('mcp__claude_ai_Slack__slack_search_public', 'supabase')).toBe(false)
   })
 })
