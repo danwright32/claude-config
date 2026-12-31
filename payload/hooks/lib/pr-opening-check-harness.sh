@@ -61,7 +61,7 @@ t0=$SECONDS
 [ -z "${RUNNER_PID_LOG:-}" ] || ps -o pgid= -p "$$" | tr -d ' ' >> "$RUNNER_PID_LOG"
 total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
 echo "run-all-tests: part $HOOK_TESTS_PART of ${HOOK_TESTS_PARTS:-1}: $total suite(s), as dealt in $HOOK_TESTS_DEALT"
-ran=0; failed=0; unmeasured=0; table=""; guessed=""; failed_names=""
+ran=0; failed=0; unmeasured=0; notrun=0; notrun_names=""; table=""; guessed=""; failed_names=""
 not_measured="UNMEASURED"
 while IFS=$'\t' read -r part s; do
   [ "$part" = "$HOOK_TESTS_PART" ] || continue
@@ -72,8 +72,11 @@ while IFS=$'\t' read -r part s; do
   sum="$(printf '%s\n' "$out" | sed -n 's/^SUITE-RESULT passed=\([0-9]*\) failed=\([0-9]*\)$/\1 passed, \2 failed/p')"
   stop="$(printf '%s\n' "$out" | sed -n 's/^SUITE-DEADLINE-UNMEASURED //p')"
   echo "run-all-tests progress: $ran of $total suite(s) finished, 0m 1s in, $name exited $rc"
+  blind="$(printf '%s\n' "$out" | sed -n 's/^SUITE-UNMEASURED //p')"
   if [ -n "$stop" ]; then
     unmeasured=$((unmeasured + 1)); table+="$(printf '  %s %-34s %s (1s)' "$not_measured" "$name" "$stop")"$'\n'
+  elif [ -n "$blind" ]; then
+    notrun=$((notrun + 1)); notrun_names="$notrun_names $name"; table+="$(printf '  NOT RUN %-37s %s' "$name" "could not measure: $blind")"$'\n'
   elif [ "$rc" -eq 0 ]; then
     table+="$(printf '  ok    %-38s %-26s (1s)' "$name" "$sum")"$'\n'
   else
@@ -93,6 +96,7 @@ printf '%s' "$table"
 said_ran="$(cat "$root/runner-says-ran" 2>/dev/null || echo "$ran")"
 [ "$failed" -eq 0 ] || { echo "$failed of $said_ran SUITES FAILED:$failed_names"; exit "$(cat "$root/runner-exits" 2>/dev/null || echo 1)"; }
 [ "$unmeasured" -eq 0 ] || { echo "$unmeasured of $ran suite(s) UNMEASURED, so this run did not measure everything it judges"; exit 1; }
+[ "$notrun" -eq 0 ] || { echo "$notrun SUITE(S) COULD NOT RUN HERE:$notrun_names"; echo "ALL $((ran - notrun)) SUITES THAT COULD RUN PASSED, and $notrun could not run here"; exit 0; }
 echo "ALL $ran SUITES PASSED"
 EOS
 }
@@ -125,6 +129,25 @@ else
 fi
 printf 'SUITE-RESULT passed=1 failed=%s\n' "$n"
 [ "$n" -eq 0 ]
+EOS
+}
+split_suite_text(){ cat <<'EOS'
+#!/usr/bin/env bash
+here="${BASH_SOURCE[0]%/*}/.."
+says="${BASH_SOURCE[0]}.part${SUITE_PART:-1}.says"
+if [ -f "$says" ]; then cat "$says"; exit 0; fi
+n=0
+case "${SUITE_PART:-1}" in
+  2) grep -qxF "answer a" "$here/payload/hooks/lib/widget.sh" || { n=1; echo "FAIL: part 2: the row answer a"; } ;;
+esac
+printf 'SUITE-RESULT passed=1 failed=%s\n' "$n"
+[ "$n" -eq 0 ]
+EOS
+}
+split_part_text(){ cat <<'EOS'
+#!/usr/bin/env bash
+me="${BASH_SOURCE[0]##*/}"; me="${me#test-split-part}"
+SUITE_PART="${me%.sh}" exec bash "${BASH_SOURCE[0]%/*}/test-split.sh"
 EOS
 }
 
@@ -176,6 +199,15 @@ main_moves(){
   git -C "$ORIGIN" fetch -q "$other" main:main 2>/dev/null
   rm -rf "$other"
 }
+mk_split(){
+  mk "$1"
+  main_moves payload/hooks/lib/widget.sh "answer a"
+  main_moves tests/test-split.sh "$(split_suite_text)"
+  main_moves tests/test-split-part2.sh "$(split_part_text)"
+  main_moves tests/test-split-part3.sh "$(split_part_text)"
+  G fetch -q origin; G checkout -q -B feat/x origin/main
+}
+widget_answers(){ printf '%s\n' "$@" > "$REPO/payload/hooks/lib/widget.sh"; }
 in_repo(){
   local key
   key="$(bash -c '. "$1"; ar_repo_key "$2"' _ "$OC_LIB/ai-review-common.sh" "$REPO")" || return 0

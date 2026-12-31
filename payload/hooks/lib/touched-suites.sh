@@ -12,6 +12,48 @@ touched_suites_keys(){
       print ch "\t" key "\t" mark }' "$1" "$2"
 }
 
+touched_suites_parts(){
+  awk '
+    FILENAME == ARGV[1] {
+      there[$0] = 1
+      if (match($0, /-part[0-9]+\.sh$/)) cut[substr($0, 1, RSTART - 1) ".sh"] = 1
+      next
+    }
+    $0 == "" { next }
+    {
+      if (match($0, /-part[0-9]+\.sh$/)) {
+        b = substr($0, 1, RSTART - 1) ".sh"
+        if (b in there) { print $0 "\t" b "\t" substr($0, RSTART + 5, RLENGTH - 8); next }
+      }
+      if ($0 in cut) print $0 "\t" $0 "\t1"
+    }' "$1" "$2"
+}
+
+touched_suites_beside(){
+  local parts
+  parts="$(touched_suites_parts "$1" "$2")" || return 1
+  printf '%s\n' "$parts" | awk -F'\t' 'FILENAME == ARGV[1] { have[$0] = 1; next } $2 != "" && !($2 in have) && !said[$2]++ { print $2 }' "$2" -
+}
+
+touched_suites_whole(){
+  awk -F'\t' '
+    FILENAME == ARGV[1] { suite[$1] = $2; suite[$2] = $2; next }
+    FILENAME == ARGV[2] {
+      if ($1 == "" || ($1 in why)) next
+      why[$1] = $2
+      if (!($1 in suite) || $2 ~ /^runs with /) next
+      s = suite[$1]
+      if ($1 == s || !(s in lead) || (lead[s] != s && ($1 "") < (lead[s] ""))) lead[s] = $1
+      next
+    }
+    $0 == "" { next }
+    ($0 in why) { print $0 "\t" why[$0]; next }
+    ($0 in suite) && (suite[$0] in lead) {
+      l = lead[suite[$0]]
+      print $0 "\truns with " l ", a part of the same suite, which " (why[l] ~ /^(names|reaches) / ? "" : "is ") why[l]
+    }' "$1" "$2" "$3"
+}
+
 touched_suites_facts(){
   tr '\n' '\0' | LC_ALL=C xargs -0 awk -v root="${2%/}/" '
     function word(s,   n, i, c, st, top, opened) {
@@ -119,13 +161,24 @@ touched_suites_pick(){
     touched_suites_keys "$d/tree.base" "$d/deleted" deleted >> "$d/keys" || return 3
   fi
   awk -F'\t' '$2 == "" { print $1 "\t" $3 }' "$d/keys" > "$d/cannot" || return 4
-  awk -v why="changed by $by" 'FILENAME == ARGV[1] { own[$0] = 1; next } ($0 in own) { print $0 "\t" why }' "$d/changed" "$d/paths" > "$d/chosen" || return 4
+  cat "$d/paths" "$d/changed" > "$d/pick.concerned" || return 4
+  cat "$d/tree" > "$d/pick.tree-was" || return 4
+  if [ -s "$d/deleted" ]; then
+    cat "$d/deleted" >> "$d/pick.concerned" || return 4
+    cat "$d/deleted" >> "$d/pick.tree-was" || return 4
+  fi
+  touched_suites_parts "$d/pick.tree-was" "$d/pick.concerned" > "$d/pick.parts" || return 4
+  { cat "$d/paths" && touched_suites_beside "$d/tree" "$d/paths"; } > "$d/pick.judged" || return 4
+  awk -v why="changed by $by" '$0 != "" { print $0 "\t" why }' "$d/changed" > "$d/pick.hits" || return 4
+  if [ -s "$d/deleted" ]; then
+    awk -F'\t' -v why="deleted by $by" 'FILENAME == ARGV[1] { part[$1] = 1; next } ($0 in part) { print $0 "\t" why }' "$d/pick.parts" "$d/deleted" >> "$d/pick.hits" || return 4
+  fi
   : > "$d/scan"; : > "$d/absent"; : > "$d/unread"; : > "$d/everywhere"; : > "$d/everywhere.sources"; : > "$d/pairs"
-  awk 'NF && (FILENAME == ARGV[1] || /\.sh$/) && !seen[$0]++' "$d/paths" "$d/tree" > "$d/read" || return 4
+  awk 'NF && (FILENAME == ARGV[1] || /\.sh$/) && !seen[$0]++' "$d/pick.judged" "$d/tree" > "$d/read" || return 4
   while IFS= read -r s; do
     if [ -r "$root$s" ]; then printf '%s\n' "$root$s" >> "$d/scan"; else printf '%s\n' "$s" >> "$d/absent"; fi
   done < "$d/read"
-  awk 'FILENAME == ARGV[1] { gone[$0] = 1; next } NF && ($0 in gone) { exit 1 }' "$d/absent" "$d/paths" || return 4
+  awk 'FILENAME == ARGV[1] { gone[$0] = 1; next } NF && ($0 in gone) { exit 1 }' "$d/absent" "$d/pick.judged" || return 4
   if [ -s "$d/keys" ] && [ -s "$d/scan" ]; then
     touched_suites_facts "$d/keys" "$root" < "$d/scan" > "$d/facts" || return 4
   else
@@ -160,7 +213,7 @@ touched_suites_pick(){
     function why(i) { return file[i] (gone[i] ? ", which " by " deletes" : "") }
     function because(s, i, how) {
       if ((s, i) in paired) return
-      paired[s, i] = 1; print s "\t" file[i] > (d "/pairs")
+      paired[s, i] = 1; if (s in offered) print s "\t" file[i] > (d "/pairs")
       if (!(s in done)) { done[s] = 1; print s "\t" how }
     }
     function judge(s,   todo, seen, first, head, tail, p, q, i, n) {
@@ -174,7 +227,7 @@ touched_suites_pick(){
           seen[q] = 1; first[q] = (p == s) ? q : first[p]; todo[++tail] = q
           if (q in at) because(s, at[q], "reaches " why(at[q]) (q == first[q] ? "" : " through " first[q]))
           for (i = 1; i <= nk; i++) if ((((q in suite) ? "names" : "drives"), q, i) in fact && !everywhere[file[i]]) because(s, i, "reaches " why(i) " through " first[q])
-          if (q in absent) print s "\t" q > (d "/unread")
+          if ((q in absent) && (s in offered)) print s "\t" q > (d "/unread")
         }
       }
     }
@@ -184,7 +237,7 @@ touched_suites_pick(){
     FILENAME == d "/keys" && $3 == "deleted" { hold(lost, $1) }
     FILENAME == d "/keys" { if ($2 != "") { nk++; file[nk] = $1; gone[nk] = ($3 == "deleted"); at[$1] = nk }; next }
     FILENAME == d "/absent" { absent[$0] = 1; delete suite[$0]; next }
-    FILENAME == d "/chosen" { done[$1] = 1; next }
+    FILENAME == d "/pick.hits" { done[$1] = 1; next }
     FILENAME == d "/facts" {
       if ($1 != "sources" && $1 != "becomes") { fact[$1, $2, $3] = 1; next }
       n = split(resolve(ends, $3), r, "\t")
@@ -195,15 +248,17 @@ touched_suites_pick(){
         if ($1 == "sources" && ($2 in suite)) loads[r[i]]++
       }
       next }
-    FILENAME == d "/paths" && !counted {
+    FILENAME == d "/paths" { offered[$0] = 1; next }
+    !counted {
       counted = 1; for (s in suite) total++
       for (q in loads) if (total > 1 && loads[q] * 10 >= total * 9) { everywhere[q] = 1; print q > (d "/everywhere") }
       for (q in everywhere) under(q)
       for (q in listed) print q > (d "/everywhere.sources")
     }
     $0 != "" { judge($0) }
-  ' "$d/tree" "$d/keys" "$d/absent" "$d/chosen" "$d/facts" "$d/paths" > "$d/picked" || return 4
-  cat "$d/picked" >> "$d/chosen" || return 4
+  ' "$d/tree" "$d/keys" "$d/absent" "$d/pick.hits" "$d/facts" "$d/paths" "$d/pick.judged" > "$d/picked" || return 4
+  cat "$d/picked" >> "$d/pick.hits" || return 4
+  touched_suites_whole "$d/pick.parts" "$d/pick.hits" "$d/paths" > "$d/chosen" || return 4
   LC_ALL=C sort -o "$d/chosen" "$d/chosen" || return 4
 }
 

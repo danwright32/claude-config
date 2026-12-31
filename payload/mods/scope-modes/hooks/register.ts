@@ -30,6 +30,7 @@ import {
   closedSentence,
   isListed,
   judgeNight,
+  judgeNightChange,
   listedRepos,
   HOLD_MERGES,
   markerText,
@@ -57,6 +58,8 @@ import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, prima
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, namesPush, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
+import { nightSaid } from './nightsaid.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
@@ -1381,12 +1384,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   return { left, notes, said }
 }
 
-// What a command tool's call would merge, deploy or push to a default branch tonight that the night's lists
-// refuse, with the branch and package scripts read only when the call needs them. `raw` is the
-// call's text, which says whether it names GIT_DIR or GIT_WORK_TREE apart from any command (#3398).
-// `pinned` is every merge the lists let through where a merge deploys (#4920), read from the same
-// folders, for the stop after a failed overnight deploy to judge once nothing else refuses the call.
-const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string): Promise<{ over: ReturnType<typeof judgeNight>; pinned: PinnedMerge[] }> => {
+const mergeDeployRefusal =async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string, agentId: unknown): Promise<{ over: ReturnType<typeof judgeNight>; pinned: PinnedMerge[] }> => {
   // A call with nothing to refuse even judged at its strictest (no folder, branch or scripts known)
   // is most calls, and needs nothing read.
   // A push or a gh call is never let through on that pass: which branch is the default is only
@@ -1396,8 +1394,7 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
   if (!needsOf(commands).branch && !commands.some(c => c.mergeHelper) && !judgeNight(night, commands, commands.map(() => null), undefined, raw)) return { over: undefined, pinned: [] }
   const needs = needsOf(commands)
   const home = (await $.env.get('HOME')) ?? ''
-  const dirs = dirsOf(commands, await $.session.cwd(), home, raw)
-  // What each folder a command runs in says: its origin, branches and package scripts, read once.
+  const dirs = dirsOf(commands, (await senderFolder($, agentId)).cwd || NO_FOLDER, home, raw)
   const read = new Map<string, Place>()
   const placeAt = async (dir: string): Promise<Place> => {
     const known = read.get(dir)
@@ -1479,15 +1476,12 @@ const deployStop = async ($: EngineInterface, record: SleepRecord, pinned: Pinne
   return undefined
 }
 
-// A repository closed for the night, as the report's question for Dan (#835 renders questions):
-// which list it belongs on, and why tonight it neither merges nor deploys. Without a repository
-// (the lists file could not be read) the question is about the file itself.
 const closedNote = (repo: string | undefined, why: string, at: number, by: string) => ({
   kind: 'question',
   at,
   by,
   ...(repo ? { repo } : {}),
-  questions: [repo ? `${repoQuestion(repo)} Tonight it neither merges nor deploys: ${why}.` : `Merging and deploying were off for every repository tonight: ${why}. Fix ${REPO_LIST_FILE}.`],
+  questions: [repo ? `${repoQuestion(repo)} Tonight it neither merges nor deploys, and applies no database change: ${why}.` : `Merging, deploying and database changes were off for every repository tonight: ${why}. Fix ${REPO_LIST_FILE}.`],
 })
 
 // A repository first met after sleep began (on neither list, never asked at bedtime) is noted once a
@@ -1670,6 +1664,35 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
     { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}), read: text => readCommands($, text), adminMerge },
     lookOf($),
   )
+}
+const senderFolder = async ($: EngineInterface, agentId: unknown): Promise<{ agent: string | undefined; cwd: string }> => {
+  const agent = typeof agentId === 'string' && agentId ? agentId : undefined
+  const at = agent === undefined ? await $.session.cwd() : ((await $.agent.list()) as readonly { id: string; cwd?: unknown }[]).find(x => x.id === agent)?.cwd
+  return { agent, cwd: typeof at === 'string' ? at : '' }
+}
+const connectorListRefusal = async ($: EngineInterface, night: unknown, tool: string, input: Record<string, unknown>, agentId: unknown): Promise<ReturnType<typeof judgeNightChange>> => {
+  const change = connectorChange(tool, input)
+  if (change === undefined) return undefined
+  const { cwd } = await senderFolder($, agentId)
+  return judgeNightChange(night, change, cwd ? ((await folderRepo($, cwd)) ?? undefined) : undefined)
+}
+const nightDatabaseRefusal = async ($: EngineInterface, tool: string, input: Record<string, unknown>, agentId: unknown, expanded?: Cmd[]): Promise<DatabaseRefusal | undefined> => {
+  try {
+    const unread = unreadChange(tool)
+    if (unread) return unread
+    const raw = commandOf(tool, input)
+    const commands = raw ? (expanded ?? (await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw)))) : []
+    if (!asksReader(tool, raw, commands)) return undefined
+    const odd = otherCase(commands)
+    if (odd) return odd
+    const self = await $.session.id()
+    const transcript = (await ownTranscript($, self)).path ?? (await $.sessions.list()).open.find(o => o.sessionId === self)?.transcriptPath ?? null
+    const { agent, cwd } = await senderFolder($, agentId)
+    const home = (await $.env.get('HOME')) ?? ''
+    return readAnswer(await run($, readerArgv(home), READER_MS, undefined, readerPayload({ tool, raw, args: toolArgs(input), cwd, session: self, transcript, agent, commands })))
+  } catch (err) {
+    return readerFailed(msg(err))
+  }
 }
 const overnightDeny = (what: string, kept = false) =>
   `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept ? ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.' : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
@@ -2189,9 +2212,7 @@ const endedNight = (record: SleepRecord | null, self: string): Night => ({
   offers: true,
   ...(typeof record?.generation === 'string' ? {} : { unread: 'the sleep record names no generation' }),
 })
-// `why`: a merge or deploy the night's lists held (#1285); `banned`: an action Dan bans while he
-// sleeps, refused at the call (#1665); neither: a delivery held until wake (#1284).
-type HeldItem = HeldDelivery & { why?: string; banned?: true }
+type HeldItem =HeldDelivery & { why?: string; banned?: true }
 
 // What the morning picker (#4561) needs of this mod, bound to the session.
 const morningIo = ($: EngineInterface): MorningIo => ({
@@ -5942,7 +5963,7 @@ const lessonApproval = async ($: EngineInterface, tool: string, input: Record<st
 
 // What the modes on make of one tool call: the refusal to answer it with, or undefined to let it run,
 // or the cleanup answers (#1051) it runs on, which are used up once it has run (useCleanups).
-type Judged = { tool: string; input: Record<string, unknown>; toolUseId: string; scope: ScopeModesScope | null; away: boolean; asleep: boolean }
+type Judged = { tool: string; input: Record<string, unknown>; toolUseId: string; scope: ScopeModesScope | null; away: boolean; asleep: boolean; expanded?: Cmd[] }
 type Verdict = { deny: string } | { cleanups: ScopeModesCleanup[] } | undefined
 const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   const { tool, input, toolUseId, scope, away, asleep } = j
@@ -6047,6 +6068,12 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
       await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Dan is asleep, so this would not ${what}.`, safeWay: 'Claude leaves it for the morning and carries on.' })
       return { deny: overnightDeny(what, kept) }
     }
+    const database = await nightDatabaseRefusal($, tool, input, input.agentId, j.expanded)
+    if (database) {
+      const kept = !database.retry && (await keepBanned($, tool, input, raw, database.what))
+      await $.modkit.blocked({ toolUseId, ...databaseCard(database) })
+      return { deny: databaseDeny(database, kept) }
+    }
   }
   return cleanupsLet.length ? { cleanups: cleanupsLet } : undefined
 }
@@ -6090,10 +6117,10 @@ const SCOPE_NOTE: Record<ScopeModesScope, string> = {
 const AWAY_NOTE = `Dan is away from the Mac: ${MODE_DEF.away.will} (${PAGE_TOOL}). Do not ${MODE_DEF.away.willNot}. ${MODE_DEF.away.stillFine}`
 // What Claude is told on each prompt while the Mac sleeps: only what phase 1 does (L703).
 const sleepPromptNote = (r: SleepRecord, self: string, now: number) =>
-  `Sleep mode is on until ${endSaid(r.until, now)}. ${r.workers?.includes(self) ? `This session is enrolled to work overnight. ${WORKER_NOTE}` : 'This session is not one of the overnight workers.'} ${ASLEEP_DELIVERY}`
+  `Sleep mode is on until ${endSaid(r.until, now)}. ${r.workers?.includes(self) ? `This session is enrolled to work overnight. ${WORKER_NOTE}` : 'This session is not one of the overnight workers.'} ${nightSaid()} ${ASLEEP_DELIVERY}`
 // What phase 3 (#834) does for a worker, and only that (L703).
 const WORKER_NOTE =
-  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. The one exception is a refusal that says auto mode's safety check gave no verdict, or that a guard ran out of time: follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md."
+  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. Two exceptions: for a refusal that says auto mode's safety check gave no verdict, or that a guard ran out of time, follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md. A refusal that itself says how to send the call again is followed once, as it says, and after a second refusal the change is left for the morning."
 const HOME_NOTE = `Dan is back at the Mac: ${MODE_DEF.home.will} (${PAGE_TOOL}).`
 
 // Whether a prompt is Dan's own words, asked of mod-kit's one reader (#1135). One that cannot answer
@@ -6913,15 +6940,32 @@ export const register: Register = on => {
     const scope = await scopeOf($)
     // Asleep (#840), read live at each call, holds what away holds on the Mac, and every result until wake (#1284).
     const sleeping = await sleepNow($)
-    // Asleep, a merge, a deploy or a push to a default branch is judged against the night's lists
-    // (#843), first, before any other mode's route or early return, so nothing reaches a merge
-    // unjudged. A check that throws refuses, as below (L42).
     // The merges this call makes where a merge deploys, for the stop after a failed deploy below.
     let pinned: PinnedMerge[] = []
+    let expanded: Cmd[] | undefined
+    if (sleeping.state === 'asleep' && !raw) {
+      let closed: Awaited<ReturnType<typeof connectorListRefusal>>
+      try {
+        closed = await connectorListRefusal($, sleeping.record.repos, tool, input, input.agentId)
+      } catch (err) {
+        closed = { deny: `Blocked overnight: whether tonight's lists let this database change through could not be checked (${msg(err)}), so it did not run. Leave it for the morning and note it.`, what: 'run a call the check could not judge', why: msg(err) }
+      }
+      if (closed) {
+        await noteFirstMet($, sleeping.record, closed)
+        try {
+          await keepForWake($, { label: closed.what, call: `${tool} ${JSON.stringify(toolArgs(input))}`, why: closed.why })
+        } catch (err) {
+          $.ui.log(`scope-modes: a database change held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+        }
+        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${closed.what}: ${closed.why}.`, safeWay: 'Claude leaves it for the morning report.' })
+        return { deny: closed.deny }
+      }
+    }
     if (sleeping.state === 'asleep' && raw) {
       let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
-        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw)), raw))
+        expanded = await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw))
+        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, expanded, raw, input.agentId))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is
@@ -7011,7 +7055,7 @@ export const register: Register = on => {
     // the one exception (#1495, below).
     let verdict: Verdict
     try {
-      verdict = await judge($, { tool, input, toolUseId, scope, away, asleep })
+      verdict = await judge($, { tool, input, toolUseId, scope, away, asleep, ...(expanded ? { expanded } : {}) })
     } catch (err) {
       const news = skewNews(err, MOD)
       if (news) $.ui.toast(news)
@@ -7128,6 +7172,8 @@ export const register: Register = on => {
       return leave(`a permission prompt for ${tool} could not be judged overnight (${msg(err)}), so it was left for Dan`)
     }
     if (what) return { decision: { behavior: 'deny', message: overnightDeny(what) } }
+    const database = await nightDatabaseRefusal($, tool, input, e.agent_id)
+    if (database) return { decision: { behavior: 'deny', message: databaseDeny(database, false) } }
     const beneath = await next(e)
     if (beneath.decision) return beneath
     return { ...beneath, decision: { behavior: 'allow' } }

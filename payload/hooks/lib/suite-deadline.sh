@@ -53,22 +53,6 @@
 # killed by the suite's own cleanup, and counted by every check that inspects what a suite started.
 # Its output goes to /dev/null, because a watchdog holding the suite's stdout would keep any caller
 # capturing it waiting until the watchdog left (L235).
-#
-# Environment, each read once and then removed, because it describes THIS run and a suite started
-# by this one would otherwise read an injected start as its own (L169):
-#   SUITE_WALL_TIMEOUT   seconds before the suite is stopped. 0 turns the watchdog off entirely,
-#                        leaving only the waiter that removes the throwaway folder, if one was made.
-#                        Defaults to the number the suite passes, or SUITE_WALL_DEFAULT when it
-#                        passes none; DESIGN.md records and derives both.
-#   SUITE_WALL_SCALE     a whole number above zero that multiplies the limit above, whichever it is,
-#                        for one run (the nightly run at a shifted clock, whose preload slows every
-#                        suite). Unset is 1. A suite with deadlines of its own reads it through
-#                        suite_deadline_scale before arming, and multiplies those too.
-#   SUITE_WALL_POLL      how often the watchdog looks (default 2, the same granularity as the sync
-#                        suite's SUITE_POLL_INTERVAL).
-#   SUITE_WALL_STARTED   the epoch second the clock is counted from. A seam, so a test can put a
-#                        suite past its deadline without waiting it out (L524).
-#   SUITE_WALL_PIDFILE   where the watchdog writes its own pid. A seam, so a test can prove it left.
 
 # Its own folder by parameter expansion, never dirname, which under a PATH without it gave the
 # caller's folder (claude-config#1104, test-lib-self-locate.sh). The watchdog below, this file run
@@ -161,12 +145,19 @@ suite_deadline_scale(){
   echo "$scale"
 }
 
-suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is not SUITE_WALL_DEFAULT
+suite_deadline_record_goes_to(){
+  [ -z "${_suite_deadline_record:-}" ] || export SUITE_WALL_RECORD="$_suite_deadline_record" SUITE_WALL_RECORD_OF="$1"
+}
+
+suite_deadline_arm(){   # [$1]= the suite's own limit in seconds, when it is not SUITE_WALL_DEFAULT
   local limit="${SUITE_WALL_TIMEOUT-${1:-$SUITE_WALL_DEFAULT}}" poll="${SUITE_WALL_POLL:-2}" started="${SUITE_WALL_STARTED:-}"
   local isolated="" scale
-  local pidfile="${SUITE_WALL_PIDFILE:-}"
+  local pidfile="${SUITE_WALL_PIDFILE:-}" record="${SUITE_WALL_RECORD:-}"
+  [ "${SUITE_WALL_RECORD_OF:-}" = "$0" ] || cmp -s "$0" "${SUITE_WALL_RECORD_OF:-/}" 2>/dev/null || record=""
+  _suite_deadline_record="$record"
   scale="$(suite_deadline_scale)" || return 2
-  unset SUITE_WALL_TIMEOUT SUITE_WALL_POLL SUITE_WALL_STARTED SUITE_WALL_PIDFILE SUITE_WALL_SCALE
+  unset SUITE_WALL_TIMEOUT SUITE_WALL_POLL SUITE_WALL_STARTED SUITE_WALL_PIDFILE SUITE_WALL_SCALE SUITE_WALL_RECORD \
+    SUITE_WALL_RECORD_OF
   _suite_deadline_label="$(basename "$0")"
   # Refused rather than guessed at. This decides whether a suite is killed, and an unreadable value
   # must not quietly mean either "never" or "at once" (L50).
@@ -228,6 +219,7 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   # passing suite with 123 (claude-config#4763). Job control in a non interactive shell changes no
   # terminal: a background start is given none.
   if [ "$limit" -eq 0 ]; then
+    [ -z "$record" ] || printf 'clock=%s started=%s limit=0\n' "$started" "$started" > "$record" 2>/dev/null
     [ -n "$isolated" ] && ( set -m; bash "$_suite_deadline_dir/suite-deadline.sh" --reap "$$" "$isolated" "$poll" \
       </dev/null >/dev/null 2>&1 & )
     return 0
@@ -236,7 +228,7 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   trap '_suite_deadline_expired' USR1
   # Safe as it is (#1989): started by a subshell that ends at once, so the watchdog is never the
   # suite's child and its exit cannot interrupt anything the suite writes (L1035).
-  ( set -m; bash "$_suite_deadline_dir/suite-deadline.sh" --watch "$$" "$limit" "$started" "$poll" "$pidfile" "$isolated" \
+  ( set -m; bash "$_suite_deadline_dir/suite-deadline.sh" --watch "$$" "$limit" "$started" "$poll" "$pidfile" "$isolated" "$record" \
       </dev/null >/dev/null 2>&1 & )
   return 0
 }
@@ -258,7 +250,7 @@ fi
 
 # The watchdog itself, when this file is RUN rather than sourced.
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
-  target="$2"; limit="$3"; started="$4"; poll="$5"; pidfile="${6:-}"; isolated="${7:-}"
+  target="$2"; limit="$3"; started="$4"; poll="$5"; pidfile="${6:-}"; isolated="${7:-}"; record="${8:-}"
   # However the watch ends, its throwaway folder goes too once the suite has (#3253), and not while
   # the suite still runs, as it would if the watchdog itself were signalled.
   trap '_suite_deadline_not_gone "$target" || _suite_deadline_remove_isolated "$isolated"' EXIT
@@ -283,9 +275,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
         for (p in want) if (p != root) printf "%s\t%s\n", p, cmd[p]
       }'
   }
-  known=""; known_at=""
+  known="" known_at="" over=""
   while _suite_deadline_not_gone "$target"; do
-    if [ $(( $(date +%s) - started )) -ge "$limit" ]; then
+    now="$(date +%s)"
+    [ $(( now - started )) -lt "$limit" ] || over=" fired"
+    [ -z "$record" ] || printf 'clock=%s started=%s limit=%s%s\n' "$now" "$started" "$limit" "$over" > "$record" 2>/dev/null
+    if [ -n "$over" ]; then
       # Stopped while its tree is walked, so it cannot start a replacement for what is killed
       # underneath it, which is the race lib/kill-tree.sh records (#174).
       kill -STOP "$target" 2>/dev/null
@@ -304,15 +299,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
       # quickly, so a handler slowed by load past a second was killed before it said anything (2 of
       # 800 runs under load ended 143 with no line, measured 2026-10-21). A suite that finishes
       # waits none of it.
-      grace_until=$(( $(date +%s) + grace ))
-      while _suite_deadline_not_gone "$target" && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
-      kill -TERM "$target" 2>/dev/null
-      grace_until=$(( $(date +%s) + grace ))
-      while _suite_deadline_not_gone "$target" && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
-      kill -KILL "$target" 2>/dev/null
-      # Until it has gone, so the EXIT trap above finds it gone and takes its folder (#3253).
-      grace_until=$(( $(date +%s) + grace ))
-      while _suite_deadline_not_gone "$target" && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
+      for sig in TERM KILL ''; do
+        grace_until=$(( $(date +%s) + grace ))
+        while _suite_deadline_not_gone "$target" && [ "$(date +%s)" -lt "$grace_until" ]; do sleep "$poll"; done
+        [ -z "$sig" ] || kill -"$sig" "$target" 2>/dev/null
+      done
       exit 0
     fi
     # Kept only when the suite was not gone AFTER the table was read (could not tell counts as not

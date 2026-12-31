@@ -109,6 +109,7 @@ mk_armed "$TMPROOT/overrun.sh" "out=\"\$(bash '$HOLDER' '$TMPROOT/overrun.child'
 # On a quiet machine, so what this judges is the deadline and never how busy the Mac running it is.
 LOAD_AVERAGE_CMD="$QUIET_LOAD" LOAD_AVERAGE_CORES=12 \
 SUITE_WALL_STARTED=$(( now - 1000 )) SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/overrun.wd" \
+SUITE_WALL_RECORD="$TMPROOT/overrun.watch" SUITE_WALL_RECORD_OF="$TMPROOT/overrun.sh" \
   bash "$TMPROOT/overrun.sh" > "$TMPROOT/overrun.out" 2>&1 &
 ov=$!
 ALL_PIDS="$ALL_PIDS $ov"
@@ -132,6 +133,11 @@ esac
 case "$(cat "$TMPROOT/overrun.out")" in
   *finished*) check "#444 and nothing after the blocked step ran" "out=$(cat "$TMPROOT/overrun.out")" ;;
   *) check "#444 and nothing after the blocked step ran" ok ;;
+esac
+case "$(cat "$TMPROOT/overrun.watch" 2>/dev/null)" in
+  "clock="[0-9]*" started=$(( now - 1000 )) limit=60 fired")
+    check "#5699 its watchdog recorded its last clock reading, and that it fired" ok ;;
+  *) check "#5699 its watchdog recorded its last clock reading, and that it fired" "record=$(cat "$TMPROOT/overrun.watch" 2>/dev/null)" ;;
 esac
 if [ -n "$ov_child" ] && wait_gone "$ov_child"; then
   check "#444 and the child it was blocked on went with it" ok
@@ -568,10 +574,51 @@ case "$bl_out" in
   *) check "#444 and the refusal names the value" "out=$bl_out" ;;
 esac
 # 0 is off, and off means no watchdog at all rather than one that never fires.
-off_out="$(SUITE_WALL_TIMEOUT=0 SUITE_WALL_PIDFILE="$TMPROOT/off.wd" bash "$TMPROOT/quick.sh" 2>&1)"; off_rc=$?
+off_out="$(SUITE_WALL_TIMEOUT=0 SUITE_WALL_PIDFILE="$TMPROOT/off.wd" SUITE_WALL_RECORD="$TMPROOT/off.watch" SUITE_WALL_RECORD_OF="$TMPROOT/quick.sh" bash "$TMPROOT/quick.sh" 2>&1)"; off_rc=$?
+mkdir -p "$TMPROOT/selfcopy-dir"
+cat > "$TMPROOT/selfcopy.sh" <<EOF
+#!/usr/bin/env bash
+if [ -z "\${FROM_COPY:-}" ]; then cat "\$0" > "$TMPROOT/selfcopy-dir/selfcopy.sh"; FROM_COPY=1 exec bash "$TMPROOT/selfcopy-dir/selfcopy.sh"; fi
+. "$DIR/lib/suite-deadline.sh" && suite_deadline_arm
+EOF
+SUITE_WALL_TIMEOUT=0 SUITE_WALL_RECORD="$TMPROOT/selfcopy.watch" SUITE_WALL_RECORD_OF="$TMPROOT/selfcopy.sh" bash "$TMPROOT/selfcopy.sh" > /dev/null 2>&1
+grep -qE '^clock=[0-9]+ started=[0-9]+ limit=0$' "$TMPROOT/selfcopy.watch" 2>/dev/null \
+  && check "#5699 a suite that runs itself from a copy, as the sync suite does, still writes the record handed to it" ok \
+  || check "#5699 a suite that runs itself from a copy, as the sync suite does, still writes the record handed to it" "record=$(cat "$TMPROOT/selfcopy.watch" 2>/dev/null)"
+SUITE_WALL_TIMEOUT=0 SUITE_WALL_RECORD="$TMPROOT/other.watch" SUITE_WALL_RECORD_OF="$TMPROOT/the-suite-that-started-it.sh" bash "$TMPROOT/quick.sh" > /dev/null 2>&1
+[ ! -e "$TMPROOT/other.watch" ] \
+  && check "#5699 a suite never writes a watchdog record handed to the suite that started it" ok \
+  || check "#5699 a suite never writes a watchdog record handed to the suite that started it" "it wrote: $(cat "$TMPROOT/other.watch")"
+cat > "$TMPROOT/hands-on.sh" <<EOF
+#!/usr/bin/env bash
+. "$DIR/lib/suite-deadline.sh" && suite_deadline_arm 0 && suite_deadline_record_goes_to "$TMPROOT/handed.sh"
+exec bash "$TMPROOT/handed.sh"
+EOF
+cat > "$TMPROOT/handed.sh" <<EOF
+#!/usr/bin/env bash
+. "$DIR/lib/hang-wait.sh"
+rec="\${SUITE_WALL_RECORD:-}"
+. "$DIR/lib/suite-deadline.sh" && SUITE_WALL_POLL=0.05 suite_deadline_arm 847
+echo "left to its children: \${SUITE_WALL_RECORD:-nothing}"
+[ -z "\$rec" ] || hang_wait "grep -q limit=847 '\$rec'"
+EOF
+handed_out="$(SUITE_WALL_RECORD="$TMPROOT/handed.watch" SUITE_WALL_RECORD_OF="$TMPROOT/hands-on.sh" bash "$TMPROOT/hands-on.sh" 2>&1)"
+grep -qE '^clock=[0-9]+ started=[0-9]+ limit=847$' "$TMPROOT/handed.watch" 2>/dev/null \
+  && check "#5699 a suite that starts another in its place hands its record on, so the limit read is the one really set" ok \
+  || check "#5699 a suite that starts another in its place hands its record on, so the limit read is the one really set" "record=$(cat "$TMPROOT/handed.watch" 2>/dev/null) out=$handed_out"
+[ "$handed_out" = "left to its children: nothing" ] \
+  && check "#5699 and the one it started leaves the record to nothing it runs" ok \
+  || check "#5699 and the one it started leaves the record to nothing it runs" "out=$handed_out"
+SUITE_WALL_RECORD="$TMPROOT/unhanded.watch" SUITE_WALL_RECORD_OF="$TMPROOT/the-suite-that-started-it.sh" bash "$TMPROOT/hands-on.sh" > /dev/null 2>&1
+[ ! -e "$TMPROOT/unhanded.watch" ] \
+  && check "#5699 a suite hands on no record that was not its own" ok \
+  || check "#5699 a suite hands on no record that was not its own" "it wrote: $(cat "$TMPROOT/unhanded.watch")"
 [ "$off_rc" -eq 0 ] && [ ! -e "$TMPROOT/off.wd" ] \
   && check "#444 a limit of 0 turns the deadline off and starts no watchdog" ok \
   || check "#444 a limit of 0 turns the deadline off and starts no watchdog" "exit=$off_rc out=$off_out pidfile=$(cat "$TMPROOT/off.wd" 2>/dev/null)"
+grep -qE '^clock=[0-9]+ started=[0-9]+ limit=0$' "$TMPROOT/off.watch" 2>/dev/null \
+  && check "#5699 and it records that it set no limit, so a reader can tell off from a watchdog gone quiet" ok \
+  || check "#5699 and it records that it set no limit, so a reader can tell off from a watchdog gone quiet" "record=$(cat "$TMPROOT/off.watch" 2>/dev/null)"
 
 # The seams describe ONE run. A suite started by an armed suite must not read the injected start or
 # pidfile as its own (L169), or every nested suite would inherit a deadline that has already passed.

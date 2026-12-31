@@ -2345,8 +2345,20 @@ SHIFT_SLOWDOWN=2
 wf_number(){ # wf_number <lines> <name> -> the whole number a `name: N` line sets, or nothing
   grep -E "^[[:space:]]*$2:[[:space:]]*'?[0-9]+'?[[:space:]]*\$" <<< "$1" | grep -oE '[0-9]+' | sed -n 1p
 }
+group_for(){
+  python3 -I -c '
+import re, sys
+line, event, ref, run_id, suites = sys.argv[1:6]
+values = {"github.event_name": event, "github.ref": ref, "github.run_id": run_id, "inputs.suites": suites}
+def result(match):
+    said = re.sub(r"\b(?:github|inputs)\.[a-z_]+", lambda name: repr(values[name.group(0)]), match.group(1))
+    return str(eval(said.replace("&&", " and ").replace("||", " or ").strip(), {"__builtins__": {}}))
+print(re.sub(r"\$\{\{(.*?)\}\}", result, line))
+' "$@" 2>/dev/null
+}
 shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t<ok, or why not>" per rule
   local code deal parts triggers missing="" line first secs cap mins scale wall wall_default st stall rst rstall o
+  local sc_copy_suffix="\${{ matrix.copy > 1 && format('-copy-{0}', matrix.copy) || '' }}"
   code="$(code_of "$1")"
   deal="$(wf_job_block "$1" deal)"
   parts="$(wf_job_block "$1" parts)"
@@ -2377,11 +2389,23 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   else
     printf '#4987 a pull request changing the run proves the shift on the runner both ways, and runs the named suites at it\tthe probe job, a direction, its build, its shift or its suites are missing\n'
   fi
-  # The probe's runs share a group per pull request and cancel a superseded one; the night's share
-  # one group and never cancel, so a probe neither waits behind a night's run nor cancels it.
   g="$(sed -n 's/^[[:space:]]*group:[[:space:]]*//p' <<< "$code")"
   c="$(sed -n 's/^[[:space:]]*cancel-in-progress:[[:space:]]*//p' <<< "$code")"
-  [[ "$g" == *"github.event_name == 'pull_request' && github.ref || 'night'"* ]] && [[ "$c" == *"github.event_name == 'pull_request' && github.ref != 'refs/heads/main'"* ]] \
+  local night hand named_a named_b probe_group
+  night="$(group_for "$g" schedule refs/heads/main 10 '')"
+  hand="$(group_for "$g" workflow_dispatch refs/heads/main 11 '')"
+  named_a="$(group_for "$g" workflow_dispatch refs/heads/b 12 'tests/test-a.sh')"
+  named_b="$(group_for "$g" workflow_dispatch refs/heads/b 13 'tests/test-a.sh')"
+  probe_group="$(group_for "$g" pull_request refs/pull/7/merge 14 '')"
+  [ -n "$night" ] && [ "$hand" = "$night" ] && [ -n "$named_a" ] && [ "$named_a" != "$night" ] \
+    && [ -n "$named_b" ] && [ "$named_b" != "$night" ] && [ "$named_a" != "$named_b" ] \
+    && [ -n "$probe_group" ] && [ "$probe_group" != "$night" ] \
+    && printf '#5699 only whole runs share the night'"'"'s group, so a run of named suites cancels no night that is waiting\tok\n' \
+    || printf '#5699 only whole runs share the night'"'"'s group, so a run of named suites cancels no night that is waiting\tthe schedule is in [%s], a whole run by hand in [%s], two runs of named suites in [%s] and [%s], a probe in [%s]\n' "$night" "$hand" "$named_a" "$named_b" "$probe_group"
+  grep -qF '"$GITHUB_STEP_SUMMARY"' <<< "$deal" && ! grep -F '"$GITHUB_STEP_SUMMARY"' <<< "$deal" | grep -i 'every suite' > /dev/null \
+    && printf '#5699 the summary claims no more suites than a run of named suites runs\tok\n' \
+    || printf '#5699 the summary claims no more suites than a run of named suites runs\tthe deal writes no summary, or says every suite runs\n'
+  [[ "$g" == *"github.event_name == 'pull_request' && github.ref ||"* ]] && [[ "$c" == *"github.event_name == 'pull_request' && github.ref != 'refs/heads/main'"* ]] \
     && printf '#4987 a probe never waits behind a night'"'"'s run and never cancels one\tok\n' \
     || printf '#4987 a probe never waits behind a night'"'"'s run and never cancels one\tthe group is [%s] and cancel-in-progress [%s]\n' "$g" "$c"
   # One way a night, chosen by the tool from the date (or by hand), and every part runs that one.
@@ -2484,6 +2508,36 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   else
     printf '#4987 it reads the measured timings and never saves them\tok\n'
   fi
+  grep -qF 'bash tools/shifted-clock.sh named "$RUNNER_TEMP/deal.tsv" "$COPIES"' <<< "$deal" \
+    && grep -qF 'SUITES: ${{ inputs.suites }}' <<< "$deal" && grep -qF 'COPIES: ${{ inputs.copies }}' <<< "$deal" \
+    && grep -qF 'copies: ${{ steps.deal.outputs.copies }}' <<< "$deal" \
+    && grep -qF 'copy: ${{ fromJSON(needs.deal.outputs.copies) }}' <<< "$parts" \
+    && [ "$(grep -cF -e "$sc_copy_suffix" <<< "$parts")" -ge 3 ] \
+    && grep -qE '^[[:space:]]+suites:[[:space:]]*$' <<< "$o" && grep -qE '^[[:space:]]+copies:[[:space:]]*$' <<< "$o" \
+    && printf '#5699 run by hand it runs the named suites alone as one part, in as many copies as asked\tok\n' \
+    || printf '#5699 run by hand it runs the named suites alone as one part, in as many copies as asked\tthe suites or copies input, the named deal, or the copy in the matrix is missing\n'
+  grep -qF 'if [ "$GITHUB_REF" = refs/heads/main ]; then' <<< "$deal" \
+    && grep -qF 'runs on a branch, never on main' <<< "$deal" \
+    && [ "$(awk '/refs\/heads\/main \]; then/ { on = 1; next } on && /^[[:space:]]*(fi|else|elif .*)$/ { exit } on && /^[[:space:]]*exit 1$/ { print "stops"; exit }' <<< "$deal")" = stops ] \
+    && printf '#5699 a run of named suites is refused on main, whose runs are the night'"'"'s alone\tok\n' \
+    || printf '#5699 a run of named suites is refused on main, whose runs are the night'"'"'s alone\tthe deal does not refuse named suites on main\n'
+  local named_title night_title report_if
+  named_title="$(sed -n "s/^run-name: \${{ inputs\.suites && '\([^']*\)' || '[^']*' }}\$/\1/p" <<< "$code")"
+  night_title="$(sed -n "s/^run-name: \${{ inputs\.suites && '[^']*' || '\([^']*\)' }}\$/\1/p" <<< "$code")"
+  report_if="$(wf_job_block "${4:-$WORKFLOWS/shifted-clock-report.yml}" report 2>/dev/null | sed -n 's/^    if: //p')"
+  [ -n "$named_title" ] && [ -n "$night_title" ] && [ "$named_title" != "$night_title" ] \
+    && grep -qF "&& github.event.workflow_run.display_title != '$named_title'" <<< "$report_if" \
+    && printf '#5699 a run of named suites refused on main is never reported as a failed night\tok\n' \
+    || printf '#5699 a run of named suites refused on main is never reported as a failed night\tthe run of named suites is titled [%s], a whole run [%s], and the report runs if [%s]\n' "$named_title" "$night_title" "$report_if"
+  [ "$(awk '/shifted-clock\.sh named / { named = 1 } named && /^[[:space:]]*else$/ { on = 1; next } on && /^[[:space:]]*if \[ -n "\$COPIES" \] && \[ "\$COPIES" != 1 \]; then$/ { asked = 1; next } asked && /^[[:space:]]*fi$/ { exit } asked && /::warning title=Copies not used::/ { print "said"; exit }' <<< "$deal")" = said ] \
+    && printf '#5699 copies asked for with no suite named are said not to be used\tok\n' \
+    || printf '#5699 copies asked for with no suite named are said not to be used\tthe whole deal never says the copies input is not used\n'
+  [ "$(grep -cF "if: always() && steps.suites.outcome != 'success'" <<< "$parts")" -ge 2 ] \
+    && grep -qF 'HOOK_TESTS_RESULTS: ${{ runner.temp }}/suite-output' <<< "$parts" \
+    && grep -qF 'bash tools/shifted-clock.sh left "$RUNNER_TEMP/suite-output"' <<< "$parts" \
+    && grep -qF 'path: ${{ runner.temp }}/suite-output' <<< "$parts" \
+    && printf '#5699 a part that did not pass keeps every suite'"'"'s output and what was still running\tok\n' \
+    || printf '#5699 a part that did not pass keeps every suite'"'"'s output and what was still running\tthe results folder, the step reading what was left, or its upload on a part that did not pass is missing\n'
   # The shift is the tool's to apply, to the suites alone: in a step's env or GITHUB_ENV it would
   # reach the actions' own steps too, whose certificate checks would then read a year ahead.
   grep -qE 'LD_PRELOAD|FAKETIME=' <<< "$code" \
@@ -2515,7 +2569,7 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
      && grep -qF 'RUN_ID: ${{ github.event.workflow_run.id }}' <<< "$rjob" \
      && grep -qF 'bash tools/report-shifted-clock.sh failed "$RUNNER_TEMP/shifted-clock-report"' <<< "$rjob" \
      && ! grep -qE 'shifted-clock\.sh (run|suites|build)|run-all-tests|tests/test-|/test-' <<< "$rcode" \
-     && grep -qF 'SHIFTED_CLOCK_REPORT: ${{ runner.temp }}/shifted-clock-report/part-${{ matrix.part }}.md' <<< "$parts" \
+     && grep -qF 'SHIFTED_CLOCK_REPORT: ${{ runner.temp }}/shifted-clock-report/part-${{ matrix.part }}${{ matrix.copy > 1 && format('"'"'-copy-{0}'"'"', matrix.copy) || '"''"' }}.md' <<< "$parts" \
      && grep -qF 'name: shifted-clock-report-${{ matrix.part }}' <<< "$parts"; then
     printf '#4987 a failing night on main is reported into one issue, by a workflow that writes to issues alone and runs no suite\tok\n'
   else
@@ -2558,6 +2612,20 @@ else
     v="$(shifted_clock_rules "$2" "$REAL" | grep -F "$3" | cut -f2)"
     [ -n "$v" ] && [ "$v" != ok ] && check "#4987 refused: $1" ok || check "#4987 refused: $1" "the rule [$3] said: ${v:-nothing}"
   }
+  sed '/shifted-clock.sh named /d' "$SHIFTED" > "$TMPROOT/sc-nonamed.yml"
+  sc_refuses "a run by hand with no named deal" "$TMPROOT/sc-nonamed.yml" "runs the named suites alone"
+  sed "s/\${{ matrix.copy > 1 && format('-copy-{0}', matrix.copy) || '' }}//" "$SHIFTED" > "$TMPROOT/sc-samecopy.yml"
+  sc_refuses "copies whose summaries and outputs share one name" "$TMPROOT/sc-samecopy.yml" "runs the named suites alone"
+  sed '/refs\/heads\/main ]; then/d' "$SHIFTED" > "$TMPROOT/sc-namedmain.yml"
+  sc_refuses "named suites let run on main" "$TMPROOT/sc-namedmain.yml" "is refused on main"
+  awk '/refs\/heads\/main \]; then/ { on = 1 } on && /^[[:space:]]*exit 1$/ { next } /^[[:space:]]*fi$/ { on = 0 } { print }' "$SHIFTED" > "$TMPROOT/sc-mainwarned.yml"
+  sc_refuses "named suites on main warned about and then run" "$TMPROOT/sc-mainwarned.yml" "is refused on main"
+  sed '/^run-name:/d' "$SHIFTED" > "$TMPROOT/sc-untitled.yml"
+  sc_refuses "a run of named suites titled as the night is" "$TMPROOT/sc-untitled.yml" "never reported as a failed night"
+  sed '/title=Copies not used/d' "$SHIFTED" > "$TMPROOT/sc-copiesquiet.yml"
+  sc_refuses "copies left unused with nothing said" "$TMPROOT/sc-copiesquiet.yml" "said not to be used"
+  sed '/shifted-clock.sh left /d' "$SHIFTED" > "$TMPROOT/sc-noleft.yml"
+  sc_refuses "a part that keeps nothing of what was left running" "$TMPROOT/sc-noleft.yml" "keeps every suite's output"
   awk '{ print } /^on:[[:space:]]*$/ { print "  push:" }' "$SHIFTED" > "$TMPROOT/sc-push.yml"
   sc_refuses "a push trigger" "$TMPROOT/sc-push.yml" "gets the probe alone"
   sed 's/CLOCK_SHIFT: \${{ needs.deal.outputs.faketime }}/CLOCK_SHIFT: +1d/' "$SHIFTED" > "$TMPROOT/sc-fixed.yml"
@@ -2618,6 +2686,10 @@ else
   sc_refuses "a probe without the named suites" "$TMPROOT/sc-probesuites.yml" "proves the shift on the runner"
   sed "s/group: .*/group: shifted-clock/" "$SHIFTED" > "$TMPROOT/sc-group.yml"
   sc_refuses "one group for the probe and the night" "$TMPROOT/sc-group.yml" "never waits behind"
+  sed "s/ || inputs.suites && github.run_id//" "$SHIFTED" > "$TMPROOT/sc-namednight.yml"
+  sc_refuses "a run of named suites in the night's group" "$TMPROOT/sc-namednight.yml" "only whole runs share the night"
+  sed 's/^\(.*\)This run moves the clock\(.*\)$/\1Tonight every suite runs with the clock\2/' "$SHIFTED" > "$TMPROOT/sc-everysuite.yml"
+  sc_refuses "a summary that says every suite runs" "$TMPROOT/sc-everysuite.yml" "claims no more suites"
   awk '{ print } /^    needs: deal$/ { print "    permissions:"; print "      issues: write" }' "$SHIFTED" > "$TMPROOT/sc-partswrite.yml"
   sc_refuses "a part that may write" "$TMPROOT/sc-partswrite.yml" "writes nowhere"
   sed '/SHIFTED_CLOCK_REPORT:/d' "$SHIFTED" > "$TMPROOT/sc-nosummary.yml"
@@ -2641,6 +2713,9 @@ else
   sed 's/^  cancel-in-progress: false$/  cancel-in-progress: true/' "$SC_REPORT" > "$TMPROOT/sc-reportcancel.yml"
   sc_report_refuses "a report a newer one may cancel" "$TMPROOT/sc-reportcancel.yml"
   sc_report_refuses "no report workflow at all" "$TMPROOT/no-such-report.yml"
+  sed "s/ && github\.event\.workflow_run\.display_title != '[^']*'//" "$SC_REPORT" > "$TMPROOT/sc-reportnamed.yml"
+  v="$(shifted_clock_rules "$SHIFTED" "$REAL" "$WORKFLOWS/mods-on-newest-claude-code.yml" "$TMPROOT/sc-reportnamed.yml" | grep -F "never reported as a failed night" | cut -f2)"
+  [ -n "$v" ] && [ "$v" != ok ] && check "#5699 refused: a report that reads a refused run of named suites as a night" ok || check "#5699 refused: a report that reads a refused run of named suites as a night" "the rule said: ${v:-nothing}"
   sc_mods_refuses(){ # sc_mods_refuses <what the fixture breaks> <mods workflow fixture>
     local v
     v="$(shifted_clock_rules "$SHIFTED" "$REAL" "$2" | grep -F "said by the daily mods run" | cut -f2)"
