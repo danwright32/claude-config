@@ -273,6 +273,49 @@ out="$(bash "$TOOL" --results "$WORK/results-h" --scratch "$WORK/scratch" --main
 check_eq "a time of no seconds is refused" "2" "$rc"
 : > "$M/rules"
 
+settings_of() {
+  local file="$1" gate seconds entries=""
+  shift
+  for gate in "${GATES[@]}"; do
+    seconds="$1"; shift
+    [ "$seconds" = none ] && continue
+    entries="$entries${entries:+, }{\"type\": \"command\", \"command\": \"__CLAUDE_HOME__/hooks/$gate\", \"timeout\": $seconds}"
+  done
+  printf '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [%s]}]}}\n' "$entries" > "$file"
+}
+settings_of "$WORK/settings-as-shipped.json" 30 30 30 60 30
+settings_of "$WORK/settings-longer.json" 30 30 41 60 30
+settings_of "$WORK/settings-one-short.json" 30 30 30 none 30
+settings_of "$WORK/settings-no-number.json" 30 '"soon"' 30 60 30
+: > "$B/asked.log"
+run_count "$WORK/results-s" --ranges 2 "$REPO"
+: > "$B/asked.log"
+run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/settings-as-shipped.json" "$REPO"
+check_eq "#3925 the time each hook is given is read from payload/settings.hooks.json: a copy of it with the same times asks no push again" "0 0" "$rc $(wc -l < "$B/asked.log" | tr -d ' ')"
+run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/settings-longer.json" "$REPO"
+check "#3925 a time that changes in that file is the time the hooks are held to, so the ranges are asked again" "asked again because the hooks or the time they are given changed: 2" "$out"
+run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/settings-one-short.json" "$REPO"
+check_eq "#3925 a file that gives one of the five hooks no time fails the count" "2" "$rc"
+check "and the hook is named" "check-doc-issue-refs.sh" "$out"
+run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/settings-no-number.json" "$REPO"
+check_eq "#3925 a time that is no whole number above zero fails the count" "2" "$rc"
+check "and that hook is named" "check-deferrals.sh" "$out"
+run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/no-such-settings.json" "$REPO"
+check_eq "#3925 a settings file that is not there fails the count" "2" "$rc"
+check_eq "#3925 the times this checkout ships are the ones the count's words give" "30 30 30 60 30" \
+  "$(python3 -c 'import json, sys
+found = {}
+def walk(node):
+    if isinstance(node, dict):
+        command = node.get("command")
+        if isinstance(command, str) and "timeout" in node:
+            found[command.rsplit("/", 1)[-1]] = node["timeout"]
+        for value in node.values(): walk(value)
+    elif isinstance(node, list):
+        for value in node: walk(value)
+walk(json.load(open(sys.argv[1])))
+print(" ".join(str(found.get(gate)) for gate in sys.argv[2:]))' "$DIR/../payload/settings.hooks.json" "${GATES[@]}")"
+
 SRC="$WORK/src"
 plain_repo "$SRC" one two three four
 quiet_git clone -q "$SRC" "$WORK/behind" 2>/dev/null

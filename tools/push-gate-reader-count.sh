@@ -3,7 +3,8 @@ set -uo pipefail
 
 GATES=(check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-doc-issue-refs.sh lessons-advisory.sh)
 GATE_WORDS=("style" "deferrals" "quiet inverted grep" "doc issue references" "lessons advisory")
-HOOK_SECONDS=(30 30 30 60 30)
+HOOK_SECONDS=()
+HOOK_SETTINGS=""
 ONE_BOUND=unset
 RANGES=200
 RESULTS=""
@@ -48,8 +49,12 @@ style, deferral, grep or doc copy could not read is one it refuses.
                           origin/main.
   --branch-hooks <folder> The hooks to compare with main's. Left out, this checkout's payload/hooks.
   --hook-seconds <number> How long one hook may run. Left out, the time payload/settings.hooks.json
-                          gives each (30 seconds, 60 for doc issue references). A hook that runs
-                          past it is stopped, as a real push would stop it, and counted apart.
+                          gives each, read from that file when the count starts (30 seconds, 60
+                          for doc issue references). A hook that runs past it is stopped, as a
+                          real push would stop it, and counted apart.
+  --hook-settings <file>  The file those times are read from. Left out, this checkout's
+                          payload/settings.hooks.json. The count is not made when the file gives
+                          one of the five hooks no time, or more than one.
 
 Exit 0 when no push main's hooks refuse gets through the other copy, 1 when one does, 2 when the
 count could not be made.
@@ -66,6 +71,7 @@ while [ "$#" -gt 0 ]; do
     --main-hooks) MAIN_HOOKS="${2:-}"; shift 2 ;;
     --branch-hooks) BRANCH_HOOKS="${2:-}"; shift 2 ;;
     --hook-seconds) ONE_BOUND="${2:-}"; shift 2 ;;
+    --hook-settings) HOOK_SETTINGS="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     --) shift; while [ "$#" -gt 0 ]; do REPOS+=("$1"); shift; done ;;
     -*) usage >&2; fail "unknown option $1" ;;
@@ -78,7 +84,7 @@ case "$RANGES" in ''|*[!0-9]*|0) fail "--ranges takes a whole number above zero"
 if [ "$ONE_BOUND" != unset ]; then
   case "$ONE_BOUND" in ''|*[!0-9]*) fail "--hook-seconds takes a whole number above zero" ;; esac
   [ "$((10#$ONE_BOUND))" -gt 0 ] || fail "--hook-seconds takes a whole number above zero"
-  for index in "${!HOOK_SECONDS[@]}"; do HOOK_SECONDS[$index]="$((10#$ONE_BOUND))"; done
+  for index in "${!GATES[@]}"; do HOOK_SECONDS[$index]="$((10#$ONE_BOUND))"; done
 fi
 mkdir -p "$RESULTS" "$SCRATCH" || fail "the results or the scratch folder could not be made"
 RESULTS="$(cd "$RESULTS" && pwd -P)" || fail "the results folder could not be entered"
@@ -87,6 +93,39 @@ case "$SCRATCH" in *'"'*|*'\'*) fail "the scratch folder's path holds a quote or
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 OWN_REPO="${SELF%/tools}"
+if [ "$ONE_BOUND" = unset ]; then
+  [ -n "$HOOK_SETTINGS" ] || HOOK_SETTINGS="$OWN_REPO/payload/settings.hooks.json"
+  given="$(python3 -c 'import json, sys
+try:
+    with open(sys.argv[1]) as handle:
+        settings = json.load(handle)
+except (OSError, ValueError) as error:
+    print("%s could not be read (%s), so the time each hook is given is not known" % (sys.argv[1], error))
+    sys.exit(1)
+found = {}
+def walk(node):
+    if isinstance(node, dict):
+        command = node.get("command")
+        if isinstance(command, str) and command.split():
+            found.setdefault(command.split()[0].rsplit("/", 1)[-1], set()).add(repr(node.get("timeout")))
+        for value in node.values():
+            walk(value)
+    elif isinstance(node, list):
+        for value in node:
+            walk(value)
+walk(settings)
+times = []
+for gate in sys.argv[2:]:
+    said = sorted(found.get(gate, ()))
+    if len(said) != 1 or not said[0].isdigit() or int(said[0]) < 1:
+        print("%s gives %s no one time that is a whole number of seconds above zero (it gives: %s), so the count was not made" % (sys.argv[1], gate, ", ".join(said) or "nothing"))
+        sys.exit(1)
+    times.append(said[0])
+print(" ".join(times))' "$HOOK_SETTINGS" "${GATES[@]}" 2>/dev/null)" \
+    || fail "${given:-python3 could not read $HOOK_SETTINGS, so the time each hook is given is not known}"
+  read -r -a HOOK_SECONDS <<< "$given"
+  [ "${#HOOK_SECONDS[@]}" -eq "${#GATES[@]}" ] || fail "$HOOK_SETTINGS gave ${#HOOK_SECONDS[@]} times for ${#GATES[@]} hooks"
+fi
 REAL_HOME="${HOME:-}"
 LESSONS="${LESSONS_FILE:-$REAL_HOME/.claude/LESSONS.md}"
 USER_CONFIG="${GIT_CONFIG_GLOBAL:-}"
