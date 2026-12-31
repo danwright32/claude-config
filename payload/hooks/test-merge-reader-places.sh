@@ -55,13 +55,20 @@ long_script() {
   SCRIPT="${out%$'\n'}"
 }
 long_script 60; short="$SCRIPT"; long_script 660; long="$SCRIPT"
+handed_push() {
+  local rc MT__PUSH_PROTOCOL=""
+  MT__PUSH_FRONT=""; MT__PUSH_HANDED_OWN=0
+  ps_handed_push "$1" "${MT__PUSH_SCRIPT-0}" mt__push_handed_kept; rc=$?
+  MT__PUSH_FRONT="$PS_HANDED_FRONT"
+  return "$rc"
+}
 walks() {
   case "$1" in
-    names) MT__FN_NAMES_OF=""; mt__fn_names ;;
-    functions) MT__FN_NAMES_OF=""; mt__fn_scan ;;
-    programs) MT__FN_FILE_DEFS=" "; mt__handed_inert '$X' ;;
+    names) PS__FN_NAMES_OF=""; ps__fn_names ;;
+    functions) PS__FN_NAMES_OF=""; ps__fn_scan ;;
+    programs) PS__FN_FILE_DEFS=" "; ps__handed_inert '$X' ;;
     hidden) mt__push_hidden "$2" ;;
-    pushes) mt__push_handed "$2" ;;
+    pushes) handed_push "$2" ;;
     unplaced) mt__git_unplaced "$2" ;;
     values) mt__hv_gather "$2" ;;
     git) ps_is_git_push "$2" ;;
@@ -446,14 +453,14 @@ answers() {
       while [ "$k" -lt "$end" ]; do PS__PLACES[${#PS__PLACES[@]}]="$k"; k=$((k + 1)); done
     }
   fi
-  MT_SESSION_DIR="$FEAT"; MT__FN_FILE_DEFS=" "; MT__PUSH_WHOLE="$t"; MT__PUSH_SCRIPT="$2"
+  MT_SESSION_DIR="$FEAT"; PS__FN_FILE_DEFS=" "; MT__PUSH_WHOLE="$t"; MT__PUSH_SCRIPT="$2"
   ps__read "$t"; rc=$?
   printf 'read %s\n' "$rc"
   [ "$rc" != 1 ] || return 0
-  for walk in names functions; do MT__FN_NAMES_OF=""; walks "$walk" "$t"; ps__read "$t" || :; done
-  printf 'names [%s] alias %s defs [%s] hands [%s] read %s\n' "$MT__FN_NAMES" "$MT__FN_ALIAS" "$MT__FN_DEFS" "$MT__FN_HANDS" "$MT__FN_READ"
+  for walk in names functions; do PS__FN_NAMES_OF=""; walks "$walk" "$t"; ps__read "$t" || :; done
+  printf 'names [%s] alias %s defs [%s] hands [%s] read %s\n' "$PS__FN_NAMES" "$PS__FN_ALIAS" "$PS__FN_DEFS" "$PS__FN_HANDS" "$PS__FN_READ"
   for walk in '$X' '${Y}' '"$X"' echo; do
-    MT__FN_NAMES_OF=""; mt__handed_inert "$walk"; printf 'inert %s %s\n' "$walk" "$?"
+    PS__FN_NAMES_OF=""; ps__handed_inert "$walk"; printf 'inert %s %s\n' "$walk" "$?"
   done
   for walk in hidden pushes unplaced values git gh routes; do
     ps__read "$t" || :
