@@ -28,75 +28,6 @@
 # slot refused, running nothing, because the line stood still for HOOK_TESTS_SLOT_STILL
 # or the whole wait reached HOOK_TESTS_SLOT_WAIT (claude-config#2012, #2835).
 #
-# Environment:
-#   HOOK_TESTS_ROOT           read this repo instead of the one above this script; never handed on
-#                             to the suites it runs (claude-config#5509)
-#   HOOK_TESTS_LIST_ONLY=1    print the directories it would read, run nothing
-#   HOOK_TESTS_FAIL_DETAIL_MAX  lines of a failing suite's output to print (default 40); each place
-#                             it cuts a message adds one line saying how many were not shown
-#   HOOK_TESTS_FLAKE_RECHECK  0 turns off the second run of a suite that failed (default 1). With it
-#                             on, the failed suite's FAIL line says FLAKY, recheck timed out,
-#                             recheck could not run because another run holds the suite lock,
-#                             naming who (#1312), not rechecked because the run's deadline leaves
-#                             no time, recheck stopped after Ns to report before it (#1901), not
-#                             rechecked because the run clock could not be read, or recheck
-#                             stopped because the run clock could not be read while it ran (#4987).
-#                             The recheck starts the suite as its first run did (suite_start), and
-#                             a FAIL line ends "run with its gh calls recorded" where its runs were (#5102)
-#   HOOK_TESTS_FLAKE_RECHECK_MAX  seconds on the clock a recheck may take before it is called hung
-#                             (default 60, raised to three times the suite's first run)
-#   HOOK_TESTS_FLAKE_RECHECK_POLL  how often the recheck is looked at, in seconds (default 1)
-#   HOOK_TESTS_DEADLINE       the epoch second by which this run must have printed its report, which
-#                             no recheck may run past (#1901). Unset under GitHub Actions, it is the
-#                             running job's timeout-minutes, read from its workflow file, counted
-#                             from HOOK_TESTS_JOB_STARTED, and exported so a nested run keeps it
-#   HOOK_TESTS_DEADLINE_RESERVE    seconds before that deadline every recheck must end (default 120)
-#   HOOK_TESTS_NOW            the epoch second that deadline is read against, set for tests (#1937);
-#                             unset, the real clock
-#   HOOK_TESTS_SUITE_SECONDS  a directory, set for tests (#4116): a suite with a file there, named as its
-#                             record is, has that file's whole number of seconds read as its time in
-#                             place of the clock; every other suite is timed by the clock
-#   HOOK_TESTS_RUN_CLOCK      a file, set for tests (#4987): read in place of /proc/uptime as the
-#                             clock every duration is measured on (lib/run-clock.sh)
-#   HOOK_TESTS_JOB_STARTED    the epoch second the CI job started, recorded by the workflow's first step
-#   HOOK_TESTS_JOBS           how many suites run at once
-#   HOOK_TESTS_BUDGET         processes this whole run may have in flight (default: the cores up
-#                             to 8, then two thirds of them, #2548)
-#   HOOK_TESTS_CORES          the core count that default is derived from (default: this machine's)
-#   HOOK_TESTS_SLOTS          set BY this script FOR each suite: its share of that budget
-#   HOOK_TESTS_TIMINGS        where each suite's ranked time, check count, share and unmeasured
-#                             parts are kept between runs.
-#                             Empty turns the record off entirely: nothing is read, nothing written.
-#   HOOK_TESTS_FLAKY_OUTPUT   where the first, failing run of a suite marked FLAKY is kept, its
-#                             path named on the FAIL line (default
-#                             ~/.cache/claude-config/flaky-suite-output, kept 30 days or as one of
-#                             its suite's newest 3, under 20 MB in all; empty: none, #1788, #2895)
-#   HOOK_TESTS_LOCK_WAIT      seconds a suite may wait for a lock another run holds, handed to
-#                             each suite as SUITE_LOCK_WAIT (default 1200; always 0 under CI, #1297)
-#   HOOK_TESTS_SLOT           1 queues this run for the Mac's one full suite slot, 0 never; unset,
-#                             only a whole run (no directories, no HOOK_TESTS_ROOT, not inside
-#                             another run, not CI) queues (claude-config#2012, lib/full-run-slot.sh),
-#                             and a folder run holding half the tree's suites or more, never fewer
-#                             than 3, on the same terms (claude-config#2034). Never handed on to the
-#                             suites it runs (claude-config#5509)
-#   HOOK_TESTS_SLOT_DIR       where that queue lives (default ${CLAUDE_HOME:-~/.claude}/state/full-run-slot)
-#   HOOK_TESTS_SLOT_STILL     seconds the line for the slot may stand still (no run ahead finishing
-#                             or leaving) before a waiting run refuses (default 3600, #2835)
-#   HOOK_TESTS_SLOT_WAIT      seconds the whole wait may last before refusing (unset: no bound;
-#                             claude-sync's pull sets it inside its own deadline, #2758)
-#   HOOK_TESTS_SLOT_HOLD      seconds a live holder keeps it before a waiter passes it over (2700)
-#   HOOK_TESTS_RESULTS        a folder where each suite's output, seconds and exit status are kept
-#                             the moment it ends, which outlives a stop (claude-sync's receive, #4432)
-#   HOOK_TESTS_BEGUN_FILE     a file written once the run holds the full suite slot, which the
-#                             receive starts its deadline from (#4432), holding results=kept or
-#                             results=none for whether that folder holds this run's results.
-#                             Neither reaches a suite.
-#   HOOK_TESTS_SLOT_SAY_EVERY, HOOK_TESTS_SLOT_POLL   how often a wait says it is still waiting (60)
-#                             and looks (2); HOOK_TESTS_SLOT_NOW, HOOK_TESTS_SLOT_SLEEP, seams for tests
-#   CI                        "true" makes a suite refused its lock a FAIL rather than NOT RUN (#1083)
-#   LOAD_AVERAGE_CMD, LOAD_AVERAGE_CORES   the load average printed beside a failure, set for tests
-#                             (lib/load-average.sh)
-#
 # Agreed lines a suite may print, each read exactly: `SUITE-RESULT passed=<n> failed=<n>` (its
 # score), `SUITE-NOT-RUN <reason>` (it cannot run in a copy with no repository),
 # `SUITE-LOCK-REFUSED <who holds it>` (another run of it holds its lock, reported as NOT RUN),
@@ -288,6 +219,20 @@ case "$DEADLINE_RESERVE" in
     echo "run-all-tests: HOOK_TESTS_DEADLINE_RESERVE='$DEADLINE_RESERVE' is not a whole number of seconds. Refusing rather than guessing how close to the deadline a recheck may run." >&2
     exit 1 ;;
 esac
+BACKSTOP_TOLD="${HOOK_TESTS_BACKSTOP_RESERVE+set}"
+BACKSTOP_RESERVE="${HOOK_TESTS_BACKSTOP_RESERVE:-150}"
+BACKSTOP_POLL="${HOOK_TESTS_BACKSTOP_POLL:-5}"
+BACKSTOP_PIDFILE="${HOOK_TESTS_BACKSTOP_PIDFILE:-}"
+case "$BACKSTOP_RESERVE" in
+  ''|*[!0-9]*)
+    echo "run-all-tests: HOOK_TESTS_BACKSTOP_RESERVE='$BACKSTOP_RESERVE' is not a whole number of seconds. Refusing rather than guessing how long before the deadline to stop the suites still running." >&2
+    exit 1 ;;
+esac
+case "$BACKSTOP_POLL" in
+  ''|*[!0-9.]*|*.*.*|.)
+    echo "run-all-tests: HOOK_TESTS_BACKSTOP_POLL='$BACKSTOP_POLL' is not a number of seconds. Refusing rather than guessing how often the backstop looks." >&2
+    exit 1 ;;
+esac
 # The clock that deadline is read against (claude-config#1937): the epoch second now, or the one
 # HOOK_TESTS_NOW names, which then reads the same every time it is asked. A seam for tests (L524),
 # so the time a case leaves before its deadline is SET rather than whatever the machine has left of
@@ -421,26 +366,12 @@ slot_named="${HOOK_TESTS_SLOT:-}"
 GHR_CHECK=""
 if [ -f "$SELF_DIR/lib/gh-call-record-run.sh" ]; then . "$SELF_DIR/lib/gh-call-record-run.sh"; ghr_setup "$root" "$SELF_DIR"; fi
 
-# suite_start SUITE SHARE OUTPUT RECORD [recheck]: the one way a suite is started, its first run and
-# its flake recheck alike, so a recheck sees what its first run saw (claude-config#5102): its share of
-# the run's budget as HOOK_TESTS_SLOTS, and the gh call recording to RECORD when the suite names gh.
-# Called inside the suite's own subshell, because the recording is exported there. A recheck differs
-# from its first run only by what is named here, each held by test-run-all-tests.sh:
-#   HOOK_TESTS_FLAKE_RECHECK=0  a suite that runs this runner rechecks nothing inside a recheck, so a
-#                               suite that fails every time cannot recurse.
-#   SUITE_LOCK_WAIT=0           a recheck waits for no lock: its allowance is set by what the suite
-#                               measured, so one queued behind another run would read as hung (#1297).
-#   GH_CALL_RECORD              the recheck records to a file of its own, named by the caller apart
-#                               from the first run's, so the first run's record is kept whole. Only
-#                               first runs' records are held against the scan (ghr_check), so a
-#                               rechecked suite's calls are counted once.
-# It also runs alone, after every first run has ended, which is what a flake recheck measures.
 suite_start(){
   [ -z "$GHR_CHECK" ] || ghr_arm "$1" "$4"
   if [ "${5:-}" = recheck ]; then
-    HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 HOOK_TESTS_SLOTS="$2" bash "$1" > "$3" 2>&1
+    HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 HOOK_TESTS_SLOTS="$2" SUITE_WALL_RECORD="$3.watch" SUITE_WALL_RECORD_OF="$1" bash "$1" > "$3" 2>&1
   else
-    HOOK_TESTS_SLOTS="$2" bash "$1" > "$3" 2>&1
+    HOOK_TESTS_SLOTS="$2" SUITE_WALL_RECORD="${3%.out}.watch" SUITE_WALL_RECORD_OF="$1" bash "$1" > "$3" 2>&1
   fi
 }
 
@@ -758,8 +689,9 @@ results_begin(){
     return 0
   fi
   find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.out' -o -name '*.sec' -o -name '*.load' -o -name '*.rc' -o -name '.keeping.*' -o -name suites \) -exec rm -f {} + 2>/dev/null
+  rm -rf "$RESULTS/run-work" 2>/dev/null
   # Checked rather than trusted: a result an earlier run left would read as this run's.
-  _rb_left="$(find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.rc' -o -name suites \) 2>/dev/null | sed -n 1p)"
+  _rb_left="$(find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.rc' -o -name suites -o -name run-work \) 2>/dev/null | sed -n 1p)"
   if [ -n "$_rb_left" ]; then
     echo "run-all-tests: an earlier run's results in $RESULTS could not be removed ($_rb_left), so none of this run's are kept there and a stopped run will say nothing about any suite." >&2
     RESULTS=""
@@ -773,22 +705,37 @@ results_begin(){
   mv -f "$_rb_tmp" "$RESULTS/suites"
 }
 
-# Keeps one finished suite's result, from WORK, each file written beside its place and renamed
-# over it, the exit status last.
-results_keep(){   # results_keep <index> <suite path>
+results_keep(){
   [ -n "$RESULTS" ] || return 0
-  local _rk_n _rk_e
+  local _rk_n _rk_e _rk_i="$1" _rk_s="$2"
   _rk_n="$(results_name "$2")"
-  for _rk_e in out sec load rc; do
+  shift 2
+  [ "$#" -gt 0 ] || set -- out sec load rc
+  set -- "$_rk_i" "$_rk_s" "$@"
+  for _rk_e in "${@:3}"; do
     if [ -f "$WORK/$1.$_rk_e" ] && cp "$WORK/$1.$_rk_e" "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null \
        && mv -f "$RESULTS/.keeping.$_rk_n.$_rk_e" "$RESULTS/$_rk_n.$_rk_e" 2>/dev/null; then
       :
     else
       rm -f "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null
       echo "run-all-tests: the $_rk_e of ${2##*/} could not be kept in $RESULTS, so it reads there as not finished." >&2
-      return 0
+      return 1
     fi
   done
+}
+
+runner_keep_unfinished(){
+  local _ku_l _ku_i _ku_pid _ku_began _ku_suite
+  for _ku_l in "$WORK"/*.lane; do
+    [ -f "$_ku_l" ] || continue
+    _ku_i="${_ku_l##*/}"; _ku_i="${_ku_i%.lane}"
+    [ ! -e "$WORK/$_ku_i.rc" ] || continue
+    IFS="$(printf '\t')" read -r _ku_pid _ku_began _ku_suite < "$_ku_l" || continue
+    [ -n "$_ku_suite" ] || continue
+    results_keep "$_ku_i" "$_ku_suite" out \
+      && echo "run-all-tests: ${_ku_suite##*/} had not finished when the run was stopped; its output so far is kept in $RESULTS." >&2
+  done
+  return 0
 }
 
 # A record is keyed on the suite's path WITHIN the repo, so the same suite is recognised in a
@@ -1628,6 +1575,7 @@ if [ "$ran" -gt 0 ]; then
           _dl_from="this run's own start, because the workflow recorded no HOOK_TESTS_JOB_STARTED, so the steps before this one are not counted" ;;
       esac
       RUN_DEADLINE=$(( _dl_started + _dl_min * 60 ))
+      BACKSTOP_TOLD=set
       DEADLINE_WHAT="the CI job's ${_dl_min} minute limit"
       export HOOK_TESTS_DEADLINE="$RUN_DEADLINE"
       echo "run-all-tests: the CI job is cancelled $(( RUN_DEADLINE - _dl_now ))s from now, at the ${_dl_min} minute timeout-minutes of job '$_dl_job' in $_dl_rel, counted from $_dl_from. Every flake recheck ends ${DEADLINE_RESERVE}s before that, so this report is printed first."
@@ -1662,7 +1610,24 @@ if [ "$ran" -gt 0 ]; then
     # holding whatever lock its own suite takes and all of them competing for the machine. Removing WORK while they are alive
     # would take their output files with them and leave the processes behind, which is the worse
     # half of the same problem.
+    if [ -n "${WORK:-}" ] && [ -s "$WORK/backstop.pid" ]; then
+      _bs_pid="$(cat "$WORK/backstop.pid" 2>/dev/null)"
+      case "$_bs_pid" in ''|*[!0-9]*) ;; *) kill "$_bs_pid" 2>/dev/null ;; esac
+    fi
     runner_kill_tree "$$"
+    if [ -n "${WORK:-}" ] && [ -n "$RESULTS" ] && [ -d "$WORK" ]; then
+      runner_keep_unfinished
+      if mkdir -p "$RESULTS/run-work" 2>/dev/null; then
+        _rw_lost=""
+        for _rw_f in "$WORK"/*.lane "$WORK"/*.stopped "$WORK"/*.watch "$WORK"/*.stop-pids "$WORK"/*.ended "$WORK"/backstop.*; do
+          [ -f "$_rw_f" ] || continue
+          cp "$_rw_f" "$RESULTS/run-work/" 2>/dev/null || _rw_lost="$_rw_lost ${_rw_f##*/}"
+        done
+        [ -z "$_rw_lost" ] || echo "run-all-tests: these of this run's own records could not be kept in $RESULTS/run-work:$_rw_lost" >&2
+      else
+        echo "run-all-tests: $RESULTS/run-work could not be made, so none of this run's own records of its suites is kept." >&2
+      fi
+    fi
     [ -n "${WORK:-}" ] && rm -rf "$WORK"
     # The Mac's full suite slot, once the suites it was held for are gone (claude-config#2012).
     type full_run_slot_release > /dev/null 2>&1 && full_run_slot_release
@@ -1979,18 +1944,23 @@ LIVECOPY
   echo "run-all-tests: launch order: $(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NF{printf "%s%s", (NR>1 ? " " : ""), $5}' | sed "s#[^ ]*/##g")"
 
   [ -z "$GHR_CHECK" ] || ghr_named "${suites[@]}"
+  if [ -n "$RUN_DEADLINE" ] && [ -n "$BACKSTOP_TOLD" ]; then
+    _bs_after=$(( RUN_DEADLINE - $(run_now) - BACKSTOP_RESERVE ))
+    _bs_at=""
+    [ "$RUN_CLOCK_KIND" != file ] || { run_clock 2>/dev/null && _bs_at=$(( _rc_now + _bs_after )); }
+    ( set -m; env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME \
+        HOOK_TESTS_RUN_CLOCK="$RUN_CLOCK_FILE" bash "$SELF_DIR/lib/run-backstop.sh" "$$" "$WORK" "$_bs_after" \
+        "$BACKSTOP_POLL" "$BACKSTOP_RESERVE" "$DEADLINE_WHAT" "$RUNNER_KILL_TREE" "$BACKSTOP_PIDFILE" "$_bs_at" < /dev/null &
+      echo "$!" > "$WORK/backstop.pid" )
+    echo "run-all-tests: the backstop stops every suite still running ${BACKSTOP_RESERVE}s before $DEADLINE_WHAT, and starts none after that, so a suite that outlives its own wall clock fails by name before the run is cut off."
+  fi
   lane_pid=(); share_of=()
   _l=1
   while [ "$_l" -le "$at_once" ]; do lane_pid[$_l]=""; _l=$(( _l + 1 )); done
   while IFS="$(printf '\t')" read -r _have _sec _size idx suite; do
     [ -n "$suite" ] || continue
-    # Wait for a LANE, and remember which one: the share a suite is handed is its lane's, so a
-    # suite launching into a share that has just come free takes that share and the total in flight
-    # stays put. bash 3.2 has no `wait -n`, so the lanes are polled; the sleep is short enough not
-    # to matter beside a suite that takes seconds, and the loop can never spin free because it only
-    # continues once a pid has really gone. A suite whose pid could not be tested keeps its lane.
     lane=0
-    while [ "$lane" -eq 0 ]; do
+    while [ "$lane" -eq 0 ] && [ ! -e "$WORK/backstop.fired" ]; do
       _l=1
       while [ "$_l" -le "$at_once" ]; do
         p="${lane_pid[$_l]:-}"
@@ -1999,6 +1969,15 @@ LIVECOPY
       done
       [ "$lane" -eq 0 ] && sleep 0.2
     done
+    if [ -e "$WORK/backstop.fired" ]; then
+      ( : > "$WORK/$idx.not-started"
+        printf "STOPPED BY THE RUN: %s was not started, because the run's backstop had fired %ss before %s.\n" "$(basename "$suite")" "$BACKSTOP_RESERVE" "$DEADLINE_WHAT" > "$WORK/$idx.stopped"
+        cp "$WORK/$idx.stopped" "$WORK/$idx.out"
+        : > "$WORK/$idx.sec"; : > "$WORK/$idx.load"
+        printf '1' > "$WORK/$idx.rc"
+        results_keep "$idx" "$suite" ) < /dev/null &
+      continue
+    fi
     # Timed on run_clock, read by the shell itself, so timing a suite costs no process of its own
     # and cannot perturb what it is measuring. The exit status is written
     # LAST, because that file is what marks a suite finished and a reader of it must not find a
@@ -2016,7 +1995,13 @@ LIVECOPY
     # _run_at is the run clock's reading when the suite launched; its progress line says how long
     # the whole run has been going from RUN_CLOCK_BEGAN, on the same clock.
     ( run_clock; _run_at="$_rc_now"
+      printf '%s\t%s\t%s\n' "$(exec sh -c 'echo $PPID')" "$_run_at" "$suite" > "$WORK/$idx.lane"
       suite_start "$suite" "${LANES[$lane]}" "$WORK/$idx.out" "$WORK/$idx.ghrec"; _src=$?
+      : > "$WORK/$idx.ended"
+      if [ -e "$WORK/$idx.stopped" ]; then
+        [ ! -s "$WORK/$idx.out" ] || [ -z "$(tail -c 1 "$WORK/$idx.out")" ] || printf '\n' >> "$WORK/$idx.out"
+        cat "$WORK/$idx.stopped" >> "$WORK/$idx.out"
+      fi
       # Less any time it said it spent waiting for a lock another run held (#1297): that is the
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
@@ -2267,6 +2252,9 @@ DIVISIONS
 run-all-tests: this suite left no exit status, so it was killed or never started." ;; esac
     # The load when it finished, kept for the failure line below (claude-config#1083).
     load_now="$(cat "$WORK/$idx.load" 2>/dev/null)"
+    stopped_by_backstop=""
+    [ ! -e "$WORK/$idx.stopped" ] || stopped_by_backstop=1
+    [ ! -e "$WORK/$idx.not-started" ] || stopped_by_backstop=never
     idx=$((idx + 1))
     # Read before every other outcome, because it outranks them: a suite with a line the shell could
     # not run is failed whatever else it said, including that it could not run (#1044, #5120).
@@ -2490,7 +2478,13 @@ run-all-tests: this suite left no exit status, so it was killed or never started
       # failure (L11).
       _fl_stop_at=""
       _fl_skip=""
-      if [ "$FLAKE_RECHECK" = "1" ] && [ -n "$RUN_DEADLINE" ]; then
+      if [ "$stopped_by_backstop" = never ]; then
+        _fl_skip=" (not run: the run's backstop had fired before it started)"
+      elif [ "$FLAKE_RECHECK" = "1" ] && [ -n "$stopped_by_backstop" ]; then
+        _fl_skip=" (not rechecked: the run's backstop stopped it)"
+      elif [ "$FLAKE_RECHECK" = "1" ] && [ -e "$WORK/backstop.fired" ]; then
+        _fl_skip=" (not rechecked: the run's backstop had fired ${BACKSTOP_RESERVE}s before $DEADLINE_WHAT, so no suite is started)"
+      elif [ "$FLAKE_RECHECK" = "1" ] && [ -n "$RUN_DEADLINE" ]; then
         _fl_left=$(( RUN_DEADLINE - DEADLINE_RESERVE - $(run_now) ))
         if [ "$_fl_left" -le 0 ]; then
           _fl_skip=" (not rechecked: $DEADLINE_WHAT leaves no time to run it again)"
