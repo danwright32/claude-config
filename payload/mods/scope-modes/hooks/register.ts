@@ -6394,6 +6394,8 @@ export const stopCut = async ($: EngineInterface, cut: Cut): Promise<{ block: st
   return undefined
 }
 
+const cutSaid = async ($: EngineInterface, cut: Cut): Promise<{ deny: string }> => ({ deny: (await isAsleep($)) ? callCutRefusal(cutWhy(cut)) : cutRefusal('scope modes', cut) })
+
 /**
  * What the catch of the hook at a permission prompt answers for a prompt the hook had not answered:
  * a denial for one of the night's workers, whose prompt nobody can answer until morning, and nothing
@@ -7309,12 +7311,7 @@ export const register: Register = on => {
     // "when scope modes' own check of a TaskStop errors, the stop is let through") the catch answers
     // nothing for it, which Claude Code reads as the hook absent, so the stop goes on as it did
     // before this catch existed. It is this mod's only tool.call hook, so no other catch is asked.
-  }).catch(($, e, next) =>
-    cutCall('scope modes', e, next, {
-      mine: () => e.tool !== 'TaskStop',
-      held: async () => ({ deny: (await isAsleep($)) ? callCutRefusal(cutWhy(next.error)) : cutRefusal('scope modes', next.error) }),
-    }),
-  )
+  }).catch(($, e, next) => cutCall('scope modes', e, next, { mine: () => e.tool !== 'TaskStop', held: () => cutSaid($, next.error) }))
 
   // A held row's button: asks Claude to do that one thing, now that Dan is here and chose it. Pressed
   // by a click or by /press (#939): mod-kit raises both as modkit.press.
