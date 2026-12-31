@@ -21,9 +21,7 @@
 # which one kept each of the others.
 #   1. Its work is held somewhere other than this folder. Asked in this order, cheapest first:
 #      its branch's PR merged holding every commit the worktree has (lib/merged-prs.sh: HEAD is
-#      the PR's last commit or an ancestor of it); else every commit on its branch is also on
-#      another branch, local or remote, main among them (which covers a squash of the branch
-#      carried by a batch, a merge with no PR, and work pushed but never opened as a PR); or, on
+#      the PR's last commit or an ancestor of it); or, on
 #      no branch, its HEAD is on the default branch (lib/default-branch.sh). Under --just-merged
 #      only the merged PR counts, since with rule 3 off a fresh branch off main would qualify.
 #   2. Nothing is uncommitted, untracked files included (L5), and git could read its folder and
@@ -457,6 +455,7 @@ def=""; def_ok=1
 if [ -z "$ONLY" ] && [ -n "$mainwt" ]; then def="$(default_branch "$mainwt")"; def_ok=$?; fi
 
 landed=0; removed=0; left=0; cut=0
+mheads=""; mheads_state=unread
 settled=" "   # the worktrees a cut off removal already accounts for, so the loop below skips them
 for m in "$MARKS"/*; do
   [ -f "$m" ] || continue
@@ -574,13 +573,32 @@ for i in "${!paths[@]}"; do
       echo "  keeping $name [$b]: $why"
       continue
     else
-      # Every commit its HEAD reaches that no OTHER branch, local or remote, also reaches. Branch
-      # names cannot hold glob characters, so --exclude names exactly its own.
-      n="$(git -C "$top" rev-list --count "$h" --not --exclude="$b" --branches --remotes 2>/dev/null)" || n=""
-      case "$n" in
-        0) : ;;
-        ""|*[!0-9]*) echo "  keeping $name [$b]: $why, and git could not say whether its commits are on any other branch"; continue ;;
-        *) echo "  keeping $name [$b]: $why, and $n commit(s) on it are on no other branch, local or remote"; continue ;;
+      if [ "$mheads_state" = unread ]; then
+        if mheads="$(merged_heads "$top" "$merged")"; then mheads_state=read; else mheads_state=failed; mheads=""; fi
+      fi
+      if [ "$mheads_state" = failed ]; then
+        echo "  keeping $name [$b]: $why, and which merged pull requests ended at a commit this repository has could not be read, so whether one of them held its commits cannot be told"
+        continue
+      fi
+      IFS=$'\t' read -r hv hn hx <<<"$(pr_held "$top" "$h" "$mheads")"
+      case "$hv" in
+        remote)
+          stale_why="every commit on it is also on a remote branch, and nothing is uncommitted"
+          gone_why="every commit on it is also on a remote branch" ;;
+        held)
+          if [ -n "$hx" ]; then
+            stale_why="its HEAD is the last commit of merged PR #$hx, and nothing is uncommitted"
+            gone_why="its HEAD is the last commit of merged PR #$hx"
+          else
+            stale_why="every commit on it that no remote branch has was in a merged pull request, and nothing is uncommitted"
+            gone_why="every commit on it that no remote branch has was in a merged pull request"
+          fi ;;
+        unheld)
+          away=""
+          [ "${hx:-0}" = 0 ] || away="; $hx of those merged at a commit this repository does not have, so whether one of them did cannot be read"
+          echo "  keeping $name [$b]: $why, and $hn commit(s) on it are on no remote branch, and none of the newest $LIMIT merged pull requests is known to hold them$away"
+          continue ;;
+        *) echo "  keeping $name [$b]: $why, and git could not say whether its commits are on a remote branch or in a merged pull request"; continue ;;
       esac
       # Rule 8 (#2988): pushed in the last day with no pull request yet. A builder hands back a
       # pushed branch and the main session opens its PR later, often hours later in a queue, so the
@@ -607,8 +625,6 @@ for i in "${!paths[@]}"; do
           continue
         fi
       fi
-      stale_why="every commit on it is also on another branch, local or remote, and nothing is uncommitted"
-      gone_why="every commit on it is also on another branch, local or remote"
     fi
     kept_note="its branch is kept"
   fi
@@ -781,7 +797,7 @@ if [ "$REMOVE" -eq 0 ]; then
   [ "$cut" -gt 0 ] && echo "$cut worktree(s) were left part deleted by a removal that stopped part way. The command that finishes one is printed under it."
   [ "$landed" -gt 0 ] && echo "$landed of ${#paths[@]} worktree(s) hold work that has landed. Each is a full copy of the tree, so every repo wide search returns its hits once more per copy. The command to remove one is printed under it."
 else
-  echo "removed $removed of ${#paths[@]} worktree(s), each one whose work was already kept elsewhere (a merged PR, another branch, or the default branch) with nothing uncommitted in it; every one kept is named above with why."
+  echo "removed $removed of ${#paths[@]} worktree(s), each one whose work was already kept elsewhere (a merged PR, a remote branch, or the default branch) with nothing uncommitted in it; every one kept is named above with why."
   [ "$left" -gt 0 ] && echo "$left landed worktree(s) left for the next run, which stops starting removals ${BUDGET}s in."
 fi
 exit 1

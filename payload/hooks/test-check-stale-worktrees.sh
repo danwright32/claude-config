@@ -155,7 +155,7 @@ check "and carries the exact command that removes it" \
 check "a worktree its PR went past is stale too, every commit of it having merged" "STALE agent-contained" "$OUT"
 check "a worktree with commits its PR never held is kept" "keeping agent-newer [fix/417-newer]: it has commits PR #417 never held" "$OUT"
 check "a worktree with no merged PR is kept" "keeping agent-open [fix/9999-open]: no merged PR has this branch" "$OUT"
-check "#2309 and says its own commit is on no other branch, which is what keeps it" "keeping agent-open [fix/9999-open]: no merged PR has this branch, and 1 commit(s) on it are on no other branch, local or remote" "$OUT"
+check "#2309 and says its own commit is on no remote branch, which is what keeps it" "keeping agent-open [fix/9999-open]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch" "$OUT"
 check "a worktree with uncommitted work is kept although its PR merged" "keeping agent-dirty" "$OUT"
 check "and says that is why, in terms of what is in it" "uncommitted change(s)" "$OUT"
 check "a worktree changed in the last six hours is kept although its PR merged" "keeping agent-recent [fix/418-recent]: something in it changed in the last 360 minutes" "$OUT"
@@ -556,9 +556,7 @@ kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 # sweep reached few: 23 sat in sibling folders made with `git worktree add`, 8 under a session's
 # scratchpad, 9 inside .claude/worktrees under a name the session chose, and 9 were detached. Work
 # that shipped inside a combined batch branch, its own PR closed or never opened, passed no rule at
-# all. A worktree now qualifies when removing its folder loses nothing: every commit on its branch is
-# also on another branch, local or remote (main among them), or, detached, its HEAD is on the
-# default branch. Rules 2 to 5 are unchanged, so every case kept below would also have been kept.
+# all. Rules 2 to 5 are unchanged, so every case kept below would also have been kept.
 # Its own repository, with a remote, so the counts the cases above assert are not disturbed.
 NAPPS="$TMP/apps"; NREPO="$NAPPS/proj"; mkdir -p "$NREPO"; G -C "$NREPO" init -q -b main
 printf 'x\n' >"$NREPO/f.txt"; G -C "$NREPO" add f.txt; G -C "$NREPO" commit -qm base
@@ -577,26 +575,29 @@ ngone(){ [ -e "$1" ] && echo yes || echo no; }
 # Removed: each has every commit somewhere other than its own branch, or is detached on main.
 nwt feat/600-sib "$NAPPS/proj-wt-1"                     # a sibling folder, merged into main
 G -C "$NREPO" merge -q --no-ff -m "merge sib" feat/600-sib >/dev/null 2>&1
-nwt build/a-told-lines "$SCR/task/wt"                   # a scratchpad worktree, carried by a local batch branch
-G -C "$NREPO" branch batch/abc build/a-told-lines
 nwt feat/551-send-to "$NWT/send-to"                     # a session's own name; its PR was closed, its work
 G -C "$NREPO" branch batch/combined feat/551-send-to    # shipped inside a batch merged into main
 G -C "$NREPO" merge -q --no-ff -m "merge batch" batch/combined >/dev/null 2>&1
+G -C "$NREPO" push -q origin main >/dev/null 2>&1
 : >"$GH_MERGED"; merged batch/combined "$NREPO" batch/combined 560
 nwt build/b-figures "$NAPPS/proj-7"                     # no PR at all, its commits pushed to a remote branch
 # Pushed long ago: a branch pushed within the last day is kept for the PR that may follow (#2988).
-GIT_COMMITTER_DATE="2026-01-01T00:00:00 +0000" G -C "$NAPPS/proj-7" push -q origin build/b-figures >/dev/null 2>&1
-G -C "$NREPO" worktree add -q --detach "$NAPPS/proj-sql" main >/dev/null 2>&1   # detached, for running SQL from main
+npush(){ GIT_COMMITTER_DATE="2026-01-01T00:00:00 +0000" G -C "$1" push -q origin "$2" >/dev/null 2>&1; }
+npush "$NAPPS/proj-7" build/b-figures
 
 # Kept.
+nwt build/a-told-lines "$SCR/task/wt"                   # a scratchpad worktree, carried by a local batch branch
+G -C "$NREPO" branch batch/abc build/a-told-lines
 nwt feat/601-unique "$NAPPS/proj-wt-2"                  # a commit found nowhere else
 for k in c-dirty d-untracked e-recent f-busy g-locked h-broken; do
-  nwt "build/$k" "$NAPPS/proj-$k"; G -C "$NREPO" branch "keep/$k" "build/$k"   # each would otherwise qualify
+  nwt "build/$k" "$NAPPS/proj-$k"; npush "$NAPPS/proj-$k" "build/$k"   # each would otherwise qualify
 done
 G -C "$NREPO" worktree add -q --detach "$NAPPS/proj-detached-own" main >/dev/null 2>&1
 G -C "$NAPPS/proj-detached-own" commit -q --allow-empty -m "made on no branch"   # a detached commit on no branch
 G -C "$NREPO" worktree add -q --detach "$NAPPS/proj-detached-side" batch/abc >/dev/null 2>&1   # on a branch, not on main
-if [ "$CAN_DENY" -eq 1 ]; then nwt build/i-unreadable "$NAPPS/proj-i-unreadable"; G -C "$NREPO" branch keep/i build/i-unreadable; fi
+if [ "$CAN_DENY" -eq 1 ]; then nwt build/i-unreadable "$NAPPS/proj-i-unreadable"; npush "$NAPPS/proj-i-unreadable" build/i-unreadable; fi
+G -C "$NREPO" commit -q --allow-empty -m "on main here and not pushed"
+G -C "$NREPO" worktree add -q --detach "$NAPPS/proj-sql" main >/dev/null 2>&1   # detached, for running SQL from main
 for d in "$NAPPS"/proj-* "$SCR/task/wt" "$NWT/send-to"; do
   case "$d" in */proj-e-recent) ;; *) find "$d" -exec touch -t 202601010000 {} + 2>/dev/null ;; esac
 done
@@ -621,27 +622,25 @@ check "#2309 an lsof that lists no process at all keeps the worktree, saying why
 check_eq "#2309 and removes nothing" yes "$(ngone "$NAPPS/proj-wt-1")"
 
 run "$NREPO"
-check "#2309 a landed sibling folder worktree is called stale in report mode" "STALE $(cd "$NAPPS" && pwd -P)/proj-wt-1 [feat/600-sib]: every commit on it is also on another branch" "$OUT"
+check "#2309 a landed sibling folder worktree is called stale in report mode" "STALE $(cd "$NAPPS" && pwd -P)/proj-wt-1 [feat/600-sib]: every commit on it is also on a remote branch" "$OUT"
 check_eq "#2309 report mode removes nothing" yes "$(ngone "$NAPPS/proj-wt-1")"
 
 run --remove "$NREPO"
 check_eq "#2309 a run that removed worktrees exits 1" 1 "$RC"
-check "#2309 a sibling folder worktree merged into main is removed" "removed $(cd "$NAPPS" && pwd -P)/proj-wt-1 [feat/600-sib]: every commit on it is also on another branch" "$OUT"
+check "#2309 a sibling folder worktree merged into main is removed" "removed $(cd "$NAPPS" && pwd -P)/proj-wt-1 [feat/600-sib]: every commit on it is also on a remote branch" "$OUT"
 check_eq "#2309 its folder is gone" no "$(ngone "$NAPPS/proj-wt-1")"
 check_eq "#2309 its branch is kept" 0 "$(G -C "$NREPO" rev-parse -q --verify feat/600-sib >/dev/null; echo $?)"
-check "#2309 a scratchpad worktree whose commits a local batch branch holds is removed" "scratchpad/task/wt [build/a-told-lines]: every commit on it is also on another branch" "$OUT"
-check_eq "#2309 its folder is gone" no "$(ngone "$SCR/task/wt")"
-check "#2309 a batch carried branch with a closed PR, on main by another route, is removed" "removed send-to [feat/551-send-to]: every commit on it is also on another branch" "$OUT"
+check "#6045 a scratchpad worktree whose commits only a local batch branch holds is kept" "scratchpad/task/wt [build/a-told-lines]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch, and none of the newest 400 merged pull requests is known to hold them" "$OUT"
+check_eq "#6045 and is still there" yes "$(ngone "$SCR/task/wt")"
+check "#2309 a batch carried branch with a closed PR, on main by another route, is removed" "removed send-to [feat/551-send-to]: every commit on it is also on a remote branch" "$OUT"
 check_eq "#2309 its folder is gone" no "$(ngone "$NWT/send-to")"
-check "#2309 a branch with no PR whose commits are on a remote branch is removed" "proj-7 [build/b-figures]: every commit on it is also on another branch" "$OUT"
+check "#2309 a branch with no PR whose commits are on a remote branch is removed" "proj-7 [build/b-figures]: every commit on it is also on a remote branch" "$OUT"
 check_eq "#2309 its folder is gone" no "$(ngone "$NAPPS/proj-7")"
-# The fixture's merges moved local main past origin/main, so it is the local default branch that
-# holds this HEAD, and the line names that one rather than claiming the remote does.
 check "#2309 a detached worktree at a main commit is removed" "proj-sql [no branch]: its HEAD is on main" "$OUT"
 check_eq "#2309 its folder is gone" no "$(ngone "$NAPPS/proj-sql")"
-check "#2309 the summary counts the removed" "removed 5 of" "$OUT"
+check "#2309 the summary counts the removed" "removed 4 of" "$OUT"
 
-check "#2309 a branch with a commit found nowhere else is kept" "proj-wt-2 [feat/601-unique]: no merged PR has this branch, and 1 commit(s) on it are on no other branch, local or remote" "$OUT"
+check "#2309 a branch with a commit found nowhere else is kept" "proj-wt-2 [feat/601-unique]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch, and none of the newest 400 merged pull requests is known to hold them" "$OUT"
 check "#2309 uncommitted changes keep a worktree whose work landed" "proj-c-dirty [build/c-dirty]: it holds 1 uncommitted change(s)" "$OUT"
 check "#2309 an untracked file keeps it too" "proj-d-untracked [build/d-untracked]: it holds 1 uncommitted change(s)" "$OUT"
 check_eq "#2309 with the untracked file still there" new "$(cat "$NAPPS/proj-d-untracked/new.txt")"
@@ -691,6 +690,110 @@ G -C "$NREPO" worktree add -q -b fix/603-jreach "$NWT/agent-jreach" main >/dev/n
 run --remove --just-merged "$NWT/agent-jreach" "$NREPO"
 check "#2309 --just-merged keeps a worktree with no merged PR even when main holds its commits" "keeping agent-jreach [fix/603-jreach]: no merged PR has this branch" "$OUT"
 check_eq "#2309 and leaves it" yes "$(ngone "$NWT/agent-jreach")"
+
+UREPO="$TMP/urepo"; mkdir -p "$UREPO"; G -C "$UREPO" init -q -b main
+printf 'x\n' >"$UREPO/f.txt"; G -C "$UREPO" add f.txt; G -C "$UREPO" commit -qm base
+G init -q --bare "$TMP/uorigin.git"; G -C "$UREPO" remote add origin "$TMP/uorigin.git"
+G -C "$UREPO" push -q origin main >/dev/null 2>&1
+UWT="$UREPO/.claude/worktrees"; mkdir -p "$UWT"
+UWT_REAL="$(cd "$UREPO" && pwd -P)/.claude/worktrees"
+uadd(){ G -C "$UREPO" worktree add -q -b "$1" "$UWT/$2" main >/dev/null 2>&1; G -C "$UWT/$2" commit -q --allow-empty -m "work on $1"; }
+ucopy(){ G -C "$UREPO" worktree add -q -b "$1" "$UWT/$2" "$3" >/dev/null 2>&1; }
+udrop(){ G -C "$UREPO" worktree remove --force "$UWT/$1" >/dev/null 2>&1; G -C "$UREPO" branch -q -D "$2" >/dev/null 2>&1; }
+ugone(){ [ -e "$UWT/$1" ] && echo no || echo yes; }
+cp "$GH_MERGED" "$TMP/merged.before-6045"; : >"$GH_MERGED"
+UNHELD="1 commit(s) on it are on no remote branch, and none of the newest 400 merged pull requests is known to hold them"
+UNREAD="1 of those merged at a commit this repository does not have, so whether one of them did cannot be read"
+
+uadd fix/6045-unpushed builder
+ucopy review/6045-unpushed reviewer fix/6045-unpushed
+
+uadd fix/714-elsewhere away-builder
+printf 'fix/714-elsewhere\t2222222222222222222222222222222222222222\t714\n' >>"$GH_MERGED"
+ucopy review/714-elsewhere away-review fix/714-elsewhere
+
+uadd fix/713-mainin mainin-builder; merged fix/713-mainin "$UWT/mainin-builder" HEAD 713
+ucopy review/713-mainin mainin-review fix/713-mainin
+G -C "$UREPO" commit -q --allow-empty -m "main moves on"; G -C "$UREPO" push -q origin main >/dev/null 2>&1
+G -C "$UWT/mainin-review" merge -q --no-ff -m "the reviewer merges main in" main >/dev/null 2>&1
+
+uadd fix/712-own own-builder; merged fix/712-own "$UWT/own-builder" HEAD 712
+ucopy review/712-own own-review fix/712-own
+G -C "$UWT/own-review" commit -q --allow-empty -m "the reviewer's own commit"
+
+uadd fix/711-behind behind-builder
+ucopy review/711-behind behind-review fix/711-behind
+G -C "$UWT/behind-builder" commit -q --allow-empty -m "a fix pushed after the review began"
+merged fix/711-behind "$UWT/behind-builder" HEAD 711
+udrop behind-builder fix/711-behind
+
+uadd fix/710-merged done-builder; merged fix/710-merged "$UWT/done-builder" HEAD 710
+ucopy review/710-merged done-review fix/710-merged
+udrop done-builder fix/710-merged
+
+uadd build/715-pushed pushed
+GIT_COMMITTER_DATE="2026-01-01T00:00:00 +0000" G -C "$UWT/pushed" push -q origin build/715-pushed >/dev/null 2>&1
+uadd build/716-ahead ahead
+GIT_COMMITTER_DATE="2026-01-01T00:00:00 +0000" G -C "$UWT/ahead" push -q origin build/716-ahead >/dev/null 2>&1
+G -C "$UWT/ahead" commit -q --allow-empty -m "made after the push"
+find "$UWT" -exec touch -t 202601010000 {} + 2>/dev/null
+
+grep -v "$(printf '\t710$')" "$GH_MERGED" >"$TMP/merged.cut"
+GH_MERGED="$TMP/merged.cut" STALE_WT_LIMIT=4 run "$UREPO"
+check "#6045 a review copy whose pull request is past the end of the merged list is kept, naming how many were read" \
+  "keeping done-review [review/710-merged]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch, and none of the newest 4 merged pull requests is known to hold them; $UNREAD" "$OUT"
+check_not "#6045 and is not called stale" "STALE done-review" "$OUT"
+
+mkdir -p "$TMP/shim-nobatch"
+printf '#!/bin/sh\ncase " $* " in *" cat-file --batch-check "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" >"$TMP/shim-nobatch/git"
+chmod +x "$TMP/shim-nobatch/git"
+OUT="$(PATH="$TMP/shim-nobatch:$PATH" STALE_WT_GH="$TMP/bin/gh" bash "$SCRIPT" --remove "$UREPO" 2>&1)"
+check "#6045 when git cannot say which merged pull requests ended at a commit here, a review copy is kept, saying so" \
+  "keeping done-review [review/710-merged]: no merged PR has this branch, and which merged pull requests ended at a commit this repository has could not be read" "$OUT"
+check_eq "#6045 and is still there" no "$(ugone done-review)"
+check "#6045 while a branch whose own pull request merged is still removed" "removed mainin-builder [fix/713-mainin]: PR #713 merged" "$OUT"
+
+GH_FAIL=1 run --remove "$UREPO"
+check_eq "#6045 a merged list that cannot be read exits 2" 2 "$RC"
+check "#6045 and says so" "could not read the merged pull requests" "$OUT"
+check_eq "#6045 and the review copy a merged pull request held is still there" no "$(ugone done-review)"
+
+run "$UREPO"
+check "#6045 report mode calls a review copy at its merged pull request's last commit stale, naming the pull request" \
+  "STALE done-review [review/710-merged]: its HEAD is the last commit of merged PR #710, and nothing is uncommitted" "$OUT"
+check_eq "#6045 and removes nothing" no "$(ugone done-review)"
+
+run --remove --just-merged "$UWT_REAL/done-review" "$UREPO"
+check "#6045 --just-merged still asks only for a merged pull request of the branch itself" "keeping done-review [review/710-merged]: no merged PR has this branch" "$OUT"
+check_eq "#6045 and leaves the copy another branch's pull request held" no "$(ugone done-review)"
+
+run --remove "$UREPO"
+check "#6045 an unpushed branch with no pull request is kept though a review branch holds the same commit" \
+  "keeping builder [fix/6045-unpushed]: no merged PR has this branch, and $UNHELD" "$OUT"
+check "#6045 and so is the review copy cut from it" "keeping reviewer [review/6045-unpushed]: no merged PR has this branch, and $UNHELD" "$OUT"
+check_eq "#6045 both are still there" "no no" "$(ugone builder) $(ugone reviewer)"
+check "#6045 a review copy at its merged pull request's last commit is removed, its builder's branch gone" \
+  "removed done-review [review/710-merged]: its HEAD is the last commit of merged PR #710 (its branch is kept)" "$OUT"
+check_eq "#6045 its folder is gone, and its branch is kept" "yes 0" "$(ugone done-review) $(G -C "$UREPO" rev-parse -q --verify review/710-merged >/dev/null; echo $?)"
+check "#6045 a review copy cut before the pull request's last commit is removed too" \
+  "removed behind-review [review/711-behind]: every commit on it that no remote branch has was in a merged pull request (its branch is kept)" "$OUT"
+check_eq "#6045 its folder is gone" yes "$(ugone behind-review)"
+check "#6045 a review copy holding a commit of the reviewer's own is kept" "keeping own-review [review/712-own]: no merged PR has this branch, and $UNHELD" "$OUT"
+check "#6045 and so is one the reviewer merged main into, the merge being a commit no pull request held" \
+  "keeping mainin-review [review/713-mainin]: no merged PR has this branch, and $UNHELD" "$OUT"
+check_eq "#6045 both are still there" "no no" "$(ugone own-review) $(ugone mainin-review)"
+check "#6045 a branch whose pull request merged at a commit not here is kept though a review branch holds its commit" \
+  "keeping away-builder [fix/714-elsewhere]: PR #714 merged at a commit this repository does not have, so whether it holds this worktree's commits cannot be read here, and $UNHELD; $UNREAD" "$OUT"
+check "#6045 and so is its review copy, saying a pull request ended at a commit not here" \
+  "keeping away-review [review/714-elsewhere]: no merged PR has this branch, and $UNHELD; $UNREAD" "$OUT"
+check_eq "#6045 both are still there" "no no" "$(ugone away-builder) $(ugone away-review)"
+check "#6045 a branch pushed long ago with no pull request is removed, as before" \
+  "removed pushed [build/715-pushed]: every commit on it is also on a remote branch (its branch is kept)" "$OUT"
+check_eq "#6045 its folder is gone" yes "$(ugone pushed)"
+check "#6045 a pushed branch with a commit made since is kept" "keeping ahead [build/716-ahead]: no merged PR has this branch, and $UNHELD" "$OUT"
+check_eq "#6045 and is still there" no "$(ugone ahead)"
+check "#6045 the summary counts the three removed" "removed 3 of 10 worktree(s)" "$OUT"
+cp "$TMP/merged.before-6045" "$GH_MERGED"
 
 # --- one named worktree, just merged (claude-config#1521) --------------------
 # merge-when-ready.sh asks about the one worktree of the branch it has just merged, the moment the
@@ -801,7 +904,7 @@ printf 'fix/800-open-pr\t800\n' >"$GH_OPEN"
 run --remove "$SREPO"
 check "#2943 a worktree whose branch has an open pull request is kept, naming it" "keeping agent-openpr [fix/800-open-pr]: its branch has an open pull request, #800" "$OUT"
 check_eq "#2943 and is still there" no "$(sgone agent-openpr)"
-check "#2943 control: a pushed worktree with no open pull request is still removed" "removed agent-pushed [fix/801-pushed]: every commit on it is also on another branch" "$OUT"
+check "#2943 control: a pushed worktree with no open pull request is still removed" "removed agent-pushed [fix/801-pushed]: every commit on it is also on a remote branch" "$OUT"
 check_eq "#2943 control: and is gone" yes "$(sgone agent-pushed)"
 check_eq "#2988 control: no branch pushed in the last day, so the closed pull requests are never asked" \
   0 "$(grep -c 'pr list --state closed' "$GH_CALLS" || true)"
@@ -948,18 +1051,18 @@ check "#2988 a worktree whose branch was pushed in the last day with no pull req
   "keeping agent-fresh [fix/806-fresh]: its branch was pushed 0 hour(s) ago and has no pull request yet" "$OUT"
 check_eq "#2988 and is still there" no "$(sgone agent-fresh)"
 check "#2988 one pushed as recently whose pull request was closed unmerged follows the rules before it" \
-  "removed agent-closed [fix/807-closed]: every commit on it is also on another branch" "$OUT"
+  "removed agent-closed [fix/807-closed]: every commit on it is also on a remote branch" "$OUT"
 check_eq "#2988 and is gone" yes "$(sgone agent-closed)"
 check "#2988 one pushed as recently whose pull request merged is removed" "removed agent-fmerged [fix/808-merged]: PR #808 merged" "$OUT"
 check_eq "#2988 the closed pull requests are read once, not once per worktree" \
   1 "$(grep -c 'pr list --state closed' "$GH_CALLS" || true)"
-# A branch whose remote copy has gone has no push to keep it for: its commits on another local branch
-# are what qualify it, as before.
 PUSHED_AT="$FRESH" sadd fix/809-remote-gone agent-rgone
 G -C "$SREPO" branch keep/809 fix/809-remote-gone
 G -C "$SREPO" push -q origin --delete fix/809-remote-gone >/dev/null 2>&1
 run --remove "$SREPO"
-check "#2988 one whose remote branch is gone follows the rules before it" "removed agent-rgone [fix/809-remote-gone]" "$OUT"
+check "#6045 one whose remote branch is gone, its commits on another local branch alone, is kept" \
+  "keeping agent-rgone [fix/809-remote-gone]: no merged PR has this branch, and 1 commit(s) on it are on no remote branch" "$OUT"
+check_eq "#6045 and is still there" no "$(sgone agent-rgone)"
 # The closed pull requests cannot be read: whether this branch's was closed cannot be told, so it is
 # kept, and the line says that is why rather than claiming it has no pull request.
 GH_CLOSED_FAIL=1 run --remove "$SREPO"
@@ -974,7 +1077,7 @@ check "#2988 with no record of the push, a remote copy whose last commit is rece
   "keeping agent-fresh [fix/806-fresh]: its branch's remote copy holds a commit made 0 hour(s) ago and has no pull request yet" "$OUT"
 # Past the window, nothing keeps it.
 STALE_WT_PUSHED_HOURS=0 run --remove "$SREPO"
-check "#2988 once the push is older than the window it is removed" "removed agent-fresh [fix/806-fresh]: every commit on it is also on another branch" "$OUT"
+check "#2988 once the push is older than the window it is removed" "removed agent-fresh [fix/806-fresh]: every commit on it is also on a remote branch" "$OUT"
 
 # --- #4516: a worktree an open Claude Code session is working in ------------
 LREPO="$TMP/lrepo"; mkdir -p "$LREPO"; G -C "$LREPO" init -q -b main

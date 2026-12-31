@@ -18541,9 +18541,19 @@ names only where it started, so where each open session is now is read from its 
 session counts as open while its own process runs, even when its record has had no stamp for over
 five minutes because the Mac slept (#4564).
 Its work counts as kept elsewhere when its PR merged holding every commit, or when
-every commit on its branch is also on another branch, local or remote (which covers work shipped in
-a combined batch branch, or pushed with no PR), or, for a worktree on no branch, when its HEAD is on
-the default branch. The sweep also keeps a worktree whose branch has an open pull request, and,
+every commit on its branch is on a remote branch, the remote's default branch among them (which
+covers work pushed with no PR), or was in a merged pull request of any branch, or, for a worktree on
+no branch, when its HEAD is on the default branch. A second local branch holding the same commits
+counts for nothing (#6045): a review branch cut from an unpushed branch is in the same clone, so it
+is no backup and says nothing of whether the work is finished, and each of the two once vouched for
+the other. So a branch that was never pushed and has no merged pull request keeps its worktree, and
+so does every copy of it. A review or helper worktree, whose branch is never pushed and has no pull
+request of its own, goes once a merged pull request held its commits: its HEAD is that pull
+request's last commit as GitHub recorded it, or a commit before it. A commit of the reviewer's own,
+a merge of main among them, keeps it. A merged pull request is read from the newest
+`STALE_WT_LIMIT` of them, so a copy whose pull request is older than those is kept, and one that
+merged at a commit this repository does not have holds nothing here: the line that keeps a worktree
+says how many of those there were. The sweep also keeps a worktree whose branch has an open pull request, and,
 while the Mac is asleep, one that a session sleep mode has working overnight has worked in (its
 session registry folder or a file it edited is inside it), because a pushed branch counts as kept
 elsewhere and an idle session looks abandoned after six hours (#2943). When the open pull requests,
