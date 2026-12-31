@@ -50,8 +50,10 @@
 #     or non text query, a payload it cannot read whose raw text names a database tool, and
 #     lib/sql-read-only.py failing to load (then even a select is asked about, naming the file),
 #     and python3 missing from PATH (asked the same way, naming python3). For a shell client it
-#     also covers statements in a file or on its input, an option it does not know, a shell
-#     variable in a statement, and lib/db-write-calls.py or lib/shell-words.py failing to load.
+#     also covers statements in a file or on its input, an option it does not know and a shell
+#     variable in a statement, and lib/db-write-calls.py or lib/shell-words.py failing to load. The
+#     one exception is a psql run in a local test database (lib/local-test-db.py): its statements
+#     may go unread, and this hook then passes it over (Dan, 2026-12-30, #6072).
 #     The registration carries onFailure block, so a crash or a timeout refuses the call rather than
 #     letting a write through unasked.
 #
@@ -714,7 +716,8 @@ if tool == "Bash":
         ask(sw_why + ", so the command, which names a database client, could not be read", "2536")
     cwd = d.get("cwd")
     try:
-        found = calls.bash_findings(command, judge, sw, cwd if isinstance(cwd, str) else "")
+        found = [f for f in calls.bash_findings(command, judge, sw, cwd if isinstance(cwd, str) else "")
+                 if not calls.is_let_through(f)]
     except Exception as e:
         ask("the command names a database client and could not be read (" + type(e).__name__
             + "), so the call could not be classified as read only", "2536")
