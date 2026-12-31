@@ -15,6 +15,11 @@ unset TEST_PUSH_GIT_INTERRUPTS
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 LIB="$DIR/lib/push-git.sh"
 pass=0
 fail=0
@@ -319,7 +324,7 @@ if [ -e "$CASES/.git/refs/heads/FEAT" ]; then
   got="$(alone "$CASES-broken" ref HEAD)"; rc=$?
   unread "HEAD on a branch named in another case, whose commit is not here" "$rc" "$got"
 else
-  echo "UNMEASURED: this disk tells FEAT from feat, so a branch named in another case was not read"
+  echo "SUITE-PART-UNMEASURED a branch named in another case, because this disk tells FEAT from feat"
 fi
 git -C "$CASES" pack-refs --all --prune
 same "fixture: no branch file is left once references are packed" "" "$(find "$CASES/.git/refs/heads" -type f)"
@@ -334,7 +339,7 @@ if git clone -q --ref-format=reftable --branch feat "$T" "$TMPROOT/tables" 2>/de
   got="$(alone "$TMPROOT/tables" ref HEAD)"; rc=$?
   same "HEAD on a branch in a table named in another case is said as absent, as plain git says" "1:" "$rc:$got"
 else
-  echo "UNMEASURED: this git makes no repository that keeps references in tables, so none was read"
+  echo "SUITE-PART-UNMEASURED a repository that keeps references in tables, because this git makes none"
 fi
 
 O="$TMPROOT/odd"
@@ -344,8 +349,10 @@ ODD=('we"ird.py' "ta${TAB}b.py" 'back\slash.py' "new${NL}line.py" "caf$E_ACUTE.p
 for name in "${ODD[@]}"; do printf 'x\n' > "$O/$name"; git -C "$O" add -- "$name"; done
 git -C "$O" commit -qm "odd names"
 ODDC="$(git -C "$O" rev-parse HEAD)"
+( pg_open "$O" && pg_names "$PG_DIR" "$HEADC" "$ODDC" && pg_close "$PG_DIR" ) > "$TMPROOT/odd-names"
+same "the changed names are read and the reading closed" 0 "$?"
 READ=()
-while IFS= read -r -d '' name; do READ+=("$name"); done < <(pg_open "$O" && pg_names "$PG_DIR" "$HEADC" "$ODDC" && pg_close "$PG_DIR")
+while IFS= read -r -d '' name; do READ+=("$name"); done < "$TMPROOT/odd-names"
 same "every changed name is listed once" "${#ODD[@]}" "${#READ[@]}"
 listed="$NL$(git -C "$O" diff --name-only "$HEADC" "$ODDC")$NL"
 holds() { local want="$1" one; shift; for one in "$@"; do [ "$one" = "$want" ] && { printf 'listed'; return 0; }; done; printf 'not listed'; }
@@ -416,6 +423,17 @@ same "a moved file, asked only for what is there now, is listed where it is, as 
 same "a moved file, asked for with -M, is listed under its new name alone" "moved.sh|" "$(pg_names "$PG_DIR" "$HEADC" "$MOVED" -M | tr '\0' '|')"
 same "a moved file's two names as a pair" "R100|bad.sh|moved.sh|" "$(pg_ask "$PG_DIR" diff -M --name-status -z "$HEADC" "$MOVED" | tr '\0' '|')"
 case "$(pg_diff "$PG_DIR" "$HEADC" "$MOVED")" in *'rename to moved.sh'*) ok ;; *) bad "a comparison shows a moved file as a rename unless it is told otherwise" ;; esac
+pg_close "$PG_DIR"
+
+NULS="$TMPROOT/nuls"
+cp -R "$T" "$NULS"
+printf 'echo HIDDENLINE\n\0\n' > "$NULS/nul.sh"
+git -C "$NULS" add nul.sh
+git -C "$NULS" commit -qm "a file holding a null byte"
+NULC="$(git -C "$NULS" rev-parse HEAD)"
+pg_open "$NULS"
+case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" | tr -d '\0')" in *'+echo HIDDENLINE'*) ok ;; *) bad "the lines a file adds are shown though it holds a null byte" ;; esac
+case "$(pg_diff "$PG_DIR" "$HEADC" "$NULC" --no-text | tr -d '\0')" in *HIDDENLINE*) bad "a caller that asks for no text of a binary file is given none" ;; *'Binary files'*) ok ;; *) bad "a caller that asks for no text of a binary file is told it differs" ;; esac
 pg_close "$PG_DIR"
 
 RULES="$TMPROOT/committed-rules"
@@ -631,7 +649,7 @@ ended() {
   fi
   wait "$reader"
 } 2>/dev/null
-mkfifo "$TMPROOT/never"
+fifo_gate_make "$TMPROOT/never" || bad "fixture: the pipe a held reading waits at could not be made"
 for how in KILL TERM HUP INT; do
   rm -f "$TMPROOT/ready"
   set -m
