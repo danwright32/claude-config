@@ -19631,6 +19631,21 @@ then is touched the same way, so its tools come back at the end of that turn. A 
 be touched is named in the session (by a turn's look only the first time) and tried again at the
 next look or mod-kit reload. If a mod's tools are still missing, a new session brings them back.
 
+Every open session shares the one mods folder, so a touch made for one session loads that mod again
+in all of them. Until #6147 each session knew only its own touches, and took another session's for a
+real change. mod-kit also starts again when Claude Code replaces the hooks worker every mod shares
+(a mod that holds it past the heartbeat), so on 2026-12-31, with nothing installed for hours, each
+such start touched about 15 mods and every other session's next start touched them again. Now each
+session keeps the text of every manifest it has read, and a manifest whose time moved while its text
+stayed the same has not changed, whoever touched it. A module's own files still count by their time.
+So with nothing really changed, no start and no turn touches anything. After a real change each open
+session still touches the mod once at its next mod-kit start, and once more at a turn if another mod
+it depends on changed too, since each session has to load the mod again after its own copy of the
+other mod; later turns and starts add none. A session whose mod-kit is from before #6147 can go on
+making needless touches until it loads the new one, and those still load the mods again in every
+session, but a session on the new one never answers them with touches of its own. The first start on
+the new copy has no texts to compare, so it goes by the times once more.
+
 A mod that loads again before a mod it depends on keeps that mod's older members (#1281, measured on
 Claude Code 2.1.302 with two throwaway mods in a headless session that hot reloads): the provider
 reloading afterwards does not reach it, and a call to a member added since throws at the call site,
@@ -20158,7 +20173,7 @@ always runs.
 
 #607 to #609, #605, #610, #663, #667, #688, #690, #698, #700, #703, #705, #707, #712, #726, #730,
 #743, #744, #939, #1012, #1190, #1252, #1306, #1484, #1682, #1765, #1814, #1830, #2100, #2467,
-#5821
+#5821, #6147
 
 </td></tr>
 <tr><td>
@@ -23457,7 +23472,7 @@ same code on this Mac only. Any other `gh` command goes ahead with one dim line,
 structural
 labels are also what `/next-issue`'s structural slot brings forward: `rank-next-issues.py` gives the
 last pick of every picker to the highest ranked open structural issue when no pick is one, never in
-place of a p0, a p1 or a lesson sweep, and `test-rank-next-issues.sh` holds its list to this one.
+place of a p0 or a p1, and `test-rank-next-issues.sh` holds its list to this one.
 Once its cooldown has passed, the end of turn issue review runs `hooks/lib/area-check-review.mjs`
 (the mod's `hooks/weekly.ts` under node) before it reads the spool. Once a week the review carries
 one line of this Mac's counts for the last 7 days (sessions loaded, first writes judged and held,

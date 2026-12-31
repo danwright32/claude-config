@@ -641,13 +641,23 @@ MILESTONE_FIX = (
     "routinely two categories at once and can hold only one milestone."
 )
 
+def priority_scale():
+    path = os.path.join(_HERE, "..", "skills", "milestone", "priority-levels.tsv")
+    try:
+        with open(path, encoding="utf-8", errors="strict") as f:
+            rows = [line.rstrip("\n").split("\t") for line in f if line.strip()]
+        if [row[0] for row in rows] != ["priority-p%d" % n for n in range(5)] or not all(
+                len(row) == 5 and all(row) for row in rows):
+            raise ValueError("not the five levels")
+        return "".join("     %s   %s\n" % (row[0], row[2]) for row in rows)
+    except (OSError, ValueError) as e:
+        return ("     priority-p0 to priority-p4 (priority-levels.tsv could not be read: %s. "
+                "NAMING.md has the meanings)\n" % type(e).__name__)
+
+
 PRIORITY_FIX = (
     "PRIORITY. Exactly one level, the only urgency scale:\n"
-    "     priority-p0   broken now, drop everything\n"
-    "     priority-p1   important, do next\n"
-    "     priority-p2   normal, the default for real work\n"
-    "     priority-p3   nice to have\n"
-    "     priority-p4   someday, maybe never\n"
+    + priority_scale() +
     "   YOU PICK IT, whoever noticed, and say the issue and its level in one line under \"Decided for "
     "you\" (claude-config#5715).\n"
     "   If the five labels do not exist in the repo yet: bash ~/.claude/skills/milestone/ensure-priority-labels.sh "
