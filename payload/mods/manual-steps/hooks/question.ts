@@ -11,6 +11,7 @@ const QUOTE_LINE = /^\s*>/
 const LISTED = /^\s*(?:[-*+]|\d+[.)])\s+/
 const CODE_LINE = '\ue000'
 const QUOTED_LINE = '\ue001'
+const QUOTED_LINES = /\ue001/g
 const LIST_MARK = '\ue002'
 const CLOSERS = /^["'\u201d)\]*_\ue000\s]*$/
 const CLOSING_MARKS = /^["'\u2019\u201d)\]*_]*(?:\s*\ue000)*/
@@ -236,7 +237,7 @@ export const askAtEnd = (reply: string): Ask | null => {
   const paragraph = lastParagraph(plain.text)
   if (!paragraph) return null
   const { from } = paragraph
-  const p = plain.text.slice(from, paragraph.to).replaceAll(QUOTED_LINE, ' ')
+  const p = plain.text.slice(from, paragraph.to).replace(counted(QUOTED_LINES), ' ')
   const at = lastAsked(p)
   if (at < 0) return null
   const after = p.slice(at + 1)
