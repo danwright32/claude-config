@@ -1177,9 +1177,21 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
 - **What cannot be read keeps a session open.** The folder, `ps`, a running process's record or its
   session id: while any of them cannot be read, or the look takes over five seconds, every quiet
   session that did not close cleanly counts as open and its record stays, said once in the debug
-  log. A missing start leaves the process running. The file is undocumented, so a Claude Code that
-  drops it shows as that line. A folder that is there and names no process reads as nothing running,
-  which is the rule from before.
+  log. A missing start leaves the process running.
+- **Records that lack a session known to run cannot be read (#6115, 2026-12-31).** The file is
+  undocumented, so a Claude Code that drops it, moves it or words its start another way once read as
+  nothing running. Two sessions are known to run whatever the folder holds: the one asking, and any
+  stamped within five minutes. Where no running process is named for one of them, the whole look is
+  "cannot be read", naming the folder and that session. A stamped session whose own record names a
+  process that has ended was killed, and proves nothing. With nobody known to run, an empty folder
+  still reads as nothing running. A session killed without closing whose record went with it holds
+  the readers at "cannot be read" until its last stamp is five minutes old.
+- **Both readers, one table.** The mod and `hooks/lib/session_registry.py` answer the same cases,
+  `payload/mods/session-registry/tests/process-records.ts`, which each one's suite runs.
+- **Said at the start (#6115).** An interactive session looks for its own record a minute after it
+  starts, up to five looks a minute apart, and says one transcript line once two looks found it
+  missing. A look that failed, or a folder that is not there, says nothing there, and neither does a
+  headless run. A resumed session that has said it does not say it again.
 - **Where it is asked.** The list, the archive at a session start and the search for a transcript
   (made for every session the list calls open) ask the one rule. A session's own record on disk is
   gone on with only where its process also began before the last stamp, so a session resumed after a

@@ -19926,7 +19926,10 @@ on a clean end, dead after five quiet minutes unless its process is still runnin
 session's is just after the Mac wakes. Which processes run is read from Claude Code's own records
 (`~/.claude/sessions`) and one `ps`, only when a record is quiet, and the answer is kept for a
 minute; while it cannot be read, a quiet session counts as open and its record is not archived,
-said once in the debug log (#5990). A record that ended over an hour ago moves at the
+said once in the debug log (#5990). Records that name no running process for the session asking, or
+for one stamped within five minutes, cannot be read either, here and in the shell hooks' reader; an
+interactive session whose own process they lack says so once, in the transcript, about two minutes
+after it starts (#6115). A record that ended over an hour ago moves at the
 next session start to `~/.claude/state/sessions-archive/<the UTC day it ended>`, never deleted on
 the way, unless it still names background jobs, which the job watcher reads for its full 7 days; a
 day's folder goes once that whole day is 7 days past (#633). The list reads again only the records
@@ -19971,7 +19974,7 @@ looked for again on the next read (#1636).
 
 </td><td>
 
-#605, #611, #612, #700, #911, #1636, #4476, #5990
+#605, #611, #612, #700, #911, #1636, #4476, #5990, #6115
 
 </td></tr>
 <tr><td>

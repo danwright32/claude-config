@@ -18,8 +18,8 @@ case "${T%/}" in ''|"${HOME%/}")
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1 ;;
 esac
-alive=""
-trap '[ -z "$alive" ] || { kill "$alive"; wait "$alive"; } 2>/dev/null; chmod -R u+rwX "$T" 2>/dev/null; rm -rf "$T"' EXIT
+alive=""; here=""
+trap 'for p in $alive $here; do { kill "$p"; wait "$p"; } 2>/dev/null; done; chmod -R u+rwX "$T" 2>/dev/null; rm -rf "$T"' EXIT
 
 CONF="$T/conf"; REG="$CONF/state/sessions"; PROCS="$CONF/sessions"; PROJ="$T/projects"
 export CLAUDE_SESSION_REGISTRY_DIR="$REG" CLAUDE_PROJECTS_DIR="$PROJ"
@@ -30,6 +30,8 @@ SELF=self-0000
 
 sleep 600 &
 alive=$!
+sleep 600 &
+here=$!
 bash -c 'exit 0' &
 dead=$!
 wait "$dead"
@@ -41,6 +43,7 @@ start_over() {
   rm -rf "$CONF" "$PROJ"
   mkdir -p "$REG" "$PROCS" "$PROJ"
   record "$SELF" "$FRESH" null
+  printf '{"pid":%s,"sessionId":"%s","cwd":"/work/%s"}' "$here" "$SELF" "$SELF" > "$PROCS/$here.json"
 }
 record() { printf '{"v":1,"sessionId":"%s","cwd":"/work/%s","repoRoot":null,"startedAt":1,"lastSeen":%s,"closedAt":%s,"edits":[],"extra":{}}' "$1" "$1" "$2" "$3" > "$REG/$1.json"; }
 process() { printf '{"pid":%s,"sessionId":"%s","cwd":"/work/%s","procStart":"%s"}' "$1" "$2" "$2" "$3" > "$PROCS/$1.json"; }
@@ -159,6 +162,66 @@ eq "and every claim unknown" "unknown" "$(claim closed | cut -f 1)"
 record "$SELF" "$FRESH" null
 eq "control: stamped, it is told both have ended" "closed absent " "$(ended closed absent)"
 
+echo "session-registry: the shell's reader and the mod's give one answer on one folder of process records (#6115)"
+CASES="$HERE/../mods/session-registry/tests/process-records.ts"
+cat > "$T/table.py" <<'PY'
+import json, os, shutil, sys
+reader, cases, root, one, two, gone, now = sys.argv[1:8]
+sys.path.insert(0, os.path.dirname(reader))
+import session_registry as sr
+text = open(cases, encoding="utf-8").read()
+now = int(now)
+slots = {"RUNNING-1": one, "RUNNING-2": two, "ENDED": gone}
+rows = json.loads(text[text.index("= [") + 2:])
+for c in rows:
+    shutil.rmtree(root, ignore_errors=True)
+    registry, folder = os.path.join(root, "state", "sessions"), os.path.join(root, "sessions")
+    os.makedirs(registry)
+    for sid, seen in [(s, now) for s in c["stamped"]] + [("quiet", now - 20 * 60000)]:
+        with open(os.path.join(registry, sid + ".json"), "w") as fh:
+            json.dump({"sessionId": sid, "lastSeen": seen, "closedAt": None}, fh)
+    if c["folder"] is not None:
+        os.makedirs(folder)
+    for name, held in (c["folder"] or {}).items():
+        pid = next((slots[s] for s in slots if s in name), one)
+        for s in slots:
+            name = name.replace(s, slots[s])
+        if isinstance(held, dict) and held.get("procStart"):
+            held = dict(held, procStart=sr.started(int(pid)) if held["procStart"] == "ITS OWN" and pid != gone else "Mon Jan 5 09:00:00 2026")
+        with open(os.path.join(folder, name), "w") as fh:
+            fh.write(held if isinstance(held, str) else json.dumps(held))
+    r = sr.Registry(registry, now, c["asker"])
+    said = r.session("quiet")[0]
+    why = r.processes.unread or ""
+    ok = said == c["quiet"] and c["why"] in why and (said == "unknown") == bool(why and "quiet" not in r.processes.running)
+    print("%s\t%s\t%s: %s" % ("ok" if ok else "FAIL", c["what"], said, why))
+print("read\t%d" % len(rows))
+PY
+table="$(python3 -B "$T/table.py" "$READER" "$CASES" "$T/table" "$alive" "$here" "$dead" "$NOW" 2>&1)"
+while IFS=$'\t' read -r verdict what got; do
+  case "$verdict" in
+    ok) passed=$((passed + 1)) ;;
+    read) table_read="$what" ;;
+    *) failed=$((failed + 1)); echo "  FAIL: where $what"; echo "    got:    [$got]" ;;
+  esac
+done <<<"$table"
+if [ "${table_read:-0}" -gt 0 ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "  FAIL: the table of cases shared with the mod was not read to its end: $table"; fi
+
+echo "session-registry: with no process record of a session known to run, nothing is called ended, and each answer says why (#6115)"
+start_over
+rm -f "$PROCS"/*
+record silent "$SILENT" null
+eq "none for the session asking" "" "$(ended silent)"
+eq "nor is one the registry does not hold" "" "$(ended nowhere)"
+case "$(claim silent)" in "unknown	it has been silent for 20 minutes, and Claude Code's process records /"*"/conf/sessions name no running process for session $SELF, which the session registry saw within the last 5 minutes") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: a claim is not unknown naming the folder and the session: $(claim silent)" ;; esac
+case "$(places)" in *"process records"*"name no running process for session $SELF"*"may be missing"*) passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: the places are given although no record names a session known to run: $(places)" ;; esac
+record silent "$SILENT" "$SILENT"
+eq "control: one that closed has still ended" "silent " "$(ended silent)"
+rm -f "$REG"/*.json
+eq "with no session stamped lately, a scheduled reader is told every place there is: none" "" "$(places)"
+
+{ kill "$here"; wait "$here"; } 2>/dev/null
+here=""
 { kill "$alive"; wait "$alive"; } 2>/dev/null
 alive=""
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$passed" "$failed"

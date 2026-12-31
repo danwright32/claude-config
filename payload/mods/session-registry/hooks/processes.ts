@@ -1,4 +1,4 @@
-export type Processes = { running: Map<string, number | null>; unread: string | null }
+export type Processes = { running: Map<string, number | null>; ended: Set<string>; records: number | null; unread: string | null }
 export type ProcessIo = {
   list: (dir: string) => Promise<readonly { name: string }[]>
   read: (path: string) => Promise<string>
@@ -7,7 +7,22 @@ export type ProcessIo = {
   clock: { after: (ms: number, fn: () => void) => { cancel: () => void } }
 }
 
-export const NOT_LOOKED: Processes = { running: new Map(), unread: null }
+export const DEAD_MS = 5 * 60_000
+export type KnownToRun = { asker: string | null; stamped: Iterable<string> }
+
+export const NOT_LOOKED: Processes = { running: new Map(), ended: new Set(), records: null, unread: null }
+export const answeredFor = (processes: Processes, dir: string, known: KnownToRun): Processes => {
+  if (processes.unread !== null) return processes
+  const without = (id: string, why: string): Processes => ({ ...processes, unread: `Claude Code's process records ${dir} name no running process for session ${id}, which ${why}` })
+  if (known.asker !== null && !processes.running.has(known.asker)) return without(known.asker, 'is the one asking')
+  const missing = [...known.stamped].filter(id => id !== known.asker && !processes.running.has(id) && !processes.ended.has(id)).sort()[0]
+  return missing === undefined ? processes : without(missing, `the session registry saw within the last ${DEAD_MS / 60_000} minutes`)
+}
+export const whyUnrecorded = (processes: Processes, dir: string): string | null => {
+  if (processes.records === null) return null
+  if (processes.unread !== null) return processes.unread
+  return processes.records === 0 ? `${dir} holds no file named for a process number` : `none of the ${processes.records} in ${dir} names it with its process running`
+}
 export const mayRun = (processes: Processes, sessionId: string): boolean => processes.running.has(sessionId) || processes.unread !== null
 export const mayHaveStamped = (processes: Processes, sessionId: string, at: number): boolean => {
   const began = processes.running.get(sessionId)
@@ -22,7 +37,7 @@ const SESSION_ID = /^[A-Za-z0-9-]+$/
 const START = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$/
 const ALWAYS_RUNNING = '1'
 
-const unread = (why: string): Processes => ({ running: new Map(), unread: why })
+const unread = (why: string): Processes => ({ ...NOT_LOOKED, unread: why })
 const startOf = (text: unknown): string | null => {
   const words = typeof text === 'string' ? text.trim().split(/\s+/).join(' ') : ''
   return START.test(words) ? words : null
@@ -61,16 +76,21 @@ const look = async (io: ProcessIo, dir: string): Promise<Processes> => {
   } catch (err) {
     return unread(`${dir} could not be listed (${err instanceof Error ? err.message : String(err)})`)
   }
-  if (!pids.length) return NOT_LOOKED
+  if (!pids.length) return { ...NOT_LOOKED, records: 0 }
   const pathOf = (pid: string) => `${dir}/${pid}.json`
   const [starts, texts] = await Promise.all([startsOf(io, pids), Promise.all(pids.map(pid => io.read(pathOf(pid)).catch(() => null)))])
   if (starts === null) return unread('ps did not say which processes run')
   const running = new Map<string, number | null>()
+  const ended = new Set<string>()
   const doubts: string[] = []
   for (const [i, pid] of pids.entries()) {
     const start = starts.get(pid)
-    if (start === undefined) continue
     const text = texts[i] ?? null
+    if (start === undefined) {
+      const left = text === null ? null : recordOf(text)
+      if (left !== null) ended.add(left.sessionId)
+      continue
+    }
     if (text === null) {
       if (await io.exists(pathOf(pid)).catch(() => true)) doubts.push(`${pathOf(pid)} could not be read`)
       continue
@@ -87,7 +107,7 @@ const look = async (io: ProcessIo, dir: string): Promise<Processes> => {
     const known = running.get(record.sessionId)
     running.set(record.sessionId, known === undefined ? began : earlier(known, began))
   }
-  return { running, unread: doubts.length ? doubts.join('; ') : null }
+  return { running, ended, records: pids.length, unread: doubts.length ? doubts.join('; ') : null }
 }
 
 export const processesIn = async (io: ProcessIo, dir: string): Promise<Processes> => {

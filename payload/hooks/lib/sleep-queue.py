@@ -266,7 +266,7 @@ def refuse(why):
 def queue(a):
     slug = a["repo"].lower()
     limit = int(a["limit"])
-    reg = Registry(a["registry"], int(a["now"]))
+    reg = Registry(a["registry"], int(a["now"]), a["self"])
     accounts = {x.lower() for x in load_lines(a["accounts"])}
     if not accounts:
         refuse("no GitHub account of Dan's could be read, so no issue can be judged as his")
@@ -390,7 +390,7 @@ def all_claims(claims_dir):
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
     if cmd == "state" and len(argv) == 6:
-        st, nxt, attempts, why = claim_state(argv[2], Registry(argv[4], int(argv[5])), argv[3])
+        st, nxt, attempts, why = claim_state(argv[2], Registry(argv[4], int(argv[5]), argv[3]), argv[3])
         print("%s\t%d\t%d\t%s" % (st, nxt, attempts, why))
         return 0
     if cmd == "ended" and len(argv) == 4:
