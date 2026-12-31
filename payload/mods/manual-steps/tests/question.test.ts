@@ -235,6 +235,20 @@ describe('a reply read as plain text, whatever its marks (#6073)', () => {
     for (const asked of ['Should I delete the *.log files?', 'Should I rename turn_read_far to turn_read?', 'Is 2 * 3 the size you want?', 'Shall I run `git add . && git push`?', 'Shall I set the label to `"Delete all`?', 'Shall I run ``a `b` c``?', 'Shall I run [the `check](https://a.example/b) now`?'])
       expect(askAtEnd(`Both are in.\n\n${asked}`)).toEqual({ question: asked, kind: 'ends' })
   })
+
+  test('the stars of a path stay in the words, and the stars around a question do not', () => {
+    const wrong: unknown[] = []
+    const see = (written: string, question: string) => {
+      const got = askAtEnd(`Both are in.\n\n${written}`)
+      if (got?.question !== question || got.kind !== 'ends') wrong.push({ written, got })
+    }
+    for (const paths of ['src/*.ts and lib/*.ts', 'src/* and lib/*', '**/*.ts and docs/**', 'src/**/*.ts and lib/**/*.ts']) {
+      const asked = `Should I delete ${paths}?`
+      for (const written of [asked, `*${asked}*`, `**${asked}**`]) see(written, asked)
+    }
+    for (const written of ['*Shall I merge it?*', '**Shall I merge it?**']) see(written, 'Shall I merge it?')
+    expect(wrong).toEqual([])
+  })
 })
 
 const prompt = (promptId = 'p1') => JSON.stringify({ type: 'user', promptId, isOurs: false })

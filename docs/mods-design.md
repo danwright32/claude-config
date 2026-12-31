@@ -4111,8 +4111,8 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   pane is drawn). A card carried in unchecked, or held while he was away, is not on his screen,
   and as first built his next message took a question off it that he had never seen. And a
   message he sends after the hold and before the turn ends again is his answer (`isAnswered` on
-  the kept hold), so that question is not pinned then and the log says so. A slash command, and a
-  message a hook dropped, is no answer in either case.
+  the kept hold), so that question is not pinned then and the log says so. A slash command, a
+  message a hook dropped, or one that only reports a step done, is no answer in either case.
   It answers only the question the turn was held for. As first built his message stopped every pin
   of that turn, so another question the turn then ended on was in the log and nowhere else. Now
   only the question he was held for is left out, and any other is pinned. The two are told apart

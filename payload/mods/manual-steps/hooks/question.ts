@@ -111,7 +111,8 @@ const readLine = (line: string, from: number, open: Mark[], plain: Plain, say: (
       }
       const isBold = at.length > 1
       const isAnywhere = isBold && letter === '*'
-      pair({ char: letter, at, isBold }, !isGap(line[i]) && (isAnywhere || !isLetter(before)), !isGap(before) && (isAnywhere || !isLetter(line[i])), open, plain)
+      const isOfAPath = letter === '*' && (before === '/' || line[i] === '/')
+      if (!isOfAPath) pair({ char: letter, at, isBold }, !isGap(line[i]) && (isAnywhere || !isLetter(before)), !isGap(before) && (isAnywhere || !isLetter(line[i])), open, plain)
     } else {
       say(letter, from + i)
       i++

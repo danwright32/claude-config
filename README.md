@@ -22757,7 +22757,8 @@ left the card is headed "A question for you". A verdict through `steps_done` is 
 press and another mod's finish or withdraw by its title do nothing, and it covers no step left
 in prose, no command handed over to type and no published page of steps.
 The pinned question is taken off the card, never marked done, when Dan sends a message
-(`$.modkit.isDans`; a slash command, or a message a hook dropped, is not one), or when he
+(`$.modkit.isDans`; a slash command, a message a hook dropped, or one that only reports a step
+done, is not one), or when he
 answers a picker in the main conversation that plainly
 asks it: the picker's question holds every word of the pinned question that has four letters or
 more and is not one said of anything, and the pinned question has at least three such words
