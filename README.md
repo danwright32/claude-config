@@ -9972,7 +9972,9 @@ gate to place. The reader that followed such a `cd` against this one, over 145,1
 recorded commands of 145,208 (58,690 read by both and 3,460 as the control), 6 records in all,
 5 behind a closing word and 1 behind a subscripted setting, each the text of before with words
 left out; for a caller that keeps a word that adds as the command's name, none. The reader's
-processor time was not measured again.
+processor time over the same 4,000 commands, at a load average of 29 to 32, five rounds each
+way: 1.236 s on main and 1.371 s (11.0% more, 0.03 ms a command; no command over 1 ms takes
+half as long again).
 
 Not read still, each a cause of its own: a word `env` takes for a setting that the shell does not
 (`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), zsh's
