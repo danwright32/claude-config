@@ -62,7 +62,12 @@
 # is that push and nothing else but cd. One decision, apply this migration, had been put to him up
 # to four times. The skill's ad hoc write, a `supabase db query -f <file>` that writes, is let
 # through the same way when his Apply named that file and project (Dan, 2026-11-11). Every other
-# push or write is asked about, the question saying why no Apply covers it. In
+# push or write is asked about, the question saying why no Apply covers it, but for a push whose
+# files all delete nothing: since #5964 a lone push is let through with no Apply when every file
+# the session's last dry run of that directory listed reads clean (lib/sql-deletes-data.py), and
+# one that deletes data, cannot be told or cannot be read as the one run of its command (something
+# else in the command with it, a path to the CLI, a --workdir this hook does not resolve, each
+# named in the question) is asked about whatever the standing answer says. A push to the database on this Mac is not read. In
 # the same kind of command a `db query -f` file is read and judged by the one predicate, so a
 # read back from a file is not asked about either (lib/db-write-calls.py, "ONE SUPABASE RUN").
 # Since #2952 neither is a command that writes its own -f files from heredocs and then runs them,
@@ -72,7 +77,10 @@
 # Apply, no reason and no notice when the project its directory is linked to is listed in that
 # directory's .claude/supabase-test-projects (Dan, 2026-11-14: a per project file, passing silently).
 # A list missing, unreadable or holding a line that is not a ref asks as before, as do an inline
-# write, a push, and any flag naming another target (lib/db-apply-approval.py, "A TEST PROJECT").
+# write and any flag naming another target (lib/db-apply-approval.py, "A TEST PROJECT"). A push to
+# a listed project is read for what it deletes like any other (#5964): where its files read clean
+# it is let through like any clean push, and the list exempts only one whose files do not, which
+# the Apply or the standing answer decides, as each did before that reading.
 # The list counts only as git has committed it, and since #3023 a line of it counts only when Dan
 # himself approved it in a picker (AskUserQuestion, metadata source "db-test-project", answered
 # Trust), read from this session's transcript as his Apply is and kept on this Mac's record,
@@ -725,6 +733,31 @@ if tool == "Bash":
     # Applicable only in a command that holds nothing else but cd, by both of the reader readings
     # since #3472, so letting it through lets nothing else through with it.
     pushes = [f for f in found if calls.is_applicable(f)]
+    must_ask, read_clean, deletes_lib = [], [], []
+    def held(f, why):
+        told = (f[0] + ", and " + why, f[1])
+        if calls.is_second_reading(f):
+            told = calls.SecondReading(told)
+        must_ask.append(told)
+        return told
+    def push_files(f):
+        if not deletes_lib:
+            deletes_lib.append(part("sql_deletes_data_shared", "sql-deletes-data.py"))
+        lib, lib_why = deletes_lib[0]
+        if lib is None:
+            return None, "whether the files it applies delete data could not be read: " + lib_why
+        try:
+            verdict, told = lib.push_verdict(f.workdir, f.flags, d.get("session_id"), d.get("transcript_path"),
+                                             d.get("agent_id"), calls, sw, ap)
+        except Exception as e:
+            return None, "whether the files it applies delete data could not be read (" + type(e).__name__ + ")"
+        return ("clean" if verdict == lib.CLEAN else "exempt" if verdict == lib.EXEMPT else None), told
+    unread = [f for f in found if calls.night_client(f) == "push" and not calls.is_applicable(f)]
+    if unread and not calls.supabase_runs_local(command, sw, cwd if isinstance(cwd, str) else ""):
+        unread_why, unread_how = calls.unread_push(command, sw, cwd if isinstance(cwd, str) else "")
+        found = [held(f, "which files it applies cannot be told, because " + unread_why + ": " + unread_how
+                      + " (claude-config#5964)")
+                 if any(f is u for u in unread) else f for f in found]
     if pushes:
         ap, ap_why = part("db_apply_approval_shared", "db-apply-approval.py")
         kept, released = [], []
@@ -754,17 +787,23 @@ if tool == "Bash":
                                          lambda c, w: calls.dry_push_dir(c, sw, w))
                 except Exception as e:
                     ok, why = False, "whether Dan applied it could not be checked (" + type(e).__name__ + ")"
+            files, files_why = (None, None) if ok or f.file is not None else push_files(f)
             if ok:
                 released.append(why)
-            else:
+            elif files == "clean":
+                read_clean.append("supabase db push applies only files that delete nothing: " + files_why)
+            elif f.file is not None or files == "exempt":
                 kept.append((f[0] + ", and no /db-apply Apply covers it: " + why
                              + ("" if test_why is None else "; nor a test project: " + test_why), f[1]))
-        if not kept and not released:
+            else:
+                kept.append(held(f, "no /db-apply Apply covers it: " + why + "; and " + files_why))
+        if not kept and not released and not read_clean:
             leave("pass\x1f" + plain(*UNKEPT))
         if not kept:
-            release("db-write-ask.sh lets this through: " + "; ".join(released) + " (claude-config#2763)")
+            release("db-write-ask.sh lets this through: " + "; ".join(released + read_clean)
+                    + " (claude-config#" + ("2763" if released else "5964") + ")")
         found = kept
-    uncovered = [f for f in found if standing(calls.standing_run_database(f, command)) is None]
+    uncovered = [f for f in found if any(f is m for m in must_ask) or standing(calls.standing_run_database(f, command)) is None]
     if not uncovered:
         whole = not SPLIT and calls.whole_supabase_write(command, found, sw, cwd if isinstance(cwd, str) else "")
         settle(calls.standing_run_database(found[0], command), whole)
@@ -779,7 +818,7 @@ if tool == "Bash":
     # it (claude-config#3472): a # that cannot be told from a comment, or a run that is not the
     # whole of its command once the shell reads on past a #.
     issues = ((["2536"] if len(deploys) < len(found) else []) + (["2660"] if deploys else [])
-              + (["2763"] if pushes else []) + (["3472"] if any(calls.is_second_reading(f) for f in found) else []))
+              + (["2763"] if pushes else []) + (["5964"] if must_ask else []) + (["3472"] if any(calls.is_second_reading(f) for f in found) else []))
     ask("; ".join(shown) + ("; and " + str(more) + " more in the same command" if more else ""),
         ", claude-config#".join(issues), " and ".join(kinds))
 

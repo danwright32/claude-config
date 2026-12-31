@@ -1,13 +1,11 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
 import { plainHelperLine } from './mod-kit/helperline.ts'
-import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
+import { databaseChange, deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall } from './overnight.ts'
 import { FILE_COMMIT } from './nightbans.ts'
 import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
-// Sleep mode phase 7 (#843): what may merge and deploy overnight, per repository.
-//
 // One file per Mac, ~/.claude/mods/sleep-repos.local.json, holds two lists. It names work
 // repositories, so it left the public payload (claude-config#1568): claude-sync moved each Mac's
 // installed copy of the old shared mods/sleep-repos.json to this name, and never sends or deletes it.
@@ -19,20 +17,6 @@ import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNami
 // green PR open for the morning (Dan's decision 6, 2026-10-06). The one exception is an entry that
 // says a merge deploys and also says `deployingMerge` (#4920): there a merge runs overnight in the
 // two forms something else holds to a pinned head commit and its checks, and in no other.
-//
-// A third, optional list, `waitOwners`, names GitHub owners every one of whose repositories waits
-// overnight, no merge and no deploy, including ones no list names and ones made later (Dan,
-// 2026-10-07, in the #843 thread, asked for anything in the agency's organisation to go to the wait
-// list automatically, so that nothing in that account merges overnight; paraphrased here because
-// his words name the organisation, claude-config#1568). It matches the owner in any case and outranks both lists, so an
-// entry under such an owner on either list is a conflict that waits (L42).
-//
-// Everything without an answer fails closed, no merge and no deploy for the night (L42): a file
-// missing or unreadable, a repository on both lists or on neither, an entry GitHub does not know,
-// a question at bedtime left unanswered, and a repository first met after sleep began. /sleep reads
-// the file once and writes what it found into the sleep record (`repos`), so the night is judged by
-// what was settled at bedtime, never by a later edit (an answer given late counts from the next
-// night). A direct push to a default branch is refused in every repository.
 //
 // Pure: the shell is read by mod-kit's one reader and handed in, and the deploy tools are no build's
 // own list (nobuild.ts), so a tool added there is refused here too (L613).
@@ -222,7 +206,7 @@ export const policyOf = (night: unknown, repo: string | undefined): Policy => {
  * one. `rewrite` is how the command is written so that it can be read (#3272), where the act is only
  * that it could not be: the refusal says it, since a refused call is otherwise sent no other way.
  */
-export type Act = { kind: 'merge' | 'deploy' | 'push-default'; what: string; repo?: string | null; rewrite?: string }
+export type Act = { kind: 'merge' | 'deploy' | 'database' | 'push-default'; what: string; repo?: string | null; rewrite?: string }
 
 /**
  * A package.json's scripts as the judge needs them: each script's body as the commands mod-kit's
@@ -406,8 +390,10 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
   const synced = syncCall(words)?.sub
   if (synced === 'pull') out.push({ kind: 'deploy', what: 'run claude-sync pull, which installs the config' })
   else if (synced !== undefined && SYNC_INSTALLS_OR_SENDS.has(synced)) out.push({ kind: 'deploy', what: `run claude-sync ${synced}, which installs or sends the config` })
-  const deploys = deployWith(words)
-  if (deploys) out.push({ kind: 'deploy', what: deploys })
+  const database = databaseChange(words)
+  const deploys = database ? undefined : deployWith(words)
+  if (database) out.push({ kind: 'database', what: database })
+  else if (deploys) out.push({ kind: 'deploy', what: deploys })
   else {
     const script = runnerScript(words)
     if (script) {
@@ -557,16 +543,26 @@ export const needsOf = (commands: Cmd[]) => ({
 export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): { deny: string; what: string; repo?: string; why: string } | undefined => {
   for (const { act, repo, policy, form } of judgedActs(night, commands, places, home, raw)) {
     const why = refusalOf(act, policy, form)
-    if (why) {
-      // Where the merge itself is allowed and only its form is not, the refusal has named the two
-      // forms, so what follows is to send one of them, not to leave the PR for the morning.
-      const next = needsPinnedForm(act, policy)
-        ? 'Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.'
-        : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`
-      return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}` }
-    }
+    if (why) return refused(act, repo, policy, why)
   }
   return undefined
+}
+
+function refused(act: Act, repo: string | undefined, policy: Policy, why: string): { deny: string; what: string; repo?: string; why: string } {
+  const next =
+    act.kind === 'database'
+      ? 'Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.'
+      : needsPinnedForm(act, policy)
+        ? 'Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.'
+        : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`
+  return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}` }
+}
+
+export const judgeNightChange = (night: unknown, what: string, repo: string | undefined): { deny: string; what: string; repo?: string; why: string } | undefined => {
+  const act: Act = { kind: 'database', what }
+  const policy = policyOf(night, repo)
+  const why = refusalOf(act, policy)
+  return why ? refused(act, repo, policy, why) : undefined
 }
 
 // Each act a call makes that this phase judges, with the repository it reaches, tonight's policy
@@ -622,9 +618,9 @@ export const pinnedMergesOf = (night: unknown, commands: Cmd[], places: (Place |
 
 /** Every repository closed tonight, as one sentence for /sleep's answer, or empty. */
 export const closedSentence = (night: NightRepos): string => {
-  if (night.listWhy) return ` Merging and deploying are off for every repository tonight: ${night.listWhy}.`
+  if (night.listWhy) return ` Merging, deploying and database changes are off for every repository tonight: ${night.listWhy}.`
   if (!night.closed.length) return ''
-  return ` No merge and no deploy tonight in ${night.closed.map(c => `${c.repo} (${c.why})`).join('; ')}.`
+  return ` No merge, no deploy and no database change tonight in ${night.closed.map(c => `${c.repo} (${c.why})`).join('; ')}.`
 }
 
 /**
@@ -634,7 +630,7 @@ export const closedSentence = (night: NightRepos): string => {
  */
 export const refusalOf = (act: Act, policy: Policy, form?: PinnedForm): string | undefined => {
   if (act.kind === 'push-default') return 'a direct push to a default branch is never made overnight; push a branch and open a PR'
-  if (policy.kind === 'closed') return `${policy.why}, so tonight it neither merges nor deploys`
+  if (policy.kind === 'closed') return `${policy.why}, so tonight it ${act.kind === 'database' ? 'applies no database change, as it ' : ''}neither merges nor deploys`
   if (act.kind === 'deploy' && policy.kind === 'merge-only') return `${policy.repo} may merge overnight but never deploy`
   if (needsPinnedForm(act, policy))
     return form

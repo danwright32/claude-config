@@ -577,6 +577,7 @@ export const world = (on: On, o: Opts = {}) => {
     sent: [] as { to: unknown; text: string }[],
     prompts: [] as string[],
     runs: [] as string[][],
+    readerAsked: [] as string[],
     /** The run id of each read made through the GitHub allowance floor, in order (#4886). */
     allowanceRuns: [] as string[],
     /** Each time the wake check dated the installed LESSONS.md through $.fs.stat (#2016). */
@@ -994,6 +995,7 @@ export const world = (on: On, o: Opts = {}) => {
       }
     }
     w.runs.push(argv)
+    if (cmd === 'python3' && a.at(-2)?.endsWith('/hooks/lib/sql-deletes-data.py')) w.readerAsked.push(String(e.init?.stdin ?? ''))
     // A mod's own manifest touched so it loads again (#1281).
     if (cmd === 'touch') return o.touchFails ? fail(1, o.touchFails) : ok()
     if (cmd === '__sessions') {
