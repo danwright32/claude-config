@@ -72,7 +72,7 @@ jobs_json(){
   for p in "$@"; do out="$out,{\"name\":\"suites part ${p%%=*}, a year ahead\",\"conclusion\":\"${p#*=}\"}"; done
   printf '{"jobs":[%s]}' "$out"
 }
-passed_part(){ printf '### Suites with the clock a year ahead (FAKETIME=+365d)\n\nEvery suite passed with the clock a year ahead.\n' > "$1"; }
+passed_part(){ printf '### Suites with the clock a year ahead (FAKETIME=+365d)\n\nEvery suite this part ran passed with the clock a year ahead.\n' > "$1"; }
 iso(){ python3 -c 'import sys, time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(sys.argv[1]))))' "$1"; }
 
 # ---- a night's result ----
