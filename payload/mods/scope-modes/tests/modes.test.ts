@@ -96,6 +96,10 @@ describe('the acknowledgement of a mode switch (#1055)', () => {
     expect(ackOff('NO BUILD')).toContain(MODE_DEF['NO BUILD'].willNot)
   })
 
+  test("sleep mode says it changes no database beyond the night's lists, as it says of merges and deploys (#6116)", () => {
+    expect(MODE_DEF.sleep.willNot).toContain("or merge, deploy or change a database beyond what the night's lists allow")
+  })
+
   test('winding down says what its own guard refuses, in the words the refusal uses, and what finishing means', () => {
     const d = MODE_DEF['WINDING DOWN']
     // It starts nothing new, and says which starts its guard refuses outright.

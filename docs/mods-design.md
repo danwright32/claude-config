@@ -123,6 +123,26 @@ and settles its own surfaces in rounds of its own before it is built.
    twenty mod folders the look took about a tenth of a second. A mod whose touch fails is named in
    the session (by a turn's look only the first time) and tried again at the next look or mod-kit
    reload; a change in a folder beneath a module's `hooks` folder counts.
+   **A touch is told from a change by the manifest's text (#6147, 2026-12-31).** The mods folder is
+   shared by every open session and `$.state` is not, so the record this first kept, the time each of
+   the session's own touches left, could not recognize another session's. mod-kit's `session.start`
+   is raised again by a replaced hooks worker as well as by a reload, and each one touched every
+   dependent another session had touched since. Measured that day on the work MacBook: a session
+   opened at 1:17 PM ET lost its worker at 2:13:06 PM, and at 2:13:18 to 2:13:21 PM 15 manifests were
+   touched, although no mod had really changed since 11:03 AM. In the test, three sessions whose
+   mod-kit starts five times each touched one changed mod 15 times. The turn's look alone was
+   already bounded. So `$.state` keeps each manifest's text and the time that text was first found
+   with, the pass compares the text it already reads for the dependencies, and the time counts only
+   when the text is new. Other files count by time as before, so nothing a delivery writes is missed.
+   A record shared on disk was the other choice: it would miss touches made by a session on an older
+   mod-kit and by the overnight driver, would need a lock, and leaves a gap between a touch and its
+   record. A session records the manifests just after its start, off the start's own path. With no
+   record, or one that does not read as one, the time decides, which loads a mod again once more
+   rather than not at all. A turn's start makes as many `$.state` reads as before, one of them
+   now 14 KB (the 22 manifests), and a session's first look one more `stat` for each mod. What is
+   left: a real change costs one touch for each open session, and one more at a turn where another
+   provider the mod depends on changed too, since each session must load the mod again after its own
+   copy of the provider. A touch reaches them all.
 6. **A session fact lives in `$.state`, never only in the module (#1695, #1703).** The engine fires
    `session.start` once per process and then once per fresh load of a mod (a hot reload, which a
    sync pull of a changed mod causes), never at `/clear`, and runs the code again in a fresh module
@@ -3315,8 +3335,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   minutes).
 - **Copy.** Copies the open step's value on the surface pressed, with a toast saying it was copied
   or why not (open: whether a successful copy needs a toast at all).
-- **The last step.** Once every step is finished the card goes away and nothing is kept (open:
-  whether the finished card should stay a while).
+- **The last step.** Once every step is finished the card goes away and nothing is kept, unless a
+  question to Dan is pinned on it: then the card stays with the question alone, headed "A question
+  for you", until he answers it (#6073) (open: whether the finished card should stay a while).
 - **Carry over.** Unfinished steps are kept per project (the repository root, else the folder) in
   the mod's store on this Mac. Since #4593 each session keeps its own under its id
   (`held:<session id>`, naming the project), and a session's steps come to the next session in the
@@ -3353,8 +3374,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
 - The pane title is "Manual steps" (open: its words).
 - **A step another mod hands the card** (#1107). `$.manualSteps.add({ heading, step })` adds one
   step, read as the steps tool reads a step (a step with no link or location is refused, naming
-  it), at the end of the card pinned now under its heading, or as a card of its own; a step already
-  on the card unfinished, by its title, is not added twice. It is shown as a new card is and never
+  it), after the steps of the card pinned now and before any question pinned on it, or as a card of
+  its own. The card keeps its heading while it has a step still to do, and takes the added step's
+  when it has none; a step already on the card unfinished, by its title, is not added twice. It is shown as a new card is and never
   held while Dan is away, since the caller decides when to add; on a card carried from an earlier
   session, or one already held because he is away, it is kept and stays held with the rest, and
   the caller is answered not shown with a value saying which hold it is (`held`, #3817):
@@ -3369,7 +3391,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   alters what is kept (`keptOf` and `keepsSame` in `hooks/card.ts`), and a step for this session
   alone, added or taken back, writes nothing. A pin through the steps tool is always written,
   since it is what the session has just found left to do. A later pin through the steps tool,
-  which replaces the card, keeps such a step at its end while it is unfinished, unless the new card
+  which replaces the card, keeps such a step after its own while it is unfinished, unless the new card
   names it, since it is not Claude's to drop. `$.manualSteps.finish({ title })` finishes that
   step as checked, whichever step is open, and `$.manualSteps.withdraw({ title })` (#3770) takes it
   off as withdrawn, never as done. All three are answered by this mod's own hooks on the noun's
@@ -3936,6 +3958,219 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   band whenever no pane holds it, and a pane is always on screen (docked, or inline above the
   prompt), so a second row naming the same step would state it twice (L605). The issue asked for
   "waiting on you: <step title>" in the band; the open step's title is the line under the heading.
+- **A turn that ends on a question to Dan in plain text is held once** (#6073, built 2026-12-30).
+  Dan, 2026-12-30: "what I don't want is that I both don't get a picker and miss that it's waiting
+  on a deicision for me". It happened twice that day: once a guard refused the picker and the
+  session asked in plain text, once the session never tried a picker. The check lives in this
+  mod's turn end and not in a Stop hook of its own, for four reasons. The engine takes one
+  `classic.Stop` hook a mod, and this one already reads the whole turn once. A hold is read back
+  from the turn's own record by the prompt it answers, so it is given once a turn even in a chain
+  another Stop hook started; a shell hook that stood down on `stop_hook_active` would never see
+  the question the end of turn reflection itself ends on. The steps card is this mod's own, so the
+  pin needs no call across mods. And a session with nobody at its prompt, a subagent (whose end is
+  `classic.SubagentStop`) and a hook that is cut or throws already end the turn here.
+  What it reads is the last paragraph of the last reply (`hooks/question.ts`). Measured before it
+  held anything, with the mod's own reader and check (`tools/question-hold-count.ts`, counts
+  only) on the work MacBook on 2026-12-30, over the 254 session records of 7 days that had
+  somebody at the prompt (16,261 headless records passed over), 6,683 turns and 8,715 turn ends:
+  it would hold 143 turns, 15 of them after a guard refused a picker, asking 89 different
+  questions; 16 more turn ends asked in a night of sleep mode and are left alone. Read one by one,
+  45 of the 143 drawn at random were all questions Dan had to answer that no picker showed him (0
+  wrong holds in 45), and of 45 turn ends that hold a question mark and pass, none ended on a
+  question to him; 3 held one earlier in the reply, before a closing paragraph, which this check
+  does not read. The reader found 2,099 pickers shown to Dan and 275 refused by a guard in the
+  same turns, which is the count's own check that the field it reads (`toolDenialKind` on the
+  picker's result) is still there.
+  A question with a sentence after it (changed in review, 2026-12-30). As first built a question
+  in the last paragraph was read only when it ended the paragraph or opened with a few words put
+  to him, so "Which do you want, A or B? I recommend A." passed, as 11 of the review's 13 wordings
+  did. Now a question with at most 250 characters after it is held when it is put to him: it
+  opens with those words, says "you", asks leave ("should I", "for me to"), opens bare
+  ("Proceed?") or is followed by a lean ("I recommend", "Happy to", "Either way"). One the reply
+  answers itself ("Why did it fail? Because ...") still passes. The reply is turned into plain
+  text once, before anything is read from it (`plainOf`, 2026-12-31). As first built the marks were
+  stripped case by case, so the question, the text after it and the paragraph split each read a
+  different text: "**Do you need to do anything?** No, nothing." and "Do you need to do anything?
+  **No**, nothing." were held, "What is the better order? **My recommendation:** the short one."
+  passed, and so did "Can you check https://example.com/page?". Now one table in the tests holds
+  each mark (none, bold, italics, inline code, a link) on the question, on the text after it and
+  on both. A list mark is kept as a mark of its own, since "- No, leave it" under a question is a
+  choice and not its answer. Run over 7 days of records before and after, the change gained no
+  hold and lost none, so on these records it is the tests alone that show it. Measured on 2026-12-30 over
+  267 records, 6,756 turns and 8,826 turn ends: 149 turns held, about 21 a day, 139 ending on the
+  question and 10 on a question with a sentence after it, against 147 for the check as it stood
+  on the same records. All 10 of the second kind, read one by one, were questions Dan had to
+  answer; of the 199 turn ends that hold a question mark and pass, 19 hold it in the last
+  paragraph, and none of the 19 was a question to him. A decision asked for with no question mark
+  ("Tell me which of the two you want", "your call", "needs your approval") was built, measured
+  and left out: it added 43 holds in the 7 days and 11 of the 43 were a decision put to him in
+  that reply. Eight were the reply saying that nothing needed his decision, and most of the rest
+  were a status line about an approval already on his card or asked in another session.
+  A picker that never reached him (changed in review). As first built a picker result that was no
+  error counted as an answer at the turn's end, so a picker that closed while he was away, or
+  came back with no answer, let the question through. The reader now prints `isAway` for a result
+  holding `afkTimeoutMs` and `isEmpty` for one whose `answers` are empty with no typed response,
+  and neither counts as shown. No such result was found in the 7 days (the count prints 0 beside
+  2,108 shown and 279 refused). An away result has never been seen in the 28,743 session records
+  on this Mac (counted on 2026-12-30), so its shape is taken from the picker's result type and from how the area check
+  reads it. Three empty results were found further back, and all three are pickers of tick boxes
+  (`multiSelect`), two of which invite ticking none. So an empty result counts as unanswered only
+  when the picker was not all tick boxes: sent with nothing ticked, a tick box picker is one he
+  saw, and takes the hold off as closing the picker does (second review, 2026-12-30). It is not
+  his answer (third review): Claude Code's own text for all three results is "The user did not
+  answer the questions", and the three sessions did not take them as one. A picker with one tick
+  box question and one that names no kind counts as all tick boxes in both readers; no real
+  record has it. The perl reader and the TypeScript one now read both facts from the result's
+  line (the perl one from `"toolUseResult":` to the line's end) and agree on two shapes no real
+  record has: a typed response of only spaces, and one that is a list, are both no answer.
+  What is pinned, and what takes it off (changed twice in review, 2026-12-30, from Dan's words
+  above). As first built the question was pinned only where a guard had refused a picker in the
+  turn; then whenever a held turn ended on a question again. Either way a reply with no question
+  mark after the hold ("I will wait for your answer", a reflection, a picker that failed its
+  input check) ended with nothing pinned. Now the pin is the default: once a turn has been held,
+  the question it was held for is pinned at the turn's end unless, after the hold, Dan answered a
+  picker or closed one himself, a reply lists the decision under "Decided for you", or a reply
+  holds the one fixed line the hold gives word for word ("Not a question for Dan."). A held turn
+  that ended on another question had that one pinned in place of the held one, which lost the
+  held one with nothing said. Since the lessons review of 2026-12-31 both are pinned, the held
+  one first, unless the held one is let go. The same question asked again is one row, told by
+  `isSameQuestion`: the same words in the same order, with a leading "Should I", "Do you want me
+  to" and the like left out. As first built the two were one row wherever either held enough of
+  the other's telling words. That took "Shall I rotate the keys now?" for the held "Shall I delete
+  the old backups and rotate the keys?", and the held one was gone with nothing said, so the rule
+  was reversed the same day. A question asked again in other words is now two rows, which his next
+  message takes off together. A message that only reports a step done is not his answer
+  (2026-12-31): the card itself tells him to type "step 2 done" where Done cannot be clicked, and
+  pressing Done left the question pinned while typing the words took it off. Both hooks now read
+  that report with one function (`stepsReported`), and "step 2 done, and yes, merge it" is still an
+  answer.
+  A question he answers while the steps tool or `steps_done` is writing the card no longer comes
+  back: each write is worked out inside `change` from the card as it stands then, and a pin that
+  stands down for another session puts its card back without a question answered since (`putBack`).
+  After a hold, only what names that question lets it go (second review, 2026-12-30). As built
+  for the first review, three things let a held question go with nothing said. Any picker Dan
+  answered after the hold did, whatever it asked. A "Decided for you" list did when the text
+  under the heading shared one word of the question by its first four letters, which the end of
+  turn review's own lists nearly always do: 106,706 of 165,804 pairs of a question and a list
+  from another session, 64.4%. And where the reader printed the hold and not the reply before it
+  (a reply further back than its 4 MB window), the question kept in the session's state was not
+  read, so nothing was pinned. After that review a picker let the question go when its question,
+  header and options shared at least two of the question's distinguishing words and at least
+  half of them (`isAskedIn`), whether Dan answered it or closed it himself, and each thing listed
+  under "Decided for you" was judged by itself with the same match. Counted the reviewer's way
+  on 2026-12-30 on 7 days of records (239 records, 187 questions, 911 replies with the heading), 312 of
+  165,793 pairs of a question and a list from another session let the question go, 0.2%, and
+  3,236 of 416,598 pairs of a question and a picker from another session, 0.8%.
+  Two shared words were still too few for a short question (third review, 2026-12-30). Those
+  shares are of pairs from different sessions, and inside one turn the pickers and lists are
+  about the same work and share its words, the issue number among them: an answered "Which pull
+  request should be reviewed first?" let "Should I merge the pull request now?" go, and so did a
+  list item that filed an issue from the same review. And a question with fewer than two such
+  words ("Should I merge it?") matched nothing, so it stayed pinned after Dan had answered it in
+  a picker, in the same words. The rule after that let any question go where its words stood in
+  order, and for a very short one that is any text that happens to use them: "Filed an issue to
+  merge the two readers" quoted "Merge?", "Which issue should we proceed with next?" quoted
+  "Proceed?", and "The branch is ready for review." quoted "Ready?". The rule now: a question
+  with two distinguishing words or more is let go where it is quoted word for word (case,
+  markdown marks, quotation marks, spacing and closing punctuation aside, and a question longer
+  than the 120 characters the hold shows is quoted by that much of it), or else where enough of
+  its words are held: one with two to four needs every one, and a longer one needs at least four
+  and at least half. A question with one distinguishing word or none is let go only where it
+  stands as the question itself (`standsIn`): it keeps its question mark, and it begins where a
+  line, a sentence (after a full stop, a question mark, an exclamation mark or a colon), a
+  quotation, a bracket or a listed thing begins. The parts of a picker are joined by line
+  breaks, so each question, header and label is a beginning, the second question of a picker
+  with several included. A real quotation of a short question written without its question mark
+  therefore leaves it pinned. Of the two ways to be wrong that is the harmless one: a pin comes
+  off at Dan's next message, a question let go wrongly is one he never sees, and the hold shows
+  the question with its mark, so a session that quotes what the hold shows is let go. A
+  picker is read by its question, its header and the labels of its options, never by what an
+  option is described as, which is where a picker about the next issue named the held question's
+  work. The hold now says to quote the question word for word in the list, since "in its own
+  words" read as leave to paraphrase, and a paraphrase matches fewer words. That is still looser
+  than the match that takes a standing pin off, because this picker follows the hold in the same
+  turn; a picker call the reader printed cut down (further back than its window, or over 65,536
+  bytes) has no words and lets nothing go. Counted again on 2026-12-30, late in the evening, on 7 days of records (250 records, 184
+  questions, 926 replies with the heading, 2,298 picker calls), with the rule of the commit
+  before run over the same records: 47 of 165,751 pairs of a question and a list from another
+  session let the question go, 0.03%, and 484 of 412,889 pairs with a picker from another
+  session, 0.12% (498 under the commit before). From the same session, a later turn: 21 of 2,585
+  pairs with a list, 0.8%, and 57 of 2,864 with a picker he answered, 2.0%, each the same under
+  both. Of the 22 questions with one distinguishing word or none, 2 changed: 14 pickers of other
+  sessions that only used their words let them go before and none does now. No list or answered
+  picker of its own session let one of the 22 go under either rule, and none of the 22 was
+  followed by an answered picker in its turn or the next, so the stricter rule's own way of
+  letting a short question go was not seen on real records, only in the tests. No question with
+  two distinguishing words or more changed. What the tighter rule
+  costs, read by hand: of 38 questions followed in their turn or the next by an answered picker
+  about them, 8 would stay pinned (21%; 5 under the second rule), and 5 questions were let go by
+  a picker that was not about them (6 under the second rule); the 159 pairs behind those figures
+  gave the same 39 answers under this commit as under the one before. A paragraph under "Decided for you: nothing this
+  turn." is still read as a listed thing, which the third review named and this round left. The kept
+  question is read whether or not the record shows the hold (`asking.heldFor ?? kept.question`).
+  The fixed line also counts without its full stop or as a list item. Each of the three is
+  logged with the question it let go, so a session that waved a real question off leaves a
+  trace. An extra pin costs little, since a message from Dan takes it off; a missed one is the
+  fault this issue is about.
+  A question is not a step (changed in the lessons review, 2026-12-31). As first built the pinned
+  question was drawn and counted as any added step, with a Done. Pressing it only sent Claude
+  "step N done", so the row stayed until Claude recorded a verdict, and the row's number, its
+  place in the order and the card's heading were a step's. Dan was asked on 2026-12-31 about the
+  change to the card's look, "a question I still need answered has no Done button, sits below
+  your steps, and leaves only once you answer it; with no steps left, the card is headed 'A
+  question for you'", and chose to skip design rounds for it. So the row has no Done
+  (`isNoDone`), it goes below every step (`withStep`, `keepAdded`), which keeps each step's
+  number when it leaves, and a card left with only questions goes back to "A question for you"
+  (`settled`). `steps_done` on it is refused, and a Done press and another mod's finish or
+  withdraw by its title pass over it. The checks that ask whether a step is on the card
+  (`stepsOnly`, `openStep`, `onCard`) do not count it, so a question covers no step left in
+  prose, no command handed over to type and no published page of steps. The note that asks a
+  session to check carried steps and pin them again (`carriedNote`) names the steps alone, since a
+  question pinned again as a step loses its own row. A carried card whose steps another session has
+  since pinned, left with only a question, is shown at once as "A question for you".
+  His message takes off only a question that was drawn (`isDrawn`, set where the band or a placed
+  pane is drawn). A card carried in unchecked, or held while he was away, is not on his screen,
+  and as first built his next message took a question off it that he had never seen. And a
+  message he sends after the hold and before the turn ends again is his answer (`isAnswered` on
+  the kept hold), so that question is not pinned then and the log says so. A slash command, a
+  message a hook dropped, or one that only reports a step done, is no answer in either case.
+  It answers only the question the turn was held for. As first built his message stopped every pin
+  of that turn, so another question the turn then ended on was in the log and nowhere else. Now
+  only the question he was held for is left out, and any other is pinned. The two are told apart
+  by the same `isSameQuestion`, so "Should I merge the pull request now and delete the branch?" is
+  not the answered "Should I merge the pull request now?". The question asked again in other words
+  is pinned once more, which his next message takes off. A lost question has no such way back.
+  As first built any picker the main conversation got back took every pinned question off, then
+  one that held half of the pinned question's longer words. Half was too loose: an answered
+  "Which pull request should be reviewed first?" took off "Should I merge the pull request now?",
+  and over pairs taken from different sessions, unrelated by construction, 41 of 8,641 matched
+  and 16 of 46 questions had some unrelated picker that would take them off. Now the picker's
+  question must hold every word of the pinned question that has four letters or more and is not
+  on a short list of words said of anything, and the pinned question must have at least three
+  such words (`isAbout`); a pinned title cut at its limit leaves its last, cut word out. Counted
+  the same way on 2026-12-30, 2 of 9,025 pairs match, both one question against two wordings of a picker on
+  the same piece of work in another session. So a picker that asks the pinned question in other
+  words does not take a standing pin off: it stays up until his next message.
+  A picker he closed, one he gave no answer to and one that closed while he was away take nothing
+  off (the result's `isError`, its `answers` and its `afkTimeoutMs`, as the area check reads
+  them). Since the mod now reads a picker's answer, the picker is judged first by the one check
+  of text Dan approves in a picker (`askFault`, #3321, the mod's own copy at
+  `hooks/mod-kit/shown.ts`): an answer given over text he could not read whole takes nothing off
+  either.
+  What the log says. Sleep mode and a failed check end the turn with nothing held or pinned, as
+  every check of this hook does. As first built the log said so only for a failed check, and
+  without the question. Now sleep mode logs the question it left unheld or unpinned, and a check
+  that fails after it found the question names it; one that fails before it read the reply has
+  none to name.
+  Not built, and why: a question above the
+  last paragraph; a decision asked for with no question mark (measured above); taking an earlier
+  pinned question off when the same turn ends on a reworded one (two rows can then stand until
+  his next message, since dropping one that may still wait is worse); passing a question the
+  reply answers itself in a sentence that does not open with yes, no, not or because ("Which of
+  the two caused it? The second, the reader."), which is held and then needs the fixed line or is
+  pinned (7 of the second review's 10 such wordings, left as it is since an extra pin is the
+  cheap mistake). The second review's changes moved no hold: counted on 2026-12-30 on the same 270 records of 7
+  days, the check before them and the check after both hold 147 turns, 21.0 a day.
 
 ### The band, shared by every mod
 

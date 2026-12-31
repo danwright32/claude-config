@@ -7110,8 +7110,13 @@ that names the repository on a `mergeOnly` entry saying `deployingMerge` starts 
 the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
 it allows it. A merge it refuses stops the run with exit 1 in sleep mode's words, which say whether
 the same command may be sent again; so do a node that is missing or cannot run the mod's files and
-an answer it does not know. With no sleep record, one that cannot be read, or a repository whose
-entry does not say `deployingMerge`, the helper runs nothing new.
+an answer it does not know. Each of those three stops opens "Blocked overnight:" and not the
+helper's "Stopped:", after the helper's own "merge-when-ready: [time]", so the rule a sleeping
+session follows ("Sleep mode" below, `SEND_AGAIN_RULE`) takes it as sleep mode's own and the merge
+is sent again when the stop says so (#6116). What `bypass_sleep` hands to the helper's bypass
+refusal keeps that refusal's "Stopped: GitHub refused the merge", so a sleeping session leaves a
+merge past a required review for the morning. With no sleep record, one that cannot be read, or a
+repository whose entry does not say `deployingMerge`, the helper runs nothing new.
 
 An update the helper makes can drop the approval a pull request had, and without this the helper
 waited out the line and the checks before the merge was refused for it (claude-config#4868). So each update is armed with the review decision read just before it,
@@ -19626,6 +19631,21 @@ then is touched the same way, so its tools come back at the end of that turn. A 
 be touched is named in the session (by a turn's look only the first time) and tried again at the
 next look or mod-kit reload. If a mod's tools are still missing, a new session brings them back.
 
+Every open session shares the one mods folder, so a touch made for one session loads that mod again
+in all of them. Until #6147 each session knew only its own touches, and took another session's for a
+real change. mod-kit also starts again when Claude Code replaces the hooks worker every mod shares
+(a mod that holds it past the heartbeat), so on 2026-12-31, with nothing installed for hours, each
+such start touched about 15 mods and every other session's next start touched them again. Now each
+session keeps the text of every manifest it has read, and a manifest whose time moved while its text
+stayed the same has not changed, whoever touched it. A module's own files still count by their time.
+So with nothing really changed, no start and no turn touches anything. After a real change each open
+session still touches the mod once at its next mod-kit start, and once more at a turn if another mod
+it depends on changed too, since each session has to load the mod again after its own copy of the
+other mod; later turns and starts add none. A session whose mod-kit is from before #6147 can go on
+making needless touches until it loads the new one, and those still load the mods again in every
+session, but a session on the new one never answers them with touches of its own. The first start on
+the new copy has no texts to compare, so it goes by the times once more.
+
 A mod that loads again before a mod it depends on keeps that mod's older members (#1281, measured on
 Claude Code 2.1.302 with two throwaway mods in a headless session that hot reloads): the provider
 reloading afterwards does not reach it, and a call to a member added since throws at the call site,
@@ -19650,7 +19670,8 @@ helper, mod-kit's `hooks/held.ts`, kept as a byte for byte copy at `hooks/mod-ki
 mod, so a prompt a mod sends or an answer Dan gives is not lost when the mods reload mid wait.
 `tools/check-mod-shared-parts.sh` holds each copy to mod-kit's and fails a mod that reads a
 `TypeError` by hand. Overnight every call is still refused while the mods are out of step (none can
-be checked for a merge or deploy), but at the worker's next Stop the driver lets it rest a minute,
+be checked for a merge, deploy or database change), but at the worker's next Stop the driver lets it
+rest a minute,
 touching its own manifest so it loads again while idle, then starts it again; still out of step, it
 stops for the night with its claim parked and the reason in the morning report.
 
@@ -20079,7 +20100,9 @@ one place that counts them, 0 for every other source. The lesson and memory save
 design round guard's two questions, the area check's restructure question, sleep mode's recorded
 morning pickers (`hooks/unread.ts` in scope modes) and picker manners, for a picker whose answer it
 would write onto an issue, refuse a picker that fails (picker manners since #3321, Dan, 2026-11-21:
-"Refuse outright"; before that it asked and wrote the answer onto no issue). The database apply
+"Refuse outright"; before that it asked and wrote the answer onto no issue). Manual steps, which
+only watches pickers, refuses none: a picker that fails takes no pinned question off its card
+(#6073). The database apply
 and test project approvals, which are hooks and cannot call a mod's function, run the same check
 through `hooks/lib/picker-check.mjs` (Dan, 2026-11-21: "One check, called"): a picker that fails is
 not taken as approval, and when node cannot run the check the write is asked about again, with the
@@ -20150,7 +20173,7 @@ always runs.
 
 #607 to #609, #605, #610, #663, #667, #688, #690, #698, #700, #703, #705, #707, #712, #726, #730,
 #743, #744, #939, #1012, #1190, #1252, #1306, #1484, #1682, #1765, #1814, #1830, #2100, #2467,
-#5821
+#5821, #6147
 
 </td></tr>
 <tr><td>
@@ -22683,6 +22706,131 @@ answers both). A turn read part of the way is told that once, and again only whe
 the first telling is itself further back than the reader got. A read that did not finish cannot
 look for that record, so it is told once per chain of turn ends (`stop_hook_active`), which can
 be more than once a turn. A transcript that is not there still names no refusal.
+The same turn end holds a turn that ends on a question to Dan in plain text (#6073,
+`hooks/question.ts`), so a question he was shown no picker for is less likely to scroll past
+him. It turns the reply into plain text once (`plainOf`): bold and italic marks and the brackets
+and address of a link are gone, inline code is the letters in it, a list mark is one mark and each
+line of a code block is another, and the row's title is taken back from the words as written. It
+reads the last paragraph of the last reply and nothing above it. A question that ends
+that paragraph is held. So is a question with at most 250 characters after it when it is put to
+him: it opens with words put to him ("Do you want me to", "Shall I", "Can I"), says "you", asks
+leave ("should I", "for me to"), opens bare ("Proceed?", "Which of the two?"), or is followed by
+a lean ("I recommend A."). A question the reply answers itself ("Why did it fail? Because the
+token expired.") is passed, however the question, the answer or both are marked. A question mark
+that ends an address closes the question ("Can you check https://example.com/page?"), and one
+inside it does not. Passed as well are a question
+inside a code block, a quoted line or quotation marks, one an earlier paragraph asks, an offer
+("say so if you want X"), a decision asked for
+with no question mark ("Tell me which of the two you want", left out because 11 of 43 such holds
+were right when measured on 2026-12-30) and a question whose picker Dan answered or closed
+himself after it
+was written. A picker that closed while he was away, or came back with no answer, is no answer:
+the reader prints `isAway` for a result that holds `afkTimeoutMs` and `isEmpty` for one whose
+`answers` are empty with no typed response, and the question is held as if no picker was shown.
+A picker whose questions are all tick boxes (`multiSelect`) is the exception: sent with nothing
+ticked, it counts as one he saw, and takes the hold off as closing the picker does. It is not
+read as his answer: Claude Code's own text for that result is "The user did not answer the
+questions". The perl reader and the TypeScript one read both facts from the result's line (the
+perl one from `"toolUseResult":` to the line's end), and count a typed response only when it is
+text with a character that is no space. An away result has never been seen in 28,743 session
+records on this Mac (counted on
+2026-12-30), and the three
+empty ones found there were all tick box pickers, two of which invite ticking none.
+The turn is held once, by the prompt it answers, read from the turn's own record (the hold
+begins with its own mark, `QUESTION_MARK`, which is no mark of the steps checks, so neither hold
+stands in for the other) and kept in the session's state with the question, so a record that
+never shows the hold cannot hold the turn twice. The hold names three ways on: take the
+recommendation and list it under "Decided for you", quoting the question word for word, with
+how to reverse it; ask in a picker with a reason that is true; or, where it was no question for
+him, write a line by itself, "Not a question for Dan." (`NOT_FOR_DAN`).
+Once a turn has been held, the question it was held for is pinned on the steps card at the
+turn's end, for this session alone, unless Dan sent a message after the hold, which the log
+then says, or something after the
+hold names that question. A message that only reports a step done ("step 2 done", read by
+`stepsReported`, the same reading that watches for a verdict on that step) is no answer: it
+neither stops the pin nor takes a pinned question off, and "step 2 done, and yes, merge it" does
+both. His message answers only the question the turn was held for, so
+another question the turn then ends on is still pinned. The same one asked again is told by its
+exact words (`isSameQuestion`), its opening ("Should I", "Do you want me to") left out; where
+that leaves a doubt, it is pinned. There are three things that name a question, and the log
+records each with the question it let go. Dan answered a picker about it, or closed one himself.
+A picker is about it (`isAskedIn`) when its question, its header and the labels of its options
+quote the question
+word for word, or hold enough of its telling words. A telling word has four letters or more and
+is not one said of anything, such as "want", "should" or "which". A question with two of them or
+more is quoted wherever its words stand in order, with case, markdown marks, quotation marks,
+spacing and its closing punctuation left out, and one longer than the 120 characters the hold
+shows is also quoted by that much of it. Without a quotation, a question with two to four
+telling words needs every one, and a longer one needs at least four and at least half. A
+question with a single telling word or none ("Merge?", "Should I merge it?") is let go only
+where it stands as the question itself: it keeps its question mark, and it begins where a
+line, a sentence, a quotation, a bracket or a listed thing begins. Each question, header and
+label of a picker is a line of its own, so the second question of a picker counts as much as
+the first. "Are you ready?" does not quote "Ready?", and "Filed an issue to merge the two
+readers" does not quote "Merge?", as each did while any run of a short question's words counted.
+A real quotation of such a question written without its question mark leaves it pinned. That
+is the harmless side, since a message from him takes a pin off, and the hold shows the question
+with its mark. What an option is described as is not read. A picker whose words the reader did
+not print lets nothing go: a call further back than its window, or one of over 65,536 bytes. A
+reply lists the decision under "Decided for you": each thing listed there is judged by itself,
+by the same match, which is why the hold says to quote the question there. Or a reply holds the
+fixed line, with or without its full stop, alone on a line or as a list item.
+A picker or a list about something else can still let a question go, rarely. Measured on
+2026-12-30 over 7 days of records (250 records, 184 questions), 47 of 165,751 pairs of a
+question and a list from
+another session let the question go (0.03%; 0.2% under the second rule, 64.4% under the
+first), and 484 of 412,889 pairs of a question and a picker from another session did (0.12%;
+0.8% under the second rule). Inside one session the work's own words are shared, so it is
+likelier: 21 of 2,585 pairs of a question and a list from a later turn of its session (0.8%),
+and 57 of 2,864 pairs with a picker he answered in a later turn (2.0%). Read by hand, 38
+questions were followed in their turn or the next by an answered picker about them, and 8 of
+those (21%) would have stayed pinned until his next message; 5 questions were let go by a
+picker that was not about them. Of the 22 questions with a single telling word or none, 2 were
+let go, by 14 pickers of other sessions that only used their words, while any run of those
+words counted; none is now. No list or answered picker of its own session let one of the 22 go
+under either rule, so on these records the stricter rule took wrong answers away and its own
+way of letting a short question go was not seen once.
+A held turn that ends on another question has both
+pinned, the held one first, each unless something named here lets it go; the same question
+asked again, by the exact words above, is one row, and one asked again in other words is two,
+which his next message takes off together. Where the record shows the hold and not the reply
+before it (a reply further back than the reader's window), the question kept in the session's
+state is the one pinned; where the hold itself is further back than the reader goes, that
+question is pinned
+whatever the pickers after it asked. So a reply that only says it will wait, a reflection that
+names no question, a picker that shares too few of the question's words, and a picker that was
+refused, failed its input check, closed while he was away or came back empty all end with the
+question pinned. An extra pin costs little, since
+a message from him takes it off, and a missed one is the fault this check is for.
+On the card a pinned question is no step (Dan, 2026-12-31). It has no Done, it sits below every
+step, also after a step is added, so no step's number changes when it leaves, and with no step
+left the card is headed "A question for you". A verdict through `steps_done` is refused, a Done
+press and another mod's finish or withdraw by its title do nothing, and it covers no step left
+in prose, no command handed over to type and no published page of steps.
+The pinned question is taken off the card, never marked done, when Dan sends a message
+(`$.modkit.isDans`; a slash command, a message a hook dropped, or one that only reports a step
+done, is not one), or when he
+answers a picker in the main conversation that plainly
+asks it: the picker's question holds every word of the pinned question that has four letters or
+more and is not one said of anything, and the pinned question has at least three such words
+(`isAbout`, stricter than the match above because this pin already stands). So a picker that
+asks the pinned question in other words does not take it off: the pin stays up until his next
+message. His message takes off only a question the card was drawn with (`isDrawn`), so one kept
+on a card held for him, or carried in and not yet checked, waits until he has seen it.
+Measured on
+2026-12-30 on pairs taken from different sessions, 2 of 9,025 matched. A picker he closed, gave
+no answer to
+or was away for, a refused one, a subagent's and one that does not hold every such word take
+nothing off, and neither does one whose text he could not read whole (`askFault`, from the mod's
+copy of `hooks/shown.ts`, judged before his answer is read).
+Nothing is held or pinned in a session with nobody at its prompt, in sleep mode
+(`$.scopeModes.isAsleep`), in a turn that could not be read, or when the check itself fails.
+The log says which question sleep mode let through ("left a question to Dan unheld because this
+session is in sleep mode", or "unpinned"), and names the question when the check fails after
+finding it; a check that fails before it has read the reply has no question to name, and says
+only that the turn ends unchecked. `tools/question-hold-count.ts` counts, with the mod's own
+reader and check, the turns of the last days it would hold, by kind, and the pickers that closed
+unanswered, and prints counts only.
 A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do
@@ -22701,7 +22849,7 @@ not judged. Behaviour in `docs/mods-design.md`, "Manual steps behaviour".
 </td><td>
 
 #614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1824, #1955, #3652,
-#3842, #3860
+#3842, #3860, #6073
 
 </td></tr>
 <tr><td>
@@ -23354,7 +23502,7 @@ same code on this Mac only. Any other `gh` command goes ahead with one dim line,
 structural
 labels are also what `/next-issue`'s structural slot brings forward: `rank-next-issues.py` gives the
 last pick of every picker to the highest ranked open structural issue when no pick is one, never in
-place of a p0, a p1 or a lesson sweep, and `test-rank-next-issues.sh` holds its list to this one.
+place of a p0 or a p1, and `test-rank-next-issues.sh` holds its list to this one.
 Once its cooldown has passed, the end of turn issue review runs `hooks/lib/area-check-review.mjs`
 (the mod's `hooks/weekly.ts` under node) before it reads the spool. Once a week the review carries
 one line of this Mac's counts for the last 7 days (sessions loaded, first writes judged and held,
@@ -25243,9 +25391,69 @@ reader. By day the same reader lets a clean push through without a question
 (`hooks/db-write-ask.sh`) and asks you about any other, naming the file and the statement. At night
 a question would approve itself, so the push is refused in place of being asked about, and so is a
 statement that deletes sent by `supabase db query`, `psql`, or the `execute_sql` and
-`apply_migration` tools of any Supabase server. A refused change is kept for the morning like any
-other refused action; a push refused only for want of a dry run is told to run one and send the
-push again.
+`apply_migration` tools of any Supabase server. A refused change is kept for the morning with a
+mark that other refused actions do not carry (#6116): that it deletes data, or that it could not be
+told to delete nothing, and the reader's reason. Every route that holds a call asks the same reader
+for that mark through one function (`heldDatabase` in `hooks/register.ts`, over `heldMark` in
+`hooks/nightdatabase.ts`): the reader's own refusal, a call tonight's lists hold (`supabase db push`
+or `supabase db reset --linked` in a repository that applies no change tonight, an `apply_migration`
+or `execute_sql` through the connector, a `drop table` among them), and a call refused as banned
+that also holds a database change (`git push --force && supabase db push`). A call that names no
+database client, or that the reader clears, carries no mark, so a held merge or a clean push is not
+asked about for this. A missing dry run and a reader that fails or times out are each marked as
+could not be told. So is a call whose command cannot be read at all, as when a session's mods are
+out of step, but only where its text could name a database client (`namesClient` in
+`hooks/nightdatabase.ts`: `supabase` or `psql` in any case, once quotes, backslashes and continued
+lines are taken out) or it is a connector's database tool. Every other call that cannot be read is
+still refused and still kept for the morning, without the mark, so `echo hi` is not a question about
+a database (#6133). Working out the mark never lets a call through: the
+refusal is decided before the reader is asked, and a reader that throws is a mark. A row the lists
+held keeps the lists' reason beside the mark, and with the mark it is a 9.n row, never a 4.n one,
+so every row asked every time sits under one number. The morning prompt says both reasons on the
+row's line, no fact settles such a row, and it is asked of you every time: the morning tool refuses
+one given with no `needs`, with `waitsOn`, or with any `needs` but `cannot-be-undone`, and asks one
+given that way whatever the session recommends. A row kept before the mark existed reads as it did.
+The refusal of a banned call whose kept row carries the mark says you are asked about it whatever
+the session would recommend, where an unmarked one says only if it needs you. One function
+(`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
+read that failed. A newer hold with no mark changes nothing of the stored row. One that carries a
+mark gives the row its mark, and its own label and reason too where it brings a reason or the
+stored row had none; otherwise the stored label and reason stay. A mark for deleting data is never
+replaced by one that could not be told.
+What the session does with the call outside that tool is still held only by the prompt's words and
+the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
+reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:
+the session does as that refusal says.
+
+Which refusals a sleeping session may follow is one rule (`SEND_AGAIN_RULE` in `hooks/sendagain.ts`,
+said to every overnight worker by `WORKER_NOTE`, and the fourth exception of "A refused command is
+final" in `payload/skills/orchestrate/agent-rules.md`). Only a refusal sleep mode itself words is
+followed, told by how it starts: "Refused: sleep mode is on", "Blocked overnight:" or "Refused
+(scope modes, at the permission prompt): Dan is asleep". The merge helper's own stops for sleep mode
+(`deploy_stop` in `hooks/lib/merge-sleep-mode.sh`) say "Blocked overnight:" after the helper's
+"merge-when-ready: [time]", and the rule said to a worker names that form; the agent rules do not,
+since a dispatched agent never runs the merge helper. Of those, the ones that say the command may
+be sent again or how to write it are these. A database change with no dry run behind it, or one the
+reader says how to write, is done that way once. A merge held by the stop after a failed deploy
+("This refusal is not final: send the same command again ...") is sent again each time the refusal
+says so, after the wait it names, until it goes through or the refusal says it is final for
+tonight; so is a merge the helper stopped because the sleep record or the mod could not be read
+("Run the same command again once that can be read or sleep mode is off"). A call making more than one merge where a merge deploys, a merge that names no pull
+request, a merge in neither pinned form, and a command that cannot be read ("you may send it
+again", "You may send it again written so that ...") are each sent again once, written as the
+refusal says. A permission prompt denied unjudged, a call whose own check failed ("Try it again
+once"), and a call whose check was cut before it judged ("try it again once", worded by
+`callCutRefusal` in `hooks/cutstops.ts` while this Mac sleeps, where an awake session still reads
+mod-kit's "Blocked: scope modes could not check this call") are sent again once. A refusal that starts any other way (another gate's, the auto mode
+classifier's) stays final apart from the no verdict rule, and an override or a skip flag a refusal
+names is never a way to send a call again. `tests/sendagain.test.ts` in the mod builds each of those
+refusals and checks that the rule's own test covers it, and
+`payload/skills/orchestrate/test-orchestrate-skill.sh` fails when a line of the mod's hooks, or of
+`hooks/lib/merge-sleep-mode.sh`, says to send a call or run a command again and has no case, there
+or beside that check for the helper's lines, and when a stop that file words itself opens with none
+of the three openings.
+
+What the reader counts as deleting, and as a change it cannot tell:
 
 - Deletes data: `DROP TABLE`, `SCHEMA`, `DATABASE`, `COLUMN`, `MATERIALIZED VIEW` or `OWNED`, any
   drop with `CASCADE` that can reach one of those, `TRUNCATE`, `DELETE`, a `MERGE` that deletes, a
@@ -25511,8 +25719,11 @@ was noted (its work merged, its worktree gone, GitHub answering again, every ref
 is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
 or because it was already put to him or is a noted question during an interview he asked for:
 any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
-was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
-asked, and lists it under Needs a look when one session asked more than eight.
+was a question, recorded and posted as settled without asking him, never as his answer. The one
+row never settled that way is a database change held overnight because it deletes data or could not
+be told to delete nothing (#6116): the tool refuses it unless it is asked. Each report says how many
+pickers the morning before it asked, and lists it under Needs a look when one session asked more
+than eight.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,

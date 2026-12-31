@@ -2,7 +2,7 @@
 """Rank a repository's open issues into the picks /next-issue offers (claude-config#1505).
 
 WHY. The ranking lived only in the skill's prose: priority, then user-facing, then the milestone just
-shipped, then bugs, then value for effort, with lesson sweeps after p0. Nothing in it ever brought
+shipped, then bugs, then value for effort. Nothing in it ever brought
 structural work forward. Measured 2026-10-22 in one work repository, tech-debt issues were filed
 faster than they were closed in every month since June (327 filed, 196 closed, 131 open, 124 of
 them at p2 or p3), and consolidation issues from June and July were still open. A rule asking the
@@ -10,12 +10,12 @@ reader to remember structural work is a hope (L27), so the slot is something thi
 
 THE SLOT. One fixed place in every picker: when none of the picks carries a structural label, the
 last pick goes to the highest ranked open structural issue. Priority stays the primary rule: the
-slot never displaces a p0, a p1 or a lesson sweep, so when the last pick is one of those the slot
+slot never displaces a p0 or a p1, so when the last pick is one of those the slot
 is held back and says so. It never adds a second structural pick, and with no structural issue
 open the plain ranking stands. Every SLOT line names which of those happened.
 
-THE ORDER. p0, then lesson sweeps (oldest first), then p1 to p4; within a level user-facing, then
-the milestone just shipped, then bugs, then recently touched files, then oldest first. Oldest
+THE ORDER. p0 to p4, a lesson sweep by its own level like any issue (Dan, 2026-12-31); within a
+level user-facing, then the milestone just shipped, then bugs, then recently touched files, then oldest first. Oldest
 first replaces the prose's value for effort (claude-config#2300 kept it): effort is recorded on no
 issue, so it was a judgement the reader made freely and the place a slot could be reasoned away.
 
@@ -159,14 +159,9 @@ def level_of(issue):
 
 
 def rank_key(issue, milestone):
-    """Lower sorts first. Priority is the primary rule, with lesson sweeps after p0 and ahead of p1."""
-    level = level_of(issue)
-    sweep = "lesson-sweep" in issue["lower"]
-    tier = 0 if level == 0 else (1 if sweep else level + 1)
-    if tier == 1:
-        return (tier, issue["number"])  # lesson sweeps are oldest first, whatever else they carry
+    """Lower sorts first. Priority is the primary rule."""
     return (
-        tier,
+        level_of(issue),
         0 if "user-facing" in issue["lower"] else 1,
         0 if milestone and issue["milestone"] == milestone else 1,
         0 if "bug" in issue["lower"] else 1,
@@ -180,8 +175,8 @@ def structural(issue):
 
 
 def protected(issue):
-    """A pick the slot may never displace: broken now, do next, or a lesson sweep."""
-    return level_of(issue) <= 1 or "lesson-sweep" in issue["lower"]
+    """A pick the slot may never displace: a p0 or a p1."""
+    return level_of(issue) <= 1
 
 
 def apply_slot(ranked, picks):
@@ -193,7 +188,7 @@ def apply_slot(ranked, picks):
     if not waiting:
         return picks, "SLOT none no open issue carries " + ", ".join(STRUCTURAL_LABELS) + "; the plain ranking stands", None
     if protected(picks[-1]):
-        return picks, (f"SLOT held #{waiting[0]['number']} waits: every pick is p0, p1 or a lesson sweep, "
+        return picks, (f"SLOT held #{waiting[0]['number']} waits: every pick is p0 or p1, "
                        "and the slot never displaces those"), None
     slot = waiting[0]
     return picks[:-1] + [slot], (f"SLOT filled #{slot['number']} takes the last pick in place of "

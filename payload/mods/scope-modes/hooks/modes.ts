@@ -65,7 +65,7 @@ export const MODE_DEF: Record<Mode, ModeDef> = {
   sleep: {
     name: 'Sleep mode',
     will: "keep every session on this Mac quiet, hold every result for when you wake, note every question for the morning, when it asks you the ones that need you and settles the rest itself, and have the enrolled sessions work the overnight queue",
-    willNot: "ask you anything, hand you anything before you wake, do on the Mac what waits for you there, or merge or deploy beyond what the night's lists allow",
+    willNot: "ask you anything, hand you anything before you wake, do on the Mac what waits for you there, or merge, deploy or change a database beyond what the night's lists allow",
     ends: 'It ends by itself at noon ET, and /wake or "I\'m up" ends it sooner.',
   },
   wake: {
