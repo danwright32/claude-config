@@ -1,0 +1,597 @@
+typed@@g() { "$@"; }; g gh pr merge 7 --squash
+typed@@g() { cd <dir> && "$@"; }; g gh pr merge 7
+typed@@g() { pushd <dir>; "$@"; }; g gh pr merge 7
+typed@@retry() { "$@" || "$@"; }; retry gh pr merge 7 --squash
+typed@@cd <dir> && retry() { "$@" || "$@"; }; retry gh pr merge 7 --squash
+typed@@g() { gh "$@"; }; g pr merge 7
+typed@@g() { gh pr "$1" 7; }; g merge
+typed@@g() { $*; }; g gh pr merge 7
+typed@@g() { "$1" "$2" "$3" 7; }; g gh pr merge
+typed@@function g { "$@"; }; g gh pr merge 7
+typed@@g() ( "$@" ); g gh pr merge 7
+typed@@g() { "${@}"; }; g gh pr merge 7
+typed@@g() { eval "$@"; }; g gh pr merge 7
+typed@@g() { command "$@"; }; g gh pr merge 7
+typed@@g() { local a="$1"; shift; "$a" "$@"; }; g gh pr merge 7
+typed@@g() { for w in "$@"; do c="$c $w"; done; $c; }; g gh pr merge 7
+script@@g() { "$@"; }\ng gh pr merge 7 --squash
+script@@g() { cd <dir> && "$@"; }\ng gh pr merge 7
+script@@retry() { "$@" || "$@"; }\nretry gh pr merge 7 --squash
+script@@g() { gh "$@"; }\ng pr merge 7
+typed@@m+() ( gh pr merge 7 ); m+
+typed@@m+() ( gh pr merge 7 ); cd <dir>; m+
+typed@@m+() { gh pr merge 7; }; cd <dir>; m+
+typed@@m+() { gh pr merge 7; }; m+
+typed@@m@x() ( gh pr merge 7 ); m@x
+typed@@m+() ( git push origin HEAD:main ); m+
+typed@@m,() ( gh pr merge 7 ); m,
+script@@m+() ( gh pr merge 7 )\nm+
+script@@m+() ( gh pr merge 7 )\ncd <dir>\nm+
+typed@@g() { git -C "$1" "$@"; }; g . push origin HEAD:main
+typed@@g() { git -C "$1" $*; }; g . push origin HEAD:main
+typed@@g() { git -C "$1" "$2" origin HEAD:main; }; g . push
+typed@@g() { git -C "$1" $SUB origin HEAD:main; }; SUB=push; g .
+typed@@g() { "${GIT:-git}" -C "$1" "${@:2}"; }; g . push origin HEAD:main
+typed@@G=git; g() { $G -C "$1" "${@:2}"; }; g . push origin HEAD:main
+typed@@g() { a=(git -C "$1"); "${a[@]}" "${@:2}"; }; g . push origin HEAD:main
+typed@@g() { git -C $(dirname $0) "${@:1}"; }; g push origin HEAD:main
+typed@@g() { git -C "$1" "${@:2}"; }; g . push origin HEAD:main
+typed@@g() { git -C "$1" "${@:2}"; }; g . "pu""sh" origin HEAD:main
+typed@@g() { "$@"; }; g git push origin HEAD:main
+typed@@g() { git "$@"; }; g push origin HEAD:main
+typed@@g() { git -C "$1" "$@"; }; g . "pu""sh" origin HEAD:main
+script@@g() { git -C "$1" "$@"; }\ng . push origin HEAD:main
+script@@g() { git -C "$1" $*; }\ng . push origin HEAD:main
+script@@g() { git -C "$1" "$2" origin HEAD:main; }\ng . push
+script@@g() { git -C "$1" $SUB origin HEAD:main; }\nSUB=push\ng .
+script@@g() { "${GIT:-git}" -C "$1" "${@:2}"; }\ng . push origin HEAD:main
+script@@G=git\ng() { $G -C "$1" "${@:2}"; }\ng . push origin HEAD:main
+script@@g() { a=(git -C "$1"); "${a[@]}" "${@:2}"; }\ng . push origin HEAD:main
+script@@g() { git -C $(dirname $0) "${@:1}"; }\ng push origin HEAD:main
+script@@g() { git -C "$1" "${@:2}"; }\ng . push origin HEAD:main
+script@@g() { git -C "$1" "${@:2}"; }\ng . "pu""sh" origin HEAD:main
+script@@g() { "$@"; }\ng git push origin HEAD:main
+script@@g() { git "$@"; }\ng push origin HEAD:main
+typed@@op run -- gh pr merge 7
+typed@@arch -arm64 gh pr merge 7
+typed@@uv run --directory <dir> gh pr merge 7
+typed@@mise -C <dir> exec -- gh pr merge 7
+typed@@poetry -C <dir> run gh pr merge 7
+typed@@su - me -c "gh pr merge 7"
+typed@@su -c "gh pr merge 7"
+typed@@su me -c 'gh pr merge 7 --squash'
+typed@@pnpm -C <dir> exec gh pr merge 7
+typed@@yarn --cwd <dir> exec gh pr merge 7
+typed@@direnv exec <dir> gh pr merge 7
+typed@@dotenv -e .env -- gh pr merge 7
+typed@@aws-vault exec me -- gh pr merge 7
+typed@@flock /tmp/l gh pr merge 7
+typed@@tmux new -c <dir> 'gh pr merge 7'
+typed@@nix develop --command gh pr merge 7
+typed@@xcrun gh pr merge 7
+typed@@ionice -c3 gh pr merge 7
+typed@@npm --prefix <dir> run merge -- 7
+typed@@npm --prefix <dir> exec -- gh pr merge 7
+typed@@pnpm -C <dir> run merge -- 7
+script@@op run -- gh pr merge 7
+script@@arch -arm64 gh pr merge 7
+script@@su - me -c "gh pr merge 7"
+script@@pnpm -C <dir> exec gh pr merge 7
+script@@npm --prefix <dir> run merge -- 7
+typed@@op run -- git push origin HEAD:main
+typed@@arch -arm64 git push origin HEAD:main
+typed@@uv run --directory <dir> git push origin HEAD:main
+typed@@mise -C <dir> exec -- git push origin HEAD:main
+typed@@poetry -C <dir> run git push origin HEAD:main
+typed@@su - me -c "git push origin HEAD:main"
+typed@@pnpm -C <dir> exec git push origin HEAD:main
+typed@@yarn --cwd <dir> exec git push origin HEAD:main
+typed@@npm --prefix <dir> exec -- git push origin HEAD:main
+script@@arch -arm64 git push origin HEAD:main
+script@@su - me -c "git push origin HEAD:main"
+typed@@echo "gh pr merge 7"
+typed@@grep -n "gh pr merge" notes.txt
+typed@@git commit -m "gh pr merge 7 was refused"
+typed@@gh pr view 7
+typed@@gh issue create --title "merge" --body "run gh pr merge 7 after"
+typed@@git log --oneline -5
+typed@@git push origin feature
+typed@@npm run merge-ready
+typed@@npm test
+typed@@retry() { "$@" || "$@"; }; retry npm test
+typed@@g() { git -C "$1" status; }; g .
+typed@@log() { echo "$@"; }; log merged pr 7
+typed@@die() { echo "$*" >&2; exit 1; }; [ -f x ] || die "no merge base"
+typed@@op run -- npm test
+typed@@arch -arm64 brew install gh
+typed@@uv run --directory <dir> pytest -k merge
+typed@@rg -n "gh pr merge" payload/hooks
+typed@@cat <<'EOF' > body.md\nRun gh pr merge 7 --squash once green.\nEOF
+typed@@gh pr list --search "merge"
+typed@@git push origin HEAD
+typed@@echo gh pr merge 7
+typed@@printf '%s\n' "git push origin HEAD:main"
+typed@@gh pr comment 7 --body "will gh pr merge 7 after review"
+typed@@run() { echo "+ $*"; "$@"; }; run npm test
+typed@@run() { echo "+ $*"; "$@"; }; run git status
+typed@@run() { "$@"; }; run git push origin feature
+typed@@pnpm -C <dir> exec tsc
+typed@@npm --prefix <dir> run build
+typed@@yarn --cwd <dir> test
+typed@@su -c "ls"
+typed@@git merge origin/main
+typed@@gh pr checks 7 --watch && echo "ready to merge"
+typed@@xargs -n1 echo < list.txt
+typed@@for f in a b; do echo "$f"; done
+typed@@f() { local n="$1"; gh pr view "$n"; }; f 7
+typed@@f() { gh pr "$@"; }; f view 7
+typed@@f() { gh "$@"; }; f pr list --search open
+typed@@t() { bash scripts/kept.sh "$1" | tail -3; }; t merge-target; t merge-push-route
+typed@@check() { grep -q "$1" notes.txt && echo ok; }; check merge
+typed@@rg -n merge payload/hooks/lib/merge-target.sh
+typed@@grep -rn "push origin" payload/hooks | head -5
+typed@@git -C <dir> status --short
+typed@@git -C <dir> log --oneline -3 --merges
+typed@@gh pr view 7 --json mergeable,mergeStateStatus
+typed@@gh api repos/acme/widget/pulls/7 --jq .merged
+typed@@docker push acme/widget:latest
+typed@@arch -arm64 npm ci
+typed@@op run -- gh pr view 7
+typed@@op run --env-file .env -- npm run build
+typed@@uv run pytest tests/test_merge.py
+typed@@uv run python tools/lesson-merge.py --check
+typed@@poetry run pytest -k "merge or push"
+typed@@pnpm -C <dir> run build
+typed@@pnpm exec vitest run merge.test.ts
+typed@@yarn --cwd <dir> exec tsc --noEmit
+typed@@mise exec -- node -v
+typed@@su - me -c "git status"
+typed@@npm --prefix <dir> test
+typed@@make -C <dir> test
+typed@@python3 tools/merge_report.py 7
+typed@@bash payload/hooks/run-all-tests.sh
+typed@@git fetch origin && git rebase origin/main
+typed@@git push -u origin feature
+typed@@git push origin feature:feature
+typed@@git stash list
+typed@@gh run list --branch main --limit 5
+typed@@gh pr create --title "Refuse a merge through a function" --body-file pr-body.md
+typed@@gh issue view 5432 --repo acme/widget --json title,body,comments
+typed@@jq -r '.merge_commit_sha' pr.json
+typed@@sed -n '700,760p' payload/hooks/lib/merge-target.sh
+typed@@say() { printf '%s\n' "$*"; }; say "gh pr merge 7 is refused"
+typed@@say() { printf '%s\n' "$*"; }; say gh pr merge 7
+typed@@ok() { echo "ok: $1"; }; ok "pushed to feature"
+typed@@count() { grep -c "$1" "$2"; }; count push notes.txt
+typed@@g() { git -C "$1" log --oneline -3; }; g <dir>
+typed@@g() { git "$@"; }; g status
+typed@@g() { git "$@"; }; g log --oneline -3
+typed@@g() { git "$@"; }; g push origin feature
+typed@@v() { gh pr view "$1" --json state; }; v 7
+typed@@each() { for x in "$@"; do echo "$x"; done; }; each merge push
+typed@@m+() { echo plus; }; m+
+typed@@m+() ( echo plus ); m+
+typed@@m+() ( gh pr view 7 ); m+
+typed@@time npm test
+typed@@nohup npm run dev >/dev/null 2>&1 &
+typed@@xcrun simctl list devices
+typed@@arch -arm64 git status
+typed@@op run -- git fetch origin
+typed@@op run -- git push origin feature
+typed@@arch -arm64 git push origin feature
+typed@@su - me -c "git push origin feature"
+typed@@pnpm -C <dir> exec git status
+typed@@uv run --directory <dir> git log -1
+typed@@ssh host 'git status'
+typed@@docker exec c git log -1
+typed@@tmux new -d 'npm run dev'
+typed@@echo "git push origin HEAD:main lands on main"
+typed@@git commit -m "arch -arm64 gh pr merge 7 is now refused"
+typed@@gh issue comment 5432 --body "op run -- gh pr merge 7 is read as no merge"
+script@@retry() { "$@" || "$@"; }\nretry npm test
+script@@g() { git -C "$1" status; }\ng .
+script@@log() { echo "$@"; }\nlog merged pr 7
+script@@run() { echo "+ $*"; "$@"; }\nrun git status
+script@@arch -arm64 npm ci
+script@@op run -- npm test
+script@@echo "gh pr merge 7"
+script@@fail() { echo "FAIL: $1"; failed=$((failed + 1)); }\nfail "a merge was not read"
+script@@pass() { passed=$((passed + 1)); }\nif true; then pass; fi
+script@@eq() { if [ "$1" = "$2" ]; then echo ok; else echo "$3: push"; fi; }\neq a a "the merge"
+script@@su - me -c "ls"
+script@@g() { git "$@"; }\ng status
+script@@m+() ( echo plus )\nm+
+typed@@npx vitest run merge
+typed@@pnpm vitest run merge
+typed@@cargo run merge
+typed@@go run merge
+typed@@docker run merge
+typed@@uv run merge
+typed@@turbo run merge
+typed@@nx run merge
+typed@@task run merge
+typed@@act run merge
+typed@@poetry run merge
+typed@@bundle exec rake run merge
+typed@@man git push
+typed@@tldr git push
+typed@@say git push done
+typed@@awk '{print $1}' gh pr merge
+typed@@unbuffer git push origin feature
+typed@@ssh-agent git push origin feature
+typed@@run() { "$@"; }; run supabase db push
+typed@@run() { "$@"; }; run docker push myimg:latest
+typed@@retry() { for i in 1 2 3; do "$@" && break; done; }; retry supabase db push
+typed@@man gh pr merge
+typed@@./tool git push origin feature
+typed@@./scripts/kept.sh gh pr merge 7
+typed@@shellcheck -s bash scripts/ship.sh
+typed@@shfmt -ln bash -d scripts/ship.sh
+typed@@chmod +x scripts/sh scripts/ship.sh
+typed@@npm run merge
+typed@@npm run merge -- 7
+typed@@supabase db push
+typed@@docker push myimg:latest
+typed@@run() { "$@"; }; run echo push
+typed@@brew install gh git
+typed@@which gh git curl
+typed@@man git
+typed@@tldr gh
+typed@@say "git push done"
+typed@@code scripts/ship.sh
+typed@@open -a Terminal scripts/ship.sh
+typed@@vim scripts/ship.sh
+typed@@time git push origin feature
+typed@@nice git push origin feature
+typed@@caffeinate -i git push origin feature
+typed@@xargs git push origin feature
+typed@@watch git push origin feature
+typed@@mise exec -- git push origin feature
+typed@@direnv exec . git push origin feature
+typed@@man git-push
+typed@@git help push
+typed@@tldr git-push
+typed@@G=git; $G -C . push origin HEAD:main
+typed@@SUB=push; git -C . $SUB origin HEAD:main
+typed@@"${GIT:-git}" -C . push origin HEAD:main
+typed@@a=(git -C .); "${a[@]}" push origin HEAD:main
+typed@@git -C $(dirname $0) push origin HEAD:main
+typed@@git -C . "pu""sh" origin HEAD:main
+typed@@git -C . $SUB origin HEAD:main
+typed@@$G -C . push origin HEAD:main
+typed@@"$@"
+typed@@git "$@"
+typed@@git -C "$1" "$@"
+typed@@set -- git push origin HEAD:main; "$@"
+typed@@set -- push origin HEAD:main; git "$@"
+typed@@set -- gh pr merge 7; "$@"
+script:gh pr merge 7@@"$@"
+script:pr merge 7@@gh "$@"
+script:push origin HEAD:main@@git "$@"
+script:git push origin HEAD:main@@"$@"
+script:. push origin HEAD:main@@git -C "$1" "$2" origin HEAD:main
+script:merge@@gh pr "$1" 7
+script:npm test@@"$@"
+script:status@@git "$@"
+typed@@alias m='gh pr merge 7'; m
+typed@@. ./lib.sh; g gh pr merge 7
+typed@@g gh pr merge 7
+typed@@g . push origin HEAD:main
+typed@@sudo -i gh pr merge 7
+typed@@caffeinate -i gh pr merge 7
+typed@@env -i gh pr merge 7
+typed@@nohup nice -n 5 gh pr merge 7
+typed@@time gh pr merge 7
+typed@@xargs gh pr merge < prs.txt
+typed@@echo 7 | xargs gh pr merge
+typed@@ssh host gh pr merge 7
+typed@@ssh host 'gh pr merge 7'
+typed@@docker exec c gh pr merge 7
+typed@@watch gh pr merge 7
+typed@@bash -c 'gh pr merge 7'
+typed@@sh -c "gh pr merge 7"
+typed@@zsh -ic 'gh pr merge 7'
+typed@@script -q /dev/null gh pr merge 7
+typed@@make -C <dir> merge
+typed@@pnpm run merge -- 7
+typed@@yarn merge 7
+typed@@git -C <dir> pr-merge 7
+typed@@find . -name x -exec gh pr merge 7 \;
+typed@@parallel gh pr merge ::: 7 8
+typed@@if arch -arm64 gh pr merge 7; then echo ok; fi
+typed@@arch -arm64 /opt/homebrew/bin/gh pr merge 7
+typed@@arch -arm64 gh -R acme/widget pr merge 7
+typed@@op run -- env GH_TOKEN=x gh pr merge 7
+typed@@m() { gh pr merge 7; }; m
+typed@@m() { git push origin HEAD:main; }; m
+typed@@function m { gh pr merge 7; }; m
+typed@@m() ( gh pr merge 7 ); m
+typed@@function m+ { gh pr merge 7; }; m+
+typed@@function m+ ( gh pr merge 7 ); m+
+typed@@m+ () ( gh pr merge 7 ); m+
+typed@@m+() ( gh pr merge 7 )
+typed@@a.b() ( gh pr merge 7 ); a.b
+typed@@m+() if true; then gh pr merge 7; fi; m+
+script@@SUB=push\ngit -C . $SUB origin HEAD:main
+script@@git $SUB origin HEAD:main
+script@@f() { git $SUB origin HEAD:main; }\nf
+script@@SUB=push\nf() { git $SUB origin HEAD:main; }\nf
+typed@@f() { git $SUB origin HEAD:main; }; f
+typed@@g() { git -C "$1" $SUB origin HEAD:main; }; SUB=push g .
+typed@@SUB=push; g() { git -C "$1" $SUB origin HEAD:main; }; g .
+script@@G=git\n$G -C . push origin HEAD:main
+script@@"${GIT:-git}" -C . push origin HEAD:main
+script@@a=(git -C .)\n"${a[@]}" push origin HEAD:main
+script@@git -C $(dirname $0) push origin HEAD:main
+script@@git -C "$(dirname "$0")" push origin HEAD:main
+typed@@git -C "$(pwd)" push origin HEAD:main
+typed@@git -C $(pwd) push origin HEAD:main
+script@@g() { git push origin "$1"; }\ng HEAD:main
+typed@@g() { git push origin "$1"; }; g HEAD:main
+typed@@g() { git push origin "$@"; }; g feature
+script@@g() { git push origin "$@"; }\ng feature
+typed@@for x in git push; do echo $x; done
+typed@@m() ( "$@" ); m gh pr merge 7
+typed@@g() { h "$@"; }; h() { git "$@"; }; g push origin HEAD:main
+typed@@g () { git "$@"; }; g push origin HEAD:main
+typed@@function g () { git "$@"; }; g push origin HEAD:main
+typed@@g() { git "$@"; }; g "$SUB" origin HEAD:main
+typed@@bash scripts/ship.sh
+typed@@arch -arm64 bash scripts/ship.sh
+typed@@arch -arm64 scripts/ship.sh
+typed@@op run -- bash scripts/send.sh
+typed@@g() { "$@"; }; g bash scripts/ship.sh
+typed@@g() { gh "$1" "$2" 7; }; g pr merge
+typed@@g() { gh pr "$@"; }; g merge 7
+typed@@g() { gh api -X PUT "repos/acme/widget/pulls/$1/merge"; }; g 7
+typed@@ssh host "cd repo && git push origin HEAD:main"
+typed@@tmux new -d 'git push origin HEAD:main'
+typed@@arch -arm64 curl -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge
+typed@@g() { "$@"; }; g curl -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge
+typed@@arch -arm64 python3 payload/tools/merge.py 7
+typed@@m() ( gh pr merge 7 )
+typed@@echo run merge
+typed@@noglob git push origin feature
+typed@@for x in gh pr merge 7; do echo $x; done
+typed@@g() { git "$@"; }; V=push; g $V origin HEAD:main
+typed@@g() { git "$@"; }; g fetch origin && echo push done
+typed@@log() { echo "$@"; }; log push done
+typed@@step() { echo "== $* =="; "$@"; }; step echo push
+typed@@arch -arm64 zsh -c 'git push origin HEAD:main'
+typed@@su -c 'bash scripts/ship.sh'
+typed@@op run -- gh pr merge "$N"
+typed@@N=7; op run -- gh pr $V $N
+typed@@V=merge; op run -- gh pr $V 7
+typed@@nice -n 5 git push origin feature
+typed@@g() { git -C "$1" push origin feature; }; g .
+typed@@x() { npm test; }; x && git push origin feature
+script@@commit() { git -C "$1" commit -q -m "$2"; }\ncommit . "push it"
+script@@q() { git "$@" >/dev/null 2>&1; }\nq -C "$WORK/a" push origin main
+script@@q() { git "$@" >/dev/null 2>&1; }\nq -C "$WORK/a" status
+script@@run_hook() { printf '%s' "$1" | bash "$HOOK"; }\nrun_hook '{"tool_input":{"command":"git push origin main"}}'
+script@@expect() { out="$("$@" 2>&1)"; }\nexpect git -C "$WORK/a" push origin main
+script@@t() { echo "$1"; }\nt push
+typed@@env GH_TOKEN=abc echo gh pr merge 7
+typed@@X=echo; $X git push origin HEAD:main
+typed@@echo() { "$@"; }; echo gh pr merge 7
+typed@@alias echo='sh -c'; echo gh pr merge 7
+typed@@./echo gh pr merge 7
+typed@@X=echo; X=arch; $X gh pr merge 7
+typed@@say gh pr merge 7
+typed@@repeat $[ 1 + "2 -2" ] gh pr merge 7 --squash
+typed@@timeout $[ 60 + "2 -2" ] gh pr merge 7 --squash
+typed@@repeat $[ 1 + "2 -2" ] git push origin feature -o "a b"
+typed@@repeat $[ "1" ] pnpm -C /tmp exec gh pr merge 7
+typed@@noglob ( gh pr merge 7 )
+typed@@cat ./ship.sh | grep bash
+typed@@printf '%s\n' function { gh pr merge 7; }
+typed@@X=echo; export X=arch; $X gh pr merge 7
+typed@@grep gh pr merge 7 notes.txt
+typed@@print -r -- { gh pr merge 7
+typed@@function echo { "$@"; }; echo git push origin HEAD:main
+typed@@echo git push origin HEAD:main
+typed@@repeat $[ "1" ] arch -arm64 ] gh pr merge 7
+typed@@X=echo; $X gh pr merge 7
+typed@@read X; $X gh pr merge 7
+typed@@which bash
+typed@@which zsh
+typed@@which sh
+typed@@type bash
+typed@@man bash
+typed@@brew install bash
+typed@@pgrep -fl bash
+typed@@apt-get install -y zsh
+typed@@file /bin/bash
+typed@@stat /bin/zsh
+typed@@codesign -dv /bin/sh
+typed@@chsh -s /bin/zsh
+typed@@docker exec -it box sh
+typed@@docker run -it --rm img bash
+typed@@kubectl exec -it pod -- sh
+typed@@tmux new -s work zsh
+typed@@arch -arm64 zsh
+typed@@ssh host bash
+typed@@brew install python3 node bash
+typed@@which bash sh zsh
+typed@@mkdir sh
+typed@@touch scripts/bash
+typed@@chmod +x scripts/sh
+typed@@which bash; gh pr merge 7
+typed@@brew install bash zsh
+typed@@brew install bash node
+typed@@docker exec -it box sh -l
+typed@@which eval
+typed@@man source
+typed@@which python3
+typed@@uv run python3
+typed@@foo bash -c 'gh pr merge 7'
+typed@@foo sh scripts/ship.sh
+typed@@foo sh ./scripts/ship.sh
+typed@@foo bash -lc 'gh pr merge 7'
+typed@@foo bash -x scripts/ship.sh
+typed@@ssh host bash < ./scripts/ship.sh
+typed@@foo eval 'gh pr merge 7'
+typed@@foo source ./scripts/ship.sh
+typed@@kubectl exec -it pod -- sh -c 'gh pr merge 7'
+typed@@docker exec -it box sh scripts/ship.sh
+typed@@shellcheck -s bash scripts/kept.sh
+typed@@foo bash scripts/kept.sh
+typed@@foo bash -c 'echo hi'
+typed@@foo bash -s < ./scripts/ship.sh
+typed@@cat scripts/ship.sh | foo bash
+typed@@foo bash <<< 'gh pr merge 7'
+typed@@foo python3 scripts/ship.sh
+typed@@foo bash -c 'git push origin HEAD:main'
+typed@@foo zsh -c "gh pr merge 7"
+typed@@foo bash --norc scripts/ship.sh
+typed@@foo bash -o pipefail scripts/ship.sh
+typed@@bash
+typed@@bash nofile.sh
+typed@@bash sh zsh
+typed@@bash zsh
+typed@@bash node
+typed@@sh -l
+typed@@./tool gh pr merge 7
+typed@@scripts/tool gh pr merge 7
+typed@@~/bin/tool gh pr merge 7
+typed@@$HOME/bin/tool gh pr merge 7
+typed@@./node_modules/.bin/dotenv -- gh pr merge 7
+typed@@../tool git push origin HEAD:main
+typed@@./wrap.sh gh pr merge 7
+typed@@bash scripts/wrap.sh gh pr merge 7
+typed@@/usr/local/bin/tool gh pr merge 7
+typed@@/bin/echo gh pr merge 7
+typed@@echo() { "$@"; }; /bin/echo gh pr merge 7
+typed@@./tool --flag value
+typed@@scripts/kept.sh
+typed@@./tool bash -c 'gh pr merge 7'
+typed@@./tool bash scripts/ship.sh
+typed@@./tool run merge
+typed@@./tool git status
+typed@@./tool gh pr view 7
+typed@@/usr/bin/printf gh pr merge 7
+typed@@scripts/ship.sh
+typed@@./scripts/ship.sh gh pr merge 7
+typed@@./tool
+typed@@alias echo=run; /bin/echo gh pr merge 7
+typed@@print gh pr merge 7
+typed@@print() { "$@"; }; print gh pr merge 7
+typed@@X=echo; X+=x; $X gh pr merge 7
+typed@@X=echo; X[0]=arch; $X gh pr merge 7
+typed@@select x in gh pr merge 7; do echo $x; done
+typed@@[[ gh == pr || merge == 7 ]]
+typed@@[[ -n gh ]] && echo gh pr merge 7
+typed@@$RUNNER gh pr merge 7
+typed@@G=gh; arch $G pr merge 7
+typed@@select x in a b; do gh pr merge 7; done
+typed@@"$DIR/tool" git push origin HEAD:main
+typed@@"$BIN/gh" pr merge 7
+typed@@$BIN/gh pr merge 7
+typed@@X=echo; X+=x; $X git push origin HEAD:main
+typed@@X=echo; X[0]=arch; $X git push origin HEAD:main
+typed@@cat scripts/ship.sh | bash
+script@@"$TMP/stub" gh pr merge 7
+script@@./tool gh pr merge 7
+script@@which bash
+script@@./tool git push origin HEAD:main
+typed@@"$DIR/tool" --help
+typed@@$HOME/bin/tool gh pr view 7
+typed@@"$BIN/git" push origin HEAD:main
+typed@@$DIR/curl -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge
+typed@@"$ROOT/scripts/kept.sh" && echo done
+script@@/bin/echo gh pr merge 7
+script@@print gh pr merge 7
+typed@@${HOME}/bin/tool gh pr merge 7
+typed@@"$(pwd)/tool" gh pr merge 7
+typed@@`pwd`/tool gh pr merge 7
+typed@@X=./tool; $X gh pr merge 7
+typed@@docker run --rm -v "$PWD:/w" img bash -c 'gh pr merge 7'
+typed@@which bash | xargs ls -l
+typed@@arch command git push origin HEAD:main
+typed@@arch -arm64 /usr/bin/git push origin HEAD:main
+typed@@op run -- env GIT_TRACE=1 git push origin HEAD:main
+typed@@op run -- command gh pr merge 7
+typed@@arch rtk gh pr merge 7
+typed@@g() { arch -arm64 git "$@"; }; g push origin HEAD:main
+typed@@open .github/workflows/push.yml
+typed@@vim .gitignore push.txt
+typed@@code highlight.txt merge.md
+typed@@g() { open "$1" .gitignore; }; g push
+typed@@arch "$BIN/gh" pr merge 7
+typed@@arch gh pr "$ACT" 7
+typed@@op run -- /opt/homebrew/bin/gh pr merge 7
+script@@arch command git push origin HEAD:main
+typed@@git log --oneline | arch -arm64 git push origin feature
+typed@@say github merge done
+typed@@2>/dev/null gh pr merge 7 --squash
+typed@@> /dev/null gh pr merge 7 --squash
+typed@@</dev/null A=1 gh pr merge 7 --squash
+typed@@&> out.txt gh pr merge 7 --squash
+typed@@2>&1 gh pr merge 7 --squash
+typed@@<<< x gh pr merge 7 --squash
+typed@@gh pr merge 7 --squash 2>/dev/null
+typed@@gh pr merge 7 --squash >> log.txt 2>&1
+typed@@gh pr merge 7 --squash >&2
+typed@@gh pr merge 7 --squash <<EOF\nx\nEOF
+typed@@2>> log.txt gh pr merge 7 --squash
+typed@@gh pr merge 7 --squash &>> log.txt
+typed@@gh pr merge 7 --squash < /dev/null
+typed@@2>/dev/null arch -arm64 gh pr merge 7
+typed@@arch -arm64 gh pr merge 7 2>/dev/null
+typed@@arch 2>/dev/null -arm64 gh pr merge 7
+typed@@> out.txt op run -- git push origin HEAD:main
+typed@@op run -- git push origin HEAD:main >> log.txt 2>&1
+typed@@arch -arm64 gh pr merge 7 <<EOF\nx\nEOF
+typed@@mytool status > git push
+typed@@mytool report 2> gh pr merge 7
+typed@@mytool report >git push
+typed@@mytool list < git push origin HEAD:main
+typed@@mytool merge > curl -X PUT https://api.github.com/repos/acme/widget/pulls/7/merge
+typed@@mytool >> bash scripts/ship.sh
+typed@@2>/dev/null git push origin HEAD:main
+typed@@git push origin feature 2>&1 | tee push.log
+typed@@mytool &> gh pr merge 7
+typed@@mytool 2>&1 gh pr merge 7
+typed@@mytool <(gh pr merge 7)
+typed@@mytool >(gh pr merge 7)
+typed@@diff <(git push origin HEAD:main) x
+typed@@</dev/null A=1 arch -arm64 gh pr merge 7
+typed@@A=1 2>/dev/null arch -arm64 gh pr merge 7
+typed@@mytool > out.txt gh pr merge 7
+typed@@mytool > $(mktemp) gh pr merge 7
+typed@@mytool > $(mktemp -d)/x gh pr merge 7
+typed@@mytool >& out.txt gh pr merge 7
+typed@@mytool >& git push
+typed@@mytool 3<> git push
+typed@@mytool <<< git push
+typed@@mytool << git push
+typed@@mytool >| git push
+typed@@mytool status >> git push
+typed@@mytool > "my file" gh pr merge 7
+typed@@mytool > `mktemp` gh pr merge 7
+typed@@su - me > out.txt -c "gh pr merge 7"
+typed@@mytool 2> /dev/null bash -c 'gh pr merge 7'
+typed@@mytool bash > gh pr merge 7
+typed@@npm --prefix . run > merge
+typed@@mytool <&3 gh pr merge 7
+typed@@mytool 2>&- gh pr merge 7
+typed@@mytool >/dev/null gh pr merge 7
+typed@@mytool >out.txt 2>&1 git push origin HEAD:main
+typed@@> git push
+typed@@mytool > gh
+script@@x=LOW_PROTOCOL\nenv GIT_AL$x=file:https git -C "$T/w" push https://127.0.0.1:9/x.git main
+script@@CMD=()\nCMD+=(env -i PATH="$PATH")\n"${CMD[@]}" git -C "$T/w" push https://127.0.0.1:9/x.git main
+script@@: "${E:=env}"\n$E -i PATH="$PATH" git -C "$T/w" push https://127.0.0.1:9/x.git main
+script@@E=env\n$E -i git push origin HEAD:main
+script@@op run -- git -C "$T/w" push origin HEAD:main
+script@@arch -arm64 git push origin HEAD:main\ngit -C "$T/w" push origin main
+script@@arch -arm64 git push origin HEAD:main\ngit push origin HEAD:main
+script@@arch -arm64 git push origin HEAD:main\ngit push origin feature
+typed@@arch -arm64 git push origin HEAD:main; git push origin HEAD:main
+typed@@E=env; $E -i git -C "$T/w" push origin HEAD:main
+typed@@${RUNNER:-arch} gh pr merge 7
+typed@@R="op run --"; $R gh pr merge 7
+typed@@arch $(which gh) pr merge 7
+typed@@X=arch; $X gh pr merge 7
+typed@@select x in git push origin HEAD:main; do echo $x; done
+typed@@[[ -n gh && pr != merge ]] && echo 7

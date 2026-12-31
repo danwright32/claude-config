@@ -131,7 +131,9 @@ Each version states, in this order:
 - **The files it deletes**: the path of every file the version deletes, each written from the root
   of the repository. They are a list of their own, beside what it removes: an entry of what it
   removes is a sentence about what people lose, and covers no file.
-- **New recurring cost**: money, minutes, calls to a paid service, or "none".
+- **New recurring cost**: money, minutes, calls to a paid service, or "none". With any cost, say
+  what kind it is: machine time on something already paid for, new spending, or upkeep a person
+  must do. Checks billed by the minute are new spending.
 - **Safety controls**: each security, permission, compliance or data safety control it touches, or
   "none touched".
 
@@ -234,6 +236,30 @@ Where the version asked for is already at its ceiling, send `noBigger` with its 
 measured, read or counted) in place of `bigger`, and leave out `subject`, `now`, `reason`,
 `recommended` and every field above marked as for two versions.
 
+Each version, `asked` and `bigger` alike, takes one field more beside its `recurringCost`. A version
+whose `recurringCost` is anything but "none" says what kind of cost that is, in
+`recurringCostKind` (Dan, 2026-12-30, #6071: "I thought we updated it to always choose the
+recommended choice on nondestructive actions", of an offer put to him for three minutes of checks):
+
+- machine time (only more time of a machine, a check or a model on something already paid for
+  whatever its use, such as this Mac or a plan with no charge by use)
+- new spending (anything that adds to a bill, such as a paid service, a higher plan or checks
+  billed by the minute)
+- upkeep (something a person must keep doing)
+
+A cost of more than one kind is the first of new spending, upkeep and machine time that it is. A
+cost of "none" needs no kind, and takes only none where one is said. The guard refuses an offer
+whose cost has no kind, a kind outside the list, or a kind and a cost that disagree. Word a cost of
+machine time as what it is and nothing else: an amount of time or a count of runs, checks or
+readings, with the machine work it belongs to (a run, a check, a test, CI) and how often (per run,
+per push, each night), such as "About 3 min of check time per gate run". The guard reads that cost
+word by word against a fixed list of words, given under "Wording a cost of machine time" below, and
+refuses the offer when any word of it is not on the list or not in a place the list gives it. The
+refusal quotes the words it could not read and the word it stopped at. Then either word the cost as
+the time or the count it is, or say its true kind, new spending or upkeep, which Dan is then asked
+about. Never leave a cost out, or word it as less than it is, to get past the refusal. The kind is
+kept beside the offer, never in it, so he reads the cost in your words and no label.
+
 Two versions reach Dan as facts that compare them: Takes away (only when one takes something
 away), Deletes (only when one lists a file it deletes), Risk, Recurring cost and You get, and under
 them the recommendation with your reason. Each fact is its label on a line of its own, then a line
@@ -257,6 +283,91 @@ deletes has one line more, Deletes files, with a semicolon between the paths, an
 count like any other's. Every picker is held to
 20 rows, and the guard's own may take at most 2 rows more (Dan's answer of 2026-12-02), of which
 that picker uses one, for a second row of `basis`. A picker past 1,500 characters is refused too.
+
+### Wording a cost of machine time
+
+Every word of a cost labeled machine time is one of the words listed here, and there is no place
+in it for a name: not of a test, a check, a page, a tool, a service, a team or a person. Say "per
+gate run" where you would have said "per money gate run", and "One more build per merge" for a
+build you would have named. Leave a name out only where it says which run, check or test this is.
+A price, a paid service, a bigger machine and a person's work are never names: a cost that holds
+one is new spending or upkeep, and you say that kind. No service is on the list, GitHub included:
+where the service bills for the work, as GitHub does for checks by the minute on a private
+repository, the cost is new spending, and where it does not, leave its name out ("About 150
+minutes of CI a month"). Capitals do not matter, a number in figures is read wherever a count is,
+and a word joined to another by a hyphen or a slash is not read.
+
+The cost is read in parts, split at a comma, a semicolon, a bracket and at "and", "plus", "with"
+and "but". Each part is one of three things:
+
+1. Machine work: a time or a count, then the machine work it is of, then how often. "About 3 min of
+   check time per gate run", "One more nightly job", "Two more hooks per tool call", "A few seconds
+   added to each CI run", "About 5 min more each time the whole suite runs", "About 25 s more per
+   push". A time says whose time it is in the same part ("of check time", "more CI", "per run",
+   "added to the nightly job") unless it is said per tool call, session start, hand back, push or
+   commit, which are events of a machine. A time per pull request, deploy, merge, prompt, offer,
+   session or turn, where a person may be, names no machine work by itself: "About 20 s more check
+   time per merge", never "About 20 s more per merge". Nor does a time "on", "for" or "in" the job,
+   a job or this job ("Two hours a week on the nightly job"). Said "on each" or "for every" job it
+   is read as "per job" is: "Roughly 2 more minutes on each full suite run". "Reading" and "read"
+   name machine work only after a count that says a number ("One more reading per push"), since a
+   person reads too. After a time they name none, so "About 20 minutes of reading a week" and "About
+   20 minutes per reading" go back, and so does "some extra reading a week", since some, a few, a
+   couple of, few and several say no number: "some extra readings a week" is read. The one exception
+   is a time said each time the reading runs ("About 3 s more each time the reading runs"), which is
+   read. Say whose time it is ("About 3 s of check time per reading"), or say upkeep where the
+   reading is a person's.
+2. How long the machine work beside it takes: a bare time with nothing after it but each, together
+   or in all, as in "One more nightly job, about 2 minutes".
+3. A whole part beside machine work, with nothing after it: no charge ("no paid service", "at no
+   cost"), a plan already paid for or already used by this work ("on the plan these checks already
+   use"), or how the cost was found ("estimated", "measured"). A no charge with a condition after
+   it ("no charge until it is live") is not read. The words about a plan may also close the part
+   that names the machine work ("One more hourly check on the plan we already pay for"), and
+   nothing may follow them there either: "on the plan we already pay for until it is live" and "on
+   the plan we already use above 100 gb" are not read.
+
+The words, by what they say:
+
+- before an amount: about, roughly, around, up to, at most, at least, well under, just under, under,
+  over, less than, nearly, only, usually
+- a count in words: a, an, one, two, three, four, five, six, seven, eight, nine, ten, twelve, a few,
+  a couple of, half a, half an, a second, a third, few, several, some
+- between two numbers: to, or
+- more of it: more, extra, additional, another
+- a unit of time: ms, millisecond, milliseconds, sec, secs, second, seconds, min, mins, minute,
+  minutes, hr, hrs, hour, hours, s, h
+- after a time: or two, more, extra, longer, added
+- when the work runs: nightly, daily, hourly, weekly, scheduled
+- what the work does: read only, lint, type, unit, browser, build, deploy, push, merge, database,
+  ci, load
+- the size of the work: short, small, quick, whole, full, single
+- machine work: test file, test files, test case, test cases, test, tests, suite, suites, run, runs,
+  check, checks, gate, gates, build, builds, ci, job, jobs, cron, crons, hook, hooks, scan, scans,
+  sweep, sweeps, readings, reads, query, queries
+- work a person does too: reading, read
+- whose time it is: check, ci, test, build, push, machine, processor, cpu, run, suite, job, browser,
+  database, hook, time
+- an event of a machine: tool call, tool calls, hand back, hand backs, session start, session
+  starts, push, pushes, commit, commits
+- an occasion a person may be at: pull request, pull requests, pr, prs, deploy, deploys, merge,
+  merges, prompt, prompts, offer, offers, session, sessions, turn, turns
+- a period: day, night, hour, minute, week, weekday, morning, evening, month, release
+- how often and where: of, a little, some, slightly, somewhat, longer, slower, the, that, this,
+  takes, per, each, every, on, for, in, at, added to, a, an, session start, public, repo,
+  repository, seconds, minutes, hours, time, when, it runs, runs, is run, is rebuilt, existing,
+  same, to, inside, within, during, mac, that takes, together, in all
+- until it is switched: until, while, it, this, that, is, stays, switched, on, off, live, enabled
+- past a size: over, under, above, kb, mb, gb, lines, files, bytes
+- no charge: at, no, new, extra, added, more, cost, costs, charge, charges, bill, bills, money, fee,
+  fees, spending, paid service, by use, free of charge, none, nothing, is, billed
+- a plan already paid for: on, within, inside, under, the, a, an, our, this, that, same, existing,
+  current, plan, which, we, it, they, these, those, checks, sessions, runs, jobs, tests, readings,
+  reviews, suites, work, is, are, already, paid for, pay for, pays for, use, uses, used, in use
+- how it was found: estimated, measured
+
+A word of a later group is read only in its own phrase: "paid" only in "paid for" and "paid
+service", "money" only after "no", "plan" only in the words about a plan already paid for.
 
 ### A job offered again
 
@@ -288,9 +399,11 @@ every problem at once. Put each right and send the whole offer again.
 
 Dan gave a standing answer for choices that can be undone (2026-12-22, kept with the guard's other
 standing answers). Where the version you recommend takes away nothing the other version keeps (with
-no second version, nothing at all), deletes no file, adds no recurring cost and touches no safety
+no second version, nothing at all), deletes no file, adds no recurring cost but machine time on
+something already paid for (#6071) and touches no safety
 control, and the job is not a visual design, the guard records it as chosen by that answer and
-shows him a line, which names anything both versions take away. An alert or automated message, and
+shows him a line, which names anything both versions take away and any machine time the version
+costs. New spending and upkeep a person must do are still asked of him. An alert or automated message, and
 any other job that says where it sends one, is settled only where its `sentTo` is our own Slack
 (Dan, 2026-12-27, #5884), since the wording of a message code posts only to our own Slack is the
 session's to choose and can be changed again at any time (Dan, 2026-12-29, claude-config#5957). The tool's answer then says which version to build and hands you no picker: claim it, build

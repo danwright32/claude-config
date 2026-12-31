@@ -191,6 +191,21 @@ refused for a suite the floor does not name: a push reads the checkout, drafts n
 among them, while the floor is a fact about the commit, which is what the opening check and CI
 read.
 
+`hooks/test-inline-program-size.sh` is one of the scanners a push runs (#5221). It measures the
+programs a shell script or a workflow file hands another process as one argument (`python3 -c`,
+`perl -e`, `node -e`, `bash -c`, `osascript -e`, an awk, jq or sed program, each `-e` of a call),
+and those a Python, JavaScript or TypeScript source hands over in a list of words, following a
+variable to its value, and fails naming the file, the line and the size when one is over 96 KiB.
+Linux refuses to start a program given an argument of 131,072 bytes or more and macOS does not, so
+such a program fails only in CI. One whose size the text does not tell, such as `bash -c "$1"`, is
+counted in the suite's output with the reason: 935 of 11,589 on 2026-12-30, when the largest
+measured was 30,934 bytes. It neither measures nor counts an awk, jq, sed or `deno eval` program
+handed over from a Python, JavaScript or TypeScript source, nor anything in a Markdown, JSON or
+Swift file. After a program a variable names it reads `-e`, `-c` and a run of option letters that
+ends in c (`"$SH" -euc`), and no run that ends in e (`"$PERL" -ne '...'`), which reads the same as
+the `-ne` of a test. The remedy is to hand the program over in a file, on standard input or on a
+descriptor. There is no list of files let off.
+
 A suite runs at the opening check only when a line of it begins with `OPENING_CHECK_ONLY=` and
 its reason. The gate finds that line in every suite's whole text (it cannot be a comment, and a
 line of a heredoc counts like any other), never runs such a suite before a push, and lists it as
@@ -2819,8 +2834,11 @@ load when it ended and its exit status, the exit status written last so a suite 
 reads as not finished. `suites` there lists every suite the run found. The runner empties the
 folder only once it holds the full suite slot, so a run queued behind another never empties the
 results of the run ahead of it, and neither variable reaches a suite. A stop of the run does not
-remove anything there; everything else a run leaves is in its work folder, which it removes on the
-way out.
+remove anything there. A run stopped before it finishes, by its backstop, the job's limit or a
+signal, also keeps there the output so far of each suite that had not finished, and says so. On
+the way out every run copies its own records to `run-work/` there, one file at a time, naming any
+that could not be copied, and the next run to take the folder empties `run-work/` first (#5699).
+Everything else a run leaves is in its work folder, which it removes on the way out.
 
 `.hook-tests` names every suite from those results, one line each, `suite<TAB><name><TAB><what it
 said><TAB><seconds>s`, straight after its first line: the runner's verdict (`ok`, `FAIL`, `NOT
@@ -2846,7 +2864,10 @@ becomes with `exec bash`, when one of them landed or runs a file that landed. A 
 ten of the suites source, today only `lib/suite-deadline.sh`, is not followed, since it would tie
 every suite to whatever it runs (Dan, 2026-12-23), and a change to it picks only the suites that run
 it by its path. What it cannot see is a file reached with no path written out, such as a hook read
-from the settings, so a harness that does that names them. What landed is the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
+from the settings, so a harness that does that names them. A suite run in parts
+(`<suite>-part<n>.sh` beside `<suite>.sh`) is chosen whole, every installed part of it, when any
+part is chosen (#5668, "Tests" below gives the rule). What landed is
+the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
 not payload files, so the hooks section of `settings.json` is read as `settings.hooks.json` and the
 rest (agent types, shared and status line settings, rtk's config) are left out, since each is written
 here from payload files that are in the log themselves when they change. On top of those, every suite
@@ -3343,6 +3364,20 @@ the gate's override `SKIP_PR_REVIEW=1`, which the gate did not read. Both hooks 
 disagree about it. The same answer says when a push sent no commits at all (one that only deletes
 remote branches), and the advisory review skips those too rather than reviewing whatever the head
 last pushed.
+
+### Reading git where a checkout's settings cannot answer (#6067)
+
+A push gate that runs git in the checkout gets answers the checkout's config, attributes, environment,
+replace refs and short names can change. `hooks/lib/push-git.sh` is the reader that takes only the
+objects from the checkout, and the commits it is told. No gate calls it yet; the gates move onto it in
+later changes. `pg_open <folder>` sets `PG_DIR` to an empty git folder that borrows the repository's
+objects, `pg_diff`, `pg_names`, `pg_merge`, `pg_attributes`, `pg_commit` and `pg_ask` ask in it, and
+`pg_close "$PG_DIR"` removes it. The shell that opens a reading must live until it closes it. Commits
+are given as full ids, and `pg_commit` turns `HEAD` or a full `refs/...` name into one. Exit 1 is git's
+own no (the merge conflicts, the reference is not there, the commit is no ancestor). Exit 3
+(`PG_UNREAD`) means it could not be read, never that nothing changed, so a caller checks the exit code
+before the text: a comparison that failed partway has already printed some of it. The folder of a
+reader that was killed is removed by the next reading.
 
 ### The lessons advisory on every push
 
@@ -5379,7 +5414,7 @@ to run: a word behind it that is no option (its script file, the text of `-c`), 
 written on the command. The same holds for the string `su -c` runs, for `run merge`
 behind a package runner's own options, and for the word push handed to a
 function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
-short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
+short list is kept, of programs known to run none of their words (`PS_RUNS_NO_WORD`: `echo`,
 `printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
 words are no command: `echo gh pr merge 7` is no merge, and neither is `/bin/echo gh pr merge 7`,
 the same program by its path in a folder the system or Homebrew installs programs in. It is a
@@ -5409,6 +5444,26 @@ same command for a push, its sentence is the one said (the folder a push cannot 
 what a suite's file lacks for its pass), and the handed push is the reason only where nothing
 else refuses.
 `test-merge-handed.sh` holds the cases and a row for every merge gate.
+The reading of handed words lives in `lib/push-scope.sh`, the reader every gate shares, and no
+longer in the merge library (the second of the four phases, claude-config#5764): what a program
+is handed (`ps__handed_at`), which functions run their words (`ps__fn_scan`), the list of words
+that run nothing, and the question of a handed push (`ps_handed_push`), which takes the
+predicate that says whether a suite keeps its pass. The merge gates ask it and refuse in its
+words. The merge library asks for `ps_handed_push` on the line that loads the shared reader, so
+a copy of that file cut above the handed reading stops the merge library loading and every
+merge gate refuses, where it would otherwise ask a question that is not there and refuse no
+handed push. The handed reading sits above `ps_base_ref`, which stays the last function the
+shared reader defines. `ps_is_git_push`, which the push hooks ask, answers as it did until the third
+phase (claude-config#5765). For this phase the reading as it stood in the merge library is kept in
+`merge-handed-fixtures/reading-before.sh`, which no hook loads, and
+`test-merge-handed-beside.sh` asks both side by side over every case of
+`merge-handed-fixtures/cases.txt` (597 commands, each asked in a script file and the 519 that
+can be typed asked typed as well), failing on any answer that differs. The cases are the
+commands the first phase was measured on, and 13 suite files in a checkout that carries the
+runner are asked the same way, for the pass a suite keeps. The two cost rows of
+`test-merge-handed.sh` that handed its own function the bare words `gh` and `git` as labels are
+labeled `view` and `log`, since the merge gates read a plain run of the suite as a merge handed
+to that function and refused it.
 A git command whose subcommand the reader cannot place is refused by name (claude-config#5456).
 Every reading of a push asks whether a git command's subcommand is the word push, and one review
 after another found a push to the default branch whose subcommand is none the reader can ask
@@ -6597,8 +6652,10 @@ job is a part whose runner named its failed suites (the `Suites failed` annotati
 `run-all-tests.sh` writes on a red CI job, marking FLAKY each suite that passed when run again,
 `lib/suites-failed-note.sh`) or the fan in red only because a part was, none of those suites is one
 the pull request touches (the same rule the untested step uses, `lib/touched-suites.sh`, read
-against the head's tree in a throwaway clone), and main's latest finished run of the workflow
-passed, the helper updates the branch past it and says so in one line. An up to date head red the
+against the head's tree in a throwaway clone; a failed part of a suite run in parts is read with
+the suite file it runs, so it is the pull request's when that file names a file it changes, and
+when the pull request changes another part of the suite, #5668), and main's latest finished run of
+the workflow passed, the helper updates the branch past it and says so in one line. An up to date head red the
 same way has its failed jobs rerun once (`gh run rerun <run> --failed`), never a second time for a
 run already on a later attempt or queued or running again, and the newest run is then judged as
 every run is. A pull request gets one such update and one such rerun at most, each recorded before
@@ -6606,8 +6663,9 @@ it is sent under `~/.claude/state/merge-untouched/<owner>/<repo>/<pr>`, where a 
 A job canceled because a newer run of its concurrency group superseded it, as GitHub's note on the
 job says, is not a stop. Anything else stops as before: a job timed out or failed to start, a job
 of the run canceled for any other reason (GitHub may report a job that reached its time limit as
-canceled), a job with no note or more than one failed step, a note naming anything but a suite,
-main red, a suite the pull request touches, a change to a library nearly every suite sources or to
+canceled), a job with no note or more than one failed step, a note naming anything but a suite, one
+naming a suite the run's own backstop stopped (`STOPPED BY THE RUN`) or never started (`NOT
+STARTED`), main red, a suite the pull request touches, a change to a library nearly every suite sources or to
 one that library sources in turn (`lib/suite-deadline.sh` and what it loads), a library a failed
 suite sources that could not be read, a changed file no suite can name alone, or a pull
 request that has had its update or rerun, and the stop names which. Nothing here merges:
@@ -8229,6 +8287,31 @@ the background, does this, in order:
    this Mac on 2026-12-20, one after another, before the real tree run (`tests/test-mods.sh` and
    the `tests/test-mods-real-tree-*.sh` suites) had its present seven parts, so a branch that
    changes a mod waits a few minutes longer at the opening.
+   A suite run in parts is run whole (#5668). `tests/test-claude-sync.sh` run by its own path is
+   part 1 alone, and each `tests/test-claude-sync-part<n>.sh` beside it runs one more part, naming
+   only the suite file and the deadline library (`lib/suite-deadline.sh`). The pick rule chooses
+   every part with any part ("Tests" below), whichever pick chose the first, a suite the push gate
+   lists included. Before a pass is said,
+   every part the head's runner deals of a suite with a part chosen must have a result line,
+   chosen or not: that is read from the runner's own list, never from what the pick chose. A part
+   that failed, could not run, has no result line or was not run is named with its suite, as
+   `tests/test-claude-sync.sh part 2 of 17 (tests/test-claude-sync-part2.sh)`, in its `FAILED`
+   line, in the line that says the branch is not ready, and in the record. A run stopped at the
+   check's own deadline says, for each suite run in parts, which parts had not finished, read
+   from the runner's progress lines. A part that fails the same checks on origin's main is said
+   as `MAIN IS RED` and is not held against the branch, the rule for every suite.
+   Until #5690 a branch
+   that changed `claude-sync` had the suite file chosen for naming it and no other part, and until
+   #5668 a branch that changed one part's file had that part alone chosen: on
+   2026-12-22 the check passed `fix/5018-shared-turn` at 925673f on part 1 alone, and of the 96
+   passes recorded from 2026-12-14 to 2026-12-25, 4 had run the suite in part and none had run
+   it whole. The other 16 parts were recorded at 1,554 to 2,682 seconds in the four runs of
+   2026-12-25 that ran all 17, and at 2,960 by this Mac's runner that day, so a check that
+   picks the suite runs 9 to 16 minutes longer at three suites at once. The whole suite was
+   recorded at 3,090 of the 5,400 seconds the ceiling below allows at the default deadline. Of
+   the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less at the seconds
+   recorded on 2026-12-25, and with the whole suite 1 does, so a branch that picks the suite is
+   usually refused at once with the deadline that fits, and run again with it.
    What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
    2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
    5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
@@ -14654,8 +14737,109 @@ it when it would have asked:
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
 
 A version can be undone where it takes away nothing the other version keeps (with no second version,
-nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is not
-a visual design, and nothing in it says it cannot be undone. An offer of an alert or automated message
+nothing at all), deletes no file, adds no recurring cost but machine time on something already paid
+for, touches no safety control, the job is not
+a visual design, and nothing in it says it cannot be undone.
+
+A cost says what kind it is (#6071; Dan, 2026-12-30, of an offer put to him for three minutes of
+checks: "I thought we updated it to always choose the recommended choice on nondestructive actions").
+Beside any `recurringCost` but "none", a version sends `recurringCostKind`: `machine time` (only more
+time of a machine, a check or a model on something already paid for whatever its use), `new spending`
+(anything that adds to a bill, checks billed by the minute included) or `upkeep` (something a person
+must keep doing). A cost of none and a cost of machine time are taken, and he is still asked about new
+spending and upkeep. The offer tool refuses an offer whose cost has no kind, a kind outside the list,
+or a kind and a cost that disagree ("none" beside a named cost, or a kind beside "none"), so a cost is
+never taken for want of a label. A label alone is not believed either. A cost labeled machine time is
+read word by word against a fixed vocabulary (`notMachineTime` in `hooks/standing-answers.ts`), and a
+word outside it is never read. There is no place in it for a name, whether of a test, a tool, a
+service, a team or a person, and no service is on the list. The vocabulary is `MACHINE_TIME_WORDS`, 232
+words, every one of them a word of one of the forms in `MACHINE_TIME_FORMS`, and `MACHINE_TIME_GROUPS`
+gives them by what they say. They are printed in the `bigger-is-better` skill under "Wording a cost of
+machine time", where `tests/test-bigger-is-better-skill.sh` holds the list to the code group by group
+and phrase by phrase, and again in the mod's `tests/machine-time-words.test.ts`, which builds every
+form with every one of its words in turn and puts a word from outside into every place of a sentence.
+
+The cost is split into parts at each comma, semicolon, bracket, "and", "plus", "with" and "but", and
+each part is one of three things. The first is machine work: an amount of time or a count, of machine
+work (a run, a check, a reading, a read, a job, a test, a suite, a hook, a scan, a sweep, a cron, a
+query, a build, a gate, CI, or a machine's time such as "check time"). Only these words may describe
+that work: when it runs (nightly, daily, hourly, weekly, scheduled), what it does (read only, lint,
+type, unit, browser, build, deploy, push, merge, database, CI, load) and its size (short, small, quick,
+whole, full, single). After it come only qualifiers from a fixed set: how often (per run, per push, a
+night); added to, in or of a run; on this Mac; on the public repository; until or while it is on, off,
+live or enabled; over a size; and, last in the part, a plan the words say is already paid for or
+already used by this work. The second is a bare time, with nothing after it but each, together or in
+all, which says how long the machine work beside it takes. The third is a whole part beside machine
+work with nothing after it: no charge, such a plan, or "estimated" or "measured". A no charge with
+anything after it ("no charge until it is live") is not read. Nor are the words about a plan with
+anything after them, in a part of their own or closing the part that names the machine work: "on the
+plan we already pay for until it is live" and "on the plan we already use above 100 gb" are not read.
+
+A part that says a time and how often has to name machine work itself: whose time it is ("of check
+time", "more CI"), a run it is per or added to ("per run", "added to each CI run", "each time the
+nightly suite runs"), or a tool call, a session start, a hand back, a push or a commit, which are
+events of a machine. A time per pull request, deploy, merge, prompt, offer, session or turn does not
+name machine work, since a person may be at those, and neither does a time "on", "for" or "in" the job,
+a job or this job ("Two hours a week on the nightly job"). Said "on each" or "for every" job it is read
+as "per job" is ("Roughly 2 more minutes on each full suite run", and so "Two hours a week on each
+nightly job"). So "About 20 minutes per session" and "One more check per release, half an hour a week"
+go back, and "About 20 s more check time per merge" is taken. Any word that is not read stops the whole
+cost: "to monitor", "on the 8 core runner", "against the budget", "extra RAM", "approval gate",
+"paid-tier run", "per planning session", the "GitHub" of "About 150 minutes of GitHub CI a month", the
+"reading" of "About 20 minutes of reading a week", and the "money" of "per money gate run", which a
+session words "per gate run". "On the plan above ours" does not say the plan is already paid for.
+"Reading" and "read" are also what a person does, so they name machine work only after a count that
+says a number ("One more reading per push", "A nightly read of about 2 minutes"). After a time they
+name none: "About 20 minutes of reading a week" and "The reading takes about 20 minutes" are not read,
+and "About 20 minutes per reading", "Half an hour a reading" and "About 20 minutes of the reading a
+week" go back for a time that does not say whose it is. Nor do they after a word that counts without a
+number (some, a few, a couple of, few, several): "About 20 minutes, some extra reading a week" is not
+read, and "some extra readings a week" is. The times and counts quoted in this paragraph are wordings a
+session might send, not a measurement.
+
+A cost labeled machine time that does not read that way goes back to the session, never to Dan. The
+offer tool refuses the offer (`readCostKinds`), quotes the words it could not read with the word the
+reading stopped at, says where the list of words is, and gives the two ways on: word the cost as the
+time or the count it is, leaving out a name that only says which run, check or test it is, or say
+its true kind, new spending or upkeep, which he is then asked about. It says that a price, a paid
+service, a bigger machine and a person's work are never names, and never to leave a cost out to get
+past it. For an offer already on record `standingTakes` answers no for such a cost, so he is asked.
+A cost of machine time longer than 300 characters is not read, which keeps the reading short: the
+slowest of 22 awkward inputs of that length took 0.3 ms at its best and 12 ms at its worst, the
+worst on a Mac at a load of 75 (measured on 2026-12-30).
+
+Measured through `standingTakes` on 2026-12-30. Of 218 wordings of spending or upkeep labeled machine
+time (48, 54 and 76 from three review rounds, and 40 written before the second round's code), none
+is taken. Of the 83 plain machine time wordings of those three rounds, 36 are taken and 47 go back to
+the session to be reworded: 42 for a word that is not read, nearly always a name ("A daily launchd
+job", "About 6 s more each time the style check runs"), and 5 for a time that does not say whose it
+is ("Five more seconds per deploy"). Of the 228 distinct cost lines on record on 2026-12-30 that were
+not "none", 34 read as machine time and 194 would go back if a session labeled them so. The line Dan
+was asked about, "About 3 min of check time per money gate run until it is on", is one that goes
+back, and without "money" it is taken. Each of the 34 was read by hand, none of them upkeep or naming
+a charge. The one line taken before that now goes back names GitHub.
+
+What the vocabulary cannot tell apart is taken on the session's label: a time or a count of machine
+work that is in fact a person's, or a billed machine's, where no word says so ("One more check per
+release", "About 30 minutes of test time a week", "About 3 min of checks per push", "A few more
+database reads a day"). Left that way on purpose, since honest costs are said in the same words: the
+other words for machine work after a time ("About 20 minutes of checks a week", and so tests, runs,
+builds, scans, sweeps, queries, jobs, reads and readings), a count of readings with how long each takes
+("One more read per pull request, about 10 minutes"), a count of a machine's time ("Two test hours a
+week"), and a time said "each time the reading runs". The times and counts quoted in these examples are
+wordings, not a measurement. A session that leaves the name of a paid service out of a cost, against
+what the refusal tells it, gets the same reading. The kind is kept beside the offer, never in it, as
+`costKinds` on the offer's `offered` line: no stored offer changes shape, and an offer stored before
+this, whose line has no kinds, is judged as it always was, taken only where its cost is "none". The
+line Dan is shown for a version taken at the offer with a cost reads "Its recurring cost is machine
+time already paid for:" and the cost in the session's words. The line he is shown for a question after
+a sleep says the same of the version its answer stands for, the bigger one or "the version built", and
+the session is told to list that cost with the answer not taken, alone or as a row of a batch. Neither
+names a cost where it is the other version that costs it. The weekly review counts the decisions his
+standing answer made for a version that costs machine time, the ones made at the offer and the ones
+made after a sleep each on its own line, and prints a count only where it is above zero.
+
+An offer of an alert or automated message
 has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
 job that says it sends a message anywhere else is asked about too. The line Dan is shown names what
 both versions take away. A Slack alert has been settled since 2026-12-27 (#5884): the
@@ -14675,12 +14859,14 @@ recommends stands for a version of the offer: stopping there,
 however far the job got, for the version he asked for,
 building the bigger version too for the bigger one. The guard reads the offer again from its store and
 judges that version with `standingTakes` in `hooks/standing-answers.ts`, the test the offer tool's own
-decision is built on. Two things the offer tool also goes by are not in the store, where an offer said
-its messages go (`sentTo`) and whether it was sent with `replaces`, so the guard reads both from the
+decision is built on. Three things the offer tool also goes by are not in the store, where an offer said
+its messages go (`sentTo`), what kind each version's cost is (`costKinds`) and whether it was sent
+with `replaces`, so the guard reads them from the
 offer's `offered` line in `decisions.jsonl` (`offeredLines` in `hooks/records.ts`: one search for the
 lines of every offer a call needs, a whole batch's in one, never a read of the whole file). Where the
 test passes the answer is recorded as his
-standing answer's and he is shown one line naming the job, what was decided and the answer not taken.
+standing answer's and he is shown one line naming the job, what was decided, the machine time that
+version costs where its cost is machine time, and the answer not taken.
 The recommend tool does this for one question and the batch tool for each row of several, so a batch
 asks only the rows left, and names the rows it settled even where it then fails or is refused. An
 alert whose line says its messages go only to our own Slack is taken like any other job (point 1 of
@@ -15539,7 +15725,22 @@ notice itself is cut by GitHub at 4096 characters, so it is not the list), belie
 their lines number what the notice's first line counts, and chooses the suites the pull request
 changed, that name a file it changed as a path (a slash, then the shortest end of the file's path
 no other file in the head's tree has), or that reach one through the libraries they source or the
-suite they become, by the same rule a receive picks by (`lib/touched-suites.sh`). A file the pull request deletes is a changed file too
+suite they become, by the same rule a receive picks by (`lib/touched-suites.sh`). A suite run in
+parts is one suite to this rule (#5668): a file named `<suite>-part<n>.sh` beside `<suite>.sh` is a
+part of it, as `tests/test-claude-sync-part2.sh` is of `tests/test-claude-sync.sh`, and the suite
+file is its part 1. When the suite file or any part is changed, or names or reaches a changed file,
+every part among the suites being chosen from is chosen. A part that reaches the change itself,
+through the suite file it becomes, says that; any other says which part it runs with and why that
+one was chosen. A part is read with the suite file it runs even where that file is not one of the
+suites being chosen from, so a part the checks left untested still runs here when only the suite
+file names the change. A part that is not one of them counts when it is changed or deleted; what it
+names is not read, since a part's own file only runs the suite file. Until #5668 a change to one part's file chose that part alone. A part the
+pull request deletes chooses the suite file and the parts that remain, each saying the part is
+deleted: the suite file still counts its parts, and can hold rows that read each one. A suite
+divided into files under other names, each sourcing one shared library
+(`test-pr-opening-check-ci.sh` and its fellows), is not run in parts to this rule: each file is a
+suite of its own, and a change to the library or to what it reads picks every one of them by what
+they reach. A file the pull request deletes is a changed file too
 (#3403): it is named the same way against the tree the head left the base at, where it still is,
 and a suite naming it is run, saying the file is deleted. Such a suite often fails until it is
 brought up to date, and that refuses the merge like any other failure, so the suite is mended in
@@ -15664,7 +15865,21 @@ while the change is fresh (#4987):
   (`tools/shifted-clock.sh suites`). That check must stay out of any list of required checks, since
   the path filter skips it on every other pull request. By hand: `gh workflow run shifted-clock.yml`,
   with `-f direction='a day behind'` (or `'a year ahead'`) to choose the direction, and
-  `--ref <branch>` to run a branch's copy once any run has made GitHub know the workflow.
+  `--ref <branch>` to run a branch's copy once any run has made GitHub know the workflow. To run
+  only some suites, `-f suites='payload/hooks/test-a.sh tests/test-b.sh'` runs them alone as one part
+  (`tools/shifted-clock.sh named`), and `-f copies=4` runs exactly four copies of that part at once,
+  up to five; with no suite named the copies are not used, and the run says so. A run of named suites
+  is refused on main, whose runs are the night's alone, so give it `--ref <branch>`. One refused
+  there is never reported as a failed night. It waits for no other run and no other run waits for it;
+  only whole runs, on the schedule or by hand, go one at a time. A part that does not pass runs
+  `tools/shifted-clock.sh left`, which keeps the process table, the machine's pressure and each
+  runner work folder still under `SHIFTED_CLOCK_WORK_ROOT` (default `TMPDIR`), naming any file it
+  could not copy, and uploads them with each suite's output as `suite-output-*`. The log shows the
+  newest 200 processes and says how many older ones it leaves out, or that the table could not be
+  read. The tool's own `run`, `probe` and `suites` need `CLOCK_SHIFT` (`+365d` or `-1d`),
+  `CLOCK_SHIFT_SECONDS` (the same shift in seconds) and `FAKETIME_LIB` (what its `build` prints).
+  It exits 0 when every suite passed at the shift, 1 when something failed and 2 for bad arguments.
+  `deal` and `named` exit with the runner's own status where the runner cannot give a deal.
 
 A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
 through an exemption from either check.
@@ -16162,6 +16377,29 @@ value that is not a whole number is refused. The deadline is read against the re
 `HOOK_TESTS_NOW`, an epoch second set for tests so the time a case leaves before its deadline does
 not depend on how busy the Mac is (#1937); it is refused the same way.
 
+It also arms a backstop (`hooks/lib/run-backstop.sh`) wherever the deadline came from the CI job, or
+`HOOK_TESTS_BACKSTOP_RESERVE` is set. A deadline handed down by the run around this one arms none, and
+leaves the backstop to that run. `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
+`150`), the backstop names every suite still running and stops it. After that the run starts no
+further suite and no flake recheck, and names each suite it did not start as not run (#5699). A red
+CI job's note marks both kinds, `test-x.sh STOPPED BY THE RUN` and `test-x.sh NOT STARTED`, so the
+merge helper reads the job as out of time and stops, never as red for suites alone (#5668). It looks
+every `HOOK_TESTS_BACKSTOP_POLL` seconds (default `5`) and records its pid in
+`HOOK_TESTS_BACKSTOP_PIDFILE` when that is set. It runs without the shifted clock's preload settings.
+With `HOOK_TESTS_RESULTS` set, the run also keeps its own records under `run-work/` there, before it
+removes its work folder: each suite's lane, its stop and its watchdog's last reading, and the
+backstop's own records (`backstop.fired` once it has fired). Each is copied on its own, and any that
+could not be is named. A suite still running when the run is stopped keeps its output so far beside
+the finished suites' results. `run-work/` is emptied as each run starts, so no earlier run's records
+read as this one's.
+
+Each suite's watchdog (`hooks/lib/suite-deadline.sh`) writes its last clock reading, and that it
+fired, to `SUITE_WALL_RECORD`, which the runner hands to every suite, and the backstop quotes it
+when it stops one. Only the suite named in `SUITE_WALL_RECORD_OF`, or a copy with the same text that
+the suite runs itself from, as `tests/test-claude-sync.sh` does, writes it. A suite that starts
+another in its place, as each `tests/test-claude-sync-part<n>.sh` does, hands it on with
+`suite_deadline_record_goes_to <suite>`, so what is quoted is the limit of the one that runs.
+
 </td></tr>
 <tr><td>
 
@@ -16187,6 +16425,11 @@ its own is as fast as it ever was.
 </td></tr>
 </tbody>
 </table>
+
+Four smaller ones: `HOOK_TESTS_ROOT` reads another repository in place of this one,
+`HOOK_TESTS_LIST_ONLY=1` prints the folders a run would read and runs nothing,
+`HOOK_TESTS_FAIL_DETAIL_MAX` (`40`) is how many lines of a failing suite's output are printed, and
+`HOOK_TESTS_FLAKE_RECHECK=0` turns off the second run of a suite that failed.
 
 What the budget costs, measured on this Mac on 2026-08-21 as one pair of runs back to back: 124 seconds against
 88 seconds for the same 38 suites run the old way (8 suites at once, each splitting itself four ways). The machine was 183% busy
@@ -22270,8 +22513,15 @@ loading.
 Records every Bash background job, including a foreground call Claude Code moved there in any of its
 four ways: at its timeout, so a message could reach Claude, by the user, or left running as its turn
 stopped, read from its own words opening the result or from the task its result names (#1302); not
-Monitor tasks, which end at their own timeout. Each is recorded with its process group (traced
-through its output file, never by command text) into one list the engine holds for the session in
+Monitor tasks, which end at their own timeout. Each is recorded with its process group, traced
+from the processes writing its output file, never from one that only reads it (Claude Code reads
+every job's) and never by command text. An untraced one that nothing writes, output or
+log, has ended, and is dropped. A job stays untraced, and is looked at again each minute, only
+while something writes one of them and gives no usable group (only a log is written, two groups
+write the output, or the group is the session's own or cannot be told from it), or while what
+writes one cannot be read (#6004). Where a writer and the group it is in were read, the job is known
+to be running, though it has no group of its own on record; only where they could not be is Claude
+told that whether it has ended is unknown. They go into one list the engine holds in
 `$.state`, which outlives a hot reload of the mod: a reload runs the code again in a fresh module
 and fires `session.start` again, and a call already under way finishes in the old module, so while
 the list lived in the module the reminder named jobs the keep tool then refused as unknown and the
@@ -22295,29 +22545,40 @@ name (a variable, a pattern) are judged by the output file alone, and the leftov
 log's last change as the job's (#1976). Claude keeps a job on purpose with the `keep_job` tool and a
 reason; until then every tool result names the unkept job, a refused one included. A job Claude
 stops, or Claude Code reports ended, is dropped at once. A job is also measured by its traced
-process group before the reminder names it or it is counted as holding a subagent's stop, and
+process group, or while untraced by what writes its output file and logs, before the reminder names
+it or it is counted as holding a subagent's stop, and
 dropped once that measure says it has ended, since a subagent's end notice never reaches the hook
 that drops on it and a TaskStop of an ended job is an error result (#1387); a check that cannot
-answer keeps the job. A job traced to the session's own process group, which lasts as long as the
-session, is measured by its own processes instead: it has ended once nothing holds its output file
-or a log it writes to open (a file that is not there is held by nobody) and every process in the
+answer keeps the job. A job an earlier copy recorded under the session's own process group, which
+lasts as long as the
+session, is measured by its own processes instead: it has ended once nothing writes its output file
+or a log it recorded (a file that is not there is written by nobody) and every process in the
 group is known to be the session's. A process there that could be the job's keeps it: one left to
 launchd, or one the session started that is not known to have started before the job's call or after
 the job was recorded (#5003). The turn end is never refused. Leftovers are judged at session start
 only once the Claude Code process that started them has gone (read from the job's process group,
 never from the registry), by one session at a time (a claim folder in
 `~/.claude/state/job-watcher/claims`), by
-Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A stop ends the
+Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A leftover is
+looked for at its output file and at every log it recorded, and has ended only when each could be
+read and nothing writes any; where one is not there, only when its process group has ended too, or
+it was never traced to one. One
+whose writers could not be read, or are in a group it was not traced to, is said to be not judged,
+unless every one of those groups belongs to a running Claude Code process, when nothing is said
+(#6021). A stop ends the
 whole process group only when the job's record says that group is not its session's own. In a group
 that is the session's, or that the record says nothing of, other leftovers may be running too, so
 only the processes there that write the job's output file, and their descendants, are stopped. Where
-those cannot be read, or a Claude Code process still runs in the group, the job is left running and
-the line says it was not judged and why (#5952). A judge that
+those cannot be read, or something else there writes a log it recorded, or a Claude Code process
+still runs in the group, the job is left running and
+the line says it was not judged (#5952). It gives a reason only for a failed read or that Claude
+Code process (#6021). A judge that
 gives no verdict (refused, unanswered, or an answer that is no verdict) is said in the debug log by
 model and why, so a retired first judge is not silent (#2550). Each job
 records the background agent that started it, and its reminders and notices go to that agent while
 it runs, to this conversation once it has ended; a poll loop gone quiet is waiting, never stuck; an
-untraced entry whose output file is gone is dropped (#784). What Claude Code says of each job comes
+untraced entry whose output file is gone is dropped (#784) once nothing writes a log it recorded
+(#6021). What Claude Code says of each job comes
 from the in flight list sent with a subagent's stop and, for this conversation's own jobs, from the
 status in its task notification (#1579): a job it lists or reports as completed, failed, killed or
 stopped, or one the stopping agent started that its own list leaves out, is one Claude Code has
@@ -22325,7 +22586,9 @@ finished; a notification with no status (a Monitor event) says nothing of it. Th
 job, only the measure of its processes does; it changes how the job is named: one whose group
 still runs is named as finished with a signal as the remedy, since TaskStop then answers "not
 running" or "No task found", and one whose group cannot be read is named as unreadable, never as
-running. One in the session's own group is given no signal, only the warning never to kill it. The
+running. One in the session's own group is given no signal, only the warning never to kill it, and
+one with no group on record whose output or log is still written is said to be written, with no
+signal either (#6004). The
 remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
 job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). In a
 group of its own the job's shell is the leader, so a group whose leader still runs, or that holds
@@ -22802,8 +23065,16 @@ not finish inside the edit's deadline and no earlier reading stands in, the edit
 growth was unread and why the kept reading could not be used; where it does finish, the edit is
 judged by it and the kept one is not named.
 One over the 4,194,304 bytes a read gives back is not written, and the error kept says
-its size. Neither is one made from a git print cut at that size: it judges its own session as
-before and is kept for no other. Issues are read
+its size. A git print cut at that size is a read that failed (#6053): no reading is made from
+part of a history or a list of files. Growth is then unread wherever no earlier reading stands in:
+the edit's record and its hold say it could not be read and name the print, and for that commit
+that day the same session does not read git again. An earlier reading stands in only for an edit
+that ran out of time waiting on a read, as before: it judges that edit, and the record names the
+read that failed.
+Where only the history or the line counts were cut, the list of files is kept with the cut, so an
+issue still holds a file beside the one it names; where the list itself was cut, an issue holds
+only the file it names.
+Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it
@@ -23249,17 +23520,21 @@ bug fix, visual design, upkeep) and what it is for (customer screen, internal to
 automated message, background job, config and tooling, integration or data), each from its fixed
 list; each version's size as files and lines, its risk, what it removes, the path of each file it
 deletes (`removesPaths`, a list of its own, empty or left out when it deletes none), any new
-recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
-whether that was measured or estimated, and what it promises; then the reason, and last which
-version is recommended. An offer of two versions also carries what Dan is shown (#4364): the job's
-subject, the figure both versions start from where there is one, what the version asked for gets,
-the change each version makes from that figure, and for each version its plan in plain words, what
-could break and who would notice. A third shape, no bigger version, carries why the version asked
-for is already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
-missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that is
-one word, holds no word or only repeats its label, a file it deletes listed as anything but that one
-file's path from the root of the repository, a field the offer has no place for, a field holding a
-line break or anything Dan could not see, and an offer whose picker would be taller than it may be
+recurring cost, what kind of cost that is (`recurringCostKind`: none, machine time, new spending or
+upkeep, needed beside any cost but none) and the safety controls it touches; for the bigger one,
+what its ceiling rests on, whether that was measured or estimated, and what it promises; then the
+reason, and last which version is recommended. An offer of two versions also carries what Dan is
+shown (#4364): the job's subject, the figure both versions start from where there is one, what the
+version asked for gets, the change each version makes from that figure, and for each version its
+plan in plain words, what could break and who would notice. A third shape, no bigger version,
+carries why the version asked for is already at its ceiling. The tool refuses, naming every field at
+fault, an offer with a field missing, a label outside its list, a size that is not two whole
+numbers, a reason or a basis that is one word, holds no word or only repeats its label, a file it
+deletes listed as anything but that one file's path from the root of the repository, a field the
+offer has no place for, a cost with no kind or a kind outside its list, a kind of none beside a cost
+that is not none or the reverse, a cost labeled machine time whose words do not read as machine time
+alone, a field holding a line break or anything Dan could not see, and an offer whose picker would
+be taller than it may be
 (mod-kit's `askFault`). A picker of two versions is held to 15 question rows, so its first line
 stays in a 24 row window, and the refusal names each field whose line runs past one row. The picker
 of no bigger version keeps the allowance of 2026-12-02: the second row of the line saying why it is
