@@ -20211,8 +20211,9 @@ so. In the 10 seconds after a typing whose command was not seen to run, a script
 time included, a message Dan recalls with the Up key is taken for such a search: it is taken out
 again, and the line blames the history search. The external editor opened by its second key, the
 chord Ctrl+X Ctrl+E, is not heard either, and what the letters do there was not measured. A half
-typed message is set aside with Ctrl+S first and comes back by itself with its images. Where it is not back once the typing is over, as when Dan's next
-letters met the command, one line says it is aside and that Ctrl+S in the empty box brings it back.
+typed message is set aside with Ctrl+S first and comes back by itself with its images.
+Where it is not back once the typing is over, as when Dan's next letters met the command, one line
+says it is aside and that Ctrl+S in the empty box brings it back.
 Claude Code puts the cursor at its end, so it is moved back to where it was unless something was
 typed on. One that Dan sent or edited in that gap is not called missing. Words typed in the gap are
 kept from being sent with the command in them and put back. An image that was with them stays only
