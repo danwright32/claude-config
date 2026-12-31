@@ -14644,8 +14644,109 @@ it when it would have asked:
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
 
 A version can be undone where it takes away nothing the other version keeps (with no second version,
-nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is not
-a visual design, and nothing in it says it cannot be undone. An offer of an alert or automated message
+nothing at all), deletes no file, adds no recurring cost but machine time on something already paid
+for, touches no safety control, the job is not
+a visual design, and nothing in it says it cannot be undone.
+
+A cost says what kind it is (#6071; Dan, 2026-12-30, of an offer put to him for three minutes of
+checks: "I thought we updated it to always choose the recommended choice on nondestructive actions").
+Beside any `recurringCost` but "none", a version sends `recurringCostKind`: `machine time` (only more
+time of a machine, a check or a model on something already paid for whatever its use), `new spending`
+(anything that adds to a bill, checks billed by the minute included) or `upkeep` (something a person
+must keep doing). A cost of none and a cost of machine time are taken, and he is still asked about new
+spending and upkeep. The offer tool refuses an offer whose cost has no kind, a kind outside the list,
+or a kind and a cost that disagree ("none" beside a named cost, or a kind beside "none"), so a cost is
+never taken for want of a label. A label alone is not believed either. A cost labeled machine time is
+read word by word against a fixed vocabulary (`notMachineTime` in `hooks/standing-answers.ts`), and a
+word outside it is never read. There is no place in it for a name, whether of a test, a tool, a
+service, a team or a person, and no service is on the list. The vocabulary is `MACHINE_TIME_WORDS`, 232
+words, every one of them a word of one of the forms in `MACHINE_TIME_FORMS`, and `MACHINE_TIME_GROUPS`
+gives them by what they say. They are printed in the `bigger-is-better` skill under "Wording a cost of
+machine time", where `tests/test-bigger-is-better-skill.sh` holds the list to the code group by group
+and phrase by phrase, and again in the mod's `tests/machine-time-words.test.ts`, which builds every
+form with every one of its words in turn and puts a word from outside into every place of a sentence.
+
+The cost is split into parts at each comma, semicolon, bracket, "and", "plus", "with" and "but", and
+each part is one of three things. The first is machine work: an amount of time or a count, of machine
+work (a run, a check, a reading, a read, a job, a test, a suite, a hook, a scan, a sweep, a cron, a
+query, a build, a gate, CI, or a machine's time such as "check time"). Only these words may describe
+that work: when it runs (nightly, daily, hourly, weekly, scheduled), what it does (read only, lint,
+type, unit, browser, build, deploy, push, merge, database, CI, load) and its size (short, small, quick,
+whole, full, single). After it come only qualifiers from a fixed set: how often (per run, per push, a
+night); added to, in or of a run; on this Mac; on the public repository; until or while it is on, off,
+live or enabled; over a size; and, last in the part, a plan the words say is already paid for or
+already used by this work. The second is a bare time, with nothing after it but each, together or in
+all, which says how long the machine work beside it takes. The third is a whole part beside machine
+work with nothing after it: no charge, such a plan, or "estimated" or "measured". A no charge with
+anything after it ("no charge until it is live") is not read. Nor are the words about a plan with
+anything after them, in a part of their own or closing the part that names the machine work: "on the
+plan we already pay for until it is live" and "on the plan we already use above 100 gb" are not read.
+
+A part that says a time and how often has to name machine work itself: whose time it is ("of check
+time", "more CI"), a run it is per or added to ("per run", "added to each CI run", "each time the
+nightly suite runs"), or a tool call, a session start, a hand back, a push or a commit, which are
+events of a machine. A time per pull request, deploy, merge, prompt, offer, session or turn does not
+name machine work, since a person may be at those, and neither does a time "on", "for" or "in" the job,
+a job or this job ("Two hours a week on the nightly job"). Said "on each" or "for every" job it is read
+as "per job" is ("Roughly 2 more minutes on each full suite run", and so "Two hours a week on each
+nightly job"). So "About 20 minutes per session" and "One more check per release, half an hour a week"
+go back, and "About 20 s more check time per merge" is taken. Any word that is not read stops the whole
+cost: "to monitor", "on the 8 core runner", "against the budget", "extra RAM", "approval gate",
+"paid-tier run", "per planning session", the "GitHub" of "About 150 minutes of GitHub CI a month", the
+"reading" of "About 20 minutes of reading a week", and the "money" of "per money gate run", which a
+session words "per gate run". "On the plan above ours" does not say the plan is already paid for.
+"Reading" and "read" are also what a person does, so they name machine work only after a count that
+says a number ("One more reading per push", "A nightly read of about 2 minutes"). After a time they
+name none: "About 20 minutes of reading a week" and "The reading takes about 20 minutes" are not read,
+and "About 20 minutes per reading", "Half an hour a reading" and "About 20 minutes of the reading a
+week" go back for a time that does not say whose it is. Nor do they after a word that counts without a
+number (some, a few, a couple of, few, several): "About 20 minutes, some extra reading a week" is not
+read, and "some extra readings a week" is. The times and counts quoted in this paragraph are wordings a
+session might send, not a measurement.
+
+A cost labeled machine time that does not read that way goes back to the session, never to Dan. The
+offer tool refuses the offer (`readCostKinds`), quotes the words it could not read with the word the
+reading stopped at, says where the list of words is, and gives the two ways on: word the cost as the
+time or the count it is, leaving out a name that only says which run, check or test it is, or say
+its true kind, new spending or upkeep, which he is then asked about. It says that a price, a paid
+service, a bigger machine and a person's work are never names, and never to leave a cost out to get
+past it. For an offer already on record `standingTakes` answers no for such a cost, so he is asked.
+A cost of machine time longer than 300 characters is not read, which keeps the reading short: the
+slowest of 22 awkward inputs of that length took 0.3 ms at its best and 12 ms at its worst, the
+worst on a Mac at a load of 75 (measured on 2026-12-30).
+
+Measured through `standingTakes` on 2026-12-30. Of 218 wordings of spending or upkeep labeled machine
+time (48, 54 and 76 from three review rounds, and 40 written before the second round's code), none
+is taken. Of the 83 plain machine time wordings of those three rounds, 36 are taken and 47 go back to
+the session to be reworded: 42 for a word that is not read, nearly always a name ("A daily launchd
+job", "About 6 s more each time the style check runs"), and 5 for a time that does not say whose it
+is ("Five more seconds per deploy"). Of the 228 distinct cost lines on record on 2026-12-30 that were
+not "none", 34 read as machine time and 194 would go back if a session labeled them so. The line Dan
+was asked about, "About 3 min of check time per money gate run until it is on", is one that goes
+back, and without "money" it is taken. Each of the 34 was read by hand, none of them upkeep or naming
+a charge. The one line taken before that now goes back names GitHub.
+
+What the vocabulary cannot tell apart is taken on the session's label: a time or a count of machine
+work that is in fact a person's, or a billed machine's, where no word says so ("One more check per
+release", "About 30 minutes of test time a week", "About 3 min of checks per push", "A few more
+database reads a day"). Left that way on purpose, since honest costs are said in the same words: the
+other words for machine work after a time ("About 20 minutes of checks a week", and so tests, runs,
+builds, scans, sweeps, queries, jobs, reads and readings), a count of readings with how long each takes
+("One more read per pull request, about 10 minutes"), a count of a machine's time ("Two test hours a
+week"), and a time said "each time the reading runs". The times and counts quoted in these examples are
+wordings, not a measurement. A session that leaves the name of a paid service out of a cost, against
+what the refusal tells it, gets the same reading. The kind is kept beside the offer, never in it, as
+`costKinds` on the offer's `offered` line: no stored offer changes shape, and an offer stored before
+this, whose line has no kinds, is judged as it always was, taken only where its cost is "none". The
+line Dan is shown for a version taken at the offer with a cost reads "Its recurring cost is machine
+time already paid for:" and the cost in the session's words. The line he is shown for a question after
+a sleep says the same of the version its answer stands for, the bigger one or "the version built", and
+the session is told to list that cost with the answer not taken, alone or as a row of a batch. Neither
+names a cost where it is the other version that costs it. The weekly review counts the decisions his
+standing answer made for a version that costs machine time, the ones made at the offer and the ones
+made after a sleep each on its own line, and prints a count only where it is above zero.
+
+An offer of an alert or automated message
 has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
 job that says it sends a message anywhere else is asked about too. The line Dan is shown names what
 both versions take away. A Slack alert has been settled since 2026-12-27 (#5884): the
@@ -14665,12 +14766,14 @@ recommends stands for a version of the offer: stopping there,
 however far the job got, for the version he asked for,
 building the bigger version too for the bigger one. The guard reads the offer again from its store and
 judges that version with `standingTakes` in `hooks/standing-answers.ts`, the test the offer tool's own
-decision is built on. Two things the offer tool also goes by are not in the store, where an offer said
-its messages go (`sentTo`) and whether it was sent with `replaces`, so the guard reads both from the
+decision is built on. Three things the offer tool also goes by are not in the store, where an offer said
+its messages go (`sentTo`), what kind each version's cost is (`costKinds`) and whether it was sent
+with `replaces`, so the guard reads them from the
 offer's `offered` line in `decisions.jsonl` (`offeredLines` in `hooks/records.ts`: one search for the
 lines of every offer a call needs, a whole batch's in one, never a read of the whole file). Where the
 test passes the answer is recorded as his
-standing answer's and he is shown one line naming the job, what was decided and the answer not taken.
+standing answer's and he is shown one line naming the job, what was decided, the machine time that
+version costs where its cost is machine time, and the answer not taken.
 The recommend tool does this for one question and the batch tool for each row of several, so a batch
 asks only the rows left, and names the rows it settled even where it then fails or is refused. An
 alert whose line says its messages go only to our own Slack is taken like any other job (point 1 of
@@ -23235,17 +23338,21 @@ bug fix, visual design, upkeep) and what it is for (customer screen, internal to
 automated message, background job, config and tooling, integration or data), each from its fixed
 list; each version's size as files and lines, its risk, what it removes, the path of each file it
 deletes (`removesPaths`, a list of its own, empty or left out when it deletes none), any new
-recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
-whether that was measured or estimated, and what it promises; then the reason, and last which
-version is recommended. An offer of two versions also carries what Dan is shown (#4364): the job's
-subject, the figure both versions start from where there is one, what the version asked for gets,
-the change each version makes from that figure, and for each version its plan in plain words, what
-could break and who would notice. A third shape, no bigger version, carries why the version asked
-for is already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
-missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that is
-one word, holds no word or only repeats its label, a file it deletes listed as anything but that one
-file's path from the root of the repository, a field the offer has no place for, a field holding a
-line break or anything Dan could not see, and an offer whose picker would be taller than it may be
+recurring cost, what kind of cost that is (`recurringCostKind`: none, machine time, new spending or
+upkeep, needed beside any cost but none) and the safety controls it touches; for the bigger one,
+what its ceiling rests on, whether that was measured or estimated, and what it promises; then the
+reason, and last which version is recommended. An offer of two versions also carries what Dan is
+shown (#4364): the job's subject, the figure both versions start from where there is one, what the
+version asked for gets, the change each version makes from that figure, and for each version its
+plan in plain words, what could break and who would notice. A third shape, no bigger version,
+carries why the version asked for is already at its ceiling. The tool refuses, naming every field at
+fault, an offer with a field missing, a label outside its list, a size that is not two whole
+numbers, a reason or a basis that is one word, holds no word or only repeats its label, a file it
+deletes listed as anything but that one file's path from the root of the repository, a field the
+offer has no place for, a cost with no kind or a kind outside its list, a kind of none beside a cost
+that is not none or the reverse, a cost labeled machine time whose words do not read as machine time
+alone, a field holding a line break or anything Dan could not see, and an offer whose picker would
+be taller than it may be
 (mod-kit's `askFault`). A picker of two versions is held to 15 question rows, so its first line
 stays in a 24 row window, and the refusal names each field whose line runs past one row. The picker
 of no bigger version keeps the allowance of 2026-12-02: the second row of the line saying why it is

@@ -7,7 +7,7 @@ import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown
 import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { writtenLater } from './kept-values.ts'
 import { errorText } from './mod-kit/skew.ts'
-import { SENT_TO, byStanding, settledPick, standingFor, standingSince, whoChose, type ByStanding, type SentTo } from './standing-answers.ts'
+import { COST_KIND, COST_KINDS, SENT_TO, byStanding, machineTimeOf, settledPick, standingFor, standingSince, whoChose, type ByStanding, type CostKinds, type SentTo } from './standing-answers.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { readStored1, type Stored1 } from './offer-format-1.ts'
 import { readStored2, type Stored2 } from './offer-format-2.ts'
@@ -71,6 +71,16 @@ const versionProperties = (v: string) => ({
     description: `The path of each file ${v} deletes, written from the root of the repository exactly as git names it, one file to an entry; an empty list when it deletes no file. At the merge, a deleted file whose exact path is not in this list is asked about: a folder, a pattern, a file's name alone or a sentence under removes covers no file.`,
   },
   recurringCost: words(`Any new cost of ${v} that recurs (a scheduled job, a paid service, upkeep somebody must do); "none" when there is none.`),
+  [COST_KIND]: {
+    type: 'string',
+    enum: [...COST_KINDS],
+    description:
+      `What kind of cost that is, needed beside any cost but "none": "machine time" where it is only more time of a machine, a check or a model on something already paid for whatever its use, such as this Mac or a plan with no charge by use; ` +
+      `"new spending" where anything adds to a bill, such as a paid service, a higher plan or checks billed by the minute; "upkeep" where a person must keep doing something. ` +
+      `A cost of more than one kind is the first of new spending, upkeep and machine time that it is, and a cost of machine time says the amount of time or the count of runs, checks or readings it is and nothing else, such as "About 3 min of check time per gate run", ` +
+      `in the fixed words the bigger-is-better skill lists under "Wording a cost of machine time", which hold no name of a thing, a service or a person: ` +
+      `an offer whose cost of machine time holds any other word is refused, naming the word it stops at, so word it that way or say its true kind, and never leave a cost out to pass. It is kept beside the offer, never in it.`,
+  },
   safetyControls: words(`The security, permission, compliance or data safety controls ${v} touches; "none touched" when it touches none.`),
 })
 // What each of two versions is explained by. An offer of no bigger version carries none of these.
@@ -153,13 +163,13 @@ export const OFFER_SCHEMA = {
 
 export const OFFER_DESCRIPTION =
   'Offer Dan two versions of a job before it starts: the one he asked for and a bigger one, the best the job could realistically be. ' +
-  'Each version states its size, its risk, what it removes, the path of each file it deletes, any new recurring cost and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
+  'Each version states its size, its risk, what it removes, the path of each file it deletes, any new recurring cost with what kind of cost it is, and the safety controls it touches; the bigger one also states what its ceiling rests on, whether that was measured or estimated, and what it promises. ' +
   'An offer of two versions also says what the job is, what the version asked for gets, the figure both start from and each change from it where there is one, and for each version its plan in plain words, what could break and who would notice. ' +
   'Dan reads the risk, the recurring cost, what each version takes away, the files it deletes and what each gets as a line for each version under the name of the fact, so keep each of those to a few words: an offer whose lines are too tall for his window is refused. ' +
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
-  'Where his standing answer covers the offer (the recommended version can be undone, costs nothing new, deletes no file, takes away nothing the other version keeps, touches no safety control and is neither a visual design nor a job that sends a message anywhere but our own Slack), the recommended version is taken for him, he is not asked, and the answer says so; an offer sent with replaces is always asked. ' +
+  'Where his standing answer covers the offer (the recommended version can be undone, costs nothing new but machine time on something already paid for, deletes no file, takes away nothing the other version keeps, touches no safety control and is neither a visual design nor a job that sends a message anywhere but our own Slack), the recommended version is taken for him, he is not asked, and the answer says so; an offer sent with replaces is always asked. ' +
   'Everywhere else only Dan choosing a version in that dialog records a pick. Where he chooses Explain in a page, the guard writes the page and says what to do with it, and the same call is asked again. ' +
   'Where the job was offered before in this session, Dan picked its bigger version and nothing was built under that pick, say so with replaces: once he answers this offer, that earlier pick no longer counts as one still to be built. Where he wants the version his standing answer did not take, send the offer again with replaces naming it, whichever version was taken.'
 
@@ -190,9 +200,9 @@ export const offerProblem = (input: unknown): string | undefined => {
   return offer !== undefined ? undefined : refusal(problems)
 }
 
-export const refusalWith = (problem: string, input: unknown): string => {
+export const refusalWith = (beside: readonly string[], input: unknown): string => {
   const { offer, problems } = read(input)
-  return refusal(offer === undefined ? [problem, ...problems] : [problem])
+  return refusal(offer === undefined ? [...beside, ...problems] : beside)
 }
 
 /** The offer an input holds, its texts trimmed. Throws, in offerProblem's words, where the input is none. */
@@ -960,27 +970,36 @@ export type Taken = { deny: string } | { stored: string; ask: string; unkept?: s
 
 const goneEitherWay = (s: Stored): string[] => ('bigger' in s.offer ? s.offer[s.picked?.picked === 'bigger' ? 'bigger' : 'asked'].removes : [])
 
-const settledLine = (s: Stored): string => {
+const machineTimeTaken = (s: Stored, costKinds?: CostKinds): string | undefined => machineTimeOf(s.offer, s.picked?.picked === 'bigger' ? 'bigger' : 'asked', costKinds)
+
+const settledLine = (s: Stored, costKinds?: CostKinds): string => {
   const offer = s.offer
   const end = `Offer ${s.id}.`
   const of = 'subject' in offer ? ` of ${bare(offer.subject)}` : ''
-  if (!('bigger' in offer)) return `Decided for you under your standing answer: no bigger version is worth offering, so the version you asked for is built. ${bare(offer.asked.what)}. Say so to have a bigger version looked for. ${end}`
+  const machineTime = machineTimeTaken(s, costKinds)
+  const cost = machineTime === undefined ? '' : ` Its recurring cost is machine time already paid for: ${bare(machineTime)}.`
+  if (!('bigger' in offer)) return `Decided for you under your standing answer: no bigger version is worth offering, so the version you asked for is built. ${bare(offer.asked.what)}.${cost} Say so to have a bigger version looked for. ${end}`
   const [name, what, other] = s.picked?.picked === 'bigger' ? ['the bigger version', offer.bigger.what, 'the version you asked for'] : ['the version you asked for', offer.asked.what, 'the bigger version']
   const gone = goneEitherWay(s)
   const lost = gone.length === 0 ? '' : ` Both versions take away: ${gone.map(bare).join('; ')}.`
-  return `Decided for you under your standing answer: ${name}${of}. ${bare(what)}.${lost} Say so to have ${other} instead. ${end}`
+  return `Decided for you under your standing answer: ${name}${of}. ${bare(what)}.${lost}${cost} Say so to have ${other} instead. ${end}`
 }
 
-async function settledFor($: EngineInterface, id: string, offer: Offer, agent: string | null, sentTo?: SentTo): Promise<Taken | undefined> {
-  const picked = settledPick(offer, sentTo)
+const listedWith = (s: Stored, costKinds?: CostKinds): string => {
+  const parts = ['the version not taken', ...(goneEitherWay(s).length === 0 ? [] : ['what both versions take away']), ...(machineTimeTaken(s, costKinds) === undefined ? [] : ['the machine time it costs'])]
+  return parts.length < 3 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+}
+
+async function settledFor($: EngineInterface, id: string, offer: Offer, agent: string | null, sentTo?: SentTo, costKinds?: CostKinds): Promise<Taken | undefined> {
+  const picked = settledPick(offer, sentTo, costKinds)
   const standing = picked === undefined ? undefined : await standingFor($, 'versions')
   if (picked === undefined || standing === undefined) return undefined
   const held = await step($, `record what Dan's standing answer chose on offer ${id}`, 'he is asked instead', () => answerHeld($, id, offer, picked, 'while his standing answer was being recorded', undefined, byStanding(standing)))
   if ('said' in held) return undefined
   const { kept, stood } = held.value
   if (!stood) await decisionLine($, kept)
-  await step($, `show Dan what was decided for him on offer ${id}`, 'the pick stands, and he was not shown the line', async () => $.ui.log(settledLine(kept)))
-  const listed = `List it under "Decided for you" in your reply, with the version not taken${goneEitherWay(kept).length === 0 ? '' : ' and what both versions take away'}. Where he wants the other one, send the whole offer again with replaces set to ${id}: he is then asked, and his answer is the one built.`
+  await step($, `show Dan what was decided for him on offer ${id}`, 'the pick stands, and he was not shown the line', async () => $.ui.log(settledLine(kept, costKinds)))
+  const listed = `List it under "Decided for you" in your reply, with ${listedWith(kept, costKinds)}. Where he wants the other one, send the whole offer again with replaces set to ${id}: he is then asked, and his answer is the one built.`
   return {
     stored: `Offer ${id} is stored, and Dan is not asked.`,
     ask:
@@ -990,12 +1009,7 @@ async function settledFor($: EngineInterface, id: string, offer: Offer, agent: s
   }
 }
 
-/**
- * An offer checked and stored under `id`, with its decisions line. `replaces` is the offer whose
- * pick this one is made in place of, already checked by the caller: its record is kept once the
- * offer is stored, and the decisions line lists the pick only where that record was kept.
- */
-export async function takeOffer($: EngineInterface, input: Record<string, unknown>, id: string, agent: string | null, replaces?: string, sentTo?: SentTo): Promise<Taken> {
+export async function takeOffer($: EngineInterface, input: Record<string, unknown>, id: string, agent: string | null, replaces?: string, sentTo?: SentTo, costKinds?: CostKinds): Promise<Taken> {
   // Refused at the first step that can answer, before anything is stored.
   const problem = offerProblem(input)
   const unreadable = problem === undefined ? pickerFault(readOffer(input)) : undefined
@@ -1065,12 +1079,12 @@ export async function takeOffer($: EngineInterface, input: Record<string, unknow
     $,
     DECISIONS,
     'offered',
-    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, ...(sentTo === undefined ? {} : { sentTo }), ...(replaces === undefined ? {} : { replaces }), recommended: recommendedOf(offer), shown: SHOWN_PICKER, fields: offer, rows: pickerRows(picker), ...replacedSaid(replaced) },
+    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, ...(sentTo === undefined ? {} : { sentTo }), ...(costKinds === undefined ? {} : { costKinds }), ...(replaces === undefined ? {} : { replaces }), recommended: recommendedOf(offer), shown: SHOWN_PICKER, fields: offer, rows: pickerRows(picker), ...replacedSaid(replaced) },
     `write the decisions line for offer ${id}`,
     `the offer stands in the guard's store and is missing from ${DECISIONS}`,
   )
   if (replaces === undefined && !openElsewhere) {
-    const settled = await settledFor($, id, offer, agent, sentTo)
+    const settled = await settledFor($, id, offer, agent, sentTo, costKinds)
     if (settled !== undefined) return settled
   }
   const call = JSON.stringify(askInput(id, picker))
