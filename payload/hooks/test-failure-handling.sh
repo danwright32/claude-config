@@ -392,6 +392,25 @@ def processor_seconds():
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     return used.ru_utime + used.ru_stime
 
+def seconds_of(spent):
+    days, _, rest = spent.rpartition("-")
+    total = 0.0
+    for part in rest.split(":"):
+        total = total * 60 + float(part)
+    return total + 86400 * int(days or 0)
+
+def unreaped_seconds(leader):
+    table = subprocess.run(["ps", "ax", "-o", "pid=,pgid=,time="], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           env=dict(os.environ, LC_ALL="C"), timeout=30, check=True).stdout.decode()
+    rows = [row.split() for row in table.splitlines()]
+    return sum(seconds_of(row[2]) for row in rows if int(row[1]) == leader and int(row[0]) != leader)
+
+def signal_group(leader, sent):
+    try:
+        os.killpg(leader, sent)
+    except OSError:
+        pass
+
 def run(text, limit):
     clock = float(os.environ.get("FH_CLOCK_BACKSTOP") or 10 + 5 * limit)
     before = processor_seconds()
@@ -400,12 +419,18 @@ def run(text, limit):
     try:
         out, _ = p.communicate(text.encode(), timeout=clock)
     except subprocess.TimeoutExpired:
+        signal_group(p.pid, signal.SIGSTOP)
+        looked = processor_seconds()
         try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        p.communicate()
-        used = processor_seconds() - before
+            unreaped = unreaped_seconds(p.pid)
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError) as e:
+            raise Wrong("a scan was stopped after %.1f s by the clock and the processor time of the programs it started could not be read (%s)"
+                        % (clock, e))
+        finally:
+            before += processor_seconds() - looked
+            signal_group(p.pid, signal.SIGKILL)
+            p.communicate()
+        used = processor_seconds() - before + unreaped
         if used > limit:
             return None, None
         raise Stalled("a scan was stopped after %.1f s by the clock having used %.2f s of the %.2f s of processor time it may take"
@@ -444,6 +469,8 @@ def timed(case, size):
 BASE = {"string": 100_000, "code": 50_000, "shell": 50_000}
 for case in (string_case, code_case, shell_case):
     name = case.__name__.replace("_case", "")
+    if os.environ.get("FH_CASE", name) != name:
+        continue
     size = BASE[name]
     seen = {"starved": [], "stalled": [], "small": [], "over": [], "ratio": []}
     try:
@@ -498,6 +525,25 @@ case "$stalled" in
 esac
 if [ "$(LC_ALL=C grep -c '^STALLED ' <<< "$stalled")" = 3 ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: each of the three long lines should be said as stopped by the clock in words of its own, got: ${stalled:0:400}"; fi
+
+cat > "$WORK/spinning-lib.sh" <<'SPIN'
+fh_files() {
+  local text spinner
+  IFS= read -r -d '' text
+  if [ "${#text}" -ge 5000 ]; then
+    ulimit -t 20
+    for spinner in 1 2 3 4 5 6 7 8; do awk 'BEGIN { while (1) n++ }' & done
+    wait
+  fi
+  text="${text#*+++ b/}"
+  printf '%s\n' "${text%%$'\n'*}"
+}
+SPIN
+spinning="$(FH_LIB="$WORK/spinning-lib.sh" FH_CLOCK_BACKSTOP=2 FH_CASE=shell python3 "$WORK/long-line.py")"
+case "$spinning" in
+  "FAIL a shell line of "*"super linear"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: a scan the clock stopped while the programs it started were still using the processor should be reported as a slow scan, got: ${spinning:0:400}" ;;
+esac
 
 # Every gate that asks the question reads the lib (L261): the advisory, the push gate, the review.
 for caller in lessons-advisory.sh require-tests-before-push.sh lib/ai-review-run.py; do
