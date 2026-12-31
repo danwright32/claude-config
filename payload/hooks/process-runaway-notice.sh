@@ -128,6 +128,7 @@ if [ -e "$WARNING" ]; then
         also=" Another command line ($(what "$pprog" "$pfirst"), line id $plid) reached $peak live copies$peak_since"
       elif num "$peak" && [ "$peak" -gt "$count" ]; then
         lead="$lead It reached $peak at its highest."
+        num "$unread" && [ "$unread" -gt 0 ] && lead="$lead The $count counts only the processes that could be read: $unread could not be."
       fi
       [ "$lines" -gt 1 ] && lead="$lead $((lines - 1)) other line(s) are past the threshold too."
     elif num "$peak"; then

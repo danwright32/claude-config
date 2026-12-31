@@ -159,6 +159,10 @@ check "only the total was ever over: no command is said to have passed the thres
 peaks line 2000 0 1500 400 2000 400 0a1b2c3d4e
 out="$(say s22)"
 check "a command still past the threshold after a higher peak: the peak is said" has "$out" "400 live copies of one command line (git merge, line id 0a1b2c3d4e), past the warning threshold of 300. It reached 1500 at its highest."
+check "a command still past the threshold with nothing unread: nothing is said of unread processes" lacks "$out" "could be read"
+peaks line 2000 1100 1500 400 2000 400 0a1b2c3d4e
+out="$(say s24)"
+check "a command still past the threshold after a higher peak, beside 1100 unread: its count is said to be of readable processes, with how many were not" has "$out" "It reached 1500 at its highest. The 400 counts only the processes that could be read: 1100 could not be."
 peaks line 2000 0 1500 0 2000 400 feedbeef01
 out="$(say s23)"
 check "another command is past the threshold now: it is named" has "$out" "400 live copies of one command line (git merge, line id feedbeef01)"

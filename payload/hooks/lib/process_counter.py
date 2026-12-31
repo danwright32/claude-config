@@ -18,7 +18,8 @@ $CLAUDE_HOME/state/process-count), each tab separated:
               `peak <count> <program> <first word> <line id> <count now, - when nothing could be read>
               <highest total>`, one `line <count> <program> <first word> <line id> <oldest start>
               <oldest pid>` per line at or over the threshold (when none is, the peak's line, or the
-              top line where only the total was over; no row when no command line could be read),
+              top line where the peak never reached the threshold or its line can no longer be read;
+              no row when no command line could be read),
               `notified <state> <detail>`
   history     one line per ended episode: start, end, peak count, program, first word, line id,
               peak total, limit, yes|no for whether the total came within 10 of the limit
