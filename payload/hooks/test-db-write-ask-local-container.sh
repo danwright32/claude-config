@@ -1198,19 +1198,17 @@ JUDGED_BOTH_WAYS = [
     "/* never closed", "\\o | cat", "\\o out.txt", "\\g | wc", "\\gx | less", "\\w | tee x", "\\write | tee x", "\\out | x",
     "\\o x\nselect 1 | 2", "\\set a `date`", "select `date`", "\\pset x\n`date`", "\\other | x", "select 1 | 2", "", "select 1;",
     "delete from runs where note = 'a\\nb';", "insert into t values ('language'), ('program'), ('load');"]
-agreed = sum(1 for text in JUDGED_BOTH_WAYS for said in (text, text.upper(), "select 1;\n" * 3 + text + "\nselect 2;",
-                                                         "x" + text, text + "x", text.replace(" ", "\n"))
-             if local.reaches_out(said) == as_one_expression(said))
+SAID_EACH_WAY = [said for text in JUDGED_BOTH_WAYS for said in (
+    text, text.upper(), "select 1;\n" * 3 + text + "\nselect 2;", "x" + text, text + "x", text.replace(" ", "\n"))]
+judged_apart = [said for said in SAID_EACH_WAY if local.reaches_out(said) != as_one_expression(said)]
 reaching = sum(1 for text in JUDGED_BOTH_WAYS if local.reaches_out(text))
-if agreed == 6 * len(JUDGED_BOTH_WAYS) and (reaching, len(JUDGED_BOTH_WAYS)) == (62, 105):
+if not judged_apart and (reaching, len(JUDGED_BOTH_WAYS)) == (62, 105):
     passed += 1
 else:
     failed += 1
     print("FAIL: text is judged to reach out exactly as the one expression this hook used before judged it (%d of %d the same; "
           "%d of %d reach out, where 62 of 105 must; the first that differ: %r)"
-          % (agreed, 6 * len(JUDGED_BOTH_WAYS), reaching, len(JUDGED_BOTH_WAYS),
-             [said for text in JUDGED_BOTH_WAYS for said in (text, text.upper(), "x" + text, text + "x", text.replace(" ", "\n"))
-              if local.reaches_out(said) != as_one_expression(said)][:5]))
+          % (len(SAID_EACH_WAY) - len(judged_apart), len(SAID_EACH_WAY), reaching, len(JUDGED_BOTH_WAYS), judged_apart[:5]))
 COMMENTED = ["a -- b", "a -- b\n", "a -- b\nc", "a /* b */", "a /* b */ c", "a /* b", "/*/", "/*/ x */", "/* a */ /* b", "-- /* x\n*/",
              "a /* -- */ b", "-- a */ b\n/* c */", "/* a */ -- b", "*/ /* x", "a--b\nc--d", "/**/", "/***/", "--", "/*", "*/", "a\n",
              "-- x */ y\n/* open", "/* closed */ x /*/ y", "/* a\nb */ c -- d", "db/**/link", "a /* b */ -- c\n/* d */ e", "---\n-",
@@ -2183,6 +2181,97 @@ for label, command in [
         ("with a second string joined on after the closing quote", "echo \"LOAD 'auto_explain'\"'/../x' > /dev/null"),
         ("and another module loaded", "echo \"LOAD 'other_module'\" > /dev/null")]:
     asks("still asked about beside an unread run: the plan logger loaded " + label, command + BESIDE, cwd=work + "/sql")
+
+MANY_WORDS = ['${a[@]}', '${a[@]:0:3}', '$a[@]', '$*[@]', '$1[@]', '$argv[@]', '${(@)a}', '${(z)v}', '${=v}', '$=v', '${!v}', '${!a[@]}',
+              '${!1}', '$@', '${@}', '${@:1:2}', '${ARGS[@]}', '${v:-"a" -h db.example.com}', "${v:-'a b' c}", '${v:-${a[@]}}',
+              '${v:-$@}', '${v:+$a[@]}', '${v//x/${a[@]}}', '$[1]', '${a:|b}', '${v:-{a}', '${v']
+ONE_WORD = ['$SQL', '${SQL}', '$1', '$10', '$*', '$#', '$?', '$$', '$!', '$_', '${a[*]}', '${a[0]}', '${a[-1]}', '${a[i]}', '${a[$i]}', '$a[*]',
+            '$a[1]', '${a[*]:0:2}', '${#a[@]}', '${#a[*]}', '${#v}', '${#}', '${#@}', '${*}', '${SQL:-select 1}', '${SQL-select 1}',
+            '${SQL:?no}', '${SQL:+x}', '${SQL//a/b}', '${SQL/a}', '${SQL#a}', '${SQL##*/}', '${SQL%a}', '${SQL%%;*}',
+            '${SQL^^}', '${SQL,,}', '${SQL:0:3}', '${SQL: -2}', '${SQL:u}', '${SQL:-$OTHER}', '${SQL:-${OTHER:-x}}', '${SQL:-a@b.com}',
+            '$(cat a.sql)', '$(cat a.sql) $(cat "b c.sql")', '`cat a.sql`', '${SQL:-$(cat a.sql)}',
+            "$(cat <<'E'\nselect 'it''s', '$@';\nE\n)", '$(cat <<E\nselect $N;\nE\n)', '$(cat <<-E\n\tselect 1;\n\tE\n)']
+AROUND = ['%s', 'select %s', "select 'a@b.com', %s, 'x[@]'"]
+for form in MANY_WORDS:
+    for place, run in [
+            ("the statement", D + '-Atc "%s"' % form),
+            ("the statement, with words around it", D + "-Atc \"select 'a@b.com', %s, 1\"" % form),
+            ("the user's name", D + '-U "%s" -c "$SQL"' % form),
+            ("a psql variable", D + '-v "a=%s" -c "$SQL"' % form),
+            ("a word beside the file", I + '-v "a=%s" < delete.sql' % form),
+            ("a loop", "for f in 1 2; do " + D + '-Atc "%s"; done' % form),
+            ("a group", "(" + D + '-Atc "%s")' % form),
+            ("a script the command writes and runs", scripted(D + '-Atc "%s"' % form))]:
+        asks("still asked about, which database it is: a quoted expansion that may become several words, as " + place + ": " + form,
+             run, cwd=work + "/sql")
+for form in ONE_WORD:
+    for around in AROUND:
+        let_through("let through although unread: a quoted expansion that stays one word: " + around % form,
+                    D + '-Atc "%s"' % (around % form), cwd=work + "/sql")
+    let_through("let through although unread: a quoted expansion that stays one word, as a psql variable beside a file: " + form,
+                I + '-v "a=%s" < delete.sql' % form, cwd=work + "/sql")
+for text in ['^x$', 'cost $ 5', '$.', "$'x y'", '$%', 'a\\$@', 'a \\"$SQL\\" b', '$$body$$']:
+    let_through("let through although unread: a dollar sign in double quotes that fills in no list: " + text,
+                D + '-v b="$B" -Atc "%s"' % text, cwd=work + "/sql")
+for form in ["$(cat <<'E'\nselect 1; -- it's one\nE\n)", '$(cat <<E\nselect $N; -- it\'s one\nE\n)',
+             "${SQL:-$(cat <<'E'\nselect 1; -- it's one\nE\n)}"]:
+    let_through("let through although unread: a heredoc with one apostrophe, printed into the statement: " + form,
+                D + '-Atc "%s"' % form, cwd=work + "/sql")
+for form in ['$SQL', '${SQL}', '${SQL:-a}', '$(cat a.sql)', '`cat a.sql`', '$1']:
+    asks("still asked about, which database it is: one value outside quotes, which the shell may split: " + form,
+         D + '-v a=%s -c "$SQL"' % form, cwd=work + "/sql")
+for text, several in [('"${v', True), ('"${v:-a', True), ('"${v:-$(cat <<E\n"\nE\n) a', True), ('"$v', True), ('"$v"', False),
+                      ("'${a[@]}'", False), ('"${v:-${w', True), ('"${v:-${w}', True), ('"${v\\', True),
+                      ('"$(cat <<E\nEx\n)" \'\nE\n)" "$@" \\\'', True)]:
+    if local.may_be_several_words(text) == several:
+        passed += 1
+    else:
+        failed += 1
+        print("FAIL: words that %s be several: %r" % ("may" if several else "cannot", text))
+asks("still asked about, which database it is: a list in single quotes and then the list itself",
+     D + "-v 'a=$@' -Atc \"$@\"", cwd=work + "/sql")
+asks("still asked about, which database it is: a list after a heredoc whose word stands in its text behind a tab",
+     D + "-Atc \"$(cat <<'E'\n\tE\n)\" '\nE\n)\" \"$@\" -v b=\\'", cwd=work + "/sql")
+asks("still asked about, which database it is: a list after 3,000 values one inside another",
+     D + '-v "a=' + '${v:-' * 3000 + '}' * 3000 + '" -Atc "$@"', cwd=work + "/sql")
+let_through("let through although unread: a list written in single quotes is only its letters",
+            D + "-v 'a=${a[@]}' -c \"$SQL\"", cwd=work + "/sql")
+for label, run in [
+        ("a list in braces", D + "-U {postgres,-h,db.example.com} -c \"$SQL\""),
+        ("a pattern", D + "-U * -c \"$SQL\""),
+        ("a pattern in square brackets", D + "-v [a-z]* -c \"$SQL\"")]:
+    asks("still asked about, which database it is: words the shell spreads, outside quotes, beside an unread statement: " + label,
+         run, cwd=work + "/sql")
+for label, first, run in [
+        ("a list set first", "a=(x -h db.example.com); ", D + '-Atc "${a[@]}"'),
+        ("a list read through another name", "v=a[@]; a=(x -h db.example.com); ", D + '-Atc "${!v}"'),
+        ("a list as the only words", "a=(-h db.example.com); ", I + '"${a[@]}" < delete.sql'),
+        ("a substitution with words of its own, and another host after it", "", D + '-Atc "$(cat "a b")" -h db.example.com')]:
+    asks("still asked about, which database it is: " + label, first + run, cwd=work + "/sql")
+
+sql_file("r10/colors.py", "print('\\e[31m red', '\\i')\n")
+sql_file("r10/links.py", "print('dblink')\n")
+let_through("let through although unread: a script file run first that holds only what means something to psql",
+            "python3 r10/colors.py; " + V10 + "< delete.sql", cwd=work + "/sql")
+let_through("let through although unread: a script file run first that holds only what means something to psql, before a run "
+            "that is followed", "python3 r10/colors.py; " + I + "< delete.sql; " + I + "< " + work + "/sql/none.sql", cwd=work + "/sql")
+asks("still asked about: a script file run first that names what reaches another database",
+     "python3 r10/links.py; " + I + "< delete.sql; " + I + "< " + work + "/sql/none.sql", cwd=work + "/sql")
+asks("still asked about: a script file of what means something to psql, sent to a run beside it",
+     "python3 r10/links.py; " + I + "< r10/colors.py", cwd=work + "/sql")
+asks("still asked about: a script file of what means something to psql, copied over the file a run is sent",
+     "cp r10/colors.py " + delete + "; " + I + "< " + delete + "; " + I + "< " + work + "/sql/none.sql", cwd=work + "/sql")
+
+for label, command in [
+        ("node loading it first, before code on the line", "node -r ./tools/opens.js -e \"1\""),
+        ("node loading it first by the option joined to it, before code joined to its own", "node --require=./tools/opens.js --eval=1")]:
+    because("still asked about beside an unread run, and says it runs code: a script that names a client, " + label,
+            "runs code", command + BESIDE, cwd=work + "/sql")
+let_through("let through although unread: node loading a module that names no client, before code on the line",
+            "node -r ./r10/hook.js -e \"1\"" + BESIDE, cwd=work + "/sql")
+asks("still asked about: a file that names a client sent to node given code that runs it, with a module loaded first",
+     "node -r ./r10/hook.js -e \"require('child_process').execSync(require('fs').readFileSync(0))\" < r10/lines.sh" + BESIDE,
+     cwd=work + "/sql")
 
 
 def files_looked_at(command):

@@ -15261,8 +15261,10 @@ cannot read could reach another database without him being asked.
 - **The run stays in it.** `docker exec` with only `-i`, `-t`, `-u`, and `-e` or `--env` naming
   `PGPASSWORD`, then `psql` itself, with options it knows, no host but the container's own, a plain
   database name, and no output sent to a program or to a name known only as it runs. A value known only
-  as it runs that stands outside quotes among the
-  run's own words asks, since the shell may split it into options.
+  as it runs that stands outside quotes among the run's own words asks, since the shell may split it into
+  options. Inside double quotes it asks too unless it is a form known to stay one word (`"$SQL"`,
+  `"${SQL:-text}"`, `"${a[0]}"`, `"${a[*]}"`, `"$(...)"`): `"$@"`, `"${a[@]}"`, `"${!v}"`, zsh's
+  `"${=v}"` and any form the hook does not know may become several words, `-h` among them.
 - **Nothing seen could change where it lands.** It asks when the container's name is a variable nothing
   settles, one a step under a condition or a loop may change, one set in arithmetic (`((c=7))`), or a
   substitution; when a step seen sets a name a program reads (two items down), chooses a Docker context,

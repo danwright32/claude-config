@@ -1064,7 +1064,7 @@ in_a_local_test_database() {
   # shellcheck disable=SC2254
   case "$got" in $want) check "$label" ok ;; *) check "$label" "wanted $want, got ${got:0:500}" ;; esac
 }
-in_a_local_test_database "a run read whole in a local test database goes ahead at night" "$PASSES" "docker exec testdb psql -c 'insert into t values (1)'"
+in_a_local_test_database "a delete read whole in a local test database goes ahead at night" "$PASSES" "docker exec testdb psql -c 'delete from t'"
 in_a_local_test_database "a run with a part unread in a local test database is refused at night, saying only what could not be read" \
   'refuse|False|False|run a statement with psql|whether it deletes data cannot be told: psql is not provably read only (*known only as it runs)' 'docker exec testdb psql -c "$SQL"'
 

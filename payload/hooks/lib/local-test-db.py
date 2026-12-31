@@ -459,7 +459,7 @@ def runs_past_its_options(said):
         own = None
         if not named:
             return None
-    return ("scripts", named, loaded, own) if named or own is None else own
+    return ("scripts", named, loaded, own) if named or own is None else (*own, loaded)
 
 
 def in_the_order_written(command, parts):
@@ -612,21 +612,56 @@ def worse(had, why):
     return had if asks(had) or why is None else why
 
 
-def a_bare_value(text):
+ONE_ELEMENT = r"\[(?:\*|-?\d+|\$?[A-Za-z_]\w*)\]"
+STAYS_ONE_WORD = re.compile(
+    r"\$(?:[A-Za-z_]\w*(?!\w)|[\d*#?$!-])(?:" + ONE_ELEMENT + r"|(?!\[))"
+    r"|\$\{#(?:(?:[A-Za-z_]\w*|\d+)(?:\[@\]|" + ONE_ELEMENT + r")?|[@*])?\}"
+    r"|\$\(\)|``"
+    r"|\$(?=[\s\"'.);,/|%:\]}&\\]|\Z)")
+OPENS_ONE_VALUE = re.compile(r"\$\{(?:[A-Za-z_]\w*|\d+|\*)(?:" + ONE_ELEMENT + r")?"
+                             r"(?=\}|:?[-+?]|:[\s\w$]|[#%/]|\^|,)")
+PRINTS_A_HEREDOC = re.compile(
+    r"\$\(\s*cat\s*<<\s*(['\"]?)([A-Za-z_]\w*)\1[ \t]*\n(?:(?!\2\n)[^\n]*\n)*\2\n\s*\)")
+
+
+def past_one_value(text, at):
+    found = STAYS_ONE_WORD.match(text, at) or PRINTS_A_HEREDOC.match(text, at)
+    if found:
+        return found.end()
+    opened = OPENS_ONE_VALUE.match(text, at)
+    if opened is None:
+        return None
+    at = opened.end()
+    while at < len(text) and text[at] != "}":
+        if text[at] in "\"'{":
+            return None
+        if text[at] in "$`":
+            at = past_one_value(text, at)
+            if at is None:
+                return None
+        else:
+            at += 2 if text[at] == "\\" else 1
+    return at + 1
+
+
+def may_be_several_words(text):
     quote, at = "", 0
     while at < len(text):
         here = text[at]
         if here == "\\" and quote != "'":
             at += 2
             continue
+        if here in "$`" and quote != "'":
+            at = past_one_value(text, at) if quote else None
+            if at is None:
+                return True
+            continue
         if quote:
             quote = "" if here == quote else quote
         elif here in "'\"":
             quote = here
-        elif here in "$`":
-            return True
         at += 1
-    return False
+    return bool(quote)
 
 
 def writes_a_file(op, target):
@@ -1386,8 +1421,9 @@ class Walk:
             return None
         where = [at + one for one in runs[1]] if runs[0] == "scripts" else at + runs[1]
         filled_in = any(filled_in_as_it_runs(word) for word in written[at:])
-        loaded, own = runs[2:] if runs[0] == "scripts" else ([], runs)
-        own = own and (own[0], at + own[1], " ".join(said[1 if runs is own else own[1]:]))
+        many = runs[0] == "scripts"
+        loaded, own = runs[2:] if many else (runs[2] if len(runs) > 2 else [], runs)
+        own = own and (own[0], at + own[1], " ".join(said[own[1] if many else 1:]))
         return runs[0], " ".join(said[1:]), where, filled_in, loaded, own
 
     def texts_handed(self, command, deep=0):
@@ -1751,7 +1787,7 @@ class Walk:
 
     def why_not_in_part(self, words, stripped):
         found = psql_in_container(words)
-        if found is None or a_bare_value(stripped):
+        if found is None or may_be_several_words(stripped):
             return NOT_READABLE
         read = psql_options(found[1], self.reader.psql)
         if read is None or not stays_inside(*read):
@@ -1840,7 +1876,7 @@ class Walk:
             return
         handed = [target for op, target in redirects if reads_a_file(op, target) and self.path(target) != "/dev/null"]
         for name in handed + [word for word in named if self.is_known_file(word)] + self.run_as_a_script(words[0]):
-            texts = self.file_texts(name)
+            texts = self.file_texts(name, os.path.splitext(name)[1].lower() not in NOT_READ_BY_PSQL)
             if texts is None or any(self.reaches(t) for t in texts):
                 self.any_file_may_have_changed = True
 
@@ -1886,7 +1922,7 @@ class Walk:
         quoted, _, body = heredoc
         return body if quoted else self.reader.expand(body, self.env, heredoc=True)
 
-    def file_texts(self, name):
+    def file_texts(self, name, read_by_psql=True):
         path = self.path(name)
         if path is None:
             return None
@@ -1895,7 +1931,7 @@ class Walk:
             texts.append(self.whole_on_disk(path))
             if texts[-1] is None and self.on_disk(path):
                 self.read.append(self.on_disk(path))
-        self.read.extend(t for t in texts if t is not None)
+        self.read.extend(t for t in texts if t is not None and read_by_psql)
         return None if self.any_file_may_have_changed or any(t is None for t in texts) else texts
 
     def something_seen_reaches_out(self):
