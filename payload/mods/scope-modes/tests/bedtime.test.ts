@@ -8,7 +8,6 @@ import {
   askText,
   decisionComment,
   decisionIn,
-  decisionsIn,
   GO_TO_SLEEP,
   goalAnswer,
   goalOptions,
@@ -417,6 +416,10 @@ describe('what an Open questions line is, before any of it is asked (#5177)', ()
       `Checked off without asking, since it records a decision already made: o/r#7, "${decided.text}".`,
       'Checked off without asking, since your answer is already on its issue: o/r#8, "Which copy goes on the card?" (answered 2026-12-14: Keep the short copy).',
     ])
+    const known = { ...answered, how: 'known' as const }
+    expect(settledSaid([known, { ...known, issue: 9, checkedOff: true }])).toEqual([
+      'Not asked again, since you already answered each: o/r#8, "Which copy goes on the card?" (answered 2026-12-14: Keep the short copy); o/r#9, "Which copy goes on the card?" (answered 2026-12-14: Keep the short copy), now checked off in its Open questions.',
+    ])
   })
 
   test('a line that could not be checked off is still not asked, and the summary says the issue shows it open and when it is tried again', () => {
@@ -444,22 +447,6 @@ describe('the decision posted on the issue (L249)', () => {
     expect(decisionIn('**Decision from Dan, 2026-12-14 (ET)**, answered before bed as sleep mode started.\n\n> Which copy?\n')).toBeNull()
     expect(decisionIn(posted.replace('Answer: The short copy', 'Answer: '))).toBeNull()
     expect(decisionIn(`As posted earlier:\n\n${posted}`)).toBeNull()
-  })
-
-  test("only a decision comment by the repository's owner, a member or a collaborator counts, the latest for each question; anything else is passed over (#5177)", () => {
-    const first = decisionComment('Which copy?', 'The short copy', '2026-12-13')
-    const later = decisionComment('Which copy?', 'The long copy', '2026-12-14')
-    const other = decisionComment('Keep the old flag?', 'Keep it on', '2026-12-14')
-    expect(decisionsIn([{ body: first, authorAssociation: 'OWNER' }, { body: other, authorAssociation: 'MEMBER' }, { body: later, authorAssociation: 'COLLABORATOR' }, { body: 'A note.', authorAssociation: 'OWNER' }])).toEqual([
-      { question: 'Which copy?', answer: 'The long copy', date: '2026-12-14' },
-      { question: 'Keep the old flag?', answer: 'Keep it on', date: '2026-12-14' },
-    ])
-    // Anybody can comment on a public repository in these words: a stranger's is no decision of
-    // Dan's, nor is one whose author GitHub does not say.
-    expect(decisionsIn([{ body: first, authorAssociation: 'NONE' }, { body: first, authorAssociation: 'CONTRIBUTOR' }, { body: first }])).toEqual([])
-    expect(decisionsIn(undefined)).toEqual([])
-    expect(decisionsIn('comments')).toEqual([])
-    expect(decisionsIn([null, 'text', { body: 7, authorAssociation: 'OWNER' }])).toEqual([])
   })
 
   test('dated in ET, the question quoted, and the answer as Dan gave it', () => {

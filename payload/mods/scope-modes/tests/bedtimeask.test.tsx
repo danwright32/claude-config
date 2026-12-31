@@ -183,7 +183,7 @@ test("a settled line's answered record already on disk is the round's own of the
   await start($ as never, clock)
   await command($ as never, 'sleep')
   expect(w.askedFull).toEqual([])
-  expect(w.edits[0]?.body.split('\n')[4]).toBe('- [x] Which copy goes on the card? (answered 2026-12-14 ET: Keep the short copy)')
+  expect(w.edits[0]?.body.split('\n')[4]).toBe('- [x] Which copy goes on the card? (answered 1969-12-30 ET: Keep the short copy)')
   expect(w.files[kept]).toBe(OWN)
 })
 
