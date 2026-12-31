@@ -791,6 +791,8 @@ def gate(payload):
             accepted = round_of
         elif round_of is not None and accepted > round_of:
             refused = 0
+        elif round_of is None and handback:
+            state.refusals[agent] = (refused, accepted)
         finished = [n for n, f in folders.items() if busy is not None and n not in busy and n in state.done and n not in mine
                     and not f['loose'] and not f['partial'] and f['newest'] <= state.done[n] + SLACK]
         unknown = sum(f['bytes'] for n, f in folders.items() if n not in finished and not f['loose'])

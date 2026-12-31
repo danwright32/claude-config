@@ -987,6 +987,16 @@ lacks "and not a third, once the transcript is read" "$ACT" refuse
 used a-blind2 SubagentHandback "Done." "$ACCEPTED"
 round PreToolUse a-blind2 "Done."
 is "and is asked again after its next accepted hand back" "$ACT" refuse
+transcript a-blind3 r-one
+used a-blind3 SubagentHandback "Done." "$ACCEPTED"
+unread a-blind3; first="$ACT"
+unread a-blind3; second="$ACT"
+round PreToolUse a-blind3 "Done."
+is "one refused twice without its transcript was refused" "$first $second" "refuse refuse"
+lacks "goes through on the third" "$ACT" refuse
+used a-blind3 SubagentHandback "Done." "$ACCEPTED"
+round PreToolUse a-blind3 "Done."
+is "and is asked again in its next round" "$ACT" refuse
 
 echo "a report names a folder by one rule"
 names() {
