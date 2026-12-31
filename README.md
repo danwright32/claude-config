@@ -14013,6 +14013,23 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   `slack_drafts_only_gate.py`. It never searches the repository and follows no import. An agent is
   judged by its own transcript, and the skill counts as loaded by the Skill tool, by
   `/slack-alerts` typed, or by a read of the skill's file.
+- **What a test is comes from the push gates' rule**, `is_test` in `hooks/lib/source-class.sh`
+  (#6096). The guard kept a pattern of its own, which took any name starting `test-` for a test,
+  so `src/lib/test-send.ts` was never judged. It now keeps none: it hands the names to a shell
+  that sources that file, never one start for each file. An edit starts one, and only where its
+  file names a posting method. A commit starts one where a changed file names a posting method
+  or is too big to read, so an ordinary commit with no such file starts none. It starts more in
+  three cases: one more where over 400 files changed (the names are asked first, so the 400 read
+  are none of them tests); in a repository with no declaration where a changed file names a
+  posting method, one for each parent in which git sees a file as moved; and at a merge in a
+  repository that declares its messages, the same again for each parent whose difference is
+  read. Where the rule cannot be
+  read the guard records its own failure (`crashed`, `RuleUnread`) and calls no file a test. A
+  document (`.md`, `.mdx`, `.txt`, `.rst`) and a `fixtures` folder are still left out for the
+  guard's own reasons. Measured 2026-12-31 over the 13,829 tracked files of the 11 repositories
+  on the personal MacBook: 2,437 files changed to left out, all but 12 of them in an Xcode test
+  folder the old pattern did not know, 10 changed to judged, and none of either names a posting
+  method today.
 - **At a `git commit`** in a repository that declares its messages, it prints only where the
   commit changes a file the declaration lists, the declaration, the printed file, or a file that
   names a posting method. Any other commit is recorded as `no-listed-file-changed` and nothing is
@@ -14034,6 +14051,34 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   the repository's conversion issue. The folders a command commits in come from
   `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
   the format of both files and what clears each reason.
+- **A commit that ends a merge is judged on what differs from every parent** (#6079). Until
+  2026-12-31 every commit was compared with `HEAD` alone, so a `git commit` that ended a merge
+  (after a conflict, or after `git merge --no-commit`) was recorded as having made every change
+  the other branch brought in, and the log held holds no person caused. The guard now reads
+  `MERGE_HEAD` from git's own folder for the checkout, which is the linked worktree's own where
+  there is one, and takes every commit it names as a parent beside `HEAD`. A file is a changed
+  file only where it differs from each parent. A message is judged only where its words are in
+  no parent's printed file, so one reworded while the merge is ended is judged like any other,
+  and so are words no parent holds that come from joining two branches: the print is skipped
+  only where some parent differs in no listed file, neither of the two files and no file naming
+  a posting method. `words-changed-no-listed-file` goes parent by parent too: it is recorded only
+  where some one parent that holds a printed file differs in no listed file, so two listed files
+  that each differ from only one parent keep it from being recorded. A waiting mark is added only
+  where no parent held it, a declaration is taken
+  away only where every parent held it, and a sender is added only where no parent's copy of the
+  file named a posting method. The other choice, recording a merge as an outcome of its own that
+  holds nothing, was not taken: it would have stopped judging the words a person writes while
+  resolving a conflict. Each commit's record says how many parents it has (`parents`) and what
+  else was under way (`during`: `rebase`, `am`, `cherry-pick`, `revert` or `squash`). A commit
+  made with one of those five under way has one parent and is judged against it as before, so
+  what a picked, replayed or squashed commit brings in is still counted as its own change, and
+  the counts say how many there were. The one such commit with more is a merge that
+  `git rebase --rebase-merges` stopped on: it has `MERGE_HEAD`, so it has two parents or more,
+  is judged as a merge and is recorded with `during: rebase` as well.
+  A `MERGE_HEAD` that names no commit is recorded as `merge-unread`, and one naming a commit the
+  repository does not hold as `changes-unread`; neither holds anything. At a merge, a parent
+  whose difference holds a file left unread (too big, or past the 400 read) is never taken as
+  differing in nothing that words a message, and the record says how many were left.
 - **The print command runs fenced.** The declaration is text no gate has read, and the hook runs
   before any permission check, so the command runs inside a macOS sandbox
   (its profile is text inside `slack-print-fence.sh`, handed to `sandbox-exec` with `-p`, so
@@ -14114,7 +14159,16 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   was judged, and says apart the commits with nothing to judge, the edits and commits that could
   not be judged (by outcome), the commits whose changed files were not all read, the commits
   judged with the printed file out of date, and the waiting
-  marks added with the words unchanged. A commit that held nothing and changed a message the checker
+  marks added with the words unchanged. It says how many commits ended a merge and how many were
+  made during a rebase, cherry pick, revert, patch or squash, each with how many would have been
+  held. A record written before 2026-12-31 does not say whether it ended a merge, and none can
+  be told from the log, so the tool leaves none out and guesses at none: it prints how many such
+  commits there are and how many of them would have been held, and says under the counts that
+  they were compared with their first parent only, so any that would have been held may be held
+  only for what another branch brought in. A record of a commit in no folder or no repository,
+  or of changes git could not list, compared nothing and is not one of them. On the personal
+  MacBook that
+  day it was 62 commits, none of which would have been held. A commit that held nothing and changed a message the checker
   could not run on is not judged either: `checker-not-run` where that was every changed message,
   `checker-not-run-for-some` where it was not. Those two lines count only commits that held
   nothing: one that would have been held for one message, with the checker not run on another,
@@ -14133,6 +14187,11 @@ only reads its input, at a load average of 86 falling to 50: 0.0015 seconds adde
 0.006 to an ordinary edit, 0.041 to a write of 500 KB, and 0.069 to an edit of a file that names a
 posting method, which starts python. An ordinary command and an ordinary edit start no python. The
 print a declared repository runs at a commit is not timed, since no repository declares one yet.
+Reading the merge and asking the push gates' rule, 2026-12-31, medians of five runs each, turn
+about with the guard as it was, at a load average of 29: 0.014 seconds added to a commit of 20
+changed files none of which names a posting method (0.198 to 0.212, one more git call), 0.031
+where one of the 20 names one (0.219 to 0.250, that call and the one shell that asks the rule),
+and 0.012 to a commit ending a merge that brought in 20 files (0.208 to 0.220).
 
 **What a repository adds** is the two files, in the later phases: none has them yet, so today the
 commit half records only whether a commit changed a file that names a posting method. Four
@@ -14145,6 +14204,11 @@ command changes first (`python3 gen.py && git commit -am x`) is not seen. A comm
 as `folder-untold` and not judged. A commit spelled with quotes inside the word leaves no record,
 and neither does one whose program is named only as the line runs (`$X commit`,
 `"${G[@]}" commit`, `$SUDO git commit`).
+Only `git commit` is read. A commit git makes under another command leaves no record and is not
+judged: `git merge` that ends by itself, `git merge --continue`, `git rebase --continue`,
+`git cherry-pick`, `git revert`, `git am` and `git pull`. So words changed while resolving a
+conflict are judged where the merge is ended with `git commit`, and not where it is ended with
+`git merge --continue`.
 In a repository that declares nothing, a file that posts and was moved is one that changed only
 where git already sees the move (`git mv`, or both halves staged). One moved without git and not
 staged yet, like any untracked file that posts, is recorded as `sender-added-no-declaration`.

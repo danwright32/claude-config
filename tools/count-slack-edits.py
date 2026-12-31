@@ -17,6 +17,8 @@ EDITS_JUDGED = ("skill-loaded", "skill-not-loaded")
 COMMITS_JUDGED = ("judged", "no-message-changed", "sender-changed-no-declaration")
 NOT_RUN = "checker-not-run"
 NOTHING_TO_JUDGE = ("nothing-to-check", "no-listed-file-changed")
+COMPARED_WITH_NOTHING = ("not-a-repository", "folder-untold", "changes-unread")
+UNTOLD = "Commits recorded with no word on whether they ended a merge"
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 DESCRIPTION = ("Counts what the Slack message guard recorded (claude-config#5091): the edits and commits it would "
                "have held, by reason, of the edits and commits it saw. It reads the log and changes nothing.")
@@ -65,6 +67,12 @@ class Counts:
         self.marks = 0
         self.stale = 0
         self.stale_held = 0
+        self.merges = 0
+        self.merges_held = 0
+        self.during = collections.Counter()
+        self.during_held = 0
+        self.untold = 0
+        self.untold_held = 0
 
     def read(self, folder):
         self.logs += 1
@@ -106,6 +114,8 @@ class Counts:
         self.refusing += 1 if row.get("refuses") else 0
         self.refused += 1 if row.get("refuses") and held else 0
         self.short += 1 if event == "commit" and row.get("unread") else 0
+        if event == "commit":
+            self.told_apart(row, outcome, held)
         if event == "edit":
             judged = outcome in EDITS_JUDGED and row.get("why") in ("listed", "sender")
         else:
@@ -144,15 +154,30 @@ class Counts:
             if event == "edit" and outcome == "skill-loaded":
                 self.ways[str(row.get("skill"))] += 1
 
+    def told_apart(self, row, outcome, held):
+        parents, during = row.get("parents"), row.get("during")
+        if "parents" not in row:
+            if outcome not in COMPARED_WITH_NOTHING:
+                self.untold += 1
+                self.untold_held += 1 if held else 0
+            return
+        if isinstance(parents, int) and not isinstance(parents, bool) and parents > 1:
+            self.merges += 1
+            self.merges_held += 1 if held else 0
+        if isinstance(during, str) and during:
+            self.during[during] += 1
+            self.during_held += 1 if held else 0
+
     def add(self, other):
         self.logs += other.logs
         self.uncounted += other.uncounted
         self.seen += other.seen
-        for name in ("unread", "refusing", "refused", "torn", "short", "marks", "stale", "stale_held"):
+        for name in ("unread", "refusing", "refused", "torn", "short", "marks", "stale", "stale_held", "merges", "merges_held",
+                     "during_held", "untold", "untold_held"):
             setattr(self, name, getattr(self, name) + getattr(other, name))
         self.macs |= other.macs
         self.stamps += other.stamps
-        for name in ("why", "held_calls", "ways", "messages", "rules", "repos", "repo_holds", "failures", "nothing"):
+        for name in ("why", "held_calls", "ways", "messages", "rules", "repos", "repo_holds", "failures", "nothing", "during"):
             getattr(self, name).update(getattr(other, name))
         for event in self.held:
             self.held[event].update(other.held[event])
@@ -201,6 +226,11 @@ class Counts:
         out.append("  Commits with changed files left unread: %d" % self.short)
         out.append("  Commits judged with the printed file out of date: %d (%d would have been held)"
                    % (self.stale, self.stale_held))
+        out.append("  Commits that ended a merge: %d (%d would have been held)" % (self.merges, self.merges_held))
+        out.append("  Commits made during a rebase, cherry pick, revert, patch or squash: %d (%d would have been held)"
+                   % (sum(self.during.values()), self.during_held))
+        out += listed(self.during)
+        out.append("  %s: %d (%d would have been held)" % (UNTOLD, self.untold, self.untold_held))
         out.append("  Messages whose words changed: %d" % sum(self.messages.values()))
         out += listed(self.messages)
         out.append("  Waiting marks added with the words unchanged: %d" % self.marks)
@@ -217,6 +247,18 @@ class Counts:
             out.append("  Guard failures of another kind: %s" % ", ".join("%s %d" % (name, self.failures[name]) for name in other))
         out.append("  Lines not read: %d" % self.unread)
         return out
+
+
+def untold_note(count, held):
+    if count == 1:
+        return ("The 1 commit recorded with no word on whether it ended a merge was compared with its first parent only "
+                "(claude-config#6079). %s" % ("It would have been held, and may be held only for what another branch brought in."
+                                             if held else "It would not have been held."))
+    which = "Any of the %d" % held if held > 1 else "The 1"
+    return ("The %d %s were compared with their first parent only (claude-config#6079). %s"
+            % (count, UNTOLD[0].lower() + UNTOLD[1:],
+               "%s that would have been held may be held only for what another branch brought in." % which
+               if held else "None of them would have been held."))
 
 
 def main(argv):
@@ -239,6 +281,8 @@ def main(argv):
         print("\n".join(total.lines()))
     if total.logs:
         print("A call that would have been held for two reasons is counted under each.")
+        if total.untold:
+            print(untold_note(total.untold, total.untold_held))
         print("Refusing was on for %d of these records, and the guard held %d of those calls." % (total.refusing, total.refused)
               if total.refusing
               else "Refusing was off for every one of these records, so the guard held none of these calls (claude-config#5091).")
