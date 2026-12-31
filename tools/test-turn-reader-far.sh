@@ -231,6 +231,105 @@ has "and pinned a step" "$out" "pinned=true"
 { prompt p1; refused p1 automode-blocked; called "$STEPS" s1; result p1 s1 6; called Bash c2; failed p1 c2; said p1 'x'; } > "$W/other.jsonl"
 has "another call's failure is not the steps tool call's" "$(read_turn "$W/other.jsonl")" "refused=0"
 
+cat > "$W/asking.ts" <<EOF
+import { spawnSync } from 'node:child_process'
+import { askingIn, questionAtStop } from '$DIR/../payload/mods/manual-steps/hooks/question.ts'
+import { turnReadArgv } from '$DIR/../payload/mods/manual-steps/hooks/turn.ts'
+const [path, ...limits] = process.argv.slice(2)
+const [cmd, ...argv] = turnReadArgv(path as string, ...limits.map(Number))
+const r = spawnSync(cmd as string, argv, { encoding: 'utf8', maxBuffer: 2 ** 31 - 1 })
+const a = askingIn(r.stdout) as unknown as { isAsked: boolean; shown: number; unanswered: number; answeredAfterAsk?: string[] }
+const kept = process.env.KEPT_QUESTION
+const end = questionAtStop(r.stdout, null, () => (kept ? { question: kept } : null)) as unknown as { does: string; letGo?: { by?: string } }
+const words = (a.answeredAfterAsk ?? []).join(' ').split(/\\s+/).filter(Boolean).length
+console.log(\`status=\${r.status} held=\${a.isAsked} shown=\${a.shown} unanswered=\${a.unanswered} words=\${words} does=\${end.does} by=\${end.letGo?.by ?? 'none'}\`)
+EOF
+asking(){ node "$W/asking.ts" "$@" 2>/dev/null; }
+ASKS='Nothing is saved yet.\n\nShall I save the three rules now?'
+ASKED='Shall I save the three rules now?'
+held(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":"Stop hook feedback:\\nYour reply ends on a question to Dan in plain text (\\"Shall I save the three rules now?\\"), where he can miss it."}}\n' "$1"; }
+picker(){ printf '{"parentUuid":"u","isSidechain":false,"type":"assistant","message":{"model":"m","id":"msg_%s","type":"message","role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{"questions":[{"question":"%s","header":"Rules","options":[{"label":"%s","description":"%s"},{"label":"Leave it"}],"multiSelect":%s}],"metadata":{"note":"%s"}},"caller":{"type":"direct"}}]}}\n' "$1" "$1" "$2" "$3" "${5:-It goes live}" "${4:-false}" "${6:-none}"; }
+picked(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"tool_use_id":"%s","type":"tool_result","content":"The picker came back."}]},"toolUseResult":{"questions":[{"question":"Asked","multiSelect":%s}],"answers":%s}}\n' "$1" "$2" "$3" "$4"; }
+closed(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"The user closed the picker.","is_error":true,"tool_use_id":"%s"}]},"toolUseResult":"Error: closed","toolDenialKind":"user-rejected"}\n' "$1" "$2"; }
+
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them'; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-same.jsonl"
+out="$(asking "$W/q-same.jsonl")"
+has "the hold given for a question is read by the real reader" "$out" "held=true"
+has "a picker call inside the window is printed whole, and its question, its header and the labels of its options are read, not what an option is described as" "$out" "words=10"
+has "and a picker about the held question that Dan answered after the hold lets the question go" "$out" "does=nothing"
+has "and it is said that a picker let it go" "$out" "by=picker"
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Go ahead?' 'Save the three rules'; closed p1 a1; said p1 'That is settled.'; } > "$W/q-closed.jsonl"
+out="$(asking "$W/q-closed.jsonl")"
+has "a picker about the held question that Dan closed himself lets it go too, read from its options" "$out" "by=picker"
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Which issue next?' 'Issue 12' false 'Save the three rules now'; picked p1 a1 false '{"Asked":"Issue 12"}'; said p1 'Taken.'; } > "$W/q-described.jsonl"
+has "what an option of a picker is described as lets no question go" "$(asking "$W/q-described.jsonl")" "does=pin"
+SHORT='The branch is green.\n\nShould I merge it?'
+{ prompt p1; said p1 "$SHORT"; held p1; picker a1 'Should I merge it?' 'Merge'; picked p1 a1 false '{"Asked":"Merge"}'; said p1 'Merged.'; } > "$W/q-quoted.jsonl"
+has "a question too short to be told by its words is let go by a picker that quotes it word for word" "$(asking "$W/q-quoted.jsonl")" "by=picker"
+{ prompt p1; said p1 "$SHORT"; held p1; picker a1 'Which branch should I merge?' 'Merge'; picked p1 a1 false '{"Asked":"Merge"}'; said p1 'Merged.'; } > "$W/q-unquoted.jsonl"
+has "and stays pinned after a picker that does not" "$(asking "$W/q-unquoted.jsonl")" "does=pin"
+{ prompt p1; said p1 'The plan is written.\n\nProceed?'; held p1; picker a1 'Which issue should we proceed with next?' 'Issue 12'; picked p1 a1 false '{"Asked":"Issue 12"}'; said p1 'Taken.'; } > "$W/q-used.jsonl"
+has "a one word question stays pinned after a picker that only uses its word" "$(asking "$W/q-used.jsonl")" "does=pin"
+{ prompt p1; said p1 'The plan is written.\n\nProceed?'; held p1; picker a1 'Which issue next?' 'Proceed?'; picked p1 a1 false '{"Asked":"Proceed?"}'; said p1 'Taken.'; } > "$W/q-label.jsonl"
+has "and is let go by a picker whose option is the question itself" "$(asking "$W/q-label.jsonl")" "by=picker"
+{ prompt p1; said p1 'The branch is green.\n\nShould I merge the pull request now?'; held p1; picker a1 'Which pull request should be reviewed first?' 'The reader fix'; picked p1 a1 false '{"Asked":"The reader fix"}'; said p1 'Reviewed.'; } > "$W/q-shared.jsonl"
+has "a short question stays pinned after a picker about the same work that shares two of its three telling words" "$(asking "$W/q-shared.jsonl")" "does=pin"
+
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them' false 'It goes live' "$(perl -e 'print "z" x 64000')"; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-under.jsonl"
+out="$(asking "$W/q-under.jsonl")"
+has "a picker call a little under 65,536 bytes is printed whole" "$out" "words=10"
+has "and lets the question it asks go" "$out" "by=picker"
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them' false "$(perl -e 'print "z" x 64000')"; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-unread.jsonl"
+out="$(asking "$W/q-unread.jsonl")"
+has "a picker of the same size whose text Dan could not read whole is found, and none of its words are read (#6073)" "$out" "shown=1 unanswered=0 words=0"
+has "so it lets no held question go" "$out" "does=pin by=none"
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them' false 'It goes live' "$(perl -e 'print "z" x 66000')"; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-over.jsonl"
+out="$(asking "$W/q-over.jsonl")"
+has "a picker call of over 65,536 bytes is printed cut down, with none of its words" "$out" "words=0"
+has "and still counts as one shown to him" "$out" "shown=1"
+has "so the held question stays pinned" "$out" "does=pin"
+PAD="$(perl -e 'print "z" x 60000')"
+{ prompt p1; said p1 "$ASKS"; held p1; for n in $(seq 1 72); do picker "f$n" 'Save the three rules now?' 'Save them' false "$PAD"; picked p1 "f$n" false '{"Asked":"Save them"}'; done; said p1 'That is settled.'; } > "$W/q-full.jsonl"
+out="$(read_turn "$W/q-full.jsonl")"
+kb="${out##*outkb=}"; kb="${kb%% *}"
+check "a window full of picker calls printed whole stays under the 4,194,304 bytes the engine keeps" "$([ "${kb:-0}" -gt 3072 ] && [ "${kb:-99999}" -le 4096 ] && echo ok || echo "over 3,072 KB and at most 4,096 KB wanted, got: $out")"
+has "so the turn end reads it, and knows the turn's first record was not reached" "$(turn_at "$W/q-full.jsonl")" "state=read cut=true"
+out="$(KEPT_QUESTION="$ASKED" asking "$W/q-full.jsonl")"
+has "the hold is then further back than the reader goes" "$out" "held=false"
+has "so the question the session kept stays pinned, whatever the pickers in the window asked" "$out" "does=pin"
+
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Which issue should be worked next?' 'Issue 12'; picked p1 a1 false '{"Asked":"Issue 12"}'; said p1 'The branch is rebased.'; } > "$W/q-other.jsonl"
+out="$(asking "$W/q-other.jsonl")"
+has "a picker about something else that Dan answered after the hold was shown to him" "$out" "shown=1"
+has "and leaves the held question pinned" "$out" "does=pin"
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Which issue should be worked next?' 'Issue 12'; closed p1 a1; said p1 'The branch is rebased.'; } > "$W/q-other-closed.jsonl"
+has "and so does one about something else that he closed" "$(asking "$W/q-other-closed.jsonl")" "does=pin"
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them'; picked p1 a1 false '{"Asked":"Save them"}'; called Bash c9; result p1 c9 6000; said p1 'That is settled.'; } > "$W/q-far.jsonl"
+out="$(KEPT_QUESTION="$ASKED" asking "$W/q-far.jsonl" 3000 1000000 5000)"
+has "a hold further back than the window is still read" "$out" "held=true"
+has "a picker call further back than the window is not printed whole, so what it asked is not known" "$out" "words=0"
+has "and the question the session kept is pinned, though the reply before the hold was not read" "$out" "does=pin"
+has "with no question kept and the reply before the hold not read, nothing can be pinned" "$(asking "$W/q-far.jsonl" 3000 1000000 5000)" "does=nothing"
+
+{ prompt p1; said p1 "$ASKS"; picker a1 'Which rules to drop?' 'The first' true; picked p1 a1 true '{}'; } > "$W/q-tick.jsonl"
+out="$(asking "$W/q-tick.jsonl")"
+has "a tick box picker Dan sent with nothing ticked is one he saw" "$out" "shown=1"
+has "so the question before it is not held" "$out" "does=nothing"
+{ prompt p1; said p1 "$ASKS"; picker a1 'Save the three rules now?' 'Save them'; picked p1 a1 false '{}'; } > "$W/q-empty.jsonl"
+out="$(asking "$W/q-empty.jsonl")"
+has "a picker that is no tick box one and came back empty is no answer" "$out" "unanswered=1"
+has "so the question before it is held" "$out" "does=hold"
+{ prompt p1; said p1 "$ASKS"; picker a1 'Save the three rules now?' 'Save them'; picked p1 a1 false '{},"response":"  "'; } > "$W/q-blank.jsonl"
+has "an answer in his own words that is only spaces is no answer" "$(asking "$W/q-blank.jsonl")" "unanswered=1"
+{ prompt p1; said p1 "$ASKS"; picker a1 'Save the three rules now?' 'Save them'; picked p1 a1 false '{},"response":"\n "'; } > "$W/q-newline.jsonl"
+has "nor is one that is only a new line and a space" "$(asking "$W/q-newline.jsonl")" "unanswered=1"
+{ prompt p1; said p1 "$ASKS"; picker a1 'Save the three rules now?' 'Save them'; picked p1 a1 false '{},"response":["save two"]'; } > "$W/q-list.jsonl"
+has "nor is one that is a list" "$(asking "$W/q-list.jsonl")" "unanswered=1"
+{ prompt p1; said p1 "$ASKS"; picker a1 'Save the three rules now?' 'Save them'; picked p1 a1 false '{},"response":" save two of them"'; } > "$W/q-words.jsonl"
+has "an answer in his own words that holds words is an answer" "$(asking "$W/q-words.jsonl")" "shown=1"
+{ prompt p1; said p1 "$ASKS"; picker a1 'Save the three rules now?' 'Save them'; picked p1 a1 false '{"Asked":"Save them"},"afkTimeoutMs":60000'; } > "$W/q-away.jsonl"
+has "a picker that closed by itself while he was away is no answer" "$(asking "$W/q-away.jsonl")" "unanswered=1"
+
 # ---- A transcript that is not there ----
 # Said with the bare path first, which is how the mod tells it from a read that failed part way.
 has "a transcript that is not there is named by its bare path" "$(read_turn "$W/none.jsonl")" "outkb=0 $W/none.jsonl: No such file or directory"

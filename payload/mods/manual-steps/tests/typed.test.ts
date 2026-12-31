@@ -779,5 +779,6 @@ describe('onCard', () => {
     expect(onCard(card([{ title: 'Start', location: 'x', value: '/plan-council', finished: 'checked' }]), '/plan-council')).toBe(false)
     expect(onCard(card([{ title: 'Start', location: 'x', value: '/plan-council-x' }]), '/plan-council')).toBe(false)
     expect(onCard(null, '/plan-council')).toBe(false)
+    expect(onCard(card([{ title: 'Shall I start /plan-council for you?', location: 'x', isQuestion: true }]), '/plan-council')).toBe(false)
   })
 })
