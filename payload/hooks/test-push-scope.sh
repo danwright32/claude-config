@@ -1284,6 +1284,30 @@ want_scope "git add --verbose && git commit -qm x && git push" "UNKNOWN" \
   "#442 an add that names nothing is UNKNOWN"
 want_scope "rtk git -C /tmp/x add app/copy.ts && git commit -qm x && git push" "PATHS|app/copy.ts" \
   "#442 an rtk rewritten add with -C is still read"
+want_scope "git add a.py > add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 control: the file an add's output goes to is no path it stages"
+want_scope "git add a.py &> add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 nor is the file both of its outputs go to, or the operator before it"
+want_scope "git add a.py &>> add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 the same where both outputs are appended"
+want_scope "git add a.py &>add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 the same with the file glued to the operator"
+want_scope "git add a.py >| add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 a forced overwrite is a redirection, and its file is no path"
+want_scope "git add a.py >|add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 the same with the file glued to the operator"
+want_scope "git add a.py 2>| add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 the same for a numbered output"
+want_scope "git add a.py >>| add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 the same for a forced append"
+want_scope "git add a.py >&| add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 the same for both outputs, the mark after the operator"
+want_scope "git add a.py &>| add.log && git commit -qm x && git push" "PATHS|a.py" \
+  "#5460 the same for both outputs, the mark before the operator"
+want_scope "git add a.py >! add.log && git commit -qm x && git push" "PATHS|a.py|add.log" \
+  "#5460 control: bash writes to a file named ! there and stages the next word, so it stays a path"
+want_scope "git add a.py &>! add.log && git commit -qm x && git push" "PATHS|a.py|add.log" \
+  "#5460 control: the same for both outputs, where the operator is no path either"
 # An add naming paths AND a commit that stages for itself with -a (claude-config#457 item 4). The
 # commit takes every tracked change as well as the named paths, and reporting only the paths left
 # a tracked edit nobody named unread by every gate. TRACKED, with the named paths after it, because

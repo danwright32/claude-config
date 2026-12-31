@@ -191,6 +191,21 @@ refused for a suite the floor does not name: a push reads the checkout, drafts n
 among them, while the floor is a fact about the commit, which is what the opening check and CI
 read.
 
+`hooks/test-inline-program-size.sh` is one of the scanners a push runs (#5221). It measures the
+programs a shell script or a workflow file hands another process as one argument (`python3 -c`,
+`perl -e`, `node -e`, `bash -c`, `osascript -e`, an awk, jq or sed program, each `-e` of a call),
+and those a Python, JavaScript or TypeScript source hands over in a list of words, following a
+variable to its value, and fails naming the file, the line and the size when one is over 96 KiB.
+Linux refuses to start a program given an argument of 131,072 bytes or more and macOS does not, so
+such a program fails only in CI. One whose size the text does not tell, such as `bash -c "$1"`, is
+counted in the suite's output with the reason: 935 of 11,589 on 2026-12-30, when the largest
+measured was 30,934 bytes. It neither measures nor counts an awk, jq, sed or `deno eval` program
+handed over from a Python, JavaScript or TypeScript source, nor anything in a Markdown, JSON or
+Swift file. After a program a variable names it reads `-e`, `-c` and a run of option letters that
+ends in c (`"$SH" -euc`), and no run that ends in e (`"$PERL" -ne '...'`), which reads the same as
+the `-ne` of a test. The remedy is to hand the program over in a file, on standard input or on a
+descriptor. There is no list of files let off.
+
 A suite runs at the opening check only when a line of it begins with `OPENING_CHECK_ONLY=` and
 its reason. The gate finds that line in every suite's whole text (it cannot be a comment, and a
 line of a heredoc counts like any other), never runs such a suite before a push, and lists it as
@@ -5386,7 +5401,7 @@ to run: a word behind it that is no option (its script file, the text of `-c`), 
 written on the command. The same holds for the string `su -c` runs, for `run merge`
 behind a package runner's own options, and for the word push handed to a
 function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
-short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
+short list is kept, of programs known to run none of their words (`PS_RUNS_NO_WORD`: `echo`,
 `printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
 words are no command: `echo gh pr merge 7` is no merge, and neither is `/bin/echo gh pr merge 7`,
 the same program by its path in a folder the system or Homebrew installs programs in. It is a
@@ -5416,6 +5431,26 @@ same command for a push, its sentence is the one said (the folder a push cannot 
 what a suite's file lacks for its pass), and the handed push is the reason only where nothing
 else refuses.
 `test-merge-handed.sh` holds the cases and a row for every merge gate.
+The reading of handed words lives in `lib/push-scope.sh`, the reader every gate shares, and no
+longer in the merge library (the second of the four phases, claude-config#5764): what a program
+is handed (`ps__handed_at`), which functions run their words (`ps__fn_scan`), the list of words
+that run nothing, and the question of a handed push (`ps_handed_push`), which takes the
+predicate that says whether a suite keeps its pass. The merge gates ask it and refuse in its
+words. The merge library asks for `ps_handed_push` on the line that loads the shared reader, so
+a copy of that file cut above the handed reading stops the merge library loading and every
+merge gate refuses, where it would otherwise ask a question that is not there and refuse no
+handed push. The handed reading sits above `ps_base_ref`, which stays the last function the
+shared reader defines. `ps_is_git_push`, which the push hooks ask, answers as it did until the third
+phase (claude-config#5765). For this phase the reading as it stood in the merge library is kept in
+`merge-handed-fixtures/reading-before.sh`, which no hook loads, and
+`test-merge-handed-beside.sh` asks both side by side over every case of
+`merge-handed-fixtures/cases.txt` (597 commands, each asked in a script file and the 519 that
+can be typed asked typed as well), failing on any answer that differs. The cases are the
+commands the first phase was measured on, and 13 suite files in a checkout that carries the
+runner are asked the same way, for the pass a suite keeps. The two cost rows of
+`test-merge-handed.sh` that handed its own function the bare words `gh` and `git` as labels are
+labeled `view` and `log`, since the merge gates read a plain run of the suite as a merge handed
+to that function and refused it.
 A git command whose subcommand the reader cannot place is refused by name (claude-config#5456).
 Every reading of a push asks whether a git command's subcommand is the word push, and one review
 after another found a push to the default branch whose subcommand is none the reader can ask
