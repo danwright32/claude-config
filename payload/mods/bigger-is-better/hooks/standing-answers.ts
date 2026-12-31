@@ -64,85 +64,209 @@ export const COST_KIND = 'recurringCostKind'
 
 const COST_KIND_SAID = `what kind of cost that is, one of: ${COST_KINDS.join('; ')}`
 
-const END = "(?![\\w'-])"
-const UNIT = `(?:ms|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|s|h)${END}`
-const DIGITS = '\\d[\\d,.]*(?:\\s+(?:to|or)\\s+\\d[\\d,.]*)?'
-const COUNT_WORD = `(?:a few|a couple of|a little|half an?|a second|a third|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|few|several|some)${END}`
-const ABOUT = '(?:(?:about|roughly|around|up to|at most|at least|well under|just under|under|over|less than|nearly|only|usually)\\s+)?'
-const MORE = '(?:(?:more|extra|additional|another)\\s+)?'
-const TIME = `${ABOUT}(?:${DIGITS}\\s*|${COUNT_WORD}\\s+)?${MORE}${UNIT}(?:\\s+or two${END})?(?:\\s+(?:more|extra|longer|added)${END})?`
-const PERIOD = `(?:day|night|hour|minute|week|weekday|morning|evening|month|release)${END}`
+export type Form =
+  | { one: readonly string[]; startingWith: ReadonlyMap<string, readonly (readonly string[])[]> }
+  | { number: true }
+  | { inOrder: readonly Form[] }
+  | { either: readonly Form[] }
+  | { repeat: Form; least: number; most: number }
 
-const WORK = `(?:test files?|test cases?|runs?|checks?|readings?|reads?|jobs?|tests?|suites?|hooks?|scans?|sweeps?|crons?|quer(?:y|ies)|builds?|gates?|ci)${END}`
-const OCCASION = `(?:pull requests?|tool calls?|hand backs?|session starts?|deploys?|push(?:es)?|merges?|commits?|prs?|prompts?|offers?|sessions?|turns?)${END}`
+type Opens = { words: readonly string[]; number: boolean; orNothing: boolean }
 
-const JOINS_WORDS =
-  'a|an|the|this|that|these|those|it|its|their|each|every|per|for|to|of|on|in|at|by|as|with|from|into|onto|over|under|past|beyond|against|through|via|about|and|or|plus|but|not|no|is|are|was|be|who|whoever|whose|which|when|whenever|where|while|until|once|if|then|than|after|before|since|because|so'
-const MONEY_WORDS = 'free|paid|unpaid|prepaid|billed|billable|metered|priced|purchased|bought|rented|leased|licensed|charged|chargeable|costly|expensive|premium|usage'
-const PLAN_WORDS = 'plans?|tiers?|pro|enterprise|business|scale|upgraded|dedicated|private|hosted|managed|cloud|larger|bigger|faster|higher|gpu|spot|reserved|on-demand'
-const PERSON_WORDS =
-  'manual|manually|human|persons?|people|staff|team|qa|support|someone|somebody|anyone|dan|engineers?|operators?|managers?|teammates?|reviewers?|developers?|designers?|analysts?|clients?|customers?|owners?|admins?|authors?|maintainers?|interns?|contractors?|vendors?|on-call|oncall|your|our|my|his|her'
+export type Shape = { form: Form; namesMachineWork: boolean; opens: Opens }
 
-const NAME_WORD = `(?!(?:${JOINS_WORDS}|${MONEY_WORDS}|${PLAN_WORDS}|${PERSON_WORDS})${END})(?![\\w./-]*'s${END})[a-z][\\w./-]*${END}`
-const NAMED = `(?:${NAME_WORD}\\s+){0,2}${WORK}`
-const ON_AN_OCCASION = `(?:${NAME_WORD}\\s+){0,2}${OCCASION}`
-const OF_A_MACHINE = '(?:check|ci|test|build|push|machine|processor|cpu|run|suite|job|browser|database)'
-const MACHINE_TIME = `(?:${NAME_WORD}\\s+){0,2}${OF_A_MACHINE}\\s+time${END}`
-
-const PLAN_KEPT = `(?:on|within|inside|under)\\s+(?:the|an?|our|this|that)\\s+(?:(?:same|existing|current)\\s+)?plan\\s+(?:(?:that|which)\\s+)?(?:(?:we|it|they|(?:these|the|those|this)\\s+(?:checks|sessions|runs|jobs|tests|readings|reviews|suites|work))\\s+)?(?:(?:is|are)\\s+)?already\\s+(?:paid for|pay for|pays for|uses?|used|in use)${END}`
-
-type Piece = { reads: RegExp; namesMachineWork: boolean }
-
-const piece = (source: string, namesMachineWork: boolean): Piece => ({ reads: new RegExp(`\\s*(?:${source})`, 'iy'), namesMachineWork })
-
-const STARTS_A_PART: readonly Piece[] = [
-  piece(`${TIME}(?:\\s+of\\s+(?:${MACHINE_TIME}|${NAMED}|cpu${END}|processor${END})|\\s+${MACHINE_TIME}|\\s+ci${END})`, true),
-  piece(`${ABOUT}(?:${DIGITS}|${COUNT_WORD})\\s+${MORE}${OF_A_MACHINE}\\s+${UNIT}`, true),
-  piece(TIME, false),
-  piece(`${ABOUT}(?:${DIGITS}|${COUNT_WORD})\\s+${MORE}${NAMED}`, true),
-  piece(`(?:a little|some)\\s+${MORE}${MACHINE_TIME}`, true),
-  piece(`(?:slightly|a little|somewhat)\\s+(?:longer|slower)\\s+${NAMED}`, true),
-  piece(`(?:the|that|this)\\s+${NAMED}\\s+takes\\s+${TIME}`, true),
-  piece(`(?:at\\s+)?no\\s+(?:(?:new|extra|added|more)\\s+)?(?:costs?|charges?|bills?|money|fees?|spending|paid service)${END}(?:\\s+by use${END})?|free of charge${END}|nothing\\s+(?:is\\s+)?billed${END}|none${END}`, false),
-  piece(PLAN_KEPT, false),
-  piece(`estimated${END}|measured${END}`, false),
-]
-
-const QUALIFIES_A_PART: readonly Piece[] = [
-  piece(`(?:per|each|every|(?:on|for|in|at)\\s+(?:each|every))\\s+(?:${NAMED}|${ON_AN_OCCASION})|an?\\s+(?:${WORK}|${OCCASION})`, true),
-  piece(`on\\s+(?:the|this|a)\\s+public\\s+repo(?:sitory)?${END}`, false),
-  piece(`(?:per|each|every|an?)\\s+${PERIOD}|every\\s+\\d+\\s+(?:seconds|minutes|hours)${END}`, false),
-  piece(`(?:each|every)\\s+time\\s+(?:it\\s+runs${END}|(?:the|that|this|an?)\\s+(?:${NAME_WORD}\\s+){1,3}(?:runs|is run|is rebuilt)${END})`, true),
-  piece(`(?:added\\s+)?(?:to|in|inside|within|of|during)\\s+(?:the|an?|each|every|this|that)\\s+(?:(?:existing|same)\\s+)?${NAMED}|of\\s+(?:this|the)\\s+mac${END}`, true),
-  piece(`(?:on|for)\\s+(?:the|an?|this|that)\\s+(?:(?:existing|same)\\s+)?${NAMED}|on\\s+(?:this|the)\\s+mac${END}`, false),
-  piece(`of\\s+${TIME}`, false),
-  piece(`(?:until|while)\\s+(?:it|this|that)\\s+(?:is|stays)\\s+(?:switched\\s+)?(?:on|off|live|enabled)${END}`, false),
-  piece(`(?:over|under|above)\\s+\\d[\\d,.]*\\s*(?:kb|mb|gb|lines|files|bytes)${END}`, false),
-  piece(PLAN_KEPT, false),
-  piece(`(?:each|together|in all)${END}`, false),
-]
-
-const longest = (pieces: readonly Piece[], part: string, from: number): { to: number; namesMachineWork: boolean } | undefined => {
-  let best: { to: number; namesMachineWork: boolean } | undefined
-  for (const { reads, namesMachineWork } of pieces) {
-    reads.lastIndex = from
-    if (reads.exec(part) === null) continue
-    const to = reads.lastIndex
-    if (to > from && (best === undefined || to > best.to || (to === best.to && namesMachineWork))) best = { to, namesMachineWork }
+const one = (...words: string[]): Form => {
+  const startingWith = new Map<string, string[][]>()
+  for (const said of words.map(word => word.split(' '))) {
+    const first = said[0] ?? ''
+    startingWith.set(first, [...(startingWith.get(first) ?? []), said])
   }
-  return best
+  return { one: words, startingWith }
+}
+const inOrder = (...forms: Form[]): Form => ({ inOrder: forms })
+const either = (...forms: Form[]): Form => ({ either: forms })
+const upTo = (most: number, form: Form, least = 0): Form => ({ repeat: form, least, most })
+const maybe = (form: Form): Form => upTo(1, form)
+const NUMBER: Form = { number: true }
+
+const ABOUT = one('about', 'roughly', 'around', 'up to', 'at most', 'at least', 'well under', 'just under', 'under', 'over', 'less than', 'nearly', 'only', 'usually')
+const COUNT = either(
+  inOrder(NUMBER, maybe(inOrder(one('to', 'or'), NUMBER))),
+  one('a', 'an', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'a few', 'a couple of', 'half a', 'half an', 'a second', 'a third', 'few', 'several', 'some'),
+)
+const MORE = one('more', 'extra', 'additional', 'another')
+const UNIT = one('ms', 'millisecond', 'milliseconds', 'sec', 'secs', 'second', 'seconds', 'min', 'mins', 'minute', 'minutes', 'hr', 'hrs', 'hour', 'hours', 's', 'h')
+const TIME = inOrder(maybe(ABOUT), maybe(COUNT), maybe(MORE), UNIT, maybe(one('or two')), maybe(one('more', 'extra', 'longer', 'added')))
+const PERIOD = one('day', 'night', 'hour', 'minute', 'week', 'weekday', 'morning', 'evening', 'month', 'release')
+
+const WHEN_IT_RUNS = ['nightly', 'daily', 'hourly', 'weekly', 'scheduled']
+const WHAT_IT_DOES = ['read only', 'lint', 'type', 'unit', 'browser', 'build', 'deploy', 'push', 'merge', 'database', 'github', 'ci', 'load']
+const ITS_SIZE = ['short', 'small', 'quick', 'whole', 'full', 'single']
+const DESCRIBES = one(...WHEN_IT_RUNS, ...WHAT_IT_DOES, ...ITS_SIZE)
+const TESTS_AND_RUNS = ['test file', 'test files', 'test case', 'test cases', 'test', 'tests', 'suite', 'suites', 'run', 'runs', 'check', 'checks', 'gate', 'gates', 'build', 'builds', 'ci']
+const JOBS_AND_READS = ['job', 'jobs', 'cron', 'crons', 'hook', 'hooks', 'scan', 'scans', 'sweep', 'sweeps', 'reading', 'readings', 'read', 'reads', 'query', 'queries']
+const WORK = one(...TESTS_AND_RUNS, ...JOBS_AND_READS)
+const MACHINE_EVENT = one('tool call', 'tool calls', 'hand back', 'hand backs', 'session start', 'session starts', 'push', 'pushes', 'commit', 'commits')
+const OCCASION = one('pull request', 'pull requests', 'pr', 'prs', 'deploy', 'deploys', 'merge', 'merges', 'prompt', 'prompts', 'offer', 'offers', 'session', 'sessions', 'turn', 'turns')
+const NAMED = inOrder(upTo(2, DESCRIBES), upTo(2, WORK), WORK)
+const WHOSE_TIME = one('check', 'ci', 'test', 'build', 'push', 'machine', 'processor', 'cpu', 'run', 'suite', 'job', 'browser', 'database', 'hook')
+const MACHINE_TIME = inOrder(maybe(DESCRIBES), upTo(2, WHOSE_TIME, 1), one('time'))
+
+const HOW_OFTEN = either(one('per', 'each', 'every'), inOrder(one('on', 'for', 'in', 'at'), one('each', 'every')))
+const WHENEVER = either(inOrder(one('each', 'every'), one('time')), one('when'))
+const WHICH = one('the', 'a', 'an', 'each', 'every', 'this', 'that')
+const KEPT = maybe(one('existing', 'same'))
+
+const PLAN_KEPT = inOrder(
+  one('on', 'within', 'inside', 'under'),
+  one('the', 'a', 'an', 'our', 'this', 'that'),
+  maybe(one('same', 'existing', 'current')),
+  one('plan'),
+  maybe(one('that', 'which')),
+  maybe(either(one('we', 'it', 'they'), inOrder(one('these', 'the', 'those', 'this'), one('checks', 'sessions', 'runs', 'jobs', 'tests', 'readings', 'reviews', 'suites', 'work')))),
+  maybe(one('is', 'are')),
+  one('already'),
+  one('paid for', 'pay for', 'pays for', 'use', 'uses', 'used', 'in use'),
+)
+const NO_CHARGE = either(
+  inOrder(
+    maybe(one('at')),
+    one('no'),
+    maybe(one('new', 'extra', 'added', 'more')),
+    one('cost', 'costs', 'charge', 'charges', 'bill', 'bills', 'money', 'fee', 'fees', 'spending', 'paid service'),
+    maybe(one('by use')),
+  ),
+  one('free of charge', 'none'),
+  inOrder(one('nothing'), maybe(one('is')), one('billed')),
+)
+
+const opensOf = (form: Form): Opens => {
+  if ('one' in form) return { words: [...form.startingWith.keys()], number: false, orNothing: false }
+  if ('number' in form) return { words: [], number: true, orNothing: false }
+  if ('repeat' in form) return { ...opensOf(form.repeat), orNothing: form.least === 0 || opensOf(form.repeat).orNothing }
+  const all = 'either' in form ? form.either.map(opensOf) : form.inOrder.map(opensOf)
+  const first = 'either' in form ? all : all.slice(0, all.findIndex(each => !each.orNothing) + 1 || all.length)
+  return { words: first.flatMap(each => each.words), number: first.some(each => each.number), orNothing: 'either' in form ? all.some(each => each.orNothing) : all.every(each => each.orNothing) }
 }
 
-const readPart = (part: string): { unread: string; namesMachineWork: boolean } => {
-  let at = 0
-  let namesMachineWork = false
-  for (let pieces = STARTS_A_PART; ; pieces = QUALIFIES_A_PART) {
-    const read = longest(pieces, part, at)
-    if (read === undefined) break
-    at = read.to
-    namesMachineWork ||= read.namesMachineWork
+const shape = (namesMachineWork: boolean, ...forms: Form[]): Shape => ({ form: inOrder(...forms), namesMachineWork, opens: opensOf(inOrder(...forms)) })
+
+const STARTS_A_PART: readonly Shape[] = [
+  shape(true, TIME, either(inOrder(one('of'), maybe(MORE), either(MACHINE_TIME, NAMED, one('cpu', 'processor'))), MACHINE_TIME, one('ci'))),
+  shape(true, maybe(ABOUT), COUNT, maybe(MORE), WHOSE_TIME, UNIT),
+  shape(false, TIME),
+  shape(true, maybe(ABOUT), COUNT, maybe(MORE), NAMED),
+  shape(true, one('a little', 'some'), maybe(MORE), MACHINE_TIME),
+  shape(true, one('slightly', 'a little', 'somewhat'), one('longer', 'slower'), NAMED),
+  shape(true, one('the', 'that', 'this'), NAMED, one('takes'), TIME),
+]
+
+const QUALIFIES_A_PART: readonly Shape[] = [
+  shape(true, HOW_OFTEN, either(NAMED, MACHINE_EVENT)),
+  shape(false, HOW_OFTEN, OCCASION),
+  shape(true, one('added to'), one('each', 'every'), MACHINE_EVENT),
+  shape(false, one('added to'), one('each', 'every'), OCCASION),
+  shape(true, one('a', 'an'), either(WORK, MACHINE_EVENT)),
+  shape(false, one('a', 'an'), OCCASION),
+  shape(true, one('at'), one('session start')),
+  shape(false, one('on'), one('the', 'this', 'a'), one('public'), one('repo', 'repository')),
+  shape(false, one('per', 'each', 'every', 'a', 'an'), PERIOD),
+  shape(false, one('every'), NUMBER, one('seconds', 'minutes', 'hours')),
+  shape(false, WHENEVER, one('it runs')),
+  shape(true, WHENEVER, one('the', 'that', 'this', 'a', 'an'), NAMED, one('runs', 'is run', 'is rebuilt')),
+  shape(true, one('added to', 'of'), WHICH, KEPT, NAMED),
+  shape(false, one('to', 'in', 'inside', 'within', 'during', 'on', 'for'), WHICH, KEPT, NAMED),
+  shape(false, one('on', 'of'), one('this', 'the'), one('mac')),
+  shape(false, one('of', 'that takes'), TIME),
+  shape(false, one('until', 'while'), one('it', 'this', 'that'), one('is', 'stays'), maybe(one('switched')), one('on', 'off', 'live', 'enabled')),
+  shape(false, one('over', 'under', 'above'), NUMBER, one('kb', 'mb', 'gb', 'lines', 'files', 'bytes')),
+  shape(false, PLAN_KEPT),
+  shape(false, one('each', 'together', 'in all')),
+]
+
+const BESIDE_MACHINE_WORK: readonly Form[] = [NO_CHARGE, PLAN_KEPT, one('estimated', 'measured')]
+const HOW_LONG_IT_TAKES = inOrder(TIME, maybe(one('each', 'together', 'in all')))
+
+export const MACHINE_TIME_FORMS = { starts: STARTS_A_PART, qualifiers: QUALIFIES_A_PART, beside: BESIDE_MACHINE_WORK, duration: HOW_LONG_IT_TAKES }
+
+const wordsOf = (form: Form): string[] => {
+  if ('one' in form) return form.one.flatMap(word => word.split(' '))
+  if ('number' in form) return []
+  if ('inOrder' in form) return form.inOrder.flatMap(wordsOf)
+  if ('either' in form) return form.either.flatMap(wordsOf)
+  return wordsOf(form.repeat)
+}
+
+export const MACHINE_TIME_WORDS: readonly string[] = [
+  ...new Set([...STARTS_A_PART, ...QUALIFIES_A_PART].flatMap(each => wordsOf(each.form)).concat(BESIDE_MACHINE_WORK.flatMap(wordsOf), wordsOf(HOW_LONG_IT_TAKES))),
+].sort()
+
+type Reading = { tokens: readonly string[]; stopsAt: number }
+
+const A_NUMBER = /^\d[\d,.]*$/
+const mayOpen = ({ words, number, orNothing }: Opens, token: string | undefined): boolean =>
+  orNothing || (token !== undefined && (words.includes(token) || (number && A_NUMBER.test(token))))
+const once = (ends: readonly number[]): number[] => [...new Set(ends)]
+
+const endsOf = (form: Form, reading: Reading, at: number): number[] => {
+  const { tokens } = reading
+  if ('number' in form) {
+    if (A_NUMBER.test(tokens[at] ?? '')) return [at + 1]
+    reading.stopsAt = Math.max(reading.stopsAt, at)
+    return []
   }
-  return { unread: part.slice(at).trim(), namesMachineWork }
+  if ('one' in form) {
+    const ends: number[] = []
+    for (const words of form.startingWith.get(tokens[at] ?? '') ?? []) {
+      let read = 1
+      while (read < words.length && tokens[at + read] === words[read]) read++
+      if (read === words.length) ends.push(at + read)
+      else reading.stopsAt = Math.max(reading.stopsAt, at + read)
+    }
+    if (ends.length === 0) reading.stopsAt = Math.max(reading.stopsAt, at)
+    return ends
+  }
+  if ('either' in form) return once(form.either.flatMap(each => endsOf(each, reading, at)))
+  if ('inOrder' in form) return form.inOrder.reduce((from, each) => once(from.flatMap(start => endsOf(each, reading, start))), [at])
+  const ends = form.least === 0 ? [at] : []
+  for (let times = 1, from = [at]; times <= form.most && from.length > 0; times++) {
+    from = once(from.flatMap(start => endsOf(form.repeat, reading, start)))
+    if (times >= form.least) ends.push(...from)
+  }
+  return once(ends)
+}
+
+const readPart = (part: string): { namesMachineWork: boolean; unread?: string } => {
+  const words = part.split(' ')
+  const tokens: string[] = []
+  const wordOf: number[] = []
+  words.forEach((word, index) => {
+    for (const token of word.toLowerCase().replace(/(\d)([a-z])/g, '$1 $2').split(' ')) {
+      tokens.push(token)
+      wordOf.push(index)
+    }
+  })
+  const reading: Reading = { tokens, stopsAt: 0 }
+  const whole = (form: Form) => endsOf(form, reading, 0).includes(tokens.length)
+  if (BESIDE_MACHINE_WORK.some(whole) || whole(HOW_LONG_IT_TAKES)) return { namesMachineWork: false }
+  const reached = new Map<number, boolean>()
+  const reach = (shapes: readonly Shape[], at: number, named: boolean) => {
+    reading.stopsAt = Math.max(reading.stopsAt, at)
+    for (const { form, namesMachineWork, opens } of shapes)
+      if (mayOpen(opens, tokens[at])) for (const to of endsOf(form, reading, at)) if (to > at) reached.set(to, named || namesMachineWork || reached.get(to) === true)
+  }
+  reach(STARTS_A_PART, 0, false)
+  for (let at = 1; at < tokens.length; at++) {
+    const named = reached.get(at)
+    if (named !== undefined) reach(QUALIFIES_A_PART, at, named)
+  }
+  const named = reached.get(tokens.length)
+  if (named === true) return { namesMachineWork: true }
+  if (named === false) return { namesMachineWork: false, unread: `"${part}" (it names no machine work: say whose time it is, as in "3 s of check time")` }
+  const readTo = Math.max(0, ...reached.keys())
+  const left = words.slice(wordOf[readTo]).join(' ')
+  const stopsAt = words[wordOf[reading.stopsAt] ?? -1]
+  return { namesMachineWork: false, unread: `"${left}" (it ${stopsAt === undefined ? 'wants more words after these' : `stops at "${stopsAt}"`})` }
 }
 
 const PARTS_OF_A_COST = /,(?!\d{3}(?!\d))|[;()]| (?:and|plus|with|but) /i
@@ -156,17 +280,19 @@ export const notMachineTime = (cost: string): string[] => {
     .map(part => part.trim())
     .filter(part => part !== '')
     .map(readPart)
-  const unread = parts.filter(part => part.unread !== '').map(part => `"${part.unread}"`)
+  const unread = parts.flatMap(part => (part.unread === undefined ? [] : [part.unread]))
   if (unread.length > 0) return unread
-  return parts.some(part => part.namesMachineWork) ? [] : [`"${said}" (it names no machine work)`]
+  return parts.some(part => part.namesMachineWork) ? [] : [`"${said}" (it names no machine work: say whose time it is, as in "3 s of check time")`]
 }
 
 const allOf = (said: readonly string[]): string => (said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`)
 
 const notMachineTimeSaid = (costPath: string, unread: readonly string[]): string =>
   `"${costPath}" is labeled machine time and does not read as machine time alone, for these words of it: ${allOf(unread)}. ` +
-  'Either word it as the amount of time or the count of runs, checks or readings it is, such as "About 3 min of check time per gate run", ' +
-  'or say its true kind, "new spending" or "upkeep", which Dan is then asked about. Never leave a cost out, or word it as less than it is, to get past this'
+  'A cost of machine time is read word by word against a fixed list that holds no name of a thing, a service or a person, in the bigger-is-better skill under "Wording a cost of machine time". ' +
+  'Either word it as the amount of time or the count of runs, checks or readings it is, such as "About 3 min of check time per gate run", leaving out a name that only says which run, check or test it is, ' +
+  'or say its true kind, "new spending" or "upkeep", which Dan is then asked about: a price, a paid service, a bigger machine and a person\'s work are never names. ' +
+  'Never leave a cost out, or word it as less than it is, to get past this'
 
 const costTaken = (cost: string, kind: CostKind | undefined): boolean => {
   const none = saysNone(cost, 'none')

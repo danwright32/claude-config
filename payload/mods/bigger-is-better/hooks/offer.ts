@@ -77,8 +77,9 @@ const versionProperties = (v: string) => ({
     description:
       `What kind of cost that is, needed beside any cost but "none": "machine time" where it is only more time of a machine, a check or a model on something already paid for whatever its use, such as this Mac or a plan with no charge by use; ` +
       `"new spending" where anything adds to a bill, such as a paid service, a higher plan or checks billed by the minute; "upkeep" where a person must keep doing something. ` +
-      `A cost of more than one kind is the first of new spending, upkeep and machine time that it is, and a cost of machine time says the amount of time or the count of runs, checks or readings it is and nothing else, such as "About 3 min of check time per gate run": ` +
-      `an offer whose cost of machine time says anything more is refused, naming the words, so word it that way or say its true kind, and never leave a cost out to pass. It is kept beside the offer, never in it.`,
+      `A cost of more than one kind is the first of new spending, upkeep and machine time that it is, and a cost of machine time says the amount of time or the count of runs, checks or readings it is and nothing else, such as "About 3 min of check time per gate run", ` +
+      `in the fixed words the bigger-is-better skill lists under "Wording a cost of machine time", which hold no name of a thing, a service or a person: ` +
+      `an offer whose cost of machine time holds any other word is refused, naming the word it stops at, so word it that way or say its true kind, and never leave a cost out to pass. It is kept beside the offer, never in it.`,
   },
   safetyControls: words(`The security, permission, compliance or data safety controls ${v} touches; "none touched" when it touches none.`),
 })

@@ -252,14 +252,13 @@ cost of "none" needs no kind, and takes only none where one is said. The guard r
 whose cost has no kind, a kind outside the list, or a kind and a cost that disagree. Word a cost of
 machine time as what it is and nothing else: an amount of time or a count of runs, checks or
 readings, with the machine work it belongs to (a run, a check, a test, CI) and how often (per run,
-per push, each night), such as "About 3 min of check time per gate run". The guard reads every part
-of that cost whole and refuses the offer when any word is left over: a price, a paid service, a
-bigger machine, a plan not said to be already paid for, a person doing something, or a second thing
-after a comma or an "and", however short. The refusal quotes the words it could not read. Then
-either word the cost as the time or the count it is, or say its true kind, new spending or upkeep,
-which Dan is then asked about. Never leave a cost out, or word it as less than it is, to get past
-the refusal. The kind is kept beside the offer, never in it, so he reads the cost in your words and
-no label.
+per push, each night), such as "About 3 min of check time per gate run". The guard reads that cost
+word by word against a fixed list of words, given under "Wording a cost of machine time" below, and
+refuses the offer when any word of it is not on the list or not in a place the list gives it. The
+refusal quotes the words it could not read and the word it stopped at. Then either word the cost as
+the time or the count it is, or say its true kind, new spending or upkeep, which Dan is then asked
+about. Never leave a cost out, or word it as less than it is, to get past the refusal. The kind is
+kept beside the offer, never in it, so he reads the cost in your words and no label.
 
 Two versions reach Dan as facts that compare them: Takes away (only when one takes something
 away), Deletes (only when one lists a file it deletes), Risk, Recurring cost and You get, and under
@@ -284,6 +283,74 @@ deletes has one line more, Deletes files, with a semicolon between the paths, an
 count like any other's. Every picker is held to
 20 rows, and the guard's own may take at most 2 rows more (Dan's answer of 2026-12-02), of which
 that picker uses one, for a second row of `basis`. A picker past 1,500 characters is refused too.
+
+### Wording a cost of machine time
+
+Every word of a cost labeled machine time is one of the words listed here, and there is no place
+in it for a name: not of a test, a check, a page, a tool, a service, a team or a person. Say "per
+gate run" where you would have said "per money gate run", and "One more build per merge" for a
+build you would have named. Leave a name out only where it says which run, check or test this is.
+A price, a paid service, a bigger machine and a person's work are never names: a cost that holds
+one is new spending or upkeep, and you say that kind. Capitals do not matter, a number in figures
+is read wherever a count is, and a word joined to another by a hyphen or a slash is not read.
+
+The cost is read in parts, split at a comma, a semicolon, a bracket and at "and", "plus", "with"
+and "but". Each part is one of three things:
+
+1. Machine work: a time or a count, then the machine work it is of, then how often. "About 3 min of
+   check time per gate run", "One more nightly job", "Two more hooks per tool call", "A few seconds
+   added to each CI run", "About 5 min more each time the whole suite runs", "About 25 s more per
+   push". A time says whose time it is in the same part ("of check time", "more CI", "per run",
+   "added to the nightly job") unless it is said per tool call, session start, hand back, push or
+   commit, which are events of a machine. A time per pull request, deploy, merge, prompt, offer,
+   session or turn, where a person may be, names no machine work by itself: "About 20 s more check
+   time per merge", never "About 20 s more per merge". Nor does a time "on", "for" or "in" a job.
+2. How long the machine work beside it takes: a bare time with nothing after it but each, together
+   or in all, as in "One more nightly job, about 2 minutes".
+3. A whole part beside machine work, with nothing after it: no charge ("no paid service", "at no
+   cost"), a plan already paid for or already used by this work ("on the plan these checks already
+   use"), or how the cost was found ("estimated", "measured"). A no charge with a condition after
+   it ("no charge until it is live") is not read.
+
+The words, by what they say:
+
+- before an amount: about, roughly, around, up to, at most, at least, well under, just under,
+  under, over, less than, nearly, only, usually
+- a count in words: a, an, one, two, three, four, five, six, seven, eight, nine, ten, twelve, a few,
+  a couple of, half a, half an, a second, a third, few, several, some
+- between two numbers: to, or
+- more of it: more, extra, additional, another
+- a unit of time: ms, millisecond, milliseconds, sec, secs, second, seconds, min, mins, minute,
+  minutes, hr, hrs, hour, hours, s, h
+- after a time: or two, more, extra, longer, added
+- when the work runs: nightly, daily, hourly, weekly, scheduled
+- what the work does: read only, lint, type, unit, browser, build, deploy, push, merge, database,
+  github, ci, load
+- the size of the work: short, small, quick, whole, full, single
+- machine work: test file, test files, test case, test cases, run, runs, check, checks, reading,
+  readings, read, reads, job, jobs, test, tests, suite, suites, hook, hooks, scan, scans, sweep,
+  sweeps, cron, crons, query, queries, build, builds, gate, gates, ci
+- whose time it is: check time, ci time, test time, build time, push time, machine time, processor
+  time, cpu time, run time, suite time, job time, browser time, database time, hook time
+- an event of a machine: tool call, tool calls, hand back, hand backs, session start, session
+  starts, push, pushes, commit, commits
+- an occasion a person may be at: pull request, pull requests, pr, prs, deploy, deploys, merge,
+  merges, prompt, prompts, offer, offers, session, sessions, turn, turns
+- a period: day, night, hour, minute, week, weekday, morning, evening, month, release
+- how often and where: of, per, each, every, on, for, in, at, when, the, that, this, takes, that
+  takes, a little, slightly, somewhat, slower, added to, inside, within, during, existing, same,
+  public, repo, repository, mac, it runs, is run, is rebuilt, together, in all
+- until it is switched: until, while, it, stays, is, switched, on, off, live, enabled
+- past a size: over, under, above, kb, mb, gb, lines, files, bytes
+- no charge: at, no, new, extra, added, more, cost, costs, charge, charges, bill, bills, money, fee,
+  fees, spending, paid service, by use, free of charge, nothing, is, billed, none
+- a plan already paid for: on, within, inside, under, our, same, existing, current, plan, which,
+  we, they, these, those, checks, sessions, reviews, work, are, already, paid for, pay for, pays
+  for, use, uses, used, in use
+- how it was found: estimated, measured
+
+A word of a later group is read only in its own phrase: "paid" only in "paid for" and "paid
+service", "money" only after "no", "plan" only in the words about a plan already paid for.
 
 ### A job offered again
 

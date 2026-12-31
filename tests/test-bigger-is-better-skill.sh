@@ -64,7 +64,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=19
+EXPECTED=20
 
 cat >"$TMP/run.mjs" <<'JS'
 import { existsSync, readFileSync } from 'node:fs'
@@ -426,6 +426,23 @@ const V = await import(passesPath.replace(/passes\.ts$/, 'review.ts'))
     'every sentence in the payload that names a tool of the mod loading on demand says to load it with ToolSearch',
     upFront !== undefined && named > 0 && bare.length === 0,
     upFront === undefined ? 'hooks/feature.ts exports no UP_FRONT set of the tools shown up front' : named === 0 ? 'no sentence names a tool that loads on demand, so the check saw nothing' : `named without ToolSearch: ${JSON.stringify(bare)}`,
+  )
+}
+{
+  n++
+  const S = await import(offerPath.replace(/offer\.ts$/, 'standing-answers.ts'))
+  const lines = skill.split('\n')
+  const at = lines.indexOf('### Wording a cost of machine time')
+  const end = lines.findIndex((l, i) => i > at && /^#{2,3} /.test(l))
+  const items = at === -1 ? [] : lines.slice(at + 1, end === -1 ? undefined : end).join('\n').split(/\n(?=- )/).filter(item => item.startsWith('- ')).map(item => item.split('\n\n')[0])
+  const listed = [...new Set(items.flatMap(item => item.replace(/\s+/g, ' ').replace(/^- [^:]*: /, '').split(', ')).flatMap(word => word.split(' ')))].sort()
+  const code = [...(S.MACHINE_TIME_WORDS ?? [])]
+  const missing = code.filter(word => !listed.includes(word))
+  const extra = listed.filter(word => !code.includes(word))
+  say(
+    'the skill lists the words a cost of machine time may hold exactly as the guard reads them, none missing and none more',
+    code.length > 100 && missing.length === 0 && extra.length === 0,
+    `the guard reads ${code.length} words; the skill leaves out ${JSON.stringify(missing)} and lists ${JSON.stringify(extra)} the guard does not read`,
   )
 }
 console.log(`DONE\t${n}`)

@@ -584,7 +584,7 @@ test('#6071: the tool says how to fill the kind of a cost, beside the cost, for 
   expect([...COST_KINDS]).toEqual(['none', 'machine time', 'new spending', 'upkeep'])
   for (const version of [OFFER_SCHEMA.properties.asked, OFFER_SCHEMA.properties.bigger]) {
     const said = version.properties.recurringCostKind.description
-    for (const part of ['"machine time"', 'already paid for', '"new spending"', 'billed by the minute', '"upkeep"', 'a person', 'beside any cost but "none"', 'kept beside the offer, never in it', 'is refused', 'per gate run', 'never leave a cost out']) expect(said).toContain(part)
+    for (const part of ['"machine time"', 'already paid for', '"new spending"', 'billed by the minute', '"upkeep"', 'a person', 'beside any cost but "none"', 'kept beside the offer, never in it', 'is refused', 'per gate run', 'never leave a cost out', 'under "Wording a cost of machine time"', 'no name of a thing, a service or a person', 'the word it stops at']) expect(said).toContain(part)
   }
   expect(OFFER_DESCRIPTION).toContain('costs nothing new but machine time on something already paid for')
 })

@@ -195,7 +195,14 @@ for (const [what, input, chose] of [
     asksHim(w, await recommend($, 't1', chose), 'conditions')
   })
 
-for (const cost of ['About 3 min of checks, about $2 a month', 'One more scheduled job to monitor', 'About 4 min of CI per push on the 8 core runner'])
+for (const cost of [
+  'About 3 min of checks, about $2 a month',
+  'One more scheduled job to monitor',
+  'About 4 min of CI per push on the 8 core runner',
+  'One more approval gate per release',
+  'About 20 minutes per planning session',
+  'One more hourly check, no charge until it is live',
+])
   test(`#6071: Dan is still asked where an offer already on record says machine time for a cost that does not read as machine time: ${cost}`, KIT_SCOPE_LIVE, async ($, on) => {
     const w = await back($, on, costing(cost, 'new spending'))
     offeredAs(w, line => ({ ...line, costKinds: { asked: 'none', bigger: 'machine time' } }))
