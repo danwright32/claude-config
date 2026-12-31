@@ -14647,7 +14647,10 @@ approves a statement or migration sent through either connector, and a `supabase
 command alone in its call, with only the options it knows. A `supabase db push` is read for what it
 deletes since 2026-12-30 (#5964, under "Sleep mode"): let through when every file its dry run listed
 deletes nothing, asked about otherwise, whatever the standing answer says (a push to the database on
-this Mac, piped on or not, is not read and stays as it was; one to a project on the approved test list is read like any other, a clean one is let through, and the list exempts only one that does not read clean, which the Apply or the standing answer decides as before). It stays silent, so auto mode's check still decides, on
+this Mac, piped on or not, is not read and stays as it was; one to a project on the approved test
+list is read like any other, a clean one is let through, and the list exempts only one that does not
+read clean, which the Apply or the standing answer decides as before). It stays silent, so auto
+mode's check still decides, on
 `supabase db reset`, `supabase migration down`, a branch or project deleted or paused, `run_notebook`,
 and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
 paused one back (each is billed), about deploying a function with its
