@@ -51,12 +51,16 @@
 #   - one declared watchesOnly whose own lines answer a refusal (a deny, a decision) or answer the
 #     call themselves (a result): such a hook is a guard or an own tool hook, and says so;
 #   - a tool.run or tool.judge hook, which also decides whether a call runs and has no shared catch
-#     written for it yet;
+#     that refuses there written for it yet. A tool.run hook passes with watchesOnly in one shape
+#     alone (#6015), read on the source as it is written: its handler, written in place, answers
+#     next(e) itself on its only path, with return and next(e) on one line, and before that at most
+#     hands e.tool_use_id to functions called by a plain name. Any other fails, one with a comment
+#     or a literal in it included;
 #   - a registration whose event is not a plain string, or that cannot be read to its end: what
 #     cannot be read is never passed over.
 #
-# What it cannot see, said here so the check's name is not read as wider than it is (L400): a hook
-# declared watchesOnly that refuses through a function it calls rather than in its own lines; a
+# What it cannot see, said here so the check's name is not read as wider than it is (L400): a
+# tool.call or tool.check hook declared watchesOnly that refuses through a function it calls; a
 # hook registered through something other than an `on(` call; and whether the words a mod hands a
 # shared catch as its own are true. tests/test-mod-guard-catch.sh covers the second where Claude
 # Code is installed, by holding this tool's count of each mod's tool hooks to the one
@@ -166,5 +170,5 @@ if [ "$o_owed" -gt 0 ]; then
   owed_said="$owed_said ($(printf '%s' "$owed_issues" | sed 's/ /, /g'): $(printf '%s' "$owed_names" | sort | paste -sd, - | sed 's/,/, /g'))"
 fi
 echo "check-mod-guard-catch: $((o_own + o_pass + o_owed + o_none)) hooks that can refuse before a tool call, at a submitted message, a turn's end, a subagent's end, a permission prompt or a refused permission read: $o_own ending in a catch of the mod's own, $o_pass declared to pass when cut, $owed_said, $o_none with none of those."
-echo "check-mod-guard-catch: $n mods checked in $dir, $hooks tool.call and tool.check hooks read, $bare not ending in a shared catch. Hooks per mod:${tally:- none}"
+echo "check-mod-guard-catch: $n mods checked in $dir, $hooks tool.call, tool.check and tool.run hooks read, $bare not ending in a shared catch. Hooks per mod:${tally:- none}"
 exit "$failed"
