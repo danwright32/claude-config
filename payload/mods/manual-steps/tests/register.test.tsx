@@ -3351,6 +3351,22 @@ test('a short held question stays pinned after a picker or a list about the same
   expect(logs.filter(l => /took a question to Dan/.test(l))).toEqual([])
 })
 
+test('a held question of one word stays pinned after a picker or a list that only uses that word (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(MERGE_IT)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const turns: [string, string, string[], RegExp][] = [
+    ['The plan is written.\n\nProceed?', 'Taken.', [pickerAsking('b1', 'Which issue should we proceed with next?', ['#12', '#13']), pickerAnswered('b1')], /^1\. Proceed\?/],
+    ['The branch is green.\n\nMerge?', 'Done.\n\n**Decided for you**\n- Filed #6090 to merge the two readers. Close it to undo.', [], /^1\. Merge\?/],
+  ]
+  for (const [i, [asked, after, between, row]] of turns.entries()) {
+    await shortHeld($, w, asked, after, between, `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(row)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+  expect(logs.filter(l => /took a question to Dan/.test(l))).toEqual([])
+})
+
 test('a held question too short to be told by its words is let go by a picker or a list that quotes it word for word (#6073)', withKit, async ($, on) => {
   const { w, logs } = world(on, { turn: [prompt(), wrote(MERGE_IT)].join('\n') })
   await start($)

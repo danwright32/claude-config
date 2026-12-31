@@ -268,6 +268,10 @@ SHORT='The branch is green.\n\nShould I merge it?'
 has "a question too short to be told by its words is let go by a picker that quotes it word for word" "$(asking "$W/q-quoted.jsonl")" "by=picker"
 { prompt p1; said p1 "$SHORT"; held p1; picker a1 'Which branch should I merge?' 'Merge'; picked p1 a1 false '{"Asked":"Merge"}'; said p1 'Merged.'; } > "$W/q-unquoted.jsonl"
 has "and stays pinned after a picker that does not" "$(asking "$W/q-unquoted.jsonl")" "does=pin"
+{ prompt p1; said p1 'The plan is written.\n\nProceed?'; held p1; picker a1 'Which issue should we proceed with next?' 'Issue 12'; picked p1 a1 false '{"Asked":"Issue 12"}'; said p1 'Taken.'; } > "$W/q-used.jsonl"
+has "a one word question stays pinned after a picker that only uses its word" "$(asking "$W/q-used.jsonl")" "does=pin"
+{ prompt p1; said p1 'The plan is written.\n\nProceed?'; held p1; picker a1 'Which issue next?' 'Proceed?'; picked p1 a1 false '{"Asked":"Proceed?"}'; said p1 'Taken.'; } > "$W/q-label.jsonl"
+has "and is let go by a picker whose option is the question itself" "$(asking "$W/q-label.jsonl")" "by=picker"
 { prompt p1; said p1 'The branch is green.\n\nShould I merge the pull request now?'; held p1; picker a1 'Which pull request should be reviewed first?' 'The reader fix'; picked p1 a1 false '{"Asked":"The reader fix"}'; said p1 'Reviewed.'; } > "$W/q-shared.jsonl"
 has "a short question stays pinned after a picker about the same work that shares two of its three telling words" "$(asking "$W/q-shared.jsonl")" "does=pin"
 

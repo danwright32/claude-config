@@ -3886,7 +3886,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   holding `afkTimeoutMs` and `isEmpty` for one whose `answers` are empty with no typed response,
   and neither counts as shown. No such result was found in the 7 days (the count prints 0 beside
   2,108 shown and 279 refused). An away result has never been seen in the 28,743 session records
-  on this Mac, so its shape is taken from the picker's result type and from how the area check
+  on this Mac (counted on 2026-12-30), so its shape is taken from the picker's result type and from how the area check
   reads it. Three empty results were found further back, and all three are pickers of tick boxes
   (`multiSelect`), two of which invite ticking none. So an empty result counts as unanswered only
   when the picker was not all tick boxes: sent with nothing ticked, a tick box picker is one he
@@ -3917,7 +3917,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   header and options shared at least two of the question's distinguishing words and at least
   half of them (`isAskedIn`), whether Dan answered it or closed it himself, and each thing listed
   under "Decided for you" was judged by itself with the same match. Counted the reviewer's way
-  on 7 days of records (239 records, 187 questions, 911 replies with the heading), 312 of
+  on 2026-12-30 on 7 days of records (239 records, 187 questions, 911 replies with the heading), 312 of
   165,793 pairs of a question and a list from another session let the question go, 0.2%, and
   3,236 of 416,598 pairs of a question and a picker from another session, 0.8%.
   Two shared words were still too few for a short question (third review, 2026-12-30). Those
@@ -3926,25 +3926,45 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   request should be reviewed first?" let "Should I merge the pull request now?" go, and so did a
   list item that filed an issue from the same review. And a question with fewer than two such
   words ("Should I merge it?") matched nothing, so it stayed pinned after Dan had answered it in
-  a picker, in the same words. The rule now: the question quoted word for word
-  lets it go whatever its length (case, markdown marks, quotation marks, spacing and closing
-  punctuation aside, and a question longer than the 120 characters the hold shows is quoted by
-  that much of it); otherwise a question with one distinguishing word or none never matches, one
-  with two to four needs every one, and a longer one needs at least four and at least half. A
+  a picker, in the same words. The rule after that let any question go where its words stood in
+  order, and for a very short one that is any text that happens to use them: "Filed an issue to
+  merge the two readers" quoted "Merge?", "Which issue should we proceed with next?" quoted
+  "Proceed?", and "The branch is ready for review." quoted "Ready?". The rule now: a question
+  with two distinguishing words or more is let go where it is quoted word for word (case,
+  markdown marks, quotation marks, spacing and closing punctuation aside, and a question longer
+  than the 120 characters the hold shows is quoted by that much of it), or else where enough of
+  its words are held: one with two to four needs every one, and a longer one needs at least four
+  and at least half. A question with one distinguishing word or none is let go only where it
+  stands as the question itself (`standsIn`): it keeps its question mark, and it begins where a
+  line, a sentence (after a full stop, a question mark, an exclamation mark or a colon), a
+  quotation, a bracket or a listed thing begins. The parts of a picker are joined by line
+  breaks, so each question, header and label is a beginning, the second question of a picker
+  with several included. A real quotation of a short question written without its question mark
+  therefore leaves it pinned. Of the two ways to be wrong that is the harmless one: a pin comes
+  off when Dan types anything, a question let go wrongly is one he never sees, and the hold shows
+  the question with its mark, so a session that quotes what the hold shows is let go. A
   picker is read by its question, its header and the labels of its options, never by what an
   option is described as, which is where a picker about the next issue named the held question's
   work. The hold now says to quote the question word for word in the list, since "in its own
   words" read as leave to paraphrase, and a paraphrase matches fewer words. That is still looser
   than the match that takes a standing pin off, because this picker follows the hold in the same
   turn; a picker call the reader printed cut down (further back than its window, or over 65,536
-  bytes) has no words and lets nothing go. Counted again on 7 days of records (248 records, 184
-  questions, 922 replies with the heading, 2,293 picker calls): 46 of 165,035 pairs of a question
-  and a list from another session let the question go, 0.03%, and 494 of 411,993 pairs with a
-  picker from another session, 0.12%. From the same session, a later turn: 21 of 2,565 pairs
-  with a list, 0.8%, and 57 of 2,853 with a picker he answered, 2.0%. What the tighter rule
+  bytes) has no words and lets nothing go. Counted again on 2026-12-30, late in the evening, on 7 days of records (250 records, 184
+  questions, 926 replies with the heading, 2,298 picker calls), with the rule of the commit
+  before run over the same records: 47 of 165,751 pairs of a question and a list from another
+  session let the question go, 0.03%, and 484 of 412,889 pairs with a picker from another
+  session, 0.12% (498 under the commit before). From the same session, a later turn: 21 of 2,585
+  pairs with a list, 0.8%, and 57 of 2,864 with a picker he answered, 2.0%, each the same under
+  both. Of the 22 questions with one distinguishing word or none, 2 changed: 14 pickers of other
+  sessions that only used their words let them go before and none does now. No list or answered
+  picker of its own session let one of the 22 go under either rule, and none of the 22 was
+  followed by an answered picker in its turn or the next, so the stricter rule's own way of
+  letting a short question go was not seen on real records, only in the tests. No question with
+  two distinguishing words or more changed. What the tighter rule
   costs, read by hand: of 38 questions followed in their turn or the next by an answered picker
-  about them, 8 would stay pinned (21%; 5 under the rule before), and 5 questions were let go by
-  a picker that was not about them (6 before). A paragraph under "Decided for you: nothing this
+  about them, 8 would stay pinned (21%; 5 under the second rule), and 5 questions were let go by
+  a picker that was not about them (6 under the second rule); the 159 pairs behind those figures
+  gave the same 39 answers under this commit as under the one before. A paragraph under "Decided for you: nothing this
   turn." is still read as a listed thing, which the third review named and this round left. The kept
   question is read whether or not the record shows the hold (`asking.heldFor ?? kept.question`).
   The fixed line also counts without its full stop or as a list item. Each of the three is
@@ -3959,7 +3979,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   question must hold every word of the pinned question that has four letters or more and is not
   on a short list of words said of anything, and the pinned question must have at least three
   such words (`isAbout`); a pinned title cut at its limit leaves its last, cut word out. Counted
-  the same way, 2 of 9,025 pairs match, both one question against two wordings of a picker on
+  the same way on 2026-12-30, 2 of 9,025 pairs match, both one question against two wordings of a picker on
   the same piece of work in another session. So a picker that asks the pinned question in other
   words does not take a standing pin off: it stays up until he types anything or presses Done.
   A picker he closed, one he gave no answer to and one that closed while he was away take nothing
@@ -3980,7 +4000,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   reply answers itself in a sentence that does not open with yes, no, not or because ("Which of
   the two caused it? The second, the reader."), which is held and then needs the fixed line or is
   pinned (7 of the second review's 10 such wordings, left as it is since an extra pin is the
-  cheap mistake). The second review's changes moved no hold: counted on the same 270 records of 7
+  cheap mistake). The second review's changes moved no hold: counted on 2026-12-30 on the same 270 records of 7
   days, the check before them and the check after both hold 147 turns, 21.0 a day.
 
 ### The band, shared by every mod

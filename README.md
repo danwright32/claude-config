@@ -21691,7 +21691,7 @@ a lean ("I recommend A."). A question the reply answers itself ("Why did it fail
 token expired.") is passed. So are a question inside a code block, a quoted line or quotation
 marks, one an earlier paragraph asks, an offer ("say so if you want X"), a decision asked for
 with no question mark ("Tell me which of the two you want", left out because 11 of 43 such holds
-were right when measured) and a question whose picker Dan answered or closed himself after it
+were right when measured on 2026-12-30) and a question whose picker Dan answered or closed himself after it
 was written. A picker that closed while he was away, or came back with no answer, is no answer:
 the reader prints `isAway` for a result that holds `afkTimeoutMs` and `isEmpty` for one whose
 `answers` are empty with no typed response, and the question is held as if no picker was shown.
@@ -21700,7 +21700,8 @@ ticked, it counts as one he saw, and takes the hold off as closing the picker do
 read as his answer: Claude Code's own text for that result is "The user did not answer the
 questions". The perl reader and the TypeScript one read both facts from the result's line (the
 perl one from `"toolUseResult":` to the line's end), and count a typed response only when it is
-text with a character that is no space. An away result has never been seen in 28,743 session records on this Mac, and the three
+text with a character that is no space. An away result has never been seen in 28,743 session records on this Mac (counted on
+2026-12-30), and the three
 empty ones found there were all tick box pickers, two of which invite ticking none.
 The turn is held once, by the prompt it answers, read from the turn's own record (the hold
 begins with its own mark, `QUESTION_MARK`, which is no mark of the steps checks, so neither hold
@@ -21714,26 +21715,39 @@ turn's end, as the row any added step is, for this session alone, unless somethi
 hold names that question. There are three such things, and the log records each with the
 question it let go. Dan answered a picker about it, or closed one himself. A picker is about
 it (`isAskedIn`) when its question, its header and the labels of its options quote the question
-word for word, or hold enough of its telling words. A quotation is judged with case, markdown
-marks, quotation marks, spacing and the question's closing punctuation left out, and a question
-longer than the 120 characters the hold shows is also quoted by that much of it. A telling word
-has four letters or more and is not one said of anything, such as "want", "should" or "which":
-a question with two to four of them needs every one, a longer one needs at least four and at
-least half, and one with a single telling word or none ("Should I merge it?") is let go only by
-its quotation. What an option is described as is not read. A picker whose words the reader did
+word for word, or hold enough of its telling words. A telling word has four letters or more and
+is not one said of anything, such as "want", "should" or "which". A question with two of them or
+more is quoted wherever its words stand in order, with case, markdown marks, quotation marks,
+spacing and its closing punctuation left out, and one longer than the 120 characters the hold
+shows is also quoted by that much of it. Without a quotation, a question with two to four
+telling words needs every one, and a longer one needs at least four and at least half. A
+question with a single telling word or none ("Merge?", "Should I merge it?") is let go only
+where it stands as the question itself: it keeps its question mark, and it begins where a
+line, a sentence, a quotation, a bracket or a listed thing begins. Each question, header and
+label of a picker is a line of its own, so the second question of a picker counts as much as
+the first. "Are you ready?" does not quote "Ready?", and "Filed an issue to merge the two
+readers" does not quote "Merge?", as each did while any run of a short question's words counted.
+A real quotation of such a question written without its question mark leaves it pinned. That
+is the harmless side, since anything he types takes a pin off, and the hold shows the question
+with its mark. What an option is described as is not read. A picker whose words the reader did
 not print lets nothing go: a call further back than its window, or one of over 65,536 bytes. A
 reply lists the decision under "Decided for you": each thing listed there is judged by itself,
 by the same match, which is why the hold says to quote the question there. Or a reply holds the
 fixed line, with or without its full stop, alone on a line or as a list item.
-A picker or a list about something else can still let a question go, rarely. Measured on 7 days
-of records (248 records, 184 questions), 46 of 165,035 pairs of a question and a list from
-another session let the question go (0.03%; 0.2% under the rule before this one, 64.4% under
-the first), and 494 of 411,993 pairs of a question and a picker from another session did (0.12%;
-0.8% before). Inside one session the work's own words are shared, so it is likelier: 21 of 2,565
-pairs of a question and a list from a later turn of its session (0.8%), and 57 of 2,853 pairs
-with a picker he answered in a later turn (2.0%). Read by hand, 38 questions were followed in
-their turn or the next by an answered picker about them, and 8 of those (21%) would have stayed
-pinned, which he clears by typing; 5 questions were let go by a picker that was not about them.
+A picker or a list about something else can still let a question go, rarely. Measured on
+2026-12-30 over 7 days of records (250 records, 184 questions), 47 of 165,751 pairs of a question and a list from
+another session let the question go (0.03%; 0.2% under the second rule, 64.4% under the
+first), and 484 of 412,889 pairs of a question and a picker from another session did (0.12%;
+0.8% under the second rule). Inside one session the work's own words are shared, so it is
+likelier: 21 of 2,585 pairs of a question and a list from a later turn of its session (0.8%),
+and 57 of 2,864 pairs with a picker he answered in a later turn (2.0%). Read by hand, 38
+questions were followed in their turn or the next by an answered picker about them, and 8 of
+those (21%) would have stayed pinned, which he clears by typing; 5 questions were let go by a
+picker that was not about them. Of the 22 questions with a single telling word or none, 2 were
+let go, by 14 pickers of other sessions that only used their words, while any run of those
+words counted; none is now. No list or answered picker of its own session let one of the 22 go
+under either rule, so on these records the stricter rule took wrong answers away and its own
+way of letting a short question go was not seen once.
 A held turn that ends on a question again has that
 question pinned in place of the held one, fixed line or not, unless Dan answered a picker about
 it after it was written. Where the record shows the hold and not the reply before it (a reply
@@ -21751,7 +21765,7 @@ more and is not one said of anything, and the pinned question has at least three
 (`isAbout`, stricter than the match above because this pin already stands). So a picker that
 asks the pinned question in other words does not take it off: the pin stays up until he types
 anything, or presses the row's Done. Measured on
-pairs taken from different sessions, 2 of 9,025 matched. A picker he closed, gave no answer to
+2026-12-30 on pairs taken from different sessions, 2 of 9,025 matched. A picker he closed, gave no answer to
 or was away for, a refused one, a subagent's and one that does not hold every such word take
 nothing off, and neither does one whose text he could not read whole (`askFault`, from the mod's
 copy of `hooks/shown.ts`, judged before his answer is read).

@@ -234,10 +234,10 @@ describe('askingIn', () => {
     expect(turn({ answers: {}, response: ' save two of them' })).toEqual({ ...NONE, shown: 1, answeredSince: [''] })
   })
 
-  test("the words of a picker shown after the hold are kept, its question, its header and the labels of its options, never what an option is described as (#6073)", () => {
+  test("the words of a picker shown after the hold are kept, its question, its header and the labels of its options, never what an option is described as, each on a line of its own (#6073)", () => {
     const call = asks('a2', 'Save the three rules now?\n\nNeeds you: it changes what callers hear', [{ label: 'Save them', description: 'All three go live' }, { label: 'Keep them off' }])
     const read = askingIn([prompt(), wrote(ASKS), held(), call, answer('a2')].join('\n'))
-    expect(read.answeredAfterAsk).toEqual(['Save the three rules now?\n\nNeeds you: it changes what callers hear Rules Save them Keep them off'])
+    expect(read.answeredAfterAsk).toEqual(['Save the three rules now?\n\nNeeds you: it changes what callers hear\nRules\nSave them\nKeep them off'])
     expect(read.answeredSince).toEqual(read.answeredAfterAsk)
     const closed = askingIn([prompt(), wrote(ASKS), held(), call, refusal('a2', 'user-rejected')].join('\n'))
     expect(closed.answeredAfterAsk).toEqual(read.answeredAfterAsk)
@@ -474,6 +474,33 @@ describe('questionAtStop', () => {
     }
   })
 
+  test('a short question is let go by the second question of a picker that is it, and by the hold\'s own showing of it quoted in the list (#6073)', () => {
+    const asksMerge = 'The branch is green.\n\nMerge?'
+    const two = JSON.stringify({
+      type: 'assistant',
+      isSidechain: false,
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'b1',
+            name: 'AskUserQuestion',
+            input: { questions: [{ question: 'Which issue next?', header: 'Next', options: [{ label: '#12' }, { label: '#13' }] }, { question: 'Merge?', header: 'Branch', options: [{ label: 'Yes' }, { label: 'No' }] }] },
+          },
+        ],
+      },
+    })
+    expect(questionAtStop([prompt(), wrote(asksMerge), held(), two, answer('b1'), wrote('Merged.')].join('\n'), 'Merged.')).toEqual({ does: 'nothing', letGo: { question: 'Merge?', by: 'picker' }, promptId: 'p1' })
+    const other = asks('b1', 'Which branches should we merge?', [{ label: 'Reader' }, { label: 'Count' }], 'Merge')
+    expect(questionAtStop([prompt(), wrote(asksMerge), held(), other, answer('b1'), wrote('Merged.')].join('\n'), 'Merged.')).toEqual({ does: 'pin', question: 'Merge?', promptId: 'p1' })
+    const shown = questionHold('Merge?').split('("')[1]?.split('")')[0] ?? ''
+    expect(shown).toBe('Merge?')
+    const quoted = `Merged.\n\n**Decided for you**\n- "${shown}": merged it. Revert the merge commit to undo.`
+    expect(questionAtStop([prompt(), wrote(asksMerge), held(), wrote(quoted)].join('\n'), quoted)).toEqual({ does: 'nothing', letGo: { question: 'Merge?', by: 'list' }, promptId: 'p1' })
+    const used = 'Done.\n\n**Decided for you**\n- Filed #6090 to merge the two readers. Close it to undo.'
+    expect(questionAtStop([prompt(), wrote(asksMerge), held(), wrote(used)].join('\n'), used)).toEqual({ does: 'pin', question: 'Merge?', promptId: 'p1' })
+  })
+
   test('what an option of a picker is described as lets no question go (#6073)', () => {
     const asksPush = 'The branch is cut.\n\nShould I push the branch now?'
     const next = asks('b1', 'Which issue next?', [{ label: '#12', description: 'Cut a branch and push the first commit' }, { label: '#13' }], 'Next')
@@ -541,12 +568,49 @@ describe('isAbout', () => {
 describe('isAskedIn', () => {
   const FIXES = 'Do you want me to file and build both fixes in the tools repository: the retry for the nightly copy and the label on its alert?'
 
-  test('the question quoted word for word is asked, whatever its length, with case, marks, quotation marks, spacing and its closing punctuation left out (#6073)', () => {
-    expect(isAskedIn('Should I merge it?', 'He chose: **"should I   merge it"** and it is merged')).toBe(true)
+  test('a question with two telling words or more is asked where it is quoted word for word, with case, marks, quotation marks, spacing and its closing punctuation left out (#6073)', () => {
+    expect(isAskedIn("Shall I merge Dan's branch?", 'Shall I merge Dan\u2019s branch: yes')).toBe(true)
+    expect(isAskedIn('Shall I delete the old backups?', 'Shall I delete the **old backups**? Kept them.')).toBe(true)
+    expect(isAskedIn('Shall I delete the old backups?', 'He chose: **"shall I   delete the old\nbackups"** and they are gone')).toBe(true)
+    expect(isAskedIn('Shall I delete the old backups?', 'Kept the old backups for now')).toBe(false)
+  })
+
+  test('a question with one telling word or none is asked only where it stands as the question itself: with its question mark, at the start of a sentence, a quotation, a line or a listed thing (#6073)', () => {
+    expect(isAskedIn('Should I merge it?', 'Should I merge it? Merge')).toBe(true)
+    expect(isAskedIn('Should I merge it?', '"Should I merge it?": merged it. Revert the commit to undo.')).toBe(true)
+    expect(isAskedIn('Should I merge it?', 'He chose: **"should I   merge it?"** and it is merged')).toBe(true)
     expect(isAskedIn('Want me to?', 'Want me to? Yes No')).toBe(true)
     expect(isAskedIn('Go ahead?', '> _Go ahead?_\nYes')).toBe(true)
-    expect(isAskedIn('Which do you want, A or B?', 'Asked: \u201cWhich do you\nwant, A or B\u201d. Took A.')).toBe(true)
-    expect(isAskedIn("Shall I merge Dan's branch?", 'Shall I merge Dan\u2019s branch: yes')).toBe(true)
+    expect(isAskedIn('Which do you want, A or B?', 'Asked: \u201cWhich do you\nwant, A or B?\u201d Took A.')).toBe(true)
+    expect(isAskedIn('Merge?', '**Merge?** Yes: merged. Revert the commit to undo.')).toBe(true)
+    expect(isAskedIn('Merge?', 'You were asked "Merge?" and the answer taken was yes.')).toBe(true)
+    expect(isAskedIn('Merge?', 'Decided:\n1. Merge? Yes, merged.')).toBe(true)
+    expect(isAskedIn('Merge?', '2) Merge? Yes, merged.')).toBe(true)
+    expect(isAskedIn('Merge?', '- Merge? Yes, merged.')).toBe(true)
+    expect(isAskedIn('Merge?', 'The suite is green. Merge? Yes.')).toBe(true)
+    expect(isAskedIn('Merge?', 'Which issue next?\nNext\n#12\n#13\nMerge?\nBranch\nYes\nNo')).toBe(true)
+    expect(isAskedIn('**Merge?**', 'Merge? Yes')).toBe(true)
+    expect(isAskedIn('Merge?', questionHold('Merge?'))).toBe(true)
+    expect(isAskedIn('Merge?', 'The hold showed ("Merge?") and the answer taken was yes.')).toBe(true)
+  })
+
+  test('a short question is not quoted by words that only use its words (#6073)', () => {
+    expect(isAskedIn('Merge?', 'Filed #6090 to merge the two readers. Close it to undo.')).toBe(false)
+    expect(isAskedIn('Proceed?', 'Which issue should we proceed with next?')).toBe(false)
+    expect(isAskedIn('Ready?', 'The branch is ready for review.')).toBe(false)
+    expect(isAskedIn('Ready?', 'Are you ready? Yes No')).toBe(false)
+    expect(isAskedIn('Want me to?', 'Left it, unless you want me to change it.')).toBe(false)
+    expect(isAskedIn('Should I?', 'Which one should I take first?')).toBe(false)
+    expect(isAskedIn('Is that OK?', 'Kept the old name, is that ok later')).toBe(false)
+    expect(isAskedIn('Should I merge it?', 'He chose: **"should I merge it"** and it is merged')).toBe(false)
+    expect(isAskedIn('Should I merge it?', 'Which branch should I merge?')).toBe(false)
+    expect(isAskedIn('Merge?', 'Which issue next? Next #12 #13 Merge? Branch Yes No')).toBe(false)
+    expect(isAskedIn('Merge?', 'Shall I rebase, merge? Yes')).toBe(false)
+    expect(isAskedIn('Merge?', 'Squash-merge? Yes No')).toBe(false)
+    expect(isAskedIn('Merge?', 'Its is_merge? flag is set')).toBe(false)
+    expect(isAskedIn('Merge?', 'Do the "big" merge? Yes')).toBe(false)
+    expect(isAskedIn('Merge?', 'Merge it? Yes')).toBe(false)
+    expect(isAskedIn('Merge?', 'Merge')).toBe(false)
   })
 
   test('a question longer than the hold shows is quoted by the part of it the hold shows (#6073)', () => {
@@ -564,6 +628,7 @@ describe('isAskedIn', () => {
     expect(isAskedIn('Should I merge it?', 'Should it merge? I think so')).toBe(false)
     expect(isAskedIn('Merge it?', 'Submerge it? Yes No')).toBe(false)
     expect(isAskedIn('Merge it?', 'Merge items? Yes No')).toBe(false)
+    expect(isAskedIn('Shall I delete the backups?', 'Shall I delete the backupsets? Yes')).toBe(false)
     expect(isAskedIn('?', 'Anything at all?')).toBe(false)
   })
 

@@ -146,7 +146,7 @@ const isLeftUnanswered = (result: unknown): boolean => {
 type Shown = { question?: unknown; header?: unknown; options?: unknown }
 type Choice = { label?: unknown }
 
-const saidIn = (parts: readonly unknown[]): string => parts.filter((part): part is string => typeof part === 'string' && part !== '').join(' ')
+const saidIn = (parts: readonly unknown[]): string => parts.filter((part): part is string => typeof part === 'string' && part !== '').join('\n')
 
 const choiceLabels = (options: unknown): unknown[] => (Array.isArray(options) ? options.map((o: unknown) => (typeof o === 'object' && o !== null ? (o as Choice).label : undefined)) : [])
 
@@ -243,22 +243,72 @@ export const isAbout = (pinned: string, asked: string): boolean => {
 
 export const clipped = (question: string, max: number): string => (question.length > max ? `${question.slice(0, max - CUT.length).trimEnd()}${CUT}` : question)
 
-const MARKS = /[*_>`"'\u2018\u2019\u201c\u201d\u00ab\u00bb]/gu
+const MARK = new Set('*_>`"\'\u2018\u2019\u201c\u201d\u00ab\u00bb')
+const ENDS_A_SENTENCE = new Set('.!?:')
 const IN_A_WORD = /[\p{L}\p{N}]/u
+const LISTED = /^\s*(?:[-*+]|\d+[.)])\s+/
+
+const isInAWord = (letter: string | undefined): boolean => letter !== undefined && counted(IN_A_WORD).test(letter)
 
 const quotable = (text: string): string =>
-  text
-    .toLowerCase()
-    .replace(counted(MARKS), '')
+  [...text.toLowerCase()]
+    .filter(letter => !MARK.has(letter))
+    .join('')
     .replace(counted(/\s+/g), ' ')
     .trim()
+
+type Spoken = { text: string; opens: boolean[] }
+
+const OPENS_A_BRACKET = new Set('([')
+
+const spoken = (raw: string): Spoken => {
+  const letters: string[] = []
+  const opens: boolean[] = []
+  const say = (letter: string, isOpening: boolean): void => {
+    letters.push(letter)
+    opens.push(isOpening, ...Array<boolean>(letter.length - 1).fill(false))
+  }
+  const gap = (): void => {
+    if (letters.length > 0 && letters.at(-1) !== ' ') say(' ', false)
+  }
+  for (const line of raw.toLowerCase().split('\n')) {
+    let isOpening = true
+    let hasEnded = false
+    let isAfterAGap = true
+    gap()
+    for (const letter of line.replace(counted(LISTED), '')) {
+      if (MARK.has(letter)) {
+        isOpening ||= isAfterAGap
+      } else if (counted(/\s/).test(letter)) {
+        isOpening ||= hasEnded
+        hasEnded = false
+        isAfterAGap = true
+        gap()
+      } else {
+        say(letter, isOpening)
+        hasEnded = ENDS_A_SENTENCE.has(letter)
+        isAfterAGap = OPENS_A_BRACKET.has(letter)
+        isOpening = isAfterAGap || (isOpening && !hasEnded && !isInAWord(letter))
+      }
+    }
+  }
+  return { text: letters.join('').trimEnd(), opens }
+}
+
+const standsIn = (said: string, question: string): boolean => {
+  const quoted = spoken(question).text
+  if (!counted(IN_A_WORD).test(quoted)) return false
+  const theirs = spoken(said)
+  for (let at = theirs.text.indexOf(quoted); at >= 0; at = theirs.text.indexOf(quoted, at + 1)) {
+    if (theirs.opens[at] === true && !isInAWord(theirs.text[at + quoted.length])) return true
+  }
+  return false
+}
 
 const asQuoted = (question: string): string[] =>
   (question.length > CLIP ? [question, clipped(question, CLIP).slice(0, -CUT.length).replace(counted(/[\p{L}\p{N}]+$/u), '')] : [question])
     .map(shown => quotable(shown).replace(counted(/[\s?!.:;,]+$/), ''))
     .filter(shown => counted(IN_A_WORD).test(shown))
-
-const isInAWord = (letter: string | undefined): boolean => letter !== undefined && counted(IN_A_WORD).test(letter)
 
 const holds = (said: string, quoted: string): boolean => {
   for (let at = said.indexOf(quoted); at >= 0; at = said.indexOf(quoted, at + 1)) {
@@ -273,9 +323,9 @@ const isQuotedIn = (question: string, said: string): boolean => {
 }
 
 export const isAskedIn = (question: string, said: string): boolean => {
-  if (isQuotedIn(question, said)) return true
   const ours = wordsOf(question)
-  if (ours.size < ASKED_MIN) return false
+  if (ours.size < ASKED_MIN) return standsIn(said, question)
+  if (isQuotedIn(question, said)) return true
   const theirs = wordsOf(said)
   const shared = [...ours].filter(w => theirs.has(w)).length
   return shared >= Math.min(ours.size, ASKED_ALL) && shared * 2 >= ours.size
@@ -283,7 +333,6 @@ export const isAskedIn = (question: string, said: string): boolean => {
 
 const DECIDED = /^[\s>*_#-]*decided for you\b/im
 const HEADING = /^\s*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/
-const LISTED = /^\s*(?:[-*+]|\d+[.)])\s+/
 
 const decidedIn = (text: string): string[] => {
   const heading = counted(DECIDED).exec(text)
