@@ -744,13 +744,19 @@ runner_keep_unfinished(){
 # also what keeps a run over a throwaway fixture structurally unable to write into the real store.
 # Nothing is truncated or trusted to be unique by luck: `/` and `%` are the only characters
 # encoded, and both are encoded, so two different paths cannot produce one file name (L15).
-suite_key(){   # suite_key <suite path> -> the record's file name, or nothing
+suite_key_set(){
+  _key=""
   [ -n "$root" ] || return 0
   _sk="$1"
   case "$_sk" in /*) ;; *) _sk="$PWD/$_sk" ;; esac
   case "$_sk" in "$root"/*) ;; *) return 0 ;; esac
-  printf '%s' "${_sk#"$root"/}" | sed 's/%/%25/g; s#/#%2F#g'
+  _sk="${_sk#"$root"/}"; _sk="${_sk//%/%25}"; _key="${_sk//\//%2F}"
 }
+suite_key(){ suite_key_set "$1"; printf '%s' "$_key"; }
+if ! { [ -f "$SELF_DIR/lib/launch-first.sh" ] && . "$SELF_DIR/lib/launch-first.sh"; }; then
+  launch_first_read(){ echo "run-all-tests: $SELF_DIR/lib/launch-first.sh is missing, so this run launches every suite longest first and records no failure." >&2; return 1; }
+  launch_first_record(){ :; }
+fi
 
 suite_record(){
   _rec_sec=""; _rec_checks=""; _rec_share=""; _rec_parts=""
@@ -1224,17 +1230,12 @@ EOF
 _part_rel(){ # _part_rel <suite path> -> sets _rel to its path inside the repo, or the path itself
   case "$1" in "$root"/*) _rel="${1#"$root"/}" ;; *) _rel="$1" ;; esac
 }
-# What suite_seconds reads, without the processes it starts: the same record, keyed as suite_key
-# keys it (only a suite inside the repo has one, `%` then `/` encoded), its first field, and nothing
-# unless that is a whole number. The dealing check in tests/test-ci-workflow.sh reads a record
-# written under that key, so the two cannot drift apart unseen.
 _part_seconds(){ # _part_seconds <suite path> -> sets _sec to its measured seconds, or empty
   local _k _v _rest
   _sec=""
-  [ -n "$TIMINGS" ] && [ -n "$root" ] || return 0
-  case "$1" in "$root"/*) _k="${1#"$root"/}" ;; *) return 0 ;; esac
-  _k="${_k//%/%25}"; _k="${_k//\//%2F}"
-  [ -f "$TIMINGS/$_k" ] || return 0
+  [ -n "$TIMINGS" ] || return 0
+  suite_key_set "$1"; _k="$_key"
+  [ -n "$_k" ] && [ -f "$TIMINGS/$_k" ] || return 0
   IFS=' ' read -r _v _rest < "$TIMINGS/$_k" 2>/dev/null || [ -n "$_v" ] || return 0
   case "$_v" in ''|*[!0-9]*) return 0 ;; esac
   _sec="$_v"
@@ -1481,9 +1482,7 @@ if [ "$ran" -gt 0 ]; then
   # 2026-08-21, 124 seconds against 88 the oversubscribed way it replaced.
   #
   # There are `at_once` lanes, each with a share, and a suite is granted the share of the lane it
-  # launches into. Lane 1 is the first launch, which is the longest suite, because the launch order
-  # is longest first. It takes the largest share the budget allows while still leaving every other
-  # lane a slot of its own.
+  # launches into.
   #
   # Never more than half the budget while anything else has to run. A grant is fixed for the life
   # of the suite, so handing one suite most of the machine would leave a second long suite crawling
@@ -1644,27 +1643,6 @@ if [ "$ran" -gt 0 ]; then
   trap 'runner_cleanup; exit 143' TERM
   trap 'runner_cleanup; exit 129' HUP
 
-  # Launched LONGEST FIRST, judged by what each suite was MEASURED to cost (#144). Lane 1
-  # carries the largest share of the budget and lane 1 is whatever launches first, so this line
-  # decides which suite the machine is actually spent on.
-  #
-  # It used to be judged by file SIZE, which was right only because the largest file happened to
-  # be the slowest suite. Bytes are not seconds, and the day those two came apart the big share
-  # would have gone to a suite that cannot use it while the slow one ran on one slot. Nothing
-  # would have reported that: the run would simply be slower, which is the symptom #139 existed
-  # to remove.
-  #
-  # Size is still the fallback, and it is the honest one for a suite nobody has measured yet: a
-  # first run and a newly added suite have no record, and inventing a duration for them would be
-  # a number the code made up sitting beside numbers the machine reported (L192).
-  #
-  # Measured suites lead, in duration order, and unmeasured ones follow in size order. The other
-  # way round would hand the largest share to a brand new suite every time one was added, purely
-  # for being unknown. Which of the two a run used is printed below, because a run that fell back
-  # to size reads exactly like one that ordered by measurement (L11).
-  #
-  # Nothing here learns WHICH suite is slow from a list anybody maintains. The record is written
-  # by the run itself, at the bottom of this file, from the clock (L96).
   # THE LIVE SPOOL, before anything runs. No suite may write into Dan's real
   # store of subagent findings, and for weeks one did: test-blank-check-cost.sh
   # sourced the spool library and only then set the override, so the location had
@@ -1933,16 +1911,12 @@ LIVECOPY
     done | sort -t "$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr -k5,5
   )"
   _timed="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" '$1 == 1' | grep -c . || true)"
-  echo "run-all-tests: launch order from measured wall clock for ${_timed:-0} of $ran suite(s), file size for the rest"
-  # And the order itself, named, before anything starts (claude-config#209). The line above says
-  # which RULE was used and this one says what that rule produced, which are different facts: a
-  # run can order by measurement and still put the wrong suite first if the records are stale.
-  #
-  # It is also the only load-proof way to check the rule. The lane a suite is handed is two removes
-  # from the order (a lane is reused the moment the suite in it finishes), so a check that reads a
-  # lane is really reading how busy the machine was, and one did: it failed once in 233 CI runs and
-  # cost a full re-run to learn nothing (L293). This is computed here, before the first launch, so
-  # nothing the machine does afterwards can move it.
+  _early_said=""
+  if [ "${_timed:-0}" -gt 0 ] && launch_first_read && _early="$(printf '%s\n' "$launch_order" | launch_first_sort "$at_once")"; then
+    launch_order="$_early"
+    _early_said="; quick suites and those that failed often lately go early"
+  fi
+  echo "run-all-tests: launch order from measured wall clock for ${_timed:-0} of $ran suite(s), file size for the rest$_early_said"
   echo "run-all-tests: launch order: $(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NF{printf "%s%s", (NR>1 ? " " : ""), $5}' | sed "s#[^ ]*/##g")"
 
   [ -z "$GHR_CHECK" ] || ghr_named "${suites[@]}"
@@ -1956,7 +1930,20 @@ LIVECOPY
           "$DEADLINE_WHAT" "$RUNNER_KILL_TREE" "$_bs_at" ) < /dev/null &
       echo "$!" > "$WORK/backstop.pid"
       [ -z "$BACKSTOP_PIDFILE" ] || echo "$!" > "$BACKSTOP_PIDFILE" )
-    echo "run-all-tests: the backstop stops every suite still running ${BACKSTOP_RESERVE}s before $DEADLINE_WHAT, and starts none after that, so a suite that outlives its own wall clock fails by name before the run is cut off."
+    _bs_pid="$(cat "$WORK/backstop.pid" 2>/dev/null)"; _bs_looks=0
+    while [ ! -e "$WORK/backstop.armed" ] && [ "$_bs_looks" -lt 300 ] && pid_not_gone "$_bs_pid"; do
+      _bs_looks=$(( _bs_looks + 1 )); sleep 0.1
+    done
+    if [ -e "$WORK/backstop.armed" ]; then
+      echo "run-all-tests: the backstop stops every suite still running ${BACKSTOP_RESERVE}s before $DEADLINE_WHAT, and starts none after that, so a suite that outlives its own wall clock fails by name before the run is cut off."
+    elif pid_not_gone "$_bs_pid"; then
+      echo "run-all-tests: the backstop had not said it was armed after $_bs_looks looks, so this run does not promise that a suite is stopped before $DEADLINE_WHAT."
+    else
+      if [ -s "$WORK/backstop.refused" ]; then _bs_why="$(cat "$WORK/backstop.refused")"
+      elif [ ! -f "$SELF_DIR/lib/run-backstop.sh" ]; then _bs_why="$SELF_DIR/lib/run-backstop.sh is missing"
+      else _bs_why="it ended before it was armed, and gave no reason"; fi
+      echo "run-all-tests: this run has no backstop, so nothing stops a suite before $DEADLINE_WHAT: $_bs_why."
+    fi
   fi
   lane_pid=(); share_of=()
   _l=1
@@ -2221,6 +2208,7 @@ if [ -n "$UNMEASURED_RECORD" ] && ! { : > "$UNMEASURED_RECORD"; } 2>/dev/null; t
   UNMEASURED_RECORD=""
 fi
 divisions=""
+failed_first=()
 idx=0
 for suite in ${suites[@]+"${suites[@]}"}; do
     name="$(basename "$suite")"
@@ -2458,6 +2446,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     if [ "$code" -ne 0 ] || { [ -n "$tally" ] && [ "$tally" -gt 0 ]; } || [ -n "$unran_lines" ] || [ -n "$stray_lines" ]; then
       failed=$((failed + 1))
       failed_names="$failed_names $name"
+      [ -n "$stopped_by_backstop" ] || failed_first+=("$suite")
       # Was it a FLAKE? Run it once more and say so (claude-config#245).
       #
       # Three suites failed three separate full runs on 2026-08-31 on three different assertions and
@@ -2692,6 +2681,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         "$name" "$_nc" "$_pc"
     fi
 done
+launch_first_record ${failed_first[@]+"${failed_first[@]}"}
 
 echo
 # The slowest, named, which is what somebody reads when a run got slower (claude-config#150). Built
@@ -2714,7 +2704,7 @@ echo
 # something else. The figure is what the next run will order by, so this says the lead was wrong
 # exactly when the next run will lead with another suite. Strictly more as rank_key compares, so a
 # tie, settled by size and path, is not called wrong; and a lead with no figure at all is not judged.
-if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ]; then
+if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ] && [ "$at_once" -gt 1 ]; then
   _lead_i="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NR == 1 { print $4 }')"
   _lead_first="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NR == 1 { print $5 }')"
   _lead_first="${_lead_first##*/}"

@@ -8333,7 +8333,10 @@ beginning with how long the run has gone. The deadline, the beat and the poll ar
 (`PR_OPENING_CHECK_DEADLINE_SECONDS`, `PR_OPENING_CHECK_BEAT_SECONDS`,
 `PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. At the deadline it stops everything it
 started and records no pass, and a run ended by a signal does the same and says `STOPPED` as its
-last line. The still running count is read from the runner's own progress lines. An empty
+last line. The still running count is read from the runner's own progress lines. So are the suites that
+have ended in an error so far, said on that line as soon as each ends (the first ten by name, the
+rest as a count) and worded as a first reading,
+never the verdict: a rerun, or main failing the same way, may still clear one (#5892). An empty
 listing, a runner that does not say every suite passed, and a suite that could not run or be
 measured are each a failure, never a pass. A head already passed is not run again: a run on it
 renews its pass. A record two weeks old is removed by a later run, with the runner output kept
@@ -16574,7 +16577,10 @@ not depend on how busy the Mac is (#1937); it is refused the same way.
 
 It also arms a backstop (`hooks/lib/run-backstop.sh`) wherever the deadline came from the CI job, or
 `HOOK_TESTS_BACKSTOP_RESERVE` is set. A deadline handed down by the run around this one arms none, and
-leaves the backstop to that run. `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
+leaves the backstop to that run. The backstop marks itself armed (`backstop.armed` in the run's work
+folder) once its own checks have passed, and only then does the run say it has one. A backstop that ended
+unarmed means the run says it has none and why; one still not armed after 30 seconds means the run says
+it does not promise a stop. Either way it still runs every suite (#6109). `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
 `150`), the backstop names every suite still running and stops it. After that the run starts no
 further suite and no flake recheck, and names each suite it did not start as not run (#5699). A red
 CI job's note marks both kinds, `test-x.sh STOPPED BY THE RUN` and `test-x.sh NOT STARTED`, so the
@@ -16634,10 +16640,30 @@ fighting itself.
 
 Results are collected and printed in the order the suites were FOUND, never the order they
 finished, so two runs of the same tree produce the same page and a difference between them is a
-difference in the suites rather than in the machine's mood. Suites are launched longest first,
-judged by what each one was MEASURED to cost: every run records each suite's wall clock with the
-share it ran at, and the next run orders by the figure below. Lane 1 carries the largest share of the budget and lane 1 is whatever
-launches first, so this is what decides which suite the machine is spent on.
+difference in the suites rather than in the machine's mood. Suites are launched by what each one was
+MEASURED to cost: every run records each suite's wall clock with the share it ran at, and the next
+run orders by the figure below. Lane 1 carries the largest share of the budget and lane 1 is
+whatever launches first, so this is what decides which suite the machine is spent on.
+
+The order (`hooks/lib/launch-first.sh`, #5892) is the longest suite, which keeps lane 1; then what a
+failure is most likely to show in soonest; then the rest longest first, and suites with no time yet
+last. What goes early, in this order:
+
+1. quick suites that failed in the last 14 days, most failures first
+2. up to ten longer suites that failed twice or more in the last 14 days, most failures first
+3. every other quick suite, shortest first
+
+A quick suite is one recorded at 15 seconds or less. With one suite at a time there is no share to
+keep, so the longest waits its turn after those. Replayed on 2026-12-31 over 288 opening checks kept on the personal MacBook, the first failure came at a median
+of 79 seconds against 523 longest first, and the checks took 1% longer in all.
+
+Each run records the suites whose first run in it failed, a flaky one too, as an empty file per
+failure in `.failed-lately/` inside the timings folder, so moving or turning off the timings does the
+same to it. A suite the run's backstop stopped or never started is not recorded, nor is
+one that fails because it could not run, take its lock or measure what it judges, and a run
+ended before its report (a deadline, a cancel) records none. The newest ten
+failures of a suite are kept, none past 14 days. Where that record cannot be read the run says so and
+launches every suite longest first. A run with no timing record at all goes by file size, as before.
 
 What a suite is ranked by is its time at the smallest share it has been measured at, recorded with
 that share, never simply its last wall clock (#3388). A suite that divides its own work by its share

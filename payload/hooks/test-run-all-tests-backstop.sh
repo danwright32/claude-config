@@ -20,6 +20,10 @@ lacks() { case "$3" in *"$2"*) check "$1" "expected NOT to contain [$2], got: ${
 TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.backstop.XXXXXXXX")" || TMPROOT=""
 case "${TMPROOT%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$TMPROOT'" >&2; exit 2 ;; esac
 trap 'rm -rf "$TMPROOT"' EXIT
+. "$DIR/lib/fixture-runner-home.sh" && fixture_runner_home "$TMPROOT/fixture-home" || {
+  echo "test-run-all-tests-backstop: the fixture runs could not be given a config folder of their own, so nothing was tested" >&2
+  exit 2
+}
 
 mk_hanging() {
   mkdir -p "$1"
@@ -75,6 +79,8 @@ check "... and stopped it before it finished its work" "$([ ! -e "$R/hangs-finis
 has "... saying the suite armed no deadline of its own" "test-hangs.sh armed no wall clock of its own, so nothing else would have stopped it" "$out"
 has "... and listing what it was running when stopped" "bash $R/suites/test-hangs.sh" "$out"
 has "its FAIL line carries the reason in the suite's own output" "STOPPED BY THE RUN: test-hangs.sh was still running 150s before the deadline in HOOK_TESTS_DEADLINE" "$out"
+check "#5892 and a suite the run stopped or never started is not recorded as having failed lately" \
+  "$([ -d "$R/store" ] && [ -z "$(find "$R/store/.failed-lately" -type f 2>/dev/null)" ] && echo ok || echo "kept: $(ls -A "$R/store" "$R/store/.failed-lately" 2>&1 | tr '\n' ' ')")"
 has "a suite the backstop stopped is not run again" "not rechecked: the run's backstop stopped it" "$out"
 check "the suite waiting for a lane is not started once the backstop has fired" "$([ ! -e "$R/quick-ran" ] && echo ok || echo "test-quick.sh ran")"
 has "... and is named as not started" "STOPPED BY THE RUN: test-quick.sh was not started, because the run's backstop had fired" "$out"
@@ -231,6 +237,37 @@ lacks "... and arms no backstop" "the backstop stops every suite" "$out"
 out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000)"; code=$?
 check "a run handed a deadline by the run around it passes" "$([ "$code" -eq 0 ] && echo ok || echo "exit $code: ${out:0:2000}")"
 lacks "... and leaves the backstop to that run" "the backstop stops every suite" "$out"
+lacks "... saying nothing of having none" "no backstop" "$out"
+
+mkdir -p "$TMPROOT/runner-copy"; COPY="$(cd "$TMPROOT/runner-copy" && pwd)"
+cp "$RUNNER" "$COPY/" && cp -R "$DIR/lib" "$COPY/lib"
+copy_run() {
+  RUNNER="$COPY/run-all-tests.sh" run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150
+}
+out="$(copy_run)"; code=$?
+has "the control: a copy of the runner with its backstop's file promises one" "the backstop stops every suite still running 150s before" "$out"
+{ printf 'run_clock() { return 1; }\n'; cat "$DIR/lib/run-backstop.sh"; } > "$COPY/lib/run-backstop.sh"
+rm -f "$R/alone-ran"
+out="$(copy_run)"; code=$?
+lacks "#6109 a run whose backstop could not read the clock promises none" "the backstop stops every suite" "$out"
+has "#6109 ... and says it has none, with the backstop's own reason" "run-all-tests: this run has no backstop, so nothing stops a suite before the deadline in HOOK_TESTS_DEADLINE: it could not read the run clock" "$out"
+check "#6109 ... and still runs every suite, and passes" "$([ "$code" -eq 0 ] && [ -e "$R/alone-ran" ] && echo ok || echo "exit $code: ${out:0:2000}")"
+printf 'exit 3\n' > "$COPY/lib/run-backstop.sh"
+out="$(copy_run)"; code=$?
+lacks "#6109 a run whose backstop ended without a word promises none" "the backstop stops every suite" "$out"
+has "#6109 ... and says it ended before it was armed" "run-all-tests: this run has no backstop, so nothing stops a suite before the deadline in HOOK_TESTS_DEADLINE: it ended before it was armed, and gave no reason" "$out"
+printf 'while kill -0 "$1" 2>/dev/null; do "%s" 0.2; done\n' "$REAL_SLEEP" > "$COPY/lib/run-backstop.sh"
+QUICKNAP="$TMPROOT/quick-nap-bin"; mkdir -p "$QUICKNAP"
+printf '#!/bin/sh\n[ "$1" = 0.1 ] || exec "%s" "$@"\n' "$REAL_SLEEP" > "$QUICKNAP/sleep"; chmod +x "$QUICKNAP/sleep"
+out="$(PATH="$QUICKNAP:$PATH" copy_run)"; code=$?
+lacks "#6109 a run whose backstop never says it is armed promises none" "the backstop stops every suite" "$out"
+has "#6109 ... says so, and goes on rather than waiting for it" "the backstop had not said it was armed after 300 looks, so this run does not promise that a suite is stopped before" "$out"
+check "#6109 ... and passes" "$([ "$code" -eq 0 ] && echo ok || echo "exit $code: ${out:0:2000}")"
+rm -f "$COPY/lib/run-backstop.sh" "$R/alone-ran"
+out="$(copy_run)"; code=$?
+lacks "#6109 a run with no backstop file promises none" "the backstop stops every suite" "$out"
+has "#6109 ... and names the missing file" "run-all-tests: this run has no backstop, so nothing stops a suite before the deadline in HOOK_TESTS_DEADLINE: $COPY/lib/run-backstop.sh is missing" "$out"
+check "#6109 ... and still runs every suite, and passes" "$([ "$code" -eq 0 ] && [ -e "$R/alone-ran" ] && echo ok || echo "exit $code: ${out:0:2000}")"
 
 out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=soon)"; code=$?
 check "a backstop reserve that is not a whole number is refused" "$([ "$code" -eq 1 ] && echo ok || echo "exit $code")"
