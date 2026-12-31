@@ -8,9 +8,17 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 
 payload="$(cat 2>/dev/null || true)"
 after_the_transcripts_own_path="${payload#*\"tool_input\"}"
-case "$after_the_transcripts_own_path" in *.claude*) ;; *) exit 0 ;; esac
-case "$after_the_transcripts_own_path" in *projects*) ;; *) exit 0 ;; esac
 case "$after_the_transcripts_own_path" in *'"file_path"'*|*'<<'*) ;; *) exit 0 ;; esac
+
+names_both() { [[ "$1" == *.claude* && "$1" == *projects* ]]; }
+edited_file_may_name_both() {
+  [[ "$1" == *'"file_path"'* ]] || return 1
+  local path="${1#*\"file_path\"}"
+  path="${path#*\"}"; path="${path%%\"*}"
+  [[ "$path" != *\\* ]] || return 0
+  grep -qF -e .claude -- "$path" 2>/dev/null && grep -qF -e projects -- "$path" 2>/dev/null
+}
+names_both "$after_the_transcripts_own_path" || edited_file_may_name_both "$after_the_transcripts_own_path" || exit 0
 
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_context_json() {
   printf '{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "%s"}}\n' "${2//[^A-Za-z0-9 .,:;()\/_=+#~-]/}"; }

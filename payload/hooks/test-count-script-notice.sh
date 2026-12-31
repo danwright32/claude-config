@@ -989,6 +989,21 @@ tell edit "$WORK/kept.py" 'paths = glob.glob(os.path.expanduser("~/.claude/proje
 says "an edit that writes the listing line is met" "$READER_LINE"
 tell multi "$WORK/kept.py" "DAYS = 30" 'paths = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))'
 says "and so is one of several edits" "$READER_LINE"
+cat > "$WORK/turned.py" <<'PY'
+import os
+ROOT = os.path.expanduser("~/.claude/projects")
+DAYS = 30
+names = os.listdir(ROOT)
+print(len(names), DAYS)
+PY
+tell edit "$WORK/turned.py" "listdir(ROOT)"
+says "an edit that writes only part of the listing line is met" "$READER_LINE"
+tell edit "$WORK/turned.py" $'DAYS = 30\nnames ='
+says "and so is one that ends partway through it" "$READER_LINE"
+tell edit "$WORK/turned.py" $'print(len(names), DAYS)\n'
+quiet "one that writes only the line after it says nothing"
+tell edit "$WORK/turned.py" ""
+quiet "nor does one that only takes text out"
 
 wrote broken.py <<'PY'
 import glob
@@ -1028,6 +1043,11 @@ python3 -I "$WORK/payload.py" bash "$WORK/command.txt" > "$WORK/ordinary.json"
 out="$(PATH="$WORK/counted:$PATH" bash "$HOOK" < "$WORK/ordinary.json" 2>&1)"; rc=$?
 quiet "an ordinary command, in a session whose own transcript is under the folder, is told nothing"
 if [ -e "$WORK/started" ]; then no "and starts no python"; else yes; fi
+printf 'DAYS = 30\n' > "$WORK/plain.py"
+python3 -I "$WORK/payload.py" edit "$WORK/plain.py" "DAYS = 30" > "$WORK/ordinary.json"
+out="$(PATH="$WORK/counted:$PATH" bash "$HOOK" < "$WORK/ordinary.json" 2>&1)"; rc=$?
+quiet "an edit to a script that never names the folder is told nothing"
+if [ -e "$WORK/started" ]; then no "and that starts no python either"; else yes; fi
 
 out="$(printf 'not json, naming .claude and projects' | bash "$HOOK" 2>&1)"; rc=$?
 quiet "a call it cannot read: nothing to say"

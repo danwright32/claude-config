@@ -211,6 +211,17 @@ def unread(name, why):
             "the folder itself is not known. If it is a count: %s" % (name, why, WHAT_TO_WRITE))
 
 
+def lines_holding(text, wrote):
+    held = set()
+    for written in filter(None, (t.strip("\n") for t in wrote)):
+        at = text.find(written)
+        while at >= 0:
+            first = text.count("\n", 0, at) + 1
+            held.update(range(first, first + written.count("\n") + 1))
+            at = text.find(written, at + len(written))
+    return held
+
+
 def judged(script):
     name, language, text, wrote = script
     if not may_name_folder(text):
@@ -224,10 +235,10 @@ def judged(script):
                 for body_language, why in e.bodies]
     except Unread as e:
         return unread(name, "not valid %s: %s" % (language, e))
-    source = text.split("\n")
     names_folder = any(NAMED.search(t) for t in wrote)
     if not names_folder and wrote != [text]:
-        lines = [n for n in lines if any(source[n - 1].strip() in t for t in wrote)]
+        written = lines_holding(text, wrote)
+        lines = [n for n in lines if n in written]
     return "\n\n".join(([met(name, lines)] if lines else []) + said) or None
 
 
