@@ -1049,6 +1049,25 @@ got="$(printf 'not json' | python3 -I -B "$LIB" night)"
 case "$got" in *'"verdict": "refuse"'*failed*) check "a payload that is not JSON is refused, saying the reader failed" ok ;; *) check "a payload that is not JSON is refused, saying the reader failed" "got: ${got:0:300}" ;; esac
 got="$(printf '[1]' | python3 -I -B "$LIB" night)"
 case "$got" in *'"verdict": "refuse"'*) check "a payload that is no object is refused" ok ;; *) check "a payload that is no object is refused" "got: ${got:0:300}" ;; esac
+mkdir -p "$WORK/stub-docker"
+cat > "$WORK/stub-docker/docker" <<'STUB'
+#!/bin/sh
+if [ "$1" = context ]; then echo unix:///var/run/docker.sock; exit 0; fi
+[ "$1" = inspect ] && echo '[{"Config": {"Image": "postgres:16", "Env": []}, "HostConfig": {"NetworkMode": "bridge", "Privileged": false}, "Mounts": []}]' && exit 0
+exit 1
+STUB
+chmod +x "$WORK/stub-docker/docker"
+in_a_local_test_database() {
+  local label="$1" want="$2"
+  (unset DOCKER_HOST DOCKER_CONTEXT; PATH="$WORK/stub-docker:$PATH" night Bash "$(bash_in "$3")" "$WORK/elsewhere" "$NONE_T") > "$WORK/local-night.out"
+  got="$(cat "$WORK/local-night.out")"
+  # shellcheck disable=SC2254
+  case "$got" in $want) check "$label" ok ;; *) check "$label" "wanted $want, got ${got:0:500}" ;; esac
+}
+in_a_local_test_database "a delete read whole in a local test database goes ahead at night" "$PASSES" "docker exec testdb psql -c 'delete from t'"
+in_a_local_test_database "a run with a part unread in a local test database is refused at night, saying only what could not be read" \
+  'refuse|False|False|run a statement with psql|whether it deletes data cannot be told: psql is not provably read only (*known only as it runs)' 'docker exec testdb psql -c "$SQL"'
+
 ALONE="$WORK/alone"
 mkdir -p "$ALONE"
 python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$ALONE" sql-deletes-data.py >/dev/null 2>&1 \

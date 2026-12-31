@@ -6,7 +6,8 @@ call, went unasked. This file reads those calls. It decides only two things: whe
 statements against a database, and which statements. Whether a statement is read only is never
 decided here: every statement found is handed to judge(), which is lib/sql-read-only.py's, the one
 rule read-only-query-allow.sh approves by (L342), so the two hooks cannot disagree about one.
-Anything that runs statements this file cannot find, or cannot read, is asked about.
+Anything that runs statements this file cannot find, or cannot read, is asked about, but for a run
+in a local test database, whose finding is marked and passed over by day (is_let_through()).
 
 Since #2632 it also names the Supabase tools that change a database with no statement at all
 (SUPABASE_CHANGES), which the rules above could not see because there is nothing to judge.
@@ -23,6 +24,8 @@ call without signing in.
   named_as_function_deploy(tool)         whether a tool's name alone says it deploys an edge function
   bash_findings(command, judge, sw, cwd) one Bash command; sw is lib/shell-words.py, loaded; cwd
                                          the session's directory, from the hook payload
+  is_let_through(finding)                whether a finding is a local test database's run with a part
+                                         unread, which db-write-ask.sh does not ask about (#6072)
   is_function_deploy(finding)            whether a finding is about a deploy and not a database
   is_applicable(finding)                 whether a finding is one Dan's /db-apply Apply can cover
                                          (claude-config#2763): a `db push`, or a `db query` write
@@ -133,8 +136,8 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
     an option this file does not know, a shell variable or substitution in a statement, and a psql
     variable in one, cannot be classified and are asked about. A file's text is not read: the
     same command can write it first, so what was read would not be what runs (L64). psql run by
-    docker exec in a throwaway container on this Mac is not asked about where
-    lib/local-test-db.py can read all it is given, its files included.
+    docker exec in a throwaway container on this Mac gives no finding where lib/local-test-db.py
+    can read all it is given, its files included, and one marked is_let_through() where it cannot.
   - the Supabase CLI: `db query` by its statement, `db push` (unless --dry-run), `db reset`, and
     `migration up`, `down`, `repair` and `squash`. Measured as the write routes in use here: 76
     sqlite3 runs, 8 `supabase db query`, 2 `db push` and 1 `migration up` in 107,120 Bash calls
@@ -249,8 +252,6 @@ DB_WORDS = {
     "aurora", "rds",
 }
 MAX_DEPTH = 4
-# The largest `db query -f` file (#2763), or file fed to psql in a local test database, that is read;
-# a larger one is asked about unread. The hook has ten seconds in all.
 STATEMENT_FILE_MAX = 1 << 20
 NO_STATEMENT = "its statements are not in the command, so it reads them from its input"
 UNREAD_COMMAND = "a database client is named in a command"
@@ -312,6 +313,17 @@ class Applicable(tuple):
 def is_applicable(finding):
     """Whether one of bash_findings()'s findings is one an Apply can cover."""
     return isinstance(finding, Applicable)
+
+
+class LetThrough(tuple):
+    def __new__(cls, finding, why):
+        self = tuple.__new__(cls, (finding[0] + "; " + why, finding[1]))
+        self.unread = finding[0]
+        return self
+
+
+def is_let_through(finding):
+    return isinstance(finding, LetThrough)
 
 
 def _open_to_all(several=False):
@@ -1107,6 +1119,9 @@ def _line(command, judge, sw, depth, plain=None, cwd=""):
             why = throwaway.get(LOOP_BODY.sub("", text.strip()), not_among_them)
             if why is None:
                 continue
+            if getattr(why, "let_through", False):
+                out.extend(LetThrough(f, why) for f in found)
+                continue
             if why and IN_A_CONTAINER.search(text):
                 clause, statement = found[0]
                 found[0] = (clause + "; it is not passed as a local test run because " + why, statement)
@@ -1134,8 +1149,9 @@ def _throwaway_runs(command, sw, cwd):
         if not _containers:
             _containers.append(lib.Containers())
         reader = types.SimpleNamespace(expand=_script_expand, name_ok=_script_name_ok, read_file=read_statement_file,
-                                       strip_redirects=strip_redirects, psql=PSQL)
-        return lib.why_not_in_throwaway(_script_tree(command, sw, cwd), reader, sw, _containers[0], cwd or "")
+                                       strip_redirects=strip_redirects, psql=PSQL, clients=CLIENT_WORD,
+                                       tree=lambda text: _script_tree(text, sw, cwd))
+        return lib.why_not_in_throwaway(command, reader, sw, _containers[0], cwd or "")
     except Exception:
         return {}, ""
 
@@ -2235,7 +2251,8 @@ def _same_run(finding):
 
 def bash_findings(command, judge, sw, cwd=""):
     """Every (why, statement) one Bash command is asked about, in the order it runs them; [] when it
-    runs no database client, or only statements judge() shows to be read only. cwd is the session's
+    runs no database client, or only statements judge() shows to be read only. One that
+    is_let_through() marks is a finding too, though not asked about by day. cwd is the session's
     directory, which a plain Supabase run is read against.
 
     Since #3472 a command is read twice: by the reader's own reading, as it always was, and by the

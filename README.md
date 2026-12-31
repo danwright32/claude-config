@@ -15027,10 +15027,10 @@ the statement and the project named) for:
 - anything it cannot classify: a missing or non text query, a payload it cannot read whose text names
   one of these tools, or `lib/sql-read-only.py` failing to load (then a select is asked about too). For
   a shell client that also means statements in a file or on its input (`-f`, a pipe, a heredoc; the
-  file is not read, since the same command can write it first; a local test database, below, is the
-  exception), an option it does not know, a shell
-  variable or a psql variable in a statement, and `lib/db-write-calls.py` or `lib/shell-words.py`
-  failing to load. It is registered with `onFailure: "block"`, so a crash or a timeout refuses the call
+  file is not read, since the same command can write it first) and a shell variable or a psql variable
+  in a statement, each of these but in a local test database (below); an option it does not know; and
+  `lib/db-write-calls.py` or `lib/shell-words.py` failing to load. It is registered with
+  `onFailure: "block"`, so a crash or a timeout refuses the call
   rather than letting a write through unasked.
 
 It is registered for Bash and every MCP tool, since a database tool on a connector not yet seen can
@@ -15248,8 +15248,12 @@ The repository lines of `environment` are written there by `hooks/lib/automode_e
 Since #5861 (Dan's pick, 2026-12-27: "Stop asking for reads and writes"), `psql` run by `docker exec` in a
 throwaway Postgres container on this Mac passes with no question, reads and writes alike. An agent
 testing a migration had been stopped for each file of SQL it ran there. The hook says nothing for such
-a call, so auto mode's own check still decides. `hooks/lib/local-test-db.py` decides, and every doubt
-leaves the call to the rules above:
+a call, so auto mode's own check still decides. `hooks/lib/local-test-db.py` decides, by two questions
+it keeps apart. Which database the run reaches must be certain, and every doubt about it leaves the
+call to the rules above. What the run does there no longer has to be read (#6072, Dan's pick in a
+picker, 2026-12-30: "Let it through", described to him as "It asks only when it sees something risky,
+or when the database isn't clearly a local test one"). Dan was told the catch: a command the hook
+cannot read could reach another database without him being asked.
 
 - **Throwaway, by what Docker says of the container and never by its name.** `docker inspect` must show
   a Postgres image, no named volume and no folder of this Mac (either would outlive it or reach out of
@@ -15257,28 +15261,256 @@ leaves the call to the rules above:
   Docker in use must be on this Mac: `DOCKER_HOST` and the current context are both read. Docker is asked
   only when a command holds such a run, and one that does not answer in time (`DOCKER_SECONDS`) leaves the
   hook asking.
-- **The run stays in it.** `docker exec` with only `-i`, `-t` and `-u`, then `psql` itself, with options it
-  knows, no host but the container's own, and a plain database name.
-- **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, or a file on this Mac
-  sent to its input. The command is followed step by step (folders, variables, loops, the files its
-  heredocs write), so the text judged is the text that runs. A pipe, and a file inside the container,
-  always ask.
+- **The run stays in it.** `docker exec` with only `-i`, `-t`, `-u`, and `-e` or `--env` naming
+  `PGPASSWORD`, then `psql` itself, with options it knows, no host but the container's own, a plain
+  database name, and no output sent to a program or to a name known only as it runs. A value known only
+  as it runs that stands outside quotes among the run's own words asks, since the shell may split it into
+  options. Inside double quotes it asks too unless it is a form known to stay one word (`"$SQL"`,
+  `"${SQL:-text}"`, `"${a[0]}"`, `"${a[*]}"`, `"$(...)"`): `"$@"`, `"${a[@]}"`, `"${!v}"`, zsh's
+  `"${=v}"` and any form the hook does not know may become several words, `-h` among them.
+- **Nothing seen could change where it lands.** It asks when the container's name is a variable nothing
+  settles, one a step under a condition or a loop may change, one set in arithmetic (`((c=7))`), or a
+  substitution; when a step seen sets a name a program reads (two items down), chooses a Docker context,
+  makes `docker` an alias or a function, reads a script into the shell with `.` or `source`, or makes or
+  removes a container; when the run is handed to a shell or another program on the line (`bash -c`,
+  `eval`, `sudo`, `timeout`, `xargs`, `ssh host '...'`) or stands in a line wrapped too deep to follow;
+  and when a script that holds it is not the one the command wrote the step before with a quoted
+  heredoc. A name the command sets plainly is followed to the container it holds whether or not the
+  statement beside it can be read (`c=testdb; docker exec "$c" psql -c "$SQL"`, #6072).
+- **Text handed to a program is not a run the hook can follow** (#6072). A run is known by its words on
+  the line, so `ssh host bash <<'EOF'` with a run in the heredoc, or `echo "..." | ssh host sh`, is a run
+  on another machine that reads here as text. Where the command also holds a local run with a part
+  unread, it asks when text goes to a program by a heredoc, a here string, a pipe or a file sent by `<`
+  (`ssh host sh < lines.sh`; one that is not there counts as text that cannot be read) and that text names
+  a database client or `docker`, or cannot be read (a value known only as it runs, what another program
+  prints, the local run's own output). This is the class and not the word `ssh`: every program counts
+  but those known to only take text in or print it (`cat`, `grep`, `head`, `tail`, `sort`, `wc`, `tee`,
+  `jq`, `gzip` and the like, `sed` with a script the filter item below can read, `awk` whose program is on
+  the line and neither runs a command, reads another file nor pipes) and the local run itself. `awk` is
+  judged by its code alone (#6072): a `|` in a separator (`-F'|'`), in a pattern (`/a|b/`) or in a string
+  is text, and so is the word `system` there, while `print | "sh"`, `system(...)`, `getline`, a call by
+  `@name`, a program kept in a file (`-f`, `-E`, `-i`, `-l`, mawk's `-W`) and a pattern or a string that
+  never closes ask. So does a program that, as written on the line, is nothing but something filled in
+  as it runs: `awk "$PROG"`, `awk $PROG`, `awk "$(cat x.awk)"`, a backquote form, two values with only
+  blanks, semicolons or quotes between them (`awk "$HEAD $BODY"`), after options or not.
+  The word is judged as written, so `awk '{print $1}'` is code that can be read. A program
+  whose own code is on the line or in a script file reads what it is handed as data, so text handed to
+  it is no reason to ask (#6072): `python3 -c '...'`, `python3 file.py`,
+  `node -e` or `-p`, `node file.js`, `perl -e`, `-ne` or `-pe`, `ruby -e`, the code a word of its own or
+  joined to the option (`--eval='...'`, `-c'...'`), each with the few options that change no code, and
+  `xargs` in front of a program that only reads or prints (`xargs -n1 echo`). The
+  code itself is still read: handed text that names a client or could not be read, code on the line or
+  a script file of `python3` or `node` that names a database client or `docker` asks, and so does a
+  script file that is not there or cannot be opened. Handed such text, the local run's own output
+  included, that code also asks when it holds a word for running what it is handed: `system`, `exec`,
+  `popen`, `subprocess`, `spawn`, `child_process`, `eval`, `qx`, `IRB`, `Open3`, ruby's `%x{...}`, a perl
+  `open` to or from a pipe, or a backquote. `PYTHONINSPECT`
+  set in front asks too. Handed no such text, code on the line or a
+  script file of `python3` or `node` that names a database client as a word of its own (`psql`,
+  `mysql`, `pg_restore` and the rest of the clients this hook knows) still asks beside an unread run,
+  since a client named in plain sight is something risky seen. A client's name with `/` straight
+  after it is a folder (`supabase/migrations`, `/repo/supabase/seed.sql`) and does not count there.
+  With `@` straight in front it is a package (`@supabase/supabase-js`, `@duckdb/node-api`) and counts.
+  A `/` in front changes nothing (`/usr/local/bin/psql`, `./node_modules/.bin/supabase`), and code
+  that names such a folder and a client still asks. A script handed text is judged as before, by
+  the name alone. A script file that names only
+  `docker` does not ask there (code on the line that names `docker` asks under the rule above for
+  which database a run reaches), and beside a run read whole such code passes as it did before
+  #6072. Still asked about: one of those four with no code
+  and no script, with `-`, with an option the hook does not know, with a word known only as it runs,
+  a module run by `-m`, a perl or ruby script file, a shell, `ssh`, `eval`, `xargs` in front of anything
+  else, and every program the hook does not know. Beside an unread run, a script of `python3` or
+  `node` is still found and searched for a client's name past an option the hook does not know
+  (`--max-old-space-size`), past `node --env-file .env` and `node -r ./hook.js`, whose own file is
+  searched too, behind `timeout N`, `gtimeout N`, `nohup`, `sudo`, `doas`, `nice`, `stdbuf` or
+  `caffeinate`, as the file of a module run by `-m a.b` where that file is on disk, and where it is
+  handed in by `<`. A group or a loop fed by a pipe hands its input to every program in it. A script the
+  command writes by a heredoc
+  is looked into the same way, three scripts deep. One it writes by a heredoc, a here string, `tee`,
+  `printf` or `echo`, piped or not, and then runs by `python3` or `node` is judged by the text written,
+  and asks where that text cannot be read (a heredoc filled in as it runs). A command that cannot be read
+  well enough to tell
+  asks. With no local run unread, such a command passes as it did before #6072
+  (`ssh host <<'EOF'` alone), which has its own issue.
+- **A name a program reads asks wherever it is set; any other name does not.** Dan's pick was that the
+  hook asks only when it sees something risky, and a folder held in `OUT` is not (#6072, 2026-12-30).
+  Until then every name in capitals asked. Now a name asks only when Docker, Podman, the shell, the
+  loader or psql is known to read it, or when the shell rewrites it: any name starting `DOCKER_`,
+  `COMPOSE_`, `BUILDKIT_`, `PSQL`, `LD_`, `DYLD_`, `BASH`, `XDG_` or `SSH_`; any name starting `PG` with
+  no underscore after it, which is how libpq and psql spell theirs, and `PG_COLOR` and `PG_COLORS`;
+  Podman's `CONTAINER_HOST`, `CONTAINER_CONNECTION`, `CONTAINER_SSHKEY` and `CONTAINER_PASSPHRASE`; any
+  name holding `proxy` in either case; `PATH`, `CDPATH`, `FPATH`, `MODULE_PATH`, `IFS`, `HOME`, `ENV`,
+  `SHELL`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `EXECIGNORE`, `POSIXLY_CORRECT`, `PROMPT_COMMAND`,
+  `PS4`, `PROMPT4`, `PWD`, `OLDPWD`, `ZDOTDIR`, `NULLCMD`, `READNULLCMD`, `STTY`, `ARGV0`, `USERNAME`,
+  `UID`, `EUID`, `GID`, `EGID`, `TMPDIR`, `TMPPREFIX`, `NO_COLOR`, `EDITOR`, `VISUAL`, `PAGER` and
+  `COLUMNS`; the names zsh or bash rewrite by themselves, so that a value stored in one is not the
+  value read back: `ARGC`, `DIRSTACK`, `ERRNO`, `FUNCNAME`, `FUNCNEST`, `GROUPS`, `HISTCHARS`, `HISTCMD`,
+  `HISTSIZE`, `KEYBOARD_HACK`, `KEYTIMEOUT`, `LINENO`, `LINES`, `LISTMAX`, `MAILCHECK`, `OPTIND`, `PPID`,
+  `RANDOM`, `SAVEHIST`, `SECONDS`, `SHLVL`, `TRY_BLOCK_ERROR`, `TRY_BLOCK_INTERRUPT`, `TTYIDLE`,
+  `ZLE_RPROMPT_INDENT` and `ZSH_SUBSHELL`; and the names the reader of commands already refused for
+  its own reasons (`PYTHON...`, `SUPABASE...`, zsh's own small letter names such as `path`). A session's
+  own name for its container is not such a name: `CONTAINER_NAME`, and any name ending `_CONTAINER` or
+  `_CONTAINER_NAME` (`DB_CONTAINER`, `DOCKER_CONTAINER`), never asks by its spelling, and the container
+  is still judged by what the name holds. A name on the list asks as a step of its own, beside another
+  name, added to with `+=`, set in arithmetic, under a condition, read by `read`, bound by a loop, and
+  in a script the command writes. `IFS` set in front of `read` and only for it, with any value
+  (`while IFS= read -r line`, `IFS='|' read -r a b`), lasts for that `read` alone and does not ask
+  (#6072). `export`, `env`, `declare`, a name set for the run itself and a name
+  handed into the container by `-e` or `--env` ask for every name, as before, with one exception:
+  `PGPASSWORD` alone, in front of `docker exec` or by `-e`, names no database and does not make a run
+  ask (#6072). Any other name in capitals is treated exactly as a small letter one: its value is
+  followed, so a container or a host held in it is still judged by what it holds. One form passes for
+  every name, as it has since #5876: a name set only for one other program that is not docker
+  (`PGHOST=x pnpm types; docker exec ...`), because it lasts only for that program. **This is a list
+  written by hand.** The Docker, Compose, Podman, psql and libpq names come from their pages on
+  environment variables, read on 2026-12-30. The shell names were checked on the work MacBook on
+  2026-12-30 against `man zshparam` (zsh 5.9) and `man bash` (bash 3.2.57): of the 145 names in capitals
+  those two pages open an entry with, 140 were each set in a fresh zsh and a fresh bash and read again
+  (the other 5 change who the shell runs as, and were on the list already), and each of the 35 that
+  did not read back as set is on the list or under the `BASH` prefix. `PROMPT4` reads back, and is listed because zsh reads
+  it as `PS4`. The list cannot see a name one of these programs starts reading later, one a plugin or
+  a credential helper of Docker reads, or one a wrapper installed under the name `docker` reads. A suite
+  row takes one name off the list and fails.
+- **Every run seen must be such a run.** `psql` on this Mac, another database client, or `psql` in a
+  container that is not a throwaway asks as it always has, whatever stands beside it. A step that
+  cannot be read never makes one of those pass.
+- **What cannot be read no longer asks by itself** (#6072). SQL in a variable, a file that is not there
+  yet or that a program wrote, a pipe from a program, a loop, a group, a substitution, a filter or a
+  script that is not followed: where every run seen is in a throwaway container for certain and nothing
+  seen is on the list below, the command passes. This replaced #6063's two cases (a program run by its
+  own path that cannot be read as a script, and a file handed to a program's input that is not there),
+  which pass again by day.
+- **A run let through unread is still handed to whoever reads the library** (#5964: at night anything
+  that deletes data waits for Dan, and what cannot be told counts as deleting). `bash_findings` in
+  `hooks/lib/db-write-calls.py` drops only a run that was read whole. A run that is local for certain
+  with part of it unread comes back as a finding like any other, marked (`is_let_through`), and
+  `db-write-ask.sh` alone passes it over. A reader that knows nothing of the mark sees the run and
+  treats it as one it could not read. The bullets from here to the list say what counts as read whole.
+- **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, a file on this Mac
+  sent to its input, or a pipe whose text is certain. The command is followed step by step (folders,
+  variables, loops, the files its heredocs write), so the text judged is the text that runs. A file
+  inside the container is never read.
+- **A pipe is read where its text is certain** (#6072, Dan, 2026-12-30: "this should've been approved
+  without needing me"). `cat` of files that are there, `echo`, `printf`, and a brace group of those
+  (`{ echo 'BEGIN;'; cat a.sql; echo 'ROLLBACK;'; } | docker exec -i ... psql -f -`) are read as the text
+  they print, and that text is judged as a file sent to the input is. psql's own output may be piped on
+  (`2>&1 | tail -15`). It is unread when any part cannot be read as it will run: another program in the pipe
+  (`sed`, `python3`, a second `psql`), `cat` with an option, with no file or reading its own input, `echo`
+  with an option or with a backslash that one shell prints as another character, a `printf` format
+  beyond plain text, `%s`, `%%`, `\n`, `\t` and `\\`, a value known only as it runs, a group that holds
+  anything else, and psql handed a pipe and a file at once.
+- **A script the same command wrote is followed** (#6072). After `cat > run.sh <<'EOF'`, a `bash run.sh`
+  (or `sh`, `zsh`, `dash`, `ksh`) is read line by line as the command itself is, with its own variables
+  and folder, so every run in it meets every rule here. Only a quoted heredoc counts, since the shell
+  rewrites an unquoted one. It asks, since which run it holds is then not certain, when a later step
+  could have changed the script (any program, an edit, a second write, a copy), when it is run with a
+  shell option, under another program, by its own path or by `.`, when a variable set outside it names
+  the container, and when a file already at that path holds a run that would ask, because the write may
+  not happen. A script that uses its arguments, that writes and runs a script of its own, whose file
+  has a second name on disk or that has more steps than `MAX_STEPS` is not followed, and its runs count
+  as unread.
+- **Words that pass where they are followed never answer for the same words run elsewhere** (#6072). A
+  run is looked up by its words. So once a heredoc, a here string, an `echo` or a `printf` names a
+  container program, a shell that is then handed lines, or a script that is not the one the command
+  wrote the step before, makes the whole command ask. Before this, `C=testdb; docker exec $C psql ...; C=other; bash <<EOF` with the
+  same line inside passed.
+- **A file a text filter wrote is judged by what went into it** (#6072). `sed`, `grep`, `head`, `tail`,
+  `cut`, `tr`, `sort` or `cat`, reading files that are there (or a pipe read as above) and writing one
+  file with `>` or `>>`, leaves a file judged as an edit in place is: it is read whole when neither the
+  files read, the filter's own words nor a file already at that path holds anything on the list below.
+  Each filter is read with a short list of options. A `sed` script is read only as swaps (`s`, `y`), `d`,
+  `p` and `q` with plain addresses, so one that can read or write another file or run a command (`r`,
+  `R`, `w`, `W`, `e`, a `w` or `e` mark on a swap, `-f`) leaves the file unread, and so does a group, any
+  other command, and a divider inside a set of letters, which two versions of `sed` read differently.
+  A file written by `awk`, `perl`, `echo` or `printf` is unread too.
 - **A file is judged as it is on disk, even after a program that may have changed it** (#6057, Dan,
   2026-12-30: "It should just approve"). Until then any earlier `sed -i` or script made the hook ask. It
   still asks when the earlier steps' own words, a heredoc of theirs or a file they are given holds
-  anything on the list below; when one of those files cannot be read (not text, too large, or written
-  earlier in the command by a program); when the file is copied over from one that is not there, or written by a
-  redirect or `tee`; after a fetch, a `dd` or a git command that replaces files (`checkout`, `restore`,
-  `pull`); after a step that does more than read and whose words are known only as it runs, or a shell run
-  on anything but a script file that is there, since neither can be read in full; and when it is not there yet.
-- **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
-  a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
-  that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
+  anything on the list below. The file is unread when one of those files cannot be read (not text, too
+  large, or written earlier in the command by a program); when it is copied over from one that is not
+  there, or written by `tee` or by a redirect other than a filter's output or a quoted `cat >`
+  heredoc; after a fetch, a `dd` or a git command that replaces files (`checkout`, `restore`, `pull`);
+  after a step that does more than read and whose words are known only
+  as it runs, or a shell run on anything but a script file that is there; and when it is not there yet.
+  A program run by its own path is read as a script unless its first bytes say it is a compiled
+  program.
+- **Nothing seen reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
+  a foreign server, a web request, a subscription, a server setting, an untrusted language, a `LOAD`.
+  This asks whatever else can or cannot be read. Where a run is unread, the list is looked for in
+  the command's own words, its heredocs, what a pipe prints, a script the command wrote, and the
+  files on this Mac that the command names anywhere: as a word (the script a step runs by its path
+  included), after `<` or any other form that hands a file in (`0<`, `<>`, `<&`, `3<`, each read
+  exactly as `<`), after `=`, or joined to a one letter option (`-fseed.sql`). Three things on
+  the list mean something only where psql reads the text: a backslash command (`\i`, `\!`,
+  `\connect`), `\o` or `\g` with a pipe, and a backquote after a backslash command. They are not looked
+  for in a file the command merely names whose ending says it is source code, a document or data
+  (#6072: `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rb`, `.go`, `.rs`, `.swift`, `.java`,
+  `.kt`, `.c`, `.h`, `.cpp`, `.php`, `.css`, `.scss`, `.html`, `.htm`, `.xml`, `.json`, `.yml`, `.yaml`,
+  `.toml`, `.md`, `.mdx`, `.txt`, `.csv`, `.tsv`, `.log`); the rest of the list still is. A file keeps
+  the whole list when it has any other ending or none (`.sql`, `.psql`, `.sh`), when it is named after
+  `<`, after `-f` or `--file`, after `=` or joined to an option, and when the command that names it
+  could hand it on: `cat`, `cp`, `mv`, `ln`, `ditto`, `tee`, `rsync`, `install`, `dd` or `scp` among its
+  words, `sort -o`, `uniq` given a file to write,
+  output that goes into a pipe or is kept in a file (for a group or a loop piped or kept as a whole,
+  every command in it), or a command inside `$(...)`, `<(...)` or a shell of its own. A name is read as
+  the shell would read it (#6072): quotes and backslashes taken off, a space inside quotes kept, `~`,
+  `$HOME` and `$PWD` filled in, `$name` and `${name}` filled with each value the command gives that
+  name on the line or in a `for` list, a list in braces spread, and a pattern (`*`, `?`, `[...]`, `**`)
+  matched against the folder as it is now. A name that stays unsettled (`while read -r f`, a
+  substitution, a name set outside the command) points at no file the hook can find, so that file is
+  unread and the run is let through, which is the catch Dan accepted. A file that is not text (a NUL
+  in its first 8,000 bytes) is not looked into. A file's size no longer leaves it out; until #6072 one
+  over 1 MB was skipped. Three bounds make the command ask, and the question says which: more than
+  2,000 files (64 until the second review of #6072, fewer than a folder of migrations can hold), more
+  than 16 MB of them in all, or more than 20,000 names in the folders a pattern searches. The files
+  `ls` and `wc` name are neither looked into nor counted where their output goes to no pipe, file or
+  substitution, since they hand psql nothing. A word is counted before it is spread: one that braces
+  would spread into more than 1,024 names asks at once, and a name used again in the same word takes
+  the value already chosen, so 12 values used four times are 12 readings and not 20,736.
+  Each word of the list is first looked for as plain text, in either case, and only a text that holds
+  one is given to that word's regular expression. Measured in the library on the work MacBook on
+  2026-12-30, under a load of about 65: 16 MB holding none of the words was judged in 0.7 s, and the
+  slowest of ten made up 16 MB shapes in 1.5 s at its best of three readings and 2.0 s at its worst,
+  against the hook's limit of 10. Measured the same way on 2026-12-31, under a load of 26 to 30, three
+  readings each: 400 small files named on the line in 0.21 to 0.26 s and 2,000 in 1.05 to 1.13 s; a word
+  of 24 lists in braces in 0.03 to 0.07 s, where 20 lists gave no answer in 40 s before; and a 1 MB file
+  of one line of psql commands in 0.05 to 0.11 s, where it gave none in 40 s before. A word
+  on that list asks even where it is harmless, such as a query that looks for the
+  `dblink` extension. One `LOAD` passes: `LOAD 'auto_explain'` written exactly so (#6072), the plan logger that
+  ships with Postgres, which reaches no other database and runs no program, as a statement of its own or
+  as the whole of one in double quotes. Another module, a path, a
+  psql variable, a dollar quote, an `E''` string, the name in capitals or a second string after it asks.
 
-What this cannot see: SQL that builds such a name from pieces, a function already in the test
-database that reaches out when it is called, a script earlier in the command that replaces the
-container with another of the same name, and a script that puts such SQL into the file without the name
-standing in the command or in the script's own text. When the hook does ask about a run in a container
+What this cannot see: anything in a part it cannot read, which is the catch Dan accepted; SQL that
+builds such a name from pieces, in one statement or over two steps of a pipe; a function already in
+the test database that reaches out when it is called; a program already on disk that the command
+runs and that itself runs a database client, points Docker elsewhere or replaces the container with
+another of the same name, since its text is searched only for the list above. A script file of
+`python3` or `node` is the one kind searched further: for a database client's name always, and for
+`docker` when it is handed text that names a client or could not be read. Also unseen: code that
+builds a client's name from pieces; `awk` code the shell fills a name into (`awk "NR==$N"`), which is
+read as the words on the line; a filter or an edit in place that joins such a name from
+pieces neither of which holds it;
+text handed to a program by `<(...)`, or by a script already on disk that hands it on; a file named
+through `~user`, through braces inside braces, or through a name whose value comes from outside the
+command; a heredoc or a here string on the closing brace of a group or the `done` of a loop
+(`{ ssh host sh; } <<'EOF'`); and a run inside text handed to `ssh` or another program where no local
+run is unread.
+Left alone on purpose after the second review of #6072: a program the hook does not know that prints
+or runs a file (`yq`, `bat`); code that opens a database with no client's name in it
+(`import sqlite3`); a client's folder joined from pieces (`os.path.join("supabase", ...)`); psql's
+`-qf` joined in front of a `.txt` file; `find -exec cat`; a script written four scripts deep; and a
+script written by a program, where a heredoc, `tee`, `printf` or `echo` is read.
+The other way, it asks about more than it needs to in six known cases: code on the line or a script
+file of `python3` or `node` that only mentions a database client, in a comment or a string, beside an
+unread run; text that could not be read, handed to such code that only mentions `docker`, or that
+holds a word for running things inside another word (`execute`); a `.sh`
+file, or one with an ending the hook does not know, that holds a backquote after a backslash; a loop
+over more files than the values one name is followed through, a bound of 1,024; a program given a
+large text file, since the 16 MB bound is also spent while a run that is read whole is followed; and
+`awk` whose
+pattern holds a `/` inside square brackets, which two awks read two ways.
+When the hook does ask about a run in a container
 that the command writes out itself, not inside a line handed to a shell, the question says which of these
 rules it failed.
 
@@ -15286,7 +15518,16 @@ Of 62 database commands recorded from builders on the work MacBook, the hook ask
 32 after (2026-12-27). Some of the 32 name files since deleted, which ask because they cannot be read,
 so the figure is high. Of 52 such commands recorded from then to 2026-12-30, 13 asked, 4 of them only for
 an earlier step, and those 4 now pass (replayed as if each container qualified and each file was
-harmless). Suite: `test-db-write-ask-local-container.sh`.
+harmless). Of 97 commands recorded on the work MacBook in the week to 2026-12-31 that run `psql` in a
+local test container still there, replayed on 2026-12-31 from the command alone and never run, 33
+could be measured as recorded: 27 pass read whole, 2 are let through unread and 4 ask. The other 64
+name a file since gone or changed, so what the hook would have found in it could not be measured,
+and 4 is the lowest the count can be. Before #6072, 23 of the 97 asked. Of the 4, two hold a `dblink`
+query of their own and two name a `.sql` file that holds `\i`. A replay earlier that day counted 6:
+the other two each run a Python script, named through a variable, that opens a file under a folder
+named `supabase`, and a client's name with `/` straight after it then counted as the client. Replayed
+once more on 2026-12-31, after the second review's changes, the four counts were the same. Suite:
+`test-db-write-ask-local-container.sh`.
 
 ## Connector deletes and live changes ask Dan first
 
@@ -20227,8 +20468,9 @@ that session's next message. In that gap the mod runs `/remote-control` with the
 which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
 (#5821), and leaves the name on this Mac as it was. It does the same for a connection lost with no
 switch, as four sessions' were at their first message after the switch of 2026-12-29. It does this
-only for a session that was connected and has a name, and never during a turn, when the command
-would wait and find the session connected, or while a dialog is open, when it would queue behind it.
+only for a session that was connected and has a name, and never while a dialog is open, when it
+would queue behind it. A command a mod runs waits for the end of a turn, so while a turn runs the
+session types `/remote-control` into its own Terminal tab instead (#6015, below).
 It waits until the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude
 Code goes on treating the session as connected for a while, and a `/remote-control` that comes too
 soon opens a menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to
@@ -20242,16 +20484,73 @@ has not answered in 3 minutes, or when the connection it opened is lost within 5
 later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;
 when the third try fails too, one line says so. An entry Claude Code opens itself in the meantime is
 named as above.
+Typing during a turn (#6015, approved by Dan on 2026-12-30 without the keystroke guard's question):
+the only text it can type is `/remote-control`, a constant in `hooks/typing.ts`, always with no name
+after it. It finds the one Terminal tab whose screen (tty) is its own and brings no window forward.
+It types only when no dialog is open on two looks a quarter of a second apart, no question, plan or
+connected tool is under way, and every other call has been seen to run (`tool.run`) or has ended, so
+a permission decision that takes minutes keeps it from typing for all of them. Each look fills the
+box with no text in `insert` mode, which leaves the cursor where it is. After both looks it reads
+once more that the session is still disconnected, was not disconnected by hand, and is still in a
+turn; a turn record it cannot read counts as no. It refuses while the keyboard is somewhere the look
+says nothing about. A pane of any mod, or the band above the prompt, takes typed keys while the look
+still finds the box free: measured on 2026-12-30, a pane's text field was given the command and
+submitted it. The mod hears a pane take and lose the keyboard from `ui.open`, `ui.focus`, `ui.close`
+and `isFocused` in its drawing. It hears the band take it from `ui.focus`, and does not hear the
+band let go, since only mod-kit may hook the band's drawing (#610), nor Escape out of a pane drawn
+by a mod that loads earlier. After either it waits until something is typed at the prompt, so a
+session then driven only from the phone is not typed into again and connects at each turn's end. The
+history search (Ctrl+R), the transcript view (Ctrl+O) and the external editor (Ctrl+G) are known
+from the key that opens them, and over from the next hint line drawn or edit at the prompt. A turn
+that was already running when the mod loaded is not typed into, since calls it made earlier were not
+seen. Once no call may ask, tool calls that start, slash commands other than `/remote-control` and
+panes that ask for the keyboard wait: until the command has run, and at most 8 seconds when it is
+not seen to run, which includes a script that ran out of its 3 seconds. It does not type when its
+checks have used up 3 of those 8. What the wait cannot hold is a dialog opened by no call and no
+slash command (a menu opened by a key such as Esc Esc, a permission request of the sandbox or of
+another agent, a question asked by an organization's own mod): Claude Code tells a mod of those only
+once they are open, so one that opens between the last look and the Return, about half a second and
+at most 3, takes the Return, which picks its marked answer. In that same gap a pane given the
+keyboard by hand takes the command into its field, and a session that connects by itself gets the
+`/remote-control` menu. Anything that opens after the 8 seconds takes the keys too, if Terminal
+delivers them that late. A question another of these mods asks from a timer is a tool call, and
+waits. A history search opened in that gap, or never heard to open (its key bound to a chord, or
+read in one burst with others), takes the letters as its search. With a half typed message nothing
+changed when that was measured; with an empty box an old message replaced it, unsent. The mod then
+puts back what the box held and says so in one line, or, where the box was changed since, only says
+so. In the 10 seconds after a typing whose command was not seen to run, a script that ran out of
+time included, a message Dan recalls with the Up key is taken for such a search: it is taken out
+again, and the line blames the history search. The external editor opened by its second key, the
+chord Ctrl+X Ctrl+E, is not heard either, and what the letters do there was not measured. A half
+typed message is set aside with Ctrl+S first and comes back by itself with its images.
+Where it is not back once the typing is over, as when Dan's next letters met the command, one line
+says it is aside and that Ctrl+S in the empty box brings it back.
+Claude Code puts the cursor at its end, so it is moved back to where it was unless something was
+typed on. One that Dan sent or edited in that gap is not called missing. Words typed in the gap are
+kept from being sent with the command in them and put back. An image that was with them stays only
+while the box still holds its mark, so when the box had been emptied the line shown says to add it
+again. In an empty `!` mode, as the hint line last showed it, a backspace goes first, which leaves
+that mode. A session outside Terminal, on a screen no tab or two tabs show, suspended, or using vim
+keys waits for its turn to end, as does one whose three tries (the same waits as above) fail, a
+connection lost within 5 minutes being a failed one whatever opened the entries between, and the
+debug log and the session's state say why. While a message set aside may not be back yet, another
+half typed one waits, since a second Ctrl+S would lose the first. It counts as back only when its
+own text returns to the box, so an image pasted, a completion or dictation in the meantime leaves it
+counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside, and
+such a session types only with an empty box until that text returns. A half typed `!` command waits
+too, known only from the hint line as last drawn, since Claude Code brings one back only at a second
+Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename` above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
 Code refuses to set, or to drop, is said once each. A session with no name clears the label it was
 started with, and `hooks/session-label-unset.sh` (SessionStart, tests in
 `hooks/test-session-label-unset.sh`) keeps it out of every Bash command, so a Claude session
-started from another one's command never opens under that one's name. A running turn holds all of
-this back as it does the first name. The same look is what records the session's name and account,
-so a rename from the phone is picked up within 15 seconds, and stops a first name still to come.
-The session after a `/clear`, or one resumed inside a running session, is followed from its first
+started from another one's command never opens under that one's name. A running turn holds the
+naming back as it does the first name; the connection itself is typed during the turn as said above,
+where the session can be typed into. The same look is what records the session's name and account,
+so a rename from the phone is picked up within 15 seconds, and stops a first name still to come. The
+session after a `/clear`, or one resumed inside a running session, is followed from its first
 event; it is still not named by itself, only at its next new entry under another account. The entry
 and account last handled are kept in the session's state, and the account in its store for the
 newest 2,000 sessions, so a session resumed under another account counts as switched. Where the
@@ -20261,7 +20560,7 @@ text, so the record is also what confirms a new name took. Checks that keep fail
 
 </td><td>
 
-#635, #1067, #1085, #1123, #5752, #5821
+#635, #1067, #1085, #1123, #5752, #5821, #6015
 
 </td></tr>
 <tr><td>
@@ -24532,10 +24831,15 @@ throws, and a hook with no catch is then passed over, so the call it was judging
 said: 6 of 6 runs measured for #3627 on 2026-11-25 on Claude Code 2.1.332, when 25 of the mods' 34
 such hooks had no catch. A hook that can refuse or ask ends in `cutCall` or `cutCheck`, one that
 answers the mod's own tool in `cutOwn`, and one that only watches a call in `watchesOnly`, which
-answers nothing so that a cut watcher never refuses an ordinary call. A guard that is cut now tells
-Claude: "Blocked: the style check could not check this call (it ran out of time), so the call was
-refused and did not run. This is not a judgement of what the call does: send the same call again.
-If it keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
+answers nothing so that a cut watcher never refuses an ordinary call. A hook at `tool.run`, which
+Claude Code raises once a call's permission is settled, may only watch, and the check below passes
+it in one shape alone (#6015): it ends in `watchesOnly`, and its handler, written in place, answers
+`next(e)` itself on its only path, after at most handing `e.tool_use_id` to functions called by a
+plain name. A refusal through a helper, a computed key, a changed event, a second return, a handler
+given by name and anything else it cannot read that way fail. A guard that is cut now tells Claude:
+"Blocked: the style check could not check this call (it ran out of time), so the call was refused
+and did not run. This is not a judgement of what the call does: send the same call again. If it
+keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
 area check with one line added to make the hook slow: refused 3 of 3 each, where the code before
 this change let the call run 3 of 3. The cost is that a guard slow for an honest reason refuses a
 call that used to run unjudged; how often that happens has not been measured on either Mac.
@@ -24690,7 +24994,8 @@ is as many as the dialog can offer beside going to sleep, is not asked: it is le
 saying why, and its issue is not worked that night. An item that records a decision ("Decided by
 ..." or "Decided: ...", opening the line or a sentence after its question) is not asked either: it
 is checked off as it is written and the night summary says so, and so is an item your dated
-decision comment on the issue already answers. An item that says there are no open questions
+decision comment on the issue already answers. A question you have answered anywhere before, in any
+session, is not asked again (claude-config#5399, below). An item that says there are no open questions
 ("None", "None yet.", "N/A", "No open questions") asks nothing and holds nothing back.
 `require-issue-fields.sh` refuses a new issue whose open item is a statement or a decision, and
 says what to write instead. A question noted on an earlier night with no answers or no question is
@@ -24705,6 +25010,21 @@ and is taken up in the morning, asked only where it needs you (#5715). A questio
 only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
 answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
 answer is.
+
+**A question you answered is not asked again** (claude-config#5399). Before bed, when you wake, and
+again as a morning picker is about to open, the mod looks for your answer in the answers every
+session on this Mac saved, then in the dated decision comments and the ticked Open questions of the
+issue the question is about. The question must be in the same words and on the same issue. Where only
+one of the two names an issue, it must be in the same repository instead, and your answer must have
+been given since the question was noted. Capital
+letters, spacing, markup and end punctuation make no difference; one other word does, since a
+question lost is worse than one asked twice. A question it finds answered is named in one line with
+your answer, and at bedtime its line in the issue's Open questions, where it has one, is checked off
+and the line says so. One exception: a question whose own record already held your answer when `/sleep`
+began is not named, only checked off where its issue still shows it open, and you are told if that
+fails. A decision comment, and a tick, counts only from the account that owns the repository
+or one `gh` is signed in to on this Mac, because anybody may write a comment on a public
+repository. If GitHub cannot be read, the question is asked and says the check could not be made.
 `/sleep` refuses when the Mac is on battery, so plug it in first; the refusal also comes up as a
 notification, so you see it even when the session it answered in is not in front. If the charger is
 pulled during the night you get one notification saying so, and one more when it is plugged back in. It keeps the Mac awake until the
@@ -24724,18 +25044,27 @@ you so with your next message there and reads it then. That session then summari
 and takes up what the overnight sessions proposed: it files the new issues worth filing and tells you
 which (#5715), and offers new lessons one at a time. No lesson is added until you pick it. Ending sleep is the night's
 review (#1285), so you never need to read the report: every live session, worker or not, puts its
-own morning to you, the one you woke it in at once and every other at its next minute (the same
-when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
+own morning to you, the one you woke it in at once and every other at its first minute after the
+night's report is finished or given up as unfinished (the same when sleep ends by itself at noon).
+Each session summarises its night if it worked, delivers what
 it held, and asks every question and held merge or deploy that needs you, settling the rest on its
 own recommendation, so nothing you have to answer, decide or approve exists only
-in the report. Each session files only its own repository's proposed issues, and takes up the questions
-of sessions that have since closed there (#1286); the session that ended sleep also takes up what
-names no repository: it files the issues, puts the lessons to you, and asks only the questions that
-need you. Each repository's proposals are claimed for the night
+in the report. Each session files only its own repository's proposed issues (#1286), and asks only
+about its own repository (claude-config#4931): the questions, the failed and parked work and the
+rows that need a look each go to one session open there, the one that noted it where that is still
+open. What belongs to no repository goes to the session that noted it where that is still open. The rest,
+and what belongs to a repository with no session open, goes once to the session that
+ended sleep, which also files the issues that name no repository, puts the lessons to you, and says
+how many rows went to other sessions, with those rows listed to it as not to be asked again. The
+other sessions wait to put their mornings to you until the night's report is finished, so a row
+only the end of the night shows is never missed. A report that
+cannot be finished stops the wait as soon as the session that ended sleep finds that out. If
+nothing says so for a quarter of an hour, one waiting session hands over what that session would have, and
+tells you the report is unfinished. Each repository's proposals are claimed for the night
 (`~/.claude/state/sleep/offered/`), so no two sessions take them up.
-A repository with no session open when sleep ends keeps its proposals and those
-questions: apart from any morning, the next session started there finds them (in the last 14 days
-of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
+A repository with no session open when sleep ends keeps its proposals, and a session that closed
+before asking leaves its rows: apart from any morning, the next session started there finds them (in
+the last 14 days of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
 dropped: that session asks it again the next time you write to it. While sleep is on, every live
 session with somebody at its prompt, in every project, shows one step on its manual steps card,
 "When you are up, end sleep mode", and ending sleep, by any route, takes it off every card (the
@@ -25144,10 +25473,12 @@ to done note.
 The morning after, Dan gets a short summary in the chat and pickers, and nothing else to read
 (#5123, #5035). Every row that needs him is asked in pickers of one question each, tick boxes for
 the merges, the held actions and the report's rows, up to three to a picker: his answer to one hands
-the session the next. One he closes or leaves waiting stays owed and comes back the next time he
-writes, and one he types into is asked again once what he said is answered. None ticked beside a row
+the session the next. One he closes, leaves waiting, or that comes back as a failed call stays owed
+and comes back the next time he writes, and one he types into is asked again once what he said is answered. None ticked beside a row
 brings one question that settles which he meant. Rows an earlier morning in the same session left
-waiting are asked after the later morning's own. A parked row whose tick would only pick it up now,
+waiting are asked after the later morning's own. If the rows a session keeps cannot be read, it
+writes nothing over them, and an answer it cannot match to a question is said on his screen with his
+words (claude-config#5873). A parked row whose tick would only pick it up now,
 while what it waits on has not happened, is not asked: the mod names it in one line on his screen.
 `tests/test-morning-pickers.sh` runs a morning of 16 rows through picker manners' own rule and scope
 modes' own tool together, and fails where any picker of it is refused, holds two questions or loses

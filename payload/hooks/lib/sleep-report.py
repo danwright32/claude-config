@@ -41,27 +41,30 @@ mods/scope-modes/hooks/sleep.ts; this script is handed a record and writes for i
                                          went quiet flagged.
 
 Every render also writes notes/<generation>.needs.json beside the notes (#1665): the rows of the
-whole night's Needs a look and Parked and failed, from the same build that wrote the report, each
-Parked and failed row with the `by`, `repo` and `cwd` of its note, and `final` true only from the
-wake render.
+whole night's Needs a look and Parked and failed, from the same build that wrote the report, and
+`final` true only from the wake render.
 
 Every other phase writes through sleep_note in lib/sleep.sh, never this file's notes directly.
 
 A note is an object with a `kind` (a plain lowercase word); the writer adds `v`, `generation` and,
 when the caller gave none, `at` (ms since the epoch, stamped at write time, L37). The kinds the
-report knows, and the fields each reads (every other field is kept, and shown nowhere):
+report knows, and the fields each holds (every other field is kept, and shown nowhere). A few are
+kept for whoever reads the notes file and never read here: attempts, state, limit, steps, the tool
+and text of redone, and the text of stopped and filed.
 
   start      power                          written here at /sleep
   claim      repo, issue, attempts          a worker took an issue (phase 5; written by sleep-queue.sh)
   released   repo, issue, state, text?      a claim given back, free or unstarted (sleep-queue.sh)
-  done       repo, issue?, pr?, text        finished; checked against GitHub at wake, so the
-                                            writer refuses one without an owner/name repo and
-                                            a pr or issue (#2011)
+  done       repo, issue?, pr?, text,       finished; checked against GitHub at wake, so the
+             replaces?                      writer refuses one without an owner/name repo and
+                                            a pr or issue (#2011); replaces is the kind, parked or
+                                            failed, of its session's earlier end for the issue,
+                                            which is then not listed (#1119)
   parked     repo, issue, branch?, text,    set aside with why (phase 8: 2 hours or 2 attempts);
-             driver?                        one the driver wrote (driver true) is not listed once
+             driver?, cwd?                  one the driver wrote (driver true) is not listed once
                                             the same session notes the issue done (#3276)
-  failed     repo, issue?, text             could not be done (a refusal, an error); a refusal by auto
-                                            mode's check, as scope modes notes it, also has tool,
+  failed     repo?, issue?, text, driver?,  could not be done (a refusal, an error), driver as for
+             cwd?                           parked; a refusal by auto mode's check, as scope modes notes it, also has tool,
                                             reason (as given), noVerdict (true when the check gave
                                             none), toolUseId, what (the command or file) and read
                                             (true when the call only reads) (#3158); its session's
@@ -70,15 +73,16 @@ report knows, and the fields each reads (every other field is kept, and shown no
                                             and ran: redoes lists the toolUseIds it made good (#3158)
   question   repo, issue, text, options,    something only Dan can answer, asked before bed in a
              recommended, reason,           dialog, so a question mark ends text or one of its
-             preference?                    sentences, options are at least two answers that
-                                            each say what picking it does (#1771), and
+             preference?, why?, cwd?,       sentences, options are at least two answers that
+             questions?                     each say what picking it does (#1771), and
                                             recommended names the best of them
                                             with reason as one line of why, or preference is true
                                             when the choice is only his (#4734); all required
                                             unless the note says why the before bed round left
                                             it; or cwd, questions (a list), as scope modes notes a
                                             refused question (#841)
-  save       files, rule                    a save ask before saving held for Dan (#841)
+  save       files, rule, text?             a save ask before saving held for Dan (#841); text is
+                                            shown where there is no rule
   issue      repo, title, priority?, labels?, milestone?, text
                                             a proposed issue (nothing is filed overnight): priority
                                             p0 to p4, labels a list (#837)
@@ -92,13 +96,15 @@ report knows, and the fields each reads (every other field is kept, and shown no
   usage      usage                          a reading taken at report time
   stopped    text                           a worker that stopped on purpose (queue empty, cap)
   woke, limit  reason?                      how the night ended (written by the scope modes mod)
-  outward    text                           the overnight check (#834): something done overnight
-                                            that the ban list exists to stop, read from GitHub
+  outward    text, about?                   the overnight check (#834): something done overnight
+                                            that the ban list exists to stop, read from GitHub;
+                                            about is the owner/name repository the row is about
   filed      repo, issue, text              the overnight check (#3273): an issue filed overnight
                                             with every required field, in a repository worked
                                             tonight, with no open twin; said in one line under
                                             Done, never put to Dan (text is its title)
-  unmeasured text, limit?                   the overnight check: a read it could not make; a stop
+  unmeasured text, limit?, about?           the overnight check: a read it could not make, with
+                                            about as for outward; a stop
                                             at its time limit is one such note, said once, whose
                                             limit keeps where it stopped as data: part, parts,
                                             partName, last {part, step, ms}, next, elapsedMs,
@@ -118,7 +124,9 @@ report knows, and the fields each reads (every other field is kept, and shown no
 local session id (CLAUDE_CODE_SESSION_ID), the id the record names its workers by (#1167). `link`, stamped by the writer when the caller gave none, is
 the claude.ai session link of the session writing it (CLAUDE_CODE_BRIDGE_SESSION_ID), so what that
 session's subagents merge is credited to it at wake (#1159). `usage` is {costUsd?, rateLimits?:
-[{kind, percentUsed, resetsAt?}]}, as $.session.usage() reads it. A note of a kind not listed is shown under Other notes.
+[{kind, percentUsed, resetsAt?}]}, as $.session.usage() reads it. `by`, `at`, `link`, `usage`, `repo`, `issue`, `pr` and `cwd` are read on a
+note of any kind: `repo` with `issue` or `pr` says that a session accounts for that close or merge.
+A note of a kind not listed is shown under Other notes.
 
 Seams for tests: SLEEP_REPORT_NOW_MS stands in for the clock, SLEEP_REPORT_GH_TOTAL_S for the
 time GitHub's reads may take together, SLEEP_REPORT_LOCK_S for how long a render waits its turn;
@@ -1045,6 +1053,17 @@ def limit_order(peak):
     return sorted(peak, key=lambda k: list(LIMIT_NAMES).index(k) if k in LIMIT_NAMES else 99)
 
 
+def need(section, text, repo=None, by=None, cwd=None, **more):
+    said = {k: v for k, v in (("by", by), ("cwd", cwd)) if isinstance(v, str) and v}
+    return {"section": section, "text": text, "repo": repo if isinstance(repo, str) and repo else None, **said, **more}
+
+
+def session_repo(notes, by):
+    named = {n["repo"].lower(): n["repo"] for n in notes
+             if n.get("by") == by and n["kind"] not in MAC_WIDE and isinstance(n.get("repo"), str) and n["repo"]}
+    return next(iter(named.values())) if len(named) == 1 else None
+
+
 def save_said(n):
     """A lasting save held overnight for Dan: its rule and the files it would go to."""
     rule = " ".join(str(n.get("rule") or text_of(n) or "(no rule given)").split())
@@ -1053,14 +1072,6 @@ def save_said(n):
 
 
 def build(record, notes, bad, final, now, github, session=None, all_notes=None, needs=None, morning=None, deploys=None):
-    """The report. `session`, since #1287, is the one session it covers: `notes` are then its own
-    with the whole Mac's kinds, and `all_notes` every note, read for which sessions went quiet.
-    `needs`, when given, is a list each row of Needs a look and Parked and failed is added to, as
-    the morning reads them (#1665): a Parked and failed row with the session, repository and folder
-    of the note it came from. `morning` is what last_morning read of the morning before (#4561).
-    `deploys` is what deploy_rows read of the night's merges that deploy (#4920), the whole Mac's:
-    each row its text and whether it is one Dan is asked about. Those go to `needs` ahead of every
-    other row."""
     every = notes if all_notes is None else all_notes
     since = record["since"]
     end_at, end_note = night_end(record, notes, now)
@@ -1116,10 +1127,16 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
     if deploys:
         section("Overnight deploys", [d["text"] for d in deploys])
     if needs is not None:
-        needs.extend({"section": "look", "text": t} for t in deploy_look)
+        needs.extend(need("look", d["text"], d["repo"]) for d in deploys or [] if d["look"])
 
-    # What needs a look comes next (L609), and on a good night says so (L610).
     look = []
+
+    def looks(text, repo=None, by=None):
+        look.append(need("look", text, repo, by))
+
+    def session_looks(text, by):
+        looks(text, session_repo(every, by), by)
+
     if final:
         for w in workers:
             mine = [n for n in every if n.get("by") == w and num(n.get("at"))]
@@ -1127,13 +1144,13 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
             if w in idle and not mine:
                 continue
             if not mine:
-                look.append("Session %s ended unexpectedly: it never wrote a note." % short(w))
+                session_looks("Session %s ended unexpectedly: it never wrote a note." % short(w), w)
                 continue
             if any(n["kind"] == "stopped" for n in mine):
                 continue
             last = max(n["at"] for n in mine)
             if end_at - last > SILENT_MS:
-                look.append("Session %s ended unexpectedly: last heard %s, %s before the end, and it never said it stopped." % (short(w), et_time(last), minutes(end_at - last)))
+                session_looks("Session %s ended unexpectedly: last heard %s, %s before the end, and it never said it stopped." % (short(w), et_time(last), minutes(end_at - last)), w)
         for c in [n for n in notes if n["kind"] == "claim"]:
             key = (c.get("repo"), c.get("issue"))
             if any(n["kind"] in TERMINAL and (n.get("repo"), n.get("issue")) == key for n in notes):
@@ -1152,42 +1169,39 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
                 continue  # a later claim of the same issue is judged on its own
             if back:
                 b = back[-1]
-                look.append("%s was given back by %s at %s%s and was not finished tonight." % (
-                    where(c), short(b.get("by")), et_time(b["at"]), ": %s" % text_of(b) if text_of(b) else ""))
+                looks("%s was given back by %s at %s%s and was not finished tonight." % (
+                    where(c), short(b.get("by")), et_time(b["at"]), ": %s" % text_of(b) if text_of(b) else ""), c.get("repo"), b.get("by"))
                 continue
-            look.append("%s, claimed by %s at %s, ended unexpectedly: no done, parked or failed note." % (where(c), short(c.get("by")), et_time(c["at"]) if num(c.get("at")) else "an unknown time"))
-        look.extend(github["flags"])
-        look.extend(lapsed_claim_rows(now))
-    # The overnight check (#834) leads: what a text match could not stop, read from the real state.
-    look[:0] = ["Done overnight, check it: %s" % text_of(n) for n in notes if n["kind"] == "outward"] + \
-               ["Not checked overnight: %s" % text_of(n) for n in notes if n["kind"] == "unmeasured"]
-    # #2766: the check writes a line every time it runs, so a wake with no note of it at all is a
-    # check that did not run, said as such, never read as a quiet night (L13).
+            looks("%s, claimed by %s at %s, ended unexpectedly: no done, parked or failed note." % (where(c), short(c.get("by")), et_time(c["at"]) if num(c.get("at")) else "an unknown time"),
+                  c.get("repo"), c.get("by"))
+        for text, repo in github["flags"] + lapsed_claim_rows(now):
+            looks(text, repo)
+    look[:0] = [need("look", "Done overnight, check it: %s" % text_of(n), n.get("about")) for n in notes if n["kind"] == "outward"] + \
+               [need("look", "Not checked overnight: %s" % text_of(n), n.get("about")) for n in notes if n["kind"] == "unmeasured"]
     if final and not any(n["kind"] in CHECK_KINDS for n in notes):
-        look.insert(0, "The overnight check left no record that it ran, so what was done on GitHub overnight was not read.")
+        look.insert(0, need("look", "The overnight check left no record that it ran, so what was done on GitHub overnight was not read."))
     peak = limit_peaks(notes)
     for k in limit_order(peak):
         pct, by, at = peak[k]
         if pct >= 100:
-            look.append("Limit reached overnight: %s at %s%% (%s at %s)." % (LIMIT_NAMES.get(k, k), "%g" % pct, short(by), et_time(at)))
+            looks("Limit reached overnight: %s at %s%% (%s at %s)." % (LIMIT_NAMES.get(k, k), "%g" % pct, short(by), et_time(at)))
     for n in notes:
         if n["kind"] == "save":
-            look.append("Save waiting for you: %s (%s at %s)." % (save_said(n), short(n.get("by")), et_time(n["at"]) if num(n.get("at")) else "an unknown time"))
+            session_looks("Save waiting for you: %s (%s at %s)." % (save_said(n), short(n.get("by")), et_time(n["at"]) if num(n.get("at")) else "an unknown time"), n.get("by"))
     if bad:
-        look.append("%d line%s of the notes could not be read." % (bad, "" if bad == 1 else "s"))
+        looks("%d line%s of the notes could not be read." % (bad, "" if bad == 1 else "s"))
     morning_row, morning_line = morning_said(morning)
     if morning_row:
-        look.append(morning_row)
+        looks(morning_row)
     checked = [text_of(n) for n in notes if n["kind"] == "checked"]
     if final or look or checked or morning_line:
-        section("Needs a look", look, "Nothing else needs a look." if deploy_look else "Nothing needs a look.")
-        # What the check read and left out as healthy (#2766): a sentence, never a row put to Dan.
+        section("Needs a look", [r["text"] for r in look], "Nothing else needs a look." if deploy_look else "Nothing needs a look.")
         if checked:
             out.extend([checked[-1], ""])
         if morning_line:
             out.extend([morning_line, ""])
     if needs is not None:
-        needs.extend({"section": "look", "text": t} for t in look)
+        needs.extend(look)
 
     def asked_at(q):
         # Where it was asked: the repo and issue a worker named, else the folder the mod noted (#841).
@@ -1237,12 +1251,12 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
                     # With nothing left undone the line itself is the fact that settles it, so the
                     # morning tells Dan the row and does not ask it (#4561).
                     done = {} if fold["undone"] else {"settled": FOLD_SETTLED}
-                    needs.append(dict({"section": "parked", "text": fold["line"]}, **dict(fold["where"], **done)))
+                    needs.append(need("parked", fold["line"], **dict(fold["where"], **done)))
                 for u, held in fold["undone"]:
                     row = undone_row(u, held)
                     pf.append(row)
                     if needs is not None:
-                        needs.append(dict({"section": "parked", "text": row}, **{k: u[k] for k in ("by", "repo", "cwd") if isinstance(u.get(k), str) and u[k]}))
+                        needs.append(need("parked", row, u.get("repo"), u.get("by"), u.get("cwd")))
             continue
         if n["kind"] == "parked":
             row = "Parked %s%s: %s" % (where(n), " (branch %s)" % n["branch"] if n.get("branch") else "", text_of(n))
@@ -1255,7 +1269,7 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
             continue
         pf.append(row)
         if needs is not None:
-            needs.append(dict({"section": "parked", "text": row}, **{k: n[k] for k in ("by", "repo", "cwd") if isinstance(n.get(k), str) and n[k]}))
+            needs.append(need("parked", row, n.get("repo"), n.get("by"), n.get("cwd")))
     section("Parked and failed", pf)
 
     issues = []
@@ -1394,7 +1408,7 @@ def credit(repo, p, who):
 
 def lapsed_claim_rows(now):
     """The issues held only by a claim another session let lapse (claude-config#4598), as rows of
-    Needs a look. Read from the list `claude-sync lapsed-claims` writes each night, so the morning
+    Needs a look, each its text and the repository it is about or None. Read from the list `claude-sync lapsed-claims` writes each night, so the morning
     asks GitHub nothing: one row per issue, then one when the night's read failed. Nothing when the
     list is empty or missing; a job that has not run is said by `claude-sync stuck`. A file that is
     there and cannot be read is said as a row, never read as an empty list or an absent marker."""
@@ -1407,15 +1421,15 @@ def lapsed_claim_rows(now):
         lines = []
     except OSError as e:
         lines = []
-        rows.append("Lapsed claims not listed: the nightly list is there but could not be read (%s), so an issue held only by a lapsed claim may be missing."
-                    % (e.strerror or type(e).__name__))
+        rows.append(("Lapsed claims not listed: the nightly list is there but could not be read (%s), so an issue held only by a lapsed claim may be missing."
+                     % (e.strerror or type(e).__name__), None))
     for line in lines:
         parts = line.split("\t")
         if len(parts) < 4 or not parts[1].isdigit() or not parts[3].isdigit() or not parts[2]:
             continue
         hours = max(0, (int(now) // 1000 - int(parts[3])) // 3600)
         ago = "%d hour%s" % (hours, "" if hours == 1 else "s") if hours < 48 else "%d days" % (hours // 24)
-        rows.append("Held only by a lapsed claim: %s#%s, branch %s, lapsed %s ago." % (parts[0], parts[1], parts[2], ago))
+        rows.append(("Held only by a lapsed claim: %s#%s, branch %s, lapsed %s ago." % (parts[0], parts[1], parts[2], ago), parts[0]))
     try:
         with open(os.path.join(folder, "failed"), errors="replace") as f:
             why = "; ".join(l.strip() for l in f.read().splitlines() if l.strip())
@@ -1424,8 +1438,8 @@ def lapsed_claim_rows(now):
     except OSError as e:
         why = "its failure marker is there but could not be read: %s" % (e.strerror or type(e).__name__)
     if why is not None:
-        rows.append("Lapsed claims not fully listed: the nightly list could not be read (%s), so an issue held only by a lapsed claim may be missing."
-                    % (why or "it gave no reason"))
+        rows.append(("Lapsed claims not fully listed: the nightly list could not be read (%s), so an issue held only by a lapsed claim may be missing."
+                     % (why or "it gave no reason"), None))
     return rows
 
 
@@ -1464,7 +1478,7 @@ def github_done(record, notes, now, total_s=GH_TOTAL_S):
         noted = [n for n in notes if n["kind"] == "done" and n.get("repo") == repo]
         unread = unread_line(repo, [(name, why) for name, why in (("PRs", why_p), ("issues", why_i)) if why])
         if unread:
-            flags.append(unread + (" What its sessions noted as done is under Done, unchecked." if noted else ""))
+            flags.append((unread + (" What its sessions noted as done is under Done, unchecked." if noted else ""), repo))
         # A note is unchecked only when the list that would check it failed: a PR note by the PR
         # list, an issue only note by the issue list, so the list that answered never repeats it.
         done.extend("%s%s: %s (as noted, unchecked)" % (where(n), ", PR #%s" % n["pr"] if n.get("pr") is not None else "", text_of(n))
@@ -1472,9 +1486,9 @@ def github_done(record, notes, now, total_s=GH_TOTAL_S):
         asked = set()
         if prs:
             if prs["full"]:
-                flags.append("GitHub returned %d merged PRs for %s, the most asked for, so some may be missing." % (GH_LIMIT, repo))
+                flags.append(("GitHub returned %d merged PRs for %s, the most asked for, so some may be missing." % (GH_LIMIT, repo), repo))
             for p in prs["undated"]:
-                flags.append("%s PR #%d came back from GitHub with no merge time that could be read (%s), so whether it was merged tonight is unchecked." % (repo, p["number"], json.dumps(p.get("mergedAt"))))
+                flags.append(("%s PR #%d came back from GitHub with no merge time that could be read (%s), so whether it was merged tonight is unchecked." % (repo, p["number"], json.dumps(p.get("mergedAt"))), repo))
             merged = {p["number"] for p in prs["items"] + prs["undated"]}
             for p in sorted(prs["items"], key=lambda p: p["at"]):
                 line = "%s PR #%d %s, merged %s" % (repo, p["number"], p.get("title") or "", et_time(p["at"]))
@@ -1483,7 +1497,7 @@ def github_done(record, notes, now, total_s=GH_TOTAL_S):
                     if s:
                         line += ", under %s (%s)" % (s, why)
                     else:
-                        flags.append("%s PR #%d merged with no session accounting for it%s." % (repo, p["number"], " (%s)" % why if why else ""))
+                        flags.append(("%s PR #%d merged with no session accounting for it%s." % (repo, p["number"], " (%s)" % why if why else ""), repo))
                 done.append(line)
             for n in notes:
                 if n["kind"] == "done" and n.get("repo") == repo and n.get("pr") is not None and n["pr"] not in merged and ("pr", n["pr"]) not in asked:
@@ -1491,9 +1505,9 @@ def github_done(record, notes, now, total_s=GH_TOTAL_S):
                     confirm(repo, "pr", n["pr"], (since, until, past), deadline, done, flags)
         if issues:
             if issues["full"]:
-                flags.append("GitHub returned %d closed issues for %s, the most asked for, so some may be missing." % (GH_LIMIT, repo))
+                flags.append(("GitHub returned %d closed issues for %s, the most asked for, so some may be missing." % (GH_LIMIT, repo), repo))
             for i in issues["undated"]:
-                flags.append("%s issue #%d came back from GitHub with no close time that could be read (%s), so whether it was closed tonight is unchecked." % (repo, i["number"], json.dumps(i.get("closedAt"))))
+                flags.append(("%s issue #%d came back from GitHub with no close time that could be read (%s), so whether it was closed tonight is unchecked." % (repo, i["number"], json.dumps(i.get("closedAt"))), repo))
             closed = {i["number"] for i in issues["items"] + issues["undated"]}
             for i in sorted(issues["items"], key=lambda i: i["at"]):
                 reason = i.get("stateReason")
@@ -1504,7 +1518,7 @@ def github_done(record, notes, now, total_s=GH_TOTAL_S):
                                                                " as not planned" if reason == "NOT_PLANNED" else ""))
                 # Closed by a PR some session accounts for is accounted for too (#1159).
                 if (repo, i["number"]) not in noted_issues and not any(k in accounted for k in by):
-                    flags.append("%s issue #%d closed with no session accounting for it%s." % (repo, i["number"], " (by %s)" % closers if closers else ""))
+                    flags.append(("%s issue #%d closed with no session accounting for it%s." % (repo, i["number"], " (by %s)" % closers if closers else ""), repo))
             for n in notes:
                 if n["kind"] == "done" and n.get("repo") == repo and n.get("pr") is None and n.get("issue") is not None and n["issue"] not in closed and ("issue", n["issue"]) not in asked:
                     asked.add(("issue", n["issue"]))
@@ -1537,7 +1551,7 @@ def confirm(repo, what, number, night, deadline, done, flags):
     why = None
     # Any session can write a note, so only a plain number ever reaches gh's command line.
     if isinstance(number, bool) or not isinstance(number, int) or number <= 0:
-        flags.append("%s %s %s was noted done, but that is not a %s number, so GitHub was not asked." % (repo, label, json.dumps(number), label))
+        flags.append(("%s %s %s was noted done, but that is not a %s number, so GitHub was not asked." % (repo, label, json.dumps(number), label), repo))
         return
     if left <= 0:
         why = "the report ran out of its %d seconds for GitHub" % GH_TOTAL_S
@@ -1567,9 +1581,9 @@ def confirm(repo, what, number, night, deadline, done, flags):
         except (OSError, ValueError) as e:
             why = "gh could not be read (%s)" % e
     if why:
-        flags.append("%s %s #%s was noted done, and GitHub could not confirm it: %s." % (repo, label, number, why))
+        flags.append(("%s %s #%s was noted done, and GitHub could not confirm it: %s." % (repo, label, number, why), repo))
     else:
-        flags.append("%s %s #%s was noted done, but GitHub does not show it %s." % (repo, label, number, verb))
+        flags.append(("%s %s #%s was noted done, but GitHub does not show it %s." % (repo, label, number, verb), repo))
 
 
 def _mark(name):
@@ -1657,11 +1671,11 @@ DEPLOYS_UNREAD = "The record of tonight's deploys could not be read (%s), so whi
 
 def deploy_rows(notes_file, record, final):
     """The rows the report leads with: each merge sleep mode let through where a merge deploys, and
-    how its deploy ended, read from GitHub only at wake. Each is {"text", "look"}, `look` true for
-    one Dan is asked about. A night with no such merge has no folder and no rows; a folder that
+    how its deploy ended, read from GitHub only at wake. Each is {"text", "look", "repo"}, `look`
+    true for one Dan is asked about, `repo` the repository it is about or None. A night with no such merge has no folder and no rows; a folder that
     cannot be read is one row saying so and asking for a look, never an empty night (L10)."""
     def unread(why):
-        return [{"text": DEPLOYS_UNREAD % why, "look": True}]
+        return [{"text": DEPLOYS_UNREAD % why, "look": True, "repo": None}]
 
     folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(notes_file))), "deploys",
                           re.sub(r"[^\w.-]", "_", record["generation"], flags=re.A))
@@ -1685,7 +1699,7 @@ def deploy_rows(notes_file, record, final):
         rows = None
     if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("text"), str) and isinstance(r.get("look"), bool) for r in rows):
         return unread("node answered something that is not a list of rows")
-    return [{"text": r["text"], "look": r["look"]} for r in rows]
+    return [{"text": r["text"], "look": r["look"], "repo": r.get("repo")} for r in rows]
 
 
 def render(record_path, record, final):
