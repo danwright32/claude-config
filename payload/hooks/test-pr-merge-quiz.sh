@@ -1171,6 +1171,13 @@ seed_old_holds() {
 pr_state OPEN
 seed_old_holds
 post_merge "$SID_H" bg >/dev/null
+[ -s "$(held_file "$SID_SILENT")" ] && [ -s "$(held_file "$SID_GONE")" ]; check $? "#6115: the sweep removed a quiet session's hold while the process records lacked the session sweeping"
+sleep 1200 >/dev/null 2>&1 &
+idle_pid=$!
+printf '{"pid":%s,"sessionId":"%s"}' "$$" "$SID_H" > "$CLAUDE_PROCESS_SESSIONS_DIR/$$.json"
+printf '{"pid":%s,"sessionId":"%s"}' "$idle_pid" "$SID_IDLE" > "$CLAUDE_PROCESS_SESSIONS_DIR/$idle_pid.json"
+seed_old_holds
+post_merge "$SID_H" bg >/dev/null
 [ -s "$(held_file "$SID_IDLE")" ]; check $? "the sweep removed the old hold of a session that is open but idle (#1787)"
 [ -s "$(held_file "$SID_IDLE.releasing.4243")" ]; check $? "the sweep removed an open session's part released hold"
 [ ! -e "$(held_file "$SID_CLOSED")" ]; check $? "the sweep kept the old hold of a session that has closed"
@@ -1205,6 +1212,8 @@ print(json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Bash", "sessio
 ' "$FIXTURE/repo" "$SID_H" | ( cd "$FIXTURE/repo" && PATH="$NOPY" "$NOPY/bash" "$HOOK" ) >/dev/null 2>&1
 [ -s "$(held_file "$SID_H")" ]; check $? "with no python3 the backgrounded merge was not held, so the sweep below was never reached"
 [ -s "$(held_file "$SID_CLOSED")" ]; check $? "with no python3 to ask the registry, the sweep removed a hold"
+{ kill "$idle_pid"; wait "$idle_pid"; } 2>/dev/null
+rm -f "$CLAUDE_PROCESS_SESSIONS_DIR/$$.json" "$CLAUDE_PROCESS_SESSIONS_DIR/$idle_pid.json"
 rm -rf "$CLAUDE_QUIZ_VERDICT_DIR/held" "$CLAUDE_SESSION_REGISTRY_DIR"
 
 # The incident itself, replayed: PostRoll's merge tool in a worktree, moved to the background with the

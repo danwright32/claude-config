@@ -38,7 +38,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 }
 LIB="$DIR/lib/sleep-queue.sh"
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf "$WORK"' EXIT
+trap 'for f in "$WORK"/pids/*; do [ ! -s "$f" ] || kill "$(cat "$f")"; done 2>/dev/null; rm -rf "$WORK"' EXIT
 pass=0; fail=0
 check_eq(){ if [[ "$3" == "$2" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 (expected '$2', got '${3:0:600}')"; fi; }
 check_has(){ if [[ "$3" == *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 (expected to contain '$2', got '${3:0:600}')"; fi; }
@@ -109,7 +109,14 @@ awake(){ rm -f "$HOME/.claude/state/sleep/current.json"; }
 session(){ # id lastSeen closedAt cwd request
   printf '{"v":1,"sessionId":"%s","cwd":"%s","repoRoot":null,"startedAt":1,"lastSeen":%s,"closedAt":%s,"transcriptPath":null,"edits":[],"extra":{"progress":{"request":"%s"}}}' \
     "$1" "${4:-$WORK}" "$2" "$3" "${5:-}" > "$HOME/.claude/state/sessions/$1.json"
+  if [ "$3" = null ] && [ "$2" -ge $((NOW - 5 * 60000)) ]; then process_runs "$1"; else process_gone "$1"; fi
 }
+process_runs(){
+  mkdir -p "$WORK/pids"
+  [ -s "$WORK/pids/$1" ] || (sleep 1200 >/dev/null 2>&1 & echo $! > "$WORK/pids/$1")
+  printf '{"pid":%s,"sessionId":"%s","cwd":"%s"}' "$(cat "$WORK/pids/$1")" "$1" "$WORK" > "$HOME/.claude/sessions/$(cat "$WORK/pids/$1").json"
+}
+process_gone(){ [ ! -s "$WORK/pids/$1" ] || rm -f "$HOME/.claude/sessions/$(cat "$WORK/pids/$1").json"; }
 issue(){ # number priority author [extra label]
   local labels='{"name":"bug"}'
   [ "$2" != - ] && labels="$labels,{\"name\":\"priority-$2\"}"
@@ -209,7 +216,7 @@ check_has "nor does one silent past five minutes" "$(printf 'next\t16\t')" "$(sl
 session other-1 "$((NOW - 1000))" null "$WORK/other" "carry on with #16 please"
 git -C "$WORK/other" checkout -q -b unrelated
 check_has "an open session whose request names the issue is on it too" "$(printf 'skip\t16\tan open session')" "$(sleep_queue "$ROOT" s1 "${GOAL[@]}")"
-rm -f "$HOME/.claude/state/sessions/other-1.json"
+rm -f "$HOME/.claude/state/sessions/other-1.json"; process_gone other-1
 git -C "$WORK/other" checkout -q work-16
 running(){ printf '{"pid":%s,"sessionId":"%s","cwd":"%s"}' "$$" "$1" "$WORK/other" > "$HOME/.claude/sessions/$$.json"; }
 running other-1
@@ -224,6 +231,16 @@ check_has "#4564 naming the process" "the record of the running process $$ names
 check_not "#4564 and offers nothing" "$(printf 'next\t')" "$out"
 rm -f "$HOME/.claude/sessions/$$.json"
 check_has "#4564 control: with no such process the issue is free" "$(printf 'next\t16\t')" "$(sleep_queue "$ROOT" s1 "${GOAL[@]}")"
+session s1 "$((NOW - 6 * 60000))" null
+session s2 "$((NOW - 6 * 60000))" null
+out="$(sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
+check_eq "#6115 a worker just woken, with no process record of its own, is refused the queue" 3 "$rc"
+check_has "#6115 naming what the records lack" "name no running process for session s1, which is the one asking" "$out"
+check_not "#6115 and offers nothing" "$(printf 'next\t')" "$out"
+process_runs s1
+check_has "#6115 control: with its process record there the issue is free" "$(printf 'next\t16\t')" "$(sleep_queue "$ROOT" s1 "${GOAL[@]}")"
+session s1 "$((NOW - 1000))" null
+session s2 "$((NOW - 1000))" null
 
 # A full page of pull requests is never read as every one (L24).
 out="$(SLEEP_QUEUE_LIMIT=1 sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
@@ -514,7 +531,7 @@ check_has "and the reason is said" "cannot be read" "$out"
 out="$(sleep_queue "$ROOT" s2 "${GOAL[@]}")"; rc=$?
 check_eq "a registry record changed just now that cannot be read refuses the queue" 3 "$rc"
 check_has "naming the record, since it may be a live session's" "cannot be read (s4.json)" "$out"
-touch -t 202001010000 "$HOME/.claude/state/sessions/s4.json"
+touch -t 202001010000 "$HOME/.claude/state/sessions/s4.json"; process_gone s4
 out="$(sleep_queue "$ROOT" s2 "${GOAL[@]}")"; rc=$?
 check_eq "an old damaged record is no live session's, and the queue goes on" 0 "$rc"
 session s4 "$((NOW - 1000))" null
@@ -812,6 +829,7 @@ printf 'main\nfix/1119-1124-sleep-claims-and-git-judging\nconnections-pr10-form-
 named_queue(){   # $1 = the sleep-queue.py to run
   python3 "$1" queue repo=danwright32/demo limit=500 "issues=$WORK/named.json" "prs=$WORK/no-prs.json" "branches=$WORK/named-branches" "accounts=$FX/accounts" "unanswered=$WORK/none" "claims=$WORK/none" "registry=$HOME/.claude/state/sessions" "now=$NOW" self=s1 goal=1119,1124,10,7831,2338
 }
+process_runs s1
 printf '[]' > "$WORK/no-prs.json"
 out="$(named_queue "$DIR/lib/sleep-queue.py")"; rc=$?
 check_eq "the queue reads the branches' issues and answers" 0 "$rc"

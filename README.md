@@ -1020,7 +1020,8 @@ about 280 MB a day, so a count of agent activity can reach back two weeks. The r
   when its registry record says it closed, or when that record has been silent for five minutes or
   is not there and no process of its own is running, AND in either case no file in its notes folder
   was written for 3 days. A process record that cannot be read keeps every session whose registry
-  record does not say it closed. Then each folder inside a task folder taking 1 MB or more goes,
+  record does not say it closed, and so do records that name no running process for a session stamped
+  within five minutes (#6115). Then each folder inside a task folder taking 1 MB or more goes,
   unless it is a git checkout or mostly images or documents, and so do tar files. Every other file
   (handoff.md, evidence.md, tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and
   a link is never followed or removed. A folder not named like a session id is never touched.
@@ -1053,7 +1054,8 @@ removes and `/disk-clean` offers with a tick (Dan, 2026-11-19, both recorded on 
   definition of bulky for the rule that removes and for this list. A task folder that is a git
   checkout is left out, and so is one that is, or holds, the working folder an open session's
   registry or process record names. When a record of either kind that may be an open session's
-  cannot be read, the list says unmeasured.
+  cannot be read, or the process records name no running process for a session stamped within five
+  minutes (#6115), the list says unmeasured.
 - `kept-checkouts.tsv` ("Offer when git says safe"): in each ended session, every task folder and
   every folder in one that the notes rule keeps because it is a git checkout.
 
@@ -11623,8 +11625,9 @@ the same reading the sleep queue uses: closed, or silent for over five minutes o
 registry with no process of its own running (#1787, #4564). A session left open and idle for days
 has no turn end to rewrite its file, so the
 file's age alone proves nothing, and its hold stays. Any doubt keeps the file too: no `python3`, a
-registry or a record that cannot be read, or a registry that does not show the session doing the
-cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
+registry or a record that cannot be read, process records that name no running process for that
+session or for one stamped within five minutes (#6115), or a registry that does not show the session
+doing the cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
 when the command runs several merges nothing can name, a hold could never be released, so the quiz
 fires at once and says the merge may still be running.
 
@@ -20191,9 +20194,12 @@ named by a shell command, noted by the collision guard; scratch such as `/tmp`, 
 scratchpad is left out, as is a file in no checkout), transcript path, a beat every minute, closed
 on a clean end, dead after five quiet minutes unless its process is still running, as every open
 session's is just after the Mac wakes. Which processes run is read from Claude Code's own records
-(`~/.claude/sessions`) and one `ps`, only when a record is quiet, and the answer is kept for a
-minute; while it cannot be read, a quiet session counts as open and its record is not archived,
-said once in the debug log (#5990). A record that ended over an hour ago moves at the
+(`~/.claude/sessions`) and one `ps`, when a record is quiet and a minute after an interactive
+session starts, to find its own. An answer about a quiet record is kept for a minute; while it cannot be read, a quiet session counts as open and its record is not archived,
+said once in the debug log (#5990). Records that name no running process for the session asking, or
+for one stamped within five minutes, cannot be read either, here and in the shell hooks' reader; an
+interactive session whose own process they lack says so once, in the transcript, about two minutes
+after it starts (#6115). A record that ended over an hour ago moves at the
 next session start to `~/.claude/state/sessions-archive/<the UTC day it ended>`, never deleted on
 the way, unless it still names background jobs, which the job watcher reads for its full 7 days; a
 day's folder goes once that whole day is 7 days past (#633). The list reads again only the records
@@ -20238,7 +20244,7 @@ looked for again on the next read (#1636).
 
 </td><td>
 
-#605, #611, #612, #700, #911, #1636, #4476, #5990
+#605, #611, #612, #700, #911, #1636, #4476, #5990, #6115
 
 </td></tr>
 <tr><td>

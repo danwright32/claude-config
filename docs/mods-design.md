@@ -472,8 +472,9 @@ saying an earlier read had already been asked twice, so a call's reads cannot ea
 (the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
 why). Every case this guard's tests held before that day gives the same answer after it.
 
-A session silent for five minutes with no process still running counts as closed ("A session still
-running is open", below, #5990); its latest request is read from its transcript,
+A session silent for five minutes with no process still running counts as closed, where the process
+records can be read and name each session known to run ("A session still running is open", below,
+#5990, #6115); its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
 Claude Code's folder for the session's starting directory, else by its session id, and only if that
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
@@ -1181,9 +1182,22 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
 - **What cannot be read keeps a session open.** The folder, `ps`, a running process's record or its
   session id: while any of them cannot be read, or the look takes over five seconds, every quiet
   session that did not close cleanly counts as open and its record stays, said once in the debug
-  log. A missing start leaves the process running. The file is undocumented, so a Claude Code that
-  drops it shows as that line. A folder that is there and names no process reads as nothing running,
-  which is the rule from before.
+  log. A missing start leaves the process running.
+- **Records that lack a session known to run cannot be read (#6115, 2026-12-31).** The file is
+  undocumented, so a Claude Code that drops it, moves it or words its start another way once read as
+  nothing running. Two sessions are known to run whatever the folder holds: the one asking, and any
+  stamped within five minutes. Where no running process is named for one of them, the whole look is
+  "cannot be read", naming the folder and that session. A stamped session whose own record names a
+  process that has ended was killed, and proves nothing. With nobody known to run, an empty folder
+  still reads as nothing running. A session killed without closing whose record went with it holds
+  the readers at "cannot be read" until its last stamp is five minutes old.
+- **Both readers, one table.** The mod and `hooks/lib/session_registry.py` answer the same cases,
+  `payload/mods/session-registry/tests/process-records.ts`, which each one's suite runs.
+- **Said at the start (#6115).** An interactive session looks for its own record a minute after it
+  starts, up to five looks a minute apart, and says one transcript line once two looks found it
+  missing. A look that failed, or a folder that is not there, says nothing there, and neither does a
+  headless run. A mod loaded again while the session's record is open does not say it again; a
+  session resumed after a clean end starts a new record, so there it is said once more.
 - **Where it is asked.** The list, the archive at a session start and the search for a transcript
   (made for every session the list calls open) ask the one rule. A session's own record on disk is
   gone on with only where its process also began before the last stamp, so a session resumed after a
@@ -1194,9 +1208,11 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
   file's age: it stops guarded actions, so one kept for as long as processes cannot be read would
   stop them for good, and a running session writes its record again within a minute. The beat only
   stamps.
-- **What it costs.** Nothing while every open record is stamped. Otherwise one listing, one `ps` and
-  one read for each Claude Code process, kept for a minute; a look that could not read everything is
-  not kept. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
+- **What it costs.** One listing, one `ps` and one read for each Claude Code process. An interactive
+  session makes that look a minute after it starts, and up to four more times while its own record is
+  missing. A list and the cleanup at a start make it only where an open record is quiet, and keep it
+  for a minute. A look that could not read everything is not kept, and a kept one that lacks a session
+  known to run is not used, so while that lasts every ask looks again. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
   asked of a copy of the mod that holds no record yet has one eight seconds for taking its own
   record up, the look included, and for its reads, short of the ten Claude Code gives it.
 
@@ -2176,7 +2192,7 @@ changing it:
   recorded and no process of its own is running (`hooks/lib/session_registry.py`, #4564), and
   taking it over is a new attempt. A
   record that cannot be read, the session's or that of a running process that may be its own, keeps
-  the claim held (L215), and a missing registry refuses the queue. So does a damaged registry record
+  the claim held (L215), as do process records that lack a session known to run (#6115), and a missing registry refuses the queue. So does a damaged registry record
   changed in the last five minutes, or whose session may still be running, since it may be a live
   session's; any other is ignored, as the registry's own prune treats it. So does a running process
   whose record cannot be read, since its session may be on one of the issues.

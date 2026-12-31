@@ -829,7 +829,11 @@ sleep_record(){ # sleep_record <until ms> <workers as a JSON list>
   printf '{"v":1,"generation":"g1","since":%s,"until":%s,"night":"2026-11-13","bootTime":%s,"report":"/dev/null","startedBy":{"sessionId":"s-bed","cwd":"%s"},"workers":%s,"placeBefore":"home"}\n' \
     "$NOW_MS" "$1" "${BOOT_NOW:-0}" "$SREPO" "$2" >"$CLAUDE_SLEEP_RECORD"
 }
+process_runs(){
+  printf '{"pid":%s,"sessionId":"%s","cwd":"%s"}\n' "$$" "$1" "$2" >"$CLAUDE_PROCESS_SESSIONS_DIR/$$.json"
+}
 sadd fix/803-sleeper agent-sleeper
+process_runs s-worker "$SREPO"
 printf '{"v":1,"sessionId":"s-worker","cwd":"%s","repoRoot":"%s","startedAt":%s,"lastSeen":%s,"closedAt":null,"edits":["%s/agent-sleeper/notes.txt"]}\n' \
   "$SREPO" "$SREPO" "$NOW_MS" "$NOW_MS" "$SWT" >"$TMP/sessions/s-worker.json"
 sleep_record "$((NOW_MS + 3600000))" '["s-worker"]'
@@ -1009,6 +1013,13 @@ live_record null
 lrun(){ CLAUDE_SLEEP_RECORD="$TMP/l-no-sleep.json" CLAUDE_SESSION_REGISTRY_DIR="${LREG_AT:-$LREG}" CLAUDE_PROJECTS_DIR="$LPROJ" run "$@"; }
 ladd fix/900-live agent-live 900
 ladd fix/901-stale agent-stale 901
+rm -f "$CLAUDE_PROCESS_SESSIONS_DIR/$$.json"
+lrun --remove "$LREPO"
+check "#6115 with no process record of a session known to run, a worktree no session is known to be in is kept, saying so" \
+  "keeping agent-stale [fix/901-stale]: where each open Claude Code session is working could not be read (Claude Code's process records" "$OUT"
+check "#6115 and names the session the records lack" "name no running process for session s-live, which the session registry saw within the last 5 minutes" "$OUT"
+check_eq "#6115 and is still there" no "$(lgone agent-stale)"
+process_runs s-live "$LSTART"
 lrun --remove "$LREPO"
 check "#4516 a worktree an open session has moved into is kept, naming the session" \
   "keeping agent-live [fix/900-live]: Claude Code session s-live has it as its working folder" "$OUT"
@@ -1021,6 +1032,7 @@ check "#4516 the removal a merge asks for keeps it too" \
   "keeping agent-live [fix/900-live]: Claude Code session s-live has it as its working folder" "$OUT"
 check_eq "#4516 and is still there" no "$(lgone agent-live)"
 
+rm -f "$CLAUDE_PROCESS_SESSIONS_DIR/$$.json"
 sleep 600 &
 awake_pid=$!
 printf '{"pid":%s,"sessionId":"s-live","cwd":"%s","procStart":"%s"}\n' "$awake_pid" "$LSTART" \
@@ -1033,6 +1045,7 @@ check "#4564 a worktree a session silent since the Mac slept is in is kept while
 check_eq "#4564 and is still there" no "$(lgone agent-live)"
 { kill "$awake_pid"; wait "$awake_pid"; } 2>/dev/null
 rm -f "$CLAUDE_PROCESS_SESSIONS_DIR/$awake_pid.json"
+process_runs s-live "$LSTART"
 live_record null
 
 # Where sessions are cannot be read: the worktree is kept, and the line says why, never that no
@@ -1068,7 +1081,7 @@ else
   check_eq "#4516 and is still there" no "$(lgone agent-unjudged)"
 fi
 chmod 644 "$LPROJ/$LFOLD/s-live.jsonl"
-# Once the session has ended, nothing keeps either.
+rm -f "$CLAUDE_PROCESS_SESSIONS_DIR/$$.json"
 live_record "$NOW_MS"
 lrun --remove "$LREPO"
 check "#4516 once the session has ended the worktree it was in is removed" "removed agent-live [fix/900-live]: PR #900 merged" "$OUT"
