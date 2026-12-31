@@ -620,12 +620,24 @@ STAYS_ONE_WORD = re.compile(
     r"|\$(?=[\s\"'.);,/|%:\]}&\\]|\Z)")
 OPENS_ONE_VALUE = re.compile(r"\$\{(?:[A-Za-z_]\w*|\d+|\*)(?:" + ONE_ELEMENT + r")?"
                              r"(?=\}|:?[-+?]|:[\s\w$]|[#%/]|\^|,)")
-PRINTS_A_HEREDOC = re.compile(
-    r"\$\(\s*cat\s*<<\s*(['\"]?)([A-Za-z_]\w*)\1[ \t]*\n(?:(?!\2\n)[^\n]*\n)*\2\n\s*\)")
+RUNS_CAT = re.compile(r"\$\(\s*cat\s*")
+ENDS_THE_LINE = re.compile(r"[ \t]*(?=\n)")
+ENDS_THE_SUBSTITUTION = re.compile(r"\n\s*\)")
 
 
-def past_one_value(text, at):
-    found = STAYS_ONE_WORD.match(text, at) or PRINTS_A_HEREDOC.match(text, at)
+def prints_a_heredoc(text, at, words):
+    opens, doubts = RUNS_CAT.match(text, at), []
+    opener = words.heredoc_opener(text, opens.end(), doubts=doubts) if opens else None
+    body = ENDS_THE_LINE.match(text, opener[3]) if opener and not doubts else None
+    if body is None:
+        return None
+    marker, strip_tabs, quoted, _ = opener
+    _, closing, sure = words.heredoc_close(text, body.end(), marker, strip_tabs, quoted)[:3]
+    return ENDS_THE_SUBSTITUTION.match(text, closing.end()) if closing and sure else None
+
+
+def past_one_value(text, at, words):
+    found = STAYS_ONE_WORD.match(text, at) or prints_a_heredoc(text, at, words)
     if found:
         return found.end()
     opened = OPENS_ONE_VALUE.match(text, at)
@@ -636,7 +648,7 @@ def past_one_value(text, at):
         if text[at] in "\"'{":
             return None
         if text[at] in "$`":
-            at = past_one_value(text, at)
+            at = past_one_value(text, at, words)
             if at is None:
                 return None
         else:
@@ -644,7 +656,7 @@ def past_one_value(text, at):
     return at + 1
 
 
-def may_be_several_words(text):
+def may_be_several_words(text, words):
     quote, at = "", 0
     while at < len(text):
         here = text[at]
@@ -652,7 +664,7 @@ def may_be_several_words(text):
             at += 2
             continue
         if here in "$`" and quote != "'":
-            at = past_one_value(text, at) if quote else None
+            at = past_one_value(text, at, words) if quote else None
             if at is None:
                 return True
             continue
@@ -1787,7 +1799,7 @@ class Walk:
 
     def why_not_in_part(self, words, stripped):
         found = psql_in_container(words)
-        if found is None or may_be_several_words(stripped):
+        if found is None or may_be_several_words(stripped, self.words):
             return NOT_READABLE
         read = psql_options(found[1], self.reader.psql)
         if read is None or not stays_inside(*read):

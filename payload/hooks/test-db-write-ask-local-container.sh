@@ -2214,16 +2214,24 @@ for text in ['^x$', 'cost $ 5', '$.', "$'x y'", '$%', 'a\\$@', 'a \\"$SQL\\" b',
     let_through("let through although unread: a dollar sign in double quotes that fills in no list: " + text,
                 D + '-v b="$B" -Atc "%s"' % text, cwd=work + "/sql")
 for form in ["$(cat <<'E'\nselect 1; -- it's one\nE\n)", '$(cat <<E\nselect $N; -- it\'s one\nE\n)',
-             "${SQL:-$(cat <<'E'\nselect 1; -- it's one\nE\n)}"]:
+             "${SQL:-$(cat <<'E'\nselect 1; -- it's one\nE\n)}", "$(cat <<-E\n\tselect 1; -- it's one\n\tE\n)",
+             "$(cat <<'END-OF'\nselect 1; -- it's one\nEND-OF\n)"]:
     let_through("let through although unread: a heredoc with one apostrophe, printed into the statement: " + form,
                 D + '-Atc "%s"' % form, cwd=work + "/sql")
+for after in [' ${a[@]}"', '" "$@"', '" $SQL']:
+    asks("still asked about, which database it is: a heredoc with one apostrophe, then what may become several words: " + after,
+         D + "-Atc \"$(cat <<'E'\nselect 1; -- it's one\nE\n)" + after, cwd=work + "/sql")
 for form in ['$SQL', '${SQL}', '${SQL:-a}', '$(cat a.sql)', '`cat a.sql`', '$1']:
     asks("still asked about, which database it is: one value outside quotes, which the shell may split: " + form,
          D + '-v a=%s -c "$SQL"' % form, cwd=work + "/sql")
 for text, several in [('"${v', True), ('"${v:-a', True), ('"${v:-$(cat <<E\n"\nE\n) a', True), ('"$v', True), ('"$v"', False),
                       ("'${a[@]}'", False), ('"${v:-${w', True), ('"${v:-${w}', True), ('"${v\\', True),
-                      ('"$(cat <<E\nEx\n)" \'\nE\n)" "$@" \\\'', True)]:
-    if local.may_be_several_words(text) == several:
+                      ('"$(cat <<E\nEx\n)" \'\nE\n)" "$@" \\\'', True),
+                      ('"$(cat <<E\nit\'s\nE\n)"', False), ('"$(cat <<E | sh\nit\'s\nE\n)"', True),
+                      ('"$(cat <<$\'E\'\nit\'s\nE\n)"', True), ('"$(cat <<E\nit\'s\\\nE\n)"', True),
+                      ('"$(cat <<E\nit\'s\n\\\nE\n)"', True),
+                      ('"$(cat <<E\nit\'s\n)"', True), ('"$(cat <<E\nit\'s\nE\necho x)"', True)]:
+    if local.may_be_several_words(text, words) == several:
         passed += 1
     else:
         failed += 1
