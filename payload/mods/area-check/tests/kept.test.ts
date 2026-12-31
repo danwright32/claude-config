@@ -362,7 +362,7 @@ test('a list of files too slow for its own limit and then found cut by the longe
   w.ctl.listMs = LIST_LIMIT_MS + 500
   beside(w)
   await editFor($ as never, w, MAIL, 'c1', DEADLINE_MS + 100)
-  expect(w.judged()[0]).toMatchObject({ growth: { unread: cutPrint('ls-tree') }, files: { state: 'unlisted', why: `git ls-tree was still running after ${LIST_LIMIT_MS} ms` } })
+  expect(w.judged()[0]).toMatchObject({ growth: { unread: cutPrint('ls-tree') }, files: { state: 'unlisted', why: cutPrint('ls-tree') } })
   expect(listsRun(w)).toBe(2)
   await editFor($ as never, w, MAIL, 'c2', DEADLINE_MS + 100)
   expect(w.judged()[1]).toMatchObject({ growth: { unread: cutPrint('ls-tree') }, files: { state: 'unlisted', why: cutPrint('ls-tree') } })
@@ -449,14 +449,41 @@ test('a command writing a file beside one an issue names is held while a reading
   expect(w.judged()[1]).toMatchObject({ path: 'src/svc/other.ts', decision: 'held', why: ['issues'], matches: [{ n: 70, how: 'folder' }], head: NEXT, growthHead: SHA, files: { state: 'listed', count: 6 } })
 })
 
+const TWIN: Issue = { number: 60, title: 'Split the big module', body: 'big.ts does everything', labels: [{ name: 'tech-debt' }, { name: 'priority-p2' }] }
+const TWO_BIGS = [TRACKED, 'legacy/big.ts'].join('\n')
+
 test('an edit to a file an issue names by a name two files share is still held with the history late, as it was when no list told the two apart (#6081)', KIT, async ($, on) => {
-  const twin: Issue = { number: 60, title: 'Split the big module', body: 'big.ts does everything', labels: [{ name: 'tech-debt' }, { name: 'priority-p2' }] }
-  const w = world($, on, { issues: [...ISSUES, twin] })
-  w.ctl.tracked = [TRACKED, 'legacy/big.ts'].join('\n')
+  const w = world($, on, { issues: [...ISSUES, TWIN] })
+  w.ctl.tracked = TWO_BIGS
   w.ctl.logMs = SLOW_LOG_MS
   const r = await editFor($ as never, w, BIG, 'c1', DEADLINE_MS + 100)
   expect(refusal(r)).toContain('The area check held this Edit')
   expect(w.judged()[0]).toMatchObject({ path: 'src/big.ts', decision: 'held', why: ['issues'], matches: [{ n: 60, how: 'basename' }], growth: { unread: 'not read within 7 seconds' }, files: { state: 'listed', count: 6 } })
+})
+
+for (const [what, cut, git] of LIST_READ_WHOLE) {
+  test(`an edit to a file an issue names by a name two files share goes by the list alone while ${what} is cut, as it did before the list was read on its own (#6081)`, KIT, async ($, on) => {
+    const w = world($, on, { issues: [...ISSUES, TWIN] })
+    w.ctl.tracked = TWO_BIGS
+    cut(w)
+    const first = await editFor($ as never, w, BIG, 'c1', 100)
+    expect(first.result).toBe('done')
+    expect(w.judged()[0]).toMatchObject({ path: 'src/big.ts', decision: 'quiet', matches: [], growth: { unread: cutPrint(git) }, files: { state: 'listed', count: 6 } })
+    const later = await editFor($ as never, w, BIG, 'c2', 100)
+    expect(later.result).toBe('done')
+    expect(w.judged()[1]).toMatchObject({ path: 'src/big.ts', decision: 'quiet', matches: [], growth: { unread: cutPrint(git) } })
+  })
+}
+
+test('a list of files too slow for its own limit, then read whole by the longer read while the edit still waits on a late history, holds the edit beside a named file (#6081)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = SLOW_LOG_MS
+  w.ctl.listMs = LIST_LIMIT_MS + 500
+  beside(w)
+  const r = await editFor($ as never, w, MAIL, 'c1', DEADLINE_MS + 100)
+  expect(refusal(r)).toContain('The area check held this Edit')
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], growth: { unread: 'not read within 7 seconds' }, files: { state: 'listed', count: 5 } })
+  expect(listsRun(w)).toBe(2)
 })
 
 test('with the list of files failing to be read, an edit beside a named file passes, every such pass is logged saying the folder match was not done, and the file is held once the list is read (#6081)', KIT, async ($, on) => {
@@ -481,10 +508,10 @@ test('with the list of files failing to be read, an edit beside a named file pas
   expect(w.judged()[3]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], files: { state: 'listed', count: 5 } })
 })
 
-test('a list of files that outlasts its own limit is stopped there: with the history late too, the edit beside a named file passes at the edit\'s deadline, its record saying why the folder match was not done (#6081)', KIT, async ($, on) => {
+test('a list of files that outlasts its own limit is stopped there: with the history late too, and the longer read of the list not done either, the edit beside a named file passes at the edit\'s deadline, its record saying why the folder match was not done (#6081)', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.logMs = SLOW_LOG_MS
-  w.ctl.listMs = LIST_LIMIT_MS + 500
+  w.ctl.listMs = DEADLINE_MS + 1_000
   beside(w)
   const r = await editFor($ as never, w, MAIL, 'c1', DEADLINE_MS + 100)
   expect(r.result).toBe('done')
