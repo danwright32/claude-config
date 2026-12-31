@@ -646,8 +646,11 @@ def priority_scale():
     try:
         with open(path, encoding="utf-8") as f:
             rows = [line.rstrip("\n").split("\t") for line in f if line.strip()]
+        if [row[0] for row in rows] != ["priority-p%d" % n for n in range(5)] or not all(
+                len(row) == 5 and all(row) for row in rows):
+            raise ValueError("not the five levels")
         return "".join("     %s   %s\n" % (row[0], row[2]) for row in rows)
-    except (OSError, UnicodeDecodeError, IndexError) as e:
+    except (OSError, ValueError) as e:
         return ("     priority-p0 to priority-p4 (priority-levels.tsv could not be read: %s. "
                 "NAMING.md has the meanings)\n" % type(e).__name__)
 

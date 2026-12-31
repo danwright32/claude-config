@@ -54,17 +54,26 @@ done <<<"$rows"
 
 grep -v '^$' "$TMP/former" >"$TMP/former.txt"
 if [ -s "$TMP/former.txt" ]; then ok; else bad "the former wordings are listed, so the search below looks for something"; fi
-stale="$(grep -rniF -f "$TMP/former.txt" "$PAYLOAD" --include='*.md' --include='*.sh' --include='*.py' --include='*.ts' --include='*.js' \
-  | grep -vE '/(test[-_][^/:]*|tests/[^:]*):' | cut -c1-200)"
+grep -rlE 'priority-p[0-4]' "$PAYLOAD" --include='*.md' --include='*.sh' --include='*.py' --include='*.ts' --include='*.js' \
+  | grep -vE '/(test[-_][^/]*|tests/.*)$' >"$TMP/states-a-level.txt"
+if [ -s "$TMP/states-a-level.txt" ]; then ok; else bad "some file names a level, so the search below has something to read"; fi
+stale="$(while IFS= read -r file; do grep -niHF -f "$TMP/former.txt" "$file"; done <"$TMP/states-a-level.txt" | cut -c1-200)"
 same "no file still states a level in its former words" "" "$stale"
 
 mkdir -p "$TMP/copy/hooks" "$TMP/copy/skills/milestone"
 cp -R "$PAYLOAD/hooks/." "$TMP/copy/hooks/"
+cp -R "$DIR/." "$TMP/copy/skills/milestone/"
+rm -f "$TMP/copy/skills/milestone/priority-levels.tsv"
+plan_refusal() { PATH="$TMP/bin:$PATH" bash "$TMP/copy/skills/milestone/create-milestone.sh" acme/widgets "$TMP/plan.json" 2>&1; }
+has "with no levels file a plan with no level is told the meanings cannot be shown" "priority-levels.tsv is missing or does not hold the five levels" "$(plan_refusal)"
 broken="$(refusal "$TMP/copy")"
 has "with no levels file an issue with no level is still refused" '"deny"' "$broken"
 has "and the refusal still names the labels" "priority-p0" "$broken"
 has "and says the levels file could not be read" "priority-levels.tsv could not be read" "$broken"
 hasnt "and the gate did run" "DID NOT RUN" "$broken"
+printf '%s\n' "$rows" | head -3 >"$TMP/copy/skills/milestone/priority-levels.tsv"
+has "a levels file cut short is said by the gate, never shown as the scale" "priority-levels.tsv could not be read" "$(refusal "$TMP/copy")"
+has "and by the milestone script" "priority-levels.tsv is missing or does not hold the five levels" "$(plan_refusal)"
 
 echo
 echo "passed: $pass, failed: $fail"

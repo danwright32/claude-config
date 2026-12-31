@@ -16,17 +16,6 @@
 # Env:
 #   DRY_RUN=1   report what is missing, write nothing
 #
-# Output (first token is the verdict, so callers can branch on it):
-#   PRIORITY-LABEL-EXISTS  <name>            already there and current
-#   PRIORITY-LABEL-CREATED <name>            created
-#   PRIORITY-LABEL-REFRESHED <name>          its description was empty or in former words, and is now current
-#   PRIORITY-LABEL-OWN-WORDS <name>          somebody wrote its description, so it was left as it is
-#   LABEL-NOT-REFRESHED    <name>: <why>     the description could not be changed; filing still works
-#   WOULD-CREATE-LABEL     <name>            dry run
-#   WOULD-REFRESH-LABEL    <name>            dry run
-#   SEVERITY-LABELS-FOUND  <names>           rival scales that priority replaces
-#   PRIORITY-LABELS-READY  <repo>            all five present (only ever printed then)
-#
 # Exit codes:
 #   0  all five levels are present
 #   2  usage error

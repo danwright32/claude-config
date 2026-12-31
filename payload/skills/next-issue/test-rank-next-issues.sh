@@ -5,7 +5,7 @@
 # forward: tech-debt issues sat at p2 and p3 behind a steady stream of new p2 work and were never
 # offered. The script makes the structural slot something the ranking DOES rather than something a
 # reader is asked to remember (L27), so these tests hold the slot to its rules: it takes the last
-# pick for the highest ranked open tech-debt issue, never displaces a p0, a p1 or a lesson sweep,
+# pick for the highest ranked open tech-debt issue, never displaces a p0 or a p1,
 # never adds a second structural pick, and falls back to the plain ranking when there is none.
 #
 # Pure: every case pipes a fixture list into the script, so nothing reaches GitHub.

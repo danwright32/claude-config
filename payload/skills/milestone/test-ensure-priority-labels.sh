@@ -129,7 +129,6 @@ check "reports it finished" "PRIORITY-LABELS-READY acme/widgets" "$out"
 # Each label carries its meaning, so the scale is readable on GitHub itself and
 # not only in the config. A colour ramp makes the level legible at a glance.
 calls="$(cat "$TMP/calls.log")"
-lc_calls="$(printf '%s' "$calls" | tr 'A-Z' 'a-z')"
 while IFS=$'\t' read -r name _ meaning _; do
   check "$name says what it means" "$name --repo acme/widgets" "$(grep -F -- "--description $meaning" "$TMP/calls.log")"
 done <"$DIR/priority-levels.tsv"
