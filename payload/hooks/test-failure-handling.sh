@@ -399,7 +399,25 @@ def seconds_of(spent):
         total = total * 60 + float(part)
     return total + 86400 * int(days or 0)
 
+PROC = os.environ.get("FH_PROC") or "/proc"
+
+def listed_seconds(leader):
+    ticks = 0
+    for name in os.listdir(PROC):
+        if not name.isdigit() or int(name) == leader:
+            continue
+        try:
+            with open(os.path.join(PROC, name, "stat"), "rb") as record:
+                fields = record.read().rpartition(b")")[2].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if int(fields[2]) == leader:
+            ticks += int(fields[11]) + int(fields[12])
+    return ticks / os.sysconf("SC_CLK_TCK")
+
 def unreaped_seconds(leader):
+    if os.path.isdir(PROC):
+        return listed_seconds(leader)
     table = subprocess.run(["ps", "ax", "-o", "pid=,pgid=,time="], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                            env=dict(os.environ, LC_ALL="C"), timeout=30, check=True).stdout.decode()
     rows = [row.split() for row in table.splitlines()]
@@ -544,6 +562,39 @@ case "$spinning" in
   "FAIL a shell line of "*"super linear"*) pass=$((pass+1)) ;;
   *) fail=$((fail+1)); echo "FAIL: a scan the clock stopped while the programs it started were still using the processor should be reported as a slow scan, got: ${spinning:0:400}" ;;
 esac
+
+cat > "$WORK/proc-lib.sh" <<'PROC'
+fh_files() {
+  local text
+  IFS= read -r -d '' text
+  if [ "${#text}" -ge 5000 ]; then
+    mkdir -p "$FH_PROC/4242" "$FH_PROC/$$" "$FH_PROC/self"
+    printf '%s (bash) S 1 %s %s 0 -1 0 0 0 0 0 90000 0 0 0 20 0 1 0 1\n' "$$" "$$" "$$" > "$FH_PROC/$$/stat"
+    case "$FH_PROC_ROW" in
+      group) printf '4242 (a scan) of :-) it) R 1 %s %s 0 -1 0 0 0 0 0 40000 20000 0 0 20 0 1 0 1\n' "$$" "$$" > "$FH_PROC/4242/stat" ;;
+      other) printf '4242 (a scan) of :-) it) R 1 1 1 0 -1 0 0 0 0 0 40000 20000 0 0 20 0 1 0 1\n' > "$FH_PROC/4242/stat" ;;
+      cut) printf '4242 (awk) R 1\n' > "$FH_PROC/4242/stat" ;;
+    esac
+    sleep 60
+  fi
+  text="${text#*+++ b/}"
+  printf '%s\n' "${text%%$'\n'*}"
+}
+PROC
+proc_row() {  # proc_row <the made up program's row> <what the verdict must start with> <and hold> <description>
+  local said
+  rm -rf "$WORK/proc"
+  mkdir "$WORK/proc"
+  said="$(FH_LIB="$WORK/proc-lib.sh" FH_PROC="$WORK/proc" FH_PROC_ROW="$1" FH_CLOCK_BACKSTOP=1 FH_CASE=shell python3 "$WORK/long-line.py")"
+  case "$said" in
+    STARVED*) echo "SUITE-PART-UNMEASURED $4: ${said#STARVED }" ;;
+    "$2"*"$3"*) pass=$((pass+1)) ;;
+    *) fail=$((fail+1)); echo "FAIL: $4, got: ${said:0:400}" ;;
+  esac
+}
+proc_row group "FAIL a shell line of " "super linear" "where the system lists its programs in a folder, the processor time of a stopped scan's programs is read from it, the program's name holding spaces and brackets"
+proc_row other "STALLED the shell line" "" "the time of a program in another group, and of the scan's own shell, is not counted as the stopped scan's"
+proc_row cut "FAIL shell: " "could not be read" "a program's record that ends before its times is said as a time that could not be read, never as none used"
 
 # Every gate that asks the question reads the lib (L261): the advisory, the push gate, the review.
 for caller in lessons-advisory.sh require-tests-before-push.sh lib/ai-review-run.py; do
