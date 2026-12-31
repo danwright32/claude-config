@@ -3817,6 +3817,50 @@ test('a message from Dan after the hold and before the turn ends again means no 
   expect(logs.filter(l => l.includes('pinned no question to Dan because he sent a message after the turn was held for it: "Do you want me to file and build both fixes'))).toHaveLength(1)
 })
 
+const answeredThenEndedOn = async ($: Engine, w: { turn: unknown }, held: string, ended: string) => {
+  const first = `The checks are green.\n\n${held}`
+  const second = `That is done.\n\n${ended}`
+  w.turn = [prompt(), wrote(first)].join('\n')
+  expect((await turnStop($, first)).block).toMatch(QUESTION_HOLD)
+  await typed($, 'composer')
+  w.turn = [prompt(), wrote(first), questionHeld(), wrote(second)].join('\n')
+  expect((await turnStop($, second, true)).block).toBeUndefined()
+}
+const questionRows = async ($: Engine) => (await bandText($)).filter(l => /^\d+\. /.test(l))
+
+for (const [about, held, ended] of [
+  ['about something else', 'Should I merge the pull request now?', 'Should I delete the branch now?'],
+  ['about the same pull request, asking another thing', 'Should I merge the pull request now?', 'Should I close the pull request now?'],
+  ['about the same work, sharing most of its words', 'Should the pull request for the nightly copy retry be merged before the release?', 'Should the pull request for the nightly copy retry be split before the release?'],
+  ['that asks for more than the one he answered', 'Should I merge the pull request now?', 'Should I merge the pull request now and delete the branch?'],
+] as const)
+  test(`after a message from Dan answers a held question, a question ${about}, that the turn then ends on is pinned, and the log names only the one left out (#6073)`, withKit, async ($, on) => {
+    const { w, logs } = world(on, {}, {}, { KIT_DANS: '1' })
+    await start($)
+    await answeredThenEndedOn($, w, held, ended)
+    expect(await questionRows($)).toEqual([`1. ${ended}`])
+    const left = logs.filter(l => l.includes('because he sent a message after the turn was held for it'))
+    expect(left.every(l => l.includes(`"${held}"`) && !l.includes(ended))).toBe(true)
+  })
+
+test('after a message from Dan answers a held question, a turn that ends on another has the held one left out and named in the log, and the other pinned (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, {}, {}, { KIT_DANS: '1' })
+  await start($)
+  await answeredThenEndedOn($, w, 'Should I merge the pull request now?', 'Should I delete the branch now?')
+  expect(await questionRows($)).toEqual(['1. Should I delete the branch now?'])
+  expect(logs.filter(l => l.includes('because he sent a message after the turn was held for it'))).toEqual([
+    'Manual steps left a question to Dan unpinned because he sent a message after the turn was held for it: "Should I merge the pull request now?"',
+  ])
+})
+
+test('after a message from Dan answers a held question, the same question asked again with other opening words is not pinned (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, {}, {}, { KIT_DANS: '1' })
+  await start($)
+  await answeredThenEndedOn($, w, 'Should I merge the pull request now?', 'Do you want me to **merge the pull request now**?')
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => l.includes('because he sent a message after the turn was held for it'))).toHaveLength(1)
+})
+
 test('a prompt that is not Dan\'s, a slash command of his, or a message of his that a hook dropped, after the hold, leaves the pin to be made (#6073)', withKit, async ($, on) => {
   const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
   await start($)

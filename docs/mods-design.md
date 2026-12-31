@@ -3999,8 +3999,16 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   pane is drawn). A card carried in unchecked, or held while he was away, is not on his screen,
   and as first built his next message took a question off it that he had never seen. And a
   message he sends after the hold and before the turn ends again is his answer (`isAnswered` on
-  the kept hold), so nothing is pinned then and the log says so. A slash command, and a message
-  a hook dropped, is no answer in either case.
+  the kept hold), so that question is not pinned then and the log says so. A slash command, and a
+  message a hook dropped, is no answer in either case.
+  It answers only the question the turn was held for. As first built his message stopped every pin
+  of that turn, so another question the turn then ended on was in the log and nowhere else. Now
+  only the question he was held for is left out, and any other is pinned. The two are told apart
+  by `isSameQuestion`: the same words in the same order, with a leading "Should I", "Do you want
+  me to" and the like left out. `isSameAsk` is too loose here. It takes "Should I merge the pull
+  request now and delete the branch?" for the answered "Should I merge the pull request now?", and
+  two long questions that share half their words for one. The question asked again in other words
+  is pinned once more, which his next message takes off. A lost question has no such way back.
   As first built any picker the main conversation got back took every pinned question off, then
   one that held half of the pinned question's longer words. Half was too loose: an answered
   "Which pull request should be reviewed first?" took off "Should I merge the pull request now?",

@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { NOT_FOR_DAN, answeredIn, askAtEnd, askingIn, isAbout, isAskedIn, questionAtEnd, questionAtStop, questionEnd, questionHold, type Asking } from '../hooks/question.ts'
+import { NOT_FOR_DAN, answeredIn, askAtEnd, askingIn, isAbout, isAskedIn, isSameQuestion, questionAtEnd, questionAtStop, questionEnd, questionHold, type Asking } from '../hooks/question.ts'
 import { QUESTION_MARK } from '../hooks/turn.ts'
 import { askFault } from '../hooks/mod-kit/shown.ts'
 import { workOf } from './regex-work.ts'
@@ -759,6 +759,27 @@ describe('isAskedIn', () => {
     expect(isAskedIn(FIXES, 'Filed the retry and the label')).toBe(false)
     expect(isAskedIn('Shall I archive the nightly report folder today?', 'Archive the nightly report folder')).toBe(true)
     expect(isAskedIn('Shall I archive the nightly report folder today?', 'Archive the nightly report')).toBe(false)
+  })
+})
+
+describe('isSameQuestion: the question Dan answered, told apart from every other (#6073)', () => {
+  test('the same words, however marked up or opened, are the same question', () => {
+    for (const again of ['Should I merge the pull request now?', 'should I **merge** the pull request now ?', 'Do you want me to merge the pull request now?', 'So, shall I merge the pull request now?', 'Would you like me to merge the pull request now?'])
+      expect({ again, same: isSameQuestion('Should I merge the pull request now?', again) }).toEqual({ again, same: true })
+  })
+
+  test('a question that differs in any other word, in the order of its words, or in who acts, is another', () => {
+    for (const [answered, other] of [
+      ['Should I merge the pull request now?', 'Should I delete the branch now?'],
+      ['Should I merge the pull request now?', 'Should I merge the pull request now and delete the branch?'],
+      ['Should I merge pull request 12 now?', 'Should I merge pull request 13 now?'],
+      ['Should I turn the nightly copy on?', 'Should I turn the nightly copy off?'],
+      ['Should I merge main into the branch?', 'Should I merge the branch into main?'],
+      ['Should I merge the pull request now?', 'Would you merge the pull request now?'],
+      ['Should I merge the pull request now?', 'When should I merge the pull request now?'],
+      ['Merge?', 'Ready?'],
+    ] as const)
+      expect({ other, same: isSameQuestion(answered, other) }).toEqual({ other, same: false })
   })
 })
 

@@ -422,6 +422,12 @@ const heldGone = (heldFor: string, asking: Asking, last: string | null): LetGo |
 
 const isSameAsk = (one: string, other: string): boolean => isAskedIn(one, other) || isAskedIn(other, one)
 
+const ASKS_FOR_LEAVE_TO = /^(?:(?:and|or|so|also|then),? )?(?:(?:should|shall|may|can|could) i|(?:do you )?want me to|would you like me to) /
+
+const askedFor = (question: string): string => withoutClosing(quotable(question)).replace(counted(ASKS_FOR_LEAVE_TO), '')
+
+export const isSameQuestion = (one: string, other: string): boolean => askedFor(one) === askedFor(other)
+
 export const questionEnd = (last: string | null, asking: Asking, isLastRead: boolean): QuestionEnd => {
   const ask = last === null ? null : askAtEnd(last)
   const since = isLastRead ? asking.answeredSince : []

@@ -22390,8 +22390,11 @@ him, write a line by itself, "Not a question for Dan." (`NOT_FOR_DAN`).
 Once a turn has been held, the question it was held for is pinned on the steps card at the
 turn's end, for this session alone, unless Dan sent a message after the hold, which the log
 then says, or something after the
-hold names that question. There are three such things, and the log records each with the
-question it let go. Dan answered a picker about it, or closed one himself. A picker is about
+hold names that question. His message answers only the question the turn was held for, so
+another question the turn then ends on is still pinned. The same one asked again is told by its
+exact words (`isSameQuestion`), its opening ("Should I", "Do you want me to") left out; where
+that leaves a doubt, it is pinned. There are three things that name a question, and the log
+records each with the question it let go. Dan answered a picker about it, or closed one himself. A picker is about
 it (`isAskedIn`) when its question, its header and the labels of its options quote the question
 word for word, or hold enough of its telling words. A telling word has four letters or more and
 is not one said of anything, such as "want", "should" or "which". A question with two of them or

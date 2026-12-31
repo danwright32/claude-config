@@ -8,7 +8,7 @@ import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
 import { ASK_TOOL, PROSE_MARK, REFUSED_MARK, TURN_TIMEOUT_MS, refusalAsk, turnOf, turnRead, unreadStep, type TurnAt, type TurnPrinted } from './turn.ts'
-import { answeredIn, clipped, isAbout, questionAtStop, questionHold } from './question.ts'
+import { answeredIn, clipped, isAbout, isSameQuestion, questionAtStop, questionHold } from './question.ts'
 import { saysNoneNow, saysNothingFromRefusal, waitingPhrase } from './waiting.ts'
 import { apartFromTyped, onCard, typedCommands } from './typed.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
@@ -1017,11 +1017,14 @@ const questionAsk = async ($: EngineInterface, printed: TurnPrinted, last: strin
       return null
     }
     if (end.does === 'pin') {
-      if (asked !== null && asked.isAnswered === true && asked.promptId === end.promptId) {
-        $.ui.log(`Manual steps pinned no question to Dan because he sent a message after the turn was held for it: "${found}"`)
-        return null
-      }
-      for (const question of questions) await pinQuestion($, question)
+      const answered = asked !== null && asked.isAnswered === true && asked.promptId === end.promptId ? asked.question : null
+      const leftOut = questions.filter(question => answered !== null && isSameQuestion(answered, question))
+      const unanswered = questions.filter(question => !leftOut.includes(question))
+      for (const question of leftOut)
+        $.ui.log(
+          `Manual steps ${unanswered.length ? 'left a question to Dan unpinned' : 'pinned no question to Dan'} because he sent a message after the turn was held for it: "${clipped(question, QUESTION_TITLE_MAX)}"`,
+        )
+      for (const question of unanswered) await pinQuestion($, question)
       return null
     }
     await $.state.set(askedRef, { promptId: end.promptId, question: end.question })
