@@ -188,6 +188,8 @@ export const withPath = (offer: unknown, path: string, value: unknown): Record<s
   return copy
 }
 
+export const TWO_AS_SENT = withPath(withPath(TWO, 'asked.recurringCostKind', 'none'), 'bigger.recurringCostKind', 'new spending')
+
 // What the design rounds skill's reader prints for a settled design's how far record, one line
 // each. tests/test-bigger-is-better-design-rounds.sh fails when the real reader prints another line
 // for the same record, so each stays written out here whole.

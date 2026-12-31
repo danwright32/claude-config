@@ -271,6 +271,7 @@ r1_refuses(){   # $1 = case name, $2 = inside line, $3 = what the refusal must n
 }
 r1_refuses "names a guard tool" 'Call `mcp__bigger-is-better__claim` first.' "mcp__bigger-is-better__claim"
 r1_refuses "says the guard" 'Leave it to the guard.' "guard"
+r1_refuses "names the field that says what kind a cost is" 'Say its recurringCostKind beside it.' "recurringCostKind"
 r1_refuses "names an issue number" 'As decided on #4185.' "#4185"
 r1_refuses "names a personal project" 'As Overture does it.' "Overture"
 r1_refuses "mentions Dan outside his quote" 'Ask Dan first.' "Dan"
