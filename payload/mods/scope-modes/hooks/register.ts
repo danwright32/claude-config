@@ -1,7 +1,7 @@
 import { interviewRunning } from './mod-kit/needsdan.ts'
 import type { EngineInterface, Register } from 'claude-code'
-import { cutCall, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/hold.ts'
-import { cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
+import { cutCall, cutRefusal, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/hold.ts'
+import { callCutRefusal, cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { checkRunPagesOf, ghApiOf, judgeAdminMerge, prEndpoint, RUN_PAGES } from './adminmerge.ts'
 import { commitFolders, commitsRead, mayBeOwnWork, mergedAtOf, mergesRun, newestOf, NO_WORK, type OwnWork, parsed, writtenOut } from './ownwork.ts'
@@ -3199,7 +3199,7 @@ const loadHeld = async ($: EngineInterface) => {
     const loaded = await (heldLoad ??= wakeHeldOf($))
     if (heldLoaded) return
     const since = heldNow ?? []
-    heldNow = [...loaded.map(l => since.find(h => h.call === l.call && h.database !== undefined) ?? l), ...without(since, loaded)]
+    heldNow = [...loaded.map(l => since.filter(h => h.call === l.call).reduce(heldTwice, l)), ...without(since, loaded)]
     heldLoaded = true
   } catch (err) {
     heldLoad = undefined
@@ -3231,25 +3231,31 @@ const changeHeld = async ($: EngineInterface, fn: (held: HeldItem[]) => HeldItem
 }
 const without = (held: HeldItem[], gone: readonly HeldItem[]) => held.filter(x => !gone.some(g => g.call === x.call))
 // Kept once each, in the order held: the same call held twice is delivered once.
+const heldTwice = (was: HeldItem | undefined, h: HeldItem): HeldItem => {
+  const database = heldDatabaseOf(h.database)
+  if (!database) return was ?? { label: h.label, call: h.call, ...(h.why !== undefined ? { why: h.why } : {}), ...(h.banned ? { banned: true as const } : {}) }
+  const kept = heldDatabaseOf(was?.database)
+  const said = h.why !== undefined || was?.why === undefined ? { label: h.label, why: h.why } : { label: was.label, why: was.why }
+  return {
+    label: said.label,
+    call: h.call,
+    ...(said.why !== undefined ? { why: said.why } : {}),
+    ...(h.banned || was?.banned ? { banned: true as const } : {}),
+    database: kept?.deletes && !database.deletes ? kept : database,
+  }
+}
 const keepForWake = ($: EngineInterface, h: HeldItem) =>
   changeHeld($, held => {
     const was = held.find(x => x.call === h.call)
-    const database = heldDatabaseOf(h.database)
-    if (!database) return was ? held : [...held, { label: h.label, call: h.call, ...(h.why !== undefined ? { why: h.why } : {}), ...(h.banned ? { banned: true as const } : {}) }]
-    const kept = heldDatabaseOf(was?.database)
-    const said = h.why !== undefined || was?.why === undefined ? { label: h.label, why: h.why } : { label: was.label, why: was.why }
-    const marked = {
-      label: said.label,
-      call: h.call,
-      ...(said.why !== undefined ? { why: said.why } : {}),
-      ...(h.banned || was?.banned ? { banned: true as const } : {}),
-      database: kept?.deletes && !database.deletes ? kept : database,
-    }
-    return was ? held.map(x => (x.call === h.call ? marked : x)) : [...held, marked]
+    const row = heldTwice(was, h)
+    if (row === was) return held
+    return was ? held.map(x => (x.call === h.call ? row : x)) : [...held, row]
   })
+const heldCall = (tool: string, input: Record<string, unknown>, raw: string): string => raw || `${tool} ${JSON.stringify(toolArgs(input))}`
+const heldMarked = (call: string): boolean => heldNow?.some(h => h.call === call && h.database !== undefined) ?? false
 const keepBanned = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string, database?: HeldDatabase): Promise<boolean> => {
   if (tool === 'Bash' && !raw.trim()) return false
-  const call = raw || `${tool} ${JSON.stringify(toolArgs(input))}`
+  const call = heldCall(tool, input, raw)
   try {
     await keepForWake($, { label: what, call, banned: true, ...(database ? { database } : {}) })
     return true
@@ -6243,7 +6249,7 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
     if (what) {
       const kept = await keepBanned($, tool, input, raw, what, await heldDatabase($, tool, input, input.agentId, j.expanded))
       await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Dan is asleep, so this would not ${what}.`, safeWay: 'Claude leaves it for the morning and carries on.' })
-      return { deny: overnightDeny(what, kept) }
+      return { deny: overnightDeny(what, kept && heldMarked(heldCall(tool, input, raw)) ? 'asked' : kept) }
     }
     const database = await nightDatabaseRefusal($, tool, input, input.agentId, j.expanded)
     if (database) {
@@ -7303,7 +7309,12 @@ export const register: Register = on => {
     // "when scope modes' own check of a TaskStop errors, the stop is let through") the catch answers
     // nothing for it, which Claude Code reads as the hook absent, so the stop goes on as it did
     // before this catch existed. It is this mod's only tool.call hook, so no other catch is asked.
-  }).catch(($, e, next) => cutCall('scope modes', e, next, { mine: () => e.tool !== 'TaskStop' }))
+  }).catch(($, e, next) =>
+    cutCall('scope modes', e, next, {
+      mine: () => e.tool !== 'TaskStop',
+      held: async () => ({ deny: (await isAsleep($)) ? callCutRefusal(cutWhy(next.error)) : cutRefusal('scope modes', next.error) }),
+    }),
+  )
 
   // A held row's button: asks Claude to do that one thing, now that Dan is here and chose it. Pressed
   // by a click or by /press (#939): mod-kit raises both as modkit.press.

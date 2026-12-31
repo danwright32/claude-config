@@ -24995,6 +24995,11 @@ so every row asked every time sits under one number. The morning prompt says bot
 row's line, no fact settles such a row, and it is asked of you every time: the morning tool refuses
 one given with no `needs`, with `waitsOn`, or with any `needs` but `cannot-be-undone`, and asks one
 given that way whatever the session recommends. A row kept before the mark existed reads as it did.
+The refusal of a banned call whose kept row carries the mark says you are asked about it whatever
+the session would recommend, where an unmarked one says only if it needs you. One function
+(`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
+read that failed: the stored reason stays, and a mark for deleting data is never replaced by one
+that could not be told.
 What the session does with the call outside that tool is still held only by the prompt's words and
 the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
 reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:
@@ -25012,8 +25017,10 @@ says so, after the wait it names, until it goes through or the refusal says it i
 tonight. A call making more than one merge where a merge deploys, a merge that names no pull
 request, a merge in neither pinned form, and a command that cannot be read ("you may send it
 again", "You may send it again written so that ...") are each sent again once, written as the
-refusal says. A permission prompt denied unjudged, and a call whose own check failed ("Try it again
-once"), are sent again once. A refusal that starts any other way (another gate's, the auto mode
+refusal says. A permission prompt denied unjudged, a call whose own check failed ("Try it again
+once"), and a call whose check was cut before it judged ("try it again once", worded by
+`callCutRefusal` in `hooks/cutstops.ts` while this Mac sleeps, where an awake session still reads
+mod-kit's "Blocked: scope modes could not check this call") are sent again once. A refusal that starts any other way (another gate's, the auto mode
 classifier's) stays final apart from the no verdict rule, and an override or a skip flag a refusal
 names is never a way to send a call again. `tests/sendagain.test.ts` in the mod builds each of those
 refusals and checks that the rule's own test covers it, and

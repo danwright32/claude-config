@@ -106,6 +106,9 @@ export const stopCutRefusal = (held: TurnEndHeld, why: string): string =>
 export const stopCutWentAhead = (why: string, how: string): string =>
   `Scope modes could not check this turn's end (${why}), ${how} went ahead unchecked. What was left of winding down or of the night's work was not read.`
 
+export const callCutRefusal = (why: string): string =>
+  `Blocked overnight: scope modes could not check this call (${why}), so the call was refused and did not run. This is not a judgment of what the call does: try it again once; if it is refused this way again, leave it for the morning and note it.`
+
 /** What an overnight worker reads when its prompt was denied unjudged. `why` is hold.ts's cutWhy. */
 export const promptCutRefusal = (tool: string, why: string): string =>
   `Refused (scope modes, at the permission prompt): Dan is asleep, and scope modes could not judge this prompt for ${tool} (${why}), so it was denied unjudged rather than left waiting until morning. This is not a judgment of what the call does: send the same call again, once. If it is denied this way again, leave it, say so on the issue for the morning, and go on with work that does not need it.`

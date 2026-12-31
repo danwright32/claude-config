@@ -104,6 +104,8 @@ export const bannedRows = (held: readonly StoredHeld[]): HeldRefused[] =>
 
 export const NOT_TOLD = 'it could not be told to delete nothing'
 
+export const KEPT_AND_ASKED = ' This session keeps it and asks Dan about it when sleep mode ends, whatever it would recommend, so there is no need to note it or keep it anywhere else.'
+
 export const heldKind = (d: HeldDatabase): string => (d.deletes ? 'it deletes data' : NOT_TOLD)
 
 export const heldBecause = (d: HeldDatabase): string => `${heldKind(d)}: ${d.why.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')}`

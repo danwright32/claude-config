@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { promptCutRefusal } from '../hooks/cutstops.ts'
+import { callCutRefusal, promptCutRefusal } from '../hooks/cutstops.ts'
 import { oneMergeACall, prOfPinned, stopDeny } from '../hooks/deploynight.ts'
 import { judgeNight, nightRepos, readRepoLists, type Where } from '../hooks/mergedeploy.ts'
 import { databaseDeny } from '../hooks/nightdatabase.ts'
@@ -29,6 +29,7 @@ const SAYS_AGAIN: { at: string; words: string; refusal: string }[] = [
   { at: 'overnight.ts', words: 'You may send it again written so that', refusal: overnightDeny(MARK_UNNAMED) },
   { at: 'overnight.ts', words: 'Try it again once', refusal: modeCheckFailed('winding down and sleep mode', true, 'the state store broke') },
   { at: 'cutstops.ts', words: 'send the same call again, once', refusal: promptCutRefusal('Bash', 'it ran out of time') },
+  { at: 'cutstops.ts', words: 'try it again once; if it is refused this way again', refusal: callCutRefusal('it ran out of time') },
 ]
 
 const NOT_ASLEEP: { at: string; words: string; refusal: string }[] = [

@@ -1,5 +1,5 @@
 import { CLOSES, OPENS } from './nightbans.ts'
-import type { HeldDatabase } from './nightheld.ts'
+import { KEPT_AND_ASKED, type HeldDatabase } from './nightheld.ts'
 import { databaseChange, dbToolRefusal, type Cmd } from './nobuild.ts'
 
 export const READER_MS = 7_000
@@ -15,7 +15,6 @@ const UNREAD_TOOLS: Record<string, { what: string; does: string }> = {
   rebase_branch: { what: 'rebase a database branch with rebase_branch', does: "it runs production's newer migrations on a branch," },
   run_notebook: { what: 'run a saved notebook with run_notebook', does: 'it runs the statements saved in a notebook,' },
 }
-const KEPT = ' This session keeps it and asks Dan about it when sleep mode ends, whatever it would recommend, so there is no need to note it or keep it anywhere else.'
 
 export type DatabaseRefusal = { what: string; why: string; deletes: boolean; retry: boolean }
 
@@ -116,7 +115,7 @@ export const databaseDeny = (r: DatabaseRefusal, kept: boolean): string => {
     return `Refused: sleep mode is on, and this did not ${r.what} yet: ${sentence(r.why)}. Nothing waits for Dan while that can settle it: do as it says, and ${again}, leave it for the morning.`
   }
   const waits = r.deletes ? 'A database change that deletes data waits for Dan.' : 'A database change that cannot be told to delete nothing waits for Dan.'
-  const next = kept ? `${KEPT} Leave it for the morning and carry on with other work` : ' Leave it for the morning, note it for the morning report, and carry on with other work'
+  const next = kept ? `${KEPT_AND_ASKED} Leave it for the morning and carry on with other work` : ' Leave it for the morning, note it for the morning report, and carry on with other work'
   return `Refused: sleep mode is on, and this did not ${r.what}: ${sentence(r.why)}. ${waits}${next}; do not make the change another way.`
 }
 

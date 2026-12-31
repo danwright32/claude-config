@@ -3,6 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { adminEndpoints, EACH_RUN_PAGE } from '../hooks/adminmerge.ts'
+import { callCutRefusal } from '../hooks/cutstops.ts'
 import { checkEndpoint, fileOf } from '../hooks/deploynight.ts'
 import { REST_RESUME } from '../hooks/driver.ts'
 import { RUNS_ANOTHER } from '../hooks/nightbans.ts'
@@ -889,10 +890,15 @@ test('asleep, a call refused as banned that also holds a database change is kept
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: readerRefuses('run supabase db push', DROPS_A_COLUMN, true) } })
   await start($ as never, clock)
   const both = 'git push origin --delete replaced-fix && supabase db push'
-  expect(await call($ as never, bash(both, 'n1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not delete the branch replaced-fix/)
+  const marked = (await call($ as never, bash(both, 'n1'))) as string
+  expect(marked).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not delete the branch replaced-fix/)
+  expect(marked).toContain(' This session keeps it and asks Dan about it when sleep mode ends, whatever it would recommend, so there is no need to note it or keep it anywhere else.')
+  expect(marked).not.toContain('only if it needs him')
   expect(keptRows(s)).toEqual([{ label: 'delete the branch replaced-fix, and whether its work is merged could not be told', call: both, banned: true, database: { deletes: true, why: DROPS_A_COLUMN } }])
   expect(asked(w).map(p => p.input.command)).toEqual([both])
-  expect(await call($ as never, bash('git push origin --delete other-fix', 'n2'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  const plain = (await call($ as never, bash('git push origin --delete other-fix', 'n2'))) as string
+  expect(plain).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  expect(plain).toContain(' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.')
   expect(w.readerAsked.length).toBe(1)
   expect(keptRows(s)[1]).toEqual({ label: 'delete the branch other-fix, and whether its work is merged could not be told', call: 'git push origin --delete other-fix', banned: true })
   w.o.night = { [DELETES_READER]: READER_PASSES }
@@ -903,7 +909,25 @@ test('asleep, a call refused as banned that also holds a database change is kept
   const undried = 'git push origin --delete fourth-fix && supabase db push'
   expect(await call($ as never, bash(undried, 'n4'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
   expect(keptRows(s)[3]).toEqual({ label: 'delete the branch fourth-fix, and whether its work is merged could not be told', call: undried, banned: true, database: { deletes: false, why: NO_DRY_RUN } })
+  w.o.night = { [DELETES_READER]: READER_PASSES }
+  expect(await call($ as never, bash(both, 'n5'))).toContain(' This session keeps it and asks Dan about it when sleep mode ends, whatever it would recommend,')
+  expect(keptRows(s)[0]?.database).toEqual({ deletes: true, why: DROPS_A_COLUMN })
 })
+
+test("asleep, a call whose check was cut before it judged is refused in sleep mode's own words, to be tried once more and then left for the morning (#6116)", withDeps, async ($, on) => {
+  const store = { broken: false }
+  on('state.get', async (_$, e, next) => (store.broken && (e as { key?: string }).key === 'scope' ? ({ deny: 'the state store broke' } as never) : next(e)))
+  const { w, clock } = world(on, night(MERGE_ONLY_NIGHT))
+  await start($ as never, clock)
+  const before = w.reached.length
+  store.broken = true
+  const said = (await call($ as never, bash('echo hi', 'q1'))) as string
+  expect(said).toBe(callCutRefusal('it failed'))
+  expect(said).toBe('Blocked overnight: scope modes could not check this call (it failed), so the call was refused and did not run. This is not a judgment of what the call does: try it again once; if it is refused this way again, leave it for the morning and note it.')
+  expect(sleepWorded(said)).toBe(true)
+  expect(w.reached.length).toBe(before)
+})
+
 
 test("a list held row keeps the list's reason when the same call is later held with a mark, and keeps its mark when later held without one (#6116)", withDeps, async ($, on) => {
   const s = stateWrites(on)
@@ -917,6 +941,25 @@ test("a list held row keeps the list's reason when the same call is later held w
   w.o.night = { [DELETES_READER]: READER_PASSES }
   expect(await call($ as never, bash('supabase db push', 'r3'))).toMatch(/^Blocked overnight/)
   expect(keptRows(s)).toEqual([{ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT, database: { deletes: true, why: DROPS_A_COLUMN } }])
+})
+
+test('a held list read late keeps the stored reason and the stored mark for deleting data, whatever the same call was marked with meanwhile (#6116)', withDeps, async ($, on) => {
+  const unread = 'supabase/migrations/004_do.sql holds a DO block this reader cannot read'
+  let unreadable = true
+  on('state.get', async ($, e, next) => {
+    if ((e as { key?: string }).key !== 'wakeHeld') return next(e)
+    const stored = [{ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT, database: { deletes: true, why: DROPS_A_COLUMN } }]
+    return (unreadable ? { deny: 'state store unavailable' } : { value: { value: stored, version: 1 } }) as never
+  })
+  const s = stateWrites(on)
+  const { clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: readerRefuses('run supabase db push', unread, false) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('supabase db push', 'p1'))).toMatch(/A database change that cannot be told to delete nothing waits for Dan\./)
+  expect(keptRows(s)).toEqual([])
+  unreadable = false
+  expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  expect(keptRows(s)[0]).toEqual({ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT, banned: true, database: { deletes: true, why: DROPS_A_COLUMN } })
+  expect(keptRows(s).length).toBe(2)
 })
 
 test('asleep, a held database change whose mark cannot be written is still refused and still kept in memory for the morning with its mark (#6116)', withDeps, async ($, on) => {

@@ -305,7 +305,7 @@ describe('morningPrompt in every session: its own questions and approvals as row
     expect(p).not.toMatch(/put each to him in its own AskUserQuestion picker, one at a time/)
     expect(p).toContain('3.1 o/r #7: Which date format does the export want?')
   })
-  test('each merge or deploy the night held in it is a row of the pickers too, done where he ticks it or where it needs nothing of him (#4561, #5715)', () => {
+  test("each merge, deploy or database change the night's lists held in it is a row of the pickers too, done where he ticks it or where it needs nothing of him (#4561, #5715, #6116)", () => {
     expect(p).toContain('The merges, deploys and database changes the night\'s lists held in this session, numbered 4.n in the block below: each is a row of this morning\'s pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.')
     expect(p).toContain('4.1 merge a pull request (o/r waits overnight: no merge). The call held: gh pr merge 31 --squash')
   })
