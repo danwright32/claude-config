@@ -15,7 +15,6 @@ export const newestFile = (entries: readonly { kind: string; mtimeMs: number }[]
 
 export type ManifestSeen = { text: string; at: number }
 
-/** Whether a manifest still reads as it did when its record was made, so only its time can have moved. */
 export const isSameManifest = (seen: ManifestSeen | undefined, text: string): seen is ManifestSeen => seen?.text === text && Number.isFinite(seen.at)
 
 /**

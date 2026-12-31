@@ -138,10 +138,11 @@ and settles its own surfaces in rounds of its own before it is built.
    mod-kit and by the overnight driver, would need a lock, and leaves a gap between a touch and its
    record. A session records the manifests just after its start, off the start's own path. With no
    record, or one that does not read as one, the time decides, which loads a mod again once more
-   rather than not at all. The cost at a turn's start is one more `$.state` read (the 22 manifests
-   come to 14 KB), and at a session's first look one more `stat` for each mod. What is left: a real
-   change costs one touch for each open session, since each must load the mod again after its own copy
-   of the provider, and a touch reaches them all.
+   rather than not at all. A turn's start makes as many `$.state` reads as before, one of them
+   now 14 KB (the 22 manifests), and a session's first look one more `stat` for each mod. What is
+   left: a real change costs one touch for each open session, and one more at a turn where another
+   provider the mod depends on changed too, since each session must load the mod again after its own
+   copy of the provider. A touch reaches them all.
 6. **A session fact lives in `$.state`, never only in the module (#1695, #1703).** The engine fires
    `session.start` once per process and then once per fresh load of a mod (a hot reload, which a
    sync pull of a changed mod causes), never at `/clear`, and runs the code again in a fresh module

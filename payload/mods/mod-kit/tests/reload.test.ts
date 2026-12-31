@@ -251,8 +251,7 @@ test('a dependent with no hooks folder is passed over without a failure, and hol
 
 // #967 review, third round. A manifest that is there but cannot be read is a mod that may be
 // unloaded, not a folder that is no mod: it is said and asked again. And a delivery landing while a
-// reload is still asking must not be lost: the next reload compares against the time the pass began,
-// with mod-kit's own touches told apart by the time each one left.
+// reload is still asking must not be lost: the next reload compares against the time the pass began.
 test('a manifest that is there but cannot be read is said and asked again; a folder with none stays silent', async ($, on) => {
   const mods = { ...delivery(), locked: { deps: ['mod-kit'], mtimeMs: T0 + 5 * MIN, manifestUnreadable: true }, 'not-a-mod': { mtimeMs: T0 + 5 * MIN, noManifest: true } }
   const w = world(on, { mods })
