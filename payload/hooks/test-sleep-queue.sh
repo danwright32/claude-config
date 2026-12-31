@@ -51,7 +51,7 @@ if [ ! -f "$LIB" ]; then
 fi
 
 export HOME="$WORK/home"
-mkdir -p "$HOME/.claude/state/sleep" "$HOME/.claude/state/sessions"
+mkdir -p "$HOME/.claude/state/sleep" "$HOME/.claude/state/sessions" "$HOME/.claude/sessions"
 
 # Any real gh is unreachable: a gh first on PATH records the call and fails.
 mkdir -p "$WORK/bin"
@@ -210,6 +210,20 @@ session other-1 "$((NOW - 1000))" null "$WORK/other" "carry on with #16 please"
 git -C "$WORK/other" checkout -q -b unrelated
 check_has "an open session whose request names the issue is on it too" "$(printf 'skip\t16\tan open session')" "$(sleep_queue "$ROOT" s1 "${GOAL[@]}")"
 rm -f "$HOME/.claude/state/sessions/other-1.json"
+git -C "$WORK/other" checkout -q work-16
+running(){ printf '{"pid":%s,"sessionId":"%s","cwd":"%s"}' "$$" "$1" "$WORK/other" > "$HOME/.claude/sessions/$$.json"; }
+running other-1
+check_has "#4564 a running session whose record was archived after a long sleep is on its issue" "$(printf 'skip\t16\tan open session')" "$(sleep_queue "$ROOT" s1 "${GOAL[@]}")"
+running s1
+check_has "#4564 but the session asking is not, whatever its own process record says" "$(printf 'next\t16\t')" "$(rm "$HOME/.claude/state/sessions/s1.json"; sleep_queue "$ROOT" s1 "${GOAL[@]}")"
+session s1 "$((NOW - 1000))" null
+printf '{"pid":' > "$HOME/.claude/sessions/$$.json"
+out="$(sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
+check_eq "#4564 a running process whose record cannot be read refuses the queue" 3 "$rc"
+check_has "#4564 naming the process" "the record of the running process $$ names no session" "$out"
+check_not "#4564 and offers nothing" "$(printf 'next\t')" "$out"
+rm -f "$HOME/.claude/sessions/$$.json"
+check_has "#4564 control: with no such process the issue is free" "$(printf 'next\t16\t')" "$(sleep_queue "$ROOT" s1 "${GOAL[@]}")"
 
 # A full page of pull requests is never read as every one (L24).
 out="$(SLEEP_QUEUE_LIMIT=1 sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
