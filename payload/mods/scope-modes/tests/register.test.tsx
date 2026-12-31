@@ -355,7 +355,7 @@ test('asleep: a TaskStop whose check errors runs, while a write whose check erro
   w.o.cwdThrows = true
   expect(await call($ as never, { tool: 'TaskStop', task_id: 'b1' } as never)).toBe('ran')
   expect(w.reached).toEqual(['TaskStop'])
-  expect(await call($ as never, { tool: 'Write', file_path: '/repo/notes.md', content: 'x', tool_use_id: 'w1' } as never)).toMatch(/^Blocked: sleep mode is on and its check of this call failed \(.*session\.cwd.*\), so the call did not run\./)
+  expect(await call($ as never, { tool: 'Write', file_path: '/repo/notes.md', content: 'x', tool_use_id: 'w1' } as never)).toMatch(/^Blocked overnight: sleep mode is on and its check of this call failed \(.*session\.cwd.*\), so the call did not run\. Try it again once; if it fails the same way, leave it for the morning and note it\.$/)
   expect(w.reached).toEqual(['TaskStop'])
 })
 
