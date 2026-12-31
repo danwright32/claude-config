@@ -13981,9 +13981,15 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   `/slack-alerts` typed, or by a read of the skill's file.
 - **What a test is comes from the push gates' rule**, `is_test` in `hooks/lib/source-class.sh`
   (#6096). The guard kept a pattern of its own, which took any name starting `test-` for a test,
-  so `src/lib/test-send.ts` was never judged. It now keeps none: it hands the names to one shell
-  that sources that file, one start for all of them and only for a file that names a posting
-  method, so an edit or a commit with no such file starts nothing more. Where the rule cannot be
+  so `src/lib/test-send.ts` was never judged. It now keeps none: it hands the names to a shell
+  that sources that file, never one start for each file. An edit starts one, and only where its
+  file names a posting method. A commit starts one where a changed file names a posting method
+  or is too big to read, so an ordinary commit with no such file starts none. It starts more in
+  three cases: one more where over 400 files changed (the names are asked first, so the 400 read
+  are none of them tests); in a repository with no declaration where a changed file names a
+  posting method, one for each parent in which git sees a file as moved; and at a merge in a
+  repository that declares its messages, the same again for each parent whose difference is
+  read. Where the rule cannot be
   read the guard records its own failure (`crashed`, `RuleUnread`) and calls no file a test. A
   document (`.md`, `.mdx`, `.txt`, `.rst`) and a `fixtures` folder are still left out for the
   guard's own reasons. Measured 2026-12-31 over the 13,829 tracked files of the 11 repositories
@@ -14026,11 +14032,16 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   file named a posting method. The other choice, recording a merge as an outcome of its own that
   holds nothing, was not taken: it would have stopped judging the words a person writes while
   resolving a conflict. Each commit's record says how many parents it has (`parents`) and what
-  else was under way (`during`: `rebase`, `am`, `cherry-pick`, `revert` or `squash`). Those five
-  have one parent and are judged against it as before, so what a picked, replayed or squashed
-  commit brings in is still counted as its own change, and the counts say how many there were.
+  else was under way (`during`: `rebase`, `am`, `cherry-pick`, `revert` or `squash`). A commit
+  made with one of those five under way has one parent and is judged against it as before, so
+  what a picked, replayed or squashed commit brings in is still counted as its own change, and
+  the counts say how many there were. The one such commit with more is a merge that
+  `git rebase --rebase-merges` stopped on: it has `MERGE_HEAD`, so it has two parents or more,
+  is judged as a merge and is recorded with `during: rebase` as well.
   A `MERGE_HEAD` that names no commit is recorded as `merge-unread`, and one naming a commit the
-  repository does not hold as `changes-unread`; neither holds anything.
+  repository does not hold as `changes-unread`; neither holds anything. At a merge, a parent
+  whose difference holds a file left unread (too big, or past the 400 read) is never taken as
+  differing in nothing that words a message, and the record says how many were left.
 - **The print command runs fenced.** The declaration is text no gate has read, and the hook runs
   before any permission check, so the command runs inside a macOS sandbox
   (its profile is text inside `slack-print-fence.sh`, handed to `sandbox-exec` with `-p`, so
@@ -14116,7 +14127,10 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   held. A record written before 2026-12-31 does not say whether it ended a merge, and none can
   be told from the log, so the tool leaves none out and guesses at none: it prints how many such
   commits there are and how many of them would have been held, and says under the counts that
-  any of those may be held only for what another branch brought in. On the personal MacBook that
+  they were compared with their first parent only, so any that would have been held may be held
+  only for what another branch brought in. A record of a commit in no folder or no repository,
+  or of changes git could not list, compared nothing and is not one of them. On the personal
+  MacBook that
   day it was 62 commits, none of which would have been held. A commit that held nothing and changed a message the checker
   could not run on is not judged either: `checker-not-run` where that was every changed message,
   `checker-not-run-for-some` where it was not. Those two lines count only commits that held

@@ -693,7 +693,14 @@ def commit(folder, log):
     wording = set(declaration["files"]) | {DECLARATION, PRINTED}
 
     def worded_alike(files):
-        return not wording.intersection(files) and not (sending if files is changed else changed_senders(root, files, senders)[0])
+        if wording.intersection(files):
+            return False
+        if files is changed:
+            return not sending
+        named, left = changed_senders(root, files, senders)
+        if left:
+            said["unread"] = max(left, said.get("unread", 0))
+        return not named and not left
 
     if any(worded_alike(files) for files in ([changed] if len(apart) == 1 else sorted(apart, key=len))):
         log.write("commit", outcome="no-listed-file-changed", hold=False, reasons=[], **said)

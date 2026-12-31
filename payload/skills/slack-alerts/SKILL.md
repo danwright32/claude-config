@@ -352,9 +352,11 @@ records `stale`: whether the printed file in the folder differs from what the pr
 printed, or is not there. It holds nothing; to clear it, print again, put back the `waiting` marks
 as above and commit the result. A commit's record also says how many parents it has (`parents`: 2
 or more ends a merge) and what else was under way (`during`: `rebase`, `am`, `cherry-pick`,
-`revert` or `squash`). Each of those five has one parent and is judged against it, so what a
-picked, replayed or squashed commit brings in is counted as that commit's own change, and the
-counts say how many such commits there were. The log keeps the repository's folder name, the
+`revert` or `squash`). A commit made with one of those five under way has one parent and is
+judged against it, so what a picked, replayed or squashed commit brings in is counted as that
+commit's own change, and the counts say how many such commits there were. The one such commit
+with more is a merge that `git rebase --rebase-merges` stopped on: it has two parents or more and
+is judged as a merge, against every parent. The log keeps the repository's folder name, the
 message's key, the rules it failed and the outcome.
 It keeps no word of any message, no path and no command.
 

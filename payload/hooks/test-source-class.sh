@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Tests for lib/source-class.sh: the is_source / is_test file classifier shared by
-# require-tests-before-push.sh and simplify-before-push.sh.
-#
 # The classification used to live inline in require-tests-before-push.sh. A second gate needed the
 # same predicate, so it moved here rather than being copied: two same-named classifiers either side
 # of a boundary drift, and the drift is silent (L263, L370). These assertions moved WITH it from

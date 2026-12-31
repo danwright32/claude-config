@@ -17,7 +17,7 @@ EDITS_JUDGED = ("skill-loaded", "skill-not-loaded")
 COMMITS_JUDGED = ("judged", "no-message-changed", "sender-changed-no-declaration")
 NOT_RUN = "checker-not-run"
 NOTHING_TO_JUDGE = ("nothing-to-check", "no-listed-file-changed")
-COMPARED_WITH_NOTHING = ("not-a-repository", "folder-untold")
+COMPARED_WITH_NOTHING = ("not-a-repository", "folder-untold", "changes-unread")
 UNTOLD = "Commits recorded with no word on whether they ended a merge"
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 DESCRIPTION = ("Counts what the Slack message guard recorded (claude-config#5091): the edits and commits it would "
@@ -249,6 +249,18 @@ class Counts:
         return out
 
 
+def untold_note(count, held):
+    if count == 1:
+        return ("The 1 commit recorded with no word on whether it ended a merge was compared with its first parent only "
+                "(claude-config#6079). %s" % ("It would have been held, and may be held only for what another branch brought in."
+                                             if held else "It would not have been held."))
+    which = "Any of the %d" % held if held > 1 else "The 1"
+    return ("The %d %s were compared with their first parent only (claude-config#6079). %s"
+            % (count, UNTOLD[0].lower() + UNTOLD[1:],
+               "%s that would have been held may be held only for what another branch brought in." % which
+               if held else "None of them would have been held."))
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("folder", nargs="*", help=FOLDERS)
@@ -270,9 +282,7 @@ def main(argv):
     if total.logs:
         print("A call that would have been held for two reasons is counted under each.")
         if total.untold:
-            print("The %d %s were compared with their first parent only (claude-config#6079). Any of the %d that would "
-                  "have been held may be held only for what another branch brought in."
-                  % (total.untold, UNTOLD[0].lower() + UNTOLD[1:], total.untold_held))
+            print(untold_note(total.untold, total.untold_held))
         print("Refusing was on for %d of these records, and the guard held %d of those calls." % (total.refusing, total.refused)
               if total.refusing
               else "Refusing was off for every one of these records, so the guard held none of these calls (claude-config#5091).")

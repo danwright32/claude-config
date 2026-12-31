@@ -216,9 +216,11 @@ mkdir -p "$F"
   row 2026-12-30T04:10:00Z mac-two commit o3 '{"repo": "quay", "outcome": "sender-added-no-declaration", "hold": true, "reasons": ["sender-added-no-declaration"]}'
   row 2026-12-30T04:11:00Z mac-two commit o4 '{"repo": null, "outcome": "folder-untold", "hold": false, "reasons": []}'
   row 2026-12-30T04:12:00Z mac-two commit o5 '{"repo": null, "outcome": "not-a-repository", "hold": false, "reasons": []}'
+  row 2026-12-30T04:13:00Z mac-two commit o6 '{"repo": "quay", "outcome": "changes-unread", "hold": false, "reasons": []}'
 } > "$F/log.jsonl"
 count "$F"
-says "every commit is still seen" "  Commits seen: 13"
+says "every commit is still seen" "  Commits seen: 14"
+says "a record of changes git could not list is a commit not judged" "    changes-unread: 1"
 says "a merge judged on what differs from every parent is counted with the rest" "  Commits that would have been held: 4"
 says "the commits that ended a merge are said, with how many would have been held" "  Commits that ended a merge: 2 (1 would have been held)"
 says "the commits made with something else under way are said" "  Commits made during a rebase, cherry pick, revert, patch or squash: 2 (1 would have been held)"
@@ -226,7 +228,21 @@ says "and named by what was under way" "    cherry-pick: 1"
 says "a merge whose other parent could not be read is a commit not judged" "    merge-unread: 1"
 says "the records that cannot say whether they ended a merge are counted, never guessed at" "  Commits recorded with no word on whether they ended a merge: 3 (2 would have been held)"
 says "and what that means for the counts is said" "The 3 commits recorded with no word on whether they ended a merge were compared with their first parent only (claude-config#6079). Any of the 2 that would have been held may be held only for what another branch brought in."
-is "a record of a commit in no folder or no repository was compared with nothing, so it is not one of them" 1 "$(grep -c 'no word on whether they ended a merge: 3 ' "$WORK/out")"
+is "a record of a commit in no folder or no repository, or of changes git could not list, was compared with nothing, so it is not one of them" 1 "$(grep -c 'no word on whether they ended a merge: 3 ' "$WORK/out")"
+noted() {
+  mkdir -p "$WORK/noted"
+  for id in "$@"; do grep "\"id\":\"$id\"" "$F/log.jsonl"; done > "$WORK/noted/log.jsonl"
+  count "$WORK/noted"
+}
+FIRST_PARENT_ONLY="with no word on whether they ended a merge were compared with their first parent only (claude-config#6079)."
+noted o1
+says "one such record, which would have been held, is said as one" "The 1 commit recorded with no word on whether it ended a merge was compared with its first parent only (claude-config#6079). It would have been held, and may be held only for what another branch brought in."
+noted o2
+says "one such record, which would not have been held, is said as one" "The 1 commit recorded with no word on whether it ended a merge was compared with its first parent only (claude-config#6079). It would not have been held."
+noted o1 o2
+says "two such records with one that would have been held" "The 2 commits recorded $FIRST_PARENT_ONLY The 1 that would have been held may be held only for what another branch brought in."
+noted o2 o6 o2
+says "such records with none that would have been held" "The 2 commits recorded $FIRST_PARENT_ONLY None of them would have been held."
 count "$A"
 says "a log written before merges were told apart says how many commits it cannot tell" "  Commits recorded with no word on whether they ended a merge: 5 (2 would have been held)"
 G="$WORK/told"

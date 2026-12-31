@@ -1165,6 +1165,22 @@ is "the fixture's rebase stopped part way" stopped "$({ [ -d "$P/.git/rebase-mer
 commit "$P"
 is "a commit made during a rebase says so" "sender-added-no-declaration true 1 rebase" "$(said)"
 
+diverged remerging
+git -C "$P" checkout -q other
+git -C "$P" merge -q main > /dev/null 2>&1
+settled "$P"
+git -C "$P" commit -q -m "main merged into the other branch"
+git -C "$P" checkout -q -b elsewhere main~1
+printf 'apart = 1\n' > "$P/src/apart.py"
+git -C "$P" add .
+git -C "$P" commit -q -m "somewhere else to rebase onto"
+git -C "$P" checkout -q other
+git -C "$P" rebase --rebase-merges --onto elsewhere main~1 > /dev/null 2>&1
+settled "$P"
+is "the fixture's rebase stopped on a merge it was making again" "held stopped" "$([ -s "$P/.git/MERGE_HEAD" ] && echo held || echo none) $([ -d "$P/.git/rebase-merge" ] && echo stopped || echo none)"
+commit "$P"
+is "a merge ended during a rebase has two parents and is judged as a merge, and says a rebase was under way" "nothing-to-check false 2 rebase" "$(said)"
+
 diverged applying
 git -C "$P" format-patch -q -1 --stdout other > "$WORK/one.patch" 2> /dev/null
 git -C "$P" am "$WORK/one.patch" > /dev/null 2>&1
@@ -1233,6 +1249,23 @@ git -C "$R" checkout -q other -- alerts/words.json
 rm "$R/.claude/slack-messages.json"
 commit "$R"
 is "a declaration both parents hold, taken away while the merge is ended, is still one taken away" "declaration-removed true 2 null" "$(said)"
+
+crossed sized
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+git -C "$R" commit -q -a -m "the other branch rewords an alert"
+git -C "$R" checkout -q main
+mkdir -p "$R/data"
+head -c 1100000 /dev/zero > "$R/data/big.py"
+printf 'notes = 3\n' > "$R/other.py"
+git -C "$R" add .
+git -C "$R" commit -q -m "this branch adds a file too big to read"
+git -C "$R" merge -q other > /dev/null 2>&1
+printf 'notes = 4\n' > "$R/other.py"
+git -C "$R" add other.py
+is "the fixture's big file is this branch's own, so only the other parent differs in it" "0 1" "$(git -C "$R" diff --name-only HEAD -- data | wc -l | tr -d ' ') $(git -C "$R" diff --name-only other -- data | wc -l | tr -d ' ')"
+commit "$R"
+is "a parent that differs in a file too big to read is not taken as worded alike, and the record says a file was left unread" "no-message-changed false 2 null 1" "$(said) $(got '.unread | tostring')"
 
 crossed unhooked
 git -C "$R" rm -q .claude/slack-messages.json
