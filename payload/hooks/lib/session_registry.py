@@ -240,13 +240,14 @@ class Registry:
 
 
 def ended(registry, self_id, sids):
-    """The ids among `sids` whose session has ended, or none at all when the registry cannot vouch for itself."""
     if registry.missing:
         return [], registry.missing
     state, why = registry.session(self_id, by_stamp=True)
     if state != "open":
         return [], "the session registry does not show this session (%s) open%s, so it is not believed about any other" % (self_id, ": " + why if why else "")
-    return [s for s in sids if registry.session(s)[0] == "gone"], ""
+    states = [(s, registry.session(s)[0]) for s in sids]
+    is_any_untold = any(st == "unknown" for _, st in states)
+    return [s for s, st in states if st == "gone"], (is_any_untold and registry.processes.unread) or ""
 
 
 def short_name(sid):
