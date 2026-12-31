@@ -62,7 +62,7 @@ existing="$(printf '%s' "$described" | cut -f1)"
 # --- create whatever is missing, and refresh a description nobody wrote ----
 refresh_description() {
   local name="$1" desc="$2" former="$3" has
-  has="$(printf '%s\n' "$described" | awk -F'\t' -v n="$name" '$1 == n { print $2; exit }')"
+  has="$(awk -F'\t' -v n="$name" '$1 == n && !seen++ { print $2 }' <<<"$described")"
   if [[ "$has" == "$desc" ]]; then
     echo "PRIORITY-LABEL-EXISTS $name"
   elif [[ -n "$has" && "|$former|" != *"|$has|"* ]]; then
