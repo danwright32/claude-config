@@ -1013,15 +1013,17 @@ Dan's three decisions, each from a picker on 2026-11-18: session notes "Drop bul
 notes"; transcripts "Shorten only agent and test runs", kept "7 days" (his own sessions stay at
 Claude Code's 30); and it runs "By itself, with a log". On 2026-11-21, from a picker recorded on
 #3413, he raised the transcripts' 7 days to 14 ("Keep 14 days"), about 2 GB more on each Mac at
-about 280 MB a day, so a count of agent activity can reach back two weeks. The rules are
-`hooks/lib/keep_rules.py`, whose header is the checkable statement of both. In short:
+about 280 MB a day, so a count of agent activity can reach back two weeks. The rules are in
+`hooks/lib/keep_rules.py`. In short:
 
 - **Session notes** (`~/.claude/state/session-notes/<project>/<session>/`). A session has ended
-  when the session registry does not show it open AND no file in its notes folder was written for 3
-  days. Then each folder inside a task folder taking 1 MB or more goes, unless it is a git checkout
-  or mostly images or documents, and so do tar files. Every other file (handoff.md, evidence.md,
-  tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and a link is never followed or
-  removed. A folder not named like a session id is never touched.
+  when its registry record says it closed, or when that record has been silent for five minutes or
+  is not there and no process of its own is running, AND in either case no file in its notes folder
+  was written for 3 days. A process record that cannot be read keeps every session whose registry
+  record does not say it closed. Then each folder inside a task folder taking 1 MB or more goes,
+  unless it is a git checkout or mostly images or documents, and so do tar files. Every other file
+  (handoff.md, evidence.md, tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and
+  a link is never followed or removed. A folder not named like a session id is never touched.
 - **Transcripts** (`~/.claude/projects/`). Removed once last written more than 14 days ago: subagent
   transcripts (`subagents/**/agent-*.jsonl` and their `.meta.json`) in every project, and, in a
   project folder keyed to a worktree (`-claude-worktrees-`) or to a headless run under
@@ -1045,12 +1047,13 @@ is not written there, and `/disk-clean` says those folders are unmeasured.
 Two more lists are written beside it on every run, in the same shape, for two things the job never
 removes and `/disk-clean` offers with a tick (Dan, 2026-11-19, both recorded on #3235):
 
-- `open-leftovers.tsv` ("Offer after 7 idle days"): in each session the registry shows open, the
-  folders the notes rule would remove had the session ended. One function, `judge_folder`, is the
+- `open-leftovers.tsv` ("Offer after 7 idle days"): in each open session, one known only by its
+  running process included (`lib/session_registry.py`), the folders the notes rule would remove had
+  the session ended. One function, `judge_folder`, is the
   definition of bulky for the rule that removes and for this list. A task folder that is a git
   checkout is left out, and so is one that is, or holds, the working folder an open session's
-  registry record names. When a record that may be an open session's cannot be read, the list
-  says unmeasured.
+  registry or process record names. When a record of either kind that may be an open session's
+  cannot be read, the list says unmeasured.
 - `kept-checkouts.tsv` ("Offer when git says safe"): in each ended session, every task folder and
   every folder in one that the notes rule keeps because it is a git checkout.
 
@@ -11565,8 +11568,9 @@ written back ahead of the rest, so one pull request whose answer keeps hanging c
 others. The only cleanup runs when any session holds a merge:
 a held file untouched for two days is removed only if its session has ended, as the session registry
 (`~/.claude/state/sessions`, the `session-registry` mod) tells it through `lib/session_registry.py`,
-the same reading the sleep queue uses: closed, silent for over five minutes, or no longer in the
-registry (#1787). A session left open and idle for days has no turn end to rewrite its file, so the
+the same reading the sleep queue uses: closed, or silent for over five minutes or no longer in the
+registry with no process of its own running (#1787, #4564). A session left open and idle for days
+has no turn end to rewrite its file, so the
 file's age alone proves nothing, and its hold stays. Any doubt keeps the file too: no `python3`, a
 registry or a record that cannot be read, or a registry that does not show the session doing the
 cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
@@ -14650,6 +14654,40 @@ until he says it again. A refused quote tells the session to ask under the kind 
 question where one is, and to settle it only where none is, so a question that is his for another reason
 is never kept from him by this rule.
 
+Since #6058 there is a tenth kind, `tool-asked`, for a step a tool or a check will not take without a
+person's own yes: a command that sends one real test before it saves a change to something live, a run
+that starts only on the words of whoever said yes, a review only a person may override. Its proof is the
+words that say so, given as `quote`, and the mod has to have heard them from a tool in that session. It
+keeps little of what tools return: only the words around a sentence that says a person's yes is needed
+("a person has to say yes first", "only an owner may override it", "needs the user's approval", "without
+the words of the person who said yes", `YES_NEEDED` in `mod-kit/hooks/needsdan.ts`), twenty words either
+side, four such places a result and forty in all, in the mod's own state for the session (`toolSaid`) and
+never on disk. A whole result is never kept. Nothing is kept from a tool that only reads (Read, Grep, Glob,
+a web fetch or search, a skill, a connected server's tool whose name says it reads), from an agent's report, from a question, where the words were already in
+the call that got them, or from a shell command that only prints what is stored or runs code written in
+the call itself (`onlyPrints` in `hooks/pickers.ts`, over mod-kit's reading of the command: `cat`, `grep`,
+`gh issue view`, `git show`, `python3 -c`). A `git` or `gh` command counts as a read only in the forms
+`GIT_READS`, `GIT_LISTS` and `GH_READS` name, read by mod-kit's own readers, so a refusal of any other form
+(`git reset`, `gh workflow run`) is kept, and an interpreter's `-c` or `-e` counts only before its script.
+A sentence saying no yes is needed ("does not need a person's approval") is not kept. On the 131 questions refused in the week before it, that last
+rule and the four words below took the questions a session could have got through on words it had only
+read from 77 to 14, of which 6 were the real case. The quote has to hold the sentence that says a yes is needed, and what the tool said
+around it has to share four words that are not common ones with the question and its answers, counted
+by their stems, so the words of one refusal do not get another step asked. Once he has chosen an answer
+the words are used up, and they ask nothing more until a tool says them again. A morning row is never
+asked under this kind, since a row carries no tool's words (`ROW_NEEDS`). What a session can still fake
+is written on #6058's pull request: a script that prints such words from a file returns them as a tool
+would, and a command that runs a program beside its prints keeps what the prints said.
+
+The same change reads a reason given in the words of the rules, or in a plain variant of a kind's own name
+that sessions gave in the week before it ("designs", "new spending", "facts only he has", "plan
+approval"), as the kind it means, through one table (`READ_AS` in `mod-kit/hooks/needsdan.ts`). The kind
+still has to be true of the question, and a risk still needs `does`. A word that could mean two kinds
+("asked", "approval") is not guessed: the refusal names both. A reason the guard does not know is still
+refused, and the refusal says first which name is closest where one is. `payload/CLAUDE.md` lists the
+guard's names beside its words, and `tests/test-needs-names-in-rules.sh` (`tools/check-needs-names.ts`)
+fails when the two lists differ or when the rule's words beside a name are not read as that kind.
+
 "Cannot be undone" got no new rule. One that refused a question saying "nothing is sent" or "it can be put
 back" was built and taken out again before it merged: over the 41 questions of that kind in the 14 days
 to 2026-12-29, and 6,111 other questions of those days, it refused none, and the review found wordings
@@ -17644,8 +17682,9 @@ Two decisions of 2026-11-19, both recorded on #3235, are behind that:
   up to a day old: a folder kept an hour ago appears tomorrow, and one that has gone since the list
   was written is simply no row. The page says these folders are unmeasured, and offers none, when
   the list is missing, is not whole, is dated in the future or is over two days old by the file's
-  own time, or when the keep rules wrote that they could not decide (the session registry could
-  not be read). `claude-sync remove-leftovers` writes a new list. Because the list can be a day
+  own time, or when the keep rules wrote that they could not decide (the session registry or
+  Claude Code's process records could not be read). `claude-sync remove-leftovers` writes a new
+  list. Because the list can be a day
   old, a folder whose session is open now is never offered, whatever the list says.
 - **Removing them: "Allow it".** `disk-remove.sh` refuses everything under `~/.claude/state`
   whatever a category says, with this one exception: a folder exactly four levels under
@@ -17972,7 +18011,9 @@ working in it, and no open Claude Code session has it, or a folder inside it, as
 (#4516). That last rule is asked by the removal at a merge too. A session that runs `cd` into a
 worktree keeps that folder between Bash calls while no process stands in it, and its registry record
 names only where it started, so where each open session is now is read from its transcript
-(`hooks/lib/session_registry.py places`); a reading that fails keeps the worktree and says why.
+(`hooks/lib/session_registry.py places`); a reading that fails keeps the worktree and says why. A
+session counts as open while its own process runs, even when its record has had no stamp for over
+five minutes because the Mac slept (#4564).
 Its work counts as kept elsewhere when its PR merged holding every commit, or when
 every commit on its branch is also on another branch, local or remote (which covers work shipped in
 a combined batch branch, or pushed with no PR), or, for a worktree on no branch, when its HEAD is on
@@ -19629,9 +19670,16 @@ held, never dropped (#4476; `tools/check-mod-registry-caller.sh` fails a contrac
 or a reader that would let a list name no session). Read through
 `$.sessions` by the collision guard, the job watcher and the goal tracker, and from the shell hooks
 through `hooks/lib/session_registry.py` by the sleep queue and the merge quiz's cleanup of held
-quizzes (#1787). That reader does not yet look at running processes: it judges a quiet session by
-the five minutes alone, until #4564. Records are written whole and moved into place; one that
-cannot be read is named,
+quizzes (#1787). That reader also counts a silent record, or a running session with no record, as
+open while Claude Code's own record of its process (`~/.claude/sessions/<pid>.json`) names a process
+still running with the same start time, or one whose start time cannot be compared. Where the
+process record or the folder of them cannot be read, it says so and never that the session ended,
+naming the record's file and what is wrong with it (it could not be opened, it is not JSON, or it
+holds no session id), and the queue, the stale worktree removal and the daily keep rules each name
+what they could not read and take nothing on its account (#4564). A damaged record last written
+before the process now holding its number started is not that process's record and is passed
+over; where that start cannot be read it still counts as unread. Records are written whole and
+moved into place; one that cannot be read is named,
 never read as no session. A transcript lookup that fails (a check or a search that errors or is cut
 off) gives no path and says why in the list's `transcriptUnread`, never read as not found, and is
 looked for again on the next read (#1636).

@@ -7,6 +7,7 @@ use Fcntl qw(:flock);
 my $CAP = 262144;
 my $DEFAULT_LIMIT = 600;
 my $LINUX_TICKS = 100;
+my $PROC = $ENV{HOOK_TIME_PROC} // '/proc';
 my $mode = shift @ARGV // '';
 if ($mode eq 'record') { record(@ARGV) }
 elsif ($mode eq 'report') { report(@ARGV) }
@@ -22,23 +23,23 @@ sub sysctl_bytes {
   return substr($buf, 0, unpack('Q', $size));
 }
 
-sub started_at {
+sub age_of {
   my ($pid) = @_;
-  if (-r '/proc/stat') {
-    open(my $fh, '<', "/proc/$pid/stat") or return undef;
+  if (-d $PROC) {
+    open(my $fh, '<', "$PROC/$pid/stat") or return undef;
     my $line = <$fh> // ''; close $fh;
     $line =~ s/^.*\)\s*//s;
     my $ticks = (split ' ', $line)[19];
-    my $btime;
-    if (open(my $st, '<', '/proc/stat')) { while (<$st>) { if (/^btime\s+(\d+)/) { $btime = $1; last } } close $st }
-    return undef unless defined $ticks && $ticks =~ /^\d+$/ && defined $btime;
-    return $btime + $ticks / $LINUX_TICKS;
+    open(my $up, '<', "$PROC/uptime") or return undef;
+    my ($since_boot) = split ' ', (<$up> // ''); close $up;
+    return undef unless defined $ticks && $ticks =~ /^\d+$/ && defined $since_boot && $since_boot =~ /^\d+(\.\d+)?$/;
+    return $since_boot - $ticks / $LINUX_TICKS;
   }
   my $buf = sysctl_bytes(1024, 1, 14, 1, $pid);
   return undef unless defined $buf && length($buf) >= 16;
   my ($sec, $usec) = unpack('q l', $buf);
   return undef unless $sec > 0 && $usec >= 0 && $usec < 1000000;
-  return $sec + $usec / 1e6;
+  return Time::HiRes::time() - ($sec + $usec / 1e6);
 }
 
 sub load_now {
@@ -113,8 +114,8 @@ sub record {
   setpgrp(0, 0);
   my $t0 = Time::HiRes::time();
   return unless defined $hook && $hook =~ /^\d+$/ && $hook > 1;
-  my $born = started_at($hook);
-  $t0 = $born if defined $born && $born <= $t0 && $t0 - $born < 3600;
+  my $age = age_of($hook);
+  $t0 = Time::HiRes::time() - $age if defined $age && $age >= 0 && $age < 3600;
   while (kill 0, $hook) { Time::HiRes::sleep(0.05) }
   my $ms = int((Time::HiRes::time() - $t0) * 1000);
   my $dir = "$home/state";

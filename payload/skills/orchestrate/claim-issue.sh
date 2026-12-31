@@ -499,20 +499,6 @@ live_claims() {
   ' "$tmp/issue"
 }
 
-# Prints nothing. Fills these globals from the claims: blocking (one line per claim that holds the
-# issue against this call), stale (one line per claim that does not block: past the stale window
-# counted from its renewal or else its post, or from this Mac with its session gone by the session
-# registry), first_holder ("ours" or "other" for whoever holds the first live claim GitHub lists, ""
-# for none), takeover (the branch of each unreleased claim from this Mac with no session recorded,
-# which this session can take over if it is its own), name_is_ours (yes when the branch name being
-# claimed is this session's, so a pull request or a remote branch under it is its own) and own_since
-# (when this session's live claim on the branch counts from, its renewal or else its post).
-# first_holder passes over this session's claims on other branches, so a branch being added is
-# judged against other sessions' claims alone (see "More than one branch in a claim" in the header).
-# And four about the branches of this session's claim: covered (the branch of each claim of this
-# session's that counts, in the order claimed), also (covered less the branch being claimed),
-# own_unreleased (the branch of each claim of this session's on another branch that no release has
-# ended, counting or stale) and own_names (every branch name that is this session's).
 blocking=()
 stale=()
 takeover=()
@@ -523,9 +509,6 @@ covered=()
 also=()
 own_unreleased=()
 own_names=()
-# Whether the session behind each other session's claim from this Mac is still open, read from the
-# session registry into $tmp/registry as "<short name> TAB open|gone|unknown TAB why". A reader that
-# fails leaves every one unknown, with its error as the why, so nothing turns stale on a failed read.
 read_registry() {
   : >"$tmp/registry"
   awk -v host="$host" -v me="$session" '$1 == "LIVE" && $4 == host && $5 != "-" && $5 != me { print $5 }' \

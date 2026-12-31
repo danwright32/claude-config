@@ -1159,9 +1159,8 @@ actions, since it may belong to a live session (pickers).
 No stamp is written while the Mac sleeps, so for about a minute after it wakes every live session's
 last stamp is old. The registry judged by that stamp alone, so every session read as closed, and one
 starting in that minute archived the others' records. A record is now open when it is not closed and
-was stamped within five minutes, or its process is still running. #5990 changed the mod only: the
-shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #4564, and before that
-change it judges by the five minutes alone.
+was stamped within five minutes, or its process is still running. #5990 changed the mod only; the
+shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #4564.
 
 - **How a running process is told.** Claude Code keeps `~/.claude/sessions/<pid>.json` for each
   process, holding its `sessionId` and `procStart`, the start as `ps` words it in UTC. One `ps` asks
@@ -2159,12 +2158,14 @@ changing it:
   `unstarted`, written only by `next` when the worktree could not be made just now) and
   the ones before it are the history the attempts count is read from (L27). An entry with no start
   time is dated by its file (L409).
-- A claim whose session has ended, has gone quiet by the shell reader's rule
-  (`hooks/lib/session_registry.py`: silent five minutes, and with #4564 no process still running) or
-  was never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
-  the claim held (L215), and a missing registry refuses the queue. A damaged registry record
-  changed in the last five minutes refuses the queue, since it may be a live session's; an older
-  one is ignored, as the registry's own prune treats it.
+- A claim is free when its session closed, or when it has been silent five minutes or was never
+  recorded and no process of its own is running (`hooks/lib/session_registry.py`, #4564), and
+  taking it over is a new attempt. A
+  record that cannot be read, the session's or that of a running process that may be its own, keeps
+  the claim held (L215), and a missing registry refuses the queue. So does a damaged registry record
+  changed in the last five minutes, or whose session may still be running, since it may be a live
+  session's; any other is ignored, as the registry's own prune treats it. So does a running process
+  whose record cannot be read, since its session may be on one of the issues.
 - `claims` prints every claim of the night as JSON lines, the seam the report (#835) reads; parking
   at two attempts or two hours is the driver's (#844), read from the `attempts=` the claim prints.
 - Every claim and every end also writes its note for the report (#905), from `sleep-queue.sh`
@@ -9457,6 +9458,17 @@ What picker manners does:
   one that fails, with its fault, saying the others passed. Before that only the first question was
   ever read, and a call of several never reached the reason check at all. An interview that is
   running and a call under the morning's source get the plain refusal, as before.
+- Since #6058 a reason is read before it is judged (`needsRead` in `mod-kit/hooks/needsdan.ts`): the
+  rules' own words and the plain variants of a kind's name that sessions gave are the kind they mean,
+  through the one table `READ_AS`, and `tool-asked` is the kind for a step a tool or a check will not
+  take without a person's own yes. Its proof is words the mod heard from a tool in that session: the
+  two `session.append` hooks keep each call's own words until its result comes back, in memory only,
+  and from the result only the few words around a place that says a person's yes is needed
+  (`yesNeededIn`), never where the call itself held them or where the shell command only printed what
+  is stored (`onlyPrints`, asked of `$.modkit.commands`, with `$.modkit.git` and `$.modkit.gh` reading
+  those two programs, so only their reading forms count), into `$.state` under `toolSaid`, forty at
+  most. The words are taken out once he has chosen an answer under them (`toolWordsSpent`). README,
+  "Since #6058 there is a tenth kind", has the bounds and what is not kept.
 - A reason has to be true of its question (`untrueReason` in `mod-kit/hooks/needsdan.ts`; README,
   "Every other question has to say why it needs him"). Since #5960, after a count of the questions
   asked in 14 days, "he asked" needs a quote that is about the choice (two shared words that are not
