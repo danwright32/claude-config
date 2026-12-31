@@ -2,6 +2,8 @@ import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { NOT_FOR_DAN, answeredIn, askAtEnd, askingIn, isAbout, isAskedIn, questionAtEnd, questionAtStop, questionEnd, questionHold, type Asking } from '../hooks/question.ts'
 import { QUESTION_MARK } from '../hooks/turn.ts'
+import { askFault } from '../hooks/mod-kit/shown.ts'
+import { workOf } from './regex-work.ts'
 
 const REFUSED_PICKER_REPLY = [
   'The import still needs your yes before it goes further. It only reads file names, sizes and dates.',
@@ -287,10 +289,11 @@ describe('questionEnd', () => {
     expect(questionEnd(ASKS, { ...HELD }, true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now?' })
   })
 
-  test('a turn already held that ends on another question has that one pinned', () => {
+  test('a turn already held that ends on another question has both pinned, the held one first', () => {
     expect(questionEnd('The rules are saved.\n\nShall I turn them on for the west team too?', { ...HELD }, true)).toEqual({
       does: 'pin',
       question: 'Shall I turn them on for the west team too?',
+      held: ASKED,
     })
   })
 
@@ -353,7 +356,11 @@ describe('questionEnd', () => {
 
   test('a held turn that says the fixed line and still ends on a question has that question pinned (#6073)', () => {
     const reply = `${NOT_FOR_DAN}\n\nShall I turn them on for the west team too?`
-    expect(questionEnd(reply, { ...HELD, saidAfterAsk: [reply] }, true)).toEqual({ does: 'pin', question: 'Shall I turn them on for the west team too?' })
+    expect(questionEnd(reply, { ...HELD, saidAfterAsk: [reply] }, true)).toEqual({
+      does: 'pin',
+      question: 'Shall I turn them on for the west team too?',
+      letGo: { question: ASKED, by: 'line' },
+    })
   })
 
   test('a picker that closed while Dan was away after the hold leaves the held question pinned (#6073)', () => {
@@ -562,6 +569,103 @@ describe('isAbout', () => {
 
   test('capitals and punctuation do not matter', () => {
     expect(isAbout('Shall I SAVE the three routing rules now?', 'save three routing rules: yes or no')).toBe(true)
+  })
+})
+
+describe('the review of the whole branch (#6073)', () => {
+  const HELD_Q = 'Shall I save the three rules now?'
+  const heldAsking = (over: Partial<Asking> = {}): Asking => ({ isAsked: true, askedOf: null, heldFor: HELD_Q, saidAfterAsk: [], answeredSince: [], answeredAfterAsk: [], shown: 0, refused: 0, unanswered: 0, ...over })
+
+  test('a held turn that ends on another question pins both, the held one first', () => {
+    expect(questionEnd('All three are written.\n\nShall I also tidy the README?', heldAsking(), true)).toEqual({ does: 'pin', question: 'Shall I also tidy the README?', held: HELD_Q })
+  })
+
+  test('a held turn that ends on the same question, in the same words or in words that match either way round, pins it once', () => {
+    expect(questionEnd(`Still open.\n\n${HELD_Q}`, heldAsking(), true)).toEqual({ does: 'pin', question: HELD_Q })
+    expect(questionEnd('Still open.\n\nShall I save the three rules now, or wait for the review?', heldAsking(), true)).toEqual({ does: 'pin', question: 'Shall I save the three rules now, or wait for the review?' })
+    expect(questionEnd('Still open.\n\nMerge?', heldAsking({ heldFor: 'Merge?' }), true)).toEqual({ does: 'pin', question: 'Merge?' })
+  })
+
+  test('a picker answered about the new question leaves the held one pinned, and one about the held one leaves the new one pinned', () => {
+    const tidy = 'Shall I also tidy the README?\nTidy\nYes\nNo'
+    expect(questionEnd('Done.\n\nShall I also tidy the README?', heldAsking({ answeredSince: [tidy], answeredAfterAsk: [tidy] }), true)).toEqual({
+      does: 'pin',
+      question: HELD_Q,
+      letGo: { question: 'Shall I also tidy the README?', by: 'picker' },
+    })
+    const rules = 'Save the three rules now?\nRules\nSave them\nKeep them off'
+    expect(questionEnd('Done.\n\nShall I also tidy the README?', heldAsking({ answeredAfterAsk: [rules] }), true)).toEqual({
+      does: 'pin',
+      question: 'Shall I also tidy the README?',
+      letGo: { question: HELD_Q, by: 'picker' },
+    })
+  })
+
+  test('the fixed line or a listed decision lets the held question go while the new one is still pinned', () => {
+    expect(questionEnd(`${NOT_FOR_DAN}\n\nShall I also tidy the README?`, heldAsking(), true)).toEqual({ does: 'pin', question: 'Shall I also tidy the README?', letGo: { question: HELD_Q, by: 'line' } })
+    const listed = `**Decided for you**\n- "${HELD_Q}": saved them. Delete the file to undo.\n\nShall I also tidy the README?`
+    expect(questionEnd(listed, heldAsking(), true)).toEqual({ does: 'pin', question: 'Shall I also tidy the README?', letGo: { question: HELD_Q, by: 'list' } })
+  })
+
+  test('with no bullets, only the heading\'s own line or the first paragraph after a bare heading is the listed thing', () => {
+    const nothing = 'Decided for you: nothing this turn.\n\nStill waiting on you: whether to save the three rules now, and filing both fixes.'
+    expect(questionEnd(nothing, heldAsking(), true)).toEqual({ does: 'pin', question: HELD_Q })
+    const first = '**Decided for you**\n\nSave the three rules now: done.\nDelete the file to undo.\n\nMore is in the log.'
+    expect(questionEnd(first, heldAsking(), true)).toEqual({ does: 'nothing', letGo: { question: HELD_Q, by: 'list' } })
+    const later = '**Decided for you**\n\nFiled the issue for the reader.\n\nI can save the three rules now if you say so.'
+    expect(questionEnd(later, heldAsking(), true)).toEqual({ does: 'pin', question: HELD_Q })
+    const own = 'Decided for you: save the three rules now, which is done. Delete the file to undo.\n\nNothing else.'
+    expect(questionEnd(own, heldAsking(), true)).toEqual({ does: 'nothing', letGo: { question: HELD_Q, by: 'list' } })
+    const bullets = 'Decided for you: two things.\n\n- Filed the issue.\n- Save the three rules now: done. Delete the file to undo.\n\nMore is in the log.'
+    expect(questionEnd(bullets, heldAsking(), true)).toEqual({ does: 'nothing', letGo: { question: HELD_Q, by: 'list' } })
+  })
+
+  test('a picker whose text Dan could not read whole lets no held question go', () => {
+    const tall = `${HELD_Q}\n${Array.from({ length: 80 }, (_, k) => `Line ${k} of what was found.`).join('\n')}`
+    const input = { questions: [{ question: tall, header: 'Rules', options: [{ label: 'Save them' }, { label: 'Keep them off' }] }] }
+    expect(askFault(input)).toBeDefined()
+    const call = JSON.stringify({ type: 'assistant', isSidechain: false, message: { content: [{ type: 'tool_use', id: 'a9', name: 'AskUserQuestion', input }] } })
+    const out = [prompt(), wrote(`Ready.\n\n${HELD_Q}`), held(), call, answer('a9'), wrote('Saved.')].join('\n')
+    expect(askingIn(out).answeredAfterAsk).toEqual([''])
+    expect(questionAtStop(out, 'Saved.')).toEqual({ does: 'pin', question: HELD_Q, promptId: 'p1' })
+  })
+
+  test('code in a fence is not an empty line: a question above a fenced block is not the last paragraph', () => {
+    expect(askAtEnd('Why did it fail?\n\n```\nerror: the reader stopped\n```')).toBeNull()
+    expect(askAtEnd('Shall I apply this?\n```\n- old\n+ new\n```')).toEqual({ question: 'Shall I apply this?', kind: 'ends' })
+    expect(askAtEnd('The log is below.\n\n```\nwhy?\n```\n\nShall I apply the fix?')).toEqual({ question: 'Shall I apply the fix?', kind: 'ends' })
+  })
+
+  test('"e.g." and "i.e." end no sentence', () => {
+    expect(askAtEnd('Can I delete the old rows, e.g. the ones from May? They are unused.')).toEqual({ question: 'Can I delete the old rows, e.g. the ones from May?', kind: 'then-more' })
+    expect(askAtEnd('Should I keep the short form, i.e. the one line version? It reads faster.')).toEqual({ question: 'Should I keep the short form, i.e. the one line version?', kind: 'then-more' })
+  })
+
+  test('"No rush" and "Not urgent" answer nothing, and a real answer still does', () => {
+    expect(askAtEnd('Do you want me to push? No rush.')).toEqual({ question: 'Do you want me to push?', kind: 'then-more' })
+    expect(askAtEnd('Do you want me to push? Not urgent.')).toEqual({ question: 'Do you want me to push?', kind: 'then-more' })
+    expect(askAtEnd('Do you want me to push? No worries either way.')).toEqual({ question: 'Do you want me to push?', kind: 'then-more' })
+    expect(askAtEnd('Should I push? No, the tests fail.')).toBeNull()
+    expect(askAtEnd('Should I push? No.')).toBeNull()
+    expect(askAtEnd('Should I push? Yes: it is green.')).toBeNull()
+    expect(askAtEnd('Should I push? Not yet, the suite is running.')).toBeNull()
+    expect(askAtEnd('Should I push? No it is not ready.')).toBeNull()
+    expect(askAtEnd('Should I push? Because the base moved, I will rebase first.')).toBeNull()
+  })
+
+  test('the last question mark outside quotation marks is the one judged', () => {
+    expect(askAtEnd('Do you want me to rename it? The label would read "Delete all?".')).toEqual({ question: 'Do you want me to rename it?', kind: 'then-more' })
+    expect(askAtEnd('The label would read "Delete all?".')).toBeNull()
+    expect(askAtEnd('It asked \u201cDelete all?\u201d and I pressed no.')).toBeNull()
+  })
+
+  test('no pattern of the check does work that grows faster than the text', () => {
+    const ask = (n: number): number => workOf(() => askAtEnd(`${'x]('.repeat(n)}\n\nShall I go on?`))
+    expect(ask(4_000)).toBeLessThan(ask(2_000) * 3)
+    const list = (n: number): number => workOf(() => questionEnd(`Done.${'\n'.repeat(n)}Nothing is listed.`, heldAsking(), true))
+    expect(list(4_000)).toBeLessThan(list(2_000) * 3)
+    const quoted = (n: number): number => workOf(() => askAtEnd(`Shall I go on?\n\n"${'?'.repeat(n)}`))
+    expect(quoted(4_000)).toBeLessThan(quoted(2_000) * 3)
   })
 })
 

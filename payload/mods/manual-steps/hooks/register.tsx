@@ -991,17 +991,16 @@ const questionAsk = async ($: EngineInterface, printed: TurnPrinted, last: strin
       if (promptId === null) return isChained ? { question: null } : null
       return asked !== null && promptId === asked.promptId ? { question: asked.question } : null
     })
-    if (end.does === 'nothing') {
-      if (end.letGo !== undefined) $.ui.log(`Manual steps ${LET_GO_BY[end.letGo.by]}: "${clipped(end.letGo.question, QUESTION_TITLE_MAX)}"`)
-      return null
-    }
-    found = clipped(end.question, QUESTION_TITLE_MAX)
+    if (end.does !== 'hold' && end.letGo !== undefined) $.ui.log(`Manual steps ${LET_GO_BY[end.letGo.by]}: "${clipped(end.letGo.question, QUESTION_TITLE_MAX)}"`)
+    if (end.does === 'nothing') return null
+    const questions = end.does === 'pin' && end.held !== undefined ? [end.held, end.question] : [end.question]
+    found = questions.map(question => clipped(question, QUESTION_TITLE_MAX)).join('" and "')
     if (await isAsleep($)) {
       $.ui.log(`Manual steps left a question to Dan ${end.does === 'pin' ? 'unpinned' : 'unheld'} because this session is in sleep mode: "${found}"`)
       return null
     }
     if (end.does === 'pin') {
-      await pinQuestion($, end.question)
+      for (const question of questions) await pinQuestion($, question)
       return null
     }
     await $.state.set(askedRef, { promptId: end.promptId, question: end.question })

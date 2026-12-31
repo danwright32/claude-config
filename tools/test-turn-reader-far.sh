@@ -248,7 +248,7 @@ asking(){ node "$W/asking.ts" "$@" 2>/dev/null; }
 ASKS='Nothing is saved yet.\n\nShall I save the three rules now?'
 ASKED='Shall I save the three rules now?'
 held(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":"Stop hook feedback:\\nYour reply ends on a question to Dan in plain text (\\"Shall I save the three rules now?\\"), where he can miss it."}}\n' "$1"; }
-picker(){ printf '{"parentUuid":"u","isSidechain":false,"type":"assistant","message":{"model":"m","id":"msg_%s","type":"message","role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{"questions":[{"question":"%s","header":"Rules","options":[{"label":"%s","description":"%s"},{"label":"Leave it"}],"multiSelect":%s}]},"caller":{"type":"direct"}}]}}\n' "$1" "$1" "$2" "$3" "${5:-It goes live}" "${4:-false}"; }
+picker(){ printf '{"parentUuid":"u","isSidechain":false,"type":"assistant","message":{"model":"m","id":"msg_%s","type":"message","role":"assistant","content":[{"type":"tool_use","id":"%s","name":"AskUserQuestion","input":{"questions":[{"question":"%s","header":"Rules","options":[{"label":"%s","description":"%s"},{"label":"Leave it"}],"multiSelect":%s}],"metadata":{"note":"%s"}},"caller":{"type":"direct"}}]}}\n' "$1" "$1" "$2" "$3" "${5:-It goes live}" "${4:-false}" "${6:-none}"; }
 picked(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"tool_use_id":"%s","type":"tool_result","content":"The picker came back."}]},"toolUseResult":{"questions":[{"question":"Asked","multiSelect":%s}],"answers":%s}}\n' "$1" "$2" "$3" "$4"; }
 closed(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"The user closed the picker.","is_error":true,"tool_use_id":"%s"}]},"toolUseResult":"Error: closed","toolDenialKind":"user-rejected"}\n' "$1" "$2"; }
 
@@ -275,11 +275,15 @@ has "and is let go by a picker whose option is the question itself" "$(asking "$
 { prompt p1; said p1 'The branch is green.\n\nShould I merge the pull request now?'; held p1; picker a1 'Which pull request should be reviewed first?' 'The reader fix'; picked p1 a1 false '{"Asked":"The reader fix"}'; said p1 'Reviewed.'; } > "$W/q-shared.jsonl"
 has "a short question stays pinned after a picker about the same work that shares two of its three telling words" "$(asking "$W/q-shared.jsonl")" "does=pin"
 
-{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them' false "$(perl -e 'print "z" x 64000')"; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-under.jsonl"
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them' false 'It goes live' "$(perl -e 'print "z" x 64000')"; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-under.jsonl"
 out="$(asking "$W/q-under.jsonl")"
 has "a picker call a little under 65,536 bytes is printed whole" "$out" "words=10"
 has "and lets the question it asks go" "$out" "by=picker"
-{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them' false "$(perl -e 'print "z" x 66000')"; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-over.jsonl"
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them' false "$(perl -e 'print "z" x 64000')"; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-unread.jsonl"
+out="$(asking "$W/q-unread.jsonl")"
+has "a picker of the same size whose text Dan could not read whole is found, and none of its words are read (#6073)" "$out" "shown=1 unanswered=0 words=0"
+has "so it lets no held question go" "$out" "does=pin by=none"
+{ prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them' false 'It goes live' "$(perl -e 'print "z" x 66000')"; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-over.jsonl"
 out="$(asking "$W/q-over.jsonl")"
 has "a picker call of over 65,536 bytes is printed cut down, with none of its words" "$out" "words=0"
 has "and still counts as one shown to him" "$out" "shown=1"

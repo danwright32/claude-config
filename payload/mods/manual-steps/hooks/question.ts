@@ -1,4 +1,5 @@
 import { counted } from './counted.ts'
+import { askFault } from './mod-kit/shown.ts'
 import { ASK_TOOL, QUESTION_MARK, blocksOf, recordsIn, textOf, turnIn, type Rec } from './turn.ts'
 
 export const TAIL_MAX = 250
@@ -17,9 +18,13 @@ const ASKS_LEAVE = /\b(?:should|shall|may|can|could) i\b|\b(?:should|shall) we\b
 const BARE_ASK =
   /^(?:proceed|merge|push|ship|deploy|continue|go ahead|ready|sounds? good|ok(?:ay)?|any (?:preference|objections?|thoughts|concerns)|thoughts|agreed?|make sense|good to go|which)\b/i
 const LEANS = /^(?:i(?:'d| would)? (?:recommend|suggest|lean|go with|pick)|my (?:recommendation|pick|suggestion|vote|lean)|recommended|happy to|if so|either way|both (?:pass|work)|say the word)\b/i
-const ANSWERS = /^(?:yes|no|yep|nope|not|because)\b/i
+const ANSWERS =
+  /^(?:(?:yes|yep|no|nope)(?:[.,;:!)]|\s*$|\s+(?:i|it|we|you|that|this|there|they|he|she)\b)|not\s+(?:yet|really|any\s?more|quite|necessarily|at all|currently|now|here|there|in|on|until|unless|without|since|if)\b|because\b)/i
+const ABBREVIATED = /\b(?:e\.g|i\.e|vs|cf)\.$/i
+const ABBREVIATED_MAX = 5
 
 const blank = (s: string): string => ' '.repeat(s.length)
+const CODE_FILL = '_'
 const filled = (s: string, open: string, close: string): string => `${open}${'x'.repeat(Math.max(s.length - open.length - close.length, 0))}${close}`
 
 const withoutCode = (text: string): string => {
@@ -28,12 +33,12 @@ const withoutCode = (text: string): string => {
     const isFence = counted(FENCE).test(line)
     const isCode = isFenced || isFence
     if (isFence) isFenced = !isFenced
-    return isCode ? blank(line) : line
+    return isCode ? CODE_FILL.repeat(line.length) : line
   })
   return lines
     .join('\n')
     .replace(counted(/`[^`\n]*`/g), m => filled(m, '`', '`'))
-    .replace(counted(/\]\([^)\s]*\)/g), m => filled(m, '](', ')'))
+    .replace(counted(/\]\([^()\s]*\)/g), m => filled(m, '](', ')'))
     .replace(counted(/https?:\/\/\S+/g), m => filled(m, '', ''))
 }
 
@@ -58,7 +63,10 @@ const isQuoted = (paragraph: string, at: number): boolean => {
 
 const sentenceStart = (paragraph: string, before: number): number => {
   let start = 0
-  for (const m of paragraph.slice(0, before).matchAll(counted(SENTENCE_END))) start = (m.index ?? 0) + m[0].length
+  for (const m of paragraph.slice(0, before).matchAll(counted(SENTENCE_END))) {
+    const ended = (m.index ?? 0) + 1
+    if (!counted(ABBREVIATED).test(paragraph.slice(Math.max(ended - ABBREVIATED_MAX, 0), ended))) start = (m.index ?? 0) + m[0].length
+  }
   return start
 }
 
@@ -77,9 +85,25 @@ const isPutToDan = (sentence: string, more: string): boolean => {
 
 export type Ask = { question: string; kind: 'ends' | 'then-more' }
 
+const lastAsked = (p: string): number => {
+  let found = -1
+  let straight = 0
+  let opened = 0
+  let shut = 0
+  for (let i = 0; i < p.length; i++) {
+    const c = p[i]
+    if (c === '\n') straight = opened = shut = 0
+    else if (c === '"') straight++
+    else if (c === '\u201c') opened++
+    else if (c === '\u201d') shut++
+    else if (c === '?' && straight % 2 === 0 && opened <= shut) found = i
+  }
+  return found
+}
+
 const markedAsk = (text: string, from: number, p: string): Ask | null => {
-  const at = p.lastIndexOf('?')
-  if (at < 0 || isQuoted(p, at)) return null
+  const at = lastAsked(p)
+  if (at < 0) return null
   const after = p.slice(at + 1)
   const isLast = counted(CLOSERS).test(after)
   let start = sentenceStart(p, at)
@@ -156,12 +180,14 @@ const pickerWords = (input: unknown): string => {
   return saidIn(questions.flatMap((q: unknown) => (typeof q === 'object' && q !== null ? [(q as Shown).question, (q as Shown).header, ...choiceLabels((q as Shown).options)] : [])))
 }
 
+const isReadWhole = (input: unknown): boolean => typeof input === 'object' && input !== null && askFault(input as Record<string, unknown>) === undefined
+
 const pickersIn = (r: Rec): { id: string; words: string }[] =>
   r.isAsking === true
     ? Array.isArray(r.callIds)
       ? r.callIds.flatMap(id => (typeof id === 'string' ? [{ id, words: '' }] : []))
       : []
-    : blocksOf(r).flatMap(b => (b.type === 'tool_use' && b.name === ASK_TOOL && typeof b.id === 'string' ? [{ id: b.id, words: pickerWords(b.input) }] : []))
+    : blocksOf(r).flatMap(b => (b.type === 'tool_use' && b.name === ASK_TOOL && typeof b.id === 'string' ? [{ id: b.id, words: isReadWhole(b.input) ? pickerWords(b.input) : '' }] : []))
 
 type Result = { id: string; isError: boolean; isUnanswered: boolean }
 
@@ -305,9 +331,17 @@ const standsIn = (said: string, question: string): boolean => {
   return false
 }
 
+const CLOSING = new Set(' ?!.:;,')
+
+const withoutClosing = (text: string): string => {
+  let end = text.length
+  while (end > 0 && CLOSING.has(text[end - 1] as string)) end--
+  return text.slice(0, end)
+}
+
 const asQuoted = (question: string): string[] =>
   (question.length > CLIP ? [question, clipped(question, CLIP).slice(0, -CUT.length).replace(counted(/[\p{L}\p{N}]+$/u), '')] : [question])
-    .map(shown => quotable(shown).replace(counted(/[\s?!.:;,]+$/), ''))
+    .map(shown => withoutClosing(quotable(shown)))
     .filter(shown => counted(IN_A_WORD).test(shown))
 
 const holds = (said: string, quoted: string): boolean => {
@@ -331,7 +365,7 @@ export const isAskedIn = (question: string, said: string): boolean => {
   return shared >= Math.min(ours.size, ASKED_ALL) && shared * 2 >= ours.size
 }
 
-const DECIDED = /^[\s>*_#-]*decided for you\b/im
+const DECIDED = /^[ \t>*_#-]*decided for you\b/im
 const HEADING = /^\s*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/
 
 const decidedIn = (text: string): string[] => {
@@ -340,7 +374,7 @@ const decidedIn = (text: string): string[] => {
   const [first = '', ...rest] = text.slice(heading.index + heading[0].length).split('\n')
   const items: string[] = [first]
   let isOpen = true
-  let isListed = false
+  let hasSaid = counted(/\w/).test(first)
   for (const line of rest) {
     if (counted(HEADING).test(line)) break
     if (line.trim() === '') {
@@ -348,12 +382,12 @@ const decidedIn = (text: string): string[] => {
       continue
     }
     const isItem = counted(LISTED).test(line)
+    if (!isItem && !isOpen && hasSaid) break
+    hasSaid = true
     if (!isItem && isOpen) {
       items[items.length - 1] += ` ${line}`
       continue
     }
-    if (!isItem && isListed) break
-    isListed ||= isItem
     isOpen = true
     items.push(line)
   }
@@ -377,19 +411,30 @@ const isLetGo = (text: string): boolean =>
   )
 
 export type LetGo = { question: string; by: 'line' | 'picker' | 'list' }
-export type QuestionEnd = { does: 'nothing'; letGo?: LetGo } | { does: 'hold'; question: string } | { does: 'pin'; question: string }
+export type QuestionEnd = { does: 'nothing'; letGo?: LetGo } | { does: 'hold'; question: string } | { does: 'pin'; question: string; held?: string; letGo?: LetGo }
+
+const heldGone = (heldFor: string, asking: Asking, last: string | null): LetGo | null => {
+  if (asking.answeredAfterAsk.some(words => isAskedIn(heldFor, words))) return { question: heldFor, by: 'picker' }
+  const said = [...asking.saidAfterAsk, ...(last === null ? [] : [last])]
+  if (said.some(isLetGo)) return { question: heldFor, by: 'line' }
+  return said.some(text => decides(text, heldFor)) ? { question: heldFor, by: 'list' } : null
+}
+
+const isSameAsk = (one: string, other: string): boolean => isAskedIn(one, other) || isAskedIn(other, one)
 
 export const questionEnd = (last: string | null, asking: Asking, isLastRead: boolean): QuestionEnd => {
   const ask = last === null ? null : askAtEnd(last)
   const since = isLastRead ? asking.answeredSince : []
   if (!asking.isAsked) return ask === null || since.length > 0 ? { does: 'nothing' } : { does: 'hold', question: ask.question }
-  if (ask !== null) return since.some(words => isAskedIn(ask.question, words)) ? { does: 'nothing', letGo: { question: ask.question, by: 'picker' } } : { does: 'pin', question: ask.question }
-  const heldFor = asking.heldFor
-  if (heldFor === null) return { does: 'nothing' }
-  if (asking.answeredAfterAsk.some(words => isAskedIn(heldFor, words))) return { does: 'nothing', letGo: { question: heldFor, by: 'picker' } }
-  const said = [...asking.saidAfterAsk, ...(last === null ? [] : [last])]
-  if (said.some(isLetGo)) return { does: 'nothing', letGo: { question: heldFor, by: 'line' } }
-  return said.some(text => decides(text, heldFor)) ? { does: 'nothing', letGo: { question: heldFor, by: 'list' } } : { does: 'pin', question: heldFor }
+  const heldFor = ask !== null && asking.heldFor !== null && isSameAsk(asking.heldFor, ask.question) ? null : asking.heldFor
+  const gone = heldFor === null ? null : heldGone(heldFor, asking, last)
+  const held = gone === null ? heldFor : null
+  if (ask === null) return held !== null ? { does: 'pin', question: held } : gone !== null ? { does: 'nothing', letGo: gone } : { does: 'nothing' }
+  if (since.some(words => isAskedIn(ask.question, words))) {
+    const letGo: LetGo = { question: ask.question, by: 'picker' }
+    return held === null ? { does: 'nothing', letGo } : { does: 'pin', question: held, letGo }
+  }
+  return { does: 'pin', question: ask.question, ...(held === null ? {} : { held }), ...(gone === null ? {} : { letGo: gone }) }
 }
 
 export type Kept = { question: string | null }
