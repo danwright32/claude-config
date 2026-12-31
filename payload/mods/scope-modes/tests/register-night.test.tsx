@@ -8,7 +8,7 @@ import { REST_RESUME } from '../hooks/driver.ts'
 import { RUNS_ANOTHER } from '../hooks/nightbans.ts'
 import { NIGHT_LATEST, nightSaid } from '../hooks/nightsaid.ts'
 import { SEND_AGAIN_RULE, sleepWorded } from '../hooks/sendagain.ts'
-import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, edit, isItLive, keptJob, lastModes, MIN, night, type Opts, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withJobs, withOldKit, world } from './engine-harness.tsx'
+import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, edit, isItLive, keptJob, lastModes, MIN, night, type Opts, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withJobs, withOldKit, wokeElsewhere, world } from './engine-harness.tsx'
 import { merged, leave, openPr, recordOf, LISTS_PATH, listsFile, stateWrites, reloadedWith, asRegExp, marker, worker, asleepWorker, kinds, stopFailure, BREAKER, stopWith, turnStart, morningOf } from './register-shared.ts'
 
 const CHROME = 'mcp__claude-in-chrome__'
@@ -925,7 +925,7 @@ test('asleep, a held database change whose mark cannot be written is still refus
   await start($ as never, clock)
   expect(await call($ as never, bash('supabase db push', 'u1'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
   await clock.advance(MIN)
-  delete w.files[CURRENT]
+  wokeElsewhere(w)
   await clock.advance(MIN)
   await clock.settle()
   expect(morningOf(w)[0]).toContain(`9.1 apply database changes with supabase db push (${NO_CHANGE_TONIGHT}). Held because it deletes data: ${DROPS_A_COLUMN}. The call refused: supabase db push`)
@@ -1739,6 +1739,7 @@ test('/wake puts what the overnight check found first, in the reply and the note
   expect(notes[2]?.text).toBe('The overnight check read 2 repositories on GitHub and left nothing out.')
   expect(w.appended.every(a => a.file === `${SLEEP}/ended/${T0}-woke-s1.json`)).toBe(true)
   expect(notes[0]?.text).toBe('Issue created overnight: o/r#9 "Filed overnight" (in a repository no session worked tonight)')
+  expect(notes.map(n => (n as { about?: string }).about ?? 'none')).toEqual(['o/r', 'o/claude-config', 'none', 'none'])
 })
 
 // #3273: an issue the night's own session filed with every field, in the repository it worked, is

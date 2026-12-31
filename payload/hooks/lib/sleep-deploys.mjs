@@ -24,8 +24,8 @@
 //     <the folder of one night's deploys> final|stored [<ms GitHub may take in all>]
 //
 // `final` reads from GitHub how each deploy ended; `stored` asks GitHub nothing. Prints a JSON list
-// of the report's rows, each {"text": <the line>, "look": <true for one Dan is asked about>}, empty
-// for a night with no such merge. It writes nothing.
+// of the report's rows, each {"text": <the line>, "look": <true for one Dan is asked about>,
+// "repo": <the repository it is about, or null>}, empty for a night with no such merge. It writes nothing.
 //
 // Exit codes, each distinct (L11): 0 answered, 2 its arguments could not be read (said on stderr,
 // nothing printed). A caller that cannot run this, or reads no answer it knows, must not take that

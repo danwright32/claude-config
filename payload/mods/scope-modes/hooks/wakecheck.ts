@@ -37,7 +37,7 @@ const RUN_PAGES = 10
  * (#2766): it is written every time the check runs, so a quiet night reads differently from a check
  * that never ran or stopped looking (Dan's alert rule: silence must still mean healthy).
  */
-export type WakeFindings = { hits: string[]; unmeasured: string[]; checked: string; steps: Step[]; stopped: Stopped | null; filed: Filed[] }
+export type WakeFindings = { hits: string[]; unmeasured: string[]; about: Record<string, string>; checked: string; steps: Step[]; stopped: Stopped | null; filed: Filed[] }
 /**
  * #3273: an issue filed overnight that needs nothing from Dan. It is already on his list by being an
  * issue, so the report says it once, in one line under Done, and the morning puts no picker to him.
@@ -210,6 +210,11 @@ export const wakeCheck = async (
   const hits: string[] = []
   const filed: Filed[] = []
   const unmeasured: string[] = []
+  const about: Record<string, string> = {}
+  const row = (list: string[], repo: string | null, text: string) => {
+    list.push(text)
+    if (repo) about[text] = repo
+  }
   // GitHub's reads together keep to one deadline (L110): wake and its reply wait on them, and then
   // on the report's own final render, which has its own 90 s, so this check takes 30 s at most.
   // Each read is given only the time left (never more than 20 s), a read past the deadline is not
@@ -271,18 +276,18 @@ export const wakeCheck = async (
   }
   const NO_TIME = 'is unknown (GitHub gave no time)'
   // One read, its JSON parsed; a failure is said under `what`, and the answer is null.
-  const json = async <T>(words: string[], what: string): Promise<T | null> => {
+  const json = async <T>(words: string[], what: string, repo: string | null = null): Promise<T | null> => {
     const r = await ask(words, `the ${what}`)
     if (r.exitCode === SKIPPED) return null
     const tool = `gh ${words[0]}${words[0] === 'search' || words[0] === 'run' ? ` ${words[1]}` : ''}`
     if (r.exitCode !== 0) {
-      unmeasured.push(`${what} were not checked (${tool}: ${firstLine(r.stderr) || `exit ${r.exitCode}`})`)
+      row(unmeasured, repo, `${what} were not checked (${tool}: ${firstLine(r.stderr) || `exit ${r.exitCode}`})`)
       return null
     }
     try {
       return JSON.parse(r.stdout) as T
     } catch {
-      unmeasured.push(`${what} were not checked (${tool}: the answer was not JSON)`)
+      row(unmeasured, repo, `${what} were not checked (${tool}: the answer was not JSON)`)
       return null
     }
   }
@@ -357,7 +362,7 @@ export const wakeCheck = async (
       addRepo(e.repo?.name)
       const i = e.payload?.issue
       if (e.type !== 'IssuesEvent' || e.payload?.action !== 'opened' || !e.repo?.name || typeof i?.number !== 'number') continue
-      if (when(e.created_at) === 'unknown') unmeasured.push(`when issue ${e.repo.name.toLowerCase()}#${i.number} was opened ${NO_TIME}`)
+      if (when(e.created_at) === 'unknown') row(unmeasured, e.repo.name, `when issue ${e.repo.name.toLowerCase()}#${i.number} was opened ${NO_TIME}`)
       else issue(e.repo.name, i.number, i.title ?? '')
     }
     // The search index can lag, and the events can too, so both are read (L1014).
@@ -414,7 +419,7 @@ export const wakeCheck = async (
         const twin = open.titles.find(o => o.number !== c.issue && sameTitle(o.title) === sameTitle(c.title))
         if (twin) needs.push(`with the same title as open issue #${twin.number}`)
       }
-      if (needs.length) hits.push(`${ROW_KINDS.issue}: ${key} "${c.title}" (${needs.join('; ')})`)
+      if (needs.length) row(hits, c.repo, `${ROW_KINDS.issue}: ${key} "${c.title}" (${needs.join('; ')})`)
       else filed.push(c)
     }
   }
@@ -437,8 +442,8 @@ export const wakeCheck = async (
     addRepo(config)
     if (me) {
       type Commit = { sha?: string; commit?: { message?: string } }
-      const commits = await json<Commit[]>(['api', `repos/${config}/commits?path=payload/LESSONS.md&since=${since}`], 'LESSONS.md changes on GitHub')
-      for (const c of commits ?? []) lessonHits.push(`${ROW_KINDS.lessonsGithub}: ${(c.sha ?? '').slice(0, 7)} "${firstLine(c.commit?.message ?? '')}"`)
+      const commits = await json<Commit[]>(['api', `repos/${config}/commits?path=payload/LESSONS.md&since=${since}`], 'LESSONS.md changes on GitHub', config)
+      for (const c of commits ?? []) row(lessonHits, config, `${ROW_KINDS.lessonsGithub}: ${(c.sha ?? '').slice(0, 7)} "${firstLine(c.commit?.message ?? '')}"`)
     }
   }
   // Dated by the caller's file stat, $.fs.stat in the hooks (#2016), never a stat process: BSD's
@@ -450,8 +455,8 @@ export const wakeCheck = async (
   } catch (err) {
     unreadMtime = firstLine(errorText(err, 'scope-modes')) || 'the read failed'
   }
-  if (!Number.isFinite(mtime) || mtime <= 0) unmeasured.push(`the installed LESSONS.md was not checked (its last change could not be read: ${unreadMtime})`)
-  else if (mtime >= o.since) lessonHits.push(`${ROW_KINDS.lessonsInstalled}, at ${etWhen(mtime)}`)
+  if (!Number.isFinite(mtime) || mtime <= 0) row(unmeasured, config, `the installed LESSONS.md was not checked (its last change could not be read: ${unreadMtime})`)
+  else if (mtime >= o.since) row(lessonHits, config, `${ROW_KINDS.lessonsInstalled}, at ${etWhen(mtime)}`)
 
   // #2393: updated_at says only that a milestone changed, so the night's own merges and filings
   // were put to Dan every morning. The repository's issue events for the night say what changed;
@@ -607,9 +612,11 @@ export const wakeCheck = async (
       // Every reason something was not read is said, and a named change never hides one: else the
       // report names one change and reads as though the milestone was read whole (lessons review).
       const whyNot = [...new Set(undecided), ...(gap === null ? [] : [gapText])]
-      if (unexplained.length) hits.push(`${ROW_KINDS.milestone}: ${repo} "${title}", by changes nothing the night recorded accounts for: ${unexplained.join('; ')}`)
+      if (unexplained.length) row(hits, repo, `${ROW_KINDS.milestone}: ${repo} "${title}", by changes nothing the night recorded accounts for: ${unexplained.join('; ')}`)
       if (whyNot.length)
-        unmeasured.push(
+        row(
+          unmeasured,
+          repo,
           unexplained.length
             ? `other changes to milestone "${title}" in ${repo} were not checked (${whyNot.join('; ')})`
             : `whether milestone "${title}" in ${repo} was changed only by the night's own work was not checked (${whyNot.join('; ')})`,
@@ -647,15 +654,15 @@ export const wakeCheck = async (
     for (const [i, repo] of repos.entries()) {
       repoDone = i
       type Ms ={ number?: number; title?: string; updated_at?: string; created_at?: string }
-      const ms = await json<Ms[]>(['api', `repos/${repo}/milestones?state=all&per_page=100`], `milestones in ${repo}`)
+      const ms = await json<Ms[]>(['api', `repos/${repo}/milestones?state=all&per_page=100`], `milestones in ${repo}`, repo)
       // One page, sorted by due date: a full one may leave out the milestone touched (L24).
-      if (ms && ms.length >= 100) unmeasured.push(`${repo} holds 100 or more milestones, so only the first 100 were read`)
+      if (ms && ms.length >= 100) row(unmeasured, repo, `${repo} holds 100 or more milestones, so only the first 100 were read`)
       const touched: Ms[] = []
       for (const m of ms ?? []) {
         // GitHub moves updated_at on every change, creation included, so it says that one happened.
         const w = when(m.updated_at)
         if (w === 'overnight') touched.push(m)
-        else if (w === 'unknown') unmeasured.push(`when milestone "${m.title ?? ''}" in ${repo} was last touched ${NO_TIME}`)
+        else if (w === 'unknown') row(unmeasured, repo, `when milestone "${m.title ?? ''}" in ${repo} was last touched ${NO_TIME}`)
       }
       if (touched.length) await milestonesExplained(repo, touched)
     }
@@ -685,7 +692,7 @@ export const wakeCheck = async (
       let total: number | null = null
       const unread = (why: string) => {
         const span = oldest === null ? `since ${etWhen(o.since)}` : `from ${etWhen(o.since)} to ${etWhen(oldest)}`
-        unmeasured.push(`the runs in ${repo} ${span} were not read for deploys (${why})`)
+        row(unmeasured, repo, `the runs in ${repo} ${span} were not read for deploys (${why})`)
       }
       for (let p = 1; ; p++) {
         if (p > RUN_PAGES) {
@@ -711,7 +718,7 @@ export const wakeCheck = async (
         const list = Array.isArray(got?.workflow_runs) ? (got?.workflow_runs as RunRow[]) : null
         if (!why && !list) why = 'the answer held no list of runs'
         if (why || !list) {
-          if (p === 1) unmeasured.push(`deploy runs in ${repo} were not checked (gh api: ${why})`)
+          if (p === 1) row(unmeasured, repo, `deploy runs in ${repo} were not checked (gh api: ${why})`)
           else unread(`page ${p}: ${why}`)
           break
         }
@@ -740,7 +747,7 @@ export const wakeCheck = async (
         if (!deployNamed && !dispatch && !cron) continue
         const w = when(r.created_at)
         if (w === 'unknown') {
-          unmeasured.push(`when the ${name} run in ${repo} ran ${NO_TIME}`)
+          row(unmeasured, repo, `when the ${name} run in ${repo} ran ${NO_TIME}`)
           continue
         }
         if (w !== 'overnight') continue
@@ -797,7 +804,7 @@ export const wakeCheck = async (
           } else if (p.exitCode !== SKIPPED) why = `; which merge started it could not be read (${p.exitCode !== 0 ? firstLine(p.stderr) || `exit ${p.exitCode}` : 'the answer was not JSON'})`
         }
         // Said as what GitHub says it was: a deploy by its name, else by what started it (#3282).
-        deployHits.push(`${ROW_KINDS[cron ? 'scheduled' : deployNamed ? 'deploy' : 'dispatched']}: ${repo} ${name}${outcome} (${r.html_url ?? ''})${unread}${why}`)
+        row(deployHits, repo, `${ROW_KINDS[cron ? 'scheduled' : deployNamed ? 'deploy' : 'dispatched']}: ${repo} ${name}${outcome} (${r.html_url ?? ''})${unread}${why}`)
       }
     }
   }
@@ -852,5 +859,5 @@ export const wakeCheck = async (
   // `run`, as `stop` is.
   const warned = unkept as string | null
   if (warned) unmeasured.push(`the allowance floor kept for merges was not checked on GitHub's reads (${warned})`)
-  return { hits: [...hits, ...lessonHits, ...deployHits], unmeasured, checked, steps, stopped, filed }
+  return { hits: [...hits, ...lessonHits, ...deployHits], unmeasured, about, checked, steps, stopped, filed }
 }
