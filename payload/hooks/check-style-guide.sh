@@ -23,9 +23,6 @@
 # refusal says so first (claude-config#3082). Override, as the last resort for a
 # genuine false positive only: SKIP_STYLE_CHECK=1 git push ... Explain why to the
 # user first, same as the test gate; never skip silently.
-#
-# Fails OPEN on a git error, which allows the push. A hook payload it cannot parse is refused when
-# its raw text names a push (claude-config#1922).
 
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
@@ -90,6 +87,15 @@ ps_is_git_push "$cmd" || exit 0
 if ps_has_override "$cmd" SKIP_STYLE_CHECK; then
   exit 0
 fi
+
+reading_refusal() {
+  echo "PUSH BLOCKED: check-style-guide.sh could not read $1, so the commits this push carries were not judged for an em dash, en dash or emoji, and a push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again, or, for this one command: SKIP_STYLE_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
+# shellcheck source=lib/push-git.sh
+{ . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
+  || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
 
 # The rule is a file now (lib/style-scan.py, claude-config#609), so it can go missing, and a scanner
 # that is absent or crashes finds nothing, which is exactly what a clean push looks like (L490). So
@@ -177,15 +183,8 @@ if [ -n "$mb" ]; then
     "whole "*) merge_unsplit="${apart#whole }" ;;
   esac
 fi
-reading_refusal() {
-  echo "PUSH BLOCKED: check-style-guide.sh could not read $1, so the commits this push carries were not judged for an em dash, en dash or emoji, and a push it cannot judge is not let through as clean." >&2
-  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again, or, for this one command: SKIP_STYLE_CHECK=1 <your original git push command>" >&2
-  exit 2
-}
 committed_diff=""
 if [ -n "$from" ]; then
-  { . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
-    || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
   pg_open "$top" || reading_refusal "the repository at $top"
   reading="$PG_DIR"
   trap 'pg_close "$reading"' EXIT

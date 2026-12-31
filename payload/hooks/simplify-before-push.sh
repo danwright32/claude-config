@@ -86,7 +86,10 @@ allow() {   # $1 = outcome  $2 = detail  $3 = judged
 # the load of that library asks for. Asked with no names, declare -F answers yes, so a copy of this
 # library that holds no such list is said and let through, as with the file missing.
 # shellcheck source=lib/push-changes.sh
-. "$HOOK_DIR/lib/push-changes.sh" 2>/dev/null || fail_open "shared push-changes library missing"
+. "$HOOK_DIR/lib/push-changes.sh" 2>/dev/null || {
+  [ -z "${PC_UNLOADED:-}" ] || fail_open "lib/$PC_UNLOADED, which the shared push-changes library loads, is missing or did not load: restore it with claude-sync pull"
+  fail_open "shared push-changes library missing"
+}
 PC_GATE=simplify
 [ -n "${PC_PS_NEEDS+set}" ] || fail_open "shared push-changes library is older than this gate, or cut short, and holds no list of the push-scope functions to ask for"
 # shellcheck source=lib/push-scope.sh

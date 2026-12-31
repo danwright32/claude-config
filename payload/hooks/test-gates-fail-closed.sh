@@ -51,6 +51,7 @@
 #      pattern it cannot compile, which read as a miss, so an edit leaving one invalid switched the
 #      gate off for every call only that pattern names. The wrapper is run with each pattern broken
 #      and must refuse, naming it, and its text is scanned for a match read any other way.
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -359,6 +360,12 @@ case " $probe_libs" in
   *" push-changes.sh "*) ok ;;
   *) bad "libs_of did not list lib/push-changes.sh for a gate loading it: it listed [$probe_libs]" ;;
 esac
+for reader_gate in require-tests-before-push.sh simplify-before-push.sh scanners-before-push.sh; do
+  case " $(libs_of "$DIR/$reader_gate" gate | tr '\n' ' ')" in
+    *" push-git.sh "*) ok ;;
+    *) bad "#3925 $reader_gate reads a push's commits through lib/push-git.sh, which lib/push-changes.sh loads for it, and is not run with that file taken away: libs_of does not list it, so the library loads it in a shape that carries on without it" ;;
+  esac
+done
 [ "$(standin_libs_of "$WORK/probe-gate2" | tr '\n' ' ')" = "this-mac.sh " ] && ok \
   || bad "#2634 standin_libs_of should list lib/this-mac.sh, which lib/push-changes.sh loads with an examined stand in, for a gate loading lib/push-changes.sh: it listed [$(standin_libs_of "$WORK/probe-gate2" | tr '\n' ' ')]"
 # A gate's stand in is optional only when it is examined (#2634): the two named above are, in the
@@ -500,6 +507,30 @@ for g in $(cat "$WORK/needing"); do
 done
 
 # ---------------------------------------------------------------------------
+echo "a gate that reads a push's commits through lib/push-changes.sh says so when lib/push-git.sh, which that library loads, is missing or holds nothing (claude-config#3925)"
+for g in require-tests-before-push.sh simplify-before-push.sh scanners-before-push.sh; do
+  for state in missing emptied; do
+    n=$((n + 1))
+    T="$WORK/$n"
+    mkdir -p "$T/repo"
+    cp "$DIR/$g" "$T/$g"
+    cp -RL "$DIR/lib" "$T/lib"
+    rm -f "$T/lib/push-git.sh"
+    [ "$state" = missing ] || : > "$T/lib/push-git.sh"
+    run_gate "$T/$g" "git push origin feature" "$T/repo"
+    case "$g>$RC>$OUT" in
+      scanners-before-push.sh'>2>'*"lib/push-changes.sh"*"claude-sync pull"*) ok ;;
+      scanners-before-push.sh*) bad "#3925 $g with lib/push-git.sh $state should refuse the push as it does with lib/push-changes.sh missing, naming that library and claude-sync pull: exited $RC, said: ${OUT:0:300}" ;;
+      *'>0>'*"DID NOT RUN"*"lib/push-git.sh"*"claude-sync pull"*) ok ;;
+      *) bad "#3925 $g with lib/push-git.sh $state should say it did not run, naming lib/push-git.sh and claude-sync pull, as it says so with lib/push-changes.sh missing: exited $RC, said: ${OUT:0:300}" ;;
+    esac
+    case "$OUT" in
+      *"could not read"*|*"git said"*) bad "#3925 $g with lib/push-git.sh $state reads as a failure of git, which it is not: ${OUT:0:300}" ;;
+      *) ok ;;
+    esac
+  done
+done
+
 echo "a push gate refuses when lib/push-scope.sh is missing, or in place and leaves a function it calls undefined (claude-config#4117)"
 
 # The run above takes a library away, which the gates marked allow0 let through saying so, all but

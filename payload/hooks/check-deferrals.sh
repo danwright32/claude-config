@@ -62,18 +62,6 @@
 # Override: SKIP_DEFERRAL_CHECK=1 git push ...   one push only. Explain to Dan first, in plain
 # language, why the line is not a deferral or why it genuinely cannot carry an issue yet; never
 # skip silently.
-#
-# Fails OPEN on anything it cannot read (no repo, no detector file, no phrase list), and SAYS SO in
-# one line, as a systemMessage (lib/hook-notice.sh, #1906), because a silent skip is
-# indistinguishable from a pass (L98).
-#
-# ONE exception, and it is a refusal: python3 not being installed at all (claude-config#486). Every
-# other skip above is a property of THIS push that the next one can differ on, and the line saying
-# so is shown to the person. A missing interpreter is a property of the MACHINE, so it silences this
-# gate on every push until it is installed. When this was decided the line saying so never arrived
-# (it went to stderr, which Claude Code discards on exit 0); it would now, but a notice repeated on
-# every push is one people learn to skip, so that one is still refused by name rather than skipped
-# (L490).
 
 set -uo pipefail
 
@@ -134,6 +122,15 @@ ps_is_git_push "$cmd" || exit 0
 if ps_has_override "$cmd" SKIP_DEFERRAL_CHECK; then
   exit 0
 fi
+
+reading_refusal() {
+  echo "PUSH BLOCKED: check-deferrals.sh could not read $1, so the commits this push carries were not judged for a deferral written down with no issue number, and a push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again, or, for this one push: SKIP_DEFERRAL_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
+# shellcheck source=lib/push-git.sh
+{ . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
+  || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
 
 # shellcheck source=lib/hook-notice.sh
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
@@ -199,15 +196,8 @@ if [ -n "$mb" ]; then
     "whole "*) merge_unsplit="${apart#whole }" ;;
   esac
 fi
-reading_refusal() {
-  echo "PUSH BLOCKED: check-deferrals.sh could not read $1, so the commits this push carries were not judged for a deferral written down with no issue number, and a push it cannot judge is not let through as clean." >&2
-  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again, or, for this one push: SKIP_DEFERRAL_CHECK=1 <your original git push command>" >&2
-  exit 2
-}
 committed_diff=""
 if [ -n "$from" ]; then
-  { . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
-    || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
   pg_open "$top" || reading_refusal "the repository at $top"
   reading="$PG_DIR"
   trap 'pg_close "$reading"' EXIT

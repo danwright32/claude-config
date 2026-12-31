@@ -61,7 +61,10 @@ PC_EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
   ':(exclude)*.[wW][eE][bB][pP]' ':(exclude)*.[iI][cC][oO]' ':(exclude)*.[hH][eE][iI][cC]')
 PC_DIFF_AS_WRITTEN=(--src-prefix=a/ --dst-prefix=b/ --no-color --text --no-ext-diff --no-textconv)
 
-declare -F pg_open >/dev/null || . "$_PC_LIB/push-git.sh" 2>/dev/null || :
+PC_UNLOADED=""
+if ! declare -F pg_open >/dev/null; then
+  { . "$_PC_LIB/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } || { PC_UNLOADED=push-git.sh; return 1; }
+fi
 PC_READING=""
 PC_HEAD=""
 

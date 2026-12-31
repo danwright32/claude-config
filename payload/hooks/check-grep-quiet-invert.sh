@@ -22,8 +22,6 @@
 # and it depends on the input's size. This is grep's own answer and is deterministic.
 #
 # Override: SKIP_GREP_QV_CHECK=1 git push ...
-# Fails OPEN on a git error, which allows the push. A hook payload it cannot parse is refused when
-# its raw text names a push (claude-config#1922).
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
@@ -78,6 +76,15 @@ cwd="${parsed#*$'\x1f'}"
 ps_is_git_push "$cmd" || exit 0
 ps_has_override "$cmd" SKIP_GREP_QV_CHECK && exit 0
 
+reading_refusal() {
+  echo "PUSH BLOCKED: check-grep-quiet-invert.sh could not read $1, so the commits this push carries were not judged for a grep that is both quiet and inverted, and a push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again, or, for this one command: SKIP_GREP_QV_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
+# shellcheck source=lib/push-git.sh
+{ . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
+  || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
+
 repo="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo" ] || exit 0
 cd "$repo" 2>/dev/null || exit 0
@@ -104,15 +111,8 @@ if [ -n "$mb" ]; then
     "whole "*) merge_unsplit="${apart#whole }" ;;
   esac
 fi
-reading_refusal() {
-  echo "PUSH BLOCKED: check-grep-quiet-invert.sh could not read $1, so the commits this push carries were not judged for a grep that is both quiet and inverted, and a push it cannot judge is not let through as clean." >&2
-  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again, or, for this one command: SKIP_GREP_QV_CHECK=1 <your original git push command>" >&2
-  exit 2
-}
 diff=""
 if [ -n "$from" ]; then
-  { . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
-    || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
   pg_open "$PWD" || reading_refusal "the repository at $PWD"
   reading="$PG_DIR"
   trap 'pg_close "$reading"' EXIT

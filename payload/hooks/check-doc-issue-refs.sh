@@ -145,6 +145,16 @@ if ps_has_override "$cmd" SKIP_DOC_REFS_CHECK; then
   hook_allow_notice "note: SKIP_DOC_REFS_CHECK=1 is set, so the issue references in this push's docs were not checked against GitHub."
 fi
 
+reading_refusal() {
+  echo "PUSH BLOCKED: check-doc-issue-refs.sh could not read $1, so the docs the commits of this push carry were not checked for a claim that an issue is still pending, and a push it cannot judge is not let through as clean." >&2
+  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again." >&2
+  echo "OVERRIDE, this one push: SKIP_DOC_REFS_CHECK=1 <your original git push command>" >&2
+  exit 2
+}
+# shellcheck source=lib/push-git.sh
+{ . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
+  || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
+
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
@@ -190,14 +200,6 @@ fi
 mb_is_commit=1
 [ -n "$mb" ] || { mb_is_commit=0; mb="$(git hash-object -t tree /dev/null 2>/dev/null)"; }
 
-reading_refusal() {
-  echo "PUSH BLOCKED: check-doc-issue-refs.sh could not read $1, so the docs the commits of this push carry were not checked for a claim that an issue is still pending, and a push it cannot judge is not let through as clean." >&2
-  echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again." >&2
-  echo "OVERRIDE, this one push: SKIP_DOC_REFS_CHECK=1 <your original git push command>" >&2
-  exit 2
-}
-{ . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
-  || reading_refusal "$HOOK_DIR/lib/push-git.sh, the one reader of commits the push gates share (restore it with claude-sync pull)"
 pg_open "$top" || reading_refusal "the repository at $top"
 reading="$PG_DIR"
 WORK=""
@@ -251,7 +253,7 @@ fi
 pending_paths=""
 pending_widened=0
 if [ "$commit_in_chain" -eq 1 ]; then
-  pending_paths="$(git diff --cached --name-only --diff-filter=AMR 2>/dev/null)"
+  pending_paths="$(ps_git_read diff --cached --name-only --diff-filter=AMR 2>/dev/null)"
   pending_list="$(ps_pending_files_in "$run_dir" "$cmd")"
   # Its first line is always a verdict, so an empty answer is a reading that did not happen: the
   # folder could not be entered. Taken for a commit that carries nothing beyond the index, it left

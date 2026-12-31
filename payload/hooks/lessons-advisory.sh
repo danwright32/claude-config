@@ -113,6 +113,10 @@ cwd="${parsed#*$'\x1f'}"
 
 ps_is_git_push "$cmd" || exit 0
 
+# shellcheck source=lib/push-git.sh
+{ . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
+  || did_not_run "could not load lib/push-git.sh, the one reader of commits the push hooks share (reinstall the hooks with claude-sync pull)"
+
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
@@ -175,8 +179,6 @@ leave() {
 }
 trap leave EXIT
 if [ -n "$from" ]; then
-  { . "$HOOK_DIR/lib/push-git.sh" 2>/dev/null && declare -F pg_open >/dev/null; } \
-    || did_not_run "could not load lib/push-git.sh, the one reader of commits the push hooks share (reinstall the hooks with claude-sync pull)"
   pg_open "$repo_root" 2>/dev/null || did_not_run "could not read the repository at $repo_root"
   reading="$PG_DIR"
   head_id="$(pg_commit "$reading" HEAD 2>/dev/null)" || did_not_run "could not read which commit HEAD names in $repo_root"

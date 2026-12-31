@@ -811,6 +811,22 @@ bgf_reading_rows "$WORKDIR/bent-contents" docs/pii.md "$BENT_PUSHED" "$PAST_DOC
 " "$PENDING_DOC
 " bent_run bent_tally 2 cat-file "PUSH BLOCKED" "could not read" "SKIP_DOC_REFS_CHECK=1"
 
+ACCENTED="$(printf 'docs/caf\303\251.md')"
+BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"
+R="$(mk_repo "$GH_URL")"
+( cd "$R" && printf '%s\n' "$PENDING_DOC" > "$ACCENTED" && git add "$ACCENTED" ) >/dev/null 2>&1
+run_hook "$BIN" "$R" "git commit -qm staged && git push"
+want_code 2 "a staged doc whose name holds a letter outside ASCII is judged when the command commits it"
+want_says "#1041" "and its claim about the closed issue is the finding"
+R="$(mk_repo "$GH_URL")"
+( cd "$R" && printf '%s\n' "$PENDING_DOC" > "$ACCENTED" ) >/dev/null 2>&1
+run_hook "$BIN" "$R" "git add docs && git commit -qm added && git push"
+want_code 2 "an untracked doc whose name holds a letter outside ASCII is judged when the command's git add takes its folder"
+R="$(mk_repo "$GH_URL")"
+commit_file "$R" "$ACCENTED" "$PENDING_DOC"
+run_hook "$BIN" "$R" "git push"
+want_code 2 "a committed doc whose name holds a letter outside ASCII is judged"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
