@@ -1020,7 +1020,8 @@ about 280 MB a day, so a count of agent activity can reach back two weeks. The r
   when its registry record says it closed, or when that record has been silent for five minutes or
   is not there and no process of its own is running, AND in either case no file in its notes folder
   was written for 3 days. A process record that cannot be read keeps every session whose registry
-  record does not say it closed. Then each folder inside a task folder taking 1 MB or more goes,
+  record does not say it closed, and so do records that name no running process for a session stamped
+  within five minutes (#6115). Then each folder inside a task folder taking 1 MB or more goes,
   unless it is a git checkout or mostly images or documents, and so do tar files. Every other file
   (handoff.md, evidence.md, tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and
   a link is never followed or removed. A folder not named like a session id is never touched.
@@ -11620,8 +11621,9 @@ the same reading the sleep queue uses: closed, or silent for over five minutes o
 registry with no process of its own running (#1787, #4564). A session left open and idle for days
 has no turn end to rewrite its file, so the
 file's age alone proves nothing, and its hold stays. Any doubt keeps the file too: no `python3`, a
-registry or a record that cannot be read, or a registry that does not show the session doing the
-cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
+registry or a record that cannot be read, process records that name no running process for that
+session or for one stamped within five minutes (#6115), or a registry that does not show the session
+doing the cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
 when the command runs several merges nothing can name, a hold could never be released, so the quiz
 fires at once and says the merge may still be running.
 

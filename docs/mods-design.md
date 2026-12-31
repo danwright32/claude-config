@@ -468,8 +468,9 @@ saying an earlier read had already been asked twice, so a call's reads cannot ea
 (the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
 why). Every case this guard's tests held before that day gives the same answer after it.
 
-A session silent for five minutes with no process still running counts as closed ("A session still
-running is open", below, #5990); its latest request is read from its transcript,
+A session silent for five minutes with no process still running counts as closed, where the process
+records can be read and name each session known to run ("A session still running is open", below,
+#5990, #6115); its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
 Claude Code's folder for the session's starting directory, else by its session id, and only if that
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
@@ -2184,7 +2185,7 @@ changing it:
   recorded and no process of its own is running (`hooks/lib/session_registry.py`, #4564), and
   taking it over is a new attempt. A
   record that cannot be read, the session's or that of a running process that may be its own, keeps
-  the claim held (L215), and a missing registry refuses the queue. So does a damaged registry record
+  the claim held (L215), as do process records that lack a session known to run (#6115), and a missing registry refuses the queue. So does a damaged registry record
   changed in the last five minutes, or whose session may still be running, since it may be a live
   session's; any other is ignored, as the registry's own prune treats it. So does a running process
   whose record cannot be read, since its session may be on one of the issues.
