@@ -67,11 +67,7 @@ case "$behavior" in
   words)
     if [ "$gate" = lessons-advisory.sh ]; then cat "$dir/words.$gate.$subject"; exit 0; fi
     cat "$dir/words.$gate.$subject" >&2; exit 2 ;;
-  skipped)
-    case "$gate" in
-      check-deferrals.sh) echo "check-deferrals: skipped, the detector could not run (exit 1), so nothing was judged." >&2 ;;
-      check-doc-issue-refs.sh) echo "note: skipping the doc issue reference check (gh not found), so nothing was verified." >&2 ;;
-    esac ;;
+  skipped) cat "$dir/skipped.$gate" >&2 ;;
   crash) exit 1 ;;
   hang) sleep 60 ;;
 esac
@@ -379,8 +375,19 @@ printf '%s four crash\n' "${GATES[@]:0:4}" > "$M/rules"
 run_count "$WORK/results-allowed-not-run" --ranges 1 "$REPO"
 check_eq "#3925 a push main's copy allows that the other copy did not run for is not judged by both, so with no other push judged it is no count" "2" "$rc"
 check "and says that no push was judged by both" "no push was judged by both copies, so this is not a count" "$out"
+deferrals_skipped="$(sed -n 's/^  hook_allow_notice "\(.*skip.*\)\$1"$/\1/p' "$HOOKS/check-deferrals.sh")"
+doc_skipped="$(sed -n 's/.*hook_allow_notice "\([^"]*skip[^"]*\)".*/\1/p' "$HOOKS/check-doc-issue-refs.sh")"
+check_eq "(control) the words each hook skips a push with are read from its own text" "1 yes" \
+  "$(grep -c . <<< "$deferrals_skipped") $([ "$(grep -c . <<< "$doc_skipped")" -ge 5 ] && echo yes || echo no)"
 printf '%s\n' "check-deferrals.sh four skipped" "check-doc-issue-refs.sh four skipped" > "$M/rules"
-printf '%s\n' "check-deferrals.sh four skipped" "check-doc-issue-refs.sh four skipped" > "$B/rules"
+cp "$M/rules" "$B/rules"
+doc_not_run=0
+while IFS= read -r doc_words; do
+  for copy in "$M" "$B"; do printf '%s\n' "$doc_words" > "$copy/skipped.check-doc-issue-refs.sh"; printf '%s\n' "$deferrals_skipped" > "$copy/skipped.check-deferrals.sh"; done
+  run_count "$WORK/results-doc-skipped-$doc_not_run" --ranges 1 "$REPO"
+  case "$out" in *"judged by neither copy: 2"*) doc_not_run=$((doc_not_run+1)) ;; esac
+done <<< "$doc_skipped"
+check_eq "#3925 each way the doc hook says it skipped a push is counted as not judged" "$(grep -c . <<< "$doc_skipped")" "$doc_not_run"
 run_count "$WORK/results-both-skipped" --ranges 1 "$REPO"
 check "#3925 a push the deferral hook says it skipped in both copies is never the same verdict" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 0, other 0" "$out"
 check "and neither is one the doc hook says it skipped" "  doc issue references: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 0, other 0" "$out"
@@ -389,6 +396,7 @@ printf '%s\n' "check-deferrals.sh four refuse" > "$M/rules"
 printf '%s\n' "check-deferrals.sh four skipped" > "$B/rules"
 run_count "$WORK/results-refused-skipped" --ranges 1 "$REPO"
 check_eq "(control) a push main's copy refuses that the other copy skipped got through, so the count ends with exit 1" "1" "$rc"
+rm -f "$M"/skipped.* "$B"/skipped.*
 printf '%s four crash\n' "${GATES[@]:0:4}" > "$M/rules"
 { printf '%s four crash\n' "${GATES[@]:0:4}"; printf '%s four hang\n' "${GATES[4]}"; } > "$B/rules"
 run_count "$WORK/results-allowed-timeout" --ranges 1 --hook-seconds 5 "$REPO"

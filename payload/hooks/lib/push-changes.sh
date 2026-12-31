@@ -17,7 +17,7 @@
 # One copy now, which every gate calls:
 #
 #   pc_resolve <cmd> [stacked] [passed]
-#                         which files the push carries, and from where (sets PC_* below); with
+#                         which files the push carries, and from where; with
 #                         "stacked", a branch cut from another open branch starts at that branch's
 #                         head when that is established (pc__stacked_start, claude-config#3444);
 #                         with "passed", the range starts after the last commit of it the gate
