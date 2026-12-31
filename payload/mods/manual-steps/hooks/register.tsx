@@ -3,16 +3,18 @@ import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
 import type { ManualSteps, StepsCard, StepsHeldRecord, StepsPaneId, StepsStep } from '../types/index.d.ts'
 import { holderOf, standsDown, type Holder, type OwnedStep } from './mod-kit/stepowner.ts'
-import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, paneColumns, pinnedBy, pressed, sent, unheld, untoldSteps, VERDICTS } from './card.ts'
+import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, openStep, isQuestionRow, QUESTION_HEADING, settled, stepsOnly, withStep, paneColumns, pinnedBy, pressed, putBack, sent, stepsReported, unheld, untoldSteps, VERDICTS } from './card.ts'
 import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
-import { PROSE_MARK, REFUSED_MARK, TURN_TIMEOUT_MS, refusalAsk, turnAt, unreadStep } from './turn.ts'
+import { ASK_TOOL, PROSE_MARK, REFUSED_MARK, TURN_TIMEOUT_MS, refusalAsk, turnOf, turnRead, unreadStep, type TurnAt, type TurnPrinted } from './turn.ts'
+import { answeredIn, clipped, isAbout, isSameQuestion, questionAtStop, questionHold } from './question.ts'
 import { saysNoneNow, saysNothingFromRefusal, waitingPhrase } from './waiting.ts'
 import { apartFromTyped, onCard, typedCommands } from './typed.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
+import { askFault } from './mod-kit/shown.ts'
 
 // The manual steps card (#614), settled with Dan on 2026-10-03 (spec) and 2026-10-04 (design
 // rounds, docs/mods-design.md "Manual steps"). Claude hands steps over through the `steps` tool,
@@ -249,13 +251,6 @@ const handOver = async ($: EngineInterface, carry: Carry): Promise<void> => {
   }
 }
 
-/**
- * The card as this session should be asked about it: a carried card, not yet checked here, loses
- * each step another open session's card has come to hold since (two sessions started at once both
- * carry a closed session's steps, and the first to pin them keeps them), and goes once none is left,
- * so this session is never asked to pin a step it cannot keep. A card this session pinned while Dan
- * was away is its own, and is left as it is. Unread, the record changes nothing.
- */
 const carriedHere = async ($: EngineInterface): Promise<StepsCard | null> => {
   const card = (await $.state.get(cardRef)).value ?? null
   if (!card?.isCarried || card.isPinnedAway) return card
@@ -263,12 +258,13 @@ const carriedHere = async ($: EngineInterface): Promise<StepsCard | null> => {
   if ('unread' in owners) return card
   const isTheirs = (s: StepsStep) => holdsOpen(s) && holderOf(owners.holders, ownedOf(s)) !== undefined
   if (!card.steps.some(isTheirs)) return card
-  return change($, now => {
+  const kept = await change($, now => {
     if (!now?.isCarried || now.isPinnedAway) return { card: now, out: now }
-    const steps = now.steps.filter(s => !isTheirs(s))
-    const next = steps.some(s => !s.finished) ? { ...now, steps } : null
+    const next = settled({ ...now, steps: now.steps.filter(s => !isTheirs(s)) })
     return { card: next, out: next }
   })
+  if (kept && !kept.isCarried) await refresh($)
+  return kept
 }
 
 // This session's id, which a step records as the session that pinned it (#3770: the close this
@@ -323,10 +319,20 @@ const drawnAt = async ($: EngineInterface): Promise<DrawnAt> => {
   return { now: await now($), ...(typeof zone === 'string' && zone ? { timeZone: zone } : {}) }
 }
 
-/** Shows the card in the band; the reason when mod-kit refused it. */
+const noteDrawn = async ($: EngineInterface, card: StepsCard): Promise<void> => {
+  const titles = new Set(card.steps.filter(s => isQuestionRow(s) && !s.finished && s.isDrawn !== true).map(s => s.title))
+  if (!titles.size) return
+  try {
+    await change($, held => ({ card: held === null ? held : { ...held, steps: held.steps.map(s => (isQuestionRow(s) && titles.has(s.title) ? { ...s, isDrawn: true } : s)) }, out: undefined }))
+  } catch (err) {
+    $.ui.log(`Manual steps could not record that the steps card was drawn with a question to Dan on it, so a message from him does not take the question off: ${message(err)}`)
+  }
+}
+
 const publishBand = async ($: EngineInterface, card: StepsCard): Promise<string | undefined> => {
   try {
     await $.modkit.bandRow({ mod: MOD, id: 'steps', slot: 'steps', frame: { kind: 'left-rule', color: AMBER }, lines: cardLines(card, await drawnAt($)) as never })
+    await noteDrawn($, card)
     return undefined
   } catch (err) {
     $.ui.log(`manual-steps: the steps card could not be shown in the band: ${message(err)}`, { to: 'debug' })
@@ -335,9 +341,10 @@ const publishBand = async ($: EngineInterface, card: StepsCard): Promise<string 
 }
 
 /** Shows the card in the side pane `id`, drawn by mod-kit as the band draws it (#690); the reason when mod-kit refused it. */
-const publishPane = async ($: EngineInterface, id: StepsPaneId, card: StepsCard): Promise<string | undefined> => {
+const publishPane = async ($: EngineInterface, id: StepsPaneId, card: StepsCard, isPlaced = true): Promise<string | undefined> => {
   try {
     await $.modkit.pane({ mod: MOD, id, frame: { kind: 'left-rule', color: AMBER }, lines: cardLines(card, await drawnAt($)) as never })
+    if (isPlaced) await noteDrawn($, card)
     return undefined
   } catch (err) {
     $.ui.log(`manual-steps: the steps card could not be shown in the pane: ${message(err)}`, { to: 'debug' })
@@ -361,11 +368,12 @@ const clearPane = async ($: EngineInterface, id: StepsPaneId) => {
 // is wide enough, and the follower below then moves the card out of the band (#1752). Docked, it
 // asks to be as wide as the card's lines (#708).
 const openPane = async ($: EngineInterface, id: StepsPaneId, card: StepsCard, keepWaiting = false): Promise<boolean> => {
-  if (await publishPane($, id, card)) return false
+  if (await publishPane($, id, card, false)) return false
   const opened = await $.ui
     .open({ id, title: PANE_TITLE, columns: paneColumns(card, await drawnAt($)) })
     .catch(() => ({ isPlaced: false as const, reason: 'no pane' }))
   if (opened.isPlaced) {
+    await noteDrawn($, card)
     const was = (await $.state.get(placeRef)).value ?? null
     await $.state.set(placeRef, id)
     for (const other of PANES) {
@@ -497,7 +505,7 @@ const isWaiting = async ($: EngineInterface) => {
 const publishWhere = async ($: EngineInterface, place: 'band' | StepsPaneId, card: StepsCard): Promise<string | undefined> => {
   if (isPane(place)) return publishPane($, place, card)
   const failed = await publishBand($, card)
-  if (await isWaiting($)) await publishPane($, UNASKED_PANE, card)
+  if (await isWaiting($)) await publishPane($, UNASKED_PANE, card, false)
   return failed
 }
 
@@ -506,8 +514,9 @@ const refresh = async ($: EngineInterface) => {
   const card = (await $.state.get(cardRef)).value ?? null
   if (!card || nextStep(card) === undefined) return hide($)
   const place = (await $.state.get(placeRef)).value ?? null
-  if (place === null) return
-  const failed = await publishWhere($, place, card)
+  const isUnplacedQuestion = place === null && !card.isCarried && openStep(card) === undefined
+  if (place === null && !isUnplacedQuestion) return
+  const failed = place === null ? await placeNew($, card) : await publishWhere($, place, card)
   if (failed) $.ui.toast(`The steps card could not be updated: ${failed}.`)
 }
 
@@ -524,7 +533,7 @@ const giveDoneBack = async ($: EngineInterface, n: number) => {
   // #1239: a later step pressed while an earlier one is unfinished is recorded only once the steps
   // before it are, so its Done comes back saying that rather than that Claude went quiet.
   const card = (await $.state.get(cardRef)).value ?? null
-  const open = card ? nextStep(card) : undefined
+  const open = card ? openStep(card) : undefined
   $.ui.toast(
     open !== undefined && open < n
       ? `Step ${n + 1} is not recorded until every step before it is done. Press its Done again once they are.`
@@ -598,7 +607,7 @@ const pressDone = async ($: EngineInterface, i: number) => {
   const at = running === null ? 0 : await now($)
   const n = await change($, card => {
     const s = card?.steps[i]
-    if (!card || !s || s.finished || s.isSent) return { card, out: undefined }
+    if (!card || !s || s.finished || s.isSent || isQuestionRow(s)) return { card, out: undefined }
     const marked = sent(card, i, true)
     return { card: running === null ? marked : heldFor(marked, [i], 'heldAt', at), out: i }
   })
@@ -720,10 +729,10 @@ type GoalTracker = { waitingOnYou: (input: { message: string }) => Promise<{ isS
 // one already done, neither of which reaches here. Why it was not sent, said to Claude, who can then
 // tell Dan in the reply; undefined once it was.
 const tellDan = async ($: EngineInterface, card: StepsCard): Promise<string | undefined> => {
-  const n = nextStep(card)
+  const n = openStep(card)
   const s = n === undefined ? undefined : card.steps[n]
   if (n === undefined || !s) return undefined
-  const text = `"${card.heading}" is pinned. Next, step ${n + 1} of ${card.steps.length}: ${s.title}`
+  const text = `"${card.heading}" is pinned. Next, step ${n + 1} of ${stepsOnly(card).steps.length}: ${s.title}`
   try {
     const r = await ($ as unknown as { goalTracker: GoalTracker }).goalTracker.waitingOnYou({ message: text })
     return r?.isSent === true ? undefined : r?.reason || 'the goal tracker did not say why'
@@ -737,8 +746,8 @@ const tellDan = async ($: EngineInterface, card: StepsCard): Promise<string | un
 }
 
 const left = (card: StepsCard) => {
-  const n = nextStep(card)
-  return n === undefined ? 'every step is finished' : `step ${n + 1} of ${card.steps.length} is next`
+  const n = openStep(card)
+  return n === undefined ? 'every step is finished' : `step ${n + 1} of ${stepsOnly(card).steps.length} is next`
 }
 
 const STEP_SCHEMA = {
@@ -826,15 +835,12 @@ const heldElsewhere = async ($: EngineInterface, card: StepsCard, pinnedAt?: num
   return `${one ? 'This step is' : 'These steps are'} already on the steps card of another session open on this Mac, which shows ${one ? 'it' : 'them'} to Dan and checks ${one ? 'it' : 'them'}: ${taken.join(', ')}. A step belongs to the one session whose card holds it, so nothing was pinned. Pin any other steps without ${one ? 'it' : 'them'}, and say in one line which session's card holds ${one ? 'it' : 'them'}.`
 }
 
-// #4593: two sessions pinning one step in the same moment both pass heldElsewhere, which reads
-// before either has written. So once its own record is written each reads again, and the later of
-// the two pins puts this session's card back as it was and is refused, naming the session that
-// keeps the step. Undefined when this pin keeps every step.
 const lostRace = async ($: EngineInterface, card: StepsCard, prior: StepsCard | null, pinnedAt: number, before: number | null): Promise<string | undefined> => {
   const lost = await heldElsewhere($, card, pinnedAt)
   if (!lost) return undefined
   await $.state.set(pinnedAtRef, before)
-  await change($, () => ({ card: prior, out: undefined }), true)
+  await change($, held => ({ card: putBack(prior, held), out: undefined }), true)
+  await refresh($)
   return lost
 }
 
@@ -901,16 +907,12 @@ const AWAY_HELD = 'the steps this session pinned while Dan was away or asleep ar
 // card holds.
 const holdOf = (card: StepsCard) => (!card.isCarried ? ('shown' as const) : card.isPinnedAway === true ? HELD_AWAY : HELD_UNCHECKED)
 
-const addStep: Hook<'manualSteps.add'> = async ($, e) => {
-  // Steps are for a person at the prompt; a -p run or the SDK has nobody to do them.
+type Pinned = { value: Awaited<ReturnType<ManualSteps['add']>>; deny?: undefined } | { deny: string; value?: undefined }
+
+const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0], mark: Pick<StepsStep, 'isQuestion'> = {}): Promise<Pinned> => {
   if (!interactive) return { value: { isShown: false, reason: 'this session has nobody at its prompt' } }
-  // Read as the steps tool reads a step, so a step with no place is refused by the same words.
   const made = cardFrom({ heading: e.heading, steps: [{ ...e.step, checked: 'not-done' }] })
-  // Refused to the caller: a hook that throws is skipped, and the caller would hear only that it did not answer.
   if ('refusal' in made) return { deny: made.refusal }
-  // Marked as another mod's, so a later pin through the steps tool keeps it. #3770: one for this
-  // session alone is never kept for the next, and one with no Done is done by the act itself; and
-  // it records this session as the one that pinned it.
   const by = await sessionId($)
   const added = {
     ...(made.card.steps[0] as StepsCard['steps'][number]),
@@ -918,29 +920,119 @@ const addStep: Hook<'manualSteps.add'> = async ($, e) => {
     ...(by ? { pinnedBy: by } : {}),
     ...(e.step.sessionOnly === true ? { isSessionOnly: true } : {}),
     ...(e.step.noDone === true ? { isNoDone: true } : {}),
+    ...mark,
   }
   const how = await change($, card => {
     if (!card || nextStep(card) === undefined) return { card: { ...made.card, steps: [added] }, out: 'shown' as const }
     if (card.steps.some(s => !s.finished && s.title === added.title)) return { card, out: holdOf(card) }
-    return { card: { ...card, steps: [...card.steps, added] }, out: holdOf(card) }
+    return { card: withStep(card, added, made.card.heading), out: holdOf(card) }
   })
   if (how === HELD_UNCHECKED) return { value: { isShown: false, held: HELD_UNCHECKED, reason: CARRIED_HELD } }
   if (how === HELD_AWAY) return { value: { isShown: false, held: HELD_AWAY, reason: AWAY_HELD } }
   const card = (await $.state.get(cardRef)).value ?? null
   if (!card) return { value: { isShown: false, reason: 'the card was taken away as it was added' } }
-  // Where a card already shows it is drawn again; else it is placed as a new card is.
   const place = (await $.state.get(placeRef)).value ?? null
   const failed = place === null ? await placeNew($, card) : await publishWhere($, place, card)
   return { value: failed ? { isShown: false, reason: `the card could not be shown (${failed})` } : { isShown: true } }
 }
 
+const addStep: Hook<'manualSteps.add'> = ($, e) => pinStep($, e)
+
+const askedRef = { plugin: 'manual-steps', key: 'asked' } as const
+const QUESTION_PLACE = 'This session, at the prompt: type your answer'
+const QUESTION_TITLE_MAX = 300
+
+const pinQuestion = async ($: EngineInterface, question: string): Promise<void> => {
+  const step = { title: clipped(question, QUESTION_TITLE_MAX), location: QUESTION_PLACE, sessionOnly: true, noDone: true }
+  const pinned = await pinStep($, { heading: QUESTION_HEADING, step }, { isQuestion: true })
+  if (pinned.deny === undefined && pinned.value.isShown) return
+  const why = pinned.deny ?? pinned.value.reason ?? 'the card gave no reason'
+  const isKeptUnseen = pinned.deny === undefined && pinned.value.held !== undefined
+  $.ui.log(
+    isKeptUnseen
+      ? `Manual steps keeps the question this turn was held for, or ended on, on a steps card that is not shown yet, so Dan has not seen it there: ${why}`
+      : `Manual steps could not show Dan the question this turn was held for, or ended on: ${why}`,
+  )
+}
+
+type Asks = (row: StepsStep) => boolean
+
+const anyQuestion: Asks = () => true
+
+const isDrawnRow: Asks = row => row.isDrawn === true
+
+const isAskedBy = (step: StepsStep, asks: Asks): boolean => isQuestionRow(step) && !step.finished && asks(step)
+
+const holdsQuestion = (card: StepsCard | null, asks: Asks = anyQuestion): boolean => card !== null && card.steps.some(s => isAskedBy(s, asks))
+
+const dropQuestions = async ($: EngineInterface, asks: Asks = anyQuestion): Promise<void> => {
+  if (!holdsQuestion((await $.state.get(cardRef)).value ?? null, asks)) return
+  const isDropped = await change($, card => {
+    if (!card || !holdsQuestion(card, asks)) return { card, out: false }
+    const next = { ...card, steps: card.steps.filter(s => !isAskedBy(s, asks)) }
+    return { card: nextStep(next) === undefined ? null : next, out: true }
+  })
+  if (isDropped) await refresh($)
+}
+
+const isAsleep = async ($: EngineInterface): Promise<boolean> => {
+  try {
+    return (await ($ as unknown as { scopeModes: { isAsleep: () => Promise<boolean> } }).scopeModes.isAsleep()) === true
+  } catch (err) {
+    if (missingOf(err)) return false
+    throw err
+  }
+}
+
+const LET_GO_BY = {
+  line: 'let a question go as not one for Dan',
+  picker: 'took a question to Dan as asked in a picker he answered or closed',
+  list: 'took a question to Dan as decided under "Decided for you"',
+} as const
+
+const questionAsk = async ($: EngineInterface, printed: TurnPrinted, last: string | null, isChained: boolean): Promise<string | null> => {
+  let found: string | null = null
+  try {
+    if (printed.state !== 'printed') return null
+    const asked = (await $.state.get(askedRef)).value ?? null
+    const end = questionAtStop(printed.out, last, promptId => {
+      if (promptId === null) return isChained ? { question: null } : null
+      return asked !== null && promptId === asked.promptId ? { question: asked.question } : null
+    })
+    if (end.does !== 'hold' && end.letGo !== undefined) $.ui.log(`Manual steps ${LET_GO_BY[end.letGo.by]}: "${clipped(end.letGo.question, QUESTION_TITLE_MAX)}"`)
+    if (end.does === 'nothing') return null
+    const questions = end.does === 'pin' && end.held !== undefined ? [end.held, end.question] : [end.question]
+    found = questions.map(question => clipped(question, QUESTION_TITLE_MAX)).join('" and "')
+    if (await isAsleep($)) {
+      $.ui.log(`Manual steps left a question to Dan ${end.does === 'pin' ? 'unpinned' : 'unheld'} because this session is in sleep mode: "${found}"`)
+      return null
+    }
+    if (end.does === 'pin') {
+      const answered = asked !== null && asked.isAnswered === true && asked.promptId === end.promptId ? asked.question : null
+      const leftOut = questions.filter(question => answered !== null && isSameQuestion(answered, question))
+      const unanswered = questions.filter(question => !leftOut.includes(question))
+      for (const question of leftOut)
+        $.ui.log(
+          `Manual steps ${unanswered.length ? 'left a question to Dan unpinned' : 'pinned no question to Dan'} because he sent a message after the turn was held for it: "${clipped(question, QUESTION_TITLE_MAX)}"`,
+        )
+      for (const question of unanswered) await pinQuestion($, question)
+      return null
+    }
+    await $.state.set(askedRef, { promptId: end.promptId, question: end.question })
+    return questionHold(end.question)
+  } catch (err) {
+    $.ui.log(`Manual steps could not check this turn's end for a question to Dan, so the turn ends unchecked${found === null ? '' : `, on "${found}"`}: ${message(err)}`)
+    return null
+  }
+}
+
 const finishStep: Hook<'manualSteps.finish'> = async ($, e) => {
   const at = await now($)
   const isFinished = await change($, card => {
-    const i = card ? card.steps.findIndex(s => !s.finished && s.title === e.title) : -1
+    const i = card ? card.steps.findIndex(s => !s.finished && !isQuestionRow(s) && s.title === e.title) : -1
     if (!card || i < 0) return { card, out: false }
     const next = { ...card, steps: card.steps.map((s, k) => (k === i ? { ...s, isSent: false, finished: 'checked' as const, finishedAt: at } : s)) }
-    return { card: nextStep(next) === undefined ? null : next, out: true }
+    return { card: settled(next), out: true }
   })
   if (isFinished) await refresh($)
   return { value: { isFinished } }
@@ -954,11 +1046,11 @@ const finishStep: Hook<'manualSteps.finish'> = async ($, e) => {
 const withdrawStep: Hook<'manualSteps.withdraw'> = async ($, e) => {
   const at = await now($)
   const isWithdrawn = await change($, card => {
-    const i = card ? card.steps.findIndex(s => !s.finished && s.title === e.title) : -1
+    const i = card ? card.steps.findIndex(s => !s.finished && !isQuestionRow(s) && s.title === e.title) : -1
     if (!card || i < 0) return { card, out: false }
     const isDropped = card.isCarried === true && card.steps[i]?.isSessionOnly === true
     const next = { ...card, steps: isDropped ? card.steps.filter((_, k) => k !== i) : card.steps.map((s, k) => (k === i ? { ...s, isSent: false, finished: 'withdrawn' as const, finishedAt: at } : s)) }
-    return { card: nextStep(next) === undefined ? null : next, out: true }
+    return { card: settled(next), out: true }
   })
   if (isWithdrawn) await refresh($)
   return { value: { isWithdrawn } }
@@ -984,6 +1076,65 @@ const noteEmptied = async ($: EngineInterface, card: StepsCard, at: number): Pro
   } catch (err) {
     $.ui.log(`manual-steps: could not record that the last step on the card was recorded, so the goal box is not told: ${message(err)}`, { to: 'debug' })
   }
+}
+
+const stepsAsk = async ($: EngineInterface, e: Parameters<Hook<'classic.Stop'>>[1], r: Awaited<ReturnType<typeof pagesAtStop>>, turn: TurnAt, last: string | null): Promise<Awaited<ReturnType<typeof pagesAtStop>>> => {
+  if (turn.state === 'unreadable')
+    $.ui.log(`Manual steps could not read this turn from its transcript, so only its last message was checked for a step left in prose, and it was not checked for a question to Dan: ${turn.why}`)
+  // Said at every turn end it happens at, held or not, so how often the reader falls short can be counted.
+  else if (turn.isCutShort) $.ui.log(`Manual steps read this turn only part of the way back to its first record: the transcript reader stopped at its limit on ${turn.stoppedAt ?? 'something it did not name'}`)
+  const isTurnRead = turn.state === 'read' && turn.promptId !== null
+  const isHeld = isTurnRead ? turn.isOurs : e.stop_hook_active
+  const texts = turn.state === 'read' ? turn.texts : []
+  // The transcript may not yet hold the last message when the turn ends, so it is added unless it is there.
+  const said = last !== null && texts.at(-1) !== last ? [...texts, last] : texts
+  // #3842: the calls of this turn the permission check refused with no step pinned after them, read
+  // from the turn itself, unless Claude said in one line that nothing from them is Dan's to do.
+  // #3860: asked about even in a turn this mod already held, when the call was refused after that
+  // hold; and a turn that could not be read to its start is said to be unread (hooks/turn.ts).
+  const about = refusalAsk(turn, said, isHeld, t => saysNothingFromRefusal(t) || saysNoneNow(t))
+  const refused = about.ask === 'refused' ? refusedStep(about.calls) : about.ask === 'unread' ? unreadStep() : null
+  // #1811: Claude saying plainly that none of the steps are Dan's to do now answers this check as it
+  // answers the page check, one acknowledgement read by both rules that ask for it (L330). Said
+  // before a call was refused, it does not answer for that call.
+  if (isHeld || saysNoneNow(said)) return refused ? { ...r, block: r.block ? `${r.block}\n\n${refused}` : refused } : r
+  const phrase = said.map(waitingPhrase).find(p => p !== null) ?? null
+  // #3652: a slash command handed to Dan to type, judged against the card's steps, not its presence.
+  const commands = [...new Set(said.flatMap(typedCommands))]
+  if (!phrase && commands.length === 0 && !refused) return r
+  let card: StepsCard | null
+  try {
+    card = (await $.state.get(cardRef)).value ?? null
+  } catch (err) {
+    // Unread, it is not taken as no card: blocking on a guess would send Claude to pin a card
+    // that may already be there. Said, so a check that stops working is seen (fail loud).
+    $.ui.log(`Manual steps could not read the steps card, so a step left in prose was not checked: ${message(err)}`)
+    // #3842: a refused call is judged without the card, so it is still asked about.
+    return refused ? { ...r, block: r.block ? `${r.block}\n\n${refused}` : refused } : r
+  }
+  const shown = card && !card.isCarried ? stepsOnly(card) : null
+  // #4593: a step or a command the reply hands to another session, or one another open session's
+  // card holds, is that session's: no ask here.
+  const missing: string[] = []
+  for (const c of commands.filter(c => !onCard(shown, c))) {
+    const why = await notOurs($, said, c, true)
+    if (why) $.ui.log(`Manual steps did not ask for ${c} to be pinned: ${why}`, { to: 'debug' })
+    else missing.push(c)
+  }
+  // One step gets one ask (review of pull request 3677): a phrase found only in the words that hand
+  // a held command over is that command's step, which the command's ask already covers. A phrase
+  // anywhere else in the turn is another step, and keeps its own ask.
+  const found = missing.length ? (said.map(t => waitingPhrase(apartFromTyped(t, missing))).find(p => p !== null) ?? null) : phrase
+  const asked = found && !(shown && nextStep(shown) !== undefined) ? found : null
+  const why = asked ? await notOurs($, said, asked) : null
+  if (why) $.ui.log(`Manual steps did not ask for the step left in prose ("${asked}") to be pinned: ${why}`, { to: 'debug' })
+  const other = why ? null : asked
+  // #3842: a refused call keeps its own ask too: a card pinned before a call was refused holds some
+  // other step than the one the refusal left.
+  const asks = [missing.length ? typedStep(missing) : null, other ? proseStep(other) : null, refused].filter(a => a !== null)
+  if (!asks.length) return r
+  const ours = asks.join('\n\n')
+  return { ...r, block: r.block ? `${r.block}\n\n${ours}` : ours }
 }
 
 export const register: Register = on => {
@@ -1080,8 +1231,9 @@ export const register: Register = on => {
 
   on('prompt.context', async ($, e, next) => {
     const card = await carriedHere($)
-    if (!card?.isCarried) return next(e)
-    return next({ ...e, blocks: [...e.blocks, { name: 'manualSteps', text: carriedNote(card) }] })
+    const text = card?.isCarried ? carriedNote(card) : null
+    if (text === null) return next(e)
+    return next({ ...e, blocks: [...e.blocks, { name: 'manualSteps', text }] })
   })
 
   // The turn "step N done" started, noted so its end can be judged. A turn already running when
@@ -1094,9 +1246,9 @@ export const register: Register = on => {
     await followId($)
     // #1811: a page published in a turn that ended with no turn end is not judged in this one.
     if (interactive) await clearTurnPages($)
-    const n = /^step (\d+) done$/.exec(e.text.trim())?.[1]
     const card = (await $.state.get(cardRef)).value ?? null
-    if (n !== undefined && card?.steps[Number(n) - 1]?.isSent) await $.state.set(waitingRef, { turnId: e.turnId, step: Number(n) })
+    const step = stepsReported(e.text).find(n => card?.steps[n - 1]?.isSent)
+    if (step !== undefined) await $.state.set(waitingRef, { turnId: e.turnId, step })
     return r
   })
 
@@ -1149,6 +1301,29 @@ export const register: Register = on => {
     return { ...r, context: [...(r.context ?? []), ...notes] }
   }).catch(watchesOnly)
 
+  on('tool.call', { tool: ASK_TOOL }, async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId !== undefined || r.deny !== undefined || r.isError === true || !interactive) return r
+    if (askFault(e as unknown as Record<string, unknown>) !== undefined) return r
+    const answered = answeredIn(r.result)
+    if (answered.length) await dropQuestions($, row => answered.some(asked => isAbout(row.title, asked)))
+    return r
+  }).catch(watchesOnly)
+
+  on('prompt.submit', async ($, e, next) => {
+    const r = await next(e)
+    if (!interactive || r.drop !== undefined || e.command !== undefined) return r
+    if (stepsReported(e.text).length > 0) return r
+    const asked = (await $.state.get(askedRef)).value ?? null
+    const isHeldFor = asked !== null && asked.isAnswered !== true
+    const isShownOne = holdsQuestion((await $.state.get(cardRef)).value ?? null, isDrawnRow)
+    if (!isHeldFor && !isShownOne) return r
+    if (!(await $.modkit.isDans({ origin: e.origin }))) return r
+    if (isHeldFor) await $.state.set(askedRef, { ...asked, isAnswered: true })
+    if (isShownOne) await dropQuestions($, isDrawnRow)
+    return r
+  }).catch(watchesOnly)
+
   on('tool.call', { tool: TOOL }, async ($, e) => {
     const refused = await $.modkit.screen(e)
     if (refused) return refused
@@ -1159,15 +1334,18 @@ export const register: Register = on => {
     if (taken) return { deny: taken }
     // #1811: called and not refused, it answers a page of steps published this turn (hooks/pages.ts).
     await notePinned($)
-    // A step found done keeps how and when it finished on the card this one replaces (#886), and an
-    // unfinished step another mod added stays on it (#1107). Each step records the session that
-    // pinned it (#3770): the one the replaced card holds for it, else this one.
     const prior = (await $.state.get(cardRef)).value ?? null
-    const card = keepAdded(keepFinished(pinnedBy(made.card, prior, await sessionId($)), prior), prior)
-    if (nextStep(card) === undefined) {
-      await change($, () => ({ card: null, out: undefined }))
-      await hide($)
-      const n = card.steps.length
+    const session = await sessionId($)
+    const pinnedOver = (held: StepsCard | null): StepsCard => keepAdded(keepFinished(pinnedBy(made.card, held, session), held), held)
+    const card = pinnedOver(prior)
+    if (openStep(card) === undefined) {
+      const rest = await change($, held => {
+        const left = settled(pinnedOver(held))
+        return { card: left, out: left }
+      })
+      if (rest === null) await hide($)
+      else await refresh($)
+      const n = stepsOnly(card).steps.length
       return { result: `${n === 1 ? 'The one step was' : `All ${n} steps were`} already done, so nothing was pinned.` }
     }
     // While Dan is away (#621) the steps are held for the held card he sees on coming home, not
@@ -1180,16 +1358,23 @@ export const register: Register = on => {
     await $.state.set(pinnedAtRef, pinnedAt)
     const held = await holdWhileAway($, card)
     if (held) {
-      await change($, () => ({ card: { ...card, isCarried: true, isPinnedAway: true }, out: undefined }), true)
+      await change($, shown => ({ card: { ...pinnedOver(shown), isCarried: true, isPinnedAway: true }, out: undefined }), true)
       const lost = await lostRace($, card, prior, pinnedAt, before)
       if (lost) return { deny: lost }
       await hide($)
       return { result: `Dan is away, so "${card.heading}" was held for when he is home rather than shown.` }
     }
-    await change($, () => ({ card, out: undefined }), true)
+    const pinned = await change(
+      $,
+      held => {
+        const over = pinnedOver(held)
+        return { card: over, out: over }
+      },
+      true,
+    )
     const lost = await lostRace($, card, prior, pinnedAt, before)
     if (lost) return { deny: lost }
-    const failed = await placeNew($, card)
+    const failed = await placeNew($, pinned)
     if (failed) return { result: `The steps card could not be shown: ${failed}. Give Dan the steps in your reply instead.` }
     const unsent = await tellDan($, card)
     return { result: `Pinned "${card.heading}": ${left(card)}.${unsent ? ` Dan was not notified: ${unsent}.` : ''}` }
@@ -1200,17 +1385,19 @@ export const register: Register = on => {
     if (refused) return refused
     const input = e as unknown as { step?: unknown; checked?: unknown }
     const at = await now($)
-    const out = await change<ReturnType<typeof finish>>($, card => {
+    const out = await change<{ refusal: string } | { card: StepsCard; rest: StepsCard | null }>($, card => {
       if (!card || card.isCarried) return { card, out: { refusal: 'No steps are pinned; pin them with the steps tool first.' } }
       const r = finish(card, Number(input.step), input.checked as StepsVerdict, at)
-      return 'refusal' in r ? { card, out: r } : { card: r.card, out: r }
+      if ('refusal' in r) return { card, out: r }
+      const rest = settled(r.card)
+      return { card: rest, out: { card: r.card, rest } }
     })
     if ('refusal' in out) return { deny: out.refusal }
-    const done = nextStep(out.card) === undefined
-    if (done) await change($, () => ({ card: null, out: undefined }))
+    const done = openStep(out.card) === undefined
     if (done) await noteEmptied($, out.card, at)
     await refresh($)
-    return { result: done ? 'Every step is finished, so the card is gone.' : `Step ${String(input.step)} recorded; ${left(out.card)}.` }
+    if (!done) return { result: `Step ${String(input.step)} recorded; ${left(out.card)}.` }
+    return { result: out.rest === null ? 'Every step is finished, so the card is gone.' : 'Every step is finished. The question to Dan stays pinned until he answers it.' }
   }).catch(($, e, next) => cutOwn('the manual steps mod', next))
 
   // The card's buttons, pressed by a click or by /press (#939): mod-kit raises both as modkit.press.
@@ -1220,7 +1407,7 @@ export const register: Register = on => {
   on('modkit.press', async ($, e, next) => {
     // Each button names its step (#1239); a bare one, drawn before, names the open step.
     const card = (await $.state.get(cardRef)).value ?? null
-    const p = pressed(e.element, card ? nextStep(card) : undefined)
+    const p = pressed(e.element, card ? openStep(card) : undefined)
     if (!p) return next(e)
     // Done, Copy and Open each finish well inside a noun's 10 s (#744): a state change, then a prompt
     // sent, a copy or a bounded open, so the press is answered once its work is done.
@@ -1246,80 +1433,15 @@ export const register: Register = on => {
     return { text: failed ? `The steps card could not be shown: ${failed}.` : 'The steps card is in the band above the prompt.' }
   })
 
-  // #863: the turn's end, judged on what Claude wrote. A step left waiting on Dan in prose, with no
-  // unfinished step on a card he can see (a carried card is held, not shown), is sent back to be
-  // pinned. A block from a hook beneath is kept beside this one.
-  // #1608: every message of the turn is read from the transcript, not only the last, since the step
-  // can sit in an earlier one while the last is the session reflection. Once the turn is read, the
-  // turn itself says whether this mod already blocked in it, so it blocks at most once per turn even
-  // in a chain another Stop hook started, and again only for a call refused after that block;
-  // unread, it falls back to the last message and to that chain.
-  // #3652: a slash command handed to Dan to type is answered only by an unfinished step naming it.
-  // #3842: a call the permission check refused in the turn is answered only by a step pinned after
-  // it, by the one line saying nothing from it is Dan's, or by the line saying none of the steps
-  // are his now, which answers every ask here. No other words of the reply answer it.
-  // #3655: cut for time or thrown, it sends nothing back, and the declared pass it ends in says why.
   on('classic.Stop', async ($, e, next) => {
     const r = await pagesAtStop($, e, next, interactive)
     if (!interactive) return r
     const last = typeof e.last_assistant_message === 'string' ? e.last_assistant_message : null
-    const turn = await turnAt(typeof e.transcript_path === 'string' ? e.transcript_path : '', argv => $.process.run(argv, { timeoutMs: TURN_TIMEOUT_MS }))
-    if (turn.state === 'unreadable') $.ui.log(`Manual steps could not read this turn from its transcript, so only its last message was checked for a step left in prose: ${turn.why}`)
-    // Said at every turn end it happens at, held or not, so how often the reader falls short can be counted.
-    else if (turn.isCutShort) $.ui.log(`Manual steps read this turn only part of the way back to its first record: the transcript reader stopped at its limit on ${turn.stoppedAt ?? 'something it did not name'}`)
-    const isTurnRead = turn.state === 'read' && turn.promptId !== null
-    const isHeld = isTurnRead ? turn.isOurs : e.stop_hook_active
-    const texts = turn.state === 'read' ? turn.texts : []
-    // The transcript may not yet hold the last message when the turn ends, so it is added unless it is there.
-    const said = last !== null && texts.at(-1) !== last ? [...texts, last] : texts
-    // #3842: the calls of this turn the permission check refused with no step pinned after them, read
-    // from the turn itself, unless Claude said in one line that nothing from them is Dan's to do.
-    // #3860: asked about even in a turn this mod already held, when the call was refused after that
-    // hold; and a turn that could not be read to its start is said to be unread (hooks/turn.ts).
-    const about = refusalAsk(turn, said, isHeld, t => saysNothingFromRefusal(t) || saysNoneNow(t))
-    const refused = about.ask === 'refused' ? refusedStep(about.calls) : about.ask === 'unread' ? unreadStep() : null
-    // #1811: Claude saying plainly that none of the steps are Dan's to do now answers this check as it
-    // answers the page check, one acknowledgement read by both rules that ask for it (L330). Said
-    // before a call was refused, it does not answer for that call.
-    if (isHeld || saysNoneNow(said)) return refused ? { ...r, block: r.block ? `${r.block}\n\n${refused}` : refused } : r
-    const phrase = said.map(waitingPhrase).find(p => p !== null) ?? null
-    // #3652: a slash command handed to Dan to type, judged against the card's steps, not its presence.
-    const commands = [...new Set(said.flatMap(typedCommands))]
-    if (!phrase && commands.length === 0 && !refused) return r
-    let card: StepsCard | null
-    try {
-      card = (await $.state.get(cardRef)).value ?? null
-    } catch (err) {
-      // Unread, it is not taken as no card: blocking on a guess would send Claude to pin a card
-      // that may already be there. Said, so a check that stops working is seen (fail loud).
-      $.ui.log(`Manual steps could not read the steps card, so a step left in prose was not checked: ${message(err)}`)
-      // #3842: a refused call is judged without the card, so it is still asked about.
-      return refused ? { ...r, block: r.block ? `${r.block}\n\n${refused}` : refused } : r
-    }
-    const shown = card && !card.isCarried ? card : null
-    // #4593: a step or a command the reply hands to another session, or one another open session's
-    // card holds, is that session's: no ask here.
-    const missing: string[] = []
-    for (const c of commands.filter(c => !onCard(shown, c))) {
-      const why = await notOurs($, said, c, true)
-      if (why) $.ui.log(`Manual steps did not ask for ${c} to be pinned: ${why}`, { to: 'debug' })
-      else missing.push(c)
-    }
-    // One step gets one ask (review of pull request 3677): a phrase found only in the words that hand
-    // a held command over is that command's step, which the command's ask already covers. A phrase
-    // anywhere else in the turn is another step, and keeps its own ask.
-    const found = missing.length ? (said.map(t => waitingPhrase(apartFromTyped(t, missing))).find(p => p !== null) ?? null) : phrase
-    const asked = found && !(shown && nextStep(shown) !== undefined) ? found : null
-    const why = asked ? await notOurs($, said, asked) : null
-    if (why) $.ui.log(`Manual steps did not ask for the step left in prose ("${asked}") to be pinned: ${why}`, { to: 'debug' })
-    const other = why ? null : asked
-    // #3842: a refused call keeps its own ask too: a card pinned before a call was refused holds some
-    // other step than the one the refusal left.
-    const asks = [missing.length ? typedStep(missing) : null, other ? proseStep(other) : null, refused].filter(a => a !== null)
-    if (!asks.length) return r
-    const ours = asks.join('\n\n')
-    return { ...r, block: r.block ? `${r.block}\n\n${ours}` : ours }
-  }).catch(() => cutPasses('a turn end is sent back only for a step, a typed command or a refused call this hook read in the turn, and sending one back unread would cost a turn on a guess'))
+    const printed = await turnRead(typeof e.transcript_path === 'string' ? e.transcript_path : '', argv => $.process.run(argv, { timeoutMs: TURN_TIMEOUT_MS }))
+    const steps = await stepsAsk($, e, r, turnOf(printed), last)
+    const question = await questionAsk($, printed, last, e.stop_hook_active === true)
+    return question ? { ...steps, block: steps.block ? `${steps.block}\n\n${question}` : question } : steps
+  }).catch(() => cutPasses('a turn end is sent back only for a step, a typed command, a refused call or a question to Dan this hook read in the turn, and sending one back unread would cost a turn on a guess'))
 
   // #1811: each page published is judged for steps (hooks/pages.ts); the turn's end above starts from
   // pagesAtStop, which refuses a page of steps nothing answered, beside the prose step.
