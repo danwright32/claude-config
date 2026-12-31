@@ -272,7 +272,7 @@ case $resolved in
   1) allow empty ;;
   2) fail_open "no upstream branch: cannot tell what this push adds" ;;
   # A listing git failed is not an empty push (#2349): the files read are only part of it, if any.
-  3) fail_open "could not list the files this push carries: git failed reading $PC_LIST_FAILED" ;;
+  3) fail_open "could not list the files this push carries: $PC_LIST_WHY" ;;
 esac
 
 # When the add could not be read, every change in the working tree was counted, and a refusal has
@@ -574,7 +574,7 @@ $source_paths
 SOURCE_PATHS_EOF
   every="$(pg_without_nulls pc_diff "${paths[@]}")" || {
     rc=$?
-    comment_search_failed "git failed reading $(pc_diff_failure "$rc")"
+    comment_search_failed "$(pc_diff_unread "$rc")"
     return 0
   }
   names="$(printf '%s' "$every" | python3 "$HOOK_DIR/lib/comment-removals.py" "$offer" 2>/dev/null)" || {
@@ -589,7 +589,7 @@ SOURCE_PATHS_EOF
     case $'\n'"$source_paths" in *$'\n'"$f"$'\n'*) ;; *) continue ;; esac
     f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pg_without_nulls pc_diff ":(literal)$f")" || {
       rc=$?
-      COMMENT_UNREAD="${COMMENT_UNREAD}Note: the gate could not check whether $f only ${comment_does}s comment or blank lines, because"$'\n'"git failed reading $(pc_diff_failure "$rc"), so the file was judged as code."$'\n\n'
+      COMMENT_UNREAD="${COMMENT_UNREAD}Note: the gate could not check whether $f only ${comment_does}s comment or blank lines, because"$'\n'"$(pc_diff_unread "$rc"), so the file was judged as code."$'\n\n'
       continue
     }
     printf '%s' "$f_diff" | python3 "$HOOK_DIR/lib/comment-removals.py" "$ask" "$f" 2>/dev/null
@@ -657,7 +657,9 @@ branch_tests() {
     BRANCH_NOTE="git found no point where this branch left $BRANCH_DEF"; return 0
   fi
   if ! names="$(pc_files_since "$BRANCH_BASE")"; then
-    BRANCH_BASE=""; BRANCH_NOTE="git could not list what this branch changed since it left $BRANCH_DEF"; return 0
+    BRANCH_BASE=""; BRANCH_NOTE="git could not list what this branch changed since it left $BRANCH_DEF"
+    [ -z "${PC_SAID:-}" ] || BRANCH_NOTE="no reading of the commits could be opened ($PC_SAID), so git was never asked what this branch changed since it left $BRANCH_DEF"
+    return 0
   fi
   local pushed=$'\n'"$PC_FILES"$'\n'
   while IFS= read -r f; do
@@ -701,7 +703,7 @@ if [ "$test_changed" -eq 0 ]; then
     examined=$((examined+1))
     style="$(docs_style_for "$f")"
     f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pg_without_nulls pc_diff "$f")" \
-      || { rc=$?; DOCS_UNREAD="git failed reading $(pc_diff_failure "$rc") for $f"; docs_only=0; break; }
+      || { rc=$?; DOCS_UNREAD="$(pc_diff_unread "$rc") for $f"; docs_only=0; break; }
     case "$f" in
       *.py) py_docstrings_as_comments <<< "$f_diff" | diff_docs_only "$style" ;;
       *) diff_docs_only "$style" <<< "$f_diff" ;;
@@ -790,7 +792,7 @@ msgs="$(pc_messages)"
 diff_tests=""
 if [ "${#TEST_PATHSPEC[@]}" -gt 0 ]; then
   diff_tests="$(pg_without_nulls pc_diff "${TEST_PATHSPEC[@]}")" \
-    || { rc=$?; fail_open "could not read the diff of the tests this push carries: git failed reading $(pc_diff_failure "$rc")"; }
+    || { rc=$?; fail_open "could not read the diff of the tests this push carries: $(pc_diff_unread "$rc")"; }
 fi
 own_tests="$diff_tests"
 OWN_HEADING="MORE TESTS CARRIED BY THIS PUSH (new or modified existing tests, not pushed earlier):"
@@ -806,7 +808,7 @@ TEST_EXCLUDES=()
 for tp in "${TEST_PATHSPEC[@]}"; do TEST_EXCLUDES+=(":(exclude)$tp"); done
 # The mod-kit copies counted as tested (#2258) are left out too: they are not judged.
 diff_code="$(pg_without_nulls pc_diff . "${TEST_EXCLUDES[@]}" ${MODKIT_EXCLUDES[@]+"${MODKIT_EXCLUDES[@]}"} ${COMMENT_EXCLUDES[@]+"${COMMENT_EXCLUDES[@]}"})" \
-  || { rc=$?; fail_open "could not read the diff of the code this push carries: git failed reading $(pc_diff_failure "$rc")"; }
+  || { rc=$?; fail_open "could not read the diff of the code this push carries: $(pc_diff_unread "$rc")"; }
 
 SECTION_NAME_PY='
 def section_name(lines, at):

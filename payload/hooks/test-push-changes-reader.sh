@@ -111,6 +111,31 @@ case "$(LC_ALL=C tr '\0' '@' < "$TMPROOT/patch-read")" in
   *) no "#3925 an ordinary push: a file holding a null byte is still shown as text" ;;
 esac
 
+NOWHERE="$TMPROOT/no-such-folder"
+( cd "$S" || exit 1
+  TMPDIR="$NOWHERE" pc_reading_open . 2>/dev/null; printf 'open=%s said=%s\n' "$?" "${PC_SAID:-}"
+  TMPDIR="$NOWHERE" pc_resolve "git push" >/dev/null 2>&1; printf 'resolve=%s why=%s\n' "$?" "${PC_LIST_WHY:-}"
+  TMPDIR="$NOWHERE" pc_diff . >/dev/null 2>&1; printf 'diff=%s\n' "$?"
+  printf 'range=%s\n' "$(pc_diff_unread 3 2>/dev/null)"
+  printf 'pending=%s\n' "$(pc_diff_unread 4 2>/dev/null)"
+  pc_reading_close ) > "$TMPROOT/unopened" 2>/dev/null
+unopened="$(cat "$TMPROOT/unopened")"
+case "$unopened" in *"open=3 said=no folder could be made in $NOWHERE"$'\n'*) ok ;; *) no "#3925 a reading a gate could not open keeps the reader's reason where the gate can say it, got [$unopened]" ;; esac
+case "$unopened" in *$'\n'"resolve=3 why=no reading of the commits could be opened (no folder could be made in $NOWHERE), so git was never asked for the files the commits since "*) ok ;; *) no "#3925 a list not read for want of a reading says the reader's reason, never that git failed, got [$unopened]" ;; esac
+case "$unopened" in *$'\n'"diff=3"$'\n'"range=no reading of the commits could be opened (no folder could be made in $NOWHERE), so git was never asked for the diff of the commits since "*) ok ;; *) no "#3925 a patch not read for want of a reading says the reader's reason, never that git failed, got [$unopened]" ;; esac
+case "$unopened" in *$'\n'"pending=git failed reading the diff of the tracked files the commit in this command changes") ok ;; *) no "#3925 a read git itself failed in the checkout is still said as git failing, though no reading could be opened, got [$unopened]" ;; esac
+opened="$( ( cd "$S" && pc_reading_open . 2>/dev/null; printf 'open=%s said=%s range=%s' "$?" "${PC_SAID-unset}" "$(pc_diff_unread 3 2>/dev/null)"; pc_reading_close ) 2>/dev/null )"
+case "$opened" in "open=0 said= range=git failed reading the diff of the commits since "*) ok ;; *) no "#3925 with a reading open, a patch git failed is said as git failing, got [$opened]" ;; esac
+for gate in require-tests-before-push.sh simplify-before-push.sh; do
+  payload="$(HK_CWD="$S" python3 -c 'import json,os,sys; sys.stdout.write(json.dumps({"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":os.environ["HK_CWD"]}))')"
+  notice="$(printf '%s' "$payload" | TMPDIR="$NOWHERE" bash "$DIR/$gate" 2>&1)"; rc=$?
+  case "$rc>$notice" in
+    "0>"*"no reading of the commits could be opened (no folder could be made in $NOWHERE), so git was never asked for"*) ok ;;
+    *) no "#3925 $gate, with no place to make the reading's folder, says the reader's reason in its notice, got exit $rc and [${notice:0:500}]" ;;
+  esac
+  case "$notice" in *"git failed reading"*) no "#3925 $gate says git failed reading the commits when git was never asked: [${notice:0:500}]" ;; *) ok ;; esac
+done
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

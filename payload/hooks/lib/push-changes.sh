@@ -67,12 +67,14 @@ if ! declare -F pg_open >/dev/null; then
 fi
 PC_READING=""
 PC_HEAD=""
+PC_SAID=""
 
 pc_reading_open() {
   PC_READING=""
   PC_HEAD=""
+  PC_SAID=""
   declare -F pg_open >/dev/null || return 3
-  pg_open "${1:-.}" || return 3
+  pg_open "${1:-.}" || { PC_SAID="${PG_SAID:-the reader gave no reason}"; return 3; }
   PC_READING="$PG_DIR"
   PC_HEAD="$(pg_commit "$PC_READING" HEAD)" || PC_HEAD=""
 }
@@ -89,6 +91,7 @@ pc__reading() {
   PC__DIR="${PC_READING:-}"
   PC__HEAD="${PC_HEAD:-}"
   declare -F pg_open >/dev/null || return 3
+  [ -z "${PC_SAID:-}" ] || return 3
   if [ -z "$PC__DIR" ]; then
     pg_open . || return 3
     PC__DIR="$PG_DIR"
@@ -101,6 +104,11 @@ pc__reading_done() {
   [ "${PC__OWN:-0}" -eq 1 ] || return 0
   PC__OWN=0
   pg_close "$PC__DIR" || :
+}
+
+pc_unread() {
+  if [ -n "${PC_SAID:-}" ]; then printf 'no reading of the commits could be opened (%s), so git was never asked for %s' "$PC_SAID" "$1"
+  else printf 'git failed reading %s' "$1"; fi
 }
 
 pc_files_since() {
@@ -186,8 +194,12 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
 
   local committed="" pending=""
   PC_LIST_FAILED=""
+  PC_LIST_WHY=""
   if [ -n "$PC_FROM" ]; then
-    committed="$(pc_files_since "$PC_FROM")" || PC_LIST_FAILED="the files the commits since $PC_FROM change"
+    committed="$(pc_files_since "$PC_FROM")" || {
+      PC_LIST_FAILED="the files the commits since $PC_FROM change"
+      PC_LIST_WHY="$(pc_unread "$PC_LIST_FAILED")"
+    }
   fi
 
   # The PENDING files when the command commits before it pushes: the index, plus what the shared
@@ -195,8 +207,10 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
   # directory the command runs in, because the paths its git add names are relative to it.
   PC_WIDENED=0; PC_PENDING_ALL=""
   if [ "$PC_COMMIT_IN_CHAIN" -eq 1 ]; then
-    pending="$(ps_git_read diff --cached --name-only --diff-filter=ACMR 2>/dev/null)" \
-      || PC_LIST_FAILED="${PC_LIST_FAILED:+$PC_LIST_FAILED, and }the staged files the commit in this command takes"
+    pending="$(ps_git_read diff --cached --name-only --diff-filter=ACMR 2>/dev/null)" || {
+      PC_LIST_FAILED="${PC_LIST_FAILED:+$PC_LIST_FAILED, and }the staged files the commit in this command takes"
+      PC_LIST_WHY="${PC_LIST_WHY:+$PC_LIST_WHY, and }git failed reading the staged files the commit in this command takes"
+    }
     pending_list="$(ps_pending_files "$1")"
     [ "${pending_list%%$'\n'*}" = "WIDENED" ] && PC_WIDENED=1
     # Every path the commit takes beyond the index, deletions included, for pc_push_tree.
@@ -574,6 +588,13 @@ pc_diff_failure() {   # $1 = pc_diff's status
     5) printf 'the list of new files the commit in this command takes' ;;
     6) printf 'the diff of a new file the commit in this command takes' ;;
     *) printf 'the diff (status %s)' "$1" ;;
+  esac
+}
+
+pc_diff_unread() {
+  case "$1" in
+    3) pc_unread "$(pc_diff_failure 3)" ;;
+    *) printf 'git failed reading %s' "$(pc_diff_failure "$1")" ;;
   esac
 }
 
