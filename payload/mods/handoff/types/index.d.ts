@@ -14,6 +14,8 @@ export type HandoffShown = { key: string; savedAt: number; file?: string }
  */
 export type HandoffOffered = { n: number; file: string; savedAt: number; title?: string; changes?: string[]; unread?: string }
 
+export type HandoffCarried = { said: readonly string[]; pasted: readonly string[]; missing?: undefined } | { missing: string }
+
 declare module 'claude-code' {
   interface PluginState {
     /**
@@ -21,6 +23,6 @@ declare module 'claude-code' {
      * are still on offer (null before any were), the handoff a band drawn before #4441 showed, and
      * whether Dan ran /handoff in this session, which alone lets the save tool write one.
      */
-    handoff: { offered: HandoffOffered[] | null; shown: HandoffShown | null; armed: boolean }
+    handoff: { offered: HandoffOffered[] | null; shown: HandoffShown | null; armed: boolean; carried: readonly HandoffCarried[] }
   }
 }

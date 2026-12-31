@@ -332,6 +332,7 @@ test('/handoff asks Claude to write it, and the save stores it with what it name
     title: 'Continue milestone 18 design rounds',
     prompt: PROMPT,
     baseline: BASELINE,
+    typed: { missing: expect.stringContaining('picker manners had kept nothing he typed') },
   })
 })
 
@@ -1272,4 +1273,122 @@ test('a hold mod-kit refuses is said in the debug log, and the prompt is sent as
   expect(w.order).toEqual(['submit'])
   expect(w.submitted).toHaveLength(1)
   expect(w.logs).toEqual(["handoff: could not hold back a reload while it waits on the prompt asking for the handoff, so one now would drop that wait (mod-kit is not loaded)"])
+})
+
+const pickerMannersKeeps = (on: On, kept: { said?: unknown; pasted?: unknown }, fails?: string) =>
+  on('state.get', ($, e, next) => {
+    const ref = e as unknown as { plugin?: string; key: 'said' | 'pasted' }
+    if (ref.plugin !== 'picker-manners') return next(e)
+    if (fails !== undefined) return { deny: fails } as never
+    return { value: { value: kept[ref.key], version: 1 } } as never
+  })
+const savesAs = async ($: { command: { run: (e: never) => Promise<unknown> }; tool: { call: (e: never) => Promise<unknown> } }, w: ReturnType<typeof world>) => {
+  await start($ as never, w.clock)
+  await $.command.run({ command: 'handoff', args: '' } as never)
+  await w.clock.settle()
+  const r = (await $.tool.call({ tool: 'mcp__handoff__save', title: 'New work', prompt: 'Pick it up.' } as never)) as { deny?: string }
+  expect(r.deny).toBeUndefined()
+  return JSON.parse(w.files[LINE_A] as string).typed as { said?: string[]; pasted?: string[]; missing?: string }
+}
+const uses = async ($: never, w: ReturnType<typeof world>) => {
+  await start($, w.clock)
+  const ui = await mount($)
+  await ui.press({ key: 'handoff:use:1' })
+  await w.clock.settle()
+  await ui.unmount()
+}
+const keepsCarried = (on: On, w: ReturnType<typeof world>): { now: unknown[] } => {
+  const carried = { now: [] as unknown[] }
+  on('state.set', ($, e, next) => {
+    const set = e as { key?: string; value?: unknown }
+    if (set.key === 'carried') {
+      carried.now = set.value as unknown[]
+      w.order.push('carried')
+    }
+    return next(e)
+  })
+  return carried
+}
+
+test('a save keeps what he typed in the session and what of his pasted text asks for him, each apart (#5797)', withKit, async ($, on) => {
+  const w = world(on)
+  pickerMannersKeeps(on, { said: ['Ask before anything goes live.', 'yes'], pasted: ['Stop and ask me first.'] })
+  expect(await savesAs($ as never, w)).toEqual({ said: ['Ask before anything goes live.', 'yes'], pasted: ['Stop and ask me first.'] })
+})
+
+test('a save with nothing kept of his words, or one that cannot read them, still saves and says why they are missing (#5797)', withKit, async ($, on) => {
+  const w = world(on)
+  pickerMannersKeeps(on, {})
+  expect((await savesAs($ as never, w)).missing).toContain('picker manners had kept nothing he typed')
+})
+
+test('a save whose read of his words fails still saves, with the failure in its place (#5797)', withKit, async ($, on) => {
+  const w = world(on)
+  pickerMannersKeeps(on, {}, 'state store unavailable')
+  expect((await savesAs($ as never, w)).missing).toContain('could not be read when the handoff was saved (')
+})
+
+test('words of his a guard will not have on disk are left out of the save, which says so and none of them (#5797)', withKit, async ($, on) => {
+  const w = world(on)
+  pickerMannersKeeps(on, { said: ['the key is SCREEN-REFUSES'], pasted: [] })
+  const typed = await savesAs($ as never, w)
+  expect(typed.missing).toContain('a guard would not have them written to disk')
+  expect(w.files[LINE_A]).not.toContain('SCREEN-REFUSES')
+})
+
+test('a save keeps the newest of a very long session, up to its limit (#5797)', withKit, async ($, on) => {
+  const w = world(on)
+  pickerMannersKeeps(on, { said: Array.from({ length: 200 }, (_, i) => `${i} ${'word '.repeat(700)}`.trim()), pasted: ['Stop and ask me first.'] })
+  const typed = await savesAs($ as never, w)
+  expect(typed.pasted).toEqual(['Stop and ask me first.'])
+  expect((typed.said as string[]).at(-1)?.startsWith('199 ')).toBe(true)
+  expect(JSON.stringify(typed).length).toBeLessThan(210_000)
+  expect((typed.said as string[]).length).toBeGreaterThan(20)
+})
+
+test('Use gives this session the words he typed in the one that saved the handoff, before its prompt is sent (#5797)', withKit, async ($, on) => {
+  const w = world(on, { files: { [LINE_B]: line('sess-b', { baseline: [], prompt: 'Pick it up.', typed: { said: ['Ask before anything goes live.'], pasted: ['Stop and ask me first.'] } }) } })
+  const carried = keepsCarried(on, w)
+  await uses($ as never, w)
+  expect(w.submitted.map(s => s.text)).toEqual(['Pick it up.'])
+  expect(carried.now).toEqual([{ said: ['Ask before anything goes live.'], pasted: ['Stop and ask me first.'] }])
+  expect(w.order.filter(what => what === 'carried' || what === 'submit')).toEqual(['carried', 'submit'])
+})
+
+for (const [what, over, says] of [
+  ['saved before his words were kept', {}, 'it was saved before his words were kept with a handoff'],
+  ['that says why it has none', { typed: { missing: 'no room was left' } }, 'no room was left'],
+  ['whose words are damaged', { typed: { said: [7] } }, 'they are damaged in its file'],
+] as const)
+  test(`Use of a handoff ${what} is sent as before, and says the words are missing (#5797)`, withKit, async ($, on) => {
+    const w = world(on, { files: { [LINE_B]: line('sess-b', { baseline: [], prompt: 'Pick it up.', ...over }) } })
+    const carried = keepsCarried(on, w)
+    await uses($ as never, w)
+    expect(w.submitted).toHaveLength(1)
+    expect(carried.now).toEqual([{ missing: says }])
+  })
+
+test('a Use that did not send gives this session none of the words (#5797)', withKit, async ($, on) => {
+  const w = world(on, {
+    files: { [LINE_B]: line('sess-b', { baseline: [], prompt: 'Pick it up.', typed: { said: ['Ask before anything goes live.'], pasted: [] } }) },
+    submit: () => {
+      throw new Error('the session is closing')
+    },
+  })
+  const carried = keepsCarried(on, w)
+  await uses($ as never, w)
+  expect(w.toasts).toEqual([expect.stringMatching(/^Use did not send the handoff: /)])
+  expect(w.order.filter(what => what === 'carried')).toHaveLength(2)
+  expect(carried.now).toEqual([])
+})
+
+test('a Use whose words cannot be handed to this session still sends its prompt, and says so (#5797)', withKit, async ($, on) => {
+  const w = world(on, { files: { [LINE_B]: line('sess-b', { baseline: [], prompt: 'Pick it up.', typed: { said: ['Ask before anything goes live.'], pasted: [] } }) } })
+  on('state.set', ($, e, next) => {
+    if ((e as { key?: string }).key === 'carried') return { deny: 'state store unavailable' } as never
+    return next(e)
+  })
+  await uses($ as never, w)
+  expect(w.submitted).toHaveLength(1)
+  expect(w.logs.filter(l => l.includes('could not give this session the words you typed'))).toHaveLength(1)
 })

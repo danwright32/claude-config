@@ -9,7 +9,7 @@ export const NEEDS = {
   design: `it settles how something looks or reads to the people who use it${BUT_OWN_SLACK}`,
   'only-dan-knows': 'it asks for a fact, a goal or a preference only he has',
   plan: 'it approves the plan of a piece of work before its first change',
-  'he-asked': 'he asked in this session to choose this himself, with his own words given as "quote" beside "needs"',
+  'he-asked': 'he asked, in this session or the one that handed over to it, to choose this himself or to be asked about it, with his own words given as "quote" beside "needs"',
   'tool-asked': 'a tool or a check answered in this session that it will not go on without a person\'s own yes, with its words that say so given as "quote" beside "needs"',
 } as const
 
@@ -70,7 +70,7 @@ const sharedWords = (quote: string, text: string): number => {
   return [...substance(quote)].filter(word => asked.has(word)).length
 }
 const stem = (word: string): string => (word.length > 3 ? word.replace(/(?:ing|ed|es|e|s)$/, '') : word)
-const stems = (text: string): Set<string> => new Set([...substance(text)].map(stem))
+export const stems = (text: string): Set<string> => new Set([...substance(text)].map(stem))
 const sharedStems = (said: string, text: string): number => {
   const asked = stems(text)
   return [...stems(said)].filter(word => asked.has(word)).length
@@ -159,6 +159,83 @@ const yesNeededAt = (plain: string): { at: number; says: string }[] => {
   return places
 }
 
+const HIM = '(?:me|dan)'
+const HIS_OWN = '(?:my|dans)'
+const HIS_YES = '(?:yes|ok|okay|approval|confirmation|consent|permission|sign off|signoff|go ahead|say so)'
+const HE_SAYS_YES = '(?:says? (?:yes|so|go|ok|okay)|approves?|confirms?|ok|okay|agrees?|signs? off|have approved|have confirmed|have said yes)'
+const NOT_ASKED_WITHOUT = `(?:without (?:first )?(?:asking|checking with|confirming with) ${HIM}|(?:without|before|unless you have|unless it has) ${few(2)}${HIS_OWN} ${few(1)}${HIS_YES}|(?:before|unless) (?:i|dan) ${few(1)}${HE_SAYS_YES})`
+const TELLS_TO_ASK = new RegExp(
+  `\\b(?:${[
+    `ask ${HIM}(?! (?:nothing|no questions))`,
+    'ask (?:first|before)',
+    '(?:stop|wait|pause) (?:and|then|to) (?:ask|check|confirm)(?= (?:first|before|if|whether|which|/)|$)',
+    `check ${few(5)}with ${HIM}`,
+    `(?:confirm|verify|agree|clear|run|review) ${few(5)}(?:with|by|past) ${HIM}`,
+    `(?:stop|wait|hold|pause) ${few(2)}for (?:${HIM}|${HIS_OWN})`,
+    `(?:needs?|requires?|get|until|after|only with|only on) ${few(2)}${HIS_OWN} ${few(1)}${HIS_YES}`,
+    `until (?:i|dan) ${few(1)}${HE_SAYS_YES}`,
+    `(?:dont|do not|never|nothing|nobody|none|not|no|cannot|cant|wont) (?:\\w+ )*?${NOT_ASKED_WITHOUT}`,
+  ].join('|')})(?= |$)`,
+  'g',
+)
+const TOLD_NOT_TO = /(?:^| )(?:dont|do not|never|no need|neednt|need not|not|no longer|without|rather than|instead of|doesnt|cannot|cant|wont)(?: (?:stop|wait|hold|pause|and|to|then|or|just|ever|even|come|go|back|have|need|bother|always|first|keep|in|for|you))* $/
+const SOMEBODY_ELSE_DOES = /(?:^| )(?:i|he|she|we|they|who|people|folks|everyone|everybody|someone|somebody|nobody|customers?|users?|clients?|readers?|friends?|managers?|teammates?|leads?|advisors?|agents?|reviewers?|(?:if|when|did|do|does|will|would|can|could) you)(?: (?:often|always|sometimes|usually|will|would|might|may|can|could|did|do|have|had|to|still|just|never|also|then))* $/
+const CLAUSE_ENDS = /[.,;:!?()\[\]\n\u2013\u2014]+/g
+const clausesOf = (text: string): string => text.split(CLAUSE_ENDS).map(plainWords).filter(words => words !== '').join(' / ')
+
+const asksHimAt = (clauses: string): { from: number; to: number }[] =>
+  [...clauses.matchAll(TELLS_TO_ASK)].flatMap(found => {
+    const before = clauses.slice(clauses.lastIndexOf('/', found.index) + 1, found.index).replace(/^ /, '')
+    return TOLD_NOT_TO.test(before) || SOMEBODY_ELSE_DOES.test(before) ? [] : [{ from: found.index, to: found.index + found[0].length }]
+  })
+
+const heldAt = (words: string, clauses: string): { from: number; to: number }[] => {
+  if (words === '') return []
+  const places = clauses.matchAll(new RegExp(`(?<![^ ])${words.split(' ').join(' (?:/ )?')}(?![^ ])`, 'g'))
+  return [...places].map(found => ({ from: found.index, to: found.index + found[0].length }))
+}
+
+const asksInPasted = (quote: unknown, pasted: readonly string[]): 'asks' | 'held' | 'none' => {
+  const words = typeof quote === 'string' ? plainWords(quote) : ''
+  if (words.split(' ').length < QUOTE_WORDS_MIN) return 'none'
+  const holding = pasted.map(clausesOf).flatMap(clauses => heldAt(words, clauses).map(at => ({ at, clauses })))
+  if (holding.length === 0) return 'none'
+  return holding.some(({ at, clauses }) => asksHimAt(clauses).some(ask => at.from <= ask.from && ask.to <= at.to)) ? 'asks' : 'held'
+}
+
+const SENTENCE_ENDS = /(?<=[.!?])\s+|\n+/
+const PIECE_OF_LONG = /[\s\S]{1,1000}(?:\s|$)|[\s\S]{1,1000}/g
+export const pastedAsks = (pasted: string): string[] => {
+  const sentences = pasted.split(SENTENCE_ENDS).flatMap(sentence => sentence.match(PIECE_OF_LONG) ?? []).map(sentence => sentence.trim()).filter(sentence => sentence !== '')
+  const spans: { from: number; to: number }[] = []
+  for (const [i, sentence] of sentences.entries()) {
+    if (asksHimAt(clausesOf(sentence)).length === 0) continue
+    const last = spans.at(-1)
+    if (last !== undefined && i - 1 <= last.to) last.to = i + 1
+    else spans.push({ from: Math.max(0, i - 1), to: i + 1 })
+  }
+  return spans.map(({ from, to }) => sentences.slice(from, to + 1).join('\n'))
+}
+
+const areTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(text => typeof text === 'string')
+export const textsFrom = (kept: unknown): readonly string[] => (Array.isArray(kept) ? kept.filter((text): text is string => typeof text === 'string') : [])
+
+export type Heard = { said: readonly string[]; pasted: readonly string[]; unheard?: string }
+export const carriedFrom = (kept: unknown): Heard => {
+  if (kept === undefined) return { said: [], pasted: [] }
+  const all = (Array.isArray(kept) ? kept : [kept]).map((one): Heard => {
+    const { said, pasted, missing } = (typeof one === 'object' && one !== null ? one : {}) as { said?: unknown; pasted?: unknown; missing?: unknown }
+    if (areTexts(said) && areTexts(pasted)) return { said, pasted }
+    return { said: [], pasted: [], unheard: typeof missing === 'string' && missing.trim() !== '' ? missing : 'what the handoff left of them is damaged' }
+  })
+  const unheard = [...new Set(all.flatMap(one => one.unheard ?? []))].join('; ')
+  return { said: all.flatMap(one => one.said), pasted: all.flatMap(one => one.pasted), ...(unheard === '' ? {} : { unheard }) }
+}
+export const heardOf = (said: unknown, pasted: unknown, carried: unknown): Heard => {
+  const before = carriedFrom(carried)
+  return { ...before, said: [...before.said, ...textsFrom(said)], pasted: [...before.pasted, ...textsFrom(pasted)] }
+}
+
 const textsIn = (value: unknown): string[] =>
   typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(textsIn) : typeof value === 'object' && value !== null ? Object.entries(value).flatMap(([key, held]) => [key, ...textsIn(held)]) : [String(value)]
 export const ownWordsOf = (input: unknown): string => plainWords(textsIn(input).join('\n'))
@@ -219,7 +296,7 @@ const sameQuote = (a: string, b: string, said: readonly string[]): boolean => {
 const EACH_ONE = /\b(?:each|every\w*|all|any\w*|always|whenever|both|from now on)\b/
 const takenBy = (c: Checked): Served | undefined => {
   const now = servedBy(c.quote, c.question)
-  return now === undefined || EACH_ONE.test(now.quote) ? undefined : (c.served ?? []).find(s => s.question !== now.question && !EACH_ONE.test(s.quote) && sameQuote(s.quote, now.quote, c.said))
+  return now === undefined || EACH_ONE.test(now.quote) ? undefined : (c.served ?? []).find(s => s.question !== now.question && !EACH_ONE.test(s.quote) && sameQuote(s.quote, now.quote, [...c.said, ...(c.pasted ?? [])]))
 }
 const QUESTION_SHOWN = 80
 const shown = (text: string): string => (text.length > QUESTION_SHOWN ? `${text.slice(0, QUESTION_SHOWN - 3).trimEnd()}...` : text)
@@ -271,7 +348,7 @@ const PAST_STANDING = new RegExp(
 )
 const OTHER_SYSTEM = /\b(?:salesforce|regal|hubspot)\b/i
 
-export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[]; served?: readonly Served[]; toolSaid?: readonly string[]; recommends: boolean; does?: { text: string; taken: boolean } }
+export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[]; pasted?: readonly string[]; unheard?: string; served?: readonly Served[]; toolSaid?: readonly string[]; recommends: boolean; does?: { text: string; taken: boolean } }
 
 const RISKS: readonly NeedsKind[] = ['cannot-be-undone', 'customer-record', 'loosens-access', 'spending']
 export const isRisk = (needs: NeedsKind): boolean => RISKS.includes(needs)
@@ -294,7 +371,11 @@ const branchFault = (c: Checked): string | undefined =>
     : undefined
 
 const heAskedFault = (c: Checked): string | undefined => {
-  if (!quotesHim(c.quote, c.said)) return `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`
+  const pasted = quotesHim(c.quote, c.said) ? 'asks' : asksInPasted(c.quote, c.pasted ?? [])
+  const unheard = c.unheard === undefined ? '' : ` What he typed in the session that handed over to this one could not be read (${c.unheard}), so only the words of this session were judged.`
+  if (pasted === 'none')
+    return `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session or in the one that handed over to it, or from text he pasted that itself tells you to ask him. None there match.${unheard}`
+  if (pasted === 'held') return `The words given as "quote" are from text he pasted, and they do not themselves tell you to ask him, check with him or stop for him. Quote the words that do, or words he typed.${unheard}`
   if (sharedWords(String(c.quote), c.whole.replace(NAMED_IN_QUOTES, ' ')) < ABOUT_WORDS_MIN)
     return `His words given as "quote" are not about this choice: they share fewer than ${ABOUT_WORDS_MIN} words that are not common ones with the question and its answers. Quote the words where he asked to choose this himself.`
   const taken = takenBy(c)

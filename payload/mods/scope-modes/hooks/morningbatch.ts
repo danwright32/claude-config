@@ -1,5 +1,5 @@
 import { MORNING_SOURCE, TICKED_ONLY, TICK_ROWS, noneLabel, rowsTicked, settleQuestion, ticksIn, type MorningCall, type MorningQuestion } from './mod-kit/morningpicker.ts'
-import { ROW_NEEDS, needsRead, untrueReason } from './mod-kit/needsdan.ts'
+import { ROW_NEEDS, needsRead, untrueReason, type Heard } from './mod-kit/needsdan.ts'
 
 export const MORNING_TOOL = 'mcp__scope-modes__morning_picker'
 const RECOMMENDED = ' (Recommended)'
@@ -10,7 +10,7 @@ const KINDS = ['merge', 'do', 'look'] as const
 export type RowKind = (typeof KINDS)[number]
 
 export type SettledRow = { n: string; says: string; does: boolean; answer?: string }
-export type HisWords = { said: readonly string[]; interview: boolean }
+export type HisWords = Pick<Heard, 'said' | 'unheard'> & { pasted?: readonly string[]; interview: boolean }
 export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string; fact?: boolean; of?: string }
 export type WaitingRow = { n: string; says: string; on: string }
 export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; built?: ReadonlySet<string>; put?: ReadonlySet<string>; facts?: ReadonlySet<string>; hisQuestions?: ReadonlySet<string>; mustAsk?: ReadonlyMap<string, string> }
@@ -23,13 +23,13 @@ const clip = (text: string, max: number): string => (text.length > max ? `${text
 export const listOf = (items: readonly string[]): string => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 const ROW_N = /^(?:3|4|7|8|9)\.\d{1,3}$/
 
-const reasonFault = (r: Record<string, unknown>, n: string, said: readonly string[]): string | undefined => {
+const reasonFault = (r: Record<string, unknown>, n: string, { said, pasted, unheard }: HisWords): string | undefined => {
   const needs = needsRead(r.needs).kind
   if (needs === undefined) return `row ${n} gives "needs" as ${JSON.stringify(r.needs)}, which is no reason to ask Dan (the reasons are ${ROW_NEEDS.join(', ')}): leave "needs" out and the row is settled on your recommendation`
   if (!ROW_NEEDS.includes(needs))
     return `row ${n} gives "needs" as "${needs}", which no morning row is asked under (the reasons of a row are ${ROW_NEEDS.join(', ')}): its proof is the words of a tool, which a row does not carry. ${n.startsWith('3.') ? 'Give the kind that is true of what its answer would do, or, where it was noted with more or fewer than two choices, name it in "alone": settled as a row, it would record an answer Dan never gave' : 'Leave "needs" out and give "recommend" as false, so nothing is done on it, then ask it in an AskUserQuestion picker of its own, with those words as "quote"'}`
   const says = String(r.says ?? '')
-  const untrue = untrueReason(needs, { recommends: r.recommend === true, ...(n.startsWith('3.') ? {} : { does: { text: says, taken: r.recommend === true } }), question: says, labels: [], whole: [says, r.control, r.yes, r.no].filter(x => typeof x === 'string').join('\n'), quote: r.quote, said })
+  const untrue = untrueReason(needs, { recommends: r.recommend === true, ...(n.startsWith('3.') ? {} : { does: { text: says, taken: r.recommend === true } }), question: says, labels: [], whole: [says, r.control, r.yes, r.no].filter(x => typeof x === 'string').join('\n'), quote: r.quote, said, pasted, unheard })
   return untrue === undefined ? undefined : `row ${n}: "${needs}" is not true of it. ${untrue} ${needs === 'he-asked' ? 'Where another kind is true of it, give that one. Where none is, leave' : 'Leave'} "needs" out and the row is settled on your recommendation`
 }
 
@@ -80,7 +80,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
       settled.push({ n, says: String(r.says ?? '').trim(), does: r.recommend === true, ...(noted ? { answer: String(answer ?? '').trim() } : {}) })
       continue
     }
-    const reason = alreadyHis || asksOfHim ? undefined : reasonFault(r, n, his.said)
+    const reason = alreadyHis || asksOfHim ? undefined : reasonFault(r, n, his)
     if (reason !== undefined) faults.push(reason)
     if (noted && offered.required.has(n)) {
       const choices = offered.required.get(n) ?? []

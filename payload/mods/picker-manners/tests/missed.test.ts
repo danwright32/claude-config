@@ -1,0 +1,119 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { NOTHING_MISSED, afterMissed, asksForPicker, isWanted, lastAsked, missedFrom, type Missed, type MissedEvent } from '../hooks/missed.ts'
+
+const after = (...events: MissedEvent[]): Missed => events.reduce(afterMissed, NOTHING_MISSED)
+const SAVE = 'Save the new version of the Harbor intake job to the live account now, after its real test?'
+const SAVE_REWORDED = 'The real test of the Harbor intake job passed. Save its new version to the live account now?'
+const MONITORS = 'Create two monitors for the Lantern import, on the usual alert rule?'
+
+test('messages that ask where the picker is, or for one, are told from the ones that want none and the ones about something else (#6126)', async () => {
+  for (const text of [
+    'no picker?',
+    'No picker??',
+    'why no picker?',
+    'hmm, still no picker?',
+    "before we start, why didn't you give me manual step cards or pickers?",
+    '[Image #9] why was the picker refused? are you fixing that?',
+    '[Image #10] why was the picker not shown here?',
+    'Ok so give me the pickers?',
+    'Are you going to give me the picker?',
+    "actually don't do it yet. ask me again in a picker",
+    'Ask me with a picker before removing anything.',
+    'where is the picker?',
+    "where's my picker",
+    'where did the picker go?',
+    "I didn't see a picker",
+    'I never got a picker for that',
+    'there was no picker',
+    'the picker never showed up',
+    'the picker is missing',
+    'can I have the picker?',
+    'picker please',
+  ])
+    expect([text, asksForPicker(text)]).toEqual([text, 'wants'])
+  for (const text of [
+    "No picker. We're still in sleep mode. Just ask",
+    "don't show me a picker",
+    'Do not give me pickers for this',
+    'no pickers tonight, just decide',
+    'No picker needed?',
+    'never ask me with a picker about this',
+    'stop showing me pickers',
+    'why no picker? never mind, no picker needed',
+    'just do it instead of giving me a picker',
+    'skip the picker',
+    'I do not want a picker',
+  ])
+    expect([text, asksForPicker(text)]).toEqual([text, 'declines'])
+  for (const text of [
+    '',
+    'yes',
+    'why are you showing me a picker for this?',
+    "there's an issue to update what the picker looks like and says, right? to make it clearer?",
+    'where is the picker code?',
+    'the picker manners mod is missing a test',
+    'how many pickers per day did we count?',
+    'I answered the picker',
+    'why not merge it?',
+  ])
+    expect([text, asksForPicker(text)]).toEqual([text, 'neither'])
+})
+
+test('the question refused last is wanted once he asks for the picker, reworded or not, and no other is (#6126)', async () => {
+  const asked = after({ kind: 'refused', questions: [MONITORS] }, { kind: 'refused', questions: [SAVE] }, { kind: 'typed', text: 'no picker?' })
+  expect(isWanted(asked, SAVE)).toBe(true)
+  expect(isWanted(asked, SAVE_REWORDED)).toBe(true)
+  expect(isWanted(asked, MONITORS)).toBe(false)
+  expect(isWanted(after({ kind: 'refused', questions: [SAVE] }), SAVE)).toBe(false)
+  expect(isWanted(after({ kind: 'refused', questions: [SAVE] }, { kind: 'typed', text: 'no picker?' }, { kind: 'refused', questions: [MONITORS] }), MONITORS)).toBe(false)
+  expect(isWanted(after({ kind: 'typed', text: 'no picker?' }, { kind: 'refused', questions: [SAVE] }), SAVE)).toBe(false)
+})
+
+test('one that names another thing or another number in the same words is another question (#6126)', async () => {
+  const asked = after({ kind: 'refused', questions: ['Add week 1 of the four weekly checks to your list, with its reminder at 9 AM?'] }, { kind: 'typed', text: 'why no picker?' })
+  expect(isWanted(asked, 'Add week 1 of the four weekly checks to your list, with a reminder at 9 AM?')).toBe(true)
+  expect(isWanted(asked, 'Add week 3 of the four weekly checks to your list, with its reminder at 9 AM?')).toBe(false)
+  expect(isWanted(after({ kind: 'refused', questions: ['Delete the Harbor branch?'] }, { kind: 'typed', text: 'no picker?' }), 'Delete the Quarry branch?')).toBe(false)
+  expect(isWanted(after({ kind: 'refused', questions: ['ok?'] }, { kind: 'typed', text: 'no picker?' }), 'Is it on?')).toBe(false)
+})
+
+test('it is spent once he answers it, and one he answered is never wanted again (#6126)', async () => {
+  const asked = after({ kind: 'refused', questions: [SAVE] }, { kind: 'typed', text: 'no picker?' })
+  const answered = afterMissed(asked, { kind: 'answered', question: SAVE_REWORDED })
+  expect(isWanted(answered, SAVE)).toBe(false)
+  expect(isWanted(afterMissed(answered, { kind: 'typed', text: 'no picker?' }), SAVE)).toBe(false)
+  expect(isWanted(afterMissed(asked, { kind: 'answered', question: MONITORS }), SAVE)).toBe(true)
+})
+
+test('one message lets one question through, whether it was refused or put to him in plain words (#6126)', async () => {
+  const PLAIN = 'Want me to list the files in the Harbor reports folder once, using the uploads connection?'
+  const PICKER = 'For the import plan, can I list the files in the Harbor reports folder once, using the uploads connection? It reads names only.'
+  const both = after({ kind: 'refused', questions: [SAVE] }, { kind: 'said', reply: `It works.\n\n${PLAIN}` }, { kind: 'typed', text: 'where is the picker?' })
+  expect([isWanted(both, SAVE), isWanted(both, PICKER), isWanted(both, MONITORS)]).toEqual([true, true, false])
+  const answered = afterMissed(both, { kind: 'answered', question: PICKER })
+  expect([isWanted(answered, SAVE), isWanted(answered, PICKER)]).toEqual([false, false])
+})
+
+test('a message that wants no picker takes back one that asked for it (#6126)', async () => {
+  const asked = after({ kind: 'refused', questions: [SAVE] }, { kind: 'typed', text: 'no picker?' })
+  expect(isWanted(afterMissed(asked, { kind: 'typed', text: "No picker. We're still in sleep mode. Just ask" }), SAVE)).toBe(false)
+  expect(isWanted(afterMissed(asked, { kind: 'typed', text: 'the header is wrong too' }), SAVE)).toBe(true)
+  expect(isWanted(after({ kind: 'refused', questions: [SAVE] }, { kind: 'typed', text: 'see <pasted_content id="a">no picker?</pasted_content id="a">' }), SAVE)).toBe(false)
+})
+
+test('the last thing a reply asks is read from its end, and a reply that asks nothing keeps the one before (#6126)', async () => {
+  expect(lastAsked('Done.\n\nShould I merge it now?')).toBe('Should I merge it now?')
+  expect(lastAsked('Is it on? It is. Want me to turn it off?\n')).toBe('Want me to turn it off?')
+  expect(lastAsked('```\nis this code?\n```\nAll done.')).toBeUndefined()
+  expect(lastAsked('> is this a quote?\nAll done.')).toBeUndefined()
+  expect(lastAsked(`Why did it fail? ${'It ran out of room. '.repeat(60)}`)).toBeUndefined()
+  const kept = after({ kind: 'said', reply: 'Want me to list the files in the Harbor reports folder once?' }, { kind: 'said', reply: 'It is Friday.' })
+  expect(kept.plain).toBe('Want me to list the files in the Harbor reports folder once?')
+})
+
+test('a record that is not one this mod wrote is read as nothing missed (#6126)', async () => {
+  for (const kept of [undefined, null, 7, 'x', [], { refused: 'x', plain: 3, wanted: 1 }]) expect(missedFrom(kept)).toEqual(NOTHING_MISSED)
+  const real = after({ kind: 'refused', questions: [SAVE] }, { kind: 'said', reply: 'Shall I merge it?' }, { kind: 'typed', text: 'no picker?' })
+  expect(missedFrom(JSON.parse(JSON.stringify(real)))).toEqual(real)
+})
