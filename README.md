@@ -23099,8 +23099,8 @@ with the rest counted (`+3 more changed`, capped 2026-12-05), so it is 16 termin
 one saved after the
 start is never added. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
 or Dismiss moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is
-ever deleted. The save also keeps what Dan typed in that session, and the few pasted sentences that ask
-for him, and Use gives them to the new session, so a question there can quote them (#5797).
+ever deleted. The save also keeps what Dan typed in that session, and the few pasted sentences that
+ask for him, and Use gives them to the new session, so a question there can quote them (#5797).
 Hide takes it off this session's band only: it stays saved, other sessions are still
 offered it, and a resume or a compaction of the same session keeps it hidden (kept in the mod's
 store under the session's id). `/handoff list` names every saved handoff and where it stands in
