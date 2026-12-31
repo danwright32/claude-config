@@ -659,6 +659,8 @@ export const judgeDeployStop = async (ask: StopAsk, store: DeployStore, api: GhJ
   return { letThrough: true, recorded: true, past }
 }
 
+export const stopDeny = (what: string, why: string, next?: string): string => `Blocked overnight: this would ${what}, and ${why}.${next ? ` ${next}` : ''}`
+
 /**
  * The refusal of a call that makes more than one merge in one repository where a merge deploys, or
  * undefined for a call that makes at most one in each. Every merge of a call is judged before any

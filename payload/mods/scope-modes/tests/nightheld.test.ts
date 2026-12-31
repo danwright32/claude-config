@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake } from '../hooks/nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake, isRefused, mustAskOf } from '../hooks/nightheld.ts'
 
 // #1284: while asleep nothing is handed to Dan, in any session; what a session would have delivered
 // is held and delivered when sleep mode ends, so every session reports at the same moment.
@@ -135,6 +135,15 @@ describe('a database change held overnight keeps why it was held (#6116)', () =>
       { label: 'run supabase db push', call: 'supabase db push', database: { deletes: true, why: DROPS } },
       { label: 'run a database command', call: 'psql -f x.sql', database: { deletes: false, why: 'x.sql could not be read' } },
     ])
+  })
+  test("a row the night's lists held that carries the mark is read with the refused rows, and loses neither the list's reason nor the mark", () => {
+    const listed = { label: 'apply database changes with supabase db push', call: 'supabase db push', why: 'o/r is on neither list', database: { deletes: false, why: 'no dry run was found' } }
+    expect(isRefused(listed)).toBe(true)
+    expect(bannedRows([{ label: 'merge a PR', call: 'gh pr merge 7', why: 'o/r waits overnight' }, listed, { label: 'force push', call: 'git push --force && supabase db push', banned: true, why: 7, database: { deletes: true, why: DROPS } }])).toEqual([
+      listed,
+      { label: 'force push', call: 'git push --force && supabase db push', database: { deletes: true, why: DROPS } },
+    ])
+    expect(mustAskOf(bannedRows([{ label: 'delete a branch', call: 'git push origin --delete old', banned: true }, listed]))).toEqual([['9.2', 'it could not be told to delete nothing']])
   })
   test('a mark that is not of its shape is still a mark, read as one that could not be told', () => {
     for (const stored of [null, true, 'deletes', {}, { deletes: 'yes', why: 7 }, { deletes: true, why: '  ' }])

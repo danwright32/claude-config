@@ -605,6 +605,25 @@ test('a database change held for deleting data reaches the morning with why it w
   expect(said).toMatch(/9\.2[^\n]*settled|settled[^\n]*9\.2/)
 })
 
+test("a database change the night's lists held with the mark is a 9.n row that keeps the list's reason, no fact settles it, and the morning tool refuses it given as needing nothing of Dan (#6116)", withDeps, async ($, on) => {
+  const listed = 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change'
+  const m = await morningAfter6116($, on, [
+    { label: 'apply database changes with supabase db push', call: 'gh pr close 44 --delete-branch && supabase db push', why: listed, database: { deletes: false, why: 'no dry run of /repo was found in this session' } },
+    { label: 'apply database changes with supabase migration up', call: 'gh pr close 44 --delete-branch && supabase migration up', why: listed },
+  ])
+  expect(m).toContain(`9.1 apply database changes with supabase db push (${listed}). Held because it could not be told to delete nothing: no dry run of /repo was found in this session. The call refused: gh pr close 44 --delete-branch && supabase db push`)
+  expect(m).toContain('9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing')
+  expect(m).toContain('apply database changes with supabase migration up: not asked, since #44 is closed or merged')
+  expect(m).not.toContain('apply database changes with supabase db push: not asked')
+  expect(m).not.toContain('4.1 ')
+  await turnStart($, 'morning')
+  const push = { n: '9.1', kind: 'do', says: 'Apply the pending migrations, which nothing could read to tell whether they delete data', recommend: true }
+  const REFUSED = 'row 9.1 is a database change sleep mode held because it could not be told to delete nothing, so it is asked of Dan every time and never settled or left out on your recommendation: give it "needs" as "cannot-be-undone"'
+  expect((await morningTool6116($, { rows: [push] }, 't1')).deny).toContain(REFUSED)
+  expect((await morningTool6116($, { rows: [{ ...push, needs: 'only-dan-knows' }] }, 't2')).deny).toContain(REFUSED)
+  expect((await morningTool6116($, { rows: [{ ...push, needs: 'cannot-be-undone' }] }, 't3')).deny).toBeUndefined()
+})
+
 const kept6116 = (mustAsk?: unknown) => ({ required: [['9.1', null]], put: [], facts: [], ...(mustAsk === undefined ? {} : { mustAsk }), key: null, keys: [], his: [], unsettled: [], ticked: [], numbered: [] })
 const push6116 = { n: '9.1', kind: 'do', says: 'Apply the pending migration, which drops a column and its data', recommend: true }
 

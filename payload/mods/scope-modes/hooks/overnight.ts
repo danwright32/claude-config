@@ -543,6 +543,14 @@ export const readableWay = (what: string): string | undefined =>
     ? 'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
     : undefined
 
+export const overnightDeny = (what: string, kept = false): string =>
+  `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept ? ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.' : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
+
+export const modeCheckFailed = (modes: string, asleep: boolean, why: string): string =>
+  asleep
+    ? `Blocked overnight: ${modes} is on and its check of this call failed (${why}), so the call did not run. Try it again once; if it fails the same way, leave it for the morning and note it.`
+    : `Blocked: ${modes} is on and its check of this call failed (${why}), so the call did not run. Try it again; if it fails the same way, tell Dan.`
+
 // ---- the awake marks (#4498) ----
 
 // /wake-here takes one session out of the night by a mark its own hook writes (wakehere.ts), and a

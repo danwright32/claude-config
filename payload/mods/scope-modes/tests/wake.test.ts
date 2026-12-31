@@ -565,6 +565,51 @@ describe('morningPrompt puts what the report says needs Dan, and what sleep mode
       '9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing, as its line in the block says: it is asked of Dan every time, whatever you recommend, and run only where he ticks it, never on your recommendation and never by another route. Nothing checked whether it is still needed, and no fact settles it. Give it "needs" as "cannot-be-undone", and say in its "says", in plain words, that it deletes data or that nothing could tell whether it does: the tool refuses it given any other way.',
     )
   })
+  const BANNED_CHECKED = "each is a row of this morning's pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed"
+  test('with a held database change among the refused rows, the 9.n introduction claims a recommendation and a check only of the others (#6116)', () => {
+    const q = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], banned: heldDatabase })
+    expect(q).toContain(
+      "What this session tried overnight that sleep mode refused because Dan bans it while he sleeps, or held as a database change that deletes data or could not be told to delete nothing, numbered 9.n in the block below: each is a row of this morning's pickers (below). One that is not a database change named next is done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each of those is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one.",
+    )
+    expect(q).not.toContain(BANNED_CHECKED)
+    expect(q).toContain('the actions refused as banned and the database changes held for what they may delete, 9.n')
+    expect(q).toContain('the actions sleep mode refused in this session as banned while Dan slept, and the database changes it held because they delete data or could not be told to delete nothing (9.n)')
+    expect(q).not.toMatch(DASHES)
+  })
+  test('where every refused row is a held database change, the 9.n introduction claims no recommendation and no check (#6116)', () => {
+    const q = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], banned: heldDatabase.slice(1) })
+    expect(q).toContain("What this session tried overnight that sleep mode held as a database change that deletes data or could not be told to delete nothing, numbered 9.n in the block below: each is a row of this morning's pickers (below).\n9.1 and 9.2 are database changes sleep mode held because")
+    expect(q).not.toContain('Dan bans it while he sleeps')
+    expect(q).not.toContain('Sleep mode checked first whether each')
+    expect(q).not.toContain('One that is not a database change')
+    expect(q).toContain('the database changes held for what they may delete, 9.n')
+    expect(q).toContain('the database changes sleep mode held in this session because they delete data or could not be told to delete nothing (9.n)')
+  })
+  test('the pickers paragraph names the held database changes as never settled on a recommendation, and says nothing of them where there is none (#6116)', () => {
+    const q = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], banned: heldDatabase })
+    expect(q).toContain('and every other row is settled on your recommendation, which never settles 9.2 and 9.3 (held database changes, always asked).')
+    expect(q).toContain('unless it was already put to him or is a 3.n question during an interview he asked for: the tool answers with what to do now and what to leave. 9.2 and 9.3 are the exception: a held database change is never settled that way, and the tool refuses one given with no "needs" or with any but "cannot-be-undone".')
+    const alone = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], banned: heldDatabase.slice(1, 2) })
+    expect(alone).toContain('and every other row is settled on your recommendation, which never settles 9.1 (a held database change, always asked).')
+    expect(alone).toContain('9.1 is the exception: a held database change is never settled that way, and the tool refuses it given with no "needs" or with any but "cannot-be-undone".')
+    expect(p).toContain('and every other row is settled on your recommendation. ')
+    expect(p).not.toContain('held database change')
+    expect(p).not.toContain('the exception')
+  })
+  test("a database change the night's lists held keeps the list's reason beside why it was held (#6116)", () => {
+    const row = { label: 'apply database changes with supabase db push', call: 'supabase db push', why: 'o/r is on neither list, so tonight it applies no database change', database: { deletes: false, why: 'no dry run of /repo was found in this session.' } }
+    const q = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], banned: [row] })
+    expect(q).toContain('9.1 apply database changes with supabase db push (o/r is on neither list, so tonight it applies no database change). Held because it could not be told to delete nothing: no dry run of /repo was found in this session. The call refused: supabase db push')
+    const here = herePrompt([row, { label: 'merge a PR', call: 'gh pr merge 7', why: 'o/r waits overnight' }])
+    expect(here).toContain('9.1 apply database changes with supabase db push (o/r is on neither list, so tonight it applies no database change). Held because it could not be told to delete nothing: no dry run of /repo was found in this session. The call refused: supabase db push')
+    expect(here).toContain('4.1 merge a PR (o/r waits overnight). The call held: gh pr merge 7')
+    expect(here).not.toContain('4.2 ')
+    expect(here).toContain('9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing')
+    expect(here).toContain("held as a database change that deletes data or could not be told to delete nothing, numbered 9.n in the block below: each is a row of this morning's pickers (below).\n9.1 is a database change")
+    expect(here).not.toContain('One that is not a database change')
+    const mixed = herePrompt([row, { label: 'delete a branch', call: 'git push origin --delete replaced-fix', banned: true }])
+    expect(mixed).toContain('One that is not a database change named next is done now where Dan ticks it, or where it needs nothing of him and you recommend it. Nothing has checked whether each of those is still needed, so check that yourself before doing one.')
+  })
   test('/wake-here says the same of a database change this session held (#6116)', () => {
     const here = herePrompt([{ label: 'run supabase db push', call: 'supabase db push', banned: true, database: { deletes: true, why: DROPS } }])
     expect(here).toContain('9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing')

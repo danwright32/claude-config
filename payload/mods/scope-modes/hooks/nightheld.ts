@@ -80,8 +80,8 @@ export const heldAtWake = (held: readonly HeldDelivery[]): string => {
 }
 
 export type HeldDatabase = { deletes: boolean; why: string }
-export type HeldRefused = HeldDelivery & { database?: HeldDatabase }
-type StoredHeld = { label: string; call: string; banned?: unknown; database?: unknown }
+export type HeldRefused = HeldDelivery & { why?: string; database?: HeldDatabase }
+type StoredHeld = { label: string; call: string; why?: unknown; banned?: unknown; database?: unknown }
 
 const MARK_UNREAD = 'the reason it was held could not be read from what this session kept'
 
@@ -98,7 +98,8 @@ export const isRefused = (h: { banned?: unknown; database?: unknown }): boolean 
 export const bannedRows = (held: readonly StoredHeld[]): HeldRefused[] =>
   held.filter(isRefused).map(h => {
     const database = heldDatabaseOf(h.database)
-    return { label: h.label, call: h.call, ...(database ? { database } : {}) }
+    const why = typeof h.why === 'string' ? h.why.trim() : ''
+    return { label: h.label, call: h.call, ...(why ? { why } : {}), ...(database ? { database } : {}) }
   })
 
 export const NOT_TOLD = 'it could not be told to delete nothing'

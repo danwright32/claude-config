@@ -6,10 +6,10 @@ import { adminEndpoints, EACH_RUN_PAGE } from '../hooks/adminmerge.ts'
 import { checkEndpoint, fileOf } from '../hooks/deploynight.ts'
 import { REST_RESUME } from '../hooks/driver.ts'
 import { RUNS_ANOTHER } from '../hooks/nightbans.ts'
-import { databaseDeny } from '../hooks/nightdatabase.ts'
 import { NIGHT_LATEST, nightSaid } from '../hooks/nightsaid.ts'
+import { SEND_AGAIN_RULE, sleepWorded } from '../hooks/sendagain.ts'
 import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, edit, isItLive, keptJob, lastModes, MIN, night, type Opts, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withJobs, withOldKit, world } from './engine-harness.tsx'
-import { merged, leave, openPr, recordOf, LISTS_PATH, listsFile, stateWrites, reloadedWith, asRegExp, marker, worker, asleepWorker, kinds, stopFailure, BREAKER, stopWith, turnStart } from './register-shared.ts'
+import { merged, leave, openPr, recordOf, LISTS_PATH, listsFile, stateWrites, reloadedWith, asRegExp, marker, worker, asleepWorker, kinds, stopFailure, BREAKER, stopWith, turnStart, morningOf } from './register-shared.ts'
 
 const CHROME = 'mcp__claude-in-chrome__'
 
@@ -370,6 +370,7 @@ test('asleep, a call that makes more than one merge in a repository where a merg
   const said =
     'Blocked overnight: this would make 2 merges in o/r, and a merge in o/r deploys, and how each deploy there ended is read before the next merge is let through, which one call making 2 merges leaves no room for. Send one merge a call, each on its own: this refusal is not final for any of them.'
   expect(await call($ as never, bash(`${ADMIN_MERGE_CMD} && gh pr merge 8 --admin --squash --match-head-commit ${ADMIN_SHA}`))).toBe(said)
+  expect(sleepWorded(said)).toBe(true)
   // Two helper merges in one line never reach that count: the helper is a pinned form only typed alone.
   expect(await call($ as never, bash(`${HELPER_MERGE(7)} && ${HELPER_MERGE(8)}`, 'c2'))).toMatch(
     asRegExp('Blocked overnight: this would merge a PR with merge-when-ready.sh, and a merge in o/r deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly'),
@@ -623,7 +624,7 @@ test('asleep, a database push inside any command the night knows to run another 
   const closed = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], closed: [] }), night: { [DELETES_READER]: READER_PASSES } })
   await start($ as never, closed.clock)
   for (const [n, c] of CARRIED_PUSHES.entries()) expect({ c, said: String(await call($ as never, bash(c, `x${n}`))).slice(0, 86) }).toEqual({ c, said: `Blocked overnight: this would ${PUSH_COUNTED}, and o/r is` })
-  expect(closed.w.readerAsked).toEqual([])
+  expect(closed.w.readerAsked.length).toBe(CARRIED_PUSHES.length)
 })
 
 test('asleep where the repository only merges, a database push inside another command is counted for the reader of deletes, at the call and at its permission prompt (#5964)', withDeps, async ($, on) => {
@@ -679,13 +680,13 @@ test("asleep, a migration or a statement that writes through the connector is he
     'Blocked overnight: this would apply a migration with apply_migration, and o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys. Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.',
   )
   expect(await call($ as never, WRITES as never)).toMatch(/^Blocked overnight: this would change a database with execute_sql, and o\/r is on neither list in mods\/sleep-repos\.local\.json/)
-  expect(closed.w.readerAsked).toEqual([])
+  expect(closed.w.readerAsked.length).toBe(2)
   expect(((s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as { label: string; call: string; why?: string }[]).map(h => [h.label, h.call.split(' ')[0], h.why])).toEqual([
     ['apply a migration with apply_migration', MIGRATION.tool, 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys'],
     ['change a database with execute_sql', WRITES.tool, 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys'],
   ])
   expect(await call($ as never, READS as never)).toBe('ran')
-  expect(closed.w.readerAsked.length).toBe(1)
+  expect(closed.w.readerAsked.length).toBe(3)
   expect(await call($ as never, bash('supabase db push', 'w3'))).toMatch(/so tonight it applies no database change, as it neither merges nor deploys\. Leave the database change unapplied and write a note for the morning report/)
 })
 
@@ -703,10 +704,10 @@ test("asleep, a connector change an agent sends is held to the lists by the repo
   await start($ as never, clock)
   expect(await call($ as never, { ...MIGRATION, agentId: 'a1' } as never)).toMatch(/^Blocked overnight: this would apply a migration with apply_migration, and o\/unlisted is on neither list/)
   expect(await call($ as never, { ...MIGRATION, tool_use_id: 'm2', agentId: 'a2' } as never)).toMatch(/^Blocked overnight: this would apply a migration with apply_migration, and which repository this reaches could not be told/)
-  expect(w.readerAsked).toEqual([])
+  expect(w.readerAsked.length).toBe(2)
   expect(await call($ as never, { ...MIGRATION, tool_use_id: 'm3', agentId: 'a3' } as never)).toBe('ran')
   expect(await call($ as never, { ...MIGRATION, tool_use_id: 'm4' } as never)).toBe('ran')
-  expect(w.readerAsked.length).toBe(2)
+  expect(w.readerAsked.length).toBe(4)
 })
 
 test("asleep, a push or a migration up an agent sends by Bash is held to the lists by the repository of the agent's own folder (#5964)", withDeps, async ($, on) => {
@@ -723,10 +724,10 @@ test("asleep, a push or a migration up an agent sends by Bash is held to the lis
   expect(await call($ as never, { tool: 'Bash', command: 'supabase db push', tool_use_id: 'p1', agentId: 'a1' } as never)).toMatch(/^Blocked overnight: this would apply database changes with supabase db push, and o\/unlisted is on neither list/)
   expect(await call($ as never, { tool: 'Bash', command: 'supabase migration up', tool_use_id: 'p2', agentId: 'a1' } as never)).toMatch(/^Blocked overnight: this would apply database changes with supabase migration up, and o\/unlisted is on neither list/)
   expect(await call($ as never, { tool: 'Bash', command: 'supabase migration up', tool_use_id: 'p5', agentId: 'a9' } as never)).toMatch(/^Blocked overnight: this would apply database changes with supabase migration up, and which repository this reaches could not be told/)
-  expect(w.readerAsked).toEqual([])
+  expect(w.readerAsked.length).toBe(3)
   expect(await call($ as never, { tool: 'Bash', command: 'supabase db push', tool_use_id: 'p3', agentId: 'a3' } as never)).toBe('ran')
   expect(await call($ as never, bash('supabase db push', 'p4'))).toBe('ran')
-  expect(w.readerAsked.length).toBe(2)
+  expect(w.readerAsked.length).toBe(5)
 })
 
 test('asleep, a dry run goes ahead in any repository, and a call that names no database client starts no reader of deletes (#5964)', withDeps, async ($, on) => {
@@ -741,12 +742,12 @@ test('asleep, a dry run goes ahead in any repository, and a call that names no d
   expect(w.runs.filter(r => r[0] === 'python3' && r.includes('night')).length).toBe(1)
 })
 
-test('asleep, a database change in a repository closed tonight is refused before any reader is asked (#5964)', withDeps, async ($, on) => {
+test('asleep, a database change in a repository closed tonight is refused though the reader of deletes clears it, and the reader is asked only for the mark the held row keeps (#5964, #6116)', withDeps, async ($, on) => {
   const closed = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], closed: [] }), night: { [DELETES_READER]: READER_PASSES } })
   await start($ as never, closed.clock)
   expect(await call($ as never, bash('supabase db push'))).toMatch(asRegExp('Blocked overnight: this would apply database changes with supabase db push, and o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys.'))
   expect(await call($ as never, bash('supabase migration up', 'c2'))).toMatch(/^Blocked overnight: this would apply database changes with supabase migration up/)
-  expect(closed.w.readerAsked).toEqual([])
+  expect(closed.w.readerAsked.length).toBe(2)
 })
 
 test('asleep where the repository only merges, a function deploy, a secret and a database reset keep their refusals (#5964)', withDeps, async ($, on) => {
@@ -820,6 +821,114 @@ test('a mark kept while the held list could not be read survives the read that t
     { label: 'run supabase db push', call: 'supabase db push', banned: true, database: { deletes: true, why } },
     { label: 'delete the branch replaced-fix, and whether its work is merged could not be told', call: 'git push origin --delete replaced-fix', banned: true },
   ])
+})
+
+const CLOSED_NIGHT = { mayDeploy: [], mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], closed: [] }
+const NO_CHANGE_TONIGHT = 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change, as it neither merges nor deploys'
+const DROPS_A_COLUMN = 'supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note'
+const NO_DRY_RUN = 'no dry run of /repo was found in this session. Run `supabase db push --dry-run` in that directory first, then send the push again'
+
+test("asleep, a database change tonight's lists hold is kept with the list's reason and the mark of what the reader of deletes says of it (#6116)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: { [DELETES_READER]: readerRefuses('run supabase db push', DROPS_A_COLUMN, true) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('supabase db push', 'h1'))).toMatch(asRegExp(`Blocked overnight: this would apply database changes with supabase db push, and ${NO_CHANGE_TONIGHT}.`))
+  expect(keptRows(s)).toEqual([{ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT, database: { deletes: true, why: DROPS_A_COLUMN } }])
+  w.o.night = { [DELETES_READER]: readerRefuses('run supabase migration up', NO_DRY_RUN, false, true) }
+  expect(await call($ as never, bash('supabase migration up', 'h2'))).toMatch(/^Blocked overnight: this would apply database changes with supabase migration up/)
+  expect(keptRows(s)[1]).toEqual({ label: 'apply database changes with supabase migration up', call: 'supabase migration up', why: NO_CHANGE_TONIGHT, database: { deletes: false, why: NO_DRY_RUN } })
+  w.o.night = {}
+  expect(await call($ as never, bash('cd /repo && supabase db push --linked', 'h3'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
+  expect(keptRows(s)[2]).toMatchObject({ call: 'cd /repo && supabase db push --linked', why: NO_CHANGE_TONIGHT, database: { deletes: false } })
+  expect(keptRows(s)[2]?.database?.why).toMatch(/^the reader of what it deletes could not run \(unexpected: python3 -I -B -S .*\), so whether it deletes data cannot be told$/)
+})
+
+test("asleep, a merge tonight's lists hold, and a database change they hold that the reader of deletes clears, are kept unmarked, and no reader is asked about a call that names no database client (#6116)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 12', 'g1'))).toMatch(/^Blocked overnight: this would merge a PR, and o\/r is on neither list/)
+  expect(w.readerAsked).toEqual([])
+  expect(await call($ as never, bash('supabase db push', 'g2'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
+  expect(w.readerAsked.length).toBe(1)
+  expect(keptRows(s)).toEqual([
+    { label: 'merge a PR', call: 'gh pr merge 12', why: 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys' },
+    { label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT },
+  ])
+})
+
+test('asleep where the repository only merges, a database reset the lists hold as a deploy is kept with the mark of what the reader of deletes says of it (#6116)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const cannot = 'supabase db reset --linked empties the linked database before it runs the migrations again'
+  const { clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: { [DELETES_READER]: readerRefuses('run supabase db reset', cannot, true) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('supabase db reset --linked', 'k1'))).toMatch(/^Blocked overnight: this would deploy with supabase, and o\/r may merge overnight but never deploy/)
+  expect(keptRows(s)).toEqual([{ label: 'deploy with supabase', call: 'supabase db reset --linked', why: expect.stringContaining('o/r may merge overnight but never deploy'), database: { deletes: true, why: cannot } }])
+})
+
+test("asleep, a connector statement tonight's lists hold is kept with the list's reason and the mark of what the reader of deletes says of it, a drop table among them (#6116)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const drops = 'the statement deletes data: it drops a table. Statement: drop table t'
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: { [DELETES_READER]: readerRefuses('change a database with execute_sql', drops, true) } })
+  await start($ as never, clock)
+  const DROP = { tool: 'mcp__claude_ai_Supabase__execute_sql', query: 'drop table t', tool_use_id: 'x1' }
+  expect(await call($ as never, DROP as never)).toMatch(/^Blocked overnight: this would change a database with execute_sql, and o\/r is on neither list in mods\/sleep-repos\.local\.json/)
+  expect(keptRows(s)).toEqual([{ label: 'change a database with execute_sql', call: `${DROP.tool} ${JSON.stringify({ query: 'drop table t' })}`, why: NO_CHANGE_TONIGHT, database: { deletes: true, why: drops } }])
+  expect(asked(w).map(p => [p.tool, p.input.query])).toEqual([[DROP.tool, 'drop table t']])
+  w.o.night = { [DELETES_READER]: READER_PASSES }
+  expect(await call($ as never, MIGRATION as never)).toMatch(/^Blocked overnight: this would apply a migration with apply_migration/)
+  expect(keptRows(s)[1]).toEqual({ label: 'apply a migration with apply_migration', call: `${MIGRATION.tool} ${JSON.stringify({ name: 'x', query: MIGRATION.query })}`, why: NO_CHANGE_TONIGHT })
+  w.o.night = {}
+  expect(await call($ as never, { ...WRITES, tool_use_id: 'x3' } as never)).toMatch(/^Blocked overnight: this would change a database with execute_sql/)
+  expect(keptRows(s)[2]).toMatchObject({ why: NO_CHANGE_TONIGHT, database: { deletes: false } })
+  expect(keptRows(s)[2]?.database?.why).toMatch(/^the reader of what it deletes could not run /)
+})
+
+test('asleep, a call refused as banned that also holds a database change is kept as banned with the mark of what the reader of deletes says of it (#6116)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: readerRefuses('run supabase db push', DROPS_A_COLUMN, true) } })
+  await start($ as never, clock)
+  const both = 'git push origin --delete replaced-fix && supabase db push'
+  expect(await call($ as never, bash(both, 'n1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not delete the branch replaced-fix/)
+  expect(keptRows(s)).toEqual([{ label: 'delete the branch replaced-fix, and whether its work is merged could not be told', call: both, banned: true, database: { deletes: true, why: DROPS_A_COLUMN } }])
+  expect(asked(w).map(p => p.input.command)).toEqual([both])
+  expect(await call($ as never, bash('git push origin --delete other-fix', 'n2'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  expect(w.readerAsked.length).toBe(1)
+  expect(keptRows(s)[1]).toEqual({ label: 'delete the branch other-fix, and whether its work is merged could not be told', call: 'git push origin --delete other-fix', banned: true })
+  w.o.night = { [DELETES_READER]: READER_PASSES }
+  const cleared = 'git push origin --delete third-fix && supabase db push'
+  expect(await call($ as never, bash(cleared, 'n3'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  expect(keptRows(s)[2]).toEqual({ label: 'delete the branch third-fix, and whether its work is merged could not be told', call: cleared, banned: true })
+  w.o.night = { [DELETES_READER]: readerRefuses('run supabase db push', NO_DRY_RUN, false, true) }
+  const undried = 'git push origin --delete fourth-fix && supabase db push'
+  expect(await call($ as never, bash(undried, 'n4'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  expect(keptRows(s)[3]).toEqual({ label: 'delete the branch fourth-fix, and whether its work is merged could not be told', call: undried, banned: true, database: { deletes: false, why: NO_DRY_RUN } })
+})
+
+test("a list held row keeps the list's reason when the same call is later held with a mark, and keeps its mark when later held without one (#6116)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('supabase db push', 'r1'))).toMatch(/^Blocked overnight/)
+  expect(keptRows(s)).toEqual([{ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT }])
+  w.o.night = { [DELETES_READER]: readerRefuses('run supabase db push', DROPS_A_COLUMN, true) }
+  expect(await call($ as never, bash('supabase db push', 'r2'))).toMatch(/^Blocked overnight/)
+  expect(keptRows(s)).toEqual([{ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT, database: { deletes: true, why: DROPS_A_COLUMN } }])
+  w.o.night = { [DELETES_READER]: READER_PASSES }
+  expect(await call($ as never, bash('supabase db push', 'r3'))).toMatch(/^Blocked overnight/)
+  expect(keptRows(s)).toEqual([{ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT, database: { deletes: true, why: DROPS_A_COLUMN } }])
+})
+
+test('asleep, a held database change whose mark cannot be written is still refused and still kept in memory for the morning with its mark (#6116)', withDeps, async ($, on) => {
+  on('state.set', async ($, e, next) => ((e as { key?: string }).key === 'wakeHeld' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ generation: 'g1', workers: ['s1'], repos: CLOSED_NIGHT }) }, night: { [DELETES_READER]: readerRefuses('run supabase db push', DROPS_A_COLUMN, true) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('supabase db push', 'u1'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
+  await clock.advance(MIN)
+  delete w.files[CURRENT]
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain(`9.1 apply database changes with supabase db push (${NO_CHANGE_TONIGHT}). Held because it deletes data: ${DROPS_A_COLUMN}. The call refused: supabase db push`)
 })
 
 test('asleep, a push with no dry run behind it is refused with the way to settle it, and is not kept for the morning (#5964)', withDeps, async ($, on) => {
@@ -972,15 +1081,19 @@ test('asleep, inline code the reader cannot read runs, and a ban keeps its words
 // driver keeps blocking never is. Here the stand in mod-kit lacks mergeHelper the same way.
 const SKEW = 'scope-modes and mod-kit are out of step in this session: the mod-kit loaded here has no mergeHelper, which scope-modes needs, so a mod was updated after this session loaded it. A new session loads them together.'
 const NOTES_LOST = 'Until then scope modes cannot note the branches this session makes or the PRs it opens, so winding down may not finish them.'
-const SKEW_DENY = `Blocked overnight: ${SKEW} So no call can be checked for a merge or deploy, and none runs. End this turn now so this session can load its mods again; do not try this call another way.`
+const SKEW_DENY = `Blocked overnight: ${SKEW} So no call can be checked for a merge, deploy or database change, and none runs. End this turn now so this session can load its mods again; do not try this call another way.`
 
 test('asleep, a mod-kit older than this mod refuses each call as one it cannot check, naming the skew and its remedy, and tells Dan once (#1281)', withOldKit, async ($, on) => {
+  const s = stateWrites(on)
   const { w, clock } = world(on, { ...night({ mayDeploy: [], mergeOnly: [{ repo: 'o/quiet', mergeDeploys: false }], closed: [] }), origins: { '/quiet': 'git@github.com:o/quiet.git' } })
   await start($ as never, clock)
   const before = w.reached.length
   // Still fail closed: a merge it cannot read is refused, and so is every other call, since
   // without the reader none can be told apart from one that runs the merge helper.
   for (const c of ['echo hi', 'git status', 'cd /quiet && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --squash']) expect(await call($ as never, bash(c))).toBe(SKEW_DENY)
+  expect(await call($ as never, bash('supabase db push', 'k1'))).toBe(SKEW_DENY)
+  const unread = { deletes: false, why: `the reader of what it deletes could not run (${SKEW}), so whether it deletes data cannot be told` }
+  expect(keptRows(s).map(h => [h.call, h.why, h.database])).toEqual(['echo hi', 'git status', 'cd /quiet && bash ~/.claude/hooks/lib/merge-when-ready.sh 5 --squash', 'supabase db push'].map(c => [c, SKEW, unread]))
   expect(w.reached.length).toBe(before)
   // Dan hears it once, never once a call.
   expect(w.toasts.filter(t => t.includes('out of step'))).toEqual([SKEW])
@@ -999,14 +1112,14 @@ test('a worker whose mods are out of step rests at its Stop, touching its own ma
   expect(String(touched[0]?.[2])).toMatch(/\/scope-modes\/\.claude-plugin\/plugin\.json$/)
   expect(w.released).toEqual([])
   expect(w.appended.map(a => JSON.parse(a.line) as { kind: string; text: string }).filter(n => n.kind === 'finding').map(n => n.text)).toEqual([
-    `${SKEW} Every call was refused, since none could be checked for a merge or deploy, so this session rests a minute to load its mods again.`,
+    `${SKEW} Every call was refused, since none could be checked for a merge, deploy or database change, so this session rests a minute to load its mods again.`,
   ])
   await clock.advance(MIN)
   expect(w.prompts).toEqual([REST_RESUME])
   // The turn it starts meets the skew again: the rest did not mend it, so the night ends here.
   expect(await call($ as never, bash('echo hi'))).toBe(SKEW_DENY)
   expect((await stop($ as never)).block).toBeUndefined()
-  const why = `${SKEW} Loading its mods again did not mend it, so this session stops for the night: every call it makes is refused, since none can be checked for a merge or deploy.`
+  const why = `${SKEW} Loading its mods again did not mend it, so this session stops for the night: every call it makes is refused, since none can be checked for a merge, deploy or database change.`
   expect(JSON.parse(w.files[DRIVER] as string).stopped).toBe(why)
   expect(w.released.map(r => r.slice(0, 5))).toEqual([['/repo', '7', 's1', 'parked', why]])
   expect((await stop($ as never)).block).toBeUndefined()
@@ -1539,14 +1652,10 @@ test('asleep, every session is told on each prompt what goes ahead and what is r
   const told = (await say($ as never, 'hello')).context?.join('\n')
   expect(told).toContain(nightSaid())
   expect(told).toContain(
-    'A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. Two exceptions: for a refusal that says auto mode\'s safety check gave no verdict, or that a guard ran out of time, follow "One unchanged resend after no verdict" in ~/.claude/CLAUDE.md. And where sleep mode itself refuses a database change with the words "Nothing waits for Dan while that can settle it", that refusal asks for a dry run first or says how to write the command: do that once, as it says, and after a second refusal leave the change for the morning. An override or a skip flag that a refusal names is never such a way, whichever gate names it, and every other refusal by that list or by the classifier stays final.',
+    `A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. Two exceptions: for a refusal that says auto mode's safety check gave no verdict, or that a guard ran out of time, follow "One unchanged resend after no verdict" in ~/.claude/CLAUDE.md. ${SEND_AGAIN_RULE}`,
   )
   expect(told).not.toContain('A refusal that itself says how to send the call again')
-  const quoted = 'Nothing waits for Dan while that can settle it'
-  const settles = databaseDeny({ what: 'run supabase db push', why: 'no dry run of /repo was found in this session. Run `supabase db push --dry-run` in that directory first, then send the push again', deletes: false, retry: true }, false)
-  const waits = databaseDeny({ what: 'run supabase db push', why: 'a.sql deletes data: it drops a table', deletes: true, retry: false }, true)
-  expect(settles).toMatch(/^Refused: sleep mode is on, and this did not run supabase db push yet/)
-  expect([settles.includes(quoted), waits.includes(quoted)]).toEqual([true, false])
+  expect(told).not.toContain('Nothing waits for Dan while that can settle it')
   w.files[CURRENT] = asleepRecord({ workers: ['s9'] })
   expect((await say($ as never, 'hello')).context?.join('\n')).toContain(nightSaid())
   delete w.files[CURRENT]
@@ -2328,4 +2437,4 @@ test('a bedtime answer is written beside the record, never as a half file in the
   expect(w.fsWrites.filter(f => f.startsWith(`${'/Users'}/x/.claude/mods/`))).toEqual([])
 })
 
-closingChecks({ holds: ['bedtime', 'night start', 'resume'], ownAsksOver: 10 })
+closingChecks({ holds: ['bedtime', 'morning', 'night start', 'resume'], ownAsksOver: 10 })

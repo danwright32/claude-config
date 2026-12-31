@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { expandCommands } from '../hooks/nightbans.ts'
-import { asksReader, connectorChange, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
 import { readCommands } from './read.ts'
 import { DATABASE_CHANGE_CASES } from './database-change-cases.ts'
 
@@ -172,5 +172,21 @@ describe('what a refused database change is told (#5964)', () => {
     expect(databaseCard({ what: 'run supabase db push', why: 'x', deletes: true, retry: false })).toEqual({ guard: 'Sleep mode', reason: 'Dan is asleep, so this would not run supabase db push: it deletes data.', safeWay: 'Claude leaves it for the morning and carries on.' })
     expect(databaseCard({ what: 'run supabase db push', why: 'x', deletes: false, retry: false })).toEqual({ guard: 'Sleep mode', reason: 'Dan is asleep, so this would not run supabase db push: whether it deletes data cannot be told.', safeWay: 'Claude leaves it for the morning and carries on.' })
     expect(databaseCard({ what: 'run supabase db push', why: 'x', deletes: false, retry: true })).toEqual({ guard: 'Sleep mode', reason: 'Dan is asleep, so this would not run supabase db push as it was sent.', safeWay: 'Claude sends it again the way the refusal says.' })
+  })
+})
+
+describe('the mark a held call keeps of what the reader of deletes said of it (#6116)', () => {
+  test('a reader that says it deletes marks it as deleting, with the reader reason', () => {
+    expect(heldMark({ what: 'run supabase db push', why: 'a.sql deletes data: it drops a table', deletes: true, retry: false })).toEqual({ deletes: true, why: 'a.sql deletes data: it drops a table' })
+  })
+  test('a call the reader was not asked about, or cleared, carries no mark', () => {
+    expect(heldMark(undefined)).toBeUndefined()
+    expect(heldMark(readAnswer({ exitCode: 0, stdout: '{"verdict": "pass"}\n', stderr: '' }))).toBeUndefined()
+  })
+  test('anything else is marked as one that could not be told, with the reason: a missing dry run, a reader that failed, an answer that could not be read, a tool it cannot read', () => {
+    expect(heldMark({ what: 'run supabase db push', why: 'no dry run of /repo was found in this session', deletes: false, retry: true })).toEqual({ deletes: false, why: 'no dry run of /repo was found in this session' })
+    expect(heldMark(readerFailed('it timed out'))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (it timed out), so whether it deletes data cannot be told' })
+    expect(heldMark(readAnswer({ exitCode: 0, stdout: 'Traceback', stderr: '' }))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (its answer could not be read), so whether it deletes data cannot be told' })
+    expect(heldMark(unreadChange('mcp__claude_ai_Supabase__merge_branch'))?.deletes).toBe(false)
   })
 })

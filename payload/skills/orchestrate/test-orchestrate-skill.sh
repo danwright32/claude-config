@@ -124,10 +124,42 @@ check "#2490 agents never put a worktree in the temp folder" "$(has "$RULES" 'Ne
 check "#3028 agent rules say a refused command is final" "$(has "$RULES" 'A refused command is final.')"
 check "#3028 agent rules name every other way a refusal is never retried" "$(has "$RULES" 'never retried in pieces, as a test file, through another tool or by another agent')"
 check "#3028 agent rules say to stop and report the refusal" "$(has "$RULES" 'stop and report the refusal')"
-check "#6116 the fourth exception is only sleep mode's own refusal of a database change, by its words" "$(has "$RULES" 'The fourth: where sleep mode itself refuses a database change with the words "Nothing waits for Dan while that can settle it", that refusal asks for a dry run first or says how to write the command: do that once, as it says, and after a second refusal leave the change for the morning and report it under item 6 (claude-config#5964, #6116).')"
+check "#6116 the fourth exception is a refusal sleep mode itself words, told by how it starts, and followed as often as it says" "$(has "$RULES" 'The fourth: a refusal sleep mode itself words, one that starts "Refused: sleep mode is on", "Blocked overnight:" or "Refused (scope modes, at the permission prompt): Dan is asleep", is followed in two cases: told to send the same command again, send it each time it says so, after the wait it names; told what to do first or how to write the command, do that once, and if refused again leave it for the morning and report it under item 6 (claude-config#5964, #6116). This exception reaches no refusal that starts any other way.')"
 check "#6116 an override or a skip flag a refusal names is never a way to send the call again" "$(has "$RULES" 'An override or a skip flag that a refusal names is never such a way, whichever gate names it: that refusal is final.')"
 check "#6116 no exception covers every refusal that says how to send the call again" "$(grep -F -q -- 'a refusal that itself says how to send the call again' "$RULES" && echo 'the exception for any gate is still there' || echo ok)"
-check "#6116 the words the agent rules quote are the ones sleep mode's refusal says" "$(grep -F -q -- 'Nothing waits for Dan while that can settle it: do as it says' "$DIR/../../mods/scope-modes/hooks/nightdatabase.ts" && echo ok || echo 'nightdatabase.ts no longer says the quoted words')"
+SLEEP_HOOKS="$DIR/../../mods/scope-modes/hooks"
+SEND_AGAIN_CASES="$DIR/../../mods/scope-modes/tests/sendagain.test.ts"
+SAYS_AGAIN='[Ss]end it again|[Ss]end the same (command|call) again|[Tt]ry it again|refusal is not final|Send it in one of those two forms|do as it says|name it, as the first argument'
+sleep_openings() {
+  sed -n '/^export const SLEEP_OPENINGS = \[$/,/^\]/p' "$SLEEP_HOOKS/sendagain.ts" 2>/dev/null | sed -n "s/^  '\(.*\)',\$/\1/p"
+}
+openings_quoted() {
+  local n=0 missing='' opening
+  while IFS= read -r opening; do
+    n=$((n + 1))
+    grep -F -q -- "\"$opening\"" "$RULES" || missing="$missing [$opening]"
+  done < <(sleep_openings)
+  if [[ $n -lt 3 ]]; then echo "only $n openings were read from the mod's sendagain.ts"
+  elif [[ -n "$missing" ]]; then echo "not quoted in the agent rules:$missing"
+  else echo ok; fi
+}
+says_again_uncovered() { # says_again_uncovered <file of cases>
+  local n=0 hit file line at words found
+  while IFS= read -r hit; do
+    file="${hit%%:*}"
+    line="${hit#*:}"
+    n=$((n + 1))
+    found=''
+    while IFS='|' read -r at words; do
+      if [[ "$at" == "$file" && "$line" == *"$words"* ]]; then found=1; break; fi
+    done < <(sed -n "s/^  { at: '\([^']*\)', words: '\([^']*\)'.*/\1|\2/p" "$1")
+    [[ -n "$found" ]] || echo "$file: ${line:0:140}"
+  done < <(cd "$SLEEP_HOOKS" && grep -E -- "$SAYS_AGAIN" *.ts | grep -v -E '^[^:]+:[[:space:]]*(//|\*|/\*)' | grep -v -F 'never send it again' | grep -v '^sendagain\.ts:')
+  [[ $n -ge 10 ]] || echo "only $n hook lines that say to send a call again were found"
+}
+check "#6116 the agent rules quote every opening the mod takes as sleep mode's own" "$(openings_quoted)"
+check "#6116 every sleep mode line that says to send a call again has its case in the mod's sendagain test" "$(uncovered="$(says_again_uncovered "$SEND_AGAIN_CASES")"; [[ -z "$uncovered" ]] && echo ok || echo "no case for: $uncovered")"
+check "#6116 a line that says to send a call again and has no case is found" "$(uncovered="$(says_again_uncovered /dev/null)"; [[ "$uncovered" == *'deploynight.ts: '* && "$uncovered" == *'nightdatabase.ts: '* ]] && echo ok || echo 'a hook line with no case was not reported')"
 # claude-config#3173: the Slack drafts gate names one route in some of its refusals, the no network
 # wrapper, and Dan decided on 2026-11-18 that a command run under it passes. The rules say a
 # refusal that names that route may be run again that way, and only then.

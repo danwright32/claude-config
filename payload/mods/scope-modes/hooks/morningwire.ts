@@ -381,7 +381,7 @@ export const MORNING_PICKER_SCHEMA = {
   },
 } as const
 export const MORNING_PICKER_DESCRIPTION =
-  'Build this morning\'s pickers after a night of sleep mode: every row that needs Dan, asked in AskUserQuestion pickers of one question each, rows of a kind as up to three tick boxes, one picker after another. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, and a 3.n question during an interview he asked for, are asked all the same. It answers with what to do and leave, and the exact input of the first picker; each answer of his hands you the next. Called with nothing, it hands back the picker still to ask. Only his choice in a dialog acts on a row asked.'
+  'Build this morning\'s pickers after a night of sleep mode: every row that needs Dan, asked in AskUserQuestion pickers of one question each, rows of a kind as up to three tick boxes, one picker after another. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, a 3.n question during an interview he asked for, and a database change sleep mode held because it deletes data or could not be told to delete nothing, are asked all the same, and such a database change is refused unless its "needs" is "cannot-be-undone". It answers with what to do and leave, and the exact input of the first picker; each answer of his hands you the next. Called with nothing, it hands back the picker still to ask. Only his choice in a dialog acts on a row asked.'
 
 export const FILED_ALREADY = 'it is filed already'
 export const leftOutSaid = (n: string, failed: string | null): string =>
