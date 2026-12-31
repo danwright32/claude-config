@@ -213,6 +213,17 @@ check_eq "a finding main's advisory says that the other copy's advisory could no
 check "that push goes through with the finding lost, so it is newly allowed" "  lessons advisory: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
 check "a refusing hook that could not read the push still refuses it, so it stays unread" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 1, out of time 0, other 0" "$out"
 
+printf '%s\n' "check-style-guide.sh four unread" "check-deferrals.sh four unread" "check-grep-quiet-invert.sh four unread" \
+  "check-doc-issue-refs.sh four unread" "lessons-advisory.sh four did-not-read" > "$M/rules"
+printf '%s\n' "check-deferrals.sh four crash" "check-grep-quiet-invert.sh four unread" "check-doc-issue-refs.sh four refuse" > "$B/rules"
+run_count "$WORK/results-n" --ranges 1 "$REPO"
+check_eq "a push main's copy could not read and so refused, that the other copy lets through, ends the count with exit 1" "1" "$rc"
+check "one the other copy allows is newly allowed" "  style: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
+check "one the other copy crashes on is newly allowed" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
+check "one the other copy could not read either is unread" "  quiet inverted grep: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 1, out of time 0, other 0" "$out"
+check "one the other copy refuses for a finding did not get through" "  doc issue references: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 0, other 1" "$out"
+check "main's advisory blocks nothing, so one it could not read is not newly allowed" "  lessons advisory: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 0, other 1" "$out"
+
 : > "$M/rules"
 : > "$B/rules"
 for gate in check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-doc-issue-refs.sh; do

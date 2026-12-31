@@ -30,7 +30,8 @@ main's copy ran past its time on is counted apart and is no verdict, and so is o
 allows that the compared copy ran past its time on. A push main's copy refuses got through, and is
 counted as newly allowed, when the compared copy allows it, crashes on it, says it did not run for
 it, or runs past its time on it (a hook stopped at its time does not block), and when the compared
-advisory could not read it (the advisory never blocks, so the finding is lost).
+advisory could not read it (the advisory never blocks, so the finding is lost). A push main's
+style, deferral, grep or doc copy could not read is one it refuses.
 
   --results <folder>      Kept. One file of finished ranges for each repository, so a count that
                           was stopped goes on from where it was. It costs hours to make again, so
@@ -319,6 +320,14 @@ got_through() {
   esac
 }
 
+was_refused() {
+  case "$2" in
+    refuse) return 0 ;;
+    unread) [ "${GATES[$1]}" != lessons-advisory.sh ] ;;
+    *) return 1 ;;
+  esac
+}
+
 SAME=(); WORDS=(); REFUSED=(); ALLOWED=(); UNREAD=(); TIMED=(); OTHER=(); ASKED=()
 for index in "${!GATES[@]}"; do
   SAME[$index]=0; WORDS[$index]=0; REFUSED[$index]=0; ALLOWED[$index]=0; UNREAD[$index]=0; TIMED[$index]=0; OTHER[$index]=0; ASKED[$index]=0
@@ -340,7 +349,7 @@ for key in ${KEYS[@]+"${KEYS[@]}"}; do
       [ "${stamp:-}" = "$STAMP" ] || continue
       ASKED[$index]=$((ASKED[$index] + 1))
       if [ "$main_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
-      elif [ "$main_verdict" = refuse ] && got_through "$index" "$branch_verdict"; then ALLOWED[$index]=$((ALLOWED[$index] + 1))
+      elif was_refused "$index" "$main_verdict" && got_through "$index" "$branch_verdict"; then ALLOWED[$index]=$((ALLOWED[$index] + 1))
       elif [ "$branch_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
       elif [ "$branch_verdict" = unread ]; then UNREAD[$index]=$((UNREAD[$index] + 1))
       elif [ "$main_verdict" = "$branch_verdict" ]; then
