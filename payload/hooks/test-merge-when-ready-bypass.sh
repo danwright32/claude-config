@@ -729,7 +729,7 @@ fresh "$OLD" 0 "$GREEN"; ds_night; ds_earlier 5; ds_checks failure
 out="$(by_asleep 7 --squash)"; rc=$?
 check_eq "#4920 after a failed overnight deploy the next merge there stops for a person" "1" "$rc"
 check_eq "#4920 after a failed overnight deploy: no merge is sent" "0" "$(ds_merges)"
-check "#4920 after a failed overnight deploy: it says which deploy failed, naming the check, in sleep mode's words" "Stopped: sleep mode is on and holds the merge of #7 in acme/widget: $DS_FAILED." "$out"
+check "#4920 after a failed overnight deploy: it says which deploy failed, naming the check, in sleep mode's words" "] Blocked overnight: sleep mode is on and holds the merge of #7 in acme/widget: $DS_FAILED." "$out"
 check "#4920 after a failed overnight deploy: it quotes the line a revert or a fix carries" "$DS_PAST" "$out"
 check "#4920 after a failed overnight deploy: and that nothing was merged" "Nothing was merged." "$out"
 check_eq "#4920 after a failed overnight deploy: the failure is kept, so it holds whatever GitHub shows later" "5" "$(jq -r '.pr' "$(ds_file 5 failed)" 2>&1)"
@@ -748,6 +748,8 @@ check_eq "#4920 while an earlier deploy is unconfirmed the merge stops" "1" "$rc
 check_eq "#4920 while an earlier deploy is unconfirmed: no merge is sent" "0" "$(ds_merges)"
 check "#4920 while an earlier deploy is unconfirmed: it says which, and why" "holds the merge of #7 in acme/widget: the deploy of PR #5, merged there earlier tonight, is still unconfirmed (its check Deploy app is in_progress on its merge commit ${DS_SHA:0:12})." "$out"
 check "#4920 while an earlier deploy is unconfirmed: and that the same command may be sent again" "This refusal is not final: send the same command again once that deploy has finished." "$out"
+check "#6116 while an earlier deploy is unconfirmed: the stop opens as sleep mode's own, so a sleeping session may follow it" "] Blocked overnight: sleep mode is on and holds the merge of #7 in acme/widget: the deploy of PR #5" "$out"
+check_not "#6116 while an earlier deploy is unconfirmed: the stop is not worded as the helper's own" "Stopped:" "$out"
 check_eq "#4920 while an earlier deploy is unconfirmed: nothing is kept as held" "no" "$( [ -e "$(ds_file 7 held-5)" ] && echo yes || echo no)"
 
 # A deploy that failed while this run waited: the bypass merge is asked about too, as its last step.
@@ -778,7 +780,7 @@ fresh "$OLD" 0 "$GREEN"; ds_night
 out="$(PATH="$BY_SLEEP/no-node:$PATH" by_asleep 7 --squash)"; rc=$?
 check_eq "#4920 the judgement cannot be run: the merge stops" "1" "$rc"
 check_eq "#4920 the judgement cannot be run: no merge is sent" "0" "$(ds_merges)"
-check "#4920 the judgement cannot be run: it says so, with what node answered" "Stopped: whether sleep mode holds the merge of #7 in acme/widget after an earlier deploy tonight could not be asked of the scope modes mod (node exited 1: TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension .ts). Nothing was merged." "$out"
+check "#4920 the judgement cannot be run: it says so, with what node answered" "] Blocked overnight: whether sleep mode holds the merge of #7 in acme/widget after an earlier deploy tonight could not be asked of the scope modes mod (node exited 1: TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension .ts). Nothing was merged. Run the same command again once that can be asked or sleep mode is off." "$out"
 
 # A sleep record that is not JSON names no repository, so the stop is not asked and the plain merge
 # goes on as on a Mac with no sleep record, as sleep mode's own check judges only a record it reads.
@@ -792,7 +794,7 @@ fresh "$OLD" 0 "$GREEN"; ds_night; ds_earlier 5; ds_checks failure
 jq -c 'del(.until)' "$BY_REC" > "$BY_REC.cut"; mv "$BY_REC.cut" "$BY_REC"
 out="$(by_asleep 7 --squash)"; rc=$?
 check_eq "#4920 a sleep record that names the repository and that sleep mode cannot read: the merge stops, and none is sent" "1 0" "$rc $(ds_merges)"
-check "#4920 a sleep record sleep mode cannot read: it says so, with sleep mode's own words for why" "Stopped: $DS_UNREAD (the sleep record names no end), so whether an earlier deploy in acme/widget failed tonight is not known. Nothing was merged." "$out"
+check "#4920 a sleep record sleep mode cannot read: it says so, with sleep mode's own words for why" "] Blocked overnight: $DS_UNREAD (the sleep record names no end), so whether an earlier deploy in acme/widget failed tonight is not known. Nothing was merged. Run the same command again once that can be read or sleep mode is off." "$out"
 check_eq "#4920 a sleep record sleep mode cannot read: nothing is written to a record of deploys" "no" "$( [ -e "$(ds_file 7)" ] && echo yes || echo no)"
 
 # What the entry answers for every other night, asked of it directly: one run of node each (L298).

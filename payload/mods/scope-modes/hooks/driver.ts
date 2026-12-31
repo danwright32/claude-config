@@ -431,10 +431,10 @@ export const decideStop = (i: StopInput): StopDecision => {
       d.restDue = true
       d.resumeAt = now + LIMITS.skewRestMs
       d.waits.push({ from: now, until: d.resumeAt })
-      const why = `${skew} Every call was refused, since none could be checked for a merge or deploy, so this session rests a minute to load its mods again.`
+      const why = `${skew} Every call was refused, since none could be checked for a merge, deploy or database change, so this session rests a minute to load its mods again.`
       return { kind: 'rest', record: d, why, reload: true, notes: [{ kind: 'finding', ...where, text: why }] }
     }
-    const why = `${skew} Loading its mods again did not mend it, so this session stops for the night: every call it makes is refused, since none can be checked for a merge or deploy.`
+    const why = `${skew} Loading its mods again did not mend it, so this session stops for the night: every call it makes is refused, since none can be checked for a merge, deploy or database change.`
     return stop(why, endEvery(i.claim, 'parked', why))
   }
   d.rested = false
