@@ -126,6 +126,24 @@ describe('the wake check', () => {
       'Dispatched run overnight: o/r Nightly (https://github.com/o/r/actions/runs/3)',
     ])
   })
+  test('every row about one repository names it, and one about none names none (#4931)', async () => {
+    const r = await check({
+      ...SEARCH_9(),
+      [ISSUE('o/r', 9)]: ok(JSON.stringify({ labels: [], milestone: null, body: '' })),
+      [OPEN('o/r')]: ok('[]'),
+      'gh api repos/o/r/milestones?state=all&per_page=100': fail('HTTP 502'),
+      'gh api repos/o/claude-config/commits?path=payload/LESSONS.md&since=2026-10-08T03:00:00Z': ok(JSON.stringify([{ sha: 'abcdef1234', commit: { message: 'Add L999' } }])),
+      [`mtime ${HOME}/.claude/LESSONS.md`]: ok(String(SINCE + 60_000)),
+      [RUNS('o/r')]: runs([{ id: 1, name: 'Nightly', event: 'schedule', conclusion: 'failure', created_at: AFTER, html_url: 'https://github.com/o/r/actions/runs/1' }]),
+      [RUNS('o/claude-config')]: fail('HTTP 502'),
+    })
+    const rows = [...r.hits, ...r.unmeasured]
+    const of = (word: string) => r.about[rows.find(t => t.startsWith(word)) ?? 'no such row'] ?? 'none'
+    expect([of(ROW_KINDS.issue), of(ROW_KINDS.lessonsGithub), of(ROW_KINDS.scheduled), of('milestones in o/r'), of('deploy runs in o/claude-config'), of(ROW_KINDS.lessonsInstalled)])
+      .toEqual(['o/r', 'o/claude-config', 'o/r', 'o/r', 'o/claude-config', 'o/claude-config'])
+    const none = await check({ 'gh api user --jq .login': fail('not logged in') })
+    expect(none.unmeasured.map(t => none.about[t] ?? 'none')).toEqual(['none'])
+  })
   test('a read that fails is said as not checked, never as nothing found (L460)', async () => {
     const r = await check({
       [`gh search issues --author @me --created >=2026-10-08T03:00:00Z --json repository,number,title,url --limit 100`]: fail('HTTP 403: rate limited'),
