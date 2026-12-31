@@ -19911,46 +19911,53 @@ connected tool is under way, and every other call has been seen to run (`tool.ru
 a permission decision that takes minutes keeps it from typing for all of them. Each look fills the
 box with no text in `insert` mode, which leaves the cursor where it is. After both looks it reads
 once more that the session is still disconnected, was not disconnected by hand, and is still in a
-turn. It refuses while the keyboard is somewhere the look says nothing about. A pane of any mod, or
-the band above the prompt, takes typed keys while the look still finds the box free: measured on
-2026-12-30, a pane's text field was given the command and submitted it. The mod hears a pane take
-and lose the keyboard from `ui.open`, `ui.focus`, `ui.close` and `isFocused` in its drawing. It
-hears the band take it from `ui.focus`, and does not hear the band let go, since only mod-kit may
-hook the band's drawing (#610), nor Escape out of a pane drawn by a mod that loads earlier. After
-either it waits until something is typed at the prompt. The history search (Ctrl+R), the transcript
-view (Ctrl+O) and the external editor (Ctrl+G) are known from the key that opens them, and over from
-the next hint line drawn or edit at the prompt. A turn that was already running when the mod loaded
-is not typed into, since calls it made earlier were not seen. Once no call may ask, tool calls that
-start, slash commands other than `/remote-control` and panes that ask for the keyboard wait: until
-the command has run, and at most 8 seconds when it is not seen to run, which includes a script that
-ran out of its 3 seconds. It does not type when its checks have used up 3 of those 8. What the wait
-cannot hold is a dialog opened by no call and no slash command (a menu opened by a key such as Esc
-Esc, a permission request of the sandbox or of another agent, a question asked by an organization's
-own mod): Claude Code tells a mod of those only once they are open, so one that opens between the
-last look and the Return, about half a second and at most 3, takes the Return, which picks its
-marked answer. In that same gap a pane given the keyboard by hand takes the command into its field,
-and a session that connects by itself gets the `/remote-control` menu. Anything that opens after the
-8 seconds takes the keys too, if Terminal delivers them that late. A question another of these mods
-asks from a timer is a tool call, and waits. A history search opened in that gap, or never heard to
-open (its key bound to a chord, or read in one burst with others), takes the letters as its search.
-With a half typed message nothing changed when that was measured; with an empty box an old message
-replaced it, unsent. The mod then puts back what the box held and says so in one line, or, where the
-box was changed since, only says so. A half typed message is set aside with Ctrl+S first and comes
-back by itself with its images. Claude Code puts the cursor at its end, so it is moved back to where
-it was unless something was typed on. One that Dan sent or edited in that gap is not called missing.
-Words typed in the gap are kept from being sent with the command in them and put back. An image that
-was with them stays only while the box still holds its mark, so when the box had been emptied the
-line shown says to add it again. With nothing in the box a backspace goes first, which leaves an
-empty `!` mode. A session outside Terminal, on a screen no tab or two tabs show, suspended, or using
-vim keys waits for its turn to end, as does one whose three tries (the same waits as above) fail,
-and the debug log and the session's state say why. While a message set aside may not be back yet,
-another half typed one waits, since a second Ctrl+S would lose the first. It counts as back only
-when its own text returns to the box, so an image pasted, a completion or dictation in the meantime
-leaves it counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set
-aside, and such a session types only with an empty box until that text returns. A half typed `!`
-command waits too, known only from the hint line as last drawn, since Claude Code brings one back
-only at a second Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename`
-above.
+turn; a turn record it cannot read counts as no. It refuses while the keyboard is somewhere the look
+says nothing about. A pane of any mod, or the band above the prompt, takes typed keys while the look
+still finds the box free: measured on 2026-12-30, a pane's text field was given the command and
+submitted it. The mod hears a pane take and lose the keyboard from `ui.open`, `ui.focus`, `ui.close`
+and `isFocused` in its drawing. It hears the band take it from `ui.focus`, and does not hear the
+band let go, since only mod-kit may hook the band's drawing (#610), nor Escape out of a pane drawn
+by a mod that loads earlier. After either it waits until something is typed at the prompt, so a
+session then driven only from the phone is not typed into again and connects at each turn's end. The
+history search (Ctrl+R), the transcript view (Ctrl+O) and the external editor (Ctrl+G) are known
+from the key that opens them, and over from the next hint line drawn or edit at the prompt. A turn
+that was already running when the mod loaded is not typed into, since calls it made earlier were not
+seen. Once no call may ask, tool calls that start, slash commands other than `/remote-control` and
+panes that ask for the keyboard wait: until the command has run, and at most 8 seconds when it is
+not seen to run, which includes a script that ran out of its 3 seconds. It does not type when its
+checks have used up 3 of those 8. What the wait cannot hold is a dialog opened by no call and no
+slash command (a menu opened by a key such as Esc Esc, a permission request of the sandbox or of
+another agent, a question asked by an organization's own mod): Claude Code tells a mod of those only
+once they are open, so one that opens between the last look and the Return, about half a second and
+at most 3, takes the Return, which picks its marked answer. In that same gap a pane given the
+keyboard by hand takes the command into its field, and a session that connects by itself gets the
+`/remote-control` menu. Anything that opens after the 8 seconds takes the keys too, if Terminal
+delivers them that late. A question another of these mods asks from a timer is a tool call, and
+waits. A history search opened in that gap, or never heard to open (its key bound to a chord, or
+read in one burst with others), takes the letters as its search. With a half typed message nothing
+changed when that was measured; with an empty box an old message replaced it, unsent. The mod then
+puts back what the box held and says so in one line, or, where the box was changed since, only says
+so. In the 10 seconds after a typing script that ran out of time, a message Dan recalls with the Up
+key is taken for such a search: it is taken out again, and the line blames the history search. The
+external editor opened by its second key, the chord Ctrl+X Ctrl+E, is not heard either, and what the
+letters do there was not measured. A half typed message is set aside with Ctrl+S first and comes
+back by itself with its images. Where it is not back once the typing is over, as when Dan's next
+letters met the command, one line says it is aside and that Ctrl+S in the empty box brings it back.
+Claude Code puts the cursor at its end, so it is moved back to where it was unless something was
+typed on. One that Dan sent or edited in that gap is not called missing. Words typed in the gap are
+kept from being sent with the command in them and put back. An image that was with them stays only
+while the box still holds its mark, so when the box had been emptied the line shown says to add it
+again. In an empty `!` mode, as the hint line last showed it, a backspace goes first, which leaves
+that mode. A session outside Terminal, on a screen no tab or two tabs show, suspended, or using vim
+keys waits for its turn to end, as does one whose three tries (the same waits as above) fail, a
+connection lost within 5 minutes being a failed one whatever opened the entries between, and the
+debug log and the session's state say why. While a message set aside may not be back yet, another
+half typed one waits, since a second Ctrl+S would lose the first. It counts as back only when its
+own text returns to the box, so an image pasted, a completion or dictation in the meantime leaves it
+counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside, and
+such a session types only with an empty box until that text returns. A half typed `!` command waits
+too, known only from the hint line as last drawn, since Claude Code brings one back only at a second
+Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename` above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude

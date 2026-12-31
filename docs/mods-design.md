@@ -408,16 +408,17 @@ and settles its own surfaces in rounds of its own before it is built.
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does
    not import under that name from `./mod-kit/hold.ts`, a copy of `hold.ts` that is not mod-kit's,
    or `watchesOnly` on a hook whose own lines refuse, decide or answer the call. A `tool.run` hook
-   passes in one shape alone (#6015): it ends in `watchesOnly`, and its handler, written in place,
-   answers `next(e)` itself on its only path, after at most handing `e.tool_use_id` to functions of
-   the mod's own. Any other `tool.run` hook and every `tool.judge` hook fail until `hold.ts` has a
-   catch for them, and a registration it cannot read is a failure, never a pass. It cannot see a
-   `tool.call` or `tool.check` watcher that refuses through a function it calls.
-   `tests/test-mod-guard-catch.sh` runs it on a fixture for each of those, on `payload/mods`, on the
-   real style check with its catch taken off, and against Claude Code's own list of each mod's tool
-   hooks (`claude plugin validate --json`) where Claude Code is installed. The trade is stated
-   plainly: a guard that is slow for an honest reason now refuses a call that used to run without
-   being judged, and how often that happens on either Mac has not been measured.
+   passes in one shape alone (#6015), read on the source as written: it ends in `watchesOnly` with
+   nothing chained after, and its handler, written in place, answers `next(e)` itself on its only
+   path, on the line of its `return`, after at most handing `e.tool_use_id` to functions called by a
+   plain name. A comment or a literal in the handler fails it. Any other `tool.run` hook and every
+   `tool.judge` hook fail until `hold.ts` has a catch for them, and a registration it cannot read is
+   a failure, never a pass. It cannot see a `tool.call` or `tool.check` watcher that refuses through
+   a function it calls. `tests/test-mod-guard-catch.sh` runs it on a fixture for each of those, on
+   `payload/mods`, on the real style check with its catch taken off, and against Claude Code's own
+   list of each mod's tool hooks (`claude plugin validate --json`) where Claude Code is installed.
+   The trade is stated plainly: a guard that is slow for an honest reason now refuses a call that
+   used to run without being judged, and how often that happens on either Mac has not been measured.
 
 ## Guard surfaces (#607, #608, #609)
 
@@ -1349,18 +1350,19 @@ and open to his correction.
   its line after. Every other lost entry is connected again, switch or not. A session in Terminal
   types `/remote-control` into its own tab while its turn runs (#6015, approved by Dan on
   2026-12-30), three times at most in a turn whose connections keep being lost; one that cannot be
-  typed into is connected once the turn and any open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
-  dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
-  the phone app writes that line was not measured; if it does not, that session is connected again.
-  At the next switch that day, with this on, 14 sessions lost their entry in the middle of a turn or
-  with a dialog open. The mod connected 9 of them, 5 to 45 seconds after a turn of theirs ended, and
-  Dan connected 5 by hand. Four of those 5 were still in the turn the switch found them in. The fifth
-  had no turn running for 4 minutes and was never tried. This mod noted a turn's end only after every
-  mod beneath it had finished its own work at that end, so one that was slow or failed left the turn
-  read as running. A test reproduces that; that it is what held the fifth was not proven. The end is
-  now noted first, and so is a turn's start, which a slow mod could otherwise leave unnoted while the
-  turn ran. A command Dan types connects a session during a turn, and a mod's own waits for the
-  turn's end (#6015).
+  typed into is connected once the turn and any open dialog are over. A connection lost within 5
+  minutes counts as a failed try, so one that keeps dropping is opened three times and then said
+  once, in the same line. Whether a disconnect chosen in the phone app writes that line was not
+  measured; if it does not, that session is connected again. At the next switch that day, with this
+  on, 14 sessions lost their entry in the middle of a turn or with a dialog open. The mod connected
+  9 of them, 5 to 45 seconds after a turn of theirs ended, and Dan connected 5 by hand. Four of
+  those 5 were still in the turn the switch found them in. The fifth had no turn running for 4
+  minutes and was never tried. This mod noted a turn's end only after every mod beneath it had
+  finished its own work at that end, so one that was slow or failed left the turn read as running. A
+  test reproduces that; that it is what held the fifth was not proven. The end is now noted first,
+  and so is a turn's start, which a slow mod could otherwise leave unnoted while the turn ran. A
+  command Dan types connects a session during a turn, and a mod's own waits for the turn's end
+  (#6015).
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
