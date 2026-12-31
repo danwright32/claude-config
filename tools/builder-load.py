@@ -345,8 +345,8 @@ def main(argv):
 
     try:
         agents = transcript_records.read(root=a.root, say=None).paths("agents")
-    except transcript_records.NoRecords:
-        print("NO TRANSCRIPTS ROOT: the folder --root names is not there, is no folder, or is a link")
+    except transcript_records.NoRecords as e:
+        print("NO TRANSCRIPTS ROOT: " + e.unnamed)
         return 1
     paths = [p for p in agents if os.path.basename(p).startswith("agent-")
              and os.path.basename(os.path.dirname(p)) == "subagents"]

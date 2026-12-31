@@ -291,6 +291,19 @@ exits "no builder run exits 1" 1 "$rc" "$out"
 check "and says so" "NO BUILDER RUN: no run of type builder is on record" "$out"
 absent "and measures no window" "WINDOW" "$out"
 
+: > "$WORK/a-file"
+ln -s "$WORK/type-none" "$WORK/a-link"
+while IFS='|' read -r root why; do
+  out="$(python3 -I "$TOOL" --root "$WORK/$root" --since 2026-10-20T00:00:00 2>&1)"; rc=$?
+  exits "a root that cannot be read exits 1 ($root)" 1 "$rc" "$out"
+  check "and says which reason it was ($root)" "NO TRANSCRIPTS ROOT: $why" "$out"
+  absent "and names no path ($root)" "$WORK" "$out"
+done <<'ROWS'
+not-there|there is no records folder at the path given
+a-file|the path given is not a folder
+a-link|the records folder at the path given is a link
+ROWS
+
 # A transcripts folder named anything at all is read, and its project folders still found.
 E="$WORK/elsewhere/-Users-someone-Apps-claude-config/sessdddd4444/subagents"; mkdir -p "$E"
 a msg_e1a 2026-10-20T12:00:00Z 0 0 4321 > "$E/agent-e1.jsonl"

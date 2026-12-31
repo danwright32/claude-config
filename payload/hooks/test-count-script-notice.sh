@@ -818,6 +818,24 @@ notes() {
 }
 records ~/.claude/projects
 notes /invented
+### met sh B the folder in a name declared with an option
+declare -r ROOT="$HOME/.claude/projects"
+find "$ROOT" -name '*.jsonl'
+### met sh B the folder in a function's own name declared with an option
+count() {
+  local -r root=~/.claude/projects
+  find "$root" -name '*.jsonl' | wc -l
+}
+count
+### met sh B the folder in a name declared after one with no value
+count() {
+  local found root=~/.claude/projects
+  find "$root" -name '*.jsonl' | wc -l
+}
+count
+### quiet sh another folder in a name declared with an option
+declare -r ROOT="$HOME/.claude/state"
+find "$ROOT" -name '*.jsonl'
 ### met py B in two steps, each listing guarded
 import os
 records = os.path.expanduser("~/.claude/projects")

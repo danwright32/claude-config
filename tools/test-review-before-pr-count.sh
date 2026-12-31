@@ -274,7 +274,7 @@ open(sys.argv[1] + "/proj/sessp/subagents/agent-p.jsonl", "w").write(opened(17, 
 PY
 python3 "$WORK/mkpr.py" "$PRREC"
 # A record holding an opening in the window was last written in it.
-touch -t 202612081200 "$PRREC/proj/sessp.jsonl" "$PRREC/proj/sessp/subagents/agent-p.jsonl"
+TZ=America/New_York touch -t 202612081200 "$PRREC/proj/sessp.jsonl" "$PRREC/proj/sessp/subagents/agent-p.jsonl"
 PRBIN="$WORK/prbin"; mkdir -p "$PRBIN"
 cat > "$PRBIN/gh" <<'EOS'
 #!/usr/bin/env bash
@@ -314,6 +314,12 @@ rm "$PRREC/proj/dangling.jsonl"
 check_eq "#5949 a record that cannot be opened does not stop the figures" "0" "$rc"
 check_eq "#5949 it is counted beside them" "1" "$(count_of "$dangling" "records that could not be opened, so what was opened in them is not counted below")"
 check_eq "#5949 and the pull requests in the others are still found" "6" "$(count_of "$dangling" "pull requests gh pr create opened, found in the records")"
+check "#5949 records that begin partway through the window say how much of it they have" "the agent records do not reach back to the start of the window asked for: the window it really has is 4.5 days (7 asked)" "$out"
+check "#5949 and a kind with no record says that too" "the worktree and temporary folder runs do not reach back to the start of the window asked for: there are none at all" "$out"
+early="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-11-29 --to 2026-12-06 --records "$PRREC" 2>&1)"
+check "#5949 records that begin after the window say they have none of it" "the agent records do not reach back to the start of the window asked for: it has none of that window" "$early"
+late="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-09 --to 2026-12-13 --records "$PRREC" 2>&1)"
+check_not "#5949 records that begin before the window say nothing of the kind" "the agent records do not reach back" "$late"
 # Which headlines are a merge of the base, asked of the tool's own test: the ones git and GitHub
 # write, and the four a session writes by hand: `Merge <base> into ` and `Merge <base>, with `
 # (claude-config#5136), `Merge <base>: ` and `Merge <base> after ` (claude-config#5640).

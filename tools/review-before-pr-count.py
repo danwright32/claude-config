@@ -385,7 +385,7 @@ def count_records(paths, ra, parser):
     return counts
 
 
-def read_records(records, since, hooks):
+def read_records(records, since, hooks, until=None):
     sys.dont_write_bytecode = True
     sys.path.insert(0, os.path.join(hooks, "lib"))
     try:
@@ -393,7 +393,7 @@ def read_records(records, since, hooks):
     except ImportError as e:
         fail(2, "the shared reader of session records is not in %s/lib (%s)" % (hooks, e))
     try:
-        reading = transcript_records.read(root=records, since=since, say=None)
+        reading = transcript_records.read(root=records, since=since, until=until, say=None)
     except transcript_records.NoRecords as e:
         fail(2, e.unnamed)
     if reading.root in reading.unread:
@@ -871,10 +871,13 @@ def main():
         parser.close()
         return
     if args.pr_figures:
-        reading = read_records(args.records, start, args.hooks)
+        reading = read_records(args.records, start, args.hooks, until=end)
         pulls, unopened = pr_openings(reading.paths(), parser, ra)
         parser.close()
         print_reach(reading)
+        for kind in reading.short():
+            sys.stdout.write("the %s do not reach back to the start of the window asked for: %s\n" % (
+                REACHES[kind.key], reading.real_window(kind)))
         sys.stdout.write("%7d  records that could not be opened, so what was opened in them is not counted below\n" % unopened)
         print_pr_figures(pr_figures(pulls, start, end, gh_pull), args.first, args.last)
         return

@@ -539,6 +539,8 @@ class ShellReader:
             command = command[1:]
         for i, word in enumerate(command):
             named = naming(word)
+            if named is None and first in DECLARES:
+                continue
             if named is None:
                 break
             name = own + named.group(1)
