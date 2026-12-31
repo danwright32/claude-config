@@ -32,7 +32,8 @@ allows that the compared copy ran past its time on. A push main's copy refuses g
 counted as newly allowed, when the compared copy allows it, crashes on it, says it did not run for
 it, or runs past its time on it (a hook stopped at its time does not block), and when the compared
 advisory could not read it (the advisory never blocks, so the finding is lost). A push main's
-style, deferral, grep or doc copy could not read is one it refuses.
+style, deferral, grep or doc copy could not read is one it refuses. A push both copies crashed on, or
+both say they did not run for, is judged by neither and is no verdict.
 
   --results <folder>      Kept. One file of finished ranges for each repository, so a count that
                           was stopped goes on from where it was. It costs hours to make again, so
@@ -372,9 +373,9 @@ was_refused() {
   esac
 }
 
-SAME=(); WORDS=(); REFUSED=(); ALLOWED=(); UNREAD=(); TIMED=(); OTHER=(); ASKED=()
+SAME=(); WORDS=(); REFUSED=(); ALLOWED=(); UNREAD=(); TIMED=(); OTHER=(); NEITHER=(); ASKED=()
 for index in "${!GATES[@]}"; do
-  SAME[$index]=0; WORDS[$index]=0; REFUSED[$index]=0; ALLOWED[$index]=0; UNREAD[$index]=0; TIMED[$index]=0; OTHER[$index]=0; ASKED[$index]=0
+  SAME[$index]=0; WORDS[$index]=0; REFUSED[$index]=0; ALLOWED[$index]=0; UNREAD[$index]=0; TIMED[$index]=0; OTHER[$index]=0; NEITHER[$index]=0; ASKED[$index]=0
 done
 ranges_asked=0
 ranges_unplaced=0
@@ -396,6 +397,7 @@ for key in ${KEYS[@]+"${KEYS[@]}"}; do
       elif was_refused "$index" "$main_verdict" && got_through "$index" "$branch_verdict"; then ALLOWED[$index]=$((ALLOWED[$index] + 1))
       elif [ "$branch_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
       elif [ "$branch_verdict" = unread ]; then UNREAD[$index]=$((UNREAD[$index] + 1))
+      elif [ "$main_verdict" = "$branch_verdict" ] && { [ "$main_verdict" = error ] || [ "$main_verdict" = not-run ]; }; then NEITHER[$index]=$((NEITHER[$index] + 1))
       elif [ "$main_verdict" = "$branch_verdict" ]; then
         SAME[$index]=$((SAME[$index] + 1))
         [ "$main_words" = "$branch_words" ] || WORDS[$index]=$((WORDS[$index] + 1))
@@ -420,13 +422,18 @@ printf 'newly allowed: %s\n' "$(total "${ALLOWED[@]}")"
 printf 'unread: %s\n' "$(total "${UNREAD[@]}")"
 printf 'ran past the time its hook is given: %s\n' "$(total "${TIMED[@]}")"
 printf 'differing some other way: %s\n' "$(total "${OTHER[@]}")"
+printf 'judged by neither copy: %s\n' "$(total "${NEITHER[@]}")"
 for index in "${!GATES[@]}"; do
-  printf '  %s: asked %s, same %s (other words %s), newly refused %s, newly allowed %s, unread %s, out of time %s, other %s\n' \
+  printf '  %s: asked %s, same %s (other words %s), newly refused %s, newly allowed %s, unread %s, out of time %s, other %s, judged by neither %s\n' \
     "${GATE_WORDS[$index]}" "${ASKED[$index]}" "${SAME[$index]}" "${WORDS[$index]}" "${REFUSED[$index]}" "${ALLOWED[$index]}" "${UNREAD[$index]}" \
-    "${TIMED[$index]}" "${OTHER[$index]}"
+    "${TIMED[$index]}" "${OTHER[$index]}" "${NEITHER[$index]}"
 done
 if [ "$(total "${ASKED[@]}")" -eq 0 ]; then
   printf 'push-gate-reader-count: no push was asked, so this is not a count\n' >&2
+  exit 2
+fi
+if [ "$(($(total "${NEITHER[@]}") + $(total "${TIMED[@]}")))" -eq "$(total "${ASKED[@]}")" ]; then
+  printf 'push-gate-reader-count: no push was judged by both copies, so this is not a count\n' >&2
   exit 2
 fi
 [ "$(total "${ALLOWED[@]}")" -eq 0 ] || exit 1

@@ -108,7 +108,7 @@ after="$(snapshot "$REPO")"
 check_eq "a push main's copy refuses and the other allows ends the count with exit 1" "1" "$rc"
 check "every range but the first commit is asked" "merged ranges asked: 4 (could not be checked out: 0)" "$out"
 check "one push is asked for each range and hook" "pushes asked, one for each range and hook: 20" "$out"
-check "the same verdict is counted, and the same verdict in other words within it" "same verdict: 14 (of those, said in other words: 1)" "$out"
+check "the same verdict is counted, and the same verdict in other words within it" "same verdict: 13 (of those, said in other words: 1)" "$out"
 check "a push only the compared copy refuses is newly refused" "newly refused: 2" "$out"
 check "a push only main's copy refuses is newly allowed" "newly allowed: 1" "$out"
 check "a push the compared copy could not read is unread, in a refusing hook and in the advisory" "unread: 2" "$out"
@@ -117,7 +117,8 @@ check "the style hook is counted apart" "  style: asked 4, same 3 (other words 0
 check "the deferral hook is counted apart" "  deferrals: asked 4, same 3 (other words 0), newly refused 1, newly allowed 0, unread 0, out of time 0, other 0" "$out"
 check "the grep hook is counted apart" "  quiet inverted grep: asked 4, same 2 (other words 0), newly refused 0, newly allowed 0, unread 1, out of time 0, other 1" "$out"
 check "the doc hook is counted apart" "  doc issue references: asked 4, same 4 (other words 1), newly refused 0, newly allowed 0, unread 0, out of time 0, other 0" "$out"
-check "the advisory is counted apart, and one that did not run for a reason of its own in both copies is the same verdict" "  lessons advisory: asked 4, same 2 (other words 0), newly refused 1, newly allowed 0, unread 1, out of time 0, other 0" "$out"
+check "a push neither copy judged is counted as that" "judged by neither copy: 1" "$out"
+check "the advisory is counted apart, and one that did not run for a reason of its own in both copies judged nothing" "  lessons advisory: asked 4, same 1 (other words 0), newly refused 1, newly allowed 0, unread 1, out of time 0, other 0, judged by neither 1" "$out"
 check_eq "the count changes nothing in the repository it is given" "$before" "$after"
 check_eq "the repository is left on the branch it was on" "secretbranch" "$(quiet_git -C "$REPO" branch --show-current)"
 
@@ -135,11 +136,12 @@ newly allowed: N
 unread: N
 ran past the time its hook is given: N
 differing some other way: N
-  style: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N
-  deferrals: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N
-  quiet inverted grep: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N
-  doc issue references: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N
-  lessons advisory: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N'
+judged by neither copy: N
+  style: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N, judged by neither N
+  deferrals: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N, judged by neither N
+  quiet inverted grep: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N, judged by neither N
+  doc issue references: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N, judged by neither N
+  lessons advisory: asked N, same N (other words N), newly refused N, newly allowed N, unread N, out of time N, other N, judged by neither N'
 check_eq "the count prints its fixed lines and numbers, and nothing else" "$TEMPLATE" "$(sed 's/[0-9][0-9]*/N/g' <<< "$out")"
 for word in "$WORK" secretrepo secretbranch secretfile three; do
   check_not "the count prints no name, path, branch or line from the repository ($word)" "$word" "$out"
@@ -302,7 +304,13 @@ check_eq "#3925 a time that is no whole number above zero fails the count" "2" "
 check "and that hook is named" "check-deferrals.sh" "$out"
 run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/no-such-settings.json" "$REPO"
 check_eq "#3925 a settings file that is not there fails the count" "2" "$rc"
-check_eq "#3925 the times this checkout ships are the ones the count's words give" "30 30 30 60 30" \
+check "and the file is named, with that it could not be read" "$WORK/no-such-settings.json could not be read" "$out"
+printf '{"one": %s, "two": %s}\n' "$(cat "$WORK/settings-as-shipped.json")" "$(cat "$WORK/settings-longer.json")" > "$WORK/settings-two-times.json"
+run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/settings-two-times.json" "$REPO"
+check_eq "#3925 a file that gives a hook two times fails the count" "2" "$rc"
+check "and the hook is named with both" "check-grep-quiet-invert.sh no one time that is a whole number of seconds above zero (it gives: 30, 41)" "$out"
+said_times="$(bash "$TOOL" --help | tr '\n' ' ' | tr -s ' ' | sed -n 's/.*(\([0-9][0-9]*\) seconds, \([0-9][0-9]*\) for doc issue references).*/\1 \1 \1 \2 \1/p')"
+check_eq "#3925 the times this checkout ships are the ones the count's words give" "$said_times" \
   "$(python3 -c 'import json, sys
 found = {}
 def walk(node):
@@ -315,6 +323,34 @@ def walk(node):
         for value in node: walk(value)
 walk(json.load(open(sys.argv[1])))
 print(" ".join(str(found.get(gate)) for gate in sys.argv[2:]))' "$DIR/../payload/settings.hooks.json" "${GATES[@]}")"
+
+printf '%s four crash\n' "${GATES[@]}" > "$M/rules"
+cp "$M/rules" "$B/rules"
+run_count "$WORK/results-crashed" --ranges 1 "$REPO"
+check_eq "#3925 a count where every hook of both copies crashed judged no push, and is no count" "2" "$rc"
+check "and says so" "no push was judged by both copies, so this is not a count" "$out"
+check "and none of those pushes is said to agree" "same verdict: 0 " "$out"
+: > "$M/rules"; : > "$B/rules"
+
+OWN="$WORK/own-checkout"
+mkdir -p "$OWN/tools" "$OWN/payload"
+cp "$TOOL" "$OWN/tools/"
+cp "$HOOKS/../settings.hooks.json" "$OWN/payload/"
+cp -R "$M" "$OWN/payload/hooks"
+mkdir -p "$OWN/payload/hooks/lib"
+cp "$HOOKS/lib/bounded-run.sh" "$HOOKS/lib/whole-number.sh" "$HOOKS/lib/push-git.sh" "$OWN/payload/hooks/lib/"
+printf '%s\n' "check-style-guide.sh four refuse" > "$OWN/payload/hooks/rules"
+quiet_git -C "$OWN" init -q -b main
+commit_in "$OWN" own
+quiet_git -C "$OWN" update-ref refs/remotes/origin/main HEAD
+: > "$OWN/payload/hooks/rules"
+out="$(bash "$OWN/tools/push-gate-reader-count.sh" --results "$WORK/results-own" --scratch "$WORK/scratch-own" --ranges 1 "$REPO" 2>&1)"; rc=$?
+check_eq "#3925 with no --main-hooks, main's hooks are the ones the checkout's origin/main holds, so a push only those refuse ends the count with exit 1" "1" "$rc"
+check "and it is newly allowed under its hook" "  style: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1," "$out"
+quiet_git -C "$OWN" update-ref -d refs/remotes/origin/main
+out="$(bash "$OWN/tools/push-gate-reader-count.sh" --results "$WORK/results-own" --scratch "$WORK/scratch-own" --ranges 1 "$REPO" 2>&1)"; rc=$?
+check_eq "#3925 with no --main-hooks and no origin/main the count is not made" "2" "$rc"
+check "and says what could not be found" "where this checkout left origin/main could not be found" "$out"
 
 . "$HOOKS/lib/bounded-run.sh"
 for option in --results --scratch --ranges --main-hooks --branch-hooks --hook-seconds --hook-settings; do
