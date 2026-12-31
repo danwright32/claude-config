@@ -90,7 +90,7 @@ const changeHolds = async (read: HoldsRead, write: HoldsWrite, fn: (held: Hold[]
 // mod that depends on it and changed since mod-kit last started in this session. A touch changes the
 // time alone: the sync compares content, so it carries nothing, and nothing a delivery is writing
 // can be overwritten with an older copy. A mod that had loaded is loaded once more, which is harmless.
-// The session's own start loads every mod as it is on disk, so it only records the time.
+// The session's own start loads every mod as it is on disk, so it touches nothing.
 //
 // #966, measured the same day (2.1.295): the same happens to a mod that depends on another provider
 // (session-registry, status-bar, is-it-live, addon-notes), and nothing of mod-kit runs when that
