@@ -27,6 +27,14 @@ declare module 'claude-code' {
     'auto-session-name': {
       record: AutoSessionNameRecord | null
       runningTurn: string | null
+      known: {
+        copy: string
+        turn: string | null
+        calls: Record<string, { isDialog: boolean; isRunning: boolean; isMain: boolean; heardBy: string }>
+        keyHolders: string[]
+        isPromptCovered: boolean
+        isShellMode: boolean
+      } | null
       aside: { isHeld: boolean; text: string | null; clearedAt: number; before: { isHeld: boolean; text: string | null } } | null
     }
   }

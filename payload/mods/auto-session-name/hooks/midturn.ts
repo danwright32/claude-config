@@ -1,4 +1,5 @@
 import type { EngineInterface, PromptFilled } from 'claude-code'
+import { catchUp, hear, knownNow, mayStillAsk, thisCopy } from './known.ts'
 import { liveOf } from './mod-kit/liverecord.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { asideAfter, FIND_SCRIPT, holdsCommand, isDamaged, isLeft, losesImage, NOTHING_ASIDE, processOf, tabOf, TYPE_SCRIPT, withoutCommand, wordsAround, type Aside, type Box, type BoxChange, type Edit, type Left, type Tab } from './typing.ts'
@@ -49,35 +50,27 @@ export async function untilTyped(): Promise<void> {
   while (hold) await hold.wait
 }
 
-type Call = { isDialog: boolean; isRunning: boolean }
-const calls = new Map<string, Call>()
 let unnamed = 0
 
-export const callStarts = async (id: string | undefined, tool: string): Promise<string> => {
+export const callStarts = async (id: string | undefined, tool: string, isMain = true): Promise<string> => {
   await untilTyped()
-  const key = id || `unnamed ${++unnamed}`
-  calls.set(key, { isDialog: DIALOG_IN_THE_CALL.test(tool), isRunning: false })
+  const key = id || `unnamed ${thisCopy()} ${++unnamed}`
+  await hear({ kind: 'asks', id: key, call: { isDialog: DIALOG_IN_THE_CALL.test(tool), isRunning: false, isMain, heardBy: thisCopy() } })
   return key
 }
 export const callRuns = (id: string | undefined): void => {
-  const call = id && calls.get(id)
-  if (call) call.isRunning = true
+  if (id) void hear({ kind: 'runs', id })
 }
-export const callEnds = (key: string): void => void calls.delete(key)
-const mayStillAsk = (): boolean => [...calls.values()].some(c => c.isDialog || !c.isRunning)
+export const callEnds = (key: string): Promise<void> => hear({ kind: 'ends', id: key })
 
-let hasTurnStarted = false
-export const noteTurnStart = (): void => void (hasTurnStarted = true)
-
-const keyHolders = new Set<string>()
-let isPromptCovered = false
+export const noteTurnStart = (id: string): Promise<void> => hear({ kind: 'turn', id, copy: thisCopy() })
 
 export const COVERS_THE_PROMPT = ['history:search', 'app:toggleTranscript', 'chat:externalEditor']
-export const coverPrompt = (): void => void (isPromptCovered = true)
-export const noteSite = (id: string, hasKeys: boolean): void => void (hasKeys ? keyHolders.add(id) : keyHolders.delete(id))
+export const coverPrompt = (): void => void hear({ kind: 'covered' })
+export const noteSite = (site: string, hasKeys: boolean): void => void hear({ kind: 'keys', site, hasKeys })
 export const keysGoElsewhere = (): string => {
-  if (isPromptCovered) return 'the history search, the transcript view or the external editor may be open'
-  return keyHolders.size ? 'a pane or the band above the prompt has the keyboard' : ''
+  if (knownNow().isPromptCovered) return 'the history search, the transcript view or the external editor may be open'
+  return knownNow().keyHolders.length ? 'a pane or the band above the prompt has the keyboard' : ''
 }
 
 const asideRef = { plugin: 'auto-session-name', key: 'aside' } as const
@@ -137,8 +130,7 @@ export const isTyping = (): boolean => !!watch && !isOver(watch)
 
 export const noteEdit = (edit: Edit): void => {
   boxText = edit.text.slice(0, edit.start) + edit.inputText + edit.text.slice(edit.end)
-  isPromptCovered = false
-  keyHolders.clear()
+  void hear({ kind: 'edited' })
   if (!watch) return
   if (!edit.text && !watch.edit) watch.isAside = true
   if (holdsCommand(edit.inputText)) watch.edit = edit
@@ -147,11 +139,7 @@ export const noteEdit = (edit: Edit): void => {
   else watch.draft = boxText
 }
 
-let isShellMode = false
-export const noteHint = (isShell: boolean): void => {
-  isShellMode = isShell
-  isPromptCovered = false
-}
+export const noteHint = (isShell: boolean): void => void hear({ kind: 'hint', isShell })
 
 async function sleepUntil($: EngineInterface, ms: number, isDone: () => boolean | Promise<boolean>): Promise<boolean> {
   const until = (await $.clock.now()) + ms
@@ -260,14 +248,22 @@ async function draftToType($: EngineInterface): Promise<Box | Left> {
   await $.clock.sleep(APART_MS)
   const box = await readBox($)
   if (!box.isFilled) return { left: DIALOG }
-  if (box.text && isShellMode) return { left: 'a ! command is half typed, which would not come back by itself' }
+  if (box.text && knownNow().isShellMode) return { left: 'a ! command is half typed, which would not come back by itself' }
   if (box.text && (await readAside($)).isHeld) return { left: 'one message may be set aside already and another is half typed' }
   return { text: box.text, cursor: box.cursor }
 }
 
-export async function typeInTab($: EngineInterface, tab: Tab, whyNot: () => Promise<string>): Promise<Typed> {
-  if (!hasTurnStarted) return notTyped('this turn was already running when this mod loaded, so its calls are not known')
-  if (!(await sleepUntil($, DRAIN_MS, () => !mayStillAsk()))) return notTyped(STILL_ASKS)
+async function whyUnknown($: EngineInterface, running: string): Promise<string> {
+  if (!(await catchUp($))) return 'what is running could not be read'
+  if (knownNow().turn !== running) return 'this turn was already running when this mod loaded, so its calls are not known'
+  return knownNow().copy === thisCopy() ? '' : 'a newer copy of this mod has taken over'
+}
+
+export async function typeInTab($: EngineInterface, tab: Tab, running: string, whyNot: () => Promise<string>): Promise<Typed> {
+  const unknown = await whyUnknown($, running)
+  if (unknown) return notTyped(unknown)
+  const isDrained = await sleepUntil($, DRAIN_MS, async () => (await catchUp($)) && !mayStillAsk(knownNow()))
+  if (!isDrained) return notTyped((await whyUnknown($, running)) || STILL_ASKS)
   if (hold || watch) return notTyped('it is already typing')
   let held: Hold | null = null
   let isTyped = false
@@ -276,11 +272,11 @@ export async function typeInTab($: EngineInterface, tab: Tab, whyNot: () => Prom
     held = startHold($)
     const draft = await draftToType($)
     if (isLeft(draft)) return notTyped(draft.left)
-    const why = await whyNot()
+    const why = (await whyUnknown($, running)) || (await whyNot())
     if (why) return notTyped(why)
     const isLate = (await $.clock.now()) - since > START_BY_MS
     if (isLate || held.isOpen) return notTyped('the checks took too long')
-    if (mayStillAsk()) return notTyped(STILL_ASKS)
+    if (mayStillAsk(knownNow())) return notTyped(STILL_ASKS)
     if (keysGoElsewhere()) return notTyped(keysGoElsewhere())
     isTyped = true
     return await press($, tab, draft, held.open)
@@ -297,7 +293,7 @@ async function press($: EngineInterface, tab: Tab, draft: Box, openHold: () => v
   const woken = new Promise<void>(resolve => (wake = resolve)).then(openHold)
   const mine: Watch = { edit: null, isSeen: false, isDamaged: false, draft: draft.text, isAside: false, more: '', isBack: false, recalled: null, putBack: Promise.resolve(''), wake }
   watch = mine
-  const said = await run($, [OSASCRIPT, '-e', TYPE_SCRIPT, tab.tty, tab.window, tab.index, draft.text ? 'draft' : isShellMode ? 'backspace' : 'empty'], TYPE_MS)
+  const said = await run($, [OSASCRIPT, '-e', TYPE_SCRIPT, tab.tty, tab.window, tab.index, draft.text ? 'draft' : knownNow().isShellMode ? 'backspace' : 'empty'], TYPE_MS)
   const answer = isLeft(said) ? said.left : said.said.trim()
   if (answer === 'moved' || answer === 'closed') {
     watch = null
