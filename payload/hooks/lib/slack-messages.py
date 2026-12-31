@@ -42,8 +42,11 @@ PRINT_KEEPS = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE")
 KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 PLAIN = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 RULE = re.compile(r"[a-z]+(?:-[a-z]+)*")
-NOT_CODE = re.compile(r"(^|/)(tests?|__tests__|fixtures|[^/]*-fixtures)/|(^|/)test[-_][^/]*$"
-                      r"|[._-](test|spec)\.[^/]*$|_test\.[^/]*$|\.(md|mdx|txt|rst)$", re.I)
+NOT_CODE = re.compile(r"(^|/)(fixtures|[^/]*-fixtures)/|\.(md|mdx|txt|rst)$", re.I)
+TEST_RULE = '. "$1" || exit 3\nwhile IFS= read -r -d "" name; do if is_test "$name"; then printf 1; else printf 0; fi; done'
+HASH = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+UNDER_WAY = (("rebase-merge", "rebase"), ("rebase-apply/applying", "am"), ("rebase-apply", "rebase"),
+             ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"), ("SQUASH_MSG", "squash"))
 REQUEST_RECORD = b'"type":"api-request'
 TYPED = "<command-name>/%s</command-name>" % SKILL
 STARTS_NOTHING = [("core.fsmonitor", "false"), ("core.hooksPath", os.devnull)]
@@ -53,6 +56,7 @@ ENDS = {"at": None}
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOKS = os.path.dirname(HERE)
 USAGE = ("usage: slack-messages.py judge (a PreToolUse payload on standard input) | limits | sender-pattern | "
+         "left-out (paths on standard input, a NUL byte after each) | "
          "fence-proof <sandbox tool> <the profile's text> <folder>")
 
 
@@ -78,6 +82,10 @@ class PrintFault(Exception):
 
 
 class TooLong(Exception):
+    pass
+
+
+class RuleUnread(Exception):
     pass
 
 
@@ -152,6 +160,22 @@ class Senders:
         if self.marker is None:
             self.marker = re.compile(sender_pattern(), re.I)
         return self.marker.search(text) is not None
+
+
+def tests_among(names):
+    if not names:
+        return set()
+    ran = subprocess.run(["bash", "--noprofile", "--norc", "-c", TEST_RULE, "bash", os.path.join(HERE, "source-class.sh")],
+                         input=b"".join(os.fsencode(name) + b"\0" for name in names), stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, env={"PATH": os.environ.get("PATH", os.defpath)})
+    if ran.returncode or len(ran.stdout) != len(names) or ran.stdout.strip(b"01"):
+        raise RuleUnread()
+    return {name for name, answer in zip(names, ran.stdout.decode("ascii", "strict")) if answer == "1"}
+
+
+def left_out(names):
+    tests = tests_among(names)
+    return ["test" if name in tests else "other" if NOT_CODE.search(name) else "judged" for name in names]
 
 
 def read_text(path, most=READ_MAX):
@@ -325,7 +349,7 @@ def edit(payload, log):
             said["declaration"] = "unreadable"
     if why is None and not NOT_CODE.search(name):
         senders = Senders()
-        if senders.named_in(read_text(path) or "") or senders.named_in(written(given)):
+        if (senders.named_in(read_text(path) or "") or senders.named_in(written(given))) and not tests_among([name]):
             why = "sender"
     if why is None:
         return []
@@ -368,48 +392,62 @@ def git(root, *asked):
     return git_alone(root, STARTS_NOTHING + FILTERS[root], asked)
 
 
-def changed_files(root):
-    has_head = git(root, "rev-parse", "--verify", "-q", "HEAD^{commit}")[0] == 0
-    listings = [("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--no-renames", "--name-only", "-z",
-                 "HEAD", "--") if has_head else ("ls-files", "-z"),
-                ("ls-files", "-z", "--others", "--exclude-standard")]
-    found = set()
+def under_way(root):
+    code, out = git(root, "rev-parse", "--absolute-git-dir")
+    folder = os.fsdecode(out).rstrip("\n")
+    if code or not os.path.isdir(folder):
+        raise Unreadable("git-folder")
+    merged = []
+    if os.path.lexists(os.path.join(folder, "MERGE_HEAD")):
+        merged = (read_text(os.path.join(folder, "MERGE_HEAD")) or "").split()
+        if not merged or not all(HASH.fullmatch(one) for one in merged):
+            raise Unreadable("merge")
+    return merged, next((name for mark, name in UNDER_WAY if os.path.lexists(os.path.join(folder, mark))), None)
+
+
+def changed_files(root, parents):
+    listings = [("ls-files", "-z", "--others", "--exclude-standard")]
+    listings += [("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--no-renames", "--name-only", "-z",
+                  parent, "--") for parent in parents] or [("ls-files", "-z")]
+    found = []
     for listing in listings:
         code, out = git(root, *listing)
         if code:
             raise Unreadable("git")
-        found.update(os.fsdecode(one) for one in out.split(b"\0") if one)
-    return has_head, found
+        found.append({os.fsdecode(one) for one in out.split(b"\0") if one})
+    return [files | found[0] for files in found[1:]]
 
 
-def at_head(root, name):
-    code, out = git(root, "cat-file", "blob", "HEAD:" + name)
+def blob_at(root, parent, name):
+    code, out = git(root, "cat-file", "blob", "%s:%s" % (parent, name))
     return None if code else out.decode("utf-8", "replace")
 
 
-def moved_from(root):
+def moved_from(root, parent):
     code, out = git(root, "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--find-renames",
-                    "--diff-filter=R", "--name-status", "-z", "HEAD", "--")
+                    "--diff-filter=R", "--name-status", "-z", parent, "--")
     said = [] if code else [os.fsdecode(one) for one in out.split(b"\0")]
-    return {new: old for old, new in zip(said[1::3], said[2::3]) if not NOT_CODE.search(old)}
+    moved = {new: old for old, new in zip(said[1::3], said[2::3]) if not NOT_CODE.search(old)}
+    tests = tests_among(sorted(set(moved.values())))
+    return {new: old for new, old in moved.items() if old not in tests}
 
 
 def changed_senders(root, changed, senders):
-    named, unread, examined = [], 0, 0
-    for name in sorted(changed):
-        if NOT_CODE.search(name) or name in (DECLARATION, PRINTED):
-            continue
-        if examined >= FILES_MAX:
-            unread += 1
-            continue
-        examined += 1
+    names = sorted(name for name in changed if not NOT_CODE.search(name) and name not in (DECLARATION, PRINTED))
+    if len(names) > FILES_MAX:
+        tests = tests_among(names)
+        names = [name for name in names if name not in tests]
+    named, unread = [], []
+    for name in names[:FILES_MAX]:
         path = os.path.join(root, name)
         text = read_text(path)
         if text is None:
-            unread += 1 if os.path.isfile(path) else 0
+            unread += [name] if os.path.isfile(path) else []
         elif senders.named_in(text):
             named.append(name)
-    return named, unread
+    tests = tests_among(named + unread)
+    return ([name for name in named if name not in tests],
+            len([name for name in unread if name not in tests]) + max(0, len(names) - FILES_MAX))
 
 
 def never():
@@ -565,7 +603,7 @@ def verdict(frame, key, entry, app, record, keys):
     return ("fails" if rules else "passes"), sorted(rules), None
 
 
-def judged(root, declaration, fresh, last, marks):
+def judged(root, declaration, fresh, lasts, marks):
     frame = design_rounds()
     keys = sorted(fresh)
     record = None
@@ -575,20 +613,21 @@ def judged(root, declaration, fresh, last, marks):
         except frame.ChromeError:
             raise Unreadable("record")
     app = recorded_app(frame, root) if frame is not None else None
+    printed = [last for last in lasts if last is not None]
     rows = []
     for key in sorted(fresh):
-        entry, before = fresh[key], (last or {}).get(key)
-        was_waiting, now_waiting = bool(before and before["waiting"]), bool(marks.get(key, {}).get("waiting"))
+        entry, befores = fresh[key], [last[key] for last in printed if key in last]
+        was_waiting, now_waiting = any(before["waiting"] for before in befores), bool(marks.get(key, {}).get("waiting"))
         marked = now_waiting and not was_waiting
-        if before is not None and words(before) == words(entry):
+        if any(words(before) == words(entry) for before in befores):
             if marked:
                 rows.append({"key": key, "outcome": "waiting-mark-added", "rules": [], "new": False, "waiting": False,
                              "changed": False, "marked": True})
             continue
-        if last is None and now_waiting:
+        if not printed and now_waiting:
             continue
         found, rules, why = verdict(frame, key, entry, app, record, keys)
-        row = {"key": key, "rules": rules, "new": before is None, "waiting": was_waiting, "changed": True,
+        row = {"key": key, "rules": rules, "new": not befores, "waiting": was_waiting, "changed": True,
                "marked": marked}
         if why:
             row["why"] = why
@@ -609,26 +648,35 @@ def commit(folder, log):
     code, out = git(folder, "rev-parse", "--show-toplevel")
     root = os.fsdecode(out).strip()
     if code or not os.path.isabs(root):
-        log.write("commit", repo=None, outcome="not-a-repository", hold=False, reasons=[])
+        log.write("commit", repo=None, parents=None, outcome="not-a-repository", hold=False, reasons=[])
         return []
-    said = {"repo": repo_name(root)}
+    said = {"repo": repo_name(root), "parents": None}
     try:
-        has_head, changed = changed_files(root)
+        merged, said["during"] = under_way(root)
+    except Unreadable:
+        log.write("commit", outcome="merge-unread", hold=False, reasons=[], **said)
+        return []
+    parents = (["HEAD"] if git(root, "rev-parse", "--verify", "-q", "HEAD^{commit}")[0] == 0 else []) + merged
+    said["parents"] = len(parents)
+    try:
+        apart = changed_files(root, parents)
     except Unreadable:
         log.write("commit", outcome="changes-unread", hold=False, reasons=[], **said)
         return []
+    changed = set.intersection(*apart)
     senders = Senders()
     sending, unread = changed_senders(root, changed, senders)
     if unread:
         said["unread"] = unread
     if not os.path.isfile(os.path.join(root, DECLARATION)):
-        if has_head and git(root, "cat-file", "-e", "HEAD:" + DECLARATION)[0] == 0:
+        if parents and all(git(root, "cat-file", "-e", "%s:%s" % (parent, DECLARATION))[0] == 0 for parent in parents):
             reasons = ["declaration-removed"]
             log.write("commit", outcome=reasons[0], hold=True, reasons=reasons, **said)
             return reasons
-        moved = moved_from(root) if has_head and sending else {}
+        moved = [moved_from(root, parent) for parent in parents] if sending else []
         added = [name for name in sending
-                 if not has_head or not senders.named_in(at_head(root, moved.get(name, name)) or "")]
+                 if not any(senders.named_in(blob_at(root, parent, was.get(name, name)) or "")
+                            for parent, was in zip(parents, moved))]
         if added:
             reasons = ["sender-added-no-declaration"]
             log.write("commit", outcome=reasons[0], hold=True, reasons=reasons, **said)
@@ -642,8 +690,19 @@ def commit(folder, log):
         reasons = ["declaration-unreadable"] if DECLARATION in changed else []
         log.write("commit", outcome="declaration-unreadable", detail=str(error), hold=bool(reasons), reasons=reasons, **said)
         return reasons
-    listed = changed.intersection(declaration["files"])
-    if not listed and not sending and not changed.intersection((DECLARATION, PRINTED)):
+    wording = set(declaration["files"]) | {DECLARATION, PRINTED}
+
+    def worded_alike(files):
+        if wording.intersection(files):
+            return False
+        if files is changed:
+            return not sending
+        named, left = changed_senders(root, files, senders)
+        if left:
+            said["unread"] = max(left, said.get("unread", 0))
+        return not named and not left
+
+    if any(worded_alike(files) for files in ([changed] if len(apart) == 1 else sorted(apart, key=len))):
         log.write("commit", outcome="no-listed-file-changed", hold=False, reasons=[], **said)
         return []
     try:
@@ -655,10 +714,13 @@ def commit(folder, log):
         reasons = [fault.outcome]
         log.write("commit", outcome=fault.outcome, detail=fault.detail, hold=True, reasons=reasons, messages=[], **said)
         return reasons
-    last = None
-    if has_head and git(root, "cat-file", "-e", "HEAD:" + PRINTED)[0] == 0:
+    lasts = []
+    for parent in parents:
+        if git(root, "cat-file", "-e", "%s:%s" % (parent, PRINTED))[0]:
+            lasts.append(None)
+            continue
         try:
-            last = read_messages(at_head(root, PRINTED) or "")
+            lasts.append(read_messages(blob_at(root, parent, PRINTED) or ""))
         except Unreadable:
             log.write("commit", outcome="last-printed-unreadable", hold=False, reasons=[], messages=[], **said)
             return []
@@ -670,13 +732,14 @@ def commit(folder, log):
             log.write("commit", outcome="printed-unreadable", hold=False, reasons=[], messages=[], **said)
             return []
     try:
-        rows = judged(root, declaration, fresh, last, marks)
+        rows = judged(root, declaration, fresh, lasts, marks)
     except Unreadable:
         log.write("commit", outcome="record-unreadable", hold=False, reasons=[], messages=[], **said)
         return []
     reasons = sorted({row["outcome"] for row in rows if row["outcome"] in HOLDING}
                      | {"waiting-mark-added" for row in rows if row["marked"]})
-    if last is not None and not listed and any(row["changed"] for row in rows):
+    if any(row["changed"] for row in rows) and any(
+            last is not None and not files.intersection(declaration["files"]) for last, files in zip(lasts, apart)):
         reasons.append("words-changed-no-listed-file")
     log.write("commit", outcome="judged" if rows else "no-message-changed", hold=bool(reasons), reasons=reasons,
               messages=rows, stale=worded(fresh) != worded(marks), **said)
@@ -692,7 +755,7 @@ def commits(payload, log):
     folders, untold = load("agent-commit-folders.py").commit_folders(command, str(payload.get("cwd") or ""), reader)
     if untold:
         log.begin()
-        log.write("commit", repo=None, outcome="folder-untold", hold=False, reasons=[])
+        log.write("commit", repo=None, parents=None, outcome="folder-untold", hold=False, reasons=[])
         return []
     reasons = []
     for folder in folders:
@@ -829,6 +892,9 @@ def main(argv):
         return 0
     if mode == "sender-pattern":
         print(sender_pattern())
+        return 0
+    if mode == "left-out":
+        print("\n".join(left_out([os.fsdecode(name) for name in sys.stdin.buffer.read().split(b"\0") if name])))
         return 0
     print(USAGE, file=sys.stderr)
     return 64

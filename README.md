@@ -14137,6 +14137,23 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   `slack_drafts_only_gate.py`. It never searches the repository and follows no import. An agent is
   judged by its own transcript, and the skill counts as loaded by the Skill tool, by
   `/slack-alerts` typed, or by a read of the skill's file.
+- **What a test is comes from the push gates' rule**, `is_test` in `hooks/lib/source-class.sh`
+  (#6096). The guard kept a pattern of its own, which took any name starting `test-` for a test,
+  so `src/lib/test-send.ts` was never judged. It now keeps none: it hands the names to a shell
+  that sources that file, never one start for each file. An edit starts one, and only where its
+  file names a posting method. A commit starts one where a changed file names a posting method
+  or is too big to read, so an ordinary commit with no such file starts none. It starts more in
+  three cases: one more where over 400 files changed (the names are asked first, so the 400 read
+  are none of them tests); in a repository with no declaration where a changed file names a
+  posting method, one for each parent in which git sees a file as moved; and at a merge in a
+  repository that declares its messages, the same again for each parent whose difference is
+  read. Where the rule cannot be
+  read the guard records its own failure (`crashed`, `RuleUnread`) and calls no file a test. A
+  document (`.md`, `.mdx`, `.txt`, `.rst`) and a `fixtures` folder are still left out for the
+  guard's own reasons. Measured 2026-12-31 over the 13,829 tracked files of the 11 repositories
+  on the personal MacBook: 2,437 files changed to left out, all but 12 of them in an Xcode test
+  folder the old pattern did not know, 10 changed to judged, and none of either names a posting
+  method today.
 - **At a `git commit`** in a repository that declares its messages, it prints only where the
   commit changes a file the declaration lists, the declaration, the printed file, or a file that
   names a posting method. Any other commit is recorded as `no-listed-file-changed` and nothing is
@@ -14158,6 +14175,34 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   the repository's conversion issue. The folders a command commits in come from
   `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
   the format of both files and what clears each reason.
+- **A commit that ends a merge is judged on what differs from every parent** (#6079). Until
+  2026-12-31 every commit was compared with `HEAD` alone, so a `git commit` that ended a merge
+  (after a conflict, or after `git merge --no-commit`) was recorded as having made every change
+  the other branch brought in, and the log held holds no person caused. The guard now reads
+  `MERGE_HEAD` from git's own folder for the checkout, which is the linked worktree's own where
+  there is one, and takes every commit it names as a parent beside `HEAD`. A file is a changed
+  file only where it differs from each parent. A message is judged only where its words are in
+  no parent's printed file, so one reworded while the merge is ended is judged like any other,
+  and so are words no parent holds that come from joining two branches: the print is skipped
+  only where some parent differs in no listed file, neither of the two files and no file naming
+  a posting method. `words-changed-no-listed-file` goes parent by parent too: it is recorded only
+  where some one parent that holds a printed file differs in no listed file, so two listed files
+  that each differ from only one parent keep it from being recorded. A waiting mark is added only
+  where no parent held it, a declaration is taken
+  away only where every parent held it, and a sender is added only where no parent's copy of the
+  file named a posting method. The other choice, recording a merge as an outcome of its own that
+  holds nothing, was not taken: it would have stopped judging the words a person writes while
+  resolving a conflict. Each commit's record says how many parents it has (`parents`) and what
+  else was under way (`during`: `rebase`, `am`, `cherry-pick`, `revert` or `squash`). A commit
+  made with one of those five under way has one parent and is judged against it as before, so
+  what a picked, replayed or squashed commit brings in is still counted as its own change, and
+  the counts say how many there were. The one such commit with more is a merge that
+  `git rebase --rebase-merges` stopped on: it has `MERGE_HEAD`, so it has two parents or more,
+  is judged as a merge and is recorded with `during: rebase` as well.
+  A `MERGE_HEAD` that names no commit is recorded as `merge-unread`, and one naming a commit the
+  repository does not hold as `changes-unread`; neither holds anything. At a merge, a parent
+  whose difference holds a file left unread (too big, or past the 400 read) is never taken as
+  differing in nothing that words a message, and the record says how many were left.
 - **The print command runs fenced.** The declaration is text no gate has read, and the hook runs
   before any permission check, so the command runs inside a macOS sandbox
   (its profile is text inside `slack-print-fence.sh`, handed to `sandbox-exec` with `-p`, so
@@ -14238,7 +14283,16 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   was judged, and says apart the commits with nothing to judge, the edits and commits that could
   not be judged (by outcome), the commits whose changed files were not all read, the commits
   judged with the printed file out of date, and the waiting
-  marks added with the words unchanged. A commit that held nothing and changed a message the checker
+  marks added with the words unchanged. It says how many commits ended a merge and how many were
+  made during a rebase, cherry pick, revert, patch or squash, each with how many would have been
+  held. A record written before 2026-12-31 does not say whether it ended a merge, and none can
+  be told from the log, so the tool leaves none out and guesses at none: it prints how many such
+  commits there are and how many of them would have been held, and says under the counts that
+  they were compared with their first parent only, so any that would have been held may be held
+  only for what another branch brought in. A record of a commit in no folder or no repository,
+  or of changes git could not list, compared nothing and is not one of them. On the personal
+  MacBook that
+  day it was 62 commits, none of which would have been held. A commit that held nothing and changed a message the checker
   could not run on is not judged either: `checker-not-run` where that was every changed message,
   `checker-not-run-for-some` where it was not. Those two lines count only commits that held
   nothing: one that would have been held for one message, with the checker not run on another,
@@ -14257,6 +14311,11 @@ only reads its input, at a load average of 86 falling to 50: 0.0015 seconds adde
 0.006 to an ordinary edit, 0.041 to a write of 500 KB, and 0.069 to an edit of a file that names a
 posting method, which starts python. An ordinary command and an ordinary edit start no python. The
 print a declared repository runs at a commit is not timed, since no repository declares one yet.
+Reading the merge and asking the push gates' rule, 2026-12-31, medians of five runs each, turn
+about with the guard as it was, at a load average of 29: 0.014 seconds added to a commit of 20
+changed files none of which names a posting method (0.198 to 0.212, one more git call), 0.031
+where one of the 20 names one (0.219 to 0.250, that call and the one shell that asks the rule),
+and 0.012 to a commit ending a merge that brought in 20 files (0.208 to 0.220).
 
 **What a repository adds** is the two files, in the later phases: none has them yet, so today the
 commit half records only whether a commit changed a file that names a posting method. Four
@@ -14269,6 +14328,11 @@ command changes first (`python3 gen.py && git commit -am x`) is not seen. A comm
 as `folder-untold` and not judged. A commit spelled with quotes inside the word leaves no record,
 and neither does one whose program is named only as the line runs (`$X commit`,
 `"${G[@]}" commit`, `$SUDO git commit`).
+Only `git commit` is read. A commit git makes under another command leaves no record and is not
+judged: `git merge` that ends by itself, `git merge --continue`, `git rebase --continue`,
+`git cherry-pick`, `git revert`, `git am` and `git pull`. So words changed while resolving a
+conflict are judged where the merge is ended with `git commit`, and not where it is ended with
+`git merge --continue`.
 In a repository that declares nothing, a file that posts and was moved is one that changed only
 where git already sees the move (`git mv`, or both halves staged). One moved without git and not
 staged yet, like any untracked file that posts, is recorded as `sender-added-no-declaration`.
@@ -14992,7 +15056,13 @@ says, with how to take it up again. One a session starts that he did not ask for
 Supabase and Snowflake are the exception since 2026-12-22 (Dan: "I actually don't need to be asked on
 any supabase or snowflake commands either"). With his standing answer in place, `hooks/db-write-ask.sh`
 approves a statement or migration sent through either connector, and a `supabase db query` or migration
-command alone in its call, with only the options it knows. It stays silent, so auto mode's check still decides, on `supabase db push`,
+command alone in its call, with only the options it knows. A `supabase db push` is read for what it
+deletes since 2026-12-30 (#5964, under "Sleep mode"): let through when every file its dry run listed
+deletes nothing, asked about otherwise, whatever the standing answer says (a push to the database on
+this Mac, piped on or not, is not read and stays as it was; one to a project on the approved test
+list is read like any other, a clean one is let through, and the list exempts only one that does not
+read clean, which the Apply or the standing answer decides as before). It stays silent, so auto
+mode's check still decides, on
 `supabase db reset`, `supabase migration down`, a branch or project deleted or paused, `run_notebook`,
 and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
 paused one back (each is billed), about deploying a function with its
@@ -15028,7 +15098,9 @@ the statement and the project named) for:
     `env`, an assignment, `docker exec`, `ssh` or `npx` is read, and a mention (a grep pattern, an
     echo, a commit message, a heredoc body, `command -v psql`) is not. Every statement in the
     command's words is judged (`-c`, `-e`, sqlite3's words after the database file).
-  - the Supabase CLI: `db query` by its statement, `db push` unless `--dry-run`, `db reset`, and
+  - the Supabase CLI: `db query` by its statement, `db push` only when it deletes data, cannot be
+    told or cannot be read (since #5964 a lone push whose files delete nothing is let through, with
+    or without the standing answer, and a `--dry-run` was never asked about), `db reset`, and
     `migration up`, `down`, `repair` and `squash`. These are the routes `/db-apply` uses.
   - `pgcli`, `pg_restore`, `dropdb`, `mongosh` and the other clients whose statements it does not
     read: whenever one runs.
@@ -15118,13 +15190,16 @@ session. `hooks/lib/db-apply-approval.py` reads his answer from the session
 transcript, and requires the push to go to that project (its `supabase/.temp/project-ref`), the file
 to be unchanged and still the newest migration in the folder, and no flag beyond `--linked`, `--yes`,
 `--workdir` and `--debug`. One Apply holds until the session ends (Dan, 2026-11-11). Every other push
-is asked about, the question saying why no Apply covers it. The skill's ad hoc write, `supabase db
+is asked about, the question saying why no Apply covers it, but for one whose listed files all
+delete nothing, which goes through with no Apply since #5964 (under "Sleep mode"). The skill's ad hoc write, `supabase db
 query --linked --yes -f <file>` alone in its command, is let through the same way when the Apply named
 that file and project and the file is unchanged (Dan, 2026-11-11). A push sends every migration the
 database has not had, so the skill copies the dry run's list onto the picker and shows it in the
-question, and the push is let through only when that list is exactly the one migration Dan applied:
-a missing, empty or longer list, or one naming another file, is asked about, the question naming the
+question, and a push that deletes data or cannot be told is let through on his Apply only when that
+list is exactly the one migration Dan applied: for such a push a missing, empty or longer list, or
+one naming another file, is asked about, the question naming the
 other migrations, so an older migration never applied cannot ride along (Dan, 2026-11-11, #2800).
+A push whose listed files all delete nothing goes through whatever the Apply lists (#5964).
 That list holds only while the folder is as the dry run found it, so since #2829 the session must
 also hold a successful dry run of that same project directory before the Apply, as its own Bash call,
 and no `.sql` file in `supabase/migrations` may have changed since that call was sent (its status
@@ -15141,8 +15216,10 @@ the flags an Apply allows) is answered "allow", with no reason and no notice, wh
 ref per line, blank lines and lines starting with `#` ignored (Dan, 2026-11-14: a per project file,
 and a run passes silently). It fails closed: a list missing, unreadable, not text, or holding any
 other line marks nothing, and the run is asked about as before, the question saying why it is not a
-test project. An inline write, a push, `--db-url`, `--local` and a project not on the list are asked
-about as before. The list is trusted only as git has committed it: its bytes must be what `git show
+test project. An inline write, `--db-url`, `--local` and a project not on the list are asked
+about as before. A push to a listed project is read for what it deletes like any other (#5964),
+and a clean one is let through with neither. The list matters only for a push whose files do not
+read clean: the Apply or the standing answer decides that one, as each did before that reading. The list is trusted only as git has committed it: its bytes must be what `git show
 HEAD:` gives for it, so an uncommitted or untracked edit (a live ref added by a shell command
 included) is asked about until it is committed. Changing the list is not itself asked about, by an
 edit, a shell command or a commit (Dan, 2026-12-27, #5864). Those questions, from #2643 and #2989,
@@ -20300,8 +20377,9 @@ that session's next message. In that gap the mod runs `/remote-control` with the
 which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
 (#5821), and leaves the name on this Mac as it was. It does the same for a connection lost with no
 switch, as four sessions' were at their first message after the switch of 2026-12-29. It does this
-only for a session that was connected and has a name, and never during a turn, when the command
-would wait and find the session connected, or while a dialog is open, when it would queue behind it.
+only for a session that was connected and has a name, and never while a dialog is open, when it
+would queue behind it. A command a mod runs waits for the end of a turn, so while a turn runs the
+session types `/remote-control` into its own Terminal tab instead (#6015, below).
 It waits until the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude
 Code goes on treating the session as connected for a while, and a `/remote-control` that comes too
 soon opens a menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to
@@ -20315,16 +20393,73 @@ has not answered in 3 minutes, or when the connection it opened is lost within 5
 later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;
 when the third try fails too, one line says so. An entry Claude Code opens itself in the meantime is
 named as above.
+Typing during a turn (#6015, approved by Dan on 2026-12-30 without the keystroke guard's question):
+the only text it can type is `/remote-control`, a constant in `hooks/typing.ts`, always with no name
+after it. It finds the one Terminal tab whose screen (tty) is its own and brings no window forward.
+It types only when no dialog is open on two looks a quarter of a second apart, no question, plan or
+connected tool is under way, and every other call has been seen to run (`tool.run`) or has ended, so
+a permission decision that takes minutes keeps it from typing for all of them. Each look fills the
+box with no text in `insert` mode, which leaves the cursor where it is. After both looks it reads
+once more that the session is still disconnected, was not disconnected by hand, and is still in a
+turn; a turn record it cannot read counts as no. It refuses while the keyboard is somewhere the look
+says nothing about. A pane of any mod, or the band above the prompt, takes typed keys while the look
+still finds the box free: measured on 2026-12-30, a pane's text field was given the command and
+submitted it. The mod hears a pane take and lose the keyboard from `ui.open`, `ui.focus`, `ui.close`
+and `isFocused` in its drawing. It hears the band take it from `ui.focus`, and does not hear the
+band let go, since only mod-kit may hook the band's drawing (#610), nor Escape out of a pane drawn
+by a mod that loads earlier. After either it waits until something is typed at the prompt, so a
+session then driven only from the phone is not typed into again and connects at each turn's end. The
+history search (Ctrl+R), the transcript view (Ctrl+O) and the external editor (Ctrl+G) are known
+from the key that opens them, and over from the next hint line drawn or edit at the prompt. A turn
+that was already running when the mod loaded is not typed into, since calls it made earlier were not
+seen. Once no call may ask, tool calls that start, slash commands other than `/remote-control` and
+panes that ask for the keyboard wait: until the command has run, and at most 8 seconds when it is
+not seen to run, which includes a script that ran out of its 3 seconds. It does not type when its
+checks have used up 3 of those 8. What the wait cannot hold is a dialog opened by no call and no
+slash command (a menu opened by a key such as Esc Esc, a permission request of the sandbox or of
+another agent, a question asked by an organization's own mod): Claude Code tells a mod of those only
+once they are open, so one that opens between the last look and the Return, about half a second and
+at most 3, takes the Return, which picks its marked answer. In that same gap a pane given the
+keyboard by hand takes the command into its field, and a session that connects by itself gets the
+`/remote-control` menu. Anything that opens after the 8 seconds takes the keys too, if Terminal
+delivers them that late. A question another of these mods asks from a timer is a tool call, and
+waits. A history search opened in that gap, or never heard to open (its key bound to a chord, or
+read in one burst with others), takes the letters as its search. With a half typed message nothing
+changed when that was measured; with an empty box an old message replaced it, unsent. The mod then
+puts back what the box held and says so in one line, or, where the box was changed since, only says
+so. In the 10 seconds after a typing whose command was not seen to run, a script that ran out of
+time included, a message Dan recalls with the Up key is taken for such a search: it is taken out
+again, and the line blames the history search. The external editor opened by its second key, the
+chord Ctrl+X Ctrl+E, is not heard either, and what the letters do there was not measured. A half
+typed message is set aside with Ctrl+S first and comes back by itself with its images.
+Where it is not back once the typing is over, as when Dan's next letters met the command, one line
+says it is aside and that Ctrl+S in the empty box brings it back.
+Claude Code puts the cursor at its end, so it is moved back to where it was unless something was
+typed on. One that Dan sent or edited in that gap is not called missing. Words typed in the gap are
+kept from being sent with the command in them and put back. An image that was with them stays only
+while the box still holds its mark, so when the box had been emptied the line shown says to add it
+again. In an empty `!` mode, as the hint line last showed it, a backspace goes first, which leaves
+that mode. A session outside Terminal, on a screen no tab or two tabs show, suspended, or using vim
+keys waits for its turn to end, as does one whose three tries (the same waits as above) fail, a
+connection lost within 5 minutes being a failed one whatever opened the entries between, and the
+debug log and the session's state say why. While a message set aside may not be back yet, another
+half typed one waits, since a second Ctrl+S would lose the first. It counts as back only when its
+own text returns to the box, so an image pasted, a completion or dictation in the meantime leaves it
+counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside, and
+such a session types only with an empty box until that text returns. A half typed `!` command waits
+too, known only from the hint line as last drawn, since Claude Code brings one back only at a second
+Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename` above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
 Code refuses to set, or to drop, is said once each. A session with no name clears the label it was
 started with, and `hooks/session-label-unset.sh` (SessionStart, tests in
 `hooks/test-session-label-unset.sh`) keeps it out of every Bash command, so a Claude session
-started from another one's command never opens under that one's name. A running turn holds all of
-this back as it does the first name. The same look is what records the session's name and account,
-so a rename from the phone is picked up within 15 seconds, and stops a first name still to come.
-The session after a `/clear`, or one resumed inside a running session, is followed from its first
+started from another one's command never opens under that one's name. A running turn holds the
+naming back as it does the first name; the connection itself is typed during the turn as said above,
+where the session can be typed into. The same look is what records the session's name and account,
+so a rename from the phone is picked up within 15 seconds, and stops a first name still to come. The
+session after a `/clear`, or one resumed inside a running session, is followed from its first
 event; it is still not named by itself, only at its next new entry under another account. The entry
 and account last handled are kept in the session's state, and the account in its store for the
 newest 2,000 sessions, so a session resumed under another account counts as switched. Where the
@@ -20334,7 +20469,7 @@ text, so the record is also what confirms a new name took. Checks that keep fail
 
 </td><td>
 
-#635, #1067, #1085, #1123, #5752, #5821
+#635, #1067, #1085, #1123, #5752, #5821, #6015
 
 </td></tr>
 <tr><td>
@@ -24605,10 +24740,15 @@ throws, and a hook with no catch is then passed over, so the call it was judging
 said: 6 of 6 runs measured for #3627 on 2026-11-25 on Claude Code 2.1.332, when 25 of the mods' 34
 such hooks had no catch. A hook that can refuse or ask ends in `cutCall` or `cutCheck`, one that
 answers the mod's own tool in `cutOwn`, and one that only watches a call in `watchesOnly`, which
-answers nothing so that a cut watcher never refuses an ordinary call. A guard that is cut now tells
-Claude: "Blocked: the style check could not check this call (it ran out of time), so the call was
-refused and did not run. This is not a judgement of what the call does: send the same call again.
-If it keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
+answers nothing so that a cut watcher never refuses an ordinary call. A hook at `tool.run`, which
+Claude Code raises once a call's permission is settled, may only watch, and the check below passes
+it in one shape alone (#6015): it ends in `watchesOnly`, and its handler, written in place, answers
+`next(e)` itself on its only path, after at most handing `e.tool_use_id` to functions called by a
+plain name. A refusal through a helper, a computed key, a changed event, a second return, a handler
+given by name and anything else it cannot read that way fail. A guard that is cut now tells Claude:
+"Blocked: the style check could not check this call (it ran out of time), so the call was refused
+and did not run. This is not a judgement of what the call does: send the same call again. If it
+keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
 area check with one line added to make the hook slow: refused 3 of 3 each, where the code before
 this change let the call run 3 of 3. The cost is that a guard slow for an honest reason refuses a
 call that used to run unjudged; how often that happens has not been measured on either Mac.
@@ -24900,13 +25040,160 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    machine, turning maintenance mode on, and an update that sets `paused` all count.
 
 So labels, milestones, editing and closing issues, comments in any repository, rerunning checks,
-deleting a merged branch, database writes, any page in Chrome and code the guard cannot read all go
+deleting a merged branch, database writes that delete nothing (below), any page in Chrome and code the guard cannot read all go
 ahead. Deleting a label or a milestone itself counts under 4, while taking one off an issue does
 not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,
 `gh auth setup-git`), a value written to a key value store, a call to this Mac itself, and a row
 deleted from a database by its address go ahead too. A database write made overnight is one you see
-only in the morning. The one database command refused is `supabase db reset` aimed at a live
-database (`--linked` or `--db-url`), because it empties it.
+only in the morning. `supabase db reset` aimed at a live database (`--linked`, however it is written,
+or `--db-url`) is refused, because it empties it. A word after a bare `--` is no flag, so a `--local`,
+`--dry-run` or `--help` written there lifts no ban.
+
+**A database change that deletes data waits for you** (your decision of 2026-12-30, #5964, which
+replaced your answer of 2026-12-29 on the same issue). A `supabase db push` or `supabase migration
+up` is no longer counted as a deploy, so it runs in a repository listed `mergeOnly` as well as one
+listed `mayDeploy`; a repository that waits tonight, or has no entry, still refuses it, and no
+build still refuses it by day. A dry run writes nothing and goes ahead everywhere, and so does a
+push or a migration up asked only for its help (`--help` or `-h` before any bare `--`). Deploying
+a function, setting a secret and `supabase db reset` keep the answers they had. The connector's
+`apply_migration`, and an `execute_sql` statement that is not only a read, are held to the same
+lists, by the repository of the folder the session or the agent sending it is in: where that
+repository waits tonight or has no entry, or the folder is in no repository, the call is refused
+as a push there is, and told to leave the change unapplied and note it for the morning. A push
+or a migration up an agent sends by Bash is held to the lists by the agent's own folder as well.
+
+Before a push runs, one reader (`hooks/lib/sql-deletes-data.py`) reads every migration file the
+push would apply, and the push runs only when none of them deletes data. The files are the ones
+this session's last successful `supabase db push --dry-run` of that directory listed, so the
+session sends the dry run first, as the whole of its command with only `cd` before it, then the
+push the same way. The directory is the project the CLI itself would use: the nearest folder from
+the working folder up that holds `supabase/config.toml`, or the one `--workdir` or
+`SUPABASE_WORKDIR` names. The working folder is the one the session's shell is in when the call is
+made, which follows a `cd` sent in an earlier call (measured 2026-12-30, Claude Code 2.1.358). A
+dry run counts for 30 minutes, and one stamped more than two seconds ahead of this Mac's clock
+does not count at all. The client is sent by its name, or by its path in one of the folders the
+system and Homebrew install programs in (`/opt/homebrew/bin/supabase`, `/usr/local/bin/supabase`),
+which reads as the name does. A client run by any other path (`./node_modules/.bin/supabase`, a
+Cellar path) is read for what it deletes like any other, but a push or a dry run sent that way
+cannot be read as the one run of its command, so the push is refused, naming the path and saying
+to send it by the client's name alone. A push whose `--workdir` starts with `~` or names no folder
+is refused too, naming the value and saying to `cd` to the folder and leave the flag out, since
+the same flag would be refused again. Only a push with something else in its command (another
+command, a pipe, a redirection, a program that starts the client, a shell variable) is told it is
+not the whole of its command. By day each of the three is asked about in the same words. `--dry-run` after a
+bare `--` is no flag, so that push is a real one. A flag of the client that takes a value
+(`--profile`, `--workdir`, `-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a
+test holds the guard's copy in `nobuild.ts` to) takes the word after it, so `supabase --profile x
+migration up` is counted as the database change it is, and a `--dry-run` or `--help` that is such
+a flag's value is neither a dry run nor a request for help. `supabase migrations up` is counted
+as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
+`bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
+and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
+reads `npx`. The reader finds a client behind `pnpx` and judges it, but does not take a run
+through `pnpx` to be one on this Mac, so that run is refused at night. Whatever the night judge
+counts as a database change must reach a verdict here. The judge counts over the commands as the
+merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
+a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
+the call and at its permission prompt alike, and it tells the reader each change it counted. A call
+in which the reader finds fewer than that is refused, never passed, so a push behind a word the
+reader does not read through (`chronic`, `pnpm`) waits for you. The connector's `merge_branch`,
+`rebase_branch` and `run_notebook` carry no statement to read (the migrations of a branch, a saved
+notebook), so each is refused at night as a change that cannot be told, by the guard and by the
+reader. By day the same reader lets a clean push through without a question
+(`hooks/db-write-ask.sh`) and asks you about any other, naming the file and the statement. At night
+a question would approve itself, so the push is refused in place of being asked about, and so is a
+statement that deletes sent by `supabase db query`, `psql`, or the `execute_sql` and
+`apply_migration` tools of any Supabase server. A refused change is kept for the morning like any
+other refused action; a push refused only for want of a dry run is told to run one and send the
+push again.
+
+- Deletes data: `DROP TABLE`, `SCHEMA`, `DATABASE`, `COLUMN`, `MATERIALIZED VIEW` or `OWNED`, any
+  drop with `CASCADE` that can reach one of those, `TRUNCATE`, `DELETE`, a `MERGE` that deletes, a
+  partition detached or dropped, a type's attribute dropped, and `supabase migration down`. Each is
+  read inside a `DO` block, behind `EXPLAIN ANALYZE` and inside a `WITH` as well, behind a UTF-8
+  byte order mark at the head of a file or a statement, and in text
+  handed as one plain literal, quoted or dollar quoted, to a function that runs the text it is
+  given: `cron.schedule`, `cron.schedule_in_database`, `cron.alter_job`, `dblink`, `dblink_exec`,
+  `dblink_send_query`, `dblink_open`, `query_to_xml` and its two siblings, and `ts_stat`
+  (`RUNS_ITS_TEXT` in the reader is the one list). Only the argument that holds the statement is
+  read, so a job named for a drop is a name.
+- Cannot be told, and is held the same way: dynamic `EXECUTE` in a `DO` block (one whose text is
+  a plain literal included, #6052), a column whose type
+  changes, text handed to one of those functions that is built and not written out, a call of a
+  function any file of the push defines, inside a `DO` block or not, before or after the call and
+  through any chain of
+  functions, with a delete in its body or in a language the reader does not read, a database
+  client that `xargs` or GNU `parallel` runs on words from its input (for `parallel`, from the
+  words after `:::` too), itself, in a quoted command line or inside a shell it starts (nobody
+  read those words; the two are `FEEDS_A_COMMAND` in `db-write-calls.py`, and the refusal names
+  which one), a trigger the
+  push makes on such a function when the push also runs a statement that can set it off, a
+  function that returns `trigger` which the push defines or replaces with such a body when the
+  push also runs a statement (its trigger may already be in the database), an event trigger
+  function defined or replaced with such a body, an event
+  trigger, aggregate, operator or cast made on one, a row written to `cron.job` or an update that
+  sets its `command`, a `DO` block in another language, a drop of a
+  kind the reader does not know, a file it cannot read or that does not parse (an unterminated
+  string or comment, a psql backslash command), and a push the files of which cannot be
+  established: no dry run in this session, one older than the half hour `DRY_RUN_MINUTES` sets or stamped ahead of the
+  clock, a dry run piped or
+  redirected, a file added or changed in the migrations folder since the dry run, a migrations
+  folder that cannot be found, a `supabase migration repair`, `migration down`, `db reset` or
+  relink since it (with a flag between the two words or not, as in `supabase migration --linked
+  repair`), sent by this session or by any of its agents through the Bash or the Monitor
+  tool (`COMMAND_TOOLS` in `db-apply-approval.py`, the list the guard keeps in `commandtools.ts`),
+  or by a shell script one of them
+  ran (an agent's transcript is read wherever it sits below the session's `subagents` folder, a
+  workflow's run folder included), a push by an agent whose own transcript is missing, cannot be
+  read or is a link, a folder of agent transcripts that cannot be listed or is a link, a linked
+  agent transcript changed since the dry run (a link is never followed, and one left alone since
+  before the dry run is passed over),
+  a statement since it that writes to `schema_migrations` in any capitals, a statement file since it that writes
+  to that table or cannot be read now (the `-f` or `--file` of a `supabase db query`, and the files
+  of `psql`, `mysql`, `mariadb` and `sqlite3`, each read as it stands when the push is judged; one
+  named by a shell variable, gone, or handed to a client another program carries, `docker exec`
+  or `ssh`, counts as unread), `--db-url`, `--include-seed`,
+  `--include-roles`, a different `--include-all`, a push beside another command, and a `supabase
+  migration up` that is not told to stay on this Mac. Its refusal says which of three it was: it
+  carries a target flag (`--linked`, `--db-url`, `--project-ref`), another command in the call
+  names a database client (`supabase start && supabase migration up`), or another program or a
+  shell runs it (`bash -c`, `pnpx`). The last two say to send `supabase migration up` alone.
+- Deletes nothing: the same words in a comment, a string that is stored or printed and not run, a
+  `COMMENT ON` or the body of a `CREATE FUNCTION` or `PROCEDURE` (running that function later is
+  another matter, below), and dropping a
+  function, a policy, a trigger, an index, a view, a constraint, a default or a `NOT NULL`. An
+  `UPDATE` deletes no row and goes ahead, as it did.
+- Exempt: a database on this Mac (`--local` with no other target, `supabase migration up` with no
+  target, either one through `npx`, `bunx` or `pnpm dlx` as well, a throwaway container), and a project on the
+  checkout's approved test list (`.claude/supabase-test-projects`, #3023), for a push, for a
+  `supabase db query` that is the whole of its command (a file or a statement typed into it) and
+  for a connector call that names the project (the list read is the one at the project root above
+  the folder the call is sent from, as for the other two); `psql` sent to a listed project is not exempt.
+  `psql` aimed at a loopback address is not exempt,
+  since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
+  goes ahead.
+- What the reader cannot see: what a function, trigger or rule already in the database does when a
+  statement fires it, unless the push itself defines or replaces a trigger function as above; a
+  function that is no trigger function, replaced with a deleting body, that something already in
+  the database calls; a function that runs its text and is not on the reader's list; a trigger
+  made in the same change whose function deletes, where nothing in the change sets it off (a
+  later write does); anything applied to the database, by another session or by hand, between the
+  dry run and the push; a write to `schema_migrations` after the dry run that reaches a client
+  through its input and not a file it names (`psql < file`, a pipe, a `\i` typed into it), or from
+  a file rewritten since it ran; a repair made after the dry run by a program that is no shell script (a
+  Python or Node script, a package script, `make`), and a connection file (`pooler-url`,
+  `config.toml`, an env file) rewritten after it (#6051); what a package script or a script file
+  pushes (a push inside a package script is still a deploy, refused where the repository only
+  merges); a client behind an alias or a shell function, and by day one behind a launcher such as
+  `pnpm`, `yarn` or `mise` (#6046; at night the guard counts a push behind a launcher and the
+  reader, finding none, refuses it); a file
+  changed in the instant between the reading and the push; and a client the environment
+  redirects. Code the guard cannot read at all still goes ahead, as before.
+- A guard that cannot run its reader refuses and says why: the reader missing from `~/.claude`,
+  no `python3`, an answer that cannot be read, or no answer inside seven seconds.
+
+The reader is asked only about a call that names `supabase` or `psql`, or one of those two
+connector tools, so every other call costs nothing.
 
 A merge, a deploy, a push to a default branch and the four bans are read wherever the command is
 written: typed plainly, written out in inline code (`python3 -c`, `node -e`), or run by another
