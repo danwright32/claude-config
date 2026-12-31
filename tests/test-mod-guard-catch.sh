@@ -326,6 +326,7 @@ that calls the engine with the id|on('tool.run', H {\n $(e.tool_use_id)\n return
 whose catch is a tag on a template|on('tool.run', H next(e)).catch(watchesOnly`x`)
 that is caught twice|on('tool.run', H next(e)).catch(watchesOnly).catch(() => ({ deny: 'no' }))
 that is caught again behind a comment|on('tool.run', H next(e)).catch(watchesOnly) // once\n .catch(() => ({ deny: 'no' }))
+that is caught again after a comment U+2028 ends|on('tool.run', H next(e)).catch(watchesOnly) // once\0342\0200\0250.catch(() => ({ deny: 'no' }))\n
 CASES
 shaped="$(bash "$CHECK" "$SHAPES" 2>&1)"
 for i in "${!shapes[@]}"; do

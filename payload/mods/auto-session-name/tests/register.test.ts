@@ -3516,6 +3516,22 @@ test('a message the command was joined to, never set aside, is not called missin
   expect(w.terminal.typed).toEqual(['draft', 'draft'])
 })
 
+test('letters typed while a message the command was joined to is on its way back do not make it one set aside (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  w.terminal.onType = async () => {
+    await edits($, w, RECONNECT)
+    w.terminal.box = { text: '', cursor: 0 }
+    await ($ as unknown as InTurn).prompt.submit({ text: `message A${RECONNECT}`, origin: TYPED, wait: false } as never)
+    await types($, w, 'y')
+    await fills($, w, 'engine', `message A${RECONNECT}`)
+  }
+  await untilTyped(w)
+  await settles(w, 5 * SECOND)
+  expect(w.terminal.box.text).toContain('message A')
+  expect(w.logs).toEqual([])
+})
+
 test('a message sent just before the letter that met the command is not called missing (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)
   await types($, w, 'message A')
@@ -3585,6 +3601,27 @@ test('a message set aside that came back before the command met it is not called
   await settles(w, 5 * SECOND)
   expect(w.terminal.box.text).toBe('message A')
   expect(w.logs).toEqual([])
+})
+
+test('other words put back in the box are not taken for the message set aside (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    await types($, w, 'yes')
+    await fills($, w, 'engine', 'yes')
+    await types($, w, '!')
+    await edits($, w, RECONNECT)
+    w.terminal.box = { text: '', cursor: 0 }
+    await ($ as unknown as InTurn).prompt.submit({ text: `yes!${RECONNECT}`, origin: TYPED, wait: false } as never)
+    await fills($, w, 'engine', `yes!${RECONNECT}`)
+  }
+  await untilTyped(w)
+  await settles(w, 5 * SECOND)
+  expect(w.terminal.box.text).toBe('yes!')
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('set your half typed message aside')
 })
 
 test('a backspace goes first only in an empty ! mode (#6015)', withKit, async ($, on) => {

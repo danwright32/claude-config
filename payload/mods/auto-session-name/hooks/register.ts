@@ -459,9 +459,7 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   const isTypedOnItsWay = typed?.outcome === 'asked' || typed?.outcome === 'connected'
   if (typed && isTypedOnItsWay && now - typed.at >= waitFor[typed.outcome]) return noteTyped($, typed, { outcome: 'failed', why: 'no connection opened' })
   if (!name || !isSettled(gap, now) || !mayTry(tried, now) || live.isWaiting || isTypedOnItsWay) return
-  const during = await turnState($)
-  if (during === 'unread') return
-  if (during === 'running') return connectMidTurn($, rec, account)
+  if ((await turnState($)) !== 'over') return connectMidTurn($, rec, account)
   const mine: Try = { account, outcome: 'asked', at: now, count: triesOf(tried) + 1 }
   let isMine = false
   await update($, cur => {

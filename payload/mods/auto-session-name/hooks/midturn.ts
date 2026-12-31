@@ -105,10 +105,7 @@ export function noteBox($: EngineInterface, e: BoxChange): Promise<void> {
 }
 
 export function noteSent($: EngineInterface, command = ''): Promise<void> {
-  if (watch && !watch.edit && !watch.more && command !== 'remote-control') {
-    watch.draft = ''
-    watch.isAside = false
-  }
+  if (watch && !watch.edit && !watch.more && command !== 'remote-control') watch.draft = ''
   return noteBox($, { kind: 'sent' })
 }
 
@@ -118,7 +115,6 @@ export async function noteChange($: EngineInterface, e: { text: string; origin: 
   boxText = e.text
   if (watch && e.origin.kind === 'history') watch.recalled = e.text
   if (watch) seeDraft(watch, e.text)
-  if (watch && e.origin.kind === 'clear') seeEmptied(watch)
   if (watch && e.origin.kind === 'engine') seeReturned(watch, e.text)
   if (e.origin.kind === 'clear') await noteBox($, { kind: 'cleared', text })
   if (e.origin.kind === 'engine') await noteBox($, { kind: 'restored', text: e.text })
@@ -131,11 +127,8 @@ const isRecalled = (w: Watch) => w.recalled !== null && !w.edit
 const seeDraft = (w: Watch, text: string): void => {
   if (w.edit && !w.isDamaged && text.includes(w.draft)) w.isBack = true
 }
-const seeEmptied = (w: Watch): void => {
-  if (!w.edit && w.draft) w.isAside = true
-}
 const seeReturned = (w: Watch, text: string): void => {
-  if (w.edit || !w.isAside || text !== w.draft) return
+  if (!w.isAside || text !== w.draft) return
   w.isAside = false
   w.more = ''
 }
@@ -147,7 +140,7 @@ export const noteEdit = (edit: Edit): void => {
   isPromptCovered = false
   keyHolders.clear()
   if (!watch) return
-  if (!edit.text) seeEmptied(watch)
+  if (!edit.text && !watch.edit) watch.isAside = true
   if (holdsCommand(edit.inputText)) watch.edit = edit
   else if (watch.edit) seeDraft(watch, edit.text)
   else if (watch.isAside) watch.more = boxText
@@ -338,7 +331,7 @@ async function checkDraft($: EngineInterface, was: Watch, draft: Box): Promise<v
   const words = await was.putBack
   const holds = (text: string) => (was.isAside ? text.replace(words, () => '') : text).includes(was.draft)
   const isThere = async () => !was.draft || was.isBack || holds((await $.prompt.read()).text)
-  if (await sleepUntil($, BACK_MS, isThere)) return was.isDamaged ? undefined : returnCursor($, draft)
+  if (await sleepUntil($, BACK_MS, isThere)) return await returnCursor($, draft)
   await noteBox($, { kind: 'cleared', text: was.draft })
   $.ui.log(`${WHO} set your half typed message aside to reconnect this session, and it has not come back by itself. Press Ctrl+S in the empty prompt box to bring it back.`)
 }
