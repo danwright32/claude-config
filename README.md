@@ -14027,7 +14027,10 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   no parent's printed file, so one reworded while the merge is ended is judged like any other,
   and so are words no parent holds that come from joining two branches: the print is skipped
   only where some parent differs in no listed file, neither of the two files and no file naming
-  a posting method. A waiting mark is added only where no parent held it, a declaration is taken
+  a posting method. `words-changed-no-listed-file` goes parent by parent too: it is recorded only
+  where some one parent that holds a printed file differs in no listed file, so two listed files
+  that each differ from only one parent keep it from being recorded. A waiting mark is added only
+  where no parent held it, a declaration is taken
   away only where every parent held it, and a sender is added only where no parent's copy of the
   file named a posting method. The other choice, recording a merge as an outcome of its own that
   holds nothing, was not taken: it would have stopped judging the words a person writes while
