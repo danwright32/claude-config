@@ -20209,8 +20209,9 @@ scratchpad is left out, as is a file in no checkout), transcript path, a beat ev
 on a clean end, dead after five quiet minutes unless its process is still running, as every open
 session's is just after the Mac wakes. Which processes run is read from Claude Code's own records
 (`~/.claude/sessions`) and one `ps`, when a record is quiet and a minute after an interactive
-session starts, to find its own. An answer about a quiet record is kept for a minute; while it cannot be read, a quiet session counts as open and its record is not archived,
-said once in the debug log (#5990). Records that name no running process for the session asking, or
+session starts, to find its own. An answer about a quiet record is kept for a minute; while it
+cannot be read, a quiet session counts as open and its record is not archived, said once
+in the debug log (#5990). Records that name no running process for the session asking, or
 for one stamped within five minutes, cannot be read either, here and in the shell hooks' reader; an
 interactive session whose own process they lack says so once, in the transcript, about two minutes
 after it starts (#6115). A record that ended over an hour ago moves at the

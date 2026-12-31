@@ -53,6 +53,7 @@ ended() {
   [ "$rc" = 0 ] || printf 'the reader exited %s: ' "$rc"
   [ -z "$out" ] || printf '%s\n' "$out" | tr '\n' ' '
 }
+why_ended() { printf '%s\n' "$@" | python3 -B "$READER" ended "$NOW" "$SELF" 2>&1 >/dev/null; }
 places() { python3 -B "$READER" places "$NOW" 2>&1 | tr '\t\n' '= '; }
 short_of() { printf '%s' "$1" | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:12])'; }
 claim() { short_of "$1" | python3 -B "$READER" claims "$NOW" "$SELF" | cut -f 2,3; }
@@ -225,10 +226,14 @@ rm -f "$PROCS"/*
 record silent "$SILENT" null
 eq "none for the session asking" "" "$(ended silent)"
 eq "nor is one the registry does not hold" "" "$(ended nowhere)"
+for sid in silent nowhere; do
+  case "$(why_ended "$sid")" in "session_registry.py: Claude Code's process records /"*"/conf/sessions name no running process for session $SELF, which is the one asking") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: asked whether $sid has ended, the reader does not say why it cannot tell: [$(why_ended "$sid")]" ;; esac
+done
 case "$(claim silent)" in "unknown	it has been silent for 20 minutes, and Claude Code's process records /"*"/conf/sessions name no running process for session $SELF, which is the one asking") passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: a claim is not unknown naming the folder and the session: $(claim silent)" ;; esac
 case "$(places)" in *"process records"*"name no running process for session $SELF"*"may be missing"*) passed=$((passed + 1)) ;; *) failed=$((failed + 1)); echo "  FAIL: the places are given although no record names a session known to run: $(places)" ;; esac
 record silent "$SILENT" "$SILENT"
 eq "control: one that closed has still ended" "silent " "$(ended silent)"
+eq "control: and that answer leaves nothing in doubt, so no reason is given" "" "$(why_ended silent)"
 rm -f "$REG"/*.json
 eq "with no session stamped lately, a scheduled reader is told every place there is: none" "" "$(places)"
 

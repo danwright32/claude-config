@@ -8,14 +8,6 @@ import type { KnownToRun, Processes } from './processes.ts'
 // Decided with Dan (2026-10-04, #633): a record is kept 7 days after its session ended.
 const KEEP_MS = 7 * 24 * 60 * 60_000
 const DAY_MS = 24 * 60 * 60_000
-// #911: a record that ended more than an hour ago leaves the sessions folder for the archive beside
-// it, where it waits out the rest of its 7 days. No reader needs it there (read 2026-10-07): the
-// collision guard and scope modes read only open and unreadable records, the goal tracker reads this
-// session's own, and the sleep queue judges an absent record gone as it judges a closed one. The one
-// exception is the job watcher, which reads a closed record for the background jobs it names and
-// judges a job left running again at every session start, so a record still naming jobs stays its
-// full 7 days. Measured the day of the incident: at most 68 sessions ended in any one hour, so the
-// folder holds tens of records rather than the 1,337 every list read that day.
 const ARCHIVE_MS = 60 * 60_000
 // The list answers within this or refuses, short of the 10 seconds the engine gives a noun call, so
 // a refusal names what the registry could not do rather than the engine's bare timeout (#911).
@@ -852,7 +844,10 @@ export const register: Register = on => {
         const lookAgain = (looksLeft: number, misses: number): void => {
           if (looksLeft <= 0) return
           $.clock.after(OWN_LOOK_MS, () => {
-            lookForOwn(looksLeft, misses).catch((err: unknown) => $.ui.log(`session-registry: whether Claude Code's process records show this session could not be asked: ${errText(err)}`, { to: 'debug' }))
+            lookForOwn(looksLeft, misses).catch((err: unknown) => {
+              $.ui.log(`session-registry: whether Claude Code's process records show this session could not be asked: ${errText(err)}`, { to: 'debug' })
+              lookAgain(looksLeft - 1, misses)
+            })
           })
         }
         lookAgain(OWN_LOOKS, 0)

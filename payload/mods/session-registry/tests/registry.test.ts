@@ -1027,12 +1027,6 @@ test('a closed record still naming background jobs stays for the job watcher unt
   expect(ids((await listed($)).closed)).toEqual(['j1'])
 })
 
-// Every reader of the list, read 2026-10-07: the collision guard and scope modes read only the open
-// sessions and the records that cannot be read; the goal tracker reads this session's own record,
-// open or closed; the job watcher reads the closed records for the jobs they name. The sleep queue
-// reads the folder itself, and judges a session whose record is absent gone, as it judges one that
-// has ended (test-sleep-queue.sh: "a claim by a session the registry never saw is free"), so a record
-// moved out changes none of its answers. The handoff and account room mods read no session record.
 test('archiving changes nothing a reader reads: the open sessions, the unreadable, this session, and the closed records with jobs (#911)', withConsumer, async ($, on) => {
   const w = world(on, {
     files: {
@@ -1882,6 +1876,9 @@ test("this session's own quiet record is not written over while what is running 
   const w = world(on, { files: { ...OWN_QUIET, [`${PROCESSES}/41.json`]: '{ half' }, ps: running, isUnrecorded: true })
   await start($)
   expect(w.own()).toMatchObject({ startedAt: 80 * MIN, edits: ['/repo/old.ts'] })
+  const told = w.logs.filter(t => t.startsWith(TOLD))
+  expect(told.length).toBe(1)
+  expect(told[0]).toContain('41.json names no session')
 })
 
 for (const [what, files, why] of [
@@ -1965,6 +1962,31 @@ test("a mod loaded afresh in a session that has said Claude Code's records do no
   const w = world(on, { files: { [`${DIR}/s1.json`]: said }, isUnrecorded: true })
   await start($)
   await w.clock.advance(5 * MIN)
+  expect(w.transcript).toEqual([])
+})
+
+test("a look that throws between two that find this session unrecorded is logged and does not keep the line back (#6115)", withConsumer, async ($, on) => {
+  let id = () => 's1'
+  const w = world(on, { isUnrecorded: true, id: () => id() })
+  await start($)
+  await w.clock.advance(MIN + 1)
+  id = noId
+  await w.clock.advance(MIN)
+  expect(w.logs.filter(l => l.includes('could not be asked')).length).toBe(1)
+  expect(w.transcript).toEqual([])
+  id = () => 's1'
+  await w.clock.advance(MIN)
+  expect(w.transcript.length).toBe(1)
+  expect(w.transcript[0]).toContain(UNRECORDED)
+})
+
+test("a look that throws every time is made five times and no more, and says nothing in the transcript (#6115)", withConsumer, async ($, on) => {
+  let id = () => 's1'
+  const w = world(on, { isUnrecorded: true, id: () => id() })
+  await start($)
+  id = noId
+  await w.clock.advance(10 * MIN)
+  expect(w.logs.filter(l => l.includes('could not be asked')).length).toBe(5)
   expect(w.transcript).toEqual([])
 })
 
