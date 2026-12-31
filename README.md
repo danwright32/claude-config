@@ -20548,7 +20548,8 @@ command typed during a turn reached the last mod before Claude Code with the nam
 connected; the title the app then shows was not read. The `/rename` above still follows when the
 turn ends.
 A request by name that has waited 13 seconds behind a turn no longer keeps the session from typing
-(#6138). When its turn comes mod-kit cancels it, since the session is connected by then. The
+(#6138), and the 3 minutes it has to connect are counted from that turn's end. When its turn comes
+mod-kit cancels it, since the session is connected by then. The
 connection then counts as the typing's, and the request as no try. Where the turn ends within about
 a second of the typing, before the session's record shows the new entry, both can run, and the
 second opens the `/remote-control` menu.

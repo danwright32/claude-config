@@ -22,7 +22,7 @@ type Repo = { root: string; remote: string | null } | null | 'throws'
 type LiveRecord = { sessionId?: string; bridgeSessionId?: string; name?: string; nameSource?: string; status?: string }
 type Connect = 'opens' | 'disconnects' | 'slow' | 'late' | 'silent' | 'canceled' | 'refused' | 'throws'
 type Account = { accountUuid: string; organizationUuid: string }
-type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean | string; accountFailsAt?: number; label?: string; labelFails?: boolean; connect?: Connect | Connect[]; terminal?: Partial<Terminal> }
+type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean | string; reasonsWait?: Promise<void>; accountFailsAt?: number; label?: string; labelFails?: boolean; connect?: Connect | Connect[]; terminal?: Partial<Terminal> }
 type Step = 'process' | 'find' | 'box' | 'again'
 type Fails = 'missing' | 'refused' | 'hangs' | 'late'
 type Terminal = {
@@ -210,7 +210,8 @@ const world = (on: On, o: Opts = {}) => {
     return { value: w.live === 'junk' ? '{"sessionId":' : JSON.stringify({ sessionId: w.id, ...w.live }) } as never
   })
   on('store.get', ($, e) => (o.storeFails === true || (o.storeFails && e.key.startsWith(o.storeFails)) ? { deny: 'the store is locked' } : { value: w.store[e.key] }) as never)
-  on('store.set', ($, e) => {
+  on('store.set', async ($, e) => {
+    if (e.key.startsWith('held:')) await o.reasonsWait
     w.store[e.key] = e.value
     return { value: undefined } as never
   })
@@ -4523,6 +4524,61 @@ for (const [why, happens] of [
     expect(w.connects).toEqual([])
   })
 }
+
+test('a request by name behind a turn is no failed try however long nothing can be typed in that turn (#6138)', withKit, async ($, on) => {
+  const { w } = await asksByName($, on)
+  const isDone = gate()
+  const call = holds($, w, 'AskUserQuestion', 'u1', Promise.resolve(), isDone.wait)
+  await settles(w, 10 * MIN)
+  expect(w.terminal.typed).toEqual([])
+  expect(tries(w)).toEqual(['asked by name (try 1)'])
+  isDone.open()
+  await call
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+  expect(tries(w)).toEqual(['asked by name (try 1)', 'typed /remote-control (try 1)'])
+  expect(reasons(w).some(r => /failed/.test(r.why))).toBe(false)
+})
+
+test('a request by name that still opens nothing once its turn is over fails three minutes after that turn ended (#6138)', withKit, async ($, on) => {
+  const { w } = await asksByName($, on, { terminal: { app: 'vscode' } })
+  const hasFailed = () => reasons(w).some(r => r.why.startsWith('try 1 by name failed'))
+  await settles(w, 10 * MIN)
+  await turnEnds($)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(false)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(true)
+})
+
+test('a request by name that opens nothing with no turn running fails after three minutes (#6138)', withKit, async ($, on) => {
+  const stuck = gate()
+  const wait = { asked: 0, idle: stuck.wait, isConnected: () => false }
+  queues(on, wait)
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  const hasFailed = () => reasons(w).some(r => r.why.startsWith('try 1 by name failed'))
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (wait.asked < 1) await oneLook(w)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(false)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(true)
+})
+
+test('a store that never answers a reason does not hold up the reconnect (#6025)', withKit, async ($, on) => {
+  const stuck = gate()
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], reasonsWait: stuck.wait })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  await settles(w, 2 * MIN)
+  expect(w.connects).toEqual(['First name'])
+  stuck.open()
+  await settles(w, MIN)
+  expect(reasons(w).map(r => r.why)).toContain('asked by name (try 1)')
+})
 
 test('tries by name that fail are recorded with the wait after each, up to the last (#6025)', withKit, async ($, on) => {
   const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], connect: 'refused' })

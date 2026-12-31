@@ -136,7 +136,7 @@ const runningTurn = async ($: EngineInterface): Promise<string | null> => {
     return 'unread'
   }
 }
-const noteHold = ($: EngineInterface, why: string) => noteHeldBack($, why, () => runningTurn($))
+const noteHold = ($: EngineInterface, why: string): void => void noteHeldBack($, why, () => runningTurn($))
 
 const attempt = async ($: EngineInterface): Promise<void> => {
   await noteNameNow($)
@@ -386,6 +386,16 @@ const noteOpened = async ($: EngineInterface) => {
 const ANSWER_MS = 13_000
 const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, opened: Infinity, failed: Infinity }
 
+let turnSeenAt = 0
+const isOverdue = async ($: EngineInterface, tried: Try, now: number): Promise<boolean> => {
+  if (tried.outcome !== 'asked') return now - tried.at >= waitFor[tried.outcome]
+  if ((await turnState($)) === 'running') {
+    turnSeenAt = now
+    return false
+  }
+  return now - Math.max(tried.at, turnSeenAt) >= waitFor.asked
+}
+
 const sayTypedFailed = ($: EngineInterface, tried: Try, why: string) => {
   const next = isLastTry(tried) ? 'Nothing more is typed, and the session connects once no turn is running' : 'It is tried again'
   debug($, `could not connect to the Claude app by typing (try ${triesOf(tried)}: ${why}). ${next}`)
@@ -444,7 +454,7 @@ const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, acc
   if (typed.outcome === 'not typed' && typed.why !== lastNotTyped) debug($, `did not type /remote-control: ${typed.why}. The next look tries again`)
   lastNotTyped = typed.outcome === 'not typed' ? typed.why : ''
   await noteTyped($, mine, typed)
-  await noteHold($, typed.outcome === 'not typed' ? typed.why : typedWhy({ ...mine, ...typed }))
+  noteHold($, typed.outcome === 'not typed' ? typed.why : typedWhy({ ...mine, ...typed }))
 }
 
 const typedNow = (typed: Try | null | undefined, account: string, now: number): Try | null => {
@@ -457,7 +467,7 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   try {
     current = await $.modkit.account()
   } catch (err) {
-    await noteHold($, 'the account signed in could not be read')
+    noteHold($, 'the account signed in could not be read')
     throw err
   }
   const account = accountKey(current)
@@ -482,7 +492,7 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   if (lostTyped) sayTypedFailed($, lostTyped, 'the connection was lost soon after it opened')
   const tried = noted?.byName
   if (tried && isGivenUp) notConnected($, `the connection was lost soon after the last of ${triesOf(tried)} tries`)
-  if (tried && now - tried.at >= waitFor[tried.outcome]) return noteResult($, tried, 'failed', 'no connection opened')
+  if (tried && (await isOverdue($, tried, now))) return noteResult($, tried, 'failed', 'no connection opened')
   const name = plainName(rec, live)
   const typed = noted?.typed
   const isTypedOnItsWay = typed?.outcome === 'asked' || typed?.outcome === 'connected'
@@ -503,7 +513,7 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
     return cur && isMine ? { ...cur, byName: mine } : undefined
   })
   if (!isMine) return
-  await noteHold($, byNameWhy(mine))
+  noteHold($, byNameWhy(mine))
   let why: string | undefined
   try {
     why = (await $.command.run({ command: 'remote-control', args: name })).text
@@ -557,7 +567,7 @@ const look = async ($: EngineInterface) => {
   const rec = noted && (await noteLabel($, noted, live))
   if (!hasSeen(rec)) return
   if (live?.entry) await noteConnected($, live.entry)
-  if (live?.entry) await noteHold($, CONNECTED)
+  if (live?.entry) noteHold($, CONNECTED)
   if (!live?.entry || live.entry === rec.seen.entry) {
     opening = null
     if (live?.entry || !rec.seen.entry) return
