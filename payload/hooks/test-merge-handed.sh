@@ -192,10 +192,10 @@ cost_row() {
   rm -f "$FEAT/cost-$1-unhanded.sh" "$FEAT/cost-$1-handed.sh"
 }
 RUNS_ITS_WORDS='run() { "$@"; }'
-cost_row gh "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered 'gh pr view %s --json mergeable' 5000)" \
+cost_row view "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered 'gh pr view %s --json mergeable' 5000)" \
   "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered 'run gh pr view %s --json mergeable')" \
   "$COST_CALLS calls that hand a function of the script's own a gh command naming mergeable" 8
-cost_row git "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered "git log --grep=$PUSH_WORD-%s -1" 5000)" \
+cost_row log "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered "git log --grep=$PUSH_WORD-%s -1" 5000)" \
   "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered "run git log --grep=$PUSH_WORD-%s -1")" \
   "$COST_CALLS calls that hand a function of the script's own a git command naming the word in a search" 5
 cost_row functions "$(lines_numbered 'fn%s() { "$@"; }')"$'\n'"$(lines_numbered "git log --grep=$PUSH_WORD-of-%s -1" 5000)" \
@@ -432,7 +432,6 @@ still_script "mytool status > git push" "a file named git that a program's outpu
 
 echo "merge-handed: the programs known to run none of their words (#5432)"
 
-# MT_RUNS_NO_WORD: their words are no command.
 for prog in echo printf print true : test '[' ls cat head tail grep wc; do
   still "$prog $MERGE 7" "a merge's bare words handed to $prog"
 done
@@ -485,10 +484,10 @@ saying "bash handed-big-default.sh" "handed to echo, " "the same, read under pip
 set +o pipefail
 saying "bash handed-big-plain.sh" "handed to echo, " "the same, read without pipefail"
 rm -f "$FEAT/handed-big-ignored.sh" "$FEAT/handed-big-default.sh" "$FEAT/handed-big-plain.sh"
-LIST_AS_SHIPPED="$MT_RUNS_NO_WORD"; MT_RUNS_NO_WORD="${MT_RUNS_NO_WORD}note "
+LIST_AS_SHIPPED="$PS_RUNS_NO_WORD"; PS_RUNS_NO_WORD="${PS_RUNS_NO_WORD}note "
 still_script "note $MERGE 7" "a merge's bare words handed to a name added to the list of words that run nothing, with no function of that name"
 named_script "note() { \"\$@\"; }"$'\n'"note $MERGE 7" note "a merge handed to a script's own function under a name added to the list of words that run nothing"
-MT_RUNS_NO_WORD="$LIST_AS_SHIPPED"
+PS_RUNS_NO_WORD="$LIST_AS_SHIPPED"
 ps__forget
 named "alias echo='sh -c'; echo $MERGE 7" "echo" "a merge handed to echo beside an alias, first read after the readings are dropped"
 ps__forget

@@ -101,7 +101,7 @@ mkdir -p "$WORK/counted"
 printf '#!/bin/bash\nprintf "start\\n" >> "%s"\nexec "%s" "$@"\n' "$WORK/starts" "$REAL_PYTHON" > "$WORK/counted/python3"
 chmod +x "$WORK/counted/python3"
 walk_asked() { mt__unread_route_walk "$1"; }
-scan_asked() { ps__read "$1"; mt__fn_scan; printf '%s' "$MT__FN_HANDS" > "$WORK/hands"; }
+scan_asked() { ps__read "$1"; ps__fn_scan; printf '%s' "$PS__FN_HANDS" > "$WORK/hands"; }
 starts_of() {
   : > "$WORK/starts"
   ( PATH="$WORK/counted:$PATH"; ps__forget; "$1" "$2"; printf '%s' "$?" > "$WORK/starts.rc" )
@@ -246,7 +246,7 @@ broken_walk() {
   ( PS_SHELL_WORDS="$BROKEN/hooks/lib/shell-words.py"
     mt__unread_route_walk "$among"; printf '%s %s ' "$?" "$MT_ROUTE_KIND"
     mt__unread_route_walk "$(ran 24)"; printf '%s ' "$?"
-    ps__read "$(handed 24)"; mt__fn_scan; printf '%s' "$MT__FN_HANDS" ) 2>&1
+    ps__read "$(handed 24)"; ps__fn_scan; printf '%s' "$PS__FN_HANDS" ) 2>&1
 }
 whole="$(broken_walk whole)"
 case "$whole" in "0 variable 1 "*" f24 "*) pass ;; *) fail "control: the walk of a merge, of none, and the functions that hand their words on were [$whole]" ;; esac

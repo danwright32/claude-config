@@ -390,11 +390,10 @@ n="$( [ -f "$CNT/log" ] && wc -l < "$CNT/log" | tr -d ' ' || printf 0)"
 if [ "$n" -le 3 ] && [ "$n" -ge 1 ]; then pass; else fail "#1040 four questions of one merge started python $n times, wanted 1 to 3"; fi
 rm -rf "$CNT"
 
-# And no second reader can come back: this file never asks lib/shell-words.py for a reading of its
-# own, only for the assignment split the push library has no use for, and the segment cutter it used
-# is gone from the reader (L613: the component and the guard in one change).
 own="$(grep -nE 'SHELL_WORDS"?[[:space:]]+(read|commands|words|gitdir|segments)' "$HOOK_DIR/lib/merge-target.sh")"
 eq "$own" "" "#1040 merge-target.sh reads no command with a reader of its own"
+starts="$(awk '/^[A-Za-z_][A-Za-z0-9_]*\(\) *\{/ { fn = $1 } /SHELL_WORDS"?[[:space:]]+(read|commands|words|gitdir|segments)/ && $0 !~ /^[[:space:]]*#/ { printf "%s ", fn }' "$HOOK_DIR/lib/push-scope.sh")"
+eq "$starts" "ps__read() ps__read_each() ps_git_c_target() " "#5764 lib/push-scope.sh, where the handed reading moved to from merge-target.sh, starts a reading only in the three functions that are the reading itself"
 eq "$(grep -c 'strip_heredocs' "$HOOK_DIR/lib/merge-target.sh")" "0" "#1040 and strips no heredoc of its own"
 printf 'a; b' | python3 "$HOOK_DIR/lib/shell-words.py" segments >/dev/null 2>&1
 eq "$?" "64" "#1040 the segment cutter is gone from the reader"

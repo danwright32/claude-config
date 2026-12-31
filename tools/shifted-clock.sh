@@ -5,38 +5,6 @@
 # day behind on the next, so a test that only passes while the real date stays near a date it pinned
 # fails within two nights of merging, not on the day the date moves off it (#4985).
 #
-#   shifted-clock.sh direction <epoch second> [choice]
-#                                     which way tonight's run moves the clock, as name=, faketime=
-#                                     and seconds= lines: a year ahead on an even day since the epoch
-#                                     and a day behind on an odd one, unless the choice ("a year
-#                                     ahead" or "a day behind") names one; empty or "by the date"
-#                                     goes by the date
-#   shifted-clock.sh deal <file>      run-all-tests.sh's own deal (HOOK_TESTS_DEAL=auto, sized by
-#                                     HOOK_TESTS_DEAL_PART_SECONDS, at most HOOK_TESTS_DEAL_MAX_PARTS)
-#                                     into <file>, then count= and parts= lines for the matrix
-#   shifted-clock.sh build <folder>   build the pinned libfaketime and the statx stand in into
-#                                     <folder> and print their paths on stdout as LD_PRELOAD takes
-#                                     them (stand in first, colon between), nothing else
-#   shifted-clock.sh place <libraries> <folder>
-#                                     copy the libraries build printed into <folder> and print the
-#                                     new list; the workflow puts them under /usr/lib, where the
-#                                     programs AppArmor confines may load them
-#   shifted-clock.sh run              the probe, then the suites at the shift (a dealt part when
-#                                     HOOK_TESTS_PART is set), then each failed suite again at the
-#                                     real clock; needs CLOCK_SHIFT (libfaketime's FAKETIME, as +365d
-#                                     or -1d), CLOCK_SHIFT_SECONDS (the same shift in seconds) and
-#                                     FAKETIME_LIB (the libraries build printed). A suite stopped at its
-#                                     time limit is named as stopped and not run again
-#   shifted-clock.sh probe            the probe alone, with the same three settings: exit 0 when the
-#                                     shift reached every core clock and the preload loaded into each
-#                                     confined program it starts
-#   shifted-clock.sh suites <path>... the probe, then each suite named (from the repository's root)
-#                                     on its own at the shift, each that did not pass judged as run
-#                                     judges a part's; the pull request job's check of chosen suites
-#   shifted-clock.sh read            what each clock reads, `<class> <name> <value> <expected>` a
-#                                     line, run inside the shift with CLOCK_SHIFT_SECONDS set
-#   shifted-clock.sh judge            those lines on stdin, judged; exit 0 when every core clock moved
-#
 # Why the library is built, not installed: Ubuntu's package (0.9.10) shifts `date` but not the
 # file times python, find and perl read, so a file written a moment ago reads as a year old and a
 # suite fails on the harness, not on a date.
@@ -50,12 +18,6 @@
 #
 # The monotonic clock is left real (FAKETIME_DONT_FAKE_MONOTONIC=1): timeouts, sleeps and the suites'
 # own deadlines measure durations, and a year added to them changes nothing a test means.
-#
-# Exit codes: 0 when every suite passed at the shift; 1 when any suite failed, the probe found a
-# clock not shifted, the build failed, or a deal put no suite in a part or more parts than it may
-# start; 2 for bad arguments. deal exits with the runner's own status when the runner's deal fails.
-# Seams, for tools/test-shifted-clock.sh: SHIFTED_CLOCK_ROOT (the repository), SHIFTED_CLOCK_RUNNER
-# (in place of run-all-tests.sh), SHIFTED_CLOCK_READER (a script printing the readings).
 set -uo pipefail
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/$(basename "${BASH_SOURCE[0]:-$0}")"
@@ -89,14 +51,17 @@ say(){ echo "shifted-clock: $*" >&2; }
   exit 1
 }
 
-# stop_line_in <suite name> <file>...: 0 when the output was stopped at a time limit rather than
-# failing a check. Only the lines that stop a suite count, each at the start of a line: the deadline library's,
-# naming this suite (as run-all-tests.sh reads it), and the sync suite's stall and ceiling and its
-# refusal of a run grown into its deadline. The same words quoted inside a failing check, or a line
-# naming another suite, are a failure.
+not_started_in(){
+  local name; name="$(printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g')"; shift
+  grep -qE "^STOPPED BY THE RUN: $name was not started" "$@" 2>/dev/null
+}
 stop_line_in(){
   local name; name="$(printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g')"; shift
-  grep -qE "^(FAIL|STOPPED, UNMEASURED): $name ran past its own wall clock of [0-9]+s and was stopped|^test suite: TIMED OUT: |^FAIL: test suite: this run took [0-9]+s of wall clock .*grown into its own deadline" "$@" 2>/dev/null
+  grep -qE "^(FAIL|STOPPED, UNMEASURED): $name ran past its own wall clock of [0-9]+s and was stopped|^test suite: TIMED OUT:|^FAIL: test suite: this run took [0-9]+s of wall clock .*grown into its own deadline" "$@" 2>/dev/null
+}
+stopped_by_run_in(){
+  local name; name="$(printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g')"; shift
+  grep -qE "^STOPPED BY THE RUN: $name was still running" "$@" 2>/dev/null
 }
 
 whole(){ [[ "$1" =~ ^-?[0-9]+$ ]]; }
@@ -146,6 +111,91 @@ deal(){   # deal <file>
   echo "count=$count"
   # paste, not seq -s, which ends the list with a comma on BSD.
   echo "parts=[$(seq 1 "$count" | paste -sd, -)]"
+  echo "copies=[1]"
+}
+
+left(){
+  local dest="${1:-}" root="${SHIFTED_CLOCK_WORK_ROOT:-${TMPDIR:-/tmp}}" w f n=0 whole=0 lost shown=200 running table_said
+  [ -n "$dest" ] || { say "usage: shifted-clock.sh left <folder>"; return 2; }
+  mkdir -p "$dest" || return 1
+  ps -eo pid,ppid,pgid,stat,etimes,wchan:32,args > "$dest/processes.txt" 2> "$dest/ps-said.txt" \
+    || ps -axo pid,ppid,pgid,stat,etime,command > "$dest/processes.txt" 2> "$dest/ps-said.txt" \
+    || : > "$dest/processes.txt"
+  running="$(LC_ALL=C awk 'NR > 1 && NF { n++ } END { print n + 0 }' "$dest/processes.txt")"
+  if [ "$running" = 0 ]; then
+    table_said="the process table could not be read (ps said: $(tr '\n' ' ' < "$dest/ps-said.txt"))"
+  elif [ "$running" -gt "$shown" ]; then
+    table_said="$running process(es) still running when the part ended, the newest $shown below and the $((running - shown)) oldest left out"
+  else
+    table_said="$running process(es) still running when the part ended, newest first below"
+  fi
+  {
+    for f in /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io /proc/loadavg; do
+      [ -r "$f" ] && { echo "== $f"; cat "$f"; }
+    done
+    command -v free > /dev/null && { echo "== free -m"; free -m; }
+    echo "== df -h $root"; df -h "$root" 2>/dev/null
+  } > "$dest/machine.txt" 2>&1
+  for w in "$root"/claude-sync-work.runner.*; do
+    [ -d "$w" ] || continue
+    n=$((n + 1))
+    lost=""
+    if mkdir -p "$dest/run-$n"; then
+      for f in "$w"/*.out "$w"/*.watch "$w"/*.lane "$w"/*.rc "$w"/*.stopped "$w"/*.stop-pids "$w"/*.ended "$w"/backstop.*; do
+        [ -f "$f" ] || continue
+        cp "$f" "$dest/run-$n/" 2>/dev/null || lost="$lost ${f##*/}"
+      done
+    else
+      lost=" all of it"
+    fi
+    if [ -n "$lost" ]; then
+      echo "shifted-clock: of the runner work folder $w, these could not be copied into $dest/run-$n:$lost"
+    else
+      whole=$((whole + 1))
+    fi
+  done
+  if [ "$n" -eq 0 ]; then
+    echo "shifted-clock: $table_said, and no runner left a work folder behind, all in $dest:"
+  else
+    echo "shifted-clock: $table_said, and $whole of $n run(s) whose suites' output was kept whole, all in $dest:"
+  fi
+  [ "$running" = 0 ] || newest_processes "$dest/processes.txt" "$shown"
+}
+
+newest_processes(){
+  LC_ALL=C awk 'NR == 1' "$1"
+  LC_ALL=C awk 'NR > 1 && NF {
+      parts = split($5, clock, /[-:]/); age = clock[parts]
+      if (parts > 1) age += 60 * clock[parts - 1]
+      if (parts > 2) age += 3600 * clock[parts - 2]
+      if (parts > 3) age += 86400 * clock[parts - 3]
+      printf "%d\t%d\t%s\n", age, $1, $0
+    }' "$1" | LC_ALL=C sort -k1,1n -k2,2nr | LC_ALL=C awk -v most="$2" 'NR <= most { sub(/^[0-9]+\t[0-9]+\t/, ""); print }'
+}
+
+named(){
+  local out="${1:-}" copies="${2:-}" all rc s missing=""
+  [ -n "$out" ] && [ "$#" -ge 3 ] || { say "usage: shifted-clock.sh named <file> <copies, 1 to 5> <suite>..."; return 2; }
+  [[ "$copies" =~ ^[1-5]$ ]] || { say "named runs 1 to 5 copies of the named suites, not '$copies'"; return 2; }
+  shift 2
+  all="$(mktemp "${TMPDIR:-/tmp}/shifted-clock-named.XXXXXXXX")" || return 1
+  deal "$all" > /dev/null
+  rc=$?
+  [ "$rc" -eq 0 ] || { rm -f "$all"; return "$rc"; }
+  for s in "$@"; do
+    awk -F'\t' -v s="$s" '$2 == s { f = 1 } END { exit !f }' "$all" && continue
+    say "$s is not a suite this tree's deal holds, so no part is started"
+    missing=yes
+  done
+  if [ -n "$missing" ]; then
+    rm -f "$all"
+    return 1
+  fi
+  awk -F'\t' -v list="$*" 'BEGIN { n = split(list, w, " "); for (i = 1; i <= n; i++) want[w[i]] = 1 } NF >= 2 { $1 = ($2 in want) ? 1 : 2; print }' OFS='\t' "$all" > "$out"
+  rm -f "$all"
+  echo "count=2"
+  echo "parts=[1]"
+  echo "copies=[$(seq 1 "$copies" | paste -sd, -)]"
 }
 
 build(){
@@ -381,16 +431,22 @@ probe_shift(){
   return 0
 }
 
-# judge_failed <name> <path> <stopped 0|1> <rerun number>: the summary line for one suite that did
-# not pass at the shift. Stopped at its time limit it is named so and never run again, since a pass at
-# the real clock says nothing about a limit; otherwise it is run again at the real clock under the
-# same preload, and, failing there too, without the preload, up to MAX_RERUNS suites a run. Only a
-# pass under the preload at the real clock names the date: a suite failing on the preload's own
-# cost, as a processor time check can, is named for the preload.
 judge_failed(){
   local name="$1" path="$2" stopped="$3" n="$4" out_rc
   if [ "$stopped" -eq 1 ]; then
     summary "- $name (${path:-$NO_PATH}): stopped at its time limit with the clock $WORDS, so it timed out rather than failed. The log above says where it stopped; it was not run again, since a pass at the real clock says nothing about a limit."
+    return 0
+  fi
+  if [ "$stopped" -eq 2 ]; then
+    summary "- $name (${path:-$NO_PATH}): not run, because the run's backstop had fired before it started, so this run says nothing about it with the clock $WORDS."
+    return 0
+  fi
+  if [ "$stopped" -eq 3 ]; then
+    summary "- $name ($path): failed with the clock $WORDS, and was not run again at the real clock, since the run's backstop had fired, so the job's limit was near"
+    return 0
+  fi
+  if [ "$stopped" -eq 4 ]; then
+    summary "- $name (${path:-$NO_PATH}): stopped by the run with the clock $WORDS, because the job's limit was near, so this run does not show that it failed or overran a limit of its own. It was not run again."
     return 0
   fi
   if [ "$n" -gt "$MAX_RERUNS" ]; then
@@ -446,7 +502,9 @@ suites(){
       continue
     fi
     failed=$((failed + 1))
-    if stop_line_in "$(basename "$path")" "$out"; then stopped=1; else stopped=0; n=$((n + 1)); fi
+    if stop_line_in "$(basename "$path")" "$out"; then stopped=1
+    elif stopped_by_run_in "$(basename "$path")" "$out"; then stopped=4
+    else stopped=0; n=$((n + 1)); fi
     judge_failed "$(basename "$path")" "$path" "$stopped" "$n"
   done
   rm -f "$out"
@@ -486,7 +544,7 @@ run(){
   (cd "$ROOT" && "${SHIFTED[@]}" bash "$runner") 2>&1 | tee "$log"
   rc=${PIPESTATUS[0]}
   if [ "$rc" -eq 0 ]; then
-    summary "Every suite passed with the clock $words."
+    summary "Every suite this part ran passed with the clock $words."
     rm -f "$log"
     return 0
   fi
@@ -502,9 +560,14 @@ run(){
     return 1
   fi
 
-  summary "Each suite that failed or was stopped with the clock $words, and each that failed run again at the real clock:"
+  local name path n=0 outs out stopped paths fired=0
+  [ ! -e "$results/run-work/backstop.fired" ] || fired=3
+  if [ "$fired" -eq 0 ]; then
+    summary "Each suite that failed or was stopped with the clock $words, and each that failed run again at the real clock:"
+  else
+    summary "Each suite that failed or was stopped with the clock $words; none was run again at the real clock, since the run's backstop had fired:"
+  fi
   summary ""
-  local name path n=0 outs out stopped paths
   # A listing that fails is said to be one: read as empty, every failed suite would be named as
   # having no file, which is a different fault.
   local tracked unlisted=0; tracked="$(git -C "$ROOT" ls-files 2>/dev/null)" || unlisted=1
@@ -524,12 +587,15 @@ run(){
     outs="$(find "$results" -maxdepth 1 -type f \( -name "$name.out" -o -name "*%2F$name.out" \) 2>/dev/null)"
     stopped=0
     while IFS= read -r out; do
-      [ -n "$out" ] && stop_line_in "$name" "$out" && { stopped=1; break; }
+      [ -n "$out" ] || continue
+      if stop_line_in "$name" "$out"; then stopped=1; break; fi
+      if stopped_by_run_in "$name" "$out"; then stopped=4; break; fi
+      if not_started_in "$name" "$out"; then stopped=2; break; fi
     done <<< "$outs"
     paths="$(printf '%s\n' "$tracked" | grep -E "(^|/)${name//./\\.}\$")"
-    if [ "$stopped" -eq 1 ]; then
+    if [ "$stopped" -ne 0 ]; then
       while IFS= read -r path; do
-        judge_failed "$name" "$path" 1 0
+        judge_failed "$name" "$path" "$stopped" 0
       done <<< "${paths:-}"
       continue
     fi
@@ -543,7 +609,7 @@ run(){
     fi
     while IFS= read -r path; do
       n=$((n + 1))
-      judge_failed "$name" "$path" 0 "$n"
+      judge_failed "$name" "$path" "$fired" "$n"
     done <<< "$paths"
   done <<< "$names"
   return 1
@@ -552,6 +618,8 @@ run(){
 case "${1:-}" in
   direction) shift; direction "$@" ;;
   deal) shift; deal "$@" ;;
+  named) shift; named "$@" ;;
+  left) shift; left "$@" ;;
   build) shift; build "$@" ;;
   place) shift; place "$@" ;;
   read) read_clocks ;;
@@ -559,5 +627,5 @@ case "${1:-}" in
   run) run ;;
   probe) probe ;;
   suites) shift; suites "$@" ;;
-  *) say "usage: shifted-clock.sh direction <epoch second> [choice] | deal <file> | build <folder> | place <libraries> <folder> | run | probe | suites <path>... | read | judge"; exit 2 ;;
+  *) say "usage: shifted-clock.sh direction <epoch second> [choice] | deal <file> | named <file> <copies> <suite>... | left <folder> | build <folder> | place <libraries> <folder> | run | probe | suites <path>... | read | judge"; exit 2 ;;
 esac

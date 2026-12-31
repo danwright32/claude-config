@@ -64,7 +64,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=19
+EXPECTED=21
 
 cat >"$TMP/run.mjs" <<'JS'
 import { existsSync, readFileSync } from 'node:fs'
@@ -426,6 +426,60 @@ const V = await import(passesPath.replace(/passes\.ts$/, 'review.ts'))
     'every sentence in the payload that names a tool of the mod loading on demand says to load it with ToolSearch',
     upFront !== undefined && named > 0 && bare.length === 0,
     upFront === undefined ? 'hooks/feature.ts exports no UP_FRONT set of the tools shown up front' : named === 0 ? 'no sentence names a tool that loads on demand, so the check saw nothing' : `named without ToolSearch: ${JSON.stringify(bare)}`,
+  )
+}
+{
+  const S = await import(offerPath.replace(/offer\.ts$/, 'standing-answers.ts'))
+  const code = (S.MACHINE_TIME_GROUPS ?? []).map(([says, phrases]) => [says, [...phrases].sort()])
+  const lines = skill.split('\n')
+  const at = lines.indexOf('### Wording a cost of machine time')
+  const end = lines.findIndex((l, i) => i > at && /^#{2,3} /.test(l))
+  const items = at === -1 ? [] : lines.slice(at + 1, end === -1 ? undefined : end).join('\n').split(/\n(?=- )/).filter(item => item.startsWith('- ')).map(item => item.split('\n\n')[0].replace(/\s+/g, ' '))
+  const listed = items.map(item => [item.replace(/^- ([^:]*): .*$/, '$1'), item.replace(/^- [^:]*: /, '').split(', ')])
+  const faultsOf = groups => {
+    const faults = []
+    for (const [says, phrases] of code) {
+      const group = groups.find(([label]) => label === says)
+      if (group === undefined) {
+        faults.push(`it has no group "${says}"`)
+        continue
+      }
+      const missing = phrases.filter(phrase => !group[1].includes(phrase))
+      const extra = group[1].filter((phrase, i) => !phrases.includes(phrase) || group[1].indexOf(phrase) !== i)
+      if (missing.length > 0 || extra.length > 0) faults.push(`under "${says}" it leaves out ${JSON.stringify(missing)} and lists ${JSON.stringify(extra)}, which the guard does not read there`)
+    }
+    for (const [label] of groups) if (!code.some(([says]) => says === label)) faults.push(`it has a group "${label}" the guard does not have`)
+    return faults
+  }
+  n++
+  const faults = faultsOf(listed)
+  say(
+    'the skill lists the words a cost of machine time may hold exactly as the guard reads them, each phrase under its own group, none missing and none more',
+    code.length > 10 && faults.length === 0,
+    code.length > 10 ? faults.join('; ') : `the guard gives ${code.length} groups of words, so the check saw nothing`,
+  )
+  n++
+  const singly = groups => [...new Set(groups.flatMap(([, phrases]) => phrases).flatMap(phrase => phrase.split(' ')))].sort().join(' ')
+  const from = listed.findIndex(([, phrases], i) => phrases.some(phrase => listed.some(([, others], j) => j !== i && !others.includes(phrase))))
+  const word = from === -1 ? undefined : listed[from][1].find(phrase => listed.some(([, others], j) => j !== from && !others.includes(phrase)))
+  const to = listed.findIndex(([, others], j) => j !== from && !others.includes(word))
+  const moved = listed.map(([label, phrases], i) => [label, i === from ? phrases.filter(phrase => phrase !== word) : i === to ? [...phrases, word] : phrases])
+  const two = listed.flatMap(([, phrases]) => phrases).find(phrase => phrase.split(' ').length === 2 && phrase.split(' ')[0] !== phrase.split(' ')[1])
+  const swapped = listed.map(([label, phrases]) => [label, phrases.map(phrase => (phrase === two ? phrase.split(' ').reverse().join(' ') : phrase))])
+  const twice = listed.flatMap(([, phrases]) => phrases).find(phrase => listed.filter(([, others]) => others.includes(phrase)).length > 1)
+  const first = listed.findIndex(([, phrases]) => phrases.includes(twice))
+  const dropped = listed.map(([label, phrases], i) => [label, i === first ? phrases.filter(phrase => phrase !== twice) : phrases])
+  const controls = [
+    [`"${word}" moved to another group`, moved],
+    [`"${two}" with its words swapped`, swapped],
+    [`"${twice}" dropped from one of the groups that hold it`, dropped],
+  ]
+  const passed = controls.filter(([, groups]) => faultsOf(groups).length === 0).map(([what]) => what)
+  const unlike = controls.filter(([, groups]) => singly(groups) !== singly(listed)).map(([what]) => what)
+  say(
+    'that check refuses a word moved to another group, a phrase with its words swapped and a word dropped from one of the groups that hold it, each of which leaves the set of single words as it was',
+    faults.length === 0 && word !== undefined && two !== undefined && twice !== undefined && passed.length === 0 && unlike.length === 0,
+    faults.length > 0 ? 'the skill and the guard differ before any change is made, so this check saw nothing' : word === undefined || two === undefined || twice === undefined ? 'the skill lists no word to move, no phrase of two words or no word held by two groups, so the check saw nothing' : `passed with ${JSON.stringify(passed)}; changed the set of single words: ${JSON.stringify(unlike)}`,
   )
 }
 console.log(`DONE\t${n}`)

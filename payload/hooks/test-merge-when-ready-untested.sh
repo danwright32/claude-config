@@ -451,6 +451,11 @@ ut_fixture(){
     chmod +x "$UW/hooks/test-a.sh" "$UW/tests/test-b.sh" "$UW/tests/test-c.sh"
     mkdir -p "$UW/payload/hooks"; cp "$DIR/run-all-tests.sh" "$UW/payload/hooks/"; cp -RL "$DIR/lib" "$UW/payload/hooks/lib"
   fi
+  if [ -n "${UT_PARTS:-}" ]; then
+    printf '#!/usr/bin/env bash\ncase "${SUITE_PART:-1}" in 2) cat "$ROOT/mods/two/register.ts" ;; esac\n' > "$UW/tests/test-d.sh"
+    printf '#!/usr/bin/env bash\nSUITE_PART=2 exec bash "$HERE/test-d.sh"\n' > "$UW/tests/test-d-part2.sh"
+    printf '#!/usr/bin/env bash\nSUITE_PART=3 exec bash "$HERE/test-d.sh"\n' > "$UW/tests/test-d-part3.sh"
+  fi
   git -C "$UW" add -A; git -C "$UW" commit -qm base
   git -C "$UW" checkout -q -b feat/x
   (cd "$UW" && eval "$2"); git -C "$UW" add -A; git -C "$UW" commit -qm "the branch's edit"
@@ -537,6 +542,15 @@ ut_fixture one 'echo more >> mods/one/register.ts'
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a change to mods/one/register.ts merges" "0" "$rc"
 check "#3312 after running test-c.sh, which names it" "test-c.sh (names mods/one/register.ts)" "$out"
+UT_PARTS=1 ut_fixture parts 'echo "exit 1" >> tests/test-d-part3.sh'
+jq -nc --arg m "$(printf '1 part in 1 suite was not tested on the runner, so these checks do not cover them:\ntest-d-part2.sh: no Chrome')" \
+  '[{path:".github",annotation_level:"notice",title:"Not tested by the checks",message:$m}]' > "$ST/annotations-501"
+printf 'test-d-part2.sh\tno Chrome\n' > "$ST/artifacts-900/part-unmeasured-1/unmeasured.tsv"; : > "$ST/artifacts-900/part-unmeasured-2/unmeasured.tsv"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5668 a change to one part of a suite whose other part went untested merges" "0" "$rc"
+check "#5668 after running the untested part, which runs with the changed one" "test-d-part2.sh (runs with tests/test-d-part3.sh, a part of the same suite, which is changed by this pull request)" "$out"
+check_eq "#5668 the part runs as part 1, alone, since the checks left only it untested" "$(printf '1\ttests/test-d-part2.sh')" "$(cut -f1,2 "$ST/runner-deal" 2>/dev/null | awk '$1 == 1')"
+check_not "#5668 the pick is not stopped by the folder named parts the records were fetched into" "could not be read to tell which of them name or reach a file" "$out"
 ut_fixture two 'echo more >> mods/two/register.ts'
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a change no untested suite is touched by merges" "0" "$rc"
@@ -1076,6 +1090,14 @@ uc_state 4 success 'test-a.sh'
 out="$(MWR_UNTOUCHED_DIR="$WORKDIR/uc-not-a-folder/passes" ut_run 7 --squash)"; rc=$?
 check_eq "#4777 a pass that cannot be recorded is not taken" "1 0" "$rc $(count gh-calls 'pr update-branch')"
 check "#4777 saying the record could not be written" "could not be recorded in $WORKDIR/uc-not-a-folder/passes" "$out"
+
+UT_PARTS=1 ut_fixture uc-part 'echo "exit 1" >> tests/test-d-part3.sh'
+uc_state 4 success 'test-d-part2.sh'
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n' ': > "$ST/merged"' > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5668 a red part of a suite another part of which the pull request changes stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#5668 naming the red part and the changed one that makes the red the pull request's" "this pull request touches test-d-part2.sh (runs with tests/test-d-part3.sh, a part of the same suite, which is changed by this pull request)" "$out"
 
 # A changed file no suite can name alone (notes.txt beside hooks/lib/notes.txt): which suites it
 # touches cannot be read, so stopped as before.
