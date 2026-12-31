@@ -3,16 +3,21 @@ import { errorText } from './mod-kit/skew.ts'
 
 const MOD = 'auto-session-name'
 const TRIES = 5
+const UNSEEN_MS = 60 * 60_000
+const AGENT_IS_OVER = new Set(['idle', 'completed', 'failed', 'killed'])
 
-export type Call = { isDialog: boolean; isRunning: boolean; isMain: boolean; heardBy: string }
+export type Call = { isDialog: boolean; isRunning: boolean; agentId: string | null; at: number; heardBy: string }
 export type Known = { copy: string; turn: string | null; calls: Record<string, Call>; keyHolders: string[]; isPromptCovered: boolean; isShellMode: boolean }
 export type Heard =
   | { kind: 'loaded'; copy: string }
   | { kind: 'turn'; id: string; copy: string }
   | { kind: 'asks'; id: string; call: Call }
-  | { kind: 'runs' | 'ends'; id: string }
+  | { kind: 'agent'; id: string; copy: string }
+  | { kind: 'runs'; id: string }
+  | { kind: 'ends'; id: string }
   | { kind: 'keys'; site: string; hasKeys: boolean }
-  | { kind: 'covered' | 'edited' }
+  | { kind: 'covered' }
+  | { kind: 'edited' }
   | { kind: 'hint'; isShell: boolean }
 
 export const NOTHING_KNOWN: Known = { copy: '', turn: null, calls: {}, keyHolders: [], isPromptCovered: false, isShellMode: false }
@@ -22,7 +27,11 @@ const without = (calls: Known['calls'], isGone: (call: Call, id: string) => bool
 
 export const knownAfter = (was: Known, e: Heard): Known => {
   if (e.kind === 'loaded') return { ...was, copy: e.copy }
-  if (e.kind === 'turn') return { ...was, turn: e.id, calls: without(was.calls, call => call.isMain && call.heardBy !== e.copy) }
+  if (e.kind === 'turn') return { ...was, turn: e.id, calls: without(was.calls, call => call.agentId === null && call.heardBy !== e.copy) }
+  if (e.kind === 'agent') {
+    const calls = without(was.calls, call => call.agentId === e.id && call.heardBy !== e.copy)
+    return Object.keys(calls).length === Object.keys(was.calls).length ? was : { ...was, calls }
+  }
   if (e.kind === 'asks') return { ...was, calls: { ...was.calls, [e.id]: e.call } }
   if (e.kind === 'runs') {
     const call = was.calls[e.id]
@@ -38,7 +47,8 @@ export const knownAfter = (was: Known, e: Heard): Known => {
   return was.isPromptCovered || was.isShellMode !== e.isShell ? { ...was, isPromptCovered: false, isShellMode: e.isShell } : was
 }
 
-export const mayStillAsk = (known: Known): boolean => Object.values(known.calls).some(call => call.isDialog || !call.isRunning)
+const mayAsk = (call: Call): boolean => call.isDialog || !call.isRunning
+export const mayStillAsk = (known: Known): boolean => Object.values(known.calls).some(mayAsk)
 
 const ref = { plugin: 'auto-session-name', key: 'known' } as const
 let known = NOTHING_KNOWN
@@ -78,6 +88,26 @@ export async function catchUp($: EngineInterface): Promise<boolean> {
   })
   await saving
   return isDone
+}
+
+async function isOver($: EngineInterface, id: string, call: Call, status: string | undefined, now: number): Promise<boolean> {
+  if (status && AGENT_IS_OVER.has(status)) return true
+  const rows = call.agentId === null ? await $.session.messages() : await $.session.messages({ agentId: call.agentId })
+  if (Array.isArray(rows) && rows.some(row => row.toolUses.some(use => use.tool_use_id === id && use.text !== undefined))) return true
+  return call.agentId !== null && !status && now - call.at > UNSEEN_MS
+}
+
+export async function dropLostCalls($: EngineInterface): Promise<void> {
+  const lost = Object.entries(known.calls).filter(([, call]) => mayAsk(call) && call.heardBy !== copy)
+  if (!lost.length) return
+  try {
+    const [agents, now] = await Promise.all([$.agent.list(), $.clock.now()])
+    for (const [id, call] of lost) {
+      if (await isOver($, id, call, agents.find(agent => agent.id === call.agentId)?.status, now)) await hear({ kind: 'ends', id })
+    }
+  } catch (err) {
+    $.ui.log(`${MOD}: could not tell whether a call an earlier copy of this mod heard is over (${errorText(err, MOD)})`, { to: 'debug' })
+  }
 }
 
 export async function hear(e: Heard): Promise<void> {

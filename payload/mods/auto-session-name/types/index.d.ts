@@ -30,7 +30,7 @@ declare module 'claude-code' {
       known: {
         copy: string
         turn: string | null
-        calls: Record<string, { isDialog: boolean; isRunning: boolean; isMain: boolean; heardBy: string }>
+        calls: Record<string, { isDialog: boolean; isRunning: boolean; agentId: string | null; at: number; heardBy: string }>
         keyHolders: string[]
         isPromptCovered: boolean
         isShellMode: boolean

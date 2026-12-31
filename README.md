@@ -20551,10 +20551,14 @@ A request by name that has waited 13 seconds behind a turn no longer keeps the s
 (#6138). When its turn comes mod-kit cancels it, since the session is connected by then. Where the
 turn ends within about a second of the typing, before the session's record shows the new entry, both
 can run, and the second opens the `/remote-control` menu.
+A copy of the mod loaded during a turn knows the calls the copy before it heard, and types nothing
+while one of them may still ask. Where the end of such a call was never heard, it counts as over
+once the transcript holds its result, or its agent starts or ends a turn or is listed as ended. An
+agent that is neither listed nor readable, as a workflow's is not, is waited for one hour.
 Each time the reason a session is still waiting to connect changes, the mod records it with the time
 and the turn believed running (#6025), and shows nothing. Its store keeps the newest 30 reasons of
-each of the newest 100 sessions. This one command, on one line, prints one session's, oldest first
-and in the Mac's own time, with its id in place of `SESSION`:
+each of the 100 sessions whose last reason is newest. This one command, on one line, prints one
+session's, oldest first and in the Mac's own time, with its id in place of `SESSION`:
 `jq -r --arg id SESSION '.["held:" + $id][]? | [(.at / 1000 |
 strflocaltime("%F %T")), .turn, .why] | @tsv'
 "$HOME"/.claude/plugins/store/auto-session-name_inline-*.json`.

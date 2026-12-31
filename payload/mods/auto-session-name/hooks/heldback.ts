@@ -16,29 +16,41 @@ export const reasonsAfter = (was: readonly HeldBack[], next: HeldBack): readonly
   was.at(-1)?.why === next.why || (!was.length && next.why === CONNECTED) ? was : [...was, next].slice(-REASONS_MAX)
 
 let noting: Promise<void> = Promise.resolve()
-let isConnected = false
+let connectedAs = ''
+
+const newestAt = (held: unknown): number => {
+  const at: unknown = Array.isArray(held) ? held.at(-1)?.at : undefined
+  return typeof at === 'number' ? at : -Infinity
+}
+
+async function dropOldest($: EngineInterface): Promise<void> {
+  const keys = (await $.store.keys()).filter(key => key.startsWith(KEPT))
+  if (keys.length <= SESSIONS_MAX) return
+  const kept = await Promise.all(keys.map(async key => ({ key, at: newestAt(await $.store.get(key)) })))
+  kept.sort((a, b) => Number(a.at < b.at) - Number(a.at > b.at))
+  for (const { key } of kept.slice(SESSIONS_MAX)) await $.store.delete(key)
+}
 
 async function write($: EngineInterface, why: string, turn: () => Promise<string | null>): Promise<void> {
   try {
-    const key = `${KEPT}${await $.session.id()}`
+    const id = await $.session.id()
+    if (why === CONNECTED && connectedAs === id) return
+    const key = `${KEPT}${id}`
     const held = await $.store.get(key)
     const was = Array.isArray(held) ? (held as HeldBack[]) : []
     const plain = plainWhy(why)
     if (reasonsAfter(was, { at: 0, turn: null, why: plain }) !== was) {
       await $.store.set(key, [...reasonsAfter(was, { at: await $.clock.now(), turn: await turn(), why: plain })])
-      const kept = was.length ? [] : (await $.store.keys()).filter(k => k.startsWith(KEPT))
-      for (const old of kept.slice(0, Math.max(0, kept.length - SESSIONS_MAX))) await $.store.delete(old)
+      if (!was.length) await dropOldest($)
     }
-    isConnected = why === CONNECTED
+    connectedAs = why === CONNECTED ? id : ''
   } catch (err) {
     $.ui.log(`${MOD}: could not record why this session is not connected again (${errorText(err, MOD)})`, { to: 'debug' })
   }
 }
 
 export function noteHeldBack($: EngineInterface, why: string, turn: () => Promise<string | null>): Promise<void> {
-  if (!why || (why === CONNECTED && isConnected)) return Promise.resolve()
+  if (!why) return Promise.resolve()
   noting = noting.then(() => write($, why, turn))
   return noting
 }
-
-export const readAgain = (): void => void (isConnected = false)

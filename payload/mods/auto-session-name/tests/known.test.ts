@@ -1,9 +1,9 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { knownAfter, loads, mayStillAsk, NOTHING_KNOWN, type Call, type Heard, type Known } from '../hooks/known.ts'
-import { callEnds, callRuns, callStarts, coverPrompt, noteEdit, noteHint, noteSite, noteTurnStart, typeInTab } from '../hooks/midturn.ts'
+import { callEnds, callRuns, callStarts, coverPrompt, noteEdit, noteHint, noteAgentTurn, noteSite, noteTurnStart, typeInTab } from '../hooks/midturn.ts'
 
-const call = (more: Partial<Call> = {}): Call => ({ isDialog: false, isRunning: false, isMain: true, heardBy: 'old', ...more })
+const call = (more: Partial<Call> = {}): Call => ({ isDialog: false, isRunning: false, agentId: null, at: 0, heardBy: 'old', ...more })
 const after = (...heard: Heard[]): Known => heard.reduce(knownAfter, NOTHING_KNOWN)
 
 test('a call may ask until it runs, and a question may until it ends (#6138)', () => {
@@ -15,8 +15,15 @@ test('a call may ask until it runs, and a question may until it ends (#6138)', (
 })
 
 test("a new turn drops the main conversation's calls that an earlier copy never saw end, and keeps a subagent's (#6138)", () => {
-  const was = after({ kind: 'asks', id: 'main', call: call() }, { kind: 'asks', id: 'agent', call: call({ isMain: false }) }, { kind: 'asks', id: 'mine', call: call({ heardBy: 'new' }) })
+  const was = after({ kind: 'asks', id: 'main', call: call() }, { kind: 'asks', id: 'agent', call: call({ agentId: 'a1' }) }, { kind: 'asks', id: 'mine', call: call({ heardBy: 'new' }) })
   expect(Object.keys(knownAfter(was, { kind: 'turn', id: 't2', copy: 'new' }).calls)).toEqual(['agent', 'mine'])
+})
+
+test("a subagent's turn that starts or ends drops the calls an earlier copy never saw end in it, and nobody else's (#6138)", () => {
+  const was = after({ kind: 'asks', id: 'main', call: call() }, { kind: 'asks', id: 'its', call: call({ agentId: 'a1' }) }, { kind: 'asks', id: 'other', call: call({ agentId: 'a2' }) }, { kind: 'asks', id: 'mine', call: call({ agentId: 'a1', heardBy: 'new' }) })
+  const now = knownAfter(was, { kind: 'agent', id: 'a1', copy: 'new' })
+  expect(Object.keys(now.calls)).toEqual(['main', 'other', 'mine'])
+  expect(knownAfter(now, { kind: 'agent', id: 'a1', copy: 'new' })).toBe(now)
 })
 
 test('an event that changes nothing leaves the record as it is, so nothing is written for it (#6138)', () => {
@@ -27,7 +34,7 @@ test('an event that changes nothing leaves the record as it is, so nothing is wr
 
 const session = () => {
   const kept: Record<string, { value: unknown; version: number }> = {}
-  const s = { typed: [] as string[], isBroken: false, writes: 0, misses: 0 }
+  const s = { typed: [] as string[], isBroken: false, writes: 0, misses: 0, agents: [] as { id: string; status: string }[] | null, rows: {} as Record<string, unknown[]>, passes: (ms: number) => void (at += ms) }
   const refuse = () => {
     if (s.isBroken) throw new Error('state store unavailable')
   }
@@ -47,6 +54,13 @@ const session = () => {
     },
     clock: { now: async () => at, sleep: async (ms: number) => void (at += ms), after: () => ({ cancel: () => {} }) },
     prompt: { read: box, fill: box },
+    agent: {
+      list: async () => {
+        if (!s.agents) throw new Error('no list')
+        return s.agents
+      },
+    },
+    session: { messages: async (of: { agentId?: string } = {}) => s.rows[of.agentId ?? 'main'] ?? { deny: 'not one of this session' } },
     process: { run: async (argv: string[]) => (s.typed.push(argv.at(-1) as string), { exitCode: 0, stdout: 'closed', stderr: '' }) },
     ui: { log: () => {} },
   } as never
@@ -73,6 +87,66 @@ for (const [what, takes, leaves, said] of [
     await at.types()
     expect(at.s.typed).toEqual(['empty'])
     await callEnds('u1')
+  })
+}
+
+type Session = ReturnType<typeof session>
+const HOUR = 60 * 60_000
+const asked = (text?: string) => [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 'u1', tool: 'Bash', input: {}, ...(text === undefined ? {} : { text }) }] }]
+const losesTheEnd = async (tool: string, agentId?: string): Promise<Session> => {
+  const at = session()
+  await loads(at.$)
+  await noteTurnStart('t')
+  await callStarts('u1', tool, agentId ? { id: agentId, at: 0 } : undefined)
+  if (agentId) at.s.agents = [{ id: agentId, status: 'running' }]
+  at.s.rows[agentId ?? 'main'] = asked()
+  await loads(at.$)
+  return at
+}
+
+for (const [what, happens] of [
+  ['its agent ends its turn', async () => noteAgentTurn('a1')],
+  ['its agent is listed as completed', async at => void (at.s.agents = [{ id: 'a1', status: 'completed' }])],
+  ['its agent is listed as killed', async at => void (at.s.agents = [{ id: 'a1', status: 'killed' }])],
+  ['its agent is listed as idle', async at => void (at.s.agents = [{ id: 'a1', status: 'idle' }])],
+  ["its agent's transcript holds its result, though the agent works on", async at => void (at.s.rows.a1 = asked('done'))],
+  ['its agent is no longer listed nor readable, and an hour has passed', async at => (at.s.passes(HOUR + 1), (at.s.agents = []), void delete at.s.rows.a1)],
+] as [string, (at: Session) => Promise<void>][]) {
+  test(`a subagent's call whose end was lost with an earlier copy stops the typing until ${what} (#6138)`, async () => {
+    const at = await losesTheEnd('Bash', 'a1')
+    expect(why(await at.types())).toContain('a call may still ask')
+    await happens(at)
+    await at.types()
+    expect(at.s.typed).toEqual(['empty'])
+    expect((at.kept.known?.value as Known).calls).toEqual({})
+  })
+}
+
+for (const [what, happens] of [
+  ['its agent still waits for a permission decision, hours later', at => at.s.passes(5 * HOUR)],
+  ['its agent waits on a plan', at => void (at.s.agents = [{ id: 'a1', status: 'waiting' }])],
+  ['the agents cannot be listed', at => (at.s.passes(5 * HOUR), void (at.s.agents = null))],
+  ['its agent is not listed nor readable, within the hour', at => (at.s.passes(HOUR - 10_000), (at.s.agents = []), void delete at.s.rows.a1)],
+  ['another agent has ended', at => void at.s.agents?.push({ id: 'a2', status: 'completed' })],
+  ['another agent ends its turn', () => noteAgentTurn('a2')],
+] as [string, (at: Session) => unknown][]) {
+  test(`a subagent's call an earlier copy heard stops the typing while ${what} (#6138)`, async () => {
+    const at = await losesTheEnd('Bash', 'a1')
+    await happens(at)
+    expect(why(await at.types())).toContain('a call may still ask')
+    expect(at.s.typed).toEqual([])
+    await noteAgentTurn('a1')
+  })
+}
+
+for (const tool of ['Bash', 'AskUserQuestion']) {
+  test(`a ${tool} call of the main conversation whose end was lost with an earlier copy stops the typing until the transcript holds its result (#6138)`, async () => {
+    const at = await losesTheEnd(tool)
+    at.s.passes(5 * HOUR)
+    expect(why(await at.types())).toContain('a call may still ask')
+    at.s.rows.main = asked('done')
+    await at.types()
+    expect(at.s.typed).toEqual(['empty'])
   })
 }
 

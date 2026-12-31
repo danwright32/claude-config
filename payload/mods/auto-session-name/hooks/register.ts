@@ -5,8 +5,8 @@ import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
 import { accountKey, automaticTitle, gapAfter, isDisconnectByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, lostSoon, mayTry, openedAfter, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
-import { callEnds, callRuns, callStarts, coverPrompt, COVERS_THE_PROMPT, findTab, isTyping, noteChange, noteEdit, noteHint, noteSent, noteSite, noteTurnStart, stopsCommand, stopsMessage, typeInTab, untilTyped, type Typed } from './midturn.ts'
-import { CONNECTED, noteHeldBack, readAgain } from './heldback.ts'
+import { callEnds, callRuns, callStarts, coverPrompt, COVERS_THE_PROMPT, findTab, isTyping, noteChange, noteEdit, noteHint, noteSent, noteAgentTurn, noteSite, noteTurnStart, stopsCommand, stopsMessage, typeInTab, untilTyped, type Typed } from './midturn.ts'
+import { CONNECTED, noteHeldBack } from './heldback.ts'
 import { loads } from './known.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
 import { isLeft } from './typing.ts'
@@ -642,7 +642,6 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     toldBackground = false
     turn.forget()
-    readAgain()
     await loads($)
     const result = await next(e)
     const [id, now] = await Promise.all([$.session.id(), $.clock.now()])
@@ -849,7 +848,8 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
-    const key = await callStarts(e.tool_use_id, e.tool, !('agentId' in e && e.agentId !== undefined))
+    const agentId = 'agentId' in e && typeof e.agentId === 'string' ? e.agentId : ''
+    const key = await callStarts(e.tool_use_id, e.tool, agentId ? { id: agentId, at: await $.clock.now() } : undefined)
     try {
       return await next(e)
     } finally {
@@ -863,7 +863,10 @@ export const register: Register = on => {
   }).catch(watchesOnly)
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId) return next(e)
+    if (e.agentId) {
+      await noteAgentTurn(e.agentId)
+      return next(e)
+    }
     await turn.ended(turnStore($))
     try {
       return await next(e)
@@ -873,7 +876,8 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    if (!e.agentId) {
+    if (e.agentId) await noteAgentTurn(e.agentId)
+    else {
       await noteTurnStart(e.turnId)
       await turn.started(turnStore($), e.turnId)
     }

@@ -1,5 +1,5 @@
 import type { EngineInterface, PromptFilled } from 'claude-code'
-import { catchUp, hear, knownNow, mayStillAsk, thisCopy } from './known.ts'
+import { catchUp, dropLostCalls, hear, knownNow, mayStillAsk, thisCopy } from './known.ts'
 import { liveOf } from './mod-kit/liverecord.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { asideAfter, FIND_SCRIPT, holdsCommand, isDamaged, isLeft, losesImage, NOTHING_ASIDE, processOf, tabOf, TYPE_SCRIPT, withoutCommand, wordsAround, type Aside, type Box, type BoxChange, type Edit, type Left, type Tab } from './typing.ts'
@@ -52,10 +52,10 @@ export async function untilTyped(): Promise<void> {
 
 let unnamed = 0
 
-export const callStarts = async (id: string | undefined, tool: string, isMain = true): Promise<string> => {
+export const callStarts = async (id: string | undefined, tool: string, agent?: { id: string; at: number }): Promise<string> => {
   await untilTyped()
   const key = id || `unnamed ${thisCopy()} ${++unnamed}`
-  await hear({ kind: 'asks', id: key, call: { isDialog: DIALOG_IN_THE_CALL.test(tool), isRunning: false, isMain, heardBy: thisCopy() } })
+  await hear({ kind: 'asks', id: key, call: { isDialog: DIALOG_IN_THE_CALL.test(tool), isRunning: false, agentId: agent?.id ?? null, at: agent?.at ?? 0, heardBy: thisCopy() } })
   return key
 }
 export const callRuns = (id: string | undefined): void => {
@@ -64,6 +64,7 @@ export const callRuns = (id: string | undefined): void => {
 export const callEnds = (key: string): Promise<void> => hear({ kind: 'ends', id: key })
 
 export const noteTurnStart = (id: string): Promise<void> => hear({ kind: 'turn', id, copy: thisCopy() })
+export const noteAgentTurn = (id: string): Promise<void> => hear({ kind: 'agent', id, copy: thisCopy() })
 
 export const COVERS_THE_PROMPT = ['history:search', 'app:toggleTranscript', 'chat:externalEditor']
 export const coverPrompt = (): void => void hear({ kind: 'covered' })
@@ -234,7 +235,7 @@ export async function findTab($: EngineInterface): Promise<Tab | Left> {
   return isLeft(found) ? found : tabOf(found.said, process.tty)
 }
 
-export type Typed = { outcome: 'connected' } | { outcome: 'failed' | 'not typed'; why: string }
+export type Typed = { outcome: 'connected' } | { outcome: 'failed'; why: string } | { outcome: 'not typed'; why: string }
 const notTyped = (why: string): Typed => ({ outcome: 'not typed', why })
 const DIALOG = 'a dialog is open'
 const STILL_ASKS = 'a call may still ask a question'
@@ -262,6 +263,7 @@ async function whyUnknown($: EngineInterface, running: string): Promise<string> 
 export async function typeInTab($: EngineInterface, tab: Tab, running: string, whyNot: () => Promise<string>): Promise<Typed> {
   const unknown = await whyUnknown($, running)
   if (unknown) return notTyped(unknown)
+  await dropLostCalls($)
   const isDrained = await sleepUntil($, DRAIN_MS, async () => (await catchUp($)) && !mayStillAsk(knownNow()))
   if (!isDrained) return notTyped((await whyUnknown($, running)) || STILL_ASKS)
   if (hold || watch) return notTyped('it is already typing')

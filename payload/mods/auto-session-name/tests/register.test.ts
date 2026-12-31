@@ -151,6 +151,7 @@ const world = (on: On, o: Opts = {}) => {
     logs: [] as string[],
     debug: [] as string[],
     messages: o.messages ?? exchange(),
+    agents: [] as { id: string; status: string }[],
     repo: o.repo ?? null,
     repoReads: 0,
     live: o.live as LiveRecord | 'junk' | undefined,
@@ -260,7 +261,9 @@ const world = (on: On, o: Opts = {}) => {
     const input = JSON.parse(e.argv[2] as string) as { root?: string | null; remote: string | null }
     return { value: { exitCode: 0, stdout: JSON.stringify({ github: githubRepo(input.remote), name: repoName(input) }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
-  on('session.messages', () => {
+  on('agent.list', () => ({ value: w.agents }) as never)
+  on('session.messages', ($, e) => {
+    if ((e as { agentId?: string }).agentId) return { deny: 'no saved transcript' } as never
     if (o.messagesThrow) return { deny: 'transcript unavailable' } as never
     return { value: w.messages } as never
   })
@@ -3031,10 +3034,10 @@ test('a dialog only the second look at the box shows stops the typing (#6015)', 
   expect(w.terminal.typed).toEqual([])
 })
 
-const holds = ($: T, w: World, tool: string, id: string, isAllowed: Promise<void>, done: Promise<void>) => {
+const holds = ($: T, w: World, tool: string, id: string, isAllowed: Promise<void>, done: Promise<void>, agentId?: string) => {
   w.terminal.onCheck = () => isAllowed
   w.terminal.onTool = () => done
-  return ($ as unknown as InTurn).tool.call({ tool, tool_use_id: id } as never)
+  return ($ as unknown as InTurn).tool.call({ tool, tool_use_id: id, ...(agentId ? { agentId } : {}) } as never)
 }
 const untilTyped = async (w: World) => {
   for (let s = 0; s < 60 && !w.terminal.typed.length; s++) {
@@ -4350,6 +4353,27 @@ test('after a reload nothing is typed while a call asked before it waits for a p
   await call
 })
 
+for (const [what, ends] of [
+  ['ends its turn', $ => turnEnds($, 'a1')],
+  ['starts its next turn', $ => $.turn.start({ text: 'Go on', turnId: 'a1-2', agentId: 'a1' } as never)],
+  ['is listed as completed', async ($, w) => void (w.agents = [{ id: 'a1', status: 'completed' }])],
+] as [string, ($: T, w: World) => Promise<unknown>][]) {
+  test(`after a reload that lost the end of a subagent's call, nothing is typed while its agent waits, and it is once the agent ${what} (#6138)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    const never = gate()
+    w.agents = [{ id: 'a1', status: 'running' }]
+    const call = holds($, w, 'Bash', 'u1', never.wait, never.wait, 'a1')
+    await w.clock.settle()
+    await reloads($)
+    await untilStopped(w)
+    await ends($, w)
+    await untilTyped(w)
+    expect(w.terminal.typed).toEqual(['empty'])
+    never.open()
+    await call
+  })
+}
+
 for (const [what, takes, leaves] of [
   ['a pane that took the keyboard before it has it', $ => opensPane($), $ => closesPane($)],
 ] as [string, ($: T) => Promise<unknown>, ($: T, w: World) => Promise<unknown>][]) {
@@ -4455,9 +4479,10 @@ test('tries by name that fail are recorded with the wait after each, up to the l
   ])
 })
 
-test('the reasons kept are the newest 30 of a session and those of the newest 100 sessions (#6025)', withKit, async ($, on) => {
+test('the reasons kept are the newest 30 of a session and those of the 100 sessions with the newest reasons, whatever order the store lists them in (#6025)', withKit, async ($, on) => {
   const old = Array.from({ length: 30 }, (_, i) => ({ at: i, turn: null, why: `old ${i}` }))
-  const store: Record<string, unknown> = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`held:old-${i}`, old]))
+  const store: Record<string, unknown> = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`held:old-${i}`, [...old, { at: 1_000 - i, turn: null, why: 'last' }]]))
+  store['held:junk'] = 'not a list'
   const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], store })
   await named($, w)
   await looks(w)
@@ -4465,13 +4490,26 @@ test('the reasons kept are the newest 30 of a session and those of the newest 10
   await looks(w)
   const kept = Object.keys(w.store).filter(k => k.startsWith('held:'))
   expect(kept.length).toBe(100)
-  expect(kept.includes('held:s1') && !kept.includes('held:old-0')).toBe(true)
+  expect(kept.sort()).toEqual(['held:s1', ...Array.from({ length: 99 }, (_, i) => `held:old-${i}`)].sort())
   w.store['held:s1'] = old
   w.account = WORK
   drops(w)
   await looks(w)
   expect(reasons(w).length).toBe(30)
   expect(reasons(w)[0]?.why).not.toBe('old 0')
+})
+
+test('a session resumed after a connected one has its own connection recorded (#6025)', withKit, async ($, on) => {
+  const held = [{ at: 0, turn: null, why: 'a dialog is open' }]
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], store: { 'held:s1': held, 'held:s2': held } })
+  await named($, w)
+  await looks(w)
+  expect(reasons(w).map(r => r.why)).toEqual(['a dialog is open', 'connected'])
+  w.id = 's2'
+  opens(w, 'e1', { name: 'repo-7f', nameSource: 'derived' })
+  await send($, 'Something new to work on')
+  await looks(w)
+  expect(reasons(w, 's2').map(r => r.why)).toEqual(['a dialog is open', 'connected'])
 })
 
 test('a reason never holds the name of a home folder (#6025)', () => {
