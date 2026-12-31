@@ -43,6 +43,7 @@ mkdir -p "$GH_ALLOWANCE_STATE_DIR"
 milestone="$(PATH="$TMP/bin:$PATH" bash "$DIR/create-milestone.sh" acme/widgets "$TMP/plan.json" 2>&1)"
 
 : >"$TMP/former"
+has "the end of turn review sends the session to the levels file" "read priority-levels.tsv" "$review"
 while IFS=$'\t' read -r name color meaning short former; do
   [ -n "$name" ] || continue
   if [ -n "$meaning" ] && [ "${#meaning}" -le 100 ]; then ok; else bad "$name's meaning fits a GitHub label description, 1 to 100 characters (it has ${#meaning})"; fi
@@ -50,7 +51,6 @@ while IFS=$'\t' read -r name color meaning short former; do
   has "NAMING.md's table states $name as the levels file does" "| \`$name\` | $meaning |" "$naming"
   has "the issue gate's refusal states $name" "$meaning" "$gate"
   has "a plan with no level is told what $name means" "$name $meaning" "$milestone"
-  has "the end of turn review states ${name#priority-}" "${name#priority-} $short" "$review"
   has "next-issue states ${name#priority-}" "\`${name#priority-}\` $short" "$next"
   printf '%s\n' "$former" | tr '|' '\n' >>"$TMP/former"
 done <<<"$rows"
