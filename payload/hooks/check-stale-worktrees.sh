@@ -19,10 +19,7 @@
 # reasoning that a worktree can be the workspace a live session is standing in. That reasoning
 # still sets the rules: --remove takes a worktree only when every one of these holds, and says
 # which one kept each of the others.
-#   1. Its work is held somewhere other than this folder. Asked in this order, cheapest first:
-#      its branch's PR merged holding every commit the worktree has (lib/merged-prs.sh: HEAD is
-#      the PR's last commit or an ancestor of it); or, on
-#      no branch, its HEAD is on the default branch (lib/default-branch.sh). Under --just-merged
+#   1. Its work is held somewhere other than this folder. Under --just-merged
 #      only the merged PR counts, since with rule 3 off a fresh branch off main would qualify.
 #   2. Nothing is uncommitted, untracked files included (L5), and git could read its folder and
 #      its status: a folder that cannot be read or a status git cannot give keeps it, since a

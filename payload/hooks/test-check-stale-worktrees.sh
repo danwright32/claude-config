@@ -572,7 +572,6 @@ nwt(){ # nwt <branch> <folder>: a worktree on a new branch from main, with one c
 }
 ngone(){ [ -e "$1" ] && echo yes || echo no; }
 
-# Removed: each has every commit somewhere other than its own branch, or is detached on main.
 nwt feat/600-sib "$NAPPS/proj-wt-1"                     # a sibling folder, merged into main
 G -C "$NREPO" merge -q --no-ff -m "merge sib" feat/600-sib >/dev/null 2>&1
 nwt feat/551-send-to "$NWT/send-to"                     # a session's own name; its PR was closed, its work
