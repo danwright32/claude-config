@@ -55,7 +55,7 @@ export const lostSoon = (opened: Opened | null | undefined, account: string, now
   opened?.account === account && now - opened.at < STEADY_MS ? { ...opened, outcome: 'failed' } : null
 
 export const takesAnswer = (held: Try | null | undefined, tried: Try, outcome: 'connected' | 'failed'): held is Try =>
-  held?.account === tried.account && triesOf(held) === triesOf(tried) && held.outcome !== 'opened' && (held.outcome !== 'failed' || outcome === 'connected')
+  held?.account === tried.account && triesOf(held) === triesOf(tried) && (held.outcome !== 'asked' || held.at === tried.at) && held.outcome !== 'opened' && (held.outcome !== 'failed' || outcome === 'connected')
 
 export const mayTry = (tried: Try | null | undefined, now: number): boolean =>
   !tried || (tried.outcome === 'failed' && !isLastTry(tried) && now - tried.at >= (AGAIN_MS[triesOf(tried) - 1] ?? Infinity))

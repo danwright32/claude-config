@@ -4288,8 +4288,70 @@ test('a turn that starts while a request by name waits does not stop the typing,
   expect(w.connects).toEqual(['First name'])
   expect(w.menus).toBe(0)
   expect(w.terminal.typed.length).toBe(1)
+  expect(args(w)).toEqual(['First name', 'First  name'])
   expect(w.logs).toEqual([])
 })
+
+const tries = (w: World) => ((w.store['held:s1'] ?? []) as { why: string }[]).map(r => r.why).filter(why => /^(asked|typed)/.test(why))
+
+for (const [what, happens] of [
+  ['is seen connected before the turn ends', async ($, w) => (await looks(w), await turnEnds($))],
+  ['is seen connected only after the turn ended and the request was canceled', async ($, w) => (await untilTyped(w), await turnEnds($))],
+] as [string, ($: T, w: World) => Promise<unknown>][]) {
+  test(`a session typed into while a request by name waits, which ${what}, counts one typed try and none by name (#6138)`, withKit, async ($, on) => {
+    const { w, idle } = await asksByName($, on)
+    await happens($, w)
+    idle.open()
+    await looks(w)
+    expect(args(w)).toEqual(['First name', 'First  name'])
+    drops(w)
+    await turnStarts($, 't2')
+    await settles(w, 3 * MIN)
+    expect(w.terminal.typed.length).toBe(2)
+    const sofar = ['asked by name (try 1)', 'typed /remote-control (try 1)', 'typed /remote-control (try 2)']
+    expect(tries(w)).toEqual(sofar)
+    drops(w)
+    await turnEnds($)
+    await settles(w, 2 * LOOK)
+    expect(tries(w)).toEqual([...sofar, 'asked by name (try 1)'])
+  })
+}
+
+test('a request by name canceled because the typing connected the session is no failed try when that connection is lost (#6138)', withKit, async ($, on) => {
+  const { w, idle } = await asksByName($, on)
+  await untilTyped(w)
+  await turnEnds($)
+  idle.open()
+  await looks(w)
+  drops(w)
+  await settles(w, 2 * MIN)
+  expect(tries(w)).toEqual(['asked by name (try 1)', 'typed /remote-control (try 1)', 'asked by name (try 1)'])
+})
+
+test('a message sent right after the typing, before the entry was seen, carries the name again though a request by name waits (#6138)', withKit, async ($, on) => {
+  const { w } = await asksByName($, on)
+  await untilTyped(w)
+  expect((await prompt($, { session_title: 'First name' })).sessionTitle).toBe('First  name')
+})
+
+for (const connect of ['opens', 'slow'] as const) {
+  test(`a request by name that ${connect === 'slow' ? 'is still opening' : 'opened'} the entry after a typed try failed is what connected it (#6138)`, withKit, async ($, on) => {
+    const w = await isBusy($, on, { app: 'vscode' }, { connect })
+    await looks(w)
+    await turnEnds($)
+    await looks(w)
+    w.connected()
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+    expect(args(w)).toEqual(['First name'])
+    drops(w)
+    await settles(w, 2 * MIN)
+    w.connected()
+    await looks(w)
+    expect(args(w)).toEqual(['First name'])
+    expect(tries(w)).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
+  })
+}
 
 test('a request by name that waited behind a turn nothing could be typed in connects the session once it ends (#6138)', withKit, async ($, on) => {
   const { w, idle, wait } = await asksByName($, on, { terminal: { app: 'vscode' } })

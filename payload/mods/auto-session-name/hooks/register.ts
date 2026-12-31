@@ -517,8 +517,10 @@ const noteConnected = async ($: EngineInterface, entry: string) => {
   const now = await $.clock.now()
   await update($, was => {
     const isNewlyOpen = !!was?.typed && (was.typed.outcome !== 'opened' || was.typed.entry !== entry)
-    const isByName = was?.byName?.outcome === 'connected' && was.byName.at >= (was.typed?.at ?? 0)
-    const cur: Rec | null = was?.typed && isNewlyOpen ? { ...was, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry } } : was
+    const afterTyping = was?.byName && was.byName.outcome !== 'failed' && was.byName.at >= (was.typed?.at ?? 0) ? was.byName : null
+    const isByName = afterTyping?.outcome === 'connected'
+    const cur: Rec | null =
+      was?.typed && isNewlyOpen ? { ...was, byName: afterTyping, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry } } : was
     if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
     if (cur?.gap) return { ...cur, gap: null }
     return cur && isNewlyOpen ? cur : undefined
@@ -578,8 +580,10 @@ const takeForMessage = async ($: EngineInterface) => {
     if (!hasSeen(rec)) return
     const live = await readLive($)
     if (!live?.entry || live.entry === rec.seen.entry) return
+    await noteConnected($, live.entry)
+    const { rec: noted } = await read($)
     const account = accountKey(await $.modkit.account())
-    if (account) await take($, rec, live, { entry: live.entry, account }, true)
+    if (account && hasSeen(noted)) await take($, noted, live, { entry: live.entry, account }, true)
   } catch (err) {
     debug($, `could not check for a new Remote Control entry before this message (${errText(err)})`)
   }
