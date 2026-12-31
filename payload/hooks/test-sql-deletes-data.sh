@@ -755,6 +755,15 @@ run "a host that ssh is given a client's name as the user of is not read as the 
 for fed in 'cat list.txt | xargs -I{} docker exec testdb psql -c {}' 'cat list.txt | xargs -I{} psql -c {}' 'cat list.txt | xargs -I @ psql -c @' 'cat list.txt | xargs -I{} supabase db query --linked {}' 'cat list.txt | xargs -I{} psql -c "select {}"' 'cat list.txt | xargs psql -c "select 1"' 'cat flags.txt | xargs supabase db push --dry-run' 'cat flags.txt | xargs npx supabase@latest migration up'; do
   run "a database client that xargs hands words to cannot be told: $fed" 'refuse|False|False|run a database command|*cannot be told*xargs*' "$fed"
 done
+while IFS= read -r fed; do
+  run "nor can one inside a shell that xargs starts: $fed" 'refuse|False|False|run a database command|*cannot be told*xargs*' "$fed"
+done <<'FED'
+cat list.txt | xargs -I{} sh -c 'psql -c "{}"'
+cat list.txt | xargs -I{} bash -c 'supabase db query --linked "{}"'
+cat list.txt | xargs -I{} sh -c 'cd app && docker exec testdb psql -c "{}"'
+FED
+run "a shell that xargs starts to run a program that is no database client goes ahead" "$PASSES" "cat list.txt | xargs -I{} sh -c 'echo psql {}'"
+run "and a database client in a shell after one that xargs started is read as any other" "$PASSES" "cat list.txt | xargs -I{} sh -c 'echo {}'; bash -c 'psql -c \"select 1\"'"
 run "xargs handing words to a program that is no database client goes ahead" "$PASSES" "git ls-files | xargs grep -l supabase"
 run "and so does xargs running echo with a client's name in its words" "$PASSES" "cat list.txt | xargs -I{} echo psql {}"
 

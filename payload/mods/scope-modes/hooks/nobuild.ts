@@ -238,26 +238,22 @@ export const runnerScript = (words: string[]): string | undefined => {
 }
 
 const pastFetchers = (words: string[]): string[] => {
-  let fetched = false
   for (;;) {
     const rest = ['npx', 'bunx'].includes(name(words[0])) ? words.slice(1) : name(words[0]) === 'pnpm' && words[1] === 'dlx' ? words.slice(2) : undefined
-    if (rest === undefined) break
+    if (rest === undefined) return words
     words = rest.filter((w, i) => i > 0 || !isFlag(w))
-    fetched = true
   }
-  const [first, ...others] = words
-  return fetched && first !== undefined ? [packageName(first), ...others] : words
 }
 
 export const databaseChange = (words: string[]): string | undefined => {
   const tool = pastFetchers(words)
-  const sub = name(tool[0]) === 'supabase' ? supabaseDatabaseChange(tool.slice(1)) : undefined
+  const sub = packageName(tool[0]) === 'supabase' ? supabaseDatabaseChange(tool.slice(1)) : undefined
   return sub === undefined ? undefined : `apply database changes with supabase ${sub}`
 }
 
 export const deployWith = (words: string[]): string | undefined => {
   words = pastFetchers(words)
-  const cmd = name(words[0])
+  const cmd = packageName(words[0])
   const deployer = DEPLOYERS[cmd]
   if (deployer && deployer(words.slice(1))) return `deploy with ${cmd}`
   if (RUNNERS.has(cmd)) {

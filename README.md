@@ -24501,7 +24501,8 @@ a function, setting a secret and `supabase db reset` keep the answers they had. 
 `apply_migration`, and an `execute_sql` statement that is not only a read, are held to the same
 lists, by the repository of the folder the session or the agent sending it is in: where that
 repository waits tonight or has no entry, or the folder is in no repository, the call is refused
-as a push there is, and told to leave the change unapplied and note it for the morning.
+as a push there is, and told to leave the change unapplied and note it for the morning. A push
+or a migration up an agent sends by Bash is held to the lists by the agent's own folder as well.
 
 Before a push runs, one reader (`hooks/lib/sql-deletes-data.py`) reads every migration file the
 push would apply, and the push runs only when none of them deletes data. The files are the ones
@@ -24526,7 +24527,10 @@ bare `--` is no flag, so that push is a real one. A flag of the client that take
 (`--profile`, `--workdir`, `-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a
 test holds the guard's copy in `nobuild.ts` to) takes the word after it, so `supabase --profile x
 migration up` is counted as the database change it is, and a `--dry-run` or `--help` that is such
-a flag's value is neither a dry run nor a request for help. Whatever the night judge
+a flag's value is neither a dry run nor a request for help. `supabase migrations up` is counted
+as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
+`bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
+and `tests/database-change-cases.ts` in the mod is run through both. Whatever the night judge
 counts as a database change must reach a verdict here. The judge counts over the commands as the
 merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
 a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
@@ -24556,8 +24560,11 @@ push again.
 - Cannot be told, and is held the same way: dynamic `EXECUTE` in a `DO` block (one whose text is
   a plain literal included, #6052), a column whose type
   changes, text handed to one of those functions that is built and not written out, a call of a
-  function any file of the push defines, before or after the call and through any chain of
-  functions, with a delete in its body or in a language the reader does not read, a trigger the
+  function any file of the push defines, inside a `DO` block or not, before or after the call and
+  through any chain of
+  functions, with a delete in its body or in a language the reader does not read, a database
+  client that `xargs` runs on words from its input, itself or inside a shell it starts (nobody
+  read those words), a trigger the
   push makes on such a function when the push also runs a statement that can set it off, a
   function that returns `trigger` which the push defines or replaces with such a body when the
   push also runs a statement (its trigger may already be in the database), an event trigger
@@ -24578,7 +24585,7 @@ push again.
   read or is a link, a folder of agent transcripts that cannot be listed or is a link, a linked
   agent transcript changed since the dry run (a link is never followed, and one left alone since
   before the dry run is passed over),
-  a statement since it that writes to `schema_migrations`, a statement file since it that writes
+  a statement since it that writes to `schema_migrations` in any capitals, a statement file since it that writes
   to that table or cannot be read now (the `-f` or `--file` of a `supabase db query`, and the files
   of `psql`, `mysql`, `mariadb` and `sqlite3`, each read as it stands when the push is judged; one
   named by a shell variable, gone, or handed to a client another program carries, `docker exec`
@@ -24591,7 +24598,7 @@ push again.
   function, a policy, a trigger, an index, a view, a constraint, a default or a `NOT NULL`. An
   `UPDATE` deletes no row and goes ahead, as it did.
 - Exempt: a database on this Mac (`--local` with no other target, `supabase migration up` with no
-  target, either one through `npx` or `bunx` as well, a throwaway container), and a project on the
+  target, either one through `npx`, `bunx` or `pnpm dlx` as well, a throwaway container), and a project on the
   checkout's approved test list (`.claude/supabase-test-projects`, #3023), for a push, for a
   `supabase db query` that is the whole of its command (a file or a statement typed into it) and
   for a connector call that names the project (the list read is the one at the project root above

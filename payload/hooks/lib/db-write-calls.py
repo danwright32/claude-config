@@ -1977,12 +1977,19 @@ def _past_fetchers(words):
 
 
 def fed_by_xargs(command, sw, cwd, clients):
-    for _, text, _, _, _ in sw.every_command(command, cwd if isinstance(cwd, str) else ""):
+    shell_at = None
+    for _, text, wrapper, _, depth in sw.every_command(command, cwd if isinstance(cwd, str) else ""):
+        if shell_at is not None and depth <= shell_at:
+            shell_at = None
         if not CLIENT_WORD.search(text):
             continue
         passed = []
         words = sw.command_words(strip_redirects(sw.command_rest(text, passed)[0]))
-        if not words or not any(_base(name) == "xargs" for name, _ in passed):
+        by_xargs = any(_base(name) == "xargs" for name, _ in passed)
+        in_its_shell = shell_at is not None
+        if by_xargs and wrapper and shell_at is None:
+            shell_at = depth
+        if not words or not (by_xargs or in_its_shell):
             continue
         prog = _base(words[0])
         if prog in CARRIERS:

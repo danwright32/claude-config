@@ -3,6 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { expandCommands } from '../hooks/nightbans.ts'
 import { asksReader, connectorChange, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
 import { readCommands } from './read.ts'
+import { DATABASE_CHANGE_CASES } from './database-change-cases.ts'
 
 const asks = (tool: string, raw = '') => asksReader(tool, raw, raw ? readCommands(raw) : [])
 const answer = (stdout: string, exitCode = 0, stderr = '') => readAnswer({ exitCode, stdout, stderr })
@@ -83,6 +84,8 @@ describe('a call the night judge counts as a database change always reaches the 
       expect({ c, ...(await carried(c)) }).toEqual({ c, asked: true, odd: undefined, database: [PUSH] })
     expect((await carried('npx supabase db push')).database).toEqual([PUSH])
     expect((await carried('chronic npx supabase db push')).database).toEqual([PUSH])
+    for (const c of DATABASE_CHANGE_CASES) expect({ c, counted: (await carried(c)).database?.length }).toEqual({ c, counted: 1 })
+    for (const c of DATABASE_CHANGE_CASES) expect({ c, counted: (await carried(`chronic ${c}`)).database?.length }).toEqual({ c, counted: 1 })
     expect((await carried('supabase db push && chronic supabase db push')).database).toEqual([PUSH, PUSH])
     expect((await carried('supabase migration up --local && chronic supabase db push')).database).toEqual(['apply database changes with supabase migration up', PUSH])
     expect((await carried('chronic supabase db push --dry-run')).database).toBeUndefined()
