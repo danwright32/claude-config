@@ -4,8 +4,8 @@
 #
 # tests/fixtures/bigger-is-better-skill-before-4692.md is that skill as it stood, proved here to be
 # the very file by its git blob id. It is cut into units (a heading, a paragraph, a list item, a
-# code block), and every unit must still stand in payload/skills/bigger-is-better/SKILL.md word for
-# word, or be listed in tests/fixtures/bigger-is-better-skill-reworded.txt with the text that now
+# code block), and every unit must still stand in payload/skills/bigger-is-better, SKILL.md with each
+# part moved beside it put back at its pointer (claude-config#6130), word for word, or be listed in tests/fixtures/bigger-is-better-skill-reworded.txt with the text that now
 # carries it, each piece of which must stand in the skill. A rewording is therefore a line in a diff
 # a reviewer reads, never a silent loss. An entry whose old unit is gone from the frozen file, or
 # that still stands word for word, is stale and refused, so the list cannot grow cover for nothing.
@@ -26,12 +26,14 @@ suite_deadline_arm || exit $?
 BEFORE="$ROOT/tests/fixtures/bigger-is-better-skill-before-4692.md"
 BEFORE_BLOB="c699522c42d12ccae59a5607fa0ab26d1f7c3b38"
 REWORDED="$ROOT/tests/fixtures/bigger-is-better-skill-reworded.txt"
-SKILL="$ROOT/payload/skills/bigger-is-better/SKILL.md"
 pass=0; fail=0
 check(){ local name="$1"; shift; if "$@"; then pass=$((pass + 1)); echo "ok: $name"; else fail=$((fail + 1)); echo "FAIL: $name"; fi; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill-kept.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+SKILL="$WORK/whole.md"
+python3 "$ROOT/payload/hooks/lib/skill-audit.py" whole "$ROOT/payload/skills/bigger-is-better" > "$SKILL"; rc=$?
+check "the skill is put back together with the parts moved to files beside it" test "$rc" -eq 0
 
 cat > "$WORK/kept.py" <<'PY'
 import re, sys

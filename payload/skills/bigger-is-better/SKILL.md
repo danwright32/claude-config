@@ -286,88 +286,10 @@ that picker uses one, for a second row of `basis`. A picker past 1,500 character
 
 ### Wording a cost of machine time
 
-Every word of a cost labeled machine time is one of the words listed here, and there is no place
-in it for a name: not of a test, a check, a page, a tool, a service, a team or a person. Say "per
-gate run" where you would have said "per money gate run", and "One more build per merge" for a
-build you would have named. Leave a name out only where it says which run, check or test this is.
-A price, a paid service, a bigger machine and a person's work are never names: a cost that holds
-one is new spending or upkeep, and you say that kind. No service is on the list, GitHub included:
-where the service bills for the work, as GitHub does for checks by the minute on a private
-repository, the cost is new spending, and where it does not, leave its name out ("About 150
-minutes of CI a month"). Capitals do not matter, a number in figures is read wherever a count is,
-and a word joined to another by a hyphen or a slash is not read.
-
-The cost is read in parts, split at a comma, a semicolon, a bracket and at "and", "plus", "with"
-and "but". Each part is one of three things:
-
-1. Machine work: a time or a count, then the machine work it is of, then how often. "About 3 min of
-   check time per gate run", "One more nightly job", "Two more hooks per tool call", "A few seconds
-   added to each CI run", "About 5 min more each time the whole suite runs", "About 25 s more per
-   push". A time says whose time it is in the same part ("of check time", "more CI", "per run",
-   "added to the nightly job") unless it is said per tool call, session start, hand back, push or
-   commit, which are events of a machine. A time per pull request, deploy, merge, prompt, offer,
-   session or turn, where a person may be, names no machine work by itself: "About 20 s more check
-   time per merge", never "About 20 s more per merge". Nor does a time "on", "for" or "in" the job,
-   a job or this job ("Two hours a week on the nightly job"). Said "on each" or "for every" job it
-   is read as "per job" is: "Roughly 2 more minutes on each full suite run". "Reading" and "read"
-   name machine work only after a count that says a number ("One more reading per push"), since a
-   person reads too. After a time they name none, so "About 20 minutes of reading a week" and "About
-   20 minutes per reading" go back, and so does "some extra reading a week", since some, a few, a
-   couple of, few and several say no number: "some extra readings a week" is read. The one exception
-   is a time said each time the reading runs ("About 3 s more each time the reading runs"), which is
-   read. Say whose time it is ("About 3 s of check time per reading"), or say upkeep where the
-   reading is a person's.
-2. How long the machine work beside it takes: a bare time with nothing after it but each, together
-   or in all, as in "One more nightly job, about 2 minutes".
-3. A whole part beside machine work, with nothing after it: no charge ("no paid service", "at no
-   cost"), a plan already paid for or already used by this work ("on the plan these checks already
-   use"), or how the cost was found ("estimated", "measured"). A no charge with a condition after
-   it ("no charge until it is live") is not read. The words about a plan may also close the part
-   that names the machine work ("One more hourly check on the plan we already pay for"), and
-   nothing may follow them there either: "on the plan we already pay for until it is live" and "on
-   the plan we already use above 100 gb" are not read.
-
-The words, by what they say:
-
-- before an amount: about, roughly, around, up to, at most, at least, well under, just under, under,
-  over, less than, nearly, only, usually
-- a count in words: a, an, one, two, three, four, five, six, seven, eight, nine, ten, twelve, a few,
-  a couple of, half a, half an, a second, a third, few, several, some
-- between two numbers: to, or
-- more of it: more, extra, additional, another
-- a unit of time: ms, millisecond, milliseconds, sec, secs, second, seconds, min, mins, minute,
-  minutes, hr, hrs, hour, hours, s, h
-- after a time: or two, more, extra, longer, added
-- when the work runs: nightly, daily, hourly, weekly, scheduled
-- what the work does: read only, lint, type, unit, browser, build, deploy, push, merge, database,
-  ci, load
-- the size of the work: short, small, quick, whole, full, single
-- machine work: test file, test files, test case, test cases, test, tests, suite, suites, run, runs,
-  check, checks, gate, gates, build, builds, ci, job, jobs, cron, crons, hook, hooks, scan, scans,
-  sweep, sweeps, readings, reads, query, queries
-- work a person does too: reading, read
-- whose time it is: check, ci, test, build, push, machine, processor, cpu, run, suite, job, browser,
-  database, hook, time
-- an event of a machine: tool call, tool calls, hand back, hand backs, session start, session
-  starts, push, pushes, commit, commits
-- an occasion a person may be at: pull request, pull requests, pr, prs, deploy, deploys, merge,
-  merges, prompt, prompts, offer, offers, session, sessions, turn, turns
-- a period: day, night, hour, minute, week, weekday, morning, evening, month, release
-- how often and where: of, a little, some, slightly, somewhat, longer, slower, the, that, this,
-  takes, per, each, every, on, for, in, at, added to, a, an, session start, public, repo,
-  repository, seconds, minutes, hours, time, when, it runs, runs, is run, is rebuilt, existing,
-  same, to, inside, within, during, mac, that takes, together, in all
-- until it is switched: until, while, it, this, that, is, stays, switched, on, off, live, enabled
-- past a size: over, under, above, kb, mb, gb, lines, files, bytes
-- no charge: at, no, new, extra, added, more, cost, costs, charge, charges, bill, bills, money, fee,
-  fees, spending, paid service, by use, free of charge, none, nothing, is, billed
-- a plan already paid for: on, within, inside, under, the, a, an, our, this, that, same, existing,
-  current, plan, which, we, it, they, these, those, checks, sessions, runs, jobs, tests, readings,
-  reviews, suites, work, is, are, already, paid for, pay for, pays for, use, uses, used, in use
-- how it was found: estimated, measured
-
-A word of a later group is read only in its own phrase: "paid" only in "paid for" and "paid
-service", "money" only after "no", "plan" only in the words about a plan already paid for.
+**Read [machine-time.md](machine-time.md) before you write a cost you will label machine time.** It
+holds the only words such a cost may use and how its parts are read. It is not needed where no
+version has a new recurring cost, or the cost is new spending or upkeep. Without it the offer is
+refused, one word at a time, for a name or a word that is not on the list.
 
 ### A job offered again
 
@@ -660,31 +582,10 @@ name a path in the worktree the job is built in, and send the design call again.
 
 Something live is harming people now, so the patch does not wait on a picker.
 
-1. Load `mcp__bigger-is-better__urgent` with ToolSearch, then call it with `broken`, one sentence saying what is broken and for
-   whom, and `path`, the absolute path of a file or folder the patch is about to change. The guard
-   first puts on record that the deeper fix is owed to Dan, then passes the patch, and shows him a
-   line with your sentence. Only the main session calls it. On a branch already being built under
-   his pick it is refused: carry on under the pick.
-2. Patch what is broken and no more, and ship it.
-3. Leave the deeper fix to the guard. It does not take your word that the patch is live. It asks
-   once it has seen the patch merge (the merge command run in this session, or GitHub listing the
-   branch's pull request as merged) or the is it live card for that pull request say live. At that
-   turn's end it stops you with the question to ask, in its own words. It is asked once you have
-   recommended an answer, and the hold says how: then call AskUserQuestion with exactly the input
-   handed back and nothing beside it.
-4. Dan chooses between leaving it at the patch and building the deeper fix. The deeper fix is a new
-   job: work out the fix, make the offer for it with `mcp__bigger-is-better__offer`, and ask him.
-
-A patch with no pull request never comes due by itself. One whose checkout has no GitHub remote,
-which the guard tells Dan once, comes due only from a merge the guard sees itself (the declaring
-checkout's, or the branch an agent built the patch on). The guard lists each to Dan at every session start
-in that repository. When he asks to settle one, call AskUserQuestion with
-`metadata` set to `{"source": "bigger-is-better-owed:"}`: the guard refuses that call and hands
-back each question that waits. A deeper fix or on return question is asked once you have
-recommended an answer, so one still waiting on your recommendation comes with the call that gives
-it, and is asked with the input that call hands back; any other comes with the call that asks it.
-Where the call that gives your recommendation says his standing answer took the question, it
-hands back no input and nothing is asked (#5958, item 5 of "While Dan is away").
+**Read [urgent-patch.md](urgent-patch.md) before you call the urgent tool, and when the guard asks
+about a deeper fix or Dan asks to settle one.** It is not needed for any other job. Without it the
+patch is refused as a job nobody was offered, or it ships and the deeper fix Dan is owed is never
+put to him.
 
 ## While Dan is away
 
@@ -692,188 +593,20 @@ The session is in asleep mode, or the run has nobody at the prompt. Nobody can a
 picker, and the job still goes ahead as it was asked for. Away mode with somebody at the prompt
 is not such a case until #5019 lands: the guard refuses a release there, so ask the picker.
 
-1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
-   Where the answer says his standing answer settled it, do what it says and skip the rest of this
-   list. Otherwise do not ask the picker.
-2. Load `mcp__bigger-is-better__release` with ToolSearch, then call it with `offer`, the id the offer tool gave, and `path`, the
-   absolute path of a file or folder the job is about to change. The guard reads for itself whether
-   anybody can answer: the session start's own word on whether somebody is at the prompt, then
-   scope modes for asleep. With Dan at the prompt it refuses, and you ask him.
-3. Build the version he asked for and nothing of the bigger one. A release is no pick of his: the
-   offer still waits, and nothing built under a release counts as his choice of a version. Say in
-   your report that the bigger version waits as the guard's question.
-4. On his return the guard lists the question at the next session start in that repository, and
-   stops that session's turn end with the question to ask, in its own words: stop at what was
-   built, or build the bigger version too. It is asked once you have recommended an answer, and
-   the hold says how. Building the bigger version is a new job with an offer of its own. Where
-   git shows nothing was built under the release, the question offers both versions again. Where
-   no version of the offer takes anything away or deletes a file, the version he chooses there
-   is his pick: the guard records it on the offer and tells you so. Claim the offer as "Before
-   the first change" says and build that version, and do not make the offer again.
-   Where a version takes something away or deletes a file, his answer there is no pick, because
-   that question does not show him what is removed: the guard tells you to make the offer again,
-   and he picks at its picker, which does. Make the offer again and ask him, before the first
-   change, there and wherever else the guard tells you to make it again: the offer was gone,
-   could not be read, was declined or had changed, or the pick was not written. An offer
-   he had already answered at its own picker is not made again. Where it holds the version he
-   chose, the guard says that pick stands: claim the offer and build that version. Where it
-   holds the other version, the guard records no pick: tell him both answers, and build nothing
-   on either until he says which one stands.
-   The question says how far the job got: merged, committed but not merged, started, or that the
-   guard could not tell. Started covers three cases: some work is not committed yet, the job merged
-   and a file was changed on its branch afterwards, or an agent took the job and its branch holds
-   nothing yet. That last one is never asked as a job nothing was built for. For a started job, the
-   answer that stops there is "Stop at what you asked for" where a bigger version was offered and
-   "Leave it as asked" where none was.
-5. Under his standing answer for versions (2026-12-22) the question of a job that was built is
-   not asked where the answer you recommend stands for a version the offer tool would have taken
-   for him: stopping at what was built stands for the version he asked for, and building the
-   bigger version too stands for the bigger one. The recommend tool, and the batch tool for each
-   of its rows, records that answer as his standing answer's, shows him one line and tells you
-   what follows: do that, and list it under "Decided for you" with the answer not taken. He is
-   still asked where that version fails a condition of "Under his standing answer", which the
-   guard judges with what the offer's own line in the decision log says of where its messages
-   go: an alert whose messages go only to our own Slack is taken like any other job, and a job
-   of any kind that sends a message anywhere else is his. He is asked too where the offer was
-   sent again in place of an earlier offer's pick, where that line is missing or cannot be read, where nothing was built
-   or the guard could not tell whether it was built or merged, where you recommend looking for a bigger version of a job that
-   had none, where he typed at the question or was asked it by itself and left it unanswered,
-   where it is a row of the batch the guard still keeps or last ended (he may have been shown
-   it there and left it unanswered, or it still waits its turn in a batch he ticks himself),
-   where it is a row of a batch he typed at or left unanswered in an earlier session (the
-   guard keeps that on the question itself), where he ticks the rows himself, and where the
-   offer is gone, unreadable, answered or changed.
+**Read [while-away.md](while-away.md) before you start a job he has not been asked about, and when
+the guard asks on his return about one.** It is not needed while Dan can answer a picker.
+Without it the bigger version gets built with no pick of his, or an answer he gives on his return
+is taken for a pick where it is none.
 
 ## The result
 
 A bigger version made a promise. A job built under Dan's pick of one puts what it came to on
 record beside that promise before it merges, and the guard holds the merge until it has.
 
-1. Measure what the bigger version promised, the way its offer said it would be measured. Then call
-   `mcp__bigger-is-better__result` with `offer`, the id of the offer the job was claimed under,
-   `path`, the absolute path of a file or folder in the job's repository, `label`, `measured`, one
-   sentence Dan reads beside the promise, `basis`, how it was measured, and what the guard judges
-   it from:
-   - Where the promise has a number: `number`, what you measured, in the promise's unit. A result
-     that leaves it out is refused.
-   - Where the promise is words alone: `parts`, the promise split into its parts. Each part holds
-     `quote`, the words of the promise that part is, copied in the promise's own order, `mark`,
-     which is `met` or `short`, and `evidence`, what you measured or read for that part and where
-     (a test by its name, a count, a file). Together the quotes hold every word of the promise;
-     only a, an, the, and, or, but may be left out between two parts. A result with no parts, or
-     whose parts leave words of the promise out, is refused, and the refusal names the words.
-     Mark a part `short` when it came in short or you cannot show it was met: the guard reads
-     your marks and does not check the evidence, and the merge is let through on them.
-
-   Only the main session calls it. `label` is one of:
-   - `measured`: you measured it.
-   - `estimated`: it is an estimate, and `basis` says what it rests on.
-   - `after-ship`: it can only be measured once the job is live. Leave `measured`, `number` and
-     `parts` out, say in `basis` what will be measured and where, and give `date`, the day it can
-     be measured, as YYYY-MM-DD.
-2. The guard reads the promise from the stored offer, never from your call, and shows Dan one line
-   with the two side by side. A promise with a number is met or short by the number. A promise in
-   words is met where every part is marked `met`: nothing is asked, the merge is not held for it,
-   and Dan's line lists each part with its evidence, as your marks. It is short where any part is
-   marked `short`.
-3. A result short of the promise, and one the guard could not judge, is Dan's to answer, and he is
-   asked only with your recommendation on the question. The tool shows you the question as it
-   stands, with its id and the answers it offers. Load `mcp__bigger-is-better__recommend` with
-   ToolSearch, then call it with `question`, that id, `why`, one short line of why, `recommend`,
-   the answer you recommend, and, only after Dan typed at the question, `reply`, one line that
-   answers what he typed. Write the why from the facts the question shows him, and keep it and the
-   reply short: each shares one row of the dialog, and the tool refuses one that would be cut and
-   says how many characters fit. Under his standing answer (2026-12-22) the tool records the
-   answer you recommend, shows him a line and tells you what follows: do that, and list it under
-   "Decided for you". Where he typed at the question, or there is no standing answer, it hands back
-   the question in the guard's own words: call AskUserQuestion with exactly that input and nothing
-   beside it.
-   - A result short by its number, or by a part, is one question, and for a part it names the
-     parts marked short with their evidence. Before the job ships he chooses between keeping
-     building until it meets the promise, shipping it as it is, and shipping what he asked for
-     instead. Keeping building means building toward the promise and recording a new result with
-     the same tool.
-   - A result the guard could not judge is two. That is a result an earlier version of the guard
-     recorded with no number or no parts, or one whose promise holds no word a part could quote.
-     First he is asked only whether it met what it promised. Yes settles it. Partly or no records
-     his judgment, and the guard owes him the second question at once, what happens to it, which
-     takes a recommendation of its own.
-   - When he types in place of choosing, nothing is recorded as his answer. His words are kept
-     with the question on this Mac only. Call the recommend tool again with a `reply` to them, and
-     ask again: the dialog then opens with what he typed and your reply.
-   - A recommendation stands once the question has been asked with it: the tool takes another
-     only after he types at it.
-4. The guard holds a merge this session runs for the job while no result is recorded, while a short
-   result or one it could not judge waits on his answer, at either of its two questions, and after
-   he chose to keep building. Where it cannot read or word the question a result waits on, it holds the merge
-   and says so, and never lets it through. It also holds a
-   merge whose pull request deletes a file whose exact path the picked version did not list under
-   `removesPaths`, and shows you that question: delete the files, or put them back. It is asked
-   as step 3 says, only with your recommendation on it, and what he types at it is answered with
-   a `reply` the same way. Where the guard cannot keep, read or word that question, the merge
-   stays held and the refusal says so. After "Put it back", restore the files on the branch,
-   then send the merge again. A file of
-   the same name in another folder is another file, and a sentence of what the version removes
-   lists none. So when you make an offer, list every file its bigger version deletes, by its path
-   from the root of the repository, under `removesPaths`. An offer Dan answered before offers
-   carried that list has none, so every file its pull request deletes is asked about. A held merge
-   is no failure: do what the refusal says, then send the same merge again. The guard
-   also holds a merge where it cannot read a record it keeps of the job: its result, its offer
-   where the pull request deletes a file, the pass of its branch, or the jobs claimed under an
-   offer. The refusal names the record and what clears it: recording the result again, claiming
-   the work again under an offer Dan picked, or pulling the config and starting a new session.
-   A merge the guard cannot place it looks for another way, and holds only where it still cannot
-   tell which pull request it is: a merge naming no pull request on a branch with no one open
-   pull request, a command it cannot read (its program or its pull request named by a variable,
-   a script fed to a shell), or a merge from a folder it could not follow. That refusal names
-   what it could not read and the one step past it: name the pull request by its number, write
-   out in plain words what the command runs, or run it from a folder written out. Take that
-   step. The same command sent again unchanged is held again. Where a merge is sent from makes
-   no difference to whether it is judged: one sent from a folder in no checkout, and one that
-   names another repository than its folder's, is judged in the repository it is of, as the
-   same merge sent from that repository's checkout is. Nor does the route: a merge sent through
-   GitHub's API (gh api, to a pull request's merge address) is judged as gh pr merge with that
-   pull request's number is, and one sent as a GraphQL document, which names no pull request by
-   number, is held where it may be a job's, with the step of sending it as gh pr merge with the
-   number. A merge of one branch into another through the API is held only where the branch it
-   merges in has an open pull request whose own merge would be held, and the refusal names
-   that pull request: merge it instead. Where the command does not write that branch out (its
-   head is filled in by the shell, or sent from a file or as a body), the guard cannot tell
-   which branch it is, so the merge is held wherever an open pull request could be a job's:
-   send it again with the branch written out (-f head=<branch>), and it is judged by that
-   branch. A gh command whose word for what it does is
-   filled in by the shell (a variable where pr or merge would stand) is held wherever the merge
-   of the pull request it names would be, and the refusal says the guard cannot tell whether it
-   is a merge: where it merges nothing, send it again with that word written out. A merge
-   naming a pull request
-   that GitHub did not give the guard (an error, a time out) is held too: send the same merge
-   again, and where the same reason comes back, tell Dan what GitHub said. The guard also holds
-   a merge of a pull request under no pass (none on its branch or an issue it closes) while this
-   session holds a bigger pick of Dan's that no claim, cover or dispatch names, since the result
-   tool would refuse a result for that pick. The refusal names each such offer. Where the pull
-   request is that job, claim it under the offer as "Before the first change" says (a claim
-   with a file in the branch's checkout, or, where the checkout is gone, a cover with the issue
-   it closes): the merge is then held for its result. Where it is another job, put that job's
-   own pass on record the same way, under the offer Dan picked for it or as an exemption. Never
-   claim a pick for a pull request that is not its job. A dispatched agent held this way hands
-   back.
-5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
-   its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
-   then and record it with the same tool. A shortfall found after shipping is his to answer too,
-   asked the same way: close the gap, keep it as shipped, or roll it back. Closing the gap and
-   rolling it back are then each a new job with an offer of its own. When he chooses to roll it back, change nothing yet: work out what
-   rolling it back takes, make its offer, ask him, and build the version he picks. The guard also
-   looks for a bigger pick merged with no result while the session runs, after a command, whichever way it merged (a
-   script, an alias, GitHub's API, the website), and says it in the session once it finds one.
-
-The guard also writes down the size of each merged pull request beside the size the version Dan
-picked stated, for a job picked as asked or built while he was away too. It holds nothing for
-size: that bar only logs until merges have been sized for two weeks and the count is taken again
-(#5847). It writes the size once a reading of its own finds the pull request merged, and tries
-again at the next reading where the size could not be written. One still open when its merge
-command returns is read again for a day, while the session that ran the command is still
-running. A merge those readings never find, one that finishes after that session has ended
-(#5860), and the oldest of more than 20 waiting in one session are not sized.
+**Read [result.md](result.md) before you record a result, before the job's pull request merges, and
+when the guard holds a merge.** It is not needed for a job Dan picked as asked, unless its merge is
+held. Without it the result is refused for a missing number or part, a held merge is sent again
+unchanged and held again, or a promise that came in short ships with Dan never asked.
 
 A pass ends 14 days after its last use. A change on that branch is then refused as a new job:
 make the offer again, or declare the exemption that fits.
@@ -887,35 +620,10 @@ the issue that records it. The guard reads that list and never writes it. It cha
 pull request made after his answer, and a pairing is exempt on a Mac once that change is installed
 there.
 
-- **Building a job of an exempt pairing.** In place of an offer, load
-  `mcp__bigger-is-better__pairing` with ToolSearch, then call it with `kindOfWork`, `whatItIsFor` and `path`, the absolute path
-  of a file or folder the job is about to change. Only the main session calls it. The guard checks
-  the pairing against the list and shows Dan a line with the pairing, the day he decided and the
-  issue. A pairing that is not on the list is refused: make the offer with
-  `mcp__bigger-is-better__offer`. Where the branch is already being built under his pick, the call
-  is refused too: carry on under the pick.
-- **Asking Dan about a pairing.** Call the same tool with `kindOfWork`, `whatItIsFor` and `asking`
-  in place of `path`. `asking` is `exempt`, for whether its jobs stop getting an offer, or
-  `switch back`, for whether an exempt pairing gets its offer back. The tool shows you the
-  question as it stands, with his picks for the pairing or the jobs it let through, its id and
-  the answers it offers. He is asked only with your recommendation on it: give it as step 3 of
-  "The result" says, with the tool that step names, then call AskUserQuestion with exactly the
-  input it hands back and nothing beside it. What he types in place of choosing is answered
-  with a reply, the same way. His answer comes back with
-  what to do next. A yes is a pull request that changes the list, never a change of your own to
-  the file on this Mac.
-- **When to ask.** When Dan raises it, or when the review lists the pairing. Never ask to get a
-  job past its offer.
+**Read [pairings.md](pairings.md) before you build a job of an exempt pairing, ask Dan about one, or
+run the review of his picks.** It is not needed for a job that gets an offer. Without it a job goes
+past its offer under a pairing he never exempted, or he is asked to exempt one on too few picks.
 
-The review prints what the guard has counted on this Mac, as tallies with no name beside them.
-Run it with
-`node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
-and add `--since` with a day as YYYY-MM-DD to count from that day on. It writes no file. It lists
-every exempt pairing with how many jobs went through under it and the call that has Dan asked
-again, and it lists a pairing for exemption only once it has 8 of his picks or more, some of them
-between two versions, with at least half of those going to the version asked for. A pairing with
-fewer picks prints as not yet measured, and one with 8 or more that falls short of that half is
-not listed: do not ask him to exempt either because of the review.
 <!-- shared:begin -->
 ## A better idea found mid-build
 
