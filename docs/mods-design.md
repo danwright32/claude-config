@@ -10216,10 +10216,14 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   same list, and reads it again under its own 45 seconds only where the short read failed. A
   print cut at the size limit is remembered for its commit and not read again. A command naming
   several files waits for the list inside its one wait.
-  Where growth is not a reading of this head (unread, or standing in from another commit), a name
-  in an issue is matched against the list and also as it was with no list, and either holds. So no
-  hold made before the list was read is lost: a bare name two files share still holds the edited
-  file there, though with growth read at this head it names neither.
+  An edit whose own short read ran out uses the list the growth read's longer read has found by
+  the time the edit is judged.
+  Where issues were matched against no list before (growth late or failed, or standing in from
+  another commit), a name in an issue is matched against the list and also as it was with no list,
+  and either holds. So no hold made before the list was read is lost: a bare name two files share
+  still holds the edited file there, though with growth read at this head it names neither. Where
+  the history or the line counts were cut the list was already in hand (#6053), and it alone
+  decides, as before.
   Every `judged` record carries `files`: `listed` with the count of files, or `unlisted` with why.
   An edit that passes while unlisted is never claimed, so each such pass is logged and the file is
   judged again at its next edit. Unlisted loses only the hold through another file in the same

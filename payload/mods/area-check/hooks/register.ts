@@ -287,7 +287,7 @@ const issuesFor = async ($: EngineInterface, repo: string, d: Deadline): Promise
 
 type Reading = GrowthReading & { keptAt?: string }
 type Listed = { files: string[] } | { unlisted: string; isCut?: true }
-type GrowthFacts = (Reading & { madeAt?: string; readFailed?: string }) | { unread: string; sha: string | null }
+type GrowthFacts = (Reading & { madeAt?: string; readFailed?: string }) | { unread: string; sha: string | null; isCut?: true }
 type RankFacts = GrowthFacts & { listed: Listed }
 type GrowthRead = { key: string; done: Promise<Reading | { unread: string }> }
 const READINGS_KEPT = 8
@@ -489,7 +489,8 @@ const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBra
   }
   const [growth, listed] = await Promise.all([growthAt($, d, root, rev, repo, head, call), listKnown(repo, head) ?? listWithin($, growthWait(call, repo, d), root, repo, head)])
   const own = ownList(growth)
-  return { ...growth, listed: own ? { files: own } : listed }
+  if (own) return { ...growth, listed: { files: own } }
+  return { ...growth, listed: 'files' in listed ? listed : (listKnown(repo, head) ?? listed) }
 }
 
 const ownList = (g: GrowthFacts): string[] | undefined => ('tracked' in g && (!g.madeAt || g.madeAt === g.sha) ? g.tracked : undefined)
@@ -503,7 +504,7 @@ const growthAt = async ($: EngineInterface, d: Deadline, root: string, rev: stri
     if (kept && use === 'same') return kept
     const cutKnown = (): GrowthFacts | undefined => {
       const known = growthFailures.get(repo)
-      return known?.cutAt === key ? { unread: known.why, sha: head } : undefined
+      return known?.cutAt === key ? { unread: known.why, sha: head, isCut: true } : undefined
     }
     const cut = cutKnown()
     if (cut) return cut
@@ -738,7 +739,8 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
   const bar = barFor(repo)
   const naming = (files: readonly string[]) => (issues.state === 'unread' ? [] : issuesNaming(rel, issues.issues, files, bar.folderMax))
   const byList = naming('files' in listed ? listed.files : [])
-  const matches = ownList(ranked) || !('files' in listed) ? byList : [...byList, ...naming([]).filter(m => !byList.some(x => x.n === m.n))]
+  const listAlone = !!ownList(ranked) || !('files' in listed) || ('isCut' in ranked && ranked.isCut === true)
+  const matches = listAlone ? byList : [...byList, ...naming([]).filter(m => !byList.some(x => x.n === m.n))]
   const own = [...new Set([...b.issues, ...goal.issues])]
   const crosses = 'ranked' in ranked && ranked.ranked.top.includes(rel)
   const j = judge({ matches, own, crosses, bar })
