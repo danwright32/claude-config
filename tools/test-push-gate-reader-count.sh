@@ -376,9 +376,9 @@ run_count "$WORK/results-allowed-not-run" --ranges 1 "$REPO"
 check_eq "#3925 a push main's copy allows that the other copy did not run for is not judged by both, so with no other push judged it is no count" "2" "$rc"
 check "and says that no push was judged by both" "no push was judged by both copies, so this is not a count" "$out"
 deferrals_skipped="$(sed -n 's/^  hook_allow_notice "\(.*skip.*\)\$1"$/\1/p' "$HOOKS/check-deferrals.sh")"
-doc_skipped="$(sed -n 's/.*hook_allow_notice "\([^"]*skip[^"]*\)".*/\1/p' "$HOOKS/check-doc-issue-refs.sh")"
+doc_skipped="$(sed -nE 's/.*(hook_allow_notice|echo) "(note: [^"]*skip[^"]*)".*/\2/p' "$HOOKS/check-doc-issue-refs.sh")"
 check_eq "(control) the words each hook skips a push with are read from its own text" "1 yes" \
-  "$(grep -c . <<< "$deferrals_skipped") $([ "$(grep -c . <<< "$doc_skipped")" -ge 5 ] && echo yes || echo no)"
+  "$(grep -c . <<< "$deferrals_skipped") $([ "$(grep -c . <<< "$doc_skipped")" -ge 6 ] && echo yes || echo no)"
 printf '%s\n' "check-deferrals.sh four skipped" "check-doc-issue-refs.sh four skipped" > "$M/rules"
 cp "$M/rules" "$B/rules"
 doc_not_run=0
