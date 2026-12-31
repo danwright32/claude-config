@@ -767,6 +767,52 @@ run "and a database client in a shell after one that xargs started is read as an
 run "xargs handing words to a program that is no database client goes ahead" "$PASSES" "git ls-files | xargs grep -l supabase"
 run "and so does xargs running echo with a client's name in its words" "$PASSES" "cat list.txt | xargs -I{} echo psql {}"
 
+while IFS= read -r beside; do
+  [ -n "$beside" ] || continue
+  run "a run on this Mac beside commands that reach no database goes ahead: $beside" "$PASSES" "$beside"
+done <<'RUNS'
+supabase start && supabase migration up
+supabase db push --local && git add supabase/migrations
+cd supabase && supabase migration up
+supabase migration up && echo "supabase done"
+supabase status && supabase db push --local && git status && git commit -m "supabase migrations"
+mkdir -p supabase/migrations && supabase migration up
+make build && supabase migration up
+supabase db push --local && rm -rf build
+RUNS
+while IFS= read -r beside; do
+  [ -n "$beside" ] || continue
+  run "a run on this Mac beside a command that reaches a live database, or that cannot be read, is still refused: $beside" 'refuse|*' "$beside"
+done <<'REFUSED'
+supabase start && supabase migration up --linked
+supabase start && supabase db push
+supabase start && supabase db push --linked
+echo supabase && supabase db push --db-url postgresql://u:p@db.other-host.example/app
+cd supabase && supabase migration up --project-ref abcdefghijklmnopqrst
+supabase link --project-ref abcdefghijklmnopqrst && supabase migration up
+git add supabase/migrations && psql -c "delete from runs"
+supabase start && supabase db query --linked "delete from runs"
+echo() { "$@"; }; echo supabase db push --linked && supabase migration up
+alias go='supabase db push --linked'; supabase migration up
+trap 'supabase db push --linked' EXIT; supabase migration up
+python3 -c 'import os; os.system("psql -c \"delete from t\"")' && supabase migration up
+echo "supabase db push --linked" | sh; supabase migration up
+git -c alias.x='!supabase db push --linked' x && supabase migration up
+echo "supabase $TARGET" && supabase migration up
+./echo supabase db push --linked && supabase migration up
+npm run supabase:deploy && supabase migration up
+make deploy && echo supabase && supabase migration up
+supabase start && ./node_modules/.bin/supabase migration up
+supabase start && cat list.txt | xargs supabase migration up
+supabase migration up && bash supabase/deploy.sh
+supabase functions deploy f && supabase migration up
+supabase db reset --linked && supabase migration up
+echo supabase > >(psql -c "delete from runs") && supabase migration up
+FOO=1 echo supabase && supabase migration up
+git grep -Opsql supabase && supabase migration up
+supabase stop --no-backup && supabase migration up
+REFUSED
+
 run "a push with --dry-run after a bare -- is a push" 'refuse|False|True|run supabase db push|*no dry run*' "supabase db push -- --dry-run"
 talk "$T" s1 cmd="supabase db push -- --dry-run" cwd="$PROJ" out="$(dry_out 001_first.sql)"
 sends "a dry run with --dry-run after a bare -- is no dry run" 'refuse|False|True|*|*no dry run*' "$T"
