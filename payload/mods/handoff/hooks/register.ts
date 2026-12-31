@@ -147,11 +147,11 @@ const typedIn = (rec: Saved): HandoffCarried => {
   if (areTexts(said) && areTexts(pasted)) return { said, pasted }
   return { missing: typeof missing === 'string' ? missing : 'they are damaged in its file' }
 }
-const setCarried = async ($: EngineInterface, next: (carried: readonly HandoffCarried[]) => readonly HandoffCarried[]): Promise<void> => {
+const setCarried = async ($: EngineInterface, next: (carried: readonly HandoffCarried[]) => readonly HandoffCarried[], failed: (why: string) => string): Promise<void> => {
   try {
     await $.state.set(carriedRef, next((await $.state.get(carriedRef)).value ?? []))
   } catch (err) {
-    $.ui.log(`handoff could not give this session the words you typed in the one that saved it (${errorText(err, MOD)}), so a question that quotes them may be refused here.`)
+    $.ui.log(failed(errorText(err, MOD)))
   }
 }
 
@@ -677,7 +677,7 @@ const pressUse = async ($: EngineInterface, n: number) => {
   if (!got) return
   const slash = slashOf(got.rec.prompt)
   const words = typedIn(got.rec)
-  await setCarried($, carried => [...carried, words])
+  await setCarried($, carried => [...carried, words], why => `handoff could not give this session the words you typed in the one that saved it (${why}), so a question that quotes them may be refused here.`)
   try {
     // Off the band before it is sent: the prompt can wait a while on a busy session, and its
     // buttons would press a handoff already taken.
@@ -688,7 +688,7 @@ const pressUse = async ($: EngineInterface, n: number) => {
       else await $.prompt.submit({ text: got.rec.prompt, asUser: true })
     })
   } catch (err) {
-    await setCarried($, carried => carried.filter((_, i) => i !== carried.findLastIndex(one => JSON.stringify(one) === JSON.stringify(words))))
+    await setCarried($, carried => carried.filter((_, i) => i !== carried.findLastIndex(one => JSON.stringify(one) === JSON.stringify(words))), why => `handoff could not take back the words you typed in the session that saved it, though its prompt was not sent (${why}), so a question that quotes them can still be asked here.`)
     if (await got.back()) {
       $.ui.toast(`Use did not send the handoff: ${message(err)}`)
       await change($, list => [...list.filter(o => o.n !== n), got.entry])

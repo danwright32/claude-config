@@ -14880,12 +14880,14 @@ know was waiting:
   only where the quoted words themselves tell the session to ask him, check with him or stop for him ("if the
   count would go above 10, stop and ask me first"), and are about the choice by the test above. "Let me pick
   the retention" inside a pasted article is still refused, and so are "no need to ask me" and "customers ask
-  me". Only the sentences around such an instruction are kept (`pasted` in the mod's state), never the paste.
+  me". A line that only wraps is read on into the next; a blank line, a list item or a heading ends it. Only
+  the sentences around such an instruction are kept (`pasted` in the mod's state), never the paste.
 - **A question he asks to see.** When he types that there was no picker, asks where it is or asks for it, the
   last question refused goes through, whatever it was refused for, once: until he chooses an answer. So does
   the last question the session put to him in plain words in place of a picker. It has to be that question or
   the same choice reworded. One that swaps a number or a name for another is a different question and is
-  refused. "No picker, just ask" and "don't show me a picker" let nothing through. One question per call, a
+  refused. "No picker, just ask" and "don't show me a picker" let nothing through; any complaint that there
+  was none ("you never showed me a picker") counts as asking for it. One question per call, a
   question he could not read whole and one with answers filled in are refused as before
   (`hooks/missed.ts` in picker manners).
 - **What he typed in the session that handed over.** The handoff mod saves it with the handoff, and pressing

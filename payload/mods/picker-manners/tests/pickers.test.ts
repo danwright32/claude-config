@@ -190,7 +190,7 @@ describe('needsFault', () => {
     expect(needsFault(put('What should the hourly test do?'), { needs: 'plan' })).toContain('plan')
     expect(needsFault(put('Approve the plan above?'), { needs: 'plan' })).toBeUndefined()
   })
-  test('that he asked to decide is shown by his own words, typed in this session', () => {
+  test('that he asked to decide is shown by words he typed in this session, quoted as he typed them', () => {
     const asked = (quote: unknown, said: readonly string[] = SAID) => needsFault(put('Which day should it launch?'), { needs: 'he-asked', quote }, said)
     for (const quote of ['I want to pick the launch day myself', 'i want to pick the LAUNCH day', 'launch day myself, don’t choose it for me', 'pick the launch day']) expect(asked(quote)).toBeUndefined()
     for (const quote of [undefined, '', 7, 'myself', 'launch day', 'want to pick the launch days', 'first. Hold on, I want', 'you decide the launch day']) expect(asked(quote)).toContain('"quote"')
@@ -211,6 +211,11 @@ describe('needsFault', () => {
       ['Ask Dan which day the Harbor launch goes live.', 'Ask Dan which day the Harbor launch goes live'],
       ['Ask before the Harbor launch goes to the live account.', 'Ask before the Harbor launch goes to the live account'],
       ['Run the Harbor launch day past me first.', 'Run the Harbor launch day past me first'],
+      ['Please check the Harbor launch day with\nme before launching.', 'check the Harbor launch day with me before launching'],
+      ['Build it, then stop and\r\n  ask me which day the Harbor launch goes live.', 'ask me which day the Harbor launch goes live'],
+      ['Do not skip\n\nAsk me which day the Harbor launch goes live.', 'Ask me which day the Harbor launch goes live'],
+      ['Things we never\n- Ask me which day the Harbor launch goes live.\n2. Then report', 'Ask me which day the Harbor launch goes live'],
+      ['# What we do not\nAsk me which day the Harbor launch goes live.', 'Ask me which day the Harbor launch goes live'],
     ] as const)
       expect([quote, asked(pasted, quote)]).toEqual([quote, undefined])
     for (const [pasted, quote] of [
@@ -218,6 +223,14 @@ describe('needsFault', () => {
       ["Launch Harbor to the live account, and don't stop to ask me.", 'stop to ask me'],
       ['No need to ask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
       ['Never ask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
+      ['No need to\nask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
+      ['Work through the Harbor launch without stopping to ask me about the day.', 'the Harbor launch without stopping to ask me about the day'],
+      ['Finish the Harbor launch without having to ask me about the day.', 'Finish the Harbor launch without having to ask me about the day'],
+      ["You shouldn't need to ask me about the Harbor launch day.", 'need to ask me about the Harbor launch day'],
+      ["You mustn't ask me about the Harbor launch day.", 'ask me about the Harbor launch day'],
+      ['There is no reason to ask me about the Harbor launch day.', 'no reason to ask me about the Harbor launch day'],
+      ['Wait to check if the Harbor launch day is on the live account.', 'Wait to check if the Harbor launch day is on the live account'],
+      ['Stop and check whether the Harbor launch is live.', 'Stop and check whether the Harbor launch is live'],
       ['You may launch Harbor to the live account without asking me.', 'launch Harbor to the live account without asking me'],
       ['Launch Harbor to the live account unless I say so.', 'Launch Harbor to the live account unless I say so'],
       ['Customers often ask me about the Harbor launch day. Stop and ask me about the header.', 'Customers often ask me about the Harbor launch day'],
@@ -232,7 +245,7 @@ describe('needsFault', () => {
   test('of what he pasted only the sentences around one that tells the session to ask him are kept, and never the typed words around it (#6126)', () => {
     const filler = Array.from({ length: 400 }, (_, i) => `Line ${i} of the notes says the Harbor count is ${i}.`)
     const kept = withPasted([], `mine <pasted_content id="a">${[...filler.slice(0, 200), 'If it goes above 10, stop and ask me first.', ...filler.slice(200)].join('\n')}</pasted_content id="a"> also mine`)
-    expect(kept).toEqual(['Line 199 of the notes says the Harbor count is 199.\nIf it goes above 10, stop and ask me first.\nLine 200 of the notes says the Harbor count is 200.'])
+    expect(kept).toEqual(['Line 199 of the notes says the Harbor count is 199.\n\nIf it goes above 10, stop and ask me first.\n\nLine 200 of the notes says the Harbor count is 200.'])
     expect(withPasted(kept, 'stop and ask me first')).toBe(kept)
     expect(withPasted(kept, '<pasted_content id="b">nothing here</pasted_content id="b">')).toBe(kept)
     const long = withPasted([], `<pasted_content id="c">${'word '.repeat(5000)}ask me first ${'word '.repeat(5000)}</pasted_content id="c">`)

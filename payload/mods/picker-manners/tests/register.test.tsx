@@ -213,7 +213,7 @@ test('a call of two questions says which one is not his, and never names the one
   expect(w.reachedEngine).toEqual([])
 })
 
-test('a question he said he would settle is asked only on words he typed in this session (#5715)', KIT, async ($, on) => {
+test('a question he said he would settle is asked on words he typed in this session, and never on words he did not type (#5715)', KIT, async ($, on) => {
   const w = world(on)
   expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toContain('"quote"')
   await type($ as never, 'Go ahead, but let me pick the retention.')

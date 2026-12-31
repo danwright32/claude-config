@@ -30,6 +30,32 @@ test('messages that ask where the picker is, or for one, are told from the ones 
     'the picker is missing',
     'can I have the picker?',
     'picker please',
+    'you never showed me a picker',
+    'you never asked me with a picker',
+    'never ask me without a picker',
+    "don't ask me anything without giving me a picker",
+    "don't do anything until you give me a picker",
+    'You asked that without a picker',
+    'you put it in plain text instead of a picker',
+    "why don't you show me pickers anymore?",
+    'why do you keep skipping the picker?',
+    'you turned off the picker',
+    "don't skip the picker",
+    'stop asking me without a picker',
+    'you forgot the picker',
+    'you asked, but no picker',
+    'sessions ask without a picker and I miss it',
+    'you just skip the picker',
+    'you ask in text and skip the picker',
+    'no picker for that last one',
+    'you should have used a picker',
+    'did you turn off pickers?',
+    'stop hiding the picker',
+    'no picker, why?',
+    'no picker again',
+    'I should not have to ask for a picker',
+    "don't use plain text, use a picker",
+    'skip the picker for the small ones. But where is the picker for the merge?',
   ])
     expect([text, asksForPicker(text)]).toEqual([text, 'wants'])
   for (const text of [
@@ -44,6 +70,23 @@ test('messages that ask where the picker is, or for one, are told from the ones 
     'just do it instead of giving me a picker',
     'skip the picker',
     'I do not want a picker',
+    'no picker, just ask',
+    'ok no more pickers please',
+    'stop using pickers',
+    'from now on no pickers',
+    "I told you don't show me a picker",
+    'for the small ones skip the picker',
+    'just do it and skip the picker',
+    "don't need a picker for this",
+    'I said no picker, just decide',
+    "please just don't use a picker here",
+    "You shouldn't use a picker for this",
+    'this must not use a picker',
+    "why don't you stop showing me pickers?",
+    'why not just skip the picker?',
+    'can you stop giving me pickers',
+    'ask me in plain text instead of a picker',
+    'never mind the picker',
   ])
     expect([text, asksForPicker(text)]).toEqual([text, 'declines'])
   for (const text of [
@@ -56,6 +99,9 @@ test('messages that ask where the picker is, or for one, are told from the ones 
     'how many pickers per day did we count?',
     'I answered the picker',
     'why not merge it?',
+    'why do you keep giving me pickers?',
+    'you keep giving me pickers for small things',
+    'no picker',
   ])
     expect([text, asksForPicker(text)]).toEqual([text, 'neither'])
 })
@@ -75,6 +121,11 @@ test('one that names another thing or another number in the same words is anothe
   expect(isWanted(asked, 'Add week 1 of the four weekly checks to your list, with a reminder at 9 AM?')).toBe(true)
   expect(isWanted(asked, 'Add week 3 of the four weekly checks to your list, with its reminder at 9 AM?')).toBe(false)
   expect(isWanted(after({ kind: 'refused', questions: ['Delete the Harbor branch?'] }, { kind: 'typed', text: 'no picker?' }), 'Delete the Quarry branch?')).toBe(false)
+  const branch = (name: string) => `Delete the branch ${name} now that its change is merged and its checks are green?`
+  for (const [one, other] of [['fix/harbor-import', 'fix/quarry-import'], ['harbor.csv', 'quarry.csv'], ['`harbor`', '`quarry`'], ['"harbor import"', '"quarry import"']] as const) {
+    const wanted = after({ kind: 'refused', questions: [branch(one)] }, { kind: 'typed', text: 'no picker?' })
+    expect([one, isWanted(wanted, branch(one)), isWanted(wanted, branch(other))]).toEqual([one, true, false])
+  }
   expect(isWanted(after({ kind: 'refused', questions: ['ok?'] }, { kind: 'typed', text: 'no picker?' }), 'Is it on?')).toBe(false)
 })
 
@@ -98,7 +149,8 @@ test('one message lets one question through, whether it was refused or put to hi
 test('a message that wants no picker takes back one that asked for it (#6126)', async () => {
   const asked = after({ kind: 'refused', questions: [SAVE] }, { kind: 'typed', text: 'no picker?' })
   expect(isWanted(afterMissed(asked, { kind: 'typed', text: "No picker. We're still in sleep mode. Just ask" }), SAVE)).toBe(false)
-  expect(isWanted(afterMissed(asked, { kind: 'typed', text: 'the header is wrong too' }), SAVE)).toBe(true)
+  for (const text of ['the header is wrong too', 'you never showed me a picker', 'you keep giving me pickers for small things', 'no picker'])
+    expect([text, isWanted(afterMissed(asked, { kind: 'typed', text }), SAVE)]).toEqual([text, true])
   expect(isWanted(after({ kind: 'refused', questions: [SAVE] }, { kind: 'typed', text: 'see <pasted_content id="a">no picker?</pasted_content id="a">' }), SAVE)).toBe(false)
 })
 

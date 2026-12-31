@@ -1382,6 +1382,24 @@ test('a Use that did not send gives this session none of the words (#5797)', wit
   expect(carried.now).toEqual([])
 })
 
+test('a Use that did not send and whose words cannot be taken back says they stayed (#5797)', withKit, async ($, on) => {
+  const w = world(on, {
+    files: { [LINE_B]: line('sess-b', { baseline: [], prompt: 'Pick it up.', typed: { said: ['Ask before anything goes live.'], pasted: [] } }) },
+    submit: () => {
+      throw new Error('the session is closing')
+    },
+  })
+  let writes = 0
+  on('state.set', ($, e, next) => {
+    if ((e as { key?: string }).key === 'carried' && ++writes > 1) return { deny: 'state store unavailable' } as never
+    return next(e)
+  })
+  await uses($ as never, w)
+  expect(writes).toBe(2)
+  expect(w.logs.filter(l => l.includes('could not take back the words you typed') && l.includes('a question that quotes them can still be asked here'))).toHaveLength(1)
+  expect(w.logs.filter(l => l.includes('may be refused here'))).toEqual([])
+})
+
 test('a Use whose words cannot be handed to this session still sends its prompt, and says so (#5797)', withKit, async ($, on) => {
   const w = world(on, { files: { [LINE_B]: line('sess-b', { baseline: [], prompt: 'Pick it up.', typed: { said: ['Ask before anything goes live.'], pasted: [] } }) } })
   on('state.set', ($, e, next) => {

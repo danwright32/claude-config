@@ -168,7 +168,7 @@ const TELLS_TO_ASK = new RegExp(
   `\\b(?:${[
     `ask ${HIM}(?! (?:nothing|no questions))`,
     'ask (?:first|before)',
-    '(?:stop|wait|pause) (?:and|then|to) (?:ask|check|confirm)(?= (?:first|before|if|whether|which|/)|$)',
+    '(?:stop|wait|pause) (?:and|then) ask(?= (?:first|before|if|whether|which|/)|$)',
     `check ${few(5)}with ${HIM}`,
     `(?:confirm|verify|agree|clear|run|review) ${few(5)}(?:with|by|past) ${HIM}`,
     `(?:stop|wait|hold|pause) ${few(2)}for (?:${HIM}|${HIS_OWN})`,
@@ -178,10 +178,17 @@ const TELLS_TO_ASK = new RegExp(
   ].join('|')})(?= |$)`,
   'g',
 )
-const TOLD_NOT_TO = /(?:^| )(?:dont|do not|never|no need|neednt|need not|not|no longer|without|rather than|instead of|doesnt|cannot|cant|wont)(?: (?:stop|wait|hold|pause|and|to|then|or|just|ever|even|come|go|back|have|need|bother|always|first|keep|in|for|you))* $/
+const TOLD_NOT_TO = /(?:^| )(?:dont|do not|never|no need|no reason|no point|not|no longer|without|avoid|rather than|instead of|cannot|cant|wont|(?:does|did|need|should|must|would|could)nt)(?: (?:stop|stopping|wait|waiting|hold|pause|pausing|and|to|then|or|just|ever|even|come|coming|go|going|back|have|having|need|needing|bother|worry|about|always|first|keep|in|for|you))* $/
 const SOMEBODY_ELSE_DOES = /(?:^| )(?:i|he|she|we|they|who|people|folks|everyone|everybody|someone|somebody|nobody|customers?|users?|clients?|readers?|friends?|managers?|teammates?|leads?|advisors?|agents?|reviewers?|(?:if|when|did|do|does|will|would|can|could) you)(?: (?:often|always|sometimes|usually|will|would|might|may|can|could|did|do|have|had|to|still|just|never|also|then))* $/
 const CLAUSE_ENDS = /[.,;:!?()\[\]\n\u2013\u2014]+/g
-const clausesOf = (text: string): string => text.split(CLAUSE_ENDS).map(plainWords).filter(words => words !== '').join(' / ')
+const HEADING_OR_RULE = /^\s*(?:#{1,6} |[-=*_`~]{3,})/
+const LIST_ITEM = /^\s*(?:[-*+\u2022>|]|\(?\d{1,3}[.)]) /
+const unwrapped = (text: string): string => {
+  const lines = text.split(/\r\n?|\n/)
+  const follows = (line: string, above: string | undefined): boolean => above !== undefined && ![line, above].some(one => one.trim() === '' || HEADING_OR_RULE.test(one)) && !LIST_ITEM.test(line)
+  return lines.map((line, i) => (i === 0 ? '' : follows(line, lines[i - 1]) ? ' ' : '\n') + line).join('')
+}
+const clausesOf = (text: string): string => unwrapped(text).split(CLAUSE_ENDS).map(plainWords).filter(words => words !== '').join(' / ')
 
 const asksHimAt = (clauses: string): { from: number; to: number }[] =>
   [...clauses.matchAll(TELLS_TO_ASK)].flatMap(found => {
@@ -206,7 +213,7 @@ const asksInPasted = (quote: unknown, pasted: readonly string[]): 'asks' | 'held
 const SENTENCE_ENDS = /(?<=[.!?])\s+|\n+/
 const PIECE_OF_LONG = /[\s\S]{1,1000}(?:\s|$)|[\s\S]{1,1000}/g
 export const pastedAsks = (pasted: string): string[] => {
-  const sentences = pasted.split(SENTENCE_ENDS).flatMap(sentence => sentence.match(PIECE_OF_LONG) ?? []).map(sentence => sentence.trim()).filter(sentence => sentence !== '')
+  const sentences = unwrapped(pasted).split(SENTENCE_ENDS).flatMap(sentence => sentence.match(PIECE_OF_LONG) ?? []).map(sentence => sentence.trim()).filter(sentence => sentence !== '')
   const spans: { from: number; to: number }[] = []
   for (const [i, sentence] of sentences.entries()) {
     if (asksHimAt(clausesOf(sentence)).length === 0) continue
@@ -214,7 +221,7 @@ export const pastedAsks = (pasted: string): string[] => {
     if (last !== undefined && i - 1 <= last.to) last.to = i + 1
     else spans.push({ from: Math.max(0, i - 1), to: i + 1 })
   }
-  return spans.map(({ from, to }) => sentences.slice(from, to + 1).join('\n'))
+  return spans.map(({ from, to }) => sentences.slice(from, to + 1).join('\n\n'))
 }
 
 const areTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(text => typeof text === 'string')

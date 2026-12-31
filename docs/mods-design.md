@@ -9828,6 +9828,10 @@ What picker manners does:
     five rewordings fell short (the nearest at .86 and .46) and would still be refused: the strict side was
     taken, since a different question must not ride on his asking, and asking it nearer its first words
     works. A number or a name swapped for another refuses it whatever the share.
+  - What he types is read for the cheaper mistake: read wrongly as asking, one question already refused
+    reaches him; read wrongly as wanting none, a question he asked for is lost. So only a plain instruction
+    to the session, or a "no picker" that is not a question, takes a request back; a complaint in any
+    wording asks for it, and anything unclear leaves a request as it was.
   - A question put in plain words is remembered too, because one of the three had never been refused: the
     session had asked it at the end of a reply and he then asked why there was no picker.
   - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,
