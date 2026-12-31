@@ -984,6 +984,8 @@ bgf_rows "$WORKDIR/bent" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BAD
 " "please wait" bent_caught bent_tally
 bgf_reading_rows "$WORKDIR/bent-reading" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BAD
 " bent_run bent_tally 2 diff "PUSH BLOCKED" "could not read" "SKIP_STYLE_CHECK=1"
+bgf_unopened_rows "$WORKDIR/bent-unopened" check-style-guide.sh app/copy.ts "$BENT_PUSHED" "$BAD
+" bent_run bent_tally 2 "PUSH BLOCKED" "SKIP_STYLE_CHECK=1"
 
 NUL_WORK="$(bgf_repo "$WORKDIR/nul" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
 { printf 'a\0b\n'; printf '%s\n' "$BAD"; } > "$NUL_WORK/app/data.ts"

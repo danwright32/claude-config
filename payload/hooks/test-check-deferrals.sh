@@ -796,6 +796,7 @@ BENT_CLEAN=$'export const a = 1;\n// the lock comes with the outbox\n'
 BENT_BAD=$'export const a = 1;\n// good enough for now, the lock comes with the outbox\n'
 bgf_rows "$WORK/bent" src/a.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" "good enough for now" bent_caught check
 bgf_reading_rows "$WORK/bent-reading" src/a.ts "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" bent_run check 2 diff "PUSH BLOCKED" "could not read" "SKIP_DEFERRAL_CHECK=1"
+bgf_unopened_rows "$WORK/bent-unopened" check-deferrals.sh src/a.ts "$BENT_PUSHED" "$BENT_BAD" bent_run check 2 "PUSH BLOCKED" "SKIP_DEFERRAL_CHECK=1"
 
 ACCENTED_DOC="$(printf 'docs/caf\303\251.md')"
 W="$(mk_repo p-accented)"

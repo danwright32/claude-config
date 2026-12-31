@@ -123,8 +123,10 @@ if ps_has_override "$cmd" SKIP_DEFERRAL_CHECK; then
   exit 0
 fi
 
-reading_refusal() {
-  echo "PUSH BLOCKED: check-deferrals.sh could not read $1, so the commits this push carries were not judged for a deferral written down with no issue number, and a push it cannot judge is not let through as clean." >&2
+reading_refusal() { unread_refusal "could not read $1"; }
+
+unread_refusal() {
+  echo "PUSH BLOCKED: check-deferrals.sh $1, so the commits this push carries were not judged for a deferral written down with no issue number, and a push it cannot judge is not let through as clean." >&2
   echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again, or, for this one push: SKIP_DEFERRAL_CHECK=1 <your original git push command>" >&2
   exit 2
 }
@@ -198,7 +200,7 @@ if [ -n "$mb" ]; then
 fi
 committed_diff=""
 if [ -n "$from" ]; then
-  pg_open "$top" || reading_refusal "the repository at $top"
+  pg_open "$top" || unread_refusal "could not open a reading of the commits (${PG_SAID:-the reader gave no reason})"
   reading="$PG_DIR"
   trap 'pg_close "$reading"' EXIT
   head_id="$(pg_commit "$reading" HEAD)" || reading_refusal "which commit HEAD names in $top"

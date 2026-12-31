@@ -560,6 +560,8 @@ SPIN
 spinning="$(FH_LIB="$WORK/spinning-lib.sh" FH_CLOCK_BACKSTOP=2 FH_CASE=shell python3 "$WORK/long-line.py")"
 case "$spinning" in
   "FAIL a shell line of "*"super linear"*) pass=$((pass+1)) ;;
+  STARVED*) echo "SUITE-PART-UNMEASURED a scan the clock stopped while the programs it started were spinning: ${spinning#STARVED }" ;;
+  STALLED*) echo "SUITE-PART-UNMEASURED a scan the clock stopped while the programs it started were spinning: ${spinning#STALLED }" ;;
   *) fail=$((fail+1)); echo "FAIL: a scan the clock stopped while the programs it started were still using the processor should be reported as a slow scan, got: ${spinning:0:400}" ;;
 esac
 

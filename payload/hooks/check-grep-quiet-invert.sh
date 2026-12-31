@@ -76,8 +76,10 @@ cwd="${parsed#*$'\x1f'}"
 ps_is_git_push "$cmd" || exit 0
 ps_has_override "$cmd" SKIP_GREP_QV_CHECK && exit 0
 
-reading_refusal() {
-  echo "PUSH BLOCKED: check-grep-quiet-invert.sh could not read $1, so the commits this push carries were not judged for a grep that is both quiet and inverted, and a push it cannot judge is not let through as clean." >&2
+reading_refusal() { unread_refusal "could not read $1"; }
+
+unread_refusal() {
+  echo "PUSH BLOCKED: check-grep-quiet-invert.sh $1, so the commits this push carries were not judged for a grep that is both quiet and inverted, and a push it cannot judge is not let through as clean." >&2
   echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again, or, for this one command: SKIP_GREP_QV_CHECK=1 <your original git push command>" >&2
   exit 2
 }
@@ -113,7 +115,7 @@ if [ -n "$mb" ]; then
 fi
 diff=""
 if [ -n "$from" ]; then
-  pg_open "$PWD" || reading_refusal "the repository at $PWD"
+  pg_open "$PWD" || unread_refusal "could not open a reading of the commits (${PG_SAID:-the reader gave no reason})"
   reading="$PG_DIR"
   trap 'pg_close "$reading"' EXIT
   head_id="$(pg_commit "$reading" HEAD)" || reading_refusal "which commit HEAD names in $PWD"

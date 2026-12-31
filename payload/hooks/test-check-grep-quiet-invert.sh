@@ -289,6 +289,7 @@ $QV_LINE
 "
 bgf_rows "$WORKDIR/bent" scripts/probe.sh "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" "some_cmd" bent_caught bent_tally
 bgf_reading_rows "$WORKDIR/bent-reading" scripts/probe.sh "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" bent_run bent_tally 2 diff "PUSH BLOCKED" "could not read" "SKIP_GREP_QV_CHECK=1"
+bgf_unopened_rows "$WORKDIR/bent-unopened" check-grep-quiet-invert.sh scripts/probe.sh "$BENT_PUSHED" "$BENT_BAD" bent_run bent_tally 2 "PUSH BLOCKED" "SKIP_GREP_QV_CHECK=1"
 
 ACCENTED_SH="$(printf 'scripts/caf\303\251.sh')"
 ACCENTED_WORK="$(bgf_repo "$WORKDIR/accented" scripts/probe.sh "$BENT_PUSHED" "$BENT_CLEAN")"

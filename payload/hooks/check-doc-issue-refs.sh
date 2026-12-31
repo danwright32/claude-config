@@ -145,8 +145,10 @@ if ps_has_override "$cmd" SKIP_DOC_REFS_CHECK; then
   hook_allow_notice "note: SKIP_DOC_REFS_CHECK=1 is set, so the issue references in this push's docs were not checked against GitHub."
 fi
 
-reading_refusal() {
-  echo "PUSH BLOCKED: check-doc-issue-refs.sh could not read $1, so the docs the commits of this push carry were not checked for a claim that an issue is still pending, and a push it cannot judge is not let through as clean." >&2
+reading_refusal() { unread_refusal "could not read $1"; }
+
+unread_refusal() {
+  echo "PUSH BLOCKED: check-doc-issue-refs.sh $1, so the docs the commits of this push carry were not checked for a claim that an issue is still pending, and a push it cannot judge is not let through as clean." >&2
   echo "Nothing here is a finding about your change. What git said, if anything, is above. Push again." >&2
   echo "OVERRIDE, this one push: SKIP_DOC_REFS_CHECK=1 <your original git push command>" >&2
   exit 2
@@ -200,7 +202,7 @@ fi
 mb_is_commit=1
 [ -n "$mb" ] || { mb_is_commit=0; mb="$(git hash-object -t tree /dev/null 2>/dev/null)"; }
 
-pg_open "$top" || reading_refusal "the repository at $top"
+pg_open "$top" || unread_refusal "could not open a reading of the commits (${PG_SAID:-the reader gave no reason})"
 reading="$PG_DIR"
 WORK=""
 leave() {

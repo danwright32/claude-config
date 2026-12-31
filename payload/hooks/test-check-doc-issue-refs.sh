@@ -810,6 +810,8 @@ bgf_reading_rows "$WORKDIR/bent-names" docs/pii.md "$BENT_PUSHED" "$PAST_DOC
 bgf_reading_rows "$WORKDIR/bent-contents" docs/pii.md "$BENT_PUSHED" "$PAST_DOC
 " "$PENDING_DOC
 " bent_run bent_tally 2 cat-file "PUSH BLOCKED" "could not read" "SKIP_DOC_REFS_CHECK=1"
+bgf_unopened_rows "$WORKDIR/bent-unopened" check-doc-issue-refs.sh docs/pii.md "$BENT_PUSHED" "$PENDING_DOC
+" bent_run bent_tally 2 "PUSH BLOCKED" "SKIP_DOC_REFS_CHECK=1"
 
 ACCENTED="$(printf 'docs/caf\303\251.md')"
 BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"

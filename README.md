@@ -3407,7 +3407,9 @@ the advisory says it did not run. Where a range starts still comes from `ps_merg
 `ps_merged_apart` in the checkout (later changes move those); the commit they answer goes to the
 reader as a full id. A reading that fails is never taken for no change. The four gates that refuse
 a push refuse it, naming what could not be read and the override that gate already has, and the
-advisory says `LESSONS ADVISORY DID NOT RUN`. Before this change those four gates threw away a
+advisory says `LESSONS ADVISORY DID NOT RUN`. When the reading itself could not be opened, all
+five say `could not open a reading of the commits (<the reader's own reason>)`, so a temp folder
+that could not be made is never said as a repository that could not be read. Before this change those four gates threw away a
 failed `git diff` or `git show` and let the push through as one with nothing in it.
 
 What an ordinary push can newly meet:

@@ -229,9 +229,20 @@ check "main's advisory blocks nothing, so one it could not read is not newly all
 : > "$M/rules"
 : > "$B/rules"
 for gate in check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-doc-issue-refs.sh; do
-  awk '/^reading_refusal\(\) \{/ { on = 1; next } on && /echo "/ { sub(/^[^"]*"/, ""); sub(/" >&2$/, ""); print; exit }' "$HOOKS/$gate" > "$B/words.$gate.four"
-  if [ -s "$B/words.$gate.four" ]; then ok; else bad "(control) $gate holds no reading_refusal whose words could be read, so the row below asks nothing of it"; fi
-  printf '%s four words\n' "$gate" >> "$B/rules"
+  gate_sentence="$(awk '/^unread_refusal\(\) \{/ { on = 1; next } on && /echo "/ { sub(/^[^"]*"/, ""); sub(/" >&2$/, ""); print; exit }' "$HOOKS/$gate")"
+  gate_clauses="$(awk '{ at = index($0, "unread_refusal \""); if (at) { said = substr($0, at + 16); sub(/"[^"]*$/, "", said); print said } }' "$HOOKS/$gate")"
+  case "$gate_sentence" in *'$1'*) ok ;; *) bad "(control) $gate holds no unread_refusal whose words could be read, so the rows below ask nothing of it: [$gate_sentence]" ;; esac
+  check_eq "(control) $gate's own text holds two wordings for commits it could not read: a read that failed, and a reading it could not open" \
+    'could not read $1|could not open a reading of the commits (${PG_SAID:-the reader gave no reason})|' "$(printf '%s\n' "$gate_clauses" | tr '\n' '|')"
+  nth=0
+  for subject in four three; do
+    clause="$(printf '%s\n' "$gate_clauses" | awk -v n="$((nth + 1))" 'NR == n')"
+    nth=$((nth + 1))
+    printf '%s\n' "${gate_sentence/\$1/$clause}" > "$B/words.$gate.$subject"
+    printf '%s %s words\n' "$gate" "$subject" >> "$B/rules"
+  done
+  printf '%s\n' "${gate_sentence/\$1/could not read the repository at /some/checkout}" > "$B/words.$gate.two"
+  printf '%s two words\n' "$gate" >> "$B/rules"
 done
 advisory_notice="$(awk '/^did_not_run\(\) \{/ { on = 1; next } on && /hook_allow_notice "/ { sub(/^.*hook_allow_notice "/, ""); sub(/"[^"]*$/, ""); print; exit }' "$HOOKS/lessons-advisory.sh")"
 advisory_clauses="$(awk '{ at = index($0, "did_not_run \""); if (at && (prev ~ /pg_[a-z_]+|push-git\.sh/ || substr($0, 1, at) ~ /pg_[a-z_]+/)) { said = substr($0, at + 13); sub(/"[^"]*$/, "", said); print said } prev = $0 }' "$HOOKS/lessons-advisory.sh")"
@@ -249,13 +260,26 @@ done <<CLAUSES
 $advisory_clauses
 CLAUSES
 run_count "$WORK/results-w" --ranges 4 "$REPO"
-check "every wording a gate has for a push it could not read, taken from the gate's own text, is counted as unread" "unread: 8" "$out"
+check "every wording a gate has for a push it could not read, taken from the gate's own text, is counted as unread" "unread: 16" "$out"
 check "the advisory's four, the reading it could not open among them" "  lessons advisory: asked 4, same 0 (other words 0), newly refused 0, newly allowed 0, unread 4, out of time 0, other 0" "$out"
 check "and none of them is counted as differing some other way" "differing some other way: 0" "$out"
 for gate_words in "style" "deferrals" "quiet inverted grep" "doc issue references"; do
-  check "the $gate_words hook's own refusal for a push it could not read is unread" "  $gate_words: asked 4, same 3 (other words 0), newly refused 0, newly allowed 0, unread 1, out of time 0, other 0" "$out"
+  check "#3925 the $gate_words hook's three refusals for a push it could not read (a read that failed, a reading it could not open, and the words main has for that today) are unread" "  $gate_words: asked 4, same 1 (other words 0), newly refused 0, newly allowed 0, unread 3, out of time 0, other 0" "$out"
 done
-rm -f "$B"/words.*
+: > "$M/rules"
+: > "$B/rules"
+for gate in check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-doc-issue-refs.sh; do
+  for subject in two three four; do
+    cp "$B/words.$gate.$subject" "$M/words.$gate.$subject"
+    printf '%s %s words\n' "$gate" "$subject" >> "$M/rules"
+    printf '%s %s refuse\n' "$gate" "$subject" >> "$B/rules"
+  done
+done
+run_count "$WORK/results-main-words" --ranges 4 "$REPO"
+for gate_words in "style" "deferrals" "quiet inverted grep" "doc issue references"; do
+  check "#3925 the same three wordings said by main's copy of the $gate_words hook are read as a push it could not read, never as a finding the other copy shares" "  $gate_words: asked 4, same 1 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 0, other 3" "$out"
+done
+rm -f "$B"/words.* "$M"/words.*
 
 printf '%s\n' "check-deferrals.sh four refuse" > "$M/rules"
 printf '%s\n' "check-deferrals.sh four hang" "check-grep-quiet-invert.sh four hang" > "$B/rules"
@@ -344,6 +368,17 @@ printf '%s four did-not-run\n' "${GATES[4]}" > "$B/rules"
 printf '%s four crash\n' "${GATES[@]:0:4}" >> "$B/rules"
 run_count "$WORK/results-crashed-not-run" --ranges 1 "$REPO"
 check_eq "#3925 a push one copy crashed on and the other did not run for was judged by neither, so it is no count" "2" "$rc"
+check "and says so" "no push was judged by both copies, so this is not a count" "$out"
+printf '%s four crash\n' "${GATES[@]:0:4}" > "$M/rules"
+{ printf '%s four crash\n' "${GATES[@]:0:4}"; printf '%s four did-not-run\n' "${GATES[4]}"; } > "$B/rules"
+run_count "$WORK/results-allowed-not-run" --ranges 1 "$REPO"
+check_eq "#3925 a push main's copy allows that the other copy did not run for is not judged by both, so with no other push judged it is no count" "2" "$rc"
+check "and says that no push was judged by both" "no push was judged by both copies, so this is not a count" "$out"
+{ printf '%s four crash\n' "${GATES[@]:0:4}"; printf '%s four hang\n' "${GATES[4]}"; } > "$B/rules"
+run_count "$WORK/results-allowed-timeout" --ranges 1 --hook-seconds 5 "$REPO"
+check_eq "#3925 a push main's copy allows that the other copy ran past its time on is not judged by both, so with no other push judged it is no count" "2" "$rc"
+check "and says that no push was judged by both, the one out of time counted apart" "no push was judged by both copies, so this is not a count" "$out"
+check "the push out of time is the advisory's" "  lessons advisory: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 1, other 0" "$out"
 printf '%s four refuse\n' "${GATES[@]:0:4}" > "$M/rules"
 printf '%s four crash\n' "${GATES[@]}" > "$B/rules"
 run_count "$WORK/results-let-through" --ranges 1 "$REPO"
@@ -355,16 +390,24 @@ mkdir -p "$OWN/tools" "$OWN/payload"
 cp "$TOOL" "$OWN/tools/"
 cp "$HOOKS/../settings.hooks.json" "$OWN/payload/"
 cp -R "$M" "$OWN/payload/hooks"
-mkdir -p "$OWN/payload/hooks/lib"
-cp "$HOOKS/lib/bounded-run.sh" "$HOOKS/lib/whole-number.sh" "$HOOKS/lib/push-git.sh" "$OWN/payload/hooks/lib/"
+if python3 "$HOOKS/lib/install-hook-libs.py" "$HOOKS/lib" "$OWN/payload/hooks/lib" bounded-run.sh whole-number.sh push-git.sh > /dev/null; then ok
+else bad "(control) the libraries the count loads could not be installed in the made up checkout, so the rows below ask nothing of it"; fi
 printf '%s\n' "check-style-guide.sh four refuse" > "$OWN/payload/hooks/rules"
 quiet_git -C "$OWN" init -q -b main
-commit_in "$OWN" own
+commit_in "$OWN" "where the branch left main"
+left_at="$(quiet_git -C "$OWN" rev-parse HEAD)"
+printf '%s\n' "check-deferrals.sh four refuse" > "$OWN/payload/hooks/rules"
+commit_in "$OWN" "main moved on with other hooks"
 quiet_git -C "$OWN" update-ref refs/remotes/origin/main HEAD
+quiet_git -C "$OWN" checkout -q -b own-branch "$left_at"
 : > "$OWN/payload/hooks/rules"
+commit_in "$OWN" "the branch's own commit"
+check_eq "(control) origin/main has moved past where the branch left it" "$left_at 1" \
+  "$(quiet_git -C "$OWN" merge-base HEAD refs/remotes/origin/main) $(quiet_git -C "$OWN" rev-list --count "$left_at..refs/remotes/origin/main")"
 out="$(bash "$OWN/tools/push-gate-reader-count.sh" --results "$WORK/results-own" --scratch "$WORK/scratch-own" --ranges 1 "$REPO" 2>&1)"; rc=$?
-check_eq "#3925 with no --main-hooks, main's hooks are the ones the checkout's origin/main holds, so a push only those refuse ends the count with exit 1" "1" "$rc"
-check "and it is newly allowed under its hook" "  style: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1," "$out"
+check_eq "#3925 with no --main-hooks, main's hooks are the ones at the commit where the checkout left origin/main, so a push only those refuse ends the count with exit 1" "1" "$rc"
+check "and it is newly allowed under the hook that refused where the branch left main" "  style: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1," "$out"
+check "and the hooks origin/main holds since then are not asked: what only they refuse is no finding of main's" "  deferrals: asked 1, same 1 (other words 0), newly refused 0, newly allowed 0," "$out"
 quiet_git -C "$OWN" update-ref -d refs/remotes/origin/main
 out="$(bash "$OWN/tools/push-gate-reader-count.sh" --results "$WORK/results-own" --scratch "$WORK/scratch-own" --ranges 1 "$REPO" 2>&1)"; rc=$?
 check_eq "#3925 with no --main-hooks and no origin/main the count is not made" "2" "$rc"

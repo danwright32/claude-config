@@ -206,3 +206,23 @@ bgf_reading_rows() {
   bgf__held_row "$root" "let through" "$(bgf_repo "$root/held.clean" "$path" "$pushed" "$clean")" "" "$run" "$tally" "$word"
   bgf__held_row "$root" "unread" "$(bgf_repo "$root/held.unread" "$path" "$pushed" "$bad")" "$root/unread-bin" "$run" "$tally" "$word"
 }
+
+bgf_unopened_rows() {
+  local root="$1" gate="$2" path="$3" pushed="$4" bad="$5" run="$6" tally="$7" want_rc="$8" nowhere="$1/no-such-folder" work needle
+  shift 8
+  work="$(bgf_repo "$root/unopened" "$path" "$pushed" "$bad")"
+  BGF_RC=""; BGF_SAID=""
+  TMPDIR="$nowhere" BGF_HELD="" "$run" "$work"
+  if [ "$BGF_RC" = "$want_rc" ]; then "$tally" "#3925 a reading that could not be opened for want of a folder: the gate answers $want_rc" ok
+  else "$tally" "#3925 a reading that could not be opened for want of a folder: the gate answers $want_rc" "it answered $BGF_RC and said: ${BGF_SAID:0:300}"; fi
+  for needle in "$gate could not open a reading of the commits (no folder could be made in $nowhere), so " "$@"; do
+    case "$BGF_SAID" in
+      *"$needle"*) "$tally" "#3925 a reading that could not be opened for want of a folder: the gate says [$needle]" ok ;;
+      *) "$tally" "#3925 a reading that could not be opened for want of a folder: the gate says [$needle]" "it said: ${BGF_SAID:0:400}" ;;
+    esac
+  done
+  case "$BGF_SAID" in
+    *"could not read the repository at"*) "$tally" "#3925 a reading that could not be opened for want of a folder is not blamed on the repository" "it said: ${BGF_SAID:0:400}" ;;
+    *) "$tally" "#3925 a reading that could not be opened for want of a folder is not blamed on the repository" ok ;;
+  esac
+}
