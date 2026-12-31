@@ -53,7 +53,7 @@ record(){   # $1 = session id  $2 = closedAt (ms, or null)  $3 = lastSeen (ms)
 
 plant(){
   rm -rf "$H" "$OUTSIDE"
-  mkdir -p "$OUTSIDE"; big "$OUTSIDE/precious.bin"; note "$OUTSIDE/precious.md"
+  mkdir -p "$OUTSIDE" "$H/sessions"; big "$OUTSIDE/precious.bin"; note "$OUTSIDE/precious.md"
   # A live session: open in the registry, every file old, a bulky folder in it.
   note "$NOTES/-p/$LIVE/handoff.md"; big "$NOTES/-p/$LIVE/t1/fixtures/a.bin"
   record "$LIVE" null "$(( NOW * 1000 ))"
@@ -117,7 +117,7 @@ ok "would-remove: changes nothing on disk" '[ "$before" = "$(tree "$WORK")" ]'
 ok "would-remove: makes no state folder" "[ ! -e '$H/state/keep-rules' ]"
 ok "would-remove: lists the bulky folder with its size" 'has "notes: folder in a task folder	" "$out" && has "$E/t1/fixtures" "$out"'
 ok "would-remove: lists the tar file" 'has "$E/t1/base.tar" "$out"'
-ok "would-remove: says why the live session is kept" 'has "live session: the session registry shows it open" "$out"'
+ok "would-remove: says why the live session is kept" 'has "live session: open by the session registry or by its running process" "$out"'
 ok "would-remove: names the largest ten" 'has "THE LARGEST TEN" "$out"'
 ok "would-remove: says agent and test run transcripts are kept 14 days" 'has "written within the last 14 days: " "$out"'
 CLAUDE_HOME="$H" python3 -B "$JOB" would-remove --now "$NOW" --report "$WORK/report.txt" >/dev/null 2>&1
@@ -240,6 +240,27 @@ printf 'not json\n' > "$REG/66666666-6666-4666-8666-666666666666.json"
 out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?
 ok "open list, a fresh record that cannot be read: it says unmeasured and why, and names no folder" "grep -q '^unmeasured	.*cannot be read' '$OPENL' && ! grep -q '^folder	' '$OPENL' && [ \"\$(tail -1 '$OPENL')\" = 'end	0' ]"
 ok "open list, a fresh record that cannot be read: the checkout list is still written whole" '[ "$(tail -1 "$CKL")" = "end	2" ]'
+plant
+big "$L/t3/fixtures/a.bin"; age "$L" 40
+printf '{"pid":%s,"sessionId":"77777777-7777-4777-8777-777777777777","cwd":"%s"}\n' "$$" "$L/t3/fixtures/work" > "$H/sessions/$$.json"
+out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?
+ok "#4564 open list: a folder a running session with no registry record works in is left out" "! grep -q '$L/t3' '$OPENL'"
+ok "#4564 control: the open session's other bulky folder is still named" "grep -q '$L/t1/fixtures' '$OPENL'"
+plant
+printf '{"pid":' > "$H/sessions/$$.json"
+out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?
+ok "#4564 a process record that cannot be read: exits 1" "[ $rc -eq 1 ]"
+ok "#4564 a process record that cannot be read: the summary says failed and names the process" 'has "KEEP-RULES-SUMMARY	failed	" "$out" && has "running process $$ names no session" "$out"'
+ok "#4564 a process record that cannot be read: the three lists say unmeasured and why" "grep -q '^unmeasured	.*running process $$' '$OPENL' && grep -q '^unmeasured	.*running process $$' '$CKL' && grep -q '^unmeasured	.*running process $$' '$LIST'"
+ok "#4564 a process record that cannot be read: the open list names no folder" "! grep -q '^folder	' '$OPENL'"
+ok "#4564 a process record that cannot be read: what a closed session leaves is still removed, as before" "[ ! -e '$E/t1/fixtures' ]"
+plant; rm -f "$REG/$ENDED.json"
+out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?
+ok "#4564 control: with every process record read, a session with no registry record has ended" "[ $rc -eq 0 ] && [ ! -e '$E/t1/fixtures' ]"
+plant; rm -f "$REG/$ENDED.json"
+printf '{"pid":' > "$H/sessions/$$.json"
+out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?
+ok "#4564 a process record that cannot be read: a session with no registry record keeps its folders" "[ -e '$E/t1/fixtures' ]"
 plant
 rm -rf "$REG"
 out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?
