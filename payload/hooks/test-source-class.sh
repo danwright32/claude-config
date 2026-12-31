@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Tests for lib/source-class.sh: the is_source / is_test file classifier shared by
-# require-tests-before-push.sh and simplify-before-push.sh.
-#
 # The classification used to live inline in require-tests-before-push.sh. A second gate needed the
 # same predicate, so it moved here rather than being copied: two same-named classifiers either side
 # of a boundary drift, and the drift is silent (L263, L370). These assertions moved WITH it from
@@ -179,6 +176,16 @@ want_test "lib/src-test-foo/test-foo.ts"
 want_test "src/jobs/test_foo.py"
 want_test "src/hooks/test-deploy.sh"
 want_test "src/hooks/deploy_test.sh"
+
+want_nottest "src/print-slack-messages.ts"
+want_source  "src/print-slack-messages.ts"
+want_test "src/lib/send.test.ts"
+want_test "tools/test-x.sh"
+
+n="$(grep -c 'is_test' "$DIR/lib/slack-messages.py")"
+if [ "$n" = "1" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: lib/slack-messages.py names is_test on $n lines, expected the 1 line that asks this library what a test is (claude-config#6096)"; fi
+n="$(grep -cE 'test\[-_\]|\(test\|spec\)' "$DIR/lib/slack-messages.py")"
+if [ "$n" = "0" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: lib/slack-messages.py holds $n lines with a pattern of its own for a test file's name, expected none beside is_test here (claude-config#6096)"; fi
 
 # --- one-off analysis scripts in scripts/ are exempt from the gate ---
 want_notsource "scripts/check-menjivar.js"
