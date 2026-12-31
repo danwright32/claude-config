@@ -2757,7 +2757,10 @@ for one) is still asked once at bedtime and closed if unanswered.
   for a repository, a run or a job. GitHub then has none that these accounts can see, and waiting
   changes nothing, so the refusal says so and is kept for the morning. A rate limit, a server
   error, a time out and no login stay refusals to send again, and so does a 404 from one account
-  beside any other failure from another.
+  beside any other failure from another. So does a 404 where not every account was asked
+  (`apiFailureOf`, from what mod-kit's `askAnyAccount` records): `gh auth status` listed no
+  accounts, or gh gave no token, or an empty one, for an account it lists. The refusal then says
+  which, since the run may be one that account can see.
   A rerun is read in every form mod-kit's reader gives (`rerunOf`: `gh run rerun <run id>`, with
   `--failed` or `--debug`, `--job <job id>`, `-R`, and the same write through `gh api`, which
   `apiRerunOf` reads): the id a number written out, a job's run asked of GitHub, then the run's
@@ -2769,14 +2772,21 @@ for one) is still asked once at bedtime and closed if unanswered.
   one whose lists read and hold only repositories that may deploy (`rerunsHeldSomewhere`).
   One rerun a call: every ask of a call is judged before any of it runs, so two reruns of one run
   in one call (`gh run rerun 12 --failed && gh run watch 12 || gh run rerun 12 --failed`) would
-  both read the same attempt and both pass. A call is therefore let through only where it makes
-  exactly one rerun and its text, as written, holds no loop word (`for`, `while`, `until`,
-  `repeat`, `select`), nothing that reads as a function (the word, or a name followed by `()`)
-  and no `xargs`, `parallel` or `watch` (`gh run watch` aside). The text is searched whole
-  (`repeatedRerun`), since mod-kit's reader does not say a command stands in a loop, so a loop
-  word inside a quoted message refuses as well, on the harmless side. The refusal comes before
-  GitHub is asked and before anything is written, and says to send one rerun as a command of its
-  own.
+  both read the same attempt and both pass, and so would one rerun that a loop, `find -exec` or
+  zsh's `foreach` runs again. Listing the words that repeat a command missed two of those in one
+  review, so the rule names what is let through (`plainRerunLine`, as `plainHelperLine` does for
+  the merge helper): the call makes exactly one rerun, and its text, as written, is one line of
+  an optional `cd <plain folder> &&`, an optional `rtk`, then `gh run rerun` or `gh api` with
+  plain words only (letters, digits and `_ . / : @ , + = -`, or such text in quotes, where a
+  space, `?`, `{` and `}` may stand too), then at most output redirections (`2>&1`, `>`, `>>`
+  to a plain path) and one pipe into `tail`, `head` or `cat` with plain words. Every other call
+  that makes a rerun is refused before GitHub is asked and before anything is written: `;`, `&`,
+  `||`, a second `&&`, a second line, `$`, a backtick, a bracket or brace outside quotes, a
+  heredoc, an assignment or any other program in front (`time`, `env`, `nohup`, `eval`, `trap`,
+  `bash -c`, `find`, `fd`, `xargs`, `mise`, `curl`, inline code). So is the harmless
+  `gh run rerun 12 --failed && gh run watch 12`: the watch goes in a call of its own. The refusal
+  says the shape that goes through, never which word it met. mod-kit's `helperline.ts` exports
+  only the helper's whole line, so the shape is written beside the rule in `mergedeploy.ts`.
   Once a night for each run: a rerun let through is first written to the night's record of reruns
   (`state/sleep/reruns/<generation>/<owner>--<name>.<run>.rerun.json`: repository, run, the
   attempt GitHub showed, time and session), linked to its name so a second write leaves the first.

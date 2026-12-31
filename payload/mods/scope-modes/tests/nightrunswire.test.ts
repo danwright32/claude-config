@@ -127,16 +127,38 @@ test('asleep, a rerun of a run a push, a schedule or a dispatch started, or one 
   expect(await call($ as never, bash('gh run rerun "$RUN" --failed', 'c5'))).toMatch(/the run it names \(\$RUN\) is not a number written out/)
 })
 
-test('asleep, a call that makes two reruns, or one in a loop, is refused before GitHub is asked or the record of reruns is written (#4919)', withDeps, async ($, on) => {
+test('asleep, a rerun goes ahead only as one plain command that is the whole call, and any other call that makes one is refused before GitHub is asked or the record of reruns is written (#4919)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...night(ONLY_MERGES), night: run('12', 'pull_request') })
   await start($ as never, clock)
+  const ONE =
+    'Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> && and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
   expect(await call($ as never, bash(`${RERUN} && gh run watch 12 --exit-status || ${RERUN}`))).toBe(
-    'Blocked overnight: this would rerun a workflow run (gh run rerun), and this call makes 2 reruns, and a run is rerun once a night, which is kept only where a call makes one rerun. Send one rerun as a command of its own (gh run rerun <run id> --failed), with no other rerun and nothing that repeats it in the same call.',
+    `Blocked overnight: this would rerun a workflow run (gh run rerun), and this call makes 2 reruns, and a run is rerun once a night, which is kept only where a call makes one rerun. ${ONE}`,
   )
-  expect(await call($ as never, bash(`for i in 1 2 3; do ${RERUN}; sleep 60; done`, 'c2'))).toMatch(/the text of this call holds the loop word for, so the rerun could run more than once/)
+  const notPlain = [`for i in 1 2 3; do ${RERUN}; sleep 60; done`, `find . -maxdepth 1 -exec ${RERUN} \\;`, `foreach i (1 2 3)\n${RERUN}\nend`, `${RERUN} && gh run watch 12 --exit-status`]
+  for (const [i, command] of notPlain.entries())
+    expect({ command, deny: await call($ as never, bash(command, `n${i}`)) }).toEqual({
+      command,
+      deny: `Blocked overnight: this would rerun a workflow run (gh run rerun), and a run is rerun once a night, which is kept only where the whole call is one plain rerun command, and this call is not. ${ONE}`,
+    })
   expect(githubAsks(w)).toEqual([])
   expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([])
-  expect(await call($ as never, bash(`${RERUN} && gh run watch 12 --exit-status`, 'c3'))).toBe('ran')
+  expect(await call($ as never, bash(`cd /repo && ${RERUN} 2>&1 | tail -5`, 'c3'))).toBe('ran')
+  expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([`${RERUNS}/${rerunFileOf('o/r', '12')}`])
+})
+
+test('asleep, a run one account cannot find while gh gives no token for another is one to send again, never one refused for the night (#4919)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    ...night(ONLY_MERGES),
+    githubRepos: { default: [], work: ['o/r'] },
+    accountsGhGivesNoTokenFor: ['work'],
+    night: { [asks(runEndpoint('o/r', '12'), RUN_PICK)]: { fails: 'gh: Not Found (HTTP 404)' } },
+  })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(RERUN))).toBe(
+    'Blocked overnight: this would rerun run 12 in o/r, and GitHub could not be asked what started run 12 in o/r (gh: Not Found (HTTP 404), and gh gave no token for the account work, so not every account gh is logged in to was asked). This refusal is not final: send the same command again once GitHub answers.',
+  )
+  expect(w.cards.map(c => c.safeWay)).not.toContain('Claude leaves it for the morning report.')
 })
 
 test('asleep, where the repository neither merges nor deploys tonight, a rerun is asked of GitHub and held to a pull request run, once a night (#4919)', withDeps, async ($, on) => {

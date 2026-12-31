@@ -429,7 +429,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
         if (/\/dispatches\/?$/.test(pathOf(endpoint))) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at, start: API_START })
         const rerun = apiRerunOf(endpoint)
         if (rerun) out.push({ ...rerun, repo: at })
-        const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(endpoint)?.[1]
+        const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(pathOf(endpoint))?.[1]
         const unread = unreadDefault(where)
         if (ref && defaultsOf(where).includes(ref)) out.push({ kind: 'push-default', what: `move ${ref} through the GitHub API`, repo: at })
         else if (ref && unread !== undefined) out.push({ kind: 'push-default', what: `move ${ref} through the GitHub API from a checkout whose default branch could not be read (${unread})`, repo: at })
@@ -601,26 +601,33 @@ export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | nul
   for (const { act, repo, policy, form } of judged) {
     const why = refusalOf(act, policy, form)
     if (why) return refused(act, repo, policy, why)
-    const again = heldRerun(act, policy) ? repeatedRerun(reruns, raw) : undefined
-    if (again) return refused(act, repo, policy, again, ONE_RERUN)
+    const more = heldRerun(act, policy) ? notOnePlainRerun(reruns, raw) : undefined
+    if (more) return refused(act, repo, policy, more, ONE_RERUN)
   }
   return undefined
 }
 
-const ONE_RERUN = 'Send one rerun as a command of its own (gh run rerun <run id> --failed), with no other rerun and nothing that repeats it in the same call.'
+const ONE_RERUN =
+  'Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> && and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
 const ONCE = 'a run is rerun once a night'
-const SHELL_WORD = (words: string): RegExp => new RegExp(`(?<![\\w./-])(${words})(?![\\w./-])`)
-const LOOP = SHELL_WORD('for|while|until|repeat|select')
-const FUNCTION = /(?<![\w./-])function(?![\w./-])|[\w-]\s*\(\s*\)/
-const RUNS_AGAIN = SHELL_WORD('xargs|parallel|watch')
-function repeatedRerun(reruns: number, raw: string | undefined): string | undefined {
+const GAP = '[ \\t]'
+const BARE = '[A-Za-z0-9_./:@,+=-]'
+const INSIDE_QUOTES = '[A-Za-z0-9_./:@,+=?{} -]'
+const PLAIN_PIECE = `(?:${BARE}|'${INSIDE_QUOTES}*'|"${INSIDE_QUOTES}*")`
+const PLAIN_WORD = `(?!=)${PLAIN_PIECE}+`
+const PLAIN_PATH = `(?![-=])(?:~\\/)?${PLAIN_PIECE}+`
+const REDIRECTION = `(?:2>&1|[12]?>>?${GAP}*${PLAIN_PATH})`
+const READER = `(?:tail|head|cat)(?:${GAP}+${PLAIN_WORD})*`
+const PLAIN_RERUN = new RegExp(
+  `^${GAP}*(?:cd${GAP}+${PLAIN_PATH}${GAP}*&&${GAP}*)?(?:rtk${GAP}+)?gh${GAP}+(?:run${GAP}+rerun|api)(?:${GAP}+${PLAIN_WORD})*(?:${GAP}+${REDIRECTION})*` +
+    `(?:${GAP}*\\|${GAP}*${READER}(?:${GAP}+${REDIRECTION})*)?${GAP}*\\n?$`,
+)
+export const plainRerunLine = (raw: string): boolean => PLAIN_RERUN.test(raw)
+
+function notOnePlainRerun(reruns: number, raw: string | undefined): string | undefined {
   if (reruns > 1) return `this call makes ${reruns} reruns, and ${ONCE}, which is kept only where a call makes one rerun`
-  if (raw === undefined) return 'the text of this call was not given to this reader, so whether it repeats the rerun is not known'
-  const text = raw.replace(/\bgh\s+run\s+watch\b/g, '')
-  const loop = LOOP.exec(text)?.[1]
-  const again = RUNS_AGAIN.exec(text)?.[1]
-  const holds = loop ? `the loop word ${loop}` : FUNCTION.test(text) ? 'what reads as a function' : again ? `the word ${again}` : undefined
-  return holds ? `the text of this call holds ${holds}, so the rerun could run more than once, and ${ONCE}` : undefined
+  if (raw === undefined) return 'the text of this call was not given to this reader, so whether it is one plain rerun command is not known'
+  return plainRerunLine(raw) ? undefined : `${ONCE}, which is kept only where the whole call is one plain rerun command, and this call is not`
 }
 
 function heldRerun(act: Act, policy: Policy): boolean {

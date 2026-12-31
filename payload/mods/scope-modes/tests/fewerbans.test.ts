@@ -536,7 +536,13 @@ describe('a merge, a deploy or a push to the default branch is judged wherever i
       'ls supabase functions',
     ]
     await passes(harmless)
-    for (const c of harmless) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
+    const WRAPPED_RERUN = 'mise exec -- gh run rerun 5'
+    for (const c of harmless.filter(c => c !== WRAPPED_RERUN)) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
+    expect(await held(WRAPPED_RERUN, OPEN)).toBeUndefined()
+  })
+  test('a wrapped rerun is the one wrapped command refused where the repository may not deploy, since a rerun goes through there only as one plain command (#4919)', async () => {
+    expect(await held('mise exec -- gh run rerun 5')).toBe('rerun a workflow run (gh run rerun)')
+    expect(await held('gh run rerun 5')).toBeUndefined()
   })
   test('a write to the default branch through the contents API is a push to it', async () => {
     const file = 'gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA=='

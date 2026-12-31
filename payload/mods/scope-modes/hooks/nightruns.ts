@@ -1,11 +1,38 @@
 import { record } from './adminmerge.ts'
 import type { DeployStore } from './deploynight.ts'
 import type { NightAsk } from './mergedeploy.ts'
+import type { GhAccountsAsked } from './mod-kit/ghaccounts.ts'
 
 export type NightApi = (endpoint: string, pick: string) => Promise<{ json: unknown } | { why: string; gone?: true }>
 export const GH_NOT_FOUND = /^gh: Not Found \(HTTP 404\)$/
 export type AskIo = { api: NightApi; store: DeployStore; session: string; now: number }
 export type AskRefusal = { what: string; why: string; deny: string; again: boolean }
+
+export const apiFailureOf = (said: string[], accounts?: GhAccountsAsked): { why: string; gone?: true } => {
+  const other = said.find(s => !GH_NOT_FOUND.test(s))
+  if (other !== undefined) return { why: other }
+  if (said[0] === undefined) return { why: 'gh is logged in to no account' }
+  const unasked = unaskedOf(accounts)
+  return unasked ? { why: `${said[0]}, and ${unasked}` } : { why: said[0], gone: true }
+}
+
+function unaskedOf(accounts: GhAccountsAsked | undefined): string | undefined {
+  if (!accounts) return 'only the account gh is using was asked'
+  if (accounts.list !== 'read') return 'gh auth status did not list the accounts gh is logged in to, so only the one in use was asked'
+  const none = [...accounts.tokenUnread, ...accounts.tokenEmpty]
+  if (none.length > 0) return `gh gave no token for ${accountsNamed(none)}, so not every account gh is logged in to was asked`
+  const skipped = accounts.named.filter(name => !accounts.asked.includes(name))
+  return skipped.length > 0 ? `${accountsNamed(skipped)} ${skipped.length === 1 ? 'was' : 'were'} not asked` : undefined
+}
+
+const accountsNamed = (names: string[]): string => (names.length === 1 ? `the account ${names[0]}` : `the accounts ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`)
+
+export const uncheckedAsk = (said: string): AskRefusal => ({
+  what: 'start a workflow or rerun a run where the repository may not deploy',
+  why: said,
+  deny: `Blocked overnight: whether GitHub lets this workflow start or rerun through could not be checked (${said}), so it did not run. Leave it for the morning and note it.`,
+  again: false,
+})
 
 const PAGE = 100
 export const REPO_PICK = '{default_branch}'

@@ -1033,6 +1033,8 @@ describe('what a command does, by effect', () => {
     // With no default branch known, main and master both count.
     expect(kinds('git push origin master', { ...ON_BRANCH, defaultBranch: null })).toEqual(['push-default'])
     expect(kinds('gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc')).toEqual(['push-default'])
+    for (const endpoint of ['repos/o/r/git/refs/heads/main?x=1', 'repos/o/r/git/refs/heads/main/?x=1', 'repos/o/r/git/refs/heads/main#top']) expect({ endpoint, kinds: kinds(`gh api -X PATCH '${endpoint}' -f sha=abc`) }).toEqual({ endpoint, kinds: ['push-default'] })
+    expect(kinds("gh api -X PATCH 'repos/o/r/git/refs/heads/fix-1?x=1' -f sha=abc")).toEqual([])
   })
 
   // #980: mod-kit's branch reader gives no default branch for a checkout whose branch it cannot

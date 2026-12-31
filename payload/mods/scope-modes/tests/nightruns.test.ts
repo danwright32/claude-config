@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { DeployStore } from '../hooks/deploynight.ts'
 import { dirsOf, judgeNight, nightAsksOf, nightRepos, policyOf, readRepoLists, refusalOf, type NightAsk, type Place } from '../hooks/mergedeploy.ts'
 import { expandCommands } from '../hooks/nightbans.ts'
-import { GH_NOT_FOUND, jobEndpoint, judgeNightAsks, pullsEndpoint, repoEndpoint, rerunFileOf, rerunsDirOf, runEndpoint, type NightApi } from '../hooks/nightruns.ts'
+import { apiFailureOf, GH_NOT_FOUND, jobEndpoint, judgeNightAsks, pullsEndpoint, repoEndpoint, rerunFileOf, rerunsDirOf, runEndpoint, uncheckedAsk, type NightApi } from '../hooks/nightruns.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { readCommands } from './read.ts'
 
@@ -255,13 +255,12 @@ describe('a rerun where the repository only merges overnight (#4919)', () => {
       'gh run rerun -j 77',
       'gh run rerun 12 --failed -R o/r',
       'gh run rerun 12 --failed --repo O/R',
-      'mise exec -- gh run rerun 12 --failed',
-      `python3 -c 'import subprocess; subprocess.run(["gh", "run", "rerun", "12", "--failed"])'`,
+      'gh run rerun 12 --failed --repo "o/r"',
       'gh api -X POST repos/o/r/actions/runs/12/rerun',
       'gh api -X POST repos/o/r/actions/runs/12/rerun-failed-jobs',
       'gh api --method POST /repos/o/r/actions/jobs/77/rerun',
-      'gh api -X POST repos/{owner}/{repo}/actions/runs/12/rerun-failed-jobs',
-      'curl -X POST https://api.github.com/repos/o/r/actions/runs/12/rerun-failed-jobs',
+      "gh api -X POST 'repos/{owner}/{repo}/actions/runs/12/rerun-failed-jobs'",
+      'gh api -X POST "repos/{owner}/{repo}/actions/runs/12/rerun" -f enable_debug_logging=true',
     ]
     for (const command of forms) expect({ command, deny: await sent({ command, answers, own: / -R | --repo /.test(command) ? 'o/elsewhere' : 'o/r' }) }).toEqual({ command, deny: undefined })
   })
@@ -338,41 +337,101 @@ describe('a rerun where the repository only merges overnight (#4919)', () => {
     for (const [said, gone] of [[NOT_FOUND, true], ['gh: Not Found (HTTP 404) ', false], ['gh: Server Error (HTTP 502)', false], ['gh: API rate limit exceeded for user ID 1. (HTTP 403)', false], ['timed out after 20000ms', false], ['HTTP 404: Not Found', false], ['', false]] as const)
       expect({ said, gone: GH_NOT_FOUND.test(said) }).toEqual({ said, gone })
   })
-  test('a call that could rerun a run more than once is refused before GitHub is asked or anything is written, saying to send one rerun as a command of its own', async () => {
+  test('a rerun is let through only as one plain command that is the whole call, and anything else is refused before GitHub is asked or anything is written, saying the one shape', async () => {
     const asked: string[] = []
     const files = new Map<string, string>()
     const answers = { [runEndpoint('o/r', '12')]: prRun(), [runEndpoint('o/r', '13')]: prRun(), [jobEndpoint('o/r', '77')]: { run_id: 12 } }
-    const ONE = /\. Send one rerun as a command of its own \(gh run rerun <run id> --failed\), with no other rerun and nothing that repeats it in the same call\.$/
-    const cases: [string, RegExp][] = [
-      [`${RERUN} && gh run watch 12 --exit-status || ${RERUN}`, /and this call makes 2 reruns, and a run is rerun once a night, which is kept only where a call makes one rerun\./],
-      [`${RERUN}; gh run rerun --job 77`, /this call makes 2 reruns/],
-      [`${RERUN} && gh run rerun 13 --failed`, /this call makes 2 reruns/],
-      [`${RERUN}; gh api -X POST repos/o/r/actions/runs/12/rerun-failed-jobs`, /this call makes 2 reruns/],
-      [`${RERUN} & ${RERUN} & ${RERUN}`, /this call makes 3 reruns/],
-      [`for i in 1 2 3; do ${RERUN}; done`, /and the text of this call holds the loop word for, so the rerun could run more than once, and a run is rerun once a night\./],
-      [`while ! ${RERUN}; do sleep 5; done`, /holds the loop word while, so/],
-      [`until ${RERUN}; do sleep 5; done`, /holds the loop word until, so/],
-      [`repeat 3 ${RERUN}`, /holds the loop word repeat, so/],
-      [`again() { ${RERUN}; }; again; again`, /holds what reads as a function, so the rerun could run more than once/],
-      [`function again { ${RERUN}; }; again; again`, /holds what reads as a function, so/],
-      [`echo x | xargs -I% ${RERUN}`, /holds the word xargs, so the rerun could run more than once/],
-      [`watch -n 60 ${RERUN}`, /holds the word watch, so the rerun could run more than once/],
-      [`seq 3 | parallel ${RERUN}`, /holds the word parallel, so/],
-      [`python3 -c 'import subprocess\nfor i in range(3): subprocess.run(["gh", "run", "rerun", "12", "--failed"])'`, /holds the loop word for, so/],
-      [`bash -c 'while true; do ${RERUN}; done'`, /holds the loop word while, so/],
-      [`git commit -m "wait for the check" && ${RERUN}`, /holds the loop word for, so/],
+    const ONE =
+      ' Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> && and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
+    const SHAPE = `, and a run is rerun once a night, which is kept only where the whole call is one plain rerun command, and this call is not.${ONE}`
+    const several: [string, number][] = [
+      [`${RERUN} && gh run watch 12 --exit-status || ${RERUN}`, 2],
+      [`${RERUN}; gh run rerun --job 77`, 2],
+      [`${RERUN} && gh run rerun 13 --failed`, 2],
+      [`${RERUN}; gh api -X POST repos/o/r/actions/runs/12/rerun-failed-jobs`, 2],
+      [`${RERUN}\n${RERUN}`, 2],
+      [`${RERUN} & ${RERUN} & ${RERUN}`, 3],
     ]
-    for (const [command, why] of cases) {
+    const notPlain = [
+      `for i in 1 2 3; do ${RERUN}; done`,
+      `while ! ${RERUN}; do sleep 5; done`,
+      `until ${RERUN}; do sleep 5; done`,
+      `repeat 3 ${RERUN}`,
+      `foreach i (1 2 3)\n${RERUN}\nend`,
+      `again() { ${RERUN}; }; again; again`,
+      `function again { ${RERUN}; }; again; again`,
+      `echo x | xargs -I% ${RERUN}`,
+      `watch -n 60 ${RERUN}`,
+      `seq 3 | parallel ${RERUN}`,
+      `find . -maxdepth 1 -exec ${RERUN} \\;`,
+      `find . -maxdepth 1 -exec ${RERUN} +`,
+      `fd . -x ${RERUN}`,
+      `python3 -c 'import subprocess\nfor i in range(3): subprocess.run(["gh", "run", "rerun", "12", "--failed"])'`,
+      `python3 -c 'import subprocess; subprocess.run(["gh", "run", "rerun", "12", "--failed"])'`,
+      `bash -c 'while true; do ${RERUN}; done'`,
+      `bash -c '${RERUN}'`,
+      `bash <<'EOF'\n${RERUN}\nEOF`,
+      `eval "${RERUN}"`,
+      `time ${RERUN}`,
+      `env GH_PAGER=cat ${RERUN}`,
+      `GH_PAGER=cat ${RERUN}`,
+      `nohup ${RERUN}`,
+      `trap '${RERUN}' EXIT`,
+      `mise exec -- ${RERUN}`,
+      'curl -X POST https://api.github.com/repos/o/r/actions/runs/12/rerun-failed-jobs',
+      `git commit -m "wait for the check" && ${RERUN}`,
+      `sleep 60 && ${RERUN}`,
+      `${RERUN} && gh run watch 12 --exit-status`,
+      `${RERUN} && ${START}`,
+      `${RERUN} || true`,
+      `${RERUN};`,
+      `${RERUN} &`,
+      `${RERUN}\necho sent`,
+      `(${RERUN})`,
+      `{ ${RERUN}; }`,
+      `echo $(${RERUN})`,
+      `echo \`${RERUN}\``,
+      `cd ${WORKTREE} && cd . && ${RERUN}`,
+      `cd ${WORKTREE}; ${RERUN}`,
+      `${RERUN} 2>&1 | tee out.txt`,
+      `${RERUN} 2>&1 | tail -5 | cat`,
+      `${RERUN} 2>&1 | xargs echo`,
+      `${RERUN} |& tail -5`,
+      `${RERUN} <<< x`,
+      'gh run rerun 12 --failed --repo o/r > "$TMPDIR/out.txt"',
+      'gh api -X POST repos/{owner}/{repo}/actions/runs/12/rerun-failed-jobs',
+      `gh api -X POST repos/o/r/actions/runs/12/rerun -f note='a (b)'`,
+    ]
+    const denied: { command: string; deny: string | undefined }[] = []
+    for (const command of notPlain) denied.push({ command, deny: await sent({ command, answers: { ...answers, ...OPEN_PULL }, asked, files }) })
+    expect(denied.filter(d => d.deny === undefined).map(d => d.command)).toEqual([])
+    expect(denied.filter(d => !d.deny?.endsWith(SHAPE))).toEqual([])
+    for (const [command, count] of several) {
       const deny = await sent({ command, answers, asked, files })
-      expect({ command, refused: deny !== undefined }).toEqual({ command, refused: true })
-      expect(deny).toMatch(why)
-      expect(deny).toMatch(ONE)
+      expect({ command, ends: deny?.endsWith(`, and this call makes ${count} reruns, and a run is rerun once a night, which is kept only where a call makes one rerun.${ONE}`) }).toEqual({ command, ends: true })
     }
     expect(asked).toEqual([])
     expect(files.size).toBe(0)
-    const plain = [`${RERUN} && gh run watch 12 --exit-status`, `rtk ${RERUN}`, `cd ${WORKTREE} && ${RERUN}`, `${RERUN} && ${START}`, `bash -c '${RERUN}'`, `${RERUN} --repo o/r 2>&1 | tail -5`]
-    for (const command of plain) expect({ command, deny: await sent({ command, answers: { ...answers, ...OPEN_PULL } }) }).toEqual({ command, deny: undefined })
-    expect(judgeNight(NIGHT, readCommands(RERUN), [{ defaultBranch: 'main', currentBranch: 'fix-1', scripts: null, own: 'o/r' }], HOME)?.deny).toMatch(/and the text of this call was not given to this reader, so whether it repeats the rerun is not known\./)
+    const plain = [
+      RERUN,
+      `${RERUN}\n`,
+      `  ${RERUN}  `,
+      `rtk ${RERUN}`,
+      `cd ${WORKTREE} && ${RERUN}`,
+      `cd "${WORKTREE}" && rtk ${RERUN}`,
+      `${RERUN} --repo o/r 2>&1 | tail -5`,
+      `${RERUN} 2>&1 | head -n 20`,
+      `${RERUN} | cat`,
+      `${RERUN} > /dev/null 2>&1`,
+      `${RERUN} 2>/dev/null`,
+      `cd ${WORKTREE} && rtk gh api -X POST 'repos/{owner}/{repo}/actions/runs/12/rerun' 2>&1 | tail -3`,
+    ]
+    for (const command of plain) expect({ command, deny: await sent({ command, answers }) }).toEqual({ command, deny: undefined })
+    expect(judgeNight(NIGHT, readCommands(RERUN), [{ defaultBranch: 'main', currentBranch: 'fix-1', scripts: null, own: 'o/r' }], HOME)?.deny).toMatch(/and the text of this call was not given to this reader, so whether it is one plain rerun command is not known\./)
+  })
+  test('a long call that is not the one plain shape is refused without the reading of it hanging', async () => {
+    for (const tail of ['$x', ';', ' |', "'", ' &'])
+      expect({ tail, deny: await sent({ command: `gh api -X POST repos/o/r/actions/runs/12/rerun ${'-f a=b '.repeat(2000)}-f note=${'a'.repeat(20000)}${tail}`, answers: { [runEndpoint('o/r', '12')]: prRun() } }) }).toEqual({ tail, deny: expect.stringMatching(/kept only where the whole call is one plain rerun command/) })
   })
   test('a rerun whose repository cannot be told is refused on any night but one whose lists read and hold only repositories that may deploy, saying how to name it', async () => {
     const answers = { [runEndpoint('o/r', '12')]: prRun() }
@@ -486,17 +545,42 @@ describe('a rerun where the repository only merges overnight (#4919)', () => {
 })
 
 describe('a call that does more than one of these (#4925, #4919)', () => {
-  test('each start and each rerun in one call is asked about, and the first refused refuses the call', async () => {
-    const answers = { ...OPEN_PULL, [runEndpoint('o/r', '12')]: prRun(), [runEndpoint('o/r', '13')]: prRun({ event: 'push' }) }
-    const both = `${RERUN} && ${START}`
-    const asks = (await read(both, NIGHT, 'o/r')).asks
-    expect(asks.map((a: NightAsk) => a.kind)).toEqual(['rerun', 'workflow'])
-    expect(await sent({ command: both, answers })).toBeUndefined()
-    expect(await sent({ command: `${START} && gh run rerun 13 --failed`, answers })).toMatch(/this would rerun run 13 in o\/r, and GitHub says run 13 in o\/r was started by push/)
+  test('each start in one call is asked about, the first refused refuses the call, and a start beside a rerun is refused as more than one plain rerun', async () => {
+    const answers = { ...OPEN_PULL, [pullsEndpoint('o/r', 'fix-2')]: [], [runEndpoint('o/r', '12')]: prRun() }
+    const two = `${START} && gh workflow run lint-fix.yaml --ref fix-1`
+    const asks = (await read(two, NIGHT, 'o/r')).asks
+    expect(asks.map((a: NightAsk) => (a.kind === 'workflow' ? `start ${a.file}` : a.kind))).toEqual(['start visual.yml', 'start lint-fix.yaml'])
+    expect(await sent({ command: two, answers })).toBeUndefined()
+    expect(await sent({ command: `${START} && gh workflow run lint-fix.yaml --ref fix-2`, answers })).toMatch(/this would start lint-fix\.yaml on fix-2 in o\/r, and GitHub shows no open pull request from fix-2 in o\/r/)
+    for (const command of [`${RERUN} && ${START}`, `${START} && ${RERUN}`]) expect({ command, deny: await sent({ command, answers }) }).toEqual({ command, deny: expect.stringMatching(/kept only where the whole call is one plain rerun command/) })
     expect(await sent({ command: `${START} && gh workflow run release.yml --ref fix-1`, answers })).toMatch(/release\.yml is not among the workflows/)
   })
   test("the folder of tonight's reruns is the night's own, beside the record", () => {
     expect(rerunsDirOf(`${HOME}/.claude/state/sleep/`, 'night 1/x')).toBe(`${HOME}/.claude/state/sleep/reruns/night_1_x`)
     expect(rerunFileOf('Acme-Corp/Store.Front', '12')).toBe('acme-corp--store.front.12.rerun.json')
+  })
+  test('a 404 from GitHub is final only when every account gh is logged in to was asked, and is one to send again otherwise', () => {
+    const all = { list: 'read' as const, named: ['a', 'b'], asked: ['a', 'b'], tokenUnread: [] as string[], tokenEmpty: [] as string[] }
+    const BAD_GATEWAY = 'gh: Server Error (HTTP 502)'
+    expect(apiFailureOf([NOT_FOUND, NOT_FOUND, NOT_FOUND], all)).toEqual({ why: NOT_FOUND, gone: true })
+    expect(apiFailureOf([NOT_FOUND], { ...all, named: [], asked: [] })).toEqual({ why: NOT_FOUND, gone: true })
+    expect(apiFailureOf([NOT_FOUND, NOT_FOUND], { ...all, asked: ['a'], tokenUnread: ['b'] })).toEqual({ why: `${NOT_FOUND}, and gh gave no token for the account b, so not every account gh is logged in to was asked` })
+    expect(apiFailureOf([NOT_FOUND, NOT_FOUND], { ...all, asked: ['a'], tokenEmpty: ['b'] })).toEqual({ why: `${NOT_FOUND}, and gh gave no token for the account b, so not every account gh is logged in to was asked` })
+    expect(apiFailureOf([NOT_FOUND], { ...all, named: ['a', 'b', 'c'], asked: [], tokenUnread: ['a', 'c'], tokenEmpty: ['b'] })).toEqual({ why: `${NOT_FOUND}, and gh gave no token for the accounts a, c and b, so not every account gh is logged in to was asked` })
+    expect(apiFailureOf([NOT_FOUND], { list: 'unread', named: [], asked: [], tokenUnread: [], tokenEmpty: [] })).toEqual({ why: `${NOT_FOUND}, and gh auth status did not list the accounts gh is logged in to, so only the one in use was asked` })
+    expect(apiFailureOf([NOT_FOUND])).toEqual({ why: `${NOT_FOUND}, and only the account gh is using was asked` })
+    expect(apiFailureOf([NOT_FOUND, NOT_FOUND], { ...all, asked: ['a'] })).toEqual({ why: `${NOT_FOUND}, and the account b was not asked` })
+    expect(apiFailureOf([NOT_FOUND], { ...all, asked: [] })).toEqual({ why: `${NOT_FOUND}, and the accounts a and b were not asked` })
+    expect(apiFailureOf([NOT_FOUND, BAD_GATEWAY], all)).toEqual({ why: BAD_GATEWAY })
+    expect(apiFailureOf([BAD_GATEWAY, NOT_FOUND], { ...all, tokenUnread: ['b'] })).toEqual({ why: BAD_GATEWAY })
+    expect(apiFailureOf([], all)).toEqual({ why: 'gh is logged in to no account' })
+  })
+  test('a check of GitHub that fails outright is refused for the night in words that fit every repository that may not deploy', () => {
+    expect(uncheckedAsk('the folder could not be made')).toEqual({
+      what: 'start a workflow or rerun a run where the repository may not deploy',
+      why: 'the folder could not be made',
+      deny: 'Blocked overnight: whether GitHub lets this workflow start or rerun through could not be checked (the folder could not be made), so it did not run. Leave it for the morning and note it.',
+      again: false,
+    })
   })
 })

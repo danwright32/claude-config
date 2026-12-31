@@ -64,7 +64,7 @@ import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
 import { asksReader, connectorChange, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
-import { GH_NOT_FOUND, judgeNightAsks, rerunsDirOf, type AskRefusal, type NightApi } from './nightruns.ts'
+import { apiFailureOf, judgeNightAsks, rerunsDirOf, uncheckedAsk, type AskRefusal, type NightApi } from './nightruns.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
@@ -113,7 +113,7 @@ import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { type AskedIo, type AskedOptions, recordedAsk } from './mod-kit/asked.ts'
 import { asSettled, openQuestionsIn, withItemChecked, withQuestion } from './mod-kit/openquestions.ts'
 import { guardQuestion } from './mod-kit/designquestions.ts'
-import { askAnyAccount } from './mod-kit/ghaccounts.ts'
+import { askAnyAccount, type GhAccountsAsked } from './mod-kit/ghaccounts.ts'
 import { answeredLook, failedLook, nextWaitMs, pollLib, takeLook, type Poll } from './mod-kit/ghpoll.ts'
 import { type Parked, parkedIn } from './mod-kit/parked.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
@@ -578,13 +578,7 @@ type GhRun = { exitCode: number; stdout: string; stderr: string }
 const notFoundOnGitHub = (r: { stderr: string }) => /Could not resolve to a Repository/i.test(r.stderr)
 const ghSaid = (r: { stderr: string; exitCode: number }) => r.stderr.trim().split('\n')[0] || `gh exited ${r.exitCode}`
 
-// One gh call as each account gh is logged in to, until one answers: Dan's work repositories are
-// visible only to his work account. The active account first, then each other's token, scoped to
-// the call (never gh auth switch, which other sessions share) and never printed. `tryNext` says
-// which failures are worth asking the next account about; a write passes only GitHub's own not
-// found, so a write that may have landed is never sent again as another account (assume it runs twice).
-// The one helper, mod-kit's hooks/ghaccounts.ts, copied here (#1279 lessons review).
-const ghAnyAccount = ($: EngineInterface, args: string[], tryNext: (r: GhRun) => boolean = () => true, stdin?: string, timeoutMs = RUN_MS): Promise<{ stdout: string } | { failures: GhRun[] }> =>
+const ghAnyAccount = ($: EngineInterface, args: string[], tryNext: (r: GhRun) => boolean = () => true, stdin?: string, timeoutMs = RUN_MS): Promise<{ stdout: string } | { failures: GhRun[]; accounts?: GhAccountsAsked }> =>
   askAnyAccount((argv, env, input) => run($, argv, timeoutMs, env, input), args, tryNext, stdin)
 
 // Whether GitHub knows a repository under any account gh is logged in to.
@@ -1460,12 +1454,7 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
 
 const nightApiOf = ($: EngineInterface): NightApi => async (endpoint, pick) => {
   const r = await ghAnyAccount($, ['api', endpoint, '--jq', pick])
-  if ('failures' in r) {
-    const said = r.failures.map(ghSaid)
-    const other = said.find(s => !GH_NOT_FOUND.test(s))
-    if (other !== undefined) return { why: other }
-    return said[0] === undefined ? { why: 'gh is logged in to no account' } : { why: said[0], gone: true }
-  }
+  if ('failures' in r) return apiFailureOf(r.failures.map(ghSaid), r.accounts)
   try {
     return { json: JSON.parse(r.stdout) as unknown }
   } catch {
@@ -7272,7 +7261,7 @@ export const register: Register = on => {
       try {
         stopped = await nightAskStop($, sleeping.record, asks)
       } catch (err) {
-        stopped = { what: 'start a workflow or rerun a run where the repository only merges', why: msg(err), deny: `Blocked overnight: whether GitHub lets this workflow start or rerun through could not be checked (${msg(err)}), so it did not run. Leave it for the morning and note it.`, again: false }
+        stopped = uncheckedAsk(msg(err))
       }
       if (stopped) {
         if (!stopped.again) {
