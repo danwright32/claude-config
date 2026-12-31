@@ -37,6 +37,9 @@ echo '{"title":"T","issues":[{"title":"One","body":"b","labels":["bug"]}]}' >"$T
 mkdir -p "$TMP/bin"
 printf '#!/bin/sh\necho "[]"\n' >"$TMP/bin/gh"
 chmod +x "$TMP/bin/gh"
+printf '{"repos": []}\n' >"$TMP/registry-none.json"
+export CHANGELOG_REGISTRY="$TMP/registry-none.json" GH_ALLOWANCE_STATE_DIR="$TMP/allowance"
+mkdir -p "$GH_ALLOWANCE_STATE_DIR"
 milestone="$(PATH="$TMP/bin:$PATH" bash "$DIR/create-milestone.sh" acme/widgets "$TMP/plan.json" 2>&1)"
 
 : >"$TMP/former"
