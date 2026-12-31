@@ -91,7 +91,7 @@ out="$(rank "$(list "$(issue 10 '' bug priority-p1)" "$(issue 11 '' tech-debt pr
 same "a tech-debt issue already in the top picks keeps its place and no second is added" "#10 #11 #12" "$(picks "$out")"
 has "the slot line says which pick already covers it" "SLOT already #11" "$out"
 
-# Priority stays the primary rule: the slot never displaces a p0, a p1 or a lesson sweep.
+# Priority stays the primary rule: the slot never displaces a p0 or a p1.
 out="$(rank "$(list "$(issue 1 '' priority-p0 bug)" "$(issue 2 '' priority-p1 enhancement)" \
   "$(issue 3 '' priority-p1 enhancement)" "$(issue 4 '' priority-p1 enhancement)" "$(issue 20 '' tech-debt priority-p2)")")"
 same "with a p0 and p1s filling the picks the tech-debt issue does not displace one" "#1 #2 #3" "$(picks "$out")"
@@ -99,8 +99,8 @@ has "the slot line says it was held back" "SLOT held" "$out"
 out="$(rank "$(list "$(issue 4 '' priority-p2 enhancement)" "$(issue 9 'Ungrouped' priority-p2 lesson-sweep)" \
   "$(issue 7 'Ungrouped' priority-p2 lesson-sweep)" "$(issue 8 'Ungrouped' priority-p2 lesson-sweep)" \
   "$(issue 20 '' tech-debt priority-p3)")")"
-same "a lesson sweep in the last pick is never displaced by the slot" "#7 #8 #9" "$(picks "$out")"
-has "a slot held back by lesson sweeps says so" "SLOT held" "$out"
+same "a p2 lesson sweep in the last pick is displaced like any other p2" "#4 #7 #20" "$(picks "$out")"
+has "the slot says it was filled" "SLOT filled" "$out"
 
 # The slot may displace a p2 for a lower priority structural issue: that is what it is for.
 out="$(rank "$(list "$(issue 2 '' priority-p1 enhancement)" "$(issue 3 '' priority-p1 enhancement)" \
@@ -110,12 +110,10 @@ same "a p4 tech-debt issue displaces a p2 in the last pick" "#2 #3 #20" "$(picks
 # The plain ranking the slot works from.
 out="$(rank "$(list "$(issue 5 '' priority-p1 enhancement)" "$(issue 9 'Ungrouped' priority-p2 lesson-sweep)" \
   "$(issue 8 'Ungrouped' priority-p2 lesson-sweep)" "$(issue 1 '' priority-p0 bug)")")"
-same "p0 first, then lesson sweeps oldest first, then p1" "#1 #8 #9" "$(picks "$out")"
-# Sweeps are oldest first whatever else they carry: a newer sweep that is also a user-facing bug
-# does not jump an older one.
+same "a lesson sweep is ranked by its own level, after p1" "#1 #5 #8" "$(picks "$out")"
 out="$(rank "$(list "$(issue 9 'Ungrouped' priority-p2 lesson-sweep user-facing bug)" \
   "$(issue 8 'Ungrouped' priority-p2 lesson-sweep)" "$(issue 5 '' priority-p1 enhancement)")")"
-same "lesson sweeps stay oldest first when a newer one is a user-facing bug" "#8 #9 #5" "$(picks "$out")"
+same "within a level a lesson sweep follows the same rules as any issue" "#5 #9 #8" "$(picks "$out")"
 out="$(rank "$(list "$(issue 5 '' priority-p2 enhancement)" "$(issue 6 '' priority-p2 bug)" \
   "$(issue 7 'Saved views' priority-p2 enhancement)" "$(issue 8 '' priority-p2 enhancement user-facing)")" --milestone 'Saved views')"
 same "within a level: user-facing, then the milestone just shipped, then bugs, then oldest" "#8 #7 #6" "$(picks "$out")"

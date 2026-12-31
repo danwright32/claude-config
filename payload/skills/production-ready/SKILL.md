@@ -64,8 +64,8 @@ File the backlog as GitHub issues in the audited repo, with no picker, and list 
 
    | Audit severity | Label |
    |---|---|
-   | critical | `priority-p0` |
-   | high | `priority-p1` |
+   | critical | `priority-p0` when it blocks work or is failing for customers now, otherwise `priority-p1` |
+   | high | `priority-p1` when the risk is real today, otherwise `priority-p2` |
    | medium | `priority-p2` |
    | low | `priority-p3` |
 
