@@ -156,6 +156,10 @@ beat "$(( NOW - 20 ))" ok -
 out="$(run status)"
 check "status: a running counter with its last poll and top count" has "$out" "process counter: running"
 check "status: names the top count and the total" has "$out" "22 copies"
+printf '%s\t4242\tabc1234567\tok\t0\t-\t725\t10666\tunreadable=725\tno command line could be read, so copies of one command line are not judged\n' "$(( NOW - 20 ))" > "$(PC_DIR)/heartbeat"
+out="$(run status)"
+check "status: a poll that read no command line is said as that" has "$out" "725 processes of a limit of 10666. It stops nothing. But: no command line could be read"
+check "status: and gives no count of copies for a command it does not have" test "$(grep -c '(-)' <<< "$out")" = 0
 
 # ==== 5. count-processes with no counter program beside it records a failed start ====
 mkdir -p "$WORK/bare-copy"; cp "$SCRIPT" "$WORK/bare-copy/claude-sync"

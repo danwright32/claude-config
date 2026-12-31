@@ -52,7 +52,9 @@ check "warning: it names the program and first word" has "$out" "git merge"
 check "warning: it names the line id" has "$out" "0a1b2c3d4e"
 check "warning: it names the oldest start time in ET" has "$out" "12:45 AM ET"
 check "warning: it names the oldest copy's process number" has "$out" "20000"
-check "warning: it names the total against the limit" has "$out" "9788 of its limit of 10666"
+check "warning: it names the total against the limit" has "$out" "9788 processes, more than half of its limit of 10666"
+check "warning: the total and its limit are said once" test "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["systemMessage"].count("limit of 10666"))' <<< "$out")" = 1
+check "warning: it says what happens at the limit" has "$out" "At the limit no new process can start, and every hook stops."
 check "warning: it says nothing was stopped" has "$out" "Nothing was stopped"
 check "warning: it gives the ps line to see the whole command" has "$out" "ps -o pid,ppid,lstart,command -p 20000"
 check "warning: it says the Mac notification was posted" has "$out" "notification was posted"
@@ -96,6 +98,71 @@ out="$(say s7)"
 check "unreadable: said as a fault" has "$out" "could not be read"
 out="$(say s7)"
 check "unreadable: said once in this session" test -z "$out"
+
+printf 'episode\t1796277000\nwhy\ttotal\ntotal\t5400\t10666\t300\nnotified\tposted\t-\n' > "$COUNT/warning"
+out="$(say s10)"
+check "a warning with no command line and no row saying why: said as a fault" has "$out" "could not be read"
+check "a warning with no command line and no row saying why: no blank command is named" lacks "$out" "line id"
+printf 'episode\t1796277000\nwhy\ttotal\ntotal\t5400\t10666\t300\nunread\t5400\nnotified\tposted\t-\n' > "$COUNT/warning"
+out="$(say s11)"
+check "a warning in which every process was unread: the total is said" has "$out" "5400 processes, more than half of its limit of 10666"
+check "a warning in which every process was unread: no blank command is named" lacks "$out" "line id"
+printf 'episode\t1796277000\nwhy\ttotal\ntotal\t5400\t10666\t300\nunread\t0\nline\t22\tnode\t-\tfeedbeef01\t1796270000\t31000\nnotified\tposted\t-\n' > "$COUNT/warning"
+out="$(say s12)"
+check "a total with nothing unread: the top command is named" has "$out" "22 (node, line id feedbeef01)"
+check "a total with nothing unread: it does not speak of unread processes" lacks "$out" "could not be read"
+eased(){
+  printf 'episode\t1796277000\nwhy\tline\ntotal\t900\t10666\t300\nunread\t0\npeak\t%s\tgit\tmerge\t0a1b2c3d4e\t%s\t2000\nline\t%s\tgit\tmerge\t0a1b2c3d4e\t1796276700\t20000\nnotified\tposted\t-\n' "$1" "$2" "$2" > "$COUNT/warning"
+}
+eased 1500 299
+out="$(say s13)"
+check "a command that eased to 299: its peak and its count now are both said" has "$out" "one command line (git merge, line id 0a1b2c3d4e) reached 1500 live copies, past the warning threshold of 300, and has 299 now"
+check "a command that eased to 299: it is not said to be past the threshold" lacks "$out" "299 live copies"
+check "a command under half the limit: the total against the limit is still said" has "$out" "Your user has 900 of its limit of 10666 processes; at the limit no new process can start"
+check "a command that eased to 299: the ps line is still given" has "$out" "ps -o pid,ppid,lstart,command -p 20000"
+eased 1500 300
+out="$(say s14)"
+check "a command at 300: said as past the threshold now" has "$out" "300 live copies of one command line (git merge, line id 0a1b2c3d4e), past the warning threshold of 300"
+printf 'episode\t1796277000\nwhy\tline\ntotal\t900\t10666\t300\nline\t160\tgit\tmerge\t0a1b2c3d4e\t1796276700\t20000\nnotified\tposted\t-\n' > "$COUNT/warning"
+out="$(say s15)"
+check "a count that eased, in a file from the older counter with no peak: 160 is not said to be past the threshold" has "$out" "a command line passed the warning threshold of 300 earlier, and the most copies of one is 160 now"
+
+peaks(){
+  local why="$1" total="$2" unread="$3" peak="$4" peak_now="$5" peak_total="$6" row_count="$7" row_id="$8"
+  printf 'episode\t1796277000\nwhy\t%s\ntotal\t%s\t10666\t300\nunread\t%s\npeak\t%s\tgit\tmerge\t0a1b2c3d4e\t%s\t%s\nline\t%s\tgit\tmerge\t%s\t1796276700\t20000\nnotified\tposted\t-\n' \
+    "$why" "$total" "$unread" "$peak" "$peak_now" "$peak_total" "$row_count" "$row_id" > "$COUNT/warning"
+}
+CMD_REACHED="one command line (git merge, line id 0a1b2c3d4e) reached 1500 live copies, past the warning threshold of 300, and has 160 now"
+TOTAL_REACHED="our user reached 6000 processes, more than half of its limit of 10666, and has 900 now"
+peaks line 900 40 1500 160 2000 160 0a1b2c3d4e
+out="$(say s16)"
+check "an eased command beside 40 unread: its count is said to be of readable processes, with how many were not" has "$out" "$CMD_REACHED, counting only the processes that could be read: 40 could not be"
+peaks line 900 0 1500 160 2000 160 0a1b2c3d4e
+out="$(say s17)"
+check "an eased command with nothing unread: nothing is said of unread processes" lacks "$out" "could be read"
+check "an eased command whose total never reached half the limit: the total is not said to have" lacks "$out" "more than half"
+peaks line+total 900 0 1500 160 6000 160 0a1b2c3d4e
+out="$(say s18)"
+check "a command and a total that both eased: the command's peak is said" has "$out" "$CMD_REACHED"
+check "a command and a total that both eased: the total's peak is said" has "$out" "$TOTAL_REACHED"
+peaks total 900 0 1500 160 6000 160 0a1b2c3d4e
+out="$(say s19)"
+check "the total was last over, after a command eased: the command's peak is said" has "$out" "$CMD_REACHED"
+check "the total was last over, after a command eased: the total's peak is said" has "$out" "$TOTAL_REACHED"
+peaks line 900 0 1500 160 6000 160 0a1b2c3d4e
+out="$(say s20)"
+check "the command was last over, after the total eased: the total's peak is said" has "$out" "$TOTAL_REACHED"
+peaks total 900 0 22 22 6000 22 0a1b2c3d4e
+out="$(say s21)"
+check "only the total was ever over: the total's peak is said" has "$out" "$TOTAL_REACHED"
+check "only the total was ever over: no command is said to have passed the threshold" lacks "$out" "threshold"
+peaks line 2000 0 1500 400 2000 400 0a1b2c3d4e
+out="$(say s22)"
+check "a command still past the threshold after a higher peak: the peak is said" has "$out" "400 live copies of one command line (git merge, line id 0a1b2c3d4e), past the warning threshold of 300. It reached 1500 at its highest."
+peaks line 2000 0 1500 0 2000 400 feedbeef01
+out="$(say s23)"
+check "another command is past the threshold now: it is named" has "$out" "400 live copies of one command line (git merge, line id feedbeef01)"
+check "another command is past the threshold now: the earlier one's peak is said" has "$out" "Another command line (git merge, line id 0a1b2c3d4e) reached 1500 live copies, and has 0 now."
 
 # ==== 7. a payload with no session still says a standing warning ====
 warning 1796277000 line

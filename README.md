@@ -848,17 +848,29 @@ process. Dan chose "Small resident counter" and approved its plan on #4036 on 20
 
 `hooks/lib/process_counter.py` stays running under launchd. Every 20 seconds (a setting, not measured) it reads Dan's
 processes from inside itself, through the macOS process library (no `ps`, no child process), and
-counts the live copies of each whole command line. Processes whose arguments cannot be read are
-counted by their program name, so a runaway of half dead processes still shows. It warns when:
+counts the live copies of each whole command line. It warns when:
 
-- one command line has **300** or more live copies (an ordinary evening's highest is about 22), or
+- one command line has **300** or more live copies (the highest in about 450 logged hours on the
+  personal MacBook was 161), or
 - Dan's processes reach **half the per user limit** (`kern.maxprocperuid`).
+
+A process whose arguments cannot be read counts in that total and is never a copy of any command
+("Keep 300, leave the unread group out", Dan, 2026-12-27). How many there were is in the heartbeat
+and the hourly row. A poll that could read none at all says so in the heartbeat and in
+`claude-sync status`, and does not by itself end a warning about one command. Nor does a poll count
+toward ending one while the runaway's copies may only have become unreadable: the rise in unread
+processes since the warning began (from the fewest in any poll of it) is added to the highest count
+of one command, and the two together must be below half the threshold.
 
 A warning is a file, `~/.claude/state/process-count/warning`, which the session notice
 `hooks/process-runaway-notice.sh` (session start and every prompt) says once per session: the
 program, its first word when that is plain letters (so "git merge" shows), a line id, the count, when
-the oldest copy started and its process number, the total against the limit, and "Nothing was
-stopped", with the `ps` line to type to see the whole command. At the first crossing it also posts
+the oldest copy started and its process number, the total against the limit, whether the Mac
+notification went out, and "Nothing was stopped", with the `ps` line to type to see the whole command. Once the count or the total has eased
+while the warning stands, it says what was reached and what it is now, for each of the two that was
+reached, and when some processes could not be read it says that an eased count leaves them out, and
+how many. When only the total was reached and no command line could be read, it gives the total and
+names no command. At the first crossing it also posts
 one Mac notification through `terminal-notifier`, held while Dan is asleep (lib/sleep.sh). When the
 episode ends (three polls in a row below half the threshold and half the limit) the session that heard
 it is told, and a session that never heard it is told once on that Mac, including whether the table
@@ -874,9 +886,10 @@ number.
 
 Its files, all in `~/.claude/state/process-count/`: `heartbeat` (rewritten every poll),
 `warning` (only while an episode stands), `history` (one line per episode), and `hourly.log`, one
-row an hour with the highest count, its program and line id, the highest total and the limit, kept
-30 days. After a week of hourly rows on each Mac, a threshold is proposed to Dan from them (plan step
-23; suggested ten times the week's highest, between 200 and 1,000), and changed only once he approves.
+row an hour with the highest count, its program and line id, the highest total, the limit and the
+most processes that could not be read, kept 30 days. Rows written before the unread group was left
+out can have that group as their highest count. Dan kept 300 from these rows on 2026-12-27, and it
+changes only once he approves.
 
 When the counter itself is not working, `claude-sync stuck` says so in every session through the sync
 notice: not installed (where the sync agents are), never polled since it was installed, stopped

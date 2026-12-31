@@ -412,7 +412,20 @@ choices, from the plan Dan approved on #4036 on 2026-12-02 ("Approve as recommen
   2026-12-02 and 22 at 00:25 AM ET on 2026-12-03 (725 processes, load average 21.8), so 300 is about
   14 times ordinary. The measured climb on 2026-12-01 was about 33 new processes a second, so 300 to
   the 10,666 limit is about five minutes, and the threshold decides false alarms rather than how much
-  warning there is. The hourly log exists to replace this with a week's measurement (plan step 23).
+  warning there is. The hourly log then measured it (plan step 23): in about 450 hours on the
+  personal MacBook no readable command passed 161 copies, and Dan kept 300 on 2026-12-27.
+- **Processes that cannot be read are not one command** (Dan, 2026-12-27: "Keep 300, leave the unread
+  group out"). They were first grouped by program name, so that a runaway of half dead processes
+  would show. That group is many different commands: it reached 265 in those hours, near a false
+  alarm, and could hide the readable command under it. What this gives up is a warning at 300 for a
+  runaway whose copies cannot be read, which now warns only at half the limit. A poll that read
+  nothing cannot tell that a command has stopped, so it does not count toward ending a warning
+  unless the whole total is below half the threshold. Nor does a poll in which the highest count
+  plus the rise in unread processes since the warning began reaches half the threshold: on a live
+  Mac something is always readable while the runaway's own copies may not be. The rise is measured
+  from the fewest unread in any poll of the warning, so ones that left and others that came are not
+  taken for the same. What that gives up is that a warning can outlast its runaway while the unread
+  number stays high for another reason.
 - **Half the per user limit as well**, so a runaway spread over many different lines is not missed.
 - **Every 20 seconds.** Measured on 2026-12-03 at 00:38 AM ET while the load average was 113: 0.030 s
   of CPU per poll (median of 12, range 0.028 to 0.034), about 130 CPU seconds a day, and 29 MB
