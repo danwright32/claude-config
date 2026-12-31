@@ -52,8 +52,10 @@
 #     call themselves (a result): such a hook is a guard or an own tool hook, and says so;
 #   - a tool.run or tool.judge hook, which also decides whether a call runs and has no shared catch
 #     that refuses there written for it yet. A tool.run hook passes with watchesOnly in one shape
-#     alone (#6015): its handler, written in place, answers next(e) itself on its only path, and
-#     before that at most hands e.tool_use_id to functions of the mod's own. Any other fails;
+#     alone (#6015), read on the source as it is written: its handler, written in place, answers
+#     next(e) itself on its only path, with return and next(e) on one line, and before that at most
+#     hands e.tool_use_id to functions called by a plain name. Any other fails, one with a comment
+#     or a literal in it included;
 #   - a registration whose event is not a plain string, or that cannot be read to its end: what
 #     cannot be read is never passed over.
 #

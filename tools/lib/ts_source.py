@@ -909,10 +909,11 @@ GUARD_UNBUILT = ("tool.run", "tool.judge")
 CATCH_OPEN = re.compile(r"\s*\.\s*catch\s*\(")
 CATCH_KIT = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*(cutCall|cutCheck|cutOwn)\s*\(")
 CATCH_WATCH = re.compile(r"\s*watchesOnly\s*\)")
-_NOT_A_CALL = r"(?:next|if|while|for|switch|with|return|await|yield|throw|typeof|void|delete|new|do|else|catch|function)"
+_NOT_A_FUNCTION = "arguments|as|async|await|break|case|catch|class|const|continue|debugger|default|delete|do|e|else|enum|eval|export|extends|finally|for|function|Function|if|import|in|instanceof|let|new|next|require|return|satisfies|static|super|switch|this|throw|try|typeof|using|var|void|while|with|yield"
 RUN_WATCHES = re.compile(
-    r"\(\s+(?:as\s+)?,\s*(?:async\s*)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*"
-    r"(?:next\s*\(\s*e\s*\)|\{\s*(?:(?!%s\b)[A-Za-z_$][\w$]*\s*\(\s*e\s*\.\s*tool_use_id\s*\)[ \t\r]*[;\n]\s*)*return\s+next\s*\(\s*e\s*\)\s*;?\s*\})\s*,?\s*\)" % _NOT_A_CALL
+    r"""\(\s*(['"])tool\.run\1(?:[ ]as[ ](['"])tool\.call\2)?,[ \t\n]*(?:async[ \t]+)?\(\$,[ \t]*e,[ \t]*next\)[ \t]*=>[ \t\n]*"""
+    r"(?:next\(e\)|\{[ \t\n]*(?:(?!(?:%s)\()[A-Za-z_][A-Za-z0-9_]*\(e\.tool_use_id\)[ \t]*[;\n][ \t\n]*)*return[ \t]+next\(e\)[ \t]*;?[ \t\n]*\})"
+    r"[ \t\n]*,?[ \t\n]*\)[ \t\n]*\.catch\([ \t\n]*watchesOnly[ \t\n]*\)(?=(?:[ \t\n]|//[^\n\u2028\u2029]*(?:\n|\Z)|/\*(?:[^*]|\*(?!/))*\*/)*(?:[;}A-Za-z_]|\Z))" % _NOT_A_FUNCTION
 )
 # An answer that refuses or asks, as a hook's own lines spell it: a deny or a decision it builds.
 REFUSES = re.compile(r"\bdeny\s*:|\bdecision\s*:|\{\s*(?:deny|decision)\s*[,}]")
@@ -1008,12 +1009,12 @@ def _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold):
     return (kind if refuses else "watch"), None
 
 
-def _watches_the_run(code, m, event):
+def _watches_the_run(text, code, m, event):
     end = closing(code, m.end() - 1)
     caught = CATCH_OPEN.match(code, end) if event == "tool.run" and end is not None else None
     if not caught or not CATCH_WATCH.match(code, caught.end()):
         return None
-    return bool(RUN_WATCHES.fullmatch(code, m.end() - 1, end))
+    return bool(RUN_WATCHES.match(text, m.end() - 1))
 
 
 def guard_catches(mod, kit_hold=None):
@@ -1046,10 +1047,10 @@ def guard_catches(mod, kit_hold=None):
                 read["none of them"] += 1
                 found.append(f"{at}\tits event is not a plain string, so whether it is a tool hook cannot be read")
                 continue
-            watches = _watches_the_run(code, m, event)
+            watches = _watches_the_run(text, code, m, event)
             if watches is False:
                 read["none of them"] += 1
-                found.append(f"{at}\tthe {event} hook is declared watchesOnly and is not read as one that only watches: write its handler in place as ($, e, next) => next(e), or as a block that calls functions with e.tool_use_id alone and then ends in return next(e)")
+                found.append(f"{at}\tthe {event} hook is declared watchesOnly and is not read as one that only watches: write its handler in place as ($, e, next) => next(e), or as a block that calls functions with e.tool_use_id alone, each on a line of its own, and then ends in return next(e) on one line, with no comment in it and nothing chained after the catch")
                 continue
             if event in GUARD_UNBUILT and not watches:
                 read["none of them"] += 1

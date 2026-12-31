@@ -280,6 +280,69 @@ fails_with unclosed "could not be read to its end" "a registration that never cl
 fails_with second-file "/hooks/more.tsx:3: the tool.check hook has no catch" "a hook in another file of the mod is found, named with that file and line"
 has "24 mods checked in $BAD, 38 tool.call, tool.check and tool.run hooks read, 38 not ending in a shared catch" \
   && check "and the count says how many hooks do not end in a shared catch" ok || check "and the count says how many hooks do not end in a shared catch" "$(printf '%s\n' "$out" | tail -n 1)"
+SHAPES="$TMP/shapes"; mkkit "$SHAPES"
+HANDLER="async (\$, e, next) =>"
+shape(){   # $1 = mods dir  $2 = mod  $3 = one registration, printf's %b escapes read, H for the handler's parameters
+  printf "import { watchesOnly } from './mod-kit/hold.ts'\nexport const register = on => {\n%b\n}\n" "${3//H/$HANDLER}" | mkmod "$1" "$2"
+}
+shapes=()
+while IFS='|' read -r what source; do
+  shapes+=("$what")
+  shape "$SHAPES" "shape-${#shapes[@]}" "$source"
+done <<'CASES'
+with a line end after return|on('tool.run', H {\n return\n next(e)\n}).catch(watchesOnly)
+with a line end after return, under the event's cast|on('tool.run' as 'tool.call', H {\n return\n next(e)\n}).catch(watchesOnly)
+that returns a string|on('tool.run', H {\n return 'refused'\n next(e)\n}).catch(watchesOnly)
+that returns a template|on('tool.run', H {\n return `refused`\n next(e)\n}).catch(watchesOnly)
+that returns a regex|on('tool.run', H {\n return /x/\n next(e)\n}).catch(watchesOnly)
+with a line comment after return|on('tool.run', H {\n return // nothing\n next(e)\n}).catch(watchesOnly)
+with a block comment holding a line end after return|on('tool.run', H {\n return /*\n*/ next(e)\n}).catch(watchesOnly)
+with a comment between return and next|on('tool.run', H {\n return /**/ next(e)\n}).catch(watchesOnly)
+with a carriage return after return|on('tool.run', H { return\rnext(e) }).catch(watchesOnly)
+with both line ends after return|on('tool.run', H { return\r\nnext(e) }).catch(watchesOnly)
+with U+2028 after return|on('tool.run', H { return\0342\0200\0250next(e) }).catch(watchesOnly)
+with U+2029 after return|on('tool.run', H { return\0342\0200\0251next(e) }).catch(watchesOnly)
+with a no break space after return|on('tool.run', H { return\0302\0240next(e) }).catch(watchesOnly)
+whose event is a template, with a line end after return|on(`tool.run`, H {\n return\n next(e)\n}).catch(watchesOnly)
+with an argument before the handler that is a regex|on('tool.run', /x/, H next(e)).catch(watchesOnly)
+that answers a string for next|on('tool.run', H 'refused'\n).catch(watchesOnly)
+that tags a string with next's answer|on('tool.run', H next(e)`x`).catch(watchesOnly)
+that reads a member of next's answer|on('tool.run', H next(e)/x/1).catch(watchesOnly)
+with a comment before its first call|on('tool.run', H {\n // note\n noted(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that calls a function's answer|on('tool.run', H {\n noted(e.tool_use_id)`x`\n return next(e)\n}).catch(watchesOnly)
+that divides by a regex between two calls|on('tool.run', H {\n noted(e.tool_use_id) /x/\n return next(e)\n}).catch(watchesOnly)
+that hands the id with a string beside it|on('tool.run', H {\n noted(e.tool_use_id 'x')\n return next(e)\n}).catch(watchesOnly)
+with a string before a call|on('tool.run', H {\n 'x'\n noted(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+with a string on a line of its own after a call|on('tool.run', H {\n noted(e.tool_use_id)\n 'x'\n return next(e)\n}).catch(watchesOnly)
+with a call split over two lines|on('tool.run', H {\n noted\n (e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+with next split from its call|on('tool.run', H {\n return next\n (e)\n}).catch(watchesOnly)
+with two statements on a line and nothing between|on('tool.run', H {\n noted(e.tool_use_id) return next(e)\n}).catch(watchesOnly)
+with a statement after its return|on('tool.run', H {\n return next(e)\n noted(e.tool_use_id)\n}).catch(watchesOnly)
+that joins two calls with in|on('tool.run', H {\n noted(e.tool_use_id)\n in(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that puts its return behind a condition|on('tool.run', H {\n if(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that evaluates the id|on('tool.run', H {\n eval(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that imports the id|on('tool.run', H {\n import(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that calls the engine with the id|on('tool.run', H {\n $(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+whose catch is a tag on a template|on('tool.run', H next(e)).catch(watchesOnly`x`)
+that is caught twice|on('tool.run', H next(e)).catch(watchesOnly).catch(() => ({ deny: 'no' }))
+that is caught again behind a comment|on('tool.run', H next(e)).catch(watchesOnly) // once\n .catch(() => ({ deny: 'no' }))
+CASES
+shaped="$(bash "$CHECK" "$SHAPES" 2>&1)"
+for i in "${!shapes[@]}"; do
+  printf '%s\n' "$shaped" | grep -F "check-mod-guard-catch: shape-$((i + 1))'s hook at " | grep -qF "$RUN_UNREAD" \
+    && check "a tool.run hook ${shapes[$i]} fails" ok || check "a tool.run hook ${shapes[$i]} fails" "it was not named"
+done
+WATCHERS="$TMP/watchers"; mkkit "$WATCHERS"
+shape "$WATCHERS" watchers "on('tool.run', H next(e)).catch(watchesOnly)
+on(\"tool.run\" as \"tool.call\", ($, e, next) => { return next(e); })
+  .catch(watchesOnly) // watched
+on('tool.run', H {
+  noted(e.tool_use_id); seen(e.tool_use_id)
+
+\treturn \t next(e)
+}).catch(watchesOnly)"
+watched="$(bash "$CHECK" "$WATCHERS" 2>&1)" && check "a tool.run hook that hands on the call and answers next(e) passes, however its lines are spaced" ok \
+  || check "a tool.run hook that hands on the call and answers next(e) passes, however its lines are spaced" "$watched"
 LONG="$TMP/long"; mkkit "$LONG"
 {
   printf "import { watchesOnly } from './mod-kit/hold.ts'\nexport const register = on => {\n  on('tool.run', async (\$, e, next) => {\n"
