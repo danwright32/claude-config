@@ -6,14 +6,15 @@
 # there as GitHub judges it, and treat a create that loses a race to another writer as the label
 # existing. One copy of each, here, so the two callers cannot drift apart (L370).
 
-# lb_read <owner/name> <error file>: prints every label name in the repository, lowercased, one per
-# line. Returns 1 when the list could not be read or parsed, with the reason in the error file:
+# lb_read_described <owner/name> <error file>: prints every label in the repository, one per line, as
+# its name, lowercased, a tab and its description. Returns 1 when the list could not be read or
+# parsed, with the reason in the error file:
 # a caller must then refuse rather than create blind, because an unreadable list and an empty one
 # would otherwise look the same (L215). stdout and stderr are kept apart so a gh warning cannot
 # land in the middle of the JSON.
-lb_read() {
+lb_read_described() {
   local raw names
-  if ! raw="$(gh label list --repo "$1" --limit 500 --json name 2>"$2")"; then
+  if ! raw="$(gh label list --repo "$1" --limit 500 --json name,description 2>"$2")"; then
     return 1
   fi
   names="$(printf '%s' "$raw" | python3 -c '
@@ -40,7 +41,7 @@ if not isinstance(data, list):
 for item in data:
     name = (item or {}).get("name") if isinstance(item, dict) else None
     if name:
-        print(name.lower())
+        print(name.lower() + "\t" + " ".join((item.get("description") or "").split()))
 ')" || { echo "python3 could not read the response" >"$2"; return 1; }
   if [[ "$names" == NOT-UTF8$'\t'* ]]; then
     echo "the label list holds a byte that is not UTF-8 (${names#*$'\t'})" >"$2"
@@ -51,6 +52,21 @@ for item in data:
     return 1
   fi
   printf '%s' "$names"
+}
+
+lb_read() {
+  local described
+  described="$(lb_read_described "$1" "$2")" || return 1
+  printf '%s' "$described" | cut -f1
+}
+
+PL_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/priority-levels.tsv"
+pl_rows() {
+  awk -F'\t' '
+    NF != 5 || $1 != "priority-p" (NR - 1) { bad = 1 }
+    { for (i = 1; i <= 5; i++) if ($i == "") bad = 1; print }
+    END { exit (bad || NR != 5) }
+  ' "$PL_FILE" 2>/dev/null
 }
 
 # lb_has <the list lb_read printed> <name>: whether the name is in it, compared as GitHub does,
