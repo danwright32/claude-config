@@ -657,8 +657,62 @@ A_CD_BOTH_SHELLS_MOVE_FOR = [
     ("A[1]=x cd &>o sub; gh pr merge 7", SUB, SUB),
     ("( cd &>o sub; gh pr merge 7 )", SUB, SUB),
     ("bash -c 'cd &>o sub; gh pr merge 7'", SUB, SUB),
+    (">o cd sub; gh pr merge 7", SUB, SUB),
+    ("> o cd sub; gh pr merge 7", SUB, SUB),
+    (">|o cd sub; gh pr merge 7", SUB, SUB),
+    (">| o cd sub; gh pr merge 7", SUB, SUB),
+    ("2>o cd sub; gh pr merge 7", SUB, SUB),
+    ("2> o cd sub; gh pr merge 7", SUB, SUB),
+    ("&>o cd sub; gh pr merge 7", SUB, SUB),
+    ("&> o cd sub; gh pr merge 7", SUB, SUB),
+    (">>o cd sub; gh pr merge 7", SUB, SUB),
+    ("<>o cd sub; gh pr merge 7", SUB, SUB),
+    ("2>&1 cd sub; gh pr merge 7", SUB, SUB),
+    ("<<<x cd sub; gh pr merge 7", SUB, SUB),
+    (">/dev/null cd sub; gh pr merge 7", SUB, SUB),
+    ("</dev/null cd sub; gh pr merge 7", SUB, SUB),
+    (">| builtin cd sub; gh pr merge 7", SUB, SUB),
+    (">|builtin cd sub; gh pr merge 7", SUB, SUB),
+    (">o builtin cd sub; gh pr merge 7", SUB, SUB),
+    ("builtin >o cd sub; gh pr merge 7", SUB, SUB),
+    (">o 2>e cd sub; gh pr merge 7", SUB, SUB),
+    (">o A=1 cd sub; gh pr merge 7", SUB, SUB),
+    ("A=1 >o cd sub; gh pr merge 7", SUB, SUB),
+    (">o cd -P sub; gh pr merge 7", SUB, SUB),
+    (">o cd >p sub; gh pr merge 7", SUB, SUB),
+    (">o cd sub && gh pr merge 7", SUB, SUB),
+    ("( >o cd sub; gh pr merge 7 )", SUB, SUB),
+    ("bash -c '>|o cd sub; gh pr merge 7'", SUB, SUB),
+    ("bash -c '2>/dev/null cd sub; gh pr merge 7'", SUB, SUB),
 ]
 A_CD_THE_READING_DOES_NOT_FOLLOW = [
+    ("<missing cd sub; gh pr merge 7", HERE, HERE),
+    ("<missing cd sub && gh pr merge 7", NOWHERE, NOWHERE),
+    (">nodir/o cd sub; gh pr merge 7", HERE, HERE),
+    (">&9 cd sub; gh pr merge 7", HERE, HERE),
+    (">| cd sub; gh pr merge 7", HERE, HERE),
+    ("> cd sub; gh pr merge 7", HERE, HERE),
+    (">o cd sub | cat; gh pr merge 7", HERE, HERE),
+    (">o ! cd sub; gh pr merge 7", HERE, NOWHERE),
+    (">o time cd sub; gh pr merge 7", HERE, SUB),
+    ("2>/dev/null time builtin cd sub; gh pr merge 7", HERE, SUB),
+    (">. cd sub; gh pr merge 7", HERE, HERE),
+    (">sub cd sub; gh pr merge 7", HERE, HERE),
+    (">sub cd ./sub; gh pr merge 7", HERE, HERE),
+    (">o >sub cd sub/; gh pr merge 7", HERE, HERE),
+    (">/dev/nope cd sub; gh pr merge 7", HERE, HERE),
+    (">o A[1]=x cd sub; gh pr merge 7", SUB, SUB),
+    (">o noglob cd sub; gh pr merge 7", HERE, SUB),
+    ("nocorrect <>o cd sub; gh pr merge 7", HERE, SUB),
+    (">o cd sub <missing; gh pr merge 7", HERE, HERE),
+    (">o cd <missing sub; gh pr merge 7", HERE, HERE),
+    (">o cd sub >sub; gh pr merge 7", HERE, HERE),
+    (">o cd sub extra; gh pr merge 7", SUB, HERE),
+    ("builtin >o A=1 cd sub; gh pr merge 7", HERE, HERE),
+    (">o builtin A=1 cd sub; gh pr merge 7", HERE, HERE),
+    ("! time >o cd sub; gh pr merge 7", HERE, SUB),
+    ("A=1 time >o cd sub; gh pr merge 7", HERE, NOWHERE),
+    ("time time >o cd sub; gh pr merge 7", HERE, HERE),
     ("cd sub >|o | cat; gh pr merge 7", HERE, HERE),
     ("echo x >| cd sub; gh pr merge 7", HERE, HERE),
     ("A[;]=x cd sub; gh pr merge 7", SUB, NOWHERE),
@@ -671,7 +725,6 @@ A_CD_THE_READING_DOES_NOT_FOLLOW = [
     ("noglob A[1]=x cd sub; gh pr merge 7", HERE, HERE),
     ("nocorrect A[1]=x cd sub; gh pr merge 7", HERE, SUB),
     ("A[1]=x builtin builtin cd sub; gh pr merge 7", SUB, SUB),
-    ("bash -c '2>/dev/null cd sub; gh pr merge 7'", SUB, SUB),
     ("builtin A[1]=x cd sub; gh pr merge 7", HERE, NOWHERE),
     ("command A[1]=x cd sub; gh pr merge 7", HERE, NOWHERE),
     ("noglob A[1]=x B=2 cd sub; gh pr merge 7", HERE, HERE),
@@ -701,8 +754,6 @@ A_CD_THE_READING_DOES_NOT_FOLLOW = [
     ("if case x in x) { true } esac cd sub; gh pr merge 7", NOWHERE, SUB),
     ("if if true; then { true } fi cd sub; gh pr merge 7", NOWHERE, SUB),
     ("if for i in 1; do case y in y) true;; esac done builtin cd sub; gh pr merge 7", NOWHERE, SUB),
-    (">|o cd sub; gh pr merge 7", SUB, SUB),
-    ("bash -c '>|o cd sub; gh pr merge 7'", SUB, SUB),
 ]
 A_CD_IN_FRONT_OF_A_MERGE = A_CD_BOTH_SHELLS_MOVE_FOR + A_CD_THE_READING_DOES_NOT_FOLLOW
 misplaced, misclaimed, placed_somewhere = [], [], 0
@@ -736,6 +787,16 @@ FRONTS_OF_A_CD = [""] + [front for front in FRONTS if front != "noglob"]
 A_DRESSED_CD = [("%s cd sub %s; gh pr merge 7" % (front, tail)).strip() for front in FRONTS_OF_A_CD for tail in TAILS]
 A_DRESSED_CD += [("%s cd %s sub; gh pr merge 7" % (front, tail)).strip() for front in FRONTS_OF_A_CD
                  for tail in (">|o", "2>|o", ">| o", ">o", "&>o", "&>|o", ">>|o", ">|o 2>|e")]
+A_REDIRECTION_IN_FRONT = [">o", "> o", ">|o", "2>/dev/null", "&>o", "2>&1", "<<<x", "</dev/null", "<missing", ">nodir/o", ">&9", ">."]
+A_DRESSED_CD += sorted(set("%s %s cd sub; gh pr merge 7" % pair for a in A_REDIRECTION_IN_FRONT
+                           for b in FRONTS_OF_A_CD[1:] + A_REDIRECTION_IN_FRONT for pair in ((a, b), (b, a))))
+A_DRESSED_CD += ["%s cd %s; gh pr merge 7" % (front, rest) for front in A_REDIRECTION_IN_FRONT
+                 for rest in ("sub <missing", "<missing sub", "sub >sub", "sub >nodir/p", "sub 2>&9", "sub extra", "-P sub >p",
+                              "sub </dev/null", "sub 2>&1 >p")]
+TWO_WORDS_A_CD_STAYS_IN_THE_SHELL_BEHIND = ("builtin", "B=2", "time", "!")
+A_DRESSED_CD += sorted(set("%s cd sub; gh pr merge 7" % " ".join(three) for redirection in (">o", "2>/dev/null")
+                           for x in TWO_WORDS_A_CD_STAYS_IN_THE_SHELL_BEHIND for y in TWO_WORDS_A_CD_STAYS_IN_THE_SHELL_BEHIND
+                           for three in ((redirection, x, y), (x, redirection, y), (x, y, redirection))))
 misplaced, placed_somewhere = [], 0
 for line in A_DRESSED_CD:
     folder, named = placed(line)
@@ -747,7 +808,8 @@ for line in A_DRESSED_CD:
         if folder != READ_IN[where] and not named:
             misplaced.append("%s runs the merge of [%s] in %s and the reader places it in %r, with no change of folder named"
                              % (name, line, where, folder))
-row(not misplaced, "wherever bash or zsh runs a merge behind a cd with one of these forms in front of it and one behind, in "
+row(not misplaced, "wherever bash or zsh runs a merge behind a cd with one of these forms in front of it and one behind, or "
+    "with a redirection and one of them in front of it in either order, in "
     "%d lines, the reader places it in the folder it ran in or names a change of folder it does not follow" % len(A_DRESSED_CD),
     "%d misplaced, the first: %s" % (len(misplaced), "; ".join(misplaced[:4])))
 row(placed_somewhere >= len(SHELLS) * 100, "control: the shells on this machine ran the merge behind such a cd in many lines",
@@ -771,6 +833,37 @@ answer("an eval of a cd with a redirection of both streams in front of its folde
        "in the shell around it, like an eval of any other cd",
        (eval_reason("eval 'cd &>o sub' && git push"), eval_reason("eval 'cd sub' && git push")),
        ([sw.WHY_EVAL_CD], [sw.WHY_EVAL_CD]))
+A_PUSH_BEHIND_A_CD_WITH_A_REDIRECTION_IN_FRONT_OF_IT = (
+    ">o cd sub && git push", "> o cd sub && git push", ">|o cd sub && git push", ">| o cd sub && git push",
+    "2>o cd sub && git push", "&>o cd sub && git push", ">>o cd sub; git push", "2>&1 cd sub; git push",
+    "<<<x cd sub; git push", ">/dev/null cd sub; git push", "</dev/null cd sub; git push", ">| builtin cd sub; git push",
+    ">|builtin cd sub; git push",
+    ">o 2>e builtin cd sub; git push", "A=1 >o cd sub; git push", "builtin >o cd sub; git push",
+    "bash -c '2>/dev/null cd sub; git push'")
+answer("a push behind a cd with redirections in front of it is read in the folder the cd names, and behind such a cd "
+       "with no folder at home",
+       [push_folder(line) for line in A_PUSH_BEHIND_A_CD_WITH_A_REDIRECTION_IN_FRONT_OF_IT + (">o cd; git push",)],
+       [["sub"]] * len(A_PUSH_BEHIND_A_CD_WITH_A_REDIRECTION_IN_FRONT_OF_IT) + [[os.path.expanduser("~")]])
+A_CD_NOT_FOLLOWED_PAST_WHAT_IS_IN_FRONT_OF_IT = (
+    ">| cd sub; git push", "> cd sub; git push", "echo x >| cd sub; git push", "<i cd sub; git push", "< i cd sub; git push",
+    "<missing cd sub && git push", ">nodir/o cd sub; git push", ">/tmp/o cd sub; git push",
+    ">$F cd sub; git push", ">~/o cd sub; git push", ">&9 cd sub; git push", "2>&7 cd sub; git push",
+    "> >(cat) cd sub; git push", "< <(true) cd sub; git push", ">o cd sub | cat; git push", ">o ! cd sub; git push",
+    ">o time cd sub; git push", ">. cd sub; git push", ">.. cd sub; git push", ">sub cd sub; git push",
+    ">sub cd ./sub; git push", ">/dev/tty cd sub; git push", ">/dev/nope cd sub; git push", "</dev/stdin cd sub; git push",
+    ">1 cd sub; git push", ">'o p' cd sub; git push", ">*.txt cd sub; git push", ">o noglob cd sub; git push",
+    "nocorrect <>o cd sub; git push", ">o cd sub <missing; git push", ">o cd <missing sub; git push",
+    ">o cd sub >sub; git push", ">o cd sub extra; git push", ">o cd sub >nodir/p; git push")
+answer("a cd that is the file a redirection writes, or that stands behind a redirection that fails where its file, its "
+       "folder or its descriptor is missing, is not followed",
+       [push_folder(line) for line in A_CD_NOT_FOLLOWED_PAST_WHAT_IS_IN_FRONT_OF_IT],
+       [[""]] * len(A_CD_NOT_FOLLOWED_PAST_WHAT_IS_IN_FRONT_OF_IT))
+answer("a cd behind a redirection that can fail is named as a change of folder the reading does not follow",
+       [placed(line) for line in ("<i cd sub; gh pr merge 7", "<missing cd sub; gh pr merge 7", ">nodir/o cd sub; gh pr merge 7",
+                                  ">&9 cd sub; gh pr merge 7")],
+       [("", True)] * 4)
+answer("an eval of a cd with a redirection in front of it is marked as changing folder in the shell around it",
+       eval_reason("eval '>o cd sub' && git push"), [sw.WHY_EVAL_CD])
 answer("a cd behind the word that closes a compound command moves no command after it, and is named as a change of "
        "folder the reading does not follow",
        placed("if true; { true } cd /usr && gh pr merge 7"), ("", True))
@@ -1063,13 +1156,30 @@ A_SHELL_MOVES_AND_THE_READING_DOES_NOT_FOLLOW=(
   'A[1]=x noglob cd sub; gh pr merge 7'
   'A[1]=x command cd sub; gh pr merge 7'
   'A[1;2]=x cd sub; gh pr merge 7'
-  '>|o cd sub; gh pr merge 7'
-  "bash -c '2>/dev/null cd sub; gh pr merge 7'"
-  "bash -c '>|o cd sub; gh pr merge 7'"
+  '<i cd sub; gh pr merge 7'
 )
 for c in "${A_SHELL_MOVES_AND_THE_READING_DOES_NOT_FOLLOW[@]}"; do judged "$c" nowhere; done
 judged 'cd &>o sub; gh pr merge 7' sub
 judged 'cd &>|o sub; gh pr merge 7' sub
+A_MERGE_BEHIND_A_CD_WITH_A_REDIRECTION_IN_FRONT_OF_IT=(
+  '>o cd sub; gh pr merge 7'
+  '> o cd sub; gh pr merge 7'
+  '>|o cd sub; gh pr merge 7'
+  '2>/dev/null cd sub; gh pr merge 7'
+  '&>o cd sub; gh pr merge 7'
+  '>| builtin cd sub; gh pr merge 7'
+  '>o 2>e builtin cd sub; gh pr merge 7'
+  "bash -c '2>/dev/null cd sub; gh pr merge 7'"
+  "bash -c '>|o cd sub; gh pr merge 7'"
+)
+for c in "${A_MERGE_BEHIND_A_CD_WITH_A_REDIRECTION_IN_FRONT_OF_IT[@]}"; do judged "$c" sub; done
+judged '<missing cd sub; gh pr merge 7' nowhere
+judged '>| cd sub; gh pr merge 7' session
+NO_GATE_FOLLOWS='a folder change no gate follows'
+out="$(gate block-red-merge.sh "$FEAT" '<i cd sub; gh pr merge 7')"
+if holds "$out" "$NO_GATE_FOLLOWS"; then pass; else fail "control: block-red-merge.sh does not say [$NO_GATE_FOLLOWS] of a merge behind [<i cd sub], so the row below says nothing: $out"; fi
+out="$(gate block-red-merge.sh "$FEAT" '>o cd sub; gh pr merge 7')"
+if holds "$out" "$NO_GATE_FOLLOWS"; then fail "block-red-merge.sh refuses the merge behind [>o cd sub] as one beside a change of folder it cannot follow, and both shells run it in sub: $out"; else pass; fi
 
 echo "hidden forms: the folder the push gates judge a push in, behind a cd with a redirection of both streams (#5132)"
 
@@ -1116,5 +1226,41 @@ for c in "eval 'cd sub' && git push origin feature" "eval 'cd &>o sub' && git pu
 done
 out="$(gate check-wrapped-commands.sh "$FEAT" 'cd &>o sub && git push origin feature')"
 if refused "$out"; then fail "control: check-wrapped-commands.sh refused [cd &>o sub && git push origin feature], which holds no eval: $out"; else pass; fi
+
+echo "hidden forms: the folder the push gates judge a push in, behind a cd with a redirection in front of it (#5132)"
+
+: > "$FEAT/i"
+A_PUSH_BEHIND_A_CD_WITH_A_REDIRECTION_IN_FRONT_OF_IT=(
+  '>o cd sub && git push origin feature'
+  '> o cd sub && git push origin feature'
+  '>|o cd sub && git push origin feature'
+  '>| o cd sub && git push origin feature'
+  '2>o cd sub && git push origin feature'
+  '2>/dev/null cd sub && git push origin feature'
+  '&>o cd sub && git push origin feature'
+  '>| builtin cd sub && git push origin feature'
+  '>|builtin cd sub; git push origin feature'
+  '>o 2>e builtin cd sub && git push origin feature'
+  "bash -c '2>/dev/null cd sub && git push origin feature'"
+  '( >o cd sub && git push origin feature )'
+)
+for c in "${A_PUSH_BEHIND_A_CD_WITH_A_REDIRECTION_IN_FRONT_OF_IT[@]}"; do pushed "$c" sub; done
+A_PUSH_THE_SESSION_FOLDER_IS_JUDGED_FOR=(
+  '>| cd sub; git push origin feature'
+  'echo x >| cd sub; git push origin feature'
+  '<i cd sub && git push origin feature'
+  '<missing cd sub; git push origin feature'
+  '>nodir/o cd sub; git push origin feature'
+)
+for c in "${A_PUSH_THE_SESSION_FOLDER_IS_JUDGED_FOR[@]}"; do pushed "$c" session; done
+pushed '>o cd nowhere && git push origin feature' refused
+out="$(gate push-scope-notice.sh "$FEAT" '>o cd nowhere && git push origin feature')"
+if refused "$out"; then pass; else fail "push-scope-notice.sh did not refuse [>o cd nowhere && git push origin feature], a push from a folder that is no repository: $out"; fi
+out="$(gate push-scope-notice.sh "$FEAT" '>o cd sub && git push origin feature')"
+if refused "$out"; then fail "control: push-scope-notice.sh refused a push from a folder of the repository behind [>o cd sub]: $out"; else pass; fi
+for c in "eval '>o cd sub' && git push origin feature" "eval '>| builtin cd sub' && git push origin feature"; do
+  out="$(gate check-wrapped-commands.sh "$FEAT" "$c")"
+  if refused "$out"; then pass; else fail "check-wrapped-commands.sh did not refuse [$c], an eval that changes folder beside a push: $out"; fi
+done
 
 mpr_harness_result

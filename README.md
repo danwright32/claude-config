@@ -9774,12 +9774,46 @@ was refused; now each gate judges it in the folder it runs in, and still refuses
 folder is no repository. An `eval` of such a `cd` is marked as an `eval` of any other `cd` is.
 Measured on 2026-12-30 with bash 3.2.57 and zsh 5.9.
 
+A redirection in front of a command is no part of the command, so a `cd` or a `builtin cd` behind
+any number of them is followed to the folder the shell enters, as the same `cd` with the
+redirection behind it is: `>o cd sub`, `> o cd sub`, `>|o cd sub`, `2>/dev/null cd sub`, `&>o cd
+sub`, `>| builtin cd sub`, with settings and `builtin` among them and inside a `-c` string or a
+group. The reader followed none of these before, but for `>| builtin cd sub`, which main followed
+only because it cut the line at the bar. A push behind one was judged in the session's folder
+while both shells pushed from `sub`, and a merge was refused as beside a change of folder no gate
+follows. A shell that cannot open a redirection does not run the command and stays where
+it was (`<missing cd sub; git push` pushes from the session's folder, and `<missing cd sub && git
+push` pushes nothing), and the reader cannot see the disk. So it passes over only a redirection
+that opens wherever the line is typed: one that writes or appends to a plain name in the shell's
+own folder, one to or from `/dev/null`, a here string, and one that joins or closes descriptor 0,
+1 or 2. A `cd` behind any other is named as a change of folder the reading does not follow, as
+all of them were before: a file read with `<` (the reader cannot tell `<i` from `<missing`), a
+heredoc, a file in another folder, one named by a variable, a tilde or a pattern, another
+descriptor, `.`, `..` and a number. So are a `cd` into the very name a redirection in front of it
+writes (`>sub cd sub`), one with a word only zsh passes over anywhere in front of it (`>o noglob
+cd sub`, `nocorrect >o cd sub`, `repeat 1 >o cd sub`), and one that also has a redirection that
+can fail, or a second word, behind it (`>o cd sub <missing`, `>o cd sub extra`). So is one whose
+front is not in the order both shells run a `cd` behind: reserved words first (`time` at most
+once and never behind `!`), then settings, then `builtin`, with the redirections anywhere behind
+the reserved words. bash takes a reserved word behind a redirection or a setting for a command's
+name (`>o ! cd sub`, `>o time cd sub`, `A=1 time >o cd sub`, `! time >o cd sub`), and both shells
+take a setting behind `builtin` for the name of a builtin there is none of (`builtin >o A=1 cd
+sub`). For each of those a push is judged in the session's folder, as on main, and
+`lib/merge-target.sh` places none of the line's merges. A `cd` that is itself the file a
+redirection writes still moves nothing (`>| cd sub`). One case is read wrong: where the plain
+name is a folder already or cannot be written, the shell stays and the reader follows (`>docs cd
+sub` beside a folder `docs`). Main reads a redirection behind a `cd` the same way, and that is
+left as it was: `cd sub >docs` and `cd sub <missing` are followed into `sub`, though both shells
+stay. A `cd` that ends a pipeline is read as the same `cd` with no redirection is, on main and
+here: followed, as zsh runs it, where bash runs it in a shell of its own and stays (`true | >o cd
+sub`, as `true | cd sub`). Measured on 2026-12-31 with bash 3.2.57 and zsh 5.9.
+
 What keeps it true is `test-shell-words-hidden-forms.sh`: 229 written forms of the four, each
 with the shells that run it, and every one run under the bash and zsh this machine has, under a
 time limit. Each shell runs in a process group of its own. A line that outlasts the limit has its
 whole group ended and fails the suite by name, since no row can say what the shell ran of it. With
 no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
-runs are then compared with no shell. Seventy eight lines of a merge behind a `cd` are run the same
+runs are then compared with no shell. A merge behind a `cd`, 129 lines of it, is run the same
 way with a stand in that records its folder: the reader must place the merge where each shell ran
 it or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
@@ -9791,7 +9825,13 @@ shapes), and a sample of the forms at the gates: 20 at `no-verify-gate.sh` and
 `amend-force-push-gate.sh`, and 11 at every merge gate. Nine pushes behind a `cd` with a
 redirection of both streams are judged in the folder the push gates ask for (`ps_repo_dir` in
 `lib/push-scope.sh`); one whose folder is no repository is refused there and at
-`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`.
+`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`. Twelve pushes behind
+a `cd` with a redirection in front of it are judged in the same way in the folder the `cd` names
+and five in the session's folder (the `cd` is a file's name, or stands behind a redirection that
+can fail); one whose folder is no repository is refused there and at `push-scope-notice.sh`, and
+two `eval` forms at `check-wrapped-commands.sh`. Twelve merges behind such a `cd` are asked of
+`lib/merge-target.sh`, and `block-red-merge.sh` no longer answers one of them as a merge beside a
+change of folder.
 
 The forms are also put together by the suite, so that a pair nobody wrote down is still run.
 Seventeen things that can stand in front of a command (a subscripted setting with and without a
@@ -9800,11 +9840,17 @@ are written two at a time in front of a merge, 289 lines, and each is run under 
 merge a shell runs that the reader neither reads nor marks unreadable fails the suite. The same
 is done for a `cd` with one of them in front of it and one of sixteen things behind it or in
 front of its folder (a redirection of each kind, a pipe, `&`, `&&`, `||`), 408 lines, where the
-reader must place the merge in the folder the shell ran it in or name a change of folder. That
-covers two of the written things together. It does not cover three, or a thing not in the two
-lists. `noglob` is left out of the second list: bash has no such command, so it stays where zsh
-moves, and the reader follows the `cd` as it did before. Both counts are the suite's own, read
-from its lists on 2026-12-30.
+reader must place the merge in the folder the shell ran it in or name a change of folder. Twelve
+redirections in front of a `cd` (the kinds that always open and the kinds that can fail) are
+written with each of those things and with each other, in either order, 456 lines, and with nine
+things behind the `cd` (a redirection that can fail, a second word, the folder's own name
+written to), 108 lines, under the same rule. A redirection is also written in each of three
+places among two of `builtin`, a setting, `time` and `!`, 96 lines, since both shells stay for
+some orders of those (`builtin >o A=1 cd sub`, `! time >o cd sub`): 1,068 lines in all. That
+covers two of the written things together, and three only in those 96 lines. It does not cover
+a thing not in the lists. `noglob` is left out of the second list: bash has no such command, so
+it stays where zsh moves, and the reader follows the `cd` as it did before. The counts are the
+suite's own, read from its lists on 2026-12-31.
 
 Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
 after, counts only. Over the 142,848 distinct Bash commands in this Mac's transcripts of the last
@@ -9821,6 +9867,20 @@ second seed, nothing given before is missing for either caller; 5,375 and 998 of
 merge or a push beside a `cd` the reading newly names, which the merge gates now place nowhere.
 The reader's processor time over 4,000 real commands, five alternating rounds, each command's
 least time summed: 1.225 s before and 1.318 s after (7.6% more, 0.02 ms a command).
+
+Measured again on 2026-12-31, main's reader against the one that follows a `cd` past the
+redirections in front of it. Over 143,525 distinct commands of the last 30 days, 61,198 read by
+both and 3,293 as the control: nothing given before is missing, no line that main's reading gave
+a gate a ground to refuse is left with none, and no command main read in a folder is read in the
+session's. Following such a `cd` alters the reading of no recorded command (64,499 read by the
+reader of before that change and of after, all the same). Over 106,560 made up lines of such a
+`cd` (each kind of redirection in front of it and behind it, each front, each folder, then a
+push or a merge), every line read differently was run under both shells. Of the 14,490 that lose
+the named change of folder the merge gates refused them by, a shell ran a command in another
+folder than the reader's in 98, each one a redirection that writes a name that is a folder
+already; of the 372 at the push gates, in none. The reader's processor time over the same 4,000
+commands, at a load average of 77 to 117: 1.238 s on main and 1.363 s (10.1% more, 0.03 ms a
+command). Following such a `cd` adds 1.3% by itself (1.327 s before that change, 1.344 s after).
 
 Not read still, each a cause of its own: a word `env` takes for a setting that the shell does not
 (`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), zsh's

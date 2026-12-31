@@ -936,6 +936,73 @@ def _behind_subscripted_settings(text):
     return (kept, s.lstrip(), cut_inside) if subscripted else None
 
 
+REDIRECTION_IN_FRONT = re.compile(r"\d*(&>>?|>>&|>&|>>|<>|<<<|<<-?|<&|<|>)\|?(.*)\Z", re.S)
+A_NAME_IN_THE_SHELLS_FOLDER = re.compile(r"[A-Za-z0-9_.+-]+\Z")
+JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR = re.compile(r"[012-]\Z")
+
+
+def _past_a_redirection_that_always_opens(words, i):
+    opens = REDIRECTION_IN_FRONT.match(words[i])
+    if not opens:
+        return None
+    operator, target = opens.group(1), opens.group(2)
+    past = i + 1
+    if not target:
+        if past >= len(words):
+            return None
+        target, past = words[past], past + 1
+    if operator == "<<<" or target == "/dev/null":
+        return past, None
+    if operator in ("<&", ">&") and JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR.match(target):
+        return past, None
+    if operator.startswith("<") and operator != "<>":
+        return None
+    if target in (".", "..") or target.isdigit() or not A_NAME_IN_THE_SHELLS_FOLDER.match(target):
+        return None
+    return past, target
+
+
+def _rest_of_a_cd_always_opens(words, start, at_folder, files_written):
+    j = start
+    while j < len(words):
+        if j == at_folder or (j < at_folder and words[j].startswith("-")):
+            j += 1
+            continue
+        opened = _past_a_redirection_that_always_opens(words, j)
+        if opened is None:
+            return False
+        j = opened[0]
+        if opened[1] is not None:
+            files_written.append(os.path.normpath(opened[1]))
+    return True
+
+
+def _both_shells_run_a_cd_behind(as_typed):
+    try:
+        words = shell_split(as_typed)
+    except ValueError:
+        words = as_typed.split()
+    met, i = [], 0
+    while i < len(words) and words[i] != "cd":
+        opened = _past_a_redirection_that_always_opens(words, i)
+        if opened is not None:
+            met.append(">")
+            i = opened[0]
+            continue
+        word = "=" if ASSIGNMENT.match(words[i]) else words[i]
+        if word in STAYS_IN_SHELL:
+            if set(met) - STAYS_IN_SHELL or (word in ("!", "time") and (word in met or "!" in met)):
+                return False
+        elif word == "=":
+            if "builtin" in met:
+                return False
+        elif word != "builtin":
+            return False
+        met.append(word)
+        i += 1
+    return True
+
+
 def cd_target(text):
     """The directory a simple command moves to when it is a cd, as the shell reads the word, or None.
 
@@ -950,6 +1017,7 @@ def cd_target(text):
             if behind[2] or not MOVES_BOTH_SHELLS_BEHIND_A_SETTING.match(behind[1]):
                 return None
             text = " ".join(behind[0] + [behind[1]])
+    as_typed = text
     if ZSH_PAST:
         text = _zsh_in_shell(text)
     try:
@@ -957,21 +1025,34 @@ def cd_target(text):
     except ValueError:
         words = text.split()
     i, n = 0, len(words)
-    # A cd behind a modifier that leaves it running in the shell itself moves the commands after
-    # it (`builtin cd x && git push` pushes from x).
-    while i < n and (words[i] in STAYS_IN_SHELL or ASSIGNMENT.match(words[i])
-                     or (MODIFIERS_PAST and words[i] in ZSH_IN_SHELL)):
-        i += 1
+    files_written = []
+    redirected = False
+    while i < n:
+        if ASSIGNMENT.match(words[i]) or (MODIFIERS_PAST and words[i] in ZSH_IN_SHELL) or words[i] in STAYS_IN_SHELL:
+            i += 1
+            continue
+        opened = _past_a_redirection_that_always_opens(words, i)
+        if opened is None:
+            break
+        i, redirected = opened[0], True
+        if opened[1] is not None:
+            files_written.append(os.path.normpath(opened[1]))
     if i >= n or words[i] != "cd":
         return None
+    if redirected and not _both_shells_run_a_cd_behind(as_typed):
+        return None
     i += 1
+    behind_the_cd = i
     while i < n and words[i].startswith("-") and words[i] != "-":
         i += 1
         if words[i - 1] == "--":
             break
     while i < n and re.match(r"\d*[<>]|&>", words[i]):
         i += 2 if re.fullmatch(r"\d*[<>]+&?|&>>?", words[i]) else 1
-    return words[i] if i < n else "~"
+    folder = words[i] if i < n else "~"
+    if redirected and not _rest_of_a_cd_always_opens(words, behind_the_cd, i, files_written):
+        return None
+    return None if os.path.normpath(folder) in files_written else folder
 
 
 def moved(cwd, old, target):
