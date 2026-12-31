@@ -480,7 +480,7 @@ test('#6071: a time said on, for or in the job, a job or this job names no machi
   expect(standing.notMachineTime('Two hours a week on the nightly job')).toEqual(['"Two hours a week on the nightly job" (it names no machine work: say whose time it is, as in "3 s of check time")'])
 })
 
-test('#6071: after a time, reading and read name no machine work, since a person reads too, and a count of them still does', () => {
+test('#6071: after a time, reading and read name no machine work, since a person reads too; a count of them still does, and so does a time said each time the reading runs', () => {
   expect(
     taken([
       'About 20 minutes of reading a week',
@@ -516,4 +516,41 @@ test('#6071: after a time, reading and read name no machine work, since a person
   ).toEqual([])
   expect(standing.notMachineTime('About 20 minutes of reading a week')).toEqual(['"of reading a week" (it stops at "reading")'])
   expect(standing.notMachineTime('About 20 minutes per reading')).toEqual(['"About 20 minutes per reading" (it names no machine work: say whose time it is, as in "3 s of check time")'])
+})
+
+test('#6071: after a word that counts without a number, reading and read name no machine work, and readings and reads still do', () => {
+  expect(
+    taken([
+      'About 20 minutes, some extra reading a week',
+      'Some reading a week',
+      'Some extra read a week',
+      'Some nightly reading',
+      'A few more reading a week',
+      'A couple of extra read a week',
+      'Several reading a week',
+      'Few reading a week',
+      'About a few more reading a week',
+      'One more check, some reading a week',
+      'More reading a week',
+      'Extra reading each week',
+      'About 20 minutes more reading a week',
+    ]),
+  ).toEqual([])
+  expect(
+    sentBack([
+      'About 20 minutes, some extra readings a week',
+      'Some extra reads a week',
+      'A few more readings a week',
+      'A couple of reads a day',
+      'Several more reads per push',
+      'Some extra checks a week',
+      'A few more nightly jobs',
+      'One more reading per push',
+      'Two extra reads a week',
+      'An extra read a week',
+      'A few seconds of check time per push',
+      'Some more check time per push',
+    ]),
+  ).toEqual([])
+  expect(standing.notMachineTime('About 20 minutes, some extra reading a week')).toEqual(['"some extra reading a week" (it stops at "reading")'])
 })

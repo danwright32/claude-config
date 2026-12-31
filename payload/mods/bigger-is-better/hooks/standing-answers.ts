@@ -90,9 +90,14 @@ const maybe = (form: Form): Form => upTo(1, form)
 const NUMBER: Form = { number: true }
 
 const ABOUT = one('about', 'roughly', 'around', 'up to', 'at most', 'at least', 'well under', 'just under', 'under', 'over', 'less than', 'nearly', 'only', 'usually')
-const COUNT_IN_WORDS = one('a', 'an', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'a few', 'a couple of', 'half a', 'half an', 'a second', 'a third', 'few', 'several', 'some')
+const COUNTS_IN_WORDS = ['a', 'an', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'a few', 'a couple of', 'half a', 'half an', 'a second', 'a third', 'few', 'several', 'some']
+const COUNTS_WITHOUT_A_NUMBER = ['a few', 'a couple of', 'few', 'several', 'some']
+const COUNT_IN_WORDS = one(...COUNTS_IN_WORDS)
 const BETWEEN_NUMBERS = one('to', 'or')
-const COUNT = either(inOrder(NUMBER, maybe(inOrder(BETWEEN_NUMBERS, NUMBER))), COUNT_IN_WORDS)
+const IN_FIGURES = inOrder(NUMBER, maybe(inOrder(BETWEEN_NUMBERS, NUMBER)))
+const COUNT = either(IN_FIGURES, COUNT_IN_WORDS)
+const A_NUMBER_IN_WORDS = one(...COUNTS_IN_WORDS.filter(each => !COUNTS_WITHOUT_A_NUMBER.includes(each)))
+const COUNT_WITH_A_NUMBER = either(IN_FIGURES, A_NUMBER_IN_WORDS)
 const MORE = one('more', 'extra', 'additional', 'another')
 const UNIT = one('ms', 'millisecond', 'milliseconds', 'sec', 'secs', 'second', 'seconds', 'min', 'mins', 'minute', 'minutes', 'hr', 'hrs', 'hour', 'hours', 's', 'h')
 const AFTER_A_TIME = inOrder(maybe(one('or two')), maybe(one('more', 'extra', 'longer', 'added')))
@@ -166,7 +171,8 @@ const STARTS_A_PART: readonly Shape[] = [
   shape(true, TIME, either(inOrder(one('of'), maybe(MORE), either(MACHINE_TIME, NAMED_OF_A_MACHINE, A_PROCESSOR)), MACHINE_TIME, CI_ALONE)),
   shape(true, maybe(ABOUT), COUNT, maybe(MORE), WHOSE_TIME, UNIT),
   shape(false, TIME),
-  shape(true, maybe(ABOUT), COUNT, maybe(MORE), NAMED),
+  shape(true, maybe(ABOUT), COUNT, maybe(MORE), NAMED_OF_A_MACHINE),
+  shape(true, maybe(ABOUT), COUNT_WITH_A_NUMBER, maybe(MORE), NAMED),
   shape(true, one('a little', 'some'), maybe(MORE), MACHINE_TIME),
   shape(true, one('slightly', 'a little', 'somewhat'), one('longer', 'slower'), NAMED_OF_A_MACHINE),
   shape(true, one('the', 'that', 'this'), NAMED_OF_A_MACHINE, one('takes'), TIME),
@@ -204,7 +210,7 @@ export const MACHINE_TIME_FORMS = { starts: STARTS_A_PART, qualifiers: QUALIFIES
 const THE_REST = 'the rest'
 const GROUPS_OF_WORDS: readonly (readonly [string, readonly Form[] | typeof THE_REST])[] = [
   ['before an amount', [ABOUT]],
-  ['a count in words', [COUNT_IN_WORDS]],
+  ['a count in words', [COUNT_IN_WORDS, A_NUMBER_IN_WORDS]],
   ['between two numbers', [BETWEEN_NUMBERS]],
   ['more of it', [MORE]],
   ['a unit of time', [UNIT]],

@@ -14594,9 +14594,16 @@ nightly job"). So "About 20 minutes per session" and "One more check per release
 go back, and "About 20 s more check time per merge" is taken. Any word that is not read stops the whole
 cost: "to monitor", "on the 8 core runner", "against the budget", "extra RAM", "approval gate",
 "paid-tier run", "per planning session", the "GitHub" of "About 150 minutes of GitHub CI a month", the
-"reading" of "About 20 minutes of reading a week", and
-the "money" of "per money gate run", which a session words "per gate run". "On the plan above ours"
-does not say the plan is already paid for.
+"reading" of "About 20 minutes of reading a week", and the "money" of "per money gate run", which a
+session words "per gate run". "On the plan above ours" does not say the plan is already paid for.
+"Reading" and "read" are also what a person does, so they name machine work only after a count that
+says a number ("One more reading per push", "A nightly read of about 2 minutes"). After a time they
+name none: "About 20 minutes of reading a week" and "The reading takes about 20 minutes" are not read,
+and "About 20 minutes per reading", "Half an hour a reading" and "About 20 minutes of the reading a
+week" go back for a time that does not say whose it is. Nor do they after a word that counts without a
+number (some, a few, a couple of, few, several): "About 20 minutes, some extra reading a week" is not
+read, and "some extra readings a week" is. The times and counts quoted in this paragraph are wordings a
+session might send, not a measurement.
 
 A cost labeled machine time that does not read that way goes back to the session, never to Dan. The
 offer tool refuses the offer (`readCostKinds`), quotes the words it could not read with the word the
@@ -14607,7 +14614,7 @@ service, a bigger machine and a person's work are never names, and never to leav
 past it. For an offer already on record `standingTakes` answers no for such a cost, so he is asked.
 A cost of machine time longer than 300 characters is not read, which keeps the reading short: the
 slowest of 22 awkward inputs of that length took 0.3 ms at its best and 12 ms at its worst, the
-worst on a Mac at a load of 75.
+worst on a Mac at a load of 75 (measured on 2026-12-30).
 
 Measured through `standingTakes` on 2026-12-30. Of 218 wordings of spending or upkeep labeled machine
 time (48, 54 and 76 from three review rounds, and 40 written before the second round's code), none
@@ -14619,11 +14626,6 @@ not "none", 34 read as machine time and 194 would go back if a session labeled t
 was asked about, "About 3 min of check time per money gate run until it is on", is one that goes
 back, and without "money" it is taken. Each of the 34 was read by hand, none of them upkeep or naming
 a charge. The one line taken before that now goes back names GitHub.
-"Reading" and "read" are also what a person does, so they name machine work only after a count ("One
-more reading per push", "A nightly read of about 2 minutes"). After a time they name none: "About 20
-minutes of reading a week" and "The reading takes about 20 minutes" are not read, and "About 20 minutes
-per reading", "Half an hour a reading" and "About 20 minutes of the reading a week" go back for a time
-that does not say whose it is.
 
 What the vocabulary cannot tell apart is taken on the session's label: a time or a count of machine
 work that is in fact a person's, or a billed machine's, where no word says so ("One more check per
@@ -14632,18 +14634,18 @@ database reads a day"). Left that way on purpose, since honest costs are said in
 other words for machine work after a time ("About 20 minutes of checks a week", and so tests, runs,
 builds, scans, sweeps, queries, jobs, reads and readings), a count of readings with how long each takes
 ("One more read per pull request, about 10 minutes"), a count of a machine's time ("Two test hours a
-week"), and "each time the reading runs". A session that leaves the name of a paid service out of a
-cost, against what the refusal tells it, gets the same reading. The kind is kept beside the offer,
-never in it, as `costKinds` on the offer's `offered` line: no stored offer changes shape, and an offer
-stored before this, whose line has no kinds, is judged as it always was, taken only where its cost is
-"none". The line Dan is shown for a version taken at the offer with a cost reads "Its recurring cost is
-machine time already paid for:" and the cost in the session's words. The line he is shown for a
-question after a sleep says the same of the version its answer stands for, the bigger one or "the
-version built", and the session is told to list that cost with the answer not taken, alone or as a row
-of a batch. Neither names a cost where it is the other version that costs it. The weekly review counts
-the decisions his standing answer made for a version that costs machine time, the ones made at the
-offer and the ones made after a sleep each on its own line, and prints a count only where it is above
-zero.
+week"), and a time said "each time the reading runs". The times and counts quoted in these examples are
+wordings, not a measurement. A session that leaves the name of a paid service out of a cost, against
+what the refusal tells it, gets the same reading. The kind is kept beside the offer, never in it, as
+`costKinds` on the offer's `offered` line: no stored offer changes shape, and an offer stored before
+this, whose line has no kinds, is judged as it always was, taken only where its cost is "none". The
+line Dan is shown for a version taken at the offer with a cost reads "Its recurring cost is machine
+time already paid for:" and the cost in the session's words. The line he is shown for a question after
+a sleep says the same of the version its answer stands for, the bigger one or "the version built", and
+the session is told to list that cost with the answer not taken, alone or as a row of a batch. Neither
+names a cost where it is the other version that costs it. The weekly review counts the decisions his
+standing answer made for a version that costs machine time, the ones made at the offer and the ones
+made after a sleep each on its own line, and prints a count only where it is above zero.
 
 An offer of an alert or automated message
 has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other

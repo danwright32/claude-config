@@ -307,13 +307,16 @@ and "but". Each part is one of three things:
    "added to the nightly job") unless it is said per tool call, session start, hand back, push or
    commit, which are events of a machine. A time per pull request, deploy, merge, prompt, offer,
    session or turn, where a person may be, names no machine work by itself: "About 20 s more check
-   time per merge", never "About 20 s more per merge". Nor does a time "on", "for" or "in" the
-   job, a job or this job ("Two hours a week on the nightly job"). Said "on each" or "for every"
-   job it is read as "per job" is: "Roughly 2 more minutes on each full suite run". "Reading" and
-   "read" name machine work only after a count ("One more reading per push"), since a person
-   reads too: after a time they name none, so "About 20 minutes of reading a week" and "About 20
-   minutes per reading" go back. Say whose time it is ("About 3 s of check time per reading"), or
-   say upkeep where the reading is a person's.
+   time per merge", never "About 20 s more per merge". Nor does a time "on", "for" or "in" the job,
+   a job or this job ("Two hours a week on the nightly job"). Said "on each" or "for every" job it
+   is read as "per job" is: "Roughly 2 more minutes on each full suite run". "Reading" and "read"
+   name machine work only after a count that says a number ("One more reading per push"), since a
+   person reads too. After a time they name none, so "About 20 minutes of reading a week" and "About
+   20 minutes per reading" go back, and so does "some extra reading a week", since some, a few, a
+   couple of, few and several say no number: "some extra readings a week" is read. The one exception
+   is a time said each time the reading runs ("About 3 s more each time the reading runs"), which is
+   read. Say whose time it is ("About 3 s of check time per reading"), or say upkeep where the
+   reading is a person's.
 2. How long the machine work beside it takes: a bare time with nothing after it but each, together
    or in all, as in "One more nightly job, about 2 minutes".
 3. A whole part beside machine work, with nothing after it: no charge ("no paid service", "at no
