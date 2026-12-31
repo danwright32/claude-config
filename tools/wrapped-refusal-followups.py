@@ -307,9 +307,9 @@ def main(argv):
 
     try:
         reading = transcript_records.read(root=a.root, since=since, until=until, say=None)
-        paths, reach = reading.paths(), reading.statement(name_folders=False)
+        paths, reach, unlisted = reading.paths(), reading.statement(name_folders=False), len(reading.unread)
     except transcript_records.NoRecords as e:
-        paths, reach = [], e.unnamed[0].upper() + e.unnamed[1:] + "."
+        paths, reach, unlisted = [], e.unnamed[0].upper() + e.unnamed[1:] + ".", 0
     sequences, calls, results, bad, files = read_transcripts(paths, since)
     in_period = [c for c, (ts, _) in calls.items() if ts is not None and since <= ts < until]
     print("Wrapped command refusals and what came next on %s, %s %s to %s %s (%d days, the last day not included)"
@@ -318,9 +318,13 @@ def main(argv):
     print("  %d transcripts read" % files["read"])
     print("  transcripts that could not be read: %d" % files["unreadable"])
     print("  transcripts gone before they could be read (deleted or moved after being listed): %d" % files["gone"])
+    print("  %s: %d" % (transcript_records.UNREAD_FOLDERS, unlisted))
     if files["unreadable"] or files["gone"]:
         print("  every total below leaves out whatever those %d transcripts hold"
               % (files["unreadable"] + files["gone"]))
+    if unlisted:
+        print("  every total below leaves out whatever %s" % (
+            "that 1 folder holds" if unlisted == 1 else "those %d folders hold" % unlisted))
     if bad:
         print("  %d transcript lines could not be read" % bad)
     if not in_period:

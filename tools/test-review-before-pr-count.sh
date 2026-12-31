@@ -14,6 +14,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/review-before-pr-count.py"
 HOOKS="$DIR/../payload/hooks"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/review-before-pr-count-test.XXXXXXXX")" || exit 1
@@ -136,11 +137,18 @@ check_eq "a count over the records exits 0" "0" "$rc"
 check_eq "it reads the main session's record, and neither the subagent's nor the old one" "1" "$(count_of "$out" "main session records read")"
 check "#5949 it says how far back each kind of record reaches, in whole days under a fixed label" "  whole days back that the agent records reach" "$out"
 KEEP="$(dirname "$REC")/state/keep-rules"
-mkdir -p "$KEEP" "$REC/shut"; printf 'x\n' > "$KEEP/removed.log"; chmod 000 "$KEEP/removed.log" "$REC/shut"
-shut="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$NO_LEDGER" 2>&1)"
+mkdir -p "$KEEP" "$REC/shut"; printf 'x\n' > "$KEEP/removed.log"
+if locks_out "a folder of records and a removal log that cannot be read" "$KEEP/removed.log" "$REC/shut"; then
+  shut="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$NO_LEDGER" 2>&1)"
+  check_eq "#5949 a folder of records that cannot be listed is counted" "1" "$(count_of "$shut" "folders of records that could not be listed or are links, so not counted below")"
+  check_eq "#5949 a removal log that cannot be read is counted" "1" "$(count_of "$shut" "removal logs that could not be read, so the days above may be too many")"
+fi
 chmod 755 "$REC/shut"; rmdir "$REC/shut"; rm -rf "$KEEP"
-check_eq "#5949 a folder of records that cannot be listed is counted" "1" "$(count_of "$shut" "folders of records that could not be listed or are links, so not counted below")"
-check_eq "#5949 a removal log that cannot be read is counted" "1" "$(count_of "$shut" "removal logs that could not be read, so the days above may be too many")"
+ODD="$WORK/records-odd-names"; mkdir -p "$ODD/proj"; printf '%s\n' '{"type":"user","message":{"role":"user","content":"go"}}' > "$ODD/proj/an-invented-name.jsonl"
+odd="$(python3 -I "$TOOL" --records "$ODD" --days 30 --ledger "$NO_LEDGER" 2>&1)"
+check_eq "#5949 a kind whose only record is under a name that sets no reach is not said to have none" "" "$(count_of "$odd" "records at all of the sessions run at the prompt")"
+check_eq "#5949 and how far back it goes is said not to be known" "1" "$(count_of "$odd" "records of the sessions run at the prompt, none under a name that tells how far back they go")"
+check_eq "#5949 a kind with no record at all is still said to have none" "0" "$(count_of "$odd" "records at all of the agent records")"
 check_eq "it counts the opening by the guard's own test" "1" "$(count_of "$out" "Bash calls the guard reads as opening a pull request")"
 check_eq "it counts the declared review still running at the opening" "1" "$(count_of "$out" "DECLARED: openings the guard would have refused as STILL RUNNING")"
 check_eq "and that it neither reported nor was stopped by the end of the record" "1" "$(count_of "$out" "DECLARED:   the agent neither reported after that nor was stopped by the end of the record")"

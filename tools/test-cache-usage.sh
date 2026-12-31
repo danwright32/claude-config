@@ -13,6 +13,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/cache-usage.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -337,8 +338,10 @@ absent "post: no path" "$WORK" "$out"
 absent "post: no per transcript rows" $'\tk1' "$out"
 check "#5949 post: how far back each kind of record reaches is on the window line, in numbers alone" $'\town_days=' "$(grep '^WINDOW' <<< "$out")"
 check "#5949 post: every folder of records was listed" $'\tfolders_unread=0' "$(grep '^WINDOW' <<< "$out")"
-mkdir -p "$K/-proj-shut/s9"; chmod 000 "$K/-proj-shut"
-check "#5949 post: a folder of records that cannot be listed is on the window line" $'\tfolders_unread=1' "$(runk --post | grep '^WINDOW')"
+mkdir -p "$K/-proj-shut/s9"
+if locks_out "a folder of records that cannot be listed" "$K/-proj-shut"; then
+  check "#5949 post: a folder of records that cannot be listed is on the window line" $'\tfolders_unread=1' "$(runk --post | grep '^WINDOW')"
+fi
 chmod 755 "$K/-proj-shut"; rm -rf "$K/-proj-shut"
 check "#5949 the window stated is the one asked for, to --now" "Window asked for: 7 days, from " "$(runk)"
 check "post: totals by kind" $'WEIGHTED\tkind=cli\ttranscripts=1\trequests=4\tprompts=2\tunits=5928' "$out"

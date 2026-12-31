@@ -1066,7 +1066,8 @@ is installed with the hooks and works from any repository:
 - Both say, for Dan's own sessions, agent records, and worktree and temporary folder runs, how many
   transcripts are in the window, how far back that kind really reaches, how many transcripts the
   daily cleanup removed and when it last removed any record of that kind (from `removed.log`), and
-  in capitals when the window asked for is longer than that. The Python form prints it on standard error by itself, so a count cannot forget it.
+  in capitals when the window asked for is longer than that. The Python form prints it on standard
+  error by itself, so a count cannot forget it.
 - A window that ended before now is asked for with both its ends (`since` and `until`, as seconds),
   and what is said is the part of that window each kind has.
 - A `.jsonl` file that is no transcript is left out, and how many there were is said: a plugin's log,
@@ -1104,7 +1105,8 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the
 The counting tools under `tools/` all take their files from the reader and print its lines with
 their results (`tools/lib/session-records.ts` is the TypeScript half). `tools/cache-usage.py --post`,
 `tools/lesson-citations.py` and `tools/review-before-pr-count.py`, whose output is held to a fixed
-form, give the days each kind reaches, and how many folders could not be listed, as numbers in it. Tests:
+form, give the days each kind reaches, and how many folders could not be listed or are links, as
+numbers in it. Tests:
 `hooks/test-transcript-records.sh`, `hooks/test-count-script-notice.sh`.
 
 #### Copy the records before a count (#3413)

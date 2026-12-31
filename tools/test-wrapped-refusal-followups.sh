@@ -12,6 +12,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/wrapped-refusal-followups.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -101,9 +102,17 @@ out="$(run)"; rc=$?
 check "the period is stated in ET, with its length" "2026-10-23 ET to 2026-11-04 ET (12 days, the last day not included)" "$out"
 check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
 check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 12.0 days, from 2026-10-23" "$out"
-mkdir -p "$P/-proj-shut/s9"; chmod 000 "$P/-proj-shut"
-check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" "$(run)"
+mkdir -p "$P/-proj-shut/s9"
+if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
+  check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" "$(run)"
+fi
 chmod 755 "$P/-proj-shut"; rm -rf "$P/-proj-shut"
+ln -s "$P/-proj-b" "$P/-proj-linked"
+linked="$(run)"
+rm "$P/-proj-linked"
+check "#5949 a linked project folder is said beside the totals" "  folders of records that could not be listed or are links: 1" "$linked"
+check "#5949 and the totals say they leave it out" "every total below leaves out whatever that 1 folder holds" "$linked"
+check "#5949 and none is said where there is none" "  folders of records that could not be listed or are links: 0" "$out"
 check "every Bash call in the period is counted once, a resumed copy included" "Bash calls: 17" "$out"
 check "an unreadable transcript line is counted, never skipped silently" "1 transcript lines could not be read" "$out"
 check "refusals are counted against the Bash calls, a quoted refusal sentence excluded" "refused by the wrapped command gate: 8 (47.1% of Bash calls), in 7 episodes" "$out"
@@ -174,12 +183,8 @@ U="$WORK/unread"
 mkdir -p "$U"
 cp -R "$P/." "$U/"
 printf '%s\n' '{"type":"assistant","timestamp":"2026-10-25T15:00:00Z","message":{"content":[{"type":"tool_use","id":"u1","name":"Bash","input":{"command":"bash ./locked-zq.sh && git push"}}]}}' > "$U/-proj-b/locked-zq.jsonl"
-chmod 000 "$U/-proj-b/locked-zq.jsonl"
 ln -s "$U/-proj-b/deleted-zq.jsonl" "$U/-proj-b/gone-zq.jsonl"
-if [ -r "$U/-proj-b/locked-zq.jsonl" ]; then
-  # Running as a user chmod cannot lock out (root): the unreadable case cannot be built here.
-  echo "SUITE-PART-UNMEASURED a file with no read permission is still readable to this user, so the unreadable transcript case was not tested"
-else
+if locks_out "a transcript that cannot be opened" "$U/-proj-b/locked-zq.jsonl"; then
   out="$(python3 "$TOOL" --root "$U" --ledger "$L/refusals.tsv" --since 2026-10-23 --until 2026-11-04 2>&1)"; rc=$?
   [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: a run with an unreadable transcript exits $rc"; echo "${out:0:3000}"; }
   check "a transcript that cannot be opened is counted" "transcripts that could not be read: 1" "$out"

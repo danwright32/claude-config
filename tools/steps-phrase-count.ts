@@ -47,12 +47,12 @@
 // sentence is seen at once and not only when none is found at all, which the line says too.
 //
 // Exit codes, each distinct (L11): 0 counted, 2 bad arguments, 3 the folder could not be read,
-// 4 perl could not be run.
+// 4 perl could not be run, 5 python3 could not be run.
 import { spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, normalize } from 'node:path'
-import { mainSessions } from './lib/session-records.ts'
+import { mainSessions, NoPython } from './lib/session-records.ts'
 import { turnIn, turnReadArgv } from '../payload/mods/manual-steps/hooks/turn.ts'
 import { AFTER_REFUSAL, PHRASES, phraseIn, saysNoneNow, saysNothingFromRefusal } from '../payload/mods/manual-steps/hooks/waiting.ts'
 
@@ -324,6 +324,10 @@ const main = (): number => {
       takeRead(read, name, r.stdout)
     }
   } catch (err) {
+    if (err instanceof NoPython) {
+      console.error(`steps-phrase-count: ${err.message}`)
+      return 5
+    }
     console.error(fromTilde(`steps-phrase-count: ${projects} could not be read (${err instanceof Error ? err.message : String(err)}), so nothing was counted.`))
     return 3
   }

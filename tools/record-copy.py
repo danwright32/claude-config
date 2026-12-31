@@ -13,7 +13,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "payload", "hooks", "lib"))
 from keep_rules import DAY, claude_home  # noqa: E402
-from transcript_records import KEYS, NoRecords, days_text, reach_text, read, when  # noqa: E402
+from transcript_records import KEYS, NoRecords, days_text, reach_text, read, when, why_unread  # noqa: E402
 
 LABEL = re.compile(r"^[A-Za-z0-9._-]+$")
 GB = 1024 ** 3
@@ -31,7 +31,7 @@ def measure(home, now, days, wanted):
     unread = reading.unread
     if unread:
         return None, ("%d folder(s) of records could not be read, so any count would leave out what they hold: %s"
-                      % (len(unread), "; ".join(unread[:5]) + ("; and %d more" % (len(unread) - 5) if len(unread) > 5 else "")))
+                      % (len(unread), "; ".join("%s (%s)" % (p, why_unread(p)) for p in unread[:5]) + ("; and %d more" % (len(unread) - 5) if len(unread) > 5 else "")))
     return reading, None
 
 

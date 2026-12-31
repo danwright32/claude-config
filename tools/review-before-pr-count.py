@@ -75,8 +75,7 @@ ledger is said to have none, which is not the same answer as a ledger with nothi
 --records the folder holding one folder a project, each with one .jsonl a main session
            (default ~/.claude/projects). In the guard's count, records of subagents sit a level
            deeper and are not read, as the guard reads only the session's own transcript;
-           --pr-figures reads them too, since a subagent can open a pull request. A folder that
-           cannot be listed stops either with exit 2.
+           --pr-figures reads them too, since a subagent can open a pull request.
 --hooks    the hooks folder whose lib/ the reading comes from (default: payload/hooks beside this
            script's checkout).
 Exit 0 counted; 2 wrong arguments or a library missing; 3 the planted rows came out wrong.
@@ -408,12 +407,16 @@ REACHES = {"own": "sessions run at the prompt", "agent": "agent records", "run":
 def print_reach(reading):
     for kind in reading.kinds:
         reach = kind.reach(reading.now)
-        if reach is None:
+        if kind.empty():
             sys.stdout.write("%7d  records at all of the %s\n" % (0, REACHES[kind.key]))
+        elif reach is None:
+            sys.stdout.write("%7d  records of the %s, %s\n" % (
+                len(kind.files + kind.older + kind.no_plain_files), REACHES[kind.key], kind.no_reach_text()))
         else:
             sys.stdout.write("%7d  whole days back that the %s reach\n" % (reach, REACHES[kind.key]))
     if reading.unread:
-        sys.stdout.write("%7d  folders of records that could not be listed or are links, so not counted below\n" % len(reading.unread))
+        import transcript_records
+        sys.stdout.write("%7d  %s, so not counted below\n" % (len(reading.unread), transcript_records.UNREAD_FOLDERS))
     if reading.log_unread:
         sys.stdout.write("%7d  removal logs that could not be read, so the days above may be too many\n" % len(reading.log_unread))
 

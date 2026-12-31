@@ -53,6 +53,19 @@ def files_text(n, one, many):
     return "%d %s" % (n, one if n == 1 else many)
 
 
+UNREAD_FOLDERS = "folders of records that could not be listed or are links"
+
+
+def why_unread(folder):
+    if os.path.islink(folder):
+        return "folder is a link, which is never followed"
+    try:
+        os.listdir(folder)
+    except OSError as e:
+        return "folder cannot be listed: %s" % (e.strerror or e)
+    return "folder could not be listed"
+
+
 class Kind:
     def __init__(self, key, name):
         self.key, self.name = key, name
@@ -246,14 +259,15 @@ def gather(reading):
     kinds = {k.key: k for k in reading.kinds}
     parts = lambda path: os.path.relpath(path, reading.root).split(os.sep)
 
-    def take(key, path, st, part, written, tells_reach):
+    def take(key, path, st, part, written, ordinary_name):
         k = kinds.get(key)
         if k is None:
             return
         plain = stat.S_ISREG(st.st_mode)
-        if tells_reach and (k.oldest is None or written < k.oldest):
+        if ordinary_name and (k.oldest is None or written < k.oldest):
             k.oldest = written
         in_window = reading.start is None or written is None or written >= reading.start
+        reading.other_names += in_window and plain and not ordinary_name
         (k.older if not in_window else k.files if plain else k.no_plain_files).append(Record(path, st, part))
 
     def leave_out(st):
@@ -269,7 +283,7 @@ def gather(reading):
         if part is None and path.endswith(".jsonl"):
             leave_out(st)
             continue
-        take(KEY_OF[rule_kind], path, st, part, st.st_mtime, tells_reach=True)
+        take(KEY_OF[rule_kind], path, st, part, st.st_mtime, ordinary_name=True)
     for path, st in jsonl_entries(reading.root, reading.unread):
         if path in sorted_already:
             continue
@@ -278,9 +292,8 @@ def gather(reading):
         if part is None:
             leave_out(st)
             continue
-        reading.other_names += stat.S_ISREG(st.st_mode)
         key = "run" if keep_rules.run_folder(where[0]) else ("own" if part == "sessions" else "agent")
-        take(key, path, st, part, last_written(path, st), tells_reach=False)
+        take(key, path, st, part, last_written(path, st), ordinary_name=False)
 
 
 def read_removals(reading):

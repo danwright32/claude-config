@@ -372,7 +372,7 @@ def main():
                 continue
             for h in found:
                 seen.setdefault(h["id"], h)
-    print(f"transcripts read: {len(paths) - unread}; could not be read, so left out of every count below: {unread}; folders of records that could not be listed, so left out too: {unlisted}; records since {CUTOFF}Z; distinct refused or held tool calls: {len(seen)}")
+    print(f"transcripts read: {len(paths) - unread}; could not be read, so left out of every count below: {unread}; {transcript_records.UNREAD_FOLDERS}, so left out too: {unlisted}; records since {CUTOFF}Z; distinct refused or held tool calls: {len(seen)}")
     by = {}
     for h in seen.values():
         by.setdefault(h["guard"], []).append(h)

@@ -21,12 +21,13 @@
 // number this session offered, which lives in memory, so every picker in the shape it reads is
 // counted (an upper bound); and a record older than Claude Code keeps is gone.
 //
-// Exit codes, each distinct (L11): 0 counted, 2 bad arguments, 3 the folder could not be read.
+// Exit codes, each distinct (L11): 0 counted, 2 bad arguments, 3 the folder could not be read,
+// 5 python3 could not be run.
 import { closeSync, openSync, readSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { mainSessions } from './lib/session-records.ts'
+import { mainSessions, NoPython } from './lib/session-records.ts'
 import { askFault } from '../payload/mods/mod-kit/hooks/shown.ts'
 import { guardAsks } from '../payload/mods/mod-kit/hooks/designquestions.ts'
 import { biggerSpareRows } from '../payload/mods/mod-kit/hooks/biggerisbetter.ts'
@@ -204,6 +205,10 @@ const main = (): number => {
       }
     }
   } catch (err) {
+    if (err instanceof NoPython) {
+      console.error(`picker-check-count: ${err.message}`)
+      return 5
+    }
     console.error(`picker-check-count: ${projects} could not be read (${err instanceof Error ? err.message : String(err)}), so nothing was counted.`)
     return 3
   }

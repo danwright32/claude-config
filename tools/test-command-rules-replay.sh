@@ -13,6 +13,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/command-rules-replay.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -74,10 +75,12 @@ PY
 
 run(){ out="$(python3 "$TOOL" "$@" 2>&1)"; rc=$?; }
 
-mkdir -p "$P/-proj-shut"; chmod 000 "$P/-proj-shut"
-run --root "$P"
+mkdir -p "$P/-proj-shut"
+if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
+  run --root "$P"
+  check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" "$out"
+fi
 chmod 755 "$P/-proj-shut"; rmdir "$P/-proj-shut"
-check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" "$out"
 run --root "$P"
 exits "#5333 a replay of the last 30 days ends well" 0 "$rc" "$out"
 check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"

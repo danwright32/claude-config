@@ -17,6 +17,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/record-copy.py"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/record-copy.XXXXXX")" || { echo "FAIL: could not make a scratch folder"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 trap 'chmod -R u+rwx "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
@@ -107,14 +108,15 @@ ok "#5949 removal log: a window it does not cut into is still copied" "[ $rc -eq
 printf 'a line cut sho\n' >> "$H/state/keep-rules/removed.log"
 out="$(run copy --days 14 --label cut --kinds agent)"
 ok "#5949 removal log: a line of it that cannot be read is said with the copy" "has '1 line of the removal log could not be read' \"\$out\""
-chmod 000 "$H/state/keep-rules/removed.log"
-out="$(run copy --days 14 --label locked --kinds agent)"; rc=$?
-ok "#5949 removal log that cannot be read: the copy is refused, since what was removed is not known" "[ $rc -eq 3 ] && has 'Refused: the removal log at' \"\$out\" && has 'Nothing was copied' \"\$out\""
-out="$(run report --days 14 --kinds agent)"; rc=$?
-ok "#5949 removal log that cannot be read: the report is refused too" "[ $rc -eq 3 ]"
-out="$(run copy --days 14 --label locked --kinds agent --accept-shorter)"; rc=$?
-ok "#5949 removal log that cannot be read: accepted, the copy goes on and says so" "[ $rc -eq 0 ] && has 'could not be read' \"\$out\""
-ok "#5949 removal log that cannot be read: and COPY.txt keeps it" "grep -q 'The removal log at .* could not be read' \"$COPIES\"/locked-*/COPY.txt"
+if locks_out "a removal log that cannot be read" "$H/state/keep-rules/removed.log"; then
+  out="$(run copy --days 14 --label locked --kinds agent)"; rc=$?
+  ok "#5949 removal log that cannot be read: the copy is refused, since what was removed is not known" "[ $rc -eq 3 ] && has 'Refused: the removal log at' \"\$out\" && has 'Nothing was copied' \"\$out\""
+  out="$(run report --days 14 --kinds agent)"; rc=$?
+  ok "#5949 removal log that cannot be read: the report is refused too" "[ $rc -eq 3 ]"
+  out="$(run copy --days 14 --label locked --kinds agent --accept-shorter)"; rc=$?
+  ok "#5949 removal log that cannot be read: accepted, the copy goes on and says so" "[ $rc -eq 0 ] && has 'could not be read' \"\$out\""
+  ok "#5949 removal log that cannot be read: and COPY.txt keeps it" "grep -q 'The removal log at .* could not be read' \"$COPIES\"/locked-*/COPY.txt"
+fi
 chmod 600 "$H/state/keep-rules/removed.log"
 
 # ---- go on anyway: the copy states the shorter window it really has ----
@@ -165,27 +167,35 @@ ok "copy folder read only: exits 1 and claims no copy" "[ $rc -eq 1 ] && has 'co
 
 # ---- a record that cannot be read: the copy is not whole, and says so ----
 plant
-chmod 000 "$P/-Users-x-proj/$OWN2.jsonl"
-out="$(run copy --days 7 --label unreadable)"; rc=$?
+if locks_out "a record that cannot be read" "$P/-Users-x-proj/$OWN2.jsonl"; then
+  out="$(run copy --days 7 --label unreadable)"; rc=$?
+  ok "unreadable record: exits 1" "[ $rc -eq 1 ]"
+  ok "unreadable record: names the record and says the copy is not whole" 'has "$OWN2.jsonl" "$out" && has "is not whole" "$out"'
+  ok "unreadable record: claims no finished copy, and the unfinished one is marked" '! has "Copied " "$out" && [ ! -e "$COPIES/unreadable-20261121-120000" ] && [ -d "$COPIES/unreadable-20261121-120000.incomplete" ]'
+fi
 chmod 600 "$P/-Users-x-proj/$OWN2.jsonl"
-ok "unreadable record: exits 1" "[ $rc -eq 1 ]"
-ok "unreadable record: names the record and says the copy is not whole" 'has "$OWN2.jsonl" "$out" && has "is not whole" "$out"'
-ok "unreadable record: claims no finished copy, and the unfinished one is marked" '! has "Copied " "$out" && [ ! -e "$COPIES/unreadable-20261121-120000" ] && [ -d "$COPIES/unreadable-20261121-120000.incomplete" ]'
 
 # ---- a folder of records that cannot be read: never counted as empty ----
 plant
-chmod 000 "$P/-Users-x-proj--claude-worktrees-w1"
-out="$(run report --days 7)"; rc=$?
-ok "unreadable project folder, report: exits 1 and names the folder" "[ $rc -eq 1 ] && has 'could not be read' \"\$out\" && has '-Users-x-proj--claude-worktrees-w1' \"\$out\""
-ok "unreadable project folder, report: claims no counts" '! has "transcripts in the window" "$out"'
-out="$(run copy --days 7 --label unreadfolder)"; rc=$?
+if locks_out "a project folder that cannot be listed" "$P/-Users-x-proj--claude-worktrees-w1"; then
+  out="$(run report --days 7)"; rc=$?
+  ok "unreadable project folder, report: exits 1 and names the folder" "[ $rc -eq 1 ] && has 'could not be read' \"\$out\" && has '-Users-x-proj--claude-worktrees-w1' \"\$out\""
+  ok "unreadable project folder, report: claims no counts" '! has "transcripts in the window" "$out"'
+  ok "#5949 unreadable project folder, report: with the reason, and no word of a link" "has 'w1 (folder cannot be listed: Permission denied)' \"\$out\" && ! has 'link' \"\$out\""
+  out="$(run copy --days 7 --label unreadfolder)"; rc=$?
+  ok "unreadable project folder, copy: exits 1 and copies nothing" "[ $rc -eq 1 ] && [ ! -e '$COPIES' ] && ! has 'Copied ' \"\$out\""
+fi
 chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
-ok "unreadable project folder, copy: exits 1 and copies nothing" "[ $rc -eq 1 ] && [ ! -e '$COPIES' ] && ! has 'Copied ' \"\$out\""
 plant
-chmod 000 "$P/-Users-x-proj/$OWN1/subagents"
-out="$(run report --days 7)"; rc=$?
+if locks_out "a folder inside a session that cannot be listed" "$P/-Users-x-proj/$OWN1/subagents"; then
+  out="$(run report --days 7)"; rc=$?
+  ok "unreadable folder inside a session: exits 1 and names it" "[ $rc -eq 1 ] && has '$OWN1/subagents' \"\$out\""
+fi
 chmod 755 "$P/-Users-x-proj/$OWN1/subagents"
-ok "unreadable folder inside a session: exits 1 and names it" "[ $rc -eq 1 ] && has '$OWN1/subagents' \"\$out\""
+plant
+mkdir -p "$WORK/elsewhere"; ln -s "$WORK/elsewhere" "$P/-Users-x-linked"
+out="$(run report --days 7)"; rc=$?
+ok "#5949 a linked project folder: exits 1 and says the link is why" "[ $rc -eq 1 ] && has '$P/-Users-x-linked (folder is a link, which is never followed)' \"\$out\""
 
 # ---- too little free space for the copy: refused before anything is written ----
 plant

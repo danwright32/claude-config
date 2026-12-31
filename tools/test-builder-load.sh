@@ -12,6 +12,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/builder-load.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -126,9 +127,11 @@ exits "a measured window exits 0" 0 "$rc" "$out"
 check "the window is stated" $'WINDOW\tsince=2026-10-20T00:00:00\tuntil=2026-10-21T00:00:00' "$out"
 check "#5949 how far back the agent records reach is stated with the result" "agent records: " "$out"
 check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 1 day, from " "$out"
-mkdir -p "$P/-proj-shut/s9"; chmod 000 "$P/-proj-shut"
-check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" \
-  "$(run --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00)"
+mkdir -p "$P/-proj-shut/s9"
+if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
+  check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" \
+    "$(run --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00)"
+fi
 chmod 755 "$P/-proj-shut"; rm -rf "$P/-proj-shut"
 check "every transcript is accounted for, the untyped run among them" \
   $'FILES\ttranscripts=8\toutside_window=2\tunreadable=0\tin_window_no_requests=0\tin_window_measured=6\tuntyped=1' "$out"

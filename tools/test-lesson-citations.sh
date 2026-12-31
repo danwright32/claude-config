@@ -17,6 +17,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/lesson-citations.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -81,11 +82,13 @@ mkdir -p "$P/-Users-x-Slate/made-up-plugin"
 printf '{"invented":"log"}\n' > "$P/-Users-x-Slate/made-up-plugin/injections.jsonl"
 counts="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>/dev/null)"
 check "#5949 a plugin's log is not one of the transcripts read" "$(grep -o ' READ [0-9]* ' <<< "$out")" "$counts"
-mkdir -p "$P/-Users-x-shut"; chmod 000 "$P/-Users-x-shut"
-shut="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>/dev/null | grep '^HOST ')"
-chmod 755 "$P/-Users-x-shut"; rmdir "$P/-Users-x-shut"
 unread_in(){ grep -o ' UNREAD [0-9]*' <<< "$1" | tr -dc '0-9'; }
-check "#5949 a folder of records that cannot be listed is unread in the header the other Mac gets" "$(( $(unread_in "$counts") + 1 ))" "$(unread_in "$shut")"
+mkdir -p "$P/-Users-x-shut"
+if locks_out "a folder of records that cannot be listed" "$P/-Users-x-shut"; then
+  shut="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>/dev/null | grep '^HOST ')"
+  check "#5949 a folder of records that cannot be listed is unread in the header the other Mac gets" "$(( $(unread_in "$counts") + 1 ))" "$(unread_in "$shut")"
+fi
+chmod 755 "$P/-Users-x-shut"; rmdir "$P/-Users-x-shut"
 faulty="$(python3 -B -c '
 import runpy, socket, sys
 def broken():

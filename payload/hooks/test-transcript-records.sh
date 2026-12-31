@@ -9,6 +9,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 READER="$DIR/lib/transcript_records.py"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/transcript-records.XXXXXX")" || { echo "FAIL: could not make a scratch folder"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 trap 'chmod -R u+rwx "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
@@ -52,6 +53,14 @@ print(" ".join("%s=%d" % (k.key, len(k.files)) for k in r.kinds))
 print("unread", len(r.unread))
 print("older", " ".join(p.rsplit("/", 1)[1] for p in r.older()))
 print("fields", " ".join(r.reach_fields()))
+PY
+cat > "$WORK/why.py" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import transcript_records
+for path in sys.argv[3:]:
+    print(transcript_records.why_unread(path))
 PY
 cat > "$WORK/nameless.py" <<'PY'
 import sys
@@ -150,6 +159,10 @@ says "a transcript under a name no session has today is read, never dropped" "$P
 says "and said" "Read too: 1 file in the place of a transcript under a name Claude Code gives none"
 rec "$P/-Users-x-proj/an-old-export.jsonl" 200
 out="$(reader window --days 30 2>&1)"
+says "a file under such a name, older than the window: not among those read" "Read too: 1 file in the place"
+out="$(reader window --days 30 --kinds agent 2>&1)"
+silent "a file under such a name, of a kind not asked for: not said to be read" "Read too"
+out="$(reader window --days 30 2>&1)"
 says "a file under a name no session has does not set how far back its kind reaches" "(29.0 days back); the window it really has is 29.0 days (30 asked)"
 silent "and its age is no kind's" "200.0 days back"
 rm "$P/-Users-x-proj/$OWN1.jsonl" "$P/-Users-x-proj/$OWN2.jsonl"
@@ -216,19 +229,22 @@ says "removal log: the rotated half of the log is read too, and the other files 
 silent "removal log: a removed notes folder is no record of any kind" "2026-11-20 12:00 EST, so records"
 says "removal log: a line that cannot be read is said" "1 line of the removal log could not be read"
 says "removal log: a removal long ago does not lengthen a reach, runs still reach 12 days" "the window it really has is 12.0 days (30 asked)"
-chmod 000 "$LOG"
-out="$(reader window --days 5 2>&1)"
-chmod 600 "$LOG"
-says "removal log that cannot be opened: said, never taken for no removals" "The removal log at $LOG could not be read"
-chmod 000 "$LOG"
-out="$(script kinds 2>/dev/null)"
-chmod 600 "$LOG"
-says "removal log that cannot be opened: said among the bare numbers too" "folders_unread=0 removal_log_unread=1"
-chmod 000 "$LOG.1"
-out="$(script nameless 2>&1)"
-chmod 600 "$LOG.1"
-says "rotated removal log that cannot be opened: a page others read says so" "The removal log could not be read"
-silent "rotated removal log that cannot be opened: and holds no piece of its name" "log.1"
+if locks_out "a removal log that cannot be opened" "$LOG"; then
+  out="$(reader window --days 5 2>&1)"
+  says "removal log that cannot be opened: said, never taken for no removals" "The removal log at $LOG could not be read"
+  out="$(script kinds 2>/dev/null)"
+  chmod 600 "$LOG"
+  says "removal log that cannot be opened: said among the bare numbers too" "folders_unread=0 removal_log_unread=1"
+fi
+if locks_out "a rotated removal log that cannot be opened" "$LOG.1"; then
+  out="$(script nameless 2>&1)"
+  chmod 600 "$LOG.1"
+  says "rotated removal log that cannot be opened: a page others read says so" "The removal log could not be read"
+  silent "rotated removal log that cannot be opened: and holds no piece of its name" "log.1"
+fi
+out="$(chmod() { [ "$1" = 000 ] || command chmod "$@"; }; locks_out "an invented case" "$LOG" "$P")"; rc=$?
+exits "a user permissions do not stop: the cases that need them are skipped" 1
+says "and said to be unmeasured, with which" "SUITE-PART-UNMEASURED an invented case: "
 
 plant
 mkdir -p "$WORK/elsewhere/subagents"
@@ -244,6 +260,15 @@ silent "a link deeper in a session's folder is no folder of records" "tool-resul
 out="$(script nameless 2>&1)"
 says "a linked folder, on a page others read: counted" "2 of them links"
 silent "a linked folder, on a page others read: not named" "-Users-x-linked"
+mkdir -p "$P/-Users-x-shut"
+if locks_out "why a folder that is not a link was not read" "$P/-Users-x-shut"; then
+  out="$(python3 -I -B "$WORK/why.py" "$DIR/lib" "$NOW" "$P/-Users-x-linked" "$P/-Users-x-shut" "$P" 2>&1)"
+  chmod 755 "$P/-Users-x-shut"
+  same "why a folder was not read: a link, one that cannot be listed with the reason given, and one that can be by now" \
+    "folder is a link, which is never followed
+folder cannot be listed: Permission denied
+folder could not be listed" "$out"
+fi
 
 plant
 out="$(script kinds 2>"$WORK/said")"
@@ -260,34 +285,35 @@ out="$(script missing "$WORK/not-there" 2>&1)"; rc=$?
 exits "import: a folder that is not there raises, never an empty count" 1
 says "import: and says which folder" "there is no records folder at $WORK/not-there"
 
-chmod 000 "$P/-Users-x-proj--claude-worktrees-w1"
-out="$(reader paths --days 30 2>&1)"; rc=$?
-exits "unreadable folder, command line: exits 1" 1
-says "unreadable folder, command line: says so" "could not be read"
-says "unreadable folder, command line: names it" "-Users-x-proj--claude-worktrees-w1"
-silent "unreadable folder, command line: prints no path" "$OWN1"
-out="$(script kinds 2>&1)"
-chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
-says "unreadable folder, import: handed to the caller" "unread 1"
-says "unreadable folder, import: among the bare numbers too" "folders_unread=1"
-says "unreadable folder, import: the statement says what is missing" "1 folder of records could not be read"
-chmod 000 "$P/-Users-x-proj--claude-worktrees-w1"
-out="$(script nameless 2>&1)"
-chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
-says "a statement for a page others read: says what is missing" "1 folder of records could not be read"
-says "a statement for a page others read: and how far back each kind reaches" "agent records: 2 transcripts in the window"
-silent "a statement for a page others read: names no folder" "$WORK"
-silent "a statement for a page others read: nor a project" "-Users-x-proj"
+if locks_out "a project folder that cannot be listed" "$P/-Users-x-proj--claude-worktrees-w1"; then
+  out="$(reader paths --days 30 2>&1)"; rc=$?
+  exits "unreadable folder, command line: exits 1" 1
+  says "unreadable folder, command line: says so" "could not be read"
+  says "unreadable folder, command line: names it" "-Users-x-proj--claude-worktrees-w1"
+  silent "unreadable folder, command line: prints no path" "$OWN1"
+  out="$(script kinds 2>&1)"
+  says "unreadable folder, import: handed to the caller" "unread 1"
+  says "unreadable folder, import: among the bare numbers too" "folders_unread=1"
+  says "unreadable folder, import: the statement says what is missing" "1 folder of records could not be read"
+  out="$(script nameless 2>&1)"
+  chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
+  says "a statement for a page others read: says what is missing" "1 folder of records could not be read"
+  says "a statement for a page others read: and how far back each kind reaches" "agent records: 2 transcripts in the window"
+  silent "a statement for a page others read: names no folder" "$WORK"
+  silent "a statement for a page others read: nor a project" "-Users-x-proj"
+fi
 rec "$P/-Users-x-proj/another-shape/subagents/agent-a9.jsonl" 1
-chmod 000 "$P/-Users-x-proj/another-shape"
-out="$(reader paths --days 30 2>&1)"; rc=$?
-chmod 755 "$P/-Users-x-proj/another-shape"
-exits "unreadable folder of a session under a name no session has today: exits 1" 1
-says "unreadable folder of a session under a name no session has today: named" "$P/-Users-x-proj/another-shape"
-chmod 000 "$P/-Users-x-proj/memory"
-out="$(reader paths --days 30 2>&1)"; rc=$?
-chmod 755 "$P/-Users-x-proj/memory"
-exits "an unreadable memory folder holds no record, so the count goes on" 0
+if locks_out "the folder of a session under a name no session has today, when it cannot be listed" "$P/-Users-x-proj/another-shape"; then
+  out="$(reader paths --days 30 2>&1)"; rc=$?
+  chmod 755 "$P/-Users-x-proj/another-shape"
+  exits "unreadable folder of a session under a name no session has today: exits 1" 1
+  says "unreadable folder of a session under a name no session has today: named" "$P/-Users-x-proj/another-shape"
+fi
+if locks_out "a memory folder that cannot be listed" "$P/-Users-x-proj/memory"; then
+  out="$(reader paths --days 30 2>&1)"; rc=$?
+  chmod 755 "$P/-Users-x-proj/memory"
+  exits "an unreadable memory folder holds no record, so the count goes on" 0
+fi
 rm -rf "$H"; mkdir -p "$H"; ln -s "$WORK" "$P"
 out="$(reader window --days 5 2>&1)"; rc=$?
 exits "a records folder that is a link: exits 1" 1

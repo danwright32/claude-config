@@ -505,7 +505,7 @@ def find_files(root, projects, since, until):
         return None
 
     return (len(names), [(p, problem(p)) for p in wanted(reading.paths())], len(wanted(reading.older())),
-            [(p, "folder cannot be listed, or is a link") for p in wanted(reading.unread)], reading.statement(name_folders=False))
+            [(p, transcript_records.why_unread(p)) for p in wanted(reading.unread)], reading.statement(name_folders=False))
 
 
 def home_relative(path):
