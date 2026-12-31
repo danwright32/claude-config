@@ -4,7 +4,7 @@ import { NEEDS, ROW_NEEDS } from './mod-kit/needsdan.ts'
 import { askFault } from './mod-kit/shown.ts'
 import { MORNING_TOOL, isNoted, keptOf, listOf, morningPickers, pickersFromBefore, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, waitingTold, type HisWords, type KeptMorning, type Offered, type TickRow } from './morningbatch.ts'
 import { dirsOf } from './mergedeploy.ts'
-import type { HeldDelivery } from './nightheld.ts'
+import { mustAskOf, NOT_TOLD, type HeldDelivery, type HeldRefused } from './nightheld.ts'
 import { expandCommands } from './nightbans.ts'
 import { ghWords, type Cmd } from './nobuild.ts'
 import { settledKey, type ItemState, type Named } from './settled.ts'
@@ -47,6 +47,7 @@ type KeptRows = {
   required: [string, readonly string[] | null][] | null
   put: string[]
   facts: string[]
+  mustAsk?: [string, string][]
   key: string | null
   keys: string[]
   his: string[]
@@ -82,7 +83,12 @@ const takeKept = (v: unknown) => {
   if (typeof v !== 'object' || v === null) return
   const k = v as Partial<Record<keyof KeptRows, unknown>>
   if (Array.isArray(k.required))
-    morningRows = { required: new Map(pairs(k.required).map(([n, options]) => [n, Array.isArray(options) ? strings(options) : undefined])), put: new Set(strings(k.put)), facts: new Set(strings(k.facts)) }
+    morningRows = {
+      required: new Map(pairs(k.required).map(([n, options]) => [n, Array.isArray(options) ? strings(options) : undefined])),
+      put: new Set(strings(k.put)),
+      facts: new Set(strings(k.facts)),
+      mustAsk: new Map(pairs(k.mustAsk).map(([n, kind]) => [n, typeof kind === 'string' && kind.trim() ? kind : NOT_TOLD])),
+    }
   morningKey = typeof k.key === 'string' ? k.key : undefined
   for (const key of strings(k.keys)) keysGiven.add(key)
   for (const n of strings(k.his)) hisQuestions.add(n)
@@ -117,6 +123,7 @@ async function keepRows($: EngineInterface): Promise<void> {
     required: morningRows === undefined ? null : [...morningRows.required].map(([n, options]) => [n, options ?? null]),
     put: [...(morningRows?.put ?? [])],
     facts: [...(morningRows?.facts ?? [])],
+    mustAsk: [...(morningRows?.mustAsk ?? [])],
     key: morningKey ?? null,
     keys: [...keysGiven],
     his: [...hisQuestions],
@@ -204,15 +211,15 @@ export async function answeredAlone($: EngineInterface, n: string): Promise<void
   onlyStillOpen(other => other !== n)
   await keepRows($)
 }
-export async function setMorningRows($: EngineInterface, o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }): Promise<void> {
+export async function setMorningRows($: EngineInterface, o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: readonly HeldRefused[] }): Promise<void> {
   await readyOrAsHeld($)
   const required = new Map<string, readonly string[] | undefined>()
   o.questions.forEach((q, k) => required.set(questionRow(q, k), q.options ?? []))
   for (let k = 1; k <= o.merges; k++) required.set(`4.${k}`, undefined)
   lookKinds(o.look).forEach((_, k) => required.set(`7.${k + 1}`, undefined))
   sameRows(o.parked).forEach((_, k) => required.set(`8.${k + 1}`, undefined))
-  for (let k = 1; k <= o.banned; k++) required.set(`9.${k}`, undefined)
-  morningRows = { required }
+  for (let k = 1; k <= o.banned.length; k++) required.set(`9.${k}`, undefined)
+  morningRows = { required, mustAsk: new Map(mustAskOf(o.banned)) }
   morningKey = undefined
   unsettled.clear()
   await keepRows($)
@@ -226,7 +233,7 @@ export async function addMorningQuestions($: EngineInterface, questions: readonl
     put.delete(n)
     facts.delete(n)
   }
-  morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts }
+  morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts, ...(morningRows?.mustAsk ? { mustAsk: morningRows.mustAsk } : {}) }
   await keepRows($)
 }
 
@@ -359,7 +366,7 @@ export const MORNING_PICKER_SCHEMA = {
           pr: { type: 'number', description: 'A merge: the pull request number.' },
           control: { type: 'string', description: 'A merge: the control it changes, in a few words ("what the Slack drafts gate decides").' },
           workCount: { type: 'boolean', description: 'A merge: whether it also needs the work MacBook count.' },
-          needs: { type: 'string', enum: [...ROW_NEEDS], description: `Only where the row needs Dan, the one reason that is true of it: ${ROW_NEEDS.map(kind => `${kind} (${NEEDS[kind]})`).join('; ')}. Left out, the row is settled on your recommendation and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: those are asked. A merge that weakens a check, or lets more past one, is loosens-access.` },
+          needs: { type: 'string', enum: [...ROW_NEEDS], description: `Only where the row needs Dan, the one reason that is true of it: ${ROW_NEEDS.map(kind => `${kind} (${NEEDS[kind]})`).join('; ')}. Left out, the row is settled on your recommendation and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: those are asked. A merge that weakens a check, or lets more past one, is loosens-access. A 9.n row the morning names as a database change held because it deletes data, or could not be told to delete nothing, always carries cannot-be-undone and is asked whatever you recommend: given any other way it is refused.` },
           quote: { type: 'string', description: 'With needs he-asked: his own words, copied from one message he typed in this session.' },
           waitsOn: { type: 'string', description: 'An 8.n row only, where a tick would only pick it up now and what it waits on has not happened yet: what that is, in one plain line. The row is left out of the pickers and the tool itself shows it to Dan in one line, unless it was already put to him or gives a reason in needs: those are asked.' },
           answer: { type: 'string', description: 'A 3.n row you settle: the noted choice you take, word for word, or what you settled on where it was noted with none.' },

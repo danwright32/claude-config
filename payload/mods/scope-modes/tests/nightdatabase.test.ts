@@ -146,7 +146,7 @@ describe('the reader answer, read so that anything but a clear pass refuses (#59
 })
 
 describe('what a refused database change is told (#5964)', () => {
-  const KEPT = ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.'
+  const KEPT = ' This session keeps it and asks Dan about it when sleep mode ends, whatever it would recommend, so there is no need to note it or keep it anywhere else.'
   test('one that deletes data waits for Dan', () => {
     expect(databaseDeny({ what: 'run supabase db push', why: '003_drop.sql deletes data: it drops a column.', deletes: true, retry: false }, true)).toBe(
       `Refused: sleep mode is on, and this did not run supabase db push: 003_drop.sql deletes data: it drops a column. A database change that deletes data waits for Dan.${KEPT} Leave it for the morning and carry on with other work; do not make the change another way.`,

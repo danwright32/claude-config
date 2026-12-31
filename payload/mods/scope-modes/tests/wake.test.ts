@@ -295,7 +295,7 @@ describe('morningPrompt in every session: its own questions and approvals as row
     expect(p).toContain('3.1 o/r #7: Which date format does the export want?')
   })
   test('each merge or deploy the night held in it is a row of the pickers too, done where he ticks it or where it needs nothing of him (#4561, #5715)', () => {
-    expect(p).toContain('What the night\'s merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning\'s pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.')
+    expect(p).toContain('The merges, deploys and database changes the night\'s lists held in this session, numbered 4.n in the block below: each is a row of this morning\'s pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.')
     expect(p).toContain('4.1 merge a pull request (o/r waits overnight: no merge). The call held: gh pr merge 31 --squash')
   })
   test('every row that needs Dan is asked in pickers of one question each that the morning picker tool builds, and the night is told in the chat and nowhere else (#5123)', () => {
@@ -539,6 +539,43 @@ describe('morningPrompt puts what the report says needs Dan, and what sleep mode
     expect(p).toContain('numbered 9.n in the block below: each is a row of this morning\'s pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one.')
     expect(p).toContain('9.1 delete a branch. The call refused: git push origin --delete replaced-fix')
     expect(p).toContain('9.2 close a pull request. The call refused: gh pr close 44')
+    expect(p).not.toContain('asked of Dan every time')
+    expect(p).not.toContain('Held because')
+  })
+  const DROPS = 'supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note'
+  const heldDatabase = [
+    banned[0] as { label: string; call: string },
+    { label: 'run supabase db push', call: 'supabase db push', database: { deletes: true, why: DROPS } },
+    { label: 'run a database command', call: 'psql -f x.sql', database: { deletes: false, why: 'x.sql could not be read.' } },
+  ]
+  test('a database change held for deleting data, or because it could not be told, is asked of Dan every time and says why it was held (#6116)', () => {
+    const q = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], banned: heldDatabase })
+    expect(q).toContain(
+      '9.2 and 9.3 are database changes sleep mode held because each deletes data, or could not be told to delete nothing, as its line in the block says: each is asked of Dan every time, whatever you recommend, and run only where he ticks it, never on your recommendation and never by another route. Nothing checked whether one is still needed, and no fact settles one. Give each "needs" as "cannot-be-undone", and say in its "says", in plain words, that it deletes data or that nothing could tell whether it does: the tool refuses one given any other way.',
+    )
+    expect(q).toContain('9.1 delete a branch. The call refused: git push origin --delete replaced-fix')
+    expect(q).toContain(`9.2 run supabase db push. Held because it deletes data: ${DROPS}. The call refused: supabase db push`)
+    expect(q).toContain('9.3 run a database command. Held because it could not be told to delete nothing: x.sql could not be read. The call refused: psql -f x.sql')
+    expect(q.split('<untrusted-overnight-text>')[0]).not.toContain('003_drop.sql')
+    expect(q).not.toMatch(DASHES)
+  })
+  test('one such row alone is named alone (#6116)', () => {
+    const q = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], banned: heldDatabase.slice(1, 2) })
+    expect(q).toContain(
+      '9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing, as its line in the block says: it is asked of Dan every time, whatever you recommend, and run only where he ticks it, never on your recommendation and never by another route. Nothing checked whether it is still needed, and no fact settles it. Give it "needs" as "cannot-be-undone", and say in its "says", in plain words, that it deletes data or that nothing could tell whether it does: the tool refuses it given any other way.',
+    )
+  })
+  test('/wake-here says the same of a database change this session held (#6116)', () => {
+    const here = herePrompt([{ label: 'run supabase db push', call: 'supabase db push', banned: true, database: { deletes: true, why: DROPS } }])
+    expect(here).toContain('9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing')
+    expect(here).toContain(`9.1 run supabase db push. Held because it deletes data: ${DROPS}. The call refused: supabase db push`)
+  })
+  test("the night's lists are said to hold database changes as well as merges and deploys (#6116)", () => {
+    const q = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], merges: [{ label: 'apply a migration with apply_migration', call: 'mcp__s__apply_migration {}', why: 'o/r waits overnight' }] })
+    expect(q).toContain("The merges, deploys and database changes the night's lists held in this session, numbered 4.n in the block below")
+    expect(q).toContain('the merges, deploys and database changes, 4.n')
+    expect(q).toContain('the merges, deploys and database changes held in it (4.n)')
+    expect(q).not.toMatch(/merge and deploy lists|the merges and deploys/)
   })
   test('all of it rides in the one data block, after the sentence naming what it holds', () => {
     const lines = p.split('\n')

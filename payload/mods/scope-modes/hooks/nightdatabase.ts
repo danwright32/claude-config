@@ -14,7 +14,7 @@ const UNREAD_TOOLS: Record<string, { what: string; does: string }> = {
   rebase_branch: { what: 'rebase a database branch with rebase_branch', does: "it runs production's newer migrations on a branch," },
   run_notebook: { what: 'run a saved notebook with run_notebook', does: 'it runs the statements saved in a notebook,' },
 }
-const KEPT = ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.'
+const KEPT = ' This session keeps it and asks Dan about it when sleep mode ends, whatever it would recommend, so there is no need to note it or keep it anywhere else.'
 
 export type DatabaseRefusal = { what: string; why: string; deletes: boolean; retry: boolean }
 

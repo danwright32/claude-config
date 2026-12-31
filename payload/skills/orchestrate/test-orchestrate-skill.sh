@@ -124,6 +124,10 @@ check "#2490 agents never put a worktree in the temp folder" "$(has "$RULES" 'Ne
 check "#3028 agent rules say a refused command is final" "$(has "$RULES" 'A refused command is final.')"
 check "#3028 agent rules name every other way a refusal is never retried" "$(has "$RULES" 'never retried in pieces, as a test file, through another tool or by another agent')"
 check "#3028 agent rules say to stop and report the refusal" "$(has "$RULES" 'stop and report the refusal')"
+check "#6116 the fourth exception is only sleep mode's own refusal of a database change, by its words" "$(has "$RULES" 'The fourth: where sleep mode itself refuses a database change with the words "Nothing waits for Dan while that can settle it", that refusal asks for a dry run first or says how to write the command: do that once, as it says, and after a second refusal leave the change for the morning and report it under item 6 (claude-config#5964, #6116).')"
+check "#6116 an override or a skip flag a refusal names is never a way to send the call again" "$(has "$RULES" 'An override or a skip flag that a refusal names is never such a way, whichever gate names it: that refusal is final.')"
+check "#6116 no exception covers every refusal that says how to send the call again" "$(grep -F -q -- 'a refusal that itself says how to send the call again' "$RULES" && echo 'the exception for any gate is still there' || echo ok)"
+check "#6116 the words the agent rules quote are the ones sleep mode's refusal says" "$(grep -F -q -- 'Nothing waits for Dan while that can settle it: do as it says' "$DIR/../../mods/scope-modes/hooks/nightdatabase.ts" && echo ok || echo 'nightdatabase.ts no longer says the quoted words')"
 # claude-config#3173: the Slack drafts gate names one route in some of its refusals, the no network
 # wrapper, and Dan decided on 2026-11-18 that a command run under it passes. The rules say a
 # refusal that names that route may be run again that way, and only then.

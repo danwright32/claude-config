@@ -78,3 +78,34 @@ export const heldAtWake = (held: readonly HeldDelivery[]): string => {
     overnightData({ holds: 'the calls this session made overnight that were held until Dan woke', offer: 'delivered to Dan as each call was made; none is offered through a picker', lines: held.map(h => h.call) }),
   ].join('\n')
 }
+
+export type HeldDatabase = { deletes: boolean; why: string }
+export type HeldRefused = HeldDelivery & { database?: HeldDatabase }
+type StoredHeld = { label: string; call: string; banned?: unknown; database?: unknown }
+
+const MARK_UNREAD = 'the reason it was held could not be read from what this session kept'
+
+export const heldDatabaseOf = (stored: unknown): HeldDatabase | undefined => {
+  if (stored === undefined) return undefined
+  const mark = stored !== null && typeof stored === 'object' ? (stored as { deletes?: unknown; why?: unknown }) : {}
+  const why = typeof mark.why === 'string' ? mark.why.trim() : ''
+  if (typeof mark.deletes !== 'boolean' || !why) return { deletes: mark.deletes === true, why: MARK_UNREAD }
+  return { deletes: mark.deletes, why }
+}
+
+export const isRefused = (h: { banned?: unknown; database?: unknown }): boolean => Boolean(h.banned) || h.database !== undefined
+
+export const bannedRows = (held: readonly StoredHeld[]): HeldRefused[] =>
+  held.filter(isRefused).map(h => {
+    const database = heldDatabaseOf(h.database)
+    return { label: h.label, call: h.call, ...(database ? { database } : {}) }
+  })
+
+export const NOT_TOLD = 'it could not be told to delete nothing'
+
+export const heldKind = (d: HeldDatabase): string => (d.deletes ? 'it deletes data' : NOT_TOLD)
+
+export const heldBecause = (d: HeldDatabase): string => `${heldKind(d)}: ${d.why.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')}`
+
+export const mustAskOf = (banned: readonly HeldRefused[]): [string, string][] =>
+  banned.flatMap((b, k): [string, string][] => (b.database ? [[`9.${k + 1}`, heldKind(b.database)]] : []))

@@ -447,7 +447,7 @@ test('a merge the night held in a session is a row of its morning (#1285)', with
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/What the night's merge and deploy lists held in this session, numbered 4\.n in the block below/)
+  expect(m).toMatch(/The merges, deploys and database changes the night's lists held in this session, numbered 4\.n in the block below/)
   expect(m).toMatch(/4\.1 merge a PR \(.*o\/r.*\)\. The call held: gh pr merge 12 --squash/)
 })
 
@@ -550,6 +550,89 @@ test('an action Dan bans while he sleeps, refused overnight, is a row of that se
   expect(m).not.toContain('4.1 ')
   await clock.advance(3 * MIN)
   expect(morningOf(w).length).toBe(1)
+})
+
+const DROPS_6116 = 'supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note'
+const morningTool6116 = async ($: unknown, input: Record<string, unknown>, id: string) => (await ($ as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: id, ...input } as never)) as { deny?: string; result?: string; context?: string[] }
+const morningAfter6116 = async ($: unknown, on: On, held: Record<string, unknown>[]) => {
+  reloadedWith(on, { wakeHeld: held, morningPut: { generation: 'g0', calls: [] } })
+  const { w, clock } = world(on, { gh: { pr: null, issues: { 44: 'CLOSED' } }, files: { [CURRENT]: asleepRecord({ generation: 'g1', workers: ['s1'] }) } })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  delete w.files[CURRENT]
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(morningOf(w).length).toBe(1)
+  return morningOf(w)[0] as string
+}
+
+test('a refused row stored before the mark existed still reads, and a fact still settles it (#6116)', withDeps, async ($, on) => {
+  const m = await morningAfter6116($, on, [
+    { label: 'run supabase db push', call: 'gh pr close 44 --delete-branch && supabase db push', banned: true },
+    { label: 'delete a branch', call: 'git push origin --delete replaced-fix', banned: true },
+  ])
+  expect(m).toContain('9.1 delete a branch. The call refused: git push origin --delete replaced-fix')
+  expect(m).not.toContain('9.2 ')
+  expect(m).toContain('run supabase db push: not asked, since #44 is closed or merged')
+  expect(m).not.toContain('Held because')
+  expect(m).not.toContain('asked of Dan every time')
+})
+
+test('a database change held for deleting data reaches the morning with why it was held, no fact settles it, and the morning tool refuses it given as needing nothing of Dan (#6116)', withDeps, async ($, on) => {
+  const m = await morningAfter6116($, on, [
+    { label: 'run supabase db push', call: 'gh pr close 44 --delete-branch && supabase db push', banned: true, database: { deletes: true, why: DROPS_6116 } },
+    { label: 'delete a branch', call: 'git push origin --delete replaced-fix', banned: true },
+    { label: 'run a database command', call: 'psql -f x.sql', banned: true, database: 'yes' },
+  ])
+  expect(m).toContain(`9.1 run supabase db push. Held because it deletes data: ${DROPS_6116}. The call refused: gh pr close 44 --delete-branch && supabase db push`)
+  expect(m).toContain('9.2 delete a branch. The call refused: git push origin --delete replaced-fix')
+  expect(m).toContain('9.3 run a database command. Held because it could not be told to delete nothing: the reason it was held could not be read from what this session kept. The call refused: psql -f x.sql')
+  expect(m).toContain('9.1 and 9.3 are database changes sleep mode held because each deletes data, or could not be told to delete nothing')
+  expect(m).not.toContain('not asked, since #44 is closed or merged')
+  await turnStart($, 'morning')
+  const push = { n: '9.1', kind: 'do', says: 'Apply the pending migration, which drops a column and its data', recommend: true }
+  const branch = { n: '9.2', kind: 'do', says: 'Delete the branch replaced-fix', recommend: true }
+  const psql = { n: '9.3', kind: 'do', says: 'Run x.sql, which nothing could read to tell whether it deletes data', recommend: false, needs: 'cannot-be-undone' }
+  const REFUSED = 'row 9.1 is a database change sleep mode held because it deletes data, so it is asked of Dan every time and never settled or left out on your recommendation: give it "needs" as "cannot-be-undone"'
+  expect((await morningTool6116($, { rows: [push, branch, psql] }, 't1')).deny).toContain(REFUSED)
+  expect((await morningTool6116($, { rows: [{ ...push, recommend: false }, branch, psql] }, 't2')).deny).toContain(REFUSED)
+  expect((await morningTool6116($, { rows: [{ ...push, needs: 'design' }, branch, psql] }, 't3')).deny).toContain(REFUSED)
+  const made = await morningTool6116($, { rows: [{ ...push, needs: 'cannot-be-undone' }, branch, psql] }, 't4')
+  expect(made.deny).toBeUndefined()
+  const said = [made.result ?? '', ...(made.context ?? [])].join('\n')
+  expect(said).toContain('9.1 ')
+  expect(said).toContain('9.3 ')
+  expect(said).toMatch(/9\.2[^\n]*settled|settled[^\n]*9\.2/)
+})
+
+const kept6116 = (mustAsk?: unknown) => ({ required: [['9.1', null]], put: [], facts: [], ...(mustAsk === undefined ? {} : { mustAsk }), key: null, keys: [], his: [], unsettled: [], ticked: [], numbered: [] })
+const push6116 = { n: '9.1', kind: 'do', says: 'Apply the pending migration, which drops a column and its data', recommend: true }
+
+test('a copy of the mod loaded after the morning was put still refuses the held database change given as needing nothing of Dan (#6116)', withDeps, async ($, on) => {
+  reloadedWith(on, { morningRows: kept6116([['9.1', 'it deletes data']]) })
+  const { clock } = world(on)
+  await start($ as never, clock)
+  await turnStart($, 'morning')
+  expect((await morningTool6116($, { rows: [push6116] }, 't1')).deny).toContain('row 9.1 is a database change sleep mode held because it deletes data, so it is asked of Dan every time')
+  expect((await morningTool6116($, { rows: [{ ...push6116, needs: 'cannot-be-undone' }] }, 't2')).deny).toBeUndefined()
+})
+
+test('a kept mark that cannot be read is still a mark (#6116)', withDeps, async ($, on) => {
+  reloadedWith(on, { morningRows: kept6116([['9.1', 7]]) })
+  const { clock } = world(on)
+  await start($ as never, clock)
+  await turnStart($, 'morning')
+  expect((await morningTool6116($, { rows: [push6116] }, 't1')).deny).toContain('row 9.1 is a database change sleep mode held because it could not be told to delete nothing, so it is asked of Dan every time')
+})
+
+test('rows kept before marks existed settle as they did (#6116)', withDeps, async ($, on) => {
+  reloadedWith(on, { morningRows: kept6116() })
+  const { clock } = world(on)
+  await start($ as never, clock)
+  await turnStart($, 'morning')
+  const made = await morningTool6116($, { rows: [push6116] }, 't1')
+  expect(made.deny).toBeUndefined()
+  expect([made.result ?? '', ...(made.context ?? [])].join('\n')).toContain('One row is settled on your own recommendation')
 })
 
 // #3190: a banned call that is not a shell command is kept as its tool and its own arguments, read

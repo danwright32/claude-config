@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { alreadyPut, ASLEEP_DELIVERY, deliveryOf, heldAsleep, heldAtWake, heldUntilWake } from '../hooks/nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake } from '../hooks/nightheld.ts'
 
 // #1284: while asleep nothing is handed to Dan, in any session; what a session would have delivered
 // is held and delivered when sleep mode ends, so every session reports at the same moment.
@@ -115,5 +115,36 @@ describe('alreadyPut: whether this session already put the morning it is about t
   test('a night naming no generation counts as put only after one that named none', () => {
     expect(alreadyPut({ generation: null, calls: [] }, night(null), [])).toBe(true)
     expect(alreadyPut(put, night(null), [])).toBe(false)
+  })
+})
+
+describe('a database change held overnight keeps why it was held (#6116)', () => {
+  const DROPS = 'supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note.'
+  test('a row stored before the mark existed still reads, as a row with no mark', () => {
+    expect(bannedRows([{ label: 'delete a branch', call: 'git push origin --delete old', banned: true }])).toEqual([{ label: 'delete a branch', call: 'git push origin --delete old' }])
+    expect(heldDatabaseOf(undefined)).toBeUndefined()
+  })
+  test('only a refused row is read, and each keeps its mark', () => {
+    const held = [
+      { label: 'merge a PR', call: 'gh pr merge 7', why: 'o/r waits overnight' },
+      { label: 'Publish page.html', call: 'Artifact {}' },
+      { label: 'run supabase db push', call: 'supabase db push', banned: true as const, database: { deletes: true, why: DROPS } },
+      { label: 'run a database command', call: 'psql -f x.sql', banned: true as const, database: { deletes: false, why: 'x.sql could not be read' } },
+    ]
+    expect(bannedRows(held)).toEqual([
+      { label: 'run supabase db push', call: 'supabase db push', database: { deletes: true, why: DROPS } },
+      { label: 'run a database command', call: 'psql -f x.sql', database: { deletes: false, why: 'x.sql could not be read' } },
+    ])
+  })
+  test('a mark that is not of its shape is still a mark, read as one that could not be told', () => {
+    for (const stored of [null, true, 'deletes', {}, { deletes: 'yes', why: 7 }, { deletes: true, why: '  ' }])
+      expect({ stored, read: heldDatabaseOf(stored) }).toEqual({ stored, read: { deletes: stored !== null && typeof stored === 'object' && (stored as { deletes?: unknown }).deletes === true, why: 'the reason it was held could not be read from what this session kept' } })
+    expect(bannedRows([{ label: 'run supabase db push', call: 'supabase db push', banned: true, database: 'yes' }])[0]?.database).toEqual({ deletes: false, why: 'the reason it was held could not be read from what this session kept' })
+  })
+  test('why it was held is said in one clause, with the reason and no second full stop', () => {
+    expect(heldKind({ deletes: true, why: DROPS })).toBe('it deletes data')
+    expect(heldKind({ deletes: false, why: 'x' })).toBe('it could not be told to delete nothing')
+    expect(heldBecause({ deletes: true, why: DROPS })).toBe('it deletes data: supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note')
+    expect(heldBecause({ deletes: false, why: 'x.sql could not be read' })).toBe('it could not be told to delete nothing: x.sql could not be read')
   })
 })

@@ -24820,9 +24820,18 @@ reader. By day the same reader lets a clean push through without a question
 (`hooks/db-write-ask.sh`) and asks you about any other, naming the file and the statement. At night
 a question would approve itself, so the push is refused in place of being asked about, and so is a
 statement that deletes sent by `supabase db query`, `psql`, or the `execute_sql` and
-`apply_migration` tools of any Supabase server. A refused change is kept for the morning like any
-other refused action; a push refused only for want of a dry run is told to run one and send the
-push again.
+`apply_migration` tools of any Supabase server. A refused change is kept for the morning with a
+mark that other refused actions do not carry (#6116): that it deletes data, or that it could not be
+told to delete nothing, and the reader's reason. The morning prompt says that reason on the row's
+line, no fact settles such a row, and it is asked of you every time: the morning tool refuses one
+given with no `needs`, with `waitsOn`, or with any `needs` but `cannot-be-undone`, and asks one given
+that way whatever the session recommends. A row kept before the mark existed reads as it did. What
+the session does with the call outside that tool is still held only by the prompt's words and the
+day's own guard (`hooks/db-write-ask.sh`). A push refused only for want of a dry run, or a command
+the refusal says how to write, is not kept: the session does as that refusal says once, and that is
+the only refusal by sleep mode that is followed this way. An override or a skip flag a refusal
+names is never one (`WORKER_NOTE` in `hooks/register.ts`, and the fourth exception of "A refused
+command is final" in `payload/skills/orchestrate/agent-rules.md`).
 
 - Deletes data: `DROP TABLE`, `SCHEMA`, `DATABASE`, `COLUMN`, `MATERIALIZED VIEW` or `OWNED`, any
   drop with `CASCADE` that can reach one of those, `TRUNCATE`, `DELETE`, a `MERGE` that deletes, a
@@ -25086,8 +25095,11 @@ was noted (its work merged, its worktree gone, GitHub answering again, every ref
 is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
 or because it was already put to him or is a noted question during an interview he asked for:
 any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
-was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
-asked, and lists it under Needs a look when one session asked more than eight.
+was a question, recorded and posted as settled without asking him, never as his answer. The one
+row never settled that way is a database change held overnight because it deletes data or could not
+be told to delete nothing (#6116): the tool refuses it unless it is asked. Each report says how many
+pickers the morning before it asked, and lists it under Needs a look when one session asked more
+than eight.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,
