@@ -196,6 +196,12 @@ printf 'hooks/test-by-loop.sh\n' > "$Q/paths"
 q_pick hooks/gated.sh
 q_check "#5661 control: one that could not be read and was not asked about stops no pick" hooks/test-by-loop.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
 mv "$Q/suite.kept" "$Q/root/hooks/test-harness.sh"
+printf 'bash "$HERE/lib/all-load.sh" 5\n' | q_suite tests/test-load.sh
+printf 'SUITE_PART=2 exec bash "$here/test-load.sh"\n' | q_suite tests/test-load-part2.sh
+printf 'tests/test-load-part2.sh\n' > "$Q/paths"
+q_pick hooks/lib/all-load.sh
+q_check "#5668 a part asked about alone is chosen when the suite file it becomes tests the library every suite loads" \
+  tests/test-load-part2.sh "runs with tests/test-load.sh, a part of the same suite, which names hooks/lib/all-load.sh"
 
 R="$WORK/real"; mkdir -p "$R"; : > "$R/deleted"
 ( cd "$DIR" && find . -name __pycache__ -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort ) > "$R/tree"
@@ -287,6 +293,11 @@ if [ -n "$ROOT5690" ] && [ -f "$ROOT5690/claude-sync" ]; then
   missed="$(printf '%s\n' payload/hooks/test-slack-drafts-only-gate-tools-cache.sh "$sync_parts" | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(cut -f1 "$A/chosen") | tr '\n' ' ')"
   check "#5690 a change to claude-sync chooses every part of its suite, and the suite that builds its path from a list" \
     "[ $rc -eq 0 ] && [ -z '$missed' ]" "rc=$rc; not chosen: $missed"
+  echo tests/test-claude-sync-part5.sh > "$A/changed"
+  touched_suites_pick "$A" "$ROOT5690" "this change"; rc=$?
+  missed="$(printf 'tests/test-claude-sync.sh\n%s\n' "$sync_parts" | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(cut -f1 "$A/chosen") | tr '\n' ' ')"
+  check "#5668 a change to one part of claude-sync's own suite chooses the suite file and every other part" \
+    "[ $rc -eq 0 ] && [ -z '$missed' ]" "rc=$rc; not chosen: $missed"
 else
   echo "SUITE-PART-UNMEASURED #5690: these hooks sit in no checkout that holds claude-sync, so which suites a change to it chooses was not asked"
 fi
@@ -313,6 +324,104 @@ check "and calls its picking" \
   "grep -q 'touched_suites_pick \"' '$DIR/lib/merge-when-ready.sh'"
 check "and holds no copy of the key reading (ut_keys)" \
   "! grep -q '^ut_keys()' '$DIR/lib/merge-when-ready.sh'"
+
+Q="$WORK/parts"; mkdir -p "$Q/root/hooks/lib" "$Q/root/tests"
+printf '%s\n' hooks/lib/a.sh hooks/lib/z.sh tests/test-big.sh tests/test-big-part2.sh tests/test-big-part3.sh \
+  tests/test-solo-part2.sh tests/test-shared-parts.sh tests/test-plain.sh > "$Q/tree"
+printf '#!/usr/bin/env bash\ncase "${SUITE_PART:-1}" in 2) . "$HERE/../hooks/lib/a.sh" ;; esac\n' > "$Q/root/tests/test-big.sh"
+for n in 2 3; do printf '#!/usr/bin/env bash\nSUITE_PART=%s exec bash "$HERE/test-big.sh"\n' "$n" > "$Q/root/tests/test-big-part$n.sh"; done
+printf '#!/usr/bin/env bash\necho solo\n' > "$Q/root/tests/test-solo-part2.sh"
+printf '#!/usr/bin/env bash\necho shared\n' > "$Q/root/tests/test-shared-parts.sh"
+printf '#!/usr/bin/env bash\necho plain\n' > "$Q/root/tests/test-plain.sh"
+parts_paths(){ printf '%s\n' "$@" > "$Q/paths"; }
+parts_pick(){ printf '%s\n' "$@" > "$Q/changed"; : > "$Q/deleted"; touched_suites_pick "$Q" "$Q/root" "this pull" 2>/dev/null; }
+line(){ printf '%s\t%s' "$1" "$2"; }
+has(){ grep -qxF -- "$(line "$1" "$2")" "$Q/chosen"; }
+
+parts_paths tests/test-big.sh tests/test-big-part2.sh tests/test-big-part3.sh tests/test-solo-part2.sh tests/test-shared-parts.sh tests/test-plain.sh
+parts_pick hooks/lib/a.sh; rc=$?
+check "#5668 a pick over a suite run in parts succeeds" "[ $rc -eq 0 ]" "rc=$rc"
+check "#5668 the suite file naming the changed file is chosen for naming it" \
+  "has tests/test-big.sh 'names hooks/lib/a.sh'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 and its part 2, whose own file names nothing changed, is chosen with it" \
+  "has tests/test-big-part2.sh 'reaches hooks/lib/a.sh through tests/test-big.sh'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 and its part 3" \
+  "has tests/test-big-part3.sh 'reaches hooks/lib/a.sh through tests/test-big.sh'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 a file named like a part with no suite file beside it is not one" "! grep -q '^tests/test-solo-part2.sh' '$Q/chosen'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 nor a suite whose name only holds the word parts" "! grep -q '^tests/test-shared-parts.sh' '$Q/chosen'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 three suites are chosen in all, each once" "[ \"\$(grep -c . '$Q/chosen')\" = 3 ] && [ \"\$(cut -f1 '$Q/chosen' | sort -u | grep -c .)\" = 3 ]" "$(cat "$Q/chosen" 2>&1)"
+
+parts_pick tests/test-big-part3.sh
+check "#5668 a changed part is chosen as changed" "has tests/test-big-part3.sh 'changed by this pull'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 and the suite file it runs is chosen with it" \
+  "has tests/test-big.sh 'runs with tests/test-big-part3.sh, a part of the same suite, which is changed by this pull'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 and the suite's other part" \
+  "has tests/test-big-part2.sh 'runs with tests/test-big-part3.sh, a part of the same suite, which is changed by this pull'" "$(cat "$Q/chosen" 2>&1)"
+
+parts_pick hooks/lib/z.sh
+check "#5668 a change no part of the suite names or is chooses none of it" "[ ! -s '$Q/chosen' ]" "$(cat "$Q/chosen" 2>&1)"
+
+parts_paths tests/test-big-part3.sh tests/test-plain.sh
+parts_pick hooks/lib/a.sh; rc=$?
+check "#5668 a part offered without its suite file is still judged by the suite file it runs" \
+  "[ $rc -eq 0 ] && has tests/test-big-part3.sh 'reaches hooks/lib/a.sh through tests/test-big.sh'" "rc=$rc
+$(cat "$Q/chosen" 2>&1)"
+check "#5668 and nothing that was not offered is chosen" "[ \"\$(grep -c . '$Q/chosen')\" = 1 ]" "$(cat "$Q/chosen" 2>&1)"
+parts_pick hooks/lib/z.sh
+check "#5668 a library its suite file loads that cannot be read is said of the part offered, never of the suite file, which was not" \
+  "[ \"\$(touched_suites_unsure '$Q' 2>&1)\" = \"\$(line tests/test-big-part3.sh hooks/lib/a.sh)\" ]" "$(touched_suites_unsure "$Q" 2>&1)"
+parts_pick tests/test-big-part2.sh
+check "#5668 a part offered alone is chosen when another part of its suite changed" \
+  "has tests/test-big-part3.sh 'runs with tests/test-big-part2.sh, a part of the same suite, which is changed by this pull'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 for a part offered without its suite file, the suite file is listed as one the pick reads beside it" \
+  "[ \"\$(touched_suites_beside '$Q/tree' '$Q/paths' 2>&1)\" = tests/test-big.sh ]" "$(touched_suites_beside "$Q/tree" "$Q/paths" 2>&1)"
+mv "$Q/root/tests/test-big.sh" "$Q/root/tests/test-big.sh.kept"
+parts_pick hooks/lib/a.sh; rc=$?
+check "#5668 a part whose suite file cannot be read returns 4, never a pick made without it" "[ $rc -eq 4 ]" "rc=$rc
+$(cat "$Q/chosen" 2>&1)"
+mv "$Q/root/tests/test-big.sh.kept" "$Q/root/tests/test-big.sh"
+
+parts_paths tests/test-big.sh tests/test-big-part2.sh tests/test-big-part3.sh tests/test-solo-part2.sh tests/test-plain.sh
+check "#5668 each part is listed with its suite and its number" \
+  "[ \"\$(touched_suites_parts '$Q/tree' '$Q/paths' 2>&1)\" = \"\$(printf 'tests/test-big.sh\ttests/test-big.sh\t1\ntests/test-big-part2.sh\ttests/test-big.sh\t2\ntests/test-big-part3.sh\ttests/test-big.sh\t3')\" ]" \
+  "$(touched_suites_parts "$Q/tree" "$Q/paths" 2>&1)"
+
+cp "$Q/tree" "$Q/tree.base"; grep -vxF tests/test-big-part3.sh "$Q/tree.base" > "$Q/tree"
+mv "$Q/root/tests/test-big-part3.sh" "$Q/root/tests/test-big-part3.sh.kept"
+parts_paths tests/test-big.sh tests/test-big-part2.sh tests/test-plain.sh
+: > "$Q/changed"; printf '%s\n' tests/test-big-part3.sh > "$Q/deleted"
+touched_suites_pick "$Q" "$Q/root" "this pull" 2>/dev/null; rc=$?
+check "#5668 a pick over a suite one part of which was deleted succeeds" "[ $rc -eq 0 ]" "rc=$rc"
+check "#5668 a deleted part chooses the suite file it ran" \
+  "has tests/test-big.sh 'runs with tests/test-big-part3.sh, a part of the same suite, which is deleted by this pull'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 and the parts that remain" \
+  "has tests/test-big-part2.sh 'runs with tests/test-big-part3.sh, a part of the same suite, which is deleted by this pull'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 and nothing else" "[ \"\$(grep -c . '$Q/chosen')\" = 2 ]" "$(cat "$Q/chosen" 2>&1)"
+grep -vxF tests/test-big-part2.sh "$Q/tree" > "$Q/tree.one"; mv "$Q/tree.one" "$Q/tree"
+parts_paths tests/test-big.sh tests/test-plain.sh
+printf '%s\n' tests/test-big-part2.sh tests/test-big-part3.sh > "$Q/deleted"
+touched_suites_pick "$Q" "$Q/root" "this pull" 2>/dev/null
+check "#5668 a suite whose every other part was deleted is still chosen for them" \
+  "has tests/test-big.sh 'runs with tests/test-big-part2.sh, a part of the same suite, which is deleted by this pull'" "$(cat "$Q/chosen" 2>&1)"
+printf '%s\n' hooks/lib/z.sh > "$Q/deleted"
+touched_suites_pick "$Q" "$Q/root" "this pull" 2>/dev/null
+check "#5668 a deleted file that is no part of any suite chooses none of it" "[ ! -s '$Q/chosen' ]" "$(cat "$Q/chosen" 2>&1)"
+
+K="$WORK/helper"; mkdir -p "$K/parts/part-unmeasured-1" "$K/root/hooks/lib" "$K/root/tests"
+printf 'test-big-part2.sh\tno Chrome\n' > "$K/parts/part-unmeasured-1/unmeasured.tsv"
+printf '%s\n' hooks/lib/a.sh tests/test-big.sh tests/test-big-part2.sh > "$K/tree"
+printf '#!/usr/bin/env bash\ncase "${SUITE_PART:-1}" in 2) . "$HERE/../hooks/lib/a.sh" ;; esac\n' > "$K/root/tests/test-big.sh"
+printf '#!/usr/bin/env bash\nSUITE_PART=2 exec bash "$HERE/test-big.sh"\n' > "$K/root/tests/test-big-part2.sh"
+printf '%s\n' tests/test-big-part2.sh > "$K/paths"; printf '%s\n' hooks/lib/a.sh > "$K/changed"; : > "$K/deleted"
+said="$(touched_suites_pick "$K" "$K/root" "this pull request" 2>&1)"; rc=$?
+check "#5668 a pick in the merge helper's folder, which holds the fetched records in a folder named parts, succeeds" "[ $rc -eq 0 ]" "rc=$rc
+$said"
+check "#5668 and chooses the untested part by the suite file it runs" \
+  "grep -qxF -- \"\$(line tests/test-big-part2.sh 'reaches hooks/lib/a.sh through tests/test-big.sh')\" '$K/chosen'" "$(cat "$K/chosen" 2>&1)"
+check "#5668 and the fetched records are as they were" \
+  "[ \"\$(cat '$K/parts/part-unmeasured-1/unmeasured.tsv' 2>&1)\" = \"\$(printf 'test-big-part2.sh\tno Chrome')\" ]" "$(ls -l "$K/parts" 2>&1)"
+check "#5668 every working file the pick adds to a caller's folder past the ones it had before parts is named pick.<something>, so it takes no name a caller uses" \
+  "[ -z \"\$(ls '$K' | grep -v -x -E 'tree|paths|changed|deleted|root|parts|keys|cannot|chosen|scan|absent|unread|everywhere|everywhere\\.sources|pairs|read|facts|picked|pick\\..*')\" ]" "$(ls "$K" 2>&1)"
 
 echo ""
 echo "PASS=$pass FAIL=$fail"
