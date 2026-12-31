@@ -419,6 +419,8 @@ def print_reach(reading):
         sys.stdout.write("%7d  %s, so not counted below\n" % (len(reading.unread), transcript_records.UNREAD_FOLDERS))
     if reading.log_unread:
         sys.stdout.write("%7d  removal logs that could not be read, so the days above may be too many\n" % len(reading.log_unread))
+    if reading.log_bad_lines:
+        sys.stdout.write("%7d  lines of the removal log that could not be read, so the days above may be too many\n" % reading.log_bad_lines)
 
 
 # --- planted rows: records written here, whose answers are known ---

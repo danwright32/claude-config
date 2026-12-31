@@ -108,6 +108,7 @@ ok "#5949 removal log: a window it does not cut into is still copied" "[ $rc -eq
 printf 'a line cut sho\n' >> "$H/state/keep-rules/removed.log"
 out="$(run copy --days 14 --label cut --kinds agent)"
 ok "#5949 removal log: a line of it that cannot be read is said with the copy" "has '1 line of the removal log could not be read' \"\$out\""
+ok "#5949 removal log: a line of it unread, COPY.txt says only how far the oldest record goes back" "grep -q 'the oldest record goes back the 14 days asked for, and what was removed since is not all known' \"$COPIES\"/cut-*/COPY.txt && ! grep -q 'the window it really has' \"$COPIES\"/cut-*/COPY.txt"
 if locks_out "a removal log that cannot be read" "$H/state/keep-rules/removed.log"; then
   out="$(run copy --days 14 --label locked --kinds agent)"; rc=$?
   ok "#5949 removal log that cannot be read: the copy is refused, since what was removed is not known" "[ $rc -eq 3 ] && has 'Refused: the removal log at' \"\$out\" && has 'Nothing was copied' \"\$out\""

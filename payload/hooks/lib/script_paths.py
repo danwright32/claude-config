@@ -68,6 +68,10 @@ def joined(parts, between=""):
     return out
 
 
+def added(held, ends):
+    return fewest({text if text.endswith(end) else text + end for text in held - {UNKNOWN} or {""} for end in ends})
+
+
 def relative(path):
     return path[:1] not in ("/", "~", UNKNOWN) and ".claude" not in path
 
@@ -202,6 +206,10 @@ class TreeReader:
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 self.put_all(target, node.value)
+        elif isinstance(node, ast.AugAssign):
+            name = dotted(node.target)
+            if name and isinstance(node.op, ast.Add):
+                self.put_texts(name, added(self.texts_of.get(name, set()), self.text(node.value)))
         elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
             if dotted(node.target):
                 self.put_texts(dotted(node.target), self.item_texts(node.iter))
@@ -426,6 +434,7 @@ SHELLS = {"bash", "sh", "zsh"}
 RECURSIVE = re.compile(r"-[a-zA-Z0-9]*[rR][a-zA-Z0-9]*$|--(?:dereference-)?recursive$|--directories=recurse$")
 FIND_NAMES = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"}
 FIND_FIRST = {"-L", "-H", "-P", "-E", "-X"}
+ENV_VALUES = {"-u", "-P", "-C"}
 
 
 def cut(text):
@@ -457,6 +466,24 @@ def cut(text):
 
 def plain(word):
     return "".join(value for value, kind in word) if all(kind == "plain" for _, kind in word) else None
+
+
+def naming(word):
+    return NAMES_IT.match("".join(value for value, kind in word if kind == "plain")) if word[0][1] == "plain" else None
+
+
+def after_settings(command):
+    at, by_env = 0, False
+    while at < len(command):
+        first = plain(command[at]) or ""
+        if os.path.basename(first) == "env":
+            by_env = True
+        elif by_env and first in ENV_VALUES:
+            at += 1
+        elif not naming(command[at]) and not (by_env and first.startswith("-")):
+            break
+        at += 1
+    return command[at:] or command
 
 
 class ShellReader:
@@ -501,7 +528,7 @@ class ShellReader:
     def learn(self, command):
         if not command:
             return
-        first = plain(command[0])
+        first, run = plain(command[0]), after_settings(command)
         own = "%s " % self.within if self.within and first in LOCALS else ""
         if first == "for" and len(command) > 2:
             for word in command[3:]:
@@ -510,21 +537,21 @@ class ShellReader:
         if first in DECLARES:
             command = command[1:]
         for i, word in enumerate(command):
-            whole = "".join(value for value, kind in word if kind == "plain")
-            named = NAMES_IT.match(whole)
-            if named is None or word[0][1] != "plain":
+            named = naming(word)
+            if named is None:
                 break
             name = own + named.group(1)
             if not own and "%s %s" % (self.within, name) in self.texts_of:
                 name = "%s %s" % (self.within, name)
-            if i + 1 < len(command) and command[i + 1] == [("(", "paren")] and whole == named.group(0):
+            if i + 1 < len(command) and command[i + 1] == [("(", "paren")] and named.string == named.group(0):
                 for item in command[i + 2:]:
                     self.put(name, self.spelled_word(item, assigned=True))
                 break
-            self.put(name, self.spelled_word(word[named.end():], assigned=True))
-        if first in self.functions:
-            for i, word in enumerate(command[1:], 1):
-                self.put("%s %d" % (first, i), {text for text in self.spelled_word(word) if ".claude" in text} | {UNKNOWN})
+            texts = self.spelled_word(word[named.end():], assigned=True)
+            self.put(name, added(self.texts_of.get(name, set()), texts) if named.group(0).endswith("+=") else texts)
+        if plain(run[0]) in self.functions:
+            for i, word in enumerate(run[1:], 1):
+                self.put("%s %d" % (plain(run[0]), i), {text for text in self.spelled_word(word) if ".claude" in text} | {UNKNOWN})
 
     def hole(self, value):
         held = HOLDS.match(value)
@@ -550,6 +577,7 @@ class ShellReader:
         for line, folder, command, self.within in self.commands:
             if not command:
                 continue
+            command = after_settings(command)
             words = [Word(self.spelled_word(word)) for word in command]
             moved = {text for w in cut(folder) for text in self.spelled_word(w, assigned=True)} if folder else set()
             yield from command_listings(line, words, moved)
@@ -635,7 +663,7 @@ def command_listings(line, words, moved):
     only_the_top = program == "ls" and not any(re.match(r"-[a-zA-Z0-9]*R", option) for option in options) \
         or program == "find" and "-maxdepth" in said[:-1] and said[said.index("-maxdepth") + 1] == "1"
     for texts in places:
-        for path in placed(texts, program in ("find", "ls")):
+        for path in placed(texts, True):
             path = path.replace(QUOTED_STAR, "*")
             yield Listing(line, path, only_the_top and path.rstrip("/").endswith("projects"), names, every_name)
 

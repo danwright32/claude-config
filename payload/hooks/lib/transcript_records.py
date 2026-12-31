@@ -136,16 +136,25 @@ class Reading:
             return []
         return [k for k in self.kinds if k.whole_from() is None or k.whole_from() > self.start]
 
+    def removals_all_known(self):
+        return not (self.log_unread or self.log_bad_lines)
+
+    def start_text(self):
+        return "the %s asked for" % days_text(self.days) if self.until is None else "to the start of that window"
+
     def real_window(self, k):
         whole_from = k.whole_from()
         if whole_from is None:
             return "there are " + k.no_reach_text()
         if whole_from <= self.start:
+            if not self.removals_all_known():
+                return "the oldest record goes back %s, and what was removed since is not all known" % self.start_text()
             return "the window it really has is %s" % days_text(self.days)
         if self.until is not None and whole_from >= self.end:
             return "it has none of that window"
-        return "the window it really has is %s (%s asked)" % (
-            reach_text(max(0.0, (self.end - whole_from) / DAY)), days_figure(self.days))
+        return "the window it really has is %s%s (%s asked)%s" % (
+            reach_text(max(0.0, (self.end - whole_from) / DAY)), "" if self.removals_all_known() else " at most",
+            days_figure(self.days), "" if self.removals_all_known() else ", since what was removed is not all known")
 
     def window_text(self):
         if self.start is None:
@@ -193,9 +202,8 @@ class Reading:
         if short:
             out.append("  " + self.short_text(short))
         elif asked:
-            whole = "the %s asked for" % days_text(self.days) if self.until is None else "to the start of that window"
-            out.append(("  The oldest record of every kind goes back %s, and what was removed since is not all known."
-                        if self.log_unread or self.log_bad_lines else "  Every kind reaches back %s.") % whole)
+            out.append(("  Every kind reaches back %s." if self.removals_all_known() else
+                        "  The oldest record of every kind goes back %s, and what was removed since is not all known.") % self.start_text())
         if self.other_names:
             out.append("  Read too: %s in the place of a transcript under a name Claude Code gives none."
                        % files_text(self.other_names, "file", "files"))

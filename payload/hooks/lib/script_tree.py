@@ -21,7 +21,7 @@ TAKES_PARENS = {"if", "while", "switch", "with", "catch"}
 PREFIXES = {"await", "new", "typeof", "void", "delete", "yield"}
 TYPE_PREFIXES = {"readonly", "keyof", "typeof", "infer", "unique", "asserts", "new"}
 CLOSES = {"(": ")", "[": "]", "{": "}"}
-ASSIGNS = {"=", "??=", "||=", "+="}
+ASSIGNS = {"=", "??=", "||="}
 SUMS = {"+", "-", "*", "/", "%"}
 COMPARES = {"<", ">", "<=", ">=", "==", "===", "!=", "!==", "&", "|", "^"}
 EACH = {"map", "flatMap", "forEach", "filter", "find", "some", "every", "reduce"}
@@ -228,6 +228,10 @@ class Tree:
         if self.at_sign(*ASSIGNS):
             self.i += 1
             self.assigned(value, self.expression())
+        elif self.past("+="):
+            end = self.expression()
+            if value is not None and end is not None:
+                self.keep(ast.AugAssign(target=value, op=ast.Add(), value=end))
         return None
 
     def assigned(self, target, value):

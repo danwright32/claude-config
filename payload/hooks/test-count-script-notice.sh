@@ -832,6 +832,49 @@ for project in sorted(os.listdir(records)):
 name = input()
 ### quiet sh the folder only checked for
 [ -d ~/.claude/projects ] && du -sh ~/.claude/projects
+### met sh D searched by a recursive grep, a setting before it
+LC_ALL=C grep -r x ~/.claude/projects
+### met sh D found, a setting before it
+TZ=UTC find ~/.claude/projects -name '*.jsonl'
+### met sh D handed to a shell in quotes, a setting before it
+LC_ALL=C bash -c 'find ~/.claude/projects -name "*.jsonl" | wc -l'
+### met sh D found, two settings given by env
+env -u LANG LC_ALL=C TZ=UTC find ~/.claude/projects -name '*.jsonl'
+### met sh D handed to a function, a setting before it
+count() {
+  find "$1" -name '*.jsonl' | wc -l
+}
+LC_ALL=C count ~/.claude/projects
+### quiet sh D a setting before a command that lists nothing
+LC_ALL=C du -sh ~/.claude/projects
+### quiet sh D the folder's name only kept
+ROOT=~/.claude/projects
+### met sh D a name added to
+ROOT=~/.claude
+ROOT+=/projects
+find "$ROOT" -name '*.jsonl'
+### met py D a name added to
+import glob, os
+root = os.path.expanduser("~/.claude")
+root += "/projects"
+root += "/*/*.jsonl"
+print(len(glob.glob(root)))
+### met ts D a name added to
+import { readdirSync } from 'node:fs'
+let root = process.env.HOME + '/.claude'
+root += '/projects'
+for (const f of readdirSync(root)) if (f.endsWith('.jsonl')) console.log(f)
+### met sh D a command built by adding to an empty name
+run=""
+run+="find ~/.claude/projects"
+run+=" -name '*.jsonl'"
+eval "$run"
+### met sh D searched by rg in a relative place, the working folder moved
+cd ~/.claude && rg -c invented projects
+### met sh D searched by a recursive grep in a relative place, the working folder moved
+cd ~/.claude && grep -r invented projects
+### quiet sh D a relative place elsewhere, the working folder moved
+cd ~/src && rg invented projects && ls -d ~/.claude
 ROWS
 judged="$(python3 -I "$WORK/shapes.py" "$DIR/lib" "$WORK/shapes.txt" 2>&1)"
 while IFS=$'\t' read -r verdict label; do
@@ -840,6 +883,25 @@ while IFS=$'\t' read -r verdict label; do
 done <<< "$judged"
 out="$(printf '%s\n' "$judged" | tail -3)"
 if [ "$(printf '%s\n' "$judged" | grep -c .)" -eq "$(grep -c '^### ' "$WORK/shapes.txt")" ]; then yes; else no "every shape was judged"; fi
+
+out="$(python3 -I - "$DIR/lib" <<'PY' 2>&1
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import script_paths
+adds = ["/%d" % n for n in range(40)]
+readers = {
+    "sh": script_paths.ShellReader("p=~/.claude\nwhile :; do\n" + "".join('p+="$p%s"\n' % a for a in adds) + "done\n"),
+    "py": script_paths.python_reader('p = "~/.claude"\nwhile True:\n' + "".join('    p += p + "%s"\n' % a for a in adds)),
+    "ts": script_paths.script_reader('let p = "~/.claude"\nfor (;;) {\n' + "".join('p += p + "%s"\n' % a for a in adds) + "}\n"),
+}
+for language, reader in readers.items():
+    held = reader.texts_of["p"]
+    print(language, "joined" if any(text.count("~/.claude") > 1 for text in held) else "not joined",
+          "bounded" if len(held) <= script_paths.MOST_TEXTS else "%d texts" % len(held))
+PY
+)"
+if [ "$out" = $'sh joined bounded\npy joined bounded\nts joined bounded' ]; then yes; else no "a name added to in a loop holds no more texts than any other"; fi
 
 ran <<'CMD'
 tee /invented/tally.py <<'EOF' > /dev/null

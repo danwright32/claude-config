@@ -138,6 +138,9 @@ check_eq "it reads the main session's record, and neither the subagent's nor the
 check "#5949 it says how far back each kind of record reaches, in whole days under a fixed label" "  whole days back that the agent records reach" "$out"
 KEEP="$(dirname "$REC")/state/keep-rules"
 mkdir -p "$KEEP" "$REC/shut"; printf 'x\n' > "$KEEP/removed.log"
+cut_line="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$NO_LEDGER" 2>&1)"
+check_eq "#5949 a line of the removal log that cannot be read is counted" "1" "$(count_of "$cut_line" "lines of the removal log that could not be read, so the days above may be too many")"
+check_eq "#5949 and the log itself is not said to be unread" "" "$(count_of "$cut_line" "removal logs that could not be read, so the days above may be too many")"
 if locks_out "a folder of records and a removal log that cannot be read" "$KEEP/removed.log" "$REC/shut"; then
   shut="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$NO_LEDGER" 2>&1)"
   check_eq "#5949 a folder of records that cannot be listed is counted" "1" "$(count_of "$shut" "folders of records that could not be listed or are links, so not counted below")"

@@ -1067,7 +1067,8 @@ is installed with the hooks and works from any repository:
   transcripts are in the window, how far back that kind really reaches, how many transcripts the
   daily cleanup removed and when it last removed any record of that kind (from `removed.log`), and
   in capitals when the window asked for is longer than that. The Python form prints it on standard
-  error by itself, so a count cannot forget it.
+  error by itself, so a count cannot forget it. When `removed.log`, or a line of it, cannot be read,
+  no kind is said to have the whole window, only how far back its oldest record goes.
 - A window that ended before now is asked for with both its ends (`since` and `until`, as seconds),
   and what is said is the part of that window each kind has.
 - A `.jsonl` file that is no transcript is left out, and how many there were is said: a plugin's log,
@@ -1084,11 +1085,11 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the
 `script_paths.py` works out (`script_tree.py` reads JavaScript, `shell-words.py` shell):
 
 - It meets a script that lists the folder, or anything under it that spans sessions, however the path
-  is spelled: whole, joined, split over names, from a working folder, or by an option such as
-  `root_dir` or `cwd`. In Python and JavaScript that is any call that walks, reads or globs a folder,
-  and a shell command either runs whose own words name the folder. In shell it is find, ls, rg or
-  `grep -r` on it, or a `*` the shell opens itself, in any command or loop. JavaScript is read only
-  when it names `.jsonl`.
+  is spelled: whole, joined, split over names, added to a name with `+=`, from a working folder, or
+  by an option such as `root_dir` or `cwd`. In Python and JavaScript that is any call that walks,
+  reads or globs a folder, and a shell command either runs whose own words name the folder. In shell
+  it is find, ls, rg or `grep -r` on it, also after a setting (`LC_ALL=C`, `env TZ=UTC`), or a `*`
+  the shell opens itself, in any command or loop. JavaScript is read only when it names `.jsonl`.
 - It says nothing of a script that takes its files from the reader, or of one that looks up one
   project, session or agent, one id tried in each project included. Nor of one that searches other
   files for the folder's name: the pattern of rg or `grep -r` is no place searched.
