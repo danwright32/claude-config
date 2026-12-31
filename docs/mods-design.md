@@ -2726,10 +2726,13 @@ for one) is still asked once at bedtime and closed if unanswered.
   neither merge has landed, which takes both to be sent again in the same instant once each is
   older than the five minutes. A held call is taken off the morning's list only in the session that
   sends it again, in the same words.
-- A workflow started, and a run rerun, where the repository only merges (#4925, #4919,
-  `hooks/mergedeploy.ts` and `hooks/nightruns.ts`). Both rules apply only to a repository whose
-  night entry is merge only; one that may deploy starts and reruns as before with GitHub asked
-  nothing, and one that waits is judged as before.
+- A workflow started, and a run rerun, where the repository may not deploy (#4925, #4919,
+  `hooks/mergedeploy.ts` and `hooks/nightruns.ts`). The workflow rule applies to a repository
+  whose night entry is merge only. The rerun rule applies to every repository that may not deploy
+  tonight: merge only, closed at bedtime, under an owner that waits, on no list, and all of them on
+  a night whose lists file did not read (a closed repository was let through until this change,
+  which left one that may neither merge nor deploy freer than one that only merges). A repository
+  that may deploy starts and reruns as before with GitHub asked nothing.
   The key is `nightWorkflows` on a `mergeOnly` entry, as in `{ "repo": "o/r", "mergeDeploys":
   false, "nightWorkflows": ["visual-baselines.yml"] }`: workflow file names, at least one, each
   with no folder and ending `.yml` or `.yaml`. Anything else under the key makes the whole lists
@@ -2749,7 +2752,12 @@ for one) is still asked once at bedtime and closed if unanswered.
   must not be, and the open pull requests from that branch (`pulls?state=open&head=<owner>:<branch>`),
   one of which must be open with its head repository the same repository, never a fork. No
   answer, an answer of another shape, and a full page of 100 with none from that branch refuse:
-  the first two as a refusal to send again, the full page for the night.
+  the first two as a refusal to send again, the full page for the night. One failure is final
+  too: `gh: Not Found (HTTP 404)`, as gh prints it, from every account asked (`GH_NOT_FOUND`),
+  for a repository, a run or a job. GitHub then has none that these accounts can see, and waiting
+  changes nothing, so the refusal says so and is kept for the morning. A rate limit, a server
+  error, a time out and no login stay refusals to send again, and so does a 404 from one account
+  beside any other failure from another.
   A rerun is read in every form mod-kit's reader gives (`rerunOf`: `gh run rerun <run id>`, with
   `--failed` or `--debug`, `--job <job id>`, `-R`, and the same write through `gh api`, which
   `apiRerunOf` reads): the id a number written out, a job's run asked of GitHub, then the run's
@@ -2757,8 +2765,18 @@ for one) is still asked once at bedtime and closed if unanswered.
   other event (`pull_request_target` among them) refuse, naming the event GitHub gave. A check
   asked for again through the API (`rerequest`) names no workflow run to ask about and is refused
   there, told to use `gh run rerun`. A rerun whose repository cannot be told (`GH_REPO`, a
-  repository the shell fills in, a folder that cannot be followed) is refused on a night whose
-  lists hold a merge only repository, and let through as before on a night with none.
+  repository the shell fills in, a folder that cannot be followed) is refused on every night but
+  one whose lists read and hold only repositories that may deploy (`rerunsHeldSomewhere`).
+  One rerun a call: every ask of a call is judged before any of it runs, so two reruns of one run
+  in one call (`gh run rerun 12 --failed && gh run watch 12 || gh run rerun 12 --failed`) would
+  both read the same attempt and both pass. A call is therefore let through only where it makes
+  exactly one rerun and its text, as written, holds no loop word (`for`, `while`, `until`,
+  `repeat`, `select`), nothing that reads as a function (the word, or a name followed by `()`)
+  and no `xargs`, `parallel` or `watch` (`gh run watch` aside). The text is searched whole
+  (`repeatedRerun`), since mod-kit's reader does not say a command stands in a loop, so a loop
+  word inside a quoted message refuses as well, on the harmless side. The refusal comes before
+  GitHub is asked and before anything is written, and says to send one rerun as a command of its
+  own.
   Once a night for each run: a rerun let through is first written to the night's record of reruns
   (`state/sleep/reruns/<generation>/<owner>--<name>.<run>.rerun.json`: repository, run, the
   attempt GitHub showed, time and session), linked to its name so a second write leaves the first.
@@ -2804,7 +2822,10 @@ for one) is still asked once at bedtime and closed if unanswered.
   endpoints, the GraphQL merge mutations, and a query that cannot be read), deploys (no build's own
   deploy tool list, shared, `gh workflow run`, a workflow dispatch, a package script by name or
   by a body that deploys, and `claude-sync pull`, claude-config's deploy step, #1106), and a push
-  reaching a default branch, refused in every repository. The
+  reaching a default branch, refused in every repository. Two are judged by a rule of their own,
+  in the bullet above on a workflow started and a run rerun: a `gh workflow run` where the
+  repository only merges, which its `nightWorkflows` can let through, and a rerun where the
+  repository may not deploy. The
   repository is the one a command names (`--repo`, a `repos/` endpoint), else the one in the folder
   it runs in, followed as the #892 push hook does (a `cd` or `pushd` before it, a git `-C`); a folder
   it cannot follow (a variable, a pattern, `popd`, `--git-dir` or `--work-tree`) is a repository it

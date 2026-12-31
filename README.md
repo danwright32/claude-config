@@ -22371,8 +22371,9 @@ variable set anywhere in the line, a file written, or another program in front c
 line holding anything else is no helper form, harmless or not. Every other way of merging there is
 refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
 `hooks/mergedeploy.ts`, the helper's shape read by `plainHelperLine` in the mod's copy of mod-kit's
-`hooks/helperline.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
-as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
+`hooks/helperline.ts`), and a deploy tool typed there (`wrangler deploy`) is refused as before; a
+`gh workflow run` there is judged as in any `mergeOnly` repository, by the `nightWorkflows` rule
+below. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
 true`, makes the whole file unreadable. So does an entry that says `deployingMerge` without
 `"deployChecks": ["<check name>", ...]`, the names of the checks that are that repository's deploy
 (at least one, none blank), and one that says `deployChecks` without `deployingMerge`: a merge there
@@ -22445,17 +22446,25 @@ an open pull request from that branch whose head repository is the same reposito
 `hooks/nightruns.ts`). No `--ref`, an input (`-f`, `-F`, `--json`), a workflow named by its title
 or id, a name or branch the shell fills in, and a start through the API are refused, and so is a
 workflow the list does not hold, in words that say the list was read and not whether the workflow
-deploys. In a `mergeOnly` repository a rerun (`gh run rerun <run id>`, with `--failed` or
-`--debug`, or `--job <job id>`, whose run GitHub is asked to name, and the same write through `gh
-api`) goes ahead only where GitHub says a `pull_request` event started the run (#4919), and once a
-night for each run: the rerun let through is written to `state/sleep/reruns/<generation>/` with the
-attempt GitHub showed, by an operation that never replaces a file, and a later rerun of that run is
-refused once GitHub shows a later attempt. A run or job id that is not a number written out, a
-rerun whose repository cannot be told on a night with a `mergeOnly` repository, and a check asked
-for again through the API (`rerequest`) there are refused. An answer GitHub does not give refuses
-in words that say the same command may be sent again; a full page of pull requests with none from
-that branch refuses for the night. Where the repository may deploy, both are let through as before
-and GitHub is asked nothing, and a repository that waits is judged as before. Dan's list,
+deploys. In every repository that may not deploy tonight (a `mergeOnly` one, one that waits, one
+on no list, and every repository on a night whose lists file did not read) a rerun
+(`gh run rerun <run id>`, with `--failed` or `--debug`, or `--job <job id>`, whose run GitHub is
+asked to name, and the same write through `gh api`) goes ahead only where GitHub says a
+`pull_request` event started the run (#4919), and once a night for each run: the rerun let through
+is written to `state/sleep/reruns/<generation>/` with the attempt GitHub showed, by an operation
+that never replaces a file, and a later rerun of that run is refused once GitHub shows a later
+attempt. Both asks of one call are judged before either runs, so a call is let through only where
+it makes one rerun and its text holds no loop word (`for`, `while`, `until`, `repeat`, `select`),
+nothing that reads as a function and no `xargs`, `parallel` or `watch` (`repeatedRerun`); any
+other is refused before GitHub is asked, told to send one rerun as a command of its own. A run or
+job id that is not a number written out, a check asked for again through the API (`rerequest`),
+and a rerun whose repository cannot be told are refused there; the last is let through only on a
+night whose lists read and hold nothing but repositories that may deploy. An answer GitHub does
+not give (a rate limit, a server error, a time out, no login) refuses in words that say the same
+command may be sent again. `gh: Not Found (HTTP 404)` from every account gh is logged in to is
+final: GitHub has no such run, job or repository that those accounts can see. A full page of pull
+requests with none from that branch refuses for the night too. Where the repository may deploy,
+a start and a rerun are let through as before and GitHub is asked nothing. Dan's list,
 confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
 below, without naming the
 repositories (#2112). Labels are not judged
@@ -25452,12 +25461,16 @@ the list, one with no `--ref`, one given inputs, and one named any other way wai
 the refusal says the list does not hold it, never that it deploys, since nothing read that. The
 list is a judgment about each workflow that only you can make: one that deploys or writes outside
 a pull request's checks should not go on it, and nothing here checks what a listed workflow does.
-A rerun there (`gh run rerun`) goes ahead only where GitHub says a pull request started the run,
-so a deploy that already ran on the main branch, a scheduled run and a run started by hand are not
-rerun overnight, and each run is rerun once a night at most, so a real failure cannot loop. When
-GitHub cannot be asked, the command is refused and may be sent again. A bad `nightWorkflows` makes
-the whole file unreadable, like any other bad entry. Where a repository may deploy, starting a
-workflow and rerunning a run work overnight as they did before.
+A rerun (`gh run rerun`) goes ahead only where GitHub says a pull request started the run, so a
+deploy that already ran on the main branch, a scheduled run and a run started by hand are not
+rerun overnight, and each run is rerun once a night at most, so a real failure cannot loop. That
+holds in every repository that may not deploy overnight: one that only merges, one that waits, one
+on no list, and all of them on a night when the lists file could not be read. The rerun has to be
+sent as a command of its own; a call that makes two, or wraps one in a loop, is refused. When
+GitHub cannot be asked, the command is refused and may be sent again; when GitHub says there is no
+such run, it is refused for the night. A bad `nightWorkflows` makes the whole file unreadable,
+like any other bad entry. Where a repository may deploy, starting a workflow and rerunning a run
+work overnight as they did before.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's

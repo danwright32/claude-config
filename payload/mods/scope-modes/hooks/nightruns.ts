@@ -2,7 +2,8 @@ import { record } from './adminmerge.ts'
 import type { DeployStore } from './deploynight.ts'
 import type { NightAsk } from './mergedeploy.ts'
 
-export type NightApi = (endpoint: string, pick: string) => Promise<{ json: unknown } | { why: string }>
+export type NightApi = (endpoint: string, pick: string) => Promise<{ json: unknown } | { why: string; gone?: true }>
+export const GH_NOT_FOUND = /^gh: Not Found \(HTTP 404\)$/
 export type AskIo = { api: NightApi; store: DeployStore; session: string; now: number }
 export type AskRefusal = { what: string; why: string; deny: string; again: boolean }
 
@@ -29,6 +30,8 @@ const plainWord = (word: string, otherwise: string) => (/^[a-z_]+$/.test(word) ?
 type Held = { why: string; next: string; again: boolean }
 const unasked = (why: string): Held => ({ why, next: SOON, again: true })
 const final = (why: string, next: string): Held => ({ why, next, again: false })
+const SEEN_BY_NONE = 'that an account gh is logged in to can see'
+const RIGHT_ONE = 'send the command with the right one; otherwise leave'
 
 type Pull = { number: number; state: string; ref: string; from: string | null }
 const pullsOf = (json: unknown): Pull[] | null => {
@@ -45,12 +48,15 @@ const pullsOf = (json: unknown): Pull[] | null => {
 const judgeStart = async (ask: { repo: string; file: string; ref: string }, api: NightApi): Promise<Held | undefined> => {
   const { repo, file, ref } = ask
   const leave = `Leave ${file} unstarted, ${NOTE}`
+  const noRepo = (why: string) => final(`GitHub has no repository ${repo} ${SEEN_BY_NONE} (${why})`, `If the repository is mistyped, ${RIGHT_ONE} ${file} unstarted, ${NOTE}`)
   const home = await api(repoEndpoint(repo), REPO_PICK)
+  if ('why' in home && home.gone) return noRepo(home.why)
   const named = 'why' in home ? undefined : record(home.json)?.default_branch
   if (typeof named !== 'string' || !named)
     return unasked(`GitHub could not be asked which branch is ${repo}'s default (${'why' in home ? home.why : 'its answer named none'}), so whether ${ref} is a pull request's own branch is not known`)
   if (named === ref) return final(`GitHub says ${ref} is ${repo}'s default branch, where a sleeping session starts a workflow only on the branch of an open pull request`, leave)
   const listed = await api(pullsEndpoint(repo, ref), PULLS_PICK)
+  if ('why' in listed && listed.gone) return noRepo(listed.why)
   const pulls = 'why' in listed ? null : pullsOf(listed.json)
   if (!pulls) return unasked(`GitHub could not be asked whether ${ref} has an open pull request in ${repo} (${'why' in listed ? listed.why : 'its answer was not a list of pull requests'})`)
   const from = pulls.filter(p => p.ref === ref)
@@ -76,8 +82,12 @@ const keptAttempt = (text: string | null, repo: string, run: string): number | {
   return k.attempt
 }
 
+const noSuch = (what: string, repo: string, why: string): Held =>
+  final(`GitHub has no ${what} in ${repo} ${SEEN_BY_NONE} (${why})`, `If the id or the repository is mistyped, ${RIGHT_ONE} the run as it is, ${NOTE}`)
+
 const runOfJob = async (repo: string, job: string, api: NightApi): Promise<string | Held> => {
   const of = await api(jobEndpoint(repo, job), JOB_PICK)
+  if ('why' in of && of.gone) return noSuch(`job ${job}`, repo, of.why)
   const id = 'why' in of ? undefined : record(of.json)?.run_id
   return isCount(id) ? String(id) : unasked(`GitHub could not be asked which run job ${job} in ${repo} belongs to (${'why' in of ? of.why : 'its answer named no run'})`)
 }
@@ -107,18 +117,19 @@ const oncePerNight = async (repo: string, run: string, attempt: number, io: AskI
   return undefined
 }
 
-const judgeRerun = async (ask: { repo: string; run?: string; job?: string }, io: AskIo): Promise<Held | undefined> => {
+const judgeRerun = async (ask: { repo: string; tonight: string; run?: string; job?: string }, io: AskIo): Promise<Held | undefined> => {
   const { repo, job } = ask
   const run = ask.run ?? (await runOfJob(repo, job ?? '', io.api))
   if (typeof run !== 'string') return run
   const leave = `Leave the run as it is, ${NOTE}`
   const got = await io.api(runEndpoint(repo, run), RUN_PICK)
+  if ('why' in got && got.gone) return noSuch(`run ${run}`, repo, got.why)
   const o = 'why' in got ? null : record(got.json)
   if (!o || typeof o.event !== 'string' || !o.event || !isCount(o.run_attempt))
     return unasked(`GitHub could not be asked what started run ${run} in ${repo} (${'why' in got ? got.why : 'its answer named no event and attempt'})`)
   if (o.event !== 'pull_request')
     return final(
-      `GitHub says run ${run} in ${repo}${ask.run === undefined ? `, which job ${job} belongs to,` : ''} was started by ${plainWord(o.event, 'an event this reader does not know')}, not by a pull request, and ${repo} only merges overnight, where only a run a pull request started is rerun`,
+      `GitHub says run ${run} in ${repo}${ask.run === undefined ? `, which job ${job} belongs to,` : ''} was started by ${plainWord(o.event, 'an event this reader does not know')}, not by a pull request, and ${ask.tonight}, where only a run a pull request started is rerun`,
       leave,
     )
   return oncePerNight(repo, run, o.run_attempt, io, leave)

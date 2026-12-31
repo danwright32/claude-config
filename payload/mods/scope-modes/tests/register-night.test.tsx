@@ -526,7 +526,7 @@ test('asleep, where a merge deploys and its entry lets one run overnight, an adm
   expect(await call($ as never, bash('bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash ${HOME::=/tmp/x}', 'd7'))).toMatch(asRegExp(`Blocked overnight: this would merge a PR with merge-when-ready.sh, and ${forms}`))
 })
 
-test('asleep, labels, milestones, issue edits, reruns and any page in the browser go ahead, in the repository of the checkout or any other (#4583)', withDeps, async ($, on) => {
+test("asleep where the repository only merges, labels, milestones, issue edits, a rerun of a pull request's run and any page in the browser go ahead, in the repository of the checkout or any other (#4583, #4919)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: { [`gh api ${runEndpoint('o/r', '9')} --jq ${RUN_PICK}`]: JSON.stringify({ event: 'pull_request', run_attempt: 1 }) } })
   await start($ as never, clock)
   for (const [n, c] of ['gh pr edit 31 --add-label bug --milestone Next', 'gh issue close 5', 'gh run rerun 9 --failed', 'gh issue edit 5 --repo x/y --add-label bug'].entries())

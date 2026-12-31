@@ -127,6 +127,51 @@ test('asleep, a rerun of a run a push, a schedule or a dispatch started, or one 
   expect(await call($ as never, bash('gh run rerun "$RUN" --failed', 'c5'))).toMatch(/the run it names \(\$RUN\) is not a number written out/)
 })
 
+test('asleep, a call that makes two reruns, or one in a loop, is refused before GitHub is asked or the record of reruns is written (#4919)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: run('12', 'pull_request') })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(`${RERUN} && gh run watch 12 --exit-status || ${RERUN}`))).toBe(
+    'Blocked overnight: this would rerun a workflow run (gh run rerun), and this call makes 2 reruns, and a run is rerun once a night, which is kept only where a call makes one rerun. Send one rerun as a command of its own (gh run rerun <run id> --failed), with no other rerun and nothing that repeats it in the same call.',
+  )
+  expect(await call($ as never, bash(`for i in 1 2 3; do ${RERUN}; sleep 60; done`, 'c2'))).toMatch(/the text of this call holds the loop word for, so the rerun could run more than once/)
+  expect(githubAsks(w)).toEqual([])
+  expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([])
+  expect(await call($ as never, bash(`${RERUN} && gh run watch 12 --exit-status`, 'c3'))).toBe('ran')
+})
+
+test('asleep, where the repository neither merges nor deploys tonight, a rerun is asked of GitHub and held to a pull request run, once a night (#4919)', withDeps, async ($, on) => {
+  const SHUT = { mayDeploy: ['o/deploys'], mergeOnly: [], closed: [{ repo: 'o/r', why: 'the before bed question about o/r was not answered' }] }
+  const { w, clock } = world(on, { ...night(SHUT), night: { ...run('12', 'push'), ...run('13', 'pull_request') } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(RERUN))).toBe(
+    'Blocked overnight: this would rerun run 12 in o/r, and GitHub says run 12 in o/r was started by push, not by a pull request, and o/r neither merges nor deploys tonight, where only a run a pull request started is rerun. Leave the run as it is, write a note for the morning report saying what is waiting and why, and carry on with other work.',
+  )
+  expect(await call($ as never, bash('gh run rerun 13 --failed', 'c2'))).toBe('ran')
+  expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([`${RERUNS}/${rerunFileOf('o/r', '13')}`])
+})
+
+test('asleep, a run GitHub says is not there under every account is refused for the night and kept for the morning (#4919)', withDeps, async ($, on) => {
+  const NOT_FOUND = { fails: 'gh: Not Found (HTTP 404)' }
+  const gone = world(on, { ...night(ONLY_MERGES), night: { [asks(runEndpoint('o/r', '12'), RUN_PICK)]: NOT_FOUND } })
+  await start($ as never, gone.clock)
+  expect(await call($ as never, bash(RERUN))).toBe(
+    'Blocked overnight: this would rerun run 12 in o/r, and GitHub has no run 12 in o/r that an account gh is logged in to can see (gh: Not Found (HTTP 404)). If the id or the repository is mistyped, send the command with the right one; otherwise leave the run as it is, write a note for the morning report saying what is waiting and why, and carry on with other work.',
+  )
+  expect(gone.w.cards.map(c => c.safeWay)).toContain('Claude leaves it for the morning report.')
+})
+
+test('asleep, a run one account cannot find and another could not be asked about is one to send again, saying what the second said (#4919)', withDeps, async ($, on) => {
+  const { clock } = world(on, {
+    ...night(ONLY_MERGES),
+    githubRepos: { default: [], work: ['o/r'] },
+    night: { [asks(runEndpoint('o/r', '12'), RUN_PICK)]: { fails: 'gh: Not Found (HTTP 404)' }, [`GH_TOKEN=work ${asks(runEndpoint('o/r', '12'), RUN_PICK)}`]: { fails: 'gh: Server Error (HTTP 502)' } },
+  })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(RERUN))).toBe(
+    'Blocked overnight: this would rerun run 12 in o/r, and GitHub could not be asked what started run 12 in o/r (gh: Server Error (HTTP 502)). This refusal is not final: send the same command again once GitHub answers.',
+  )
+})
+
 test('asleep, where the repository may deploy, a workflow start and a rerun of any run go ahead as before and GitHub is asked nothing (#4925, #4919)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...night(MAY_DEPLOY), night: run('12', 'push') })
   await start($ as never, clock)

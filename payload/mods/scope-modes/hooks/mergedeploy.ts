@@ -347,8 +347,9 @@ const rerunOf = (a: ModKitGh, words: readonly string[]): RerunNamed => {
 const API_RERUN = /(?:^|\/)repos\/[^/]+\/[^/]+\/actions\/(runs|jobs)\/([^/]+)\/(?:rerun|rerun-failed-jobs)\/?$/
 const API_REREQUEST = /(?:^|\/)repos\/[^/]+\/[^/]+\/check-(?:runs|suites)\/[^/]+\/rerequest\/?$/
 const API_REREQUESTED: RerunNamed = { unread: 'a check asked for again through the GitHub API names no workflow run for GitHub to be asked about' }
+const pathOf = (endpoint: string): string => endpoint.replace(/[?#].*$/, '')
 const apiRerunOf = (endpoint: string): Act | undefined => {
-  const path = endpoint.replace(/[?#].*$/, '')
+  const path = pathOf(endpoint)
   const named = API_RERUN.exec(path)
   if (named) {
     const [, of, id] = named as unknown as [string, 'runs' | 'jobs', string]
@@ -425,7 +426,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
       }
       if (merges.some(m => m.by === 'rest')) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
       if (graphql !== 'sure' && method !== 'GET' && endpoint) {
-        if (/\/dispatches\/?$/.test(endpoint)) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at, start: API_START })
+        if (/\/dispatches\/?$/.test(pathOf(endpoint))) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at, start: API_START })
         const rerun = apiRerunOf(endpoint)
         if (rerun) out.push({ ...rerun, repo: at })
         const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(endpoint)?.[1]
@@ -595,17 +596,41 @@ export const needsOf = (commands: Cmd[]) => ({
  * is the call's text as written: without it no merge helper counts as a pinned form.
  */
 export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): { deny: string; what: string; repo?: string; why: string } | undefined => {
-  for (const { act, repo, policy, form } of judgedActs(night, commands, places, home, raw)) {
+  const judged = [...judgedActs(night, commands, places, home, raw)]
+  const reruns = judged.filter(j => heldRerun(j.act, j.policy)).length
+  for (const { act, repo, policy, form } of judged) {
     const why = refusalOf(act, policy, form)
     if (why) return refused(act, repo, policy, why)
+    const again = heldRerun(act, policy) ? repeatedRerun(reruns, raw) : undefined
+    if (again) return refused(act, repo, policy, again, ONE_RERUN)
   }
   return undefined
+}
+
+const ONE_RERUN = 'Send one rerun as a command of its own (gh run rerun <run id> --failed), with no other rerun and nothing that repeats it in the same call.'
+const ONCE = 'a run is rerun once a night'
+const SHELL_WORD = (words: string): RegExp => new RegExp(`(?<![\\w./-])(${words})(?![\\w./-])`)
+const LOOP = SHELL_WORD('for|while|until|repeat|select')
+const FUNCTION = /(?<![\w./-])function(?![\w./-])|[\w-]\s*\(\s*\)/
+const RUNS_AGAIN = SHELL_WORD('xargs|parallel|watch')
+function repeatedRerun(reruns: number, raw: string | undefined): string | undefined {
+  if (reruns > 1) return `this call makes ${reruns} reruns, and ${ONCE}, which is kept only where a call makes one rerun`
+  if (raw === undefined) return 'the text of this call was not given to this reader, so whether it repeats the rerun is not known'
+  const text = raw.replace(/\bgh\s+run\s+watch\b/g, '')
+  const loop = LOOP.exec(text)?.[1]
+  const again = RUNS_AGAIN.exec(text)?.[1]
+  const holds = loop ? `the loop word ${loop}` : FUNCTION.test(text) ? 'what reads as a function' : again ? `the word ${again}` : undefined
+  return holds ? `the text of this call holds ${holds}, so the rerun could run more than once, and ${ONCE}` : undefined
+}
+
+function heldRerun(act: Act, policy: Policy): boolean {
+  return act.kind === 'rerun' && policy.kind !== 'deploy'
 }
 
 const NOTE_UNSTARTED = 'write a note for the morning report saying what is waiting and why; carry on with other work.'
 function runNext(act: Act, policy: Policy): string | undefined {
   if (act.kind === 'rerun')
-    return policy.kind === 'closed'
+    return policy.kind === 'closed' && !policy.repo
       ? 'Name the repository in the command (gh run rerun <run id> --failed --repo <owner/name>), from a folder this reader can follow, and send it again.'
       : 'Send it as gh run rerun <run id> --failed or gh run rerun --job <job id>, each id a number written out, so that GitHub can be asked what started the run.'
   if (act.kind !== 'deploy' || policy.kind !== 'merge-only' || !act.start) return undefined
@@ -614,8 +639,9 @@ function runNext(act: Act, policy: Policy): string | undefined {
     : `Leave it unstarted and ${NOTE_UNSTARTED}`
 }
 
-function refused(act: Act, repo: string | undefined, policy: Policy, why: string): { deny: string; what: string; repo?: string; why: string } {
+function refused(act: Act, repo: string | undefined, policy: Policy, why: string, instead?: string): { deny: string; what: string; repo?: string; why: string } {
   const next =
+    instead ??
     runNext(act, policy) ??
     (act.kind === 'database'
       ? 'Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.'
@@ -632,9 +658,6 @@ export const judgeNightChange = (night: unknown, what: string, repo: string | un
   return why ? refused(act, repo, policy, why) : undefined
 }
 
-// Each act a call makes that this phase judges, with the repository it reaches, tonight's policy
-// there and the pinned form of its command: the one reading judgeNight refuses by and
-// pinnedMergesOf lists by. A function declaration, so both can call it.
 function* judgedActs(night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): Generator<{ command: Cmd; act: Act; repo: string | undefined; policy: Policy; form: PinnedForm | undefined }> {
   const unseen: Place = { defaultBranch: null, currentBranch: null, scripts: { unreadable: 'the folder it runs in could not be followed' }, own: undefined }
   for (let i = 0; i < commands.length; i++) {
@@ -643,14 +666,14 @@ function* judgedActs(night: unknown, commands: Cmd[], places: (Place | null)[], 
     const form = pinnedFormOf(command, home, raw)
     for (const act of actsOf(command, place)) {
       const repo = act.repo === null ? undefined : (act.repo ?? place.own)
-      if (act.kind === 'rerun' && repo === undefined && !onlyMergesSomewhere(night)) continue
+      if (act.kind === 'rerun' && repo === undefined && !rerunsHeldSomewhere(night)) continue
       yield { command, act, repo, policy: policyOf(night, repo), form }
     }
   }
 }
 
-function onlyMergesSomewhere(night: unknown): boolean {
-  return isNight(night) && !night.listWhy && night.mergeOnly.length > 0
+function rerunsHeldSomewhere(night: unknown): boolean {
+  return !isNight(night) || Boolean(night.listWhy) || night.mergeOnly.length > 0 || night.closed.length > 0 || (night.waitOwners ?? []).length > 0
 }
 
 // A merge in a repository whose merge deploys and whose entry lets one run overnight: allowed, and
@@ -687,14 +710,15 @@ export const pinnedMergesOf = (night: unknown, commands: Cmd[], places: (Place |
   return out
 }
 
-export type NightAsk = { kind: 'workflow'; repo: string; file: string; ref: string } | { kind: 'rerun'; repo: string; run?: string; job?: string }
+export type NightAsk = { kind: 'workflow'; repo: string; file: string; ref: string } | { kind: 'rerun'; repo: string; tonight: string; run?: string; job?: string }
 
 export const nightAsksOf = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): NightAsk[] => {
   const out: NightAsk[] = []
   for (const { act, repo, policy } of judgedActs(night, commands, places, home, raw)) {
-    if (!repo || policy.kind !== 'merge-only') continue
-    if (act.kind === 'deploy' && act.start && 'file' in act.start && policy.nightWorkflows?.includes(act.start.file)) out.push({ kind: 'workflow', repo, file: act.start.file, ref: act.start.ref })
-    if (act.kind === 'rerun' && act.rerun && !('unread' in act.rerun)) out.push({ kind: 'rerun', repo, ...act.rerun })
+    if (!repo || policy.kind === 'deploy') continue
+    if (policy.kind === 'merge-only' && act.kind === 'deploy' && act.start && 'file' in act.start && policy.nightWorkflows?.includes(act.start.file))
+      out.push({ kind: 'workflow', repo, file: act.start.file, ref: act.start.ref })
+    if (act.kind === 'rerun' && act.rerun && !('unread' in act.rerun)) out.push({ kind: 'rerun', repo, tonight: `${repo} ${policy.kind === 'merge-only' ? ONLY_MERGES : WAITS}`, ...act.rerun })
   }
   return out
 }
@@ -735,9 +759,15 @@ function startRefusal(start: WorkflowStart, repo: string, listed: string[]): str
   return undefined
 }
 
+const ONLY_MERGES = 'only merges overnight'
+const WAITS = 'neither merges nor deploys tonight'
+const PR_STARTED = 'a run is rerun only if GitHub says a pull request started it'
 function rerunRefusal(act: Act, policy: Policy): string | undefined {
-  if (policy.kind === 'closed' && !policy.repo) return `${policy.why}, and where a repository only merges overnight a run is rerun only if GitHub says a pull request started it`
-  if (policy.kind !== 'merge-only') return undefined
+  if (policy.kind === 'deploy') return undefined
+  if (policy.kind === 'closed' && !policy.repo) return `${policy.why}, and where a repository may not deploy overnight ${PR_STARTED}`
   const named = act.rerun ?? { unread: 'which run it names could not be read' }
-  return 'unread' in named ? `${policy.repo} only merges overnight, where a run is rerun only if GitHub says a pull request started it, and ${named.unread}` : undefined
+  if (!('unread' in named)) return undefined
+  return policy.kind === 'merge-only'
+    ? `${policy.repo} ${ONLY_MERGES}, where ${PR_STARTED}, and ${named.unread}`
+    : `${policy.why}, so ${policy.repo} ${WAITS}, and a run is rerun there only if GitHub says a pull request started it, and ${named.unread}`
 }

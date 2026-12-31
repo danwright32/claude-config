@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { DeployStore } from '../hooks/deploynight.ts'
 import { dirsOf, judgeNight, nightAsksOf, nightRepos, policyOf, readRepoLists, refusalOf, type NightAsk, type Place } from '../hooks/mergedeploy.ts'
 import { expandCommands } from '../hooks/nightbans.ts'
-import { jobEndpoint, judgeNightAsks, pullsEndpoint, repoEndpoint, rerunFileOf, rerunsDirOf, runEndpoint, type NightApi } from '../hooks/nightruns.ts'
+import { GH_NOT_FOUND, jobEndpoint, judgeNightAsks, pullsEndpoint, repoEndpoint, rerunFileOf, rerunsDirOf, runEndpoint, type NightApi } from '../hooks/nightruns.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { readCommands } from './read.ts'
 
@@ -15,12 +15,16 @@ const LIST = 'mods/sleep-repos.local.json'
 const lists = (mergeOnly: unknown[], mayDeploy: string[] = ['o/deploys']) => readRepoLists(JSON.stringify({ v: 1, mergeOnly, mayDeploy }))
 const NIGHT = nightRepos(lists([{ repo: 'o/r', mergeDeploys: false, nightWorkflows: ['visual.yml', 'lint-fix.yaml'] }, { repo: 'o/bare', mergeDeploys: true }]), [{ repo: 'o/shut', why: 'the before bed question about o/shut was not answered' }])
 const NO_MERGE_ONLY = nightRepos(lists([]), [])
+const UNREAD_LISTS = nightRepos(readRepoLists('{'), [])
 
 type Answers = Record<string, unknown>
+const NOT_FOUND = 'gh: Not Found (HTTP 404)'
+const GONE = { gone: true }
 const apiOf = (answers: Answers, asked: string[] = []): NightApi => async (endpoint, pick) => {
   asked.push(`${endpoint} ${pick}`)
-  if (!Object.prototype.hasOwnProperty.call(answers, endpoint)) return { why: `HTTP 404: Not Found (${endpoint})` }
+  if (!Object.prototype.hasOwnProperty.call(answers, endpoint)) return { why: `no answer set (${endpoint})` }
   const a = answers[endpoint]
+  if (a === GONE) return { why: NOT_FOUND, gone: true }
   return a !== null && typeof a === 'object' && 'fails' in (a as Record<string, unknown>) ? { why: String((a as { fails: string }).fails) } : { json: a }
 }
 const storeOf = (files: Map<string, string> = new Map()): DeployStore => ({
@@ -164,7 +168,7 @@ describe('starting a workflow where the repository only merges overnight (#4925)
     const timedOut = await sent({ command: START, answers: { ...DEFAULT_IS_MAIN, [pullsEndpoint('o/r', 'fix-1')]: { fails: 'timed out after 20000ms' } } })
     expect(timedOut).toMatch(/and GitHub could not be asked whether fix-1 has an open pull request in o\/r \(timed out after 20000ms\)\. /)
     expect(timedOut).toMatch(SOON)
-    expect(await sent({ command: START, answers: DEFAULT_IS_MAIN })).toMatch(/whether fix-1 has an open pull request in o\/r \(HTTP 404: Not Found/)
+    expect(await sent({ command: START, answers: DEFAULT_IS_MAIN })).toMatch(/whether fix-1 has an open pull request in o\/r \(no answer set/)
     for (const odd of [{ message: 'Not Found' }, 'fix-1', [pull(), 'fix-1'], [{ number: '41', state: 'open', ref: 'fix-1', from: 'o/r' }], [pull({ state: 7 })]])
       expect({ odd, deny: await sent({ command: START, answers: { ...DEFAULT_IS_MAIN, [pullsEndpoint('o/r', 'fix-1')]: odd } }) }).toEqual({
         odd,
@@ -174,6 +178,15 @@ describe('starting a workflow where the repository only merges overnight (#4925)
     const full = await sent({ command: START, answers: { ...DEFAULT_IS_MAIN, [pullsEndpoint('o/r', 'fix-1')]: page } })
     expect(full).toMatch(/and GitHub answered with a full page of 100 pull requests, none of them from fix-1 in o\/r itself, so whether one is open is not known\. Leave visual\.yml unstarted, /)
     expect(await sent({ command: START, answers: { ...DEFAULT_IS_MAIN, [pullsEndpoint('o/r', 'fix-1')]: [...page.slice(1), pull()] } })).toBeUndefined()
+  })
+  test('a repository GitHub says is not there, as every account gh is logged in to, refuses for the night and is not one to send again', async () => {
+    const gone = await sent({ command: START, answers: { [repoEndpoint('o/r')]: GONE, [pullsEndpoint('o/r', 'fix-1')]: [pull()] } })
+    expect(gone).toBe(
+      `Blocked overnight: this would start visual.yml on fix-1 in o/r, and GitHub has no repository o/r that an account gh is logged in to can see (${NOT_FOUND}). If the repository is mistyped, send the command with the right one; otherwise leave visual.yml unstarted, write a note for the morning report saying what is waiting and why, and carry on with other work.`,
+    )
+    const pullsGone = await sent({ command: START, answers: { ...DEFAULT_IS_MAIN, [pullsEndpoint('o/r', 'fix-1')]: GONE } })
+    expect(pullsGone).toMatch(/and GitHub has no repository o\/r that an account gh is logged in to can see \(gh: Not Found \(HTTP 404\)\)\. If the repository is mistyped, /)
+    for (const deny of [gone, pullsGone]) expect(deny).not.toMatch(/once GitHub answers/)
   })
   test('an unlisted workflow is refused, saying it is not on the list and never that it deploys', async () => {
     const asked: string[] = []
@@ -192,6 +205,8 @@ describe('starting a workflow where the repository only merges overnight (#4925)
     for (const command of [
       'gh api -X POST repos/o/r/actions/workflows/visual.yml/dispatches -f ref=fix-1',
       'gh api -X POST repos/o/r/dispatches -f event_type=baselines',
+      `gh api -X POST 'repos/o/r/actions/workflows/visual.yml/dispatches?x=1' -f ref=fix-1`,
+      `gh api -X POST 'repos/o/r/dispatches#x' -f event_type=baselines`,
       `curl -X POST https://api.github.com/repos/o/r/actions/workflows/visual.yml/dispatches -d '{"ref":"fix-1"}'`,
     ]) {
       const deny = await sent({ command, answers: OPEN_PULL })
@@ -272,7 +287,7 @@ describe('a rerun where the repository only merges overnight (#4919)', () => {
     for (const odd of [{}, { event: 'pull_request' }, { event: '', run_attempt: 1 }, { event: 'pull_request', run_attempt: '1' }, { event: 'pull_request', run_attempt: 0 }, ['pull_request'], 'pull_request'])
       expect({ odd, deny: await sent({ command: RERUN, answers: { [runEndpoint('o/r', '12')]: odd } }) }).toEqual({ odd, deny: expect.stringMatching(/what started run 12 in o\/r \(its answer named no event and attempt\)\. .*once GitHub answers\.$/) })
     const noJob = await sent({ command: 'gh run rerun --job 77', answers: { [runEndpoint('o/r', '12')]: prRun() } })
-    expect(noJob).toMatch(/and GitHub could not be asked which run job 77 in o\/r belongs to \(HTTP 404: Not Found/)
+    expect(noJob).toMatch(/and GitHub could not be asked which run job 77 in o\/r belongs to \(no answer set/)
     expect(noJob).toMatch(SOON)
     for (const odd of [{}, { run_id: '12' }, { run_id: -1 }, { run_id: 1.5 }])
       expect({ odd, deny: await sent({ command: 'gh run rerun --job 77', answers: { [runEndpoint('o/r', '12')]: prRun(), [jobEndpoint('o/r', '77')]: odd } }) }).toEqual({ odd, deny: expect.stringMatching(/which run job 77 in o\/r belongs to \(its answer named no run\)/) })
@@ -306,19 +321,102 @@ describe('a rerun where the repository only merges overnight (#4919)', () => {
     }
     expect(asked).toEqual([])
   })
-  test('a rerun whose repository cannot be told is refused where any repository only merges tonight, saying how to name it', async () => {
+  test('a run or a job GitHub says is not there, as every account gh is logged in to, refuses for the night and is not one to send again', async () => {
+    const files = new Map<string, string>()
+    const noRun = await sent({ command: RERUN, answers: { [runEndpoint('o/r', '12')]: GONE }, files })
+    expect(noRun).toBe(
+      `Blocked overnight: this would rerun run 12 in o/r, and GitHub has no run 12 in o/r that an account gh is logged in to can see (${NOT_FOUND}). If the id or the repository is mistyped, send the command with the right one; otherwise leave the run as it is, write a note for the morning report saying what is waiting and why, and carry on with other work.`,
+    )
+    const noJob = await sent({ command: 'gh run rerun --job 77', answers: { [jobEndpoint('o/r', '77')]: GONE, [runEndpoint('o/r', '12')]: prRun() }, files })
+    expect(noJob).toMatch(/^Blocked overnight: this would rerun job 77 in o\/r, and GitHub has no job 77 in o\/r that an account gh is logged in to can see \(gh: Not Found \(HTTP 404\)\)\. If the id or the repository is mistyped, /)
+    for (const deny of [noRun, noJob]) expect(deny).not.toMatch(/once GitHub answers/)
+    expect(files.size).toBe(0)
+    const { asks } = await read(RERUN, NIGHT, 'o/r')
+    const io = { store: storeOf(), session: 's1', now: T }
+    expect(await judgeNightAsks(asks, { ...io, api: async () => ({ why: NOT_FOUND, gone: true }) })).toMatchObject({ again: false })
+    expect(await judgeNightAsks(asks, { ...io, api: async () => ({ why: 'gh: Server Error (HTTP 502)' }) })).toMatchObject({ again: true })
+    for (const [said, gone] of [[NOT_FOUND, true], ['gh: Not Found (HTTP 404) ', false], ['gh: Server Error (HTTP 502)', false], ['gh: API rate limit exceeded for user ID 1. (HTTP 403)', false], ['timed out after 20000ms', false], ['HTTP 404: Not Found', false], ['', false]] as const)
+      expect({ said, gone: GH_NOT_FOUND.test(said) }).toEqual({ said, gone })
+  })
+  test('a call that could rerun a run more than once is refused before GitHub is asked or anything is written, saying to send one rerun as a command of its own', async () => {
+    const asked: string[] = []
+    const files = new Map<string, string>()
+    const answers = { [runEndpoint('o/r', '12')]: prRun(), [runEndpoint('o/r', '13')]: prRun(), [jobEndpoint('o/r', '77')]: { run_id: 12 } }
+    const ONE = /\. Send one rerun as a command of its own \(gh run rerun <run id> --failed\), with no other rerun and nothing that repeats it in the same call\.$/
+    const cases: [string, RegExp][] = [
+      [`${RERUN} && gh run watch 12 --exit-status || ${RERUN}`, /and this call makes 2 reruns, and a run is rerun once a night, which is kept only where a call makes one rerun\./],
+      [`${RERUN}; gh run rerun --job 77`, /this call makes 2 reruns/],
+      [`${RERUN} && gh run rerun 13 --failed`, /this call makes 2 reruns/],
+      [`${RERUN}; gh api -X POST repos/o/r/actions/runs/12/rerun-failed-jobs`, /this call makes 2 reruns/],
+      [`${RERUN} & ${RERUN} & ${RERUN}`, /this call makes 3 reruns/],
+      [`for i in 1 2 3; do ${RERUN}; done`, /and the text of this call holds the loop word for, so the rerun could run more than once, and a run is rerun once a night\./],
+      [`while ! ${RERUN}; do sleep 5; done`, /holds the loop word while, so/],
+      [`until ${RERUN}; do sleep 5; done`, /holds the loop word until, so/],
+      [`repeat 3 ${RERUN}`, /holds the loop word repeat, so/],
+      [`again() { ${RERUN}; }; again; again`, /holds what reads as a function, so the rerun could run more than once/],
+      [`function again { ${RERUN}; }; again; again`, /holds what reads as a function, so/],
+      [`echo x | xargs -I% ${RERUN}`, /holds the word xargs, so the rerun could run more than once/],
+      [`watch -n 60 ${RERUN}`, /holds the word watch, so the rerun could run more than once/],
+      [`seq 3 | parallel ${RERUN}`, /holds the word parallel, so/],
+      [`python3 -c 'import subprocess\nfor i in range(3): subprocess.run(["gh", "run", "rerun", "12", "--failed"])'`, /holds the loop word for, so/],
+      [`bash -c 'while true; do ${RERUN}; done'`, /holds the loop word while, so/],
+      [`git commit -m "wait for the check" && ${RERUN}`, /holds the loop word for, so/],
+    ]
+    for (const [command, why] of cases) {
+      const deny = await sent({ command, answers, asked, files })
+      expect({ command, refused: deny !== undefined }).toEqual({ command, refused: true })
+      expect(deny).toMatch(why)
+      expect(deny).toMatch(ONE)
+    }
+    expect(asked).toEqual([])
+    expect(files.size).toBe(0)
+    const plain = [`${RERUN} && gh run watch 12 --exit-status`, `rtk ${RERUN}`, `cd ${WORKTREE} && ${RERUN}`, `${RERUN} && ${START}`, `bash -c '${RERUN}'`, `${RERUN} --repo o/r 2>&1 | tail -5`]
+    for (const command of plain) expect({ command, deny: await sent({ command, answers: { ...answers, ...OPEN_PULL } }) }).toEqual({ command, deny: undefined })
+    expect(judgeNight(NIGHT, readCommands(RERUN), [{ defaultBranch: 'main', currentBranch: 'fix-1', scripts: null, own: 'o/r' }], HOME)?.deny).toMatch(/and the text of this call was not given to this reader, so whether it repeats the rerun is not known\./)
+  })
+  test('a rerun whose repository cannot be told is refused on any night but one whose lists read and hold only repositories that may deploy, saying how to name it', async () => {
     const answers = { [runEndpoint('o/r', '12')]: prRun() }
+    const NAME_IT = 'Name the repository in the command (gh run rerun <run id> --failed --repo <owner/name>), from a folder this reader can follow, and send it again.'
+    const RULE = 'and where a repository may not deploy overnight a run is rerun only if GitHub says a pull request started it'
+    const untold = `Blocked overnight: this would rerun a workflow run (gh run rerun), and which repository this reaches could not be told, ${RULE}. ${NAME_IT}`
+    const ONLY_SHUT = nightRepos(lists([]), [{ repo: 'o/shut', why: 'the before bed question about o/shut was not answered' }])
+    const ONLY_OWNERS = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [], mayDeploy: ['o/deploys'], waitOwners: ['Studio'] })), [])
     for (const command of ['GH_REPO=o/r gh run rerun 12 --failed', 'gh run rerun 12 --failed -R "$REPO"', 'cd "$DIR" && gh run rerun 12 --failed', 'GH_HOST+=x gh run rerun 12 --failed -R o/r']) {
-      const deny = await sent({ command, answers })
-      expect({ command, deny }).toEqual({
-        command,
-        deny: expect.stringMatching(
-          /^Blocked overnight: this would rerun a workflow run \(gh run rerun\), and which repository this reaches could not be told, and where a repository only merges overnight a run is rerun only if GitHub says a pull request started it\. Name the repository in the command \(gh run rerun <run id> --failed --repo <owner\/name>\), from a folder this reader can follow, and send it again\.$/,
-        ),
-      })
+      for (const tonight of [NIGHT, ONLY_SHUT, ONLY_OWNERS, UNREAD_LISTS]) expect({ command, tonight, deny: await sent({ command, answers, tonight }) }).toEqual({ command, tonight, deny: untold })
+      for (const tonight of [null, {}])
+        expect({ command, tonight, deny: await sent({ command, answers, tonight }) }).toEqual({ command, tonight, deny: `Blocked overnight: this would rerun a workflow run (gh run rerun), and the sleep record carries no merge and deploy lists, ${RULE}. ${NAME_IT}` })
       expect({ command, deny: await sent({ command, answers, tonight: NO_MERGE_ONLY }) }).toEqual({ command, deny: undefined })
     }
-    expect(await sent({ command: RERUN, own: null, answers })).toMatch(/which repository this reaches could not be told/)
+    expect(await sent({ command: RERUN, own: null, answers })).toBe(untold)
+  })
+  test('where the repository neither merges nor deploys tonight (closed at bedtime, on no list, or on a night whose lists did not read), a rerun is held to the same rule as where it only merges', async () => {
+    const nights: [string, unknown][] = [['o/shut', NIGHT], ['o/new', NIGHT], ['o/r', UNREAD_LISTS], ['o/deploys', UNREAD_LISTS], ['o/r', null], ['o/r', {}]]
+    for (const [own, tonight] of nights) {
+      const policy = policyOf(tonight, own)
+      expect({ own, kind: policy.kind }).toEqual({ own, kind: 'closed' })
+      const why = policy.kind === 'closed' ? policy.why : ''
+      const asked: string[] = []
+      const files = new Map<string, string>()
+      const at = (o: Record<string, unknown>) => ({ [runEndpoint(own, '12')]: prRun(o), [jobEndpoint(own, '77')]: { run_id: 12 } })
+      expect({ own, deny: await sent({ command: RERUN, own, tonight, answers: at({}), asked, files }) }).toEqual({ own, deny: undefined })
+      expect(asked).toEqual([`repos/${own}/actions/runs/12 {event, run_attempt}`])
+      expect([...files.keys()]).toEqual([rerunFileOf(own, '12')])
+      expect({ own, deny: await sent({ command: 'gh run rerun --job 77', own, tonight, answers: at({ run_attempt: 2 }), files }) }).toEqual({ own, deny: expect.stringMatching(/was already rerun tonight/) })
+      expect({ own, deny: await sent({ command: RERUN, own, tonight, answers: at({ event: 'push' }) }) }).toEqual({
+        own,
+        deny: `Blocked overnight: this would rerun run 12 in ${own}, and GitHub says run 12 in ${own} was started by push, not by a pull request, and ${own} neither merges nor deploys tonight, where only a run a pull request started is rerun. Leave the run as it is, write a note for the morning report saying what is waiting and why, and carry on with other work.`,
+      })
+      for (const [command, unread] of [
+        ['gh run rerun "$RUN" --failed', 'the run it names ($RUN) is not a number written out'],
+        ['gh run rerun', 'it names no run'],
+        ['gh api -X POST repos/{owner}/{repo}/check-suites/5/rerequest', 'a check asked for again through the GitHub API names no workflow run for GitHub to be asked about'],
+        [`gh api graphql -f query='mutation { rerequestCheckSuite(input: {repositoryId: "R_1", checkSuiteId: "CS_1"}) { clientMutationId } }'`, 'a check asked for again through the GitHub API names no workflow run for GitHub to be asked about'],
+      ] as const) {
+        const deny = await sent({ command, own, tonight, answers: at({}) })
+        expect({ own, command, has: deny?.includes(`, and ${why}, so ${own} neither merges nor deploys tonight, and a run is rerun there only if GitHub says a pull request started it, and ${unread}. Send it as gh run rerun <run id> --failed or gh run rerun --job <job id>, each id a number written out, so that GitHub can be asked what started the run.`) }).toEqual({ own, command, has: true })
+      }
+      expect({ own, deny: await sent({ command: `${RERUN} || ${RERUN}`, own, tonight, answers: at({}) }) }).toEqual({ own, deny: expect.stringMatching(/this call makes 2 reruns/) })
+    }
   })
   test('a run is rerun once a night: a second rerun, once GitHub shows a later attempt, is refused, and one whose first never took is let through', async () => {
     const files = new Map<string, string>()
@@ -361,13 +459,24 @@ describe('a rerun where the repository only merges overnight (#4919)', () => {
     }
     expect(await judgeNightAsks(asks, { ...io, store: racing })).toBeUndefined()
   })
-  test('where the repository may deploy, or is closed tonight, every rerun goes ahead as before and GitHub is not asked', async () => {
+  test('where the repository may deploy, every rerun goes ahead as before, more than one in a call and in a loop too, and GitHub is not asked', async () => {
     const asked: string[] = []
-    for (const own of ['o/deploys', 'o/shut', 'o/new'])
-      for (const command of [RERUN, 'gh run rerun 12', 'gh run rerun --job 77', 'gh run rerun', 'gh run rerun "$RUN" --failed', 'gh api -X POST repos/{owner}/{repo}/actions/runs/12/rerun', 'gh api -X POST repos/{owner}/{repo}/check-suites/5/rerequest', `gh api graphql -f query='mutation { rerequestCheckSuite(input: {repositoryId: "R_1", checkSuiteId: "CS_1"}) { clientMutationId } }'`])
-        expect({ own, command, deny: await sent({ command, own, asked }) }).toEqual({ own, command, deny: undefined })
-    for (const tonight of [NO_MERGE_ONLY, null, {}, nightRepos(readRepoLists('{'), [])]) expect({ tonight, deny: await sent({ command: RERUN, tonight, asked }) }).toEqual({ tonight, deny: undefined })
+    const files = new Map<string, string>()
+    const commands = [
+      RERUN,
+      'gh run rerun 12',
+      'gh run rerun --job 77',
+      'gh run rerun',
+      'gh run rerun "$RUN" --failed',
+      'gh api -X POST repos/{owner}/{repo}/actions/runs/12/rerun',
+      'gh api -X POST repos/{owner}/{repo}/check-suites/5/rerequest',
+      `gh api graphql -f query='mutation { rerequestCheckSuite(input: {repositoryId: "R_1", checkSuiteId: "CS_1"}) { clientMutationId } }'`,
+      `${RERUN} && gh run watch 12 --exit-status || ${RERUN}`,
+      `for i in 1 2 3; do ${RERUN}; done`,
+    ]
+    for (const tonight of [NIGHT, NO_MERGE_ONLY]) for (const command of commands) expect({ command, deny: await sent({ command, own: 'o/deploys', tonight, asked, files }) }).toEqual({ command, deny: undefined })
     expect(asked).toEqual([])
+    expect(files.size).toBe(0)
   })
   test('reading a run, or asking for a rerun with a GET, is no rerun', async () => {
     const asked: string[] = []

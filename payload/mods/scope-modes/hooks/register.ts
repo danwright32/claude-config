@@ -64,7 +64,7 @@ import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
 import { asksReader, connectorChange, databaseCard, databaseDeny, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
-import { judgeNightAsks, rerunsDirOf, type AskRefusal, type NightApi } from './nightruns.ts'
+import { GH_NOT_FOUND, judgeNightAsks, rerunsDirOf, type AskRefusal, type NightApi } from './nightruns.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
@@ -1461,8 +1461,10 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
 const nightApiOf = ($: EngineInterface): NightApi => async (endpoint, pick) => {
   const r = await ghAnyAccount($, ['api', endpoint, '--jq', pick])
   if ('failures' in r) {
-    const last = r.failures[r.failures.length - 1]
-    return { why: last ? ghSaid(last) : 'gh is logged in to no account' }
+    const said = r.failures.map(ghSaid)
+    const other = said.find(s => !GH_NOT_FOUND.test(s))
+    if (other !== undefined) return { why: other }
+    return said[0] === undefined ? { why: 'gh is logged in to no account' } : { why: said[0], gone: true }
   }
   try {
     return { json: JSON.parse(r.stdout) as unknown }
