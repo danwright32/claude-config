@@ -581,9 +581,9 @@ export const dirsOf = (commands: Cmd[], cwd: string, home: string, raw: string):
   return out
 }
 
-/** What a call needs read before it can be judged: whether it pushes or calls gh, or runs a package script. */
+const carriesGh = (c: Cmd): boolean => c.gh !== undefined || name(c.words[0]) === 'gh'
 export const needsOf = (commands: Cmd[]) => ({
-  branch: commands.some(c => (c.git?.sub !== undefined && GIT_PUSHES.has(c.git.sub)) || name(c.words[0]) === 'gh'),
+  branch: commands.some(c => (c.git?.sub !== undefined && GIT_PUSHES.has(c.git.sub)) || carriesGh(c)),
   scripts: commands.some(c => runnerScript(c.words) !== undefined),
 })
 

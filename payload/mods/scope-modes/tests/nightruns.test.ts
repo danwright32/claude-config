@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { DeployStore } from '../hooks/deploynight.ts'
-import { dirsOf, judgeNight, nightAsksOf, nightRepos, policyOf, readRepoLists, refusalOf, type NightAsk, type Place } from '../hooks/mergedeploy.ts'
+import { dirsOf, judgeNight, needsOf, nightAsksOf, nightRepos, policyOf, readRepoLists, refusalOf, type NightAsk, type Place } from '../hooks/mergedeploy.ts'
 import { expandCommands } from '../hooks/nightbans.ts'
 import { apiFailureOf, GH_NOT_FOUND, jobEndpoint, judgeNightAsks, pullsEndpoint, repoEndpoint, rerunFileOf, rerunsDirOf, runEndpoint, uncheckedAsk, type NightApi } from '../hooks/nightruns.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
@@ -558,6 +558,11 @@ describe('a call that does more than one of these (#4925, #4919)', () => {
   test("the folder of tonight's reruns is the night's own, beside the record", () => {
     expect(rerunsDirOf(`${HOME}/.claude/state/sleep/`, 'night 1/x')).toBe(`${HOME}/.claude/state/sleep/reruns/night_1_x`)
     expect(rerunFileOf('Acme-Corp/Store.Front', '12')).toBe('acme-corp--store.front.12.rerun.json')
+  })
+  test('a command that carries a gh reading keeps the hook from its short way out, whatever stands in front of gh, and a command that carries none does not', () => {
+    const carries = ['gh run view 5', '/opt/homebrew/bin/gh pr view 5', 'npx gh run view 5', 'bunx gh run view 5', 'npx npx gh workflow run visual.yml --ref fix-1 -R o/r', 'bunx --bun npx -y gh run rerun 12 -R o/r']
+    for (const command of carries) expect({ command, branch: needsOf(readCommands(command)).branch }).toEqual({ command, branch: true })
+    for (const command of ['ls -la', 'npx tsc --noEmit', 'npx cowsay gh pr view 5', 'echo gh pr view 5', 'npm install gh']) expect({ command, branch: needsOf(readCommands(command)).branch }).toEqual({ command, branch: false })
   })
   test('a 404 from GitHub is final only when every account gh is logged in to was asked, and is one to send again otherwise', () => {
     const all = { list: 'read' as const, named: ['a', 'b'], asked: ['a', 'b'], tokenUnread: [] as string[], tokenEmpty: [] as string[] }

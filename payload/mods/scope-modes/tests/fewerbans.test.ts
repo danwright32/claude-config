@@ -429,6 +429,16 @@ describe('a merge, a deploy or a push to the default branch is judged wherever i
     expect(await bash(`chronic node -e 'require("child_process").execSync("npx wrangler@4 secret put NAME")'`)).toBe('change a secret with wrangler secret put')
     expect(await held('GH_REPO=o/r noglob gh pr merge 5 --squash', CLOSED, HOME)).toBe('merge a PR')
   })
+  test('behind npx or bunx, written once or more than once, a gh command is judged as the gh command it is (#4925)', async () => {
+    for (const w of ['npx', 'bunx', 'npx -y', 'npx npx', 'bunx bunx', 'npx bunx npx', 'bunx --bun npx -y']) {
+      expect({ w, held: await held(`${w} gh pr merge 5 --squash`) }).toEqual({ w, held: 'merge a PR' })
+      expect({ w, open: await held(`${w} gh pr merge 5 --squash`, OPEN) }).toEqual({ w, open: undefined })
+      expect({ w, held: await held(`${w} gh workflow run deploy.yml`) }).toEqual({ w, held: 'run a workflow (gh workflow run)' })
+      expect({ w, held: await held(`${w} gh run rerun 5`) }).toEqual({ w, held: 'rerun a workflow run (gh run rerun)' })
+      expect({ w, r: await bash(`${w} gh pr merge 5 --admin --squash`) }).toEqual({ w, r: UNHELD })
+    }
+    for (const c of ['npx cowsay gh pr merge 5 --squash', 'npx npx cowsay gh workflow run deploy.yml', 'npm install gh', 'pnpm add -D gh']) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
+  })
   test('a program fed by a quoted heredoc is not refused for a quote in its own text (#5195)', async () => {
     const c = `python3 - <<'PY'\ns = "it's here"\nopen('a.sh', 'w').write(s.replace("don't", ''))\nPY\ngrep -n here a.sh`
     expect(await bash(c)).toBeUndefined()

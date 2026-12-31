@@ -2770,6 +2770,19 @@ for one) is still asked once at bedtime and closed if unanswered.
   there, told to use `gh run rerun`. A rerun whose repository cannot be told (`GH_REPO`, a
   repository the shell fills in, a folder that cannot be followed) is refused on every night but
   one whose lists read and hold only repositories that may deploy (`rerunsHeldSomewhere`).
+  A gh command behind a word that runs it is judged as that gh command, for a start and a rerun
+  as for a merge. Three readers look past such a word: mod-kit's pipeline (`env`, `rtk`, `sudo`,
+  a setting in front), `expandCommands` in `nightbans.ts` (`wrappedCommand`: `mise exec --`,
+  `command`, `time`, `nohup`, `xargs`, `find -exec`, a shell's `-c`, a package manager's `exec`
+  or `dlx`), and `ghWords`, which gives a command its gh reading past any number of `npx` and
+  `bunx`. `wrappedCommand` hands on what `ghWords` read, so the two cannot differ: until the
+  review of 5397f6f1d it stopped at a second fetcher, and `npx npx gh pr merge 5`, the same
+  start and the same rerun were read as no gh command at all and ran, a merge in a closed
+  repository included. `needsOf` counts any command that carries a gh reading as one whose
+  folder must be read, so the hook's short way out is never taken past one.
+  `tests/nightrunswire.test.ts` sends a start through the hook in 51 such spellings and a rerun
+  in 50: each start is asked of GitHub, each rerun is refused as more than the one plain
+  command, and a call that runs no gh makes no gh or git call.
   One rerun a call: every ask of a call is judged before any of it runs, so two reruns of one run
   in one call (`gh run rerun 12 --failed && gh run watch 12 || gh run rerun 12 --failed`) would
   both read the same attempt and both pass, and so would one rerun that a loop, `find -exec` or

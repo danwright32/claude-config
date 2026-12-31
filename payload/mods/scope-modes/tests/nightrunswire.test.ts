@@ -206,6 +206,93 @@ test('asleep, where the repository may deploy, a workflow start and a rerun of a
   expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([])
 })
 
+const NAMED_START = `${START} -R o/r`
+const NAMED_RERUN = `${RERUN} -R o/r`
+const IN_FRONT_OF_GH = [
+  'npx',
+  'npx -y',
+  'npx --yes',
+  'bunx',
+  'npx npx',
+  'npx bunx npx',
+  'env',
+  'env GH_PAGER=cat',
+  'GH_PAGER=cat',
+  'rtk',
+  'rtk proxy',
+  'mise exec --',
+  'mise x --',
+  'command',
+  'builtin',
+  'exec',
+  'time',
+  'nice',
+  'nice -n 5',
+  'nohup',
+  'timeout 60',
+  'noglob',
+  'nocorrect',
+  'chronic',
+  'unbuffer',
+  'stdbuf -oL',
+  'caffeinate -i',
+  'script -q /dev/null',
+  'op run --',
+  'doppler run --',
+  'pnpm exec',
+  'pnpm dlx',
+  'yarn dlx',
+  'bun x',
+  'uv run',
+  'sudo',
+  'eval',
+  'echo x | xargs',
+  'xargs -I% echo % |',
+  'find . -maxdepth 0 -exec',
+  '/opt/homebrew/bin/',
+]
+const wrapped = (front: string, gh: string): string => (front.endsWith('/') ? `${front}${gh}` : front === 'find . -maxdepth 0 -exec' ? `${front} ${gh} \\;` : `${front} ${gh}`)
+const IN_A_SHELL = (gh: string): string[] => [`bash -c '${gh}'`, `sh -c "${gh}"`, `zsh -lc '${gh}'`, `(${gh})`, `{ ${gh}; }`, `echo $(${gh})`, `true && ${gh}`, `cd /tmp && npx ${gh}`, `bash -c "sh -c 'npx ${gh}'"`, `env FOO=1 nice npx bunx ${gh}`]
+const spellings = (gh: string): string[] => [...IN_FRONT_OF_GH.map(front => wrapped(front, gh)), ...IN_A_SHELL(gh)]
+
+test('asleep, a listed workflow start behind any word that runs gh is asked of GitHub like a plain one, and refused when GitHub shows no open pull request (#4925)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, ...pulls() } })
+  await start($ as never, clock)
+  const got: { command: string; said: string }[] = []
+  for (const [i, command] of spellings(NAMED_START).entries()) got.push({ command, said: await call($ as never, bash(command, `s${i}`)) })
+  expect(got.filter(g => g.said === 'ran').map(g => g.command)).toEqual([])
+  expect(got.filter(g => !g.said.includes('GitHub shows no open pull request from fix-1 in o/r'))).toEqual([])
+})
+
+test('asleep, a listed workflow start behind any word that runs gh is refused as one to send again when GitHub could not be asked (#4925)', withDeps, async ($, on) => {
+  const { clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, [asks(pullsEndpoint('o/r', 'fix-1'), PULLS_PICK)]: { fails: 'HTTP 502: Bad Gateway' } } })
+  await start($ as never, clock)
+  const got: { command: string; said: string }[] = []
+  for (const [i, command] of spellings(NAMED_START).entries()) got.push({ command, said: await call($ as never, bash(command, `s${i}`)) })
+  expect(got.filter(g => g.said === 'ran').map(g => g.command)).toEqual([])
+  expect(got.filter(g => !g.said.includes('GitHub could not be asked whether fix-1 has an open pull request in o/r (HTTP 502: Bad Gateway)'))).toEqual([])
+})
+
+test('asleep, a rerun behind any word that runs gh is refused as more than the one plain command, whatever started the run (#4919)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: run('12', 'pull_request') })
+  await start($ as never, clock)
+  const got: { command: string; said: string }[] = []
+  for (const [i, command] of spellings(NAMED_RERUN).filter(c => c !== `rtk ${NAMED_RERUN}`).entries()) got.push({ command, said: await call($ as never, bash(command, `r${i}`)) })
+  expect(got.filter(g => g.said === 'ran').map(g => g.command)).toEqual([])
+  expect(got.filter(g => !g.said.includes('which is kept only where the whole call is one plain rerun command, and this call is not'))).toEqual([])
+  expect(githubAsks(w)).toEqual([])
+  expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([])
+})
+
+test('asleep, a call that runs no gh asks GitHub nothing and reads no folder for the night (#4925)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, ...pulls() } })
+  await start($ as never, clock)
+  const before = w.runs.length
+  for (const [i, command] of ['ls -la', 'npx tsc --noEmit', 'bunx prettier --check .', 'env FOO=1 node build.js', 'rtk cat README.md', 'echo gh workflow run visual.yml --ref fix-1 -R o/r', 'grep -n "gh run rerun" notes.txt'].entries())
+    expect({ command, said: await call($ as never, bash(command, `o${i}`)) }).toEqual({ command, said: 'ran' })
+  expect(w.runs.slice(before).filter(r => r[0] === 'gh' || r[0] === 'git')).toEqual([])
+})
+
 test('/sleep says so when an entry in the lists file gives a nightWorkflows that is not a list of file names, and every repository waits (#4925)', withDeps, async ($, on) => {
   const { clock } = world(on, { files: { [LISTS_PATH]: JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false, nightWorkflows: 'visual.yml' }], mayDeploy: ['o/deploys'] }) }, githubRepos: { default: ['o/r', 'o/deploys'] } })
   await start($ as never, clock)
