@@ -136,7 +136,7 @@ import json, sys
 event, agent, report, session, work = sys.argv[1:6]
 p = {"session_id": session, "hook_event_name": event, "agent_id": agent, "cwd": work, "transcript_path": work + "/parent.jsonl"}
 if sys.argv[6] != "omitted":
-    p["agent_transcript_path"] = work + "/" + agent + ".jsonl"
+    p["agent_transcript_path"] = work + "/" + agent + ".jsonl" if sys.argv[6] == "given" else sys.argv[6]
 if event == "PreToolUse":
     p["tool_name"] = "SubagentHandback"; p["tool_input"] = {"message": report}
 print(json.dumps(p))' "$event" "$agent" "$report" "${SCRATCH_SESSION:-$SESSION}" "$WORK" "${OWN_PATH:-given}")"
@@ -182,6 +182,14 @@ mv "$WORK/a-parent.jsonl" "$WORK/parent/subagents/agent-a-parent.jsonl"
 OWN_PATH=omitted scratch PreToolUse a-parent "Done."
 is "the agent's own transcript is found beside it, and its folder is refused" "$ACT" refuse
 has "by name" "$TEXT" "$SP/4056-parent"
+mkfolder 4056-flow 200 copy
+transcript a-flow 4056-flow
+mkdir -p "$WORK/parent/subagents/workflows/run-1"
+mv "$WORK/a-flow.jsonl" "$WORK/parent/subagents/workflows/run-1/agent-a-flow.jsonl"
+OWN_PATH=omitted scratch PreToolUse a-flow "Done."
+is "and so is that of an agent a workflow started, in the workflow's folder below it" "$ACT" refuse
+has "by its name too" "$TEXT" "$SP/4056-flow"
+rm -rf "$SP/4056-flow"
 
 echo "a report that names the folder goes through"
 scratch PreToolUse a-big "Done. I kept $SP/4056-big because the next round reads its frozen tree."
@@ -917,6 +925,25 @@ for how in message queued; do
 done
 listed
 has "and again once both have stopped" "$line" 'f-done [0-9]'
+TREE="$WORK/tree/subagents"
+mkdir -p "$TREE/workflows/run-1"
+cp "$WORK/a-asks.jsonl" "$TREE/agent-a-asks.jsonl"
+transcript a-flows
+used a-flows Read "$SP/f-done/out.txt"
+cp "$WORK/a-flows.jsonl" "$TREE/workflows/run-1/journal.jsonl"
+OWN_PATH="$TREE/agent-a-asks.jsonl" listed
+has "a workflow's journal, which is no agent, holds no folder" "$line" 'f-done [0-9]'
+mv "$WORK/a-flows.jsonl" "$TREE/workflows/run-1/agent-a-flows.jsonl"
+OWN_PATH="$TREE/agent-a-asks.jsonl" listed
+lacks "not while an agent a workflow started, whose transcript is in a folder below, reads it" "$line" 'f-done [0-9]'
+rm "$TREE/workflows/run-1/journal.jsonl"
+mv "$TREE/workflows/run-1/agent-a-flows.jsonl" "$TREE/agent-a-flows.jsonl"
+mv "$TREE/agent-a-asks.jsonl" "$TREE/workflows/run-1/agent-a-asks.jsonl"
+OWN_PATH="$TREE/workflows/run-1/agent-a-asks.jsonl" listed
+lacks "nor, asked by an agent a workflow started, while one the session started reads it" "$line" 'f-done [0-9]'
+OWN_PATH="$TREE/agent-a-flows.jsonl" when SubagentStop a-flows
+OWN_PATH="$TREE/workflows/run-1/agent-a-asks.jsonl" listed
+has "and again once that one stops" "$line" 'f-done [0-9]'
 mkfolder f-looked 200 copy
 transcript a-reader
 used a-reader Read "$SP/f-looked/out.txt"

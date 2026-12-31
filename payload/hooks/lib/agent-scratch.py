@@ -83,8 +83,20 @@ def own_transcript(payload, agent):
     if isinstance(own, str) and os.path.isfile(own):
         return own
     if isinstance(parent, str) and parent.endswith('.jsonl'):
-        return os.path.join(parent[:-len('.jsonl')], 'subagents', 'agent-%s.jsonl' % agent)
+        folder = os.path.join(parent[:-len('.jsonl')], 'subagents')
+        name = 'agent-%s.jsonl' % agent
+        return min(glob.glob(os.path.join(glob.escape(folder), '**', name), recursive=True), default=os.path.join(folder, name))
     return ''
+
+
+def agent_transcripts(transcript):
+    folder = os.path.dirname(transcript)
+    above = folder
+    while os.path.basename(above) not in ('subagents', ''):
+        above = os.path.dirname(above)
+    if os.path.basename(above) == 'subagents':
+        return glob.glob(os.path.join(glob.escape(above), '**', 'agent-*.jsonl'), recursive=True)
+    return glob.glob(os.path.join(glob.escape(folder), '*.jsonl'))
 
 
 def recorded_scratchpad(transcript, deadline):
@@ -561,7 +573,7 @@ def used_by_others(transcript, sp, agent, stops, deadline):
         return any(p in line for p in places)
 
     try:
-        for path in glob.glob(os.path.join(glob.escape(os.path.dirname(transcript)), '*.jsonl')):
+        for path in agent_transcripts(transcript):
             other = re.sub(r'\Aagent-', '', os.path.basename(path)[:-len('.jsonl')])
             if other == agent or (other in stops and not worked_since(path, stops[other] + SLACK, deadline)):
                 continue

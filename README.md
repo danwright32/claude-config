@@ -9271,7 +9271,8 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
   hook refused). What it names is read from its transcript, its brief, every later message to it and
   its own tool calls, for `AGENT_SCRATCH_SCAN_SECONDS` (2) at most, and where that
   runs out no folder is listed and the line says why. An agent that ended with no stop counts as at
-  work, so what it named is never offered. A loose file is counted apart and never offered. The lock is held only while that record is read and written, after
+  work, so what it named is never offered. An agent a workflow started counts too, though its
+  transcript is in the workflow's own folder. A loose file is counted apart and never offered. The lock is held only while that record is read and written, after
   the walk and the free space check are done, so agents handing back together never wait on one
   another's measuring, and it is waited on for `AGENT_SCRATCH_LOCK_SECONDS` (1) at most.
 - **The whole hook ends inside its 30 second timeout**, since a hook stopped at its timeout is read as
