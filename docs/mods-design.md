@@ -3889,10 +3889,14 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   on this Mac, so its shape is taken from the picker's result type and from how the area check
   reads it. Three empty results were found further back, and all three are pickers of tick boxes
   (`multiSelect`), two of which invite ticking none. So an empty result counts as unanswered only
-  when the picker was not all tick boxes: sent with nothing ticked, a tick box picker is his
-  answer (second review, 2026-12-30). The perl reader and the TypeScript one now read both facts
-  from the result alone and agree on two shapes no real record has: a typed response of only
-  spaces, and one that is a list, are both no answer.
+  when the picker was not all tick boxes: sent with nothing ticked, a tick box picker is one he
+  saw, and takes the hold off as closing the picker does (second review, 2026-12-30). It is not
+  his answer (third review): Claude Code's own text for all three results is "The user did not
+  answer the questions", and the three sessions did not take them as one. A picker with one tick
+  box question and one that names no kind counts as all tick boxes in both readers; no real
+  record has it. The perl reader and the TypeScript one now read both facts from the result's
+  line (the perl one from `"toolUseResult":` to the line's end) and agree on two shapes no real
+  record has: a typed response of only spaces, and one that is a list, are both no answer.
   What is pinned, and what takes it off (changed twice in review, 2026-12-30, from Dan's words
   above). As first built the question was pinned only where a guard had refused a picker in the
   turn; then whenever a held turn ended on a question again. Either way a reply with no question
@@ -3909,16 +3913,39 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   turn review's own lists nearly always do: 106,706 of 165,804 pairs of a question and a list
   from another session, 64.4%. And where the reader printed the hold and not the reply before it
   (a reply further back than its 4 MB window), the question kept in the session's state was not
-  read, so nothing was pinned. Now a picker lets the question go only when its question, header
-  and options share at least two of the question's distinguishing words and at least half of
-  them (`isAskedIn`), whether Dan answered it or closed it himself. That is looser than the match
-  that takes a standing pin off, because this picker follows the hold in the same turn; a picker
-  call the reader printed cut down, further back than its window, has no words and lets nothing
-  go. Each thing listed under "Decided for you" is judged by itself with the same match on whole
-  words, and the hold says to name the question there in its own words. Counted the reviewer's
-  way on 7 days of records (239 records, 187 questions, 911 replies with the heading), 312 of
+  read, so nothing was pinned. After that review a picker let the question go when its question,
+  header and options shared at least two of the question's distinguishing words and at least
+  half of them (`isAskedIn`), whether Dan answered it or closed it himself, and each thing listed
+  under "Decided for you" was judged by itself with the same match. Counted the reviewer's way
+  on 7 days of records (239 records, 187 questions, 911 replies with the heading), 312 of
   165,793 pairs of a question and a list from another session let the question go, 0.2%, and
-  3,236 of 416,598 pairs of a question and a picker from another session, 0.8%. The kept
+  3,236 of 416,598 pairs of a question and a picker from another session, 0.8%.
+  Two shared words were still too few for a short question (third review, 2026-12-30). Those
+  shares are of pairs from different sessions, and inside one turn the pickers and lists are
+  about the same work and share its words, the issue number among them: an answered "Which pull
+  request should be reviewed first?" let "Should I merge the pull request now?" go, and so did a
+  list item that filed an issue from the same review. And a question with fewer than two such
+  words ("Should I merge it?") matched nothing, so it stayed pinned after Dan had answered it in
+  a picker, in the same words. The rule now: the question quoted word for word
+  lets it go whatever its length (case, markdown marks, quotation marks, spacing and closing
+  punctuation aside, and a question longer than the 120 characters the hold shows is quoted by
+  that much of it); otherwise a question with one distinguishing word or none never matches, one
+  with two to four needs every one, and a longer one needs at least four and at least half. A
+  picker is read by its question, its header and the labels of its options, never by what an
+  option is described as, which is where a picker about the next issue named the held question's
+  work. The hold now says to quote the question word for word in the list, since "in its own
+  words" read as leave to paraphrase, and a paraphrase matches fewer words. That is still looser
+  than the match that takes a standing pin off, because this picker follows the hold in the same
+  turn; a picker call the reader printed cut down (further back than its window, or over 65,536
+  bytes) has no words and lets nothing go. Counted again on 7 days of records (248 records, 184
+  questions, 922 replies with the heading, 2,293 picker calls): 46 of 165,035 pairs of a question
+  and a list from another session let the question go, 0.03%, and 494 of 411,993 pairs with a
+  picker from another session, 0.12%. From the same session, a later turn: 21 of 2,565 pairs
+  with a list, 0.8%, and 57 of 2,853 with a picker he answered, 2.0%. What the tighter rule
+  costs, read by hand: of 38 questions followed in their turn or the next by an answered picker
+  about them, 8 would stay pinned (21%; 5 under the rule before), and 5 questions were let go by
+  a picker that was not about them (6 before). A paragraph under "Decided for you: nothing this
+  turn." is still read as a listed thing, which the third review named and this round left. The kept
   question is read whether or not the record shows the hold (`asking.heldFor ?? kept.question`).
   The fixed line also counts without its full stop or as a list item. Each of the three is
   logged with the question it let go, so a session that waved a real question off leaves a

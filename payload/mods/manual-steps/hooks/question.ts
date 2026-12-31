@@ -144,17 +144,16 @@ const isLeftUnanswered = (result: unknown): boolean => {
 }
 
 type Shown = { question?: unknown; header?: unknown; options?: unknown }
-type Choice = { label?: unknown; description?: unknown }
+type Choice = { label?: unknown }
 
 const saidIn = (parts: readonly unknown[]): string => parts.filter((part): part is string => typeof part === 'string' && part !== '').join(' ')
 
-const choiceWords = (options: unknown): string[] =>
-  Array.isArray(options) ? options.flatMap((o: unknown) => (typeof o === 'object' && o !== null ? [saidIn([(o as Choice).label, (o as Choice).description])] : [])) : []
+const choiceLabels = (options: unknown): unknown[] => (Array.isArray(options) ? options.map((o: unknown) => (typeof o === 'object' && o !== null ? (o as Choice).label : undefined)) : [])
 
 const pickerWords = (input: unknown): string => {
   const questions = typeof input === 'object' && input !== null ? (input as { questions?: unknown }).questions : undefined
   if (!Array.isArray(questions)) return ''
-  return saidIn(questions.flatMap((q: unknown) => (typeof q === 'object' && q !== null ? [(q as Shown).question, (q as Shown).header, ...choiceWords((q as Shown).options)] : [])))
+  return saidIn(questions.flatMap((q: unknown) => (typeof q === 'object' && q !== null ? [(q as Shown).question, (q as Shown).header, ...choiceLabels((q as Shown).options)] : [])))
 }
 
 const pickersIn = (r: Rec): { id: string; words: string }[] =>
@@ -227,7 +226,9 @@ const WORD = /[\p{L}\p{N}]+/gu
 const WORD_MIN = 4
 const ABOUT_MIN = 3
 const ASKED_MIN = 2
+const ASKED_ALL = 4
 const CUT = '...'
+const CLIP = 120
 const SAID_OF_ANYTHING = new Set(['want', 'with', 'this', 'that', 'these', 'those', 'have', 'will', 'would', 'should', 'could', 'shall', 'from', 'them', 'they', 'your', 'what', 'which', 'when', 'then', 'into', 'also', 'both', 'using'])
 
 const wordsOf = (text: string): Set<string> => new Set((text.toLowerCase().match(counted(WORD)) ?? []).filter(w => w.length >= WORD_MIN && !SAID_OF_ANYTHING.has(w)))
@@ -240,11 +241,44 @@ export const isAbout = (pinned: string, asked: string): boolean => {
   return [...ours].every(w => theirs.has(w))
 }
 
+export const clipped = (question: string, max: number): string => (question.length > max ? `${question.slice(0, max - CUT.length).trimEnd()}${CUT}` : question)
+
+const MARKS = /[*_>`"'\u2018\u2019\u201c\u201d\u00ab\u00bb]/gu
+const IN_A_WORD = /[\p{L}\p{N}]/u
+
+const quotable = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(counted(MARKS), '')
+    .replace(counted(/\s+/g), ' ')
+    .trim()
+
+const asQuoted = (question: string): string[] =>
+  (question.length > CLIP ? [question, clipped(question, CLIP).slice(0, -CUT.length).replace(counted(/[\p{L}\p{N}]+$/u), '')] : [question])
+    .map(shown => quotable(shown).replace(counted(/[\s?!.:;,]+$/), ''))
+    .filter(shown => counted(IN_A_WORD).test(shown))
+
+const isInAWord = (letter: string | undefined): boolean => letter !== undefined && counted(IN_A_WORD).test(letter)
+
+const holds = (said: string, quoted: string): boolean => {
+  for (let at = said.indexOf(quoted); at >= 0; at = said.indexOf(quoted, at + 1)) {
+    if (!isInAWord(said[at - 1]) && !isInAWord(said[at + quoted.length])) return true
+  }
+  return false
+}
+
+const isQuotedIn = (question: string, said: string): boolean => {
+  const theirs = quotable(said)
+  return asQuoted(question).some(quoted => holds(theirs, quoted))
+}
+
 export const isAskedIn = (question: string, said: string): boolean => {
+  if (isQuotedIn(question, said)) return true
   const ours = wordsOf(question)
+  if (ours.size < ASKED_MIN) return false
   const theirs = wordsOf(said)
   const shared = [...ours].filter(w => theirs.has(w)).length
-  return shared >= ASKED_MIN && shared * 2 >= ours.size
+  return shared >= Math.min(ours.size, ASKED_ALL) && shared * 2 >= ours.size
 }
 
 const DECIDED = /^[\s>*_#-]*decided for you\b/im
@@ -320,9 +354,5 @@ export const questionAtStop = (out: string, last: string | null, wasAsked: (prom
   return { ...end, promptId: turn.promptId }
 }
 
-const CLIP = 120
-
-export const clipped = (question: string, max: number): string => (question.length > max ? `${question.slice(0, max - 3).trimEnd()}...` : question)
-
 export const questionHold = (question: string): string =>
-  `${QUESTION_MARK} ("${clipped(question, CLIP)}"), where he can miss it. Take your own recommendation and list it under "Decided for you", naming the question in its own words and how to reverse it, or ask it in a picker with a reason that is true. Otherwise it is pinned on his steps card. Not for him: write a line by itself: ${NOT_FOR_DAN}`
+  `${QUESTION_MARK} ("${clipped(question, CLIP)}"), where he can miss it. Take your own recommendation and list it under "Decided for you", quoting the question word for word, with how to reverse it, or ask it in a picker with a reason that is true. Otherwise it is pinned on his steps card. Not for him: write a line by itself: ${NOT_FOR_DAN}`

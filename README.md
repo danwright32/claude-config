@@ -21696,38 +21696,53 @@ was written. A picker that closed while he was away, or came back with no answer
 the reader prints `isAway` for a result that holds `afkTimeoutMs` and `isEmpty` for one whose
 `answers` are empty with no typed response, and the question is held as if no picker was shown.
 A picker whose questions are all tick boxes (`multiSelect`) is the exception: sent with nothing
-ticked, it is his answer. The perl reader and the TypeScript one read both facts from the
-result alone, and count a typed response only when it is text with a character that is no
-space. An away result has never been seen in 28,743 session records on this Mac, and the three
+ticked, it counts as one he saw, and takes the hold off as closing the picker does. It is not
+read as his answer: Claude Code's own text for that result is "The user did not answer the
+questions". The perl reader and the TypeScript one read both facts from the result's line (the
+perl one from `"toolUseResult":` to the line's end), and count a typed response only when it is
+text with a character that is no space. An away result has never been seen in 28,743 session records on this Mac, and the three
 empty ones found there were all tick box pickers, two of which invite ticking none.
 The turn is held once, by the prompt it answers, read from the turn's own record (the hold
 begins with its own mark, `QUESTION_MARK`, which is no mark of the steps checks, so neither hold
 stands in for the other) and kept in the session's state with the question, so a record that
 never shows the hold cannot hold the turn twice. The hold names three ways on: take the
-recommendation and list it under "Decided for you", naming the question in its own words and
+recommendation and list it under "Decided for you", quoting the question word for word, with
 how to reverse it; ask in a picker with a reason that is true; or, where it was no question for
 him, write a line by itself, "Not a question for Dan." (`NOT_FOR_DAN`).
 Once a turn has been held, the question it was held for is pinned on the steps card at the
 turn's end, as the row any added step is, for this session alone, unless something after the
 hold names that question. There are three such things, and the log records each with the
-question it let go. Dan answered a picker about it, or closed one himself: the picker's
-question, header and options share at least two of the question's words, and at least half of
-them (`isAskedIn`; a word here has four letters or more and is not one said of anything, such as
-"want", "should" or "which"). A picker about something else lets nothing go, and neither does
-one whose words the reader did not print (a call further back than its window). A reply lists
-the decision under "Decided for you": each thing listed there is judged by itself, by the same
-match on whole words, so a list that decides something else lets nothing go, and neither does
-one that names the question in other words. Or a reply holds the fixed line, with or without
-its full stop, alone on a line or as a list item. Measured on 7 days of records, 312 of 165,793
-pairs of a question and a list from another session let the question go (0.2%; a shared four
-letter stem, the rule before, let 64.4% go), and 3,236 of 416,598 pairs of a question and a
-picker from another session did (0.8%). A held turn that ends on a question again has that
+question it let go. Dan answered a picker about it, or closed one himself. A picker is about
+it (`isAskedIn`) when its question, its header and the labels of its options quote the question
+word for word, or hold enough of its telling words. A quotation is judged with case, markdown
+marks, quotation marks, spacing and the question's closing punctuation left out, and a question
+longer than the 120 characters the hold shows is also quoted by that much of it. A telling word
+has four letters or more and is not one said of anything, such as "want", "should" or "which":
+a question with two to four of them needs every one, a longer one needs at least four and at
+least half, and one with a single telling word or none ("Should I merge it?") is let go only by
+its quotation. What an option is described as is not read. A picker whose words the reader did
+not print lets nothing go: a call further back than its window, or one of over 65,536 bytes. A
+reply lists the decision under "Decided for you": each thing listed there is judged by itself,
+by the same match, which is why the hold says to quote the question there. Or a reply holds the
+fixed line, with or without its full stop, alone on a line or as a list item.
+A picker or a list about something else can still let a question go, rarely. Measured on 7 days
+of records (248 records, 184 questions), 46 of 165,035 pairs of a question and a list from
+another session let the question go (0.03%; 0.2% under the rule before this one, 64.4% under
+the first), and 494 of 411,993 pairs of a question and a picker from another session did (0.12%;
+0.8% before). Inside one session the work's own words are shared, so it is likelier: 21 of 2,565
+pairs of a question and a list from a later turn of its session (0.8%), and 57 of 2,853 pairs
+with a picker he answered in a later turn (2.0%). Read by hand, 38 questions were followed in
+their turn or the next by an answered picker about them, and 8 of those (21%) would have stayed
+pinned, which he clears by typing; 5 questions were let go by a picker that was not about them.
+A held turn that ends on a question again has that
 question pinned in place of the held one, fixed line or not, unless Dan answered a picker about
 it after it was written. Where the record shows the hold and not the reply before it (a reply
 further back than the reader's window), the question kept in the session's state is the one
-pinned. So a reply that only says it will wait, a reflection that names no question, a picker
-about something else, and a picker that was refused, failed its input check, closed while he
-was away or came back empty all end with the question pinned. An extra pin costs little, since
+pinned; where the hold itself is further back than the reader goes, that question is pinned
+whatever the pickers after it asked. So a reply that only says it will wait, a reflection that
+names no question, a picker that shares too few of the question's words, and a picker that was
+refused, failed its input check, closed while he was away or came back empty all end with the
+question pinned. An extra pin costs little, since
 anything he types takes it off, and a missed one is the fault this check is for.
 The pinned question is taken off the card, never marked done, when Dan sends a message of any
 kind (`$.modkit.isDans`), or when he answers a picker in the main conversation that plainly

@@ -166,7 +166,7 @@ const NONE: Asking = { isAsked: false, askedOf: null, heldFor: null, saidAfterAs
 const ASKS = 'Nothing is saved yet.\n\nShall I save the three rules now?'
 const ASKED = 'Shall I save the three rules now?'
 const HELD: Asking = { ...NONE, isAsked: true, askedOf: ASKS, heldFor: ASKED }
-const DECIDED = '**Decided for you**\n\nI saved the three rules. Delete them in the routing page to undo it.'
+const DECIDED = '**Decided for you**\n\n"Shall I save the three rules now?" Yes: all three are saved. Delete them in the routing page to undo it.'
 const SAME_PICKER = 'Save the three rules now?\n\nNeeds you: it changes what callers hear Rules Save them Keep them off'
 const OTHER_PICKER = 'Which issue should be worked next?\n\nNeeds you: which issue is worked next Next #12 #13'
 const LINE = { does: 'nothing', letGo: { question: ASKED, by: 'line' } }
@@ -216,7 +216,7 @@ describe('askingIn', () => {
     expect(turn({ answers: {}, response: 'save two of them' })).toEqual({ ...NONE, shown: 1, answeredSince: [''] })
   })
 
-  test('a tick box picker Dan sent with nothing ticked is his answer, in the record whole and as the reader prints it (#6073)', () => {
+  test('a tick box picker Dan sent with nothing ticked is one he saw, in the record whole and as the reader prints it (#6073)', () => {
     const whole = (toolUseResult: object) => JSON.stringify({ type: 'user', promptId: 'p1', message: { content: [{ type: 'tool_result', tool_use_id: 'a1' }] }, toolUseResult })
     const turn = (result: string) => askingIn([prompt(), wrote(ASKS), picker('a1'), result].join('\n'))
     const SHOWN = { ...NONE, shown: 1, answeredSince: [''] }
@@ -234,10 +234,10 @@ describe('askingIn', () => {
     expect(turn({ answers: {}, response: ' save two of them' })).toEqual({ ...NONE, shown: 1, answeredSince: [''] })
   })
 
-  test("the words of a picker shown after the hold are kept, its question, header and options, so it can be told what it asked (#6073)", () => {
+  test("the words of a picker shown after the hold are kept, its question, its header and the labels of its options, never what an option is described as (#6073)", () => {
     const call = asks('a2', 'Save the three rules now?\n\nNeeds you: it changes what callers hear', [{ label: 'Save them', description: 'All three go live' }, { label: 'Keep them off' }])
     const read = askingIn([prompt(), wrote(ASKS), held(), call, answer('a2')].join('\n'))
-    expect(read.answeredAfterAsk).toEqual(['Save the three rules now?\n\nNeeds you: it changes what callers hear Rules Save them All three go live Keep them off'])
+    expect(read.answeredAfterAsk).toEqual(['Save the three rules now?\n\nNeeds you: it changes what callers hear Rules Save them Keep them off'])
     expect(read.answeredSince).toEqual(read.answeredAfterAsk)
     const closed = askingIn([prompt(), wrote(ASKS), held(), call, refusal('a2', 'user-rejected')].join('\n'))
     expect(closed.answeredAfterAsk).toEqual(read.answeredAfterAsk)
@@ -300,15 +300,27 @@ describe('questionEnd', () => {
     expect(questionEnd(null, HELD, true)).toEqual({ does: 'pin', question: ASKED })
   })
 
-  test('a held turn whose reply lists the decision under "Decided for you", in the question\'s own words, pins nothing and says so (#6073)', () => {
+  test('a held turn whose reply lists the decision under "Decided for you", quoting the question word for word, pins nothing and says so (#6073)', () => {
     expect(questionEnd(DECIDED, { ...HELD, saidAfterAsk: [DECIDED] }, true)).toEqual(LIST)
     expect(questionEnd('All done.', { ...HELD, saidAfterAsk: [DECIDED, 'All done.'] }, true)).toEqual(LIST)
     expect(questionEnd(DECIDED, HELD, false)).toEqual(LIST)
-    const listed = 'Decided for you:\n- Filed #12 at p3. Close it to undo.\n- Saved the three rules without asking. Delete them in the routing page to undo it.'
+    const listed = 'Decided for you:\n- Filed #12 at p3. Close it to undo.\n- **shall I  save the three rules now**: saved them. Delete them in the routing page to undo it.'
     expect(questionEnd(listed, { ...HELD, saidAfterAsk: [listed] }, true)).toEqual(LIST)
+    const every = 'Decided for you:\n- Save the three rules: done. Delete them in the routing page to undo it.'
+    expect(questionEnd(every, { ...HELD, saidAfterAsk: [every] }, true)).toEqual(LIST)
   })
 
-  test('each thing listed under "Decided for you" is judged by itself, by whole words, at least two and half of the question\'s (#6073)', () => {
+  test('a short question is let go only by its own words: a list about the same work that shares some of them leaves it pinned (#6073)', () => {
+    const pins = (question: string, reply: string) => expect(questionEnd(reply, { ...HELD, askedOf: question, heldFor: question, saidAfterAsk: [reply] }, true)).toEqual({ does: 'pin', question })
+    pins(ASKED, 'Decided for you:\n- Saved the three rules without asking. Delete them in the routing page to undo it.')
+    pins('Do you want me to merge #6073 now or wait for the review?', '**Decided for you**\n- Filed #6090 from the #6073 review at p3: the reader drops a cut title.')
+    pins('Should I merge the pull request now?', '**Decided for you**\n- Opened a pull request for the reader fix, as a draft.')
+    pins('Should I merge it?', '**Decided for you**\n- Merged the reader branch. Revert the merge commit to undo.')
+    const quoted = 'Merged.\n\n**Decided for you**\n- "Should I merge it?": merged it. Revert the merge commit to undo.'
+    expect(questionEnd(quoted, { ...HELD, askedOf: 'Should I merge it?', heldFor: 'Should I merge it?', saidAfterAsk: [quoted] }, true)).toEqual({ does: 'nothing', letGo: { question: 'Should I merge it?', by: 'list' } })
+  })
+
+  test('each thing listed under "Decided for you" is judged by itself, by whole words, at least four and half of a long question\'s (#6073)', () => {
     const FIXES = 'Do you want me to file and build both fixes in the tools repository: the retry for the nightly copy and the label on its alert?'
     const HELD_FIXES = { ...HELD, askedOf: FIXES, heldFor: FIXES }
     const pins = (reply: string) => expect(questionEnd(reply, { ...HELD_FIXES, saidAfterAsk: [reply] }, true)).toEqual({ does: 'pin', question: FIXES })
@@ -366,7 +378,7 @@ describe('questionEnd', () => {
   })
 
   test('a picker refused before the hold, with the reply no longer asking, pins nothing: the session took its own recommendation', () => {
-    expect(questionEnd('**Decided for you**\n\nI saved the three rules. Delete them in the routing page to undo it.', { ...HELD, refused: 1 }, true)).toEqual(LIST)
+    expect(questionEnd(DECIDED, { ...HELD, refused: 1 }, true)).toEqual(LIST)
   })
 
   test('a picker answered after the hold and before the last reply was written does not answer the question that reply ends on', () => {
@@ -377,6 +389,16 @@ describe('questionEnd', () => {
     expect(questionEnd('That is settled.', { ...HELD, refused: 1, answeredAfterAsk: [SAME_PICKER] }, true)).toEqual(PICKER)
     expect(questionEnd('That is settled.', { ...HELD, answeredAfterAsk: [OTHER_PICKER, SAME_PICKER] }, true)).toEqual(PICKER)
     expect(questionEnd(ASKS, { ...HELD, refused: 1, answeredAfterAsk: [SAME_PICKER], answeredSince: [SAME_PICKER] }, true)).toEqual(PICKER)
+  })
+
+  test('a picker about the same work that shares some of a short question\'s words leaves it pinned, and one that quotes it lets it go (#6073)', () => {
+    const MERGE = 'Should I merge the pull request now?'
+    expect(questionEnd('Reviewed.', { ...HELD, askedOf: MERGE, heldFor: MERGE, answeredAfterAsk: ['Which pull request should be reviewed first? Review #12 #13'] }, true)).toEqual({ does: 'pin', question: MERGE })
+    const NOW = 'Do you want me to merge #6073 now or wait for the review?'
+    expect(questionEnd('Taken.', { ...HELD, askedOf: NOW, heldFor: NOW, answeredAfterAsk: ['Round 3 of the #6073 review: which version should the builder take? Version Asked Bigger'] }, true)).toEqual({ does: 'pin', question: NOW })
+    const IT = 'Should I merge it?'
+    expect(questionEnd('Merged.', { ...HELD, askedOf: IT, heldFor: IT, answeredAfterAsk: ['Which branch should I merge? Branch Reader Count'] }, true)).toEqual({ does: 'pin', question: IT })
+    expect(questionEnd('Merged.', { ...HELD, askedOf: IT, heldFor: IT, answeredAfterAsk: ['Should I merge it? Merge Merge Leave it'] }, true)).toEqual({ does: 'nothing', letGo: { question: IT, by: 'picker' } })
   })
 
   test('a picker about something else, answered after the hold, leaves the held question pinned (#6073)', () => {
@@ -399,7 +421,8 @@ describe('questionHold', () => {
 
   test('says both ways on, and that the question is pinned at the turn end otherwise (#6073)', () => {
     expect(words).toContain('"Decided for you"')
-    expect(words).toMatch(/naming the question in its own words/)
+    expect(words).toMatch(/quoting the question word for word/)
+    expect(words).not.toContain('in its own words')
     expect(words).toMatch(/how to reverse it/)
     expect(words).toMatch(/picker/)
     expect(words).toMatch(/reason that is true/)
@@ -449,6 +472,14 @@ describe('questionAtStop', () => {
       expect(questionAtStop([prompt(), wrote(ASKS), held(), asks('b1', 'Which issue should be worked next?'), result, wrote(done)].join('\n'), done)).toEqual({ does: 'pin', question: ASKED, promptId: 'p1' })
       expect(questionAtStop([prompt(), wrote(ASKS), held(), picker('b1'), result, wrote(done)].join('\n'), done)).toEqual({ does: 'pin', question: ASKED, promptId: 'p1' })
     }
+  })
+
+  test('what an option of a picker is described as lets no question go (#6073)', () => {
+    const asksPush = 'The branch is cut.\n\nShould I push the branch now?'
+    const next = asks('b1', 'Which issue next?', [{ label: '#12', description: 'Cut a branch and push the first commit' }, { label: '#13' }], 'Next')
+    expect(questionAtStop([prompt(), wrote(asksPush), held(), next, answer('b1'), wrote('Taken.')].join('\n'), 'Taken.')).toEqual({ does: 'pin', question: 'Should I push the branch now?', promptId: 'p1' })
+    const same = asks('b1', 'Go on?', [{ label: 'Push the branch', description: 'It goes to the remote' }, { label: 'Wait' }], 'Next')
+    expect(questionAtStop([prompt(), wrote(asksPush), held(), same, answer('b1'), wrote('Pushed.')].join('\n'), 'Pushed.').does).toBe('nothing')
   })
 
   test('a hold the record shows, with the reply before it not read, pins the question the caller kept (#6073)', () => {
@@ -508,18 +539,57 @@ describe('isAbout', () => {
 })
 
 describe('isAskedIn', () => {
-  test('words that share at least two of the question\'s telling words, and at least half of them, ask it (#6073)', () => {
+  const FIXES = 'Do you want me to file and build both fixes in the tools repository: the retry for the nightly copy and the label on its alert?'
+
+  test('the question quoted word for word is asked, whatever its length, with case, marks, quotation marks, spacing and its closing punctuation left out (#6073)', () => {
+    expect(isAskedIn('Should I merge it?', 'He chose: **"should I   merge it"** and it is merged')).toBe(true)
+    expect(isAskedIn('Want me to?', 'Want me to? Yes No')).toBe(true)
+    expect(isAskedIn('Go ahead?', '> _Go ahead?_\nYes')).toBe(true)
+    expect(isAskedIn('Which do you want, A or B?', 'Asked: \u201cWhich do you\nwant, A or B\u201d. Took A.')).toBe(true)
+    expect(isAskedIn("Shall I merge Dan's branch?", 'Shall I merge Dan\u2019s branch: yes')).toBe(true)
+  })
+
+  test('a question longer than the hold shows is quoted by the part of it the hold shows (#6073)', () => {
+    const LONG = 'Do you want the nightly copy to retry three times before it alerts, or once, given that the second attempt has only ever worked when the first failed on a timeout, and that every other failure in the last ninety days came from a missing bucket, an expired credential or a full disk on the reporting host?'
+    const shown = questionHold(LONG).split('("')[1]?.split('...")')[0] ?? ''
+    expect(shown.length).toBeGreaterThan(100)
+    expect(LONG.startsWith(shown)).toBe(true)
+    expect(isAskedIn(LONG, `"${shown}...": once. Change the count in the job to undo it.`)).toBe(true)
+    expect(isAskedIn(LONG, `"${shown.slice(0, 60)}...": once.`)).toBe(false)
+    expect(isAskedIn(LONG, 'Retry the nightly copy once.')).toBe(false)
+  })
+
+  test('words of the question in another order, across a full stop, or inside a longer word are no quotation (#6073)', () => {
+    expect(isAskedIn('Go ahead?', 'Which way to go? Ahead or back')).toBe(false)
+    expect(isAskedIn('Should I merge it?', 'Should it merge? I think so')).toBe(false)
+    expect(isAskedIn('Merge it?', 'Submerge it? Yes No')).toBe(false)
+    expect(isAskedIn('Merge it?', 'Merge items? Yes No')).toBe(false)
+    expect(isAskedIn('?', 'Anything at all?')).toBe(false)
+  })
+
+  test('a question with one telling word or none is asked only by its quotation (#6073)', () => {
+    expect(isAskedIn('Shall I merge it?', 'Merge it? Yes No')).toBe(false)
+    expect(isAskedIn('Should I push it?', 'Push the branch to the remote')).toBe(false)
+  })
+
+  test('a question with two to four telling words needs every one of them (#6073)', () => {
     expect(isAskedIn(ASKED, SAME_PICKER)).toBe(true)
     expect(isAskedIn(ASKED, 'Go ahead? Save the three rules Leave them')).toBe(true)
     expect(isAskedIn('Should I merge the pull request now?', 'Merge the pull request? Yes No')).toBe(true)
-  })
-
-  test('one shared word, fewer than half, or the same letters at the start of another word do not (#6073)', () => {
+    expect(isAskedIn('Should I merge the pull request now?', 'Which pull request should be reviewed first?')).toBe(false)
+    expect(isAskedIn('Do you want me to merge #6073 now or wait for the review?', 'Filed #6090 from the #6073 review at p3: the reader drops a cut title.')).toBe(false)
     expect(isAskedIn(ASKED, 'Which rules page should open first?')).toBe(false)
+    expect(isAskedIn(ASKED, 'Saved the three rules')).toBe(false)
     expect(isAskedIn(ASKED, OTHER_PICKER)).toBe(false)
     expect(isAskedIn(ASKED, '')).toBe(false)
-    expect(isAskedIn('Do you want me to file and build both fixes in the tools repository: the retry for the nightly copy and the label on its alert?', 'Filed the retry and the label')).toBe(false)
-    expect(isAskedIn('Shall I merge it?', 'Merge it? Yes No')).toBe(false)
+  })
+
+  test('a longer question needs at least four of its telling words and at least half of them (#6073)', () => {
+    expect(isAskedIn(FIXES, 'File and build both fixes in the tools repository')).toBe(true)
+    expect(isAskedIn(FIXES, 'File and build the fixes for the tools')).toBe(false)
+    expect(isAskedIn(FIXES, 'Filed the retry and the label')).toBe(false)
+    expect(isAskedIn('Shall I archive the nightly report folder today?', 'Archive the nightly report folder')).toBe(true)
+    expect(isAskedIn('Shall I archive the nightly report folder today?', 'Archive the nightly report')).toBe(false)
   })
 })
 

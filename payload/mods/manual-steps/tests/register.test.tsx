@@ -3255,6 +3255,7 @@ test('a turn that ends on a question to Dan with no picker tried is held once an
   const first = await turnStop($, NO_PICKER_REPLY)
   expect(first.block).toMatch(QUESTION_HOLD)
   expect(first.block).toContain('"Decided for you"')
+  expect(first.block).toContain('quoting the question word for word')
   expect(first.block).toContain('picker with a reason that is true')
   expect(first.block).toContain('a line by itself: Not a question for Dan.')
   expect(await band($)).toBeUndefined()
@@ -3281,7 +3282,7 @@ const pickerAsking = (id: string, question: string, options: string[] = []) =>
 const pickerClosed = (id: string) => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: id, isError: true, denial: 'user-rejected' })
 const BRANCH_DONE = 'The branch is rebased and the suite is green.'
 
-test('a held turn whose reply lists the decision under "Decided for you", naming the question in its own words, pins nothing and the log says so (#6073)', withKit, async ($, on) => {
+test('a held turn whose reply lists the decision under "Decided for you", in enough of the question\'s words, pins nothing and the log says so (#6073)', withKit, async ($, on) => {
   const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
   await start($)
   await heldThenSaid(
@@ -3319,6 +3320,46 @@ test('a held turn in which Dan answers or closes a picker about something else s
     expect(await band($)).toBeUndefined()
   }
   expect(logs.filter(l => /took a question to Dan/.test(l))).toEqual([])
+})
+
+const shortHeld = async ($: Engine, w: { turn: unknown }, asked: string, after: string, between: string[] = [], id = 'p1') => {
+  const as = (lines: string[]) => lines.join('\n').replaceAll('"p1"', `"${id}"`)
+  w.turn = as([prompt(), wrote(asked)])
+  expect((await turnStop($, asked)).block).toMatch(QUESTION_HOLD)
+  w.turn = as([prompt(), wrote(asked), questionHeld(), ...between, wrote(after)])
+  expect((await turnStop($, after, true)).block).toBeUndefined()
+}
+const MERGE_PR = 'The branch is green.\n\nShould I merge the pull request now?'
+const MERGE_NOW = 'The review is still running.\n\nDo you want me to merge #6073 now or wait for the review?'
+const MERGE_IT = 'The branch is green.\n\nShould I merge it?'
+
+test('a short held question stays pinned after a picker or a list about the same work that shares only some of its words (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(MERGE_PR)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const turns: [string, string, string[], RegExp][] = [
+    [MERGE_PR, 'Reviewed.', [pickerAsking('b1', 'Which pull request should be reviewed first?', ['#12', '#13']), pickerAnswered('b1')], /^1\. Should I merge the pull request now\?/],
+    [MERGE_PR, '**Decided for you**\n- Opened a pull request for the reader fix, as a draft.', [], /^1\. Should I merge the pull request now\?/],
+    [MERGE_NOW, 'Taken.', [pickerAsking('b1', 'Round 3 of the #6073 review: which version should the builder take?', ['Asked', 'Bigger']), pickerAnswered('b1')], /^1\. Do you want me to merge #6073 now or wait for the review\?/],
+    [MERGE_NOW, '**Decided for you**\n- Filed #6090 from the #6073 review at p3: the reader drops a cut title.', [], /^1\. Do you want me to merge #6073 now or wait for the review\?/],
+  ]
+  for (const [i, [asked, after, between, row]] of turns.entries()) {
+    await shortHeld($, w, asked, after, between, `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(row)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+  expect(logs.filter(l => /took a question to Dan/.test(l))).toEqual([])
+})
+
+test('a held question too short to be told by its words is let go by a picker or a list that quotes it word for word (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(MERGE_IT)].join('\n') })
+  await start($)
+  await shortHeld($, w, MERGE_IT, 'Merged.', [pickerAsking('b1', 'Should I merge it?', ['Merge', 'Leave it']), pickerAnswered('b1')])
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => /took a question to Dan as asked in a picker he answered or closed: "Should I merge it\?"/.test(l))).toHaveLength(1)
+  await shortHeld($, w, MERGE_IT, 'Merged.\n\n**Decided for you**\n- "Should I merge it?": merged it. Revert the merge commit to undo.', [], 'p2')
+  expect(await band($)).toBeUndefined()
+  expect(logs.filter(l => /took a question to Dan as decided under "Decided for you": "Should I merge it\?"/.test(l))).toHaveLength(1)
 })
 
 test('a hold the record shows, with the reply before it out of the reader\'s reach, pins the question the session kept (#6073)', withKit, async ($, on) => {
