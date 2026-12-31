@@ -26,11 +26,17 @@ stand in that calls every issue closed.
 It prints totals only: no repository's name, no path, no branch and no line of code. The lessons
 advisory never refuses a push, so for it "refused" means it said a finding and "allowed" that it
 said none. "unread" is a push the compared copy could not read through lib/push-git.sh. A push
-either copy ran past its time on is counted apart and is no verdict.
+either copy ran past its time on is counted apart and is no verdict. A push main's copy refuses
+that the compared copy crashes on, or says did not run for, got through, so it is counted as newly
+allowed.
 
   --results <folder>      Kept. One file of finished ranges for each repository, so a count that
                           was stopped goes on from where it was. It costs hours to make again, so
-                          keep it in a session's notes folder, never in a scratch folder.
+                          keep it in a session's notes folder, never in a scratch folder. Every
+                          answer is kept with a mark of both copies of the hooks: the five hooks
+                          and every file under lib, lib/push-git.sh among them. Where either copy
+                          has changed since, the ranges are asked again and the count says how
+                          many. An answer from an older copy is never counted.
   --scratch <folder>      Thrown away. The clones, the copy of main's hooks, a throwaway home and
                           temp folder. Rebuilt in minutes, so a scratch folder is the place for it.
   --ranges <number>       How many of the newest merged ranges to ask for each repository (200).
@@ -41,8 +47,8 @@ either copy ran past its time on is counted apart and is no verdict.
                           gives each (30 seconds, 60 for doc issue references). A hook that runs
                           past it is stopped, as a real push would stop it, and counted apart.
 
-Exit 0 when no push main's hooks refuse is allowed by the other copy, 1 when one is, 2 when the
-count could not be made.
+Exit 0 when no push main's hooks refuse is allowed by the other copy, 1 when one is (allowed,
+crashed on, or said did not run for), 2 when the count could not be made.
 USAGE
 }
 
@@ -84,6 +90,8 @@ if [ -z "$USER_CONFIG" ] && [ -f "$REAL_HOME/.gitconfig" ]; then USER_CONFIG="$R
 
 . "$OWN_REPO/payload/hooks/lib/bounded-run.sh" 2>/dev/null
 declare -F bounded_run >/dev/null || fail "payload/hooks/lib/bounded-run.sh could not be loaded, so no hook could be held to its time"
+. "$OWN_REPO/payload/hooks/lib/push-git.sh" 2>/dev/null
+declare -F pg_attributes >/dev/null || fail "payload/hooks/lib/push-git.sh could not be loaded, so no committed rule could be read"
 
 plain_git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git "$@"; }
 
@@ -134,40 +142,56 @@ holds_setting() {
 }
 
 hidden_by_rule() {
-  HR_REPO="$1" HR_REF="$2" python3 - <<'PY'
-import os
-import subprocess
+  local repo="$1" ref="$2" reading id="" entry path attribute value known=" " marked=0 converted=0 unread=0 whole text set_to config_rc=0
+  pg_open "$repo" 2>/dev/null || return 1
+  reading="$PG_DIR"
+  id="$(pg_commit "$reading" "$ref" 2>/dev/null)" || unread=1
+  [ "$unread" -eq 1 ] || pg_ask "$reading" ls-tree -r -z "$id" > "$SCRATCH/rule-tree" 2>/dev/null || unread=1
+  if [ "$unread" -eq 0 ]; then
+    while IFS= read -r -d '' entry; do
+      case "${entry%%$'\t'*}" in *" blob "*) printf '%s\0' "${entry#*$'\t'}" ;; esac
+    done < "$SCRATCH/rule-tree" > "$SCRATCH/rule-names"
+    pg_attributes "$reading" "$id" diff < "$SCRATCH/rule-names" > "$SCRATCH/rule-said" 2>/dev/null || unread=1
+  fi
+  if [ "$unread" -eq 0 ]; then
+    while IFS= read -r -d '' path && IFS= read -r -d '' attribute && IFS= read -r -d '' value; do
+      case "$value" in
+        unspecified|set) ;;
+        unset)
+          if ! pg_ask "$reading" cat-file blob "$id:$path" > "$SCRATCH/rule-blob" 2>/dev/null; then unread=1; break; fi
+          whole="$(head -c 8000 "$SCRATCH/rule-blob" | wc -c)"
+          text="$(head -c 8000 "$SCRATCH/rule-blob" | LC_ALL=C tr -d '\0' | wc -c)"
+          if [ "$((whole))" -gt 0 ] && [ "$((whole))" -eq "$((text))" ]; then marked=$((marked + 1)); fi ;;
+        *)
+          case "$known" in
+            *" $value=1 "*) converted=$((converted + 1)) ;;
+            *" $value=0 "*) ;;
+            *)
+              set_to="$(git -C "$repo" config --get "diff.$value.textconv" 2>/dev/null)" || config_rc=$?
+              case "${config_rc:-0}:$set_to" in
+                0:?*) known="$known$value=1 "; converted=$((converted + 1)) ;;
+                0:|1:*) known="$known$value=0 " ;;
+                *) unread=1; break ;;
+              esac
+              config_rc=0 ;;
+          esac ;;
+      esac
+    done < "$SCRATCH/rule-said"
+  fi
+  pg_close "$reading"
+  [ "$unread" -eq 0 ] || return 1
+  printf '%s %s' "$marked" "$converted"
+}
 
-repo, ref = os.environ["HR_REPO"], os.environ["HR_REF"]
-env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
-
-
-def git(*words, data=None):
-    return subprocess.run(["git", "-C", repo, *words], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env).stdout
-
-
-def starts_as_text(path):
-    reading = subprocess.Popen(["git", "-C", repo, "cat-file", "blob", ref + ":" + os.fsdecode(path)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
-    start = reading.stdout.read(8000)
-    reading.stdout.close()
-    reading.kill()
-    reading.wait()
-    return bool(start) and b"\0" not in start
-
-
-names = git("ls-tree", "-r", "-z", "--name-only", ref)
-said = git("check-attr", "--source", ref, "-z", "--stdin", "diff", data=names).split(b"\0")
-marked, converted, drivers = 0, 0, {}
-for at in range(0, len(said) - 2, 3):
-    path, value = said[at], said[at + 2]
-    if value == b"unset":
-        marked += starts_as_text(path)
-    elif value not in (b"unspecified", b"set"):
-        if value not in drivers:
-            drivers[value] = bool(git("config", "--get", "diff.%s.textconv" % value.decode("utf-8", "replace")).strip())
-        converted += drivers[value]
-print(marked, converted)
-PY
+stamp_of() {
+  local hooks="$1" gate
+  (
+    cd "$hooks" 2>/dev/null || exit 1
+    {
+      for gate in "${GATES[@]}"; do cksum "$gate" || exit 1; done
+      [ ! -d lib ] || find lib -type f ! -name '*.pyc' -exec cksum {} + | LC_ALL=C sort -k 3
+    } | cksum | tr -d ' '
+  )
 }
 
 verdict_of() {
@@ -206,7 +230,7 @@ verdict_of() {
 }
 
 count_repository() {
-  local repo="$1" key="$2" ref clone="$SCRATCH/clone-$2" record="$RESULTS/$2.tsv" list commit parent done_rows index gate main_said branch_said
+  local repo="$1" key="$2" ref clone="$SCRATCH/clone-$2" record="$RESULTS/$2.tsv" list commit parent all_rows done_rows index gate main_said branch_said
   ref="$(main_ref_of "$repo")" || { printf 'no-main\n' > "$RESULTS/$key.state"; return 0; }
   list="$(plain_git -C "$repo" rev-list --first-parent -n "$RANGES" "$ref" 2>/dev/null)" || { printf 'no-list\n' > "$RESULTS/$key.state"; return 0; }
   printf '%s\n' "$list" > "$RESULTS/$key.ranges"
@@ -220,8 +244,9 @@ count_repository() {
   } >/dev/null 2>&1
   while IFS= read -r commit; do
     [ -n "$commit" ] || continue
-    done_rows="$(LC_ALL=C grep -c "^$commit " "$record")" || done_rows=0
-    [ "$done_rows" -lt "${#GATES[@]}" ] || continue
+    all_rows="$(LC_ALL=C grep -c "^$commit " "$record")" || all_rows=0
+    done_rows="$(LC_ALL=C grep -c "^$commit .* $STAMP\$" "$record")" || done_rows=0
+    [ "$done_rows" -lt "${#GATES[@]}" ] || [ "$all_rows" -ne "$done_rows" ] || continue
     parent="$(plain_git -C "$clone" rev-parse -q --verify "$commit^1^{commit}" 2>/dev/null)" || continue
     plain_git -C "$clone" update-ref refs/remotes/origin/main "$parent" 2>/dev/null || continue
     plain_git -C "$clone" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main 2>/dev/null || continue
@@ -229,19 +254,26 @@ count_repository() {
       printf '%s unplaced\n' "$commit" >> "$RESULTS/$key.unplaced"
       continue
     fi
+    if [ "$all_rows" -ne "$done_rows" ]; then ranges_again=$((ranges_again + 1)); fi
     LC_ALL=C grep -v "^$commit " "$record" > "$record.next" || :
     mv "$record.next" "$record"
     for index in "${!GATES[@]}"; do
       gate="${GATES[$index]}"
       main_said="$(verdict_of "$MAIN_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" || main_said="error 0"
       branch_said="$(verdict_of "$BRANCH_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" || branch_said="error 0"
-      printf '%s %s %s %s\n' "$commit" "$index" "$main_said" "$branch_said" >> "$record"
+      printf '%s %s %s %s %s\n' "$commit" "$index" "$main_said" "$branch_said" "$STAMP" >> "$record"
     done
   done <<< "$list"
   rm -rf "$clone"
   printf 'counted\n' > "$RESULTS/$key.state"
 }
 
+main_stamp="$(stamp_of "$MAIN_HOOKS")" || fail "main's hooks could not be read to tell one copy of them from another"
+branch_stamp="$(stamp_of "$BRANCH_HOOKS")" || fail "the hooks to compare could not be read to tell one copy of them from another"
+STAMP="$(printf '%s %s' "$main_stamp" "$branch_stamp" | cksum | tr -d ' ')"
+case "$STAMP" in ''|*[!0-9]*) fail "the two copies of the hooks could not be told from other copies" ;; esac
+
+ranges_again=0
 given=0
 unplaced_repos=0
 with_setting=0
@@ -279,14 +311,14 @@ for key in ${KEYS[@]+"${KEYS[@]}"}; do
   if [ "$(cat "$RESULTS/$key.state" 2>/dev/null)" != counted ]; then not_counted=$((not_counted + 1)); continue; fi
   while IFS= read -r commit; do
     [ -n "$commit" ] || continue
-    rows="$(LC_ALL=C grep "^$commit " "$RESULTS/$key.tsv")" || rows=""
+    rows="$(LC_ALL=C grep "^$commit .* $STAMP\$" "$RESULTS/$key.tsv")" || rows=""
     if [ -z "$rows" ]; then
       if [ -f "$RESULTS/$key.unplaced" ] && [ "$(LC_ALL=C grep -c "^$commit " "$RESULTS/$key.unplaced")" != 0 ]; then ranges_unplaced=$((ranges_unplaced + 1)); fi
       continue
     fi
     ranges_asked=$((ranges_asked + 1))
-    while read -r _ index main_verdict main_words branch_verdict branch_words; do
-      [ -n "${branch_words:-}" ] || continue
+    while read -r _ index main_verdict main_words branch_verdict branch_words stamp; do
+      [ "${stamp:-}" = "$STAMP" ] || continue
       ASKED[$index]=$((ASKED[$index] + 1))
       if [ "$main_verdict" = timeout ] || [ "$branch_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
       elif [ "$branch_verdict" = unread ]; then UNREAD[$index]=$((UNREAD[$index] + 1))
@@ -294,7 +326,7 @@ for key in ${KEYS[@]+"${KEYS[@]}"}; do
         SAME[$index]=$((SAME[$index] + 1))
         [ "$main_words" = "$branch_words" ] || WORDS[$index]=$((WORDS[$index] + 1))
       elif [ "$main_verdict" = allow ] && [ "$branch_verdict" = refuse ]; then REFUSED[$index]=$((REFUSED[$index] + 1))
-      elif [ "$main_verdict" = refuse ] && [ "$branch_verdict" = allow ]; then ALLOWED[$index]=$((ALLOWED[$index] + 1))
+      elif [ "$main_verdict" = refuse ] && case "$branch_verdict" in allow|error|not-run) true ;; *) false ;; esac; then ALLOWED[$index]=$((ALLOWED[$index] + 1))
       else OTHER[$index]=$((OTHER[$index] + 1)); fi
     done <<< "$rows"
   done < "$RESULTS/$key.ranges"
@@ -307,6 +339,7 @@ printf 'checkouts whose main branch marks a file that starts as text binary by a
 printf 'checkouts whose main branch sends a file through a converter this Mac has set: %s\n' "$with_converter"
 printf 'checkouts whose committed rules could not be read: %s\n' "$rules_unread"
 printf 'merged ranges asked: %s (could not be checked out: %s)\n' "$ranges_asked" "$ranges_unplaced"
+printf 'merged ranges asked again because a copy of the hooks changed: %s\n' "$ranges_again"
 printf 'pushes asked, one for each range and hook: %s\n' "$(total "${ASKED[@]}")"
 printf 'same verdict: %s (of those, said in other words: %s)\n' "$(total "${SAME[@]}")" "$(total "${WORDS[@]}")"
 printf 'newly refused: %s\n' "$(total "${REFUSED[@]}")"

@@ -124,6 +124,7 @@ checkouts whose main branch marks a file that starts as text binary by a committ
 checkouts whose main branch sends a file through a converter this Mac has set: N
 checkouts whose committed rules could not be read: N
 merged ranges asked: N (could not be checked out: N)
+merged ranges asked again because a copy of the hooks changed: N
 pushes asked, one for each range and hook: N
 same verdict: N (of those, said in other words: N)
 newly refused: N
@@ -165,6 +166,35 @@ cp "$WORK/cut.tsv" "$(ls "$WORK/results-c"/*.tsv)"
 run_count "$WORK/results-c" --ranges 4 "$REPO"
 check "a range a stopped run left half asked is asked again whole" "pushes asked, one for each range and hook: 20" "$out"
 check_eq "and only the ranges not finished are asked" "15" "$(wc -l < "$B/asked.log" | tr -d ' ')"
+check "and no range is said to be asked again for a changed hook" "asked again because a copy of the hooks changed: 0" "$out"
+
+: > "$B/asked.log"
+run_count "$WORK/results-c" --ranges 4 "$REPO"
+check_eq "a finished count run again with both copies of the hooks as they were asks no push" "0" "$(wc -l < "$B/asked.log" | tr -d ' ')"
+check "and still counts every range" "pushes asked, one for each range and hook: 20" "$out"
+printf '%s\n' ':' >> "$B/check-style-guide.sh"
+: > "$B/asked.log"
+run_count "$WORK/results-c" --ranges 4 "$REPO"
+check "after a hook of the compared copy changes, every range is asked again and the count says how many" "asked again because a copy of the hooks changed: 4" "$out"
+check_eq "and each hook is asked once for each" "20" "$(wc -l < "$B/asked.log" | tr -d ' ')"
+check "and no older answer is counted beside the new ones" "pushes asked, one for each range and hook: 20" "$out"
+mkdir -p "$M/lib"
+printf 'changed\n' > "$M/lib/push-git.sh"
+: > "$B/asked.log"
+run_count "$WORK/results-c" --ranges 2 "$REPO"
+check "after the reader beside main's copy changes, the ranges are asked again" "asked again because a copy of the hooks changed: 2" "$out"
+check_eq "and only the ranges this count covers" "10" "$(wc -l < "$B/asked.log" | tr -d ' ')"
+check "and the ranges it does not cover, answered by the older copies, are not counted" "pushes asked, one for each range and hook: 10" "$out"
+rm -rf "$M/lib"
+
+printf '%s\n' "check-deferrals.sh four refuse" "lessons-advisory.sh four say" > "$M/rules"
+printf '%s\n' "check-deferrals.sh four crash" "lessons-advisory.sh four did-not-run" > "$B/rules"
+run_count "$WORK/results-i" --ranges 1 "$REPO"
+check_eq "a push main's copy refuses that the other copy crashes on ends the count with exit 1" "1" "$rc"
+check "the crash, and a finding the other copy's advisory did not run to say, are both newly allowed" "newly allowed: 2" "$out"
+check "the crash is counted under its hook" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
+check "and the advisory that did not run under its own" "  lessons advisory: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
+check "and neither is counted as differing some other way" "differing some other way: 0" "$out"
 
 printf '%s\n' "check-style-guide.sh four hang" > "$M/rules"
 : > "$B/rules"
@@ -242,6 +272,20 @@ repo="$WORK/rule-converter"; plain_repo "$repo"; printf '%s\n' '*.txt diff=words
 check "a committed converter this Mac has no program for is not counted" "$UNCONVERTED" "$(settings_line rule-converter-unset "$repo")"
 quiet_git -C "$repo" config diff.words.textconv cat
 check "a committed converter this Mac has a program for is counted" "$CONVERTED" "$(settings_line rule-converter "$repo")"
+repo="$WORK/rule-local"; plain_repo "$repo" one; printf '%s\n' '*.txt binary' > "$repo/.git/info/attributes"
+said="$(settings_line rule-local "$repo")"
+check "a rule only this checkout holds is not counted as a committed one" "$UNMARKED" "$said"
+check "and is counted as a local setting" "$HELD" "$said"
+repo="$WORK/rule-masked"; plain_repo "$repo"; printf '%s\n' 'app/secretfile.txt binary' > "$repo/.gitattributes"; commit_in "$repo" one
+printf '%s\n' 'app/secretfile.txt diff' > "$repo/.git/info/attributes"
+check "a committed rule is counted where a rule of this checkout would hide it" "$MARKED" "$(settings_line rule-masked "$repo")"
+UNREAD_RULES="checkouts whose committed rules could not be read: 1"
+mkdir -p "$WORK/failing-git"
+printf '%s\n' '#!/bin/sh' 'for word in "$@"; do [ "$word" != check-attr ] || exit 128; done' "exec \"$(command -v git)\" \"\$@\"" > "$WORK/failing-git/git"
+chmod +x "$WORK/failing-git/git"
+said="$(PATH="$WORK/failing-git:$PATH" settings_line rule-unread "$WORK/rule-text")"
+check "committed rules git failed to read are said as not read" "$UNREAD_RULES" "$said"
+check "with every rule read, none is said as not read" "checkouts whose committed rules could not be read: 0" "$(settings_line rule-read "$WORK/rule-text")"
 
 EM="$(printf '\342\200\224')"
 REAL="$WORK/real"
@@ -254,7 +298,7 @@ commit_in "$REAL" hidden
 out="$(LESSONS_FILE="$WORK/no-lessons.md" bash "$TOOL" --results "$WORK/results-real" --scratch "$WORK/scratch" --main-hooks "$HOOKS" --branch-hooks "$HOOKS" "$REAL" 2>&1)"; rc=$?
 check_eq "the real hooks asked against themselves end the count with exit 0" "0" "$rc"
 check "and agree on every push" "same verdict: 15 (of those, said in other words: 0)" "$out"
-style_refusals="$(LC_ALL=C grep -c '^[0-9a-f]* 0 refuse [0-9]* refuse [0-9]*$' "$WORK/results-real"/*.tsv)"
+style_refusals="$(LC_ALL=C grep -c '^[0-9a-f]* 0 refuse [0-9]* refuse [0-9]* [0-9]*$' "$WORK/results-real"/*.tsv)"
 check_eq "the real style hook judges each replayed push: it refuses the one with a dash and the one whose dash a committed rule marks binary, and allows the clean one" "2" "$style_refusals"
 check_eq "and the replay reads no push as unread" "0" "$(LC_ALL=C grep -c ' unread ' "$WORK/results-real"/*.tsv)"
 

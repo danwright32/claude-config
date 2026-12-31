@@ -3354,9 +3354,15 @@ checkout. There `color.ui always`, `diff.external`, a textconv program or `-diff
 replace ref on a file's contents took a branch's own added line out of what the gate read, and the
 push went through unjudged (#3925, and the contents half of #3942).
 
-A gate opens one reading a run, in its own shell and only when there are commits to read, keeps the
-folder in a variable of its own, and closes it in its `EXIT` trap, so every way out closes it, a
-refusal included. Where a range starts still comes from `ps_merge_base`, `ps_pending_base` and
+A gate opens one reading a run, in its own shell, keeps the folder in a variable of its own, and
+closes it in its `EXIT` trap, so every way out closes it, a refusal included.
+`check-style-guide.sh`, `check-deferrals.sh`, `check-grep-quiet-invert.sh` and
+`lessons-advisory.sh` open it only when there are commits to read. `check-doc-issue-refs.sh` opens
+it for every push it judges, before it works out any range, and refuses when that fails.
+`require-tests-before-push.sh` opens one for every push too, and goes on without it when that
+fails; its reads then fail one at a time, as below. All five gates load `lib/push-git.sh` before
+they look for the repository, so with that file missing the four refuse every push, naming it, and
+the advisory says it did not run. Where a range starts still comes from `ps_merge_base`, `ps_pending_base` and
 `ps_merged_apart` in the checkout (later changes move those); the commit they answer goes to the
 reader as a full id. A reading that fails is never taken for no change. The four gates that refuse
 a push refuse it, naming what could not be read and the override that gate already has, and the
@@ -3369,7 +3375,11 @@ What an ordinary push can newly meet:
   converter, is compared as it stands, because the reader reads no attributes. A line in
   it that breaks a rule is now refused. A file that holds a null byte is still binary to these five
   gates: none of them asks for `--text`.
-- A clone that lacks an object the commits name (a partial clone) cannot be read, and is refused.
+- A clone that lacks an object the commits name (a partial clone) cannot be read. The four gates
+  refuse it, the advisory says it did not run, and `scanners-before-push.sh` refuses a listing it
+  could not read. `require-tests-before-push.sh` and `simplify-before-push.sh` do not refuse it:
+  they say `TEST GATE DID NOT RUN` and `SIMPLIFY GATE DID NOT RUN` and let the push through
+  unjudged, as they do for every push they cannot read.
 
 `lib/push-changes.sh` has `pc_reading_open [folder]`, which opens a reading a gate holds for its run
 (`PC_READING`, `PC_HEAD`), and `pc_reading_close`. `require-tests-before-push.sh` holds one. With
@@ -3377,9 +3387,20 @@ none held, `pc_files_since` and `pc_diff_since` open and close their own for eac
 what `simplify-before-push.sh` and `scanners-before-push.sh` do today. Both functions return 3 when
 the commits could not be read. A name with a letter outside ASCII is still written as it is.
 
+`lib/push-changes.sh` loads `lib/push-git.sh` and does not load without it: it sets `PC_UNLOADED`
+to `push-git.sh` and returns 1, so a missing reader is never taken for a failure of git. The test
+gate and the simplify gate then say they did not run, naming `lib/push-git.sh` and
+`claude-sync pull`, and let the push through, which is what they do with `lib/push-changes.sh`
+itself missing. The scanners gate refuses the push as it does with `lib/push-changes.sh` missing.
+Its message names that library and `claude-sync pull`, not yet `lib/push-git.sh`.
+`test-gates-fail-closed.sh` takes `lib/push-git.sh` away beneath each of the three.
+
 Not moved: the reads of a commit the command has not made yet (`git diff --cached`,
 `git diff HEAD -- <file>`, a new file against nothing). They need the working tree, which the
-reader cannot answer (#6068).
+reader cannot answer (#6068). Four reads of commits are also still made in the checkout, with
+pinned settings or by plain git: `diff --numstat` and `diff --name-status` in
+`lib/push-changes.sh`, `git show HEAD:<file>` in `simplify-before-push.sh`, and
+`git cat-file blob` in `scanners-before-push.sh`. Later phases of #3925 move them.
 
 `test-push-gate-git-reads.sh` fails when one of the five gate files, one of those three functions,
 or the test gate's read of a branch's earlier tests reads commits with git in the checkout: a
@@ -3406,8 +3427,13 @@ repository's objects to that commit, with the commit before it as what origin ho
 copies of the five hooks the same `git push`: main's and this checkout's. It prints totals only
 (pushes asked, same verdict, newly refused, newly allowed, unread, each hook apart), never a name,
 a path, a branch or a line of code, and how many of the given checkouts hold one of the settings
-above or a committed rule that hides text. It ends with exit 1 when any push main's copy refuses
-is allowed by the other. Each hook is held to the time `settings.hooks.json` gives it (30 seconds,
+above or a committed rule that hides text. The committed rules are read through `lib/push-git.sh`,
+so a rule only the checkout holds neither counts as one nor hides one, and a read git fails is
+counted under "could not be read". It ends with exit 1 when any push main's copy refuses is allowed
+by the other, and a push the other copy crashes on, or says did not run for, counts as allowed.
+Every answer is kept with a mark of both copies of the hooks (the five hooks and every file under
+`lib`). When either copy has changed, the ranges are asked again, the count says how many, and an
+answer from an older copy is never counted. Each hook is held to the time `settings.hooks.json` gives it (30 seconds,
 60 for the doc gate; `--hook-seconds` sets another) through `lib/bounded-run.sh`, and a push either
 copy ran past it on is counted apart as no verdict: without the bound main's advisory ran 19
 minutes on one real range (measured on 2026-12-30) and the count stood still. `--results` is kept so a stopped count goes on where it was; `--scratch`
