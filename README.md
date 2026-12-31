@@ -9716,16 +9716,21 @@ A `cd` with a redirection that ends on a bar moves the commands after it as both
 sub >|o; gh pr merge 7`, `cd >|o sub`), since the folder is read from the command as typed and not
 from the piece in front of the bar. A `cd` that is only the name of the file such a redirection
 writes moves nothing (`echo x >| cd sub`, which the reader followed before). A `cd` with a
-redirection of both streams in front of its folder (`cd &>o sub`, where both shells move, and
-zsh's `cd &>|o sub`) is named as a change of folder the reading does not follow. The reader took
-`&>o` for the folder before, so the merge gates placed that merge nowhere, and they still do.
+redirection of both streams in front of its folder is followed past the redirection, to the folder
+the shell enters: `cd &>o sub` and `cd &> o sub`, where both shells move, and `cd &>>o sub`,
+`cd &>|o sub` and `cd &>>|o sub`, which zsh runs and the bash macOS ships refuses to read. With no
+folder behind the redirection (`cd &>o`) it is the home folder, as in both shells. The reader took
+`&>o` for the folder before, a folder no gate could use, so a push or a merge behind such a `cd`
+was refused; now each gate judges it in the folder it runs in, and still refuses where that
+folder is no repository. An `eval` of such a `cd` is marked as an `eval` of any other `cd` is.
+Measured on 2026-12-30 with bash 3.2.57 and zsh 5.9.
 
 What keeps it true is `test-shell-words-hidden-forms.sh`: 229 written forms of the four, each
 with the shells that run it, and every one run under the bash and zsh this machine has, under a
 time limit. Each shell runs in a process group of its own. A line that outlasts the limit has its
 whole group ended and fails the suite by name, since no row can say what the shell ran of it. With
 no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
-runs are then compared with no shell. Sixty nine lines of a merge behind a `cd` are run the same
+runs are then compared with no shell. Seventy eight lines of a merge behind a `cd` are run the same
 way with a stand in that records its folder: the reader must place the merge where each shell ran
 it or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
@@ -9734,7 +9739,10 @@ row says, where the shells are the versions measured. A shell at another version
 It also holds the records a gate refuses by name, the lines no shell runs and the lines that only
 look like these forms, the reader's processor time on a text four times as long (eighteen
 shapes), and a sample of the forms at the gates: 20 at `no-verify-gate.sh` and
-`amend-force-push-gate.sh`, and 11 at every merge gate.
+`amend-force-push-gate.sh`, and 11 at every merge gate. Nine pushes behind a `cd` with a
+redirection of both streams are judged in the folder the push gates ask for (`ps_repo_dir` in
+`lib/push-scope.sh`); one whose folder is no repository is refused there and at
+`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`.
 
 The forms are also put together by the suite, so that a pair nobody wrote down is still run.
 Seventeen things that can stand in front of a command (a subscripted setting with and without a

@@ -645,11 +645,20 @@ A_CD_BOTH_SHELLS_MOVE_FOR = [
     ("cd sub &>|o; gh pr merge 7", NOWHERE, SUB),
     ("A[1]=x cd sub >|o; gh pr merge 7", SUB, SUB),
     ("bash -c 'cd sub >|o; gh pr merge 7'", SUB, SUB),
-]
-A_CD_THE_READING_DOES_NOT_FOLLOW = [
     ("cd &>|o sub; gh pr merge 7", NOWHERE, SUB),
     ("cd &>o sub; gh pr merge 7", SUB, SUB),
     ("cd &> o sub; gh pr merge 7", SUB, SUB),
+    ("cd &>>o sub; gh pr merge 7", NOWHERE, SUB),
+    ("cd &>>|o sub; gh pr merge 7", NOWHERE, SUB),
+    ("cd &>o &>p sub; gh pr merge 7", SUB, SUB),
+    ("cd &>o sub &>p; gh pr merge 7", SUB, SUB),
+    ("cd -P &>o sub; gh pr merge 7", SUB, SUB),
+    ("builtin cd &>o sub; gh pr merge 7", SUB, SUB),
+    ("A[1]=x cd &>o sub; gh pr merge 7", SUB, SUB),
+    ("( cd &>o sub; gh pr merge 7 )", SUB, SUB),
+    ("bash -c 'cd &>o sub; gh pr merge 7'", SUB, SUB),
+]
+A_CD_THE_READING_DOES_NOT_FOLLOW = [
     ("cd sub >|o | cat; gh pr merge 7", HERE, HERE),
     ("echo x >| cd sub; gh pr merge 7", HERE, HERE),
     ("A[;]=x cd sub; gh pr merge 7", SUB, NOWHERE),
@@ -743,6 +752,25 @@ row(not misplaced, "wherever bash or zsh runs a merge behind a cd with one of th
     "%d misplaced, the first: %s" % (len(misplaced), "; ".join(misplaced[:4])))
 row(placed_somewhere >= len(SHELLS) * 100, "control: the shells on this machine ran the merge behind such a cd in many lines",
     "only %d runs across %d shells, so the row above compared the reader with little" % (placed_somewhere, len(SHELLS)))
+
+
+def push_folder(line):
+    return [rec[0] for rec in records(sw, line)[0] if rec[7].startswith("git\x1dpush")]
+
+
+def eval_reason(line):
+    return [rec[8].partition("\x1d")[2] for rec in records(sw, line)[0] if rec[8].startswith("eval\x1d")]
+
+
+answer("a push behind a cd with a redirection of both streams in front of its folder is read in that folder, and "
+       "behind such a cd with no folder at home",
+       [push_folder(line) for line in ("cd &>o sub && git push", "cd &> o sub && git push", "cd &>>o sub && git push",
+                                       "cd &>|o sub && git push", "cd &>o && git push")],
+       [["sub"]] * 4 + [[os.path.expanduser("~")]])
+answer("an eval of a cd with a redirection of both streams in front of its folder is marked as changing folder "
+       "in the shell around it, like an eval of any other cd",
+       (eval_reason("eval 'cd &>o sub' && git push"), eval_reason("eval 'cd sub' && git push")),
+       ([sw.WHY_EVAL_CD], [sw.WHY_EVAL_CD]))
 answer("a cd behind the word that closes a compound command moves no command after it, and is named as a change of "
        "folder the reading does not follow",
        placed("if true; { true } cd /usr && gh pr merge 7"), ("", True))
@@ -1035,11 +1063,58 @@ A_SHELL_MOVES_AND_THE_READING_DOES_NOT_FOLLOW=(
   'A[1]=x noglob cd sub; gh pr merge 7'
   'A[1]=x command cd sub; gh pr merge 7'
   'A[1;2]=x cd sub; gh pr merge 7'
-  'cd &>o sub; gh pr merge 7'
   '>|o cd sub; gh pr merge 7'
   "bash -c '2>/dev/null cd sub; gh pr merge 7'"
   "bash -c '>|o cd sub; gh pr merge 7'"
 )
 for c in "${A_SHELL_MOVES_AND_THE_READING_DOES_NOT_FOLLOW[@]}"; do judged "$c" nowhere; done
+judged 'cd &>o sub; gh pr merge 7' sub
+judged 'cd &>|o sub; gh pr merge 7' sub
+
+echo "hidden forms: the folder the push gates judge a push in, behind a cd with a redirection of both streams (#5132)"
+
+pushed_from() {
+  local dir rc
+  dir="$(ps_repo_dir "$1" "$FEAT" 2>/dev/null)"; rc=$?
+  case "$rc:$dir" in
+    0:*/sub) printf 'sub' ;;
+    0:"$FEAT") printf 'session' ;;
+    2:*) printf 'refused' ;;
+    *) printf 'exit %s [%s]' "$rc" "$dir" ;;
+  esac
+}
+pushed() {
+  local got
+  got="$(pushed_from "$1")"
+  if [ "$got" = "$2" ]; then pass; else fail "the push gates judge the push of [$1] in [$got], not [$2]"; fi
+}
+pushed 'git push origin feature' session
+pushed 'cd sub && git push origin feature' sub
+pushed 'cd nowhere && git push origin feature' refused
+A_PUSH_BEHIND_A_CD_BOTH_STREAMS_ARE_SENT_FROM=(
+  'cd &>o sub && git push origin feature'
+  'cd &> o sub && git push origin feature'
+  'cd &>>o sub && git push origin feature'
+  'cd &>|o sub && git push origin feature'
+  'cd -P &>o sub && git push origin feature'
+  'builtin cd &>o sub && git push origin feature'
+  'cd &>o &>p sub && git push origin feature'
+  "bash -c 'cd &>o sub && git push origin feature'"
+  '(cd &>o sub && git push origin feature)'
+)
+for c in "${A_PUSH_BEHIND_A_CD_BOTH_STREAMS_ARE_SENT_FROM[@]}"; do pushed "$c" sub; done
+pushed 'cd &>o nowhere && git push origin feature' refused
+for c in 'cd nowhere && git push origin feature' 'cd &>o nowhere && git push origin feature'; do
+  out="$(gate push-scope-notice.sh "$FEAT" "$c")"
+  if refused "$out"; then pass; else fail "push-scope-notice.sh did not refuse [$c], a push from a folder that is no repository: $out"; fi
+done
+out="$(gate push-scope-notice.sh "$FEAT" 'cd &>o sub && git push origin feature')"
+if refused "$out"; then fail "control: push-scope-notice.sh refused a push from a folder of the repository behind [cd &>o sub]: $out"; else pass; fi
+for c in "eval 'cd sub' && git push origin feature" "eval 'cd &>o sub' && git push origin feature"; do
+  out="$(gate check-wrapped-commands.sh "$FEAT" "$c")"
+  if refused "$out"; then pass; else fail "check-wrapped-commands.sh did not refuse [$c], an eval that changes folder beside a push: $out"; fi
+done
+out="$(gate check-wrapped-commands.sh "$FEAT" 'cd &>o sub && git push origin feature')"
+if refused "$out"; then fail "control: check-wrapped-commands.sh refused [cd &>o sub && git push origin feature], which holds no eval: $out"; else pass; fi
 
 mpr_harness_result

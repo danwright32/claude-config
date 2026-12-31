@@ -970,9 +970,7 @@ def cd_target(text):
         if words[i - 1] == "--":
             break
     while i < n and re.match(r"\d*[<>]|&>", words[i]):
-        if words[i].startswith("&"):
-            return None
-        i += 2 if re.fullmatch(r"\d*[<>]+&?", words[i]) else 1
+        i += 2 if re.fullmatch(r"\d*[<>]+&?|&>>?", words[i]) else 1
     return words[i] if i < n else "~"
 
 
