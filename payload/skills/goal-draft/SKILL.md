@@ -15,9 +15,11 @@ no work that night).
 Dan's decisions (claude-config#5191, 2026-12-15): every unfinished item goes in, with no picker to
 confirm; each item is named, never pointed at through a file, since `/goal` is judged against the
 transcript; the finish rule is merged and confirmed live, or stopped with one line in handoff.md
-saying what it waits on; a step the session's own plan needs that auto mode's check would block
-overnight goes in as an approval in his words (no words lift what sleep mode itself refuses); the
-line goes to the clipboard and the steps card.
+saying what it waits on; a step the session's own plan needs that is blocked overnight goes in as
+an approval in his words; the line goes to the clipboard and the steps card.
+
+Since claude-config#5964 (2026-12-30) such an approval reaches only auto mode's own check: no
+words in a goal lift what sleep mode itself refuses. Step 2 says which steps those are.
 
 ## Steps
 

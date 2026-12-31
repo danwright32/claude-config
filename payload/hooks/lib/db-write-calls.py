@@ -1976,28 +1976,44 @@ def _past_fetchers(words):
     return [_package(words[0])] + words[1:] if fetched and words else words
 
 
-def fed_by_xargs(command, sw, cwd, clients):
-    shell_at = None
+FEEDS_A_COMMAND = {"xargs": "its input", "parallel": "its input or the words after `:::`"}
+
+
+def _feeder(sw, text, wrapper):
+    passed = []
+    words = sw.command_words(strip_redirects(sw.command_rest(text, passed)[0]))
+    by = next((_base(name) for name, _ in passed if _base(name) in FEEDS_A_COMMAND), None)
+    if by is None and wrapper in FEEDS_A_COMMAND:
+        template = []
+        for w in sw.command_words(text):
+            if w.startswith(":::"):
+                break
+            template.append(w)
+        if CLIENT_WORD.search(" ".join(template)):
+            return wrapper, True, words
+    return by, bool(by and wrapper), words
+
+
+def fed_by(command, sw, cwd, clients):
+    inside = None
     for _, text, wrapper, _, depth in sw.every_command(command, cwd if isinstance(cwd, str) else ""):
-        if shell_at is not None and depth <= shell_at:
-            shell_at = None
+        if inside is not None and depth <= inside[0]:
+            inside = None
         if not CLIENT_WORD.search(text):
             continue
-        passed = []
-        words = sw.command_words(strip_redirects(sw.command_rest(text, passed)[0]))
-        by_xargs = any(_base(name) == "xargs" for name, _ in passed)
-        in_its_shell = shell_at is not None
-        if by_xargs and wrapper and shell_at is None:
-            shell_at = depth
-        if not words or not (by_xargs or in_its_shell):
+        by, starts, words = _feeder(sw, text, wrapper)
+        if by is not None and starts and inside is None:
+            inside = (depth, by)
+        feeder = by or (inside[1] if inside is not None else None)
+        if not words or feeder is None:
             continue
         prog = _base(words[0])
         if prog in CARRIERS:
             if any(client is None or client in clients for _, client in _carried(prog, words)):
-                return True
+                return feeder
         elif prog in clients:
-            return True
-    return False
+            return feeder
+    return None
 
 
 def _client_file(here, name):
@@ -2097,31 +2113,71 @@ def plain_run(command, sw, cwd):
     return None if workdir is None else (workdir, flags)
 
 
-def supabase_runs_local(command, sw, cwd):
+NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT = "target", "through", "beside"
+
+
+def _is_up(words):
+    return any(list(pair) in LOCAL_BY_DEFAULT for pair in zip(words, words[1:]))
+
+
+def _not_local(command, sw, cwd):
     here = cwd if isinstance(cwd, str) else ""
+    faults, local = [], False
     try:
         if sw.read_crudely(command, here):
-            return False
-        records = sw.every_command(command, here)
+            return [(NOT_ITS_OWN_COMMAND, "")]
+        for _, text, wrapper, why, _ in sw.every_command(command, here):
+            if not CLIENT_WORD.search(text):
+                continue
+            shown = " ".join(text.split())[:80]
+            if why or wrapper:
+                faults.append((NOT_ITS_OWN_COMMAND, shown))
+                continue
+            words = _past_fetchers(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])))
+            if not words or any("$" in w or "`" in w for w in words):
+                faults.append((NOT_ITS_OWN_COMMAND, shown))
+                continue
+            if _base(words[0]) != "supabase":
+                faults.append((NOT_ITS_OWN_COMMAND if _is_up(words) else BESIDE_A_CLIENT, shown))
+                continue
+            path, flags = _supabase_words(words, SUPABASE_VALUED)
+            targets = sorted({name for name, _, _ in flags} & SUPABASE_TARGETS)
+            if targets:
+                faults.append((NAMES_A_TARGET, targets[0]) if _is_up(path) else (BESIDE_A_CLIENT, shown))
+                continue
+            at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
+            if not _flag_on(flags, "--local") and (at is None or path[at:at + 2] not in LOCAL_BY_DEFAULT):
+                faults.append((BESIDE_A_CLIENT, shown))
+                continue
+            local = True
     except Exception:
-        return False
-    local = False
-    for _, text, wrapper, why, _ in records:
-        if not CLIENT_WORD.search(text):
+        return [(NOT_ITS_OWN_COMMAND, "")]
+    return faults if faults or local else [(NOT_ITS_OWN_COMMAND, "")]
+
+
+def supabase_runs_local(command, sw, cwd):
+    return not _not_local(command, sw, cwd)
+
+
+def why_up_is_not_local(command, sw, cwd):
+    faults = _not_local(command, sw, cwd)
+    for kind in (NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT):
+        for fault in faults:
+            if fault[0] == kind:
+                return fault
+    return None
+
+
+def supabase_paths(records, sw):
+    paths = []
+    for _, text, _, _, _ in records:
+        if "supabase" not in text:
             continue
-        if why or wrapper:
-            return False
         words = _past_fetchers(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])))
-        if not words or _base(words[0]) != "supabase" or any("$" in w or "`" in w for w in words):
-            return False
-        path, flags = _supabase_words(words, SUPABASE_VALUED)
-        if {name for name, _, _ in flags} & SUPABASE_TARGETS:
-            return False
-        at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
-        if not _flag_on(flags, "--local") and (at is None or path[at:at + 2] not in LOCAL_BY_DEFAULT):
-            return False
-        local = True
-    return local
+        for k, w in enumerate(words):
+            if _package(w) == "supabase":
+                paths.append("supabase " + " ".join(_supabase_words(words[k:], SUPABASE_VALUED)[0]))
+    return paths
 
 
 class SecondReading(tuple):

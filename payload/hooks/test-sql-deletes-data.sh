@@ -522,6 +522,18 @@ talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabas
 sends "a migration repair sent after the dry run makes it stale" 'refuse|False|True|*|*repair*after*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration list"
 sends "a migration list sent after the dry run does not (the control)" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration --linked repair --status reverted 003"
+sends "a migration repair with a flag between its two words makes it stale" 'refuse|False|True|*|*repair*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db --debug reset"
+sends "and so does a db reset with a flag between its two words" 'refuse|False|True|*|*reset*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="npx supabase@latest migrations --db-url postgresql://u:p@db.other-host.example/app down --last 1"
+sends "and a migration down behind a flag that takes a value, through npx at a named version" 'refuse|False|True|*|*down*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="cd app && supabase --workdir . migration --debug repair --status applied 001"
+sends "and a repair with a flag between its words, beside a cd" 'refuse|False|True|*|*repair*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration --linked list"
+sends "a migration list with a flag between its words does not (the control)" "$PASSES" "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db --debug lint"
+sends "nor does a db lint with a flag between its words (the control)" "$PASSES" "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase migration repair --status reverted 003" thentool=Monitor
 sends "a migration repair sent through the Monitor tool after the dry run makes it stale" 'refuse|False|True|*|*repair*after*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db reset --linked" thentool=Monitor
@@ -749,6 +761,27 @@ run "a migration up behind an npx flag that takes a value is not read as local" 
 run "a migration up of the linked database through npx at a named version is refused" 'refuse|False|True|run supabase migration up|*not on this Mac*' "npx supabase@latest migration up --linked"
 run "and so is one through pnpm dlx" 'refuse|False|True|run supabase migration up|*not on this Mac*' "pnpm dlx supabase@latest migration up --linked"
 run "a migration up through npx at a named version, which goes to the database on this Mac, goes ahead" "$PASSES" "npx supabase@latest migration up"
+run "a migration up to a database by its address is said to go to one that is not on this Mac, naming the flag" 'refuse|False|True|run supabase migration up|*not on this Mac (it carries --db-url)*' "supabase migration up --db-url postgresql://u:p@db.other-host.example/app"
+while IFS= read -r beside; do
+  run "a migration up beside another command that names a client is still refused, as beside it: $beside" 'refuse|False|True|run supabase migration up|*another command in the call names a database client*send `supabase migration up` alone*' "$beside"
+  lacks "and it is not said to go to a database that is not on this Mac: $beside" "not on this Mac" Bash "$(bash_in "$beside")" "$PROJ" "$NONE_T"
+done <<'BESIDE'
+supabase start && supabase migration up
+cd ~/code/supabase && supabase migration up
+echo supabase; supabase migration up
+psql -c 'select 1' && supabase migration up
+supabase migration up && supabase db push
+BESIDE
+while IFS= read -r through; do
+  run "a migration up another program runs is still refused, as one not sent as its own command: $through" 'refuse|False|True|run supabase migration up|*not sent as its own command*send `supabase migration up` alone*' "$through"
+  lacks "and it is not said to go to a database that is not on this Mac: $through" "not on this Mac" Bash "$(bash_in "$through")" "$PROJ" "$NONE_T"
+  lacks "nor to have another command beside it: $through" "another command in the call" Bash "$(bash_in "$through")" "$PROJ" "$NONE_T"
+done <<'THROUGH'
+bash -c 'supabase migration up'
+pnpx supabase migration up
+doppler run -- supabase migration up
+THROUGH
+run "a migration up of the linked project beside another command is said to go to one that is not on this Mac" 'refuse|False|True|run supabase migration up|*not on this Mac (it carries --linked)*' "supabase start && supabase migration up --linked"
 run "a delete sent by db query through bunx at a named version is refused" 'refuse|True|False|run a statement with db query|*' "bunx supabase@latest db query --linked 'delete from runs'"
 run "a package that only starts with a client's name is not read as the client" "$PASSES" "npx supabase-to-zod@latest --input types.ts"
 run "a host that ssh is given a client's name as the user of is not read as the client, and the command line after it is" 'refuse|True|False|run a statement with psql|*' "ssh supabase@db.example.com \"psql -c 'delete from runs'\""
@@ -766,6 +799,32 @@ run "a shell that xargs starts to run a program that is no database client goes 
 run "and a database client in a shell after one that xargs started is read as any other" "$PASSES" "cat list.txt | xargs -I{} sh -c 'echo {}'; bash -c 'psql -c \"select 1\"'"
 run "xargs handing words to a program that is no database client goes ahead" "$PASSES" "cat list.txt | xargs grep -l supabase"
 run "and so does xargs running echo with a client's name in its words" "$PASSES" "cat list.txt | xargs -I{} echo psql {}"
+while IFS= read -r fed; do
+  run "a database client that parallel hands words to cannot be told: $fed" 'refuse|False|False|run a database command|*cannot be told: parallel hands*' "$fed"
+done <<'FED'
+parallel psql -c {} ::: 'delete from runs'
+cat list.txt | parallel psql -c '{}'
+cat list.txt | parallel psql -c
+cat list.txt | parallel 'psql -c {}'
+cat list.txt | parallel "psql -c '{}'"
+cat list.txt | parallel sh -c 'psql -c "{}"'
+cat list.txt | parallel -j4 docker exec testdb psql -c {}
+cat list.txt | parallel supabase db query --linked {}
+parallel supabase db query --linked ::: 'delete from runs'
+cat list.txt | parallel bash -c 'supabase db query --linked "{}"'
+cat list.txt | parallel npx supabase db query --linked {}
+cat list.txt | /opt/homebrew/bin/parallel psql -c {}
+parallel -a list.txt psql -c
+parallel psql -c 'select 1' ::: one two
+FED
+lacks "and the refusal for parallel does not name xargs" "xargs" Bash "$(bash_in "cat list.txt | parallel psql -c '{}'")" "$PROJ" "$NONE_T"
+run "and the refusal for xargs names xargs" 'refuse|False|False|run a database command|*cannot be told: xargs hands*' "cat list.txt | xargs -I{} psql -c {}"
+run "parallel running a program that is no database client goes ahead" "$PASSES" "cat list.txt | parallel echo {}"
+run "and so does parallel running another program with a client's name in its words" "$PASSES" "cat list.txt | parallel grep -c supabase {}"
+run "and parallel running echo with a client's name in its words" "$PASSES" "cat list.txt | parallel echo psql {}"
+run "whole commands given to parallel as its arguments are in the command, and are read as any other" "$PASSES" "parallel ::: 'psql -c \"select 1\"' 'psql -c \"select 2\"'"
+run "and a delete among them is refused as the delete it is" 'refuse|True|False|run a statement with psql|*deletes data*' "parallel ::: 'psql -c \"delete from runs\"'"
+run "a database client after a parallel that handed words to none is read as any other" "$PASSES" "cat list.txt | parallel echo {}; psql -c 'select 1'"
 
 run "a push with --dry-run after a bare -- is a push" 'refuse|False|True|run supabase db push|*no dry run*' "supabase db push -- --dry-run"
 talk "$T" s1 cmd="supabase db push -- --dry-run" cwd="$PROJ" out="$(dry_out 001_first.sql)"
@@ -844,6 +903,9 @@ talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="bash sc
 sends "a script that repairs the applied migrations, run after the dry run, makes it stale" 'refuse|False|True|*|*scripts/unapply.sh*after the dry run*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="cd scripts && ./unapply.sh 003"
 sends "the same script run after a cd makes it stale too" 'refuse|False|True|*|*unapply.sh*after the dry run*' "$T"
+printf '#!/bin/bash\nset -e\nsupabase db --debug reset\n' > "$PROJ/scripts/again.sh"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="bash scripts/again.sh"
+sends "a script that resets with a flag between the two words makes it stale" 'refuse|False|True|*|*supabase db reset*scripts/again.sh*after the dry run*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="bash scripts/hello.sh"
 sends "a script that repairs nothing does not (the control)" "$PASSES" "$T"
 talk "$T" s1 cmd="bash scripts/unapply.sh 003" cwd="$PROJ" at=-10 out="done"

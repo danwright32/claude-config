@@ -6,6 +6,8 @@ export const DATABASE_CHANGE_CASES: readonly string[] = [
   'npx --yes supabase@latest db push',
   'npx -y supabase@2.1.0 db push --linked',
   'bunx supabase@latest db push',
+  'pnpx supabase db push',
+  'pnpx supabase@latest db push --linked',
   'pnpm dlx supabase db push',
   'pnpm dlx supabase@latest db push',
   'supabase migration up',
@@ -14,5 +16,6 @@ export const DATABASE_CHANGE_CASES: readonly string[] = [
   'supabase migrations up --linked',
   'npx supabase@latest migration up',
   'bunx supabase@latest migrations up --linked',
+  'pnpx supabase@latest migration up --linked',
   'pnpm dlx supabase@latest migration up --linked',
 ]

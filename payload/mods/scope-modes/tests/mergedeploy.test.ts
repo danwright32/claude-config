@@ -910,7 +910,7 @@ describe('what a command does, by effect', () => {
     for (const c of ['supabase@latest db push', 'supabase@2.1.0 migrations up --linked']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
     for (const c of ['wrangler@4 deploy', 'supabase@latest functions deploy f']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['deploy'] })
     expect(acts('pnpm dlx supabase@latest db push')).toEqual([{ kind: 'database', what: 'apply database changes with supabase db push' }])
-    for (const c of ['npx wrangler@latest deploy', 'npx supabase@latest functions deploy f', 'bunx supabase@2.1.0 db reset', 'pnpm dlx wrangler@4 deploy']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['deploy'] })
+    for (const c of ['npx wrangler@latest deploy', 'npx supabase@latest functions deploy f', 'bunx supabase@2.1.0 db reset', 'pnpm dlx wrangler@4 deploy', 'pnpx wrangler@4 deploy', 'pnpx -y supabase@latest functions deploy f']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['deploy'] })
     for (const c of ['npx supabase-to-zod@latest --input types.ts', 'npx supabase@latest db push --dry-run', 'npx supabase@latest migration list', 'pnpm install supabase', 'pnpm dlx cowsay supabase db push', 'supabase migrations list'])
       expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
   })

@@ -593,7 +593,8 @@ def push_verdict(workdir, flags, session_id, transcript_path, agent_id, calls, s
     try:
         files, why, settles = ap.pending_push(workdir, _flag_on(flags, "--include-all"), session_id, transcript_path,
                                               agent_id, lambda c, w: calls.dry_push_run(c, sw, w),
-                                              lambda c, w: [t for _, t, _, _, _ in records(c, w)],
+                                              lambda c, w: ([t for _, t, _, _, _ in records(c, w)]
+                                                            + calls.supabase_paths(records(c, w), sw)),
                                               files_run=lambda c, w: calls.statement_files(records(c, w), sw))
     except Exception as e:
         files, why, settles = None, "the session's dry runs could not be read (" + type(e).__name__ + ")", False
@@ -655,12 +656,13 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
         return None if verdict == CLEAN else why
 
     try:
-        fed = calls.fed_by_xargs(command, sw, cwd, NIGHT_NAMES)
+        fed = calls.fed_by(command, sw, cwd, NIGHT_NAMES)
     except Exception:
-        fed = "xargs" in command
+        fed = next((name for name in calls.FEEDS_A_COMMAND if name in command), None)
     if fed:
-        return _refuse("run a database command", "whether it deletes data cannot be told: xargs hands the database "
-                       "client words from its input, which are not in the command for this reader to read", False)
+        return _refuse("run a database command", "whether it deletes data cannot be told: " + fed + " hands the "
+                       "database client words from " + calls.FEEDS_A_COMMAND[fed] + ", so the statement it runs is "
+                       "not one this reader read", False)
     found = calls.bash_findings(command, judge, sw, cwd)
     local = None
     plain = []
@@ -705,9 +707,19 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
                 return _refuse("run supabase migration up", "it is run by a path to the CLI (" + named[:120] + "), a "
                                "file this reader does not open, so which database it goes to could not be told; send "
                                "`supabase migration up`, the CLI by its name alone", False, True)
-            return _refuse("run supabase migration up", "it goes to a database that is not on this Mac, and "
-                           "which files it applies there is not something this reader can tell; use `supabase db "
-                           "push`, after its dry run", False, True)
+            kind, shown = calls.why_up_is_not_local(command, sw, cwd) or (calls.NOT_ITS_OWN_COMMAND, "")
+            if kind == calls.NAMES_A_TARGET:
+                return _refuse("run supabase migration up", "it goes to a database that is not on this Mac (it "
+                               "carries " + shown + "), and which files it applies there is not something this "
+                               "reader can tell; use `supabase db push`, after its dry run", False, True)
+            if kind == calls.BESIDE_A_CLIENT:
+                return _refuse("run supabase migration up", "another command in the call names a database client ("
+                               + shown + "), and this reader takes a run to stay on this Mac only where no other "
+                               "command does; send `supabase migration up` alone", False, True)
+            return _refuse("run supabase migration up", "it is not sent as its own command: another program or a "
+                           "shell runs it, or its words are filled in as it runs" + (" (" + shown + ")" if shown else "")
+                           + ", so which database it goes to could not be told; send `supabase migration up` alone, "
+                           "the CLI by its name", False, True)
         if client == "migration down":
             return _refuse("run supabase migration down", "it takes applied migrations back, which drops what "
                            "they made", True)

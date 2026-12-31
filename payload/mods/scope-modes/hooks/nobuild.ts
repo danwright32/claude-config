@@ -237,9 +237,11 @@ export const runnerScript = (words: string[]): string | undefined => {
   return script && !isFlag(script) && !RUNNER_OWN.has(script) ? script : undefined
 }
 
+const FETCHERS = ['npx', 'bunx', 'pnpx']
+
 const pastFetchers = (words: string[]): string[] => {
   for (;;) {
-    const rest = ['npx', 'bunx'].includes(name(words[0])) ? words.slice(1) : name(words[0]) === 'pnpm' && words[1] === 'dlx' ? words.slice(2) : undefined
+    const rest = FETCHERS.includes(name(words[0])) ? words.slice(1) : name(words[0]) === 'pnpm' && words[1] === 'dlx' ? words.slice(2) : undefined
     if (rest === undefined) return words
     words = rest.filter((w, i) => i > 0 || !isFlag(w))
   }

@@ -6,8 +6,6 @@ import { resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall } from './overnight.ts'
 import { FILE_COMMIT } from './nightbans.ts'
 import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
-// Sleep mode phase 7 (#843): what may merge and deploy overnight, per repository.
-//
 // One file per Mac, ~/.claude/mods/sleep-repos.local.json, holds two lists. It names work
 // repositories, so it left the public payload (claude-config#1568): claude-sync moved each Mac's
 // installed copy of the old shared mods/sleep-repos.json to this name, and never sends or deletes it.
@@ -19,20 +17,6 @@ import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNami
 // green PR open for the morning (Dan's decision 6, 2026-10-06). The one exception is an entry that
 // says a merge deploys and also says `deployingMerge` (#4920): there a merge runs overnight in the
 // two forms something else holds to a pinned head commit and its checks, and in no other.
-//
-// A third, optional list, `waitOwners`, names GitHub owners every one of whose repositories waits
-// overnight, no merge and no deploy, including ones no list names and ones made later (Dan,
-// 2026-10-07, in the #843 thread, asked for anything in the agency's organisation to go to the wait
-// list automatically, so that nothing in that account merges overnight; paraphrased here because
-// his words name the organisation, claude-config#1568). It matches the owner in any case and outranks both lists, so an
-// entry under such an owner on either list is a conflict that waits (L42).
-//
-// Everything without an answer fails closed, no merge and no deploy for the night (L42): a file
-// missing or unreadable, a repository on both lists or on neither, an entry GitHub does not know,
-// a question at bedtime left unanswered, and a repository first met after sleep began. /sleep reads
-// the file once and writes what it found into the sleep record (`repos`), so the night is judged by
-// what was settled at bedtime, never by a later edit (an answer given late counts from the next
-// night). A direct push to a default branch is refused in every repository.
 //
 // Pure: the shell is read by mod-kit's one reader and handed in, and the deploy tools are no build's
 // own list (nobuild.ts), so a tool added there is refused here too (L613).

@@ -24572,7 +24572,9 @@ migration up` is counted as the database change it is, and a `--dry-run` or `--h
 a flag's value is neither a dry run nor a request for help. `supabase migrations up` is counted
 as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
 `bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
-and `tests/database-change-cases.ts` in the mod is run through both. Whatever the night judge
+and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
+reads `npx`. The reader finds a client behind `pnpx` and judges it, but does not take a run
+through `pnpx` to be one on this Mac, so that run is refused at night. Whatever the night judge
 counts as a database change must reach a verdict here. The judge counts over the commands as the
 merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
 a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
@@ -24605,8 +24607,10 @@ push again.
   function any file of the push defines, inside a `DO` block or not, before or after the call and
   through any chain of
   functions, with a delete in its body or in a language the reader does not read, a database
-  client that `xargs` runs on words from its input, itself or inside a shell it starts (nobody
-  read those words), a trigger the
+  client that `xargs` or GNU `parallel` runs on words from its input (for `parallel`, from the
+  words after `:::` too), itself, in a quoted command line or inside a shell it starts (nobody
+  read those words; the two are `FEEDS_A_COMMAND` in `db-write-calls.py`, and the refusal names
+  which one), a trigger the
   push makes on such a function when the push also runs a statement that can set it off, a
   function that returns `trigger` which the push defines or replaces with such a body when the
   push also runs a statement (its trigger may already be in the database), an event trigger
@@ -24619,7 +24623,8 @@ push again.
   clock, a dry run piped or
   redirected, a file added or changed in the migrations folder since the dry run, a migrations
   folder that cannot be found, a `supabase migration repair`, `migration down`, `db reset` or
-  relink since it, sent by this session or by any of its agents through the Bash or the Monitor
+  relink since it (with a flag between the two words or not, as in `supabase migration --linked
+  repair`), sent by this session or by any of its agents through the Bash or the Monitor
   tool (`COMMAND_TOOLS` in `db-apply-approval.py`, the list the guard keeps in `commandtools.ts`),
   or by a shell script one of them
   ran (an agent's transcript is read wherever it sits below the session's `subagents` folder, a
@@ -24632,8 +24637,11 @@ push again.
   of `psql`, `mysql`, `mariadb` and `sqlite3`, each read as it stands when the push is judged; one
   named by a shell variable, gone, or handed to a client another program carries, `docker exec`
   or `ssh`, counts as unread), `--db-url`, `--include-seed`,
-  `--include-roles`, a different `--include-all`, a push beside another command, and `supabase
-  migration up` aimed at a database that is not on this Mac.
+  `--include-roles`, a different `--include-all`, a push beside another command, and a `supabase
+  migration up` that is not told to stay on this Mac. Its refusal says which of three it was: it
+  carries a target flag (`--linked`, `--db-url`, `--project-ref`), another command in the call
+  names a database client (`supabase start && supabase migration up`), or another program or a
+  shell runs it (`bash -c`, `pnpx`). The last two say to send `supabase migration up` alone.
 - Deletes nothing: the same words in a comment, a string that is stored or printed and not run, a
   `COMMENT ON` or the body of a `CREATE FUNCTION` or `PROCEDURE` (running that function later is
   another matter, below), and dropping a
