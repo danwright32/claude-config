@@ -300,7 +300,7 @@ case "$HOOK_RC>$HOOK_MSG" in
   *) bent_tally "#3925 a file not yet committed, named with a letter outside ASCII, is named as it is written in the refusal" "the gate answered $HOOK_RC and said: ${HOOK_MSG:0:300}" ;;
 esac
 
-asset_push() {  # asset_push <name> <file under tools/> <printf format of its content> -> the work tree, the file committed
+asset_push() {
   local work
   work="$(bgf_repo "$WORKDIR/$1" scripts/probe.sh "$BENT_PUSHED" "$BENT_CLEAN")"
   mkdir -p "$work/tools"

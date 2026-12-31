@@ -581,7 +581,7 @@ fh_files() {
   printf '%s\n' "${text%%$'\n'*}"
 }
 PROC
-proc_row() {  # proc_row <the made up program's row> <what the verdict must start with> <and hold> <description>
+proc_row() {
   local said
   rm -rf "$WORK/proc"
   mkdir "$WORK/proc"

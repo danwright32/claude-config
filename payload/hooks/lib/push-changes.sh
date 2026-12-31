@@ -23,8 +23,7 @@
 #                         with "passed", the range starts after the last commit of it the gate
 #                         passed on an earlier push of the branch (pc__passed_start, #4555)
 #   pc_passed_record ...  one line in the gate's record of pushes it passed, which "passed" reads
-#   pc_diff <pathspec>..  the diff of what the push carries, limited to the pathspecs; nonzero, named
-#                         by pc_diff_failure, when git failed reading it
+#   pc_diff <pathspec>..  the diff of what the push carries, limited to the pathspecs
 #   pc_messages           the subjects of the commits it carries
 #   pc_subjects_note      the note on how a judge reads those subjects, with the list of every path
 #                         changed in the range the gate judges (pc_paths) that the note rests on;
@@ -580,7 +579,6 @@ LOOP_INPUT
   return 0
 }
 
-# What pc_diff's status $1 says git failed reading, for a gate's notice.
 pc_diff_failure() {   # $1 = pc_diff's status
   case "$1" in
     3) printf 'the diff of the commits since %s' "${PC_FROM:-the base}" ;;
