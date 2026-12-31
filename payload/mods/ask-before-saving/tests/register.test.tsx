@@ -4927,8 +4927,6 @@ asking('a call sent again after the guard ran out of time is judged in full: ask
     return refusalOf(await sent)
   }
   expect(await timedOut()).toBe(DISK_TIMED_OUT)
-  expect(await timedOut()).toBe(DISK_TIMED_OUT)
-  expect(await timedOut('agent-a1')).toBe(DISK_TIMED_OUT)
   expect(w.ran).toEqual([])
 
   unanswered.length = 0
@@ -4938,6 +4936,12 @@ asking('a call sent again after the guard ran out of time is judged in full: ask
   expect(refusalOf(await call($, { ...input, agentId: 'agent-a1' }))).toContain('only the main session may do, after asking Dan; a subagent never asks him')
   expect(w.ran).toEqual([])
 
+  unanswered.push(PATCH)
+  expect(await timedOut()).toBe(DISK_TIMED_OUT)
+  expect(await timedOut('agent-a1')).toBe(DISK_TIMED_OUT)
+  expect(w.ran).toEqual([])
+
+  unanswered.length = 0
   w.files[PATCH] = PATCH_FILE('a/notes.md')
   expect(refusalOf(await call($, input))).toBe('')
   expect(w.ran.map(r => r.input.command)).toEqual([input.command])
