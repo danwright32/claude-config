@@ -65,13 +65,18 @@ fail() { printf 'push-gate-reader-count: %s\n' "$1" >&2; exit 2; }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --results) RESULTS="${2:-}"; shift 2 ;;
-    --scratch) SCRATCH="${2:-}"; shift 2 ;;
-    --ranges) RANGES="${2:-}"; shift 2 ;;
-    --main-hooks) MAIN_HOOKS="${2:-}"; shift 2 ;;
-    --branch-hooks) BRANCH_HOOKS="${2:-}"; shift 2 ;;
-    --hook-seconds) ONE_BOUND="${2:-}"; shift 2 ;;
-    --hook-settings) HOOK_SETTINGS="${2:-}"; shift 2 ;;
+    --results|--scratch|--ranges|--main-hooks|--branch-hooks|--hook-seconds|--hook-settings)
+      [ "$#" -ge 2 ] || fail "$1 was given no value"
+      case "$1" in
+        --results) RESULTS="$2" ;;
+        --scratch) SCRATCH="$2" ;;
+        --ranges) RANGES="$2" ;;
+        --main-hooks) MAIN_HOOKS="$2" ;;
+        --branch-hooks) BRANCH_HOOKS="$2" ;;
+        --hook-seconds) ONE_BOUND="$2" ;;
+        --hook-settings) HOOK_SETTINGS="$2" ;;
+      esac
+      shift 2 ;;
     -h|--help) usage; exit 0 ;;
     --) shift; while [ "$#" -gt 0 ]; do REPOS+=("$1"); shift; done ;;
     -*) usage >&2; fail "unknown option $1" ;;

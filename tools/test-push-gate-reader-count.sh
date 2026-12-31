@@ -316,6 +316,33 @@ def walk(node):
 walk(json.load(open(sys.argv[1])))
 print(" ".join(str(found.get(gate)) for gate in sys.argv[2:]))' "$DIR/../payload/settings.hooks.json" "${GATES[@]}")"
 
+. "$HOOKS/lib/bounded-run.sh"
+for option in --results --scratch --ranges --main-hooks --branch-hooks --hook-seconds --hook-settings; do
+  bounded_run 10 bash "$TOOL" --results "$WORK/results-o" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" "$REPO" "$option"
+  check_eq "#3925 $option given last with no value ends the count with exit 2, and never waits" "2" "$BOUNDED_RC"
+  check "and the option is named" "push-gate-reader-count: $option was given no value" "$BOUNDED_OUT"
+done
+
+BROKEN="$WORK/checkout-one-range-lost"
+plain_repo "$BROKEN" one two three
+lost="$(quiet_git -C "$BROKEN" rev-parse 'HEAD~1:app/secretfile.txt')"
+rm -f "$BROKEN/.git/objects/${lost:0:2}/${lost:2}"
+: > "$M/rules"; : > "$B/rules"
+run_count "$WORK/results-b" "$BROKEN"
+check "#3925 a range whose commit cannot be checked out is counted as one that could not be, and the rest are asked" "merged ranges asked: 2 (could not be checked out: 1)" "$out"
+check_eq "and it does not fail the count" "0" "$rc"
+
+NOMAIN="$WORK/checkout-with-no-main"
+mkdir -p "$NOMAIN"
+quiet_git -C "$NOMAIN" init -q -b trunk
+printf 'zero\n' > "$NOMAIN/file.txt"
+commit_in "$NOMAIN" zero
+printf 'one\n' >> "$NOMAIN/file.txt"
+commit_in "$NOMAIN" one
+run_count "$WORK/results-n" --ranges 1 "$REPO" "$NOMAIN"
+check "#3925 a repository with no main or master branch and no origin is counted as one that could not be counted, and the rest are asked" "repositories given: 2 (not a repository: 0, could not be counted: 1)" "$out"
+check "and its ranges are not asked" "merged ranges asked: 1 (could not be checked out: 0)" "$out"
+
 SRC="$WORK/src"
 plain_repo "$SRC" one two three four
 quiet_git clone -q "$SRC" "$WORK/behind" 2>/dev/null
