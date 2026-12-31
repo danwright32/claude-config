@@ -13,7 +13,7 @@ export type SettledRow = { n: string; says: string; does: boolean; answer?: stri
 export type HisWords = { said: readonly string[]; interview: boolean }
 export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string; fact?: boolean; of?: string }
 export type WaitingRow = { n: string; says: string; on: string }
-export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; built?: ReadonlySet<string>; put?: ReadonlySet<string>; facts?: ReadonlySet<string>; hisQuestions?: ReadonlySet<string> }
+export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; built?: ReadonlySet<string>; put?: ReadonlySet<string>; facts?: ReadonlySet<string>; hisQuestions?: ReadonlySet<string>; mustAsk?: ReadonlyMap<string, string> }
 export type AskedMorning = MorningCall & { rows: TickRow[]; before?: boolean; settles?: string[] }
 export type KeptMorning = AskedMorning & { id: string; later: AskedMorning[] }
 
@@ -60,6 +60,12 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
       faults.push(`row ${n}, a merge, needs "pr" (its number), "control" (the control it changes, in a few words) and "workCount" (whether it also needs the work MacBook count)`)
     const noted = n.startsWith('3.')
     const alreadyHis = offered.put?.has(n) === true || offered.built?.has(n) === true || offered.hisQuestions?.has(n) === true || (noted && his.interview)
+    const heldBecause = offered.mustAsk?.get(n)
+    const asksOfHim = heldBecause !== undefined && needsRead(r.needs).kind === 'cannot-be-undone'
+    if (heldBecause !== undefined && !asksOfHim && !alreadyHis) {
+      faults.push(`row ${n} is a database change sleep mode held because ${heldBecause}, so it is asked of Dan every time and never settled or left out on your recommendation: give it "needs" as "cannot-be-undone", whatever you recommend, and say in "says" that it deletes data or that nothing could tell whether it does`)
+      continue
+    }
     if (r.waitsOn !== undefined && r.needs === undefined && !alreadyHis) {
       if (!n.startsWith('8.')) faults.push(`row ${n} gives "waitsOn", which only a parked row (8.n) takes`)
       else if (!oneLine(r.waitsOn, SAYS_MAX)) faults.push(`row ${n} needs "waitsOn" in one plain line of at most ${SAYS_MAX} characters: what it waits on that has not happened yet`)
@@ -74,7 +80,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
       settled.push({ n, says: String(r.says ?? '').trim(), does: r.recommend === true, ...(noted ? { answer: String(answer ?? '').trim() } : {}) })
       continue
     }
-    const reason = alreadyHis ? undefined : reasonFault(r, n, his.said)
+    const reason = alreadyHis || asksOfHim ? undefined : reasonFault(r, n, his.said)
     if (reason !== undefined) faults.push(reason)
     if (noted && offered.required.has(n)) {
       const choices = offered.required.get(n) ?? []

@@ -80,9 +80,9 @@ deploy_stop(){   # deploy_stop [again]: returns 0 when this merge may be sent; e
     allowed)
       [ "${1:-}" = again ] || say "Sleep mode is on, and this merge is in its record of tonight's deploys in $slug: how its deploy ends decides whether anything more merges there tonight."
       return 0 ;;
-    refused) stop 1 "Stopped: sleep mode is on and holds the merge of #$pr in $slug: ${why:-it did not say why}. ${next:+$next }Nothing was merged." ;;
-    unreadable) stop 1 "Stopped: sleep mode's record on this Mac could not be read (${why:-it did not say why}), so whether an earlier deploy in $slug failed tonight is not known. Nothing was merged. Run the same command again once that can be read or sleep mode is off." ;;
+    refused) stop 1 "Blocked overnight: sleep mode is on and holds the merge of #$pr in $slug: ${why:-it did not say why}. ${next:+$next }Nothing was merged." ;;
+    unreadable) stop 1 "Blocked overnight: sleep mode's record on this Mac could not be read (${why:-it did not say why}), so whether an earlier deploy in $slug failed tonight is not known. Nothing was merged. Run the same command again once that can be read or sleep mode is off." ;;
   esac
   flat="${out//$'\n'/ }"
-  stop 1 "Stopped: whether sleep mode holds the merge of #$pr in $slug after an earlier deploy tonight could not be asked of the scope modes mod (node exited $rc: ${flat:0:300}). Nothing was merged. Run the same command again once that can be asked or sleep mode is off."
+  stop 1 "Blocked overnight: whether sleep mode holds the merge of #$pr in $slug after an earlier deploy tonight could not be asked of the scope modes mod (node exited $rc: ${flat:0:300}). Nothing was merged. Run the same command again once that can be asked or sleep mode is off."
 }
