@@ -6615,8 +6615,9 @@ it is sent under `~/.claude/state/merge-untouched/<owner>/<repo>/<pr>`, where a 
 A job canceled because a newer run of its concurrency group superseded it, as GitHub's note on the
 job says, is not a stop. Anything else stops as before: a job timed out or failed to start, a job
 of the run canceled for any other reason (GitHub may report a job that reached its time limit as
-canceled), a job with no note or more than one failed step, a note naming anything but a suite,
-main red, a suite the pull request touches, a change to a library nearly every suite sources or to
+canceled), a job with no note or more than one failed step, a note naming anything but a suite, one
+naming a suite the run's own backstop stopped (`STOPPED BY THE RUN`) or never started (`NOT
+STARTED`), main red, a suite the pull request touches, a change to a library nearly every suite sources or to
 one that library sources in turn (`lib/suite-deadline.sh` and what it loads), a library a failed
 suite sources that could not be read, a changed file no suite can name alone, or a pull
 request that has had its update or rerun, and the stop names which. Nothing here merges:
@@ -16119,7 +16120,9 @@ It also arms a backstop (`hooks/lib/run-backstop.sh`) wherever the deadline came
 `HOOK_TESTS_BACKSTOP_RESERVE` is set. A deadline handed down by the run around this one arms none, and
 leaves the backstop to that run. `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
 `150`), the backstop names every suite still running and stops it. After that the run starts no
-further suite and no flake recheck, and names each suite it did not start as not run (#5699). It looks
+further suite and no flake recheck, and names each suite it did not start as not run (#5699). A red
+CI job's note marks both kinds, `test-x.sh STOPPED BY THE RUN` and `test-x.sh NOT STARTED`, so the
+merge helper reads the job as out of time and stops, never as red for suites alone (#5668). It looks
 every `HOOK_TESTS_BACKSTOP_POLL` seconds (default `5`) and records its pid in
 `HOOK_TESTS_BACKSTOP_PIDFILE` when that is set. It runs without the shifted clock's preload settings.
 With `HOOK_TESTS_RESULTS` set, the run also keeps its own records under `run-work/` there, before it

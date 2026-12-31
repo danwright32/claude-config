@@ -32,6 +32,7 @@ mk_hanging() {
       printf '. "%s/lib/suite-deadline.sh" && SUITE_WALL_POLL=0.2 SUITE_WALL_TIMEOUT=900 suite_deadline_arm\n' "$DIR"
       printf "hang_wait '[ -s \"\$rec\" ]'\n"
     fi
+    [ -z "${6:-}" ] || printf 'echo "%s"\n' "$6"
     printf 'printf "half a line"\n'
     printf 'printf "5000.00 5.00\\n" > "%s"\n' "$3"
     printf "hang_wait '[ -e \"%s.never\" ]'\n" "$4"
@@ -95,8 +96,8 @@ REAL_SLEEP="$(command -v sleep)"; REAL_CAT="$(command -v cat)"
 FROZEN="$TMPROOT/frozen-bin"; mkdir -p "$FROZEN"
 cat > "$FROZEN/sleep" <<EOF
 #!/bin/sh
-parent="\$(ps -o args= -p "\$PPID" 2>/dev/null)"
-case "\$parent" in *lib/run-backstop.sh*)
+backstop="\$("$REAL_CAT" "$TMPROOT/preload/backstop.pid" 2>/dev/null)"
+case "\$PPID" in "\$backstop")
   printf 'FAKETIME=%s FAKETIME_DONT_FAKE_MONOTONIC=%s FAKE_UTIME=%s LD_PRELOAD=%s\n' "\${FAKETIME-unset}" "\${FAKETIME_DONT_FAKE_MONOTONIC-unset}" "\${FAKE_UTIME-unset}" "\${LD_PRELOAD-unset}" > "$TMPROOT/backstop-env"
   [ -z "\${FAKETIME:-}" ] || exec "$REAL_SLEEP" "\${FROZEN_SLEEP_S:-60}" ;;
 esac
@@ -107,7 +108,7 @@ R="$TMPROOT/preload"; C="$R/clock"; mkdir -p "$R"
 printf '100.00 5.00\n' > "$C"
 mk_hanging "$R/suites" hangs "$C" "$R/hangs-finished"
 out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150 \
-  PATH="$FROZEN:$PATH" FAKETIME=-1d FAKETIME_DONT_FAKE_MONOTONIC=1 FAKE_UTIME=1)"; code=$?
+  HOOK_TESTS_BACKSTOP_PIDFILE="$R/backstop.pid" PATH="$FROZEN:$PATH" FAKETIME=-1d FAKETIME_DONT_FAKE_MONOTONIC=1 FAKE_UTIME=1)"; code=$?
 has "under the shifted clock's settings, whose sleep in the backstop never returns, the backstop still stops the suite" "run-all-tests: BACKSTOP: test-hangs.sh was still running" "$out"
 check "... before it finished its work" "$([ ! -e "$R/hangs-finished" ] && echo ok || echo "the fixture wrote its marker, so the backstop never fired")"
 has "... because the backstop runs with none of the shifted clock's settings" "FAKETIME=unset FAKETIME_DONT_FAKE_MONOTONIC=unset FAKE_UTIME=unset LD_PRELOAD=unset" "$(cat "$TMPROOT/backstop-env" 2>/dev/null)"
@@ -170,6 +171,49 @@ out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_T
 check "no flake recheck starts once the backstop has fired" "$([ "$(cat "$R/fails-ran" 2>/dev/null)" = x ] && echo ok || echo "test-fails.sh ran '$(cat "$R/fails-ran" 2>/dev/null)' times by mark: ${out:0:1500}")"
 has "... and the suite not rechecked says why" "not rechecked: the run's backstop had fired" "$out"
 
+R="$TMPROOT/note"; C="$R/clock"; mkdir -p "$R"
+printf '100.00 5.00\n' > "$C"
+mk_hanging "$R/suites" hangs "$C" "$R/hangs-finished" plain "SUITE-UNMEASURED it has no tool"
+mk_quick "$R/suites" quick "$R/quick-ran"
+printf '#!/usr/bin/env bash\n# %s\nprintf "FAIL: it fails\\nSUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$(printf 'pad%.0s' $(seq 1 900))" > "$R/suites/test-fails.sh"
+chmod +x "$R/suites/test-fails.sh"
+out="$(run_fixture "$R" "$C" CI=true GITHUB_ACTIONS=true HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150)"
+raw="$(grep '^::error title=Suites failed::' <<< "$out")"
+note="${raw#::error title=Suites failed::}"; note="${note//%0A/$'\n'}"
+said="$(sed 1d <<< "$note" | sort | tr '\n' '|')"
+want="test-fails.sh|test-hangs.sh STOPPED BY THE RUN|test-quick.sh NOT STARTED|"
+check "a CI job's note marks the suite the backstop stopped and the one it never started, and leaves an ordinary failure plain" \
+  "$([ "$said" = "$want" ] && echo ok || echo "the note says '$said': ${out:0:1500}")"
+has "... and the runner's own last line still names all three as they were" "3 of 3 SUITES FAILED: test-fails.sh test-hangs.sh test-quick.sh"$'\n' "$out"$'\n'
+. "$DIR/lib/suites-failed-note.sh"
+for s in hangs quick; do
+  line="$(grep "^test-$s.sh" <<< "$note")"
+  read_back="$(suites_failed_entries "why"$'\n'"$line")"; code=$?
+  check "the note's reader refuses what it says of test-$s.sh as no suite" "$([ "$code" -eq 1 ] && [ "$read_back" = "$line" ] && echo ok || echo "exit $code: $read_back")"
+done
+read_back="$(suites_failed_entries "why"$'\n'"$(grep '^test-fails.sh' <<< "$note")")"; code=$?
+check "... and still reads the ordinary failure beside them as a suite" "$([ "$code $read_back" = "0 test-fails.sh" ] && echo ok || echo "exit $code: $read_back")"
+judge_note() (
+  . "$DIR/lib/merge-untouched-red.sh"
+  head=abc1234; base=main; slug=acme/widget; note_read="$1"
+  uc_cleanup() { :; }
+  signin_or_unread() { printf 'unread'; }
+  with_retries() { shift; "$@"; }
+  failed_verdicts() { printf '{"url":"https://github.com/acme/widget/actions/runs/5100/job/611","result":"FAILURE","name":"suites part 2"}\n'; }
+  ut_api_read() {
+    case "$ut_q" in
+      */check-runs/611/annotations*) ut_ans="$(jq -nc --arg t "$SUITES_FAILED_TITLE" --arg m "$note_read" '[{title: $t, message: $m}]')" ;;
+      *) return 5 ;;
+    esac
+  }
+  untouched_red; printf '%s %s' "$?" "$uc_why"
+)
+got="$(judge_note "$note")"
+check "the merge helper stops at a job whose backstop fired, never going on to read whether the pull request touches its suites" \
+  "$([ "$got" = "1 job suites part 2 of run 5100 is red for test-hangs.sh STOPPED BY THE RUN, which is not a suite" ] && echo ok || echo "it answered '$got'")"
+got="$(judge_note "why"$'\n'"test-fails.sh")"
+check "... and goes on past the note of a job red only for the ordinary failure" "$([ "$got" = "5 " ] && echo ok || echo "it answered '$got'")"
+
 R="$TMPROOT/watched"; C="$R/clock"; mkdir -p "$R"
 printf '100.00 5.00\n' > "$C"
 mk_hanging "$R/suites" watched "$C" "$R/watched-finished" arm
@@ -192,16 +236,24 @@ out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_T
 check "a backstop reserve that is not a whole number is refused" "$([ "$code" -eq 1 ] && echo ok || echo "exit $code")"
 has "... saying so" "HOOK_TESTS_BACKSTOP_RESERVE='soon' is not a whole number of seconds" "$out"
 
-out="$(bash "$DIR/lib/run-backstop.sh" "$$" "$TMPROOT/no-such-work" 10 1 150 x x 2>&1)"; code=$?
+backstop_on() (
+  export HOOK_TESTS_RUN_CLOCK="$1"; shift
+  . "$DIR/lib/run-clock.sh"
+  . "$DIR/lib/run-backstop.sh" "$@"
+)
+out="$(unset -f run_clock; . "$DIR/lib/run-backstop.sh" "$$" "$TMPROOT" 10 1 150 x x 2>&1)"; code=$?
+check "lib/run-backstop.sh sourced where the run clock is not loaded keeps no backstop" "$([ "$code" -eq 2 ] && [ ! -e "$TMPROOT/backstop.fired" ] && echo ok || echo "exit $code")"
+has "... saying so" "has not loaded lib/run-clock.sh" "$out"
+out="$(backstop_on "$TMPROOT/no-such-clock" "$$" "$TMPROOT/no-such-work" 10 1 150 x x 2>&1)"; code=$?
 check "lib/run-backstop.sh with no work folder keeps no backstop" "$([ "$code" -eq 2 ] && echo ok || echo "exit $code")"
 has "... saying so" "the work folder '$TMPROOT/no-such-work' is not there" "$out"
 W="$TMPROOT/gone-runner"; mkdir -p "$W"; printf '100.00 5.00\n' > "$W/clock"
 sh -c 'exit 0' & gone=$!; wait "$gone"
-out="$(HOOK_TESTS_RUN_CLOCK="$W/clock" bash "$DIR/lib/run-backstop.sh" "$gone" "$W" 0 0.1 150 x x "" 100 2>&1)"; code=$?
+out="$(backstop_on "$W/clock" "$gone" "$W" 0 0.1 150 x x 100 2>&1)"; code=$?
 . "$DIR/lib/hang-wait.sh"
 W2="$TMPROOT/late-start"; mkdir -p "$W2"; printf '5000.00 5.00\n' > "$W2/clock"
 "$REAL_SLEEP" 300 & holder=$!
-HOOK_TESTS_RUN_CLOCK="$W2/clock" bash "$DIR/lib/run-backstop.sh" "$holder" "$W2" 850 0.1 150 x x "" 950 > /dev/null 2>&1 &
+backstop_on "$W2/clock" "$holder" "$W2" 850 0.1 150 x x 950 > /dev/null 2>&1 &
 late=$!
 hang_wait '[ -e "$W2/backstop.fired" ] || ! kill -0 "$late" 2>/dev/null'
 check "a backstop that starts after the run clock has moved past the firing time the runner set still fires" \
@@ -209,7 +261,7 @@ check "a backstop that starts after the run clock has moved past the firing time
 kill "$late" "$holder" 2>/dev/null; wait "$late" "$holder" 2>/dev/null
 check "lib/run-backstop.sh whose runner has already ended stops nothing and ends" "$([ "$code" -eq 0 ] && [ ! -e "$W/backstop.fired" ] && echo ok || echo "exit $code, fired: $(ls "$W")")"
 for bad_at in soon ""; do
-  out="$(HOOK_TESTS_RUN_CLOCK="$W/clock" bash "$DIR/lib/run-backstop.sh" "$gone" "$W" 0 0.1 150 x x "" "$bad_at" 2>&1)"; code=$?
+  out="$(backstop_on "$W/clock" "$gone" "$W" 0 0.1 150 x x "$bad_at" 2>&1)"; code=$?
   check "lib/run-backstop.sh on a clock the runner shares, handed a firing time of '$bad_at', refuses rather than counting from its own start" \
     "$([ "$code" -eq 2 ] && [ ! -e "$W/backstop.fired" ] && echo ok || echo "exit $code: $out")"
   has "... naming the value" "the firing time '$bad_at'" "$out"

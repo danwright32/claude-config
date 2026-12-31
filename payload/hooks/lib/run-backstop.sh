@@ -2,15 +2,12 @@
 set -uo pipefail
 
 runner="${1:-}"; work="${2:-}"; after="${3:-}"; poll="${4:-}"; reserve="${5:-}"; what="${6:-}"
-kill_tree="${7:-}"; pidfile="${8:-}"; at="${9:-}"
+kill_tree="${7:-}"; at="${8:-}"
 case "$runner:$after:$reserve" in
   *[!0-9:-]*|:*|*::*|*:) echo "run-backstop: needs the runner's pid, the seconds until it fires and the reserve, as whole numbers (got '$runner' '$after' '$reserve')" >&2; exit 2 ;;
 esac
 [ -d "$work" ] || { echo "run-backstop: the work folder '$work' is not there" >&2; exit 2; }
-[ -n "$pidfile" ] && printf '%s\n' "$$" > "$pidfile"
-
-_rb_dir="${BASH_SOURCE[0]%/*}"; [ "$_rb_dir" != "${BASH_SOURCE[0]}" ] || _rb_dir=.
-. "$_rb_dir/run-clock.sh" || { echo "run-backstop: lib/run-clock.sh is missing, so no backstop is kept" >&2; exit 1; }
+type run_clock > /dev/null 2>&1 || { echo "run-backstop: the shell that sources this has not loaded lib/run-clock.sh, so no backstop is kept" >&2; exit 2; }
 
 alive(){ kill -0 "$runner" 2>/dev/null && [ -d "$work" ]; }
 nap(){ sleep "$poll" < /dev/null > /dev/null 2>&1; }

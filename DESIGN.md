@@ -6156,7 +6156,8 @@ work MacBook was a fourth; each needed `gh pr update-branch` by hand.
 
 - **The suite comes from a note, never the log.** The runner writes one annotation on a red CI job,
   titled `Suites failed`, one entry a line: each failed suite, FLAKY where its recheck passed, and
-  anything else that made the run red under a name of its own. The fan in, red only because a part
+  anything else that made the run red under a name of its own, a suite the run's backstop stopped or
+  never started included: that job ran out of time, which says nothing of the suite (#5668). The fan in, red only because a part
   failed, carries `Suites failed in another job`. Both titles and the line format have one home,
   `lib/suites-failed-note.sh`, which the runner writes through and the helper reads through, and
   `tests/test-ci-workflow.sh` holds the workflow's copy of the second title equal to it. A log's

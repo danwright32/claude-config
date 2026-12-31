@@ -1162,6 +1162,8 @@ fi
 ran=0
 failed=0
 failed_names=""
+backstop_stopped_names=""
+backstop_unstarted_names=""
 flaky=0
 flaky_names=""
 # How many flake rechecks this run has started, which numbers each one's progress lines (#1988).
@@ -1948,10 +1950,12 @@ LIVECOPY
     _bs_after=$(( RUN_DEADLINE - $(run_now) - BACKSTOP_RESERVE ))
     _bs_at=""
     [ "$RUN_CLOCK_KIND" != file ] || { run_clock 2>/dev/null && _bs_at=$(( _rc_now + _bs_after )); }
-    ( set -m; env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME \
-        HOOK_TESTS_RUN_CLOCK="$RUN_CLOCK_FILE" bash "$SELF_DIR/lib/run-backstop.sh" "$$" "$WORK" "$_bs_after" \
-        "$BACKSTOP_POLL" "$BACKSTOP_RESERVE" "$DEADLINE_WHAT" "$RUNNER_KILL_TREE" "$BACKSTOP_PIDFILE" "$_bs_at" < /dev/null &
-      echo "$!" > "$WORK/backstop.pid" )
+    ( set -m
+      ( unset LD_PRELOAD FAKETIME FAKETIME_DONT_FAKE_MONOTONIC FAKE_UTIME
+        . "$SELF_DIR/lib/run-backstop.sh" "$$" "$WORK" "$_bs_after" "$BACKSTOP_POLL" "$BACKSTOP_RESERVE" \
+          "$DEADLINE_WHAT" "$RUNNER_KILL_TREE" "$_bs_at" ) < /dev/null &
+      echo "$!" > "$WORK/backstop.pid"
+      [ -z "$BACKSTOP_PIDFILE" ] || echo "$!" > "$BACKSTOP_PIDFILE" )
     echo "run-all-tests: the backstop stops every suite still running ${BACKSTOP_RESERVE}s before $DEADLINE_WHAT, and starts none after that, so a suite that outlives its own wall clock fails by name before the run is cut off."
   fi
   lane_pid=(); share_of=()
@@ -2253,8 +2257,11 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     # The load when it finished, kept for the failure line below (claude-config#1083).
     load_now="$(cat "$WORK/$idx.load" 2>/dev/null)"
     stopped_by_backstop=""
-    [ ! -e "$WORK/$idx.stopped" ] || stopped_by_backstop=1
-    [ ! -e "$WORK/$idx.not-started" ] || stopped_by_backstop=never
+    if [ -e "$WORK/$idx.not-started" ]; then
+      stopped_by_backstop=never; backstop_unstarted_names="$backstop_unstarted_names $name"
+    elif [ -e "$WORK/$idx.stopped" ]; then
+      stopped_by_backstop=1; backstop_stopped_names="$backstop_stopped_names $name"
+    fi
     idx=$((idx + 1))
     # Read before every other outcome, because it outranks them: a suite with a line the shell could
     # not run is failed whatever else it said, including that it could not run (#1044, #5120).
@@ -3058,7 +3065,8 @@ fi
 # unexplained.
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
   if [ -f "$SELF_DIR/lib/suites-failed-note.sh" ] && . "$SELF_DIR/lib/suites-failed-note.sh"; then
-    suites_failed_note "$failed_names" "$flaky_names" "$overload_names" "$empty_dirs"
+    suites_failed_note "$failed_names" "$flaky_names" "$overload_names" "$empty_dirs" \
+      "$backstop_stopped_names" "$backstop_unstarted_names"
   else
     echo "run-all-tests: $SELF_DIR/lib/suites-failed-note.sh is missing, so this job carries no note naming its failed suites."
   fi
