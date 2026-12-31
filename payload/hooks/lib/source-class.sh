@@ -2,9 +2,7 @@
 #
 # source-class.sh: is this changed file a TEST, or shipped SOURCE?
 #
-# Sourced, never executed. The classification two push gates share:
-#   require-tests-before-push.sh  counts a change as needing a test (source) or being one (test)
-#   simplify-before-push.sh       judges the source files in a push for simplification
+# Sourced, never executed.
 #
 # It lived inline in require-tests-before-push.sh until a second gate needed the same predicate.
 # Copying it would have made two same-named classifiers either side of a boundary, which drift, and
@@ -61,9 +59,8 @@ is_test() {
   # would count as a test directory, and a source file there could ride through the gate.
   sc__match s '(^|/)[^/]*(Tests|TestSupport)/' "$f"         && return 0
   sc__match i '\.(test|spec)\.[a-z0-9]+$' "$f"            && return 0
-  # `test-foo.ts` / `test_foo.js` runnable test scripts (common in a scripts/
-  # dir), but NOT test-only helpers like test-utils / test-setup / test-mocks.
   if sc__match i '(^|/)test[-_][^/]+\.(ts|tsx|js|jsx|mjs|cjs)$' "$f" \
+     && ! sc__match i '(^|/)src/' "$f" \
      && ! sc__match i '(^|/)test[-_](utils?|helpers?|setup|fixtures?|mocks?|data|config)\.' "$f"; then
     return 0
   fi

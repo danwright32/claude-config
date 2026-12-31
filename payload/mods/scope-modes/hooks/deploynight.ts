@@ -700,7 +700,7 @@ const RANK = { failed: 0, unconfirmed: 1, live: 2, skipped: 3, unmerged: 4, unre
 const UNREAD_RECORD = -1
 
 /** One line of the morning report's lead. `look` marks one Dan is asked about in the morning: a failed or unconfirmed deploy, or a record that could not be read. */
-export type ReportRow = { text: string; look: boolean }
+export type ReportRow = { text: string; look: boolean; repo: string | null }
 
 /**
  * What the morning report leads with: one row for each merge let through where a merge deploys,
@@ -711,7 +711,7 @@ export type ReportRow = { text: string; look: boolean }
  */
 export const nightReport = async (store: DeployStore, api: GhJson | null): Promise<ReportRow[]> => {
   const names = await listRecords(store)
-  if (!Array.isArray(names)) return [{ look: true, text: `The record of tonight's deploys could not be read (${names.why}), so which merges deployed overnight and how each ended is not known.` }]
+  if (!Array.isArray(names)) return [{ look: true, repo: null, text: `The record of tonight's deploys could not be read (${names.why}), so which merges deployed overnight and how each ended is not known.` }]
   const rows: { rank: number; repo: string; pr: number; row: ReportRow }[] = []
   // Each repository's records are read apart, as the stop reads them, so one that cannot be read
   // is said for that repository and the rest of the night is still reported.
@@ -719,12 +719,12 @@ export const nightReport = async (store: DeployStore, api: GhJson | null): Promi
   for (const name of names) {
     const repo = repoOfName(name)
     if (repo) byRepo.set(repo, [...(byRepo.get(repo) ?? []), name])
-    else rows.push({ rank: UNREAD_RECORD, repo: '', pr: 0, row: { look: true, text: `The record of tonight's deploys holds ${name}, which names no repository, so it was not read.` } })
+    else rows.push({ rank: UNREAD_RECORD, repo: '', pr: 0, row: { look: true, repo: null, text: `The record of tonight's deploys holds ${name}, which names no repository, so it was not read.` } })
   }
   const nights: Night[] = []
   for (const [repo, own] of byRepo) {
     const night = await readRecords(store, own)
-    if ('why' in night) rows.push({ rank: UNREAD_RECORD, repo, pr: 0, row: { look: true, text: `The record of tonight's deploys in ${repo} could not be read (${night.why}), so which merges deployed there overnight and how each ended is not known.` } })
+    if ('why' in night) rows.push({ rank: UNREAD_RECORD, repo, pr: 0, row: { look: true, repo, text: `The record of tonight's deploys in ${repo} could not be read (${night.why}), so which merges deployed there overnight and how each ended is not known.` } })
     else nights.push(night)
   }
   for (const { night, e } of nights.flatMap(night => night.entries.map(e => ({ night, e })))) {
@@ -746,7 +746,7 @@ export const nightReport = async (store: DeployStore, api: GhJson | null): Promi
     else if (outcome.kind === 'skipped') line = `PR #${e.pr}, ${through}, merged and did not deploy (${outcome.why}).`
     else if (outcome.kind === 'unmerged') line = `PR #${e.pr} was ${through} and GitHub shows it unmerged, so it deployed nothing.`
     else line = `PR #${e.pr} was ${through}; how its deploy ended is read from GitHub at wake.`
-    rows.push({ rank: RANK[outcome.kind], repo: e.repo, pr: e.pr, row: { look: outcome.kind === 'failed' || outcome.kind === 'unconfirmed', text: `${e.repo}: ${line}${wentPast}` } })
+    rows.push({ rank: RANK[outcome.kind], repo: e.repo, pr: e.pr, row: { look: outcome.kind === 'failed' || outcome.kind === 'unconfirmed', repo: e.repo, text: `${e.repo}: ${line}${wentPast}` } })
   }
   return rows.sort((a, b) => a.rank - b.rank || a.repo.localeCompare(b.repo) || a.pr - b.pr).map(r => r.row)
 }

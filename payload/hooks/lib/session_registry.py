@@ -1,46 +1,8 @@
 #!/usr/bin/env python3
 """Whether a Claude Code session on this Mac is still open, read from the session registry.
 
-The session-registry mod keeps one record per session in ~/.claude/state/sessions (never synced),
-stamps `lastSeen` every minute while the session's process runs, sets `closedAt` on a clean end, and
-moves a record that ended over an hour ago to the archive. Its own rule, settled with Dan on
-2026-10-03: a session is open while its record is not closed and was seen within five minutes. This
-module is the one reading of that rule for the hooks, so the sleep queue (claude-config#842) and the
-merge quiz's sweep of old holds (#1787) judge a session the same way (L261).
-
 A record that cannot be read is never read as no session (L215): it answers "unknown", and every
 caller keeps whatever it was about to give up.
-
-As a command:
-
-  ended NOW_MS SELF   reads session ids, one per line, on standard input, and prints those whose
-                      session has ended (closed, silent past five minutes, or no longer in the
-                      registry). It prints nothing at all when the registry cannot be read, or when
-                      it does not show SELF, the session asking, as open: a registry that has lost
-                      track of a session plainly running is no evidence that any other one ended.
-                      The registry folder is CLAUDE_SESSION_REGISTRY_DIR when set, else
-                      ~/.claude/state/sessions.
-
-  claims NOW_MS SELF  reads claim short names (the first 12 hex digits of the SHA-256 of a session
-                      id, as orchestrate/claim-issue.sh posts them), one per line, on standard
-                      input, and prints one line for each: the short name, open, gone or unknown,
-                      and why, separated by tabs. Every one is unknown when the registry cannot be
-                      read or does not show SELF open, for the reason `ended` gives nothing then. A
-                      short name no record in the registry hashes to is gone when a record in the
-                      archive beside it (sessions-archive) does, and unknown when none does. The
-                      reasons never name a session id.
-
-  places NOW_MS       prints the working folders of every open session, one line each, as the
-                      session id, a tab and an absolute path: the folder its record says it started
-                      in, and the folder its transcript says it is in now, each also by its real
-                      path where that differs. The record's folder alone is not enough: a session
-                      that runs `cd` into a worktree carries that folder from one Bash call to the
-                      next, and neither its record nor any process's working directory shows it
-                      (claude-config#4516). Exits 1 with why on stderr, printing nothing, when the
-                      registry, a record that may be live, or a transcript cannot be read, so a
-                      caller removing folders keeps every one rather than read that as "nowhere".
-                      The transcripts folder is CLAUDE_PROJECTS_DIR when set, else
-                      ~/.claude/projects.
 """
 import glob
 import hashlib
@@ -48,7 +10,12 @@ import json
 import os
 import re
 import io
+import subprocess
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os_clock  # noqa: E402
 
 DEAD_MS = 5 * 60_000  # the session registry's own rule for a session that has gone quiet
 SESSION_ID = re.compile(r"^[A-Za-z0-9-]+$")
@@ -62,26 +29,128 @@ def default_path():
     return os.environ.get("CLAUDE_SESSION_REGISTRY_DIR") or os.path.expanduser("~/.claude/state/sessions")
 
 
+def processes_path(registry_path):
+    set_to = os.environ.get("CLAUDE_PROCESS_SESSIONS_DIR")
+    if set_to:
+        return set_to
+    state, name = os.path.split(os.path.abspath(registry_path))
+    if name == "sessions" and os.path.basename(state) == "state":
+        return os.path.join(os.path.dirname(state), "sessions")
+    return os.path.expanduser("~/.claude/sessions")
+
+
+PROCESS_RECORD = re.compile(r"^([1-9][0-9]*)\.json$")
+PS_SECONDS = 10
+START = re.compile(r"^[A-Z][a-z]{2} [A-Z][a-z]{2} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$")
+
+
+def start_of(text):
+    words = " ".join(text.split()) if isinstance(text, str) else ""
+    return words if START.match(words) else None
+
+
+def is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def start_said(pid, **zone):
+    try:
+        r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, errors="replace", timeout=PS_SECONDS, env=dict(os.environ, LC_ALL="C", **zone))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return start_of(r.stdout) if r.returncode == 0 else None
+
+
+def started(pid):
+    return start_said(pid, TZ="UTC0")
+
+
+def written_before_start(record, pid):
+    start = os_clock.lstart(start_said(pid) or "")
+    if start is None:
+        return False
+    try:
+        return os.stat(record).st_mtime < os_clock.on_wall(start)
+    except (OSError, os_clock.Unread):
+        return False
+
+
+class Processes:
+    def __init__(self, path):
+        self.running, self.unread = {}, None
+        try:
+            names = sorted(os.listdir(path))
+        except OSError as e:
+            self.unread = "Claude Code's process records %s could not be read (%s)" % (path, e.strerror or e)
+            return
+        for name in names:
+            m = PROCESS_RECORD.match(name)
+            if not m or not is_running(int(m.group(1))):
+                continue
+            full = os.path.join(path, name)
+            try:
+                with open(full, errors="replace") as fh:
+                    r = json.load(fh)
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                fault = "could not be opened (%s)" % (e.strerror or e)
+            except Exception as e:
+                fault = "is not JSON (%s)" % e
+            else:
+                sid = r.get("sessionId") if isinstance(r, dict) else None
+                fault = None if isinstance(sid, str) and SESSION_ID.match(sid) else "holds no session id this reader accepts"
+            if fault:
+                if not written_before_start(full, int(m.group(1))):
+                    self.unread = "the record of the running process %s names no session this reader can tell: %s %s" % (m.group(1), full, fault)
+                continue
+            recorded = start_of(r.get("procStart"))
+            actual = started(int(m.group(1))) if recorded is not None else None
+            if recorded is not None and actual is not None and recorded != actual:
+                continue
+            self.running[sid] = r
+
+    def may_run(self, sid):
+        return sid in self.running or self.unread is not None
+
+
 class Registry:
     """The registry read once per call. `missing` names a directory that cannot be read at all."""
 
     def __init__(self, path, now):
         self.path, self.now = path, now
         self.missing = None
+        self._processes = None
         try:
             self.names = set(os.listdir(path))
         except OSError as e:
             self.names = set()
             self.missing = "the session registry %s could not be read (%s)" % (path, e.strerror or e)
 
-    def session(self, sid):
-        """('open' | 'gone' | 'unknown', why) for one session id."""
+    @property
+    def processes(self):
+        if self._processes is None:
+            self._processes = Processes(processes_path(self.path))
+        return self._processes
+
+    def session(self, sid, by_stamp=False):
         if self.missing:
             return "unknown", self.missing
         if not SESSION_ID.match(sid or ""):
             return "unknown", "the claim names no session id this reader accepts"
         name = sid + ".json"
         if name not in self.names:
+            if not by_stamp and sid in self.processes.running:
+                return "open", ""
+            if not by_stamp and self.processes.unread:
+                return "unknown", "session %s is not in the session registry, and %s" % (sid, self.processes.unread)
             return "gone", "session %s is not in the session registry" % sid
         try:
             with open(os.path.join(self.path, name), errors="replace") as fh:
@@ -92,56 +161,63 @@ class Registry:
             return "unknown", "session %s has a registry record that cannot be read" % sid
         if r.get("closedAt") is not None:
             return "gone", "session %s has ended" % sid
-        if self.now - r["lastSeen"] > DEAD_MS:
-            return "gone", "session %s has been silent for %d minutes" % (sid, (self.now - r["lastSeen"]) // 60_000)
+        if self.now - r["lastSeen"] > DEAD_MS and (by_stamp or sid not in self.processes.running):
+            silent = "session %s has been silent for %d minutes" % (sid, (self.now - r["lastSeen"]) // 60_000)
+            if not by_stamp and self.processes.unread:
+                return "unknown", "%s, and %s" % (silent, self.processes.unread)
+            return "gone", silent
         return "open", ""
 
     def open_records(self, self_id):
-        """Every open session's record but this one's, and the names of records that may be live and cannot be read."""
         out, damaged = [], []
         if self.missing:
-            return out, [self.missing]
+            return out, [self.missing], None
         for name in sorted(self.names):
             if not name.endswith(".json") or name.startswith("."):
                 continue
             path = os.path.join(self.path, name)
+            sid = name[: -len(".json")]
             try:
                 with open(path, errors="replace") as fh:
                     r = json.load(fh)
                 if not isinstance(r, dict) or not num(r.get("lastSeen")):
                     raise ValueError("shape")
             except Exception:
-                # A damaged record changed in the last five minutes may be a live session's (the
-                # registry's own prune keeps such a record for the same reason); an older one is not.
                 try:
-                    if self.now - os.stat(path).st_mtime * 1000 <= DEAD_MS:
+                    if self.now - os.stat(path).st_mtime * 1000 <= DEAD_MS or self.processes.may_run(sid):
                         damaged.append(name)
                 except OSError:
                     pass
                 continue
-            # With no asker (self_id None) nothing is the asker's own, so a record naming no session
-            # is kept for the caller to refuse rather than dropped as if it were this session's.
-            if (self_id is not None and r.get("sessionId") == self_id) or r.get("closedAt") is not None or self.now - r["lastSeen"] > DEAD_MS:
+            if (self_id is not None and r.get("sessionId") == self_id) or r.get("closedAt") is not None:
+                continue
+            if self.now - r["lastSeen"] > DEAD_MS and not self.processes.may_run(sid):
                 continue
             out.append(r)
-        return out, damaged
+        out += [r for sid, r in sorted(self.processes.running.items()) if sid + ".json" not in self.names and sid != self_id]
+        unread = self.processes.unread
+        return out, damaged, unread and "%s, so a running session the session registry does not list may be missing" % unread
 
 
 def ended(registry, self_id, sids):
     """The ids among `sids` whose session has ended, or none at all when the registry cannot vouch for itself."""
     if registry.missing:
         return [], registry.missing
-    state, why = registry.session(self_id)
+    state, why = registry.session(self_id, by_stamp=True)
     if state != "open":
         return [], "the session registry does not show this session (%s) open%s, so it is not believed about any other" % (self_id, ": " + why if why else "")
     return [s for s in sids if registry.session(s)[0] == "gone"], ""
+
+
+def short_name(sid):
+    return hashlib.sha256(sid.encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
 
 
 def claims(registry, self_id, shorts):
     """[(short, state, why)] for each claim short name, judged by the session records it hashes to."""
     if registry.missing:
         return [(s, "unknown", registry.missing) for s in shorts]
-    state, _ = registry.session(self_id)
+    state, _ = registry.session(self_id, by_stamp=True)
     if state != "open":
         why = "the session registry does not show this session open, so it is not believed about any other"
         return [(s, "unknown", why) for s in shorts]
@@ -149,7 +225,10 @@ def claims(registry, self_id, shorts):
     for name in registry.names:
         if name.endswith(".json") and not name.startswith("."):
             sid = name[: -len(".json")]
-            ids.setdefault(hashlib.sha256(sid.encode("utf-8", errors="surrogatepass")).hexdigest()[:12], []).append(sid)
+            ids.setdefault(short_name(sid), []).append(sid)
+    for sid in registry.processes.running:
+        if sid + ".json" not in registry.names:
+            ids.setdefault(short_name(sid), []).append(sid)
     # The registry mod moves a record to sessions-archive/<day>/ an hour after its session ends and
     # keeps it for its KEEP_MS (mods/session-registry/hooks/register.ts), which must stay longer than
     # a claim counts, so a claim whose session ended has its record in one of the two. One found in
@@ -167,12 +246,14 @@ def claims(registry, self_id, shorts):
             continue
         for name in names:
             if name.endswith(".json") and not name.startswith("."):
-                archived.add(hashlib.sha256(name[: -len(".json")].encode("utf-8", errors="surrogatepass")).hexdigest()[:12])
+                archived.add(short_name(name[: -len(".json")]))
     out = []
     for s in shorts:
         found = [(sid,) + registry.session(sid) for sid in ids.get(s, [])]
         if not found:
-            if s in archived:
+            if s in archived and registry.processes.unread:
+                out.append((s, "unknown", "its record was archived, but %s" % registry.processes.unread))
+            elif s in archived:
                 out.append((s, "gone", "it ended and its record was archived"))
             else:
                 out.append((s, "unknown", "it is not in the session registry or its archive"))
@@ -244,9 +325,11 @@ def places(registry, projects):
         return [], registry.missing
     if not os.path.isdir(projects):
         return [], "the transcripts folder %s could not be read, so where a session has moved to cannot be told" % projects
-    records, damaged = registry.open_records(None)
+    records, damaged, unread = registry.open_records(None)
     if damaged:
-        return [], "%s in the session registry changed in the last five minutes and cannot be read, so a live session may be missing" % ", ".join(damaged)
+        return [], "%s in the session registry may be a live session's record and cannot be read, so a live session may be missing" % ", ".join(damaged)
+    if unread:
+        return [], unread
     out = []
     for r in records:
         sid, cwd = r.get("sessionId"), r.get("cwd")

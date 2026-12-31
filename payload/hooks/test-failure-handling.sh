@@ -355,28 +355,8 @@ if [ "$got" = "src/byte.ts " ]; then pass=$((pass+1)); else fail=$((fail+1)); ec
 printf '// caf\xff note\ncatch (e) { return [] }\n' > "$WORK/bytelines"
 if LC_ALL="$BAD_BYTE_LOCALE" fh_catch src/byte.ts "$WORK/bytelines"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: fh_catch should fire below a byte that is not UTF-8"; fi
 
-# --- one very long line is read in linear time (claude-config#2249) ----------------------------
-#
-# The push gate runs fh_files over the whole diff before its first judge call. A settled design page
-# carries its frames as ONE line of JSON inside a script, and the scan read that line a character at
-# a time with substr, which macOS awk prices by the length of the whole line, and built its code
-# text by appending to one string, which it copies whole on every append: measured 2026-11-04, a
-# 400 KB line took 6.16 s, a 1.6 MB line 99 s, and the gate was killed at its hook limit before it
-# judged anything. Each case below times one long line at a SMALL size and at FOUR times that size
-# and compares the two, less the startup time a one line diff takes: linear scanning grows about 4
-# times and quadratic about 16, so a growth over 8 (the geometric middle) fails. Each reading scans
-# the one line diff, the small line and the large line back to back, so all three meet the same
-# load and the ratio carries no fixed budget (L290), and the verdict is the median of three
-# readings, settled as soon as two agree (L656). A small line too quick to
-# time against the startup is doubled until it is not, so a fast machine still measures growth
-# rather than noise (L101), and a machine too starved to start a one line scan says UNMEASURED
-# (L411). The sizes are tens of kilobytes, so the old quadratic scan fails in seconds and the new
-# one passes in about two. Every page ends in the construct that lists it, so a scan that sped up by
-# reading less is caught too: a string line (the settled page), a code line (the code text and the
-# retry word scan), and a shell line with a quote on every other word (the program runner check
-# made at each quote).
 cat > "$WORK/long-line.py" <<'PY'
-import os, signal, statistics, subprocess, sys, time
+import os, resource, signal, statistics, subprocess
 lib = os.environ["FH_LIB"]
 GROWTH = 4            # the large line is this many times the small one
 LIMIT = 8.0           # linear grows about 4 times and quadratic about 16; 8 is the geometric middle
@@ -405,16 +385,25 @@ def shell_case(size):
 class Wrong(Exception):
     pass
 
+def processor_seconds():
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
+
 def run(text, limit):
-    t0 = time.monotonic()
+    before = processor_seconds()
     p = subprocess.Popen(["bash", "-c", '. "$1" && fh_files', "fh", lib], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
-        out, _ = p.communicate(text.encode(), timeout=limit)
+        out, _ = p.communicate(text.encode(), timeout=10 + 5 * limit)
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL); p.wait()
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.communicate()
         return None, None
-    return time.monotonic() - t0, out.decode(errors="replace").split()
+    took = processor_seconds() - before
+    return (took if took <= limit else None), out.decode(errors="replace").split()
 
 def scan(case, size, limit):
     """Seconds one scan of a size character line took, or None when it ran past limit and was

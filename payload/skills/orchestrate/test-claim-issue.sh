@@ -33,7 +33,8 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 # A session registry nobody writes, for every run of the script that names none of its own, so no
 # run reads this Mac's real registry. run points each case at a folder of that case's own.
-export CLAUDE_SESSION_REGISTRY_DIR="$TMP/no-registry"
+export CLAUDE_SESSION_REGISTRY_DIR="$TMP/no-registry" CLAUDE_PROCESS_SESSIONS_DIR="$TMP/process-sessions"
+mkdir -p "$CLAUDE_PROCESS_SESSIONS_DIR"
 export GHA_FAKE_LOG_LIB="$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh"
 export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
 unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
@@ -1627,7 +1628,6 @@ has "#4040 another session's claim on this Mac, that session closed: names the c
 run claim "$REPO" 3317 "$MINE"
 is "#4040 claim under a claim whose session closed: exit 0" 0 "$code"
 has "#4040 claim under a claim whose session closed: claimed" "CLAIMED:" "$out"
-# Gone by the registry's other two signs: silent past five minutes, and no longer in the registry.
 new_case
 reg "$SESSION" 10000
 reg "$OTHER_SESSION" 600000

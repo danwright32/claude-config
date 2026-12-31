@@ -7,6 +7,7 @@ import {
   ESCALATE_AGAIN_MS,
   ESCALATE_SESSIONS,
   ESCALATE_WINDOW_MS,
+  GROWTH_FLOOR,
   LINE_EVERY_MS,
   claimStale,
   escalationKey,
@@ -74,6 +75,44 @@ test('the weekly line counts each kind of record in the last seven days, and end
   expect(weeklyLine(log, read(err(), err(9)), NOW)).toBe(
     'Area check, this Mac, last 7 days: loaded in 2 sessions; 7 first writes judged, 3 held; decided 2 proceed, 1 fold, 1 restructure, and 1 let through by Dan\'s standing answer; 1 judged with the issue list unread; 2 not judged; 1 error. ' + TAIL,
   )
+})
+
+const UNREAD = { unread: 'not read within 7 seconds' }
+const READ = { net: 8, size: null, fixes: 0, rank: null, crosses: false }
+const firstEdits = (n: number, growth: object, at = 'a', days = 1) =>
+  Array.from({ length: n }, (_, i) => line({ v: 2, kind: 'judged', at: ago(days), session: 's1', agent: null, repo: 'dan/app', path: `src/${at}${i}.ts`, decision: 'quiet', issues: { state: 'read', count: 3 }, matches: [], growth }))
+const GROWTH_SAID = 'judged without knowing how fast the file is growing'
+
+test('a week when most first edits were judged with growth unread says so in one sentence with the two counts (#4595)', () => {
+  const said = weeklyLine(read(loaded('s1'), ...firstEdits(31, UNREAD), ...firstEdits(29, READ, 'b')), none, NOW)
+  expect(said).toContain('0 errors. Most first edits were judged without knowing how fast the file is growing, 31 of 60 with each file counted once for a session or agent, so none of those 31 could be held for fast growth. ' + TAIL)
+})
+
+test('a week when half or fewer first edits were judged with growth unread says nothing about it (#4595)', () => {
+  expect(weeklyLine(read(loaded('s1'), ...firstEdits(30, UNREAD), ...firstEdits(30, READ, 'b')), none, NOW)).not.toContain(GROWTH_SAID)
+  expect(weeklyLine(read(loaded('s1'), ...firstEdits(60, READ)), none, NOW)).not.toContain(GROWTH_SAID)
+})
+
+test('under fifty first edits the week says nothing about the rate, and at fifty it does (#4595)', () => {
+  expect(GROWTH_FLOOR).toBe(50)
+  expect(weeklyLine(read(loaded('s1'), ...firstEdits(49, UNREAD)), none, NOW)).not.toContain(GROWTH_SAID)
+  expect(weeklyLine(read(loaded('s1'), ...firstEdits(50, UNREAD)), none, NOW)).toContain('50 of 50')
+})
+
+test('a file judged again and again with growth unread is one first edit, by its first record, and another agent is another (#4595)', () => {
+  const again = Array.from({ length: 100 }, () => line({ v: 2, kind: 'judged', at: ago(1), session: 's1', agent: null, repo: 'dan/app', path: 'src/a0.ts', decision: 'quiet', issues: { state: 'read', count: 3 }, matches: [], growth: UNREAD }))
+  expect(weeklyLine(read(loaded('s1'), ...again, ...firstEdits(59, READ, 'b')), none, NOW)).not.toContain(GROWTH_SAID)
+  const later = firstEdits(60, READ, 'a', 1)
+  const first = firstEdits(60, UNREAD, 'a', 2)
+  expect(weeklyLine(read(loaded('s1'), ...later, ...first), none, NOW)).toContain('60 of 60')
+  const agents = Array.from({ length: 60 }, (_, i) => line({ v: 2, kind: 'judged', at: ago(1), session: 's1', agent: `a${i}`, repo: 'dan/app', path: 'src/a.ts', decision: 'quiet', growth: UNREAD }))
+  expect(weeklyLine(read(loaded('s1'), ...agents), none, NOW)).toContain('60 of 60')
+})
+
+test('records of another week, and records that say nothing of growth, are not in the growth counts (#4595)', () => {
+  const old = firstEdits(60, UNREAD, 'old', 8)
+  expect(weeklyLine(read(loaded('s1'), ...old, ...firstEdits(50, READ)), none, NOW)).not.toContain(GROWTH_SAID)
+  expect(weeklyLine(read(loaded('s1'), ...old, judged(), unread('held'), ...firstEdits(50, UNREAD)), none, NOW)).toContain('50 of 50')
 })
 
 test('a missing errors file is no errors, an unreadable one is said, never zero (L90)', () => {

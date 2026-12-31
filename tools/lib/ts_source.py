@@ -40,7 +40,8 @@ As a command:
       answer came (#3673). Exit 1 when a file cannot be read.
   ts_source.py guard-catches <mod dir> [mod-kit's hooks/hold.ts]
       Prints, one per line as <file>:<line><TAB><why>, each tool.call or tool.check hook of the mod
-      that does not end in a catch built by mod-kit's hooks/hold.ts (#3655), then always a last line
+      that does not end in a catch built by mod-kit's hooks/hold.ts (#3655), and each tool.run hook
+      not in the one form that only watches the call and ends in watchesOnly (#6015), then always a last line
       `read<TAB>cutCall=N cutCheck=N cutOwn=N watchesOnly=N none-of-them=N`, the tool hooks it read by
       the catch each ends in. Given mod-kit's hold.ts, the copy a catch imports from must match it
       byte for byte. Exit 1 when any hook is named. tools/check-mod-guard-catch.sh is its caller.
@@ -903,12 +904,18 @@ def unanswered_readers(mod):
 # skips one that throws, and a tool.call or tool.check hook with no catch then lets the call run
 # unjudged. So each such registration ends in one of the catches mod-kit's hooks/hold.ts builds,
 # spelled as that file's header shows, and this reads the registrations to hold them to it.
-GUARD_CATCH = {"tool.call": ("cutCall", "cutOwn"), "tool.check": ("cutCheck",)}
+GUARD_CATCH = {"tool.call": ("cutCall", "cutOwn"), "tool.check": ("cutCheck",), "tool.run": ("a catch hooks/hold.ts does not have for that event yet",)}
 # A site whose answer also decides whether a call runs, with no shared catch written for it yet.
 GUARD_UNBUILT = ("tool.run", "tool.judge")
 CATCH_OPEN = re.compile(r"\s*\.\s*catch\s*\(")
 CATCH_KIT = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*(cutCall|cutCheck|cutOwn)\s*\(")
 CATCH_WATCH = re.compile(r"\s*watchesOnly\s*\)")
+_NOT_A_FUNCTION = "arguments|as|async|await|break|case|catch|class|const|continue|debugger|default|delete|do|e|else|enum|eval|export|extends|finally|for|function|Function|if|import|in|instanceof|let|new|next|require|return|satisfies|static|super|switch|this|throw|try|typeof|using|var|void|while|with|yield"
+RUN_WATCHES = re.compile(
+    r"""\(\s*(['"])tool\.run\1(?:[ ]as[ ](['"])tool\.call\2)?,[ \t\n]*(?:async[ \t]+)?\(\$,[ \t]*e,[ \t]*next\)[ \t]*=>[ \t\n]*"""
+    r"(?:next\(e\)|\{[ \t\n]*(?:(?!(?:%s)\()[A-Za-z_][A-Za-z0-9_]*\(e\.tool_use_id\)[ \t]*[;\n][ \t\n]*)*return[ \t]+next\(e\)[ \t]*;?[ \t\n]*\})"
+    r"[ \t\n]*,?[ \t\n]*\)[ \t\n]*\.catch\([ \t\n]*watchesOnly[ \t\n]*\)(?=(?:[ \t\n]|//[^\n\u2028\u2029]*(?:\n|\Z)|/\*(?:[^*]|\*(?!/))*\*/)*(?:[;}A-Za-z_]|\Z))" % _NOT_A_FUNCTION
+)
 # An answer that refuses or asks, as a hook's own lines spell it: a deny or a decision it builds.
 REFUSES = re.compile(r"\bdeny\s*:|\bdecision\s*:|\{\s*(?:deny|decision)\s*[,}]")
 # The name as the kit file exports it: `x as cutCall` brings something else in under the kit's name.
@@ -1003,6 +1010,14 @@ def _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold):
     return (kind if refuses else "watch"), None
 
 
+def _watches_the_run(text, code, m, event):
+    end = closing(code, m.end() - 1)
+    caught = CATCH_OPEN.match(code, end) if event == "tool.run" and end is not None else None
+    if not caught or not CATCH_WATCH.match(code, caught.end()):
+        return None
+    return bool(RUN_WATCHES.match(text, m.end() - 1))
+
+
 def guard_catches(mod, kit_hold=None):
     """Each tool hook of a mod that does not end in a shared catch: ([rel:line<TAB>why], how many
     tool hooks were read, by the catch each ends in). A hook this cannot read is one of the first,
@@ -1033,9 +1048,15 @@ def guard_catches(mod, kit_hold=None):
                 read["none of them"] += 1
                 found.append(f"{at}\tits event is not a plain string, so whether it is a tool hook cannot be read")
                 continue
-            if event in GUARD_UNBUILT:
+            watches = _watches_the_run(text, code, m, event)
+            if watches is False:
                 read["none of them"] += 1
-                found.append(f"{at}\ta {event} hook decides whether a call runs, and hooks/hold.ts has no catch for that event yet: add one there, with its test, before registering this")
+                found.append(f"{at}\tthe {event} hook is declared watchesOnly and is not read as one that only watches: write its handler in place as ($, e, next) => next(e), or as a block that calls functions with e.tool_use_id alone, each on a line of its own, and then ends in return next(e) on one line, with no comment in it and nothing chained after the catch")
+                continue
+            if event in GUARD_UNBUILT and not watches:
+                read["none of them"] += 1
+                watcher = "; one that only watches ends in .catch(watchesOnly), imported from ./mod-kit/hold.ts" if event == "tool.run" else ""
+                found.append(f"{at}\ta {event} hook decides whether a call runs, and hooks/hold.ts has no catch for that event yet: add one there, with its test, before registering this{watcher}")
                 continue
             if event in OTHER_EVENTS:
                 ends, why = _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold)

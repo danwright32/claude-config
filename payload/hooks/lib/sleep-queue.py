@@ -27,11 +27,6 @@ counter comes from. An entry is a claim (`kind: claim`, the session holding it) 
 (`free`, `unstarted`, `done`, `parked`, `failed`) written by the session that held the claim before it;
 `unstarted` is written only by `next`, for a claim whose worktree could not be made just now. Each
 claim and each end is also written to the night's notes for the report, by sleep-queue.sh (#905).
-
-A claim's session is judged by the session registry (~/.claude/state/sessions, one file per
-session): closed, silent past five minutes, or never recorded means the session is gone and the
-claim is free to take. A record that cannot be read is never read as no session (L215): the claim
-stays held and the reason is said. That reading lives in session_registry.py, beside this file.
 """
 import json
 import os
@@ -292,9 +287,11 @@ def queue(a):
     branches = load_lines(a["branches"])
     unanswered = {x.lower() for x in load_lines(a["unanswered"])}
     claims = a["claims"]
-    others, damaged = reg.open_records(a["self"])
+    others, damaged, unread = reg.open_records(a["self"])
     if damaged:
-        refuse("the session registry has records changed in the last five minutes that cannot be read (%s), so a live session's issue could be missed" % ", ".join(damaged))
+        refuse("the session registry has records that may be a live session's and cannot be read (%s), so a live session's issue could be missed" % ", ".join(damaged))
+    if unread:
+        refuse(unread)
     on = [s for s in (session_on(r, slug) for r in others) if s is not None]
     heads = [p.get("headRefName") for p in prs if isinstance(p, dict)]
     named = branch_issues([b for b, _ in on] + heads + branches)

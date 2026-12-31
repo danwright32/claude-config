@@ -423,7 +423,10 @@ EXACT = {
              + "drop table runs (claude-config#2536)",
     "@push": "db-write-ask.sh asks before this database call: supabase db push applies the pending migrations "
              "to the database, and no /db-apply Apply covers it: Dan has answered no /db-apply Apply in this "
-             "session (claude-config#2536, claude-config#2763)",
+             "session; and which files it applies cannot be told: no dry run of this directory's migrations "
+             "finished in this session. Run `supabase db push --dry-run` in that directory first, as the whole "
+             "of its command with only cd before it and the push's own flags, then send the push again "
+             "(claude-config#2536, claude-config#2763, claude-config#5964)",
 }
 for want, label, command, cwd, t, holds, exact in rows:
     got, reason = decided(command, cwd, t)

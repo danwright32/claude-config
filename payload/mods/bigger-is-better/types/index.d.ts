@@ -94,6 +94,7 @@ declare module 'claude-code' {
       results: BiggerIsBetterResults
       merged: BiggerIsBetterMerged
       owedStart: Record<string, number>
+      owedMerges: Record<string, { at: number; merged: { at: number; head?: string } | 'none' | 'unread' }>
       owedBatch: unknown
       owedBatchEnded: unknown
       listed: BiggerIsBetterListed

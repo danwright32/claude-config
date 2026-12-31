@@ -28,7 +28,9 @@ answered Apply by Dan. It covers a push when all of these hold, and each failure
     and this cannot ask the database which those are, so it reads two things instead:
       * "pending", the dry run's list the skill copied onto the picker and showed Dan, must be
         exactly one entry, the applied migration (compared by file name, so a full path counts).
-        A missing, empty, longer or different list is asked about, and the question names the
+        A missing, empty, longer or different list leaves the push uncovered by the Apply: one
+        whose files all delete nothing still goes through (claude-config#5964), and one that
+        deletes data or cannot be told is asked about, and the question names the
         other migrations listed (Dan held #2800 for this, 2026-11-11), so an older migration the
         database never got cannot ride along on an Apply for a newer one.
       * the migration is the newest file in the folder (migrations are named by a leading
@@ -101,8 +103,13 @@ version on 2026-11-10), with no Apply to cover it. Dan, 2026-11-14: the test ref
 project file the hook reads, and a run on one passes silently, with no notice. So a `supabase db
 query -f <file>` that is the whole of its command, with only the flags QUERY_FLAGS allows, passes
 when the project its directory is linked to (supabase/.temp/project-ref) is listed in that
-directory's .claude/supabase-test-projects. It needs no Apply, and covers no push and no inline
-statement. Fails closed: a list missing, unreadable, not text, or holding any line that is neither a
+directory's .claude/supabase-test-projects. It needs no Apply. The same list also exempts, from
+the reading of what a database change deletes (claude-config#5964, lib/sql-deletes-data.py): a
+`supabase db push` to a listed project whose files do not read as deleting nothing (the push is
+read all the same, and one that reads clean needs no exemption), by day and at night; and at night
+a statement typed into a
+`supabase db query` that is the whole of its command, and a connector call whose project_id is on
+the list. It covers no psql. Fails closed: a list missing, unreadable, not text, or holding any line that is neither a
 ref nor a comment marks nothing, so the run is asked about as before. What it cannot see: whether a
 ref on the list really is a test project. The list is the checkout's own word, so a ref written
 into it by mistake is trusted like any other once Dan has approved its line (A LINE COUNTS ONLY
@@ -364,8 +371,8 @@ def _read_by_dan(answered, word, unread, deadline=None):
 def applies(transcript_path, session_id, unread=None):
     """(metadata, dry runs) for every /db-apply picker Dan answered Apply in this session, oldest
     first. The dry runs are every Bash call naming --dry-run that had finished without error before
-    the picker was put, as (sent at, in ns; the session's directory then; its command), oldest
-    first; covered() decides which are dry runs of a push. Raises when the transcript cannot be read.
+    the picker was put, as (sent at, in ns; the session's directory then; its command; the text it
+    printed), oldest first; covered() decides which are dry runs of a push. Raises when the transcript cannot be read.
     unread, the caller's list, gets each Apply he gave that was not taken for want of a picker he
     could read, as ((its metadata, its dry runs), why) (_read_by_dan)."""
     return _pickers(transcript_path, session_id, SOURCE, APPLY, unread)
@@ -391,10 +398,25 @@ def _pickers(transcript_path, session_id, source, word, unread=None, deadline=No
     """applies(), for the pickers of one source that Dan answered with one word. deadline is
     _picker_faults'. whole keeps each picker's input as the dialog got it (answered_asks), where
     applies() keeps its metadata and the dry runs before it."""
+    return _read_by_dan(_walk(transcript_path, session_id, source, word, whole)[0], word, unread, deadline)
+
+
+def _result_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = [p.get("text") for p in content if isinstance(p, dict) and p.get("type") == "text"]
+        if parts and all(isinstance(p, str) for p in parts):
+            return "\n".join(parts)
+    return None
+
+
+def _walk(transcript_path, session_id, source, word, whole=False, ran=None):
     found, asked, dries, dry_sent = [], {}, [], {}
     with open(transcript_path, "rb") as f:
         for raw in f:
-            use = b"AskUserQuestion" in raw or b"dry-run" in raw
+            use = b"AskUserQuestion" in raw or b"dry-run" in raw or (ran is not None and (
+                any(named in raw for named in COMMAND_TOOL_BYTES) or APPLIED_TABLE_BYTES in raw.lower()))
             waiting = list(asked) + list(dry_sent)
             if not use and not (waiting and b"tool_result" in raw and any(k in raw for k in waiting)):
                 continue
@@ -418,27 +440,32 @@ def _pickers(transcript_path, session_id, source, word, unread=None, deadline=No
                     if (isinstance(uid, str) and uid and isinstance(meta, dict) and meta.get("source") == source
                             and not ask.get("answers")):
                         asked[uid.encode("utf-8", "surrogatepass")] = (ask, list(dries))
-                elif item.get("type") == "tool_use" and item.get("name") == "Bash":
+                elif item.get("type") == "tool_use" and item.get("name") in COMMAND_TOOLS:
                     ti = item.get("input")
-                    command = ti.get("command") if isinstance(ti, dict) else None
+                    command = ti.get(COMMAND_TOOLS[item["name"]]) if isinstance(ti, dict) else None
                     sent = _stamp_ns(e.get("timestamp"))
-                    if (isinstance(uid, str) and uid and isinstance(command, str) and "dry-run" in command
-                            and sent is not None and isinstance(e.get("cwd"), str)):
+                    if (item["name"] == "Bash" and isinstance(uid, str) and uid and isinstance(command, str)
+                            and "dry-run" in command and sent is not None and isinstance(e.get("cwd"), str)):
                         dry_sent[uid.encode("utf-8", "surrogatepass")] = (sent, e["cwd"], command)
+                    if ran is not None and isinstance(command, str):
+                        ran.append((sent, e.get("cwd"), command, True))
+                elif item.get("type") == "tool_use" and ran is not None:
+                    ti = item.get("input")
+                    query = ti.get("query") if isinstance(ti, dict) else None
+                    if isinstance(query, str):
+                        ran.append((_stamp_ns(e.get("timestamp")), e.get("cwd"), query, False))
                 elif item.get("type") == "tool_result" and isinstance(item.get("tool_use_id"), str):
                     key = item["tool_use_id"].encode("utf-8", "surrogatepass")
                     dry = dry_sent.pop(key, None)
                     if dry is not None and not item.get("is_error"):
-                        dries.append(dry)
+                        dries.append(dry + (_result_text(item.get("content")),))
                     pair = asked.pop(key, None)
                     result = e.get("toolUseResult")
                     if pair is not None and _answered(pair[0], result, item.get("is_error"), word):
-                        # Judged as the dialog got it: with the questions the result hands back,
-                        # when it hands any, since a hook can reword what the session sent.
                         shown = result.get("questions")
                         got = dict(pair[0], questions=shown) if isinstance(shown, list) and shown else pair[0]
                         found.append((got, got if whole else (pair[0]["metadata"], pair[1])))
-    return _read_by_dan(found, word, unread, deadline)
+    return found, dries
 
 
 def _pending_why_not(pending, name):
@@ -465,33 +492,285 @@ def _dry_run_why_not(dries, workdir, folder, names, dry_dir):
     """None when a dry run of workdir's migrations came before the Apply, and nothing in folder
     (holding the .sql files names) has changed since it was sent, else why not (claude-config#2829).
     The latest such dry run is the one judged: the list on the picker was copied from it."""
-    here = os.path.realpath(workdir)
-    sent, unread = None, None
-    for at, cwd, command in dries:
-        try:
-            d = dry_dir(command, cwd) if dry_dir is not None else None
-        except Exception as e:
-            d, unread = None, type(e).__name__
-        if d is not None and os.path.realpath(d) == here:
-            sent = at
-    if sent is None and unread is not None:
+    latest, unread = _latest_dry(dries, workdir, dry_dir)
+    if latest is None and unread is not None:
         return ("a command naming --dry-run before Dan's Apply could not be read (" + unread
                 + "), so whether it was a dry run of this project could not be told")
-    if sent is None:
+    if latest is None:
         return ("no dry run of this project's migrations finished in this session before Dan's Apply, "
                 "so the list of what the push would send was never shown to him")
+    changed, why = _changed_since(folder, names, latest[0][0])
+    if why is not None:
+        return why
+    if changed:
+        return (changed + " written, renamed or added after "
+                "the dry run Dan saw, so the push could send what that dry run did not list")
+    return None
+
+
+def _latest_dry(dries, workdir, read):
+    here = os.path.realpath(workdir)
+    latest, unread = None, None
+    for dry in dries:
+        try:
+            got = read(dry[2], dry[1]) if read is not None else None
+        except Exception as e:
+            got, unread = None, type(e).__name__
+        d = got[0] if isinstance(got, tuple) else got
+        if d is not None and os.path.realpath(d) == here:
+            latest = (dry, got)
+    return latest, unread
+
+
+def _changed_since(folder, names, sent):
     changed = []
     for n in names:
         try:
             if os.stat(os.path.join(folder, n)).st_ctime_ns >= sent:
                 changed.append(n)
         except OSError as e:
-            return n + " could not be read (" + type(e).__name__ + ")"
-    if changed:
-        shown = ", ".join(n[:120] for n in changed[:20]) + (", and more" if len(changed) > 20 else "")
-        return (shown + (" was" if len(changed) == 1 else " were") + " written, renamed or added after "
-                "the dry run Dan saw, so the push could send what that dry run did not list")
+            return None, n + " could not be read (" + type(e).__name__ + ")"
+    if not changed:
+        return None, None
+    shown = ", ".join(n[:120] for n in changed[:20]) + (", and more" if len(changed) > 20 else "")
+    return shown + (" was" if len(changed) == 1 else " were"), None
+
+
+UNDOES_A_DRY_RUN = re.compile(r"\bmigrations?[\s\\]+(?:repair|down)\b|\bdb[\s\\]+reset\b")
+APPLIED_TABLE = "schema_migrations"
+APPLIED_TABLE_BYTES = APPLIED_TABLE.encode("utf-8", "strict")
+COMMAND_TOOLS = {"Bash": "command", "Monitor": "command"}
+COMMAND_TOOL_BYTES = tuple(('"' + name + '"').encode("utf-8", "strict") for name in COMMAND_TOOLS)
+WRITES_ROWS = re.compile(r"\b(?:delete|update|insert|truncate|drop|alter|merge|copy)\b", re.I)
+DRY_RUN_MINUTES = 30
+DRY_RUN_NS = DRY_RUN_MINUTES * 60 * 10 ** 9
+STAMP_SLACK_NS = 2 * 10 ** 9
+AGENT_FILE = re.compile(r"agent-[A-Za-z0-9_-]{1,80}\.jsonl")
+PLAIN_SQL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,250}\.sql")
+AGENT_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
+DRY_LIST_HEAD = "Would push these migrations:"
+DRY_LIST_LINE = re.compile(r"\s*\u2022\s*(\S+)\s*")
+
+
+def _dry_list(text):
+    if not isinstance(text, str):
+        return None
+    lines = text.splitlines()
+    records = [line.strip() for line in lines if line.strip().startswith("{") and '"dryRun"' in line]
+    if len(records) != 1:
+        return None
+    try:
+        got = json.loads(records[0])
+    except ValueError:
+        return None
+    if not isinstance(got, dict) or got.get("dryRun") is not True:
+        return None
+    names = got.get("migrations")
+    if not isinstance(names, list) or not all(isinstance(n, str) and PLAIN_SQL.fullmatch(n) for n in names):
+        return None
+    if got.get("seeds") != [] or got.get("roles") != [] or got.get("upToDate") is not (not names):
+        return None
+    listed, listing = [], False
+    for line in lines:
+        if line.strip() == DRY_LIST_HEAD:
+            listing = True
+            continue
+        if listing:
+            m = DRY_LIST_LINE.fullmatch(line)
+            if m is None:
+                listing = False
+            else:
+                listed.append(m.group(1))
+    if listed != names or len(set(names)) != len(names):
+        return None
+    return names
+
+
+def _on_applied_table(text):
+    return APPLIED_TABLE in text.lower()
+
+
+def _unsettles(command, is_shell, cwd, texts_run, files_run=None):
+    shown = " ".join(command.split())[:80]
+    if _on_applied_table(command) and WRITES_ROWS.search(command):
+        return "a command that can change " + APPLIED_TABLE + ", the table of applied migrations (" + shown + "),"
+    if not is_shell:
+        return None
+    if "supabase" in command and UNDOES_A_DRY_RUN.search(command):
+        return "a command that can change which migrations are pending (" + shown + ")"
+    if texts_run is None:
+        return None
+    try:
+        texts = texts_run(command, cwd if isinstance(cwd, str) else "")
+    except Exception as e:
+        return "a command that could not be read (" + type(e).__name__ + ": " + shown + ")"
+    for text in texts:
+        if ("supabase" in text and UNDOES_A_DRY_RUN.search(text)) or (_on_applied_table(text) and WRITES_ROWS.search(text)):
+            return ("a command that can change which migrations are pending (" + " ".join(text.split())[:80]
+                    + ", run by " + shown + ")")
+    if files_run is None:
+        return None
+    try:
+        files = files_run(command, cwd if isinstance(cwd, str) else "")
+    except Exception as e:
+        return "a command whose statement files could not be read (" + type(e).__name__ + ": " + shown + ")"
+    for name, text, why in files:
+        if text is None:
+            return ("a statement file that could not be read (" + str(name)[:120] + ": " + str(why)[:200]
+                    + "), run by " + shown + ",")
+        if _on_applied_table(text) and WRITES_ROWS.search(text):
+            return ("a statement file that can change " + APPLIED_TABLE + ", the table of applied migrations ("
+                    + str(name)[:120] + ", run by " + shown + "),")
     return None
+
+
+def _agent_files(transcript_path):
+    top = os.path.join(transcript_path[:-len(".jsonl")], "subagents")
+    unlisted = "the transcripts of this session's agents could not be listed ("
+    linked = ("among the transcripts of this session's agents is a link, which is not followed, so what its "
+              "agents sent cannot be told")
+    if os.path.islink(top):
+        return None, None, "the folder " + linked
+    files, links, folders = [], [], [top]
+    while folders:
+        folder = folders.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        if AGENT_FILE.fullmatch(entry.name):
+                            links.append(entry.path)
+                        elif os.path.isdir(entry.path):
+                            return None, None, "a folder " + linked
+                    elif entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+                    elif AGENT_FILE.fullmatch(entry.name):
+                        files.append(entry.path)
+        except (FileNotFoundError, NotADirectoryError) as e:
+            if folder != top:
+                return None, None, unlisted + type(e).__name__ + ")"
+        except OSError as e:
+            return None, None, unlisted + type(e).__name__ + ")"
+    return sorted(files), sorted(links), None
+
+
+def _own_transcripts(agent_id, files, links):
+    if agent_id is None or agent_id == "":
+        return [], None
+    whose = "the transcript of the agent that sends it "
+    if not (isinstance(agent_id, str) and AGENT_ID.fullmatch(agent_id)):
+        return None, whose + "could not be found: the agent's id is not a plain name"
+    name = "agent-" + agent_id + ".jsonl"
+    if any(os.path.basename(path) == name for path in links):
+        return None, whose + "is a link, which is not followed, so what that agent sent cannot be told"
+    own = [path for path in files if os.path.basename(path) == name]
+    if not own:
+        return None, whose + "could not be found among this session's agents, so what that agent sent cannot be told"
+    return own, None
+
+
+def _changed_agents(files, links, walked, sent):
+    unread = "the transcript of one of this session's agents could not be read ("
+    out = []
+    for path in files:
+        if path in walked:
+            continue
+        try:
+            if os.stat(path).st_mtime_ns >= sent:
+                out.append(path)
+        except OSError as e:
+            return None, unread + type(e).__name__ + ")", False
+    for path in links:
+        try:
+            if os.stat(path).st_mtime_ns >= sent:
+                return None, ("the transcript of one of this session's agents is a link, which is not followed, and "
+                              "what it points at changed after the dry run, so what that agent sent cannot be told"), True
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            return None, unread + type(e).__name__ + ")", False
+    return out, None, False
+
+
+def pending_push(workdir, include_all, session_id, transcript_path, agent_id, dry_run, texts_run=None, now_ns=None,
+                 files_run=None):
+    if not isinstance(transcript_path, str) or not transcript_path.endswith(".jsonl"):
+        return None, "this session's transcript could not be read (it names no transcript file)", False
+    files, links, why = _agent_files(transcript_path)
+    if why is not None:
+        return None, why, False
+    own, why = _own_transcripts(agent_id, files, links)
+    if why is not None:
+        return None, why, False
+    paths = [transcript_path] + own
+    dries, ran = [], []
+    for k, path in enumerate(paths):
+        try:
+            dries.extend(_walk(path, session_id, SOURCE, APPLY, ran=ran)[1])
+        except (OSError, TypeError, ValueError) as e:
+            whose = "this session's transcript" if k == 0 else "the transcript of the agent that sends it"
+            return None, whose + " could not be read (" + type(e).__name__ + ")", False
+    now = time.time_ns() if now_ns is None else now_ns
+    dries.sort(key=lambda dry: dry[0])
+    ahead = [dry for dry in dries if dry[0] - now > STAMP_SLACK_NS]
+    latest, unread = _latest_dry([dry for dry in dries if dry[0] - now <= STAMP_SLACK_NS], workdir, dry_run)
+    if latest is None:
+        if _latest_dry(ahead, workdir, dry_run)[0] is not None:
+            return None, ("this session's last dry run of it is stamped later than this clock reads, so when it "
+                          "ran cannot be told and it does not count"), True
+        if unread is not None:
+            return None, "a command naming --dry-run in this session could not be read (" + unread + ")", True
+        return None, "no dry run of this directory's migrations finished in this session", True
+    (sent, _, _, text), (_, dry_all) = latest
+    if bool(dry_all) != bool(include_all):
+        return None, ("this session's last dry run of it was sent " + ("with" if dry_all else "without")
+                      + " --include-all and the push is sent " + ("with" if include_all else "without")
+                      + " it, so the two do not send the same files"), True
+    if now - sent > DRY_RUN_NS:
+        return None, ("this session's last dry run of it is older than " + str(DRY_RUN_MINUTES)
+                      + " minutes, and what is pending can have changed since"), True
+    others, why, settles = _changed_agents(files, links, paths, sent)
+    if why is not None:
+        return None, why, settles
+    for path in others:
+        try:
+            _walk(path, session_id, SOURCE, APPLY, ran=ran)
+        except (OSError, TypeError, ValueError) as e:
+            return None, "the transcript of one of this session's agents could not be read (" + type(e).__name__ + ")", False
+    for at, cwd, command, is_shell in ran:
+        if at is not None and at < sent:
+            continue
+        unsettled = _unsettles(command, is_shell, cwd, texts_run, files_run)
+        if unsettled is not None:
+            return None, unsettled + " was sent after the dry run", True
+    names = _dry_list(text)
+    if names is None:
+        return None, "the list its last dry run printed could not be read", True
+    folder = os.path.join(workdir, "supabase", "migrations")
+    try:
+        present = sorted(n for n in os.listdir(folder) if n.endswith(".sql"))
+    except OSError as e:
+        return None, "supabase/migrations could not be read (" + type(e).__name__ + ")", False
+    missing = [n for n in names if n not in present]
+    if missing:
+        return None, missing[0][:120] + ", which the dry run lists, is not in supabase/migrations", True
+    links = [n for n in names if os.path.islink(os.path.join(folder, n))]
+    if links:
+        return None, links[0][:120] + " is a link, and what it points at can change with no trace in the folder", False
+    changed, why = _changed_since(folder, present, sent)
+    if why is not None:
+        return None, why, False
+    if changed:
+        return None, (changed + " written, renamed or added after the dry run, so the push could send what "
+                      "that dry run did not list"), True
+    try:
+        if os.stat(os.path.join(workdir, "supabase", ".temp", "project-ref")).st_ctime_ns >= sent:
+            return None, "the project it is linked to was set after the dry run", True
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        return None, "supabase/.temp/project-ref could not be read (" + type(e).__name__ + ")", False
+    return [os.path.join(folder, n) for n in names], None, False
 
 
 def _why_not(meta, dries, ref, folder, names, file, workdir, dry_dir):
@@ -756,9 +1035,12 @@ def _unapproved(workdir, ref, deadline, session_id=None, transcript_path=None, a
             "only once he has, whatever commit, merge, pull, rebase or cherry pick carried it to HEAD. " + HOW_TO_TRUST)
 
 
-def on_test_project(workdir, flags, session_id=None, transcript_path=None, agent=True, unkept=None):
-    """(True, the ref) when a `supabase db query -f` run in workdir with flags goes to a project its
-    checkout marks as test (TEST_LIST, claude-config#2643), else (False, why not). Fails closed: a
+def on_test_project(workdir, flags, session_id=None, transcript_path=None, agent=True, unkept=None, ref=None):
+    """(True, the ref) when a Supabase run in workdir with flags (a `db query` from a file or typed
+    in, or a `db push`) goes to a project its checkout marks as test (TEST_LIST, claude-config#2643),
+    else (False, why not). The project is the one workdir is linked to, or ref when the caller
+    names one, as the night reader does for a connector call's project_id, which is then looked up
+    in workdir's list. Fails closed: a
     list missing, unreadable, not text, larger than TEST_LIST_BYTES, other than what git has committed
     for it, or holding any line that is not a ref or a comment marks nothing, and nor does a line
     Dan has not approved in a picker (_unapproved, claude-config#3023), read from this Mac's record
@@ -768,9 +1050,12 @@ def on_test_project(workdir, flags, session_id=None, transcript_path=None, agent
     why = _flags_why_not(flags, QUERY_FLAGS, "a test project's list covers only a run")
     if why is not None:
         return False, why
-    ref, why = _linked_ref(workdir)
     if ref is None:
-        return False, why
+        ref, why = _linked_ref(workdir)
+        if ref is None:
+            return False, why
+    elif not isinstance(ref, str) or not REF.fullmatch(ref):
+        return False, "the call names no project ref"
     path = os.path.join(workdir, TEST_LIST)
     try:
         with open(path, "rb") as f:

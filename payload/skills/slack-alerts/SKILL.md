@@ -76,16 +76,6 @@ again, the retry schedule, the runbook) already has a home in the code and the r
 - Sentence case, plain words, and commas, colons and full stops for punctuation.
 - A credential inside the other system's answer (a token, a key, a password) is cut out of the
   error block. A cleaner the project already runs on error text stays in place.
-- A person's phone number is never shown in full, in any slot, the error block and a link's label
-  included: show at most its last 4 digits (`the number ending 0147`). The checker's `phone-number`
-  rule refuses any run of 10 or more digits, with or without spaces, dots, hyphens, slashes or
-  parentheses between them. These pass, since they can be told apart: the hidden address of an http or
-  https link (a number in a `tel:` link is refused), a Slack channel, user or message id, a date, a date and time, a timestamp, an amount after its
-  currency sign, a count with commas, a server's address, and an id joined to letters. In code
-  (backticks or the error block) a run of digits is an id, so there only a number that starts with
-  a plus, or has the 10 digit shape of a US number with or without its leading 1, is refused. An
-  address shown in the open is judged only for a number that starts with a plus or is written in
-  its 3, 3 and 4 digit groups.
 
 ## Examples
 
@@ -234,9 +224,8 @@ the checker, one entry per line: the date, the alert's key, and what that alert 
   such as `8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3`, may stand alone on a list line after a label saying
   what it is (`Queue row: ` and the id). An id with no label, in a sentence, or with more words
   after it fails. A short number such as `Queue row: 4817` passes with no record at all.
-- `exempt` and any rule but `empty` and `phone-number`: that alert is not judged on that one rule,
-  such as `bare-url` for an alert that keeps the address of the page it is about. Every other rule
-  still applies.
+- `exempt` and one rule: that alert is not judged on that one rule, such as `bare-url` for an
+  alert that keeps the address of the page it is about. Every other rule still applies.
 
 The project's test passes the record with every message it renders:
 
@@ -248,6 +237,137 @@ checker cannot read (no date, a date that is not a day, an allowance or rule it 
 second copy of an entry) exits 2 naming the line, and the whole record is refused with it. With no
 record nothing beyond the standard is allowed. Each entry is Dan's to add, with his date: never
 add one to make a failing message pass.
+
+## What is recorded at an edit and at a commit
+
+A guard, `~/.claude/hooks/slack-message-gate.sh`, runs before every edit and every `git commit`
+(claude-config#5091). **Today it only records.** It refuses nothing and says nothing about any
+message, in every repository (its one notice is that it could not write its own record or count
+an edit). It writes what it would have held, and why, to a log on this Mac, and whether it ever
+holds anything is Dan's decision once the counts from both MacBooks are in. Nothing in this section
+is a hold yet, and nothing here asks you to wait for it.
+
+**At an edit** it asks one thing: has this session, or this agent, loaded this skill (the Skill
+tool, `/slack-alerts` typed, or a read of this file)? It asks that only about a file the repository
+lists (below), or a file that names a Slack posting method or address and is neither a test nor a
+document. It never searches the repository to work out which text reaches Slack. An edit made
+without the skill loaded is recorded as `skill-not-loaded`.
+
+**At a commit** it judges the messages themselves, in a repository that says how to print them.
+Such a repository keeps two files:
+
+- `.claude/slack-messages.json`, its declaration:
+
+      {"print": ["python3", "tools/print-slack-messages.py"],
+       "files": ["alerts/heartbeat.py", "alerts/words.json"],
+       "conversionIssue": 41,
+       "record": "slack-alerts-record.txt"}
+
+  `print` is a command, one word to an entry, that writes every message the code posts to its
+  standard output, each with the longest values the code can produce. The guard runs it from the
+  top of the repository behind `~/.claude/hooks/slack-print-fence.sh`, so it has no network, can
+  post nothing, and is refused every file write but its temp folder (`TMPDIR`, an empty folder
+  made for that run and removed after), every preference write, every signal to a program it did
+  not start, and nearly every service of the login session, the pasteboard among them. So write
+  it to read files and print, and nothing else: a print that needs more fails, and is recorded as
+  a print that failed. Of the settings in the session's environment it is handed only `PATH`,
+  `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE` and that `TMPDIR`, so it cannot read a key or token from
+  one. It has 60 seconds. `files` names
+  each file that words a message, as a path
+  from the top of the repository. `conversionIssue` is the issue that tracks the messages marked
+  `waiting`. `record` is the project's record (above), and is left out where there is none.
+- `.claude/slack-messages.printed.json`, what that command printed, committed with the change:
+
+      {"messages": [
+        {"key": "heartbeat-missed", "kind": "alert", "urgent": true,
+         "payload": {"text": "*Heartbeat missed for 2 hours*"}},
+        {"key": "queue-backlog", "kind": "alert", "urgent": false, "waiting": true,
+         "payload": {"text": "Queue is backed up", "blocks": []}}]}
+
+  `key` names the message (a letter or digit first, then letters, digits, dot, colon, dash and
+  underscore, 64 characters at most, each key once). `kind` and `urgent` are what the checker is
+  told. `payload` is exactly what Slack receives. `"waiting": true` marks a message that failed the
+  standard before the repository declared its messages and has not been reworded yet. The print
+  command never writes that mark: it lives in the committed file only. So each time the file is
+  written again from the print command, put the mark back on every message the last commit marks
+  that has not been reworded to pass.
+
+When a commit changes a listed file, the declaration, the printed file or a file that names a
+posting method, the guard prints again, compares the result with the printed file of the last
+commit, and runs `check_alert.py` on each message whose payload, kind or urgency differs: on its
+text and on the words of its blocks and attachments, as Slack shows them. A message sent as blocks
+or attachments with no text is judged on those words. A message that did not change is never
+judged, waiting or not. A commit is judged on the working tree as it stands before its command
+runs, changes the commit does not take included: a file changed but not staged, and a new file git
+does not track yet. A change the same command makes before it commits is not seen.
+
+A `git commit` that ends a merge (after a conflict, or after `git merge --no-commit`) has two
+parents or more, and is judged on what differs from every one of them. A message the other branch
+brought in is that branch's change, judged where it was committed, so it is not judged again. A
+message reworded while the merge is ended is in neither parent's printed file and is judged like
+any other, and so are words no parent holds that come from joining two branches. "The last
+commit" in the tables below means every parent for such a commit: a file is a changed file only
+where it differs from each of them, a mark or a declaration is added or taken away only where no
+parent or every parent held it. Two rows go parent by parent instead, so two listed files that
+each differ from only one parent count in both. `no-listed-file-changed` is recorded, and the
+print not run, only where the commit differs from some one parent in no listed file, neither of
+the two files and no file naming a posting method. `words-changed-no-listed-file` is recorded
+only where it differs from some one parent that holds a printed file in no listed file. A file
+that is a test by the push gates' own rule (`is_test` in
+`hooks/lib/source-class.sh`, which the guard asks and keeps no copy of) is never judged as a
+sender, and neither is a document or a fixtures folder. What it records as something it would have
+held:
+
+| Recorded | What happened | What clears it |
+|---|---|---|
+| `skill-not-loaded` | an edit to a listed file, or to one naming a posting method, with this skill not loaded | load this skill before the edit |
+| `fails-checker` | a message that changed fails the standard | reword it until the checker passes |
+| `waiting-still-fails` | a waiting message changed and still fails, recorded with the conversion issue | bring a message you change up to the standard in the same change |
+| `waiting-mark-kept` | a waiting message changed and now passes, and still carries the mark | take `"waiting"` off it |
+| `waiting-mark-added` | a message carries the mark and the last commit's printed file did not hold it as waiting, with its words changed or not and whatever the checker says of it. The commit that first adds the printed file records nothing for a marked message | take the mark off and reword the message |
+| `cannot-be-judged` | a message that changed gives the checker nothing it can judge, recorded with why: `kind` (its kind is none of alert, recovery, reminder, digest, request), `mrkdwn-off` (its payload sets `"mrkdwn": false`), `part-unread` (its blocks or attachments hold a part the reading does not know, such as a table block, an attachment's `actions`, or a `plain_text` object holding markup, or are not the shape Slack takes, such as `blocks` or `attachments` that is not a list, or a block that is not an object, whatever words the rest holds), `blocks-no-words` (its text or attachments hold words and its blocks, which Slack shows in place of the text, hold none), `no-words` (no text, and no words in its blocks or attachments), `other` (the reading refused it for a reason this list does not name; none is known today) | give it a kind from the list; take `"mrkdwn": false` out; send `blocks` and `attachments` as lists of objects, and the part as a section, header, context, actions or rich text block, with markup as `mrkdwn`; put the words in the blocks or drop the blocks; or send words |
+| `words-changed-no-listed-file` | a message is new or its words differ from the last commit's printed file, and no changed file is listed in `files`. Never the commit that first adds the printed file, and never a mark added with the words unchanged | add the file that words them to `files` |
+| `print-failed`, `print-timed-out`, `print-unreadable` | the print command ended with an error, ran past its 60 seconds, or printed something that is not the format above or more than 8 MB (it is stopped as it passes that) | fix the print command |
+| `sender-added-no-declaration` | a repository with no declaration gained a file that names a posting method (one git sees as moved is not a new one) | add the two files above |
+| `declaration-unreadable` | the commit changes the declaration and it cannot be read | fix the declaration |
+| `declaration-removed` | the commit takes away the declaration the last commit held, so nothing in the repository is judged after it | keep the declaration while any code there posts to Slack |
+
+A print that failed is recorded as a print that failed, never as a failing message, and so is a
+checker that could not run. Every other record holds nothing:
+
+| Recorded | What happened | What clears it |
+|---|---|---|
+| `skill-loaded`, `judged` (each changed message as `passes`), `no-message-changed`, `sender-changed-no-declaration` | judged, and nothing to hold: the skill was loaded, each changed message passes, the print matches the last commit's printed file, or a repository with no declaration changed a file that already named a posting method | nothing to clear |
+| `nothing-to-check`, `no-listed-file-changed` | nothing to judge, counted apart: no declaration and no changed file that names a posting method, or a declaration and no changed file that is listed, names a posting method or is one of the two files, so the print was not run | nothing to clear |
+| `checker-not-run` | the checker could not be loaded or run on a changed message, or it refused the project's record (a line it cannot read, or an entry for a message the print no longer holds); a commit that held nothing and changed such a message is counted as not judged | run `check_alert.py` with the record: where it refuses a line, fix that line or take out the entry; where it does not run, run `claude-sync pull`, which installs the checker and the reading it uses |
+| `transcript-unreadable` | at an edit, the session's or agent's own transcript could not be read, so whether the skill was loaded is not known | nothing in the repository clears it |
+| `fence-failed` | the fence around the print could not be set up or shown to hold, so the print was not run | nothing in the repository clears it |
+| `printed-unreadable`, `last-printed-unreadable` | the printed file in the folder, or the last commit's, is not the format above | write it again from the print command, and put back the `waiting` marks of the last commit whose file can be read |
+| `record-unreadable` | the `record` the declaration names is not in the repository or is outside it, so no message was judged | name the record's real path in `record`, or leave `record` out where there is none |
+| `declaration-unreadable`, holding nothing | the declaration cannot be read and the commit does not change it | fix the declaration |
+| `changes-unread` | git could not list what the commit changes (a damaged index, for one, or a merge whose other parent is no commit in the repository) | repair the repository until `git status` works |
+| `merge-unread` | whether the commit ends a merge could not be read: git's own folder was not found, or its `MERGE_HEAD` names no commit | end or abort the merge with git until `git status` reads cleanly |
+| `folder-untold` | the folder the commit runs in is made as the line runs (a variable, a substitution) | name the folder in the command |
+| `not-a-repository` | the folder the commit names is in no git repository | nothing to clear |
+| `crashed`, `no-python`, `timed-out` | the guard's own failure: it raised, python3 is not on the path, or it ran past its own limit. The call goes through | nothing in the repository clears it |
+
+The rows from `checker-not-run` to `not-a-repository` are counted apart as not judged, and the
+last row as the guard's own failures. A judged commit also
+records `stale`: whether the printed file in the folder differs from what the print command
+printed, or is not there. It holds nothing; to clear it, print again, put back the `waiting` marks
+as above and commit the result. A commit's record also says how many parents it has (`parents`: 2
+or more ends a merge) and what else was under way (`during`: `rebase`, `am`, `cherry-pick`,
+`revert` or `squash`). A commit made with one of those five under way has one parent and is
+judged against it, so what a picked, replayed or squashed commit brings in is counted as that
+commit's own change, and the counts say how many such commits there were. The one such commit
+with more is a merge that `git rebase --rebase-merges` stopped on: it has two parents or more and
+is judged as a merge, against every parent. The log keeps the repository's folder name, the
+message's key, the rules it failed and the outcome.
+It keeps no word of any message, no path and no command.
+
+Read the counts with `python3 tools/count-slack-edits.py` from a checkout of claude-config. It
+reads `~/.claude/state/slack-message-gate/` and changes nothing. That folder is on one Mac and is
+not synced, so for both MacBooks copy the other Mac's folder over and name both.
 
 ## Around the message
 

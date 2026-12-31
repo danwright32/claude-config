@@ -30,6 +30,7 @@ import {
   rotationStamp,
   type LogRead,
 } from './prline.ts'
+import { KEEP_SCRIPT, KEPT_FOLDER, KEPT_LOOK_MS, KEPT_NONE, KEPT_READ_BYTES, KEPT_SWEEP_MINUTES, LOOK_SCRIPT, keptName, keptText, readKept, type GrowthReading } from './kept.ts'
 import {
   DEADLINE_MS,
   FOLDER_JUDGE_MAX,
@@ -89,9 +90,7 @@ import {
   type CachedIssue,
   type Decision,
   type Held,
-  type KeptReading,
   type Question,
-  type Ranked,
   type ShellRun,
   type ShellTarget,
 } from './rules.ts'
@@ -113,6 +112,7 @@ const LATE = `not read within ${DEADLINE_MS / 1000} seconds`
 const APPEND_MS = 5_000
 
 class Late extends Error {}
+class Cut extends Error {}
 type Deadline = { at: number }
 
 const msg = (err: unknown) => errorText(err, MOD)
@@ -180,12 +180,11 @@ const within = async <T>($: EngineInterface, d: Deadline, work: Promise<T>): Pro
   }
 }
 
-// A command run inside what is left of the deadline.
-const runIn = async ($: EngineInterface, d: Deadline, argv: string[], init: { env?: Record<string, string>; stdin?: string } = {}): Promise<GhRun> => {
+const runIn = async ($: EngineInterface, d: Deadline, argv: string[], init: { env?: Record<string, string>; stdin?: string } = {}): Promise<GhRun & { isStdoutTruncated: boolean }> => {
   const ms = await left($, d)
   if (ms <= 0) throw new Late()
   const r = await $.process.run(argv, { timeoutMs: ms, ...(init.env ? { env: init.env } : {}), ...(init.stdin !== undefined ? { stdin: init.stdin } : {}) })
-  return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }
+  return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr, isStdoutTruncated: r.isStdoutTruncated }
 }
 
 const shared = async <T>(
@@ -284,13 +283,15 @@ const issuesFor = async ($: EngineInterface, repo: string, d: Deadline): Promise
   }
 }
 
-type Reading = KeptReading & { sha: string; ranked: Ranked; tracked: string[] }
-type RankFacts = (Reading & { madeAt?: string; readFailed?: string }) | { unread: string; sha: string | null }
+type Reading = GrowthReading & { keptAt?: string }
+type RankFacts = (Reading & { madeAt?: string; readFailed?: string }) | { unread: string; sha: string | null; listed?: string[] }
 type GrowthRead = { key: string; done: Promise<Reading | { unread: string }> }
 const READINGS_KEPT = 8
 const readings = new Map<string, Reading>()
 const growthReads = new Map<string, GrowthRead>()
-const growthFailures = new Map<string, string>()
+const growthFailures = new Map<string, { why: string; cutAt?: string; listed?: string[] }>()
+const keptFaults = new Map<string, string>()
+const heldBy = new Map<string, boolean>()
 const growthWaits = new Map<string, Map<string, Deadline>>()
 
 const growthWait = (call: string | undefined, repo: string, d: Deadline): Deadline => {
@@ -313,35 +314,88 @@ const judgeCall = async ($: EngineInterface, tool: string, id: string, path: str
 const gitIn = async ($: EngineInterface, d: Deadline, root: string, args: string[], okCodes: number[] = [0]) => {
   const r = await runIn($, d, ['git', '-C', root, ...args])
   if (!okCodes.includes(r.exitCode)) throw new Error(`git ${args[0]} failed: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  if (r.isStdoutTruncated) throw new Cut(`git ${args[0]} printed more than the ${KEPT_READ_BYTES} bytes a read gives back`)
   return r.stdout
 }
 
-const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): Promise<Reading | { unread: string }> => {
+const holdReading = (reading: Reading) => {
+  readings.delete(reading.repo)
+  readings.set(reading.repo, reading)
+  while (readings.size > READINGS_KEPT) readings.delete(readings.keys().next().value as string)
+}
+
+const branchHolds = async ($: EngineInterface, d: Deadline, root: string, head: string, sha: string): Promise<boolean> => {
+  const pair = `${head} ${sha}`
+  const known = heldBy.get(pair)
+  if (known !== undefined) return known
+  const { exitCode } = await runIn($, d, ['git', '-C', root, 'merge-base', '--is-ancestor', sha, head])
+  if (exitCode === 0 || exitCode === 1) heldBy.set(pair, exitCode === 0)
+  return exitCode === 0
+}
+
+const lookKept = async ($: EngineInterface, root: string, rev: string, repo: string, head: string): Promise<Reading | undefined> => {
+  keptFaults.delete(repo)
   try {
-    const own: Deadline = { at: (await $.clock.now()) + GROWTH_READ_MS }
-    const [log, tree] = await Promise.all([
-      gitIn($, own, root, ['log', rev, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']),
-      gitIn($, own, root, ['ls-tree', '-r', '--name-only', rev]),
-    ])
-    const growth = parseNumstat(log)
-    const bar = barFor(repo)
-    const cands = sizeCandidates(growth, bar)
-    const sizes = cands.length ? parseLineCounts(await gitIn($, own, root, ['grep', '-c', '', rev, '--', ...cands], [0, 1]), rev) : {}
-    const reading: Reading = { key, repo, rev, rule: RULE_VERSION, at: await $.clock.now(), sha: head, ranked: rank(growth, sizes, bar), tracked: tree.split('\n').filter(Boolean) }
-    readings.delete(repo)
-    readings.set(repo, reading)
-    while (readings.size > READINGS_KEPT) readings.delete(readings.keys().next().value as string)
+    const d: Deadline = { at: (await $.clock.now()) + KEPT_LOOK_MS }
+    const { dir } = await folderOf($, 'no growth reading is kept')
+    const r = await runIn($, d, ['/bin/sh', '-c', LOOK_SCRIPT, MOD, `${dir}/${KEPT_FOLDER}/${keptName(repo)}`])
+    if (r.exitCode === KEPT_NONE) return undefined
+    if (r.exitCode !== 0) throw new Error(firstLine(r.stderr) || `its read exited ${r.exitCode}`)
+    if (r.isStdoutTruncated) throw new Error(`it is too large to read, over the ${KEPT_READ_BYTES} bytes a read gives back`)
+    const k = readKept(r.stdout, repo)
+    if ('why' in k) throw new Error(k.why)
+    const use = readingUse(k.reading, { repo, rev, sha: head, now: await $.clock.now() })
+    if (use === 'none') throw new Error('it is over a day old, or of another default branch')
+    const own = readings.get(repo)
+    if (use !== 'same' && own?.rev === rev && own.at >= k.reading.at) return undefined
+    if (k.reading.sha !== head && !(await branchHolds($, d, root, head, k.reading.sha))) throw new Error('it was read at a commit this branch is not known to hold')
+    const reading: Reading = { ...k.reading, keptAt: new Date(k.reading.at).toISOString() }
+    holdReading(reading)
+    if (use !== 'same') return undefined
     growthFailures.delete(repo)
     return reading
   } catch (err) {
+    keptFaults.set(repo, err instanceof Late ? `not read within ${KEPT_LOOK_MS / 1000} seconds` : msg(err))
+    return undefined
+  }
+}
+
+const keepReading = async ($: EngineInterface, root: string, reading: Reading) => {
+  const d: Deadline = { at: (await $.clock.now()) + APPEND_MS }
+  const { dir } = await folderOf($, 'the growth reading has nowhere to be kept')
+  if ((await gitIn($, d, root, ['rev-parse', '--is-shallow-repository'])).trim() !== 'false') return
+  const text = keptText(reading)
+  const bytes = new TextEncoder().encode(text).length
+  if (bytes > KEPT_READ_BYTES) throw new Error(`the growth reading could not be kept: it is ${bytes} bytes, over the ${KEPT_READ_BYTES} that can be read back`)
+  const r = await runIn($, d, ['/bin/sh', '-c', KEEP_SCRIPT, MOD, `${dir}/${KEPT_FOLDER}`, keptName(reading.repo), String(bytes), String(KEPT_SWEEP_MINUTES)], { stdin: text })
+  if (r.exitCode !== 0) throw new Error(`the growth reading could not be kept: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+}
+
+const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): Promise<Reading | { unread: string }> => {
+  let listing: Promise<string[]> | undefined
+  try {
+    const own: Deadline = { at: (await $.clock.now()) + GROWTH_READ_MS }
+    listing = gitIn($, own, root, ['ls-tree', '-r', '--name-only', head]).then(tree => tree.split('\n').filter(Boolean))
+    const [log, tracked] = await Promise.all([gitIn($, own, root, ['log', head, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']), listing])
+    const growth = parseNumstat(log)
+    const bar = barFor(repo)
+    const cands = sizeCandidates(growth, bar)
+    const sizes = cands.length ? parseLineCounts(await gitIn($, own, root, ['grep', '-c', '', head, '--', ...cands], [0, 1]), head) : {}
+    const reading: Reading = { key, repo, rev, rule: RULE_VERSION, at: await $.clock.now(), sha: head, ranked: rank(growth, sizes, bar), tracked }
+    holdReading(reading)
+    growthFailures.delete(repo)
+    $.clock.after(0, () => void keepReading($, root, reading).catch(err => failed($, root, err, 'unkept')))
+    return reading
+  } catch (err) {
     const unread = err instanceof Late ? `not read within ${GROWTH_READ_MS / 1000} seconds` : msg(err)
-    growthFailures.set(repo, unread)
+    const listed = err instanceof Cut ? await listing?.catch(() => undefined) : undefined
+    growthFailures.set(repo, { why: unread, ...(err instanceof Cut ? { cutAt: key } : {}), ...(listed ? { listed } : {}) })
     return { unread }
   }
 }
 
 const beginGrowthRead = ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): GrowthRead => {
-  const run: GrowthRead = { key, done: Promise.resolve().then(() => readGrowth($, root, rev, repo, head, key)) }
+  const run: GrowthRead = { key, done: Promise.resolve().then(async () => (await lookKept($, root, rev, repo, head)) ?? readGrowth($, root, rev, repo, head, key)) }
   growthReads.set(repo, run)
   const drop = () => {
     if (growthReads.get(repo) === run) growthReads.delete(repo)
@@ -360,23 +414,44 @@ const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBra
     const now = await $.clock.now()
     const key = rankingKey(repo, head, now)
     const kept = readings.get(repo)
-    if (kept && readingUse(kept, { repo, rev, sha: head, now }) === 'same') return kept
+    const use = readingUse(kept, { repo, rev, sha: head, now })
+    if (kept && use === 'same') return kept
+    const cutKnown = (): RankFacts | undefined => {
+      const known = growthFailures.get(repo)
+      return known?.cutAt === key ? { unread: known.why, sha: head, ...(known.listed ? { listed: known.listed } : {}) } : undefined
+    }
+    const cut = cutKnown()
+    if (cut) return cut
+    const askWhetherHeld = (r: Reading) => {
+      if (r.sha !== head) void branchHolds($, d, root, head, r.sha).catch(() => false)
+    }
+    if (kept && use === 'stand-in') askWhetherHeld(kept)
     let failure: string | undefined
     try {
       for (let joined = growthReads.has(repo), tries = 0; tries < 2; tries += 1) {
         const run = growthReads.get(repo) ?? beginGrowthRead($, root, rev, repo, head, key)
         const r = await within($, growthWait(call, repo, d), run.done)
         if ('ranked' in r && r.key === key) return r
+        if ('ranked' in r) askWhetherHeld(r)
         failure = 'unread' in r ? r.unread : failure
+        const ended = cutKnown()
+        if (ended) return ended
         if (!joined) break
         joined = false
       }
     } catch (err) {
       if (!(err instanceof Late)) throw err
       const last = readings.get(repo)
-      const before = failure ?? growthFailures.get(repo)
-      if (last && readingUse(last, { repo, rev, sha: head, now: await $.clock.now() }) === 'stand-in') return { ...last, sha: head, madeAt: last.sha, ...(before ? { readFailed: before } : {}) }
-      return { unread: before ? `${LATE}, and the read before it failed (${before})` : LATE, sha }
+      const before = failure ?? growthFailures.get(repo)?.why
+      const mayStandIn = last && readingUse(last, { repo, rev, sha: head, now: await $.clock.now() }) === 'stand-in'
+      if (mayStandIn && (last.sha === head || heldBy.get(`${head} ${last.sha}`))) return { ...last, sha: head, madeAt: last.sha, ...(before ? { readFailed: before } : {}) }
+      const fault = keptFaults.get(repo)
+      const why = [
+        before ? `the read before it failed (${before})` : '',
+        mayStandIn ? `the reading before it is of commit ${last.sha}, which this branch is not known to hold` : '',
+        fault ? `the reading kept on this Mac could not be used (${fault})` : '',
+      ].filter(Boolean)
+      return { unread: [LATE, ...why].join(', and '), sha }
     }
     return { unread: failure ?? 'the read that finished was for another head of the default branch', sha }
   } catch (err) {
@@ -454,7 +529,7 @@ const keepError = async ($: EngineInterface, path: string, error: string): Promi
 // own, so a failure here can never reach the call (L561, L95). `kept` says what it means for the
 // call: `held` holds an edit, `shell` a command whose writes could not be read and `run` a command
 // whose judging failed after that; `between` is work off any call's path.
-const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'held' | 'unlogged' | 'shell' | 'run' | 'command' | 'rotation' | 'handed' | 'between' = 'held') => {
+const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'held' | 'unlogged' | 'shell' | 'run' | 'command' | 'rotation' | 'handed' | 'between' | 'unkept' = 'held') => {
   const error = msg(err)
   let n = 1
   try {
@@ -470,6 +545,8 @@ const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'hel
     $.ui.log(
       kept === 'rotation'
         ? `The area check could not rotate its log (${error}); nothing was lost, and ${where}.`
+        : kept === 'unkept'
+        ? `The area check could not keep its growth reading for later sessions (${error}); this session still uses it, and ${where}.`
         : kept === 'shell'
         ? `The area check could not read what a shell command writes (${error}), so it held the command; ${where}.`
         : kept === 'run'
@@ -572,7 +649,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
       ? gitIn($, d, b.root, ['merge-base', 'HEAD', `origin/${b.defaultBranch}`]).then(s => s.trim() || null).catch(() => null)
       : Promise.resolve(null),
   ])
-  const tracked = 'tracked' in ranked && (!ranked.madeAt || ranked.madeAt === ranked.sha) ? ranked.tracked : []
+  const tracked = 'tracked' in ranked ? (!ranked.madeAt || ranked.madeAt === ranked.sha ? ranked.tracked : []) : (ranked.listed ?? [])
   const bar = barFor(repo)
   const matches = issues.state === 'unread' ? [] : issuesNaming(rel, issues.issues, tracked, bar.folderMax)
   const own = [...new Set([...b.issues, ...goal.issues])]
@@ -595,6 +672,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
       mergeBase,
       head: ranked.sha,
       ...('madeAt' in ranked && ranked.madeAt ? { growthHead: ranked.madeAt } : {}),
+      ...('keptAt' in ranked && ranked.keptAt ? { growthKept: ranked.keptAt } : {}),
       ...('readFailed' in ranked && ranked.readFailed ? { growthReadFailed: ranked.readFailed } : {}),
       ...extra,
       why: j.why,
@@ -638,6 +716,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
     shown: matches.filter(m => j.shown.includes(m.n)),
     issues: issues.state === 'unread' ? { state: 'unread', why: issues.why } : { state: issues.state },
     growth,
+    ...('madeAt' in ranked && ranked.madeAt && ranked.madeAt !== ranked.sha ? { growthHead: ranked.madeAt } : {}),
     branch: b.branch,
     mergeBase,
     ...(declined ? { declined } : {}),

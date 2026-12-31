@@ -89,7 +89,8 @@ suite_isolation_seams(){
     'MWR_PHASE_DIR merge-phases' \
     'SYNC_LOG_FILE sync-log' \
     'CLAUDE_SLEEP_RECORD sleep-record/current.json' \
-    'PAYLOAD_WRITE_REFUSAL_LOG payload-write-refusals'
+    'PAYLOAD_WRITE_REFUSAL_LOG payload-write-refusals' \
+    'SLACK_MESSAGE_GATE_LOG_DIR slack-message-gate'
 }
 
 # Takes out of the environment the settings that belong to one run of run-all-tests.sh alone. The
@@ -103,7 +104,8 @@ suite_isolation_seams(){
 # (claude-config#5509).
 suite_isolation_unset_run_own(){
   unset HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE \
-    HOOK_TESTS_UNMEASURED_FILE HOOK_TESTS_ROOT HOOK_TESTS_SLOT
+    HOOK_TESTS_UNMEASURED_FILE HOOK_TESTS_ROOT HOOK_TESTS_SLOT HOOK_TESTS_BACKSTOP_RESERVE \
+    HOOK_TESTS_BACKSTOP_POLL HOOK_TESTS_BACKSTOP_PIDFILE SUITE_WALL_RECORD SUITE_WALL_RECORD_OF
 }
 
 # Every seam this file points somewhere, one per line: the seams, then the claude binary.
@@ -157,6 +159,7 @@ suite_isolate(){
       SYNC_LOG_FILE) export SYNC_LOG_FILE="$at" ;;
       CLAUDE_SLEEP_RECORD) export CLAUDE_SLEEP_RECORD="$at" ;;
       PAYLOAD_WRITE_REFUSAL_LOG) export PAYLOAD_WRITE_REFUSAL_LOG="$at" ;;
+      SLACK_MESSAGE_GATE_LOG_DIR) export SLACK_MESSAGE_GATE_LOG_DIR="$at" ;;
       *) echo "suite-isolation: the seam $var is listed but suite_isolate has no line setting it." >&2; return 2 ;;
     esac
   done <<< "$seams"

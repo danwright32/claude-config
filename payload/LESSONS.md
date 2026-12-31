@@ -5990,6 +5990,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   (claude-config#5108, 2026-12-13)
   NO CHECK: whether a caller can set the marker depends on how the guard is reached, which no static check can see.
   SHORT: Read a test switch's marker from somewhere the guarded caller cannot set, or any program reaching the guard turns on every test seam behind it.
+- **L956. Never start a tool holding a secret from inside an untrusted checkout, since npx and tools like it run a copy committed there instead of yours.**
+  (bidspoke#6178, 2026-12-30)
+  NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as bidspoke#6178
 - **L912. A CI job that runs a pull request's own code must hold no write permission, because anything that code runs acts with the token; put writes in a separate job that runs none of it and takes the first job's output as an artifact.**
   (new-agent-onboarding#1159, 2026-12-10)
   NO CHECK: no shared check yet; each repository needs its own workflow test, the first filed as new-agent-onboarding#1159
@@ -10747,6 +10750,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Close a PR as contained in main only if its CURRENT head is inside a merged PR; one that says it carried the branch names an older head.
 - **L852. A call the caller stops waiting for is not canceled and may still land, so whenever it takes a lock, lease, claim or reservation, the give up path must release what the late answer shows was taken, or the thing taken must expire before the work it guards does. Otherwise the abandoned call holds the very thing every retry needs, and each retry is refused for as long as it lives.** (bidspoke#3630, 2026-11-12)
   SHORT: A call you stop waiting for may still land, so release the lock, lease or claim its late answer took, or have it expire before the work it guards.
+- **L1050. Treat a 5xx answer to a send or write as unknown, never as refused: it may have landed, so check the other system before offering a resend.** (ovation#1283, 2026-12-30)
+  NO CHECK: only a reader can tell a write that does harm when repeated from one that is safe
 - **L887. A compare and swap must be conditioned on every value its decision read, not only the values it writes, or a concurrent change to an input it does not write slips through and the write lands on a judgment that no longer holds.** (slate#5686, 2026-12-05)
   NO CHECK: which values a write decision depended on is semantic, so no scan can list them in general; Slate#5686 adds a test for its own case
   SHORT: A compare and swap must check every value its decision read, not only those it writes, or a change to an unwritten input lands unseen.

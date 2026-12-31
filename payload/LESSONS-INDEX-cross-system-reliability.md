@@ -144,5 +144,6 @@ which is NOT loaded into the session.
 - L829. Parallel branches can reuse a migration version, and the second is skipped as applied; check versions before applying, and fail CI on a duplicate.
 - L836. Close a PR as contained in main only if its CURRENT head is inside a merged PR; one that says it carried the branch names an older head.
 - L852. A call you stop waiting for may still land, so release the lock, lease or claim its late answer took, or have it expire before the work it guards.
+- L1050. Treat a 5xx answer to a send or write as unknown, never as refused: it may have landed, so check the other system before offering a resend.
 - L887. A compare and swap must check every value its decision read, not only those it writes, or a change to an unwritten input lands unseen.
 - L914. A test that runs git in a throwaway repository must drop every GIT_ variable it inherits, since a git hook exports GIT_DIR at the real repository.

@@ -1,6 +1,6 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
-import { hasFlag, type Cmd } from './nobuild.ts'
+import { flagWords, hasFlag, packageName, supabaseReadings, type Cmd } from './nobuild.ts'
 import { asTyped, codeLines } from './inlinecode.ts'
 import { asGhApi, isGithubApi, webRequest } from './webrequest.ts'
 import { gitGlobals } from './gitplace.ts'
@@ -180,7 +180,7 @@ const SHAPES: Record<string, Shape> = {
   railway: plain => (plain[0] === 'down' ? 'delete with railway down' : undefined),
 }
 
-const toolOf = (word: string | undefined): string => ((word ?? '').split('/').pop() ?? '').replace(/@[^/]*$/, '')
+const toolOf = packageName
 
 const VALUED_FLAG =
   /^--(?:access-token|account|api-key|app|as|auth|aws-profile|cluster|config|configuration|context|cwd|dns-resolver|endpoint-url|env|env-file|environment|filename|filter|format|impersonate-service-account|kube-context|kubeconfig|name|namespace|org|output|profile|project|project-id|project-name|project-ref|query|region|remote|request-timeout|resource-group|scope|selector|server|service|site|stack|stage|subscription|target-org|token|user|verbosity|workdir|zone)$/
@@ -211,11 +211,15 @@ const wordsPastFlags = (args: readonly string[], takesValue: (flag: string) => b
 const subcommandWords = (cmd: string, args: readonly string[]): string[] =>
   wordsPastFlags(args, flag => VALUED_FLAG.test(flag) || VALUED_SHORT[cmd]?.test(flag) === true)
 
+const LINKED_OFF = /^(?:0|f|false)$/i
+const linkedOn = (w: string): boolean => w === '--linked' || (w.startsWith('--linked=') && !LINKED_OFF.test(w.slice('--linked='.length)))
+
 export const serviceBan = (words: readonly string[]): string | undefined => {
   const cmd = toolOf(words[0])
   if (!SERVICE_CLIS.has(cmd)) return undefined
   const args = words.slice(1)
-  if (args.some(w => w === '--help' || w === '-h' || w === '--local' || w === '--dry-run')) return undefined
+  const flags = flagWords(args)
+  if (flags.some(w => w === '--help' || w === '-h' || w === '--local' || w === '--dry-run')) return undefined
   const plain = subcommandWords(cmd, args).slice(0, DEPTH)
   if (OWN_SETTINGS.has(cmd) && /^config(?::|$)/.test(plain[0] ?? '')) return undefined
   const upTo = (i: number) => [cmd, ...plain.slice(0, i + 1)].join(' ')
@@ -230,7 +234,7 @@ export const serviceBan = (words: readonly string[]): string | undefined => {
   if (gone >= 0) return `delete with ${upTo(gone)}`
   const paused = plain.findIndex(w => VERB_PAUSES.test(w))
   if (paused >= 0) return `pause with ${upTo(paused)}`
-  if (cmd === 'supabase' && plain[0] === 'db' && plain[1] === 'reset' && args.some(w => w === '--linked' || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
+  if (cmd === 'supabase' && [plain, ...supabaseReadings(args)].some(read => read[0] === 'db' && read[1] === 'reset') && flags.some(w => linkedOn(w) || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
   return undefined
 }
 
@@ -302,7 +306,7 @@ const BIN_PATH = /(?:^|\/)\.?bin\/[^/]+$/
 const INLINE_CODE_FLAG = /^-\w*[ce]$/
 const SHELL_SCRIPT = /[^/]\.sh$/
 const NESTING = 3
-const RUNS_ANOTHER = ['rtk', 'timeout', 'nohup', 'nice', 'time', 'command', 'builtin', 'exec', 'eval', 'noglob', 'nocorrect', 'chronic', 'unbuffer', 'stdbuf', 'caffeinate', 'script', 'xargs', 'find', 'op', 'mise', 'doppler', 'bun', 'uv', 'python3?', 'node']
+export const RUNS_ANOTHER = ['rtk', 'timeout', 'nohup', 'nice', 'time', 'command', 'builtin', 'exec', 'eval', 'noglob', 'nocorrect', 'chronic', 'unbuffer', 'stdbuf', 'caffeinate', 'script', 'xargs', 'find', 'op', 'mise', 'doppler', 'bun', 'uv', 'python3?', 'node']
 
 const RUNS = new RegExp(`^(?:\\S*/)?(?:git|gh|${GH_THROUGH_ALLOWANCE}|curl|wget|cd|env|sudo|${RUNS_ANOTHER.join('|')}|bash|sh|zsh|npx|bunx|pnpm|yarn|npm|claude-sync|[^\\s/]+\\.sh|${[...SERVICE_CLIS, ...MAILERS].join('|')})\\s`)
 
@@ -337,8 +341,8 @@ const wrappedCommand = (c: Cmd): string | undefined => {
 
 const PYTHON = /^python[\d.]*$/
 const takesText = (program: string): boolean => ['gh', GH_THROUGH_ALLOWANCE, 'git', 'curl', 'wget', ...SERVICE_CLIS, ...MAILERS].includes(toolOf(program))
-const OPENS: Cmd = { words: ['('] }
-const CLOSES: Cmd = { words: [')'] }
+export const OPENS: Cmd = { words: ['('] }
+export const CLOSES: Cmd = { words: [')'] }
 
 const GIT_RUNS_SETTING = /^(?:alias\..+|pager\..+|core\.(?:pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|sequence\.editor|diff\.external|.+\.(?:textconv|cmd|command|driver|program|helper|clean|smudge|process|uploadpack|receivepack))$/
 const GIT_RUNS_VARIABLE = /^GIT_(?:EDITOR|SEQUENCE_EDITOR|PAGER|SSH_COMMAND|SSH|EXTERNAL_DIFF|ASKPASS|PROXY_COMMAND|CONFIG_VALUE_\d+)=/

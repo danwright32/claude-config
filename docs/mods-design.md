@@ -407,14 +407,18 @@ and settles its own surfaces in rounds of its own before it is built.
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does
    not import under that name from `./mod-kit/hold.ts`, a copy of `hold.ts` that is not mod-kit's,
-   or `watchesOnly` on a hook whose own lines refuse, decide or answer the call. A `tool.judge` or
-   `tool.run` hook fails too until `hold.ts` has a catch for it, and a registration it cannot read
-   is a failure, never a pass. It cannot see a watcher that refuses through a function it calls.
-   `tests/test-mod-guard-catch.sh` runs it on a fixture for each of those, on `payload/mods`, on the
-   real style check with its catch taken off, and against Claude Code's own list of each mod's tool
-   hooks (`claude plugin validate --json`) where Claude Code is installed. The trade is stated
-   plainly: a guard that is slow for an honest reason now refuses a call that used to run without
-   being judged, and how often that happens on either Mac has not been measured.
+   or `watchesOnly` on a hook whose own lines refuse, decide or answer the call. A `tool.run` hook
+   passes in one shape alone (#6015), read on the source as written: it ends in `watchesOnly` with
+   nothing chained after, and its handler, written in place, answers `next(e)` itself on its only
+   path, on the line of its `return`, after at most handing `e.tool_use_id` to functions called by a
+   plain name. A comment or a literal in the handler fails it. Any other `tool.run` hook and every
+   `tool.judge` hook fail until `hold.ts` has a catch for them, and a registration it cannot read is
+   a failure, never a pass. It cannot see a `tool.call` or `tool.check` watcher that refuses through
+   a function it calls. `tests/test-mod-guard-catch.sh` runs it on a fixture for each of those, on
+   `payload/mods`, on the real style check with its catch taken off, and against Claude Code's own
+   list of each mod's tool hooks (`claude plugin validate --json`) where Claude Code is installed.
+   The trade is stated plainly: a guard that is slow for an honest reason now refuses a call that
+   used to run without being judged, and how often that happens on either Mac has not been measured.
 
 ## Guard surfaces (#607, #608, #609)
 
@@ -468,7 +472,8 @@ saying an earlier read had already been asked twice, so a call's reads cannot ea
 (the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
 why). Every case this guard's tests held before that day gives the same answer after it.
 
-A session silent for five minutes counts as closed; its latest request is read from its transcript,
+A session silent for five minutes with no process still running counts as closed ("A session still
+running is open", below, #5990); its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
 Claude Code's folder for the session's starting directory, else by its session id, and only if that
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
@@ -478,7 +483,7 @@ request in it.
 Whose call it is (#4383, built 2026-12-04). The guard took "another session" to be every open
 record whose id differs from the registry's `selfId`. A registry module that has not finished
 starting (a fresh load, standing rule 6) answers `selfId` null while this session's own record
-still reads open for up to five minutes, and one whose start failed answers null for good. Every
+still reads open (for as long as its process runs, since #5990), and one whose start failed answers null for good. Every
 record then differed, this session's own included, so a builder's edit was refused as colliding
 with its own parent session, which was named as the other session and could not be told.
 Reproduced in the harness: with `selfId` null the judge was told "Other session me". So the guard
@@ -928,16 +933,19 @@ plainest reading of the decisions above:
 - **Whose process group a leftover is in (#5952).** Claude Code starts some background jobs in the
   session's own process group (#5003), so several leftovers can share one group, and ending it would
   end them all. Reproduced on 2026-12-29 with two throwaway jobs in one group: the stop meant for the
-  stuck one ended the healthy one beside it. So each job's record says whether its group is the
-  session's own (`inSessionGroup`), measured while the session runs, when the job is recorded or by a
-  later look where it could not be read then. Only a group recorded as not the session's is ended
-  whole. In any other, a record that does not say included, the leftover's own processes alone are
+  stuck one ended the healthy one beside it. So a job's record says whether its group is the
+  session's own (`inSessionGroup`), and only a group recorded as not the session's is ended whole.
+  Since #6004 a job written from the session's own group is recorded as untraced, and an untraced
+  leftover is never stopped, so any other group, or a record that does not say, comes only from an
+  earlier copy. There the leftover's own processes alone are
   stopped: those in the group that `lsof` shows writing its output file, and their descendants there.
   A process that only reads the file (a `tail -f`) is not the job's. The job is not judged, and Dan's
   line says why, when those processes cannot be read, or when a Claude Code process still runs in the
-  group, since the session may then still be open. It counts as stopped only once each process
-  signaled is gone and nothing in the group writes its output, whatever `kill` answered: a poll
-  loop's `sleep` can end by itself between the read and the signal. A process the job started that
+  group, since the session may then still be open. It is not judged either, with no reason given,
+  when another process in the group writes a log the job recorded (#6021). It counts as stopped only
+  once each process signaled is gone and nothing in the group writes its output or a log it recorded,
+  whatever `kill` answered: a poll loop's `sleep` can end by itself between the read and the signal.
+  A process the job started that
   outlived its shell and writes elsewhere cannot be shown to be the job's, so it is left running.
 - **One session judges a leftover.** A session claims a leftover by making a folder for it under
   `~/.claude/state/job-watcher/claims` (only one session can make it) and removes it once the job
@@ -962,13 +970,15 @@ plainest reading of the decisions above:
   the in flight list (`background_tasks`, the whole session's work, each with a status). A job the
   list names takes that status; a job the stopping agent started that its own list leaves out reads
   as no longer known; another's job left out, or a list that cannot be read, says nothing. That
-  word never ends a job: only the measure of its process group (or of who holds its output file)
-  does, as before. Measured on 2.1.309 (2026-10-23): Claude Code reports a job completed as soon as
-  its shell exits, while a process the shell started runs on in the job's group holding its output
-  file, and TaskStop then answers "is not running (status: completed)", or "No task found with ID"
+  word never ends a job: only the measure of its process group (or of who writes its output
+  file or a log it recorded) does, as before. Measured on 2.1.309 (2026-10-23): Claude Code reports
+  a job completed as soon as its shell exits, while a process the shell started runs on in the job's
+  group holding its output file, and TaskStop then answers "is not running (status: completed)", or "No task found with ID"
   for an id it no longer knows. So a job Claude Code has finished whose group still runs is named
   as finished, with the group and `kill -TERM -<group>` as the remedy instead of TaskStop (L111);
-  one whose group cannot be read is named as such, never as running and never dropped. A job an
+  one whose group cannot be read is named as such, never as running and never dropped. One with no
+  group on record whose output or log is still written is said to be written, with no signal to
+  send (#6004). A job an
   agent left that is measured as ended is said to this conversation once, with Claude Code's last
   status for it where it gave one, then never named again, since the agent that would have read
   Claude Code's own report has ended. The status bar lists it until it is measured as ended, then
@@ -1019,8 +1029,10 @@ plainest reading of the decisions above:
   conversation mid turn), and said a job writing all along had had no new output since it started.
 - **Held output (#1583).** A command piped through `tail` or `head` is judged by whether its process
   group still runs, never by new output: `tail` writes nothing until its input ends, so a healthy
-  merge helper piped through `tail -6` read as stalled. One whose group cannot be read is judged
-  by its output, as before, since nothing better was measured. Chosen over telling builders to stop
+  merge helper piped through `tail -6` read as stalled. One with no group on record (it was written
+  from the session's own group, or from two) is judged by whether anything still writes its output
+  file or a log it recorded (#6004). Only one whose group or writers cannot be read is judged by
+  its output, as before, since nothing better was measured. Chosen over telling builders to stop
   piping background merges through `tail`, because a rule in a brief is a hope (L27).
 - **Output sent to a log (#1976).** A command whose standard output a redirect sends to a file of
   its own (`bash merge-when-ready.sh ... > <log> 2>&1`) never grows its output file, so on
@@ -1152,6 +1164,41 @@ A closed session's record is kept 7 days after it closed, a crashed one 7 days a
 seen, then deleted at session start, never on a read. A damaged record older than 7 days by its
 file's age is deleted too, named in one dim grey line; a newer damaged record still stops guarded
 actions, since it may belong to a live session (pickers).
+
+### A session still running is open (#5990), built 2026-12-30
+
+No stamp is written while the Mac sleeps, so for about a minute after it wakes every live session's
+last stamp is old. The registry judged by that stamp alone, so every session read as closed, and one
+starting in that minute archived the others' records. A record is now open when it is not closed and
+was stamped within five minutes, or its process is still running. #5990 changed the mod only; the
+shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #4564.
+
+- **How a running process is told.** Claude Code keeps `~/.claude/sessions/<pid>.json` for each
+  process, holding its `sessionId` and `procStart`, the start as `ps` words it in UTC. One `ps` asks
+  about every process number there at once, and about process 1, which always runs, so an answer
+  without it is a `ps` that failed. A process whose start differs from its record's is another
+  program under a reused number.
+- **What cannot be read keeps a session open.** The folder, `ps`, a running process's record or its
+  session id: while any of them cannot be read, or the look takes over five seconds, every quiet
+  session that did not close cleanly counts as open and its record stays, said once in the debug
+  log. A missing start leaves the process running. The file is undocumented, so a Claude Code that
+  drops it shows as that line. A folder that is there and names no process reads as nothing running,
+  which is the rule from before.
+- **Where it is asked.** The list, the archive at a session start and the search for a transcript
+  (made for every session the list calls open) ask the one rule. A session's own record on disk is
+  gone on with only where its process also began before the last stamp, so a session resumed after a
+  crash still starts a record of its own (#1703), and a crashed record due for the archive goes there
+  first. A record the module already holds needs no look: it is this process that asks.
+- **Where it is not asked.** Whether an unchanged file is read again turns on the stamp alone, since
+  a quiet record's text is the same whether its process runs or not. A damaged record goes by its
+  file's age: it stops guarded actions, so one kept for as long as processes cannot be read would
+  stop them for good, and a running session writes its record again within a minute. The beat only
+  stamps.
+- **What it costs.** Nothing while every open record is stamped. Otherwise one listing, one `ps` and
+  one read for each Claude Code process, kept for a minute; a look that could not read everything is
+  not kept. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
+  asked of a copy of the mod that holds no record yet has one eight seconds for taking its own
+  record up, the look included, and for its reads, short of the ten Claude Code gives it.
 
 ## The remaining mods' surfaces (#613 to #621), settled 2026-10-04
 
@@ -1306,19 +1353,22 @@ and open to his correction.
   switch of 2026-12-29 one session was disconnected by hand and connected by hand 2 seconds later,
   and that entry was gone within a second, so a look, which comes every 15 seconds, could miss it.
   The command clears it before it runs, since a disconnect goes through the same command and writes
-  its line after. Every other lost entry is connected again, switch or not, once the turn and any
-  open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
-  dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
-  the phone app writes that line was not measured; if it does not, that session is connected again.
-  At the next switch that day, with this on, 14 sessions lost their entry in the middle of a turn or
-  with a dialog open. The mod connected 9 of them, 5 to 45 seconds after a turn of theirs ended, and
-  Dan connected 5 by hand. Four of those 5 were still in the turn the switch found them in. The fifth
-  had no turn running for 4 minutes and was never tried. This mod noted a turn's end only after every
-  mod beneath it had finished its own work at that end, so one that was slow or failed left the turn
-  read as running. A test reproduces that; that it is what held the fifth was not proven. The end is
-  now noted first, and so is a turn's start, which a slow mod could otherwise leave unnoted while the
-  turn ran. A command Dan types connects a session during a turn, and a mod's own waits for the
-  turn's end (#6015).
+  its line after. Every other lost entry is connected again, switch or not. A session in Terminal
+  types `/remote-control` into its own tab while its turn runs (#6015, approved by Dan on
+  2026-12-30), three times at most for one account in a turn whose connections keep being lost; one
+  that cannot be typed into is connected once the turn and any open dialog are over. A
+  connection lost within 5 minutes counts as a failed try, so one that keeps dropping is opened
+  three times and then said once, in the same line. Whether a disconnect chosen in the phone app writes that line was not
+  measured; if it does not, that session is connected again. At the next switch that day, with this
+  on, 14 sessions lost their entry in the middle of a turn or with a dialog open. The mod connected
+  9 of them, 5 to 45 seconds after a turn of theirs ended, and Dan connected 5 by hand. Four of
+  those 5 were still in the turn the switch found them in. The fifth had no turn running for 4
+  minutes and was never tried. This mod noted a turn's end only after every mod beneath it had
+  finished its own work at that end, so one that was slow or failed left the turn read as running. A
+  test reproduces that; that it is what held the fifth was not proven. The end is now noted first,
+  and so is a turn's start, which a slow mod could otherwise leave unnoted while the turn ran. A
+  command Dan types connects a session during a turn, and a mod's own waits for the turn's end
+  (#6015).
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
@@ -2122,11 +2172,14 @@ changing it:
   `unstarted`, written only by `next` when the worktree could not be made just now) and
   the ones before it are the history the attempts count is read from (L27). An entry with no start
   time is dated by its file (L409).
-- A claim whose session has ended, has been silent five minutes (the registry's own rule) or was
-  never recorded is free, and taking it over is a new attempt. A record that cannot be read keeps
-  the claim held (L215), and a missing registry refuses the queue. A damaged registry record
-  changed in the last five minutes refuses the queue, since it may be a live session's; an older
-  one is ignored, as the registry's own prune treats it.
+- A claim is free when its session closed, or when it has been silent five minutes or was never
+  recorded and no process of its own is running (`hooks/lib/session_registry.py`, #4564), and
+  taking it over is a new attempt. A
+  record that cannot be read, the session's or that of a running process that may be its own, keeps
+  the claim held (L215), and a missing registry refuses the queue. So does a damaged registry record
+  changed in the last five minutes, or whose session may still be running, since it may be a live
+  session's; any other is ignored, as the registry's own prune treats it. So does a running process
+  whose record cannot be read, since its session may be on one of the issues.
 - `claims` prints every claim of the night as JSON lines, the seam the report (#835) reads; parking
   at two attempts or two hours is the driver's (#844), read from the `attempts=` the claim prints.
 - Every claim and every end also writes its note for the report (#905), from `sleep-queue.sh`
@@ -2463,8 +2516,8 @@ are posted on the issue as dated decisions.
   nowhere to post an answer and is left to the morning report.
 - At `/sleep`, under the same `preparing` marker and in the same 10 minute round as phase 7's
   repository questions, after them: every `notes/*.jsonl` is read, the questions about a worker's
-  repository kept, one already answered dropped (`state/sleep/answered/<key>.json`, one per
-  repository, issue and words), and each issue read once with `gh issue view` under any logged in
+  repository kept, one Dan has already answered dropped (`answersReader`, #5399, below), which the night
+  summary names with his answer unless the question's own record held it, and each issue read once with `gh issue view` under any logged in
   account (a closed one drops its questions; one that cannot be read is still asked about, ranked
   last). The same words on two nights or two issues are one question.
 - Order: a question more issues wait on first; then the one whose issue has the fewest questions
@@ -2789,7 +2842,8 @@ for one) is still asked once at bedtime and closed if unanswered.
   a subagent's call included, an Artifact publish or open, or a Claude doc made or changed, is
   refused with the grey Asleep card and kept in that session's state (`wakeHeld`). When sleep mode
   ends the session that woke it carries what it held in its morning turn, and every other session
-  asks for it in a turn of its own at its next minute once the record is gone (an unreadable record
+  asks for it in a turn of its own once the record is gone and the night's report is finished, or has
+  been waited for and given up (`onceReportFinished`, looked at each minute; an unreadable record
   is not a wake, and a new night keeps it for its own morning; a prompt that does not go in keeps it
   for the next minute). What needs Dan at the Mac while asleep is refused without away's "publish a
   page instead" (`heldAsleep`).
@@ -2822,7 +2876,9 @@ filing itself and says which it left (#5715).
   relevant should show up in a picker"; design rounds: see the PR). `SUMMARY_ASK`, sent only to the
   workers and offering no pickers, is gone. Each session's minute remembers the night while asleep
   (`nightSeen` in its state: the generation, whether it worked, whether it ended sleep and so offers the lessons too) and,
-  once the record is gone, submits its own morning (`morningOf`, then `morningPrompt`): its summary
+  once the record is gone and, in a session that did not end sleep, the night's report is finished or
+  the wait for it is given up (#4931, below), submits its own morning (`morningOf`, then
+  `morningPrompt`): its summary
   if it worked, what it held (#1284), each question it noted (`by` itself, read from the notes by
   `proposalsIn`, numbered 3.n) and each merge, deploy or push the night's lists refused in it
   (kept with its reason, 4.n), those that need him asked as rows of the morning's pickers (#4561,
@@ -2830,35 +2886,105 @@ filing itself and says which it left (#5715).
   unanswered picker kept for the next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a
   [work repository] session getting asked about [another work repository]'s overnight issues when I
   turn sleep off") each session takes up only its own repository's proposed issues, which it files,
-  and the questions of closed sessions there, keyed by `repoKey` (owner/name in lower case; a
-  question's `repo`, else its folder's repository); the session that ended sleep, by a wake or its
-  noon end, also offers the lessons (`_lessons`) and takes up what names no repository
-  (`_unattributed`), filing its issues and taking up its questions, asking only those that need him.
-  Each key is claimed for the night by linking a file at
+  keyed by `repoKey` (owner/name in lower case); the session that ended sleep, by a wake or its noon
+  end, also offers the lessons (`_lessons`) and files the issues that name no repository
+  (`_unattributed`). Each key is claimed for the night by linking a file at
   `~/.claude/state/sleep/offered/<generation>/<key>` (`claimOffer`), so of two sessions exactly one
   takes it up, and a session's own earlier claim is still its own when its morning is asked again; a
   claim that cannot be written takes up nothing and is logged. A repository with no session open
   when the night ends keeps its proposals: a session started there reads, once while awake, the
   notes of the last 14 days' nights (by the time in their generation) and takes up its repository's
-  unclaimed issues, which it files, and the questions of closed sessions there, in a turn of its own
+  unclaimed issues, which it files, and its unclaimed rows (#4931, below), in a turn of its own
   (`offerBacklog`). It takes only a fresh claim, so it never repeats what this session's own morning
   offered. The session that ended sleep says nothing was proposed only where nothing was, never
   where another session holds the claim. A session with nothing of its own starts no turn; notes
   that cannot be read are said, sending it to the report. The wake reply says how many other
   sessions are open and which workers closed since (`othersSaid`).
+- Each session is asked only about its own repository (#4931; Dan, 2026-12-11: "Don't worry about
+  other repos. And file an issue so that all repos only ask about their own items"). Every row of the
+  night says which repository it is about: a question by its `repo` or its folder (a worktree counts
+  as its repository), and every row of `needs.json` by its `repo`, null where it is about none.
+  `handsOver` in `hooks/nightrows.ts` gives each question, Needs a look row and Parked and failed row
+  to one session: the one that noted it, where that is open in the row's repository; else a session
+  open there; else the session that ended sleep. A row about no repository goes to the session that
+  noted it while that is open, else to the one that ended sleep. A session that cannot ask Dan, or a
+  window that only shows another, counts as open for neither and takes no row itself. `rowTaker` claims each group (repository and
+  noting session) by a file beside the proposals' claims, so of two sessions one asks it, and `_rows`
+  there says the night was shared out this way. The session that ended sleep reads the whole
+  report, so the rows left to others are listed to it by their words (13.n, `leftToOthersSaid`), and
+  what it may put to Dan from the report excepts them. It lists 40 different rows of 240 characters
+  each at most, rows in the same words counting as one; past that the rest are counted by repository,
+  and a row of those sections about one of them that the prompt does not number is ruled out too.
+- Rows are shared out only from a finished `needs.json`, since the overnight check and the wake render
+  add rows after the sleep record is gone. Every other session keeps its whole morning for a later
+  minute until the file reads `final` (`onceReportFinished`). Where the file never becomes final:
+  - The session that ended sleep knows its render failed. It links `_unfinished` beside the claims,
+    says the report is unfinished, and the others go on at their next minute with the rows there are.
+  - Where it is gone too, a session waits 15 of its own minutes, a count that stands still while the
+    Mac sleeps. The first to link `_unfinished` then acts as the session that ended sleep: it reads
+    the report, takes what no other session is there to take, and says the report is unfinished.
+  - Where the report is finished after that, the session that finished it hands over every row itself,
+    whatever is claimed, and says some may have been asked already: a row lost is worse than one
+    asked twice. It claims each row nobody had, so no session opened later asks one a second time.
+- Rows nobody claimed, because the session
+  they were left to closed first, are taken by the next session started in that repository; a row about
+  no repository only once the night is a day old, so a session at its first minute never takes it from
+  the one that ended sleep. A session opened before the night was shared out (`_rows` not there yet)
+  counts as open to the one sharing it, so it looks again each minute until `_rows` is there, 20 looks
+  at most and only for the latest night while that is under a day old; what it took on one look it
+  never offers on the next. Until then, or until its last look, it takes no report row of an older
+  night either, since a session that holds such rows reads no more of them. A session whose own morning is still owed looks at no earlier night until
+  that morning has gone in, so it never offers that night's rows as an earlier night's. An earlier
+  night's `needs.json` that cannot be read is said once for the repository (`_unread_<repository>`
+  beside the claims): with whatever else that session is offered, or on screen where that is nothing.
+  With the open sessions unread, each session asks what it noted.
+- A question Dan answered is not asked again (#5399). On 2026-12-18 he answered two questions in one
+  session's morning picker, and an hour later another session was handed the same two. One reader,
+  `answersReader` in `hooks/answered.ts`, says whether he has answered: the before bed round uses it,
+  `stillOpen` uses it at wake and for an earlier night, and `answeredBeforeAsking` uses it as a picker
+  of 3.n questions is about to open. It reads every saved answer (`state/sleep/answered/`), then the
+  decision comments and the ticked Open questions of the issues the question names, each issue read
+  once however many questions name it. Of a posted answer and a ticked one the newer is his.
+  - It matches by the issue and the words, never by a number a session gave: a picker the morning tool
+    did not build is held to a 3.n question only where the words after the number are that question's,
+    so an unrelated picker that opens "3.1" is asked, and its answer is recorded and posted for no
+    question and said so. `asksNumbered` in `hooks/answered.ts` is the one comparison, before he is
+    asked and once he has answered. It takes the forms the morning block shows (a colon after the
+    number, the question's own repository, issue or folder in front, the block's notes in brackets
+    after) and lines a session adds under the question; more words on the question's own line, or
+    another place in front, make it another picker. `questionKey` leaves out
+    the issue in front, the choices after, case, spacing, markup, quote marks and closing punctuation;
+    one other word is another question. Measured on 349 different night questions and 214 saved
+    answers: no two questions differed only by what is left out, so nothing looser was needed, and a
+    looser match could drop a real question, which is worse than asking twice. An answer saved with no
+    issue settles a question that names one, or the other way round, only where it was given after the
+    question was noted. An answer copied from a comment, a tick or another record keeps the time or
+    the day Dan gave it, and one whose day is not known holds none, so it never counts as given since.
+    The question's own record is read first, and the folder of every answer only where that holds none
+    of his; the bedtime round looks in the folder again before each question.
+  - Only Dan's own answer counts. A comment is text anybody may write on a public repository, so one in
+    the decision form counts where GitHub says the viewer wrote it, that its author owns the repository,
+    or that its author is an account `gh` is signed in to on this Mac (`isDans`). Being a member or a
+    collaborator is not enough. A ticked question counts where such an account wrote the issue. An answer
+    a session settled for him is never taken for his.
+  - What it drops is named in one line with his answer (11.n, or the night summary, which also says
+    where a line in its issue's Open questions was checked off). The exception is a question whose own
+    record already held the answer when `/sleep` began: it is dropped unnamed, its line checked off
+    where the issue still shows it open, and only a check off that fails is said. A read that fails
+    never drops a question: it is asked, saying which check could not be made.
 - Everything the report says needs Dan reaches him (#1665; Dan, 2026-10-24: "shouldn't you
   automatically be checking the sleep report for anything that you need to bring to me?"). On
   2026-10-24 the report's Needs a look (two milestones touched, LESSONS.md changed), its Parked and
   failed (a classifier refusal) and the actions sleep mode refused as banned (three branch deletes,
   a `gh pr close`, a `gh run rerun`) reached him only through a session that happened to read the
   report or kept its own scratchpad file. Every render of the report now also writes those two
-  sections' rows beside the notes, `notes/<generation>.needs.json`, from the same build, each Parked
-  and failed row with its note's `by`, `repo` and `cwd`, and `final` true only from the wake render
+  sections' rows beside the notes, `notes/<generation>.needs.json`, from the same build, each row
+  with the `repo` it is about (null where it is about none), and `final` true only from the wake render
   (`needsIn` in `hooks/wake.ts` reads it; nothing in the mod derives a row of its own). The session
-  that ended the night hands over Needs a look (7.n), read after its wake render, and says so when
-  that render did not finish; each session hands over its own Parked and failed rows (8.n), and one
-  that names no session or whose session has closed is handed over by the session that ended sleep,
-  whatever its repository, so a repository with no session open never keeps it from Dan. Each
+  that ended the night reads Needs a look (7.n) after its wake render, and says so when that render
+  did not finish. Since #4931 those rows and the Parked and failed ones (8.n) each go to one session
+  of their own repository, or to the one that ended sleep (above), so a repository with no session
+  open never keeps one from Dan. Each
   action the ban list refuses at the call (#834) is kept in the session's held list as `banned` and
   taken up at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
   command keeps nothing. Every row and action is in the one data block. Those that need him are rows of
@@ -2912,13 +3038,19 @@ filing itself and says which it left (#5715).
   An answer moves the pickers on only where the one answered is still the one kept, so a set built
   while a dialog was open is not lost.
   What the morning's rows rest on is kept in the session's state too (`morningRows`, written whole by
-  `keepRows` in `morningwire.ts` after every change and read once by a copy of the mod with fresh memory):
+  `writeRows` in `morningwire.ts` after every change and read once, by `readRows`, by a copy of the mod
+  with fresh memory):
   the rows the wake prompt numbered, which were put to him, the morning each picker was built for, the
   night questions that are his, the number each night question was given, the rows a session settled
   whose record failed, and what he ticked that the session was told to do later. On 2026-12-27 the
   installed mod was replaced between the wake prompt and the tool call, the rows were in memory only,
   and the tool answered that there was no morning (#5123). A reload now loses none of it; where that
-  state cannot be read the tool says so and that the rows are still owed. What he ticked while pickers
+  state cannot be read the tool says so and that the rows are still owed. Unread is never taken for
+  none (#5873): `changeRows` keeps a change in memory and writes nothing until a read succeeds, then
+  replays it over what was stored, and numbers given meanwhile start at 3.501 so none repeats a stored
+  one. An answer whose number matches no question is said on screen with his words. A picker that comes
+  back as a failed call leaves its rows waiting and hands over what he ticked before it. Which questions
+  only he can answer (`facts`) goes on to the next morning with the question. What he ticked while pickers
   were left is handed to the session to do as soon as a later picker comes back unanswered or the tool
   is called with nothing, and is said again with the last picker, so a tick never waits on a question
   he has not answered. A row of an earlier morning whose answer could not be posted stays in the
@@ -2928,7 +3060,7 @@ filing itself and says which it left (#5715).
   The keep or build bigger questions the bigger is better guard noted (`guard` and `owed` on the
   note) are not 3.n rows: after the morning's pickers the session calls that guard's `batch` tool and
   asks them in the guard's own picker, so they are asked once and recorded by that guard alone. One a closed
-  session noted is claimed by key as any other question is: about this repository it is counted
+  session noted is claimed by its repository's key, one claim for all of them there: about this repository it is counted
   with the session's own, since that guard's batch finds it there, and about anywhere else it is
   told to Dan as waiting in that folder (12.n), where that guard asks it. Before a row
   is asked it is checked (`heldSettled`, `githubSettles`, `stillOpen`, the report's `settled` mark).
@@ -9419,6 +9551,17 @@ What picker manners does:
   one that fails, with its fault, saying the others passed. Before that only the first question was
   ever read, and a call of several never reached the reason check at all. An interview that is
   running and a call under the morning's source get the plain refusal, as before.
+- Since #6058 a reason is read before it is judged (`needsRead` in `mod-kit/hooks/needsdan.ts`): the
+  rules' own words and the plain variants of a kind's name that sessions gave are the kind they mean,
+  through the one table `READ_AS`, and `tool-asked` is the kind for a step a tool or a check will not
+  take without a person's own yes. Its proof is words the mod heard from a tool in that session: the
+  two `session.append` hooks keep each call's own words until its result comes back, in memory only,
+  and from the result only the few words around a place that says a person's yes is needed
+  (`yesNeededIn`), never where the call itself held them or where the shell command only printed what
+  is stored (`onlyPrints`, asked of `$.modkit.commands`, with `$.modkit.git` and `$.modkit.gh` reading
+  those two programs, so only their reading forms count), into `$.state` under `toolSaid`, forty at
+  most. The words are taken out once he has chosen an answer under them (`toolWordsSpent`). README,
+  "Since #6058 there is a tenth kind", has the bounds and what is not kept.
 - A reason has to be true of its question (`untrueReason` in `mod-kit/hooks/needsdan.ts`; README,
   "Every other question has to say why it needs him"). Since #5960, after a count of the questions
   asked in 14 days, "he asked" needs a quote that is about the choice (two shared words that are not
@@ -9993,7 +10136,8 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   edit rarely waits. A list at the 1,000 limit is TRUNCATED and one that could not be read UNREAD,
   each with its reason, and the growth bar still applies. One growth reading is kept in memory
   for each repository, carrying the head, day and rule version that `readingUse` checks (L573,
-  #4595); a newer head's reading replaces it.
+  #4595); a newer head's reading replaces it. The same reading is kept on disk for later sessions
+  (below).
 - **The growth read runs to its end** (#4595). The read of growth (`git log --numstat -M` over 90
   days, the tracked files, the candidates' sizes) has a limit of its own, 45 seconds
   (`GROWTH_READ_MS`), and no longer the 7 second deadline of the edit that started it. On
@@ -10032,13 +10176,79 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   A read that fails, or is stopped at its limit, is UNREAD with its reason, never no growth: the
   edit waiting on it says why, and so does each later edit that has no reading (`not read within 7
   seconds, and the read before it failed (...)`). An edit that joined a read which then failed
-  starts one more, once, inside its own deadline, as it did before.
+  starts one more, once, inside its own deadline, as it did before. A git print that was cut is
+  the exception to both ("What is too large", below): a later edit in the same session at that
+  commit that day is answered at once with the cut alone, and neither it nor an edit that joined
+  the read starts another.
   The limit sits under the 60 seconds Claude Code waits for a hook's process when a headless turn
   ends (measured: with a child still running, the next turn and the session's exit each came 60
   seconds after the turn's result, against 1 second with none, and no child was left once the
   session had exited). So a headless session can end up to 45 seconds later where a read is still
   running, and no git process outlives the session. Whether a session with a person at it waits the
-  same way between turns is not measured.
+  same way between turns is not measured. A read begun at session start is not waited for: on
+  2026-12-29 two headless sessions of 8 and 9 seconds ended with theirs unfinished and nothing
+  kept, and no git process was left.
+- **The reading is kept between sessions** (#4595, Dan 2026-12-29: "Also keep the finished reading
+  between sessions"). `hooks/kept.ts` holds what is written and what is accepted back. A finished
+  read is written to `~/.claude-area-check/growth/<owner>%2F<name>.json`, beside the check's own
+  log and moved with it by `CLAUDE_AREA_CHECK_DIR`. That folder is outside `~/.claude` and
+  `claude-sync` names it nowhere, so it stays on this Mac, which it must: it holds the paths and
+  line counts of a repository, a work one included. This repository's was 409,695 bytes on
+  2026-12-29, one file for each repository.
+  - **When it is read.** Just before a growth read would begin, for 2 seconds at most
+    (`KEPT_LOOK_MS`), so a reading another session has already made at the current head saves the
+    git read too. It is then used by the rules above and no others: the same head on the same day
+    at once, an older one only as a stand in while the new read runs. The edit's record says when a
+    kept reading was made, in `growthKept`, and which commit an older one is of, in `growthHead`;
+    a hold by an older one says `read at commit <sha>, not the newest` in its `Rough:` line.
+  - **The branch must hold its commit.** A reading of another head stands in only where `git
+    merge-base --is-ancestor` finds that head behind the current one, a reading in memory
+    included. A branch rewritten since, or a commit this clone does not have, leaves it unused.
+  - **One reading, one commit.** The history, the list of files and the line counts are all read
+    at the commit `origin/<default>` named when the read began. Read by the branch's name, as they
+    were, a fetch between them mixed two heads in one reading.
+  - **What replaces it.** The next read that finishes for the repository, whichever session made
+    it. It is written beside the file and moved over it, and moved only when every byte arrived, so
+    two sessions writing at once, a session killed part way and a full disk each leave a whole
+    reading, the new one or the one before.
+  - **What removes it.** Each write removes the readings, and any unfinished write, not written for
+    two days. None is used past one day, so nothing usable goes, and a repository that is gone
+    leaves with the next reading of any other.
+  - **What is refused.** A file cut short, one that is not a reading, one of another format, rule
+    version or bar, one naming another repository or two commits, one that cannot be opened and one
+    that does not answer in time are each not used, never read as no growth, and the git read still
+    runs. Where that read finishes inside the edit's deadline the edit is judged by it and nothing
+    names the refused file. Only where it does not, and no earlier reading stands in, is the edit
+    UNREAD, its record saying which (`the reading kept on this Mac could not be used (...)`). A
+    write that fails goes to `errors.jsonl`. A shallow clone keeps no reading, since its history is not
+    the repository's.
+  - **What is too large.** One read gives back the first 4,194,304 bytes of a file and marks the
+    rest cut. A reading over that is not written, and `errors.jsonl` holds its size; a kept file
+    found over it is UNREAD as too large to read, where it read as a file cut short. A git print
+    that was cut (the history, the list of files or the line counts) is a read that failed (#6053,
+    reversing what #4595 left as it was): no reading is made from it, so none is written and
+    nothing goes to `errors.jsonl`. It is recorded where any failed read is: the edit's `judged`
+    line holds growth as unread with the print named, and a hold says so. The cut is remembered
+    for that repository, commit and day, so a later edit in the same session is unread at once and
+    that session does not read git again; every other failure is still read again. An earlier reading stands in only for an edit
+    that ran out of time waiting on a read, and its record names the read that failed. Unread lets
+    through an edit that only its growth would have held, and that is accepted: part of a history
+    read as the whole is a wrong number that reads as a measurement, where unread says what was
+    not measured. No hold an issue makes is lost where only the history or the line counts were
+    cut: the list of files was read whole, so it is remembered with the cut and issues are matched
+    against it as ever, a file beside one an issue names included. Where the list itself was cut
+    there is no list, as after any read that failed: an issue still holds the file it names, by
+    its path, a suffix of it or its basename, and the one hold lost is the one through another
+    file in the same folder, since no other file's name can be resolved. With growth unread, a
+    command that writes to a whole folder is held only where an open structural issue could hold
+    it, and passes otherwise.
+  - **What it changes, estimated from this Mac's log.** From 2026-12-12 to 12-29, 24 of the 55 first
+    edits a new or reloaded session made in a repository were judged with growth unread. All 24 came
+    within a day of an earlier edit in the same repository, so each would have found a kept reading.
+    The first part of #4595 alone reaches those that come after a session's own read has ended,
+    about 10 seconds in: 4 of the 55 came within 16 seconds of the start.
+  `tests/kept.test.ts` proves the rules on a fake disk, and `tests/test-area-check-kept-reading.sh`
+  at the repository root the two shell scripts on a real one.
 - **The record.** `~/.claude-area-check/log.jsonl`, this Mac only, appended a line at a time so two
   sessions cannot lose each other's lines: `loaded` per session start (a week with none is the mod
   not loading, never no firings, L90), `judged` per file (decision, why, the issues shown and left
@@ -10409,6 +10619,20 @@ line is a reader's one time `proceed` on a held command (#5706). The rules and t
   unreadable one, and a log none of whose lines parse are each said as that, never as zeros (L90),
   and no load record in 7 days is said as the mod not starting, not as zero firings. `lineDue` takes
   a missing, unreadable or future stamp as due, so a bad stamp costs one extra line, never silence.
+- **When most first edits were judged without growth** (#4595, Dan 2026-12-29: "have the weekly
+  review say when most changes were judged without one"). One sentence joins the line, with the two
+  counts, when more than half of the week's first edits were judged with growth unread, and nothing
+  is said otherwise. It is counted from `growth.unread` on the `judged` records, the field the check
+  writes when it had no reading. An edit judged with growth unread settles nothing, so the same file
+  is recorded again at each edit: a file is counted once for a session or agent, by its first record
+  in the week, where the line's "first writes judged" counts every record. Measured on the personal
+  MacBook's log, 2026-10-23 to 12-29: the share was 0.5% to 11% in the weeks ending by 12-20, 15%
+  to 20% in those ending 12-21 to 12-25, and 24% to 49% in those ending 12-26 to 12-29, when the
+  read hardly ever finished (552 of 564 first edits on 12-27 and 12-28 unread). Half stands clear of
+  every week the read was working in, and a whole week like those two days would pass it; no week so
+  far has. Under 50 first edits (`GROWTH_FLOOR`) it says nothing about the rate: of 15,542 first
+  edits up to 12-18, no run of 50 in a row was over half unread (40% at most), while some runs of 30
+  were. On 12-19, as the read slowed, some runs of 50 were too. The quietest week here had 607.
 - **The stamp.** `weekly-line.stamp` sits beside the log in `~/.claude-area-check`, outside the temp
   folder macOS cleans after about three and a half days. The review writes it, from the runner's
   `now`, only in the branch where its reason was delivered, so a review that failed to build its
@@ -10693,7 +10917,7 @@ milestone.
 
 - **One tool, `mcp__bigger-is-better__offer`, fields in the order they are to be thought.** The
   two labels; the version asked for (what, size as files and lines, risk, removes as a list,
-  recurring cost, safety controls); the bigger version (the same, then what its ceiling rests on,
+  recurring cost and, beside any cost but none, its kind in `recurringCostKind`, safety controls); the bigger version (the same, then what its ceiling rests on,
   then whether that was measured or estimated, then what it promises, with a number, its unit and
   its direction where there is one); then the reason, and last which version is recommended. The
   recommendation is written after what it rests on. A third shape, `noBigger`, carries why the
@@ -10708,7 +10932,10 @@ milestone.
   no word, is one word, or says nothing but its own label and filler (one may begin with a
   quote, a dollar sign or a backtick: what it begins with is not judged); a promised
   number without its unit and direction; a field the offer has no place for, so nothing a
-  session sent is dropped quietly; a line break in a field, since each fact is one line of the
+  session sent is dropped quietly; a cost with no `recurringCostKind` or one outside its list
+  (none, machine time, new spending, upkeep), a kind of none beside a cost that is not none or
+  the reverse, and a cost labeled machine time whose words do not read as machine time alone,
+  which is refused with the words that were not read (#6071); a line break in a field, since each fact is one line of the
   picker; any character Dan could not see and any markup a surface would hide (mod-kit's
   `shownFault`, per field, so the refusal names the field); and an offer whose picker mod-kit's
   `askFault` would refuse, naming the fields that run past their rows (two for the ceiling's
@@ -11667,7 +11894,7 @@ due, and records only his own choice.
   that waits in this repository and its call. Only a label Dan chose in the dialog is recorded:
   words he typed, an empty answer and a dialog that closed by itself record nothing, and the
   question is still owed. The one exception is his standing answer (#5671 for a question on a
-  result, #5958 for the on return question of a job that was built): the recommend tool, and the
+  result, #5958 for the on return question of a job that is merged, committed or started): the recommend tool, and the
   batch tool for each of its rows, records the answer recommended as the standing answer's, with
   no dialog, where every condition of README "Standing answers" holds. A question he was asked
   and left unanswered is not settled that way: one asked by itself holds `lastAsked`, and one
@@ -14260,20 +14487,61 @@ parts holds for these.
   the patch, skip the deeper fix", which left a recommendation of it 26 characters of reason).
   One asked before the patch was seen to merge is worded again when it is, at a new wording
   number and without its recommendation.
-- **Whether anything was built under a release is measured** (`builtUnder`): a branch an agent
-  was handed under the release, a commit on the job's branch since the release
-  (`git rev-list -n 1 --since=<the release's time> <branch>`), or a checkout of that branch with
-  a changed file. It answers built, nothing or unknown, unknown where git does not answer or the
-  branch is gone. Until Dan is first shown the question it is measured again each time it is
+- **How far a release got is measured** (`builtUnder`), on each branch an agent was handed under
+  the release and on the job's own branch. Until #5792 any work at all was worded
+  as built. Now it answers one of six:
+  - **merged:** GitHub lists a pull request of the branch merged since the release
+    (`branchMerged` in `hooks/merged.ts`), and the branch holds no work later than the last of
+    them. It is asked only where git found work or could not read the branch, which is what a
+    merged and deleted branch looks like.
+  - **committed:** a commit of the branch's own since the release, or since its last merge: one
+    that is no merge commit and is not on the remote's default branch, which mod-kit names
+    (`git rev-list -n 1 --no-merges --since=<the time> ^refs/remotes/origin/<default> <branch>`).
+  - **started:** no such commit, and a checkout of the branch with a changed file, or a branch an
+    agent claimed with nothing on it yet. After a merge, only a file changed later than it counts.
+  - **merge-unknown:** there may be work, and GitHub was not asked or did not answer, or git could
+    not compare the branch with the remote's default branch, or a changed file has no time to set
+    beside a merge, or every commit is already on the default branch with no pull request to say
+    how, and the branch's reflog shows commits made on it or cannot be read.
+  - **unknown:** git does not answer or the branch is gone, and no merged pull request is found.
+  - **nothing:** also a branch that only took in a default branch that moved after the release.
+
+  With several branches (`together`), one whose merge could not be told makes the whole job
+  merge-unknown, even where another is committed. So does one that cannot be read beside one that
+  holds work, and one that merged beside one that holds only changed files. Otherwise committed on
+  any of them is committed, and merged means each that holds work is. Started is said only where none
+  shows more.
+  - **The job's own branch beside the agents'** (`besideAgents`): changed files on it say nothing of
+    the job, since the session that released it works there too, so once it has merged a file changed
+    there later leaves it merged. Where another released job shares that branch, its commits cannot
+    be told apart: they add nothing to what an agent committed or merged, and where no agent did
+    either the job is merge-unknown, never started.
+  - **An agent's branch taken into another of the job's branches that merged** (`takenInto`) is
+    merged where its tip is in the last commit that pull request held (`headRefOid`, by
+    `git merge-base --is-ancestor`). Where that is not so or cannot be read it is merge-unknown,
+    since a squash or a cherry pick leaves no such trace. A commit made after that merge is committed.
+
+  GitHub's answer is kept two minutes for a branch, and a failure two minutes for
+  the repository, so one outage costs one wait and not one for each question. A failure leaves a
+  `released-merge-unread` line in `events.jsonl`, and the question itself says it could not tell.
+  An answer that could not be kept is used all the same and leaves a `released-merge-unkept` line.
+  One turn end, session start or batch call asks GitHub at most eight times (`MERGE_ASKS`). Past
+  that a branch is read from its last answer, however old, and is merge-unknown where it has none.
+  Asking Dan a batch checks its words again without asking GitHub.
+  Until Dan is first shown the question it is measured again each time it is
   about to be held for, noted, asked, recommended on or listed, and worded again where its
   words changed, at a new wording number and without its recommendation; a recommendation sent
   for the older words is refused with the question as it now stands.
-  - **Built, a bigger version kept:** "The bigger version of <job>: build it as well?", with
-    the day it was built, the bigger version's Risk and Recurring cost in the offer's words
+  - **Merged, committed or started, a bigger version kept:** "The bigger version of <job>: build
+    it as well?", with which it is ("What you asked for is merged.", "What you asked for is
+    committed but not merged." or "What you asked for is started but not committed."), the day it
+    went ahead, the bigger version's Risk and Recurring cost in the offer's words
     (`versionsSaid`, a read only export of `hooks/offer.ts`) and what it promises. "Build the
-    bigger version too" is a new job with an offer of its own.
-  - **Built, no bigger version offered:** "<Job>: look for a bigger version of it?", with why
-    none was offered. An offer of no bigger version holds no name for its job, so the job is
+    bigger version too" is a new job with an offer of its own. The other answer is "Stop at what
+    was built", or "Stop at what you asked for" where the job is only started.
+  - **The same with no bigger version offered:** "<Job>: look for a bigger version of it?", with
+    how far it got and why none was offered. The other answer is "Leave it as built", or "Leave it
+    as asked" where the job is only started. An offer of no bigger version holds no name for its job, so the job is
     "the job on <branch> in <repository>" and the day's fact ends with what was asked for.
   - **Nothing built** (Dan, 2026-12-06: "Ship it, file a follow-up (Recommended)" and "Day as
     the first fact (Recommended)"): "No version of <job> was built: build which?", in lower
@@ -14288,7 +14556,8 @@ parts holds for these.
     constructor draws such a question closed up, and no other question sets it.
   - **Unknown** (Dan, 2026-12-06: "Say it couldn't tell (Recommended)"): the question is never
     worded as built. Its facts say it went ahead as he asked and "The guard could not tell
-    whether it was built.", and either answer tells the session to find that out first.
+    whether it was built." (or "whether it was merged.", where work was found), and either answer
+    tells the session to find that out first.
 - **A pick given on return** (#4556; Dan chose it as a follow up to #4403 on 2026-12-06: "Ship
   it, file a follow-up (Recommended)"). Until then an answer to the nothing built question was
   no pick, so the session made the offer again and he picked twice. Now "Build the bigger
@@ -14388,16 +14657,18 @@ parts holds for these.
 - **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
   (Recommended)"). Each release the list is about to name is measured and put into words
   first, so git runs once for each waiting release at each start where Dan is at the prompt.
-  The list says "what was built as asked ..." only where something was built, and "what was to
-  be built as asked ..." where nothing was, where the guard could not tell, and where the
-  question could not be put into words.
+  The list says "what was built as asked ..." only where the work is merged or committed, "what
+  was started as asked ..." where it is only started, and "what was to be built as asked ..." where
+  nothing was, where the guard could not tell, and where the question could not be put into words.
 - **The weekly review counts an on return question from the day it is kept.** A `released`
   line was never counted as due, so one left unanswered never showed as overdue (R14).
 - **The settled design** is the same page as #4402's, `docs/design/bigger-is-better-questions.html`,
   redrawn for these four as the guard words them. The decisions that changed (D4, D8, D9, D11,
   D12, D21 and D28 to D31) keep what they said before in their reasons. The fixture marks the
   nothing built sample `closed`, and `tests/owed-asked.test.ts` holds the four samples to what
-  the guard draws for them, to the character.
+  the guard draws for them, to the character. D29, D30 and their two samples were changed again on
+  2026-12-29, when #5792 had the guard say how far a job got: Dan chose "Change it and merge",
+  which #5792 records, and no design round was run.
 - **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of these
   questions and the write that words a record as PARTS, and the writes of a job's own record
   under a kind of their own, RECORD. No picker is listed as not moved, and a list that relists
@@ -14410,16 +14681,19 @@ parts holds for these.
 The morning of 2026-12-06 asked 16 on return questions one picker each, and Dan chose to keep what
 was built 16 times. `mcp__bigger-is-better__batch` (`hooks/batch.ts`, wired in `hooks/owed.ts`) asks
 every on return question that is due, released and unanswered, with the answers "Build the bigger
-version too" and "Keep what was built", in one picker under `bigger-is-better-owed:<batch id>`. The
+version too" and one that leaves the job as it is, in one picker under
+`bigger-is-better-owed:<batch id>`. Since #5792 it says "2 jobs went ahead as you asked" and never
+that they were built, and each row says how far its own job got, measured as the batch is made:
+merged; committed, not merged; started, not committed; or how far it got is not known. The
 session passes `bigger`, the ids it recommends building bigger, and `why`, one line. Up to three
 questions are tick boxes with an answer that ticks none. More than three are one stated answer
-("Keep all 16 as built", or "Build the bigger version of 1 and 2") beside "Choose which myself",
+("Leave all 16 as they stand", or "Build the bigger version of 1 and 2") beside "Choose which myself",
 after which the tool called again with `choose` asks them as tick boxes, three to a picker, each answer
 naming the call for the next (#5123). Past eight rows the guard also prints every row's name in the transcript
 before the dialog. Each row is recorded exactly as a single pick is (`changedOwed` and the
 `owed-answered` line), with what was recommended, and only from Dan's choice in that dialog: a typed
 reply and a closed dialog record nothing, and None ticked beside a job is settled by the same question of
-two answers the morning's pickers use (#5794). One left unticked is kept as built, which the question
+two answers the morning's pickers use (#5794). One left unticked is left as it stands, which the question
 says. The batch is kept in the guard's own
 state (`owedBatch`), one a session. The turn end hold names the tool where two or more such
 questions are due. After a night of sleep mode it is asked the same way, in its own picker, once the
@@ -14428,6 +14702,20 @@ morning's own are answered. The note the guard writes for the morning carries `g
 twice. Since #4582 the batch's dialog counts as a dialog on each of its rows: a question Dan is being
 asked in another session is left out of the batch, and each row holds this session's record while the
 dialog is open ("One dialog on a question or an offer at a time", below).
+
+Since #5841 a job nothing was built for is no row of it. Every other due question of a release
+waiting there is handed back beside the batch, or beside its refusal, to be asked by itself, each
+with its own call however many there are: one
+whose job had nothing built, one whose offer held no bigger version, and one Dan typed at that has
+no reply yet. The question put to Dan says nothing of them, the session's answer names them, and
+one `owed-not-batched` line in `events.jsonl` holds their ids. How far a job got is measured as the
+batch is made, so a row whose words were kept from an earlier reading is left out too. Until then
+such a question was dropped from the answer with no word of it. Such a job is never settled with the
+rows his standing answer takes (#5958): it is handed back even where every row was settled. A row
+whose merge the guard could not tell is asked, not settled (`merge-unknown` in `owed-standing-none`).
+A batch now keeps how far each job got and is kept as format 2. One a session still holds in format 1
+from before an update is read in the words Dan was asked in, each row's job as not known, so his
+answer to it is recorded and its rows still count as asked.
 
 Since #4644 a hook cut after a batch's dialog closed answers row by row (`unfinishedBatch` in
 `hooks/owed.ts`). Until then the catch read the store
