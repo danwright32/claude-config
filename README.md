@@ -6600,7 +6600,11 @@ new and the refusal says why.
 A pull request the merge gate sends back for being behind its base (`block-red-merge.sh`, #766) can
 be updated, waited on and merged in one step, run in the background from a checkout of the
 repository: `bash ~/.claude/hooks/lib/merge-when-ready.sh <pr> [--repo owner/name] --squash`
-(claude-config#851). For a log of the run, add `--log=<file>` rather than piping it into `tee`: a
+(claude-config#851). Run with `--repo` from a checkout that is not that repository's (another
+repository's, one with no origin, or one whose origin does not read as a GitHub address), it stops
+at once, exit 64, before any call to GitHub or place in line to merge, and says to run it from a
+checkout of the repository asked for (claude-config#5822). For a log of the run, add
+`--log=<file>` rather than piping it into `tee`: a
 background command reports its pipeline's last exit, so `... 2>&1 | tee <log>` reads as exit 0
 however the helper ended, and on 2026-11-05 ten helpers stopped by a network outage were each
 reported "completed (exit code 0)", the same as a merge (claude-config#2304). With `--log` the
