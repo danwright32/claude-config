@@ -9689,7 +9689,10 @@ merge, a force push or a commit that skips its hooks (#5132, #5153). Each was ru
 For the two in the middle, the command's first record stays exactly what it was, named for the setting or
 the closing word, and the command behind it is a second record right after it
 (`_command_behind_what_names_it`). The commands of a subshell behind a closing word are read as a
-command line of their own and follow it (`_subshell_behind_a_closer`). So a gate that refused such
+command line of their own and follow it (`_subshell_behind_a_closer`). Several closing words in a
+row are passed over the same way, for the command and for the subshell: zsh runs the merge of `if
+for i in 1; do { true } done gh pr merge 7` and of `if case x in x) { true } esac ( gh pr merge 7
+)`. So a gate that refused such
 a line by that name still does: the merge gates refuse each as a merge handed to a program no gate
 reads (#5432), measured before and after. A gate that judges the command now sees it:
 `no-verify-gate.sh` and `amend-force-push-gate.sh` passed all four forms and now refuse them. A
@@ -9714,10 +9717,12 @@ redirection of both streams in front of its folder (`cd &>o sub`, where both she
 zsh's `cd &>|o sub`) is named as a change of folder the reading does not follow. The reader took
 `&>o` for the folder before, so the merge gates placed that merge nowhere, and they still do.
 
-What keeps it true is `test-shell-words-hidden-forms.sh`: 210 written forms of the four, each
+What keeps it true is `test-shell-words-hidden-forms.sh`: 229 written forms of the four, each
 with the shells that run it, and every one run under the bash and zsh this machine has, under a
-time limit. With no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
-runs are then compared with no shell. Sixty eight lines of a merge behind a `cd` are run the same
+time limit. Each shell runs in a process group of its own. A line that outlasts the limit has its
+whole group ended and fails the suite by name, since no row can say what the shell ran of it. With
+no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
+runs are then compared with no shell. Sixty nine lines of a merge behind a `cd` are run the same
 way with a stand in that records its folder: the reader must place the merge where each shell ran
 it or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
@@ -9725,7 +9730,7 @@ row says, where the shells are the versions measured. A shell at another version
 `SUITE-PART-UNMEASURED` line, and a row that compared nothing for that reason counts as no pass.
 It also holds the records a gate refuses by name, the lines no shell runs and the lines that only
 look like these forms, the reader's processor time on a text four times as long (eighteen
-shapes), and a sample of the forms at the gates: 18 at `no-verify-gate.sh` and
+shapes), and a sample of the forms at the gates: 20 at `no-verify-gate.sh` and
 `amend-force-push-gate.sh`, and 11 at every merge gate.
 
 The forms are also put together by the suite, so that a pair nobody wrote down is still run.
@@ -9738,7 +9743,8 @@ front of its folder (a redirection of each kind, a pipe, `&`, `&&`, `||`), 408 l
 reader must place the merge in the folder the shell ran it in or name a change of folder. That
 covers two of the written things together. It does not cover three, or a thing not in the two
 lists. `noglob` is left out of the second list: bash has no such command, so it stays where zsh
-moves, and the reader follows the `cd` as it did before.
+moves, and the reader follows the `cd` as it did before. Both counts are the suite's own, read
+from its lists on 2026-12-30.
 
 Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
 after, counts only. Over the 142,848 distinct Bash commands in this Mac's transcripts of the last

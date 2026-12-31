@@ -240,8 +240,8 @@ def _quoted_split(text, bare):
 
 SUBSCRIPTED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[")
 SUBSCRIPTED_WORD = re.compile(r"(?:^|(?<=[\s;&|(){}!]))[A-Za-z_][A-Za-z0-9_]*\[")
-CLOSER_BEFORE_WORDS = re.compile(r"\s*(?:\}|fi|done|esac)(?=\s)")
-CLOSER_FIRST = re.compile(r"(?:\}|fi|done|esac)[ \t]+(?![\s(])(?!always(?:\s|\Z))")
+CLOSER_BEFORE_WORDS = re.compile(r"(?:\s*(?:\}|fi|done|esac)(?=\s))+")
+CLOSER_FIRST = re.compile(r"(?:(?:\}|fi|done|esac)[ \t]+)+(?![\s(])(?!always(?:\s|\Z))")
 SCAN_OF_SUBSCRIPTS_PER_CHARACTER_READ = 4
 _FURTHER = _thread._local()
 

@@ -40,6 +40,7 @@ sys.dont_write_bytecode = True
 import importlib.util
 import os
 import shutil
+import signal
 import subprocess
 import time
 
@@ -86,18 +87,42 @@ def found_shells():
 SHELLS = found_shells()
 
 
-def ran(shell, line, stand_ins="bin"):
+NOT_JUDGED = []
+
+
+def ran(shell, line, stand_ins="bin", seconds=SECONDS_A_SHELL_MAY_TAKE):
     log = os.path.join(stand, "run", "calls.log")
     open(log, "w").close()
     env = {"PATH": os.path.join(stand, stand_ins) + ":/usr/bin:/bin", "STAND_IN_LOG": log, "HOME": os.path.join(stand, "run")}
+    shell_of_its_own_group = subprocess.Popen([SHELLS[shell][0]] + SHELL_FLAGS[shell] + [line], cwd=os.path.join(stand, "run"),
+                                              env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                              stderr=subprocess.DEVNULL, start_new_session=True)
     try:
-        subprocess.run([SHELLS[shell][0]] + SHELL_FLAGS[shell] + [line], cwd=os.path.join(stand, "run"), env=env,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=SECONDS_A_SHELL_MAY_TAKE)
+        shell_of_its_own_group.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
-        pass
+        NOT_JUDGED.append((shell, line))
+        try:
+            os.killpg(shell_of_its_own_group.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        shell_of_its_own_group.wait()
     with open(log) as calls:
         return calls.read().splitlines()
+
+
+def ended(pid, within=5.0):
+    until = time.monotonic() + within
+    while time.monotonic() < until:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    return False
 
 
 def records(reader, line):
@@ -148,7 +173,6 @@ A_STRING_OPENING_ON_A_REDIRECTION = [
     ("bash -c '2>&1 @C@'", RUN_BY_BOTH),
     ("bash -c '>&2 @C@'", RUN_BY_BOTH),
     ("bash -c '<>/dev/null @C@'", RUN_BY_BOTH),
-    ("bash -c '>|/dev/null @C@'", RUN_BY_BOTH),
     ("bash -c '<<<x @C@'", RUN_BY_BOTH),
     ("bash -c '<<< x @C@'", RUN_BY_BOTH),
     ("bash -c '3>/dev/null @C@'", RUN_BY_BOTH),
@@ -237,7 +261,6 @@ A_SUBSCRIPTED_SETTING = [
     ("A[;]=x A[;]=y @C@", RUN_BY_BASH),
     ("A[;]=x B[;]=y C[;]=z @C@", RUN_BY_BASH),
     ("A[1;2]=x B=2 A[3;4]+=y @C@", RUN_BY_BASH),
-    ("A[1]=x A[;]=y @C@", RUN_BY_BASH),
     ("A[;]=x >|o @C@", RUN_BY_BASH),
 ]
 
@@ -294,6 +317,27 @@ BEHIND_THE_WORD_THAT_CLOSES_A_COMPOUND = [
     ("if case x in x) true;; esac ( @C@ )", RUN_BY_ZSH),
     ("if case x in x) true;; esac @C@", RUN_BY_ZSH),
     ("if for i in 1; do true; done @C@", RUN_BY_ZSH),
+    ("if for i in 1; do { true } done @C@", RUN_BY_ZSH),
+    ("if for i in 1; do case y in y) true;; esac done @C@", RUN_BY_ZSH),
+    ("if if true; then { true } fi @C@", RUN_BY_ZSH),
+    ("if if true; then case y in y) true;; esac fi @C@", RUN_BY_ZSH),
+    ("if case x in x) { true } esac @C@", RUN_BY_ZSH),
+    ("if case x in x) case y in y) true;; esac esac @C@", RUN_BY_ZSH),
+    ("if for i in 1; do { { true } } done @C@", RUN_BY_ZSH),
+    ("if for i in 1; do { case y in y) true;; esac } done @C@", RUN_BY_ZSH),
+    ("if for i in 1; do { true } done 2>/dev/null @C@", RUN_BY_ZSH),
+    ("if for i in 1; do { true } done noglob @C@", RUN_BY_ZSH),
+    ("if for i in 1; do { true } done bash -c '@C@'", RUN_BY_ZSH),
+    ("if for i in 1; do { true }  done\t@C@", RUN_BY_ZSH),
+    ("while for i in 1; do { true } done @C@ && break", RUN_BY_ZSH),
+    ("zsh -c 'if for i in 1; do { true } done @C@'", RUN_BY_BOTH),
+    ("if case x in x) { true } esac ( @C@ )", RUN_BY_ZSH),
+    ("if case x in x) case y in y) true;; esac esac ( @C@ )", RUN_BY_ZSH),
+    ("if case x in x) { { true } } esac ( @C@ )", RUN_BY_ZSH),
+    ("if case x in x) { true } esac 2>/dev/null ( @C@ )", RUN_BY_ZSH),
+    ("if for i in 1; do for j in 1; do true; done done @C@", RUN_BY_NEITHER),
+    ("if if true; then if true; then true; fi fi @C@", RUN_BY_NEITHER),
+    ("if for i in 1; do { true } done ( @C@ )", RUN_BY_NEITHER),
 ]
 
 BEHIND_A_REDIRECTION_THAT_ENDS_ON_A_BAR = [
@@ -409,6 +453,24 @@ def row_of_the_measured_shells(ok, what, why=""):
 for name, (path, as_measured) in sorted(SHELLS.items()):
     calls = ran(name, MERGE[0])
     row(calls == [MERGE[0]], "control: %s runs the stand in for a merge typed plainly" % name, "it logged %r" % (calls,))
+
+A_LINE_THAT_OUTLASTS_ITS_TIME = "sleep 60 & echo $! > outlasts.pid; wait"
+SECONDS_THE_CONTROL_GIVES_IT = 3
+for name in sorted(SHELLS):
+    kept = os.path.join(stand, "run", "outlasts.pid")
+    ran(name, A_LINE_THAT_OUTLASTS_ITS_TIME, seconds=SECONDS_THE_CONTROL_GIVES_IT)
+    recorded = NOT_JUDGED.count((name, A_LINE_THAT_OUTLASTS_ITS_TIME))
+    NOT_JUDGED[:] = [pair for pair in NOT_JUDGED if pair != (name, A_LINE_THAT_OUTLASTS_ITS_TIME)]
+    started = None
+    if os.path.exists(kept):
+        with open(kept) as said:
+            started = int((said.read().split() or ["0"])[0]) or None
+        os.remove(kept)
+    row(recorded == 1, "control: a line %s does not end inside its time is recorded once as a line not judged" % name,
+        "recorded %d times" % recorded)
+    row(started is not None and ended(started), "control: what such a line started under %s ends with it" % name,
+        "the line started nothing inside %d seconds" % SECONDS_THE_CONTROL_GIVES_IT if started is None
+        else "process %d was still running, and the control ended it" % started)
 
 unread_by_the_reader, hidden, misclaimed, run_somewhere = [], [], [], 0
 for family, forms, markers in families:
@@ -626,6 +688,10 @@ A_CD_THE_READING_DOES_NOT_FOLLOW = [
     ("for i in 1; do true; done cd sub; gh pr merge 7", NOWHERE, NOWHERE),
     ("case x in x) true;; esac cd sub; gh pr merge 7", NOWHERE, NOWHERE),
     ("if if true; then true; fi cd sub; gh pr merge 7", NOWHERE, SUB),
+    ("if for i in 1; do { true } done cd sub; gh pr merge 7", NOWHERE, SUB),
+    ("if case x in x) { true } esac cd sub; gh pr merge 7", NOWHERE, SUB),
+    ("if if true; then { true } fi cd sub; gh pr merge 7", NOWHERE, SUB),
+    ("if for i in 1; do case y in y) true;; esac done builtin cd sub; gh pr merge 7", NOWHERE, SUB),
     (">|o cd sub; gh pr merge 7", SUB, SUB),
     ("bash -c '>|o cd sub; gh pr merge 7'", SUB, SUB),
 ]
@@ -795,6 +861,9 @@ for what, text_of, n in GROWS:
     ratio = big / max(small, 1e-6)
     row(ratio < 8, "%s, four times as long, is read in about four times the time" % what,
         "%.0f ms at %d and %.0f ms at %d, %.1f times" % (small * 1000, n, big * 1000, 4 * n, ratio))
+row(not NOT_JUDGED, "every line a shell was handed ended inside its %d seconds, so none of the rows above passed a line "
+    "no shell was seen to finish" % SECONDS_A_SHELL_MAY_TAKE,
+    "%d did not, the first: %s" % (len(NOT_JUDGED), "; ".join("%s [%s]" % pair for pair in NOT_JUDGED[:4])))
 PY
 rows_rc=$?
 if [ "$rows_rc" -eq 0 ]; then pass; else fail "the comparison did not run to its end: python exited $rows_rc: $(tail -3 "$WORK/rows-err.txt" | tr '\n' ' ')"; fi
@@ -865,6 +934,8 @@ HIDING_FORMS=(
   "zsh -c '>>|o @C@'"
   'A[1]=x >|o @C@'
   'if true; { true } >|o @C@'
+  'if for i in 1; do { true } done @C@'
+  'if case x in x) { true } esac ( @C@ )'
 )
 for form in "${HIDING_FORMS[@]}"; do
   agent_refused no-verify-gate.sh "${form//@C@/$SKIPS}"

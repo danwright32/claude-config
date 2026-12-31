@@ -664,7 +664,7 @@ for held_cmd in "bash ./secret-build-1492.sh && git push origin private-branch-1
 done
 
 whys="$(python3 -c 'import re, sys; print(len(re.findall(r"^WHY_[A-Z_]+ = ", open(sys.argv[1]).read(), re.M)))' "$DIR/lib/shell-words.py")"
-check_eq "#1492 every reason the reader gives is one of the eleven categories recorded in this suite" "11" "$whys"
+check_eq "#1492 the reader gives eleven reasons" "11" "$whys"
 redirection_category="$(python3 -B -c 'import fnmatch, importlib.util, re, sys
 spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
 sw = importlib.util.module_from_spec(spec)
