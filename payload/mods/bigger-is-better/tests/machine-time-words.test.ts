@@ -8,6 +8,7 @@ type Forms = { starts: readonly Shape[]; qualifiers: readonly Shape[]; beside: r
 
 const forms = (): Forms => (standing as never as { MACHINE_TIME_FORMS: Forms }).MACHINE_TIME_FORMS
 const words = (): readonly string[] => (standing as never as { MACHINE_TIME_WORDS: readonly string[] }).MACHINE_TIME_WORDS
+const groups = (): readonly (readonly [string, readonly string[]])[] => (standing as never as { MACHINE_TIME_GROUPS?: readonly (readonly [string, readonly string[]])[] }).MACHINE_TIME_GROUPS ?? []
 
 const reads = (cost: string) => standing.notMachineTime(cost).length === 0
 const taken = (costs: readonly string[]) => costs.filter(reads)
@@ -41,121 +42,26 @@ const VOCABULARY = {
   'more of it': ['more', 'extra', 'additional', 'another'],
   'a unit of time': ['ms', 'millisecond', 'milliseconds', 'sec', 'secs', 'second', 'seconds', 'min', 'mins', 'minute', 'minutes', 'hr', 'hrs', 'hour', 'hours', 's', 'h'],
   'after a time': ['or two', 'more', 'extra', 'longer', 'added'],
-  'a period': ['day', 'night', 'hour', 'minute', 'week', 'weekday', 'morning', 'evening', 'month', 'release'],
   'when the work runs': ['nightly', 'daily', 'hourly', 'weekly', 'scheduled'],
-  'what the work does': ['read only', 'lint', 'type', 'unit', 'browser', 'build', 'deploy', 'push', 'merge', 'database', 'github', 'ci', 'load'],
+  'what the work does': ['read only', 'lint', 'type', 'unit', 'browser', 'build', 'deploy', 'push', 'merge', 'database', 'ci', 'load'],
   'the size of the work': ['short', 'small', 'quick', 'whole', 'full', 'single'],
-  'machine work': [
-    'test file',
-    'test files',
-    'test case',
-    'test cases',
-    'run',
-    'runs',
-    'check',
-    'checks',
-    'reading',
-    'readings',
-    'read',
-    'reads',
-    'job',
-    'jobs',
-    'test',
-    'tests',
-    'suite',
-    'suites',
-    'hook',
-    'hooks',
-    'scan',
-    'scans',
-    'sweep',
-    'sweeps',
-    'cron',
-    'crons',
-    'query',
-    'queries',
-    'build',
-    'builds',
-    'gate',
-    'gates',
-    'ci',
-  ],
-  'an occasion that is a machine event': ['tool call', 'tool calls', 'hand back', 'hand backs', 'session start', 'session starts', 'push', 'pushes', 'commit', 'commits'],
-  'an occasion a person may be at': ['pull request', 'pull requests', 'pr', 'prs', 'deploy', 'deploys', 'merge', 'merges', 'prompt', 'prompts', 'offer', 'offers', 'session', 'sessions', 'turn', 'turns'],
+  'machine work': ['test file', 'test files', 'test case', 'test cases', 'test', 'tests', 'suite', 'suites', 'run', 'runs', 'check', 'checks', 'gate', 'gates', 'build', 'builds', 'ci', 'job', 'jobs', 'cron', 'crons', 'hook', 'hooks', 'scan', 'scans', 'sweep', 'sweeps', 'reading', 'readings', 'read', 'reads', 'query', 'queries'],
   'whose time it is': ['check', 'ci', 'test', 'build', 'push', 'machine', 'processor', 'cpu', 'run', 'suite', 'job', 'browser', 'database', 'hook', 'time'],
-  'how often and where': [
-    'of',
-    'per',
-    'each',
-    'every',
-    'on',
-    'for',
-    'in',
-    'at',
-    'the',
-    'that',
-    'this',
-    'takes',
-    'that takes',
-    'when',
-    'a little',
-    'slightly',
-    'somewhat',
-    'slower',
-    'added to',
-    'inside',
-    'within',
-    'during',
-    'existing',
-    'same',
-    'public',
-    'repo',
-    'repository',
-    'mac',
-    'it runs',
-    'is run',
-    'is rebuilt',
-    'together',
-    'in all',
-  ],
-  'until it is switched': ['until', 'while', 'it', 'stays', 'is', 'switched', 'on', 'off', 'live', 'enabled'],
+  'an event of a machine': ['tool call', 'tool calls', 'hand back', 'hand backs', 'session start', 'session starts', 'push', 'pushes', 'commit', 'commits'],
+  'an occasion a person may be at': ['pull request', 'pull requests', 'pr', 'prs', 'deploy', 'deploys', 'merge', 'merges', 'prompt', 'prompts', 'offer', 'offers', 'session', 'sessions', 'turn', 'turns'],
+  'a period': ['day', 'night', 'hour', 'minute', 'week', 'weekday', 'morning', 'evening', 'month', 'release'],
+  'how often and where': ['of', 'a little', 'some', 'slightly', 'somewhat', 'longer', 'slower', 'the', 'that', 'this', 'takes', 'per', 'each', 'every', 'on', 'for', 'in', 'at', 'added to', 'a', 'an', 'session start', 'public', 'repo', 'repository', 'seconds', 'minutes', 'hours', 'time', 'when', 'it runs', 'runs', 'is run', 'is rebuilt', 'existing', 'same', 'to', 'inside', 'within', 'during', 'mac', 'that takes', 'together', 'in all'],
+  'until it is switched': ['until', 'while', 'it', 'this', 'that', 'is', 'stays', 'switched', 'on', 'off', 'live', 'enabled'],
   'past a size': ['over', 'under', 'above', 'kb', 'mb', 'gb', 'lines', 'files', 'bytes'],
-  'no charge, as a whole part': ['at', 'no', 'new', 'extra', 'added', 'more', 'cost', 'costs', 'charge', 'charges', 'bill', 'bills', 'money', 'fee', 'fees', 'spending', 'paid service', 'by use', 'free of charge', 'nothing', 'is', 'billed', 'none'],
-  'a plan already paid for': [
-    'on',
-    'within',
-    'inside',
-    'under',
-    'our',
-    'same',
-    'existing',
-    'current',
-    'plan',
-    'which',
-    'we',
-    'they',
-    'these',
-    'those',
-    'checks',
-    'sessions',
-    'reviews',
-    'work',
-    'are',
-    'already',
-    'paid for',
-    'pay for',
-    'pays for',
-    'use',
-    'uses',
-    'used',
-    'in use',
-  ],
+  'no charge': ['at', 'no', 'new', 'extra', 'added', 'more', 'cost', 'costs', 'charge', 'charges', 'bill', 'bills', 'money', 'fee', 'fees', 'spending', 'paid service', 'by use', 'free of charge', 'none', 'nothing', 'is', 'billed'],
+  'a plan already paid for': ['on', 'within', 'inside', 'under', 'the', 'a', 'an', 'our', 'this', 'that', 'same', 'existing', 'current', 'plan', 'which', 'we', 'it', 'they', 'these', 'those', 'checks', 'sessions', 'runs', 'jobs', 'tests', 'readings', 'reviews', 'suites', 'work', 'is', 'are', 'already', 'paid for', 'pay for', 'pays for', 'use', 'uses', 'used', 'in use'],
   'how it was found': ['estimated', 'measured'],
 } as const
 
 const singly = (group: readonly string[]) => group.flatMap(word => word.split(' '))
 
 test('#6071: the words a cost of machine time may hold are this list and no other', () => {
+  expect(groups().map(([says, phrases]) => [says, [...phrases]])).toEqual(Object.entries(VOCABULARY).map(([says, phrases]) => [says, [...phrases]]))
   expect([...words()]).toEqual([...new Set(Object.values(VOCABULARY).flatMap(singly))].sort())
   expect(words().length).toBeLessThan(260)
 })
@@ -341,7 +247,7 @@ test('#6071: no name is read before machine work, an occasion or machine time, w
       'A few more readings on each pull request over 150 KB, on the plan these checks already use',
       'One more nightly browser test run',
       'About 1,800 small database reads a day',
-      'Two GitHub reads an hour',
+      'Two reads an hour',
       'One more read only query per check',
       'A few minutes of build machine time per merge',
     ]),
@@ -510,4 +416,65 @@ test('#6071: each example the skill and the README give of a cost of machine tim
       'One more plan',
     ]),
   ).toEqual([])
+})
+
+test('#6071: the words about a plan already paid for end their part, so no condition, size or period may follow them', () => {
+  expect(
+    taken([
+      'One more hourly check on the plan we already pay for until it is live',
+      'One more hourly check on the plan we already use while it is off',
+      'One more hourly check on a plan already paid for until this is switched on',
+      'About 3 min of check time per push on the plan these checks already use until it is live',
+      'One more nightly job on the plan we already use above 100 gb',
+      'One more nightly scan on the plan that is already in use over 500 gb',
+      'One more check on the plan we already pay for every month',
+      'One more hourly check, on the plan we already pay for until it is live',
+    ]),
+  ).toEqual([])
+  const plans = forms().beside.flatMap(said).filter(each => each.includes('plan'))
+  expect(plans.length).toBeGreaterThan(30)
+  for (const after of ['until it is on', 'while it stays off', 'until it is live', 'above 100 gb', 'over 500 lines', 'every month', 'a day', 'per run', 'each', 'together', 'every 5 minutes', 'on this mac'])
+    expect(taken(plans.flatMap(each => [`One more check ${each} ${after}`, `One more check per push, ${each} ${after}`]))).toEqual([])
+  expect(sentBack(plans.flatMap(each => [`One more check ${each}`, `One more check per push until it is on ${each}`, `One more check per push, ${each}`]))).toEqual([])
+  expect(
+    sentBack([
+      'A few more readings on each pull request over 150 KB, on the plan these checks already use',
+      'A few more readings on each pull request over 150 KB on the plan these checks already use',
+      'One more hourly check on the plan we already pay for',
+      'About 3 min of check time per push on the plan these checks already use',
+    ]),
+  ).toEqual([])
+  expect(standing.notMachineTime('One more hourly check on the plan we already pay for until it is live')).toEqual(['"on the plan we already pay for until it is live" (it stops at "until")'])
+})
+
+test('#6071: the vocabulary holds the name of no service, so a check, a job or CI said with one goes back', () => {
+  for (const name of ['github', 'gitlab', 'salesforce', 'claude', 'slack', 'datadog', 'vercel', 'cloudflare', 'supabase', 'playwright', 'launchd']) expect(words()).not.toContain(name)
+  expect(taken(['About 150 minutes of GitHub CI a month', 'One more GitHub check per push', 'Two more GitHub jobs per pull request', 'Two GitHub reads an hour', 'Up to 4 more GitHub reads a day'])).toEqual([])
+  expect(sentBack(['About 150 minutes of CI a month', 'One more check per push', 'Two more jobs per pull request', 'Two reads an hour', 'Up to 4 more reads a day'])).toEqual([])
+  expect(standing.notMachineTime('About 150 minutes of GitHub CI a month')).toEqual(['"of GitHub CI a month" (it stops at "GitHub")'])
+})
+
+test('#6071: a time said on, for or in the job, a job or this job names no machine work, and said on each or for every job it reads as per job does', () => {
+  expect(
+    taken([
+      'Two hours a week on the nightly job',
+      'Two hours a week for a nightly job',
+      'Two hours a week in this nightly job',
+      'Half an hour a day for the build',
+      'About 20 minutes on that check',
+    ]),
+  ).toEqual([])
+  expect(
+    sentBack([
+      'Roughly 2 more minutes on each full suite run',
+      'Two hours a week on each nightly job',
+      'Two hours a week for every nightly job',
+      'Two hours a week per nightly job',
+      'About 3 s more each nightly job',
+      'About 3 s added to the nightly job',
+      'One more check on the nightly job',
+      'About 3 s on each tool call',
+    ]),
+  ).toEqual([])
+  expect(standing.notMachineTime('Two hours a week on the nightly job')).toEqual(['"Two hours a week on the nightly job" (it names no machine work: say whose time it is, as in "3 s of check time")'])
 })

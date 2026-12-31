@@ -14237,38 +14237,42 @@ or a kind and a cost that disagree ("none" beside a named cost, or a kind beside
 never taken for want of a label. A label alone is not believed either. A cost labeled machine time is
 read word by word against a fixed vocabulary (`notMachineTime` in `hooks/standing-answers.ts`), and a
 word outside it is never read. There is no place in it for a name, whether of a test, a tool, a
-service, a team or a person. The vocabulary is `MACHINE_TIME_WORDS`, under 240 words, every one of
-them a word of one of the forms in `MACHINE_TIME_FORMS`. It is printed in the `bigger-is-better`
-skill under "Wording a cost of machine time", where `tests/test-bigger-is-better-skill.sh` holds it
-to the code word for word, and again in the mod's `tests/machine-time-words.test.ts`, which builds
-every form with every one of its words in turn and puts a word from outside into every place of a
-sentence.
+service, a team or a person, and no service is on the list. The vocabulary is `MACHINE_TIME_WORDS`, 232
+words, every one of them a word of one of the forms in `MACHINE_TIME_FORMS`, and `MACHINE_TIME_GROUPS`
+gives them by what they say. They are printed in the `bigger-is-better` skill under "Wording a cost of
+machine time", where `tests/test-bigger-is-better-skill.sh` holds the list to the code group by group
+and phrase by phrase, and again in the mod's `tests/machine-time-words.test.ts`, which builds every
+form with every one of its words in turn and puts a word from outside into every place of a sentence.
 
 The cost is split into parts at each comma, semicolon, bracket, "and", "plus", "with" and "but", and
-each part is one of three things. The first is machine work: an amount of time or a count, of
-machine work (a run, a check, a reading, a read, a job, a test, a suite, a hook, a scan, a sweep, a
-cron, a query, a build, a gate, CI, or a machine's time such as "check time"). Only these words may
-describe that work: when it runs (nightly, daily, hourly, weekly, scheduled), what it does (read
-only, lint, type, unit, browser, build, deploy, push, merge, database, GitHub, CI, load) and its
-size (short, small, quick, whole, full, single). After it come only qualifiers from a fixed set: how
-often (per run, per push, a night); added to, in or of a run; on this Mac; on the public repository;
-until or while it is on, off, live or enabled; over a size; and a plan the words say is already paid
-for or already used by this work. The second is a bare time, with nothing after it but each,
-together or in all, which says how long the machine work beside it takes. The third is a whole part
-beside machine work with nothing after it: no charge, such a plan, or "estimated" or "measured". A
-no charge with anything after it ("no charge until it is live") is not read.
+each part is one of three things. The first is machine work: an amount of time or a count, of machine
+work (a run, a check, a reading, a read, a job, a test, a suite, a hook, a scan, a sweep, a cron, a
+query, a build, a gate, CI, or a machine's time such as "check time"). Only these words may describe
+that work: when it runs (nightly, daily, hourly, weekly, scheduled), what it does (read only, lint,
+type, unit, browser, build, deploy, push, merge, database, CI, load) and its size (short, small, quick,
+whole, full, single). After it come only qualifiers from a fixed set: how often (per run, per push, a
+night); added to, in or of a run; on this Mac; on the public repository; until or while it is on, off,
+live or enabled; over a size; and, last in the part, a plan the words say is already paid for or
+already used by this work. The second is a bare time, with nothing after it but each, together or in
+all, which says how long the machine work beside it takes. The third is a whole part beside machine
+work with nothing after it: no charge, such a plan, or "estimated" or "measured". A no charge with
+anything after it ("no charge until it is live") is not read. Nor are the words about a plan with
+anything after them, in a part of their own or closing the part that names the machine work: "on the
+plan we already pay for until it is live" and "on the plan we already use above 100 gb" are not read.
 
 A part that says a time and how often has to name machine work itself: whose time it is ("of check
 time", "more CI"), a run it is per or added to ("per run", "added to each CI run", "each time the
 nightly suite runs"), or a tool call, a session start, a hand back, a push or a commit, which are
 events of a machine. A time per pull request, deploy, merge, prompt, offer, session or turn does not
-name machine work, since a person may be at those, and neither does a time "on", "for" or "in" a job
-("Two hours a week on the nightly job"). So "About 20 minutes per session" and "One more check per
-release, half an hour a week" go back, and "About 20 s more check time per merge" is taken. Any
-word that is not read stops the whole cost: "to monitor", "on the 8 core runner", "against the
-budget", "extra RAM", "approval gate", "paid-tier run", "per planning session", and the "money" of
-"per money gate run", which a session words "per gate run". "On the plan above ours" does not say
-the plan is already paid for.
+name machine work, since a person may be at those, and neither does a time "on", "for" or "in" the job,
+a job or this job ("Two hours a week on the nightly job"). Said "on each" or "for every" job it is read
+as "per job" is ("Roughly 2 more minutes on each full suite run", and so "Two hours a week on each
+nightly job"). So "About 20 minutes per session" and "One more check per release, half an hour a week"
+go back, and "About 20 s more check time per merge" is taken. Any word that is not read stops the whole
+cost: "to monitor", "on the 8 core runner", "against the budget", "extra RAM", "approval gate",
+"paid-tier run", "per planning session", the "GitHub" of "About 150 minutes of GitHub CI a month", and
+the "money" of "per money gate run", which a session words "per gate run". "On the plan above ours"
+does not say the plan is already paid for.
 
 A cost labeled machine time that does not read that way goes back to the session, never to Dan. The
 offer tool refuses the offer (`readCostKinds`), quotes the words it could not read with the word the
@@ -14277,17 +14281,19 @@ time or the count it is, leaving out a name that only says which run, check or t
 its true kind, new spending or upkeep, which he is then asked about. It says that a price, a paid
 service, a bigger machine and a person's work are never names, and never to leave a cost out to get
 past it. For an offer already on record `standingTakes` answers no for such a cost, so he is asked.
-A cost of machine time longer than 300 characters is not read, which keeps the reading under 10 ms.
+A cost of machine time longer than 300 characters is not read, which keeps the reading short: the
+slowest of 22 awkward inputs of that length took 0.3 ms at its best and 12 ms at its worst, the
+worst on a Mac at a load of 75.
 
 Measured through `standingTakes` on 2026-12-30. Of 218 wordings of spending or upkeep labeled machine
 time (48, 54 and 76 from three review rounds, and 40 written before the second round's code), none
 is taken. Of the 83 plain machine time wordings of those three rounds, 36 are taken and 47 go back to
 the session to be reworded: 42 for a word that is not read, nearly always a name ("A daily launchd
 job", "About 6 s more each time the style check runs"), and 5 for a time that does not say whose it
-is ("Five more seconds per deploy"). Of the 228 distinct cost lines on record that were not "none",
-35 read as machine time and 193 would go back if a session labeled them so. The line Dan was asked
-about, "About 3 min of check time per money gate run until it is on", is one that goes back, and
-without "money" it is taken. Each of the 35 was read by hand, none of them upkeep or naming a charge.
+is ("Five more seconds per deploy"). Of the 228 distinct cost lines on record on 2026-12-30 that were
+not "none", 33 read as machine time and 195 would go back if a session labeled them so. The line Dan
+was asked about, "About 3 min of check time per money gate run until it is on", is one that goes
+back, and without "money" it is taken. Each of the 33 was read by hand, none of them upkeep or naming a charge.
 What the vocabulary cannot tell apart is taken on the session's label: a time or a count of machine
 work that is in fact a person's, or a billed machine's, where no word says so ("One more check per
 release", "About 30 minutes of test time a week", "About 3 min of checks per push", "A few more

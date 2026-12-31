@@ -73,7 +73,7 @@ export type Form =
 
 type Opens = { words: readonly string[]; number: boolean; orNothing: boolean }
 
-export type Shape = { form: Form; namesMachineWork: boolean; opens: Opens }
+export type Shape = { form: Form; namesMachineWork: boolean; endsThePart: boolean; opens: Opens }
 
 const one = (...words: string[]): Form => {
   const startingWith = new Map<string, string[][]>()
@@ -90,19 +90,19 @@ const maybe = (form: Form): Form => upTo(1, form)
 const NUMBER: Form = { number: true }
 
 const ABOUT = one('about', 'roughly', 'around', 'up to', 'at most', 'at least', 'well under', 'just under', 'under', 'over', 'less than', 'nearly', 'only', 'usually')
-const COUNT = either(
-  inOrder(NUMBER, maybe(inOrder(one('to', 'or'), NUMBER))),
-  one('a', 'an', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'a few', 'a couple of', 'half a', 'half an', 'a second', 'a third', 'few', 'several', 'some'),
-)
+const COUNT_IN_WORDS = one('a', 'an', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'twelve', 'a few', 'a couple of', 'half a', 'half an', 'a second', 'a third', 'few', 'several', 'some')
+const BETWEEN_NUMBERS = one('to', 'or')
+const COUNT = either(inOrder(NUMBER, maybe(inOrder(BETWEEN_NUMBERS, NUMBER))), COUNT_IN_WORDS)
 const MORE = one('more', 'extra', 'additional', 'another')
 const UNIT = one('ms', 'millisecond', 'milliseconds', 'sec', 'secs', 'second', 'seconds', 'min', 'mins', 'minute', 'minutes', 'hr', 'hrs', 'hour', 'hours', 's', 'h')
-const TIME = inOrder(maybe(ABOUT), maybe(COUNT), maybe(MORE), UNIT, maybe(one('or two')), maybe(one('more', 'extra', 'longer', 'added')))
+const AFTER_A_TIME = inOrder(maybe(one('or two')), maybe(one('more', 'extra', 'longer', 'added')))
+const TIME = inOrder(maybe(ABOUT), maybe(COUNT), maybe(MORE), UNIT, AFTER_A_TIME)
 const PERIOD = one('day', 'night', 'hour', 'minute', 'week', 'weekday', 'morning', 'evening', 'month', 'release')
 
-const WHEN_IT_RUNS = ['nightly', 'daily', 'hourly', 'weekly', 'scheduled']
-const WHAT_IT_DOES = ['read only', 'lint', 'type', 'unit', 'browser', 'build', 'deploy', 'push', 'merge', 'database', 'github', 'ci', 'load']
-const ITS_SIZE = ['short', 'small', 'quick', 'whole', 'full', 'single']
-const DESCRIBES = one(...WHEN_IT_RUNS, ...WHAT_IT_DOES, ...ITS_SIZE)
+const WHEN_IT_RUNS = one('nightly', 'daily', 'hourly', 'weekly', 'scheduled')
+const WHAT_IT_DOES = one('read only', 'lint', 'type', 'unit', 'browser', 'build', 'deploy', 'push', 'merge', 'database', 'ci', 'load')
+const ITS_SIZE = one('short', 'small', 'quick', 'whole', 'full', 'single')
+const DESCRIBES = either(WHEN_IT_RUNS, WHAT_IT_DOES, ITS_SIZE)
 const TESTS_AND_RUNS = ['test file', 'test files', 'test case', 'test cases', 'test', 'tests', 'suite', 'suites', 'run', 'runs', 'check', 'checks', 'gate', 'gates', 'build', 'builds', 'ci']
 const JOBS_AND_READS = ['job', 'jobs', 'cron', 'crons', 'hook', 'hooks', 'scan', 'scans', 'sweep', 'sweeps', 'reading', 'readings', 'read', 'reads', 'query', 'queries']
 const WORK = one(...TESTS_AND_RUNS, ...JOBS_AND_READS)
@@ -110,7 +110,10 @@ const MACHINE_EVENT = one('tool call', 'tool calls', 'hand back', 'hand backs', 
 const OCCASION = one('pull request', 'pull requests', 'pr', 'prs', 'deploy', 'deploys', 'merge', 'merges', 'prompt', 'prompts', 'offer', 'offers', 'session', 'sessions', 'turn', 'turns')
 const NAMED = inOrder(upTo(2, DESCRIBES), upTo(2, WORK), WORK)
 const WHOSE_TIME = one('check', 'ci', 'test', 'build', 'push', 'machine', 'processor', 'cpu', 'run', 'suite', 'job', 'browser', 'database', 'hook')
-const MACHINE_TIME = inOrder(maybe(DESCRIBES), upTo(2, WHOSE_TIME, 1), one('time'))
+const SAID_AS_TIME = one('time')
+const MACHINE_TIME = inOrder(maybe(DESCRIBES), upTo(2, WHOSE_TIME, 1), SAID_AS_TIME)
+const A_PROCESSOR = one('cpu', 'processor')
+const CI_ALONE = one('ci')
 
 const HOW_OFTEN = either(one('per', 'each', 'every'), inOrder(one('on', 'for', 'in', 'at'), one('each', 'every')))
 const WHENEVER = either(inOrder(one('each', 'every'), one('time')), one('when'))
@@ -139,6 +142,9 @@ const NO_CHARGE = either(
   one('free of charge', 'none'),
   inOrder(one('nothing'), maybe(one('is')), one('billed')),
 )
+const UNTIL_SWITCHED = inOrder(one('until', 'while'), one('it', 'this', 'that'), one('is', 'stays'), maybe(one('switched')), one('on', 'off', 'live', 'enabled'))
+const PAST_A_SIZE = inOrder(one('over', 'under', 'above'), NUMBER, one('kb', 'mb', 'gb', 'lines', 'files', 'bytes'))
+const HOW_IT_WAS_FOUND = one('estimated', 'measured')
 
 const opensOf = (form: Form): Opens => {
   if ('one' in form) return { words: [...form.startingWith.keys()], number: false, orNothing: false }
@@ -149,10 +155,11 @@ const opensOf = (form: Form): Opens => {
   return { words: first.flatMap(each => each.words), number: first.some(each => each.number), orNothing: 'either' in form ? all.some(each => each.orNothing) : all.every(each => each.orNothing) }
 }
 
-const shape = (namesMachineWork: boolean, ...forms: Form[]): Shape => ({ form: inOrder(...forms), namesMachineWork, opens: opensOf(inOrder(...forms)) })
+const shape = (namesMachineWork: boolean, ...forms: Form[]): Shape => ({ form: inOrder(...forms), namesMachineWork, endsThePart: false, opens: opensOf(inOrder(...forms)) })
+const endingThePart = (made: Shape): Shape => ({ ...made, endsThePart: true })
 
 const STARTS_A_PART: readonly Shape[] = [
-  shape(true, TIME, either(inOrder(one('of'), maybe(MORE), either(MACHINE_TIME, NAMED, one('cpu', 'processor'))), MACHINE_TIME, one('ci'))),
+  shape(true, TIME, either(inOrder(one('of'), maybe(MORE), either(MACHINE_TIME, NAMED, A_PROCESSOR)), MACHINE_TIME, CI_ALONE)),
   shape(true, maybe(ABOUT), COUNT, maybe(MORE), WHOSE_TIME, UNIT),
   shape(false, TIME),
   shape(true, maybe(ABOUT), COUNT, maybe(MORE), NAMED),
@@ -178,16 +185,52 @@ const QUALIFIES_A_PART: readonly Shape[] = [
   shape(false, one('to', 'in', 'inside', 'within', 'during', 'on', 'for'), WHICH, KEPT, NAMED),
   shape(false, one('on', 'of'), one('this', 'the'), one('mac')),
   shape(false, one('of', 'that takes'), TIME),
-  shape(false, one('until', 'while'), one('it', 'this', 'that'), one('is', 'stays'), maybe(one('switched')), one('on', 'off', 'live', 'enabled')),
-  shape(false, one('over', 'under', 'above'), NUMBER, one('kb', 'mb', 'gb', 'lines', 'files', 'bytes')),
-  shape(false, PLAN_KEPT),
+  shape(false, UNTIL_SWITCHED),
+  shape(false, PAST_A_SIZE),
+  endingThePart(shape(false, PLAN_KEPT)),
   shape(false, one('each', 'together', 'in all')),
 ]
 
-const BESIDE_MACHINE_WORK: readonly Form[] = [NO_CHARGE, PLAN_KEPT, one('estimated', 'measured')]
+const BESIDE_MACHINE_WORK: readonly Form[] = [NO_CHARGE, PLAN_KEPT, HOW_IT_WAS_FOUND]
 const HOW_LONG_IT_TAKES = inOrder(TIME, maybe(one('each', 'together', 'in all')))
 
 export const MACHINE_TIME_FORMS = { starts: STARTS_A_PART, qualifiers: QUALIFIES_A_PART, beside: BESIDE_MACHINE_WORK, duration: HOW_LONG_IT_TAKES }
+
+const THE_REST = 'the rest'
+const GROUPS_OF_WORDS: readonly (readonly [string, readonly Form[] | typeof THE_REST])[] = [
+  ['before an amount', [ABOUT]],
+  ['a count in words', [COUNT_IN_WORDS]],
+  ['between two numbers', [BETWEEN_NUMBERS]],
+  ['more of it', [MORE]],
+  ['a unit of time', [UNIT]],
+  ['after a time', [AFTER_A_TIME]],
+  ['when the work runs', [WHEN_IT_RUNS]],
+  ['what the work does', [WHAT_IT_DOES]],
+  ['the size of the work', [ITS_SIZE]],
+  ['machine work', [WORK]],
+  ['whose time it is', [WHOSE_TIME, SAID_AS_TIME, A_PROCESSOR, CI_ALONE]],
+  ['an event of a machine', [MACHINE_EVENT]],
+  ['an occasion a person may be at', [OCCASION]],
+  ['a period', [PERIOD]],
+  ['how often and where', THE_REST],
+  ['until it is switched', [UNTIL_SWITCHED]],
+  ['past a size', [PAST_A_SIZE]],
+  ['no charge', [NO_CHARGE]],
+  ['a plan already paid for', [PLAN_KEPT]],
+  ['how it was found', [HOW_IT_WAS_FOUND]],
+]
+const HEADS_A_GROUP: ReadonlySet<Form> = new Set(GROUPS_OF_WORDS.flatMap(([, forms]) => (forms === THE_REST ? [] : forms)))
+
+const phrasesOf = (form: Form): string[] => {
+  if ('one' in form) return [...form.one]
+  if ('number' in form) return []
+  const within = 'inOrder' in form ? form.inOrder : 'either' in form ? form.either : [form.repeat]
+  return within.flatMap(each => (HEADS_A_GROUP.has(each) ? [] : phrasesOf(each)))
+}
+
+const EVERY_FORM = inOrder(...STARTS_A_PART.map(each => each.form), ...QUALIFIES_A_PART.map(each => each.form), ...BESIDE_MACHINE_WORK, HOW_LONG_IT_TAKES)
+
+export const MACHINE_TIME_GROUPS: readonly (readonly [string, readonly string[]])[] = GROUPS_OF_WORDS.map(([says, forms]) => [says, [...new Set((forms === THE_REST ? [EVERY_FORM] : forms).flatMap(phrasesOf))]])
 
 const wordsOf = (form: Form): string[] => {
   if ('one' in form) return form.one.flatMap(word => word.split(' '))
@@ -252,8 +295,13 @@ const readPart = (part: string): { namesMachineWork: boolean; unread?: string } 
   const reached = new Map<number, boolean>()
   const reach = (shapes: readonly Shape[], at: number, named: boolean) => {
     reading.stopsAt = Math.max(reading.stopsAt, at)
-    for (const { form, namesMachineWork, opens } of shapes)
-      if (mayOpen(opens, tokens[at])) for (const to of endsOf(form, reading, at)) if (to > at) reached.set(to, named || namesMachineWork || reached.get(to) === true)
+    for (const { form, namesMachineWork, endsThePart, opens } of shapes) {
+      if (!mayOpen(opens, tokens[at])) continue
+      for (const to of endsOf(form, reading, at)) {
+        if (endsThePart && to < tokens.length) reading.stopsAt = Math.max(reading.stopsAt, to)
+        else if (to > at) reached.set(to, named || namesMachineWork || reached.get(to) === true)
+      }
+    }
   }
   reach(STARTS_A_PART, 0, false)
   for (let at = 1; at < tokens.length; at++) {
