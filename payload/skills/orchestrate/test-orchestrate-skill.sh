@@ -134,27 +134,33 @@ sleep_openings() {
   sed -n '/^export const SLEEP_OPENINGS = \[$/,/^\]/p' "$SLEEP_HOOKS/sendagain.ts" 2>/dev/null | sed -n "s/^  '\(.*\)',\$/\1/p"
 }
 openings_quoted() {
-  local n=0 missing='' opening
+  local n=0 missing='' opening openings
+  openings="$(sleep_openings)"
   while IFS= read -r opening; do
+    [[ -n "$opening" ]] || continue
     n=$((n + 1))
     grep -F -q -- "\"$opening\"" "$RULES" || missing="$missing [$opening]"
-  done < <(sleep_openings)
+  done <<< "$openings"
   if [[ $n -lt 3 ]]; then echo "only $n openings were read from the mod's sendagain.ts"
   elif [[ -n "$missing" ]]; then echo "not quoted in the agent rules:$missing"
   else echo ok; fi
 }
 says_again_uncovered() { # says_again_uncovered <file of cases>
-  local n=0 hit file line at words found
+  local n=0 hit file line at words found hits cases
+  hits="$(cd "$SLEEP_HOOKS" && grep -E -- "$SAYS_AGAIN" *.ts | grep -v -E '^[^:]+:[[:space:]]*(//|\*|/\*)' | grep -v -F 'never send it again' | grep -v '^sendagain\.ts:')"
+  cases="$(sed -n "s/^  { at: '\([^']*\)', words: '\([^']*\)'.*/\1|\2/p" "$1")"
   while IFS= read -r hit; do
+    [[ -n "$hit" ]] || continue
     file="${hit%%:*}"
     line="${hit#*:}"
     n=$((n + 1))
     found=''
     while IFS='|' read -r at words; do
+      [[ -n "$at" && -n "$words" ]] || continue
       if [[ "$at" == "$file" && "$line" == *"$words"* ]]; then found=1; break; fi
-    done < <(sed -n "s/^  { at: '\([^']*\)', words: '\([^']*\)'.*/\1|\2/p" "$1")
+    done <<< "$cases"
     [[ -n "$found" ]] || echo "$file: ${line:0:140}"
-  done < <(cd "$SLEEP_HOOKS" && grep -E -- "$SAYS_AGAIN" *.ts | grep -v -E '^[^:]+:[[:space:]]*(//|\*|/\*)' | grep -v -F 'never send it again' | grep -v '^sendagain\.ts:')
+  done <<< "$hits"
   [[ $n -ge 10 ]] || echo "only $n hook lines that say to send a call again were found"
 }
 check "#6116 the agent rules quote every opening the mod takes as sleep mode's own" "$(openings_quoted)"
