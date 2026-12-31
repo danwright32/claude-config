@@ -309,7 +309,11 @@ and "but". Each part is one of three things:
    session or turn, where a person may be, names no machine work by itself: "About 20 s more check
    time per merge", never "About 20 s more per merge". Nor does a time "on", "for" or "in" the
    job, a job or this job ("Two hours a week on the nightly job"). Said "on each" or "for every"
-   job it is read as "per job" is: "Roughly 2 more minutes on each full suite run".
+   job it is read as "per job" is: "Roughly 2 more minutes on each full suite run". "Reading" and
+   "read" name machine work only after a count ("One more reading per push"), since a person
+   reads too: after a time they name none, so "About 20 minutes of reading a week" and "About 20
+   minutes per reading" go back. Say whose time it is ("About 3 s of check time per reading"), or
+   say upkeep where the reading is a person's.
 2. How long the machine work beside it takes: a bare time with nothing after it but each, together
    or in all, as in "One more nightly job, about 2 minutes".
 3. A whole part beside machine work, with nothing after it: no charge ("no paid service", "at no
@@ -337,7 +341,8 @@ The words, by what they say:
 - the size of the work: short, small, quick, whole, full, single
 - machine work: test file, test files, test case, test cases, test, tests, suite, suites, run, runs,
   check, checks, gate, gates, build, builds, ci, job, jobs, cron, crons, hook, hooks, scan, scans,
-  sweep, sweeps, reading, readings, read, reads, query, queries
+  sweep, sweeps, readings, reads, query, queries
+- work a person does too: reading, read
 - whose time it is: check, ci, test, build, push, machine, processor, cpu, run, suite, job, browser,
   database, hook, time
 - an event of a machine: tool call, tool calls, hand back, hand backs, session start, session

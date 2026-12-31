@@ -185,6 +185,49 @@ test('#6071: an answer settled after a sleep for the version that costs nothing 
   expect(reviewLines(t).join('\n')).toContain('decided by his standing answer: 1.')
 })
 
+const JOB = 'the bigger version of making the report page faster'
+
+for (const [chose, version, other, outcome, costs, whose] of [
+  ['bigger', 'bigger', STOP, 'is taken up as a new job, with an offer of its own first', 'Its recurring cost', 'the bigger version'],
+  ['keep', 'asked', TOO, 'is not built', 'The recurring cost of the version built', 'the version built'],
+] as const)
+  test(`#6071: Dan is shown the machine time the ${version} version costs where the answer that stands for it is taken for him after a sleep, in the words of the offer, and the session is told to list it`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await back($, on, costing(`${CHECKS}.`, 'machine time', version))
+    const r = await recommend($, 't1', chose)
+    expect(decided(w)).toEqual([`${DECIDED}${JOB} ${outcome}. ${costs} is machine time already paid for: ${CHECKS}. Say so for the other answer, ${other}. Question t1.`])
+    expect(said(r)).toContain(`List it under "Decided for you" in your reply, with the answer not taken, ${other}, and the machine time ${whose} costs, ${CHECKS}. Recorded on t1.`)
+  })
+
+for (const [chose, version, other, outcome] of [
+  ['bigger', 'asked', STOP, 'is taken up as a new job, with an offer of its own first'],
+  ['keep', 'bigger', TOO, 'is not built'],
+] as const)
+  test(`#6071: a question after a sleep names no machine time where it is the ${version} version that costs it and the other that is taken`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await back($, on, costing(CHECKS, 'machine time', version))
+    const r = await recommend($, 't1', chose)
+    expect(decided(w)).toEqual([`${DECIDED}${JOB} ${outcome}. Say so for the other answer, ${other}. Question t1.`])
+    expect(said(r)).toContain(`List it under "Decided for you" in your reply, with the answer not taken, ${other}. Recorded on t1.`)
+    expect(`${said(r)} ${w.logs.join(' ')}`).not.toContain(CHECKS)
+  })
+
+test('#6071: a batch row settled for a version whose recurring cost is machine time names that cost, in the line Dan is shown and in the row the session lists, and a row that costs nothing names none', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 2)
+  const made = w.store['offer:o2'] as { offer: Record<string, unknown> }
+  w.store['offer:o2'] = { ...made, offer: withPath(made.offer, 'asked.recurringCost', CHECKS) }
+  offeredAs(w, line => (line.offer === 'o2' ? { ...line, costKinds: { ...(line.costKinds as object), asked: 'machine time' } } : line))
+  w.tctl.standing = standing('versions')
+  const r = await batched($, { bigger: [], why: WHY })
+  expect(r.deny).toBeUndefined()
+  expect(said(r)).toContain(`t1: ${STOP}, with the answer not taken, ${TOO}, so the bigger version is not built.`)
+  expect(said(r)).toContain(`t2: ${STOP}, with the answer not taken, ${TOO}, and the machine time the version built costs, ${CHECKS}, so the bigger version is not built.`)
+  expect(said(r)).toContain('List each under "Decided for you" in your reply, with its answer not taken and the machine time its row names.')
+  expect(decided(w)).toEqual([
+    `${DECIDED}${JOB} is not built. Say so for the other answer, ${TOO}. Question t1.`,
+    `${DECIDED}the bigger version of making report 2 faster is not built. The recurring cost of the version built is machine time already paid for: ${CHECKS}. Say so for the other answer, ${TOO}. Question t2.`,
+  ])
+  expect(w.asked).toEqual([])
+})
+
 for (const [what, input, chose] of [
   ['the cost of its bigger version is new spending', costing('A few more minutes of checks billed by the minute', 'new spending'), 'bigger'],
   ['the cost of its bigger version is upkeep a person must do', costing('A list somebody must keep current', 'upkeep'), 'bigger'],

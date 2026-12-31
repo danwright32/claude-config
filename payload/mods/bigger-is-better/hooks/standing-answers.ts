@@ -104,11 +104,15 @@ const WHAT_IT_DOES = one('read only', 'lint', 'type', 'unit', 'browser', 'build'
 const ITS_SIZE = one('short', 'small', 'quick', 'whole', 'full', 'single')
 const DESCRIBES = either(WHEN_IT_RUNS, WHAT_IT_DOES, ITS_SIZE)
 const TESTS_AND_RUNS = ['test file', 'test files', 'test case', 'test cases', 'test', 'tests', 'suite', 'suites', 'run', 'runs', 'check', 'checks', 'gate', 'gates', 'build', 'builds', 'ci']
-const JOBS_AND_READS = ['job', 'jobs', 'cron', 'crons', 'hook', 'hooks', 'scan', 'scans', 'sweep', 'sweeps', 'reading', 'readings', 'read', 'reads', 'query', 'queries']
-const WORK = one(...TESTS_AND_RUNS, ...JOBS_AND_READS)
+const JOBS_AND_READS = ['job', 'jobs', 'cron', 'crons', 'hook', 'hooks', 'scan', 'scans', 'sweep', 'sweeps', 'readings', 'reads', 'query', 'queries']
+const WORK_OF_A_MACHINE = one(...TESTS_AND_RUNS, ...JOBS_AND_READS)
+const A_PERSONS_WORK_TOO = one('reading', 'read')
+const WORK = either(WORK_OF_A_MACHINE, A_PERSONS_WORK_TOO)
 const MACHINE_EVENT = one('tool call', 'tool calls', 'hand back', 'hand backs', 'session start', 'session starts', 'push', 'pushes', 'commit', 'commits')
 const OCCASION = one('pull request', 'pull requests', 'pr', 'prs', 'deploy', 'deploys', 'merge', 'merges', 'prompt', 'prompts', 'offer', 'offers', 'session', 'sessions', 'turn', 'turns')
 const NAMED = inOrder(upTo(2, DESCRIBES), upTo(2, WORK), WORK)
+const NAMED_OF_A_MACHINE = inOrder(upTo(2, DESCRIBES), upTo(2, WORK_OF_A_MACHINE), WORK_OF_A_MACHINE)
+const NAMED_A_PERSONS_TOO = inOrder(maybe(DESCRIBES), A_PERSONS_WORK_TOO)
 const WHOSE_TIME = one('check', 'ci', 'test', 'build', 'push', 'machine', 'processor', 'cpu', 'run', 'suite', 'job', 'browser', 'database', 'hook')
 const SAID_AS_TIME = one('time')
 const MACHINE_TIME = inOrder(maybe(DESCRIBES), upTo(2, WHOSE_TIME, 1), SAID_AS_TIME)
@@ -159,29 +163,30 @@ const shape = (namesMachineWork: boolean, ...forms: Form[]): Shape => ({ form: i
 const endingThePart = (made: Shape): Shape => ({ ...made, endsThePart: true })
 
 const STARTS_A_PART: readonly Shape[] = [
-  shape(true, TIME, either(inOrder(one('of'), maybe(MORE), either(MACHINE_TIME, NAMED, A_PROCESSOR)), MACHINE_TIME, CI_ALONE)),
+  shape(true, TIME, either(inOrder(one('of'), maybe(MORE), either(MACHINE_TIME, NAMED_OF_A_MACHINE, A_PROCESSOR)), MACHINE_TIME, CI_ALONE)),
   shape(true, maybe(ABOUT), COUNT, maybe(MORE), WHOSE_TIME, UNIT),
   shape(false, TIME),
   shape(true, maybe(ABOUT), COUNT, maybe(MORE), NAMED),
   shape(true, one('a little', 'some'), maybe(MORE), MACHINE_TIME),
-  shape(true, one('slightly', 'a little', 'somewhat'), one('longer', 'slower'), NAMED),
-  shape(true, one('the', 'that', 'this'), NAMED, one('takes'), TIME),
+  shape(true, one('slightly', 'a little', 'somewhat'), one('longer', 'slower'), NAMED_OF_A_MACHINE),
+  shape(true, one('the', 'that', 'this'), NAMED_OF_A_MACHINE, one('takes'), TIME),
 ]
 
 const QUALIFIES_A_PART: readonly Shape[] = [
-  shape(true, HOW_OFTEN, either(NAMED, MACHINE_EVENT)),
-  shape(false, HOW_OFTEN, OCCASION),
+  shape(true, HOW_OFTEN, either(NAMED_OF_A_MACHINE, MACHINE_EVENT)),
+  shape(false, HOW_OFTEN, either(OCCASION, NAMED_A_PERSONS_TOO)),
   shape(true, one('added to'), one('each', 'every'), MACHINE_EVENT),
   shape(false, one('added to'), one('each', 'every'), OCCASION),
-  shape(true, one('a', 'an'), either(WORK, MACHINE_EVENT)),
-  shape(false, one('a', 'an'), OCCASION),
+  shape(true, one('a', 'an'), either(WORK_OF_A_MACHINE, MACHINE_EVENT)),
+  shape(false, one('a', 'an'), either(OCCASION, A_PERSONS_WORK_TOO)),
   shape(true, one('at'), one('session start')),
   shape(false, one('on'), one('the', 'this', 'a'), one('public'), one('repo', 'repository')),
   shape(false, one('per', 'each', 'every', 'a', 'an'), PERIOD),
   shape(false, one('every'), NUMBER, one('seconds', 'minutes', 'hours')),
   shape(false, WHENEVER, one('it runs')),
   shape(true, WHENEVER, one('the', 'that', 'this', 'a', 'an'), NAMED, one('runs', 'is run', 'is rebuilt')),
-  shape(true, one('added to', 'of'), WHICH, KEPT, NAMED),
+  shape(true, one('added to', 'of'), WHICH, KEPT, NAMED_OF_A_MACHINE),
+  shape(false, one('added to', 'of'), WHICH, KEPT, NAMED_A_PERSONS_TOO),
   shape(false, one('to', 'in', 'inside', 'within', 'during', 'on', 'for'), WHICH, KEPT, NAMED),
   shape(false, one('on', 'of'), one('this', 'the'), one('mac')),
   shape(false, one('of', 'that takes'), TIME),
@@ -207,7 +212,8 @@ const GROUPS_OF_WORDS: readonly (readonly [string, readonly Form[] | typeof THE_
   ['when the work runs', [WHEN_IT_RUNS]],
   ['what the work does', [WHAT_IT_DOES]],
   ['the size of the work', [ITS_SIZE]],
-  ['machine work', [WORK]],
+  ['machine work', [WORK_OF_A_MACHINE]],
+  ['work a person does too', [A_PERSONS_WORK_TOO]],
   ['whose time it is', [WHOSE_TIME, SAID_AS_TIME, A_PROCESSOR, CI_ALONE]],
   ['an event of a machine', [MACHINE_EVENT]],
   ['an occasion a person may be at', [OCCASION]],

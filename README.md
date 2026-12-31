@@ -14579,7 +14579,8 @@ as "per job" is ("Roughly 2 more minutes on each full suite run", and so "Two ho
 nightly job"). So "About 20 minutes per session" and "One more check per release, half an hour a week"
 go back, and "About 20 s more check time per merge" is taken. Any word that is not read stops the whole
 cost: "to monitor", "on the 8 core runner", "against the budget", "extra RAM", "approval gate",
-"paid-tier run", "per planning session", the "GitHub" of "About 150 minutes of GitHub CI a month", and
+"paid-tier run", "per planning session", the "GitHub" of "About 150 minutes of GitHub CI a month", the
+"reading" of "About 20 minutes of reading a week", and
 the "money" of "per money gate run", which a session words "per gate run". "On the plan above ours"
 does not say the plan is already paid for.
 
@@ -14604,17 +14605,31 @@ not "none", 34 read as machine time and 194 would go back if a session labeled t
 was asked about, "About 3 min of check time per money gate run until it is on", is one that goes
 back, and without "money" it is taken. Each of the 34 was read by hand, none of them upkeep or naming
 a charge. The one line taken before that now goes back names GitHub.
+"Reading" and "read" are also what a person does, so they name machine work only after a count ("One
+more reading per push", "A nightly read of about 2 minutes"). After a time they name none: "About 20
+minutes of reading a week" and "The reading takes about 20 minutes" are not read, and "About 20 minutes
+per reading", "Half an hour a reading" and "About 20 minutes of the reading a week" go back for a time
+that does not say whose it is.
+
 What the vocabulary cannot tell apart is taken on the session's label: a time or a count of machine
 work that is in fact a person's, or a billed machine's, where no word says so ("One more check per
 release", "About 30 minutes of test time a week", "About 3 min of checks per push", "A few more
-database reads a day"). A session that leaves the name of a paid service out of a cost, against what
-the refusal tells it, gets the same reading. The kind is kept beside the offer, never in it, as
-`costKinds` on the offer's `offered` line: no stored offer changes shape, and an offer stored before
-this, whose line has no kinds, is judged as it always was, taken only where its cost is "none". The
-line Dan is shown for a version taken at the offer with a cost reads "Its recurring cost is machine
-time already paid for:" and the cost in the session's words. The weekly review counts the decisions
-his standing answer made for a version that costs machine time, the ones made at the offer and the
-ones made after a sleep each on its own line, and prints a count only where it is above zero.
+database reads a day"). Left that way on purpose, since honest costs are said in the same words: the
+other words for machine work after a time ("About 20 minutes of checks a week", and so tests, runs,
+builds, scans, sweeps, queries, jobs, reads and readings), a count of readings with how long each takes
+("One more read per pull request, about 10 minutes"), a count of a machine's time ("Two test hours a
+week"), and "each time the reading runs". A session that leaves the name of a paid service out of a
+cost, against what the refusal tells it, gets the same reading. The kind is kept beside the offer,
+never in it, as `costKinds` on the offer's `offered` line: no stored offer changes shape, and an offer
+stored before this, whose line has no kinds, is judged as it always was, taken only where its cost is
+"none". The line Dan is shown for a version taken at the offer with a cost reads "Its recurring cost is
+machine time already paid for:" and the cost in the session's words. The line he is shown for a
+question after a sleep says the same of the version its answer stands for, the bigger one or "the
+version built", and the session is told to list that cost with the answer not taken, alone or as a row
+of a batch. Neither names a cost where it is the other version that costs it. The weekly review counts
+the decisions his standing answer made for a version that costs machine time, the ones made at the
+offer and the ones made after a sleep each on its own line, and prints a count only where it is above
+zero.
 
 An offer of an alert or automated message
 has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
@@ -14642,7 +14657,8 @@ with `replaces`, so the guard reads them from the
 offer's `offered` line in `decisions.jsonl` (`offeredLines` in `hooks/records.ts`: one search for the
 lines of every offer a call needs, a whole batch's in one, never a read of the whole file). Where the
 test passes the answer is recorded as his
-standing answer's and he is shown one line naming the job, what was decided and the answer not taken.
+standing answer's and he is shown one line naming the job, what was decided, the machine time that
+version costs where its cost is machine time, and the answer not taken.
 The recommend tool does this for one question and the batch tool for each row of several, so a batch
 asks only the rows left, and names the rows it settled even where it then fails or is refused. An
 alert whose line says its messages go only to our own Slack is taken like any other job (point 1 of
@@ -23179,17 +23195,21 @@ bug fix, visual design, upkeep) and what it is for (customer screen, internal to
 automated message, background job, config and tooling, integration or data), each from its fixed
 list; each version's size as files and lines, its risk, what it removes, the path of each file it
 deletes (`removesPaths`, a list of its own, empty or left out when it deletes none), any new
-recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
-whether that was measured or estimated, and what it promises; then the reason, and last which
-version is recommended. An offer of two versions also carries what Dan is shown (#4364): the job's
-subject, the figure both versions start from where there is one, what the version asked for gets,
-the change each version makes from that figure, and for each version its plan in plain words, what
-could break and who would notice. A third shape, no bigger version, carries why the version asked
-for is already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
-missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that is
-one word, holds no word or only repeats its label, a file it deletes listed as anything but that one
-file's path from the root of the repository, a field the offer has no place for, a field holding a
-line break or anything Dan could not see, and an offer whose picker would be taller than it may be
+recurring cost, what kind of cost that is (`recurringCostKind`: none, machine time, new spending or
+upkeep, needed beside any cost but none) and the safety controls it touches; for the bigger one,
+what its ceiling rests on, whether that was measured or estimated, and what it promises; then the
+reason, and last which version is recommended. An offer of two versions also carries what Dan is
+shown (#4364): the job's subject, the figure both versions start from where there is one, what the
+version asked for gets, the change each version makes from that figure, and for each version its
+plan in plain words, what could break and who would notice. A third shape, no bigger version,
+carries why the version asked for is already at its ceiling. The tool refuses, naming every field at
+fault, an offer with a field missing, a label outside its list, a size that is not two whole
+numbers, a reason or a basis that is one word, holds no word or only repeats its label, a file it
+deletes listed as anything but that one file's path from the root of the repository, a field the
+offer has no place for, a cost with no kind or a kind outside its list, a kind of none beside a cost
+that is not none or the reverse, a cost labeled machine time whose words do not read as machine time
+alone, a field holding a line break or anything Dan could not see, and an offer whose picker would
+be taller than it may be
 (mod-kit's `askFault`). A picker of two versions is held to 15 question rows, so its first line
 stays in a 24 row window, and the refusal names each field whose line runs past one row. The picker
 of no bigger version keeps the allowance of 2026-12-02: the second row of the line saying why it is

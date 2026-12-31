@@ -10807,7 +10807,7 @@ milestone.
 
 - **One tool, `mcp__bigger-is-better__offer`, fields in the order they are to be thought.** The
   two labels; the version asked for (what, size as files and lines, risk, removes as a list,
-  recurring cost, safety controls); the bigger version (the same, then what its ceiling rests on,
+  recurring cost and, beside any cost but none, its kind in `recurringCostKind`, safety controls); the bigger version (the same, then what its ceiling rests on,
   then whether that was measured or estimated, then what it promises, with a number, its unit and
   its direction where there is one); then the reason, and last which version is recommended. The
   recommendation is written after what it rests on. A third shape, `noBigger`, carries why the
@@ -10822,7 +10822,10 @@ milestone.
   no word, is one word, or says nothing but its own label and filler (one may begin with a
   quote, a dollar sign or a backtick: what it begins with is not judged); a promised
   number without its unit and direction; a field the offer has no place for, so nothing a
-  session sent is dropped quietly; a line break in a field, since each fact is one line of the
+  session sent is dropped quietly; a cost with no `recurringCostKind` or one outside its list
+  (none, machine time, new spending, upkeep), a kind of none beside a cost that is not none or
+  the reverse, and a cost labeled machine time whose words do not read as machine time alone,
+  which is refused with the words that were not read (#6071); a line break in a field, since each fact is one line of the
   picker; any character Dan could not see and any markup a surface would hide (mod-kit's
   `shownFault`, per field, so the refusal names the field); and an offer whose picker mod-kit's
   `askFault` would refuse, naming the fields that run past their rows (two for the ceiling's

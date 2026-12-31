@@ -45,7 +45,8 @@ const VOCABULARY = {
   'when the work runs': ['nightly', 'daily', 'hourly', 'weekly', 'scheduled'],
   'what the work does': ['read only', 'lint', 'type', 'unit', 'browser', 'build', 'deploy', 'push', 'merge', 'database', 'ci', 'load'],
   'the size of the work': ['short', 'small', 'quick', 'whole', 'full', 'single'],
-  'machine work': ['test file', 'test files', 'test case', 'test cases', 'test', 'tests', 'suite', 'suites', 'run', 'runs', 'check', 'checks', 'gate', 'gates', 'build', 'builds', 'ci', 'job', 'jobs', 'cron', 'crons', 'hook', 'hooks', 'scan', 'scans', 'sweep', 'sweeps', 'reading', 'readings', 'read', 'reads', 'query', 'queries'],
+  'machine work': ['test file', 'test files', 'test case', 'test cases', 'test', 'tests', 'suite', 'suites', 'run', 'runs', 'check', 'checks', 'gate', 'gates', 'build', 'builds', 'ci', 'job', 'jobs', 'cron', 'crons', 'hook', 'hooks', 'scan', 'scans', 'sweep', 'sweeps', 'readings', 'reads', 'query', 'queries'],
+  'work a person does too': ['reading', 'read'],
   'whose time it is': ['check', 'ci', 'test', 'build', 'push', 'machine', 'processor', 'cpu', 'run', 'suite', 'job', 'browser', 'database', 'hook', 'time'],
   'an event of a machine': ['tool call', 'tool calls', 'hand back', 'hand backs', 'session start', 'session starts', 'push', 'pushes', 'commit', 'commits'],
   'an occasion a person may be at': ['pull request', 'pull requests', 'pr', 'prs', 'deploy', 'deploys', 'merge', 'merges', 'prompt', 'prompts', 'offer', 'offers', 'session', 'sessions', 'turn', 'turns'],
@@ -477,4 +478,42 @@ test('#6071: a time said on, for or in the job, a job or this job names no machi
     ]),
   ).toEqual([])
   expect(standing.notMachineTime('Two hours a week on the nightly job')).toEqual(['"Two hours a week on the nightly job" (it names no machine work: say whose time it is, as in "3 s of check time")'])
+})
+
+test('#6071: after a time, reading and read name no machine work, since a person reads too, and a count of them still does', () => {
+  expect(
+    taken([
+      'About 20 minutes of reading a week',
+      'About 10 minutes of reading test runs per week',
+      'Two hours of reading a week',
+      'About 20 minutes of read a week',
+      'About 10 minutes of test reading per week',
+      'About 20 minutes of the reading a week',
+      'About 20 minutes of this nightly read a week',
+      'About 20 minutes per reading',
+      'About 20 minutes on each reading',
+      'Half an hour a reading',
+      'An hour a read',
+      'About 20 minutes added to each reading',
+      'The reading takes about 20 minutes a week',
+      'Slightly longer reading each morning',
+    ]),
+  ).toEqual([])
+  expect(
+    sentBack([
+      'One more reading per push',
+      'A few more readings on each pull request over 150 KB, on the plan these checks already use',
+      'One more read per pull request, about 10 minutes',
+      'A nightly read of about 2 minutes',
+      'One more check per reading',
+      'One more job a reading',
+      'One more check added to each reading',
+      'About 3 s of check time per reading',
+      'About 20 minutes of reads a week',
+      'About 20 minutes of readings a week',
+      'About 3 s more each time the reading runs',
+    ]),
+  ).toEqual([])
+  expect(standing.notMachineTime('About 20 minutes of reading a week')).toEqual(['"of reading a week" (it stops at "reading")'])
+  expect(standing.notMachineTime('About 20 minutes per reading')).toEqual(['"About 20 minutes per reading" (it names no machine work: say whose time it is, as in "3 s of check time")'])
 })
