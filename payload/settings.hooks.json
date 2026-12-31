@@ -264,6 +264,12 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/superseded-rerun-gate.sh",
+            "timeout": 30,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-work-names-merge.sh",
             "timeout": 180,
             "onFailure": "block",
@@ -294,6 +300,11 @@
             "command": "__CLAUDE_HOME__/hooks/check-zsh-words.sh",
             "timeout": 10,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/slack-message-gate.sh",
+            "timeout": 120
           }
         ]
       },
@@ -329,6 +340,11 @@
             "command": "__CLAUDE_HOME__/hooks/lessons-merge-gate.sh",
             "timeout": 15,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/slack-message-gate.sh",
+            "timeout": 10
           }
         ]
       },

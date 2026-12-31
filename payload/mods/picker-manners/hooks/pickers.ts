@@ -3,7 +3,7 @@
 import { bareIssuesIn, issueRefsIn } from './mod-kit/openquestions.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
-import { NEEDS, isNeedsKind, isRisk, servedBy, untrueReason, type Served } from './mod-kit/needsdan.ts'
+import { NEEDS, isNeedsKind, isRisk, needsRead, ownWordsOf, servedBy, untrueReason, withoutToolWords, yesNeededIn, type NeedsKind, type Served } from './mod-kit/needsdan.ts'
 
 /**
  * The issues a question names, as a log line says them, without asking GitHub or the session's
@@ -180,14 +180,31 @@ const named = (asked: string): string => {
 }
 const listed = (items: readonly string[]): string => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
-type Judged = { asked: string; fault?: string; serves?: Served }
+const NO_TOOL_ASKED =
+  'Where another kind is true of it, ask it under that kind with that kind\'s own reason. Where none is, take the answer you recommend and list it under "Decided for you" in your reply, with how to reverse it.'
+const meant = (kinds: readonly NeedsKind[], joined: string): string => kinds.map(kind => `"${kind}" (${NEEDS[kind]})`).join(joined)
 
-const questionFault = (one: unknown, metadata: { needs?: unknown; quote?: unknown; does?: unknown }, said: readonly string[], served: readonly Served[]): Judged => {
-  const { needs, quote, does } = metadata
+const notRead = (needs: unknown): string => {
+  const read = needsRead(needs)
+  if (read.kind !== undefined) return ''
+  if (read.either.length > 1) return `"${named(read.given)}" could mean ${meant(read.either, ' or ')}, and the guard does not guess. Give the one that is true of this question by its own name. Until then `
+  return read.closest.length === 0 ? '' : `"${named(read.given)}" is no reason the guard knows. The closest ${read.closest.length === 1 ? 'is' : 'are'} ${meant(read.closest, ' and ')}. Until it is given by a name the guard knows, `
+}
+
+const wholeOf = (one: unknown): { asked: string; whole: string } => {
+  const asked = withoutNeeds(String((one as { question?: unknown } | undefined)?.question ?? ''))
+  return { asked, whole: [asked, ...optionsOf(one).flatMap(o => [o.label, o.description])].join('\n') }
+}
+
+type Judged = { asked: string; fault?: string; serves?: Served; spends?: { quote: unknown; whole: string } }
+
+const questionFault = (one: unknown, metadata: { needs?: unknown; quote?: unknown; does?: unknown }, said: readonly string[], served: readonly Served[], toolSaid: readonly string[]): Judged => {
+  const { quote, does } = metadata
+  const needs = needsRead(metadata.needs).kind
   const question = String((one as { question?: unknown } | undefined)?.question ?? '')
   const reason = REASON_SENTENCE.exec(question)?.[1]?.trim() ?? ''
-  const asked = withoutNeeds(question)
-  if (isNeedsKind(needs) && reason.split(/\s+/).length >= NEEDS_WORDS_MIN) {
+  const { asked, whole } = wholeOf(one)
+  if (needs !== undefined && reason.split(/\s+/).length >= NEEDS_WORDS_MIN) {
     const options = optionsOf(one)
     if (!asked) return { asked: question, fault: 'the whole question is on its "Needs you:" line. Keep only the reason there, and put the question itself outside that sentence.' }
     const marked = options.some(isRecommended)
@@ -196,35 +213,36 @@ const questionFault = (one: unknown, metadata: { needs?: unknown; quote?: unknow
       recommends: marked || RECOMMENDS_IN_WORDS.test(asked),
       ...(doer === undefined ? {} : { does: { text: `${doer.label}\n${doer.description}`, taken: !marked || isRecommended(doer) } }),
       question: asked,
-      labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), reason, quote, said, served,
+      labels: options.map(o => o.label), whole, reason, quote, said, served, toolSaid,
     })
     if (untrue === undefined && isRisk(needs) && doer === undefined)
       return { asked, fault: `"${needs}" needs the answer that does it, given as "does" beside "needs", its label word for word. Where the answer you recommend does not do it, take that answer and list it under "Decided for you" in your reply.` }
-    if (untrue === undefined) return { asked, ...(needs === 'he-asked' ? { serves: servedBy(quote, asked) } : {}) }
-    return { asked, fault: `"${needs}" is not true of this question. ${untrue} ${needs === 'he-asked' ? UNDER_ANOTHER_KIND : SETTLE_IT}` }
+    if (untrue === undefined) return { asked, ...(needs === 'he-asked' ? { serves: servedBy(quote, asked) } : {}), ...(needs === 'tool-asked' ? { spends: { quote, whole } } : {}) }
+    return { asked, fault: `"${needs}" is not true of this question. ${untrue} ${needs === 'he-asked' ? UNDER_ANOTHER_KIND : needs === 'tool-asked' ? NO_TOOL_ASKED : SETTLE_IT}` }
   }
   const kinds = Object.entries(NEEDS).map(([kind, means]) => `"${kind}" (${means})`)
   return {
     asked: asked || question,
     fault:
-      'this question does not say why it needs Dan. Unless it is one of the kinds below, take the one you recommend, go on, and list it under "Decided for you" in your reply with how to reverse it. ' +
+      `${notRead(metadata.needs)}this question does not say why it needs Dan. Unless it is one of the kinds below, take the one you recommend, go on, and list it under "Decided for you" in your reply with how to reverse it. ` +
       `Where it needs him, ask again with metadata "needs" set to one of ${kinds.join(', ')}, with "does" beside it naming the answer that does it where the kind is a risk (${Object.keys(NEEDS).filter(k => isNeedsKind(k) && isRisk(k)).join(', ')}), and with a line of its own in the question that starts "Needs you: " and says why in ${NEEDS_WORDS_MIN} words or more. Pick the kind that is true: never one that only gets the question through.`,
   }
 }
 
-const judgedEach = (questions: readonly unknown[], metadata: unknown, said: readonly string[], served: readonly Served[]): Judged[] => {
+const judgedEach = (questions: readonly unknown[], metadata: unknown, said: readonly string[], served: readonly Served[], toolSaid: readonly string[]): Judged[] => {
   const given = (typeof metadata === 'object' && metadata !== null ? metadata : {}) as { source?: unknown; needs?: unknown; quote?: unknown; does?: unknown }
   if (typeof given.source === 'string' && wordedElsewhere(given.source)) return []
   const judged: Judged[] = []
   for (const one of questions.length ? questions : [undefined]) {
     const taken = judged.flatMap(j => (j.serves === undefined ? [] : [j.serves]))
-    judged.push(questionFault(one, given, said, [...served, ...taken]))
+    const left = judged.reduce((kept, j) => (j.spends === undefined ? kept : withoutToolWords(kept, j.spends.quote, j.spends.whole)), toolSaid)
+    judged.push(questionFault(one, given, said, [...served, ...taken], left))
   }
   return judged
 }
 
-export const eachFault = (questions: readonly unknown[], metadata: unknown, said: readonly string[] = [], served: readonly Served[] = []): string | undefined => {
-  const judged = judgedEach(questions, metadata, said, served)
+export const eachFault = (questions: readonly unknown[], metadata: unknown, said: readonly string[] = [], served: readonly Served[] = [], toolSaid: readonly string[] = []): string | undefined => {
+  const judged = judgedEach(questions, metadata, said, served, toolSaid)
   const failed = judged.flatMap((j, i) => (j.fault === undefined ? [] : [{ n: i + 1, asked: j.asked, fault: j.fault }]))
   if (failed.length === 0) return undefined
   const faults = [...new Set(failed.map(f => f.fault))]
@@ -237,12 +255,12 @@ export const eachFault = (questions: readonly unknown[], metadata: unknown, said
   return `${count}\n${lines.join('\n')}`
 }
 
-export const needsFault = (questions: readonly unknown[], metadata: unknown, said: readonly string[] = [], served: readonly Served[] = []): string | undefined => {
+export const needsFault = (questions: readonly unknown[], metadata: unknown, said: readonly string[] = [], served: readonly Served[] = [], toolSaid: readonly string[] = []): string | undefined => {
   if (questions.length > 1) {
-    const faults = eachFault(questions, metadata, said, served)
+    const faults = eachFault(questions, metadata, said, served, toolSaid)
     return faults === undefined ? undefined : `Nothing was asked. ${faults}`
   }
-  const fault = judgedEach(questions, metadata, said, served)[0]?.fault
+  const fault = judgedEach(questions, metadata, said, served, toolSaid)[0]?.fault
   return fault === undefined ? undefined : `Nothing was asked: ${fault}`
 }
 
@@ -251,19 +269,144 @@ const SERVED_KEPT = 100
 export const servedFrom = (kept: unknown): Served[] =>
   Array.isArray(kept) ? kept.filter((s): s is Served => typeof s === 'object' && s !== null && typeof (s as Served).quote === 'string' && typeof (s as Served).question === 'string') : []
 
-export const quoteServed = (questions: readonly unknown[], metadata: unknown, result: unknown, askedAs: readonly unknown[] = questions): Served[] => {
+const choseUnder = (kind: NeedsKind, questions: readonly unknown[], metadata: unknown, result: unknown, askedAs: readonly unknown[]): { one: unknown; quote: unknown }[] => {
   const { needs, quote } = (typeof metadata === 'object' && metadata !== null ? metadata : {}) as { needs?: unknown; quote?: unknown }
   const { answers, afkTimeoutMs } = (typeof result === 'object' && result !== null ? result : {}) as { answers?: Record<string, unknown>; afkTimeoutMs?: unknown }
-  if (needs !== 'he-asked' || afkTimeoutMs !== undefined) return []
+  if (needsRead(needs).kind !== kind || afkTimeoutMs !== undefined) return []
   return questions.flatMap((one, i) => {
-    const question = String((one as { question?: unknown } | undefined)?.question ?? '')
     const labels = optionsOf(one).map(o => o.label).filter(label => label !== '')
     const given = answers?.[String((askedAs[i] as { question?: unknown } | undefined)?.question ?? '')]
     const chose = (Array.isArray(given) ? given : [given]).some(answer => typeof answer === 'string' && labels.some(label => ((one as { multiSelect?: unknown }).multiSelect === true ? `, ${answer}, `.includes(`, ${label}, `) : answer === label)))
-    const serves = chose ? servedBy(quote, withoutNeeds(question)) : undefined
-    return serves === undefined ? [] : [serves]
+    return chose ? [{ one, quote }] : []
   })
 }
+
+export const quoteServed = (questions: readonly unknown[], metadata: unknown, result: unknown, askedAs: readonly unknown[] = questions): Served[] =>
+  choseUnder('he-asked', questions, metadata, result, askedAs).flatMap(({ one, quote }) => {
+    const serves = servedBy(quote, wholeOf(one).asked)
+    return serves === undefined ? [] : [serves]
+  })
+
+export const toolWordsSpent = (toolSaid: readonly string[], questions: readonly unknown[], metadata: unknown, result: unknown, askedAs: readonly unknown[] = questions): readonly string[] =>
+  choseUnder('tool-asked', questions, metadata, result, askedAs).reduce((kept, { one, quote }) => withoutToolWords(kept, quote, wholeOf(one).whole), toolSaid)
+
+const READS_ONLY = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'WebFetch', 'WebSearch', 'ToolSearch', 'Skill', 'Agent', 'Task', 'SendMessage', 'AskUserQuestion', 'TodoWrite', 'TaskOutput', 'TaskGet', 'TaskList', 'BashOutput', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool', 'ListMcpResourcesTool', 'ReadNotifications', 'ListAgents'])
+const READ_VERBS = new Set(['get', 'list', 'fetch', 'read', 'search', 'find', 'lookup', 'describe', 'query', 'view', 'download'])
+const CHANGE_VERBS = new Set(
+  'create update upsert insert add delete remove set reset send write edit save run execute invoke upload share publish deploy apply merge cancel pause claim rotate replace archive move rename assign post put patch restore trash purge clear close start stop approve reject import register grant revoke enable disable submit trigger mark drop copy invite resolve'.split(' '),
+)
+const JOINS = new Set(['and', 'or', 'then'])
+const onlyReads = (tool: string): boolean => {
+  if (READS_ONLY.has(tool)) return true
+  if (!tool.startsWith('mcp__')) return false
+  const said = (tool.split('__').at(-1) ?? '').replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean)
+  const verb = said.find(word => READ_VERBS.has(word) || CHANGE_VERBS.has(word))
+  return verb !== undefined && READ_VERBS.has(verb) && !said.some((word, at) => CHANGE_VERBS.has(word) && JOINS.has(said[at - 1] ?? ''))
+}
+const OWN_WORDS_LONGEST = 20_000
+const OWN_CALLS_WAITING = 200
+const TOOL_SAID_KEPT = 40
+const PRINTS = new Set(
+  'cat head tail sed grep egrep fgrep rg awk less more bat jq cut sort uniq wc tr nl tac strings echo printf ls find diff cmp column fold fmt date uptime ps sysctl lsof pwd which whoami du df stat file basename dirname env printenv uname hostname id seq'.split(' '),
+)
+const SHELL_WORDS = new Set(
+  'cd pushd popd dirs for do done if then else elif fi while until case esac [ [[ test true false : sleep export set unset shopt setopt unsetopt read exit return shift local declare typeset readonly let trap wait break continue umask ulimit { } ( )'.split(' '),
+)
+type Interpreter = { code: RegExp; takesValue: ReadonlySet<string>; runsNamed?: string }
+const PYTHON: Interpreter = { code: /^-[A-Za-z]*c$/, takesValue: new Set(['-W', '-X']), runsNamed: '-m' }
+const PERL: Interpreter = { code: /^-[A-LN-Za-ln-z0-9]*[eE]$/, takesValue: new Set(['-I']) }
+const SHELL: Interpreter = { code: /^-[a-z]*c$/, takesValue: new Set(['-o', '+o', '-O', '+O']) }
+const INTERPRETERS: ReadonlyMap<string, Interpreter> = new Map([
+  ['python', PYTHON],
+  ['node', { code: /^(?:-e|-p|-pe|--eval(?:=.*)?|--print(?:=.*)?)$/s, takesValue: new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions']) }],
+  ['perl', PERL],
+  ['ruby', PERL],
+  ['bash', SHELL],
+  ['sh', SHELL],
+  ['zsh', SHELL],
+])
+const runsOwnCode = ({ code, takesValue, runsNamed }: Interpreter, words: readonly string[]): boolean => {
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i] as string
+    if (word === '-') return words.slice(i + 1).some(fed => fed.startsWith('<<'))
+    if (word === '--version' || word.startsWith('<<') || code.test(word)) return true
+    if (/^&?\d*(?:<(?!<)|>)/.test(word)) {
+      if (/[<>&|]$/.test(word)) i++
+      continue
+    }
+    if (word === runsNamed || !/^[-+]/.test(word)) return false
+    if (takesValue.has(word)) i++
+  }
+  return false
+}
+
+const GIT_READS = new Set('show log diff status cat-file blame grep ls-files ls-tree ls-remote rev-parse rev-list merge-base describe shortlog diff-tree diff-index name-rev for-each-ref show-ref check-ignore count-objects fetch help version var'.split(' '))
+const GIT_LISTS: ReadonlyMap<string, { bare: boolean; lists: RegExp; changes?: RegExp }> = new Map([
+  ['branch', { bare: true, lists: /^(?:-[avrl]+|--(?:show-current|list|all|remotes|verbose|contains|no-contains|merged|no-merged)(?:=.*)?)$/, changes: /^(?:-[a-zA-Z]*[dDmMcCfu]|--(?:delete|move|copy|force|edit|set|unset))/ }],
+  ['tag', { bare: true, lists: /^(?:-l|-n\d*|--(?:list|contains|merged|points-at)(?:=.*)?)$/, changes: /^(?:-[adsuf]|--(?:delete|annotate|sign|force))/ }],
+  ['worktree', { bare: false, lists: /^list$/ }],
+  ['stash', { bare: false, lists: /^(?:list|show)$/ }],
+  ['remote', { bare: true, lists: /^(?:-v|--verbose|show|get-url)$/, changes: /^(?:add|remove|rm|rename|set-)/ }],
+  ['config', { bare: false, lists: /^(?:-l|--list|--get.*|get|list)$/ }],
+  ['reflog', { bare: true, lists: /^show$/ }],
+])
+const GH_READS = new Set(['view', 'list', 'status', 'diff', 'checks', 'watch'])
+
+export type RanCommand = {
+  words: readonly string[]
+  git?: { sub: string | undefined; args: readonly string[] } | undefined
+  gh?: { sub: string; act: string; unreadable: boolean; api?: { method: string; endpoint?: string | undefined; query: string | null } } | undefined
+}
+export const programOf = (words: readonly string[]): string => (words[0] ?? '').split('/').at(-1) ?? ''
+
+const gitReads = ({ sub = '', args }: NonNullable<RanCommand['git']>): boolean => {
+  if (GIT_READS.has(sub)) return true
+  const list = GIT_LISTS.get(sub)
+  if (list === undefined) return false
+  return args[0] === undefined ? list.bare : list.lists.test(args[0]) && !args.some(arg => list.changes?.test(arg) === true)
+}
+const ghReads = ({ sub, act, unreadable, api }: NonNullable<RanCommand['gh']>): boolean => {
+  if (unreadable) return false
+  if (sub !== 'api') return sub === 'search' || GH_READS.has(act)
+  if (api === undefined) return false
+  return api.method === 'GET' || api.method === 'HEAD' || (api.endpoint === 'graphql' && api.query !== null && !/\bmutation\b/i.test(api.query))
+}
+
+export type OwnCall = { tool: string; words: string; whole: boolean; command?: string }
+
+export const ownCall = (tool: unknown, input: unknown): OwnCall => {
+  const words = ownWordsOf(input)
+  const command = tool === 'Bash' ? (input as { command?: unknown } | null | undefined)?.command : undefined
+  const whole = words.length <= OWN_WORDS_LONGEST && (typeof command !== 'string' || command.length <= 2 * OWN_WORDS_LONGEST)
+  return { tool: String(tool ?? ''), words: words.slice(0, OWN_WORDS_LONGEST), whole, ...(whole && typeof command === 'string' ? { command } : {}) }
+}
+
+export const onlyPrints = (commands: readonly RanCommand[]): boolean =>
+  commands.every(({ words, git, gh }) => {
+    const name = programOf(words)
+    if (name === 'git') return git !== undefined && gitReads(git)
+    if (name === 'gh') return gh !== undefined && ghReads(gh)
+    const interpreter = INTERPRETERS.get(name.replace(/[\d.]+$/, ''))
+    return PRINTS.has(name) || SHELL_WORDS.has(name) || (interpreter !== undefined && runsOwnCode(interpreter, words.slice(1)))
+  })
+
+export const withOwnCall = (calls: Map<string, OwnCall>, id: string, call: OwnCall): void => {
+  calls.set(id, call)
+  for (const oldest of calls.keys()) {
+    if (calls.size <= OWN_CALLS_WAITING) break
+    calls.delete(oldest)
+  }
+}
+
+const textOf = (content: unknown): string =>
+  typeof content === 'string' ? content : Array.isArray(content) ? content.map(block => (typeof (block as { text?: unknown } | null)?.text === 'string' ? (block as { text: string }).text : '')).join('\n') : ''
+
+export const toolWordsFrom = (call: OwnCall | undefined, content: unknown): string[] =>
+  call === undefined || !call.whole || onlyReads(call.tool) ? [] : yesNeededIn(textOf(content), call.words)
+
+export const withToolSaid = (toolSaid: readonly string[], more: readonly string[]): readonly string[] => (more.length === 0 ? toolSaid : [...toolSaid, ...more].slice(-TOOL_SAID_KEPT))
+
+export const toolSaidFrom = (kept: unknown): readonly string[] => (Array.isArray(kept) ? kept.filter((words): words is string => typeof words === 'string') : [])
 
 export const withServed = (served: readonly Served[], more: readonly Served[]): readonly Served[] => {
   const fresh = more.filter(m => !served.some(s => s.quote === m.quote && s.question === m.question))

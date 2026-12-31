@@ -82,6 +82,7 @@ REFUSING=(
   check-screenshot-window.sh
   check-wrapped-commands.sh
   stacked-branch-delete-gate.sh
+  superseded-rerun-gate.sh
   scratchpad-subagent-gate.sh
   monitor-action-gate.sh
   handback-claims-gate.sh
@@ -121,6 +122,7 @@ ADVISORY=(
   # It tells the session a review comes after its pull request opened, and never refuses the
   # Agent call it is registered on (#4358).
   review-after-pr-nudge.sh
+  slack-message-gate.sh
 )
 
 . "$DIR/lib/settings-file.sh" 2>/dev/null || { echo "FAIL: lib/settings-file.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
