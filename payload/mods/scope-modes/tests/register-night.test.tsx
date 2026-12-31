@@ -542,7 +542,7 @@ const MIGRATION = { tool: 'mcp__claude_ai_Supabase__apply_migration', name: 'x',
 const asked = (w: { readerAsked: string[] }) => w.readerAsked.map(p => JSON.parse(p) as { tool: string; input: Record<string, unknown>; cwd: string; session_id: string; transcript_path: string | null; agent_id?: string; database?: string[] })
 
 test('asleep where the repository only merges, a database change the reader of deletes passes goes through every night judge, at the call and at its permission prompt (#5964)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: READER_PASSES }, agents: [{ id: 'a1', status: 'running', cwd: '/repo/.claude/worktrees/w' }] })
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: READER_PASSES }, agents: [{ id: 'a1', status: 'running', cwd: '/repo/.claude/worktrees/w' }], origins: { '/repo/.claude/worktrees/w': 'git@github.com:o/r.git' } })
   await start($ as never, clock)
   for (const [n, c] of DATABASE_CALLS.entries()) expect({ c, said: await call($ as never, bash(c, `d${n}`)) }).toEqual({ c, said: 'ran' })
   expect(await call($ as never, MIGRATION as never)).toBe('ran')
@@ -705,6 +705,25 @@ test("asleep, a connector change an agent sends is held to the lists by the repo
   expect(w.readerAsked).toEqual([])
   expect(await call($ as never, { ...MIGRATION, tool_use_id: 'm3', agentId: 'a3' } as never)).toBe('ran')
   expect(await call($ as never, { ...MIGRATION, tool_use_id: 'm4' } as never)).toBe('ran')
+  expect(w.readerAsked.length).toBe(2)
+})
+
+test("asleep, a push or a migration up an agent sends by Bash is held to the lists by the repository of the agent's own folder (#5964)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    ...night(MERGE_ONLY_NIGHT),
+    night: { [DELETES_READER]: READER_PASSES },
+    agents: [
+      { id: 'a1', status: 'running', cwd: '/elsewhere' },
+      { id: 'a3', status: 'running', cwd: '/repo/.claude/worktrees/w' },
+    ],
+    origins: { '/elsewhere': 'git@github.com:o/unlisted.git', '/repo/.claude/worktrees/w': 'git@github.com:o/r.git' },
+  })
+  await start($ as never, clock)
+  expect(await call($ as never, { tool: 'Bash', command: 'supabase db push', tool_use_id: 'p1', agentId: 'a1' } as never)).toMatch(/^Blocked overnight: this would apply database changes with supabase db push, and o\/unlisted is on neither list/)
+  expect(await call($ as never, { tool: 'Bash', command: 'supabase migration up', tool_use_id: 'p2', agentId: 'a1' } as never)).toMatch(/^Blocked overnight: this would apply database changes with supabase migration up, and o\/unlisted is on neither list/)
+  expect(w.readerAsked).toEqual([])
+  expect(await call($ as never, { tool: 'Bash', command: 'supabase db push', tool_use_id: 'p3', agentId: 'a3' } as never)).toBe('ran')
+  expect(await call($ as never, bash('supabase db push', 'p4'))).toBe('ran')
   expect(w.readerAsked.length).toBe(2)
 })
 
@@ -1466,7 +1485,7 @@ test('asleep, every session is told on each prompt what goes ahead and what is r
   await start($ as never, clock)
   const told = (await say($ as never, 'hello')).context?.join('\n')
   expect(told).toContain(nightSaid())
-  expect(told).toMatch(/A refusal that itself says how to send the call again is followed as it says\./)
+  expect(told).toMatch(/A refusal that itself says how to send the call again is followed once, as it says, and after a second refusal the change is left for the morning\./)
   w.files[CURRENT] = asleepRecord({ workers: ['s9'] })
   expect((await say($ as never, 'hello')).context?.join('\n')).toContain(nightSaid())
   delete w.files[CURRENT]

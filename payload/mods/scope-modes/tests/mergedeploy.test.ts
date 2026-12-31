@@ -4,6 +4,7 @@ import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, judgeNigh
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { Cmd } from '../hooks/nobuild.ts'
 import { API_MERGE_CASES } from './api-merge-cases.ts'
+import { DATABASE_CHANGE_CASES } from './database-change-cases.ts'
 import { MAYBE_ADDRESSES, MERGE_DOCUMENT, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
 import { mergeHelperArgs } from './mod-kit/hooks/gh.ts'
 import { GH_REPO_FIXTURES } from './mod-kit/tests/gh-fixtures.ts'
@@ -902,6 +903,14 @@ describe('what a command does, by effect', () => {
     for (const c of ['supabase db push --dry-run', 'supabase db push --linked --dry-run=true', 'supabase db diff', 'supabase migration list', 'supabase status']) expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
     const here: Where = { ...ON_BRANCH, scripts: { migrate: cmds('supabase db push') } }
     expect(acts('npm run migrate', here)).toEqual([{ kind: 'deploy', what: 'run the migrate script, which would deploy with supabase' }])
+  })
+  test('a push or a migration up is counted however its program is fetched and whichever way migrations is written (#5964)', () => {
+    for (const c of DATABASE_CHANGE_CASES) expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
+    expect(acts('supabase migrations up')).toEqual([{ kind: 'database', what: 'apply database changes with supabase migration up' }])
+    expect(acts('pnpm dlx supabase@latest db push')).toEqual([{ kind: 'database', what: 'apply database changes with supabase db push' }])
+    for (const c of ['npx wrangler@latest deploy', 'npx supabase@latest functions deploy f', 'bunx supabase@2.1.0 db reset', 'pnpm dlx wrangler@4 deploy']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['deploy'] })
+    for (const c of ['npx supabase-to-zod@latest --input types.ts', 'npx supabase@latest db push --dry-run', 'npx supabase@latest migration list', 'pnpm install supabase', 'pnpm dlx cowsay supabase db push', 'supabase migrations list'])
+      expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
   })
   test('a valued Supabase flag takes the word after it, so the words past it are still the command (#5964)', () => {
     for (const c of ['supabase --profile x migration up', 'supabase --profile x db push', 'supabase -o json db push --linked', 'supabase --dns-resolver https migration up', 'supabase --network-id n db push', 'supabase db --schema public push', 'npx supabase --profile x db push', 'supabase --output-format json --profile x db push'])

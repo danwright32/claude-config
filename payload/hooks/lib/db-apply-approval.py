@@ -105,7 +105,9 @@ query -f <file>` that is the whole of its command, with only the flags QUERY_FLA
 when the project its directory is linked to (supabase/.temp/project-ref) is listed in that
 directory's .claude/supabase-test-projects. It needs no Apply. The same list also exempts, from
 the reading of what a database change deletes (claude-config#5964, lib/sql-deletes-data.py): a
-`supabase db push` to a listed project, by day and at night; and at night a statement typed into a
+`supabase db push` to a listed project whose files do not read as deleting nothing (the push is
+read all the same, and one that reads clean needs no exemption), by day and at night; and at night
+a statement typed into a
 `supabase db query` that is the whole of its command, and a connector call whose project_id is on
 the list. It covers no psql. Fails closed: a list missing, unreadable, not text, or holding any line that is neither a
 ref nor a comment marks nothing, so the run is asked about as before. What it cannot see: whether a
@@ -369,8 +371,8 @@ def _read_by_dan(answered, word, unread, deadline=None):
 def applies(transcript_path, session_id, unread=None):
     """(metadata, dry runs) for every /db-apply picker Dan answered Apply in this session, oldest
     first. The dry runs are every Bash call naming --dry-run that had finished without error before
-    the picker was put, as (sent at, in ns; the session's directory then; its command), oldest
-    first; covered() decides which are dry runs of a push. Raises when the transcript cannot be read.
+    the picker was put, as (sent at, in ns; the session's directory then; its command; the text it
+    printed), oldest first; covered() decides which are dry runs of a push. Raises when the transcript cannot be read.
     unread, the caller's list, gets each Apply he gave that was not taken for want of a picker he
     could read, as ((its metadata, its dry runs), why) (_read_by_dan)."""
     return _pickers(transcript_path, session_id, SOURCE, APPLY, unread)
@@ -414,7 +416,7 @@ def _walk(transcript_path, session_id, source, word, whole=False, ran=None):
     with open(transcript_path, "rb") as f:
         for raw in f:
             use = b"AskUserQuestion" in raw or b"dry-run" in raw or (ran is not None and (
-                any(named in raw for named in COMMAND_TOOL_BYTES) or APPLIED_TABLE_BYTES in raw))
+                any(named in raw for named in COMMAND_TOOL_BYTES) or APPLIED_TABLE_BYTES in raw.lower()))
             waiting = list(asked) + list(dry_sent)
             if not use and not (waiting and b"tool_result" in raw and any(k in raw for k in waiting)):
                 continue
@@ -584,9 +586,13 @@ def _dry_list(text):
     return names
 
 
+def _on_applied_table(text):
+    return APPLIED_TABLE in text.lower()
+
+
 def _unsettles(command, is_shell, cwd, texts_run, files_run=None):
     shown = " ".join(command.split())[:80]
-    if APPLIED_TABLE in command and WRITES_ROWS.search(command):
+    if _on_applied_table(command) and WRITES_ROWS.search(command):
         return "a command that can change " + APPLIED_TABLE + ", the table of applied migrations (" + shown + "),"
     if not is_shell:
         return None
@@ -599,7 +605,7 @@ def _unsettles(command, is_shell, cwd, texts_run, files_run=None):
     except Exception as e:
         return "a command that could not be read (" + type(e).__name__ + ": " + shown + ")"
     for text in texts:
-        if ("supabase" in text and UNDOES_A_DRY_RUN.search(text)) or (APPLIED_TABLE in text and WRITES_ROWS.search(text)):
+        if ("supabase" in text and UNDOES_A_DRY_RUN.search(text)) or (_on_applied_table(text) and WRITES_ROWS.search(text)):
             return ("a command that can change which migrations are pending (" + " ".join(text.split())[:80]
                     + ", run by " + shown + ")")
     if files_run is None:
@@ -612,7 +618,7 @@ def _unsettles(command, is_shell, cwd, texts_run, files_run=None):
         if text is None:
             return ("a statement file that could not be read (" + str(name)[:120] + ": " + str(why)[:200]
                     + "), run by " + shown + ",")
-        if APPLIED_TABLE in text and WRITES_ROWS.search(text):
+        if _on_applied_table(text) and WRITES_ROWS.search(text):
             return ("a statement file that can change " + APPLIED_TABLE + ", the table of applied migrations ("
                     + str(name)[:120] + ", run by " + shown + "),")
     return None

@@ -1384,12 +1384,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   return { left, notes, said }
 }
 
-// What a command tool's call would merge, deploy or push to a default branch tonight that the night's lists
-// refuse, with the branch and package scripts read only when the call needs them. `raw` is the
-// call's text, which says whether it names GIT_DIR or GIT_WORK_TREE apart from any command (#3398).
-// `pinned` is every merge the lists let through where a merge deploys (#4920), read from the same
-// folders, for the stop after a failed overnight deploy to judge once nothing else refuses the call.
-const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string): Promise<{ over: ReturnType<typeof judgeNight>; pinned: PinnedMerge[] }> => {
+const mergeDeployRefusal =async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string, agentId: unknown): Promise<{ over: ReturnType<typeof judgeNight>; pinned: PinnedMerge[] }> => {
   // A call with nothing to refuse even judged at its strictest (no folder, branch or scripts known)
   // is most calls, and needs nothing read.
   // A push or a gh call is never let through on that pass: which branch is the default is only
@@ -1399,8 +1394,7 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
   if (!needsOf(commands).branch && !commands.some(c => c.mergeHelper) && !judgeNight(night, commands, commands.map(() => null), undefined, raw)) return { over: undefined, pinned: [] }
   const needs = needsOf(commands)
   const home = (await $.env.get('HOME')) ?? ''
-  const dirs = dirsOf(commands, await $.session.cwd(), home, raw)
-  // What each folder a command runs in says: its origin, branches and package scripts, read once.
+  const dirs = dirsOf(commands, (await senderFolder($, agentId)).cwd || (await $.session.cwd()), home, raw)
   const read = new Map<string, Place>()
   const placeAt = async (dir: string): Promise<Place> => {
     const known = read.get(dir)
@@ -2218,9 +2212,7 @@ const endedNight = (record: SleepRecord | null, self: string): Night => ({
   offers: true,
   ...(typeof record?.generation === 'string' ? {} : { unread: 'the sleep record names no generation' }),
 })
-// `why`: a merge or deploy the night's lists held (#1285); `banned`: an action Dan bans while he
-// sleeps, refused at the call (#1665); neither: a delivery held until wake (#1284).
-type HeldItem = HeldDelivery & { why?: string; banned?: true }
+type HeldItem =HeldDelivery & { why?: string; banned?: true }
 
 // What the morning picker (#4561) needs of this mod, bound to the session.
 const morningIo = ($: EngineInterface): MorningIo => ({
@@ -6128,7 +6120,7 @@ const sleepPromptNote = (r: SleepRecord, self: string, now: number) =>
   `Sleep mode is on until ${endSaid(r.until, now)}. ${r.workers?.includes(self) ? `This session is enrolled to work overnight. ${WORKER_NOTE}` : 'This session is not one of the overnight workers.'} ${nightSaid()} ${ASLEEP_DELIVERY}`
 // What phase 3 (#834) does for a worker, and only that (L703).
 const WORKER_NOTE =
-  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. Two exceptions: for a refusal that says auto mode's safety check gave no verdict, or that a guard ran out of time, follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md. A refusal that itself says how to send the call again is followed as it says."
+  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. Two exceptions: for a refusal that says auto mode's safety check gave no verdict, or that a guard ran out of time, follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md. A refusal that itself says how to send the call again is followed once, as it says, and after a second refusal the change is left for the morning."
 const HOME_NOTE = `Dan is back at the Mac: ${MODE_DEF.home.will} (${PAGE_TOOL}).`
 
 // Whether a prompt is Dan's own words, asked of mod-kit's one reader (#1135). One that cannot answer
@@ -6948,9 +6940,6 @@ export const register: Register = on => {
     const scope = await scopeOf($)
     // Asleep (#840), read live at each call, holds what away holds on the Mac, and every result until wake (#1284).
     const sleeping = await sleepNow($)
-    // Asleep, a merge, a deploy or a push to a default branch is judged against the night's lists
-    // (#843), first, before any other mode's route or early return, so nothing reaches a merge
-    // unjudged. A check that throws refuses, as below (L42).
     // The merges this call makes where a merge deploys, for the stop after a failed deploy below.
     let pinned: PinnedMerge[] = []
     let expanded: Cmd[] | undefined
@@ -6976,7 +6965,7 @@ export const register: Register = on => {
       let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
         expanded = await expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw))
-        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, expanded, raw))
+        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, expanded, raw, input.agentId))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is

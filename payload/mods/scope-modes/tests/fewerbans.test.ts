@@ -188,6 +188,12 @@ describe('the four things still refused overnight (#4583)', () => {
       ['supabase db reset --linked=true -- --help', empties],
       ['supabase db reset --db-url postgresql://u:p@db.example.com:5432/app -- -h', empties],
       ['supabase db reset --linked=maybe', empties],
+      ['supabase --output-format json db reset --linked', empties],
+      ['supabase --network-id n db reset --linked', empties],
+      ['supabase --dns-resolver https db reset --linked', empties],
+      ['supabase db --schema public reset --linked', empties],
+      ['supabase -p db reset --linked', empties],
+      ['supabase --workdir app db reset --linked', empties],
     ])
     await passes(['supabase db reset', 'supabase db reset --local', 'supabase db reset --linked=false', 'supabase db reset --linked --help', 'supabase db reset -- --linked'])
   })

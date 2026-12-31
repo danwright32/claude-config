@@ -329,6 +329,26 @@ got="$(judged "$FILES/wfunction.sql" "$FILES/inserts.sql")"
 [ "$got" = "unknown clean" ] && check "a deleting trigger function replaced by one file and a row inserted by another cannot be told" ok || check "a deleting trigger function replaced by one file and a row inserted by another cannot be told" "got: $got"
 got="$(judged "$FILES/wfunction.sql" "$FILES/clean.sql")"
 [ "$got" = "clean clean" ] && check "a deleting trigger function replaced with no statement run among the files is clean" ok || check "a deleting trigger function replaced with no statement run among the files is clean" "got: $got"
+printf 'do $$ begin create function f() returns void language sql as $f$ delete from a $f$; end $$;\n' > "$FILES/inbegin.sql"
+printf 'do $$ begin if true then create or replace function f() returns void language sql as $f$ delete from a $f$; end if; end $$;\n' > "$FILES/inthen.sql"
+printf 'do $$ begin if false then perform 1; else create procedure f() language sql as $f$ delete from a $f$; end if; end $$;\n' > "$FILES/inelse.sql"
+printf 'do $$ begin loop create function f() returns void language sql as $f$ delete from a $f$; exit; end loop; end $$;\n' > "$FILES/inloop.sql"
+printf 'do $$ begin create function f() returns void language sql as $f$ select 1 $f$; end $$;\n' > "$FILES/inbeginclean.sql"
+for where in begin then else loop; do
+  got="$(judged "$FILES/in$where.sql" "$FILES/calls.sql")"
+  [ "$got" = "clean unknown" ] && check "a call of a function a DO block makes after $where, with a delete in it, cannot be told" ok || check "a call of a function a DO block makes after $where, with a delete in it, cannot be told" "got: $got"
+done
+got="$(judged "$FILES/inbeginclean.sql" "$FILES/calls.sql")"
+[ "$got" = "clean clean" ] && check "a call of a function a DO block makes with no delete in it is clean (the control)" ok || check "a call of a function a DO block makes with no delete in it is clean (the control)" "got: $got"
+printf 'do $$ begin create function w() returns trigger language plpgsql as $f$ begin delete from audit; return new; end $f$; end $$;\n' > "$FILES/winblock.sql"
+got="$(judged "$FILES/winblock.sql" "$FILES/inserts.sql")"
+[ "$got" = "unknown clean" ] && check "a deleting trigger function a DO block makes and a row inserted by another file cannot be told" ok || check "a deleting trigger function a DO block makes and a row inserted by another file cannot be told" "got: $got"
+printf 'do $$ begin if exists (select 1 from a) then delete from a where id = 1; end if; end $$;\n' > "$FILES/ifdelete.sql"
+printf 'merge into t using s on t.id = s.id when matched then delete;\n' > "$FILES/merges.sql"
+got="$(python3 -I -B "$LIB" judge "$FILES/ifdelete.sql")"
+case "$got" in *MERGE*) check "a delete after THEN in a block is not called a MERGE" "got: ${got:0:300}" ;; *'"verdict": "deletes"'*'DELETE FROM'*) check "a delete after THEN in a block is not called a MERGE" ok ;; *) check "a delete after THEN in a block is not called a MERGE" "got: ${got:0:300}" ;; esac
+got="$(python3 -I -B "$LIB" judge "$FILES/merges.sql")"
+case "$got" in *'"verdict": "deletes"'*'MERGE that deletes rows'*) check "a MERGE that deletes is still called one (the control)" ok ;; *) check "a MERGE that deletes is still called one (the control)" "got: ${got:0:300}" ;; esac
 python3 -I -B "$LIB" >/dev/null 2>&1
 [ $? -eq 2 ] && check "the reader run with no mode exits 2" ok || check "the reader run with no mode exits 2" "it did not"
 
@@ -357,10 +377,10 @@ def stamp(seconds):
     return t.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def call(uid, command, cwd, at, out, err=False, tool="Bash"):
+def call(uid, command, cwd, at, out, err=False, tool="Bash", field="command"):
     return [
         {"type": "assistant", "sessionId": sid, "timestamp": stamp(at), "cwd": cwd, "message": {"role": "assistant", "content": [
-            {"type": "tool_use", "id": uid, "name": tool, "input": {"command": command, "description": "d"}}]}},
+            {"type": "tool_use", "id": uid, "name": tool, "input": {field: command, "description": "d"}}]}},
         {"type": "user", "sessionId": sid, "timestamp": stamp(at), "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": uid, "content": out, "is_error": err}]}},
     ]
@@ -370,7 +390,7 @@ lines = [{"type": "user", "sessionId": sid, "message": {"role": "user", "content
 if "cmd" in opts:
     lines += call("toolu_dry1", opts["cmd"], opts["cwd"], opts.get("at", "0"), opts.get("out", ""), opts.get("err") == "1", tool=opts.get("tool", "Bash"))
 if "then" in opts:
-    lines += call("toolu_then1", opts["then"], opts["cwd"], opts.get("thenat", "1"), "done", tool=opts.get("thentool", "Bash"))
+    lines += call("toolu_then1", opts["then"], opts["cwd"], opts.get("thenat", "1"), "done", tool=opts.get("thentool", "Bash"), field=opts.get("thenfield", "command"))
 with open(path, opts.get("mode", "w")) as f:
     for l in lines:
         f.write(json.dumps(l) + "\n")
@@ -546,6 +566,43 @@ valued = set(re.findall(r"'([^']+)'", line.group(1))) if line else set()
 ours = set(calls.SUPABASE_VALUED)
 print("same" if valued == ours else "the mod's Supabase flags that take a value are " + repr(sorted(valued)) + ", the hooks' " + repr(sorted(ours)))
 PY
+cat > "$WORK/same-changes.py" <<'PY'
+import importlib.util, os, re, sys
+sys.dont_write_bytecode = True
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    lib = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lib)
+    return lib
+
+
+if not os.path.isfile(sys.argv[1]):
+    print("no mod")
+    raise SystemExit
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    block = re.search(r"DATABASE_CHANGE_CASES[^=]*=\s*\[(.*?)\n\]", f.read(), re.S)
+cases = re.findall(r"'([^']+)'", block.group(1)) if block else []
+if len(cases) < 10:
+    print("only " + str(len(cases)) + " cases could be read from the mod's list")
+    raise SystemExit
+sd, calls, sw = load("sd", sys.argv[2]), load("calls", sys.argv[3]), load("sw", sys.argv[4])
+for command in cases:
+    found = calls.bash_findings(command, lambda q: None, sw, "/proj")
+    counted = [f for f in found if calls.night_client(f) in sd.COUNTED_AS_A_CHANGE]
+    if len(counted) != 1:
+        print("the reader finds " + str(len(counted)) + " database changes in: " + command)
+        raise SystemExit
+print("same " + str(len(cases)))
+PY
+got="$(python3 -I -B "$WORK/same-changes.py" "$DIR/../mods/scope-modes/tests/database-change-cases.ts" "$LIB" "$DIR/lib/db-write-calls.py" "$DIR/lib/shell-words.py")"
+SAME_CHANGES="the reader finds one database change in every command the sleep guard's tests hold it to count as one"
+case "$got" in
+  "same "*) check "$SAME_CHANGES" ok ;;
+  "no mod") echo "unmeasured: $SAME_CHANGES: no mods/scope-modes/tests/database-change-cases.ts beside this suite's folder" ;;
+  *) check "$SAME_CHANGES" "${got:0:400}" ;;
+esac
 got="$(python3 -I -B "$WORK/same-lists.py" "$DIR/lib/db-apply-approval.py" "$DIR/../mods/scope-modes/hooks/commandtools.ts" "$LIB" "$DIR/../mods/scope-modes/hooks/nightdatabase.ts" "$DIR/lib/db-write-calls.py" "$DIR/../mods/scope-modes/hooks/nobuild.ts")"
 SAME_LISTS="the tools read for a shell command, the connector tools refused unread and the Supabase flags that take a value are the ones the sleep guard lists"
 case "$got" in
@@ -577,6 +634,9 @@ lacks "and it is not called part of a longer command either" "not the whole" Bas
 lacks "nor is it told to send the push with only cd before it and the same flag" "the push's own flags" Bash "$(bash_in "supabase db push --workdir ~/app")" "$PROJ" "$T"
 sends "a lone push whose --workdir names no folder is refused the same way" 'refuse|False|True|run supabase db push|*--workdir*names no folder*with no --workdir*' "$T" "supabase db push --workdir="
 sends "a push started through npx is refused as not the whole of its command, which names a program that starts it" 'refuse|False|True|run supabase db push|*not the whole*a program that starts*' "$T" "npx supabase db push"
+for fetched in "npx supabase@latest db push" "npx --yes supabase@latest db push" "bunx supabase@2.1.0 db push" "pnpm dlx supabase@latest db push" "pnpm dlx supabase db push"; do
+  sends "a push started as '$fetched' is read as a push, and refused as not the whole of its command" 'refuse|False|True|run supabase db push|*not the whole*a program that starts*' "$T" "$fetched"
+done
 
 AGENT_DIR="$WORK/t/subagents"
 mkdir -p "$AGENT_DIR"
@@ -652,6 +712,8 @@ run "a delete sent with supabase db query by a path to the CLI is refused" 'refu
 run "supabase migration down by a path to the CLI is refused as deleting" 'refuse|True|False|run supabase migration down|*' "node_modules/.bin/supabase migration down --linked"
 run "a delete sent with psql by its full path is refused" 'refuse|True|False|run a statement with psql|*deletes data*' "/opt/homebrew/opt/libpq/bin/psql -c 'delete from runs'"
 run "a delete sent with a psql in the folder is refused" 'refuse|True|*' "./psql -c 'delete from runs'"
+run "a migration up run by a path to the CLI is refused, naming the path and the CLI by its name alone" 'refuse|False|True|run supabase migration up|*./node_modules/.bin/supabase*by its name alone*' "./node_modules/.bin/supabase migration up"
+lacks "and it is not said to go to a database that is not on this Mac" "not on this Mac" Bash "$(bash_in "./node_modules/.bin/supabase migration up")" "$PROJ" "$NONE_T"
 run "a read sent with psql by its full path goes ahead" "$PASSES" "/opt/homebrew/opt/libpq/bin/psql -c 'select 1'"
 run "a dry run by a path to the CLI goes ahead, being no push" "$PASSES" "./node_modules/.bin/supabase db push --dry-run"
 run "a script handed a client's name as an argument goes ahead" "$PASSES" "bash ./notes.sh psql 'was slow'"
@@ -684,6 +746,17 @@ run "and one through npx with a flag of its own" "$PASSES" "npx -y supabase migr
 DATABASE_LIST="$ONE" run "a push through bunx to the database on this Mac goes ahead" "$PASSES" "bunx supabase db push --local"
 run "a migration up through npx to the linked database is still refused" 'refuse|False|True|run supabase migration up|*not on this Mac*' "npx supabase migration up --linked"
 run "a migration up behind an npx flag that takes a value is not read as local" 'refuse|False|*' "npx --package x supabase migration up"
+run "a migration up of the linked database through npx at a named version is refused" 'refuse|False|True|run supabase migration up|*not on this Mac*' "npx supabase@latest migration up --linked"
+run "and so is one through pnpm dlx" 'refuse|False|True|run supabase migration up|*not on this Mac*' "pnpm dlx supabase@latest migration up --linked"
+run "a migration up through npx at a named version, which goes to the database on this Mac, goes ahead" "$PASSES" "npx supabase@latest migration up"
+run "a delete sent by db query through bunx at a named version is refused" 'refuse|True|False|run a statement with db query|*' "bunx supabase@latest db query --linked 'delete from runs'"
+run "a package that only starts with a client's name is not read as the client" "$PASSES" "npx supabase-to-zod@latest --input types.ts"
+run "a host that ssh is given a client's name as the user of is not read as the client, and the command line after it is" 'refuse|True|False|run a statement with psql|*' "ssh supabase@db.example.com \"psql -c 'delete from runs'\""
+for fed in 'cat list.txt | xargs -I{} docker exec testdb psql -c {}' 'cat list.txt | xargs -I{} psql -c {}' 'cat list.txt | xargs -I @ psql -c @' 'cat list.txt | xargs -I{} supabase db query --linked {}' 'cat list.txt | xargs -I{} psql -c "select {}"' 'cat list.txt | xargs psql -c "select 1"' 'cat flags.txt | xargs supabase db push --dry-run' 'cat flags.txt | xargs npx supabase@latest migration up'; do
+  run "a database client that xargs hands words to cannot be told: $fed" 'refuse|False|False|run a database command|*cannot be told*xargs*' "$fed"
+done
+run "xargs handing words to a program that is no database client goes ahead" "$PASSES" "git ls-files | xargs grep -l supabase"
+run "and so does xargs running echo with a client's name in its words" "$PASSES" "cat list.txt | xargs -I{} echo psql {}"
 
 run "a push with --dry-run after a bare -- is a push" 'refuse|False|True|run supabase db push|*no dry run*' "supabase db push -- --dry-run"
 talk "$T" s1 cmd="supabase db push -- --dry-run" cwd="$PROJ" out="$(dry_out 001_first.sql)"
@@ -715,6 +788,17 @@ run "a file named relative to a folder under the project cannot be told" 'refuse
 
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db query \"delete from supabase_migrations.schema_migrations where version = '003'\" --linked"
 sends "a statement on the table of applied migrations sent after the dry run makes it stale" 'refuse|False|True|*|*schema_migrations*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db query \"DELETE FROM supabase_migrations.SCHEMA_MIGRATIONS where version = '003'\" --linked"
+sends "the same statement naming the table in capitals makes it stale" 'refuse|False|True|*|*schema_migrations*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="DELETE FROM Supabase_Migrations.Schema_Migrations where version = '003'" thentool=mcp__claude_ai_Supabase__execute_sql thenfield=query
+sends "a connector statement naming the table in mixed case, sent after the dry run, makes it stale" 'refuse|False|True|*|*schema_migrations*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="delete from supabase_migrations.schema_migrations where version = '003'" thentool=mcp__claude_ai_Supabase__execute_sql thenfield=query
+sends "and so does the same connector statement in small letters (the control)" 'refuse|False|True|*|*schema_migrations*after the dry run*' "$T"
+printf "DELETE FROM supabase_migrations.SCHEMA_MIGRATIONS where version = '003';\n" > "$WORK/unrecordcaps.sql"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="psql -f $WORK/unrecordcaps.sql"
+sends "a psql file that deletes from that table named in capitals, sent after the dry run, makes it stale" 'refuse|False|True|*|*schema_migrations*unrecordcaps.sql*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="bash -c 'psql -c \"DELETE FROM SCHEMA_MIGRATIONS\"'"
+sends "a statement on that table in capitals that a shell is handed, sent after the dry run, makes it stale" 'refuse|False|True|*|*after the dry run*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="psql -c 'select 1 from runs'"
 sends "another statement sent after the dry run does not (the control)" "$PASSES" "$T"
 printf "delete from supabase_migrations.schema_migrations where version = '003';\n" > "$WORK/unrecord.sql"

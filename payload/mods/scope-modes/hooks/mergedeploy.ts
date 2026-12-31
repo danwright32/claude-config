@@ -559,11 +559,7 @@ export const needsOf = (commands: Cmd[]) => ({
 export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): { deny: string; what: string; repo?: string; why: string } | undefined => {
   for (const { act, repo, policy, form } of judgedActs(night, commands, places, home, raw)) {
     const why = refusalOf(act, policy, form)
-    if (why) {
-      // Where the merge itself is allowed and only its form is not, the refusal has named the two
-      // forms, so what follows is to send one of them, not to leave the PR for the morning.
-      return refused(act, repo, policy, why)
-    }
+    if (why) return refused(act, repo, policy, why)
   }
   return undefined
 }

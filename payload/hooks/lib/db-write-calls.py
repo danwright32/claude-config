@@ -149,7 +149,8 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
     that run reads it, so its `db query -f` file IS read and each statement judged, the same as
     execute_sql; L64 is why a file is read in no other command, but one whose only writes are its
     own heredocs (the next item), or a run in a local test database (above). A file that
-    cannot be read (missing, a folder, not a regular file, not UTF-8, too large, named relative to a --workdir)
+    cannot be read (missing, a folder, not a regular file, not UTF-8, too large, named relative to a --workdir, or
+    a relative name sent from a folder that is not the project's own)
     is asked about. Such a `db push`, and such a `db query` write from a file it read, is
     Applicable, which db-write-ask.sh lets through when Dan's /db-apply Apply covers it
     (lib/db-apply-approval.py). cli_read_approval() is what
@@ -556,7 +557,7 @@ CLIENT_WORD = re.compile(r"(?<![A-Za-z0-9_.-])(?:" + "|".join(
 CARRIERS = {
     "docker": {"exec", "run"}, "podman": {"exec", "run"}, "nerdctl": {"exec", "run"},
     "docker-compose": {"exec", "run"}, "kubectl": {"exec", "run"}, "oc": {"exec", "run"},
-    "ssh": None, "npx": None, "bunx": None, "pnpx": None, "op": None, "doppler": None,
+    "ssh": None, "npx": None, "bunx": None, "pnpx": None, "pnpm": {"dlx"}, "op": None, "doppler": None,
     "dotenv": None, "dotenvx": None, "infisical": None, "aws-vault": None, "chamber": None,
     "su": None, "runuser": None, "chroot": None, "nsenter": None,
 }
@@ -722,6 +723,14 @@ def strip_redirects(s, found=None):
 
 def _base(word):
     return word.rsplit("/", 1)[-1]
+
+
+FETCHERS = ("npx", "bunx")
+FETCHES_A_PACKAGE = FETCHERS + ("pnpx", "pnpm")
+
+
+def _package(word):
+    return _base(word).split("@", 1)[0]
 
 
 def _client_words(prog, words):
@@ -1052,18 +1061,27 @@ def _run(words, judge, sw, depth, here=None):
                  "could not be classified as read only", None)]
     if prog not in CARRIERS:
         return []
-    need, out = CARRIERS[prog], []
+    out = []
+    for k, client in _carried(prog, words):
+        if client is not None:
+            return out + _run([client] + words[k + 1:], judge, sw, depth)
+        if depth < MAX_DEPTH:
+            out.extend(_line(words[k], judge, sw, depth + 1))
+    return out
+
+
+def _carried(prog, words):
+    need = CARRIERS[prog]
     for k in range(1, len(words)):
         if need and not need & set(words[1:k]):
             continue
         w = words[k]
-        if _base(w) in CLIENTS:
-            # The client's own words from its name on: docker exec -i db psql -c "..."
-            return out + _run(words[k:], judge, sw, depth)
-        if depth < MAX_DEPTH and len(w.split()) > 1 and CLIENT_WORD.search(w):
-            # A command line handed over whole: ssh host "psql -c '...'"
-            out.extend(_line(w, judge, sw, depth + 1))
-    return out
+        client = _package(w) if prog in FETCHES_A_PACKAGE else _base(w)
+        if client in CLIENTS:
+            yield k, client
+            return
+        if len(w.split()) > 1 and CLIENT_WORD.search(w):
+            yield k, None
 
 
 def _line(command, judge, sw, depth, plain=None, cwd=""):
@@ -1944,13 +1962,35 @@ def night_client(finding):
     return None
 
 
-FETCHERS = ("npx", "bunx")
-
-
 def _past_fetchers(words):
-    while words and _base(words[0]) in FETCHERS:
-        words = [w for k, w in enumerate(words[1:]) if k or not w.startswith("-")]
-    return words
+    fetched = False
+    while words:
+        prog = _base(words[0])
+        if prog in FETCHERS:
+            rest = words[1:]
+        elif prog == "pnpm" and words[1:2] == ["dlx"]:
+            rest = words[2:]
+        else:
+            break
+        words, fetched = [w for k, w in enumerate(rest) if k or not w.startswith("-")], True
+    return [_package(words[0])] + words[1:] if fetched and words else words
+
+
+def fed_by_xargs(command, sw, cwd, clients):
+    for _, text, _, _, _ in sw.every_command(command, cwd if isinstance(cwd, str) else ""):
+        if not CLIENT_WORD.search(text):
+            continue
+        passed = []
+        words = sw.command_words(strip_redirects(sw.command_rest(text, passed)[0]))
+        if not words or not any(_base(name) == "xargs" for name, _ in passed):
+            continue
+        prog = _base(words[0])
+        if prog in CARRIERS:
+            if any(client is None or client in clients for _, client in _carried(prog, words)):
+                return True
+        elif prog in clients:
+            return True
+    return False
 
 
 def _client_file(here, name):
@@ -1987,16 +2027,12 @@ def _run_files(words, here, sw, depth=0):
         return [(value,) + read_statement_file(here, value, flags) for name, _, value in flags if name in ("-f", "--file")]
     if prog not in CARRIERS or depth >= MAX_DEPTH:
         return []
-    need, carried = CARRIERS[prog], []
-    for k in range(1, len(words)):
-        if need and not need & set(words[1:k]):
-            continue
-        w = words[k]
-        if _base(w) in CLIENTS:
-            carried = _run_files(words[k:], "", sw, depth + 1)
+    carried = []
+    for k, client in _carried(prog, words):
+        if client is not None:
+            carried = _run_files([client] + words[k + 1:], "", sw, depth + 1)
             break
-        if len(w.split()) > 1 and CLIENT_WORD.search(w):
-            carried.extend(statement_files(sw.every_command(w, ""), sw, depth + 1))
+        carried.extend(statement_files(sw.every_command(words[k], ""), sw, depth + 1))
     return [(name, None, "it is read where " + prog + " runs the client, which this hook does not reach")
             for name, _, _ in carried]
 
@@ -2014,6 +2050,15 @@ NOT_WHOLE = ("it is not the whole of its command (another command, a pipe, a red
 LONE_PUSH = "send `supabase db push` as the whole of its command with only cd before it, after its dry run"
 
 
+def cli_path(command, sw, cwd):
+    try:
+        runs = [r for r in sw.every_command(command, cwd if isinstance(cwd, str) else "") if sw.cd_target(r[1]) is None]
+    except Exception:
+        return None
+    named = sw.script_file(runs[0][3]) if len(runs) == 1 else None
+    return named if named is not None and _base(named) == "supabase" and not REDIRECT.search(runs[0][1]) else None
+
+
 def unread_push(command, sw, cwd):
     here = cwd if isinstance(cwd, str) else ""
     plain = plain_supabase(command, sw, here)
@@ -2026,12 +2071,8 @@ def unread_push(command, sw, cwd):
             return what, ("cd to that folder and send `supabase db push` with no --workdir, as the whole of its "
                           "command with only that cd before it, after its dry run sent the same way")
         return NOT_WHOLE, LONE_PUSH
-    try:
-        runs = [r for r in sw.every_command(command, here) if sw.cd_target(r[1]) is None]
-    except Exception:
-        return NOT_WHOLE, LONE_PUSH
-    named = sw.script_file(runs[0][3]) if len(runs) == 1 else None
-    if named is not None and _base(named) == "supabase" and not REDIRECT.search(runs[0][1]):
+    named = cli_path(command, sw, here)
+    if named is not None:
         return ("it is run by a path to the CLI (" + named[:120] + "), a file this hook does not open",
                 "send `supabase db push`, the CLI by its name alone, as the whole of its command with only cd "
                 "before it, after its dry run sent the same way; a CLI found only at that path is not one this "

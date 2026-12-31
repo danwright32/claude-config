@@ -1,6 +1,6 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
-import { flagWords, hasFlag, type Cmd } from './nobuild.ts'
+import { flagWords, hasFlag, packageName, supabaseReadings, type Cmd } from './nobuild.ts'
 import { asTyped, codeLines } from './inlinecode.ts'
 import { asGhApi, isGithubApi, webRequest } from './webrequest.ts'
 import { gitGlobals } from './gitplace.ts'
@@ -180,7 +180,7 @@ const SHAPES: Record<string, Shape> = {
   railway: plain => (plain[0] === 'down' ? 'delete with railway down' : undefined),
 }
 
-const toolOf = (word: string | undefined): string => ((word ?? '').split('/').pop() ?? '').replace(/@[^/]*$/, '')
+const toolOf = packageName
 
 const VALUED_FLAG =
   /^--(?:access-token|account|api-key|app|as|auth|aws-profile|cluster|config|configuration|context|cwd|dns-resolver|endpoint-url|env|env-file|environment|filename|filter|format|impersonate-service-account|kube-context|kubeconfig|name|namespace|org|output|profile|project|project-id|project-name|project-ref|query|region|remote|request-timeout|resource-group|scope|selector|server|service|site|stack|stage|subscription|target-org|token|user|verbosity|workdir|zone)$/
@@ -234,7 +234,7 @@ export const serviceBan = (words: readonly string[]): string | undefined => {
   if (gone >= 0) return `delete with ${upTo(gone)}`
   const paused = plain.findIndex(w => VERB_PAUSES.test(w))
   if (paused >= 0) return `pause with ${upTo(paused)}`
-  if (cmd === 'supabase' && plain[0] === 'db' && plain[1] === 'reset' && flags.some(w => linkedOn(w) || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
+  if (cmd === 'supabase' && [plain, ...supabaseReadings(args)].some(read => read[0] === 'db' && read[1] === 'reset') && flags.some(w => linkedOn(w) || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
   return undefined
 }
 

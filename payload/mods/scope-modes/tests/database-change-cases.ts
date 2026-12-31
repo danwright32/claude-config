@@ -1,0 +1,18 @@
+export const DATABASE_CHANGE_CASES: readonly string[] = [
+  'supabase db push',
+  'supabase db push --linked',
+  'npx supabase db push',
+  'npx supabase@latest db push',
+  'npx --yes supabase@latest db push',
+  'npx -y supabase@2.1.0 db push --linked',
+  'bunx supabase@latest db push',
+  'pnpm dlx supabase db push',
+  'pnpm dlx supabase@latest db push',
+  'supabase migration up',
+  'supabase migration up --linked',
+  'supabase migrations up',
+  'supabase migrations up --linked',
+  'npx supabase@latest migration up',
+  'bunx supabase@latest migrations up --linked',
+  'pnpm dlx supabase@latest migration up --linked',
+]

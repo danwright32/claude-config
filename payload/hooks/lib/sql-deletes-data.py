@@ -22,7 +22,8 @@ NIGHT_UNREAD = {
     "run_notebook": ("run a saved notebook with run_notebook", "it runs the statements saved in a notebook,"),
 }
 UNREAD_WHY = " and those are not in the call for the reader of what it deletes to read"
-NIGHT_PROGRAMS = re.compile(r"(?<![A-Za-z0-9_.-])(?:supabase|psql)(?![A-Za-z0-9_.-])")
+NIGHT_NAMES = ("supabase", "psql")
+NIGHT_PROGRAMS = re.compile(r"(?<![A-Za-z0-9_.-])(?:" + "|".join(NIGHT_NAMES) + r")(?![A-Za-z0-9_.-])")
 
 _HIGH = "\x80-\U0010ffff"
 _TOKEN = re.compile(
@@ -180,8 +181,10 @@ def _shown(text, frag):
 
 def _defined(frag, risky, depth):
     words = [t[1] if t[0] == "word" else None for t in frag]
-    if not words or words[0] != "create":
+    start = next((k for k, w in enumerate(words) if w == "create" and (k == 0 or words[k - 1] in BLOCK_WORDS)), None)
+    if start is None:
         return None
+    frag, words = frag[start:], words[start:]
     at = next((k for k in range(1, min(len(words), 4)) if words[k] in ("function", "procedure")), None)
     if at is None:
         return None
@@ -233,6 +236,7 @@ def _runs(text, frag):
 
 def _scan(text, frag, risky, depth, out):
     n = len(frag)
+    merges = any(t[0] == "word" and t[1] == "merge" for t in frag)
 
     def word(k):
         return frag[k][1] if 0 <= k < n and frag[k][0] == "word" else None
@@ -387,8 +391,8 @@ def _scan(text, frag, risky, depth, out):
         in_table = table_at is not None and i > table_at and depths[i] == depths[table_at]
         if x == "delete" and y == "from":
             add(DELETES, "it deletes rows (DELETE FROM)")
-        elif x == "then" and y == "delete":
-            add(DELETES, "it is a MERGE that deletes rows (THEN DELETE)")
+        elif x == "then" and y == "delete" and (merges or word(i + 2) != "from"):
+            add(DELETES, "it is a MERGE that deletes rows (THEN DELETE)" if merges else "it deletes rows (THEN DELETE)")
         elif x == "truncate" and ((y is not None and y not in ("on", "or")) or kind(i + 1) == "qident"):
             add(DELETES, "it empties a table (TRUNCATE)")
         elif (x, y) in WRITES_A_ROW and table_after(i + 2)[0] == JOB_TABLE:
@@ -650,6 +654,13 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
         judged[q] = (verdict, why)
         return None if verdict == CLEAN else why
 
+    try:
+        fed = calls.fed_by_xargs(command, sw, cwd, NIGHT_NAMES)
+    except Exception:
+        fed = "xargs" in command
+    if fed:
+        return _refuse("run a database command", "whether it deletes data cannot be told: xargs hands the database "
+                       "client words from its input, which are not in the command for this reader to read", False)
     found = calls.bash_findings(command, judge, sw, cwd)
     local = None
     plain = []
@@ -689,6 +700,11 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
             return _refuse("run supabase db push", why + ", so which files it applies could not be read; " + how,
                            False, True)
         if client == "migration up":
+            named = calls.cli_path(command, sw, cwd)
+            if named is not None:
+                return _refuse("run supabase migration up", "it is run by a path to the CLI (" + named[:120] + "), a "
+                               "file this reader does not open, so which database it goes to could not be told; send "
+                               "`supabase migration up`, the CLI by its name alone", False, True)
             return _refuse("run supabase migration up", "it goes to a database that is not on this Mac, and "
                            "which files it applies there is not something this reader can tell; use `supabase db "
                            "push`, after its dry run", False, True)

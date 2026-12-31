@@ -78,6 +78,7 @@ const inNotes = (p: string): boolean => inScratch(p) || (!p.split('/').includes(
 const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p
 const isFlag = (w: string) => w.startsWith('-') && w !== '-'
 const name = (w: string | undefined) => (w ?? '').split('/').pop() ?? ''
+export const packageName = (w: string | undefined): string => name(w).replace(/@[^/]*$/, '')
 
 // Where a redirect may point and change nothing: the null device, the terminal, another descriptor.
 const SINKS = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'])
@@ -173,7 +174,7 @@ const wranglerReads = (a: string[]): boolean =>
 
 const SUPABASE_DATABASE_CHANGES = ['db push', 'migration up']
 export const SUPABASE_VALUED: ReadonlySet<string> = new Set(['--workdir', '--profile', '--output', '-o', '--output-format', '--dns-resolver', '--network-id', '--db-url', '--password', '-p', '--schema', '-s', '--project-ref', '--version', '--file', '-f'])
-const supabaseRead = (a: string[]): { path: string[]; flags: string[] } => {
+const supabaseRead = (a: readonly string[]): { path: string[]; flags: string[] } => {
   const path: string[] = []
   const flags: string[] = []
   let taken = -1
@@ -191,14 +192,14 @@ const supabaseRead = (a: string[]): { path: string[]; flags: string[] } => {
   }
   return { path, flags }
 }
-const supabaseReadings = (a: string[]): string[][] => [supabaseRead(a).path, a.filter((w, i) => !isFlag(w) && a[i - 1] !== '--workdir')]
+export const supabaseReadings = (a: readonly string[]): string[][] => [supabaseRead(a).path, a.filter((w, i) => !isFlag(w) && a[i - 1] !== '--workdir')]
 const dryRunIn = (flags: string[]): boolean => flags.reduce((dry, w) => (w === '--dry-run' ? true : w.startsWith('--dry-run=') ? /^(?:1|t|true)$/i.test(w.slice('--dry-run='.length)) : dry), false)
 const supabaseDatabaseChange = (a: string[]): string | undefined => {
   const { flags } = supabaseRead(a)
   if (flags.some(w => w === '--help' || w === '-h')) return undefined
   const dry = dryRunIn(flagWords(a)) && dryRunIn(flags)
   return supabaseReadings(a)
-    .map(words => words.slice(0, 2).join(' '))
+    .map(words => words.slice(0, 2).join(' ').replace(/^migrations /, 'migration '))
     .find(sub => SUPABASE_DATABASE_CHANGES.includes(sub) && !(sub === 'db push' && dry))
 }
 const supabaseDeploys = (a: string[]): boolean =>
@@ -237,8 +238,15 @@ export const runnerScript = (words: string[]): string | undefined => {
 }
 
 const pastFetchers = (words: string[]): string[] => {
-  while (['npx', 'bunx'].includes(name(words[0]))) words = words.slice(1).filter((w, i) => i > 0 || !isFlag(w))
-  return words
+  let fetched = false
+  for (;;) {
+    const rest = ['npx', 'bunx'].includes(name(words[0])) ? words.slice(1) : name(words[0]) === 'pnpm' && words[1] === 'dlx' ? words.slice(2) : undefined
+    if (rest === undefined) break
+    words = rest.filter((w, i) => i > 0 || !isFlag(w))
+    fetched = true
+  }
+  const [first, ...others] = words
+  return fetched && first !== undefined ? [packageName(first), ...others] : words
 }
 
 export const databaseChange = (words: string[]): string | undefined => {
