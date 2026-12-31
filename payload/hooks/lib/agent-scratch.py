@@ -62,7 +62,7 @@ def human(b):
 
 
 def et(t):
-    return datetime.datetime.fromtimestamp(t, zoneinfo.ZoneInfo('America/New_York')).strftime('%-I:%M %p ET')
+    return datetime.datetime.fromtimestamp(t, zoneinfo.ZoneInfo('America/New_York')).strftime('%b %-d, %-I:%M %p ET')
 
 
 def temp_roots():

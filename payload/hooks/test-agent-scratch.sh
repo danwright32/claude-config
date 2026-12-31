@@ -297,8 +297,8 @@ has "and the other finished folder" "$TEXT" '4168-review-2 [0-9.]+ (KB|MB)'
 round4_et="$(TZ=America/New_York python3 -c '
 import os, sys, time
 newest = max(os.lstat(os.path.join(d, n)).st_ctime for d, ds, fs in os.walk(sys.argv[1]) for n in ds + fs)
-print(time.strftime("%-I:%M %p ET", time.localtime(newest)))' "$SP/3772-round-4")"
-has "with when it was last written in ET, whatever this Mac's own time zone" "$TEXT" "3772-round-4 [0-9.]+ (KB|MB) \(last written $round4_et\)"
+print(time.strftime("%b %-d, %-I:%M %p ET", time.localtime(newest)))' "$SP/3772-round-4")"
+has "with the day and time it was last written in ET, whatever this Mac's own time zone" "$TEXT" "3772-round-4 [0-9.]+ (KB|MB) \(last written $round4_et\)"
 line="$(grep -E '^Scratchpad:' <<< "$TEXT")"
 lacks "a folder changed after its agent stopped is never listed as finished" "$line" '4122-fixes-5 [0-9]'
 lacks "nor the folder of the agent handing back" "$line" '4199-current [0-9]'

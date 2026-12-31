@@ -2277,8 +2277,12 @@ t_main="$(tool_nudge "$((7 * GB))" "$((T0 + 100))" "$NT2" sess-tool)"
 t_main_ctx="$(tool_context "$t_main")"
 check "and so is the session itself on its own next tool call" \
   "$(grep -q 'GB free on' <<< "$t_main_ctx" && echo ok || echo "said: $t_main")"
-check "which is pointed at its scratchpad's finished folders" \
-  "$(grep -q 'scratchpad' <<< "$t_main_ctx" && echo ok || echo "said: $t_main_ctx")"
+check "which is told to remove only the folders a report's Scratchpad line lists as finished" \
+  "$(grep -q 'remove only the folders .*Scratchpad: line .*lists as finished' <<< "$t_main_ctx" && echo ok || echo "said: $t_main_ctx")"
+check "and to ask Dan about any other folder there" \
+  "$(grep -q 'ask Dan' <<< "$t_main_ctx" && echo ok || echo "said: $t_main_ctx")"
+check "and is never told a round that handed back is finished" \
+  "$(grep -q 'handed back' <<< "$t_main_ctx" && echo "said: $t_main_ctx" || echo ok)"
 NSTATE_TP="$TMPROOT/nudge-tool-prompt-state"; mkdir -p "$NSTATE_TP"
 TP_SPY="$TMPROOT/tp-sweep-spy"; TP_CALLS="$TMPROOT/tp-sweep-calls"
 printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TP_CALLS" > "$TP_SPY"; chmod +x "$TP_SPY"
