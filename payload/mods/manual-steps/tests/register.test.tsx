@@ -1789,6 +1789,7 @@ const caller: { name: string; register: Register } = {
         return { deny: `threw: ${String((err as Error)?.message ?? err)}` }
       }
     })
+    on('command.run', { command: 'press' }, async ($, e) => ({ text: String((await $.modkit.press({ element: String(e.args), surface: 'terminal', how: 'command' } as never)).isAnswered) }))
   },
 }
 const withCaller = { plugins: [modKit, caller] }
@@ -3841,4 +3842,35 @@ test('a pinned question stays through a slash command of Dan\'s and through a me
   w.drops = undefined
   await typed($, 'composer')
   expect(await band($)).toBeUndefined()
+})
+
+const pressButton = async ($: Engine, element: string) =>
+  (await ($ as unknown as { command: { run: (e: object) => Promise<{ text?: string }> } }).command.run({ command: 'press', args: element })).text
+
+test('a Done press on a pinned question, or another mod finishing or withdrawing it by its title, changes nothing and sends Claude nothing (#6073)', withCaller, async ($, on) => {
+  const { w, prompts, toasts } = world(on, { turn: afterRefusal() })
+  await start($)
+  await pinnedQuestion($, w)
+  const before = await bandText($)
+  expect(before[1]).toBe(QUESTION_ROW)
+  for (const element of ['manual-steps:done-1', 'manual-steps:done']) expect(await pressButton($, element)).toBe('true')
+  expect(await finishStep($, REFUSED_PICKER_QUESTION)).toEqual({ isFinished: false })
+  expect(await askNoun($, 'WithdrawStep', { title: REFUSED_PICKER_QUESTION })).toEqual({ isWithdrawn: false })
+  expect({ prompts, held: w.held, toasts }).toEqual({ prompts: [], held: [], toasts: [] })
+  expect(await bandText($)).toEqual(before)
+  await addStep($)
+  await pressButton($, 'manual-steps:done-1')
+  expect(w.held[0]).toContain('the prompt telling Claude a step is done')
+})
+
+test('a step keeps its number when a pinned question leaves the card, whether it was pinned before the question or after it (#6073)', withCaller, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  await start($)
+  await hand($, [step()])
+  await pinnedQuestion($, w)
+  await addStep($, { title: MORNING.title, location: MORNING.location })
+  const numbered = async () => (await bandText($)).filter(l => /^\d+\. /.test(l)).map(l => l.replace(/  \[done-\d+\]$/, ''))
+  expect(await numbered()).toEqual(['1. Turn on the WAF rule', `2. ${MORNING.title}`, `3. ${REFUSED_PICKER_QUESTION}`])
+  await typed($, 'composer')
+  expect(await numbered()).toEqual(['1. Turn on the WAF rule', `2. ${MORNING.title}`])
 })

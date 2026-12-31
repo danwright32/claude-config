@@ -22082,7 +22082,8 @@ recommendation and list it under "Decided for you", quoting the question word fo
 how to reverse it; ask in a picker with a reason that is true; or, where it was no question for
 him, write a line by itself, "Not a question for Dan." (`NOT_FOR_DAN`).
 Once a turn has been held, the question it was held for is pinned on the steps card at the
-turn's end, as the row any added step is, for this session alone, unless something after the
+turn's end, for this session alone, unless Dan sent a message after the hold, which the log
+then says, or something after the
 hold names that question. There are three such things, and the log records each with the
 question it let go. Dan answered a picker about it, or closed one himself. A picker is about
 it (`isAskedIn`) when its question, its header and the labels of its options quote the question
@@ -22099,7 +22100,7 @@ label of a picker is a line of its own, so the second question of a picker count
 the first. "Are you ready?" does not quote "Ready?", and "Filed an issue to merge the two
 readers" does not quote "Merge?", as each did while any run of a short question's words counted.
 A real quotation of such a question written without its question mark leaves it pinned. That
-is the harmless side, since anything he types takes a pin off, and the hold shows the question
+is the harmless side, since a message from him takes a pin off, and the hold shows the question
 with its mark. What an option is described as is not read. A picker whose words the reader did
 not print lets nothing go: a call further back than its window, or one of over 65,536 bytes. A
 reply lists the decision under "Decided for you": each thing listed there is judged by itself,
@@ -22114,29 +22115,37 @@ first), and 484 of 412,889 pairs of a question and a picker from another session
 likelier: 21 of 2,585 pairs of a question and a list from a later turn of its session (0.8%),
 and 57 of 2,864 pairs with a picker he answered in a later turn (2.0%). Read by hand, 38
 questions were followed in their turn or the next by an answered picker about them, and 8 of
-those (21%) would have stayed pinned, which he clears by typing; 5 questions were let go by a
+those (21%) would have stayed pinned until his next message; 5 questions were let go by a
 picker that was not about them. Of the 22 questions with a single telling word or none, 2 were
 let go, by 14 pickers of other sessions that only used their words, while any run of those
 words counted; none is now. No list or answered picker of its own session let one of the 22 go
 under either rule, so on these records the stricter rule took wrong answers away and its own
 way of letting a short question go was not seen once.
-A held turn that ends on a question again has that
-question pinned in place of the held one, fixed line or not, unless Dan answered a picker about
-it after it was written. Where the record shows the hold and not the reply before it (a reply
+A held turn that ends on another question has both
+pinned, the held one first, each unless something named here lets it go; the same question
+asked again is one row. Where the record shows the hold and not the reply before it (a reply
 further back than the reader's window), the question kept in the session's state is the one
 pinned; where the hold itself is further back than the reader goes, that question is pinned
 whatever the pickers after it asked. So a reply that only says it will wait, a reflection that
 names no question, a picker that shares too few of the question's words, and a picker that was
 refused, failed its input check, closed while he was away or came back empty all end with the
 question pinned. An extra pin costs little, since
-anything he types takes it off, and a missed one is the fault this check is for.
-The pinned question is taken off the card, never marked done, when Dan sends a message of any
-kind (`$.modkit.isDans`), or when he answers a picker in the main conversation that plainly
+a message from him takes it off, and a missed one is the fault this check is for.
+On the card a pinned question is no step (Dan, 2026-12-31). It has no Done, it sits below every
+step, also after a step is added, so no step's number changes when it leaves, and with no step
+left the card is headed "A question for you". A verdict through `steps_done` is refused, a Done
+press and another mod's finish or withdraw by its title do nothing, and it covers no step left
+in prose, no command handed over to type and no published page of steps.
+The pinned question is taken off the card, never marked done, when Dan sends a message
+(`$.modkit.isDans`; a slash command, or a message a hook dropped, is not one), or when he
+answers a picker in the main conversation that plainly
 asks it: the picker's question holds every word of the pinned question that has four letters or
 more and is not one said of anything, and the pinned question has at least three such words
 (`isAbout`, stricter than the match above because this pin already stands). So a picker that
-asks the pinned question in other words does not take it off: the pin stays up until he types
-anything, or presses the row's Done. Measured on
+asks the pinned question in other words does not take it off: the pin stays up until his next
+message. His message takes off only a question the card was drawn with (`isDrawn`), so one kept
+on a card held for him, or carried in and not yet checked, waits until he has seen it.
+Measured on
 2026-12-30 on pairs taken from different sessions, 2 of 9,025 matched. A picker he closed, gave
 no answer to
 or was away for, a refused one, a subagent's and one that does not hold every such word take

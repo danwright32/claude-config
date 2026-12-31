@@ -3913,7 +3913,10 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   the question it was held for is pinned at the turn's end unless, after the hold, Dan answered a
   picker or closed one himself, a reply lists the decision under "Decided for you", or a reply
   holds the one fixed line the hold gives word for word ("Not a question for Dan."). A held turn
-  that ends on a question again has that one pinned in its place, whatever else the reply says.
+  that ended on another question had that one pinned in place of the held one, which lost the
+  held one with nothing said. Since the lessons review of 2026-12-31 both are pinned, the held
+  one first, unless the held one is let go; the same question asked again, matched either way
+  round (`isSameAsk`), is one row.
   After a hold, only what names that question lets it go (second review, 2026-12-30). As built
   for the first review, three things let a held question go with nothing said. Any picker Dan
   answered after the hold did, whatever it asked. A "Decided for you" list did when the text
@@ -3949,7 +3952,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   breaks, so each question, header and label is a beginning, the second question of a picker
   with several included. A real quotation of a short question written without its question mark
   therefore leaves it pinned. Of the two ways to be wrong that is the harmless one: a pin comes
-  off when Dan types anything, a question let go wrongly is one he never sees, and the hold shows
+  off at Dan's next message, a question let go wrongly is one he never sees, and the hold shows
   the question with its mark, so a session that quotes what the hold shows is let go. A
   picker is read by its question, its header and the labels of its options, never by what an
   option is described as, which is where a picker about the next issue named the held question's
@@ -3977,8 +3980,27 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   question is read whether or not the record shows the hold (`asking.heldFor ?? kept.question`).
   The fixed line also counts without its full stop or as a list item. Each of the three is
   logged with the question it let go, so a session that waved a real question off leaves a
-  trace. An extra pin costs little, since anything Dan types takes it off, and so does the row's
-  Done; a missed one is the fault this issue is about.
+  trace. An extra pin costs little, since a message from Dan takes it off; a missed one is the
+  fault this issue is about.
+  A question is not a step (changed in the lessons review, 2026-12-31). As first built the pinned
+  question was drawn and counted as any added step, with a Done. Pressing it only sent Claude
+  "step N done", so the row stayed until Claude recorded a verdict, and the row's number, its
+  place in the order and the card's heading were a step's. Dan was asked on 2026-12-31 about the
+  change to the card's look, "a question I still need answered has no Done button, sits below
+  your steps, and leaves only once you answer it; with no steps left, the card is headed 'A
+  question for you'", and chose to skip design rounds for it. So the row has no Done
+  (`isNoDone`), it goes below every step (`withStep`, `keepAdded`), which keeps each step's
+  number when it leaves, and a card left with only questions goes back to "A question for you"
+  (`settled`). `steps_done` on it is refused, and a Done press and another mod's finish or
+  withdraw by its title pass over it. The checks that ask whether a step is on the card
+  (`stepsOnly`, `openStep`, `onCard`) do not count it, so a question covers no step left in
+  prose, no command handed over to type and no published page of steps.
+  His message takes off only a question that was drawn (`isDrawn`, set where the band or a placed
+  pane is drawn). A card carried in unchecked, or held while he was away, is not on his screen,
+  and as first built his next message took a question off it that he had never seen. And a
+  message he sends after the hold and before the turn ends again is his answer (`isAnswered` on
+  the kept hold), so nothing is pinned then and the log says so. A slash command, and a message
+  a hook dropped, is no answer in either case.
   As first built any picker the main conversation got back took every pinned question off, then
   one that held half of the pinned question's longer words. Half was too loose: an answered
   "Which pull request should be reviewed first?" took off "Should I merge the pull request now?",
@@ -3989,7 +4011,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   such words (`isAbout`); a pinned title cut at its limit leaves its last, cut word out. Counted
   the same way on 2026-12-30, 2 of 9,025 pairs match, both one question against two wordings of a picker on
   the same piece of work in another session. So a picker that asks the pinned question in other
-  words does not take a standing pin off: it stays up until he types anything or presses Done.
+  words does not take a standing pin off: it stays up until his next message.
   A picker he closed, one he gave no answer to and one that closed while he was away take nothing
   off (the result's `isError`, its `answers` and its `afkTimeoutMs`, as the area check reads
   them). Since the mod now reads a picker's answer, the picker is judged first by the one check
@@ -4001,7 +4023,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   without the question. Now sleep mode logs the question it left unheld or unpinned, and a check
   that fails after it found the question names it; one that fails before it read the reply has
   none to name.
-  Not built, and why: a new look for the pinned row (a design is Dan's); a question above the
+  Not built, and why: a question above the
   last paragraph; a decision asked for with no question mark (measured above); taking an earlier
   pinned question off when the same turn ends on a reworded one (two rows can then stand until
   his next message, since dropping one that may still wait is worse); passing a question the
