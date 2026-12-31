@@ -20462,8 +20462,9 @@ that session's next message. In that gap the mod runs `/remote-control` with the
 which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
 (#5821), and leaves the name on this Mac as it was. It does the same for a connection lost with no
 switch, as four sessions' were at their first message after the switch of 2026-12-29. It does this
-only for a session that was connected and has a name, and never during a turn, when the command
-would wait and find the session connected, or while a dialog is open, when it would queue behind it.
+only for a session that was connected and has a name, and never while a dialog is open, when it
+would queue behind it. A command a mod runs waits for the end of a turn, so while a turn runs the
+session types `/remote-control` into its own Terminal tab instead (#6015, below).
 It waits until the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude
 Code goes on treating the session as connected for a while, and a `/remote-control` that comes too
 soon opens a menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to
@@ -20477,16 +20478,73 @@ has not answered in 3 minutes, or when the connection it opened is lost within 5
 later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;
 when the third try fails too, one line says so. An entry Claude Code opens itself in the meantime is
 named as above.
+Typing during a turn (#6015, approved by Dan on 2026-12-30 without the keystroke guard's question):
+the only text it can type is `/remote-control`, a constant in `hooks/typing.ts`, always with no name
+after it. It finds the one Terminal tab whose screen (tty) is its own and brings no window forward.
+It types only when no dialog is open on two looks a quarter of a second apart, no question, plan or
+connected tool is under way, and every other call has been seen to run (`tool.run`) or has ended, so
+a permission decision that takes minutes keeps it from typing for all of them. Each look fills the
+box with no text in `insert` mode, which leaves the cursor where it is. After both looks it reads
+once more that the session is still disconnected, was not disconnected by hand, and is still in a
+turn; a turn record it cannot read counts as no. It refuses while the keyboard is somewhere the look
+says nothing about. A pane of any mod, or the band above the prompt, takes typed keys while the look
+still finds the box free: measured on 2026-12-30, a pane's text field was given the command and
+submitted it. The mod hears a pane take and lose the keyboard from `ui.open`, `ui.focus`, `ui.close`
+and `isFocused` in its drawing. It hears the band take it from `ui.focus`, and does not hear the
+band let go, since only mod-kit may hook the band's drawing (#610), nor Escape out of a pane drawn
+by a mod that loads earlier. After either it waits until something is typed at the prompt, so a
+session then driven only from the phone is not typed into again and connects at each turn's end. The
+history search (Ctrl+R), the transcript view (Ctrl+O) and the external editor (Ctrl+G) are known
+from the key that opens them, and over from the next hint line drawn or edit at the prompt. A turn
+that was already running when the mod loaded is not typed into, since calls it made earlier were not
+seen. Once no call may ask, tool calls that start, slash commands other than `/remote-control` and
+panes that ask for the keyboard wait: until the command has run, and at most 8 seconds when it is
+not seen to run, which includes a script that ran out of its 3 seconds. It does not type when its
+checks have used up 3 of those 8. What the wait cannot hold is a dialog opened by no call and no
+slash command (a menu opened by a key such as Esc Esc, a permission request of the sandbox or of
+another agent, a question asked by an organization's own mod): Claude Code tells a mod of those only
+once they are open, so one that opens between the last look and the Return, about half a second and
+at most 3, takes the Return, which picks its marked answer. In that same gap a pane given the
+keyboard by hand takes the command into its field, and a session that connects by itself gets the
+`/remote-control` menu. Anything that opens after the 8 seconds takes the keys too, if Terminal
+delivers them that late. A question another of these mods asks from a timer is a tool call, and
+waits. A history search opened in that gap, or never heard to open (its key bound to a chord, or
+read in one burst with others), takes the letters as its search. With a half typed message nothing
+changed when that was measured; with an empty box an old message replaced it, unsent. The mod then
+puts back what the box held and says so in one line, or, where the box was changed since, only says
+so. In the 10 seconds after a typing whose command was not seen to run, a script that ran out of
+time included, a message Dan recalls with the Up key is taken for such a search: it is taken out
+again, and the line blames the history search. The external editor opened by its second key, the
+chord Ctrl+X Ctrl+E, is not heard either, and what the letters do there was not measured. A half
+typed message is set aside with Ctrl+S first and comes back by itself with its images.
+Where it is not back once the typing is over, as when Dan's next letters met the command, one line
+says it is aside and that Ctrl+S in the empty box brings it back.
+Claude Code puts the cursor at its end, so it is moved back to where it was unless something was
+typed on. One that Dan sent or edited in that gap is not called missing. Words typed in the gap are
+kept from being sent with the command in them and put back. An image that was with them stays only
+while the box still holds its mark, so when the box had been emptied the line shown says to add it
+again. In an empty `!` mode, as the hint line last showed it, a backspace goes first, which leaves
+that mode. A session outside Terminal, on a screen no tab or two tabs show, suspended, or using vim
+keys waits for its turn to end, as does one whose three tries (the same waits as above) fail, a
+connection lost within 5 minutes being a failed one whatever opened the entries between, and the
+debug log and the session's state say why. While a message set aside may not be back yet, another
+half typed one waits, since a second Ctrl+S would lose the first. It counts as back only when its
+own text returns to the box, so an image pasted, a completion or dictation in the meantime leaves it
+counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside, and
+such a session types only with an empty box until that text returns. A half typed `!` command waits
+too, known only from the hint line as last drawn, since Claude Code brings one back only at a second
+Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename` above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
 Code refuses to set, or to drop, is said once each. A session with no name clears the label it was
 started with, and `hooks/session-label-unset.sh` (SessionStart, tests in
 `hooks/test-session-label-unset.sh`) keeps it out of every Bash command, so a Claude session
-started from another one's command never opens under that one's name. A running turn holds all of
-this back as it does the first name. The same look is what records the session's name and account,
-so a rename from the phone is picked up within 15 seconds, and stops a first name still to come.
-The session after a `/clear`, or one resumed inside a running session, is followed from its first
+started from another one's command never opens under that one's name. A running turn holds the
+naming back as it does the first name; the connection itself is typed during the turn as said above,
+where the session can be typed into. The same look is what records the session's name and account,
+so a rename from the phone is picked up within 15 seconds, and stops a first name still to come. The
+session after a `/clear`, or one resumed inside a running session, is followed from its first
 event; it is still not named by itself, only at its next new entry under another account. The entry
 and account last handled are kept in the session's state, and the account in its store for the
 newest 2,000 sessions, so a session resumed under another account counts as switched. Where the
@@ -20496,7 +20554,7 @@ text, so the record is also what confirms a new name took. Checks that keep fail
 
 </td><td>
 
-#635, #1067, #1085, #1123, #5752, #5821
+#635, #1067, #1085, #1123, #5752, #5821, #6015
 
 </td></tr>
 <tr><td>
@@ -24767,10 +24825,15 @@ throws, and a hook with no catch is then passed over, so the call it was judging
 said: 6 of 6 runs measured for #3627 on 2026-11-25 on Claude Code 2.1.332, when 25 of the mods' 34
 such hooks had no catch. A hook that can refuse or ask ends in `cutCall` or `cutCheck`, one that
 answers the mod's own tool in `cutOwn`, and one that only watches a call in `watchesOnly`, which
-answers nothing so that a cut watcher never refuses an ordinary call. A guard that is cut now tells
-Claude: "Blocked: the style check could not check this call (it ran out of time), so the call was
-refused and did not run. This is not a judgement of what the call does: send the same call again.
-If it keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
+answers nothing so that a cut watcher never refuses an ordinary call. A hook at `tool.run`, which
+Claude Code raises once a call's permission is settled, may only watch, and the check below passes
+it in one shape alone (#6015): it ends in `watchesOnly`, and its handler, written in place, answers
+`next(e)` itself on its only path, after at most handing `e.tool_use_id` to functions called by a
+plain name. A refusal through a helper, a computed key, a changed event, a second return, a handler
+given by name and anything else it cannot read that way fail. A guard that is cut now tells Claude:
+"Blocked: the style check could not check this call (it ran out of time), so the call was refused
+and did not run. This is not a judgement of what the call does: send the same call again. If it
+keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
 area check with one line added to make the hook slow: refused 3 of 3 each, where the code before
 this change let the call run 3 of 3. The cost is that a guard slow for an honest reason refuses a
 call that used to run unjudged; how often that happens has not been measured on either Mac.
@@ -24925,7 +24988,8 @@ is as many as the dialog can offer beside going to sleep, is not asked: it is le
 saying why, and its issue is not worked that night. An item that records a decision ("Decided by
 ..." or "Decided: ...", opening the line or a sentence after its question) is not asked either: it
 is checked off as it is written and the night summary says so, and so is an item your dated
-decision comment on the issue already answers. An item that says there are no open questions
+decision comment on the issue already answers. A question you have answered anywhere before, in any
+session, is not asked again (claude-config#5399, below). An item that says there are no open questions
 ("None", "None yet.", "N/A", "No open questions") asks nothing and holds nothing back.
 `require-issue-fields.sh` refuses a new issue whose open item is a statement or a decision, and
 says what to write instead. A question noted on an earlier night with no answers or no question is
@@ -24940,6 +25004,21 @@ and is taken up in the morning, asked only where it needs you (#5715). A questio
 only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
 answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
 answer is.
+
+**A question you answered is not asked again** (claude-config#5399). Before bed, when you wake, and
+again as a morning picker is about to open, the mod looks for your answer in the answers every
+session on this Mac saved, then in the dated decision comments and the ticked Open questions of the
+issue the question is about. The question must be in the same words and on the same issue. Where only
+one of the two names an issue, it must be in the same repository instead, and your answer must have
+been given since the question was noted. Capital
+letters, spacing, markup and end punctuation make no difference; one other word does, since a
+question lost is worse than one asked twice. A question it finds answered is named in one line with
+your answer, and at bedtime its line in the issue's Open questions, where it has one, is checked off
+and the line says so. One exception: a question whose own record already held your answer when `/sleep`
+began is not named, only checked off where its issue still shows it open, and you are told if that
+fails. A decision comment, and a tick, counts only from the account that owns the repository
+or one `gh` is signed in to on this Mac, because anybody may write a comment on a public
+repository. If GitHub cannot be read, the question is asked and says the check could not be made.
 `/sleep` refuses when the Mac is on battery, so plug it in first; the refusal also comes up as a
 notification, so you see it even when the session it answered in is not in front. If the charger is
 pulled during the night you get one notification saying so, and one more when it is plugged back in. It keeps the Mac awake until the
@@ -24959,18 +25038,27 @@ you so with your next message there and reads it then. That session then summari
 and takes up what the overnight sessions proposed: it files the new issues worth filing and tells you
 which (#5715), and offers new lessons one at a time. No lesson is added until you pick it. Ending sleep is the night's
 review (#1285), so you never need to read the report: every live session, worker or not, puts its
-own morning to you, the one you woke it in at once and every other at its next minute (the same
-when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
+own morning to you, the one you woke it in at once and every other at its first minute after the
+night's report is finished or given up as unfinished (the same when sleep ends by itself at noon).
+Each session summarises its night if it worked, delivers what
 it held, and asks every question and held merge or deploy that needs you, settling the rest on its
 own recommendation, so nothing you have to answer, decide or approve exists only
-in the report. Each session files only its own repository's proposed issues, and takes up the questions
-of sessions that have since closed there (#1286); the session that ended sleep also takes up what
-names no repository: it files the issues, puts the lessons to you, and asks only the questions that
-need you. Each repository's proposals are claimed for the night
+in the report. Each session files only its own repository's proposed issues (#1286), and asks only
+about its own repository (claude-config#4931): the questions, the failed and parked work and the
+rows that need a look each go to one session open there, the one that noted it where that is still
+open. What belongs to no repository goes to the session that noted it where that is still open. The rest,
+and what belongs to a repository with no session open, goes once to the session that
+ended sleep, which also files the issues that name no repository, puts the lessons to you, and says
+how many rows went to other sessions, with those rows listed to it as not to be asked again. The
+other sessions wait to put their mornings to you until the night's report is finished, so a row
+only the end of the night shows is never missed. A report that
+cannot be finished stops the wait as soon as the session that ended sleep finds that out. If
+nothing says so for a quarter of an hour, one waiting session hands over what that session would have, and
+tells you the report is unfinished. Each repository's proposals are claimed for the night
 (`~/.claude/state/sleep/offered/`), so no two sessions take them up.
-A repository with no session open when sleep ends keeps its proposals and those
-questions: apart from any morning, the next session started there finds them (in the last 14 days
-of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
+A repository with no session open when sleep ends keeps its proposals, and a session that closed
+before asking leaves its rows: apart from any morning, the next session started there finds them (in
+the last 14 days of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
 dropped: that session asks it again the next time you write to it. While sleep is on, every live
 session with somebody at its prompt, in every project, shows one step on its manual steps card,
 "When you are up, end sleep mode", and ending sleep, by any route, takes it off every card (the
@@ -25379,10 +25467,12 @@ to done note.
 The morning after, Dan gets a short summary in the chat and pickers, and nothing else to read
 (#5123, #5035). Every row that needs him is asked in pickers of one question each, tick boxes for
 the merges, the held actions and the report's rows, up to three to a picker: his answer to one hands
-the session the next. One he closes or leaves waiting stays owed and comes back the next time he
-writes, and one he types into is asked again once what he said is answered. None ticked beside a row
+the session the next. One he closes, leaves waiting, or that comes back as a failed call stays owed
+and comes back the next time he writes, and one he types into is asked again once what he said is answered. None ticked beside a row
 brings one question that settles which he meant. Rows an earlier morning in the same session left
-waiting are asked after the later morning's own. A parked row whose tick would only pick it up now,
+waiting are asked after the later morning's own. If the rows a session keeps cannot be read, it
+writes nothing over them, and an answer it cannot match to a question is said on his screen with his
+words (claude-config#5873). A parked row whose tick would only pick it up now,
 while what it waits on has not happened, is not asked: the mod names it in one line on his screen.
 `tests/test-morning-pickers.sh` runs a morning of 16 rows through picker manners' own rule and scope
 modes' own tool together, and fails where any picker of it is refused, holds two questions or loses

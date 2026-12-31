@@ -1115,14 +1115,14 @@ describe("the morning report's lead", () => {
     const asked: string[] = []
     const github = { ...mergedPr(10, 'a', PASSED), ...mergedPr(11, 'b', RUNNING), ...mergedPr(12, 'c', PASSED), ...openPr(13), ...mergedPr(16, 'd', PASSED), ...mergedPr(20, 'd', PASSED, 'o/other') }
     expect(await nightReport(folder(files).store, apiOf(github, asked))).toEqual([
-      { look: true, text: `o/r: the deploy of PR #12, let through at ${WHEN}, failed (its check Deploy app is failure on ${on('c')}). Held after it: PR #14, PR #15. Let past it: PR #16 as a revert.` },
-      { look: true, text: `o/r: the deploy of PR #17, let through at ${WHEN}, did not run (${skippedWhy('e')}), which is read as a failed deploy.` },
-      { look: true, text: `o/r: the deploy of PR #11, let through at ${WHEN}, is unconfirmed (its check Deploy app is in_progress on ${on('b')}).` },
-      { look: false, text: `o/other: the deploy of PR #20, let through at ${WHEN}, is live (its check Deploy app passed on ${on('d')}).` },
-      { look: false, text: `o/r: the deploy of PR #10, let through at ${WHEN}, is live (its check Deploy app passed on ${on('a')}).` },
-      { look: false, text: `o/r: the deploy of PR #16, let through at ${WHEN}, is live (its check Deploy app passed on ${on('d')}). It was let past the deploy of PR #12 as a revert.` },
-      { look: false, text: `o/r: PR #18, let through at ${WHEN}, merged and did not deploy (${cleanWhy('f')}).` },
-      { look: false, text: `o/r: PR #13 was let through at ${WHEN} and GitHub shows it unmerged, so it deployed nothing.` },
+      { look: true, repo: 'o/r', text: `o/r: the deploy of PR #12, let through at ${WHEN}, failed (its check Deploy app is failure on ${on('c')}). Held after it: PR #14, PR #15. Let past it: PR #16 as a revert.` },
+      { look: true, repo: 'o/r', text: `o/r: the deploy of PR #17, let through at ${WHEN}, did not run (${skippedWhy('e')}), which is read as a failed deploy.` },
+      { look: true, repo: 'o/r', text: `o/r: the deploy of PR #11, let through at ${WHEN}, is unconfirmed (its check Deploy app is in_progress on ${on('b')}).` },
+      { look: false, repo: 'o/other', text: `o/other: the deploy of PR #20, let through at ${WHEN}, is live (its check Deploy app passed on ${on('d')}).` },
+      { look: false, repo: 'o/r', text: `o/r: the deploy of PR #10, let through at ${WHEN}, is live (its check Deploy app passed on ${on('a')}).` },
+      { look: false, repo: 'o/r', text: `o/r: the deploy of PR #16, let through at ${WHEN}, is live (its check Deploy app passed on ${on('d')}). It was let past the deploy of PR #12 as a revert.` },
+      { look: false, repo: 'o/r', text: `o/r: PR #18, let through at ${WHEN}, merged and did not deploy (${cleanWhy('f')}).` },
+      { look: false, repo: 'o/r', text: `o/r: PR #13 was let through at ${WHEN} and GitHub shows it unmerged, so it deployed nothing.` },
     ])
     // A failure already kept is not asked of GitHub again, nor is a merge kept as one that deployed nothing.
     expect(asked.filter(e => e.includes('/pulls/12') || e.includes('/pulls/17') || e.includes('/pulls/18'))).toEqual([])
@@ -1130,32 +1130,32 @@ describe("the morning report's lead", () => {
 
   test('a deploy whose check GitHub shows skipped at wake in a run where a check failed is a row put to Dan, saying it was skipped, and one skipped where none failed is a merge that did not deploy and no row put to him', async () => {
     expect(await nightReport(folder(entry(10)).store, apiOf({ ...mergedPr(10, 'a', SKIPPED), ...BROKEN }))).toEqual([
-      { look: true, text: `o/r: the deploy of PR #10, let through at ${WHEN}, did not run (${skippedWhy('a')}), which is read as a failed deploy.` },
+      { look: true, repo: 'o/r', text: `o/r: the deploy of PR #10, let through at ${WHEN}, did not run (${skippedWhy('a')}), which is read as a failed deploy.` },
     ])
     expect(await nightReport(folder(entry(10)).store, apiOf({ ...mergedPr(10, 'a', SKIPPED), ...CLEAN }))).toEqual([
-      { look: false, text: `o/r: PR #10, let through at ${WHEN}, merged and did not deploy (${cleanWhy('a')}).` },
+      { look: false, repo: 'o/r', text: `o/r: PR #10, let through at ${WHEN}, merged and did not deploy (${cleanWhy('a')}).` },
     ])
   })
 
   test('each deploy is read by the checks its own entry was let through with', async () => {
     const files = entry(10, { checks: ['Ship it'] })
     expect(await nightReport(folder(files).store, apiOf(mergedPr(10, 'a', FAILED, 'o/r', 'Ship it')))).toEqual([
-      { look: true, text: `o/r: the deploy of PR #10, let through at ${WHEN}, failed (its check Ship it is failure on ${on('a')}).` },
+      { look: true, repo: 'o/r', text: `o/r: the deploy of PR #10, let through at ${WHEN}, failed (its check Ship it is failure on ${on('a')}).` },
     ])
   })
 
   test('before wake nothing is asked of GitHub: a failure already recorded is said and put to Dan, and the rest wait for the reading at wake', async () => {
     const files = { ...entry(10), ...entry(12), ...failedMark(12, 'its check Deploy app is failure') }
     expect(await nightReport(folder(files).store, null)).toEqual([
-      { look: true, text: `o/r: the deploy of PR #12, let through at ${WHEN}, failed (its check Deploy app is failure).` },
-      { look: false, text: `o/r: PR #10 was let through at ${WHEN}; how its deploy ended is read from GitHub at wake.` },
+      { look: true, repo: 'o/r', text: `o/r: the deploy of PR #12, let through at ${WHEN}, failed (its check Deploy app is failure).` },
+      { look: false, repo: 'o/r', text: `o/r: PR #10 was let through at ${WHEN}; how its deploy ended is read from GitHub at wake.` },
     ])
   })
 
   test('a night with no such merge says nothing, and a record that cannot be read says so and is put to Dan', async () => {
     expect(await nightReport(folder().store, apiOf({}))).toEqual([])
     expect(await nightReport(folder({}, { list: 'EACCES: permission denied' }).store, apiOf({}))).toEqual([
-      { look: true, text: "The record of tonight's deploys could not be read (its folder could not be listed (EACCES: permission denied)), so which merges deployed overnight and how each ended is not known." },
+      { look: true, repo: null, text: "The record of tonight's deploys could not be read (its folder could not be listed (EACCES: permission denied)), so which merges deployed overnight and how each ended is not known." },
     ])
   })
 
@@ -1163,14 +1163,14 @@ describe("the morning report's lead", () => {
     const bad = fileOf('o/a', 10, 'entry')
     const files = { [bad]: '{', ...entry(11, {}, 'o/a'), ...entry(20, {}, 'o/b'), [fileOf('o/b', 20, 'ended')]: JSON.stringify({ v: 1, repo: 'o/b', pr: 20, at: T, how: 'live', why: 'its check Deploy app passed' }) }
     expect(await nightReport(folder(files).store, null)).toEqual([
-      { look: true, text: `The record of tonight's deploys in o/a could not be read (${bad} is not JSON), so which merges deployed there overnight and how each ended is not known.` },
-      { look: false, text: `o/b: the deploy of PR #20, let through at ${etWhen(LONG_AGO)}, is live (its check Deploy app passed).` },
+      { look: true, repo: 'o/a', text: `The record of tonight's deploys in o/a could not be read (${bad} is not JSON), so which merges deployed there overnight and how each ended is not known.` },
+      { look: false, repo: 'o/b', text: `o/b: the deploy of PR #20, let through at ${etWhen(LONG_AGO)}, is live (its check Deploy app passed).` },
     ])
   })
 
   test('a record file that names no repository is said and put to Dan, and stops no repository', async () => {
     const files = { 'stray.entry.json': '{', ...entry(20, {}, 'o/b') }
-    expect((await nightReport(folder(files).store, null))[0]).toEqual({ look: true, text: "The record of tonight's deploys holds stray.entry.json, which names no repository, so it was not read." })
+    expect((await nightReport(folder(files).store, null))[0]).toEqual({ look: true, repo: null, text: "The record of tonight's deploys holds stray.entry.json, which names no repository, so it was not read." })
     expect(await judgeDeployStop(ask(21, 'o/b'), folder(files).store, apiOf({ ...mergedPr(20, 'b', PASSED, 'o/b'), ...openPr(21, '', 'o/b') }))).toEqual(LET)
   })
 })
