@@ -441,9 +441,14 @@ const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: s
     const listing = listAt($, root, repo, head).then(async list => {
       if ('files' in list) return list.files
       if (list.isCut) throw new Cut(list.unlisted)
-      const files = await filesAt($, own, root, head)
-      holdList(listKey(repo, head), { files })
-      return files
+      try {
+        const files = await filesAt($, own, root, head)
+        holdList(listKey(repo, head), { files })
+        return files
+      } catch (err) {
+        if (err instanceof Cut) holdList(listKey(repo, head), { unlisted: msg(err), isCut: true })
+        throw err
+      }
     })
     const [log, tracked] = await Promise.all([gitIn($, own, root, ['log', head, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']), listing])
     const growth = parseNumstat(log)

@@ -356,6 +356,19 @@ test('with the list of files itself cut, only the hold through a neighboring fil
   expect(listsRun(w)).toBe(1)
 })
 
+test('a list of files too slow for its own limit and then found cut by the longer read is remembered as cut, and not read again at that commit (#6081)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.tracked = padded(ENGINE_KEEPS)
+  w.ctl.listMs = LIST_LIMIT_MS + 500
+  beside(w)
+  await editFor($ as never, w, MAIL, 'c1', DEADLINE_MS + 100)
+  expect(w.judged()[0]).toMatchObject({ growth: { unread: cutPrint('ls-tree') }, files: { state: 'unlisted', why: `git ls-tree was still running after ${LIST_LIMIT_MS} ms` } })
+  expect(listsRun(w)).toBe(2)
+  await editFor($ as never, w, MAIL, 'c2', DEADLINE_MS + 100)
+  expect(w.judged()[1]).toMatchObject({ growth: { unread: cutPrint('ls-tree') }, files: { state: 'unlisted', why: cutPrint('ls-tree') } })
+  expect(listsRun(w)).toBe(2)
+})
+
 type W = ReturnType<typeof world>
 const SLOW_LIST_MS = 1_500
 const LIST_LIMIT_MS = 2_000
