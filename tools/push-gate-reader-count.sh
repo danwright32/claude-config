@@ -197,6 +197,15 @@ stamp_of() {
   )
 }
 
+UNREAD_WORDS=("could not read " "could not open a reading of the commits " "could not load lib/push-git.sh")
+says_unread() {
+  local lead="$1" said="$2" words
+  for words in "${UNREAD_WORDS[@]}"; do
+    case "$said" in *"$lead$words"*) return 0 ;; esac
+  done
+  return 1
+}
+
 verdict_of() {
   local hooks="$1" gate="$2" clone="$3" seconds="$4" tmp="$SCRATCH/tmp" out rc err words verdict
   local -a held=(PATH="$STUBS:$PATH" HOME="$SCRATCH/home" TMPDIR="$tmp" LESSONS_FILE="$LESSONS" GIT_TERMINAL_PROMPT=0 LANG="${LANG:-en_US.UTF-8}")
@@ -215,17 +224,16 @@ verdict_of() {
   case "$gate" in
     lessons-advisory.sh)
       case "$rc:$out" in
-        0:*"LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh could not read "*) verdict=unread ;;
-        0:*"LESSONS ADVISORY DID NOT RUN"*) verdict=not-run ;;
+        0:*"LESSONS ADVISORY DID NOT RUN"*)
+          if says_unread "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh " "$out"; then verdict=unread; else verdict=not-run; fi ;;
         0:*[![:space:]]*) verdict=refuse ;;
         0:*) verdict=allow ;;
         *) verdict=error ;;
       esac ;;
     *)
-      case "$rc:$err" in
-        2:*"PUSH BLOCKED: $gate could not read "*) verdict=unread ;;
-        2:*) verdict=refuse ;;
-        0:*) verdict=allow ;;
+      case "$rc" in
+        2) if says_unread "PUSH BLOCKED: $gate " "$err"; then verdict=unread; else verdict=refuse; fi ;;
+        0) verdict=allow ;;
         *) verdict=error ;;
       esac ;;
   esac

@@ -64,6 +64,9 @@ case "$behavior" in
   say) echo "LESSONS ADVISORY: a finding" ;;
   did-not-read) echo "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh could not read what the commits change, so this push was not checked" ;;
   did-not-run) echo "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh found no lessons file" ;;
+  words)
+    if [ "$gate" = lessons-advisory.sh ]; then cat "$dir/words.$gate.$subject"; exit 0; fi
+    cat "$dir/words.$gate.$subject" >&2; exit 2 ;;
   crash) exit 1 ;;
   hang) sleep 60 ;;
 esac
@@ -209,6 +212,37 @@ run_count "$WORK/results-j" --ranges 1 "$REPO"
 check_eq "a finding main's advisory says that the other copy's advisory could not read the push to say ends the count with exit 1" "1" "$rc"
 check "that push goes through with the finding lost, so it is newly allowed" "  lessons advisory: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
 check "a refusing hook that could not read the push still refuses it, so it stays unread" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 1, out of time 0, other 0" "$out"
+
+: > "$M/rules"
+: > "$B/rules"
+for gate in check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-doc-issue-refs.sh; do
+  awk '/^reading_refusal\(\) \{/ { on = 1; next } on && /echo "/ { sub(/^[^"]*"/, ""); sub(/" >&2$/, ""); print; exit }' "$HOOKS/$gate" > "$B/words.$gate.four"
+  if [ -s "$B/words.$gate.four" ]; then ok; else bad "(control) $gate holds no reading_refusal whose words could be read, so the row below asks nothing of it"; fi
+  printf '%s four words\n' "$gate" >> "$B/rules"
+done
+advisory_notice="$(awk '/^did_not_run\(\) \{/ { on = 1; next } on && /hook_allow_notice "/ { sub(/^.*hook_allow_notice "/, ""); sub(/"[^"]*$/, ""); print; exit }' "$HOOKS/lessons-advisory.sh")"
+advisory_clauses="$(awk '{ at = index($0, "did_not_run \""); if (at && (prev ~ /pg_[a-z_]+|push-git\.sh/ || substr($0, 1, at) ~ /pg_[a-z_]+/)) { said = substr($0, at + 13); sub(/"[^"]*$/, "", said); print said } prev = $0 }' "$HOOKS/lessons-advisory.sh")"
+check_eq "(control) the advisory's own text holds four notices about a reading of the commits: the reader not loaded, the reading not opened, HEAD and the patch not read" "4" "$(printf '%s\n' "$advisory_clauses" | grep -c .)"
+case "$advisory_notice" in *'$1'*) ok ;; *) bad "(control) the advisory's did_not_run notice could not be read from its text: [$advisory_notice]" ;; esac
+nth=0
+subjects=(one two three four)
+while IFS= read -r clause; do
+  subject="${subjects[nth]:-}"
+  nth=$((nth + 1))
+  [ -n "$subject" ] || continue
+  printf '{"systemMessage": "%s"}\n' "${advisory_notice/\$1/$clause}" > "$B/words.lessons-advisory.sh.$subject"
+  printf 'lessons-advisory.sh %s words\n' "$subject" >> "$B/rules"
+done <<CLAUSES
+$advisory_clauses
+CLAUSES
+run_count "$WORK/results-w" --ranges 4 "$REPO"
+check "every wording a gate has for a push it could not read, taken from the gate's own text, is counted as unread" "unread: 8" "$out"
+check "the advisory's four, the reading it could not open among them" "  lessons advisory: asked 4, same 0 (other words 0), newly refused 0, newly allowed 0, unread 4, out of time 0, other 0" "$out"
+check "and none of them is counted as differing some other way" "differing some other way: 0" "$out"
+for gate_words in "style" "deferrals" "quiet inverted grep" "doc issue references"; do
+  check "the $gate_words hook's own refusal for a push it could not read is unread" "  $gate_words: asked 4, same 3 (other words 0), newly refused 0, newly allowed 0, unread 1, out of time 0, other 0" "$out"
+done
+rm -f "$B"/words.*
 
 printf '%s\n' "check-deferrals.sh four refuse" > "$M/rules"
 printf '%s\n' "check-deferrals.sh four hang" "check-grep-quiet-invert.sh four hang" > "$B/rules"
