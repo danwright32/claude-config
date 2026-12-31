@@ -100,11 +100,6 @@ sends "a push that includes the seed is asked about" 'ask|*--include-seed*' "$T"
 sends "a push to the database on this Mac stays with auto mode's check" 'none|' "$T" "supabase db push --local"
 sends "a push to the database on this Mac whose output is piped on stays with auto mode's check too" 'none|' "$T" "supabase db push --local 2>&1 | tail -5"
 sends "a push to the linked database whose output is piped on is asked about, as not the whole of its command" 'ask|*not the whole of its command*' "$T" "supabase db push 2>&1 | tail -5"
-sends "a push to the database on this Mac beside a git add that names the migrations folder stays with auto mode's check" 'none|' "$T" "supabase db push --local && git add supabase/migrations"
-sends "and so does one after supabase start and before an echo that names the CLI" 'none|' "$T" "supabase start && supabase db push --local && echo \"supabase done\""
-sends "a push to the database on this Mac beside a program that is handed a client's command line is asked about" 'ask|*not the whole of its command*' "$T" "python3 -c 'import os; os.system(\"supabase db push --linked\")' && supabase db push --local"
-sends "and so is one beside an echo that a function in the command has replaced" 'ask|*not the whole of its command*' "$T" 'echo() { "$@"; }; echo supabase db push --linked && supabase db push --local'
-sends "and one beside an unknown command and an echo that names the CLI" 'ask|*not the whole of its command*' "$T" "make deploy && echo supabase && supabase db push --local"
 says_not() {
   local label="$1" phrase="$2" got
   got="$(decide "${HOOK_UNDER_TEST:-$HOOK}" Bash "$(bash_input "$4")" "$3")"

@@ -2097,48 +2097,31 @@ def plain_run(command, sw, cwd):
     return None if workdir is None else (workdir, flags)
 
 
-SUPABASE_REACHES_NO_DATABASE = (["start"], ["status"])
-ARGUMENTS_ARE_DATA = ("cd", "echo", "printf", "pwd", "true", "ls", "mkdir", "sleep")
-GIT_ARGUMENTS_ARE_DATA = ("add", "status", "diff", "commit")
-
-
-def _runs_nothing_it_is_handed(words):
-    if not words or any("$" in w or "`" in w for w in words):
-        return False
-    return words[0] in ARGUMENTS_ARE_DATA or (words[0] == "git" and words[1:2] and words[1] in GIT_ARGUMENTS_ARE_DATA)
-
-
 def supabase_runs_local(command, sw, cwd):
     here = cwd if isinstance(cwd, str) else ""
-    local, named_aside, all_known = False, False, True
     try:
         if sw.read_crudely(command, here):
             return False
-        for _, text, wrapper, why, _ in sw.every_command(command, here):
-            names = bool(CLIENT_WORD.search(text))
-            plain = not (why or wrapper)
-            if plain and _runs_nothing_it_is_handed(sw.command_words(strip_redirects(text))):
-                named_aside = named_aside or names
-                continue
-            if not names:
-                all_known = False
-                continue
-            if not plain:
-                return False
-            words = _past_fetchers(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])))
-            if not words or _base(words[0]) != "supabase" or any("$" in w or "`" in w for w in words):
-                return False
-            path, flags = _supabase_words(words, SUPABASE_VALUED)
-            if {name for name, _, _ in flags} & SUPABASE_TARGETS:
-                return False
-            at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
-            if _flag_on(flags, "--local") or (at is not None and path[at:at + 2] in LOCAL_BY_DEFAULT):
-                local = True
-            elif path not in SUPABASE_REACHES_NO_DATABASE:
-                return False
+        records = sw.every_command(command, here)
     except Exception:
         return False
-    return local and (all_known or not named_aside)
+    local = False
+    for _, text, wrapper, why, _ in records:
+        if not CLIENT_WORD.search(text):
+            continue
+        if why or wrapper:
+            return False
+        words = _past_fetchers(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])))
+        if not words or _base(words[0]) != "supabase" or any("$" in w or "`" in w for w in words):
+            return False
+        path, flags = _supabase_words(words, SUPABASE_VALUED)
+        if {name for name, _, _ in flags} & SUPABASE_TARGETS:
+            return False
+        at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
+        if not _flag_on(flags, "--local") and (at is None or path[at:at + 2] not in LOCAL_BY_DEFAULT):
+            return False
+        local = True
+    return local
 
 
 class SecondReading(tuple):

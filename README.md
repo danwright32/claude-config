@@ -24605,13 +24605,7 @@ push again.
   the folder the call is sent from, as for the other two); `psql` sent to a listed project is not exempt.
   `psql` aimed at a loopback address is not exempt,
   since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
-  goes ahead. A run on this Mac stays exempt beside `supabase start` or `supabase status`, and
-  beside a command that runs nothing it is handed even where its words name a client: `cd`,
-  `echo`, `printf`, `pwd`, `true`, `ls`, `mkdir`, `sleep`, and `git add`, `status`, `diff` or
-  `commit` (the lists beside `supabase_runs_local` in `db-write-calls.py`). Once one of those
-  names a client, every other command in the call must be on those lists too, or a run on this
-  Mac. Anything else that names a client (another program, a script, a shell variable, a target
-  flag) makes the whole call one that is not on this Mac, by day and at night.
+  goes ahead.
 - What the reader cannot see: what a function, trigger or rule already in the database does when a
   statement fires it, unless the push itself defines or replaces a trigger function as above; a
   function that is no trigger function, replaced with a deleting body, that something already in
