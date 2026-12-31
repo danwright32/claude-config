@@ -13,6 +13,11 @@ export const dependsOn = (text: string): string[] => {
 export const newestFile = (entries: readonly { kind: string; mtimeMs: number }[]): number =>
   entries.reduce((max, e) => (e.kind === 'file' && e.mtimeMs > max ? e.mtimeMs : max), 0)
 
+export type ManifestSeen = { text: string; at: number }
+
+/** Whether a manifest still reads as it did when its record was made, so only its time can have moved. */
+export const isSameManifest = (seen: ManifestSeen | undefined, text: string): seen is ManifestSeen => seen?.text === text && Number.isFinite(seen.at)
+
 /**
  * Where each provider was last looked at (#966): `at` by provider, and `from` for one not looked at
  * yet (the session's start, or the first start of a mod-kit that looks).

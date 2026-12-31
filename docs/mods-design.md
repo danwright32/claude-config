@@ -123,6 +123,25 @@ and settles its own surfaces in rounds of its own before it is built.
    twenty mod folders the look took about a tenth of a second. A mod whose touch fails is named in
    the session (by a turn's look only the first time) and tried again at the next look or mod-kit
    reload; a change in a folder beneath a module's `hooks` folder counts.
+   **A touch is told from a change by the manifest's text (#6147, 2026-12-31).** The mods folder is
+   shared by every open session and `$.state` is not, so the record this first kept, the time each of
+   the session's own touches left, could not recognize another session's. mod-kit's `session.start`
+   is raised again by a replaced hooks worker as well as by a reload, and each one touched every
+   dependent another session had touched since. Measured that day on the work MacBook: a session
+   opened at 1:17 PM ET lost its worker at 2:13:06 PM, and at 2:13:18 to 2:13:21 PM 15 manifests were
+   touched, although no mod had really changed since 11:03 AM. In the test, three sessions whose
+   mod-kit starts five times each touched one changed mod 15 times. The turn's look alone was
+   already bounded. So `$.state` keeps each manifest's text and the time that text was first found
+   with, the pass compares the text it already reads for the dependencies, and the time counts only
+   when the text is new. Other files count by time as before, so nothing a delivery writes is missed.
+   A record shared on disk was the other choice: it would miss touches made by a session on an older
+   mod-kit and by the overnight driver, would need a lock, and leaves a gap between a touch and its
+   record. A session records the manifests just after its start, off the start's own path. With no
+   record, or one that does not read as one, the time decides, which loads a mod again once more
+   rather than not at all. The cost at a turn's start is one more `$.state` read (the 22 manifests
+   come to 14 KB), and at a session's first look one more `stat` for each mod. What is left: a real
+   change costs one touch for each open session, since each must load the mod again after its own copy
+   of the provider, and a touch reaches them all.
 6. **A session fact lives in `$.state`, never only in the module (#1695, #1703).** The engine fires
    `session.start` once per process and then once per fresh load of a mod (a hot reload, which a
    sync pull of a changed mod causes), never at `/clear`, and runs the code again in a fresh module
