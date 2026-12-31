@@ -3337,6 +3337,20 @@ disagree about it. The same answer says when a push sent no commits at all (one 
 remote branches), and the advisory review skips those too rather than reviewing whatever the head
 last pushed.
 
+### Reading git where a checkout's settings cannot answer (#6067)
+
+A push gate that runs git in the checkout gets answers the checkout's config, attributes, environment,
+replace refs and short names can change. `hooks/lib/push-git.sh` is the reader that takes only the
+objects from the checkout, and the commits it is told. No gate calls it yet; the gates move onto it in
+later changes. `pg_open <folder>` sets `PG_DIR` to an empty git folder that borrows the repository's
+objects, `pg_diff`, `pg_names`, `pg_merge`, `pg_attributes`, `pg_commit` and `pg_ask` ask in it, and
+`pg_close "$PG_DIR"` removes it. The shell that opens a reading must live until it closes it. Commits
+are given as full ids, and `pg_commit` turns `HEAD` or a full `refs/...` name into one. Exit 1 is git's
+own no (the merge conflicts, the reference is not there, the commit is no ancestor). Exit 3
+(`PG_UNREAD`) means it could not be read, never that nothing changed, so a caller checks the exit code
+before the text: a comparison that failed partway has already printed some of it. The folder of a
+reader that was killed is removed by the next reading.
+
 ### The lessons advisory on every push
 
 `lessons-advisory.sh` runs before every `git push` in every project and never blocks one. It scans
@@ -22203,8 +22217,15 @@ loading.
 Records every Bash background job, including a foreground call Claude Code moved there in any of its
 four ways: at its timeout, so a message could reach Claude, by the user, or left running as its turn
 stopped, read from its own words opening the result or from the task its result names (#1302); not
-Monitor tasks, which end at their own timeout. Each is recorded with its process group (traced
-through its output file, never by command text) into one list the engine holds for the session in
+Monitor tasks, which end at their own timeout. Each is recorded with its process group, traced
+from the processes writing its output file, never from one that only reads it (Claude Code reads
+every job's) and never by command text. An untraced one that nothing writes, output or
+log, has ended, and is dropped. A job stays untraced, and is looked at again each minute, only
+while something writes one of them and gives no usable group (only a log is written, two groups
+write the output, or the group is the session's own or cannot be told from it), or while what
+writes one cannot be read (#6004). Where a writer and the group it is in were read, the job is known
+to be running, though it has no group of its own on record; only where they could not be is Claude
+told that whether it has ended is unknown. They go into one list the engine holds in
 `$.state`, which outlives a hot reload of the mod: a reload runs the code again in a fresh module
 and fires `session.start` again, and a call already under way finishes in the old module, so while
 the list lived in the module the reminder named jobs the keep tool then refused as unknown and the
@@ -22228,29 +22249,40 @@ name (a variable, a pattern) are judged by the output file alone, and the leftov
 log's last change as the job's (#1976). Claude keeps a job on purpose with the `keep_job` tool and a
 reason; until then every tool result names the unkept job, a refused one included. A job Claude
 stops, or Claude Code reports ended, is dropped at once. A job is also measured by its traced
-process group before the reminder names it or it is counted as holding a subagent's stop, and
+process group, or while untraced by what writes its output file and logs, before the reminder names
+it or it is counted as holding a subagent's stop, and
 dropped once that measure says it has ended, since a subagent's end notice never reaches the hook
 that drops on it and a TaskStop of an ended job is an error result (#1387); a check that cannot
-answer keeps the job. A job traced to the session's own process group, which lasts as long as the
-session, is measured by its own processes instead: it has ended once nothing holds its output file
-or a log it writes to open (a file that is not there is held by nobody) and every process in the
+answer keeps the job. A job an earlier copy recorded under the session's own process group, which
+lasts as long as the
+session, is measured by its own processes instead: it has ended once nothing writes its output file
+or a log it recorded (a file that is not there is written by nobody) and every process in the
 group is known to be the session's. A process there that could be the job's keeps it: one left to
 launchd, or one the session started that is not known to have started before the job's call or after
 the job was recorded (#5003). The turn end is never refused. Leftovers are judged at session start
 only once the Claude Code process that started them has gone (read from the job's process group,
 never from the registry), by one session at a time (a claim folder in
 `~/.claude/state/job-watcher/claims`), by
-Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A stop ends the
+Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A leftover is
+looked for at its output file and at every log it recorded, and has ended only when each could be
+read and nothing writes any; where one is not there, only when its process group has ended too, or
+it was never traced to one. One
+whose writers could not be read, or are in a group it was not traced to, is said to be not judged,
+unless every one of those groups belongs to a running Claude Code process, when nothing is said
+(#6021). A stop ends the
 whole process group only when the job's record says that group is not its session's own. In a group
 that is the session's, or that the record says nothing of, other leftovers may be running too, so
 only the processes there that write the job's output file, and their descendants, are stopped. Where
-those cannot be read, or a Claude Code process still runs in the group, the job is left running and
-the line says it was not judged and why (#5952). A judge that
+those cannot be read, or something else there writes a log it recorded, or a Claude Code process
+still runs in the group, the job is left running and
+the line says it was not judged (#5952). It gives a reason only for a failed read or that Claude
+Code process (#6021). A judge that
 gives no verdict (refused, unanswered, or an answer that is no verdict) is said in the debug log by
 model and why, so a retired first judge is not silent (#2550). Each job
 records the background agent that started it, and its reminders and notices go to that agent while
 it runs, to this conversation once it has ended; a poll loop gone quiet is waiting, never stuck; an
-untraced entry whose output file is gone is dropped (#784). What Claude Code says of each job comes
+untraced entry whose output file is gone is dropped (#784) once nothing writes a log it recorded
+(#6021). What Claude Code says of each job comes
 from the in flight list sent with a subagent's stop and, for this conversation's own jobs, from the
 status in its task notification (#1579): a job it lists or reports as completed, failed, killed or
 stopped, or one the stopping agent started that its own list leaves out, is one Claude Code has
@@ -22258,7 +22290,9 @@ finished; a notification with no status (a Monitor event) says nothing of it. Th
 job, only the measure of its processes does; it changes how the job is named: one whose group
 still runs is named as finished with a signal as the remedy, since TaskStop then answers "not
 running" or "No task found", and one whose group cannot be read is named as unreadable, never as
-running. One in the session's own group is given no signal, only the warning never to kill it. The
+running. One in the session's own group is given no signal, only the warning never to kill it, and
+one with no group on record whose output or log is still written is said to be written, with no
+signal either (#6004). The
 remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
 job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). In a
 group of its own the job's shell is the leader, so a group whose leader still runs, or that holds
@@ -22735,8 +22769,16 @@ not finish inside the edit's deadline and no earlier reading stands in, the edit
 growth was unread and why the kept reading could not be used; where it does finish, the edit is
 judged by it and the kept one is not named.
 One over the 4,194,304 bytes a read gives back is not written, and the error kept says
-its size. Neither is one made from a git print cut at that size: it judges its own session as
-before and is kept for no other. Issues are read
+its size. A git print cut at that size is a read that failed (#6053): no reading is made from
+part of a history or a list of files. Growth is then unread wherever no earlier reading stands in:
+the edit's record and its hold say it could not be read and name the print, and for that commit
+that day the same session does not read git again. An earlier reading stands in only for an edit
+that ran out of time waiting on a read, as before: it judges that edit, and the record names the
+read that failed.
+Where only the history or the line counts were cut, the list of files is kept with the cut, so an
+issue still holds a file beside the one it names; where the list itself was cut, an issue holds
+only the file it names.
+Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
 whose issues or growth could not be read passes without settling the file, so the next edit to it
