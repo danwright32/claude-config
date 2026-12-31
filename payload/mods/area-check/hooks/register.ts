@@ -1033,12 +1033,6 @@ const judgeUnread = async ($: EngineInterface, id: string, t: Extract<ShellTarge
   return { held: h }
 }
 
-// A write reaching a whole folder (#2142 lessons review) reaches every file under it: the files there
-// the area check could hold, from the same tracked list and issues an edit is judged by, or why they
-// cannot be listed. A folder in no checkout, or in one not on GitHub, holds nothing to judge. `max`
-// bounds how many of them are judged one by one, for a write marked `tree` (#2373) and a folder found
-// on the disk (#2321) alike: past it the files are not listed for judging, and the command is held
-// whole (FOLDER_JUDGE_MAX).
 const underTree = async ($: EngineInterface, path: string, max: number, call?: string): Promise<{ paths: string[] } | { unread: string }> => {
   const d: Deadline = { at: (await $.clock.now()) + DEADLINE_MS }
   const b = await branchOf($, path)
