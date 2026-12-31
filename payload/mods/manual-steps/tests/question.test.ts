@@ -155,6 +155,88 @@ describe('questionAtEnd', () => {
   })
 })
 
+describe('a reply read as plain text, whatever its marks (#6073)', () => {
+  const ADDRESS = 'https://a.example/b?c=1'
+  const MARKS = {
+    none: (words: string) => words,
+    bold: (words: string) => `**${words}**`,
+    italics: (words: string) => `_${words}_`,
+    'inline code': (words: string) => `\`${words}\``,
+    link: (words: string) => `[${words}](${ADDRESS})`,
+  }
+  type Mark = keyof typeof MARKS
+  const NAMES = Object.keys(MARKS) as Mark[]
+  const written = (mark: Mark, words: string): string => (mark === 'bold' || mark === 'italics' ? words : MARKS[mark](words))
+  const read = (question: Mark, text: Mark, asked: string, [first, rest]: readonly [string, string]) => askAtEnd(`Both are in.\n\n${MARKS[question](asked)} ${MARKS[text](first)}${rest}`)
+
+  const DO_ANYTHING = 'Do you need to do anything?'
+  const ORDER = 'What is the better order?'
+
+  test('each mark on the question, on the text after it, and on both: the question alone is asked, an answer passes and a recommendation holds', () => {
+    const wrong: unknown[] = []
+    const see = (shape: string, got: unknown, want: unknown) => {
+      if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push({ shape, got, want })
+    }
+    for (const question of NAMES) {
+      const isCode = question === 'inline code'
+      see(`${question} question alone`, askAtEnd(`Both are in.\n\n${MARKS[question](DO_ANYTHING)}`), isCode ? null : { question: written(question, DO_ANYTHING), kind: 'ends' })
+      for (const text of NAMES) {
+        const shape = `${question} question, ${text} text`
+        see(`${shape}, answered`, read(question, text, DO_ANYTHING, ['No', ', nothing.']), null)
+        see(`${shape}, recommended`, read(question, text, ORDER, ['My recommendation:', ' the short one.']), isCode ? null : { question: written(question, ORDER), kind: 'then-more' })
+      }
+    }
+    expect(wrong).toEqual([])
+  })
+
+  test('a mark on one word of the question, or on its first, changes nothing but how that word is written', () => {
+    for (const mark of NAMES) {
+      const word = MARKS[mark]('reader')
+      const first = MARKS[mark]('Should')
+      expect({ mark, found: askAtEnd(`Both are in.\n\nShould the ${word} go first?`) }).toEqual({ mark, found: { question: `Should the ${written(mark, 'reader')} go first?`, kind: 'ends' } })
+      expect({ mark, found: askAtEnd(`Both are in.\n\n${first} the reader go first? It is ready.`) }).toEqual({ mark, found: { question: `${written(mark, 'Should')} the reader go first?`, kind: 'then-more' } })
+    }
+  })
+
+  test('a question mark after a link closes the question, and one inside it does not', () => {
+    for (const asked of ['Can you check https://example.com/page?', 'Can you check https://example.com/a?b=1?', 'Can you check [the page](https://example.com/a?b=1)?', 'Can you check [the page](https://example.com/a "Is it up?")?', 'Can you check <https://example.com/a?b=1>?'])
+      expect(askAtEnd(`It is up.\n\n${asked}`)).toEqual({ question: asked, kind: 'ends' })
+    expect(askAtEnd('It is up.\n\n**Can you check https://example.com/page?**')).toEqual({ question: 'Can you check https://example.com/page?', kind: 'ends' })
+    for (const said of ['It is at https://example.com/a?b=1', 'It is at https://example.com/a?b=1.', 'It is at [the page](https://example.com/a?b=1).', 'It is at [the page](https://example.com/a_(b)?c=1).'])
+      expect(askAtEnd(`It is up.\n\n${said}`)).toBeNull()
+  })
+
+  test('a recommendation or an answer whose first words are marked is read as one', () => {
+    expect(askAtEnd('Both are in.\n\nWhat is the better order? **My recommendation:** the short one.')).toEqual({ question: 'What is the better order?', kind: 'then-more' })
+    expect(askAtEnd('Both are in.\n\nDo you need to do anything? **No**, nothing.')).toBeNull()
+    expect(askAtEnd('Both are in.\n\nDo you need to do anything? ***No***, nothing.')).toBeNull()
+  })
+
+  test('a fenced block under the question reads the same with a blank line in it as without', () => {
+    for (const lines of ['- old\n+ new', '- old\n\n+ new', '\n- old?\n\n\n+ new\n', Array.from({ length: 90 }, (_, k) => `line ${k}`).join('\n\n')]) {
+      const block = `\`\`\`\n${lines}\n\`\`\``
+      expect(askAtEnd(`Both are in.\n\nShall I apply this?\n${block}`)).toEqual({ question: 'Shall I apply this?', kind: 'ends' })
+      expect(askAtEnd(`Both are in.\n\nShall I apply this?\n${block}\nIt is small.`)).toEqual({ question: 'Shall I apply this?', kind: 'then-more' })
+      expect(askAtEnd(`Both are in.\n\nShall I apply this?\n${block}\nNo, the suite is red.`)).toBeNull()
+    }
+  })
+
+  test('choices listed under a question are no answer to it, whichever comes first', () => {
+    for (const list of ['- No, leave it\n- Yes, merge it', '1. No, leave it\n2. Yes, merge it', '* **Yes**, merge it\n* **No**, leave it'])
+      expect(askAtEnd(`Both are in.\n\nShall I merge it?\n${list}`)).toEqual({ question: 'Shall I merge it?', kind: 'then-more' })
+  })
+
+  test('a bold label before the question leaves it put to Dan', () => {
+    expect(askAtEnd('Both are in.\n\n**Order:** should the reader go first? It is ready.')).toEqual({ question: 'Order: should the reader go first?', kind: 'then-more' })
+    expect(askAtEnd('Both are in.\n\n- **Order** should the reader go first? It is ready.')).toEqual({ question: 'Order should the reader go first?', kind: 'then-more' })
+  })
+
+  test('marks that mark nothing stay in the words, and code with a stop or a quotation mark in it ends no sentence', () => {
+    for (const asked of ['Should I delete the *.log files?', 'Should I rename turn_read_far to turn_read?', 'Is 2 * 3 the size you want?', 'Shall I run `git add . && git push`?', 'Shall I set the label to `"Delete all`?', 'Shall I run ``a `b` c``?', 'Shall I run [the `check](https://a.example/b) now`?'])
+      expect(askAtEnd(`Both are in.\n\n${asked}`)).toEqual({ question: asked, kind: 'ends' })
+  })
+})
+
 const prompt = (promptId = 'p1') => JSON.stringify({ type: 'user', promptId, isOurs: false })
 const wrote = (text: string, extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'assistant', isSidechain: false, message: { content: [{ type: 'text', text }] }, ...extra })
 const picker = (id: string, extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'assistant', isSidechain: false, isAsking: true, callIds: ['msg_1', id], ...extra })
@@ -164,10 +246,10 @@ const asks = (id: string, question: string, options: { label: string; descriptio
   JSON.stringify({ type: 'assistant', isSidechain: false, message: { content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question, header, options, multiSelect: false }] } }] } })
 const held = (promptId = 'p1') => JSON.stringify({ type: 'user', promptId, isOurs: false, isHook: true, isAsked: true })
 const otherHold = (promptId = 'p1') => JSON.stringify({ type: 'user', promptId, isOurs: true, isHook: true })
-const NONE: Asking = { isAsked: false, askedOf: null, heldFor: null, saidAfterAsk: [], answeredSince: [], answeredAfterAsk: [], shown: 0, refused: 0, unanswered: 0 }
+const NONE: Asking = { isAsked: false, heldFor: null, saidAfterAsk: [], answeredSince: [], answeredAfterAsk: [], shown: 0, refused: 0, unanswered: 0 }
 const ASKS = 'Nothing is saved yet.\n\nShall I save the three rules now?'
 const ASKED = 'Shall I save the three rules now?'
-const HELD: Asking = { ...NONE, isAsked: true, askedOf: ASKS, heldFor: ASKED }
+const HELD: Asking = { ...NONE, isAsked: true, heldFor: ASKED }
 const DECIDED = '**Decided for you**\n\n"Shall I save the three rules now?" Yes: all three are saved. Delete them in the routing page to undo it.'
 const SAME_PICKER = 'Save the three rules now?\n\nNeeds you: it changes what callers hear Rules Save them Keep them off'
 const OTHER_PICKER = 'Which issue should be worked next?\n\nNeeds you: which issue is worked next Next #12 #13'
@@ -314,18 +396,18 @@ describe('questionEnd', () => {
   })
 
   test('a short question is let go only by its own words: a list about the same work that shares some of them leaves it pinned (#6073)', () => {
-    const pins = (question: string, reply: string) => expect(questionEnd(reply, { ...HELD, askedOf: question, heldFor: question, saidAfterAsk: [reply] }, true)).toEqual({ does: 'pin', question })
+    const pins = (question: string, reply: string) => expect(questionEnd(reply, { ...HELD, heldFor: question, saidAfterAsk: [reply] }, true)).toEqual({ does: 'pin', question })
     pins(ASKED, 'Decided for you:\n- Saved the three rules without asking. Delete them in the routing page to undo it.')
     pins('Do you want me to merge #6073 now or wait for the review?', '**Decided for you**\n- Filed #6090 from the #6073 review at p3: the reader drops a cut title.')
     pins('Should I merge the pull request now?', '**Decided for you**\n- Opened a pull request for the reader fix, as a draft.')
     pins('Should I merge it?', '**Decided for you**\n- Merged the reader branch. Revert the merge commit to undo.')
     const quoted = 'Merged.\n\n**Decided for you**\n- "Should I merge it?": merged it. Revert the merge commit to undo.'
-    expect(questionEnd(quoted, { ...HELD, askedOf: 'Should I merge it?', heldFor: 'Should I merge it?', saidAfterAsk: [quoted] }, true)).toEqual({ does: 'nothing', letGo: { question: 'Should I merge it?', by: 'list' } })
+    expect(questionEnd(quoted, { ...HELD, heldFor: 'Should I merge it?', saidAfterAsk: [quoted] }, true)).toEqual({ does: 'nothing', letGo: { question: 'Should I merge it?', by: 'list' } })
   })
 
   test('each thing listed under "Decided for you" is judged by itself, by whole words, at least four and half of a long question\'s (#6073)', () => {
     const FIXES = 'Do you want me to file and build both fixes in the tools repository: the retry for the nightly copy and the label on its alert?'
-    const HELD_FIXES = { ...HELD, askedOf: FIXES, heldFor: FIXES }
+    const HELD_FIXES = { ...HELD, heldFor: FIXES }
     const pins = (reply: string) => expect(questionEnd(reply, { ...HELD_FIXES, saidAfterAsk: [reply] }, true)).toEqual({ does: 'pin', question: FIXES })
     pins('Reflection done.\n\n**Decided for you**\n- Filed #6101 at p3 in the hooks milestone: the reader stops early on a long record.')
     pins('Decided for you:\n- Fixed the typo in the README heading.')
@@ -340,8 +422,14 @@ describe('questionEnd', () => {
   test('a "Decided for you" list that decides something else leaves the held question pinned (#6073)', () => {
     const other = '**Decided for you**\n\n- Filed issue #12 at p3 in the Backlog milestone. Close it to undo.'
     expect(questionEnd(other, { ...HELD, saidAfterAsk: [other] }, true)).toEqual({ does: 'pin', question: ASKED })
-    const before = `${DECIDED}\n\nShall I save the three rules now?`
-    expect(questionEnd('Reflection: nothing to add.', { ...HELD, askedOf: before, saidAfterAsk: ['Reflection: nothing to add.'] }, true)).toEqual({ does: 'pin', question: ASKED })
+  })
+
+  test('a "Decided for you" list in the reply the turn was held for lets nothing go, and the same list after the hold does (#6073)', () => {
+    const listed = `${DECIDED}\n\n${ASKED}`
+    const before = [prompt(), wrote(listed), held(), wrote('Reflection: nothing to add.')].join('\n')
+    expect(questionAtStop(before, 'Reflection: nothing to add.')).toEqual({ does: 'pin', question: ASKED, promptId: 'p1' })
+    const after = [prompt(), wrote(ASKS), held(), wrote(DECIDED), wrote('Reflection: nothing to add.')].join('\n')
+    expect(questionAtStop(after, 'Reflection: nothing to add.')).toEqual({ ...LIST, promptId: 'p1' })
   })
 
   test('a held turn that says in the fixed line that it was no question for Dan pins nothing, and says which question it let go (#6073)', () => {
@@ -400,12 +488,12 @@ describe('questionEnd', () => {
 
   test('a picker about the same work that shares some of a short question\'s words leaves it pinned, and one that quotes it lets it go (#6073)', () => {
     const MERGE = 'Should I merge the pull request now?'
-    expect(questionEnd('Reviewed.', { ...HELD, askedOf: MERGE, heldFor: MERGE, answeredAfterAsk: ['Which pull request should be reviewed first? Review #12 #13'] }, true)).toEqual({ does: 'pin', question: MERGE })
+    expect(questionEnd('Reviewed.', { ...HELD, heldFor: MERGE, answeredAfterAsk: ['Which pull request should be reviewed first? Review #12 #13'] }, true)).toEqual({ does: 'pin', question: MERGE })
     const NOW = 'Do you want me to merge #6073 now or wait for the review?'
-    expect(questionEnd('Taken.', { ...HELD, askedOf: NOW, heldFor: NOW, answeredAfterAsk: ['Round 3 of the #6073 review: which version should the builder take? Version Asked Bigger'] }, true)).toEqual({ does: 'pin', question: NOW })
+    expect(questionEnd('Taken.', { ...HELD, heldFor: NOW, answeredAfterAsk: ['Round 3 of the #6073 review: which version should the builder take? Version Asked Bigger'] }, true)).toEqual({ does: 'pin', question: NOW })
     const IT = 'Should I merge it?'
-    expect(questionEnd('Merged.', { ...HELD, askedOf: IT, heldFor: IT, answeredAfterAsk: ['Which branch should I merge? Branch Reader Count'] }, true)).toEqual({ does: 'pin', question: IT })
-    expect(questionEnd('Merged.', { ...HELD, askedOf: IT, heldFor: IT, answeredAfterAsk: ['Should I merge it? Merge Merge Leave it'] }, true)).toEqual({ does: 'nothing', letGo: { question: IT, by: 'picker' } })
+    expect(questionEnd('Merged.', { ...HELD, heldFor: IT, answeredAfterAsk: ['Which branch should I merge? Branch Reader Count'] }, true)).toEqual({ does: 'pin', question: IT })
+    expect(questionEnd('Merged.', { ...HELD, heldFor: IT, answeredAfterAsk: ['Should I merge it? Merge Merge Leave it'] }, true)).toEqual({ does: 'nothing', letGo: { question: IT, by: 'picker' } })
   })
 
   test('a picker about something else, answered after the hold, leaves the held question pinned (#6073)', () => {
@@ -574,7 +662,7 @@ describe('isAbout', () => {
 
 describe('the review of the whole branch (#6073)', () => {
   const HELD_Q = 'Shall I save the three rules now?'
-  const heldAsking = (over: Partial<Asking> = {}): Asking => ({ isAsked: true, askedOf: null, heldFor: HELD_Q, saidAfterAsk: [], answeredSince: [], answeredAfterAsk: [], shown: 0, refused: 0, unanswered: 0, ...over })
+  const heldAsking = (over: Partial<Asking> = {}): Asking => ({ isAsked: true, heldFor: HELD_Q, saidAfterAsk: [], answeredSince: [], answeredAfterAsk: [], shown: 0, refused: 0, unanswered: 0, ...over })
 
   test('a held turn that ends on another question pins both, the held one first', () => {
     expect(questionEnd('All three are written.\n\nShall I also tidy the README?', heldAsking(), true)).toEqual({ does: 'pin', question: 'Shall I also tidy the README?', held: HELD_Q })
@@ -686,6 +774,8 @@ describe('the review of the whole branch (#6073)', () => {
     expect(list(4_000)).toBeLessThan(list(2_000) * 3)
     const quoted = (n: number): number => workOf(() => askAtEnd(`Shall I go on?\n\n"${'?'.repeat(n)}`))
     expect(quoted(4_000)).toBeLessThan(quoted(2_000) * 3)
+    for (const shape of ['[x](', '[x', '`a``', '**a*_', '- 1. ', 'https://a?', '\n \t', '](('])
+      expect({ shape, isLinear: workOf(() => askAtEnd(`${shape.repeat(2_000)}\n\nShall I go on?${shape.repeat(2_000)}`)) < workOf(() => askAtEnd(`${shape.repeat(1_000)}\n\nShall I go on?${shape.repeat(1_000)}`)) * 3 }).toEqual({ shape, isLinear: true })
   })
 })
 

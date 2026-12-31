@@ -8,12 +8,18 @@ const RUN_MAX = 5
 
 const FENCE = /^\s*(?:```|~~~)/
 const QUOTE_LINE = /^\s*>/
-const CLOSERS = /^["'\u201d)\]*_\s]*$/
-const CLOSING_MARKS = /^["'\u2019\u201d)\]*_]+/
+const LISTED = /^\s*(?:[-*+]|\d+[.)])\s+/
+const CODE_LINE = '\ue000'
+const QUOTED_LINE = '\ue001'
+const LIST_MARK = '\ue002'
+const CLOSERS = /^["'\u201d)\]*_\ue000\s]*$/
+const CLOSING_MARKS = /^["'\u2019\u201d)\]*_]*(?:\s*\ue000)*/
 const SENTENCE_END = /[.!?]["'\u201d)\]*_]*\s+|\n/g
 const ENDS_ASKING = /\?["'\u201d)\]*_]*$/
 const TO_DAN =
-  /^(?:[-*]\s+|\d+[.)]\s+)?(?:\*\*[^*\n]{0,60}\*\*:?\s*)?(?:\*\*)?(?:(?:and|or|so|also|then),?\s+)?(?:do you|did you|would you|will you|can you|could you|are you|have you|should i|shall i|may i|can i|could i|should we|shall we|want me to|what would you like|which (?:one|option)|is (?:it|that) ok|ok(?:ay)? (?:to|if)|may the|should the)\b/i
+  /^(?:(?:and|or|so|also|then),?\s+)?(?:do you|did you|would you|will you|can you|could you|are you|have you|should i|shall i|may i|can i|could i|should we|shall we|want me to|what would you like|which (?:one|option)|is (?:it|that) ok|ok(?:ay)? (?:to|if)|may the|should the)\b/i
+const LABEL_MAX = 60
+const AFTER_LABEL = /^:?\s+/
 const SECOND_PERSON = /\byou(?:r|rs)?\b/i
 const ASKS_LEAVE = /\b(?:should|shall|may|can|could) i\b|\b(?:should|shall) we\b|\b(?:for|want|need|like) me to\b/i
 const BARE_ASK =
@@ -24,36 +30,133 @@ const ANSWERS =
 const ABBREVIATED = /\b(?:e\.g|i\.e|vs|cf)\.$/i
 const ABBREVIATED_MAX = 5
 
-const blank = (s: string): string => ' '.repeat(s.length)
-const CODE_FILL = '_'
-const filled = (s: string, open: string, close: string): string => `${open}${'x'.repeat(Math.max(s.length - open.length - close.length, 0))}${close}`
+const CODE_RUN = /`+/g
+const LINK = /\[[^[\]\n]*(\]\((?:[^()\s]|\([^()\s]*\))*(?: "[^"\n]*")?\))/g
+const ADDRESS = /https?:\/\/[^\s<>"\u201c\u201d`]+/g
+const ENDS_AN_ADDRESS = new Set('?!.,;:\'")]*_')
+const STOPS_IN_CODE = new Set('.?!"\u201c\u201d')
+const FILLER = 'x'
 
-const withoutCode = (text: string): string => {
-  let isFenced = false
-  const lines = text.split('\n').map(line => {
-    const isFence = counted(FENCE).test(line)
-    const isCode = isFenced || isFence
-    if (isFence) isFenced = !isFenced
-    return isCode ? CODE_FILL.repeat(line.length) : line
-  })
-  return lines
-    .join('\n')
-    .replace(counted(/`[^`\n]*`/g), m => filled(m, '`', '`'))
-    .replace(counted(/\]\([^()\s]*\)/g), m => filled(m, '](', ')'))
-    .replace(counted(/https?:\/\/\S+/g), m => filled(m, '', ''))
+type Span = { from: number; to: number }
+type Plain = { text: string; at: number[]; wrapped: Span[]; bolds: Span[]; dropped: Set<number> }
+type Mark = { char: string; at: number[]; isBold: boolean }
+
+const isGap = (letter: string | undefined): boolean => letter === undefined || letter.trim() === ''
+
+const isLetter = (letter: string | undefined): boolean => letter !== undefined && (letter.toLowerCase() !== letter.toUpperCase() || (letter >= '0' && letter <= '9'))
+
+const codeSpans = (line: string): Map<number, { opens: number; closes: number }> => {
+  const spans = new Map<number, { opens: number; closes: number }>()
+  const next = new Map<number, number>()
+  for (const run of [...line.matchAll(counted(CODE_RUN))].reverse()) {
+    const { length } = run[0]
+    const closes = next.get(length)
+    if (closes !== undefined) spans.set(run.index, { opens: length, closes })
+    next.set(length, run.index)
+  }
+  return spans
 }
 
-const lastParagraph = (masked: string): { from: number; text: string } | null => {
-  const lines = masked.split('\n')
+const pair = (mark: Mark, isOpening: boolean, isClosing: boolean, open: Mark[], plain: Plain): void => {
+  while (isClosing && mark.at.length > 0) {
+    const opened = open.findLast(m => m.char === mark.char)
+    if (!opened) break
+    const n = Math.min(opened.at.length, mark.at.length)
+    const closes = mark.at.splice(0, n)
+    const opens = opened.at.splice(-n, n)
+    for (const at of [...opens, ...closes]) plain.dropped.add(at)
+    if (opened.isBold && mark.isBold) plain.bolds.push({ from: opens[0] as number, to: (closes.at(-1) as number) + 1 })
+    if (opened.at.length === 0) open.splice(open.lastIndexOf(opened), 1)
+  }
+  if (isOpening && mark.at.length > 0) open.push(mark)
+}
+
+const readLine = (line: string, from: number, open: Mark[], plain: Plain, say: (letter: string, at: number) => void): void => {
+  const codes = codeSpans(line)
+  const links = new Map([...line.matchAll(counted(LINK))].map(m => [m.index, { to: m.index + m[0].length, closes: m.index + m[0].length - (m[1] as string).length }]))
+  const addresses = new Map([...line.matchAll(counted(ADDRESS))].map(m => [m.index, m.index + m[0].length]))
+  let link: { to: number; closes: number } | undefined
+  let i = 0
+  const listed = counted(LISTED).exec(line)
+  if (listed) {
+    say(LIST_MARK, from)
+    i = listed[0].length
+  }
+  while (i < line.length) {
+    const letter = line[i] as string
+    const code = codes.get(i)
+    const address = addresses.get(i)
+    if (link && i >= link.closes) {
+      i = Math.max(i, link.to)
+      link = undefined
+    } else if (code) {
+      for (let k = i + code.opens; k < code.closes; k++) say(STOPS_IN_CODE.has(line[k] as string) ? FILLER : (line[k] as string), from + k)
+      plain.wrapped.push({ from: from + i, to: from + code.closes + code.opens })
+      i = code.closes + code.opens
+    } else if (!link && links.has(i)) {
+      link = links.get(i) as { to: number; closes: number }
+      plain.wrapped.push({ from: from + i, to: from + link.to })
+      i++
+    } else if (address !== undefined) {
+      let end = Math.min(address, link?.closes ?? address)
+      while (ENDS_AN_ADDRESS.has(line[end - 1] as string)) end--
+      for (; i < end; i++) say(FILLER, from + i)
+    } else if (letter === '*' || letter === '_') {
+      const at: number[] = []
+      const before = line[i - 1]
+      for (; line[i] === letter; i++) {
+        say(letter, from + i)
+        at.push(from + i)
+      }
+      const isBold = at.length > 1
+      const isAnywhere = isBold && letter === '*'
+      pair({ char: letter, at, isBold }, !isGap(line[i]) && (isAnywhere || !isLetter(before)), !isGap(before) && (isAnywhere || !isLetter(line[i])), open, plain)
+    } else {
+      say(letter, from + i)
+      i++
+    }
+  }
+}
+
+const plainOf = (reply: string): Plain => {
+  const plain: Plain = { text: '', at: [], wrapped: [], bolds: [], dropped: new Set() }
+  const letters: string[] = []
+  const at: number[] = []
+  const say = (letter: string, from: number): void => {
+    letters.push(letter)
+    at.push(from)
+  }
+  let isFenced = false
+  let from = 0
+  let open: Mark[] = []
+  for (const line of reply.split('\n')) {
+    if (from > 0) say('\n', from - 1)
+    const isFence = counted(FENCE).test(line)
+    if (isFenced || isFence) say(CODE_LINE, from)
+    else if (counted(QUOTE_LINE).test(line)) say(QUOTED_LINE, from)
+    else {
+      if (isGap(line)) open = []
+      readLine(line, from, open, plain, say)
+    }
+    if (isFence) isFenced = !isFenced
+    from += line.length + 1
+  }
+  const isKept = at.map(index => !plain.dropped.has(index))
+  plain.text = letters.filter((_, i) => isKept[i]).join('')
+  plain.at = at.filter((_, i) => isKept[i])
+  return plain
+}
+
+const lastParagraph = (text: string): Span | null => {
+  const lines = text.split('\n')
   let end = lines.length - 1
-  while (end >= 0 && !(lines[end] as string).trim()) end--
+  let to = text.length
+  while (end >= 0 && isGap(lines[end])) to -= (lines[end--] as string).length + 1
   if (end < 0) return null
   let start = end
-  while (start > 0 && (lines[start - 1] as string).trim()) start--
-  const own = lines.slice(start, end + 1)
-  if (own.every(line => counted(QUOTE_LINE).test(line))) return null
-  const from = lines.slice(0, start).reduce((n, line) => n + line.length + 1, 0)
-  return { from, text: own.map(line => (counted(QUOTE_LINE).test(line) ? blank(line) : line)).join('\n') }
+  let from = to - (lines[end] as string).length
+  while (start > 0 && !isGap(lines[start - 1])) from -= (lines[--start] as string).length + 1
+  return lines.slice(start, end + 1).every(line => line === QUOTED_LINE) ? null : { from, to }
 }
 
 const isQuoted = (paragraph: string, at: number): boolean => {
@@ -71,17 +174,37 @@ const sentenceStart = (paragraph: string, before: number): number => {
   return start
 }
 
-const asWritten = (s: string): string =>
-  s
-    .replace(counted(/\*\*|__/g), '')
-    .replace(counted(/^\s*(?:[-*]\s+|\d+[.)]\s+)/), '')
-    .replace(counted(/\s+/g), ' ')
-    .trim()
+const asWritten = (reply: string, plain: Plain, from: number, to: number): string => {
+  const isAt = (index: number) => (span: Span) => span.from <= index && index < span.to
+  const first = plain.at[from] as number
+  const last = plain.at[to - 1] as number
+  const start = plain.wrapped.find(isAt(first))?.from ?? first
+  const end = plain.wrapped.find(isAt(last))?.to ?? last + 1
+  const letters: string[] = []
+  for (let i = start; i < end; i++) if (!plain.dropped.has(i)) letters.push(reply[i] as string)
+  return letters.join('').replace(counted(/\s+/g), ' ').trim()
+}
 
-const isPutToDan = (sentence: string, more: string): boolean => {
+const pastLabel = (plain: Plain, from: number, to: number): string => {
+  const isFirst = (bold: Span) => bold.from < (plain.at[from] as number) && (from === 0 || (plain.at[from - 1] as number) < bold.from)
+  const label = plain.bolds.find(isFirst)
+  if (!label) return ''
+  let end = from
+  while (end < to && (plain.at[end] as number) < label.to) end++
+  return end - from > LABEL_MAX ? '' : plain.text.slice(end, to).replace(counted(AFTER_LABEL), '')
+}
+
+const isPutToDan = (plain: Plain, from: number, to: number, more: string): boolean => {
   if (counted(ANSWERS).test(more)) return false
-  const asked = asWritten(sentence)
-  return counted(TO_DAN).test(sentence.trim()) || counted(SECOND_PERSON).test(asked) || counted(ASKS_LEAVE).test(asked) || counted(BARE_ASK).test(asked) || counted(LEANS).test(more)
+  const asked = plain.text.slice(from, to)
+  return (
+    counted(TO_DAN).test(asked) ||
+    counted(TO_DAN).test(pastLabel(plain, from, to)) ||
+    counted(SECOND_PERSON).test(asked) ||
+    counted(ASKS_LEAVE).test(asked) ||
+    counted(BARE_ASK).test(asked) ||
+    counted(LEANS).test(more)
+  )
 }
 
 export type Ask = { question: string; kind: 'ends' | 'then-more' }
@@ -102,36 +225,39 @@ const lastAsked = (p: string): number => {
   return found
 }
 
-const markedAsk = (text: string, from: number, p: string): Ask | null => {
+const firstWord = (p: string, from: number): number => {
+  let at = from
+  while (at < p.length && (p[at] === LIST_MARK || isGap(p[at]))) at++
+  return at
+}
+
+export const askAtEnd = (reply: string): Ask | null => {
+  const plain = plainOf(reply)
+  const paragraph = lastParagraph(plain.text)
+  if (!paragraph) return null
+  const { from } = paragraph
+  const p = plain.text.slice(from, paragraph.to).replaceAll(QUOTED_LINE, ' ')
   const at = lastAsked(p)
   if (at < 0) return null
   const after = p.slice(at + 1)
   const isLast = counted(CLOSERS).test(after)
   const more = after.replace(counted(CLOSING_MARKS), '').trim()
   let start = sentenceStart(p, at)
-  if (!isLast && !(more.length <= TAIL_MAX && isPutToDan(p.slice(start, at + 1), more))) return null
+  if (!isLast && !(more.length <= TAIL_MAX && isPutToDan(plain, from + firstWord(p, start), from + at + 1, more))) return null
   for (let i = 1; i < RUN_MAX && start > 0; i++) {
     const earlier = p.slice(0, start).trimEnd()
     const mark = earlier.lastIndexOf('?')
     if (!counted(ENDS_ASKING).test(earlier) || mark < 0 || isQuoted(p, mark)) break
     start = sentenceStart(p, mark)
   }
-  const question = asWritten(text.slice(from + start, from + at + 1))
+  const question = asWritten(reply, plain, from + firstWord(p, start), from + at + 1)
   return question ? { question, kind: isLast ? 'ends' : 'then-more' } : null
-}
-
-export const askAtEnd = (reply: string): Ask | null => {
-  const text = reply.trimEnd()
-  const paragraph = lastParagraph(withoutCode(text))
-  if (!paragraph) return null
-  return markedAsk(text, paragraph.from, paragraph.text)
 }
 
 export const questionAtEnd = (reply: string): string | null => askAtEnd(reply)?.question ?? null
 
 export type Asking = {
   isAsked: boolean
-  askedOf: string | null
   heldFor: string | null
   saidAfterAsk: string[]
   answeredSince: string[]
@@ -213,7 +339,7 @@ const turnStart = (recs: readonly Rec[]): number => {
 
 export const askingIn = (out: string): Asking => {
   const recs = recordsIn(out)
-  const asking: Asking = { isAsked: false, askedOf: null, heldFor: null, saidAfterAsk: [], answeredSince: [], answeredAfterAsk: [], shown: 0, refused: 0, unanswered: 0 }
+  const asking: Asking = { isAsked: false, heldFor: null, saidAfterAsk: [], answeredSince: [], answeredAfterAsk: [], shown: 0, refused: 0, unanswered: 0 }
   const open = new Map<string, string>()
   let written: string | null = null
   for (const r of recs.slice(turnStart(recs))) {
@@ -243,7 +369,6 @@ export const askingIn = (out: string): Asking => {
     }
     if (r.isHook === true && r.isAsked === true && !asking.isAsked) {
       asking.isAsked = true
-      asking.askedOf = written
       asking.heldFor = written === null ? null : questionAtEnd(written)
     }
   }
@@ -274,7 +399,6 @@ export const clipped = (question: string, max: number): string => (question.leng
 const MARK = new Set('*_>`"\'\u2018\u2019\u201c\u201d\u00ab\u00bb')
 const ENDS_A_SENTENCE = new Set('.!?:')
 const IN_A_WORD = /[\p{L}\p{N}]/u
-const LISTED = /^\s*(?:[-*+]|\d+[.)])\s+/
 
 const isInAWord = (letter: string | undefined): boolean => letter !== undefined && counted(IN_A_WORD).test(letter)
 
