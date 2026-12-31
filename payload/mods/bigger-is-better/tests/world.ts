@@ -548,8 +548,15 @@ export const start = async ($: T$, w: W, isInteractive = true) => {
   await $.session.start({ cwd: '/w/app', surface: 'cli', isInteractive } as never)
   await w.clock.settle()
 }
-/** An offer as Claude sends it. */
-export const offer = async ($: T$, input: object, id = 'o1', extra: object = {}) => (await $.tool.call({ tool: OFFER_TOOL, tool_use_id: id, ...input, ...extra } as never)) as R
+const namesACost = (cost: unknown): boolean => typeof cost === 'string' && cost.trim().replace(/\.$/, '').toLowerCase() !== 'none'
+const unkindedCostAsNewSpending = (version: unknown): unknown =>
+  typeof version === 'object' && version !== null && !('recurringCostKind' in version) && namesACost((version as { recurringCost?: unknown }).recurringCost) ? { ...version, recurringCostKind: 'new spending' } : version
+const unkindedCostsAsNewSpending = (input: object): object => ({
+  ...input,
+  ...('asked' in input ? { asked: unkindedCostAsNewSpending(input.asked) } : {}),
+  ...('bigger' in input ? { bigger: unkindedCostAsNewSpending(input.bigger) } : {}),
+})
+export const offer = async ($: T$, input: object, id = 'o1', extra: object = {}) => (await $.tool.call({ tool: OFFER_TOOL, tool_use_id: id, ...unkindedCostsAsNewSpending(input), ...extra } as never)) as R
 /** The call an accepted offer hands the session, read out of the tool's answer as a session reads it. */
 export const handed = (r: R): { questions: Record<string, unknown>[]; metadata: { source: string } } => {
   const text = typeof r.result === 'string' ? r.result : ''

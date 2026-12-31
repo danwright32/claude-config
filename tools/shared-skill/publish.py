@@ -97,7 +97,7 @@ EVERYWHERE = [
     (re.compile(r"(?i)\bguards?\b"), "speaks of the guard"),
     (re.compile(r"(?i)\boffer tool\b|\bToolSearch\b|\bpairings?\b|\b(?:away|asleep) mode\b|\bscope modes?\b"),
      "names a step of the guard"),
-    (re.compile(r"\b(?:removesPaths|kindOfWork|whatItIsFor|ceilingBasis|ceilingLabel|noticedBy|recurringCost|safetyControls)\b"),
+    (re.compile(r"\b(?:removesPaths|kindOfWork|whatItIsFor|ceilingBasis|ceilingLabel|noticedBy|recurringCost|recurringCostKind|safetyControls)\b"),
      "names a field of the guard's offer"),
     (re.compile(r"(?i)feature-discovery|/plan-lite|/plan-council|/milestone|\bmilestones?\b"),
      "names a part of Dan's own setup"),
