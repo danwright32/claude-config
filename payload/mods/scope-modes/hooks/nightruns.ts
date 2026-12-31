@@ -1,6 +1,6 @@
 import { record } from './adminmerge.ts'
 import type { DeployStore } from './deploynight.ts'
-import type { NightAsk } from './mergedeploy.ts'
+import { BRANCH_WRITTEN, type NightAsk } from './mergedeploy.ts'
 import type { GhAccountsAsked } from './mod-kit/ghaccounts.ts'
 
 export type NightApi = (endpoint: string, pick: string) => Promise<{ json: unknown } | { why: string; gone?: true }>
@@ -37,7 +37,7 @@ export const uncheckedAsk = (said: string): AskRefusal => ({
 const PAGE = 100
 export const REPO_PICK = '{default_branch}'
 export const PULLS_PICK = '[.[] | {number, state, ref: .head.ref, from: .head.repo.full_name}]'
-export const RUN_PICK = '{event, run_attempt}'
+export const RUN_PICK = '{event, run_attempt, head_branch, head_repo: .head_repository.full_name}'
 export const JOB_PICK = '{run_id}'
 export const repoEndpoint = (repo: string): string => `repos/${repo}`
 export const pullsEndpoint = (repo: string, ref: string): string => `repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${repo.split('/')[0] ?? ''}:${ref}`)}&per_page=${PAGE}`
@@ -53,6 +53,7 @@ const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const said = (err: unknown) => (err instanceof Error ? err.message : String(err))
 const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 const plainWord = (word: string, otherwise: string) => (/^[a-z_]+$/.test(word) ? word : otherwise)
+const REPO_NAMED = /^[\w.-]+\/[\w.-]+$/
 
 type Held = { why: string; next: string; again: boolean }
 const unasked = (why: string): Held => ({ why, next: SOON, again: true })
@@ -72,6 +73,22 @@ const pullsOf = (json: unknown): Pull[] | null => {
   return out
 }
 
+type PullAsk = { repo: string; ref: string; lead: string; leave: string; none: string; noRepo: (why: string) => Held }
+const heldForNoOpenPull = async ({ repo, ref, lead, leave, none, noRepo }: PullAsk, api: NightApi): Promise<Held | undefined> => {
+  const listed = await api(pullsEndpoint(repo, ref), PULLS_PICK)
+  if ('why' in listed && listed.gone) return noRepo(listed.why)
+  const pulls = 'why' in listed ? null : pullsOf(listed.json)
+  if (!pulls) return unasked(`${lead}GitHub could not be asked whether ${ref} has an open pull request in ${repo} (${'why' in listed ? listed.why : 'its answer was not a list of pull requests'})`)
+  const from = pulls.filter(p => p.ref === ref)
+  if (from.some(p => p.state === 'open' && p.from !== null && sameRepo(p.from, repo))) return undefined
+  const elsewhere = from.find(p => p.state === 'open')
+  if (elsewhere) return final(`${lead}the open pull request from a branch named ${ref} (#${elsewhere.number}) comes from ${elsewhere.from ?? 'a repository that is gone'}, not from ${repo} itself`, leave)
+  if (pulls.length >= PAGE) return final(`${lead}GitHub answered with a full page of ${PAGE} pull requests, none of them from ${ref} in ${repo} itself, so whether one is open is not known`, leave)
+  const shut = from[0]
+  if (shut) return final(`${lead}GitHub shows pull request #${shut.number} from ${ref} in ${repo} as ${plainWord(shut.state, 'in a state this reader does not know')}, not open`, leave)
+  return final(`${lead}GitHub shows no open pull request from ${ref} in ${repo}`, none)
+}
+
 const judgeStart = async (ask: { repo: string; file: string; ref: string }, api: NightApi): Promise<Held | undefined> => {
   const { repo, file, ref } = ask
   const leave = `Leave ${file} unstarted, ${NOTE}`
@@ -82,18 +99,7 @@ const judgeStart = async (ask: { repo: string; file: string; ref: string }, api:
   if (typeof named !== 'string' || !named)
     return unasked(`GitHub could not be asked which branch is ${repo}'s default (${'why' in home ? home.why : 'its answer named none'}), so whether ${ref} is a pull request's own branch is not known`)
   if (named === ref) return final(`GitHub says ${ref} is ${repo}'s default branch, where a sleeping session starts a workflow only on the branch of an open pull request`, leave)
-  const listed = await api(pullsEndpoint(repo, ref), PULLS_PICK)
-  if ('why' in listed && listed.gone) return noRepo(listed.why)
-  const pulls = 'why' in listed ? null : pullsOf(listed.json)
-  if (!pulls) return unasked(`GitHub could not be asked whether ${ref} has an open pull request in ${repo} (${'why' in listed ? listed.why : 'its answer was not a list of pull requests'})`)
-  const from = pulls.filter(p => p.ref === ref)
-  if (from.some(p => p.state === 'open' && p.from !== null && sameRepo(p.from, repo))) return undefined
-  const elsewhere = from.find(p => p.state === 'open')
-  if (elsewhere) return final(`the open pull request from a branch named ${ref} (#${elsewhere.number}) comes from ${elsewhere.from ?? 'a repository that is gone'}, not from ${repo} itself`, leave)
-  if (pulls.length >= PAGE) return final(`GitHub answered with a full page of ${PAGE} pull requests, none of them from ${ref} in ${repo} itself, so whether one is open is not known`, leave)
-  const shut = from[0]
-  if (shut) return final(`GitHub shows pull request #${shut.number} from ${ref} in ${repo} as ${plainWord(shut.state, 'in a state this reader does not know')}, not open`, leave)
-  return final(`GitHub shows no open pull request from ${ref} in ${repo}`, `If ${ref} is meant to have one, open it and send the same command again; otherwise leave ${file} unstarted, ${NOTE}`)
+  return heldForNoOpenPull({ repo, ref, lead: '', leave, none: `If ${ref} is meant to have one, open it and send the same command again; otherwise leave ${file} unstarted, ${NOTE}`, noRepo }, api)
 }
 
 const keptAttempt = (text: string | null, repo: string, run: string): number | { unread: string } => {
@@ -159,6 +165,33 @@ const judgeRerun = async (ask: { repo: string; tonight: string; run?: string; jo
       `GitHub says run ${run} in ${repo}${ask.run === undefined ? `, which job ${job} belongs to,` : ''} was started by ${plainWord(o.event, 'an event this reader does not know')}, not by a pull request, and ${ask.tonight}, where only a run a pull request started is rerun`,
       leave,
     )
+  const ofRun = ask.run === undefined ? `run ${run}, which job ${job} belongs to,` : 'it'
+  const branch = o.head_branch
+  if (typeof branch !== 'string' || !BRANCH_WRITTEN.test(branch))
+    return final(
+      typeof branch === 'string' && branch
+        ? `GitHub names a branch that run ${run} in ${repo} ran for in letters this reader does not take as a branch name, so whether its pull request is still open is not known`
+        : `GitHub names no branch that run ${run} in ${repo} ran for, so whether its pull request is still open is not known`,
+      leave,
+    )
+  const from = o.head_repo
+  if (typeof from !== 'string' || !sameRepo(from, repo))
+    return final(
+      `GitHub says run ${run} in ${repo} ran for a branch of ${typeof from !== 'string' ? 'a repository that is gone' : REPO_NAMED.test(from) ? from : 'a repository this reader cannot name'}, not of ${repo} itself, and ${ask.tonight}, where a pull request's run is rerun only while its branch in ${repo} has an open pull request`,
+      leave,
+    )
+  const noPull = await heldForNoOpenPull(
+    {
+      repo,
+      ref: branch,
+      lead: `${ofRun} ran for the branch ${branch}, whose pull request must still be open for a rerun where ${ask.tonight}, and `,
+      leave,
+      none: leave,
+      noRepo: why => final(`GitHub has no repository ${repo} ${SEEN_BY_NONE} (${why})`, leave),
+    },
+    io.api,
+  )
+  if (noPull) return noPull
   return oncePerNight(repo, run, o.run_attempt, io, leave)
 }
 

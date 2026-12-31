@@ -2,8 +2,8 @@ import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
 import { plainHelperLine } from './mod-kit/helperline.ts'
 import { databaseChange, deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
-import { resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall } from './overnight.ts'
-import { FILE_COMMIT } from './nightbans.ts'
+import { hidden, otherHost, resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall, type OvernightCall } from './overnight.ts'
+import { CLOSES, FILE_COMMIT, OPENS } from './nightbans.ts'
 import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
 // One file per Mac, ~/.claude/mods/sleep-repos.local.json, holds two lists. It names work
@@ -303,8 +303,42 @@ export const pinnedFormOf = (c: Cmd, home?: string, raw?: string): PinnedForm | 
   return undefined
 }
 
-const BRANCH_WRITTEN = /^[\w.][\w./-]*$/
+export const BRANCH_WRITTEN = /^[\w.][\w./-]*$/
 const START_FLAGS: ReadonlySet<string> = new Set(['--ref', '-R', '--repo'])
+const RUNS_IT_ONCE_AS_WRITTEN: ReadonlySet<string> = new Set([
+  ...['env', 'rtk', 'sudo', 'command', 'builtin', 'exec', 'time', 'nice', 'nohup', 'timeout', 'noglob', 'nocorrect', 'chronic', 'unbuffer', 'stdbuf', 'caffeinate', 'script'],
+  ...['op', 'doppler', 'mise', 'npx', 'bunx', 'npm', 'pnpm', 'yarn', 'bun', 'uv', 'sh', 'bash', 'zsh', 'dash', 'ksh'],
+])
+
+function programsInFront(commands: Cmd[]): string[][] {
+  const out: string[][] = []
+  const wrappers: (Cmd | undefined)[] = []
+  const lasts: (Cmd | undefined)[] = [undefined]
+  for (const c of commands) {
+    if (c === OPENS) {
+      wrappers.push(lasts[lasts.length - 1])
+      lasts.push(undefined)
+    } else if (c === CLOSES) {
+      wrappers.pop()
+      if (lasts.length > 1) lasts.pop()
+    } else lasts[lasts.length - 1] = c
+    out.push(c === OPENS || c === CLOSES ? [] : [...wrappers.flatMap(w => (w ? [...(w.behind ?? []), name(w.words[0])] : [''])), ...(c.behind ?? [])])
+  }
+  return out
+}
+
+function startAsWritten(act: Act, c: Cmd, inFront: string[]): Act {
+  if (!act.start) return act
+  const other = 'unread' in act.start ? undefined : inFront.find(program => !RUNS_IT_ONCE_AS_WRITTEN.has(program))
+  const unread = c.xargs
+    ? 'xargs feeds it words this reader does not see'
+    : c.found
+      ? 'find runs it, with whatever words find adds and once for each file it finds'
+      : other !== undefined
+        ? `${/^[\w.-]+$/.test(other) ? other : 'a program in front of it'} runs it, and this reader does not know that program to run a command once and as it is written`
+        : undefined
+  return unread === undefined ? act : { ...act, start: { unread } }
+}
 const startOf = (a: ModKitGh): WorkflowStart => {
   const other = a.flags.find(f => !START_FLAGS.has(f.name))
   if (other) return { unread: `it carries ${other.name}, and only the file name, --ref and --repo are read` }
@@ -595,16 +629,59 @@ export const needsOf = (commands: Cmd[]) => ({
  * it: without it the installed merge helper is known only by its `~` and `$HOME` spellings. `raw`
  * is the call's text as written: without it no merge helper counts as a pinned form.
  */
-export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): { deny: string; what: string; repo?: string; why: string } | undefined => {
-  const judged = [...judgedActs(night, commands, places, home, raw)]
+export const judgeNight = (
+  night: unknown,
+  commands: Cmd[],
+  places: (Place | null)[],
+  home?: string,
+  raw?: string,
+  session?: GhSession,
+): { deny: string; what: string; repo?: string; why: string } | undefined => {
+  const judged = [...judgedActs(night, commands, places, home, raw, session)]
   const reruns = judged.filter(j => heldRerun(j.act, j.policy)).length
-  for (const { act, repo, policy, form } of judged) {
+  for (const { act, repo, policy, form, elsewhere } of judged) {
+    if (elsewhere) return refused(act, undefined, policy, elsewhere.why, elsewhere.next)
     const why = refusalOf(act, policy, form)
     if (why) return refused(act, repo, policy, why)
     const more = heldRerun(act, policy) ? notOnePlainRerun(reruns, raw) : undefined
     if (more) return refused(act, repo, policy, more, ONE_RERUN)
+    const file = listedStart(act, policy)
+    const unshown = file === undefined ? undefined : unshownStart(file, commands, raw)
+    if (unshown) return refused(act, repo, policy, unshown, ONE_START)
   }
   return undefined
+}
+
+export type GhSession = Pick<OvernightCall, 'ghRepo' | 'ghHost'>
+type Elsewhere = { why: string; next: string }
+
+function elsewhereOf(act: Act, own: string | undefined, session: GhSession | undefined): Elsewhere | undefined {
+  if (!session || (act.kind !== 'rerun' && act.start === undefined)) return undefined
+  const host = otherHost(session)
+  if (host !== undefined)
+    return {
+      why: `GH_HOST is set to ${host} in this session's environment, so gh goes to that host and which repository this reaches could not be told`,
+      next: `Leave ${act.kind === 'rerun' ? 'the run as it is' : 'it unstarted'} and ${NOTE_UNSTARTED}`,
+    }
+  if (act.repo !== undefined || session.ghRepo === undefined) return undefined
+  if (session.ghRepo !== null && own !== undefined && key(session.ghRepo) === key(own)) return undefined
+  return {
+    why: `GH_REPO in this session's environment names ${session.ghRepo ?? 'a repository that could not be read'}, so gh would act there ${own === undefined ? 'and the repository of the folder this runs in could not be read' : `and not in ${own}, the repository of the folder this runs in`}`,
+    next: 'Name the repository in the command (--repo <owner/name>, or the owner and name written out in a gh api path), which gh takes over GH_REPO, and send it again.',
+  }
+}
+
+const ONE_START =
+  'Send the start as a call of its own, gh workflow run <file> --ref <branch>, with nothing else in the line but cd <folder> && in front of it, where GH_TOKEN=<token> may stand before gh. If it is still refused, leave it unstarted and write a note for the morning report saying what is waiting and why; carry on with other work.'
+
+function listedStart(act: Act, policy: Policy): string | undefined {
+  return policy.kind === 'merge-only' && act.kind === 'deploy' && act.start && 'file' in act.start ? act.start.file : undefined
+}
+
+function unshownStart(file: string, commands: Cmd[], raw: string | undefined): string | undefined {
+  if (raw === undefined) return 'the text of this call was not given to this reader, so whether gh goes where its words show is not known'
+  const how = hidden({ raw, commands }, 'pass') ?? (commands.some(c => c.unread !== undefined) ? 'a command in the line could not be read' : undefined)
+  return how === undefined ? undefined : `gh may go somewhere the words of this line do not show (${how}), so where this would start ${file} could not be told`
 }
 
 const ONE_RERUN =
@@ -665,16 +742,26 @@ export const judgeNightChange = (night: unknown, what: string, repo: string | un
   return why ? refused(act, repo, policy, why) : undefined
 }
 
-function* judgedActs(night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): Generator<{ command: Cmd; act: Act; repo: string | undefined; policy: Policy; form: PinnedForm | undefined }> {
+function* judgedActs(
+  night: unknown,
+  commands: Cmd[],
+  places: (Place | null)[],
+  home?: string,
+  raw?: string,
+  session?: GhSession,
+): Generator<{ command: Cmd; act: Act; repo: string | undefined; policy: Policy; form: PinnedForm | undefined; elsewhere?: Elsewhere }> {
   const unseen: Place = { defaultBranch: null, currentBranch: null, scripts: { unreadable: 'the folder it runs in could not be followed' }, own: undefined }
+  const inFront = programsInFront(commands)
   for (let i = 0; i < commands.length; i++) {
     const command = commands[i] as Cmd
     const place = places[i] ?? unseen
     const form = pinnedFormOf(command, home, raw)
-    for (const act of actsOf(command, place)) {
-      const repo = act.repo === null ? undefined : (act.repo ?? place.own)
+    for (const read of actsOf(command, place)) {
+      const act = startAsWritten(read, command, inFront[i] ?? [])
+      const elsewhere = elsewhereOf(act, place.own, session)
+      const repo = elsewhere || act.repo === null ? undefined : (act.repo ?? place.own)
       if (act.kind === 'rerun' && repo === undefined && !rerunsHeldSomewhere(night)) continue
-      yield { command, act, repo, policy: policyOf(night, repo), form }
+      yield { command, act, repo, policy: elsewhere ? { kind: 'closed', why: elsewhere.why } : policyOf(night, repo), form, ...(elsewhere ? { elsewhere } : {}) }
     }
   }
 }
@@ -719,9 +806,9 @@ export const pinnedMergesOf = (night: unknown, commands: Cmd[], places: (Place |
 
 export type NightAsk = { kind: 'workflow'; repo: string; file: string; ref: string } | { kind: 'rerun'; repo: string; tonight: string; run?: string; job?: string }
 
-export const nightAsksOf = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): NightAsk[] => {
+export const nightAsksOf = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string, session?: GhSession): NightAsk[] => {
   const out: NightAsk[] = []
-  for (const { act, repo, policy } of judgedActs(night, commands, places, home, raw)) {
+  for (const { act, repo, policy } of judgedActs(night, commands, places, home, raw, session)) {
     if (!repo || policy.kind === 'deploy') continue
     if (policy.kind === 'merge-only' && act.kind === 'deploy' && act.start && 'file' in act.start && policy.nightWorkflows?.includes(act.start.file))
       out.push({ kind: 'workflow', repo, file: act.start.file, ref: act.start.ref })

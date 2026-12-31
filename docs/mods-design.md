@@ -2747,6 +2747,36 @@ for one) is still asked once at bedtime and closed if unanswered.
   the file, a word the shell fills in, and a dispatch through `gh api` are refused there
   (`startRefusal`), each saying what was read; a workflow the list does not hold is refused in
   words that name the list and say whether it deploys was not read (L11).
+  Words the reading does not see (the review of 1497a74bc): `echo --ref=main | xargs gh workflow
+  run visual.yml --ref fix-1` was checked as a start on `fix-1` and runs on main, since gh takes
+  the last `--ref`. A start `xargs` feeds or `find` runs (`-exec`, `-execdir`, `-ok`, with `{}` or
+  without) is refused by the reader's own marks for those (`startAsWritten`). `parallel`, `zargs`,
+  `fd -x` and `entr` add words the same way and `watch` repeats, and the readers look past any
+  program in front, so the rule names what is let through, as the rerun's does: every program
+  in front of a start (`programsInFront`, from the reader's `behind` and the command each
+  expansion of `expandCommands` came from) must be one of `RUNS_IT_ONCE_AS_WRITTEN`, the
+  wrappers, package runners and shells of the 46 spellings the hook test asks GitHub about. Any
+  other program in front refuses the start, inline code and `eval` among them. Every other word of
+  a start is one the reading holds to a shape: a variable, a substitution, `"$@"`, a pattern, a
+  brace list and `@file` land as a second workflow, a `--ref` that is no branch name or a flag
+  that is not read, and were refused already. Standard input is read by gh only with `--json`,
+  which is refused. A listed start is also refused in a line that may send gh somewhere its
+  words do not show (`unshownStart`), by the test phase 3 holds a merge to (`hidden` in
+  `overnight.ts`: a sourced file, `env -S`, `eval` naming gh, `xargs`), with two differences. A
+  `GH_` variable counts where the line sets or only names it (`export GH_REPO`, `${GH_HOST:=x}`),
+  and `GH_TOKEN` and `GITHUB_TOKEN` do not count, since they choose the account and not the
+  place, and a Mac logged in to two accounts needs one to reach a repository. A command the
+  reader could not read counts too: `alias gh=...` on a line above changes what the start runs.
+  The session's own environment (`elsewhereOf`, read by `sessionGh` as phase 3 reads it): gh
+  takes `GH_REPO` for a command that names no repository, so a start or a rerun that names none
+  is refused where the session's `GH_REPO` names another repository than the folder's or cannot
+  be read, and told to name its own (`--repo` wins over `GH_REPO` in gh). It is refused, not
+  judged by the other repository's entry, so nothing runs that main refused. `GH_HOST` naming
+  another host than github.com refuses every start and rerun, named or not. Both hold where the
+  folder's repository may deploy too, since the other one may not.
+  What a start still does not close: a shell loop (`for`, `while`) runs the same listed start
+  more than once, and `PATH` set in front can name another program as gh, as for any command.
+  An alias set in an earlier call does not reach a later one, since each call is its own shell.
   What the command cannot show is asked of GitHub at that moment (`judgeNightAsks`), as each
   account gh is logged in to until one answers: the repository's default branch, which the branch
   must not be, and the open pull requests from that branch (`pulls?state=open&head=<owner>:<branch>`),
@@ -2765,7 +2795,16 @@ for one) is still asked once at bedtime and closed if unanswered.
   `--failed` or `--debug`, `--job <job id>`, `-R`, and the same write through `gh api`, which
   `apiRerunOf` reads): the id a number written out, a job's run asked of GitHub, then the run's
   `event`, which must be `pull_request`. A `push`, a `schedule`, a `workflow_dispatch` and every
-  other event (`pull_request_target` among them) refuse, naming the event GitHub gave. A check
+  other event (`pull_request_target` among them) refuse, naming the event GitHub gave. That event
+  alone does not show a run deploys nothing: a workflow on `pull_request: types: [closed]` that
+  deploys when `merged == true` reports it, and its rerun deploys that merge again, perhaps over
+  a newer one. So the run's `head_branch` and head repository are read in the same answer, and
+  the branch must still have an open pull request from the same repository, asked by the code a
+  start is asked by (`heldForNoOpenPull`). A run whose pull request merged or closed, one that
+  ran for a branch of a fork, one whose branch GitHub does not name or names in letters a start
+  could not write, and a full page with none from that branch refuse for the night; no answer
+  refuses as a command to send again, as every unanswered ask does. A branch that had one pull
+  request merge and has a second one open is not told apart from its first. A check
   asked for again through the API (`rerequest`) names no workflow run to ask about and is refused
   there, told to use `gh run rerun`. A rerun whose repository cannot be told (`GH_REPO`, a
   repository the shell fills in, a folder that cannot be followed) is refused on every night but
@@ -2781,7 +2820,8 @@ for one) is still asked once at bedtime and closed if unanswered.
   repository included. `needsOf` counts any command that carries a gh reading as one whose
   folder must be read, so the hook's short way out is never taken past one.
   `tests/nightrunswire.test.ts` sends a start through the hook in 51 such spellings and a rerun
-  in 50: each start is asked of GitHub, each rerun is refused as more than the one plain
+  in 50: each start is asked of GitHub, but the 5 refused before that (`xargs`, `find -exec`,
+  `eval`, and `GH_PAGER` set two ways), each rerun is refused as more than the one plain
   command, and a call that runs no gh makes no gh or git call.
   One rerun a call: every ask of a call is judged before any of it runs, so two reruns of one run
   in one call (`gh run rerun 12 --failed && gh run watch 12 || gh run rerun 12 --failed`) would

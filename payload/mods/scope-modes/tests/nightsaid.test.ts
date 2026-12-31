@@ -24,9 +24,10 @@ const READER_REFUSES = { exitCode: 0, stdout: JSON.stringify({ verdict: 'refuse'
 
 type Sent = { command: string } | { tool: string; input: Record<string, unknown> } | { asks: string }
 
+const prRun = (run_attempt: number, head_branch = 'fix-5964') => ({ json: { event: 'pull_request', run_attempt, head_branch, head_repo: 'o/r' } })
 const GITHUB: Record<string, { json: unknown }> = {
-  [runEndpoint('o/r', '9')]: { json: { event: 'pull_request', run_attempt: 1 } },
-  [runEndpoint('o/r', '10')]: { json: { event: 'push', run_attempt: 1 } },
+  [runEndpoint('o/r', '9')]: prRun(1),
+  [runEndpoint('o/r', '10')]: { json: { event: 'push', run_attempt: 1, head_branch: 'main', head_repo: 'o/r' } },
   [repoEndpoint('o/r')]: { json: { default_branch: 'main' } },
   [pullsEndpoint('o/r', 'fix-5964')]: { json: [{ number: 41, state: 'open', ref: 'fix-5964', from: 'o/r' }] },
   [pullsEndpoint('o/r', 'fix-1')]: { json: [] },
@@ -136,10 +137,12 @@ describe('what every session is told at night, from one list (#5964)', () => {
   })
   test("where the repository only merges, a rerun goes ahead once a night and only of a pull request's run (#4919)", async () => {
     expect(await everyJudge({ command: 'gh run rerun 10 --failed' })).toMatch(/GitHub says run 10 in o\/r was started by push, not by a pull request/)
-    GITHUB[runEndpoint('o/r', '11')] = { json: { event: 'pull_request', run_attempt: 1 } }
+    GITHUB[runEndpoint('o/r', '11')] = prRun(1)
     expect(await everyJudge({ command: 'gh run rerun 11 --failed' })).toBeUndefined()
-    GITHUB[runEndpoint('o/r', '11')] = { json: { event: 'pull_request', run_attempt: 2 } }
+    GITHUB[runEndpoint('o/r', '11')] = prRun(2)
     expect(await everyJudge({ command: 'gh run rerun 11 --failed' })).toMatch(/run 11 in o\/r was already rerun tonight/)
+    GITHUB[runEndpoint('o/r', '12')] = prRun(1, 'fix-1')
+    expect(await everyJudge({ command: 'gh run rerun 12 --failed' })).toMatch(/whose pull request must still be open for a rerun where o\/r only merges overnight, and GitHub shows no open pull request from fix-1 in o\/r/)
   })
   test("where the repository only merges, a workflow is started only when this Mac's list names it and its branch has an open pull request (#4925)", async () => {
     expect(await everyJudge({ command: 'gh workflow run release.yml --ref fix-5964' })).toMatch(/release\.yml is not among the workflows mods\/sleep-repos\.local\.json lets a sleeping session start in o\/r/)

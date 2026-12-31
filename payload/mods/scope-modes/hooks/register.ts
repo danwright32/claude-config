@@ -47,6 +47,7 @@ import {
   pinnedMergesOf,
   type PinnedMerge,
   nightAsksOf,
+  type GhSession,
   type NightAsk,
   nightRepos,
   QUESTION_MS,
@@ -1449,8 +1450,16 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
   }
   const places: (Place | null)[] = []
   for (const d of dirs) places.push(d === null ? null : await placeAt(d))
-  const over = judgeNight(night, commands, places, home, raw)
-  return { over, pinned: over ? [] : pinnedMergesOf(night, commands, places, home, raw), asks: over ? [] : nightAsksOf(night, commands, places, home, raw) }
+  const session = await sessionGh($)
+  const over = judgeNight(night, commands, places, home, raw, session)
+  return { over, pinned: over ? [] : pinnedMergesOf(night, commands, places, home, raw), asks: over ? [] : nightAsksOf(night, commands, places, home, raw, session) }
+}
+
+const sessionGh = async ($: EngineInterface): Promise<GhSession> => {
+  const spelling = (await $.env.get('GH_REPO')) || undefined
+  const ghRepo = spelling === undefined ? undefined : await $.modkit.ghRepo({ spelling }).catch(() => null)
+  const ghHost = (await $.env.get('GH_HOST')) || undefined
+  return { ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}) }
 }
 
 const nightApiOf = ($: EngineInterface): NightApi => async (endpoint, pick) => {
@@ -1683,9 +1692,7 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
   const raw = commandOf(tool, input)
   const cwd = await $.session.cwd()
   const home = (await $.env.get('HOME')) ?? ''
-  const spelling = (await $.env.get('GH_REPO')) || undefined
-  const ghRepo = spelling === undefined ? undefined : await $.modkit.ghRepo({ spelling }).catch(() => null)
-  const ghHost = (await $.env.get('GH_HOST')) || undefined
+  const session = await sessionGh($)
   // An admin merge (#2125) is judged by the lists the sleep record carries (none when it is not
   // asleep or cannot be read, which refuses) and GitHub's answers, all in adminmerge.ts.
   const adminMerge = async (g: ModKitGh, repo: string) => {
@@ -1693,7 +1700,7 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
     return judgeAdminMerge(reading.state === 'asleep' ? reading.record.repos : undefined, g, repo, ghApiOf(argv => run($, argv)), checkRunPagesOf(argv => run($, argv, RUN_PAGES * RUN_MS)), link => $.modkit.linkRepo({ link }))
   }
   return overnightRefusal(
-    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}), read: text => readCommands($, text), adminMerge },
+    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...session, read: text => readCommands($, text), adminMerge },
     lookOf($),
   )
 }

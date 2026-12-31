@@ -22454,11 +22454,27 @@ an open pull request from that branch whose head repository is the same reposito
 `hooks/nightruns.ts`). No `--ref`, an input (`-f`, `-F`, `--json`), a workflow named by its title
 or id, a name or branch the shell fills in, and a start through the API are refused, and so is a
 workflow the list does not hold, in words that say the list was read and not whether the workflow
-deploys. In every repository that may not deploy tonight (a `mergeOnly` one, one that waits, one
+deploys. A start that `xargs` feeds or `find` runs is refused too, and so is one behind any program
+that is not among those known to run a command once and as it is written (`startAsWritten`, which
+refuses `parallel`, `watch`, `zargs`, `fd -x`, `eval` and inline code): the words such a program
+adds are not read, and gh takes the last `--ref`. So is a listed start in a line that may send gh
+somewhere its words do not show (`unshownStart`, on phase 3's `hidden`): a `GH_` variable set or
+named anywhere in the line, other than `GH_TOKEN` and `GITHUB_TOKEN`, a sourced file, `env -S`,
+`eval` naming gh, or a command the reader could not read, an alias being set among them. A start
+or a rerun that names no repository is refused where `GH_REPO` in the session's own environment
+names another repository than the folder's, or one that cannot be read, since gh would act there;
+named with `--repo` it is judged as before. Where the session's `GH_HOST` names another host than
+github.com, every start and rerun is refused, whatever repository it names (`elsewhereOf`; both
+are read by `sessionGh` in `hooks/register.ts`, as phase 3 reads them). In every repository that
+may not deploy tonight (a `mergeOnly` one, one that waits, one
 on no list, and every repository on a night whose lists file did not read) a rerun
 (`gh run rerun <run id>`, with `--failed` or `--debug`, or `--job <job id>`, whose run GitHub is
 asked to name, and the same write through `gh api`) goes ahead only where GitHub says a
-`pull_request` event started the run (#4919), and once a night for each run: the rerun let through
+`pull_request` event started the run (#4919) and the branch that run ran for still has an open
+pull request from the same repository, asked as a start asks it (`heldForNoOpenPull`). A workflow
+on `pull_request: types: [closed]` reports that event too and can deploy the merge, so a run whose
+pull request merged or closed is not rerun, nor is one that ran for a fork's branch or one whose
+branch GitHub does not name. A rerun goes ahead once a night for each run: the rerun let through
 is written to `state/sleep/reruns/<generation>/` with the attempt GitHub showed, by an operation
 that never replaces a file, and a later rerun of that run is refused once GitHub shows a later
 attempt. Both asks of one call are judged before either runs, so a rerun is let through in one
@@ -25660,9 +25676,15 @@ the list, one with no `--ref`, one given inputs, and one named any other way wai
 the refusal says the list does not hold it, never that it deploys, since nothing read that. The
 list is a judgment about each workflow that only you can make: one that deploys or writes outside
 a pull request's checks should not go on it, and nothing here checks what a listed workflow does.
+A start that `xargs`, `find`, `parallel` or another program that can add words or repeat it runs
+waits too, and so does one in a line that sets a `GH_` variable other than `GH_TOKEN` or sources a
+file, since gh could then act somewhere the line does not show. With `GH_REPO` in the session's environment naming another repository, a start or a
+rerun has to name its own with `--repo`; with `GH_HOST` naming another host, both wait.
 A rerun (`gh run rerun`) goes ahead only where GitHub says a pull request started the run, so a
 deploy that already ran on the main branch, a scheduled run and a run started by hand are not
-rerun overnight, and each run is rerun once a night at most, so a real failure cannot loop. That
+rerun overnight. The branch of that run must also still have an open pull request in the same
+repository, so a run that fired when its pull request merged or closed, which can be a deploy, is
+not rerun either. Each run is rerun once a night at most, so a real failure cannot loop. That
 holds in every repository that may not deploy overnight: one that only merges, one that waits, one
 on no list, and all of them on a night when the lists file could not be read. The rerun has to be
 the whole call, one plain `gh run rerun` line: a call that does anything else beside it (a second

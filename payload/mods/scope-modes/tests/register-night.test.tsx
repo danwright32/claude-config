@@ -7,7 +7,7 @@ import { callCutRefusal } from '../hooks/cutstops.ts'
 import { checkEndpoint, fileOf } from '../hooks/deploynight.ts'
 import { REST_RESUME } from '../hooks/driver.ts'
 import { RUNS_ANOTHER } from '../hooks/nightbans.ts'
-import { RUN_PICK, runEndpoint } from '../hooks/nightruns.ts'
+import { PULLS_PICK, pullsEndpoint, RUN_PICK, runEndpoint } from '../hooks/nightruns.ts'
 import { NIGHT_LATEST, nightSaid } from '../hooks/nightsaid.ts'
 import { SEND_AGAIN_RULE, sleepWorded } from '../hooks/sendagain.ts'
 import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, edit, isItLive, keptJob, lastModes, MIN, night, type Opts, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withJobs, withOldKit, wokeElsewhere, world } from './engine-harness.tsx'
@@ -530,7 +530,11 @@ test('asleep, where a merge deploys and its entry lets one run overnight, an adm
 })
 
 test("asleep where the repository only merges, labels, milestones, issue edits, a rerun of a pull request's run and any page in the browser go ahead, in the repository of the checkout or any other (#4583, #4919)", withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: { [`gh api ${runEndpoint('o/r', '9')} --jq ${RUN_PICK}`]: JSON.stringify({ event: 'pull_request', run_attempt: 1 }) } })
+  const { w, clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: {
+      [`gh api ${runEndpoint('o/r', '9')} --jq ${RUN_PICK}`]: JSON.stringify({ event: 'pull_request', run_attempt: 1, head_branch: 'fix-9', head_repo: 'o/r' }),
+      [`gh api ${pullsEndpoint('o/r', 'fix-9')} --jq ${PULLS_PICK}`]: JSON.stringify([{ number: 9, state: 'open', ref: 'fix-9', from: 'o/r' }]),
+    },
+  })
   await start($ as never, clock)
   for (const [n, c] of ['gh pr edit 31 --add-label bug --milestone Next', 'gh issue close 5', 'gh run rerun 9 --failed', 'gh issue edit 5 --repo x/y --add-label bug'].entries())
     expect({ c, said: await call($ as never, bash(c, `l${n}`)) }).toEqual({ c, said: 'ran' })
