@@ -442,12 +442,11 @@ export const apartFromTyped = (text: string, commands: readonly string[]): strin
 
 const escaped = (s: string) => s.replace(counted(/[.*+?^${}()|[\]\\]/g), '\\$&')
 
-/** Whether an unfinished step of `card` names `command`, in its title, value, actions or location. */
 export const onCard = (card: StepsCard | null, command: string): boolean => {
   if (!card) return false
   const rx = new RegExp(`(?<![\\w/])${escaped(command)}${ENDS}`)
   return card.steps.some(s => {
-    if (s.finished) return false
+    if (s.finished || s.isQuestion === true) return false
     const clicks = Array.isArray(s.clicks) ? s.clicks : s.clicks ? [s.clicks] : []
     return [s.title, s.value ?? '', s.location ?? '', ...clicks].some(t => counted(rx).test(t))
   })
