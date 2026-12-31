@@ -452,6 +452,9 @@ describe('what the question check is handed (#6073)', () => {
     expect(program).toContain('"isAway":true')
     expect(program).toContain('"answers":{}')
     expect(program).toContain('"isEmpty":true')
+    expect(program).toContain('"toolUseResult":')
+    expect(program).toContain('"multiSelect":true')
+    expect(program).toContain('"multiSelect":false')
   })
 
   test('the hold given for a question is no mark of the steps checks, so it never stops a step left in prose being asked about', async () => {

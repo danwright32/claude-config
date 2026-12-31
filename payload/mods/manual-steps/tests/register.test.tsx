@@ -3272,17 +3272,85 @@ const heldThenSaid = async ($: Engine, w: { turn: unknown }, after: string, betw
   expect((await turnStop($, after, true)).block).toBeUndefined()
 }
 
-test('a held turn whose reply lists the decision under "Decided for you" pins nothing (#6073)', withKit, async ($, on) => {
+const pickerAsking = (id: string, question: string, options: string[] = []) =>
+  JSON.stringify({
+    type: 'assistant',
+    isSidechain: false,
+    message: { content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question, header: 'Next', options: options.map(label => ({ label })), multiSelect: false }] } }] },
+  })
+const pickerClosed = (id: string) => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: id, isError: true, denial: 'user-rejected' })
+const BRANCH_DONE = 'The branch is rebased and the suite is green.'
+
+test('a held turn whose reply lists the decision under "Decided for you", naming the question in its own words, pins nothing and the log says so (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  await heldThenSaid(
+    $,
+    w,
+    '**Decided for you**\n\n- File and build both fixes in the tools repository, the retry for the nightly copy and the label on its alert: done. Close the two pull requests to undo it.',
+  )
+  expect(await band($)).toBeUndefined()
+  expect(logs.some(l => /took a question to Dan as decided under "Decided for you": "Do you want me to file and build both fixes/.test(l))).toBe(true)
+})
+
+test('a held turn in which Dan answers or closes a picker about the held question pins nothing, and the log says so (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  const about = pickerAsking('b1', 'File and build both fixes now?\n\nNeeds you: it opens two pull requests', ['The retry for the nightly copy and the label on its alert', 'Neither'])
+  for (const [i, result] of [pickerAnswered('b1'), pickerClosed('b1')].entries()) {
+    await heldThenSaid($, w, BRANCH_DONE, [about, result], `p${i + 1}`)
+    expect(await band($)).toBeUndefined()
+    expect(logs.filter(l => /took a question to Dan as asked in a picker he answered or closed: "Do you want me to file and build both fixes/.test(l))).toHaveLength(i + 1)
+  }
+})
+
+test('a held turn in which Dan answers or closes a picker about something else still has its question pinned (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+  await start($)
+  const turns = [
+    [pickerCall('b1'), pickerAnswered('b1')],
+    [pickerAsking('b1', ABOUT_SOMETHING_ELSE, ['#12', '#13']), pickerAnswered('b1')],
+    [pickerAsking('b1', ABOUT_SOMETHING_ELSE, ['#12', '#13']), pickerClosed('b1')],
+  ]
+  for (const [i, between] of turns.entries()) {
+    await heldThenSaid($, w, BRANCH_DONE, between, `p${i + 1}`)
+    expect((await bandText($))[1]).toMatch(FILES_QUESTION_ROW)
+    await typed($, 'composer')
+    expect(await band($)).toBeUndefined()
+  }
+  expect(logs.filter(l => /took a question to Dan/.test(l))).toEqual([])
+})
+
+test('a hold the record shows, with the reply before it out of the reader\'s reach, pins the question the session kept (#6073)', withKit, async ($, on) => {
   const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
   await start($)
-  await heldThenSaid($, w, '**Decided for you**\n\nI filed and built both fixes. Close the two pull requests to undo it.')
-  expect(await band($)).toBeUndefined()
+  expect((await turnStop($, NO_PICKER_REPLY)).block).toMatch(QUESTION_HOLD)
+  const wait = 'I will wait for your answer on filing both fixes before I go on.'
+  w.turn = [prompt(), questionHeld(), wrote(wait)].join('\n')
+  expect((await turnStop($, wait, true)).block).toBeUndefined()
+  expect((await bandText($))[1]).toMatch(FILES_QUESTION_ROW)
+})
+
+test('the fixed line written with no full stop, or as a list item, still lets the question go (#6073)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
+  await start($)
+  for (const [i, line] of ['Not a question for Dan', '- Not a question for Dan.'].entries()) {
+    await heldThenSaid($, w, `That was me thinking aloud.\n\n${line}`, [], `p${i + 1}`)
+    expect(await band($)).toBeUndefined()
+    expect(logs.filter(l => /let a question go as not one for Dan: "Do you want me to file and build both fixes/.test(l))).toHaveLength(i + 1)
+  }
 })
 
 test('a held turn that ends on no question has the question it was held for pinned, whatever its reply says (#6073)', withKit, async ($, on) => {
   const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
   await start($)
-  const replies = ['I will wait for your answer on filing both fixes before I go on.', 'Reflection: nothing to add this turn.', '**Decided for you**\n\n- Opened issue #12 at p3 in the Backlog milestone. Close it to undo.']
+  const replies = [
+    'I will wait for your answer on filing both fixes before I go on.',
+    'Reflection: nothing to add this turn.',
+    '**Decided for you**\n\n- Opened issue #12 at p3 in the Backlog milestone. Close it to undo.',
+    'Reflection done.\n\n**Decided for you**\n- Filed #6101 at p3 in the hooks milestone: the reader stops early on a long record.',
+    '**Decided for you**\n\nI filed and built both fixes. Close the two pull requests to undo it.',
+  ]
   for (const [i, after] of replies.entries()) {
     await heldThenSaid($, w, after, [], `p${i + 1}`)
     expect((await bandText($))[1]).toMatch(FILES_QUESTION_ROW)

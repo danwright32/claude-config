@@ -21695,29 +21695,47 @@ were right when measured) and a question whose picker Dan answered or closed him
 was written. A picker that closed while he was away, or came back with no answer, is no answer:
 the reader prints `isAway` for a result that holds `afkTimeoutMs` and `isEmpty` for one whose
 `answers` are empty with no typed response, and the question is held as if no picker was shown.
+A picker whose questions are all tick boxes (`multiSelect`) is the exception: sent with nothing
+ticked, it is his answer. The perl reader and the TypeScript one read both facts from the
+result alone, and count a typed response only when it is text with a character that is no
+space. An away result has never been seen in 28,743 session records on this Mac, and the three
+empty ones found there were all tick box pickers, two of which invite ticking none.
 The turn is held once, by the prompt it answers, read from the turn's own record (the hold
 begins with its own mark, `QUESTION_MARK`, which is no mark of the steps checks, so neither hold
 stands in for the other) and kept in the session's state with the question, so a record that
 never shows the hold cannot hold the turn twice. The hold names three ways on: take the
-recommendation and list it under "Decided for you" with what was asked and how to reverse it;
-ask in a picker with a reason that is true; or, where it was no question for him, write a line
-by itself, "Not a question for Dan." (`NOT_FOR_DAN`).
+recommendation and list it under "Decided for you", naming the question in its own words and
+how to reverse it; ask in a picker with a reason that is true; or, where it was no question for
+him, write a line by itself, "Not a question for Dan." (`NOT_FOR_DAN`).
 Once a turn has been held, the question it was held for is pinned on the steps card at the
-turn's end, as the row any added step is, for this session alone, unless one of three things
-came after the hold. Dan answered a picker, or closed one himself. A reply lists the decision
-under "Decided for you", judged by the text under that heading sharing a word of the question
-(its first four letters), so a list that decides something else lets nothing go. Or a reply
-holds the fixed line, which the log records with the question it let go. A held turn that ends
-on a question again has that question pinned in place of the held one, fixed line or not. So a
-reply that only says it will wait, a reflection that names no question, and a picker that was
-refused, failed its input check, closed while he was away or came back empty all end with the
-question pinned. An extra pin costs little, since his next message takes it off, and a missed
-one is the fault this check is for.
-The pinned question is taken off the card, never marked done, when Dan sends a message
-(`$.modkit.isDans`), or when he answers a picker in the main conversation that plainly asks it:
-the picker's question holds every word of the pinned question that has four letters or more and
-is not one said of anything ("want", "should", "which"), and the pinned question has at least
-three such words (`isAbout`). Otherwise the pin stays up until his next message. Measured on
+turn's end, as the row any added step is, for this session alone, unless something after the
+hold names that question. There are three such things, and the log records each with the
+question it let go. Dan answered a picker about it, or closed one himself: the picker's
+question, header and options share at least two of the question's words, and at least half of
+them (`isAskedIn`; a word here has four letters or more and is not one said of anything, such as
+"want", "should" or "which"). A picker about something else lets nothing go, and neither does
+one whose words the reader did not print (a call further back than its window). A reply lists
+the decision under "Decided for you": each thing listed there is judged by itself, by the same
+match on whole words, so a list that decides something else lets nothing go, and neither does
+one that names the question in other words. Or a reply holds the fixed line, with or without
+its full stop, alone on a line or as a list item. Measured on 7 days of records, 312 of 165,793
+pairs of a question and a list from another session let the question go (0.2%; a shared four
+letter stem, the rule before, let 64.4% go), and 3,236 of 416,598 pairs of a question and a
+picker from another session did (0.8%). A held turn that ends on a question again has that
+question pinned in place of the held one, fixed line or not, unless Dan answered a picker about
+it after it was written. Where the record shows the hold and not the reply before it (a reply
+further back than the reader's window), the question kept in the session's state is the one
+pinned. So a reply that only says it will wait, a reflection that names no question, a picker
+about something else, and a picker that was refused, failed its input check, closed while he
+was away or came back empty all end with the question pinned. An extra pin costs little, since
+anything he types takes it off, and a missed one is the fault this check is for.
+The pinned question is taken off the card, never marked done, when Dan sends a message of any
+kind (`$.modkit.isDans`), or when he answers a picker in the main conversation that plainly
+asks it: the picker's question holds every word of the pinned question that has four letters or
+more and is not one said of anything, and the pinned question has at least three such words
+(`isAbout`, stricter than the match above because this pin already stands). So a picker that
+asks the pinned question in other words does not take it off: the pin stays up until he types
+anything, or presses the row's Done. Measured on
 pairs taken from different sessions, 2 of 9,025 matched. A picker he closed, gave no answer to
 or was away for, a refused one, a subagent's and one that does not hold every such word take
 nothing off, and neither does one whose text he could not read whole (`askFault`, from the mod's

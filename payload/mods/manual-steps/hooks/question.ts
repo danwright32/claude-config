@@ -108,8 +108,8 @@ export type Asking = {
   askedOf: string | null
   heldFor: string | null
   saidAfterAsk: string[]
-  isAnsweredSince: boolean
-  isAnsweredAfterAsk: boolean
+  answeredSince: string[]
+  answeredAfterAsk: string[]
   shown: number
   refused: number
   unanswered: number
@@ -118,7 +118,7 @@ export type Asking = {
 const SHOWN_TO_DAN = 'user-rejected'
 const NOT_A_REFUSAL = ['interrupted', 'cancelled']
 
-type Picked = { answers?: unknown; afkTimeoutMs?: unknown; response?: unknown }
+type Picked = { questions?: unknown; answers?: unknown; afkTimeoutMs?: unknown; response?: unknown }
 
 const pickedOf = (result: unknown): Picked | null => (typeof result === 'object' && result !== null ? (result as Picked) : null)
 
@@ -130,19 +130,39 @@ export const answeredIn = (result: unknown): string[] => {
   return Object.entries(out.answers).flatMap(([question, answer]) => (isGiven(answer) ? [question] : []))
 }
 
+const isSaid = (response: unknown): boolean => typeof response === 'string' && counted(/[^ \t\n\r\f]/).test(response)
+
+const tickBoxOf = (question: unknown): unknown => (typeof question === 'object' && question !== null ? (question as { multiSelect?: unknown }).multiSelect : undefined)
+
+const isTickBoxes = (questions: unknown): boolean => Array.isArray(questions) && questions.some(q => tickBoxOf(q) === true) && !questions.some(q => tickBoxOf(q) === false)
+
 const isLeftUnanswered = (result: unknown): boolean => {
   const out = pickedOf(result)
   if (!out) return false
   if (out.afkTimeoutMs !== undefined) return true
-  return typeof out.answers === 'object' && out.answers !== null && Object.keys(out.answers).length === 0 && !isGiven(out.response)
+  return typeof out.answers === 'object' && out.answers !== null && Object.keys(out.answers).length === 0 && !isSaid(out.response) && !isTickBoxes(out.questions)
 }
 
-const pickerIds = (r: Rec): string[] =>
+type Shown = { question?: unknown; header?: unknown; options?: unknown }
+type Choice = { label?: unknown; description?: unknown }
+
+const saidIn = (parts: readonly unknown[]): string => parts.filter((part): part is string => typeof part === 'string' && part !== '').join(' ')
+
+const choiceWords = (options: unknown): string[] =>
+  Array.isArray(options) ? options.flatMap((o: unknown) => (typeof o === 'object' && o !== null ? [saidIn([(o as Choice).label, (o as Choice).description])] : [])) : []
+
+const pickerWords = (input: unknown): string => {
+  const questions = typeof input === 'object' && input !== null ? (input as { questions?: unknown }).questions : undefined
+  if (!Array.isArray(questions)) return ''
+  return saidIn(questions.flatMap((q: unknown) => (typeof q === 'object' && q !== null ? [(q as Shown).question, (q as Shown).header, ...choiceWords((q as Shown).options)] : [])))
+}
+
+const pickersIn = (r: Rec): { id: string; words: string }[] =>
   r.isAsking === true
     ? Array.isArray(r.callIds)
-      ? r.callIds.filter((id): id is string => typeof id === 'string')
+      ? r.callIds.flatMap(id => (typeof id === 'string' ? [{ id, words: '' }] : []))
       : []
-    : blocksOf(r).flatMap(b => (b.type === 'tool_use' && b.name === ASK_TOOL && typeof b.id === 'string' ? [b.id] : []))
+    : blocksOf(r).flatMap(b => (b.type === 'tool_use' && b.name === ASK_TOOL && typeof b.id === 'string' ? [{ id: b.id, words: pickerWords(b.input) }] : []))
 
 type Result = { id: string; isError: boolean; isUnanswered: boolean }
 
@@ -166,8 +186,8 @@ const turnStart = (recs: readonly Rec[]): number => {
 
 export const askingIn = (out: string): Asking => {
   const recs = recordsIn(out)
-  const asking: Asking = { isAsked: false, askedOf: null, heldFor: null, saidAfterAsk: [], isAnsweredSince: false, isAnsweredAfterAsk: false, shown: 0, refused: 0, unanswered: 0 }
-  const open = new Set<string>()
+  const asking: Asking = { isAsked: false, askedOf: null, heldFor: null, saidAfterAsk: [], answeredSince: [], answeredAfterAsk: [], shown: 0, refused: 0, unanswered: 0 }
+  const open = new Map<string, string>()
   let written: string | null = null
   for (const r of recs.slice(turnStart(recs))) {
     if (r.isSidechain === true) continue
@@ -175,20 +195,22 @@ export const askingIn = (out: string): Asking => {
       const text = textOf(r)
       if (text !== null) {
         written = text
-        asking.isAnsweredSince = false
+        asking.answeredSince = []
         if (asking.isAsked) asking.saidAfterAsk.push(text)
       }
-      for (const id of pickerIds(r)) open.add(id)
+      for (const picker of pickersIn(r)) open.set(picker.id, picker.words)
       continue
     }
     if (r.type !== 'user') continue
     const kind = typeof r.denial === 'string' ? r.denial : typeof r.toolDenialKind === 'string' ? r.toolDenialKind : null
     for (const result of resultsIn(r)) {
-      if (!open.delete(result.id)) continue
+      const words = open.get(result.id)
+      if (words === undefined) continue
+      open.delete(result.id)
       if (kind === SHOWN_TO_DAN || (!result.isError && !result.isUnanswered)) {
         asking.shown++
-        asking.isAnsweredSince = true
-        if (asking.isAsked) asking.isAnsweredAfterAsk = true
+        asking.answeredSince.push(words)
+        if (asking.isAsked) asking.answeredAfterAsk.push(words)
       } else if (!result.isError) asking.unanswered++
       else if (kind !== null && !NOT_A_REFUSAL.includes(kind)) asking.refused++
     }
@@ -204,7 +226,7 @@ export const askingIn = (out: string): Asking => {
 const WORD = /[\p{L}\p{N}]+/gu
 const WORD_MIN = 4
 const ABOUT_MIN = 3
-const STEM = 4
+const ASKED_MIN = 2
 const CUT = '...'
 const SAID_OF_ANYTHING = new Set(['want', 'with', 'this', 'that', 'these', 'those', 'have', 'will', 'would', 'should', 'could', 'shall', 'from', 'them', 'they', 'your', 'what', 'which', 'when', 'then', 'into', 'also', 'both', 'using'])
 
@@ -218,16 +240,46 @@ export const isAbout = (pinned: string, asked: string): boolean => {
   return [...ours].every(w => theirs.has(w))
 }
 
-const DECIDED = /^[\s>*_#-]*decided for you\b/im
-
-const stemsOf = (text: string): Set<string> => new Set([...wordsOf(text)].map(w => w.slice(0, STEM)))
-
-const decides = (text: string, question: string): boolean => {
-  const heading = counted(DECIDED).exec(text)
-  if (!heading) return false
-  const listed = stemsOf(text.slice(heading.index + heading[0].length))
-  return [...stemsOf(question)].some(stem => listed.has(stem))
+export const isAskedIn = (question: string, said: string): boolean => {
+  const ours = wordsOf(question)
+  const theirs = wordsOf(said)
+  const shared = [...ours].filter(w => theirs.has(w)).length
+  return shared >= ASKED_MIN && shared * 2 >= ours.size
 }
+
+const DECIDED = /^[\s>*_#-]*decided for you\b/im
+const HEADING = /^\s*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/
+const LISTED = /^\s*(?:[-*+]|\d+[.)])\s+/
+
+const decidedIn = (text: string): string[] => {
+  const heading = counted(DECIDED).exec(text)
+  if (!heading) return []
+  const [first = '', ...rest] = text.slice(heading.index + heading[0].length).split('\n')
+  const items: string[] = [first]
+  let isOpen = true
+  let isListed = false
+  for (const line of rest) {
+    if (counted(HEADING).test(line)) break
+    if (line.trim() === '') {
+      isOpen = false
+      continue
+    }
+    const isItem = counted(LISTED).test(line)
+    if (!isItem && isOpen) {
+      items[items.length - 1] += ` ${line}`
+      continue
+    }
+    if (!isItem && isListed) break
+    isListed ||= isItem
+    isOpen = true
+    items.push(line)
+  }
+  return items
+}
+
+const decides = (text: string, question: string): boolean => decidedIn(text).some(item => isAskedIn(question, item))
+
+const LET_GO = NOT_FOR_DAN.replace(counted(/\.$/), '').toLowerCase()
 
 const isLetGo = (text: string): boolean =>
   text.split('\n').some(
@@ -235,21 +287,26 @@ const isLetGo = (text: string): boolean =>
       line
         .replace(counted(/[*_>`]/g), '')
         .trim()
-        .toLowerCase() === NOT_FOR_DAN.toLowerCase(),
+        .replace(counted(/^(?:[-+]|\d+[.)])\s+/), '')
+        .replace(counted(/\.$/), '')
+        .trim()
+        .toLowerCase() === LET_GO,
   )
 
-export type QuestionEnd = { does: 'nothing'; letGo?: string } | { does: 'hold'; question: string } | { does: 'pin'; question: string }
+export type LetGo = { question: string; by: 'line' | 'picker' | 'list' }
+export type QuestionEnd = { does: 'nothing'; letGo?: LetGo } | { does: 'hold'; question: string } | { does: 'pin'; question: string }
 
 export const questionEnd = (last: string | null, asking: Asking, isLastRead: boolean): QuestionEnd => {
   const ask = last === null ? null : askAtEnd(last)
-  const isAnswered = isLastRead && asking.isAnsweredSince
-  if (!asking.isAsked) return ask === null || isAnswered ? { does: 'nothing' } : { does: 'hold', question: ask.question }
+  const since = isLastRead ? asking.answeredSince : []
+  if (!asking.isAsked) return ask === null || since.length > 0 ? { does: 'nothing' } : { does: 'hold', question: ask.question }
+  if (ask !== null) return since.some(words => isAskedIn(ask.question, words)) ? { does: 'nothing', letGo: { question: ask.question, by: 'picker' } } : { does: 'pin', question: ask.question }
   const heldFor = asking.heldFor
-  if (ask !== null) return isAnswered ? { does: 'nothing' } : { does: 'pin', question: ask.question }
-  if (heldFor === null || asking.isAnsweredAfterAsk) return { does: 'nothing' }
+  if (heldFor === null) return { does: 'nothing' }
+  if (asking.answeredAfterAsk.some(words => isAskedIn(heldFor, words))) return { does: 'nothing', letGo: { question: heldFor, by: 'picker' } }
   const said = [...asking.saidAfterAsk, ...(last === null ? [] : [last])]
-  if (said.some(isLetGo)) return { does: 'nothing', letGo: heldFor }
-  return said.some(text => decides(text, heldFor)) ? { does: 'nothing' } : { does: 'pin', question: heldFor }
+  if (said.some(isLetGo)) return { does: 'nothing', letGo: { question: heldFor, by: 'line' } }
+  return said.some(text => decides(text, heldFor)) ? { does: 'nothing', letGo: { question: heldFor, by: 'list' } } : { does: 'pin', question: heldFor }
 }
 
 export type Kept = { question: string | null }
@@ -258,8 +315,8 @@ export const questionAtStop = (out: string, last: string | null, wasAsked: (prom
   const turn = turnIn(out)
   const read = turn.texts.at(-1) ?? null
   const asking = askingIn(out)
-  const kept = asking.isAsked ? null : wasAsked(turn.promptId)
-  const end = questionEnd(last ?? read, kept ? { ...asking, isAsked: true, heldFor: kept.question } : asking, last === null || last === read)
+  const kept = wasAsked(turn.promptId)
+  const end = questionEnd(last ?? read, kept ? { ...asking, isAsked: true, heldFor: asking.heldFor ?? kept.question } : asking, last === null || last === read)
   return { ...end, promptId: turn.promptId }
 }
 
@@ -268,4 +325,4 @@ const CLIP = 120
 export const clipped = (question: string, max: number): string => (question.length > max ? `${question.slice(0, max - 3).trimEnd()}...` : question)
 
 export const questionHold = (question: string): string =>
-  `${QUESTION_MARK} ("${clipped(question, CLIP)}"), where he can miss it. Take your own recommendation, do it and list it under "Decided for you" with what was asked and how to reverse it, or ask it in a picker with a reason that is true. Otherwise it is pinned on his steps card. Not for him: write a line by itself: ${NOT_FOR_DAN}`
+  `${QUESTION_MARK} ("${clipped(question, CLIP)}"), where he can miss it. Take your own recommendation and list it under "Decided for you", naming the question in its own words and how to reverse it, or ask it in a picker with a reason that is true. Otherwise it is pinned on his steps card. Not for him: write a line by itself: ${NOT_FOR_DAN}`

@@ -3885,8 +3885,14 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   came back with no answer, let the question through. The reader now prints `isAway` for a result
   holding `afkTimeoutMs` and `isEmpty` for one whose `answers` are empty with no typed response,
   and neither counts as shown. No such result was found in the 7 days (the count prints 0 beside
-  2,108 shown and 279 refused), so the shape is taken from the picker's result type and from how
-  the area check reads it, and has not been seen in a real record.
+  2,108 shown and 279 refused). An away result has never been seen in the 28,743 session records
+  on this Mac, so its shape is taken from the picker's result type and from how the area check
+  reads it. Three empty results were found further back, and all three are pickers of tick boxes
+  (`multiSelect`), two of which invite ticking none. So an empty result counts as unanswered only
+  when the picker was not all tick boxes: sent with nothing ticked, a tick box picker is his
+  answer (second review, 2026-12-30). The perl reader and the TypeScript one now read both facts
+  from the result alone and agree on two shapes no real record has: a typed response of only
+  spaces, and one that is a list, are both no answer.
   What is pinned, and what takes it off (changed twice in review, 2026-12-30, from Dan's words
   above). As first built the question was pinned only where a guard had refused a picker in the
   turn; then whenever a held turn ended on a question again. Either way a reply with no question
@@ -3896,12 +3902,28 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   picker or closed one himself, a reply lists the decision under "Decided for you", or a reply
   holds the one fixed line the hold gives word for word ("Not a question for Dan."). A held turn
   that ends on a question again has that one pinned in its place, whatever else the reply says.
-  "Decided for you" counts only when the text under the heading shares a word of the question, by
-  its first four letters, since the end of turn review often lists decisions it made under that
-  heading, and an unrelated list would otherwise let the question go. The fixed line is
-  logged with the question it let go, so a session that used it to wave a real question off
-  leaves a trace. An extra pin costs little, since his next message takes it off, and a missed
-  one is the fault this issue is about.
+  After a hold, only what names that question lets it go (second review, 2026-12-30). As built
+  for the first review, three things let a held question go with nothing said. Any picker Dan
+  answered after the hold did, whatever it asked. A "Decided for you" list did when the text
+  under the heading shared one word of the question by its first four letters, which the end of
+  turn review's own lists nearly always do: 106,706 of 165,804 pairs of a question and a list
+  from another session, 64.4%. And where the reader printed the hold and not the reply before it
+  (a reply further back than its 4 MB window), the question kept in the session's state was not
+  read, so nothing was pinned. Now a picker lets the question go only when its question, header
+  and options share at least two of the question's distinguishing words and at least half of
+  them (`isAskedIn`), whether Dan answered it or closed it himself. That is looser than the match
+  that takes a standing pin off, because this picker follows the hold in the same turn; a picker
+  call the reader printed cut down, further back than its window, has no words and lets nothing
+  go. Each thing listed under "Decided for you" is judged by itself with the same match on whole
+  words, and the hold says to name the question there in its own words. Counted the reviewer's
+  way on 7 days of records (239 records, 187 questions, 911 replies with the heading), 312 of
+  165,793 pairs of a question and a list from another session let the question go, 0.2%, and
+  3,236 of 416,598 pairs of a question and a picker from another session, 0.8%. The kept
+  question is read whether or not the record shows the hold (`asking.heldFor ?? kept.question`).
+  The fixed line also counts without its full stop or as a list item. Each of the three is
+  logged with the question it let go, so a session that waved a real question off leaves a
+  trace. An extra pin costs little, since anything Dan types takes it off, and so does the row's
+  Done; a missed one is the fault this issue is about.
   As first built any picker the main conversation got back took every pinned question off, then
   one that held half of the pinned question's longer words. Half was too loose: an answered
   "Which pull request should be reviewed first?" took off "Should I merge the pull request now?",
@@ -3911,7 +3933,8 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   on a short list of words said of anything, and the pinned question must have at least three
   such words (`isAbout`); a pinned title cut at its limit leaves its last, cut word out. Counted
   the same way, 2 of 9,025 pairs match, both one question against two wordings of a picker on
-  the same piece of work in another session. Otherwise the pin stays up until his next message.
+  the same piece of work in another session. So a picker that asks the pinned question in other
+  words does not take a standing pin off: it stays up until he types anything or presses Done.
   A picker he closed, one he gave no answer to and one that closed while he was away take nothing
   off (the result's `isError`, its `answers` and its `afkTimeoutMs`, as the area check reads
   them). Since the mod now reads a picker's answer, the picker is judged first by the one check
@@ -3926,7 +3949,12 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   Not built, and why: a new look for the pinned row (a design is Dan's); a question above the
   last paragraph; a decision asked for with no question mark (measured above); taking an earlier
   pinned question off when the same turn ends on a reworded one (two rows can then stand until
-  his next message, since dropping one that may still wait is worse).
+  his next message, since dropping one that may still wait is worse); passing a question the
+  reply answers itself in a sentence that does not open with yes, no, not or because ("Which of
+  the two caused it? The second, the reader."), which is held and then needs the fixed line or is
+  pinned (7 of the second review's 10 such wordings, left as it is since an extra pin is the
+  cheap mistake). The second review's changes moved no hold: counted on the same 270 records of 7
+  days, the check before them and the check after both hold 147 turns, 21.0 a day.
 
 ### The band, shared by every mod
 

@@ -979,6 +979,12 @@ const isAsleep = async ($: EngineInterface): Promise<boolean> => {
   }
 }
 
+const LET_GO_BY = {
+  line: 'let a question go as not one for Dan',
+  picker: 'took a question to Dan as asked in a picker he answered or closed',
+  list: 'took a question to Dan as decided under "Decided for you"',
+} as const
+
 const questionAsk = async ($: EngineInterface, printed: TurnPrinted, last: string | null, isChained: boolean): Promise<string | null> => {
   let found: string | null = null
   try {
@@ -989,7 +995,7 @@ const questionAsk = async ($: EngineInterface, printed: TurnPrinted, last: strin
       return asked !== null && promptId === asked.promptId ? { question: asked.question } : null
     })
     if (end.does === 'nothing') {
-      if (end.letGo !== undefined) $.ui.log(`Manual steps let a question go as not one for Dan: "${clipped(end.letGo, QUESTION_TITLE_MAX)}"`)
+      if (end.letGo !== undefined) $.ui.log(`Manual steps ${LET_GO_BY[end.letGo.by]}: "${clipped(end.letGo.question, QUESTION_TITLE_MAX)}"`)
       return null
     }
     found = clipped(end.question, QUESTION_TITLE_MAX)

@@ -156,8 +156,10 @@ const TURN_READ = [
   '    my $res = $l =~ /"tool_use_id":"([^"]*)"/ ? qq(,"resultOf":"$1","isError":) . (index($l, q{"is_error":true}) >= 0 ? "true" : "false") : "";',
   '    my $dk = $res ne "" ? index($l, q{"toolDenialKind":"}) : -1;',
   '    my $den = $dk >= 0 && substr($l, $dk + 18, 48) =~ /^([a-z-]+)"/ ? qq(,"denial":"$1") : "";',
-  '    my $away = $res ne "" && index($l, q{"afkTimeoutMs":}) >= 0 ? q(,"isAway":true) : "";',
-  '    my $none = $res ne "" && $away eq "" && index($l, q{"answers":{}}) >= 0 && $l !~ /"response":"[^"]/ ? q(,"isEmpty":true) : "";',
+  '    my $tur = $res ne "" ? index($l, q{"toolUseResult":}) : -1;',
+  '    my $away = $tur >= 0 && index($l, q{"afkTimeoutMs":}, $tur) >= 0 ? q(,"isAway":true) : "";',
+  '    my $tick = $tur >= 0 && index($l, q{"multiSelect":true}, $tur) >= 0 && index($l, q{"multiSelect":false}, $tur) < 0;',
+  '    my $none = $tur >= 0 && $away eq "" && !$tick && index($l, q{"answers":{}}, $tur) >= 0 && substr($l, $tur) !~ /"response":"(?: |\\\\[ntrf])*(?:[^" \\\\]|\\\\[^ntrf])/ ? q(,"isEmpty":true) : "";',
   `    if (index($l, q{"toolDenialKind":"${REFUSED_KIND}"}) >= 0) {`,
   `      return $l if length($l) <= ${REFUSED_BYTES};`,
   '      my %v = top($l);',
@@ -181,6 +183,7 @@ const TURN_READ = [
   '  my $pin = index($l, qq{"name":"$tool"}) >= 0;',
   `  my $ask = index($l, q{"name":"${ASK_TOOL}"}) >= 0;`,
   '  return undef unless $pin || $ask;',
+  `  return $l if $win && $ask && length($l) <= ${REFUSED_BYTES};`,
   '  my $side = index($l, q{"isSidechain":true}) >= 0 ? "true" : "false";',
   '  my $calls = join(",", map { qq("$_") } $l =~ /"id":"([^"]*)"/g);',
   '  return qq({"type":"assistant","isSidechain":$side) . ($pin ? q(,"isPinning":true) : "") . ($ask ? q(,"isAsking":true) : "") . qq(,"callIds":[$calls]}\n);',
@@ -252,7 +255,7 @@ export type TurnRead = {
   stoppedAt: string | null
 }
 
-export type Block = { type?: unknown; name?: unknown; id?: unknown; tool_use_id?: unknown; is_error?: unknown }
+export type Block = { type?: unknown; name?: unknown; id?: unknown; input?: unknown; tool_use_id?: unknown; is_error?: unknown }
 export type Rec = {
   type?: unknown
   promptId?: unknown
