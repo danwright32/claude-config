@@ -16,11 +16,6 @@ export const PROSE_MARK = 'Your reply leaves Dan a step in prose'
 export const REFUSED_MARK = 'The permission check refused a call of yours in this turn'
 /** The words this mod's block for a turn it could not read to its start begins with (#3860). */
 export const UNREAD_MARK = 'Manual steps could not read this whole turn'
-/**
- * Every block this mod gives: the prose one, the page one (#1811), the refused call one (#3842) and
- * the unread turn one (#3860). A turn holding any is blocked by this mod again only for a call
- * refused after it.
- */
 const MARKS = [PROSE_MARK, PAGE_MARK, REFUSED_MARK, UNREAD_MARK]
 export const QUESTION_MARK = 'Your reply ends on a question to Dan in plain text'
 export const ASK_TOOL = 'AskUserQuestion'
@@ -90,29 +85,6 @@ export const OUT_BYTES = 3_000_000
 /** The reader's words for the limit it stopped at, as its `stopped` line carries them. */
 const STOPS = ['bytes', 'time', 'output']
 
-// What perl runs: the window, read by seeking to its start, cut to Claude's text records whole and each
-// user record cut to its promptId and whether it is this mod's own block, so the answer stays small
-// however large the tool results in the window are. Only an unescaped key matches, so the same words
-// inside a tool result, which a transcript holds escaped, do not. Perl, not tail and awk: on the last
-// 4 MB of a 200 MB transcript macOS's `tail -c` took 140 ms, reading the whole file, and awk 90 to 125
-// ms over its long lines, where perl reads and filters it in 15 (measured 2026-10-23). The byte count,
-// the file, the steps tool and the marks are its arguments, never part of its text.
-// #3842: the record of a call the permission check refused is printed whole, being small, so its kind
-// is read from the record itself; and a call of the steps tool with no text beside it is printed as a
-// mark of its own, so a step pinned after a refusal is seen in its place in the turn.
-// #3860: three more things are read. A refused call's record too long to print whole is cut down to
-// its top level fields by `top`, which steps over strings and nested values, so the kind is still
-// read from the record itself. Each tool result is printed with the id of its call and whether it
-// is an error, and each steps tool call with every id its record holds (its own among them), so a
-// call that failed is told from one that pinned a step. And when the window does not hold a record
-// of another prompt, the turn began before it: the reader then walks back from the window's start,
-// a chunk at a time, printing the same records without Claude's texts, until it meets a record of
-// another prompt or the transcript's first byte, or has gone `$far` bytes or `$ms` milliseconds,
-// or holds as much as it may print with the window's records (`$out` bytes in all), where it
-// prints a line saying it stopped and at which of the three. A line the window's first byte lands
-// inside is read by that walk, whole; one that byte begins is the window's own. So the read starts
-// one byte before the window: a line that ends there is the walk's, cut off at its newline. The
-// walk's records are met newest first and printed oldest first.
 const TURN_READ = [
   'use Time::HiRes ();',
   'my ($n, $far, $ms, $out, $f, $tool, @marks) = @ARGV;',
@@ -229,7 +201,6 @@ const TURN_READ = [
 export type TurnRead = {
   /** What Claude wrote in the turn, one entry per record, oldest first. */
   texts: string[]
-  /** One of this mod's own blocks is already in the turn. */
   isOurs: boolean
   /** The prompt the turn answers, or null when the window held no record of it. */
   promptId: string | null
@@ -322,11 +293,6 @@ export const textOf = (r: Rec): string | null => {
   return parts.length ? parts.join('\n\n') : null
 }
 
-/**
- * The turn now ending, from what the reader printed: its texts, whether this mod already blocked in
- * it, the prompt it answers, and the calls in it the permission check refused (#3842), those left
- * with no steps tool call after them and all of them.
- */
 export const turnIn = (out: string): TurnRead => {
   const recs = recordsIn(out)
   let promptId: string | null = null
@@ -452,20 +418,6 @@ export const turnRead = async (transcript: string, run: TurnRun): Promise<TurnPr
 /** What the turn's end asks about calls the permission check refused. */
 export type RefusalAsk = { ask: 'none' } | { ask: 'refused'; calls: number } | { ask: 'unread' }
 
-/**
- * What to ask at this turn end about refused calls (#3842, #3860). `said` is everything Claude
- * wrote in the turn, its last message included; `isHeld` whether this mod already blocked in the
- * turn, or in this chain of turn ends when the turn could not be read; `answers` whether some of
- * these texts say in one line that nothing is Dan's to do.
- *
- * A refusal no turn end has asked about is asked about, held already or not, unless Claude said
- * the line after it: the line said for an earlier refusal does not answer a later one, and only
- * the refusals it does not answer are counted. With none,
- * a turn that could not be read to its start is said to be unread, since a refusal in the stretch
- * never read would otherwise pass as no refusal. That is not said when the turn was already held,
- * when a step pinned in the part that was read answers whatever came before it, or when the line
- * was said anywhere in the part that was read.
- */
 export const refusalAsk = (turn: TurnAt, said: readonly string[], isHeld: boolean, answers: (said: readonly string[]) => boolean): RefusalAsk => {
   if (turn.state === 'unreadable') return turn.isUnfinished && !isHeld && !answers(said) ? { ask: 'unread' } : { ask: 'none' }
   if (turn.refusedUnasked > 0) {

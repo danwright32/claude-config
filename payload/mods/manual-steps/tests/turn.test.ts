@@ -3,10 +3,6 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { PAGE_MARK } from '../hooks/page.ts'
 import { ASK_TOOL, FAR_BYTES, FAR_MS, OUT_BYTES, PROSE_MARK, QUESTION_MARK, REFUSED_MARK, TURN_BYTES, TURN_TIMEOUT_MS, UNREAD_MARK, refusalAsk, turnAt, turnIn, turnOf, turnRead, unreadStep, type TurnAt, type TurnRun } from '../hooks/turn.ts'
 
-// #1608: every message Claude wrote since the turn began, read from the tail of the transcript, so a
-// step handed over in an earlier message of the turn is judged as well as the last one. The reader
-// keeps only what the reader needs: Claude's text records whole, and each user record cut down to
-// its promptId and whether it carries this mod's own block.
 
 // The records as the reader prints them (Claude Code's own shape, measured 2026-10-23: every record
 // of a turn that Dan's prompt started carries that prompt's promptId, Stop hook feedback included).
@@ -70,9 +66,6 @@ describe('turnAt', () => {
   }
   const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false })
 
-  // #1811, #3842: each of this mod's blocks is a mark, the step left in prose, the page of steps
-  // the refused call and the unread turn, so a turn holding any of them is blocked by this mod again
-  // only for a call refused after it.
   test('reads the transcript\'s last bytes through perl, the path and each mark as arguments, never in the program', async () => {
     const { asked, run } = runs(ok([user('p1'), said('hello')].join('\n')))
     expect(await turnAt(T, run)).toEqual({ state: 'read', texts: ['hello'], isOurs: false, promptId: 'p1', refused: 0, refusedUnasked: 0, saidAfterUnasked: [], refusedMet: 0, isPinned: false, isCutShort: false, stoppedAt: null })

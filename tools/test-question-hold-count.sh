@@ -99,6 +99,24 @@ has "and says it read none" "$out" "0 session records of a session at the prompt
 out="$(node "$TOOL" --projects "$W/missing" 2>&1)"; code=$?
 [ "$code" -eq 3 ] && check "a folder that cannot be read exits 3" ok || check "a folder that cannot be read exits 3" "exit=$code"
 has "and says nothing was counted" "$out" "so nothing was counted"
+mkdir -p "$W/limit/one" "$W/limitsleep" "$W/badsleep" "$W/linked/one"
+{ prompt l1; said l1 'Shall I go on with the next file?' "$NIGHT"; } > "$W/limit/one/l1.jsonl"
+printf '{"since":%s}\n' "$(node -e 'console.log(Date.parse("2026-12-28T03:00:00.000Z"))')" > "$W/limitsleep/$(node -e 'console.log(Date.parse("2026-12-28T11:00:00.000Z"))')-limit-l1.json"
+out="$(node "$TOOL" --projects "$W/limit" --sleep "$W/limitsleep" 2>&1)"
+has "a night that ended on a usage limit is a night of sleep mode too" "$out" "1 turn end in sleep mode ends on a question and is left alone"
+printf '{"since":' > "$W/badsleep/$(node -e 'console.log(Date.parse("2026-12-28T11:00:00.000Z"))')-woke-l1.json"
+out="$(node "$TOOL" --projects "$W/limit" --sleep "$W/badsleep" 2>&1)"; code=$?
+[ "$code" -eq 0 ] && check "a night record that cannot be read does not stop the count" ok || check "a night record that cannot be read does not stop the count" "exit=$code"
+has "and it is counted and said" "$out" "0 nights read, 1 night record could not be read"
+{ prompt k1; said k1 'Both fixes are written up.'; } > "$W/linked/one/k1.jsonl"
+ln -s "$W/linked/one/gone.jsonl" "$W/linked/one/k2.jsonl"
+ln -s "$W/linked/gone" "$W/linked/two"
+out="$(node "$TOOL" --projects "$W/linked" --sleep "$W/sleep" 2>&1)"; code=$?
+[ "$code" -eq 0 ] && check "a record or a project folder that is a link to nothing does not stop the count" ok || check "a record or a project folder that is a link to nothing does not stop the count" "exit=$code: $out"
+has "and each is counted as not read" "$out" "1 session record of a session at the prompt, last written in 7 days, read in $W/linked; 0 headless and 0 naming no entrypoint passed over, 2 more could not be read"
+ln -s "$TOOL" "$W/count-by-another-name.ts"
+out="$(node "$W/count-by-another-name.ts" --projects "$W/linked" --sleep "$W/sleep" 2>&1)"
+has "run through a link of another name, it still counts" "$out" "1 session record of a session at the prompt"
 out="$(node "$TOOL" --days nine 2>&1)"; code=$?
 [ "$code" -eq 2 ] && check "an argument it does not understand exits 2" ok || check "an argument it does not understand exits 2" "exit=$code"
 

@@ -327,27 +327,12 @@ export const carriedIn = (card: StepsCard): StepsCard => ({
   steps: card.steps.map(s => (s && typeof s === 'object' && !(typeof s.pinnedBy === 'string' && s.pinnedBy) ? { ...s, pinnedBy: EARLIER_SESSION } : s)),
 })
 
-/**
- * What is recorded when Claude's verdict finishes the last open step of `card` (#3864), for a mod
- * that acts on a card worked through: when, and how many of its steps were done in this session
- * and were this session's own. Counted: a step Claude checked or took on Dan's word. Not counted:
- * one taken off undone, one found done when it was pinned or finished in an earlier session, one
- * another mod added (that mod finishes it, not Claude), and one another session pinned, which
- * includes one marked as an earlier session's whether or not this session's id is known. A step
- * that names no session is counted, and so is one naming a session while this session's id is not
- * known: whose it is cannot be told, and it was done here.
- */
 export const emptiedBy = (card: StepsCard, session: string | undefined, at: number): StepsEmptied => {
   const isDoneHere = (s: StepsStep) => (s.finished === 'checked' || s.finished === 'per-you') && !s.isEarlier && !s.isAdded
   const isOwn = (s: StepsStep) => !s.pinnedBy || (s.pinnedBy !== EARLIER_SESSION && (session === undefined || s.pinnedBy === session))
   return { at, done: card.steps.filter(s => isDoneHere(s) && isOwn(s)).length }
 }
 
-/**
- * `card`, just pinned through the steps tool, with every unfinished step another mod added to `prior`
- * (#1107) kept at its end: pinning replaces the card, and those steps are not Claude's to drop. One
- * the new card already holds, by its title, is not listed twice.
- */
 export const keepAdded = (card: StepsCard, prior: StepsCard | null | undefined): StepsCard => {
   if (!prior || !Array.isArray(prior.steps)) return card
   const titles = new Set(card.steps.map(s => s.title))

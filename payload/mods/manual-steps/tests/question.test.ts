@@ -419,7 +419,7 @@ describe('questionHold', () => {
     expect(words.startsWith(`${QUESTION_MARK} `)).toBe(true)
   })
 
-  test('says both ways on, and that the question is pinned at the turn end otherwise (#6073)', () => {
+  test('says all three ways on, and that the question is pinned at the turn end otherwise (#6073)', () => {
     expect(words).toContain('"Decided for you"')
     expect(words).toMatch(/quoting the question word for word/)
     expect(words).not.toContain('in its own words')

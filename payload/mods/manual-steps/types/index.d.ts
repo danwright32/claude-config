@@ -34,10 +34,6 @@ export type StepsStep = {
   isPressed?: boolean
   /** Finished in an earlier session and carried into this one's card, so drawn grey with its age (#886). */
   isEarlier?: boolean
-  /**
-   * Added by another mod through the noun (#1107), not by Claude's steps tool, so a later pin, which
-   * replaces the card, keeps it while it is unfinished.
-   */
   isAdded?: boolean
   /**
    * For this session alone (#3770): never kept in the project's store, so it is not carried into the
@@ -46,7 +42,6 @@ export type StepsStep = {
   isSessionOnly?: boolean
   /** Drawn with no Done (#3770): the step is done by an act that ends the session, so a press could only start a turn. */
   isNoDone?: boolean
-  /** A question to Dan that a held turn ended on again (#6073): taken off the card when he sends a message or answers a picker that asks it. */
   isQuestion?: boolean
   /**
    * The session that pinned it, by its id (#3770): set when the steps tool pins the step or another

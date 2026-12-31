@@ -3249,7 +3249,7 @@ const pinnedQuestion = async ($: Engine, w: { turn: unknown }, reply = REFUSED_P
   return turnStop($, reply)
 }
 
-test('a turn that ends on a question to Dan with no picker tried is held once and told its two ways on, and ending on it again pins it (#6073)', withKit, async ($, on) => {
+test('a turn that ends on a question to Dan with no picker tried is held once and told its three ways on, and ending on it again pins it (#6073)', withKit, async ($, on) => {
   const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') })
   await start($)
   const first = await turnStop($, NO_PICKER_REPLY)

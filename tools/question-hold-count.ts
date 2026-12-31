@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { askAtEnd, askingIn, questionAtEnd, questionAtStop, type Ask } from '../payload/mods/manual-steps/hooks/question.ts'
 import { recordsIn, textOf, turnIn, turnReadArgv, type Rec } from '../payload/mods/manual-steps/hooks/turn.ts'
 import { fromTilde, turnsOf } from './steps-phrase-count.ts'
@@ -48,23 +49,33 @@ export const isHeadless = (entrypoint: string): boolean => entrypoint.startsWith
 
 export type Night = { since: number; woke: number }
 
-export const nightsIn = (folder: string): Night[] | null => {
+export const nightsIn = (folder: string): { nights: Night[]; unread: number } | null => {
   let names: string[]
   try {
     names = readdirSync(folder)
   } catch {
     return null
   }
-  return names.flatMap(name => {
-    const woke = /^(\d+)-woke-.*\.json$/.exec(name)?.[1]
-    if (woke === undefined) return []
+  let unread = 0
+  const nights = names.flatMap(name => {
+    const ended = /^(\d+)-(?:woke|limit)-.*\.json$/.exec(name)?.[1]
+    if (ended === undefined) return []
     try {
       const since = (JSON.parse(readFileSync(join(folder, name), 'utf8')) as { since?: unknown }).since
-      return typeof since === 'number' && Number.isFinite(since) ? [{ since, woke: Number(woke) }] : []
-    } catch {
-      return []
-    }
+      if (typeof since === 'number' && Number.isFinite(since)) return [{ since, woke: Number(ended) }]
+    } catch {}
+    unread++
+    return []
   })
+  return { nights, unread }
+}
+
+const statOf = (path: string): Stats | null => {
+  try {
+    return statSync(path)
+  } catch {
+    return null
+  }
 }
 
 type End = { lines: string[]; at: number | null }
@@ -161,7 +172,7 @@ const main = (): number => {
   }
   const since = Date.now() - days * 86_400_000
   const read = nightsIn(sleep)
-  const nights = read ?? []
+  const nights = read?.nights ?? []
   const seen = new Map<string, Judged>()
   let files = 0
   let headless = 0
@@ -171,12 +182,15 @@ const main = (): number => {
   try {
     for (const project of readdirSync(projects).sort()) {
       const dir = join(projects, project)
-      if (!statSync(dir).isDirectory()) continue
+      const folder = statOf(dir)
+      if (folder === null) unread++
+      if (!folder?.isDirectory()) continue
       for (const name of readdirSync(dir).sort()) {
         if (!name.endsWith('.jsonl')) continue
         const path = join(dir, name)
-        const stat = statSync(path)
-        if (stat.mtimeMs < since) continue
+        const stat = statOf(path)
+        if (stat === null) unread++
+        if (stat === null || stat.mtimeMs < since) continue
         let entrypoint: string | null
         try {
           entrypoint = entrypointOf(path)
@@ -225,7 +239,7 @@ const main = (): number => {
   console.log(`Of those, ${ofKind('ends')} end on the question and ${ofKind('then-more')} on a question with a sentence after it.`)
   if (where) for (const h of holds) console.log(`  hold ${h.at} (${h.kind})`)
   console.log(
-    `Not held: ${plural(sum(j => j.asleep), 'turn end', 'turn ends')} in sleep mode ${sum(j => j.asleep) === 1 ? 'ends' : 'end'} on a question and ${sum(j => j.asleep) === 1 ? 'is' : 'are'} left alone${read === null ? ` (no night of sleep mode was read: ${fromTilde(sleep)} could not be listed)` : ` (${plural(nights.length, 'night', 'nights')} read)`}; ${sum(j => j.answered)} ${sum(j => j.answered) === 1 ? 'ends' : 'end'} on a question whose picker Dan answered or that a hold already covered; ${passes.length} more hold a question mark and pass.`,
+    `Not held: ${plural(sum(j => j.asleep), 'turn end', 'turn ends')} in sleep mode ${sum(j => j.asleep) === 1 ? 'ends' : 'end'} on a question and ${sum(j => j.asleep) === 1 ? 'is' : 'are'} left alone${read === null ? ` (no night of sleep mode was read: ${fromTilde(sleep)} could not be listed)` : ` (${plural(nights.length, 'night', 'nights')} read${read.unread ? `, ${plural(read.unread, 'night record', 'night records')} could not be read` : ''})`}; ${sum(j => j.answered)} ${sum(j => j.answered) === 1 ? 'ends' : 'end'} on a question whose picker Dan answered or that a hold already covered; ${passes.length} more hold a question mark and pass.`,
   )
   if (where) for (const p of passes) console.log(`  pass ${p}`)
   console.log(
@@ -235,4 +249,12 @@ const main = (): number => {
   return 0
 }
 
-if (process.argv[1] !== undefined && import.meta.url.endsWith(process.argv[1].replace(/^.*\//, ''))) process.exit(main())
+const isRunAsTool = (): boolean => {
+  try {
+    return process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isRunAsTool()) process.exitCode = main()

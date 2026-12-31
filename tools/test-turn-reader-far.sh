@@ -275,9 +275,6 @@ has "and is let go by a picker whose option is the question itself" "$(asking "$
 { prompt p1; said p1 'The branch is green.\n\nShould I merge the pull request now?'; held p1; picker a1 'Which pull request should be reviewed first?' 'The reader fix'; picked p1 a1 false '{"Asked":"The reader fix"}'; said p1 'Reviewed.'; } > "$W/q-shared.jsonl"
 has "a short question stays pinned after a picker about the same work that shares two of its three telling words" "$(asking "$W/q-shared.jsonl")" "does=pin"
 
-# ---- A picker call at the reader's limits ----
-# A picker call is printed whole only up to 65,536 bytes; a longer one is printed cut down, with
-# none of its words, so it can let nothing go.
 { prompt p1; said p1 "$ASKS"; held p1; picker a1 'Save the three rules now?' 'Save them' false "$(perl -e 'print "z" x 64000')"; picked p1 a1 false '{"Asked":"Save them"}'; said p1 'That is settled.'; } > "$W/q-under.jsonl"
 out="$(asking "$W/q-under.jsonl")"
 has "a picker call a little under 65,536 bytes is printed whole" "$out" "words=10"
@@ -287,8 +284,6 @@ out="$(asking "$W/q-over.jsonl")"
 has "a picker call of over 65,536 bytes is printed cut down, with none of its words" "$out" "words=0"
 has "and still counts as one shown to him" "$out" "shown=1"
 has "so the held question stays pinned" "$out" "does=pin"
-# A window full of picker calls, each printed whole: 72 of about 60 KB, 4.3 MB of them after the
-# hold, which is more than the 4,194,304 bytes the engine keeps of what a process prints.
 PAD="$(perl -e 'print "z" x 60000')"
 { prompt p1; said p1 "$ASKS"; held p1; for n in $(seq 1 72); do picker "f$n" 'Save the three rules now?' 'Save them' false "$PAD"; picked p1 "f$n" false '{"Asked":"Save them"}'; done; said p1 'That is settled.'; } > "$W/q-full.jsonl"
 out="$(read_turn "$W/q-full.jsonl")"

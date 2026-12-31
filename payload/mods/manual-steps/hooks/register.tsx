@@ -912,9 +912,6 @@ const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0],
   const made = cardFrom({ heading: e.heading, steps: [{ ...e.step, checked: 'not-done' }] })
   // Refused to the caller: a hook that throws is skipped, and the caller would hear only that it did not answer.
   if ('refusal' in made) return { deny: made.refusal }
-  // Marked as another mod's, so a later pin through the steps tool keeps it. #3770: one for this
-  // session alone is never kept for the next, and one with no Done is done by the act itself; and
-  // it records this session as the one that pinned it.
   const by = await sessionId($)
   const added = {
     ...(made.card.steps[0] as StepsCard['steps'][number]),
@@ -1067,19 +1064,6 @@ const noteEmptied = async ($: EngineInterface, card: StepsCard, at: number): Pro
   }
 }
 
-// #863: the turn's end, judged on what Claude wrote. A step left waiting on Dan in prose, with no
-// unfinished step on a card he can see (a carried card is held, not shown), is sent back to be
-// pinned. A block from a hook beneath is kept beside this one.
-// #1608: every message of the turn is read from the transcript, not only the last, since the step
-// can sit in an earlier one while the last is the session reflection. Once the turn is read, the
-// turn itself says whether this mod already blocked in it, so it blocks at most once per turn even
-// in a chain another Stop hook started, and again only for a call refused after that block;
-// unread, it falls back to the last message and to that chain.
-// #3652: a slash command handed to Dan to type is answered only by an unfinished step naming it.
-// #3842: a call the permission check refused in the turn is answered only by a step pinned after
-// it, by the one line saying nothing from it is Dan's, or by the line saying none of the steps
-// are his now, which answers every ask here. No other words of the reply answer it.
-// #3655: cut for time or thrown, it sends nothing back, and the declared pass it ends in says why.
 const stepsAsk = async ($: EngineInterface, e: Parameters<Hook<'classic.Stop'>>[1], r: Awaited<ReturnType<typeof pagesAtStop>>, turn: TurnAt, last: string | null): Promise<Awaited<ReturnType<typeof pagesAtStop>>> => {
   if (turn.state === 'unreadable')
     $.ui.log(`Manual steps could not read this turn from its transcript, so only its last message was checked for a step left in prose, and it was not checked for a question to Dan: ${turn.why}`)
@@ -1328,9 +1312,6 @@ export const register: Register = on => {
     if (taken) return { deny: taken }
     // #1811: called and not refused, it answers a page of steps published this turn (hooks/pages.ts).
     await notePinned($)
-    // A step found done keeps how and when it finished on the card this one replaces (#886), and an
-    // unfinished step another mod added stays on it (#1107). Each step records the session that
-    // pinned it (#3770): the one the replaced card holds for it, else this one.
     const prior = (await $.state.get(cardRef)).value ?? null
     const card = keepAdded(keepFinished(pinnedBy(made.card, prior, await sessionId($)), prior), prior)
     if (nextStep(card) === undefined) {
