@@ -228,7 +228,7 @@ fi
 pending_diff=""
 scope_unknown=0
 if [ "$commit_in_chain" -eq 1 ]; then
-  pending_diff="$(git diff --cached -- . "${EXCLUDES[@]}" 2>/dev/null)"
+  pending_diff="$(git -c core.quotePath=false diff --cached -- . "${EXCLUDES[@]}" 2>/dev/null)"
 
   # What the commit will take beyond the index, from the one reader every push hook shares
   # (claude-config#442, #457). This hook turned the add's scope into files itself, and so did two
@@ -250,7 +250,7 @@ if [ "$commit_in_chain" -eq 1 ]; then
     [ -n "$f" ] || continue
     if git -C "$top" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
       pending_diff="${pending_diff}
-$(git -C "$top" diff HEAD -- "$f" "${EXCLUDES[@]}" 2>/dev/null || git -C "$top" diff -- "$f" "${EXCLUDES[@]}" 2>/dev/null)"
+$(git -C "$top" -c core.quotePath=false diff HEAD -- "$f" "${EXCLUDES[@]}" 2>/dev/null || git -C "$top" -c core.quotePath=false diff -- "$f" "${EXCLUDES[@]}" 2>/dev/null)"
     else
       # Asked here, outside the subshell below, so a scanner that cannot answer stops the push:
       # 0 excluded, 1 not, anything else a scanner that failed (lessons review of #609).

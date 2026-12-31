@@ -1236,6 +1236,30 @@ R=$(make_repo wf-accented "$WF_JOB_NONE" "$ACCENTED_WF")
 out=$(run_hook "git push" "$R")
 assert_contains "#3925 a workflow file named with a letter outside ASCII is still read as a workflow" 'L313' "$out"
 
+R=$(make_repo wf-accented-new 'notes' notes.txt)
+mkdir -p "$R/.github/workflows"
+printf '%s\n' "$WF_JOB_NONE" > "$R/$ACCENTED_WF"
+out=$(run_hook "git add $ACCENTED_WF && git commit -qm wf && git push" "$R")
+assert_contains "#3925 a new workflow file named with a letter outside ASCII, added and committed by the pushing command, is read as a workflow" 'L313' "$out"
+
+R=$(make_repo wf-accented-staged 'notes' notes.txt)
+mkdir -p "$R/.github/workflows"
+printf '%s\n' "$WF_JOB_NONE" > "$R/$ACCENTED_WF"
+git -C "$R" add "$ACCENTED_WF"
+out=$(run_hook "git commit -qm wf && git push" "$R")
+assert_contains "#3925 a staged workflow file named with a letter outside ASCII, committed by the pushing command, is read as a workflow" 'L313' "$out"
+
+R=$(make_repo wf-accented-tracked 'name: ci' "$ACCENTED_WF")
+out=$(run_hook "git push" "$R")
+case "$out" in
+  *L313*) FAIL=$((FAIL+1)); echo "FAIL: (control) the workflow file as first committed was meant to raise nothing, so the next row is about the change alone ($out)" ;;
+  *) PASS=$((PASS+1)); echo "PASS: (control) the workflow file as first committed raises nothing" ;;
+esac
+printf '%s\n' "$WF_JOB_NONE" > "$R/$ACCENTED_WF"
+out=$(run_hook "git add $ACCENTED_WF && git commit -qm wf && git push" "$R")
+assert_contains "#3925 a tracked workflow file named with a letter outside ASCII, changed and committed by the pushing command, is read as a workflow" 'L313' "$out"
+
+R=$(make_repo wf-nowhere "$WF_JOB_NONE" "$ACCENTED_WF")
 out=$(run_hook "git push" "$R" TMPDIR="$WORK/no-such-folder")
 assert_contains "#3925 a reading that could not be opened: the advisory says it did not run" 'LESSONS ADVISORY DID NOT RUN' "$out"
 assert_contains "#3925 a reading that could not be opened: the notice carries the reader's own reason" "no folder could be made in $WORK/no-such-folder" "$out"

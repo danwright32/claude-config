@@ -290,6 +290,16 @@ $QV_LINE
 bgf_rows "$WORKDIR/bent" scripts/probe.sh "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" "some_cmd" bent_caught bent_tally
 bgf_reading_rows "$WORKDIR/bent-reading" scripts/probe.sh "$BENT_PUSHED" "$BENT_CLEAN" "$BENT_BAD" bent_run bent_tally 2 diff "PUSH BLOCKED" "could not read" "SKIP_GREP_QV_CHECK=1"
 
+ACCENTED_SH="$(printf 'scripts/caf\303\251.sh')"
+ACCENTED_WORK="$(bgf_repo "$WORKDIR/accented" scripts/probe.sh "$BENT_PUSHED" "$BENT_CLEAN")"
+printf '%s' "$BENT_BAD" > "$ACCENTED_WORK/$ACCENTED_SH"
+git -C "$ACCENTED_WORK" add "$ACCENTED_SH" >/dev/null 2>&1
+hook_run "$ACCENTED_WORK" "git push"
+case "$HOOK_RC>$HOOK_MSG" in
+  '2>'*"$ACCENTED_SH: "*) bent_tally "#3925 a file not yet committed, named with a letter outside ASCII, is named as it is written in the refusal" ok ;;
+  *) bent_tally "#3925 a file not yet committed, named with a letter outside ASCII, is named as it is written in the refusal" "the gate answered $HOOK_RC and said: ${HOOK_MSG:0:300}" ;;
+esac
+
 echo ""
 if [ "$fail" -eq 0 ]; then
   echo "test-check-grep-quiet-invert: ALL PASSED ($pass checks)"

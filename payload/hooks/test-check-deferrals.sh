@@ -804,6 +804,29 @@ run_push "$W" "git push"
 want_rc 2 "#3925 push hook: a committed doc named with a letter outside ASCII is judged as the markdown it is"
 want_says "$ACCENTED_DOC:3: future work:" "#3925 push hook: and the finding names the file as it is written"
 
+W="$(mk_repo p-accented-new)"
+mkdir -p "$W/docs"
+printf '# Plan\n\nThe widget is future work.\n' > "$W/$ACCENTED_DOC"
+run_push "$W" "cd $W && git add $ACCENTED_DOC && git commit -qm doc && git push"
+want_rc 2 "#3925 push hook: a new doc named with a letter outside ASCII, added and committed by the pushing command, is judged as markdown"
+want_says "$ACCENTED_DOC:3: future work:" "#3925 push hook: and that finding names the new file as it is written"
+
+W="$(mk_repo p-accented-staged)"
+mkdir -p "$W/docs"
+printf '# Plan\n\nThe widget is future work.\n' > "$W/$ACCENTED_DOC"
+"${G[@]}" -C "$W" add "$ACCENTED_DOC" >/dev/null 2>&1
+run_push "$W" "cd $W && git commit -qm doc && git push"
+want_rc 2 "#3925 push hook: a staged doc named with a letter outside ASCII, committed by the pushing command, is judged as markdown"
+want_says "$ACCENTED_DOC:3: future work:" "#3925 push hook: and that finding names the staged file as it is written"
+
+W="$(mk_repo p-accented-tracked)"
+commit_file "$W" "$ACCENTED_DOC" $'# Plan\n\nThe widget is built.\n'
+"${G[@]}" -C "$W" push -q origin main >/dev/null 2>&1
+printf '# Plan\n\nThe widget is future work.\n' > "$W/$ACCENTED_DOC"
+run_push "$W" "cd $W && git commit -qam doc && git push"
+want_rc 2 "#3925 push hook: a tracked doc named with a letter outside ASCII, changed and committed by the pushing command, is judged as markdown"
+want_says "$ACCENTED_DOC:3: future work:" "#3925 push hook: and that finding names the tracked file as it is written"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

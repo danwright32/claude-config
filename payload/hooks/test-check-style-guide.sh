@@ -1036,6 +1036,23 @@ case "$BGF_RC>$BGF_SAID" in
   *) bent_tally "#3925 a text file named x.woff is judged, whatever rule of the checkout calls it binary" "the gate answered $BGF_RC and said: ${BGF_SAID:0:300}" ;;
 esac
 
+ACCENTED_SRC="$(printf 'app/caf\303\251.ts')"
+STAGED_WORK="$(bgf_repo "$WORKDIR/accented-staged" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
+printf '%s\n' "$BAD" > "$STAGED_WORK/$ACCENTED_SRC"
+git -C "$STAGED_WORK" add "$ACCENTED_SRC" >/dev/null 2>&1
+run_style_hook "$E2E" "cd $STAGED_WORK && git commit -qm staged && git push"
+case "$STYLE_CODE>$STYLE_MSG" in
+  '2>'*"$ACCENTED_SRC: "*) bent_tally "#3925 a staged file named with a letter outside ASCII is named as it is written in the refusal" ok ;;
+  *) bent_tally "#3925 a staged file named with a letter outside ASCII is named as it is written in the refusal" "the gate answered $STYLE_CODE and said: ${STYLE_MSG:0:300}" ;;
+esac
+TRACKED_WORK="$(bgf_repo "$WORKDIR/accented-tracked" "$ACCENTED_SRC" "$BENT_PUSHED" "$BENT_CLEAN")"
+printf '%s\n' "$BAD" > "$TRACKED_WORK/$ACCENTED_SRC"
+run_style_hook "$E2E" "cd $TRACKED_WORK && git commit -qam tracked && git push"
+case "$STYLE_CODE>$STYLE_MSG" in
+  '2>'*"$ACCENTED_SRC: "*) bent_tally "#3925 a tracked file named with a letter outside ASCII, changed and committed by the pushing command, is named as it is written" ok ;;
+  *) bent_tally "#3925 a tracked file named with a letter outside ASCII, changed and committed by the pushing command, is named as it is written" "the gate answered $STYLE_CODE and said: ${STYLE_MSG:0:300}" ;;
+esac
+
 MIXED_WORK="$(bgf_repo "$WORKDIR/mixed" app/copy.ts "$BENT_PUSHED" "$BENT_CLEAN")"
 mkdir -p "$MIXED_WORK/assets"
 asset_bytes > "$MIXED_WORK/assets/a[1].zip"

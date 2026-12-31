@@ -121,7 +121,7 @@ if [ -n "$from" ]; then
     || reading_refusal "what the commits from $from to HEAD change"
 fi
 diff="${diff}
-$(git diff HEAD 2>/dev/null)"
+$(git -c core.quotePath=false diff HEAD 2>/dev/null)"
 [ -n "$diff" ] || exit 0
 
 findings="$(printf '%s' "$diff" | python3 -c '

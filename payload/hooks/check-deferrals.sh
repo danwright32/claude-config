@@ -219,11 +219,11 @@ untracked_block() {  # $1 = an untracked path; a real unified diff against nothi
   esac
   # awk rather than head, so the producer is read to its end: a consumer that leaves early kills
   # the producer under pipefail and the pipeline reads as failed (L183).
-  git diff --no-index "${CTX[@]}" /dev/null "$1" 2>/dev/null | awk 'NR <= 4000'
+  git -c core.quotePath=false diff --no-index "${CTX[@]}" /dev/null "$1" 2>/dev/null | awk 'NR <= 4000'
   printf '\n'
 }
 if [ "$commit_in_chain" -eq 1 ]; then
-  pending_diff="$(git diff --cached "${CTX[@]}" -- . "${EXCLUDES[@]}" 2>/dev/null)"
+  pending_diff="$(git -c core.quotePath=false diff --cached "${CTX[@]}" -- . "${EXCLUDES[@]}" 2>/dev/null)"
   # What the commit will take beyond the index, from the one reader every push hook shares
   # (claude-config#442, #457). This hook turned the add's scope into files itself, and so did two
   # others, each its own way; one of them read the whole working tree (L370, L613).
@@ -238,7 +238,7 @@ if [ "$commit_in_chain" -eq 1 ]; then
     [ -n "$f" ] || continue
     if git -C "$top" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
       pending_diff="${pending_diff}
-$(git -C "$top" diff "${CTX[@]}" HEAD -- "$f" "${EXCLUDES[@]}" 2>/dev/null || git -C "$top" diff "${CTX[@]}" -- "$f" "${EXCLUDES[@]}" 2>/dev/null)"
+$(git -C "$top" -c core.quotePath=false diff "${CTX[@]}" HEAD -- "$f" "${EXCLUDES[@]}" 2>/dev/null || git -C "$top" -c core.quotePath=false diff "${CTX[@]}" -- "$f" "${EXCLUDES[@]}" 2>/dev/null)"
     else
       pending_diff="${pending_diff}
 $(cd "$top" && untracked_block "$f")"

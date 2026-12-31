@@ -188,15 +188,15 @@ if [ -n "$from" ]; then
 fi
 if [ "$commit_in_chain" -eq 1 ]; then
   raw="$raw
-$(git diff "${diff_opts[@]}" --cached 2>/dev/null)"
+$(git -c core.quotePath=false diff "${diff_opts[@]}" --cached 2>/dev/null)"
   pending_list="$(ps_pending_files "$cmd")"
   [ "${pending_list%%$'\n'*}" = "WIDENED" ] && pending_widened=1
   loop_input="$(printf '%s\n' "$pending_list" | tail -n +2)" || true
   while IFS= read -r f; do
     [ -n "$f" ] && [ -f "$repo_root/$f" ] || continue
-    one="$(git -C "$repo_root" diff "${diff_opts[@]}" -- "$f" 2>/dev/null)"
+    one="$(git -C "$repo_root" -c core.quotePath=false diff "${diff_opts[@]}" -- "$f" 2>/dev/null)"
     # Nothing against the index means the file is untracked: read it whole, as a new file.
-    [ -n "$one" ] || one="$(git -C "$repo_root" diff --no-index "${diff_opts[@]}" /dev/null "$f" 2>/dev/null)"
+    [ -n "$one" ] || one="$(git -C "$repo_root" -c core.quotePath=false diff --no-index "${diff_opts[@]}" /dev/null "$f" 2>/dev/null)"
     raw="$raw
 $one"
   done <<LOOP_INPUT
