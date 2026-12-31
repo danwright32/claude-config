@@ -1,7 +1,7 @@
 {
   "name": "auto-session-name",
   "version": "0.1.0",
-  "description": "Names an unnamed interactive session ten minutes in or after its first exchange, with one Haiku call, and gives every new Remote Control entry the session's name, so the Claude app still shows it after an account switch. It connects a session that loses Remote Control again under that exact name, unless Dan disconnected it. Never rewords a name Dan typed.",
+  "description": "Names an unnamed interactive session ten minutes in or after its first exchange, with one Haiku call, and gives every new Remote Control entry the session's name, so the Claude app still shows it after an account switch. It connects a session that loses Remote Control again under that exact name, unless Dan disconnected it; while a turn runs it types /remote-control into the session's own Terminal tab instead. Never rewords a name Dan typed.",
   "author": { "name": "Dan Wright" },
   "types": "./types/index.d.ts",
   "dependencies": ["mod-kit"]
