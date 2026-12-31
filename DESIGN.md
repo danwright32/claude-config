@@ -498,6 +498,68 @@ worktree and /private/tmp folders plus 5.1 GB of subagent transcripts):
   reads the kinds from `transcript_files` here, refuses a window longer than the records reach, and
   copies the window to `~/.claude/state/record-copies`, so a recount reads the same set.
 
+### A live session's scratchpad is guarded at the hand back (#4056)
+
+The daily removal above reaches only an ended session, and a session that orchestrates for days is
+never one: on 2026-12-01 such a session's scratchpad held 19 GB when the disk ran out. What it does
+is README "What an agent leaves in the scratchpad" and "The low free space warning". The choices:
+
+- **A separate guard from #3235, not a kind for disk-clean.** disk-clean judges a session from the
+  outside, after it has ended, by quiet and the registry; a live session's folders are being
+  written as it reads them, and only the session knows which are finished. The hand back is the
+  one moment both are known: the agent is done with its folder, and the session is about to read.
+- **The hand back report carries it, not a prompt hook.** A hand back that arrives while the
+  orchestrating session is busy is a queued message that runs no prompt hook (475 of 843 hand
+  backs in that session), so only the report itself reaches the session every time. A PreToolUse
+  hook could rewrite the report (`updatedInput`), but that was not measured to work on the hand
+  back tool, and a refusal there is (agent-leftovers-gate.sh has refused hand backs since #3561).
+  The cost is one extra round trip for an agent when there is something to say; below 100 MB in
+  its own folder and 2 GB in the scratchpad, and with the free space check answering neither 3 (under
+  the floor) nor 4 (falling fast toward zero), nothing is asked.
+- **Extended into agent-leftovers-gate.sh, as a second reader.** That gate already owns "what an
+  agent leaves behind at its hand back" for processes; a second hook on the same event would have
+  repeated its payload reading, sleep handling, spool and refusal count.
+- **A hand back it cannot read is let through, saying the check did not run.** The gate reports what
+  an agent left and stops nothing, and what makes a payload unreadable is not something the agent can
+  change, so a refusal there would take away the hand back with no remedy (#3561).
+- **Whose folder, when finished and which hand back are one question, answered from evidence.** The
+  first version took a folder an agent named in any command as its own, a hand back it let through as
+  the agent's end, and one count of refusals for the agent's whole life. The opening review found
+  what each cost: an agent that had only listed a folder was told to remove it, a folder was offered
+  as finished while a later hook sent its agent back, and a fix round was never asked. So a folder is
+  owned by a write or by being the one folder the brief names, it is finished by its agent's stop
+  while nobody at work names it, and the count belongs to one accepted hand back. Every doubt falls
+  on the side that leaves files alone: an unread command owns nothing, and an unread folder or an
+  agent with no recorded stop finishes nothing. The price is a folder nobody is asked about, which
+  still counts in the total and in what is not known to be finished.
+- **It never removes.** Who removes is who owns the files: the agent its own, the session the
+  finished folders of its own scratchpad (L9). The refusal names what to remove first.
+- **The warning rides on PostToolUse and PostToolUseFailure, not PreToolUse.** After a command
+  runs, nothing a hook does can hold that command up or refuse it, which is right for a notice on
+  every Bash call of every agent. The answer is reused for a minute, so the check's own readings
+  are not taken every few seconds. It is a hook of its own beside the prompt's: a prompt hook's
+  plain output is context and a tool call hook's is lost, so one script serving both could print
+  words that reach nobody, and the scan for that (`test-hook-notice.sh`) reads a script as a whole.
+- **An event says only what it measured, and reads the rest from a record.** Several events
+  describe one folder or one warning (a hand back, its retry, the stop after it, a later hand back;
+  a prompt and a tool call), and each is a process of its own that knows nothing of the others.
+  Written as if each were the only one, they contradict or repeat each other: a stop said a report
+  did not name a folder when a stop reads no report, and a tool call answered from a reading older
+  than the one a prompt had just acted on. So what each event leaves for the next has one home per
+  hook (the session's record in `lib/agent-scratch.py`, the hearers' records and the last reading
+  in `lib/free-space-answer.sh`), every event reads and writes it, and a sentence about something the
+  event did not measure is worded as what the record holds. Whether a report arrived is the one fact
+  the record cannot hold: this hook runs before the others on the same event, so a hand back it lets
+  through can still be refused, and the stop then kept quiet about a folder nobody had been told of.
+  So the stop reads the reports that were accepted from the agent's transcript, by the same rule for
+  naming a folder. It waits up to 3 seconds for an answer not yet written, since whether Claude Code
+  has written it by the time the stop runs was not measured.
+- **A reading that has to guess gives no owner.** The review of the first version found the same
+  fault in several programs: a `-` taken for a file, an option's value for a destination, a word only
+  the shell can finish for a path. Each made another agent's folder this one's, and the refusal then
+  told an agent to clear it. So one function decides which word is a place, each program lists the
+  options it knows, and an option outside the list gives nothing (L192).
+
 ### Keeping the test runner's boundary at one directory
 
 Rejected for #120, and it is what the runner did for its whole life.
