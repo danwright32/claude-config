@@ -12987,8 +12987,8 @@ else. The suite scans the gate's source and fails when any function but
 the ones it lists names those notes or a reader that hands them on unpicked, when a function
 listed for the switch stops asking it, or when `main()` makes any judge but the one with the
 switch off; and it asks that judge directly that it keeps nothing of such a text and says it met
-one. One too long to read whole, more
-than `MAX_WAYS` of them for one path, or more than `MAX_READINGS` runs for one call, is refused
+one. A thing a path may hold that is too long to read whole, more
+than `MAX_WAYS` such things for one path, or more than `MAX_READINGS` runs for one call, is refused
 as a check that could not be made. A copy from a
 touched source can fail whole and leave its target as it was: after `cp post.sh b`, a heredoc
 given up on that holds `rm calm.sh` and `cp -R calmdir calm.sh` makes `cp -R calm.sh b` fail, and
@@ -12998,7 +12998,9 @@ Before this, `cp post.sh made.sh`, then the quoted words `printf true > made.sh`
 open, left `made.sh` read as `true`, and `bash made.sh` after it was allowed. The cost is that a
 text the reader gives up on that writes a file and then runs it is refused, where the gate used to
 read what was written. Still unread: a real write the crude cut hides, because it reads the
-redirection as inside a quote, is not noted at all. Suite: `test-slack-drafts-unread-write-notes.sh`.
+redirection as inside a quote, is not noted at all, and quoted words of such a text that name a
+`cd` or a setting of a variable are still followed as commands, so a script that posts can run by
+a relative path or through that variable. Suite: `test-slack-drafts-unread-write-notes.sh`.
 
 Since claude-config#3356 one refusal says what to run instead. `bun test` with test files named,
 typed in a mod's folder, is refused where the gate cannot find a module one of those files imports
