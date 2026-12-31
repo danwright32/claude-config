@@ -458,6 +458,8 @@ mkdir -p "$ASSETS/art dir" "$ASSETS/every"
 printf 'ASSETBYTES\n\0\n' > "$ASSETS/art dir/Shot.PNG"
 printf 'ASSETBYTES\n\0\n' > "$ASSETS/plan.docx"
 printf 'echo TEXTNAMEDASSET\n' > "$ASSETS/notes.ZIP"
+printf 'echo TEXTNAMEDDB\n' > "$ASSETS/notes.db"
+printf 'echo TEXTNAMEDDOC\n' > "$ASSETS/notes.DOC"
 printf 'echo NULSOURCE\n\0\n' > "$ASSETS/tool.sh"
 printf '*.PNG diff\n*.docx diff\n*.sh -diff\n' >> "$ASSETS/.gitattributes"
 ASSET_TYPES=(${PG_ASSET_TYPES[@]+"${PG_ASSET_TYPES[@]}"})
@@ -477,10 +479,12 @@ same "#3925 a file git finds binary, named as an image, an office file or any li
 same "#3925 each is said to differ: the two named here and two of every listed type" \
   "$((2 + 2 * ${#ASSET_TYPES[@]}))" "$(LC_ALL=C grep -c '^Binary files .* differ$' <<< "$got")"
 case "$got" in *"Binary files /dev/null and b/art dir/Shot.PNG differ"*) ok ;; *) bad "#3925 an image named in capitals, in a folder with a space, is said to differ" ;; esac
-for type in png jpg jpeg gif pdf docx xlsx pptx wasm sqlite woff2 zip mp4; do
+for type in png jpg jpeg gif pdf docx xlsx pptx wasm sqlite woff2 zip mp4 sqlite3 db tar doc xls psd zst; do
   case "$got" in *"Binary files /dev/null and b/every/small.$type differ"*) ok ;; *) bad "#3925 .$type is a listed asset type" ;; esac
 done
 case "$got" in *'+echo TEXTNAMEDASSET'*) ok ;; *) bad "#3925 a text file named notes.ZIP is still shown as text" ;; esac
+case "$got" in *'+echo TEXTNAMEDDB'*) ok ;; *) bad "#3925 a text file named notes.db is still shown as text" ;; esac
+case "$got" in *'+echo TEXTNAMEDDOC'*) ok ;; *) bad "#3925 a text file named notes.DOC is still shown as text" ;; esac
 case "$got" in *'+echo NULSOURCE'*) ok ;; *) bad "#3925 a source file holding a null byte is still shown as text, though the commit's own attributes say -diff" ;; esac
 mv "$PG_DIR/assets" "$PG_DIR/assets.kept" 2>/dev/null
 mkdir "$PG_DIR/assets"
@@ -495,6 +499,12 @@ for named in "art dir/Shot.PNG" plan.docx every/small.woff2 notes.ZIP tool.sh la
 done
 same "#3925 a file on disk is an asset only when its name ends in a listed type and its first 8000 bytes hold a null byte, as git judges it" \
   "art dir/Shot.PNG=asset plan.docx=asset every/small.woff2=asset notes.ZIP=read tool.sh=read late.png=read no-such.png=read README=read " "$asset_said"
+asset_said=""
+for named in every/small.db every/CAPITALS.DOC every/small.tar notes.db notes.DOC; do
+  if pg_asset_file "$ASSETS/$named"; then asset_said="$asset_said$named=asset "; else asset_said="$asset_said$named=read "; fi
+done
+same "#3925 a database, an old office file and a tar archive on disk are assets, and a text file named notes.db or notes.DOC is still read" \
+  "every/small.db=asset every/CAPITALS.DOC=asset every/small.tar=asset notes.db=read notes.DOC=read " "$asset_said"
 
 RULES="$TMPROOT/committed-rules"
 cp -R "$T" "$RULES"

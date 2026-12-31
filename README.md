@@ -3366,9 +3366,9 @@ own no (the merge conflicts, the reference is not there, the commit is no ancest
 before the text: a comparison that failed partway has already printed some of it. The folder of a
 reader that was killed is removed by the next reading. `pg_diff` compares every file as text, so
 the lines a file with a null byte adds are shown, apart from a known binary asset: a file whose
-name ends in one of `PG_ASSET_TYPES` (fonts, images, office files, archives, sound and video, in
-small letters or capitals) and that git's own check of its first 8000 bytes finds binary. Of such
-a file it says only that it differs, as git does without `--text`. It does this with an attributes
+name ends in one of `PG_ASSET_TYPES` (fonts, images, office files, archives, databases, sound and
+video, in small letters or capitals) and that git's own check of its first 8000 bytes finds
+binary. Of such a file it says only that it differs, as git does without `--text`. It does this with an attributes
 file of its own in the reading's folder (`* diff`, then `!diff` for each type), handed to that one
 git call as `core.attributesFile`, so no list of files goes on a command line and no attribute of
 the repository is read. `pg_asset_file <path>` answers the same question of a file on disk, for a
@@ -3419,7 +3419,8 @@ What an ordinary push can newly meet:
   advisory. A line added in such a file is now judged like any other, where main's gates saw only
   that a binary file differed.
 - All four leave a known binary asset out of that, through `pg_diff`: a font, an image, an office
-  file, an archive, a sound or video file. Its bytes read as text hold an emoji sequence by chance
+  file, an archive, a database, a sound or video file. Its bytes read as text hold an emoji
+  sequence by chance
   (about one in every 37 KB of random bytes), and a large one read whole could run a hook past its
   time (not measured). A file is left out only when both hold: its name ends in one of
   `PG_ASSET_TYPES` in `lib/push-git.sh`, in small letters or capitals, and git's own detection

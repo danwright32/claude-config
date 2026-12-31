@@ -122,8 +122,8 @@ pg_ask() {
   esac
 }
 
-PG_ASSET_TYPES=(ttf otf ttc woff woff2 eot png jpg jpeg gif webp ico icns bmp tif tiff avif heic pdf docx xlsx pptx
-  zip gz tgz bz2 xz 7z jar wasm sqlite mp3 mp4 m4a mov wav ogg webm)
+PG_ASSET_TYPES=(ttf otf ttc woff woff2 eot png jpg jpeg gif webp ico icns bmp tif tiff avif heic psd pdf doc docx xls xlsx pptx
+  zip tar gz tgz bz2 xz zst 7z jar wasm sqlite sqlite3 db mp3 mp4 m4a mov wav ogg webm)
 
 PG__ASSET_ENDINGS=()
 
