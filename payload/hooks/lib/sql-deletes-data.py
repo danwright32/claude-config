@@ -729,7 +729,7 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
             return _refuse("run a statement with " + client, said(verdict, "it", " ".join(statement.split())[:SHOWN], why),
                            verdict == DELETES)
         return _refuse("run " + ("a database command" if client == "unread" else "a statement with " + client),
-                       "whether it deletes data cannot be told: " + f[0][:400], False)
+                       "whether it deletes data cannot be told: " + getattr(f, "unread", f[0])[:400], False)
     return PASS
 
 
