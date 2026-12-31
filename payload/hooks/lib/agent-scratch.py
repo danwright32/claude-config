@@ -7,6 +7,7 @@ import datetime
 import fcntl
 import glob
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -17,7 +18,10 @@ import time
 import zoneinfo
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import session_record  # noqa: E402
 
+ANSWER_WAITS = session_record.WAITS + (1.5,)
 MAX_REFUSALS = 2
 SLACK = 2.0
 STARTED = time.monotonic()
@@ -533,10 +537,17 @@ def read_agent(transcript, sp, deadline):
 
 
 def answered(told, transcript, sp):
-    deadline = time.monotonic() + left('AGENT_SCRATCH_READ_SECONDS')
-    while told.unanswered and time.monotonic() < deadline:
-        time.sleep(0.1)
+    bound = left('AGENT_SCRATCH_READ_SECONDS')
+    deadline = time.monotonic() + bound
+    turns = [wait for wait, spent in zip(ANSWER_WAITS, itertools.accumulate(ANSWER_WAITS)) if spent <= bound]
+
+    def read_again(last):
+        nonlocal told
         told = read_agent(transcript, sp, deadline) or told
+        return not told.unanswered or time.monotonic() >= deadline
+
+    if told.unanswered:
+        session_record.waited(read_again, turns, time.sleep)
     return told
 
 
