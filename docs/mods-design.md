@@ -1191,7 +1191,8 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
 - **Said at the start (#6115).** An interactive session looks for its own record a minute after it
   starts, up to five looks a minute apart, and says one transcript line once two looks found it
   missing. A look that failed, or a folder that is not there, says nothing there, and neither does a
-  headless run. A resumed session that has said it does not say it again.
+  headless run. A mod loaded again while the session's record is open does not say it again; a
+  session resumed after a clean end starts a new record, so there it is said once more.
 - **Where it is asked.** The list, the archive at a session start and the search for a transcript
   (made for every session the list calls open) ask the one rule. A session's own record on disk is
   gone on with only where its process also began before the last stamp, so a session resumed after a
