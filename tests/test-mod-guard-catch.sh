@@ -31,6 +31,7 @@ ROOT="$(cd "$DIR/.." && pwd)"
   exit 1
 }
 suite_deadline_arm || exit $?
+. "$ROOT/payload/hooks/lib/wall-yardstick.sh" || { echo "FAIL: $ROOT/payload/hooks/lib/wall-yardstick.sh could not be read, so the timed row has no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 CHECK="$ROOT/tools/check-mod-guard-catch.sh"
 HOLD="$ROOT/payload/mods/mod-kit/hooks/hold.ts"
 PASS="$ROOT/payload/mods/mod-kit/hooks/cutpass.ts"
@@ -85,6 +86,11 @@ export const register = (on, reg) => {
   reg.on('tool.call', async ($, e, next) => next(e))
     // a comment between the registration and its catch
     .catch(watchesOnly)
+  on('tool.run', async ($, e, next) => next(e)).catch(watchesOnly)
+  on('tool.run' as 'tool.call', async ($, e, next) => {
+    noted(e.tool_use_id)
+    return next(e)
+  }).catch(watchesOnly)
   on('session.start', async ($, e, next) => next(e))
 }
 TS
@@ -97,7 +103,7 @@ printf "on('tool.call', async (\$, e, next) => next(e))\n" > "$OK/clean/tests/st
 printf "on('tool.call', async (\$, e, next) => next(e))\n" > "$OK/clean/hooks/register.test.ts"
 run "$OK"
 [ "$code" -eq 0 ] && check "tool hooks ending in the four shared catches pass" ok || check "tool hooks ending in the four shared catches pass" "exit $code: $out"
-has "3 mods checked in $OK, 5 tool.call and tool.check hooks read, 0 not ending in a shared catch. Hooks per mod: clean=5" \
+has "3 mods checked in $OK, 7 tool.call, tool.check and tool.run hooks read, 0 not ending in a shared catch. Hooks per mod: clean=7" \
   && check "and the mods, the hooks read and the hooks per mod are counted" ok || check "and the mods, the hooks read and the hooks per mod are counted" "$out"
 
 # 2. Each way a tool hook is without the shared catch fails, named with its mod, file and line.
@@ -181,6 +187,32 @@ export const register = on => {
   on('tool.run', async ($, e, next) => next(e))
 }
 TS
+mkmod "$BAD" run-refuses <<'TS'
+import { watchesOnly, cutCall } from './mod-kit/hold.ts'
+export const register = on => {
+  on('tool.run', async ($, e, next) => (e.input.bad ? { deny: 'no' } : next(e))).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => next(e)).catch(($, e, next) => cutCall('the mod', e, next))
+  on('tool.judge', async ($, e, next) => next(e)).catch(watchesOnly)
+}
+TS
+mkmod "$BAD" run-unread <<'TS'
+import { watchesOnly } from './mod-kit/hold.ts'
+export const register = on => {
+  on('tool.run', async ($, e, next) => judged(e) ?? next(e)).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => (bad(e) ? { ['deny']: 'no' } : next(e))).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => ({ ...(await next(e)), isEnd: true })).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => next({ ...e, x: 1 })).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { if (bad(e)) return; return next(e) }).catch(watchesOnly)
+  on('tool.run', judged).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { if (e.tool_use_id) return next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { e.input.x = 1; return next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { changed(e); return next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { next(e.tool_use_id); return next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, e, next) => { next(e) }).catch(watchesOnly)
+  on('tool.run', async ($, next, e) => next(e)).catch(watchesOnly)
+  on('tool.run', { tool: 'Bash' }, async ($, e, next) => next(e)).catch(watchesOnly)
+}
+TS
 mkmod "$BAD" named-event <<'TS'
 const EVENT = 'tool.call'
 export const register = on => { on(EVENT, async ($, e, next) => next(e)) }
@@ -221,12 +253,108 @@ fails_with no-copy "and no such file is beside it" "a mod with no copy of hold.t
 fails_with stale-copy "is not mod-kit's hooks/hold.ts byte for byte" "a mod whose hold.ts is not mod-kit's fails"
 named judges | grep -F "register.ts:3:" | grep -qF "a tool.judge hook decides whether a call runs" && check "a tool.judge hook fails, since no shared catch is written for it" ok || check "a tool.judge hook fails, since no shared catch is written for it" "$(named judges)"
 named judges | grep -F "register.ts:4:" | grep -qF "a tool.run hook decides whether a call runs" && check "and a tool.run hook" ok || check "and a tool.run hook" "$(named judges)"
+named judges | grep -F "register.ts:4:" | grep -qF ".catch(watchesOnly)" && check "and is told how one that only watches ends" ok || check "and is told how one that only watches ends" "$(named judges)"
+RUN_UNREAD="is declared watchesOnly and is not read as one that only watches"
+while IFS='|' read -r line what; do
+  named run-unread | grep -F "register.ts:$line:" | grep -qF "$RUN_UNREAD" && check "a tool.run hook $what fails, though it ends in watchesOnly" ok || check "a tool.run hook $what fails, though it ends in watchesOnly" "$(named run-unread)"
+done <<'CASES'
+3|that refuses through a helper
+4|that denies under a computed key
+5|that answers isEnd
+6|that hands on a changed event
+7|with a second return
+8|whose handler is given by name
+9|that answers on one path only
+10|that writes to the event
+11|that hands the whole event to a helper
+12|that runs the call twice
+13|that answers nothing
+14|whose parameters are in another order
+15|with a matcher
+CASES
+named run-refuses | grep -F "register.ts:3:" | grep -qF "$RUN_UNREAD" && check "a tool.run hook declared a watcher that denies fails" ok || check "a tool.run hook declared a watcher that denies fails" "$(named run-refuses)"
+named run-refuses | grep -F "register.ts:4:" | grep -qF "a tool.run hook decides whether a call runs" && check "a tool.run hook ending in any other catch fails" ok || check "a tool.run hook ending in any other catch fails" "$(named run-refuses)"
+named run-refuses | grep -F "register.ts:5:" | grep -qF "a tool.judge hook decides whether a call runs" && check "a tool.judge hook declared a watcher still fails" ok || check "a tool.judge hook declared a watcher still fails" "$(named run-refuses)"
 fails_with named-event "its event is not a plain string, so whether it is a tool hook cannot be read" "a registration whose event is not a plain string fails, never passed unread"
 fails_with member "the tool.call hook has no catch" "a hook registered through a member call is read as a hook"
 fails_with unclosed "could not be read to its end" "a registration that never closes fails, never passed unread"
 fails_with second-file "/hooks/more.tsx:3: the tool.check hook has no catch" "a hook in another file of the mod is found, named with that file and line"
-has "22 mods checked in $BAD, 22 tool.call and tool.check hooks read, 22 not ending in a shared catch" \
+has "24 mods checked in $BAD, 38 tool.call, tool.check and tool.run hooks read, 38 not ending in a shared catch" \
   && check "and the count says how many hooks do not end in a shared catch" ok || check "and the count says how many hooks do not end in a shared catch" "$(printf '%s\n' "$out" | tail -n 1)"
+SHAPES="$TMP/shapes"; mkkit "$SHAPES"
+HANDLER="async (\$, e, next) =>"
+shape(){   # $1 = mods dir  $2 = mod  $3 = one registration, printf's %b escapes read, H for the handler's parameters
+  printf "import { watchesOnly } from './mod-kit/hold.ts'\nexport const register = on => {\n%b\n}\n" "${3//H/$HANDLER}" | mkmod "$1" "$2"
+}
+shapes=()
+while IFS='|' read -r what source; do
+  shapes+=("$what")
+  shape "$SHAPES" "shape-${#shapes[@]}" "$source"
+done <<'CASES'
+with a line end after return|on('tool.run', H {\n return\n next(e)\n}).catch(watchesOnly)
+with a line end after return, under the event's cast|on('tool.run' as 'tool.call', H {\n return\n next(e)\n}).catch(watchesOnly)
+that returns a string|on('tool.run', H {\n return 'refused'\n next(e)\n}).catch(watchesOnly)
+that returns a template|on('tool.run', H {\n return `refused`\n next(e)\n}).catch(watchesOnly)
+that returns a regex|on('tool.run', H {\n return /x/\n next(e)\n}).catch(watchesOnly)
+with a line comment after return|on('tool.run', H {\n return // nothing\n next(e)\n}).catch(watchesOnly)
+with a block comment holding a line end after return|on('tool.run', H {\n return /*\n*/ next(e)\n}).catch(watchesOnly)
+with a comment between return and next|on('tool.run', H {\n return /**/ next(e)\n}).catch(watchesOnly)
+with a carriage return after return|on('tool.run', H { return\rnext(e) }).catch(watchesOnly)
+with both line ends after return|on('tool.run', H { return\r\nnext(e) }).catch(watchesOnly)
+with U+2028 after return|on('tool.run', H { return\0342\0200\0250next(e) }).catch(watchesOnly)
+with U+2029 after return|on('tool.run', H { return\0342\0200\0251next(e) }).catch(watchesOnly)
+with a no break space after return|on('tool.run', H { return\0302\0240next(e) }).catch(watchesOnly)
+whose event is a template, with a line end after return|on(`tool.run`, H {\n return\n next(e)\n}).catch(watchesOnly)
+with an argument before the handler that is a regex|on('tool.run', /x/, H next(e)).catch(watchesOnly)
+that answers a string for next|on('tool.run', H 'refused'\n).catch(watchesOnly)
+that tags a string with next's answer|on('tool.run', H next(e)`x`).catch(watchesOnly)
+that reads a member of next's answer|on('tool.run', H next(e)/x/1).catch(watchesOnly)
+with a comment before its first call|on('tool.run', H {\n // note\n noted(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that calls a function's answer|on('tool.run', H {\n noted(e.tool_use_id)`x`\n return next(e)\n}).catch(watchesOnly)
+that divides by a regex between two calls|on('tool.run', H {\n noted(e.tool_use_id) /x/\n return next(e)\n}).catch(watchesOnly)
+that hands the id with a string beside it|on('tool.run', H {\n noted(e.tool_use_id 'x')\n return next(e)\n}).catch(watchesOnly)
+with a string before a call|on('tool.run', H {\n 'x'\n noted(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+with a string on a line of its own after a call|on('tool.run', H {\n noted(e.tool_use_id)\n 'x'\n return next(e)\n}).catch(watchesOnly)
+with a call split over two lines|on('tool.run', H {\n noted\n (e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+with next split from its call|on('tool.run', H {\n return next\n (e)\n}).catch(watchesOnly)
+with two statements on a line and nothing between|on('tool.run', H {\n noted(e.tool_use_id) return next(e)\n}).catch(watchesOnly)
+with a statement after its return|on('tool.run', H {\n return next(e)\n noted(e.tool_use_id)\n}).catch(watchesOnly)
+that joins two calls with in|on('tool.run', H {\n noted(e.tool_use_id)\n in(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that puts its return behind a condition|on('tool.run', H {\n if(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that evaluates the id|on('tool.run', H {\n eval(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that imports the id|on('tool.run', H {\n import(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+that calls the engine with the id|on('tool.run', H {\n $(e.tool_use_id)\n return next(e)\n}).catch(watchesOnly)
+whose catch is a tag on a template|on('tool.run', H next(e)).catch(watchesOnly`x`)
+that is caught twice|on('tool.run', H next(e)).catch(watchesOnly).catch(() => ({ deny: 'no' }))
+that is caught again behind a comment|on('tool.run', H next(e)).catch(watchesOnly) // once\n .catch(() => ({ deny: 'no' }))
+that is caught again after a comment U+2028 ends|on('tool.run', H next(e)).catch(watchesOnly) // once\0342\0200\0250.catch(() => ({ deny: 'no' }))\n
+CASES
+shaped="$(bash "$CHECK" "$SHAPES" 2>&1)"
+for i in "${!shapes[@]}"; do
+  printf '%s\n' "$shaped" | grep -F "check-mod-guard-catch: shape-$((i + 1))'s hook at " | grep -qF "$RUN_UNREAD" \
+    && check "a tool.run hook ${shapes[$i]} fails" ok || check "a tool.run hook ${shapes[$i]} fails" "it was not named"
+done
+WATCHERS="$TMP/watchers"; mkkit "$WATCHERS"
+shape "$WATCHERS" watchers "on('tool.run', H next(e)).catch(watchesOnly)
+on(\"tool.run\" as \"tool.call\", ($, e, next) => { return next(e); })
+  .catch(watchesOnly) // watched
+on('tool.run', H {
+  noted(e.tool_use_id); seen(e.tool_use_id)
+
+\treturn \t next(e)
+}).catch(watchesOnly)"
+watched="$(bash "$CHECK" "$WATCHERS" 2>&1)" && check "a tool.run hook that hands on the call and answers next(e) passes, however its lines are spaced" ok \
+  || check "a tool.run hook that hands on the call and answers next(e) passes, however its lines are spaced" "$watched"
+LONG="$TMP/long"; mkkit "$LONG"
+{
+  printf "import { watchesOnly } from './mod-kit/hold.ts'\nexport const register = on => {\n  on('tool.run', async (\$, e, next) => {\n"
+  for _ in $(seq 17); do printf '    noted(e.tool_use_id)\n\n\n'; done
+  printf '    return next(other)\n  }).catch(watchesOnly)\n}\n'
+} | mkmod "$LONG" long-handler
+wall_begin long-handler
+long="$(bash "$CHECK" "$LONG" 2>&1)"
+wall_within 20 && check "a long handler with blank lines in it is read in under 20 seconds on a quiet Mac" ok || check "a long handler with blank lines in it is read in under 20 seconds on a quiet Mac" "$WALL_SAID"
+printf '%s\n' "$long" | grep -F "long-handler's hook at" | grep -qF "$RUN_UNREAD" && check "and it fails for what it returns" ok || check "and it fails for what it returns" "$long"
 named mod-kit | grep -q . && check "the mod-kit fixture, which registers no tool hook, is not named" "$(named mod-kit)" || check "the mod-kit fixture, which registers no tool hook, is not named" ok
 
 # 2b. Hooks on an event that is not a tool call (#3655, #4043): the classic check before a tool
@@ -520,10 +648,10 @@ run "$TMP/empty"
 # 6. The real mods: every tool hook ends in a shared catch, and there ARE tool hooks to read.
 if [ -d "$ROOT/payload/mods" ]; then
   run "$ROOT/payload/mods"
-  [ "$code" -eq 0 ] && check "every tool.call and tool.check hook in payload/mods ends in a shared catch" ok \
-    || check "every tool.call and tool.check hook in payload/mods ends in a shared catch" "exit $code: $out"
+  [ "$code" -eq 0 ] && check "every tool.call, tool.check and tool.run hook in payload/mods ends in a shared catch" ok \
+    || check "every tool.call, tool.check and tool.run hook in payload/mods ends in a shared catch" "exit $code: $out"
   real="$out"
-  hooks="$(printf '%s\n' "$real" | sed -n 's/.* mods checked in .*, \([0-9][0-9]*\) tool\.call and tool\.check hooks read, .*/\1/p')"
+  hooks="$(printf '%s\n' "$real" | sed -n 's/.* mods checked in .*, \([0-9][0-9]*\) tool\.call, tool\.check and tool\.run hooks read, .*/\1/p')"
   [ "${hooks:-0}" -ge 17 ] && check "and the reader found the mods' tool hooks (at least the 17 the guards had on 2026-11-25)" ok \
     || check "and the reader found the mods' tool hooks (at least the 17 the guards had on 2026-11-25)" "read '${hooks:-nothing}': $real"
   for guard in area-check ask-before-saving collision-guard design-round-guard keystroke-guard picker-manners scope-modes secret-guard style-check; do
@@ -628,7 +756,7 @@ import json, sys
 try:
     j = json.load(sys.stdin)
     hooks = [g for c in j["contents"] if isinstance(c, dict) for g in c.get("gatingHooks", [])]
-    tool = [g for g in hooks if g["pattern"] in ("tool.call", "tool.check")]
+    tool = [g for g in hooks if g["pattern"] in ("tool.call", "tool.check", "tool.run")]
     print(len(tool), sum(1 for g in tool if not g["hasCatch"]))
 except Exception:
     print("unread")

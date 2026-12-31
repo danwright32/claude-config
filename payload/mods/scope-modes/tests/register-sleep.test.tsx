@@ -700,7 +700,7 @@ test('/wake moves the record aside, puts every session back where it was, and a 
   await start($ as never, clock)
   await clock.settle()
   const r = await command($ as never, 'wake')
-  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Away is on in this session; the other open session switches to away within a minute. The other open session puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you. One session that worked overnight has closed since, so what of its night needs you is put to you here.`)
+  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Away is on in this session; the other open session switches to away within a minute. The other open session puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you. One session that worked overnight has closed since, so what of its night needs you is put to you here, or by a session open in the repository it is about.`)
   // The waking session notes its usage on the record it moved aside, then renders the report once more, checked against GitHub (#835).
   const moved = `${SLEEP}/ended/${T0}-woke-s1.json`
   // The overnight check's one line goes first, every night, so the report can tell it ran (#2766).
@@ -711,7 +711,7 @@ test('/wake moves the record aside, puts every session back where it was, and a 
   expect(w.reports.map(x => x.op)).toEqual(['note', 'note', 'render'])
   expect(w.reports[2]).toEqual({ op: 'render', record: moved, final: true })
   expect(w.files[CURRENT]).toBeUndefined()
-  expect(Object.keys(w.files).filter(f => f.startsWith(SLEEP)).sort()).toEqual([`${SLEEP}/ended/${T0}-woke-s1.json`, `${SLEEP}/notes/g0.needs.json`, `${SLEEP}/notes/g0.report.md`])
+  expect(Object.keys(w.files).filter(f => f.startsWith(SLEEP)).sort()).toEqual([`${SLEEP}/ended/${T0}-woke-s1.json`, `${SLEEP}/notes/g0.needs.json`, `${SLEEP}/notes/g0.report.md`, `${SLEEP}/offered/g0/_rows`])
   expect(lastModes(w)).toEqual(['AWAY'])
   // The other sessions follow the record waking wrote (#2099), never a message.
   expect(JSON.parse(w.files[PLACE] as string)).toEqual({ v: 1, place: 'away', at: expect.any(Number), by: 's1', cwd: '/repo', how: 'wake' })
@@ -1076,8 +1076,12 @@ test('a morning answer another session already claimed is posted by that session
   expect(w.files[FLAG_CLAIM]).toBe('s9')
   // A claim proves only that a post began, so with no record of it landing that is what is said.
   expect(String(r)).toContain("Dan's answer to 3.1 was claimed for posting on o/r#7 by another session, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check o/r#7 for the decision.")
-  // Once the other session's post has landed, it is said as posted, and still not posted here.
-  w.files[answeredAt('o/r', 7, 'Keep the old flag?')] = '{"answer":"Drop it"}\n'
+  w.o.issueAnswers = {
+    get '3.1 Keep the old flag?'() {
+      w.files[answeredAt('o/r', 7, 'Keep the old flag?')] = '{"answer":"Drop it"}\n'
+      return 'Drop it'
+    },
+  }
   expect(await flagPicker($)).toContain("Dan's answer to 3.1 is posted on o/r#7 already, by another session, so it is not posted again here.")
   expect(w.comments).toEqual([])
 })

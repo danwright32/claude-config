@@ -578,6 +578,13 @@ check_eq "every Parked and failed row of the report is there, in its order" "$(s
 has "a parked row carries the session and repository that parked it" "parked|bbbb2222|o/r|Parked o/r#21 (branch fix-21): Two hours with no fix" "$(needs_rows "$NEEDS")"
 has "a failed row too" "parked|aaaa1111|o/s|Failed o/s#3: Classifier refused the push" "$(needs_rows "$NEEDS")"
 lacks "a failure the queue replaced with a done is not handed over either (#1119)" "Failed o/r#22" "$(needs_rows "$NEEDS")"
+check_eq "every row says which repository it is about, or that it is about none (#4931)" "0 rows leave it out" \
+  "$(python3 -c 'import json,sys; print("%d rows leave it out" % sum("repo" not in r for r in json.load(open(sys.argv[1]))["rows"]))' "$NEEDS" 2>&1)"
+has "a pull request no session accounts for carries its repository (#4931)" "look||o/r|o/r PR #35 merged with no session accounting for it" "$(needs_rows "$NEEDS")"
+has "so does one GitHub does not show merged (#4931)" "look||o/r|o/r PR #36 was noted done, but" "$(needs_rows "$NEEDS")"
+has "a repository GitHub could not be read for is carried too (#4931)" "look||o/s|PRs and issues could not be read from GitHub for o/s" "$(needs_rows "$NEEDS")"
+has "a claim that ended unexpectedly carries its repository and the session that held it (#4931)" "look|bbbb2222|o/r|o/r#20, claimed by bbbb2222" "$(needs_rows "$NEEDS")"
+has "a row about the whole Mac carries no repository (#4931)" "look|||The overnight check left no record that it ran" "$(needs_rows "$NEEDS")"
 NOW=$WOKE py render --record "$SLEEPDIR/ended/g6.json" >/dev/null 2>&1
 check_eq "a render before the end writes it too, marked not final" "False" \
   "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["final"])' "$NEEDS" 2>&1)"
@@ -839,7 +846,7 @@ has "#4598 an issue held only by a lapsed claim is a row, naming the issue, bran
 has "#4598 one lapsed for days says days" "Held only by a lapsed claim: o/r#4280, branch fix/4280-two-days, lapsed 3 days ago." "$look"
 check_eq "#4598 one row per issue, a line that is not a row skipped" 2 "$(printf '%s\n' "$look" | grep -c '^Held only by a lapsed claim: ')"
 lacks "#4598 a list read whole says nothing of a failed read" "not fully listed" "$r"
-has "#4598 the rows reach the morning with the rest of Needs a look" "look|||Held only by a lapsed claim: o/deploys#4036" "$(needs_rows "$SLEEPDIR/notes/g7.needs.json")"
+has "#4598 the rows reach the morning with the rest of Needs a look" "look||o/deploys|Held only by a lapsed claim: o/deploys#4036" "$(needs_rows "$SLEEPDIR/notes/g7.needs.json")"
 printf 'o/x: CANNOT READ: the search failed: HTTP 502\n' > "$LC/failed"
 NOW=$WOKE py render --record "$SLEEPDIR/ended/g7.json" --final >/dev/null 2>&1
 r="$(report_of g7)"
@@ -947,7 +954,7 @@ check_eq "the name given is recorded for that session, in the night's reports fo
 check_eq "and none for the session with no news" "" "$(cat "$SLEEPDIR/reports/g20/eeee5555.path" 2>/dev/null)"
 # What needs Dan is the whole night's, written once beside the notes, never once per report (#1665).
 check_eq "a per session night writes what needs Dan once, from every note" \
-  "look|||Done overnight, check it: an issue was created in acme/slate|look|||Session bbbb2222 ended unexpectedly: last heard 11:48 PM ET, 7h 17m before the end, and it never said it stopped.|look|||Session cccc3333 ended unexpectedly: it never wrote a note." \
+  "look|||Done overnight, check it: an issue was created in acme/slate|look|bbbb2222|acme/slate|Session bbbb2222 ended unexpectedly: last heard 11:48 PM ET, 7h 17m before the end, and it never said it stopped.|look|cccc3333||Session cccc3333 ended unexpectedly: it never wrote a note." \
   "$(needs_rows "$SLEEPDIR/notes/g20.needs.json" | tr '\n' '|' | sed 's/|$//')"
 has "the named one holds its own question" "Rename the list?" "$(cat "$R20/2026-10-07 slate ffff6666 sleep report.md" 2>/dev/null)"
 # The whole night's report holds every session's notes, so the morning reads one file (#4613).
@@ -1267,10 +1274,10 @@ check_eq "the wake check's priority level is the gate's (#3273)" \
   "$(sed -n 's/^LEVEL = re.compile(r"\(.*\)", re.IGNORECASE)$/\1/p' "$GATE")" "$(sed -n 's|^const LEVEL = /\(.*\)/i$|\1|p' "$WC")"
 check_eq "the wake check's Open questions heading is the gate's (#3273)" \
   "$(sed -n 's/^HEADING_LINE = re.compile(r"(?im)\(.*\)")$/\1/p' "$GATE")" "$(sed -n 's|^const OPEN_QUESTIONS = /\(.*\)/im$|\1|p' "$WC")"
-rows_written="$(grep -c -E '(hits|lessonHits|deployHits)\.push\(' "$WC")"
+rows_written="$(grep -c -E 'row\((hits|lessonHits|deployHits),|(hits|lessonHits|deployHits)\.push\(' "$WC")"
 check_eq "the wake check's rows are read from its source (#3273)" 5 "$rows_written"
 check_eq "every row the wake check writes leads with a kind it decided on (#3273)" "$rows_written" \
-  "$(grep -c -E '(hits|lessonHits|deployHits)\.push\(`\$\{ROW_KINDS[.[]' "$WC")"
+  "$(grep -c -E 'row\((hits|lessonHits|deployHits), [A-Za-z.]+, `\$\{ROW_KINDS[.[]' "$WC")"
 
 # ---- a folded row every refusal of which was finished is marked settled for the morning (#4561) ----
 # The morning tells Dan a row a fact settled in one line and never asks it. The fold already says
@@ -1380,7 +1387,7 @@ quiet_night(){   # $1 = generation, $2 = the five hour limit's highest percent, 
 }
 quiet_night g70 100 yes
 check_eq "a night with a session gone quiet and a limit reached hands both to the morning as rows, and nothing else (#4613)" \
-  "look|||Session bbbb2222 ended unexpectedly: it never wrote a note.|look|||Limit reached overnight: 5 hour limit at 100% (aaaa1111 at 11:52 PM ET)." \
+  "look|bbbb2222||Session bbbb2222 ended unexpectedly: it never wrote a note.|look|||Limit reached overnight: 5 hour limit at 100% (aaaa1111 at 11:52 PM ET)." \
   "$(needs_rows "$WORK/g70/.claude/state/sleep/notes/g70.needs.json" | tr '\n' '|' | sed 's/|$//')"
 has "and the whole night's report lists the limit under Needs a look too" "- Limit reached overnight: 5 hour limit at 100%" \
   "$(cat "$WORK/g70/.claude/state/sleep/notes/g70.report.md" 2>/dev/null)"
@@ -1390,8 +1397,25 @@ has "a limit not reached is still said under Limits and usage, as its highest" "
   "$(cat "$WORK/g71/.claude/state/sleep/notes/g71.report.md" 2>/dev/null)"
 quiet_night g72 40 no save
 check_eq "a save refused overnight is handed to the morning as a row of its own (#4613)" \
-  "look|||Save waiting for you: Always ask first., to ~/.claude/CLAUDE.md (aaaa1111 at 11:52 PM ET)." \
+  "look|aaaa1111||Save waiting for you: Always ask first., to ~/.claude/CLAUDE.md (aaaa1111 at 11:52 PM ET)." \
   "$(needs_rows "$WORK/g72/.claude/state/sleep/notes/g72.needs.json" | tr '\n' '|' | sed 's/|$//')"
+
+quiet_night g73 40 no
+{
+  echo '{"v":1,"kind":"outward","at":'"$((WOKE - 1000))"',"by":"aaaa1111","about":"o/planner","text":"Scheduled run overnight: o/planner nightly, failed","generation":"g73"}'
+  echo '{"v":1,"kind":"unmeasured","at":'"$((WOKE - 1000))"',"by":"aaaa1111","about":"o/planner","text":"milestones in o/planner were not checked","generation":"g73"}'
+  echo '{"v":1,"kind":"unmeasured","at":'"$((WOKE - 1000))"',"by":"aaaa1111","text":"GitHub was not checked at all","generation":"g73"}'
+  echo '{"v":1,"kind":"claim","at":'"$((SINCE + 660000))"',"by":"cccc3333","repo":"o/planner","issue":5,"generation":"g73"}'
+  echo '{"v":1,"kind":"released","at":'"$((SINCE + 670000))"',"by":"cccc3333","repo":"o/planner","issue":5,"text":"out of time","generation":"g73"}'
+  echo '{"v":1,"kind":"save","at":'"$((SINCE + 680000))"',"by":"cccc3333","files":["rules.md"],"rule":"Name the file.","generation":"g73"}'
+} >> "$WORK/g73/.claude/state/sleep/notes/g73.jsonl"
+NOW=$WOKE HOME="$WORK/hm" SLEEP_REPORT_NOW_MS=$WOKE python3 "$PY" render --record "$WORK/g73/.claude/state/sleep/ended/g73.json" --final >/dev/null 2>&1
+G73="$(needs_rows "$WORK/g73/.claude/state/sleep/notes/g73.needs.json")"
+has "a failed scheduled run carries the repository the overnight check noted (#4931)" "look||o/planner|Done overnight, check it: Scheduled run overnight: o/planner nightly, failed" "$G73"
+has "so does what the check could not read there (#4931)" "look||o/planner|Not checked overnight: milestones in o/planner were not checked" "$G73"
+has "and what it could not read anywhere carries none (#4931)" "look|||Not checked overnight: GitHub was not checked at all" "$G73"
+has "a claim given back carries its repository (#4931)" "look|cccc3333|o/planner|o/planner#5 was given back by cccc3333" "$G73"
+has "a save carries the one repository its session worked in (#4931)" "look|cccc3333|o/planner|Save waiting for you: Name the file." "$G73"
 
 # ---- the report leads with the night's merges that deploy, and how each deploy ended (#4920) ----
 # Sleep mode keeps one folder a night of the merges it let through where a merge deploys
@@ -1444,14 +1468,14 @@ check_eq "the night's deploys lead the report, before what needs a look (#4920)"
 check_eq "each merge that deploys is a row saying how its deploy ended, the failed one first with what was held after it and let past it (#4920)" \
   "$DN_FAILED|acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA6:0:12}).|acme/widget: the deploy of PR #9, let through at 1:22 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA9:0:12}). It was let past the deploy of PR #5 as a fix.|acme/widget: PR #8 was let through at 1:12 AM ET on Thu Oct 8 and GitHub shows it unmerged, so it deployed nothing." \
   "$(section_rows "$r" "Overnight deploys" | tr '\n' '|' | sed 's/|$//')"
-check_eq "a failed overnight deploy is the one row handed to the morning, and a live or unmerged one is none (#4920)" "look|||$DN_FAILED" "$(deploy_needs g80)"
+check_eq "a failed overnight deploy is the one row handed to the morning, and a live or unmerged one is none (#4920)" "look||acme/widget|$DN_FAILED" "$(deploy_needs g80)"
 has "and the page does not then say nothing needs a look (#4920)" "Nothing else needs a look." "$r"
 lacks "nor say it the way a clean night does (#4920)" "Nothing needs a look." "$r"
 
 deploy_night g84; deploy_let g84 5 60; deploy_gh 5 "$DN_SHA5" failure
 echo '{"v":1,"kind":"save","at":'"$((SINCE + 900000))"',"by":"aaaa1111","files":["~/.claude/CLAUDE.md"],"rule":"Always ask first.","generation":"g84"}' >> "$WORK/g84/.claude/state/sleep/notes/g84.jsonl"
 r="$(deploy_render g84 --final)"
-check_eq "a failed overnight deploy is handed to the morning ahead of the other rows (#4920)" "2 look|||acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check Deploy app is failure on its merge commit ${DN_SHA5:0:12})." \
+check_eq "a failed overnight deploy is handed to the morning ahead of the other rows (#4920)" "2 look||acme/widget|acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check Deploy app is failure on its merge commit ${DN_SHA5:0:12})." \
   "$(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | wc -l | tr -d ' ') $(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | sed -n '1p')"
 
 deploy_night g81; deploy_let g81 5 60; before="$(deploy_api_calls)"
@@ -1465,7 +1489,7 @@ deploy_gh 5 "$DN_SHA5"
 r="$(deploy_render g81 --final)"
 DN_RUNNING="acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, is unconfirmed (its check Deploy app is in_progress on its merge commit ${DN_SHA5:0:12})."
 check_eq "a deploy still running at wake is said as unconfirmed (#4920)" "$DN_RUNNING" "$(section_rows "$r" "Overnight deploys")"
-check_eq "and is a row handed to the morning (#4920)" "look|||$DN_RUNNING" "$(deploy_needs g81)"
+check_eq "and is a row handed to the morning (#4920)" "look||acme/widget|$DN_RUNNING" "$(deploy_needs g81)"
 
 # A night with no such merge has no such section, is never said as one that could not be read, and
 # hands the morning no row. Nor does a night whose every deploy is live.
@@ -1483,7 +1507,7 @@ deploy_night g86; deploy_let g86 6 30; deploy_gh 6 "$DN_SHA6" skipped; deploy_ru
 r="$(deploy_render g86 --final)"
 DN_SKIPPED="acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, did not run (its check Deploy app was skipped on its merge commit ${DN_SHA6:0:12}, in a run where the check Build failed), which is read as a failed deploy."
 check_eq "a deploy whose listed check was skipped beside a failed check is said as one that did not run (#4920)" "$DN_SKIPPED" "$(section_rows "$r" "Overnight deploys")"
-check_eq "and is a row handed to the morning (#4920)" "look|||$DN_SKIPPED" "$(deploy_needs g86)"
+check_eq "and is a row handed to the morning (#4920)" "look||acme/widget|$DN_SKIPPED" "$(deploy_needs g86)"
 
 deploy_night g87; deploy_let g87 6 30; deploy_gh 6 "$DN_SHA6" skipped; deploy_run success
 r="$(deploy_render g87 --final)"
@@ -1499,7 +1523,7 @@ r="$(deploy_render g83 --final)"
 DN_UNREAD="The record of tonight's deploys in acme/widget could not be read (acme@widget@6.entry.json is not JSON), so which merges deployed there overnight and how each ended is not known."
 DN_BESIDE="acme/gadget: the deploy of PR #9, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA9:0:12})."
 check_eq "one repository's record of the night's deploys that cannot be read is said where the deploys would be, and another repository's deploy is still reported (#4920)" "$(printf '%s\n%s' "$DN_UNREAD" "$DN_BESIDE")" "$(section_rows "$r" "Overnight deploys")"
-check_eq "and is a row handed to the morning (#4920)" "look|||$DN_UNREAD" "$(deploy_needs g83)"
+check_eq "and is a row handed to the morning (#4920)" "look||acme/widget|$DN_UNREAD" "$(deploy_needs g83)"
 
 # Nor is a reading that could not be run: node missing or too old to run the mod's files.
 mkdir -p "$WORK/no-node"; printf '#!/bin/bash\necho "TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension .ts" >&2\nexit 1\n' > "$WORK/no-node/node"; chmod +x "$WORK/no-node/node"
