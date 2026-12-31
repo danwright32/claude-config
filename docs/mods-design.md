@@ -10174,9 +10174,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   in `growthReadFailed`. A stand in made at another head lends only its growth
   list, since its list of tracked files is that older head's: a command reaching a whole folder is
   held as one whose files cannot be listed, as it was before, so a file added since is not passed
-  over, and an edit's issues are matched without that list, as they were before, so a file removed
-  since cannot hide one. A stand in for the same head on a later day keeps its list, which is
-  current. The ranking is the 10 fastest growing large files over 90 days,
+  over, and an edit's issues are matched against the list read at the new head (#6081, the next
+  point), never the stand in's, so a file removed since cannot hide one. A stand in for the same
+  head on a later day keeps its list, which is current. The ranking is the 10 fastest growing large files over 90 days,
   which one more commit seldom changes, and without the stand in every move of origin's head would
   leave edits unjudged again for as long as the read takes. The edit waits its 7 seconds for the
   newer read first so that no hold made before this change is lost.
@@ -10204,6 +10204,34 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   same way between turns is not measured. A read begun at session start is not waited for: on
   2026-12-29 two headless sessions of 8 and 9 seconds ended with theirs unfinished and nothing
   kept, and no git process was left.
+- **The list of files is read on its own** (#6081). An issue holds a file beside the one it names
+  only where the names in the issue resolve against the default branch's files. Until 2026-12-31
+  that list came only with a finished growth reading of the same head: with the history late or
+  failed, or a reading of another commit standing in, issues were matched against no list, and an
+  edit beside a named file passed with nothing said. Now `git ls-tree -r --name-only` of the
+  default branch's head runs beside the history under a limit of its own, 2 seconds
+  (`LIST_READ_MS`), inside the edit's 7, and is kept in memory by repository and commit, the 8
+  last used (`LISTS_KEPT`). A commit's tree never changes, so one read serves every later edit at
+  that head, and a list read at one head is never matched at another. The growth read takes the
+  same list, and reads it again under its own 45 seconds only where the short read failed. A
+  print cut at the size limit is remembered for its commit and not read again. A command naming
+  several files waits for the list inside its one wait.
+  Where growth is not a reading of this head (unread, or standing in from another commit), a name
+  in an issue is matched against the list and also as it was with no list, and either holds. So no
+  hold made before the list was read is lost: a bare name two files share still holds the edited
+  file there, though with growth read at this head it names neither.
+  Every `judged` record carries `files`: `listed` with the count of files, or `unlisted` with why.
+  An edit that passes while unlisted is never claimed, so each such pass is logged and the file is
+  judged again at its next edit. Unlisted loses only the hold through another file in the same
+  folder: the file an issue names is held as before, by its path, a suffix of it or its basename.
+  Nothing about growth changes: unread stays unread, in the record and in the hold's words. A
+  command reaching a whole folder needs growth to choose its files, so with growth unread, or
+  standing in from another commit, it is still held as one whose files cannot be listed.
+  Measured on this Mac on 2026-12-31 over the 2,208 `judged` records of Dec 28 to 31: 1,076 had
+  growth unread, 1,064 of them `not read within 7 seconds`, all on Dec 28 and 29, before #6053's
+  change was running; since then 14 of 1,132 stood in from another commit and none was unread.
+  The history read took 7.5 to 11.9 seconds in three goes, the list 0.01 to 0.09. Not measured:
+  how many of those edits a named file's folder would have held.
 - **The reading is kept between sessions** (#4595, Dan 2026-12-29: "Also keep the finished reading
   between sessions"). `hooks/kept.ts` holds what is written and what is accepted back. A finished
   read is written to `~/.claude-area-check/growth/<owner>%2F<name>.json`, beside the check's own
@@ -10251,9 +10279,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
     through an edit that only its growth would have held, and that is accepted: part of a history
     read as the whole is a wrong number that reads as a measurement, where unread says what was
     not measured. No hold an issue makes is lost where only the history or the line counts were
-    cut: the list of files was read whole, so it is remembered with the cut and issues are matched
+    cut: the list of files is read and kept on its own (#6081, above), so issues are matched
     against it as ever, a file beside one an issue names included. Where the list itself was cut
-    there is no list, as after any read that failed: an issue still holds the file it names, by
+    there is no list, and the record's `files` says so: an issue still holds the file it names, by
     its path, a suffix of it or its basename, and the one hold lost is the one through another
     file in the same folder, since no other file's name can be resolved. With growth unread, a
     command that writes to a whole folder is held only where an open structural issue could hold
