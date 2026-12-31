@@ -129,37 +129,6 @@ pc_diff_since() {
   return "$rc"
 }
 
-# pc_resolve: run in the directory the push runs in (ps_repo_dir's answer). Sets:
-#   PC_UPSTREAM        the branch's upstream, empty when it has none
-#   PC_BASE            the ref the push is judged against (ps_base_ref)
-#   PC_MB              where the committed range starts, empty when no range is read
-#   PC_FROM            what the committed changes are diffed against: PC_MB, or when the range merges
-#                      in the default branch, the tree of PC_MB with that merge made (pc__set_apart_merged)
-#   PC_MERGED          the default branch commit that merge took, empty when none was set apart
-#   PC_MERGE_UNSPLIT   why a range holding a merge was judged whole, empty when it was not; a
-#                      refusal must say so, since part of what it judged came in from elsewhere
-#   PC_STACKED         the base branch and pull request a stacked branch was judged from, empty when
-#                      the range starts where it always did (pc__stacked_start, claude-config#3444)
-#   PC_STACKED_WHY     when another branch lies under this one and was NOT taken as its base, why;
-#                      a refusal must say so, since that branch's changes are in what it judged
-#   PC_PASSED          the commit the range was moved to start after, because the gate passed it on
-#                      an earlier push of this branch (pc__passed_start, claude-config#4555); empty
-#                      when the range starts where it otherwise would
-#   PC_PASSED_WHY      when the gate passed a commit of the range earlier and the range was NOT
-#                      moved, because what comes after it changes or removes lines of a test, why;
-#                      a refusal says so, since the commits it passed are in what it judged again
-#   PC_PASSED_FROM     where the range started before that move, which a pass of this push is
-#                      recorded with, so the next push can rely on the whole of it
-#   PC_COMMIT_IN_CHAIN 1 when the command commits before it pushes
-#   PC_WIDENED         1 when the command's git add could not be read and the whole working tree
-#                      was counted instead; a refusal must say so (lib/push-scope.sh, #457)
-#   PC_FILES           the files, one per line, relative to the repository root
-# and moves the shell to the repository root, which every path above is relative to.
-#
-# Returns 0 when the push carries files, 1 when it carries none with an upstream to compare against
-# (a correct, quiet verdict), and 2 when it carries none and there is no upstream: the base may have
-# fallen back to the current commit, so "nothing" is the gate being blind, not the push being empty
-# (#736), and the caller must say so.
 pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked branch from its base  $3 = passed, for a gate that starts after what it passed on an earlier push
   local pending_list top f
   PC_UPSTREAM="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)"

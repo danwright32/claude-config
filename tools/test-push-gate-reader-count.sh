@@ -67,6 +67,11 @@ case "$behavior" in
   words)
     if [ "$gate" = lessons-advisory.sh ]; then cat "$dir/words.$gate.$subject"; exit 0; fi
     cat "$dir/words.$gate.$subject" >&2; exit 2 ;;
+  skipped)
+    case "$gate" in
+      check-deferrals.sh) echo "check-deferrals: skipped, the detector could not run (exit 1), so nothing was judged." >&2 ;;
+      check-doc-issue-refs.sh) echo "note: skipping the doc issue reference check (gh not found), so nothing was verified." >&2 ;;
+    esac ;;
   crash) exit 1 ;;
   hang) sleep 60 ;;
 esac
@@ -374,6 +379,17 @@ printf '%s four crash\n' "${GATES[@]:0:4}" > "$M/rules"
 run_count "$WORK/results-allowed-not-run" --ranges 1 "$REPO"
 check_eq "#3925 a push main's copy allows that the other copy did not run for is not judged by both, so with no other push judged it is no count" "2" "$rc"
 check "and says that no push was judged by both" "no push was judged by both copies, so this is not a count" "$out"
+printf '%s\n' "check-deferrals.sh four skipped" "check-doc-issue-refs.sh four skipped" > "$M/rules"
+printf '%s\n' "check-deferrals.sh four skipped" "check-doc-issue-refs.sh four skipped" > "$B/rules"
+run_count "$WORK/results-both-skipped" --ranges 1 "$REPO"
+check "#3925 a push the deferral hook says it skipped in both copies is never the same verdict" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 0, other 0" "$out"
+check "and neither is one the doc hook says it skipped" "  doc issue references: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 0, other 0" "$out"
+check "and both are counted as judged by neither copy" "judged by neither copy: 2" "$out"
+printf '%s\n' "check-deferrals.sh four refuse" > "$M/rules"
+printf '%s\n' "check-deferrals.sh four skipped" > "$B/rules"
+run_count "$WORK/results-refused-skipped" --ranges 1 "$REPO"
+check_eq "(control) a push main's copy refuses that the other copy skipped got through, so the count ends with exit 1" "1" "$rc"
+printf '%s four crash\n' "${GATES[@]:0:4}" > "$M/rules"
 { printf '%s four crash\n' "${GATES[@]:0:4}"; printf '%s four hang\n' "${GATES[4]}"; } > "$B/rules"
 run_count "$WORK/results-allowed-timeout" --ranges 1 --hook-seconds 5 "$REPO"
 check_eq "#3925 a push main's copy allows that the other copy ran past its time on is not judged by both, so with no other push judged it is no count" "2" "$rc"

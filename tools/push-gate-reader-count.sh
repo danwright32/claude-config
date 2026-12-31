@@ -287,7 +287,11 @@ verdict_of() {
     *)
       case "$rc" in
         2) if says_unread "PUSH BLOCKED: $gate " "$err"; then verdict=unread; else verdict=refuse; fi ;;
-        0) verdict=allow ;;
+        0)
+          case "$err" in
+            *"check-deferrals: skipped, "*|*"note: skipping the doc issue reference check"*) verdict=not-run ;;
+            *) verdict=allow ;;
+          esac ;;
         *) verdict=error ;;
       esac ;;
   esac

@@ -479,7 +479,7 @@ same "#3925 a file git finds binary, named as an image, an office file or any li
 same "#3925 each is said to differ: the two named here and two of every listed type" \
   "$((2 + 2 * ${#ASSET_TYPES[@]}))" "$(LC_ALL=C grep -c '^Binary files .* differ$' <<< "$got")"
 case "$got" in *"Binary files /dev/null and b/art dir/Shot.PNG differ"*) ok ;; *) bad "#3925 an image named in capitals, in a folder with a space, is said to differ" ;; esac
-for type in png jpg jpeg gif pdf docx xlsx pptx wasm sqlite woff2 zip mp4 sqlite3 db tar doc xls psd zst; do
+for type in png jpg jpeg gif pdf docx xlsx pptx wasm sqlite woff2 zip mp4 sqlite3 db tar doc xls ppt psd zst; do
   case "$got" in *"Binary files /dev/null and b/every/small.$type differ"*) ok ;; *) bad "#3925 .$type is a listed asset type" ;; esac
 done
 case "$got" in *'+echo TEXTNAMEDASSET'*) ok ;; *) bad "#3925 a text file named notes.ZIP is still shown as text" ;; esac
