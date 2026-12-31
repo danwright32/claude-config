@@ -711,7 +711,7 @@ test('/wake moves the record aside, puts every session back where it was, and a 
   expect(w.reports.map(x => x.op)).toEqual(['note', 'note', 'render'])
   expect(w.reports[2]).toEqual({ op: 'render', record: moved, final: true })
   expect(w.files[CURRENT]).toBeUndefined()
-  expect(Object.keys(w.files).filter(f => f.startsWith(SLEEP)).sort()).toEqual([`${SLEEP}/ended/${T0}-woke-s1.json`, `${SLEEP}/notes/g0.needs.json`, `${SLEEP}/notes/g0.report.md`])
+  expect(Object.keys(w.files).filter(f => f.startsWith(SLEEP)).sort()).toEqual([`${SLEEP}/ended/${T0}-woke-s1.json`, `${SLEEP}/notes/g0.needs.json`, `${SLEEP}/notes/g0.report.md`, `${SLEEP}/offered/g0/_rows`])
   expect(lastModes(w)).toEqual(['AWAY'])
   // The other sessions follow the record waking wrote (#2099), never a message.
   expect(JSON.parse(w.files[PLACE] as string)).toEqual({ v: 1, place: 'away', at: expect.any(Number), by: 's1', cwd: '/repo', how: 'wake' })

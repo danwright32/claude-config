@@ -1,17 +1,22 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { asksNumbered } from '../hooks/answered.ts'
 import { recordsAnswer, unreadMorningPicker } from '../hooks/unread.ts'
-
-// #3321: sleep mode records Dan's answer to a morning picker naming a number this session offered,
-// so such a picker is held to the one check of text a person approves in a picker before he is
-// asked. The refused character is made from its code point, never written here.
 
 const zw = String.fromCodePoint(0x200b)
 const none = () => false
 const asked = (n: string) => ['3.1', '3.2'].includes(n)
 const question = (text: string, labels: string[] = ['Keep it', 'Drop it']) => ({ question: text, header: 'Morning', multiSelect: false, options: labels.map(label => ({ label, description: 'What it does.' })) })
 
-test('a picker is one whose answer is recorded only when it names a number this session offered', () => {
+test("an offered number with words that are not that question's own records nothing", () => {
+  const asksKeep = (n: string, words: string) => n === '3.1' && asksNumbered(words, { q: { text: 'Keep the old export flag?', repo: 'o/r', issue: 7, cwd: null }, repo: 'o/r' })
+  expect(recordsAnswer([question('3.1 Keep the old export flag?')], asksKeep)).toBe(true)
+  expect(recordsAnswer([question('3.1 Move the import step before the export?')], asksKeep)).toBe(false)
+  expect(recordsAnswer([question('3.2 Keep the old export flag?')], asksKeep)).toBe(false)
+  expect(unreadMorningPicker({ questions: [question(`3.1 Move the import${zw} step?`)] }, asksKeep)).toBeUndefined()
+})
+
+test("a picker's answer is recorded only when it names a number this session offered and asks that question in its own words", () => {
   expect(recordsAnswer([question('3.1 Keep the old export flag?')], asked)).toBe(true)
   // A second question of the call counts as the first does.
   expect(recordsAnswer([question('Anything else?'), question('3.2 Drop the table?')], asked)).toBe(true)

@@ -96,6 +96,11 @@ describe('each night row goes to one session: one open in its repository, or the
     for (const repo of ['o/one', 'o/two', 'o/three']) expect([repo, (await later('opened-after', repo)).out]).toEqual([repo, []])
   })
 
+  test('a row a fact has settled is no row another session puts to Dan', async () => {
+    const wake = await night().taken('wake', [row('o/two'), { ...row('o/two'), settled: 'its pull request merged' }])
+    expect(wake.left).toEqual([{ by: null, repo: 'o/two', text: 'A row about o/two' }])
+  })
+
   const leftRow = (repo: string | null, text: string, by: string | null = null): LeftRow => ({ by, repo, text })
 
   test('the session that ended the night is told how many rows went where, each by its words, and to ask none of them', () => {

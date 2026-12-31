@@ -140,6 +140,7 @@ async function changeRows($: EngineInterface, change: () => void): Promise<void>
 export async function morningEnded($: EngineInterface): Promise<void> {
   forget()
   owed.length = 0
+  answeredUnread = undefined
   rowsRead = true
   await $.state.set(morningPickerRef, null as never)
   await $.state.set(morningRowsRef, null as never)
@@ -421,9 +422,20 @@ export const notMatched = (n: string, answer: string): string => `Your answer to
 const HANDED_INPUT = 'exactly this input:'
 const callOf = (kept: KeptMorning) => JSON.stringify({ questions: kept.questions, metadata: kept.metadata })
 const handed = (kept: KeptMorning) => `Ask Dan now with AskUserQuestion and ${HANDED_INPUT} ${callOf(kept)}`
+let answeredUnread: { picker: KeptMorning; next: KeptMorning | undefined; closed: ReadonlySet<string> } | undefined
 async function keptNow($: EngineInterface): Promise<KeptMorning | undefined> {
-  const kept = (await $.state.get(morningPickerRef)).value as KeptMorning | null | undefined
-  return Array.isArray(kept?.later) ? kept : undefined
+  const stored = (await $.state.get(morningPickerRef)).value as KeptMorning | null | undefined
+  const kept = Array.isArray(stored?.later) ? stored : undefined
+  const owes = answeredUnread
+  if (owes === undefined) return kept
+  if (!isStillAsked(kept, owes.picker)) {
+    answeredUnread = undefined
+    return kept
+  }
+  await $.state.set(morningPickerRef, (owes.next ?? null) as never)
+  answeredUnread = undefined
+  await changeRows($, () => onlyStillOpen(n => !owes.closed.has(n)))
+  return owes.next
 }
 export async function morningWaits($: EngineInterface): Promise<boolean> {
   return (await keptNow($)) !== undefined
@@ -556,10 +568,8 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
   const unread = await readRows($)
   const t = tickedIn(kept, (result.result as { answers?: unknown } | undefined)?.answers)
   const rows = listOf(kept.rows.map(r => r.n))
-  const now = await keptNow($).catch((err: unknown) => {
-    $.ui.log(`scope-modes: the pickers this session's morning holds could not be read once this one was answered (${why(err)}), so they go by the ones it was asked from`, { to: 'debug' })
-    return kept
-  })
+  const holds = await keptNow($).then(now => ({ now }), (err: unknown): Unread => ({ unread: why(err) }))
+  const now = 'unread' in holds ? undefined : holds.now
   const stands = isStillAsked(now, kept)
   if ('open' in t) {
     const still = now ?? kept
@@ -612,8 +622,10 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
   const done = kept.rows.filter(r => !unkept.has(r.n))
   const ticked = done.filter(r => t.ticked.includes(r.n))
   const left = done.filter(r => !t.ticked.includes(r.n))
-  const carried = stands ? kept.rows.filter(r => unkept.has(r.n) && !isOfThisMorning(r)) : []
-  const next = stands ? keptOf(kept.id, [...kept.later, ...pickersFromBefore(kept.id, carried)]) : now
+  const carried = stands || 'unread' in holds ? kept.rows.filter(r => unkept.has(r.n) && !isOfThisMorning(r)) : []
+  const after = keptOf(kept.id, [...kept.later, ...pickersFromBefore(kept.id, carried)])
+  const next = stands ? after : now
+  const closed = new Set(done.filter(r => isOfThisMorning(r) || isNumberedHere(r)).map(r => r.n))
   if (carried.length) {
     const one = carried.length === 1
     said.push(`${listOf(carried.map(r => r.n))} ${one ? 'is a row' : 'are rows'} of an earlier morning, which the tool no longer takes by name: ${one ? 'it is' : 'they are'} kept in the pickers left, so ask ${one ? 'it' : 'them'} from there.`)
@@ -631,13 +643,15 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
   if (dropped.length) said.push(`Dan left ${listOf(dropped.map(named))} unticked: ${dropped.length === 1 ? 'do not do it' : 'do none of them'}.`)
   if (stands) {
     await $.state.set(morningPickerRef, (next ?? null) as never)
-    const closed = new Set(done.filter(r => isOfThisMorning(r) || isNumberedHere(r)).map(r => r.n))
     await changeRows($, () => {
       onlyStillOpen(n => !closed.has(n))
       if (next !== undefined) tickedBefore.push(...ticked.map(r => `${r.n} (${r.says})`))
     })
   }
-  said.push(...(await afterPicker($, next)))
+  if ('unread' in holds) {
+    answeredUnread = { picker: kept, next: after, closed }
+    said.push(`The pickers this session's morning still holds could not be read (${holds.unread}), so which comes next is not known: call ${MORNING_TOOL} with nothing in it for the picker still to ask.`)
+  } else said.push(...(await afterPicker($, next)))
   return { told, handed: said }
 }
 

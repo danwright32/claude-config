@@ -156,6 +156,44 @@ test('a morning picker that comes back as a failed call leaves its rows waiting,
   expect(pickerIn((await callTool($, {}, 'm2')).result)).toEqual(two)
 })
 
+for (const isReplaced of [false, true])
+  test(`an answer given while the kept pickers cannot be read is recorded and writes nothing over them, and once they can be read ${isReplaced ? 'the set built meanwhile is still there' : 'the picker he answered is not asked again'} (#5873)`, withDeps, async ($, on) => {
+    const kept: { broken: boolean; sets: unknown[]; other?: unknown } = { broken: false, sets: [] }
+    on('state.get', ($, e, next) => {
+      if ((e as { key: string }).key !== 'morningPicker') return next(e)
+      if (kept.broken) return { deny: 'state store unavailable' } as never
+      return kept.other === undefined ? next(e) : ({ value: { value: kept.other, version: 1 } } as never)
+    })
+    on('state.set', ($, e, next) => {
+      const { key, value } = e as { key: string; value: unknown }
+      if (key === 'morningPicker') kept.sets.push(value)
+      return next(e)
+    })
+    const parked = [1, 2, 3, 4].map(k => ({ section: 'parked', text: `Parked o/r#${30 + k}: no fix yet`, by: 's1', repo: 'o/r' }))
+    const { w } = await morning($, on, { files: { ...files(LIMIT), [NOTES]: '', [NOTES.replace('.jsonl', '.needs.json')]: JSON.stringify({ v: 1, generation: 'g0', final: true, rows: parked }) } })
+    const rows = [1, 2, 3, 4].map(k => ({ n: `8.${k}`, kind: 'do', says: `Take up issue ${30 + k}`, recommend: false, needs: 'message-to-people' }))
+    const one = pickerIn((await callTool($, { rows }, 'm1')).result)
+    const built = kept.sets.at(-1) as { later: { questions: unknown }[] }
+    let answers: (a: string) => void = () => undefined
+    w.o.issueAnswers = { [String(one.questions[0]?.question).replace(/\nRecommended: .*$/, '')]: new Promise<string>(resolve => (answers = resolve)) }
+    const answering = askWith($, one, 'q1')
+    while (!w.asked.length) await Promise.resolve()
+    const before = kept.sets.length
+    kept.broken = true
+    answers('8.1 Take up issue 31')
+    const r = await answering
+    expect(ctxOf(r)).toContain('Dan ticked 8.1 (Take up issue 31). Do it now')
+    expect(ctxOf(r)).toContain(`The pickers this session's morning still holds could not be read (`)
+    expect(ctxOf(r)).toContain(`call ${TOOL} with nothing in it for the picker still to ask`)
+    expect(ctxOf(r)).not.toContain('That was the last picker')
+    expect(kept.sets).toHaveLength(before)
+    kept.broken = false
+    if (isReplaced) kept.other = { ...built, ...built.later[0], id: 'm9', later: [] }
+    const next = pickerIn((await callTool($, {}, 'm2')).result)
+    expect(next.questions).toEqual(built.later[0]?.questions)
+    if (isReplaced) expect(kept.sets).toHaveLength(before)
+  })
+
 test("a turn that ends while the kept pickers cannot be read still says the night's report went unread (#5873)", withDeps, async ($, on) => {
   const off = new Set<string>()
   refusing(on, off)

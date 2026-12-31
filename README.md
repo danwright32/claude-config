@@ -24517,7 +24517,7 @@ saying why, and its issue is not worked that night. An item that records a decis
 ..." or "Decided: ...", opening the line or a sentence after its question) is not asked either: it
 is checked off as it is written and the night summary says so, and so is an item your dated
 decision comment on the issue already answers. A question you have answered anywhere before, in any
-session, is not asked again, only named with your answer (claude-config#5399, below). An item that says there are no open questions
+session, is not asked again (claude-config#5399, below). An item that says there are no open questions
 ("None", "None yet.", "N/A", "No open questions") asks nothing and holds nothing back.
 `require-issue-fields.sh` refuses a new issue whose open item is a statement or a decision, and
 says what to write instead. A question noted on an earlier night with no answers or no question is
@@ -24536,10 +24536,15 @@ answer is.
 **A question you answered is not asked again** (claude-config#5399). Before bed, when you wake, and
 again as a morning picker is about to open, the mod looks for your answer in the answers every
 session on this Mac saved, then in the dated decision comments and the ticked Open questions of the
-issue the question is about. The question must be on the same issue in the same words. Capital
+issue the question is about. The question must be in the same words and on the same issue. Where only
+one of the two names an issue, it must be in the same repository instead, and your answer must have
+been given since the question was noted. Capital
 letters, spacing, markup and end punctuation make no difference; one other word does, since a
 question lost is worse than one asked twice. A question it finds answered is named in one line with
-your answer. A decision comment, and a tick, counts only from the account that owns the repository
+your answer, and at bedtime its line in the issue's Open questions, where it has one, is checked off
+and the line says so. One exception: a question whose own record already held your answer when `/sleep`
+began is not named, only checked off where its issue still shows it open, and you are told if that
+fails. A decision comment, and a tick, counts only from the account that owns the repository
 or one `gh` is signed in to on this Mac, because anybody may write a comment on a public
 repository. If GitHub cannot be read, the question is asked and says the check could not be made.
 `/sleep` refuses when the Mac is on battery, so plug it in first; the refusal also comes up as a

@@ -65,7 +65,14 @@ export const rowsUnreadSaid = (repo: string, nights: readonly UnreadNight[]): st
 export const rowsUnreadTold = (repo: string, nights: readonly UnreadNight[]): string =>
   `${rowsUnread(nights)}, so any about ${repo} were not put to you: they are still in ${nights.map(n => n.report).join(', ')}.`
 
-export type NightRow = { by: string | null; repo: string | null; cwd: string | null; text: string; skipped?: unknown }
+export type NotOffered = { proposals: readonly string[]; questions: readonly string[]; rows: readonly string[]; reports: readonly string[] }
+export const notOfferedTold = (repo: string, why: string, o: NotOffered): string | null => {
+  const listed = (texts: readonly string[], one: string, many: string) => (texts.length ? [`${texts.length} ${texts.length === 1 ? one : many} (${texts.map(cut).join('; ')})`] : [])
+  const what = [...listed(o.proposals, 'proposed issue', 'proposed issues'), ...listed(o.questions, 'question', 'questions'), ...listed(o.rows, 'row of its report', 'rows of its report')]
+  return what.length ? `What an earlier night left for ${repo} could not be put to you (${why}), and no session offers it again: ${what.join('; ')}. It is all still in ${o.reports.join(', ')}.` : null
+}
+
+export type NightRow = { by: string | null; repo: string | null; cwd: string | null; text: string; skipped?: unknown; settled?: string }
 export type RowIo = {
   claim: (generation: string, key: string) => Promise<'linked' | 'own' | 'taken' | { error: string }>
   repoOf: (dir: string) => Promise<string | null>
@@ -77,15 +84,22 @@ export const rowTaker = (io: RowIo, o: Taking) => {
   const claims = new Map<string, Promise<boolean>>()
   const left: LeftRow[] = []
   const taken: LeftRow[] = []
-  let marked: Promise<unknown> | undefined
+  let marked: Promise<void> | undefined
+  const mark = async (generation: string): Promise<void> => {
+    const got = await io.claim(generation, SPLIT_BY_REPOSITORY).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }))
+    if (typeof got !== 'string') io.log(`that the night's rows are shared out could not be noted (${got.error}), so a session opened later looks for that again`)
+  }
   const claim = async (generation: string, key: string): Promise<boolean> => {
     const got = await io.claim(generation, key)
     if (typeof got === 'string') return got === 'linked' || (got === 'own' && !o.later)
     io.log(`the night's rows for ${key} could not be claimed (${got.error}), so ${o.later ? 'they wait for a later session' : 'this session asks them, and another may too'}`)
     return !o.later
   }
+  const shares = async (): Promise<void> => {
+    if (!o.later && o.generation !== null) await (marked ??= mark(o.generation))
+  }
   const takes = async (kind: RowKind, r: NightRow): Promise<boolean> => {
-    if (!o.later && o.generation !== null) await (marked ??= io.claim(o.generation, SPLIT_BY_REPOSITORY))
+    await shares()
     const isWhole = o.whole === true && kind === 'rows'
     const row: RowPlace = { by: r.by, repo: r.repo ?? (r.cwd ? await io.repoOf(r.cwd) : null) }
     const waker = o.waker || (o.later?.rest === true && row.repo === null)
@@ -97,8 +111,8 @@ export const rowTaker = (io: RowIo, o: Taking) => {
       mine = (await claims.get(key)) === true || isWhole
     }
     if (mine) taken.push({ ...row, text: r.text })
-    else if (r.skipped === undefined) left.push({ ...row, text: r.text })
+    else if (r.skipped === undefined && r.settled === undefined) left.push({ ...row, text: r.text })
     return mine
   }
-  return { takes, taken, left }
+  return { shares, takes, taken, left }
 }

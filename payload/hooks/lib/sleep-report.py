@@ -91,13 +91,13 @@ report knows, and the fields each reads (every other field is kept, and shown no
   usage      usage                          a reading taken at report time
   stopped    text                           a worker that stopped on purpose (queue empty, cap)
   woke, limit  reason?                      how the night ended (written by the scope modes mod)
-  outward    text                           the overnight check (#834): something done overnight
+  outward                                   the overnight check (#834): something done overnight
                                             that the ban list exists to stop, read from GitHub
   filed      repo, issue, text              the overnight check (#3273): an issue filed overnight
                                             with every required field, in a repository worked
                                             tonight, with no open twin; said in one line under
                                             Done, never put to Dan (text is its title)
-  unmeasured text, limit?                   the overnight check: a read it could not make; a stop
+  unmeasured                                the overnight check: a read it could not make; a stop
                                             at its time limit is one such note, said once, whose
                                             limit keeps where it stopped as data: part, parts,
                                             partName, last {part, step, ms}, next, elapsedMs,

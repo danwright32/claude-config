@@ -671,7 +671,7 @@ test('reloaded with a night its mark could not clear, the mod puts that morning 
 test('reloaded with a night recorded as put, the mod does not put its morning again, and clears the night it left (#1383)', withDeps, async ($, on) => {
   const s = stateWrites(on)
   reloadedWith(on, { nightSeen: ASLEEP_NIGHT, morningPut: { generation: 'g0', calls: [] } })
-  const { w, clock } = world(on)
+  const { w, clock } = world(on, { files: { [NEEDS_AT]: needsFixture([], true) } })
   await start($ as never, clock)
   await clock.advance(3 * MIN)
   await clock.settle()
@@ -771,7 +771,7 @@ test("the session that ends sleep takes up only its own repository's proposed is
   expect(m).toContain('1.1 o/r: Date parse drops the zone')
   expect(m).toContain('2.1 Parse a date with its zone.')
   expect(m).not.toContain('Bid totals round twice')
-  expect(Object.keys(w.files).filter(f => f.startsWith(`${OFFERED}/g0/`)).sort()).toEqual([`${OFFERED}/g0/_lessons`, `${OFFERED}/g0/o_r`])
+  expect(Object.keys(w.files).filter(f => f.startsWith(`${OFFERED}/g0/`)).sort()).toEqual([`${OFFERED}/g0/_lessons`, `${OFFERED}/g0/_rows`, `${OFFERED}/g0/o_r`])
 })
 
 test("a live session in the other repository takes up that repository's proposals in its own morning, and none of the first's (#1286)", withDeps, async ($, on) => {

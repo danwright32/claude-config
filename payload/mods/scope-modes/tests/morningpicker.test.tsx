@@ -284,6 +284,17 @@ test("the guard's own question noted by a session that has closed is counted lik
   expect(m).not.toContain('build it as well?')
 })
 
+test("the guard's own question noted in a worktree that is gone since is this repository's, so it is asked through the guard here (#4931)", withDeps, async ($, on) => {
+  const note = noted4561({ by: 's5', cwd: '/repo/.claude/worktrees/fix-5', text: 'The bigger version of job t1: build it as well?', options: ['Build the bigger version too', 'Stop at what was built'], guard: 'bigger-is-better', owed: 't1' })
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${note}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain("1 of the night's questions is the bigger is better guard's own")
+  expect(m).not.toContain('12.1 ')
+})
+
 test('two questions of the same words, noted in two folders no repository is read for, each keep a number of their own (#5715)', withDeps, async ($, on) => {
   const notes = ['/one', '/two'].map(cwd => noted4561({ cwd, text: 'What should the archive be called?' }))
   const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${notes.join('\n')}\n` } })

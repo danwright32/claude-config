@@ -2509,8 +2509,8 @@ are posted on the issue as dated decisions.
   nowhere to post an answer and is left to the morning report.
 - At `/sleep`, under the same `preparing` marker and in the same 10 minute round as phase 7's
   repository questions, after them: every `notes/*.jsonl` is read, the questions about a worker's
-  repository kept, one Dan has already answered dropped (`answersReader`, #5399, below) and named in
-  the night summary with his answer, and each issue read once with `gh issue view` under any logged in
+  repository kept, one Dan has already answered dropped (`answersReader`, #5399, below), which the night
+  summary names with his answer unless the question's own record held it, and each issue read once with `gh issue view` under any logged in
   account (a closed one drops its questions; one that cannot be read is still asked about, ranked
   last). The same words on two nights or two issues are one question.
 - Order: a question more issues wait on first; then the one whose issue has the fewest questions
@@ -2835,7 +2835,8 @@ for one) is still asked once at bedtime and closed if unanswered.
   a subagent's call included, an Artifact publish or open, or a Claude doc made or changed, is
   refused with the grey Asleep card and kept in that session's state (`wakeHeld`). When sleep mode
   ends the session that woke it carries what it held in its morning turn, and every other session
-  asks for it in a turn of its own at its next minute once the record is gone (an unreadable record
+  asks for it in a turn of its own once the record is gone and the night's report is finished, or has
+  been waited for and given up (`onceReportFinished`, looked at each minute; an unreadable record
   is not a wake, and a new night keeps it for its own morning; a prompt that does not go in keeps it
   for the next minute). What needs Dan at the Mac while asleep is refused without away's "publish a
   page instead" (`heldAsleep`).
@@ -2959,7 +2960,10 @@ filing itself and says which it left (#5715).
     or that its author is an account `gh` is signed in to on this Mac (`isDans`). Being a member or a
     collaborator is not enough. A ticked question counts where such an account wrote the issue. An answer
     a session settled for him is never taken for his.
-  - What it drops is named in one line with his answer (11.n, or the night summary). A read that fails
+  - What it drops is named in one line with his answer (11.n, or the night summary, which also says
+    where a line in its issue's Open questions was checked off). The exception is a question whose own
+    record already held the answer when `/sleep` began: it is dropped unnamed, its line checked off
+    where the issue still shows it open, and only a check off that fails is said. A read that fails
     never drops a question: it is asked, saying which check could not be made.
 - Everything the report says needs Dan reaches him (#1665; Dan, 2026-10-24: "shouldn't you
   automatically be checking the sleep report for anything that you need to bring to me?"). On
@@ -3049,7 +3053,7 @@ filing itself and says which it left (#5715).
   The keep or build bigger questions the bigger is better guard noted (`guard` and `owed` on the
   note) are not 3.n rows: after the morning's pickers the session calls that guard's `batch` tool and
   asks them in the guard's own picker, so they are asked once and recorded by that guard alone. One a closed
-  session noted is claimed by key as any other question is: about this repository it is counted
+  session noted is claimed by its repository's key, one claim for all of them there: about this repository it is counted
   with the session's own, since that guard's batch finds it there, and about anywhere else it is
   told to Dan as waiting in that folder (12.n), where that guard asks it. Before a row
   is asked it is checked (`heldSettled`, `githubSettles`, `stillOpen`, the report's `settled` mark).

@@ -416,6 +416,10 @@ describe('what an Open questions line is, before any of it is asked (#5177)', ()
       `Checked off without asking, since it records a decision already made: o/r#7, "${decided.text}".`,
       'Checked off without asking, since your answer is already on its issue: o/r#8, "Which copy goes on the card?" (answered 2026-12-14: Keep the short copy).',
     ])
+    const known = { ...answered, how: 'known' as const }
+    expect(settledSaid([known, { ...known, issue: 9, checkedOff: true }])).toEqual([
+      'Not asked again, since you already answered each: o/r#8, "Which copy goes on the card?" (answered 2026-12-14: Keep the short copy); o/r#9, "Which copy goes on the card?" (answered 2026-12-14: Keep the short copy), now checked off in its Open questions.',
+    ])
   })
 
   test('a line that could not be checked off is still not asked, and the summary says the issue shows it open and when it is tried again', () => {

@@ -9,7 +9,7 @@ import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeploySt
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { COPIED, STATE_FIELDS, answeredSaid, answersReader, questionKey, sessionSaid, unreadSaid, type AnswersReader, type Asked as AnswerAsk, type DansAnswer } from './answered.ts'
-import { HANDED_UNFINISHED, REPORT_WAIT_MINUTES, SPLIT_BY_REPOSITORY, leftToOthersSaid, mainFolderOf, rowTaker, rowsUnreadSaid, rowsUnreadTold, unreadRowsKey, type RowIo, type Seat as NightSeat, type UnreadNight } from './nightrows.ts'
+import { HANDED_UNFINISHED, REPORT_WAIT_MINUTES, SPLIT_BY_REPOSITORY, leftToOthersSaid, mainFolderOf, notOfferedTold, rowTaker, rowsUnreadSaid, rowsUnreadTold, unreadRowsKey, type RowIo, type Seat as NightSeat, type UnreadNight } from './nightrows.ts'
 import { unreadMorningPicker } from './unread.ts'
 import type {
   ScopeModes,
@@ -272,8 +272,6 @@ const MOD = 'scope-modes'
 const MIN = 60_000
 const RUN_MS = 20_000
 const NO_FOLDER = '/dev/null'
-// Each read of a bedtime question's issue state, while Dan waits at /sleep (#2585): one that runs
-// out is said as not checked, never as open or closed.
 const STATE_MS = 8_000
 // The report at the end of a night reads GitHub for each repo worked (each gh call bounded at 15 s and all of them at 60 s
 // in the script), so it gets longer than an ordinary run.
@@ -1115,7 +1113,9 @@ const checkOff = async ($: EngineInterface, repo: string, issue: number, text: s
 // questions section of each goal's issues (#1279), still open: not yet answered on their issue, and
 // their issue not closed. Each failure to read is said, never read as no questions (L215).
 type GoalIssue = { repo: string; issue: number }
-const openQuestions = async ($: EngineInterface, dir: string, repos: string[], goalIssueList: GoalIssue[] = []): Promise<{ questions: OpenQuestion[]; rank: Map<string, number>; problems: string[]; settled: Settled[] }> => {
+const doubtKey = (repo: string, issue: number, text: string) => `${repo.toLowerCase()}#${issue}\n${questionKey(text)}`
+const checkOffHis = ($: EngineInterface, q: { repo: string; issue: number; text: string }, his: DansAnswer) => (his.date === null ? checkOff($, q.repo, q.issue, q.text, null) : checkOff($, q.repo, q.issue, q.text, his.answer, his.date))
+const openQuestions = async ($: EngineInterface, dir: string, repos: string[], goalIssueList: GoalIssue[] = []): Promise<{ questions: OpenQuestion[]; rank: Map<string, number>; problems: string[]; settled: Settled[]; doubts: Map<string, string[]> }> => {
   const problems: string[] = []
   const settled: Settled[] = []
   const found: IssueQuestion[] = []
@@ -1146,7 +1146,6 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
     const kept = await writeWhole($, path, `${JSON.stringify({ repo: q.repo, issue: q.issue, text: q.text, answer, ...given, settled: how })}\n`)
     if (kept) problems.push(`${q.repo}#${q.issue}'s Open questions line "${q.text}" is settled, but the record that it is could not be kept (${kept}), so a note of it from an earlier night may still be left for the morning.`)
   }
-  const checkOffHis = (q: IssueQuestion, his: DansAnswer) => (his.date === null ? checkOff($, q.repo, q.issue, q.text, null) : checkOff($, q.repo, q.issue, q.text, his.answer, his.date))
   for (const g of goalIssueList) {
     const facts = await reader.issue({ repo: g.repo, number: g.issue })
     if ('unread' in facts) {
@@ -1183,7 +1182,7 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   // answer records nothing the guard reads, so it is never asked or checked off, answered or not.
   // One marked as on a closed issue on an earlier night is passed over unread (#2585).
   const guards: IssueQuestion[] = []
-  const doubts = new Map<string, number>()
+  const doubts = new Map<string, string[]>()
   const named = new Set<string>()
   for (const q of found) {
     if (guardQuestion(q.text)) {
@@ -1191,25 +1190,24 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
       continue
     }
     const v = await reader.answered(askedOnIssue(q, q.issue))
+    const key = doubtKey(q.repo, q.issue, q.text)
     if ('open' in v) {
       open.push(q)
-      for (const why of [...v.unchecked, ...v.unread.map(unreadSaid)]) doubts.set(why, (doubts.get(why) ?? 0) + 1)
+      doubts.set(key, [...v.unchecked, ...v.unread.map(unreadSaid)])
       continue
     }
     const inSection = !!q.inSection?.length
-    const key = `${q.repo.toLowerCase()}#${q.issue}\n${questionKey(q.text)}`
     if ('his' in v && !v.his.exact) {
-      if (!inSection && found.some(o => o.inSection?.length && `${o.repo.toLowerCase()}#${o.issue}\n${questionKey(o.text)}` === key)) continue
+      if (!inSection && found.some(o => o.inSection?.length && doubtKey(o.repo, o.issue, o.text) === key)) continue
       if (named.has(key)) continue
       named.add(key)
-      const off = inSection ? await checkOffHis(q, v.his) : null
-      settled.push({ repo: q.repo, issue: q.issue, text: q.text, how: inSection && v.his.how !== 'saved' ? 'answered' : 'known', answer: v.his.answer, ...(v.his.date ? { date: v.his.date } : {}), ...(off ? { failed: off } : {}) })
+      settled.push(await settledByHim($, q, v.his, inSection))
       await keepSettled(q, v.his.answer, COPIED, { at: v.his.at ?? null, date: v.his.date })
       continue
     }
     if (!inSection) continue
     const recorded = 'bySession' in v && v.bySession === 'decided'
-    const off = 'his' in v ? await checkOffHis(q, v.his) : await checkOff($, q.repo, q.issue, q.text, recorded ? null : v.answer, undefined, !recorded)
+    const off = 'his' in v ? await checkOffHis($, q, v.his) : await checkOff($, q.repo, q.issue, q.text, recorded ? null : v.answer, undefined, !recorded)
     const at = `${q.repo}#${q.issue}, "${q.text}"`
     const what = recorded
       ? `The decision recorded in the line on ${at}, stands`
@@ -1218,7 +1216,6 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
         : `What a session settled for you on ${at} ("${v.answer}"), is posted`
     if (off) problems.push(`${what} but its Open questions still shows it open, and checking it off failed again (${off}); it is not asked again.`)
   }
-  for (const [why, n] of doubts) problems.push(`${n === 1 ? 'One question is' : `${n} questions are`} asked though ${n === 1 ? 'it' : 'each'} may have been answered: ${why}.`)
   // Each issue read once, the held guard questions' too (#2585): a closed one is no longer in any
   // queue. One that cannot be read is still asked about, ranked last, since dropping its question
   // would hide it (L215), and a held one is named saying it could not be checked.
@@ -1250,16 +1247,28 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   })
   if (held) problems.push(held)
   const questions = groupQuestions(open.filter(q => !closed.has(`${q.repo.toLowerCase()}#${q.issue}`)))
-  return { questions, rank, problems, settled }
+  return { questions, rank, problems, settled, doubts }
 }
 
-const unansweredIssues = async (reader: AnswersReader, q: OpenQuestion): Promise<{ still: number[]; known: Settled[] }> => {
+const settledByHim = async ($: EngineInterface, q: { repo: string; issue: number; text: string }, his: DansAnswer, inSection: boolean): Promise<Settled> => {
+  const off = inSection ? await checkOffHis($, q, his) : null
+  return {
+    repo: q.repo,
+    issue: q.issue,
+    text: q.text,
+    how: inSection && his.how !== 'saved' ? 'answered' : 'known',
+    answer: his.answer,
+    ...(his.date ? { date: his.date } : {}),
+    ...(off ? { failed: off } : inSection ? { checkedOff: true } : {}),
+  }
+}
+const unansweredIssues = async (reader: AnswersReader, q: OpenQuestion): Promise<{ still: number[]; known: { issue: number; his: DansAnswer }[] }> => {
   const still: number[] = []
-  const known: Settled[] = []
+  const known: { issue: number; his: DansAnswer }[] = []
   for (const issue of q.issues) {
     const v = await reader.saved(askedOnIssue(q, issue))
     if ('open' in v) still.push(issue)
-    else if ('his' in v) known.push({ repo: q.repo, issue, text: q.text, how: 'known', answer: v.his.answer, ...(v.his.date ? { date: v.his.date } : {}) })
+    else if ('his' in v) known.push({ issue, his: v.his })
   }
   return { still, known }
 }
@@ -1268,14 +1277,11 @@ const unansweredIssues = async (reader: AnswersReader, q: OpenQuestion): Promise
 // one), sharing their round. Every issue a question was left on goes into the night's unanswered
 // list; each answer is posted on its issue as Dan's dated decision.
 const askIssues = async ($: EngineInterface, dir: string, repos: string[], round: Round, goalIssueList: GoalIssue[] = []): Promise<IssueRound> => {
-  const { questions, rank, problems, settled } = await openQuestions($, dir, repos, goalIssueList)
+  const { questions, rank, problems, settled, doubts } = await openQuestions($, dir, repos, goalIssueList)
   const ordered = orderQuestions(questions, (repo, n) => rank.get(`${repo.toLowerCase()}#${n}`) ?? 5)
   const reader = answersRead($, dir)
   const left: Left[] = []
   const notes: Record<string, unknown>[] = []
-  // A line checked off without asking changed an issue with nobody watching, so it is said in the
-  // night summary and noted for the morning report too (#5177).
-  for (const s of settled) notes.push({ kind: 'finding', repo: s.repo, issue: s.issue, text: settledSaid([s]).join(' ') })
   const posted: string[] = []
   let answered = 0
   const unposted: string[] = []
@@ -1294,6 +1300,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   // with more answers than the dialog can offer to pick (#5177); it is left for the morning saying
   // why, its issues out of tonight like any unanswered.
   const refused = new Map(ordered.map(q => [q, refusedWhy(q)]))
+  const askedInDoubt = new Map<string, number>()
   for (const [at, listed] of ordered.entries()) {
     let q = listed
     const why = refused.get(q)
@@ -1311,7 +1318,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     // Only its issues still unanswered are asked about; with none left it is not asked at all.
     reader.lookAgain()
     const { still, known } = await unansweredIssues(reader, q)
-    settled.push(...known)
+    for (const k of known) settled.push(await settledByHim($, { repo: q.repo, issue: k.issue, text: q.text }, k.his, q.inSection?.includes(k.issue) === true))
     if (!still.length) continue
     if (still.length < q.issues.length) q = { ...q, issues: still, ...(q.inSection ? { inSection: q.inSection.filter(n => still.includes(n)) } : {}) }
     // The last question offers no skip (#1771): nothing follows it. Nor does one with three
@@ -1324,6 +1331,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
       last = false
       break
     }
+    for (const why of new Set(still.flatMap(n => doubts.get(doubtKey(q.repo, n, q.text)) ?? []))) askedInDoubt.set(why, (askedInDoubt.get(why) ?? 0) + 1)
     const asked = await askOne($, 'bedtime issue question', askText(q), askOptions(q, last), BEDTIME_HEADER, waitMs, async picked => {
       // Answered after the wait: posted for the nights after; tonight its issues stay out.
       if (picked === SKIP_QUESTION) return
@@ -1380,6 +1388,8 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     }
     if (landed) answered++
   }
+  for (const [why, n] of askedInDoubt) problems.push(`${n === 1 ? 'One question is' : `${n} questions are`} asked though ${n === 1 ? 'it' : 'each'} may have been answered: ${why}.`)
+  for (const s of settled) notes.push({ kind: 'finding', repo: s.repo, issue: s.issue, text: settledSaid([s]).join(' ') })
   // The questions left are noted for the morning report as the same words, with the same answers to
   // pick (#1771) and the same recommendation (#4734), so they are asked again as they were tonight.
   for (const l of left) notes.push({ kind: 'question', repo: l.repo, issue: l.issue, text: l.text, options: l.options, why: l.why, ...(l.skippedAt !== undefined ? { skippedAt: l.skippedAt } : {}), ...(l.advice ? { recommended: l.advice.recommended, reason: l.advice.reason, preference: l.advice.preference } : {}) })
@@ -2298,6 +2308,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   const finishedLate = needs !== null && isFinal(needs) && stoppedWaiting !== null && stoppedWaiting !== self
   if (night.offers && night.generation !== null && needs !== null && !isFinal(needs) && stoppedWaiting === null) await handUnfinished($, night.generation)
   const rows = rowTaker(rowIo($), { generation: night.generation, self, waker: night.offers, seats, whole: finishedLate })
+  if (night.offers) await rows.shares()
   const look: string[] = []
   const parked: string[] = []
   for (const r of needRows) {
@@ -2333,12 +2344,10 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   for (const q of read.questions) if (await rows.takes('asks', q)) mineAsked.push(q)
   const skipped: NightQuestion[] = []
   for (const q of read.skipped) if (await rows.takes('asks', q)) skipped.push(q)
-  // The other guard's own questions that no open session will ask are claimed by key like any other
-  // question (#4561), so one session counts each and none is dropped.
   const guardOrphans: { g: GuardedQuestion; key: string }[] = []
   for (const g of read.guarded ?? []) {
     if (!orphaned(g.by)) continue
-    guardOrphans.push({ g, key: repoKey(g.repo ?? (g.cwd ? await folderRepo($, g.cwd) : null)) })
+    guardOrphans.push({ g, key: repoKey(g.repo ?? (g.cwd ? await repoOfFolder($, g.cwd) : null)) })
   }
   const has = (key: string) => (key === LESSONS_KEY ? read.lessons.length > 0 : read.issues.some(i => repoKey(i.repo) === key))
   const claimed = new Set<string>()
@@ -2897,8 +2906,15 @@ let backlogChecked = false
 let backlogLooks = 0
 const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   if (backlogChecked || reading.state === 'asleep' || reading.state === 'awake-here' || reading.state === 'unreadable') return
-  if (morningInFlight || askingMorning || (await nightNow($))) return
+  if (morningInFlight || askingMorning) return
   backlogChecked = true
+  let owesItsMorning = true
+  try {
+    owesItsMorning = (await nightNow($)) !== null
+  } finally {
+    backlogChecked = !owesItsMorning
+  }
+  if (owesItsMorning) return
   if ((await lookBack($)) === 'not shared yet' && ++backlogLooks < LOOKS_FOR_SHARING) backlogChecked = false
 }
 const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> => {
@@ -2928,6 +2944,7 @@ const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> 
   const quietMine: NightQuestion[] = []
   const needsUnread: UnreadNight[] = []
   const nowhere = new Set<string>()
+  const reports = new Set<string>()
   const wasShared = async (generation: string) => $.fs.exists(`${await offeredDir($, generation)}/${SPLIT_BY_REPOSITORY}`).catch(() => false)
   const newest = nights.find(name => startOf(name) === latest && now - latest <= REST_MS)
   const found = newest !== undefined && !(await wasShared(newest.slice(0, -'.jsonl'.length))) ? 'not shared yet' : 'done'
@@ -2955,7 +2972,7 @@ const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> 
     const wasSplit = await wasShared(generation)
     const askedBefore = !wasSplit && (await $.fs.exists(`${offered}/${keyFile(mine)}`).catch(() => false))
     const asks = [...read.questions, ...(at === latest ? [] : read.skipped.map(unskipped))]
-    seats ??= await nightSeats($, self)
+    if (seats === undefined) seats = await nightSeats($, self)
     if (seats && !askedBefore) {
       const rows = rowTaker(rowIo($), { generation, self, waker: false, seats, later: { repo: mine, rest: now - at > REST_MS } })
       for (const q of asks) if (await rows.takes('asks', q)) questions.push(q)
@@ -2973,11 +2990,13 @@ const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> 
           else (isLook ? look : parked).push(r.text)
         }
       for (const r of rows.taken) if (r.repo === null) nowhere.add(r.text)
+      if (rows.taken.length) reports.add(nightReportOf(p.home, generation))
     }
     if (at === latest) quiet.push(...read.skipped)
     if (at === latest) for (const q of read.skipped) if ((q.by === null || (seats && !seats.some(seat => seat.id === q.by))) && repoKey(q.repo) === mine) quietMine.push(q)
     if (mineHere.length && (await claimOffer($, generation, mine, true))) {
       claimedIssues.push(...mineHere)
+      reports.add(nightReportOf(p.home, generation))
       since = Math.min(since, at)
     }
   }
@@ -3020,7 +3039,9 @@ const lookBack = async ($: EngineInterface): Promise<'done' | 'not shared yet'> 
       }),
     }))
   } catch (err) {
-    $.ui.log(`scope-modes: ${mine}'s proposals from an earlier night were claimed but could not be offered (${msg(err)}); they are in that night's report`, { to: 'debug' })
+    const told = notOfferedTold(mine, msg(err), { proposals: issues.map(i => i.title ?? i.text), questions: stillAsked.map(q => q.text), rows: [...look, ...parked], reports: [...reports] })
+    if (told === null) $.ui.log(`scope-modes: which of ${mine}'s proposals from an earlier night are filed or left unfiled could not be said (${msg(err)})`, { to: 'debug' })
+    else $.ui.log(told)
     if (needsUnread.length) $.ui.log(rowsUnreadTold(mine, needsUnread))
   }
   return found

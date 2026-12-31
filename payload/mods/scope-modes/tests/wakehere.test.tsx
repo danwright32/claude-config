@@ -240,7 +240,7 @@ const reloadedWith = (on: On, values: Record<string, unknown>) =>
 test('reloaded with what /wake-here took up still in its held list, the mod does not take it up again when the night ends', withDeps, async ($, on) => {
   const held = { label: 'Publish status.html', call: 'Artifact {"file_path":"/s/sleep-wake/status.html"}' }
   reloadedWith(on, { nightSeen: { generation: 'g0', worker: false, offers: false }, wakeHeld: [held], hereDelivered: { generation: 'g0', calls: [held.call] } })
-  const { w, clock } = world(on)
+  const { w, clock } = world(on, { files: { [`${SLEEP}/notes/g0.needs.json`]: JSON.stringify({ v: 1, generation: 'g0', final: true, rows: [] }) } })
   await start($ as never, clock)
   await clock.advance(3 * MIN)
   await clock.settle()

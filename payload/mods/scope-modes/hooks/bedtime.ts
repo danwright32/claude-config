@@ -435,7 +435,7 @@ export const lineKind = (words: string, item: string = words): LineKind => {
   return QUESTION_END.test(w) ? 'question' : 'statement'
 }
 
-export type Settled = { repo: string; issue: number; text: string; line?: string; how: 'decided' | 'answered' | 'known'; answer?: string; date?: string; failed?: string }
+export type Settled = { repo: string; issue: number; text: string; line?: string; how: 'decided' | 'answered' | 'known'; answer?: string; date?: string; checkedOff?: boolean; failed?: string }
 /** A settled item's `line`: the whole item, spacing collapsed, where it says more than its words. */
 export const lineBeyond = (words: string, item: string): string | undefined => (sameText(item) === sameText(words) ? undefined : sameText(item))
 
@@ -449,7 +449,7 @@ export const settledSaid = (settled: readonly Settled[]): string[] => {
     if (done.length) out.push(`Checked off without asking, since ${why(how, done.length > 1)}: ${done.map(named).join('; ')}.`)
   }
   const known = settled.filter(s => s.how === 'known' && !s.failed)
-  if (known.length) out.push(`Not asked again, since you already answered ${known.length === 1 ? 'it' : 'each'}: ${known.map(named).join('; ')}.`)
+  if (known.length) out.push(`Not asked again, since you already answered ${known.length === 1 ? 'it' : 'each'}: ${known.map(s => `${named(s)}${s.checkedOff ? ', now checked off in its Open questions' : ''}`).join('; ')}.`)
   for (const s of settled.filter(x => x.failed))
     out.push(`Not asked, since ${why(s.how, false)}, but it could not be checked off in its Open questions (${s.failed}), so the issue still shows it open: ${named(s)}. /sleep tries again when it next reads that issue.`)
   return out
