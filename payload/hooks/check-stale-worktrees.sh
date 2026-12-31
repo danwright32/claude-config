@@ -77,8 +77,8 @@
 #      call to the next, yet no process has it as its working directory between commands (rule 4
 #      cannot see it) and the session's registry record names only where it started. Removing it
 #      then fails every command the session runs, Bash and the steps card's buttons alike. Where
-#      each open session is now is read from its transcript (lib/session_registry.py places, the
-#      registry's own rule for open), once per run and only when a worktree gets this far. A
+#      each open session is now is read from its transcript (lib/session_registry.py places),
+#      once per run and only when a worktree gets this far. A
 #      reading that fails (no python3, a registry, a record that may be live, or a transcript that
 #      cannot be read) keeps that worktree and says so, never reading as "no session anywhere".
 #   Rules 6, 7 and 8 are the sweep's: --just-merged (below) asks none, its caller having just merged
@@ -405,9 +405,6 @@ in_use(){   # $1 = a worktree's resolved path
   printf '%s\n' "$cwds" | awk -v p="$1" '$0 == p || index($0, p "/") == 1 { found = 1 } END { exit !found }'
 }
 
-# Rule 9 (#4516): the working folders of every open Claude Code session, read once and only when a
-# worktree first gets this far, as "<session id><TAB><folder>" lines (lib/session_registry.py
-# places). places_state is unread, read or blind; places_why says why it is blind.
 places=""; places_state=unread; places_why=""
 read_places(){
   [ "$places_state" = unread ] || return 0

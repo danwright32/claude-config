@@ -709,15 +709,6 @@ quiz_hold() {
   sweep_ended_holds "$dir"
   return 0
 }
-# A session that ended with a hold never released leaves its file behind, so files untouched for two
-# days are looked at, and one is removed only when the session registry says its SESSION has ended
-# (claude-config#1787). Age alone is not evidence: a session left open with no turn end for days
-# never rewrites its file, and its quiz must still come (Dan, 2026-10-26, "Never drop it"). The
-# registry's own rule decides, through lib/session_registry.py, the one reading the sleep queue uses
-# too: ended means closed, silent past five minutes, or no longer in the registry. Any doubt keeps
-# the file: no python3, a registry that cannot be read, a record that cannot be read, or a registry
-# that does not show THIS session open (then it is not keeping track, and its absences prove nothing).
-# A `.releasing.<pid>` file a stopped release left belongs to the session its name begins with.
 sweep_ended_holds() {
   local dir="$1" stale ended f sid
   stale="$(find "$dir" -type f -mtime +2 2>/dev/null)"
