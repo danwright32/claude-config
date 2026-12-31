@@ -2042,9 +2042,7 @@ $launch_order
 LAUNCH
   wait
 
-  # What this run MEASURED, written down for the next one (claude-config#144). This is the whole
-  # source of the launch order above: no list anywhere names the slow suites, and nobody has to
-  # remember to update one when a suite gets slower (L96).
+  # What this run MEASURED, written down for the next one (claude-config#144).
   #
   # Written by the parent, after everything has finished, so there is exactly one writer and the
   # children never touch the store. Each record is its own file, written to a temporary name and

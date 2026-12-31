@@ -137,6 +137,10 @@ an ssh address|git@github.com:acme/widget.git
 an ssh address with no .git|git@github.com:acme/widget
 an ssh:// address|ssh://git@github.com/acme/widget.git
 an ssh:// address on the https port|ssh://git@ssh.github.com:443/acme/widget.git
+an ssh address on the https port's host|git@ssh.github.com:acme/widget.git
+an ssh address with a slash before the owner|git@github.com:/acme/widget.git
+a git:// address|git://github.com/acme/widget.git
+an https address on GitHub's www host|https://www.github.com/acme/widget.git
 EOF
 
 world; origin gh:acme/widget

@@ -655,16 +655,10 @@ slug="${repo:-$(mt_remote_slug)}"
 [ -n "$slug" ] || usage "this checkout has no GitHub origin; name the repository with --repo owner/name."
 folder_named=""
 folder_names_slug(){
-  local a="$1" rc=1
-  local url_re='^(https?|ssh)://([^/@]+@)?(ssh\.)?github\.com(:[0-9]+)?/([a-z0-9_.-]+/[a-z0-9_.-]+)$'
-  local scp_re='^([^/@:]+@)?github\.com:([a-z0-9_.-]+/[a-z0-9_.-]+)$'
-  folder_named=""
+  local rc=1
+  folder_named="$(sp_github_slug "$1")" || { folder_named=""; return 1; }
   shopt -s nocasematch
-  while [ "${a%/}" != "$a" ]; do a="${a%/}"; done
-  [[ "$a" != *.git ]] || a="${a%????}"
-  if [[ "$a" =~ $url_re ]]; then folder_named="${BASH_REMATCH[5]}"
-  elif [[ "$a" =~ $scp_re ]]; then folder_named="${BASH_REMATCH[2]}"; fi
-  [[ -n "$folder_named" && "$folder_named" == "$slug" ]] && rc=0
+  [[ "$folder_named" == "$slug" ]] && rc=0
   shopt -u nocasematch
   return "$rc"
 }
