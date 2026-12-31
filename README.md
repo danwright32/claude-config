@@ -3391,7 +3391,8 @@ A gate opens one reading a run, in its own shell, keeps the folder in a variable
 closes it in its `EXIT` trap, so every way out closes it, a refusal included.
 `check-style-guide.sh`, `check-deferrals.sh`, `check-grep-quiet-invert.sh` and
 `lessons-advisory.sh` open it only when there are commits to read. `check-doc-issue-refs.sh` opens
-it for every push it judges, before it works out any range, and refuses when that fails.
+it for every push it judges, after it finds where the range starts and before it reads anything in
+that range, and refuses when that fails.
 `require-tests-before-push.sh` opens one for every push too, and goes on without it when that
 fails; its reads then fail one at a time, as below. All five gates load `lib/push-git.sh` before
 they look for the repository, so with that file missing the four refuse every push, naming it, and
