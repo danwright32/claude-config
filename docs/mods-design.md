@@ -3314,8 +3314,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   minutes).
 - **Copy.** Copies the open step's value on the surface pressed, with a toast saying it was copied
   or why not (open: whether a successful copy needs a toast at all).
-- **The last step.** Once every step is finished the card goes away and nothing is kept (open:
-  whether the finished card should stay a while).
+- **The last step.** Once every step is finished the card goes away and nothing is kept, unless a
+  question to Dan is pinned on it: then the card stays with the question alone, headed "A question
+  for you", until he answers it (#6073) (open: whether the finished card should stay a while).
 - **Carry over.** Unfinished steps are kept per project (the repository root, else the folder) in
   the mod's store on this Mac. Since #4593 each session keeps its own under its id
   (`held:<session id>`, naming the project), and a session's steps come to the next session in the
@@ -3965,9 +3966,16 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   did. Now a question with at most 250 characters after it is held when it is put to him: it
   opens with those words, says "you", asks leave ("should I", "for me to"), opens bare
   ("Proceed?") or is followed by a lean ("I recommend", "Happy to", "Either way"). One the reply
-  answers itself ("Why did it fail? Because ...") still passes. The marks that close the question
-  (bold, italics, a quotation mark, a bracket) are left out before the text after it is read, so
-  "**Do you need to do anything?** No, nothing." passes too (2026-12-31). Measured the same evening over
+  answers itself ("Why did it fail? Because ...") still passes. The reply is turned into plain
+  text once, before anything is read from it (`plainOf`, 2026-12-31). As first built the marks were
+  stripped case by case, so the question, the text after it and the paragraph split each read a
+  different text: "**Do you need to do anything?** No, nothing." and "Do you need to do anything?
+  **No**, nothing." were held, "What is the better order? **My recommendation:** the short one."
+  passed, and so did "Can you check https://example.com/page?". Now one table in the tests holds
+  each mark (none, bold, italics, inline code, a link) on the question, on the text after it and
+  on both. A list mark is kept as a mark of its own, since "- No, leave it" under a question is a
+  choice and not its answer. Run over 7 days of records before and after, the change gained no
+  hold and lost none, so on these records it is the tests alone that show it. Measured on 2026-12-30 over
   267 records, 6,756 turns and 8,826 turn ends: 149 turns held, about 21 a day, 139 ending on the
   question and 10 on a question with a sentence after it, against 147 for the check as it stood
   on the same records. All 10 of the second kind, read one by one, were questions Dan had to
@@ -4010,7 +4018,14 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   the other's telling words. That took "Shall I rotate the keys now?" for the held "Shall I delete
   the old backups and rotate the keys?", and the held one was gone with nothing said, so the rule
   was reversed the same day. A question asked again in other words is now two rows, which his next
-  message takes off together.
+  message takes off together. A message that only reports a step done is not his answer
+  (2026-12-31): the card itself tells him to type "step 2 done" where Done cannot be clicked, and
+  pressing Done left the question pinned while typing the words took it off. Both hooks now read
+  that report with one function (`stepsReported`), and "step 2 done, and yes, merge it" is still an
+  answer.
+  A question he answers while the steps tool or `steps_done` is writing the card no longer comes
+  back: each write is worked out inside `change` from the card as it stands then, and a pin that
+  stands down for another session puts its card back without a question answered since (`putBack`).
   After a hold, only what names that question lets it go (second review, 2026-12-30). As built
   for the first review, three things let a held question go with nothing said. Any picker Dan
   answered after the hold did, whatever it asked. A "Decided for you" list did when the text

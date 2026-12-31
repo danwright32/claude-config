@@ -3757,6 +3757,87 @@ test('a carried card left with only a pinned question, its steps now another ses
   expect(lines.filter(l => /^\d+\. /.test(l))).toEqual([`1. ${REFUSED_PICKER_QUESTION}`])
 })
 
+test('a message that only reports a step done leaves a pinned question on the card, and one that says more takes it off (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  await start($)
+  await hand($, [step(), step({ title: 'Purge the cache' })])
+  await pinnedQuestion($, w)
+  for (const report of ['step 1 done', 'Step 2 done.', 'steps 1 and 2 are done']) {
+    await typed($, 'composer', report)
+    expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(true)
+  }
+  await typed($, 'composer', 'step 2 done, and yes, list them')
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(false)
+  expect(await onBand($, 'Purge the cache')).toBe(true)
+})
+
+for (const { said, isPinned, title } of [
+  { said: 'step 2 done', isPinned: true, title: 'a message that only reports a step done is no answer to a held question, which is still pinned' },
+  { said: 'step 2 done, and yes, file both', isPinned: false, title: 'a message that reports a step done and says more answers a held question, which is not pinned' },
+])
+  test(`${title} (#6073)`, withKit, async ($, on) => {
+    const { w } = world(on, { turn: [prompt(), wrote(NO_PICKER_REPLY)].join('\n') }, {}, { KIT_DANS: '1' })
+    await start($)
+    await hand($, [step(), step({ title: 'Purge the cache' })])
+    await turnStop($, NO_PICKER_REPLY)
+    await typed($, 'composer', said)
+    w.turn = [prompt(), wrote(NO_PICKER_REPLY), questionHeld(), wrote('Step 2 is recorded.')].join('\n')
+    expect((await turnStop($, 'Step 2 is recorded.', true)).block).toBeUndefined()
+    expect(await onBand($, 'Do you want me to file and build both fixes')).toBe(isPinned)
+  })
+
+const answeredWhile = ($: Engine, on: On, key: string) => {
+  const seen = { isArmed: false, answers: 0 }
+  on('state.set', async ($s, e, next) => {
+    const r = await next(e)
+    if (!seen.isArmed || (e as { key?: string }).key !== key) return r
+    seen.isArmed = false
+    await typed($, 'composer', 'Yes, list them')
+    seen.answers++
+    return r
+  })
+  return seen
+}
+
+test('a question Dan answers while the last step is being recorded does not come back (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  const race = answeredWhile($, on, 'card')
+  await start($)
+  await hand($, [step()])
+  await pinnedQuestion($, w)
+  race.isArmed = true
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(race.answers).toBe(1)
+  expect(await band($)).toBeUndefined()
+})
+
+test('a question Dan answers while the steps are being pinned again does not come back (#6073)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
+  const race = answeredWhile($, on, 'pinnedAt')
+  await start($)
+  await hand($, [step()])
+  await pinnedQuestion($, w)
+  race.isArmed = true
+  expect(await hand($, [step(), step({ title: 'Purge the cache' })])).toMatch(/^Pinned/)
+  expect(race.answers).toBe(1)
+  expect((await bandText($)).filter(l => /^\d+\. /.test(l)).map(l => l.slice(0, 20))).toEqual(['1. Turn on the WAF r', '2. Purge the cache  '])
+})
+
+test('a question Dan answers while a pin stands down for another session does not come back with the card it puts back (#6073)', withOwners, async ($, on) => {
+  const env: Record<string, string> = { OPEN: 's2', KIT_DANS: '1' }
+  const { w } = world(on, { turn: afterRefusal() }, {}, env)
+  const race = answeredWhile($, on, 'card')
+  await start($)
+  await hand($, [step({ title: 'Purge the cache' })])
+  await pinnedQuestion($, w)
+  env.RACE = JSON.stringify(withField('s2', [EDIT], { pinnedAt: 0 }))
+  race.isArmed = true
+  expect(await hand($, [step({ title: EDIT.title, url: EDIT.url })])).toMatch(/^refused: /)
+  expect(race.answers).toBe(1)
+  expect(await onBand($, 'Purge the cache')).toBe(true)
+  expect(await onBand($, REFUSED_PICKER_QUESTION)).toBe(false)
+})
+
 const awayAwake: { name: string; register: Register } = {
   name: 'scope-modes',
   register: on => {

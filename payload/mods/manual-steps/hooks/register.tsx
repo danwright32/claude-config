@@ -3,7 +3,7 @@ import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
 import type { ManualSteps, StepsCard, StepsHeldRecord, StepsPaneId, StepsStep } from '../types/index.d.ts'
 import { holderOf, standsDown, type Holder, type OwnedStep } from './mod-kit/stepowner.ts'
-import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, openStep, isQuestionRow, QUESTION_HEADING, settled, stepsOnly, withStep, paneColumns, pinnedBy, pressed, sent, unheld, untoldSteps, VERDICTS } from './card.ts'
+import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, openStep, isQuestionRow, QUESTION_HEADING, settled, stepsOnly, withStep, paneColumns, pinnedBy, pressed, putBack, sent, stepsReported, unheld, untoldSteps, VERDICTS } from './card.ts'
 import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
@@ -835,15 +835,12 @@ const heldElsewhere = async ($: EngineInterface, card: StepsCard, pinnedAt?: num
   return `${one ? 'This step is' : 'These steps are'} already on the steps card of another session open on this Mac, which shows ${one ? 'it' : 'them'} to Dan and checks ${one ? 'it' : 'them'}: ${taken.join(', ')}. A step belongs to the one session whose card holds it, so nothing was pinned. Pin any other steps without ${one ? 'it' : 'them'}, and say in one line which session's card holds ${one ? 'it' : 'them'}.`
 }
 
-// #4593: two sessions pinning one step in the same moment both pass heldElsewhere, which reads
-// before either has written. So once its own record is written each reads again, and the later of
-// the two pins puts this session's card back as it was and is refused, naming the session that
-// keeps the step. Undefined when this pin keeps every step.
 const lostRace = async ($: EngineInterface, card: StepsCard, prior: StepsCard | null, pinnedAt: number, before: number | null): Promise<string | undefined> => {
   const lost = await heldElsewhere($, card, pinnedAt)
   if (!lost) return undefined
   await $.state.set(pinnedAtRef, before)
-  await change($, () => ({ card: prior, out: undefined }), true)
+  await change($, held => ({ card: putBack(prior, held), out: undefined }), true)
+  await refresh($)
   return lost
 }
 
@@ -1249,9 +1246,9 @@ export const register: Register = on => {
     await followId($)
     // #1811: a page published in a turn that ended with no turn end is not judged in this one.
     if (interactive) await clearTurnPages($)
-    const n = /^step (\d+) done$/.exec(e.text.trim())?.[1]
     const card = (await $.state.get(cardRef)).value ?? null
-    if (n !== undefined && card?.steps[Number(n) - 1]?.isSent) await $.state.set(waitingRef, { turnId: e.turnId, step: Number(n) })
+    const step = stepsReported(e.text).find(n => card?.steps[n - 1]?.isSent)
+    if (step !== undefined) await $.state.set(waitingRef, { turnId: e.turnId, step })
     return r
   })
 
@@ -1316,6 +1313,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     const r = await next(e)
     if (!interactive || r.drop !== undefined || e.command !== undefined) return r
+    if (stepsReported(e.text).length > 0) return r
     const asked = (await $.state.get(askedRef)).value ?? null
     const isHeldFor = asked !== null && asked.isAnswered !== true
     const isShownOne = holdsQuestion((await $.state.get(cardRef)).value ?? null, isDrawnRow)
@@ -1337,10 +1335,14 @@ export const register: Register = on => {
     // #1811: called and not refused, it answers a page of steps published this turn (hooks/pages.ts).
     await notePinned($)
     const prior = (await $.state.get(cardRef)).value ?? null
-    const card = keepAdded(keepFinished(pinnedBy(made.card, prior, await sessionId($)), prior), prior)
+    const session = await sessionId($)
+    const pinnedOver = (held: StepsCard | null): StepsCard => keepAdded(keepFinished(pinnedBy(made.card, held, session), held), held)
+    const card = pinnedOver(prior)
     if (openStep(card) === undefined) {
-      const rest = settled(card)
-      await change($, () => ({ card: rest, out: undefined }))
+      const rest = await change($, held => {
+        const left = settled(pinnedOver(held))
+        return { card: left, out: left }
+      })
       if (rest === null) await hide($)
       else await refresh($)
       const n = stepsOnly(card).steps.length
@@ -1356,16 +1358,23 @@ export const register: Register = on => {
     await $.state.set(pinnedAtRef, pinnedAt)
     const held = await holdWhileAway($, card)
     if (held) {
-      await change($, () => ({ card: { ...card, isCarried: true, isPinnedAway: true }, out: undefined }), true)
+      await change($, shown => ({ card: { ...pinnedOver(shown), isCarried: true, isPinnedAway: true }, out: undefined }), true)
       const lost = await lostRace($, card, prior, pinnedAt, before)
       if (lost) return { deny: lost }
       await hide($)
       return { result: `Dan is away, so "${card.heading}" was held for when he is home rather than shown.` }
     }
-    await change($, () => ({ card, out: undefined }), true)
+    const pinned = await change(
+      $,
+      held => {
+        const over = pinnedOver(held)
+        return { card: over, out: over }
+      },
+      true,
+    )
     const lost = await lostRace($, card, prior, pinnedAt, before)
     if (lost) return { deny: lost }
-    const failed = await placeNew($, card)
+    const failed = await placeNew($, pinned)
     if (failed) return { result: `The steps card could not be shown: ${failed}. Give Dan the steps in your reply instead.` }
     const unsent = await tellDan($, card)
     return { result: `Pinned "${card.heading}": ${left(card)}.${unsent ? ` Dan was not notified: ${unsent}.` : ''}` }
@@ -1376,19 +1385,19 @@ export const register: Register = on => {
     if (refused) return refused
     const input = e as unknown as { step?: unknown; checked?: unknown }
     const at = await now($)
-    const out = await change<ReturnType<typeof finish>>($, card => {
+    const out = await change<{ refusal: string } | { card: StepsCard; rest: StepsCard | null }>($, card => {
       if (!card || card.isCarried) return { card, out: { refusal: 'No steps are pinned; pin them with the steps tool first.' } }
       const r = finish(card, Number(input.step), input.checked as StepsVerdict, at)
-      return 'refusal' in r ? { card, out: r } : { card: r.card, out: r }
+      if ('refusal' in r) return { card, out: r }
+      const rest = settled(r.card)
+      return { card: rest, out: { card: r.card, rest } }
     })
     if ('refusal' in out) return { deny: out.refusal }
     const done = openStep(out.card) === undefined
-    const rest = done ? settled(out.card) : out.card
-    if (done) await change($, () => ({ card: rest, out: undefined }))
     if (done) await noteEmptied($, out.card, at)
     await refresh($)
     if (!done) return { result: `Step ${String(input.step)} recorded; ${left(out.card)}.` }
-    return { result: rest === null ? 'Every step is finished, so the card is gone.' : 'Every step is finished. The question to Dan stays pinned until he answers it.' }
+    return { result: out.rest === null ? 'Every step is finished, so the card is gone.' : 'Every step is finished. The question to Dan stays pinned until he answers it.' }
   }).catch(($, e, next) => cutOwn('the manual steps mod', next))
 
   // The card's buttons, pressed by a click or by /press (#939): mod-kit raises both as modkit.press.

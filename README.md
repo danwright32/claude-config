@@ -22657,12 +22657,17 @@ look for that record, so it is told once per chain of turn ends (`stop_hook_acti
 be more than once a turn. A transcript that is not there still names no refusal.
 The same turn end holds a turn that ends on a question to Dan in plain text (#6073,
 `hooks/question.ts`), so a question he was shown no picker for is less likely to scroll past
-him. It reads the last paragraph of the last reply and nothing above it. A question that ends
+him. It turns the reply into plain text once (`plainOf`): bold and italic marks and the brackets
+and address of a link are gone, inline code is the letters in it, a list mark is one mark and each
+line of a code block is another, and the row's title is taken back from the words as written. It
+reads the last paragraph of the last reply and nothing above it. A question that ends
 that paragraph is held. So is a question with at most 250 characters after it when it is put to
 him: it opens with words put to him ("Do you want me to", "Shall I", "Can I"), says "you", asks
 leave ("should I", "for me to"), opens bare ("Proceed?", "Which of the two?"), or is followed by
 a lean ("I recommend A."). A question the reply answers itself ("Why did it fail? Because the
-token expired.") is passed, in bold, italics or quotation marks as well. So are a question
+token expired.") is passed, however the question, the answer or both are marked. A question mark
+that ends an address closes the question ("Can you check https://example.com/page?"), and one
+inside it does not. Passed as well are a question
 inside a code block, a quoted line or quotation marks, one an earlier paragraph asks, an offer
 ("say so if you want X"), a decision asked for
 with no question mark ("Tell me which of the two you want", left out because 11 of 43 such holds
@@ -22690,7 +22695,10 @@ him, write a line by itself, "Not a question for Dan." (`NOT_FOR_DAN`).
 Once a turn has been held, the question it was held for is pinned on the steps card at the
 turn's end, for this session alone, unless Dan sent a message after the hold, which the log
 then says, or something after the
-hold names that question. His message answers only the question the turn was held for, so
+hold names that question. A message that only reports a step done ("step 2 done", read by
+`stepsReported`, the same reading that watches for a verdict on that step) is no answer: it
+neither stops the pin nor takes a pinned question off, and "step 2 done, and yes, merge it" does
+both. His message answers only the question the turn was held for, so
 another question the turn then ends on is still pinned. The same one asked again is told by its
 exact words (`isSameQuestion`), its opening ("Should I", "Do you want me to") left out; where
 that leaves a doubt, it is pinned. There are three things that name a question, and the log

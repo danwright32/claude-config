@@ -183,6 +183,13 @@ export const settled = (card: StepsCard): StepsCard | null => {
   return steps.length ? { heading: QUESTION_HEADING, steps } : null
 }
 
+export const putBack = (prior: StepsCard | null, now: StepsCard | null): StepsCard | null => {
+  if (!prior) return null
+  const asked = new Set(now?.steps.filter(isQuestionRow).map(s => s.title))
+  const steps = prior.steps.filter(s => !isQuestionRow(s) || asked.has(s.title))
+  return nextStep({ ...prior, steps }) === undefined ? null : { ...prior, steps }
+}
+
 export const withStep = (card: StepsCard, added: StepsStep, heading: string): StepsCard => {
   if (isQuestionRow(added)) return { ...card, steps: [...card.steps, added] }
   const at = card.steps.findIndex(isQuestionRow)
@@ -421,6 +428,17 @@ export const pressed = (element: string, open: number | undefined): { action: Ca
 
 /** The prompt Done sends for step `i` (0 based), and the words the card says to type where it cannot be clicked. */
 export const donePrompt = (i: number): string => `step ${i + 1} done`
+
+const OPENS_A_REPORT = /^steps?\s/i
+const BETWEEN_REPORTS = /\s*[\n,;.]\s*(?:and\s+)?(?=steps?\s)|\s+and\s+(?=steps?\s)/i
+const REPORT = /^steps?\s+(\d+(?:(?:\s*,\s*and\s+|\s*,\s*|\s+and\s+)\d+)*)\s+(?:is\s+|are\s+)?done[.!]*$/i
+
+export const stepsReported = (text: string): number[] => {
+  const said = text.trim()
+  if (!OPENS_A_REPORT.test(said)) return []
+  const reports = said.split(BETWEEN_REPORTS).map(part => REPORT.exec(part)?.[1])
+  return reports.every(named => named !== undefined) ? reports.flatMap(named => (named?.match(/\d+/g) ?? []).map(Number)) : []
+}
 
 // What Done says where it cannot be clicked: the very prompt a press sends, so Claude reads a typed
 // one and a pressed one alike (#939).

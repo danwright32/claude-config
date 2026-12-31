@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { cardFrom, cardLines, carriedNote, type DrawnAt, finish, finishedWhen, fold, keepAdded, keepFinished, nextStep, paneColumns, sent } from '../hooks/card.ts'
+import { cardFrom, cardLines, carriedNote, donePrompt, type DrawnAt, finish, finishedWhen, fold, keepAdded, keepFinished, nextStep, paneColumns, putBack, sent, stepsReported } from '../hooks/card.ts'
 import type { StepsCard } from '../types/index.d.ts'
 
 const step = (over: Record<string, unknown> = {}) => ({ title: 'Turn on the WAF rule', url: 'https://dash.cloudflare.com/waf', checked: 'not-done', ...over })
@@ -183,6 +183,44 @@ describe('keepFinished', () => {
     expect(kept.steps[2]?.finished).toBeUndefined()
     expect(keepFinished(next, { ...prior, isCarried: true }).steps[0]).toMatchObject({ finished: 'per-you', isEarlier: true })
     expect(keepFinished(next, null)).toEqual(next)
+  })
+})
+
+describe('putBack', () => {
+  const open = { title: 'Purge the cache', location: 'the dashboard' }
+  const question = { title: 'Shall I list them?', location: 'the prompt', isQuestion: true }
+  const prior = { heading: 'Cloudflare', steps: [open, question] } as StepsCard
+
+  test('keeps a question the card still holds and leaves out one that is gone from it', () => {
+    expect(putBack(prior, prior)).toEqual(prior)
+    expect(putBack(prior, { heading: 'Another', steps: [open] } as StepsCard)).toEqual({ ...prior, steps: [open] } as StepsCard)
+    expect(putBack(prior, null)).toEqual({ ...prior, steps: [open] } as StepsCard)
+  })
+
+  test('leaves no card where nothing open is left', () => {
+    expect(putBack(null, prior)).toBeNull()
+    expect(putBack({ heading: 'A question for you', steps: [question] } as StepsCard, null)).toBeNull()
+  })
+})
+
+describe('stepsReported', () => {
+  test('reads the prompt Done sends, and the same words as a person types them', () => {
+    expect(stepsReported(donePrompt(1))).toEqual([2])
+    for (const [text, steps] of [
+      ['step 2 done', [2]],
+      [' Step 2 done. ', [2]],
+      ['step 2 is done!', [2]],
+      ['steps 1 and 2 done', [1, 2]],
+      ['Steps 1, 2 and 3 are done', [1, 2, 3]],
+      ['step 1 done, step 2 done', [1, 2]],
+      ['step 1 done\nstep 2 done', [1, 2]],
+    ] as const)
+      expect({ text, steps: stepsReported(text) }).toEqual({ text, steps })
+  })
+
+  test('a message that says anything more is no report alone', () => {
+    for (const text of ['step 2 done, and yes, merge it', 'yes, step 2 done', 'step 2 done?', 'step two done', 'done', 'yes', '', 'step 2 done but the page is blank', 'steps done'])
+      expect({ text, steps: stepsReported(text) }).toEqual({ text, steps: [] })
   })
 })
 
