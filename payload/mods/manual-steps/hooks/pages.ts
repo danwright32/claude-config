@@ -1,7 +1,7 @@
 import type { EngineInterface, Hook, On } from 'claude-code'
 import { watchesOnly } from './mod-kit/hold.ts'
 import type { StepsPages } from '../types/index.d.ts'
-import { nextStep } from './card.ts'
+import { openStep } from './card.ts'
 import { isStepsPage, pageRefusal, signsOf } from './page.ts'
 import { TURN_TIMEOUT_MS, turnAt } from './turn.ts'
 import { saysNoneNow } from './waiting.ts'
@@ -116,7 +116,7 @@ export async function pagesAtStop($: Parameters<Stop>[0], e: Parameters<Stop>[1]
   let shown: boolean
   try {
     const held = (await $.state.get(cardRef)).value ?? null
-    shown = held !== null && !held.isCarried && nextStep(held) !== undefined
+    shown = held !== null && !held.isCarried && openStep(held) !== undefined
   } catch (err) {
     // Unread, it is not taken as no card: refusing on a guess could ask for a card already there.
     $.ui.log(`Manual steps could not read the steps card, so a page of steps published this turn was not checked: ${message(err)}`)
