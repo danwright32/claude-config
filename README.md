@@ -16417,7 +16417,8 @@ of 79 seconds against 523 longest first, and the checks took 1% longer in all.
 
 Each run records the suites whose first run in it failed, a flaky one too, as an empty file per
 failure in `.failed-lately/` inside the timings folder, so moving or turning off the timings does the
-same to it. A suite the run's backstop stopped or never started is not recorded, and a run
+same to it. A suite the run's backstop stopped or never started is not recorded, nor is
+one that fails because it could not run, take its lock or measure what it judges, and a run
 ended before its report (a deadline, a cancel) records none. The newest ten
 failures of a suite are kept, none past 14 days. Where that record cannot be read the run says so and
 launches every suite longest first. A run with no timing record at all goes by file size, as before.
