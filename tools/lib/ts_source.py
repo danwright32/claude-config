@@ -40,7 +40,8 @@ As a command:
       answer came (#3673). Exit 1 when a file cannot be read.
   ts_source.py guard-catches <mod dir> [mod-kit's hooks/hold.ts]
       Prints, one per line as <file>:<line><TAB><why>, each tool.call or tool.check hook of the mod
-      that does not end in a catch built by mod-kit's hooks/hold.ts (#3655), then always a last line
+      that does not end in a catch built by mod-kit's hooks/hold.ts (#3655), and each tool.run hook
+      not in the one form that only watches the call and ends in watchesOnly (#6015), then always a last line
       `read<TAB>cutCall=N cutCheck=N cutOwn=N watchesOnly=N none-of-them=N`, the tool hooks it read by
       the catch each ends in. Given mod-kit's hold.ts, the copy a catch imports from must match it
       byte for byte. Exit 1 when any hook is named. tools/check-mod-guard-catch.sh is its caller.

@@ -19965,9 +19965,9 @@ waits. A history search opened in that gap, or never heard to open (its key boun
 read in one burst with others), takes the letters as its search. With a half typed message nothing
 changed when that was measured; with an empty box an old message replaced it, unsent. The mod then
 puts back what the box held and says so in one line, or, where the box was changed since, only says
-so. In the 10 seconds after a typing script that ran out of time, a message Dan recalls with the Up
-key is taken for such a search: it is taken out again, and the line blames the history search. The
-external editor opened by its second key, the chord Ctrl+X Ctrl+E, is not heard either, and what the
+so. In the 10 seconds after a typing whose command was not seen to run, a script that ran out of
+time included, a message Dan recalls with the Up key is taken for such a search: it is taken out
+again, and the line blames the history search. The external editor opened by its second key, the chord Ctrl+X Ctrl+E, is not heard either, and what the
 letters do there was not measured. A half typed message is set aside with Ctrl+S first and comes
 back by itself with its images. Where it is not back once the typing is over, as when Dan's next
 letters met the command, one line says it is aside and that Ctrl+S in the empty box brings it back.

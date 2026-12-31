@@ -31,6 +31,7 @@ ROOT="$(cd "$DIR/.." && pwd)"
   exit 1
 }
 suite_deadline_arm || exit $?
+. "$ROOT/payload/hooks/lib/wall-yardstick.sh" || { echo "FAIL: $ROOT/payload/hooks/lib/wall-yardstick.sh could not be read, so the timed row has no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 CHECK="$ROOT/tools/check-mod-guard-catch.sh"
 HOLD="$ROOT/payload/mods/mod-kit/hooks/hold.ts"
 PASS="$ROOT/payload/mods/mod-kit/hooks/cutpass.ts"
@@ -350,10 +351,9 @@ LONG="$TMP/long"; mkkit "$LONG"
   for _ in $(seq 17); do printf '    noted(e.tool_use_id)\n\n\n'; done
   printf '    return next(other)\n  }).catch(watchesOnly)\n}\n'
 } | mkmod "$LONG" long-handler
-since=$SECONDS
+wall_begin long-handler
 long="$(bash "$CHECK" "$LONG" 2>&1)"
-took=$((SECONDS - since))
-[ "$took" -lt 20 ] && check "a long handler with blank lines in it is read in under 20 seconds" ok || check "a long handler with blank lines in it is read in under 20 seconds" "it took $took"
+wall_within 20 && check "a long handler with blank lines in it is read in under 20 seconds on a quiet Mac" ok || check "a long handler with blank lines in it is read in under 20 seconds on a quiet Mac" "$WALL_SAID"
 printf '%s\n' "$long" | grep -F "long-handler's hook at" | grep -qF "$RUN_UNREAD" && check "and it fails for what it returns" ok || check "and it fails for what it returns" "$long"
 named mod-kit | grep -q . && check "the mod-kit fixture, which registers no tool hook, is not named" "$(named mod-kit)" || check "the mod-kit fixture, which registers no tool hook, is not named" ok
 
