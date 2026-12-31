@@ -3346,7 +3346,13 @@ before the text: a comparison that failed partway has already printed some of it
 reader that was killed is removed by the next reading. `pg_diff` compares every file as text
 (`--text`), so the lines a file with a null byte adds are shown, and it writes a name with a letter
 outside ASCII as it is (`core.quotePath=false`), where git's default puts it in quotes and a caller
-that cuts `b/` off the `+++` line gets a name that matches no path.
+that cuts `b/` off the `+++` line gets a name that matches no path. A gate that keeps a patch in a
+variable takes it through `pg_without_nulls` (`"$(pg_without_nulls pg_diff ...)"`, and the same
+around `pc_diff`): it takes the null bytes out and ends as the reader ended. Bash 4.4 and later
+prints a warning of its own into the gate's words for each capture that holds one, where the bash
+3.2 of macOS drops them and says nothing. `test-push-gate-git-reads.sh` fails on a capture written
+without it. An open that fails leaves its reason in `PG_SAID` as well as on standard error, for a
+caller such as the advisory that says the reason in a notice of its own.
 
 ### The push gates that read commits through the reader (#3925)
 
@@ -3383,6 +3389,19 @@ What an ordinary push can newly meet:
 - A file that holds a null byte is compared as text by the style, deferrals and grep gates and the
   advisory, because `pg_diff` asks for `--text`. A line added in such a file is now judged like any
   other, where main's gates saw only that a binary file differed.
+- The style gate leaves a font, an icon, an image, an archive or a sound or video file out of that,
+  because its bytes read as text hold an emoji sequence by chance (about one in every 37 KB of
+  random bytes). A file is left out only when both hold: its name ends in one of the types listed
+  as `BINARY_TYPES` in `check-style-guide.sh`, and git's own detection, asked through the reader
+  with `diff --numstat`, calls it binary. The reader reads no attributes, so neither a committed
+  `binary` rule nor `-diff` in `.git/info/attributes` can make it say so of a text file (measured
+  2026-12-31 with git 2.51.1, and held by a row in `test-check-style-guide.sh`). A source file
+  that holds a null byte is still judged, and so is a text file named `x.woff`. The other gates
+  are left as they are. The doc gate reads only docs. The grep gate needs the words of a grep call
+  with both flags, which bytes do not spell. The deferrals gate reads a file of a type it does not
+  know as code, where only a comment counts, so bytes would have to spell one of its four letter
+  phrases after a comment mark: by arithmetic about once in several hundred MB of such files, an
+  estimate and not a measurement.
 - A clone that lacks an object the commits name (a partial clone) cannot be read. The four gates
   refuse it, the advisory says it did not run, and `scanners-before-push.sh` refuses a listing it
   could not read. `require-tests-before-push.sh` and `simplify-before-push.sh` do not refuse it:
@@ -3405,10 +3424,15 @@ Its message names that library and `claude-sync pull`, not yet `lib/push-git.sh`
 
 Not moved: the reads of a commit the command has not made yet (`git diff --cached`,
 `git diff HEAD -- <file>`, a new file against nothing). They need the working tree, which the
-reader cannot answer (#6068). Four reads of commits are also still made in the checkout, with
-pinned settings or by plain git: `diff --numstat` and `diff --name-status` in
-`lib/push-changes.sh`, `git show HEAD:<file>` in `simplify-before-push.sh`, and
-`git cat-file blob` in `scanners-before-push.sh`. Later phases of #3925 move them.
+reader cannot answer (#6068). Reads of commits are also still made in the checkout, with pinned
+settings or by plain git. Later phases of #3925 move them:
+
+- `lib/push-changes.sh`: `diff --numstat`, `diff --name-status`, and `git log` for the commits and
+  trees of a range, for HEAD's tree and parents, and for the subjects of the range.
+- `require-tests-before-push.sh`: `git ls-tree` and `git grep` on the tree the push carries, for
+  its check that a mod's copy of a mod-kit file is tested where the file itself is.
+- `simplify-before-push.sh`: `git show HEAD:<file>`.
+- `scanners-before-push.sh`: `git cat-file blob`.
 
 `test-push-gate-git-reads.sh` fails when one of the five gate files, one of those three functions,
 or the test gate's read of a branch's earlier tests reads commits with git in the checkout: a
