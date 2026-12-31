@@ -23292,9 +23292,11 @@ the edit's record and its hold say it could not be read and name the print, and 
 that day the same session does not read git again. An earlier reading stands in only for an edit
 that ran out of time waiting on a read, as before: it judges that edit, and the record names the
 read that failed.
-Where only the history or the line counts were cut, the list of files is kept with the cut, so an
-issue still holds a file beside the one it names; where the list itself was cut, an issue holds
-only the file it names.
+The list of the default branch's files is read on its own at each edit, under a limit of 2 seconds,
+and kept by repository and commit (#6081). So an issue still holds a file beside the one it names
+whatever happened to the history: late, failed, cut, or a reading of another commit standing in.
+Where the list itself could not be read, an issue holds only the file it names, and the edit's
+record says in `files` that it was unlisted and why.
 Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold
