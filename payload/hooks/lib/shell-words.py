@@ -949,6 +949,7 @@ BASH_SENDS_TO_A_FILE_WITH_A_JOIN_FROM = ("", "1")
 
 
 REDIRECTION_BEHIND_A_CD = re.compile(r"\d*[<>]|&>")
+A_NUMBER_ZSH_TAKES_FOR_A_WORD_AT_A_REDIRECTION = re.compile(r"\d\d+[<>]")
 
 
 def _words_as_written(text):
@@ -956,6 +957,14 @@ def _words_as_written(text):
         return split_as_written(text)
     except ValueError:
         return text.split(), None
+
+
+def _redirects_a_descriptor_only_bash_reads(words, bare):
+    for i, word in enumerate(words):
+        number = A_NUMBER_ZSH_TAKES_FOR_A_WORD_AT_A_REDIRECTION.match(word)
+        if number and (bare is None or bare[i] >= number.end()):
+            return True
+    return False
 
 
 def _past_a_redirection_that_always_opens(words, bare, i):
@@ -1031,7 +1040,9 @@ def cd_target(text):
 
     A bare cd goes home. Only a leading tilde is expanded later; a variable stays as written, so
     the caller refuses it rather than guessing what it holds. `cd>/dev/null <dir>` is a cd too
-    (spaced, claude-config#3252).
+    (spaced, claude-config#3252). One with a redirection whose descriptor is longer than one digit
+    (`10>o cd sub`, `cd sub 10>o`) is none: bash moves, and zsh takes the number for a word and
+    stays (claude-config#5132).
     """
     text = spaced(join_continuations(text))
     if "[" in text and not ADDS_NAME:
@@ -1044,6 +1055,8 @@ def cd_target(text):
     if ZSH_PAST:
         text = _zsh_in_shell(text)
     words, bare = _words_as_written(text)
+    if _redirects_a_descriptor_only_bash_reads(words, bare):
+        return None
     i, n = 0, len(words)
     files_written = []
     redirected = False
@@ -6254,7 +6267,10 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     for none:
     the reading of the text such a command makes, whose substitutions the line's own reading
     has expanded already. A word cut by quoting is read plain (quoting_off), so every record's
-    text holds the word the shells run."""
+    text holds the word the shells run.
+    A command the reading started a second command inside of (commands()'s wholes) is a record as
+    typed too, after the others, so the words behind the cut are judged as that command's as well
+    as the start of one of their own."""
     again = getattr(_READING_AGAIN, "now", None)
     if again is None:
         _READING_AGAIN.now = _ReadAgain()
@@ -6374,10 +6390,6 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
             k -= 1
         return s[spots[k]["start"]:spots[nth]["start"]], False
 
-    # A command the reading cut at a brace standing behind its name is a record as typed too,
-    # after the others (commands()'s wholes), so the words behind the brace are judged as that
-    # command's as well as the start of one of their own. nth is below zero for it: -1 for the
-    # first of them.
     blocks = []
     to_read = [(nth, d, t, None) for nth, (d, t) in
                list(enumerate(cut)) + [(-1 - j, whole[:2]) for j, whole in enumerate(wholes)]][::-1]
@@ -6479,10 +6491,6 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
                 parts, spans, bodies = [], [], []
                 reading(s, cwd, heredocs=bodies, parts=parts, spans=spans)
                 fed = _Fed(s, cut, parts, spans, bodies)
-                # A command as typed is read among the commands the line would hold had no
-                # brace cut it. Where its first cut is no shell's reading the command that cut
-                # left at its start is no shell's either, so what cannot be told of that one is
-                # held back, and dropped once the command as typed has been read for the same.
                 typed_cut, typed_parts, typed_at, heads = _typed_parts(cut, parts, wholes)
                 fed_typed = _Fed(s, typed_cut, typed_parts, spans, bodies)
             reader, k = (fed, nth) if nth >= 0 else (fed_typed, typed_at[-1 - nth])

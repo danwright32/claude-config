@@ -9886,6 +9886,13 @@ each where zsh writes a file of that name and moves, and the reader followed all
 2026-12-31. Now it passes over such a target only where it moves descriptor 0, 1 or 2 (`>&1-`,
 `1>&2-`), which both shells move for, in front of the `cd` or behind it; measured that day
 with bash 3.2.57 and zsh 5.9, and the suite's grid of operators now writes those targets too.
+A descriptor is one digit in zsh and any number in bash. `10>o cd sub` runs a command named `10`
+in zsh, and `cd sub 10>o` and `cd 10>o sub` hand its `cd` a second word, so zsh stays for each
+where bash moves. The reader followed all three until 2026-12-31, and main the last two, which
+have nothing in front of the `cd`. Now a `cd` with a redirection whose descriptor is longer than
+one digit, in front of it, in front of its folder or behind it, is named and not followed, and
+a push behind it is judged in the session's folder; measured that day with bash 3.2.57 and zsh
+5.9, and the suite's grid of operators now writes the descriptor 10 too.
 A `cd` behind any other is named as a change of folder the reading does not follow, as
 all of them were before: a file read with `<` (the reader cannot tell `<i` from `<missing`), a
 heredoc, a file in another folder, one named by a variable, a tilde or a pattern, another
@@ -9931,7 +9938,7 @@ with the shells that run it, and every one run under the bash and zsh this machi
 time limit. Each shell runs in a process group of its own. A line that outlasts the limit has its
 whole group ended and fails the suite by name, since no row can say what the shell ran of it. With
 no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
-runs are then compared with no shell. A merge behind a `cd`, 207 lines of it, is run the same
+runs are then compared with no shell. A merge behind a `cd`, 229 lines of it, is run the same
 way with a stand in that records its folder: the reader must place the merge where each shell ran
 it or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
@@ -9974,11 +9981,13 @@ places among two of `builtin`, a setting, `time` and `!`, 96 lines, since both s
 some orders of those (`builtin >o A=1 cd sub`, `! time >o cd sub`): 1,068 lines in all. That
 covers two of the written things together, and three only in those 96 lines. Each of the twelve
 redirection operators the reader knows is also written in front of a `cd` with no descriptor
-and, but for the two that open on an ampersand, with 0, 1, 2 and 3, to a name, to `/dev/null`,
+and, but for the two that open on an ampersand, with 0, 1, 2, 3 and 10, to a name, to `/dev/null`,
 to a descriptor, to a dash, to a descriptor or a name with a dash behind it and to a name behind
-a dash, 416 lines more under the same rule. Eight pushes behind a `cd` with such a dash in front
+a dash, 496 lines more under the same rule. Eight pushes behind a `cd` with such a dash in front
 of it are run under bash with a stand in that records its folder, and the reader must place each
-where bash ran it. It does not cover
+where bash ran it; that row is compared only where bash is the version measured. Five pushes
+behind a `cd` with a descriptor of two digits are run under both shells the same way, and the
+reader must follow none that a shell runs where the line started. It does not cover
 a thing not in the lists. `noglob` is left out of the second list: bash has no such command, so
 it stays where zsh moves, and the reader follows the `cd` as it did before. The counts are the
 suite's own, read from its lists on 2026-12-31.

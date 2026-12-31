@@ -445,8 +445,12 @@ for name in sorted(set(SHELLS) - set(AS_MEASURED)):
     print("unmeasured\t%s\tit is not version %s, which the rows were measured on" % (name, MEASURED[name]))
 
 
-def row_of_the_measured_shells(ok, what, why=""):
-    if AS_MEASURED:
+def a_row_is_compared(the_shells_it_ran, as_measured):
+    return bool(as_measured) and set(the_shells_it_ran) <= set(as_measured)
+
+
+def row_of_the_measured_shells(ok, what, why="", ran_only=()):
+    if a_row_is_compared(ran_only, AS_MEASURED):
         row(ok, what, why)
     else:
         print("compared nothing\t%s" % what)
@@ -795,6 +799,28 @@ A_CD_THE_READING_DOES_NOT_FOLLOW = [
     ("time time >o cd sub; gh pr merge 7", HERE, HERE),
     ("cd sub >|o | cat; gh pr merge 7", HERE, HERE),
     ("echo x >| cd sub; gh pr merge 7", HERE, HERE),
+    ("10>o cd sub; gh pr merge 7", SUB, HERE),
+    ("10>>o cd sub; gh pr merge 7", SUB, HERE),
+    ("10> o cd sub; gh pr merge 7", SUB, HERE),
+    ("10</dev/null cd sub; gh pr merge 7", SUB, HERE),
+    ("10>&1 cd sub; gh pr merge 7", SUB, HERE),
+    ("10>&- cd sub; gh pr merge 7", SUB, HERE),
+    ("10<<<x cd sub; gh pr merge 7", SUB, HERE),
+    ("01>o cd sub; gh pr merge 7", SUB, HERE),
+    ("100>/dev/null cd sub; gh pr merge 7", SUB, HERE),
+    ("A=1 10>o cd sub; gh pr merge 7", SUB, HERE),
+    (">p 10>o cd sub; gh pr merge 7", SUB, HERE),
+    ("cd sub 10>o; gh pr merge 7", SUB, HERE),
+    ("cd sub 10>/dev/null; gh pr merge 7", SUB, HERE),
+    ("cd sub 10>&1; gh pr merge 7", SUB, HERE),
+    ("cd sub 10</dev/null; gh pr merge 7", SUB, HERE),
+    ("cd 10>o sub; gh pr merge 7", SUB, HERE),
+    ("cd 10> o sub; gh pr merge 7", SUB, HERE),
+    ("cd -P 10>o sub; gh pr merge 7", SUB, HERE),
+    (">p cd sub 10>o; gh pr merge 7", SUB, HERE),
+    (">p cd 10>o sub; gh pr merge 7", SUB, HERE),
+    ("A[1]=x cd sub 10>o; gh pr merge 7", SUB, HERE),
+    ("bash -c '10>o cd sub; gh pr merge 7'", SUB, SUB),
     ("A[;]=x cd sub; gh pr merge 7", SUB, NOWHERE),
     ("A[1;2]+=x cd sub >|o; gh pr merge 7", SUB, NOWHERE),
     ("A[1]=x noglob cd sub; gh pr merge 7", HERE, SUB),
@@ -897,7 +923,7 @@ row(placed_somewhere >= len(SHELLS) * 100, "control: the shells on this machine 
 EACH_OPERATOR_IN_FRONT = ("&>", "&>>", ">>&", ">&", ">>", "<>", "<<<", "<<", "<<-", "<&", "<", ">")
 A_CD_BEHIND_EACH_REDIRECTION = ["%s%s%s cd sub; gh pr merge 7" % (descriptor, operator, target)
                                 for operator in EACH_OPERATOR_IN_FRONT
-                                for descriptor in (("",) if operator.startswith("&") else ("", "0", "1", "2", "3"))
+                                for descriptor in (("",) if operator.startswith("&") else ("", "0", "1", "2", "3", "10"))
                                 for target in ("o", "/dev/null", "1", "-", "9-", "1-", "o-", "-x")]
 misplaced, placed_somewhere, followed = [], 0, 0
 for line in A_CD_BEHIND_EACH_REDIRECTION:
@@ -912,7 +938,7 @@ for line in A_CD_BEHIND_EACH_REDIRECTION:
             misplaced.append("%s runs the merge of [%s] in %s and the reader places it in %r, with no change of folder named"
                              % (name, line, where, folder))
 row(not misplaced, "wherever bash or zsh runs a merge behind a cd with a redirection in front of it, for each operator with no "
-    "descriptor and, but for the two that open on an ampersand, with 0, 1, 2 and 3, to a name, to /dev/null, to a "
+    "descriptor and, but for the two that open on an ampersand, with 0, 1, 2, 3 and 10, to a name, to /dev/null, to a "
     "descriptor, to a dash, to a descriptor or a name with a dash behind it and to a name behind a dash, in %d lines, the reader "
     "places it in the folder it ran in or names a change of folder it does not follow" % len(A_CD_BEHIND_EACH_REDIRECTION),
     "%d misplaced, the first: %s" % (len(misplaced), "; ".join(misplaced[:4])))
@@ -999,7 +1025,47 @@ row(not misplaced, "the reader places a push behind a cd with a redirection that
     "folder bash runs it in, in %d lines" % len(pushed_in), "; ".join(misplaced))
 row_of_the_measured_shells(pushed_in == [HERE] * len(A_PUSH_BASH_RUNS_WHERE_THE_LINE_STARTED) + [SUB] * len(A_PUSH_BASH_RUNS_IN_SUB),
                            "bash runs each of those pushes where the line started when the descriptor it moves is not open or the "
-                           "target opens on a dash, and in sub when it moves a standard one", "it ran them in %r" % (pushed_in,))
+                           "target opens on a dash, and in sub when it moves a standard one", "it ran them in %r" % (pushed_in,),
+                           ran_only=("bash",))
+answer("a row that says what one shell ran is compared only where that shell is the version the row was measured on, "
+       "and a row that names no shell wherever any shell is",
+       [a_row_is_compared(the_shells_it_ran, as_measured) for the_shells_it_ran, as_measured in
+        ((("bash",), ["zsh"]), (("bash",), ["bash", "zsh"]), (("bash",), ["bash"]), (("bash", "zsh"), ["bash"]),
+         (("bash",), []), ((), ["zsh"]), ((), []))],
+       [False, True, True, False, False, True, False])
+A_CD_WITH_A_DESCRIPTOR_OF_MORE_THAN_ONE_DIGIT = (
+    "10>o cd sub; git push", "10>>o cd sub; git push", "10>|o cd sub; git push", "10> o cd sub; git push",
+    "10>/dev/null cd sub; git push", "10</dev/null cd sub; git push", "10<>o cd sub; git push", "10>&1 cd sub; git push",
+    "10<&0 cd sub; git push", "10>&- cd sub; git push", "10<<<x cd sub; git push", "12>o cd sub; git push",
+    "100>o cd sub; git push", "00>o cd sub; git push", "01>o cd sub; git push", "A=1 10>o cd sub; git push",
+    "10>o A=1 cd sub; git push", ">p 10>o cd sub; git push", "10>o >p cd sub; git push", "builtin 10>o cd sub; git push",
+    "cd sub 10>o; git push", "cd sub 10>>o; git push", "cd sub 10> o; git push", "cd sub 10>/dev/null; git push",
+    "cd sub 10</dev/null; git push", "cd sub 10>&1; git push", "cd sub 10>&-; git push", "cd sub 10<<<x; git push",
+    "cd sub 01>o; git push", "cd sub 2>e 10>o; git push", "cd sub 10>o && git push", "cd 10>o sub; git push",
+    "cd 10> o sub; git push", "cd 10</dev/null sub; git push", "cd -P 10>o sub; git push", "cd 2>e 10>o sub; git push",
+    ">p cd sub 10>o; git push", ">p cd 10>o sub; git push", "A[1]=x cd sub 10>o; git push", "A[1]=x 10>o cd sub; git push",
+    "bash -c '10>o cd sub; git push'", "bash -c 'cd sub 10>o; git push'")
+answer("a cd with a redirection whose descriptor is longer than one digit, in front of it, in front of its folder or behind "
+       "it, is not followed: zsh takes one digit for a descriptor and a longer number for a word",
+       [(line, push_folder(line)) for line in A_CD_WITH_A_DESCRIPTOR_OF_MORE_THAN_ONE_DIGIT if push_folder(line) != [""]], [])
+answer("a cd with a redirection whose descriptor is one digit, and one with digits that are no descriptor, is followed",
+       [push_folder(line) for line in ("9>o cd sub; git push", "3>/dev/null cd sub; git push", "cd sub 9>o; git push",
+                                       "cd 9>o sub; git push", ">p cd sub 9>o; git push", "cd sub 2>/dev/null; git push",
+                                       "cd sub10>o; git push", "cd sub/10>o; git push", "cd 10; git push",
+                                       "cd '10>o'; git push", "cd 10\\>o; git push")],
+       [["sub"]] * 6 + [["sub10"], ["sub/10"], ["10"], ["10>o"], ["10>o"]])
+A_PUSH_ONLY_BASH_RUNS_IN_SUB = ("10>o cd sub; git push", "10</dev/null cd sub; git push", "cd sub 10>o; git push",
+                                "cd 10>o sub; git push", ">p cd sub 10>o; git push")
+misplaced, pushed_in = [], {}
+for name in sorted(SHELLS):
+    pushed_in[name] = [(ran(name, line, "where-a-push") or [NOWHERE])[0] for line in A_PUSH_ONLY_BASH_RUNS_IN_SUB]
+    misplaced += ["%s runs the push of [%s] where the line started and the reader places it in %r" % (name, line, push_folder(line))
+                  for line, where in zip(A_PUSH_ONLY_BASH_RUNS_IN_SUB, pushed_in[name]) if where == HERE and push_folder(line) != [""]]
+row(not misplaced, "the reader follows no cd with a redirection whose descriptor is longer than one digit where a shell on this "
+    "machine runs the push behind it where the line started, in %d lines" % len(A_PUSH_ONLY_BASH_RUNS_IN_SUB), "; ".join(misplaced))
+row_of_the_measured_shells(pushed_in == {"bash": [SUB] * len(A_PUSH_ONLY_BASH_RUNS_IN_SUB), "zsh": [HERE] * len(A_PUSH_ONLY_BASH_RUNS_IN_SUB)},
+                           "bash runs each of those pushes in sub and zsh runs each where the line started",
+                           "they ran them in %r" % (pushed_in,), ran_only=("bash", "zsh"))
 answer("a cd that is the file a redirection writes, or that stands behind a redirection that fails where its file, its "
        "folder or its descriptor is missing, is not followed",
        [push_folder(line) for line in A_CD_NOT_FOLLOWED_PAST_WHAT_IS_IN_FRONT_OF_IT],
