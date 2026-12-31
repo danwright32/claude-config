@@ -37,8 +37,10 @@ export const TYPE_SCRIPT = `on run argv
       if tty of t is not (item 1 of argv) then return "moved"
       if (item 4 of argv) is "draft" then
         do script (character id ${SET_ASIDE}) & "${COMMAND}" in t
-      else
+      else if (item 4 of argv) is "backspace" then
         do script (character id ${BACKSPACE}) & "${COMMAND}" in t
+      else
+        do script "${COMMAND}" in t
       end if
     end tell
   end timeout

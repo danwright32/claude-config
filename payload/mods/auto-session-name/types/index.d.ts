@@ -19,7 +19,7 @@ export type AutoSessionNameRecord = {
   offByHandAt?: number | null
   opened?: { account: string; at: number; count: number } | null
   byName?: { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; isSaid?: boolean } | null
-  typed?: { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; why?: string } | null
+  typed?: { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; why?: string; entry?: string } | null
 }
 
 declare module 'claude-code' {

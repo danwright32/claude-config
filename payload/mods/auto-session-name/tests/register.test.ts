@@ -2913,6 +2913,58 @@ test('an entry the session opens itself gives a used up turn no more typing when
   expect(w.terminal.typed.length).toBe(3)
 })
 
+for (const [how, connect] of [
+  ['no try by name', null],
+  ['a try by name that failed', 'canceled'],
+  ['a try by name not answered yet', 'late'],
+  ['a try by name that opened nothing yet', 'silent'],
+] as const) {
+  test(`after ${how}, entries the session opens itself give one turn no more than three typings (#6015)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal: {}, connect: [connect ?? 'opens'] })
+    takesTyping($, w)
+    await named($, w)
+    await looks(w)
+    if (!connect) await turnStarts($)
+    switchesAway(w)
+    while (connect && w.connects.length < 1) await oneLook(w)
+    if (connect) await turnStarts($)
+    const typed: number[] = []
+    await losesEach(w, 30, 2)
+    typed.push(w.terminal.typed.length)
+    for (let i = 0; i < 3; i += 1) {
+      opens(w, `its-own-${i}`)
+      await losesEach(w, 30, 2)
+      typed.push(w.terminal.typed.length)
+    }
+    expect(typed).toEqual([3, 3, 3, 3])
+  })
+}
+
+test('an entry the session opens itself while a try by name is unanswered gives no more typing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on, {}, { connect: ['opens', 'opens', 'opens', 'late'] })
+  await losesEach(w, 30, 1)
+  expect(w.terminal.typed.length).toBe(3)
+  await turnEnds($)
+  while (w.connects.length < 4) await oneLook(w)
+  await turnStarts($)
+  opens(w, 'its-own')
+  await losesEach(w, 60, 2)
+  expect(w.terminal.typed.length).toBe(3)
+})
+
+test('a connection that keeps being replaced within 5 minutes is not a steady one (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  for (let run = 0; run < 6; run += 1) {
+    await losesEach(w, 8, 1_000)
+    for (let i = 0; i < 6; i += 1) {
+      opens(w, `replaced-${run}-${i}`)
+      for (let looked = 0; looked < 4; looked += 1) await oneLook(w)
+    }
+    drops(w)
+  }
+  expect(w.terminal.typed.length).toBe(3)
+})
+
 test('a connection by name between two turns gives the next turn its own typing tries (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)
   await losesEach(w, 30, 1)
@@ -3381,9 +3433,214 @@ test('words typed in the same instant as a message is set aside leave that messa
   await w.clock.settle()
   expect(w.terminal.typed).toEqual(['draft'])
   expect(w.terminal.box.text).toBe('x')
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('set your half typed message aside')
+  expect(w.logs[0]).toContain('Ctrl+S')
   await w.clock.advance(5 * MIN)
   await w.clock.settle()
   expect(w.terminal.typed).toEqual(['draft'])
+})
+
+const LATE = `x${RECONNECT}`
+const collides = ($: T, w: World, how: { letter: 'before the box is seen empty' | 'after'; back?: string; words?: string }) => {
+  const words = how.words ?? 'x'
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: '', cursor: 0 }
+    if (how.letter === 'after') await changes($, 'clear')
+    await types($, w, words)
+    if (how.letter !== 'after') await changes($, 'clear')
+    await edits($, w, RECONNECT)
+    await ($ as unknown as InTurn).prompt.submit({ text: `${words}${RECONNECT}`, origin: TYPED, wait: false } as never)
+    await fills($, w, 'engine', how.back ?? `${words}${RECONNECT}`)
+  }
+}
+const settles = async (w: World, ms: number) => {
+  await w.clock.advance(ms)
+  await w.clock.settle()
+}
+
+for (const letter of ['before the box is seen empty', 'after'] as const) {
+  test(`a message set aside just before a letter, read ${letter}, is said to be aside, and typing goes on once it is back (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    await types($, w, 'message A')
+    collides($, w, { letter })
+    await untilTyped(w)
+    await settles(w, 5 * SECOND)
+    expect(w.terminal.box.text).toBe('x')
+    expect(w.logs.length).toBe(1)
+    expect(w.logs[0]).toContain('set your half typed message aside')
+    await ($ as unknown as InTurn).prompt.submit({ text: 'x', origin: TYPED, wait: false } as never)
+    await fills($, w, 'engine', 'message A')
+    takesTyping($, w)
+    await settles(w, 3 * MIN)
+    expect(w.terminal.typed).toEqual(['draft', 'draft'])
+    expect(w.logs.length).toBe(1)
+  })
+}
+
+test('a short message set aside is not taken for back because the words typed next hold its letters (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'a')
+  collides($, w, { letter: 'after', words: 'cat' })
+  await untilTyped(w)
+  await settles(w, 5 * SECOND)
+  expect(w.terminal.box.text).toBe('cat')
+  expect(w.logs.length).toBe(1)
+})
+
+test('a message set aside that is back beside the words typed next is not called missing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  collides($, w, { letter: 'after', back: 'message A' })
+  await untilTyped(w)
+  await settles(w, 5 * SECOND)
+  expect(w.terminal.box.text).toBe('xmessage A')
+  expect(w.logs).toEqual([])
+})
+
+test('a message the command was joined to, never set aside, is not called missing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  w.terminal.onType = async () => {
+    await edits($, w, RECONNECT)
+    w.terminal.box = { text: '', cursor: 0 }
+    await ($ as unknown as InTurn).prompt.submit({ text: `message A${RECONNECT}`, origin: TYPED, wait: false } as never)
+    await fills($, w, 'engine', `message A${RECONNECT}`)
+  }
+  await untilTyped(w)
+  await settles(w, 5 * SECOND)
+  expect(w.terminal.box.text).toBe('message A')
+  expect(w.logs).toEqual([])
+  takesTyping($, w)
+  await settles(w, 3 * MIN)
+  expect(w.terminal.typed).toEqual(['draft', 'draft'])
+})
+
+test('a message sent just before the letter that met the command is not called missing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    await ($ as unknown as InTurn).prompt.submit({ text: 'message A', origin: TYPED, wait: false } as never)
+    await types($, w, 'x')
+    await edits($, w, RECONNECT)
+    await ($ as unknown as InTurn).prompt.submit({ text: LATE, origin: TYPED, wait: false } as never)
+    await fills($, w, 'engine', LATE)
+  }
+  await untilTyped(w)
+  await settles(w, 5 * SECOND)
+  expect(w.terminal.box.text).toBe('x')
+  expect(w.logs).toEqual([])
+})
+
+test('a message set aside, then other words sent before the command, is still said to be aside (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    await types($, w, 'yes')
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    await ($ as unknown as InTurn).prompt.submit({ text: 'yes', origin: TYPED, wait: false } as never)
+    await edits($, w, RECONNECT)
+    await runs($, 'remote-control')
+  }
+  await untilTyped(w)
+  await settles(w, 5 * SECOND)
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('set your half typed message aside')
+})
+
+test('words typed after a message was set aside come back from a history search as they were, and the message is said to be aside (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    await types($, w, 'x')
+    await fills($, w, 'history', 'an old message')
+  }
+  await untilTyped(w)
+  await settles(w, 20 * SECOND)
+  expect(w.terminal.box.text).toBe('x')
+  expect(w.logs.length).toBe(2)
+  expect(w.logs[1]).toContain('set your half typed message aside')
+})
+
+test('a message set aside that came back before the command met it is not called missing (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await types($, w, 'message A')
+  w.terminal.onType = async () => {
+    w.terminal.box = { text: '', cursor: 0 }
+    await changes($, 'clear')
+    await fills($, w, 'engine', 'message A')
+    await edits($, w, RECONNECT)
+    w.terminal.box = { text: '', cursor: 0 }
+    await ($ as unknown as InTurn).prompt.submit({ text: `message A${RECONNECT}`, origin: TYPED, wait: false } as never)
+    await fills($, w, 'engine', `message A${RECONNECT}`)
+  }
+  await untilTyped(w)
+  await settles(w, 5 * SECOND)
+  expect(w.terminal.box.text).toBe('message A')
+  expect(w.logs).toEqual([])
+})
+
+test('a backspace goes first only in an empty ! mode (#6015)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await drawsHint($, { isShellMode: true })
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['backspace'])
+  drops(w)
+  await drawsHint($)
+  await settles(w, 3 * MIN)
+  expect(w.terminal.typed).toEqual(['backspace', 'empty'])
+})
+
+for (const [command, args, back] of [
+  ['mod/remote-control', '', '/mod'],
+  ['remote-controlx', '', 'x'],
+] as const) {
+  test(`/${command}, the command run into the name of one, does not run (#6015)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    let said: { text?: string } | undefined
+    w.terminal.onType = async () => {
+      said = await runs($, command, args)
+    }
+    await untilTyped(w)
+    await settles(w, 5 * SECOND)
+    expect(said?.text).toContain('did not run')
+    expect(w.terminal.box.text).toBe(back)
+  })
+}
+
+const failsToRead = (on: On) => {
+  const turnRecord = { isUnreadable: false }
+  on('state.get', async ($, e, next) => (turnRecord.isUnreadable && (e as { key?: string }).key === 'runningTurn' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  return turnRecord
+}
+
+test('nothing is typed while whether a turn is running cannot be read (#6015)', withKit, async ($, on) => {
+  const turnRecord = failsToRead(on)
+  const w = await isBusy($, on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
+  turnRecord.isUnreadable = true
+  await settles(w, 10 * MIN)
+  expect(w.terminal.typed).toEqual([])
+  expect(w.connects).toEqual([])
+})
+
+test('nothing is typed when whether the turn still runs cannot be read after the looks (#6015)', withKit, async ($, on) => {
+  const turnRecord = failsToRead(on)
+  const w = await isBusy($, on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
+  w.terminal.atStep.again = () => {
+    turnRecord.isUnreadable = true
+  }
+  await settles(w, 10 * MIN)
+  expect(w.terminal.typed).toEqual([])
+  expect(w.debug.join('\n')).toContain('could not be read')
 })
 
 test('a half typed ! command is never set aside, since Claude Code does not bring one back (#6015)', withKit, async ($, on) => {
@@ -3398,7 +3655,7 @@ test('a half typed ! command is never set aside, since Claude Code does not brin
   expect(question.isAsked).toBe(true)
   w.terminal.box = { text: '', cursor: 0 }
   await untilTyped(w)
-  expect(w.terminal.typed).toEqual(['empty'])
+  expect(w.terminal.typed).toEqual(['backspace'])
 })
 
 test('a half typed message is set aside once ! mode is left (#6015)', withKit, async ($, on) => {

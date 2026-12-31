@@ -105,7 +105,10 @@ export function noteBox($: EngineInterface, e: BoxChange): Promise<void> {
 }
 
 export function noteSent($: EngineInterface, command = ''): Promise<void> {
-  if (watch && !watch.edit && command !== 'remote-control') watch.draft = ''
+  if (watch && !watch.edit && !watch.more && command !== 'remote-control') {
+    watch.draft = ''
+    watch.isAside = false
+  }
   return noteBox($, { kind: 'sent' })
 }
 
@@ -115,16 +118,26 @@ export async function noteChange($: EngineInterface, e: { text: string; origin: 
   boxText = e.text
   if (watch && e.origin.kind === 'history') watch.recalled = e.text
   if (watch) seeDraft(watch, e.text)
+  if (watch && e.origin.kind === 'clear') seeEmptied(watch)
+  if (watch && e.origin.kind === 'engine') seeReturned(watch, e.text)
   if (e.origin.kind === 'clear') await noteBox($, { kind: 'cleared', text })
   if (e.origin.kind === 'engine') await noteBox($, { kind: 'restored', text: e.text })
 }
 
-type Watch = { edit: Edit | null; isSeen: boolean; isDamaged: boolean; draft: string; isBack: boolean; recalled: string | null; wake: () => void }
+type Watch = { edit: Edit | null; isSeen: boolean; isDamaged: boolean; draft: string; isAside: boolean; more: string; isBack: boolean; recalled: string | null; putBack: Promise<string>; wake: () => void }
 let watch: Watch | null = null
 const isOver = (w: Watch) => w.isSeen || w.isDamaged
 const isRecalled = (w: Watch) => w.recalled !== null && !w.edit
 const seeDraft = (w: Watch, text: string): void => {
-  if (w.edit && text.includes(w.draft)) w.isBack = true
+  if (w.edit && !w.isDamaged && text.includes(w.draft)) w.isBack = true
+}
+const seeEmptied = (w: Watch): void => {
+  if (!w.edit && w.draft) w.isAside = true
+}
+const seeReturned = (w: Watch, text: string): void => {
+  if (w.edit || !w.isAside || text !== w.draft) return
+  w.isAside = false
+  w.more = ''
 }
 
 export const isTyping = (): boolean => !!watch && !isOver(watch)
@@ -134,8 +147,10 @@ export const noteEdit = (edit: Edit): void => {
   isPromptCovered = false
   keyHolders.clear()
   if (!watch) return
+  if (!edit.text) seeEmptied(watch)
   if (holdsCommand(edit.inputText)) watch.edit = edit
   else if (watch.edit) seeDraft(watch, edit.text)
+  else if (watch.isAside) watch.more = boxText
   else watch.draft = boxText
 }
 
@@ -164,16 +179,17 @@ async function putBefore($: EngineInterface, words: Box, box: Box, cursor: numbe
   if (losesImage(words.text, box.text)) $.ui.log(`${WHO} put your words back in the prompt box, but the image that was with them is gone. Add it again before you send them.`)
 }
 
-async function putWordsBack($: EngineInterface, was: Watch, text: string): Promise<void> {
+async function putWordsBack($: EngineInterface, was: Watch, text: string): Promise<string> {
   try {
     await $.clock.sleep(STEP_MS)
     const isBack = await sleepUntil($, BACK_MS, async () => holdsCommand((await $.prompt.read()).text))
     const box = await $.prompt.read()
-    if (isBack) return await fill($, withoutCommand(box.text, was.edit))
-    const words = withoutCommand(text, was.edit)
-    await putBefore($, words, box, words.cursor)
+    const words = withoutCommand(isBack ? box.text : text, was.edit)
+    await (isBack ? fill($, words) : putBefore($, words, box, words.cursor))
+    return words.text
   } catch (err) {
     $.ui.log(`${WHO} kept your words from being sent with /remote-control in them, but could not put them back in the prompt box (${errText(err)}). They were: ${withoutCommand(text, was.edit).text}`)
+    return ''
   } finally {
     if (watch === was) watch = null
   }
@@ -182,7 +198,7 @@ async function putWordsBack($: EngineInterface, was: Watch, text: string): Promi
 function stop($: EngineInterface, was: Watch, text: string): void {
   was.isDamaged = true
   was.wake()
-  void putWordsBack($, was, text)
+  was.putBack = putWordsBack($, was, text)
 }
 
 const STOPPED = `${WHO} was reconnecting this session as you typed`
@@ -203,8 +219,9 @@ export function stopsCommand($: EngineInterface, command: string, args: string):
     was.wake()
     return null
   }
-  if (!isOurs && !holdsCommand(args)) return null
-  stop($, was, `/${command} ${args}`)
+  const text = `/${command} ${args}`.trim()
+  if (!isOurs && !holdsCommand(text)) return null
+  stop($, was, text)
   return `${STOPPED}, so /${command} did not run. Your words go back in the prompt box.`
 }
 
@@ -285,9 +302,9 @@ export async function typeInTab($: EngineInterface, tab: Tab, whyNot: () => Prom
 async function press($: EngineInterface, tab: Tab, draft: Box, openHold: () => void): Promise<Typed> {
   let wake = () => {}
   const woken = new Promise<void>(resolve => (wake = resolve)).then(openHold)
-  const mine: Watch = { edit: null, isSeen: false, isDamaged: false, draft: draft.text, isBack: false, recalled: null, wake }
+  const mine: Watch = { edit: null, isSeen: false, isDamaged: false, draft: draft.text, isAside: false, more: '', isBack: false, recalled: null, putBack: Promise.resolve(''), wake }
   watch = mine
-  const said = await run($, [OSASCRIPT, '-e', TYPE_SCRIPT, tab.tty, tab.window, tab.index, draft.text ? 'draft' : 'empty'], TYPE_MS)
+  const said = await run($, [OSASCRIPT, '-e', TYPE_SCRIPT, tab.tty, tab.window, tab.index, draft.text ? 'draft' : isShellMode ? 'backspace' : 'empty'], TYPE_MS)
   const answer = isLeft(said) ? said.left : said.said.trim()
   if (answer === 'moved' || answer === 'closed') {
     watch = null
@@ -318,8 +335,10 @@ async function returnCursor($: EngineInterface, draft: Box): Promise<void> {
 }
 
 async function checkDraft($: EngineInterface, was: Watch, draft: Box): Promise<void> {
-  const isThere = async () => !was.draft || was.isBack || (await $.prompt.read()).text.includes(was.draft)
-  if (await sleepUntil($, BACK_MS, isThere)) return returnCursor($, draft)
+  const words = await was.putBack
+  const holds = (text: string) => (was.isAside ? text.replace(words, () => '') : text).includes(was.draft)
+  const isThere = async () => !was.draft || was.isBack || holds((await $.prompt.read()).text)
+  if (await sleepUntil($, BACK_MS, isThere)) return was.isDamaged ? undefined : returnCursor($, draft)
   await noteBox($, { kind: 'cleared', text: was.draft })
   $.ui.log(`${WHO} set your half typed message aside to reconnect this session, and it has not come back by itself. Press Ctrl+S in the empty prompt box to bring it back.`)
 }
@@ -333,7 +352,8 @@ async function returnStrayWords($: EngineInterface, was: Watch): Promise<void> {
 }
 
 async function takeOutRecalled($: EngineInterface, was: Watch, draft: Box): Promise<void> {
-  const words = was.draft === draft.text ? draft : { text: was.draft, cursor: was.draft.length }
+  const now = was.more || was.draft
+  const words = now === draft.text ? draft : { text: now, cursor: now.length }
   const box = await $.prompt.read()
   const isOut = box.text === was.recalled && (await $.prompt.fill({ text: words.text, cursor: words.cursor })).isFilled
   const again = losesImage(words.text, was.recalled ?? '') ? ', but the image that was with your words is gone: add it again before you send them' : ''
@@ -346,10 +366,12 @@ async function afterwards($: EngineInterface, was: Watch, draft: Box): Promise<v
     if (!isOver(was)) {
       await clearCommand($, was)
       await sleepUntil($, WATCH_MS, () => isOver(was) || isRecalled(was))
-      if (isRecalled(was)) return await takeOutRecalled($, was, draft)
+      if (isRecalled(was)) {
+        await takeOutRecalled($, was, draft)
+        return was.more ? await checkDraft($, was, draft) : undefined
+      }
       if (!isOver(was)) await clearCommand($, was)
     }
-    if (was.isDamaged) return await (was.draft && draft.text ? noteBox($, { kind: 'cleared', text: was.draft }) : undefined)
     if (draft.text) await checkDraft($, was, draft)
     else if (was.isSeen) await returnStrayWords($, was)
   } catch (err) {

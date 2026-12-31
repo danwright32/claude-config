@@ -8,7 +8,7 @@ const edit = (e: Partial<Edit>): Edit => ({ text: '', cursor: 0, start: 0, end: 
 
 test('the only words the script can type are /remote-control, with no name (#6015)', () => {
   const typed = [...TYPE_SCRIPT.matchAll(/do script (.*) in t$/gm)].map(m => m[1])
-  expect(typed).toEqual([`(character id 19) & "/remote-control"`, `(character id 127) & "/remote-control"`])
+  expect(typed).toEqual([`(character id 19) & "/remote-control"`, `(character id 127) & "/remote-control"`, `"/remote-control"`])
   expect(FIND_SCRIPT).not.toContain('do script')
   for (const script of [FIND_SCRIPT, TYPE_SCRIPT]) {
     expect(script).not.toContain('activate')

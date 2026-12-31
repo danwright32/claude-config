@@ -118,12 +118,12 @@ const haikuWhy = (r: { reason?: string; status?: number }) => {
 
 let attempts = 0
 
-const isTurnRunning = async ($: EngineInterface): Promise<boolean> => {
+const turnState = async ($: EngineInterface): Promise<'running' | 'over' | 'unread'> => {
   try {
-    return (await turn.running(turnStore($))) !== null
+    return (await turn.running(turnStore($))) === null ? 'over' : 'running'
   } catch (err) {
     debug($, `could not read whether a turn is running (${errText(err)}), so this waits as if one were`)
-    return true
+    return 'unread'
   }
 }
 
@@ -193,7 +193,7 @@ const attempt = async ($: EngineInterface): Promise<void> => {
   const armed = await update($, cur => (cur && mine(cur) && cur.outcome === 'waiting' && cur.pendingTitle !== name ? { ...cur, pendingTitle: name } : undefined))
   if (!armed || armed.outcome !== 'waiting' || !mine(armed)) return
 
-  if (await isTurnRunning($)) {
+  if ((await turnState($)) !== 'over') {
     await release()
     $.ui.log(`${MOD}: a turn is running, so the name waits for the next message or the turn's end`, { to: 'debug' })
     return
@@ -413,7 +413,9 @@ const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, acc
           const live = await readLive($)
           if (!isSame((await read($)).rec) || !live || live.entry) return 'this session no longer needs it'
           if (live.isWaiting) return 'a dialog is open'
-          return (await isTurnRunning($)) ? '' : 'the turn has ended'
+          const now = await turnState($)
+          if (now === 'unread') return 'whether the turn still runs could not be read'
+          return now === 'running' ? '' : 'the turn has ended'
         })
   } catch (err) {
     typed = { outcome: 'failed', why: errText(err) }
@@ -457,7 +459,9 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   const isTypedOnItsWay = typed?.outcome === 'asked' || typed?.outcome === 'connected'
   if (typed && isTypedOnItsWay && now - typed.at >= waitFor[typed.outcome]) return noteTyped($, typed, { outcome: 'failed', why: 'no connection opened' })
   if (!name || !isSettled(gap, now) || !mayTry(tried, now) || live.isWaiting || isTypedOnItsWay) return
-  if (await isTurnRunning($)) return connectMidTurn($, rec, account)
+  const during = await turnState($)
+  if (during === 'unread') return
+  if (during === 'running') return connectMidTurn($, rec, account)
   const mine: Try = { account, outcome: 'asked', at: now, count: triesOf(tried) + 1 }
   let isMine = false
   await update($, cur => {
@@ -477,9 +481,9 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
 const noteConnected = async ($: EngineInterface, entry: string) => {
   const now = await $.clock.now()
   await update($, was => {
-    const isNewlyOpen = !!was?.typed && was.typed.outcome !== 'opened'
-    const isByName = !!was?.byName && was.byName.outcome !== 'opened' && was.byName.at >= (was.typed?.at ?? 0)
-    const cur: Rec | null = was?.typed && isNewlyOpen ? { ...was, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now } } : was
+    const isNewlyOpen = !!was?.typed && (was.typed.outcome !== 'opened' || was.typed.entry !== entry)
+    const isByName = was?.byName?.outcome === 'connected' && was.byName.at >= (was.typed?.at ?? 0)
+    const cur: Rec | null = was?.typed && isNewlyOpen ? { ...was, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry } } : was
     if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
     if (cur?.gap) return { ...cur, gap: null }
     return cur && isNewlyOpen ? cur : undefined
