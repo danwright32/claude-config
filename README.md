@@ -3506,7 +3506,8 @@ past its time on (a hook stopped at its time does not block), and a finding of m
 push the other advisory could not read (the advisory never blocks, so the finding is lost). A
 refusing hook that could not read a push still refuses it, so that stays "unread".
 Every answer is kept with a mark of both copies of the hooks (the five hooks and every file under
-`lib`) and of the time each hook is given. When any of those has changed, the ranges are asked
+`lib`), of the time each hook is given and of the count's own file, whose rules name each answer.
+When any of those has changed, the ranges are asked
 again, the count says how many, and an older answer is never counted. Each hook is held to the time
 `payload/settings.hooks.json` gives it, read from that file when the count starts (30 seconds,
 60 for the doc gate; `--hook-seconds` sets another, `--hook-settings` names another file), through

@@ -39,10 +39,12 @@ both say they did not run for, is judged by neither and is no verdict.
                           was stopped goes on from where it was. It costs hours to make again, so
                           keep it in a session's notes folder, never in a scratch folder. Every
                           answer is kept with a mark of both copies of the hooks (the five hooks
-                          and every file under lib, lib/push-git.sh among them) and of the time
-                          each hook is given. Where any of those has changed since, the ranges
-                          are asked again and the count says how many. An answer from an older
-                          copy, or under another time, is never counted.
+                          and every file under lib, lib/push-git.sh among them), of the time
+                          each hook is given and of this file, whose rules name each answer.
+                          Where any of those has changed since, the ranges are asked again and
+                          the count says how many. An answer from an older copy, or under
+                          another time, is never counted. The count is not made when this file
+                          cannot be read.
   --scratch <folder>      Thrown away. The clones, the copy of main's hooks, a throwaway home and
                           temp folder. Rebuilt in minutes, so a scratch folder is the place for it.
   --ranges <number>       How many of the newest merged ranges to ask for each repository (200).
@@ -97,7 +99,13 @@ RESULTS="$(cd "$RESULTS" && pwd -P)" || fail "the results folder could not be en
 SCRATCH="$(cd "$SCRATCH" && pwd -P)" || fail "the scratch folder could not be entered"
 case "$SCRATCH" in *'"'*|*'\'*) fail "the scratch folder's path holds a quote or a backslash" ;; esac
 
-SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+OWN_FILE="${BASH_SOURCE[0]:-}"
+OWN_STAMP=""
+[ ! -f "$OWN_FILE" ] || OWN_STAMP="$(cksum < "$OWN_FILE" 2>/dev/null | tr -d ' ')"
+case "$OWN_STAMP" in
+  ''|*[!0-9]*) fail "the count's own file could not be read, so an answer kept by an older copy of its rules could not be told from one these give" ;;
+esac
+SELF="$(cd "$(dirname "$OWN_FILE")" && pwd -P)"
 OWN_REPO="${SELF%/tools}"
 if [ "$ONE_BOUND" = unset ]; then
   [ -n "$HOOK_SETTINGS" ] || HOOK_SETTINGS="$OWN_REPO/payload/settings.hooks.json"
@@ -327,7 +335,7 @@ count_repository() {
 
 main_stamp="$(stamp_of "$MAIN_HOOKS")" || fail "main's hooks could not be read to tell one copy of them from another"
 branch_stamp="$(stamp_of "$BRANCH_HOOKS")" || fail "the hooks to compare could not be read to tell one copy of them from another"
-STAMP="$(printf '%s %s %s' "$main_stamp" "$branch_stamp" "${HOOK_SECONDS[*]}" | cksum | tr -d ' ')"
+STAMP="$(printf '%s %s %s %s' "$main_stamp" "$branch_stamp" "${HOOK_SECONDS[*]}" "$OWN_STAMP" | cksum | tr -d ' ')"
 case "$STAMP" in ''|*[!0-9]*) fail "the two copies of the hooks could not be told from other copies" ;; esac
 
 ranges_again=0
@@ -418,7 +426,7 @@ printf 'checkouts whose main branch marks a file that starts as text binary by a
 printf 'checkouts whose main branch sends a file through a converter this Mac has set: %s\n' "$with_converter"
 printf 'checkouts whose committed rules could not be read: %s\n' "$rules_unread"
 printf 'merged ranges asked: %s (could not be checked out: %s)\n' "$ranges_asked" "$ranges_unplaced"
-printf 'merged ranges asked again because the hooks or the time they are given changed: %s\n' "$ranges_again"
+printf 'merged ranges asked again because the hooks, the time they are given or the count itself changed: %s\n' "$ranges_again"
 printf 'pushes asked, one for each range and hook: %s\n' "$(total "${ASKED[@]}")"
 printf 'same verdict: %s (of those, said in other words: %s)\n' "$(total "${SAME[@]}")" "$(total "${WORDS[@]}")"
 printf 'newly refused: %s\n' "$(total "${REFUSED[@]}")"

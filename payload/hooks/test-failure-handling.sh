@@ -598,6 +598,23 @@ proc_row group "FAIL a shell line of " "super linear" "where the system lists it
 proc_row other "STALLED the shell line" "" "the time of a program in another group, and of the scan's own shell, is not counted as the stopped scan's"
 proc_row cut "FAIL shell: " "could not be read" "a program's record that ends before its times is said as a time that could not be read, never as none used"
 
+mkdir "$WORK/ps-bin"
+cat > "$WORK/ps-bin/ps" <<'PS'
+#!/bin/bash
+listed="$("$FH_REAL_PS" ax -o pid=,ppid=,pgid=)" || exit 1
+group="$(awk -v caller="$PPID" 'led == "" && $2 == caller && $1 == $3 { led = $1 } END { print led }' <<< "$listed")"
+[ -n "$group" ] || exit 1
+printf '%s %s 0:00.01\n4242 %s 10:00.00\n4243 1 10:00.00\n' "$group" "$group" "$group"
+PS
+chmod +x "$WORK/ps-bin/ps"
+real_ps="$(command -v ps)"
+tabled="$(PATH="$WORK/ps-bin:$PATH" FH_REAL_PS="$real_ps" FH_PROC="$WORK/no-such-proc" FH_LIB="$WORK/stalled-lib.sh" FH_CLOCK_BACKSTOP=1 FH_CASE=shell python3 "$WORK/long-line.py")"
+case "$tabled" in
+  "FAIL a shell line of "*"super linear"*) pass=$((pass+1)) ;;
+  STARVED*) echo "SUITE-PART-UNMEASURED where the system lists its programs in no folder, the processor time of a stopped scan's programs is read from the table ps prints: ${tabled#STARVED }" ;;
+  *) fail=$((fail+1)); echo "FAIL: where the system lists its programs in no folder, the processor time of a stopped scan's programs is read from the table ps prints, got: ${tabled:0:400}" ;;
+esac
+
 # Every gate that asks the question reads the lib (L261): the advisory, the push gate, the review.
 for caller in lessons-advisory.sh require-tests-before-push.sh lib/ai-review-run.py; do
   if grep -q 'failure-handling.sh' "$DIR/$caller"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: $caller does not read lib/failure-handling.sh"; fi

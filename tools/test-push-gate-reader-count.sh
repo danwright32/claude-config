@@ -128,7 +128,7 @@ checkouts whose main branch marks a file that starts as text binary by a committ
 checkouts whose main branch sends a file through a converter this Mac has set: N
 checkouts whose committed rules could not be read: N
 merged ranges asked: N (could not be checked out: N)
-merged ranges asked again because the hooks or the time they are given changed: N
+merged ranges asked again because the hooks, the time they are given or the count itself changed: N
 pushes asked, one for each range and hook: N
 same verdict: N (of those, said in other words: N)
 newly refused: N
@@ -171,7 +171,7 @@ cp "$WORK/cut.tsv" "$(ls "$WORK/results-c"/*.tsv)"
 run_count "$WORK/results-c" --ranges 4 "$REPO"
 check "a range a stopped run left half asked is asked again whole" "pushes asked, one for each range and hook: 20" "$out"
 check_eq "and only the ranges not finished are asked" "15" "$(wc -l < "$B/asked.log" | tr -d ' ')"
-check "and no range is said to be asked again for a changed hook" "asked again because the hooks or the time they are given changed: 0" "$out"
+check "and no range is said to be asked again for a changed hook" "asked again because the hooks, the time they are given or the count itself changed: 0" "$out"
 
 : > "$B/asked.log"
 run_count "$WORK/results-c" --ranges 4 "$REPO"
@@ -180,19 +180,19 @@ check "and still counts every range" "pushes asked, one for each range and hook:
 printf '%s\n' ':' >> "$B/check-style-guide.sh"
 : > "$B/asked.log"
 run_count "$WORK/results-c" --ranges 4 "$REPO"
-check "after a hook of the compared copy changes, every range is asked again and the count says how many" "asked again because the hooks or the time they are given changed: 4" "$out"
+check "after a hook of the compared copy changes, every range is asked again and the count says how many" "asked again because the hooks, the time they are given or the count itself changed: 4" "$out"
 check_eq "and each hook is asked once for each" "20" "$(wc -l < "$B/asked.log" | tr -d ' ')"
 check "and no older answer is counted beside the new ones" "pushes asked, one for each range and hook: 20" "$out"
 mkdir -p "$M/lib"
 printf 'changed\n' > "$M/lib/push-git.sh"
 : > "$B/asked.log"
 run_count "$WORK/results-c" --ranges 2 "$REPO"
-check "after the reader beside main's copy changes, the ranges are asked again" "asked again because the hooks or the time they are given changed: 2" "$out"
+check "after the reader beside main's copy changes, the ranges are asked again" "asked again because the hooks, the time they are given or the count itself changed: 2" "$out"
 check_eq "and only the ranges this count covers" "10" "$(wc -l < "$B/asked.log" | tr -d ' ')"
 check "and the ranges it does not cover, answered by the older copies, are not counted" "pushes asked, one for each range and hook: 10" "$out"
 : > "$B/asked.log"
 run_count "$WORK/results-c" --ranges 2 --hook-seconds 45 "$REPO"
-check "after the time a hook is given changes, the ranges are asked again" "asked again because the hooks or the time they are given changed: 2" "$out"
+check "after the time a hook is given changes, the ranges are asked again" "asked again because the hooks, the time they are given or the count itself changed: 2" "$out"
 check_eq "and each hook is asked once for each of them" "10" "$(wc -l < "$B/asked.log" | tr -d ' ')"
 : > "$B/asked.log"
 run_count "$WORK/results-c" --ranges 2 --hook-seconds 45 "$REPO"
@@ -320,7 +320,7 @@ run_count "$WORK/results-s" --ranges 2 "$REPO"
 run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/settings-as-shipped.json" "$REPO"
 check_eq "#3925 the time each hook is given is read from payload/settings.hooks.json: a copy of it with the same times asks no push again" "0 0" "$rc $(wc -l < "$B/asked.log" | tr -d ' ')"
 run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/settings-longer.json" "$REPO"
-check "#3925 a time that changes in that file is the time the hooks are held to, so the ranges are asked again" "asked again because the hooks or the time they are given changed: 2" "$out"
+check "#3925 a time that changes in that file is the time the hooks are held to, so the ranges are asked again" "asked again because the hooks, the time they are given or the count itself changed: 2" "$out"
 run_count "$WORK/results-s" --ranges 2 --hook-settings "$WORK/settings-one-short.json" "$REPO"
 check_eq "#3925 a file that gives one of the five hooks no time fails the count" "2" "$rc"
 check "and the hook is named" "check-doc-issue-refs.sh" "$out"
@@ -412,6 +412,27 @@ quiet_git -C "$OWN" update-ref -d refs/remotes/origin/main
 out="$(bash "$OWN/tools/push-gate-reader-count.sh" --results "$WORK/results-own" --scratch "$WORK/scratch-own" --ranges 1 "$REPO" 2>&1)"; rc=$?
 check_eq "#3925 with no --main-hooks and no origin/main the count is not made" "2" "$rc"
 check "and says what could not be found" "where this checkout left origin/main could not be found" "$out"
+
+own_count() {
+  out="$(bash "$OWN/tools/push-gate-reader-count.sh" --results "$WORK/results-tool" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 2 "$REPO" 2>&1)"; rc=$?
+}
+: > "$B/asked.log"
+run_count "$WORK/results-tool" --ranges 2 "$REPO"
+check_eq "(control) a first count asks each hook once for each of its two ranges" "0 10" "$rc $(wc -l < "$B/asked.log" | tr -d ' ')"
+: > "$B/asked.log"
+own_count
+check_eq "#3925 a copy of the count with the same text, run on the same results, asks no push again" "0 0" "$rc $(wc -l < "$B/asked.log" | tr -d ' ')"
+printf '\n:\n' >> "$OWN/tools/push-gate-reader-count.sh"
+: > "$B/asked.log"
+own_count
+check "#3925 a count whose own text changed keeps no answer its older text gave: the ranges are asked again and it says how many" "asked again because the hooks, the time they are given or the count itself changed: 2" "$out"
+check_eq "and each hook is asked once for each of them" "0 10" "$rc $(wc -l < "$B/asked.log" | tr -d ' ')"
+: > "$B/asked.log"
+own_count
+check_eq "and that changed count, run again, asks no push" "0 0" "$rc $(wc -l < "$B/asked.log" | tr -d ' ')"
+out="$(cd "$OWN/tools" && bash -s -- --results "$WORK/results-tool" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 2 "$REPO" < "$OWN/tools/push-gate-reader-count.sh" 2>&1)"; rc=$?
+check_eq "#3925 a count that cannot read its own file (its text handed to bash with no file named) is not made" "2" "$rc"
+check "and says so in its own words" "push-gate-reader-count: the count's own file could not be read" "$out"
 
 . "$HOOKS/lib/bounded-run.sh"
 for option in --results --scratch --ranges --main-hooks --branch-hooks --hook-seconds --hook-settings; do
