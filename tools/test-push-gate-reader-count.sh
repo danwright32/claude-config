@@ -339,9 +339,10 @@ printf 'zero\n' > "$NOMAIN/file.txt"
 commit_in "$NOMAIN" zero
 printf 'one\n' >> "$NOMAIN/file.txt"
 commit_in "$NOMAIN" one
-run_count "$WORK/results-n" --ranges 1 "$REPO" "$NOMAIN"
-check "#3925 a repository with no main or master branch and no origin is counted as one that could not be counted, and the rest are asked" "repositories given: 2 (not a repository: 0, could not be counted: 1)" "$out"
-check "and its ranges are not asked" "merged ranges asked: 1 (could not be checked out: 0)" "$out"
+run_count "$WORK/results-no-main" --ranges 1 "$NOMAIN" "$REPO"
+check "#3925 a repository with no main or master branch and no origin is counted as one that could not be counted" "repositories given: 2 (not a repository: 0, could not be counted: 1)" "$out"
+check "and its ranges are not asked, and those of the repository given after it are" "merged ranges asked: 1 (could not be checked out: 0)" "$out"
+check "each of them at every hook" "pushes asked, one for each range and hook: ${#GATES[@]}" "$out"
 
 SRC="$WORK/src"
 plain_repo "$SRC" one two three four
@@ -361,13 +362,17 @@ check "a folder that is no repository is counted as one, and the rest are asked"
 check_eq "and does not fail the count" "0" "$rc"
 out="$(bash "$TOOL" --results "$WORK/results-g" --scratch "$WORK/scratch" 2>&1)"; rc=$?
 check_eq "no repository folder is refused" "2" "$rc"
+check "and says so" "no repository folder was given" "$out"
 out="$(bash "$TOOL" --scratch "$WORK/scratch" "$REPO" 2>&1)"; rc=$?
 check_eq "no results folder is refused" "2" "$rc"
+check "and says so" "--results and --scratch are both needed" "$out"
 out="$(bash "$TOOL" --results "$WORK/results-g" --scratch "$WORK/scratch" --ranges 0 "$REPO" 2>&1)"; rc=$?
 check_eq "no ranges is refused" "2" "$rc"
+check "and says so" "--ranges takes a whole number above zero" "$out"
 rm -f "$B/check-deferrals.sh"
 run_count "$WORK/results-g" "$REPO"
 check_eq "a copy of the hooks with one missing is refused" "2" "$rc"
+check "and the missing one is named" "the hooks to compare hold no check-deferrals.sh" "$out"
 cp "$B/stand-in" "$B/check-deferrals.sh"; chmod +x "$B/check-deferrals.sh"
 
 settings_line() { run_count "$WORK/results-s-$1" --ranges 1 "$2"; LC_ALL=C grep '^checkouts' <<< "$out"; }

@@ -154,15 +154,12 @@ pc_diff_since() {
 #   PC_WIDENED         1 when the command's git add could not be read and the whole working tree
 #                      was counted instead; a refusal must say so (lib/push-scope.sh, #457)
 #   PC_FILES           the files, one per line, relative to the repository root
-#   PC_LIST_FAILED     which listing git failed, empty when every listing was read
 # and moves the shell to the repository root, which every path above is relative to.
 #
 # Returns 0 when the push carries files, 1 when it carries none with an upstream to compare against
 # (a correct, quiet verdict), and 2 when it carries none and there is no upstream: the base may have
 # fallen back to the current commit, so "nothing" is the gate being blind, not the push being empty
-# (#736), and the caller must say so. Returns 3 when git failed a listing (#2349), whatever the
-# others found: PC_FILES is then only part of the push, and an empty one is not an empty push, so
-# the caller refuses or says it could not read, never passes quietly as it does on 1.
+# (#736), and the caller must say so.
 pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked branch from its base  $3 = passed, for a gate that starts after what it passed on an earlier push
   local pending_list top f
   PC_UPSTREAM="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)"
