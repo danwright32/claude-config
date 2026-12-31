@@ -3068,7 +3068,7 @@ rss_var(){ sed -n -E "s/^declare -x $1=\"(.*)\"\$/\\1/p" "$2"; }
 if [ -f "$RSS/seen/env.1" ] && [ -f "$RSS/seen/env.2" ]; then
   # The recheck's named overrides (run-all-tests.sh, suite_start), and nothing else, may differ.
   rss_unnamed="$(diff "$RSS/seen/env.1" "$RSS/seen/env.2" | sed -n 's/^[<>] //p' | rss_names \
-    | grep -v -x -E 'HOOK_TESTS_FLAKE_RECHECK|SUITE_LOCK_WAIT|GH_CALL_RECORD')"
+    | grep -v -x -E 'HOOK_TESTS_FLAKE_RECHECK|SUITE_LOCK_WAIT|GH_CALL_RECORD|SUITE_WALL_RECORD')"
   [ -z "$rss_unnamed" ] \
     && check "#5102 a suite's recheck sees what its first run saw, but for the recheck's named overrides" ok \
     || check "#5102 a suite's recheck sees what its first run saw, but for the recheck's named overrides" \
@@ -3402,13 +3402,15 @@ WS="$TMPROOT/ci-workspace"; mkdir -p "$WS/.github/workflows"
 printf 'name: fixture\non: [push]\njobs:\n  quick:\n    runs-on: ubuntu-26.04\n    timeout-minutes: 90\n    steps:\n      - run: true\n  suite:\n    runs-on: ubuntu-26.04\n    timeout-minutes: 40\n    steps:\n      - run: true\n' \
   > "$WS/.github/workflows/fixture.yml"
 GHA="$TMPROOT/dir-gha"
+GHA_CLOCK="$TMPROOT/gha-clock"; printf '1000.00 1000.00\n' > "$GHA_CLOCK"
 gha_run(){ # gha_run <job> <seconds since the job started, or empty for none recorded>
   rm -f "$GHA/gha.runs"
   env -u CI -u HOOK_TESTS_DEADLINE -u HOOK_TESTS_DEADLINE_RESERVE -u HOOK_TESTS_JOB_STARTED \
     ${2:+HOOK_TESTS_JOB_STARTED=$(( $(date +%s) - $2 ))} \
     GITHUB_ACTIONS=true GITHUB_WORKSPACE="$WS" GITHUB_JOB="$1" \
     GITHUB_WORKFLOW_REF="owner/repo/.github/workflows/fixture.yml@refs/heads/branch" \
-    HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$GHA" 2>&1
+    HOOK_TESTS_RUN_CLOCK="$GHA_CLOCK" \
+    HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 HOOK_TESTS_BACKSTOP_RESERVE=0 bash "$RUNNER" "$GHA" 2>&1
 }
 mk_counted_failing_suite "$GHA" gha
 # Thirty nine and a half minutes into a forty minute job: inside the reserve, so not rechecked.
@@ -3420,6 +3422,10 @@ out_gha="$(gha_run suite 2370)"
 printf '%s\n' "$out_gha" | grep -E "^run-all-tests: .*40 minute.*job 'suite'.*\.github/workflows/fixture\.yml" > /dev/null \
   && check "#1901 and the run says the limit it read, which job and which file" ok \
   || check "#1901 and the run says the limit it read, which job and which file" "out=$out_gha"
+case "$out_gha" in
+  *"backstop had fired"*|*"BACKSTOP:"*) check "#5699 the backstop, its reserve held inside the time left, stays out of this case" "out=$out_gha" ;;
+  *) check "#5699 the backstop, its reserve held inside the time left, stays out of this case" ok ;;
+esac
 # The same moment in the job whose limit is ninety minutes leaves fifty, so it is rechecked.
 out_ghq="$(gha_run quick 2370)"
 [ "$(grep -c . "$GHA/gha.runs" 2>/dev/null)" = 2 ] \

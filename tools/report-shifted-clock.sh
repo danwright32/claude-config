@@ -141,7 +141,7 @@ part-$part left only its heading: it stopped before its suites were judged, so t
       continue
     fi
     rest="$(grep -v -e '^### Suites with the clock ' -e '^$' "$f")"
-    if [ "$(printf '%s\n' "$rest" | grep -c .)" -eq 1 ] && [[ "$rest" == "Every suite passed with the clock "* ]]; then
+    if [ "$(printf '%s\n' "$rest" | grep -c .)" -eq 1 ] && [[ "$rest" == "Every suite this part ran passed with the clock "* ]]; then
       passed="$passed, $(basename "$f" .md)"
     else
       detail="${detail:+$detail

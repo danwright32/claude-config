@@ -158,8 +158,7 @@ for m in $PROOFS_MODS; do
 done
 cp -R "$MOD" "$TEMP/mods/bigger-is-better" || unmeasured "$MOD could not be copied to $TEMP"
 
-# The offer every proof makes is the mod's own fixture of two versions, never a copy of it.
-node --experimental-strip-types --no-warnings -e "import(process.argv[1]).then(m => console.log(JSON.stringify(m.TWO)))" \
+node --experimental-strip-types --no-warnings -e "import(process.argv[1]).then(m => console.log(JSON.stringify(m.TWO_AS_SENT)))" \
   "$ROOT/payload/mods/bigger-is-better/tests/fixtures.ts" >"$TEMP/offer.json" 2>"$TEMP/offer.err" \
   || { echo "FAIL: the offer of two versions was read from the mod's fixtures ($(tr '\n' ' ' <"$TEMP/offer.err" | cut -c1-300))"; fail=1; finish; }
 

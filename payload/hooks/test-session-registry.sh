@@ -115,7 +115,9 @@ eq "control: read by the real ps that process record names another process" "sil
 eq "a ps that fails" "" "$(PATH="$T/bin:$PATH" ended silent)"
 printf '{"pid":' > "$PROCS/$alive.json"
 eq "control: a damaged record written after its process started may be this session's" "" "$(ended silent)"
-eq "a process's start is moved onto the wall clock the record was stamped by, here a day ahead of the system's" "silent " "$(OS_CLOCK_NOW="$(( $(date +%s) - 86400 ))" ended silent)"
+system="$(python3 -B "$HERE/lib/os_clock.py" now)"; system="${system%%.*}"
+case "$system" in ''|*[!0-9]*) failed=$((failed + 1)); echo "  FAIL: the system's own clock could not be read, so the next row asks nothing: [$system]" ;; *) passed=$((passed + 1)) ;; esac
+eq "a process's start is moved onto the wall clock the record was stamped by, with the system's clock said to be a day earlier than it is" "silent " "$(OS_CLOCK_NOW="$((system - 86400))" ended silent)"
 touch -t 202001010000 "$PROCS/$alive.json"
 eq "a damaged record last written before the process now holding its number started is not that process's, and hides nobody" "silent " "$(ended silent)"
 eq "and every place is still given" "self-0000=/work/self-0000 " "$(places)"

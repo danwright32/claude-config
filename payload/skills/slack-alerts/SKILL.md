@@ -299,8 +299,24 @@ text and on the words of its blocks and attachments, as Slack shows them. A mess
 or attachments with no text is judged on those words. A message that did not change is never
 judged, waiting or not. A commit is judged on the working tree as it stands before its command
 runs, changes the commit does not take included: a file changed but not staged, and a new file git
-does not track yet. A change the same command makes before it commits is not seen. What it records
-as something it would have held:
+does not track yet. A change the same command makes before it commits is not seen.
+
+A `git commit` that ends a merge (after a conflict, or after `git merge --no-commit`) has two
+parents or more, and is judged on what differs from every one of them. A message the other branch
+brought in is that branch's change, judged where it was committed, so it is not judged again. A
+message reworded while the merge is ended is in neither parent's printed file and is judged like
+any other, and so are words no parent holds that come from joining two branches. "The last
+commit" in the tables below means every parent for such a commit: a file is a changed file only
+where it differs from each of them, a mark or a declaration is added or taken away only where no
+parent or every parent held it. Two rows go parent by parent instead, so two listed files that
+each differ from only one parent count in both. `no-listed-file-changed` is recorded, and the
+print not run, only where the commit differs from some one parent in no listed file, neither of
+the two files and no file naming a posting method. `words-changed-no-listed-file` is recorded
+only where it differs from some one parent that holds a printed file in no listed file. A file
+that is a test by the push gates' own rule (`is_test` in
+`hooks/lib/source-class.sh`, which the guard asks and keeps no copy of) is never judged as a
+sender, and neither is a document or a fixtures folder. What it records as something it would have
+held:
 
 | Recorded | What happened | What clears it |
 |---|---|---|
@@ -329,7 +345,8 @@ checker that could not run. Every other record holds nothing:
 | `printed-unreadable`, `last-printed-unreadable` | the printed file in the folder, or the last commit's, is not the format above | write it again from the print command, and put back the `waiting` marks of the last commit whose file can be read |
 | `record-unreadable` | the `record` the declaration names is not in the repository or is outside it, so no message was judged | name the record's real path in `record`, or leave `record` out where there is none |
 | `declaration-unreadable`, holding nothing | the declaration cannot be read and the commit does not change it | fix the declaration |
-| `changes-unread` | git could not list what the commit changes (a damaged index, for one) | repair the repository until `git status` works |
+| `changes-unread` | git could not list what the commit changes (a damaged index, for one, or a merge whose other parent is no commit in the repository) | repair the repository until `git status` works |
+| `merge-unread` | whether the commit ends a merge could not be read: git's own folder was not found, or its `MERGE_HEAD` names no commit | end or abort the merge with git until `git status` reads cleanly |
 | `folder-untold` | the folder the commit runs in is made as the line runs (a variable, a substitution) | name the folder in the command |
 | `not-a-repository` | the folder the commit names is in no git repository | nothing to clear |
 | `crashed`, `no-python`, `timed-out` | the guard's own failure: it raised, python3 is not on the path, or it ran past its own limit. The call goes through | nothing in the repository clears it |
@@ -338,7 +355,14 @@ The rows from `checker-not-run` to `not-a-repository` are counted apart as not j
 last row as the guard's own failures. A judged commit also
 records `stale`: whether the printed file in the folder differs from what the print command
 printed, or is not there. It holds nothing; to clear it, print again, put back the `waiting` marks
-as above and commit the result. The log keeps the repository's folder name, the message's key, the rules it failed and the outcome.
+as above and commit the result. A commit's record also says how many parents it has (`parents`: 2
+or more ends a merge) and what else was under way (`during`: `rebase`, `am`, `cherry-pick`,
+`revert` or `squash`). A commit made with one of those five under way has one parent and is
+judged against it, so what a picked, replayed or squashed commit brings in is counted as that
+commit's own change, and the counts say how many such commits there were. The one such commit
+with more is a merge that `git rebase --rebase-merges` stopped on: it has two parents or more and
+is judged as a merge, against every parent. The log keeps the repository's folder name, the
+message's key, the rules it failed and the outcome.
 It keeps no word of any message, no path and no command.
 
 Read the counts with `python3 tools/count-slack-edits.py` from a checkout of claude-config. It
