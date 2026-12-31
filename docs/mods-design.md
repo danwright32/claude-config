@@ -2726,6 +2726,53 @@ for one) is still asked once at bedtime and closed if unanswered.
   neither merge has landed, which takes both to be sent again in the same instant once each is
   older than the five minutes. A held call is taken off the morning's list only in the session that
   sends it again, in the same words.
+- A workflow started, and a run rerun, where the repository only merges (#4925, #4919,
+  `hooks/mergedeploy.ts` and `hooks/nightruns.ts`). Both rules apply only to a repository whose
+  night entry is merge only; one that may deploy starts and reruns as before with GitHub asked
+  nothing, and one that waits is judged as before.
+  The key is `nightWorkflows` on a `mergeOnly` entry, as in `{ "repo": "o/r", "mergeDeploys":
+  false, "nightWorkflows": ["visual-baselines.yml"] }`: workflow file names, at least one, each
+  with no folder and ending `.yml` or `.yaml`. Anything else under the key makes the whole lists
+  file unreadable, which `/sleep` says, and the sleep record carries the list only in that exact
+  shape, read back from disk by the same test (L50), so a record holding another shape opens
+  nothing. A mod from before the key ignores it, at bedtime and in the record: it starts no
+  workflow there and closes nothing.
+  A start is read from the command alone first (`startOf`): `gh workflow run <file> --ref <branch>`
+  with `-R` or `--repo` at most, the file on the entry's list and the branch a name written out.
+  No `--ref` (it would run on the default branch), a second workflow or `--ref`, an input (`-f`,
+  `-F`, `--json`, since what a workflow does with one is not read), a title or an id in place of
+  the file, a word the shell fills in, and a dispatch through `gh api` are refused there
+  (`startRefusal`), each saying what was read; a workflow the list does not hold is refused in
+  words that name the list and say whether it deploys was not read (L11).
+  What the command cannot show is asked of GitHub at that moment (`judgeNightAsks`), as each
+  account gh is logged in to until one answers: the repository's default branch, which the branch
+  must not be, and the open pull requests from that branch (`pulls?state=open&head=<owner>:<branch>`),
+  one of which must be open with its head repository the same repository, never a fork. No
+  answer, an answer of another shape, and a full page of 100 with none from that branch refuse:
+  the first two as a refusal to send again, the full page for the night.
+  A rerun is read in every form mod-kit's reader gives (`rerunOf`: `gh run rerun <run id>`, with
+  `--failed` or `--debug`, `--job <job id>`, `-R`, and the same write through `gh api`, which
+  `apiRerunOf` reads): the id a number written out, a job's run asked of GitHub, then the run's
+  `event`, which must be `pull_request`. A `push`, a `schedule`, a `workflow_dispatch` and every
+  other event (`pull_request_target` among them) refuse, naming the event GitHub gave. A check
+  asked for again through the API (`rerequest`) names no workflow run to ask about and is refused
+  there, told to use `gh run rerun`. A rerun whose repository cannot be told (`GH_REPO`, a
+  repository the shell fills in, a folder that cannot be followed) is refused on a night whose
+  lists hold a merge only repository, and let through as before on a night with none.
+  Once a night for each run: a rerun let through is first written to the night's record of reruns
+  (`state/sleep/reruns/<generation>/<owner>--<name>.<run>.rerun.json`: repository, run, the
+  attempt GitHub showed, time and session), linked to its name so a second write leaves the first.
+  A later rerun of that run is let through while GitHub still shows the recorded attempt (the
+  first was never sent, or GitHub refused it) and refused once it shows a later one. A record
+  that cannot be read or written refuses the rerun, saying why.
+  The tool hook asks GitHub after every other refusal has had its turn and before the stop for a
+  merge that deploys; if the judge throws, the call is refused. A refusal GitHub's silence caused
+  is not kept for the morning; every other is.
+  What this does not do: it does not read what a listed workflow does, so the list is Dan's
+  judgment of each workflow, and a pull request's branch can change a listed workflow's own
+  file. A tag named like the branch is not told apart from it. A rerun the merge helper or a
+  person made before the session's first is not counted as tonight's one. Nothing lists the
+  night's reruns in the morning report.
 - At `/sleep`, before the record is written and under the `preparing` marker: the file is read; each
   worker's repository (this session's, and each enrolled session's `repoRoot` from the registry) on
   neither list is asked about, one picker at a time, all of them sharing one 10 minute wait (a

@@ -1,8 +1,10 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { overnightRules } from '../hooks/driver.ts'
-import { dirsOf, judgeNight, judgeNightChange, nightRepos, readRepoLists } from '../hooks/mergedeploy.ts'
+import type { DeployStore } from '../hooks/deploynight.ts'
+import { dirsOf, judgeNight, judgeNightChange, nightAsksOf, nightRepos, readRepoLists } from '../hooks/mergedeploy.ts'
 import { asksReader, connectorChange, readAnswer, unreadChange } from '../hooks/nightdatabase.ts'
+import { judgeNightAsks, pullsEndpoint, repoEndpoint, runEndpoint } from '../hooks/nightruns.ts'
 import { NIGHT_GOES_AHEAD, NIGHT_LATEST, NIGHT_REFUSED, nightSaid } from '../hooks/nightsaid.ts'
 import { NEVER_ASKED, overnightRefusal, type Look } from '../hooks/overnight.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
@@ -10,7 +12,7 @@ import { readCommands } from './read.ts'
 
 const HOME = `${'/Users'}/x`
 const WORKTREE = `${HOME}/wt`
-const NIGHT = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], mayDeploy: [] })), [])
+const NIGHT = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false, nightWorkflows: ['visual.yml'] }], mayDeploy: [] })), [])
 const look: Look = {
   repoOf: async () => 'o/r',
   isPrimary: async () => false,
@@ -22,6 +24,24 @@ const READER_REFUSES = { exitCode: 0, stdout: JSON.stringify({ verdict: 'refuse'
 
 type Sent = { command: string } | { tool: string; input: Record<string, unknown> } | { asks: string }
 
+const GITHUB: Record<string, { json: unknown }> = {
+  [runEndpoint('o/r', '9')]: { json: { event: 'pull_request', run_attempt: 1 } },
+  [runEndpoint('o/r', '10')]: { json: { event: 'push', run_attempt: 1 } },
+  [repoEndpoint('o/r')]: { json: { default_branch: 'main' } },
+  [pullsEndpoint('o/r', 'fix-5964')]: { json: [{ number: 41, state: 'open', ref: 'fix-5964', from: 'o/r' }] },
+  [pullsEndpoint('o/r', 'fix-1')]: { json: [] },
+}
+const rerunsKept = new Map<string, string>()
+const nightStore: DeployStore = {
+  list: async () => [...rerunsKept.keys()],
+  read: async name => rerunsKept.get(name) ?? null,
+  create: async (name, text) => {
+    if (rerunsKept.has(name)) return false
+    rerunsKept.set(name, text)
+    return true
+  },
+}
+
 const WAITS = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [], mayDeploy: [] })), [{ repo: 'o/r', why: 'the before bed question about o/r was not answered' }])
 const ON_NO_LIST = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/other', mergeDeploys: false }], mayDeploy: [] })), [])
 
@@ -31,14 +51,11 @@ const everyJudge = async (sent: Sent, reader = READER_PASSES, night = NIGHT): Pr
   const tool = 'command' in sent ? 'Bash' : sent.tool
   const input = 'command' in sent ? { command } : sent.input
   const commands = command ? readCommands(command) : []
-  const over = judgeNight(
-    night,
-    commands,
-    dirsOf(commands, WORKTREE, HOME, command).map(d => (d === null ? null : { defaultBranch: 'main', currentBranch: 'fix-5964', scripts: null, own: 'o/r' })),
-    HOME,
-    command,
-  )
+  const places = dirsOf(commands, WORKTREE, HOME, command).map(d => (d === null ? null : { defaultBranch: 'main', currentBranch: 'fix-5964', scripts: null, own: 'o/r' }))
+  const over = judgeNight(night, commands, places, HOME, command)
   if (over) return over.deny
+  const stopped = await judgeNightAsks(nightAsksOf(night, commands, places, HOME, command), { api: async endpoint => GITHUB[endpoint] ?? { why: 'HTTP 404: Not Found' }, store: nightStore, session: 's1', now: 1 })
+  if (stopped) return stopped.deny
   const change = command ? undefined : connectorChange(tool, input)
   const closed = change === undefined ? undefined : judgeNightChange(night, change, 'o/r')
   if (closed) return closed.deny
@@ -57,7 +74,8 @@ const GOES: Record<string, Sent[]> = {
     { tool: 'mcp__claude_ai_Supabase__apply_migration', input: { name: 'x', query: 'create table t (id int)' } },
     { tool: 'mcp__claude_ai_Supabase__execute_sql', input: { query: 'update t set a = 1' } },
   ],
-  issues: [{ command: 'gh issue edit 5 --add-label bug' }, { command: 'gh issue comment 5 --body hi' }, { command: 'gh run rerun 9 --failed' }],
+  issues: [{ command: 'gh issue edit 5 --add-label bug' }, { command: 'gh issue comment 5 --body hi' }],
+  runs: [{ command: 'gh run rerun 9 --failed' }, { command: 'gh workflow run visual.yml --ref fix-5964' }],
   branch: [{ command: 'git push origin --delete shipped' }, { command: 'git branch -D shipped' }],
   drafts: [{ tool: 'mcp__claude_ai_Slack__slack_send_message_draft', input: { channel_id: 'C1', message: 'hi' } }],
 }
@@ -107,6 +125,19 @@ describe('what every session is told at night, from one list (#5964)', () => {
       expect(await everyJudge(sent, READER_PASSES, WAITS)).toMatch(/and the before bed question about o\/r was not answered, so tonight it applies no database change, as it neither merges nor deploys/)
       expect(await everyJudge(sent, READER_PASSES, ON_NO_LIST)).toMatch(/and o\/r is on neither list in .*, so tonight it applies no database change, as it neither merges nor deploys/)
     }
+  })
+  test("where the repository only merges, a rerun goes ahead once a night and only of a pull request's run, as its line says (#4919)", async () => {
+    expect(NIGHT_GOES_AHEAD.find(l => l.key === 'runs')?.says).toBe("one rerun of a pull request's run, or a listed workflow on its branch")
+    expect(await everyJudge({ command: 'gh run rerun 10 --failed' })).toMatch(/GitHub says run 10 in o\/r was started by push, not by a pull request/)
+    GITHUB[runEndpoint('o/r', '11')] = { json: { event: 'pull_request', run_attempt: 1 } }
+    expect(await everyJudge({ command: 'gh run rerun 11 --failed' })).toBeUndefined()
+    GITHUB[runEndpoint('o/r', '11')] = { json: { event: 'pull_request', run_attempt: 2 } }
+    expect(await everyJudge({ command: 'gh run rerun 11 --failed' })).toMatch(/run 11 in o\/r was already rerun tonight/)
+  })
+  test("where the repository only merges, a workflow is started only when this Mac's list names it and its branch has an open pull request, as its line says (#4925)", async () => {
+    expect(await everyJudge({ command: 'gh workflow run release.yml --ref fix-5964' })).toMatch(/release\.yml is not among the workflows mods\/sleep-repos\.local\.json lets a sleeping session start in o\/r/)
+    expect(await everyJudge({ command: 'gh workflow run visual.yml --ref fix-1' })).toMatch(/GitHub shows no open pull request from fix-1 in o\/r/)
+    expect(await everyJudge({ command: 'gh workflow run visual.yml --ref main' })).toMatch(/GitHub says main is o\/r's default branch/)
   })
   test('a statement through the connector that only reads is no database change, and runs wherever the session is (#5964)', async () => {
     const reads: Sent = { tool: 'mcp__claude_ai_Supabase__execute_sql', input: { query: 'select count(*) from t' } }

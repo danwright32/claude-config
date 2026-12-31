@@ -6,6 +6,7 @@ import { adminEndpoints, EACH_RUN_PAGE } from '../hooks/adminmerge.ts'
 import { checkEndpoint, fileOf } from '../hooks/deploynight.ts'
 import { REST_RESUME } from '../hooks/driver.ts'
 import { RUNS_ANOTHER } from '../hooks/nightbans.ts'
+import { RUN_PICK, runEndpoint } from '../hooks/nightruns.ts'
 import { NIGHT_LATEST, nightSaid } from '../hooks/nightsaid.ts'
 import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, edit, isItLive, keptJob, lastModes, MIN, night, type Opts, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withJobs, withOldKit, world } from './engine-harness.tsx'
 import { merged, leave, openPr, recordOf, LISTS_PATH, listsFile, stateWrites, reloadedWith, asRegExp, marker, worker, asleepWorker, kinds, stopFailure, BREAKER, stopWith, turnStart } from './register-shared.ts'
@@ -526,7 +527,7 @@ test('asleep, where a merge deploys and its entry lets one run overnight, an adm
 })
 
 test('asleep, labels, milestones, issue edits, reruns and any page in the browser go ahead, in the repository of the checkout or any other (#4583)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, night(MERGE_ONLY_NIGHT))
+  const { w, clock } = world(on, { ...night(MERGE_ONLY_NIGHT), night: { [`gh api ${runEndpoint('o/r', '9')} --jq ${RUN_PICK}`]: JSON.stringify({ event: 'pull_request', run_attempt: 1 }) } })
   await start($ as never, clock)
   for (const [n, c] of ['gh pr edit 31 --add-label bug --milestone Next', 'gh issue close 5', 'gh run rerun 9 --failed', 'gh issue edit 5 --repo x/y --add-label bug'].entries())
     expect({ c, said: await call($ as never, bash(c, `l${n}`)) }).toEqual({ c, said: 'ran' })
@@ -854,7 +855,10 @@ test('merge only: a repository whose merge deploys keeps its green PR open; one 
   expect(await call($ as never, bash('bash ~/.claude/hooks/lib/merge-when-ready.sh 12 --squash'))).toMatch(/^Blocked overnight/)
   // In a checkout of o/quiet (phase 3 lets a session write only to the repository its checkout is).
   expect(await call($ as never, bash('cd /quiet && gh pr merge 5'))).toBe('ran')
-  expect(await call($ as never, bash('cd /quiet && gh workflow run deploy.yml'))).toMatch(asRegExp('o/quiet may merge overnight but never deploy'))
+  expect(await call($ as never, bash('cd /quiet && npx wrangler deploy'))).toMatch(asRegExp('o/quiet may merge overnight but never deploy'))
+  expect(await call($ as never, bash('cd /quiet && gh workflow run deploy.yml --ref fix-1'))).toMatch(
+    asRegExp('mods/sleep-repos.local.json lists no workflow a sleeping session may start in o/quiet (its entry has no nightWorkflows), so deploy.yml is not started overnight; whether it deploys was not read.'),
+  )
 })
 
 // #961 decided that a command the mod has no reading for is never judged as merging nothing. Since
