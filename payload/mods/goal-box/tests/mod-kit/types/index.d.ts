@@ -857,8 +857,9 @@ declare module 'claude-code' {
      * The band's rows, in the order they were first published; kept in $.state so a reload keeps
      * them. `started`: when mod-kit last started in this session, so its reload can tell which mods
      * that depend on it changed since (#960). `askAgain`: the mods a pass could not ask to load
-     * again, asked again at the next one. `stamped`: the time each manifest mod-kit touched was left
-     * with, by mod, so its own touch is not read as a change. `swept`: where each provider other than
+     * again, asked again at the next one. `manifests`: each mod's manifest as this session last read it,
+     * and the time that text was first found with, so a touch, which moves the time alone, is not read
+     * as a change whichever session made it (#6147). `swept`: where each provider other than
      * mod-kit was last looked at, at a turn's start (#966), `from` for one not looked at yet.
      * `buttonsOff`: true once this session has taken the one saying of why buttons show as text on
      * this Mac (#1190), so a redraw never says it twice whatever the store does. `login`: the login
@@ -868,6 +869,6 @@ declare module 'claude-code' {
      * mod-kit or of the holding mod keeps it. `cards`: each tool result row's card, by its
      * tool_use_id (#2512), kept here so a reload of mod-kit still draws the row as its card.
      */
-    'mod-kit': { band: ModKitBandRow[]; panes: ModKitPane[]; started: number; askAgain: string[]; stamped: Record<string, number>; swept: { from: number; at: Record<string, number> }; buttonsOff: boolean; login: string | null; holds: ModKitHold[]; cards: StateFamily<ModKitCard> }
+    'mod-kit': { band: ModKitBandRow[]; panes: ModKitPane[]; started: number; askAgain: string[]; manifests: Record<string, { text: string; at: number }>; swept: { from: number; at: Record<string, number> }; buttonsOff: boolean; login: string | null; holds: ModKitHold[]; cards: StateFamily<ModKitCard> }
   }
 }

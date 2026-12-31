@@ -361,7 +361,11 @@ if [[ -n "$missing_priority" ]]; then
   echo "MISSING-PRIORITY every issue needs a priority level, and these do not have a valid one:" >&2
   printf '%s' "$missing_priority" >&2
   echo "Add \"priority\" to each issue in the plan, or a plan-level \"priority\" as the default for all of them. Accepted: p0 to p4, or the full priority-p0 to priority-p4." >&2
-  echo "  priority-p0 broken now, drop everything; priority-p1 important, do next; priority-p2 normal, the default for real work; priority-p3 nice to have; priority-p4 someday, maybe never." >&2
+  if scale="$(pl_rows)"; then
+    printf '%s\n' "$scale" | awk -F'\t' '{ print "  " $1 " " $3 }' >&2
+  else
+    echo "  What each level means cannot be shown: priority-levels.tsv is missing or does not hold the five levels." >&2
+  fi
   echo "You choose the level per phase: these are your plan's phases, not something the user should have to grade. The rule is in ~/.claude/skills/milestone/NAMING.md." >&2
 fi
 

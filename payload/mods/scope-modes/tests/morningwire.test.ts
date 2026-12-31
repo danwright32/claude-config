@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { FILED_ALREADY, heldSettled, githubSettles, leftOutSaid, noteMorningCount, type MorningIo } from '../hooks/morningwire.ts'
+import { FILED_ALREADY, heldSettled, githubSettles, leftOutSaid, MORNING_PICKER_DESCRIPTION, noteMorningCount, type MorningIo } from '../hooks/morningwire.ts'
 import { readCommands } from './read.ts'
 
 const ROOT = '/w/apps/config'
@@ -281,4 +281,10 @@ test('a command that still acts on a closed pull request or issue is asked: only
   for (const [sub, act] of [['pr', 'merge'], ['pr', 'close'], ['pr', 'ready'], ['pr', 'update-branch'], ['issue', 'close']] as const) expect(await one(sub, act)).toBe('#44 is closed or merged')
   // One number named by a command the closing settles and by one it does not is still asked.
   expect(await settledBy({ cmds: [gh('pr', 'close', { positionals: ['44'] }), gh('pr', 'reopen', { positionals: ['44'] })], states: closed }, 'close a pull request')).toBeNull()
+})
+
+test('the morning picker tool says a held database change is always asked, whatever is recommended (#6116)', () => {
+  expect(MORNING_PICKER_DESCRIPTION).toContain(
+    'A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, a 3.n question during an interview he asked for, and a database change sleep mode held because it deletes data or could not be told to delete nothing, are asked all the same, and such a database change is refused unless its "needs" is "cannot-be-undone".',
+  )
 })

@@ -7123,8 +7123,13 @@ that names the repository on a `mergeOnly` entry saying `deployingMerge` starts 
 the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
 it allows it. A merge it refuses stops the run with exit 1 in sleep mode's words, which say whether
 the same command may be sent again; so do a node that is missing or cannot run the mod's files and
-an answer it does not know. With no sleep record, one that cannot be read, or a repository whose
-entry does not say `deployingMerge`, the helper runs nothing new.
+an answer it does not know. Each of those three stops opens "Blocked overnight:" and not the
+helper's "Stopped:", after the helper's own "merge-when-ready: [time]", so the rule a sleeping
+session follows ("Sleep mode" below, `SEND_AGAIN_RULE`) takes it as sleep mode's own and the merge
+is sent again when the stop says so (#6116). What `bypass_sleep` hands to the helper's bypass
+refusal keeps that refusal's "Stopped: GitHub refused the merge", so a sleeping session leaves a
+merge past a required review for the morning. With no sleep record, one that cannot be read, or a
+repository whose entry does not say `deployingMerge`, the helper runs nothing new.
 
 An update the helper makes can drop the approval a pull request had, and without this the helper
 waited out the line and the checks before the merge was refused for it (claude-config#4868). So each update is armed with the review decision read just before it,
@@ -19782,6 +19787,21 @@ then is touched the same way, so its tools come back at the end of that turn. A 
 be touched is named in the session (by a turn's look only the first time) and tried again at the
 next look or mod-kit reload. If a mod's tools are still missing, a new session brings them back.
 
+Every open session shares the one mods folder, so a touch made for one session loads that mod again
+in all of them. Until #6147 each session knew only its own touches, and took another session's for a
+real change. mod-kit also starts again when Claude Code replaces the hooks worker every mod shares
+(a mod that holds it past the heartbeat), so on 2026-12-31, with nothing installed for hours, each
+such start touched about 15 mods and every other session's next start touched them again. Now each
+session keeps the text of every manifest it has read, and a manifest whose time moved while its text
+stayed the same has not changed, whoever touched it. A module's own files still count by their time.
+So with nothing really changed, no start and no turn touches anything. After a real change each open
+session still touches the mod once at its next mod-kit start, and once more at a turn if another mod
+it depends on changed too, since each session has to load the mod again after its own copy of the
+other mod; later turns and starts add none. A session whose mod-kit is from before #6147 can go on
+making needless touches until it loads the new one, and those still load the mods again in every
+session, but a session on the new one never answers them with touches of its own. The first start on
+the new copy has no texts to compare, so it goes by the times once more.
+
 A mod that loads again before a mod it depends on keeps that mod's older members (#1281, measured on
 Claude Code 2.1.302 with two throwaway mods in a headless session that hot reloads): the provider
 reloading afterwards does not reach it, and a call to a member added since throws at the call site,
@@ -19806,7 +19826,8 @@ helper, mod-kit's `hooks/held.ts`, kept as a byte for byte copy at `hooks/mod-ki
 mod, so a prompt a mod sends or an answer Dan gives is not lost when the mods reload mid wait.
 `tools/check-mod-shared-parts.sh` holds each copy to mod-kit's and fails a mod that reads a
 `TypeError` by hand. Overnight every call is still refused while the mods are out of step (none can
-be checked for a merge or deploy), but at the worker's next Stop the driver lets it rest a minute,
+be checked for a merge, deploy or database change), but at the worker's next Stop the driver lets it
+rest a minute,
 touching its own manifest so it loads again while idle, then starts it again; still out of step, it
 stops for the night with its claim parked and the reason in the morning report.
 
@@ -20308,7 +20329,7 @@ always runs.
 
 #607 to #609, #605, #610, #663, #667, #688, #690, #698, #700, #703, #705, #707, #712, #726, #730,
 #743, #744, #939, #1012, #1190, #1252, #1306, #1484, #1682, #1765, #1814, #1830, #2100, #2467,
-#5821
+#5821, #6147
 
 </td></tr>
 <tr><td>
@@ -23607,7 +23628,7 @@ same code on this Mac only. Any other `gh` command goes ahead with one dim line,
 structural
 labels are also what `/next-issue`'s structural slot brings forward: `rank-next-issues.py` gives the
 last pick of every picker to the highest ranked open structural issue when no pick is one, never in
-place of a p0, a p1 or a lesson sweep, and `test-rank-next-issues.sh` holds its list to this one.
+place of a p0 or a p1, and `test-rank-next-issues.sh` holds its list to this one.
 Once its cooldown has passed, the end of turn issue review runs `hooks/lib/area-check-review.mjs`
 (the mod's `hooks/weekly.ts` under node) before it reads the spool. Once a week the review carries
 one line of this Mac's counts for the last 7 days (sessions loaded, first writes judged and held,
@@ -25496,9 +25517,69 @@ reader. By day the same reader lets a clean push through without a question
 (`hooks/db-write-ask.sh`) and asks you about any other, naming the file and the statement. At night
 a question would approve itself, so the push is refused in place of being asked about, and so is a
 statement that deletes sent by `supabase db query`, `psql`, or the `execute_sql` and
-`apply_migration` tools of any Supabase server. A refused change is kept for the morning like any
-other refused action; a push refused only for want of a dry run is told to run one and send the
-push again.
+`apply_migration` tools of any Supabase server. A refused change is kept for the morning with a
+mark that other refused actions do not carry (#6116): that it deletes data, or that it could not be
+told to delete nothing, and the reader's reason. Every route that holds a call asks the same reader
+for that mark through one function (`heldDatabase` in `hooks/register.ts`, over `heldMark` in
+`hooks/nightdatabase.ts`): the reader's own refusal, a call tonight's lists hold (`supabase db push`
+or `supabase db reset --linked` in a repository that applies no change tonight, an `apply_migration`
+or `execute_sql` through the connector, a `drop table` among them), and a call refused as banned
+that also holds a database change (`git push --force && supabase db push`). A call that names no
+database client, or that the reader clears, carries no mark, so a held merge or a clean push is not
+asked about for this. A missing dry run and a reader that fails or times out are each marked as
+could not be told. So is a call whose command cannot be read at all, as when a session's mods are
+out of step, but only where its text could name a database client (`namesClient` in
+`hooks/nightdatabase.ts`: `supabase` or `psql` in any case, once quotes, backslashes and continued
+lines are taken out) or it is a connector's database tool. Every other call that cannot be read is
+still refused and still kept for the morning, without the mark, so `echo hi` is not a question about
+a database (#6133). Working out the mark never lets a call through: the
+refusal is decided before the reader is asked, and a reader that throws is a mark. A row the lists
+held keeps the lists' reason beside the mark, and with the mark it is a 9.n row, never a 4.n one,
+so every row asked every time sits under one number. The morning prompt says both reasons on the
+row's line, no fact settles such a row, and it is asked of you every time: the morning tool refuses
+one given with no `needs`, with `waitsOn`, or with any `needs` but `cannot-be-undone`, and asks one
+given that way whatever the session recommends. A row kept before the mark existed reads as it did.
+The refusal of a banned call whose kept row carries the mark says you are asked about it whatever
+the session would recommend, where an unmarked one says only if it needs you. One function
+(`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
+read that failed. A newer hold with no mark changes nothing of the stored row. One that carries a
+mark gives the row its mark, and its own label and reason too where it brings a reason or the
+stored row had none; otherwise the stored label and reason stay. A mark for deleting data is never
+replaced by one that could not be told.
+What the session does with the call outside that tool is still held only by the prompt's words and
+the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
+reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:
+the session does as that refusal says.
+
+Which refusals a sleeping session may follow is one rule (`SEND_AGAIN_RULE` in `hooks/sendagain.ts`,
+said to every overnight worker by `WORKER_NOTE`, and the fourth exception of "A refused command is
+final" in `payload/skills/orchestrate/agent-rules.md`). Only a refusal sleep mode itself words is
+followed, told by how it starts: "Refused: sleep mode is on", "Blocked overnight:" or "Refused
+(scope modes, at the permission prompt): Dan is asleep". The merge helper's own stops for sleep mode
+(`deploy_stop` in `hooks/lib/merge-sleep-mode.sh`) say "Blocked overnight:" after the helper's
+"merge-when-ready: [time]", and the rule said to a worker names that form; the agent rules do not,
+since a dispatched agent never runs the merge helper. Of those, the ones that say the command may
+be sent again or how to write it are these. A database change with no dry run behind it, or one the
+reader says how to write, is done that way once. A merge held by the stop after a failed deploy
+("This refusal is not final: send the same command again ...") is sent again each time the refusal
+says so, after the wait it names, until it goes through or the refusal says it is final for
+tonight; so is a merge the helper stopped because the sleep record or the mod could not be read
+("Run the same command again once that can be read or sleep mode is off"). A call making more than one merge where a merge deploys, a merge that names no pull
+request, a merge in neither pinned form, and a command that cannot be read ("you may send it
+again", "You may send it again written so that ...") are each sent again once, written as the
+refusal says. A permission prompt denied unjudged, a call whose own check failed ("Try it again
+once"), and a call whose check was cut before it judged ("try it again once", worded by
+`callCutRefusal` in `hooks/cutstops.ts` while this Mac sleeps, where an awake session still reads
+mod-kit's "Blocked: scope modes could not check this call") are sent again once. A refusal that starts any other way (another gate's, the auto mode
+classifier's) stays final apart from the no verdict rule, and an override or a skip flag a refusal
+names is never a way to send a call again. `tests/sendagain.test.ts` in the mod builds each of those
+refusals and checks that the rule's own test covers it, and
+`payload/skills/orchestrate/test-orchestrate-skill.sh` fails when a line of the mod's hooks, or of
+`hooks/lib/merge-sleep-mode.sh`, says to send a call or run a command again and has no case, there
+or beside that check for the helper's lines, and when a stop that file words itself opens with none
+of the three openings.
+
+What the reader counts as deleting, and as a change it cannot tell:
 
 - Deletes data: `DROP TABLE`, `SCHEMA`, `DATABASE`, `COLUMN`, `MATERIALIZED VIEW` or `OWNED`, any
   drop with `CASCADE` that can reach one of those, `TRUNCATE`, `DELETE`, a `MERGE` that deletes, a
@@ -25764,8 +25845,11 @@ was noted (its work merged, its worktree gone, GitHub answering again, every ref
 is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
 or because it was already put to him or is a noted question during an interview he asked for:
 any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
-was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
-asked, and lists it under Needs a look when one session asked more than eight.
+was a question, recorded and posted as settled without asking him, never as his answer. The one
+row never settled that way is a database change held overnight because it deletes data or could not
+be told to delete nothing (#6116): the tool refuses it unless it is asked. Each report says how many
+pickers the morning before it asked, and lists it under Needs a look when one session asked more
+than eight.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,

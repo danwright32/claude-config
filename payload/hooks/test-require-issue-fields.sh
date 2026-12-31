@@ -134,7 +134,7 @@ says   "names the milestone rule"     "a milestone" "gh issue create --title \"T
 says   "milestone fix names Ungrouped" "Ungrouped" "gh issue create --title \"T\" $P $C"
 says   "milestone fix says FEATURE"   "FEATURE" "gh issue create --title \"T\" $P $C"
 says   "milestone fix names the helper" "ensure-milestone.sh" "gh issue create --title \"T\" $P $C"
-omits  "no priority advice when priority is fine" "priority-p3   nice to have" "gh issue create --title \"T\" $P $C"
+omits  "no priority advice when priority is fine" "priority-p3   Backlog" "gh issue create --title \"T\" $P $C"
 
 # ============================ RULE: priority ============================
 denies "no priority"                  "gh issue create --title \"T\" $M $C"
@@ -151,7 +151,7 @@ denies "p2 without the prefix"        "gh issue create --title \"T\" $M --label 
 denies "a level only in the title"    "gh issue create --title \"priority-p1 thing\" $M $C"
 denies "a level only in the body"     "gh issue create --title \"T\" --body \"should be priority-p1\" $M $C"
 says   "names the priority rule"      "a priority label" "gh issue create --title \"T\" $M $C"
-says   "priority fix shows the scale" "broken now, drop everything" "gh issue create --title \"T\" $M $C"
+says   "priority fix shows the scale" "failing for customers now" "gh issue create --title \"T\" $M $C"
 says   "priority fix names the helper" "ensure-priority-labels.sh" "gh issue create --title \"T\" $M $C"
 says   "priority fix retires severity" "sev-*" "gh issue create --title \"T\" $M $C"
 
