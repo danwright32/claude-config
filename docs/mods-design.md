@@ -1355,10 +1355,10 @@ and open to his correction.
   The command clears it before it runs, since a disconnect goes through the same command and writes
   its line after. Every other lost entry is connected again, switch or not. A session in Terminal
   types `/remote-control` into its own tab while its turn runs (#6015, approved by Dan on
-  2026-12-30), three times at most in a turn whose connections keep being lost; one that cannot be
-  typed into is connected once the turn and any open dialog are over. A connection lost within 5
-  minutes counts as a failed try, so one that keeps dropping is opened three times and then said
-  once, in the same line. Whether a disconnect chosen in the phone app writes that line was not
+  2026-12-30), three times at most for one account in a turn whose connections keep being lost; one
+  that cannot be typed into is connected once the turn and any open dialog are over. A
+  connection lost within 5 minutes counts as a failed try, so one that keeps dropping is opened
+  three times and then said once, in the same line. Whether a disconnect chosen in the phone app writes that line was not
   measured; if it does not, that session is connected again. At the next switch that day, with this
   on, 14 sessions lost their entry in the middle of a turn or with a dialog open. The mod connected
   9 of them, 5 to 45 seconds after a turn of theirs ended, and Dan connected 5 by hand. Four of

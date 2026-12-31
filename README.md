@@ -20209,9 +20209,9 @@ changed when that was measured; with an empty box an old message replaced it, un
 puts back what the box held and says so in one line, or, where the box was changed since, only says
 so. In the 10 seconds after a typing whose command was not seen to run, a script that ran out of
 time included, a message Dan recalls with the Up key is taken for such a search: it is taken out
-again, and the line blames the history search. The external editor opened by its second key, the chord Ctrl+X Ctrl+E, is not heard either, and what the
-letters do there was not measured. A half typed message is set aside with Ctrl+S first and comes
-back by itself with its images. Where it is not back once the typing is over, as when Dan's next
+again, and the line blames the history search. The external editor opened by its second key, the
+chord Ctrl+X Ctrl+E, is not heard either, and what the letters do there was not measured. A half
+typed message is set aside with Ctrl+S first and comes back by itself with its images. Where it is not back once the typing is over, as when Dan's next
 letters met the command, one line says it is aside and that Ctrl+S in the empty box brings it back.
 Claude Code puts the cursor at its end, so it is moved back to where it was unless something was
 typed on. One that Dan sent or edited in that gap is not called missing. Words typed in the gap are
@@ -24522,9 +24522,9 @@ answers the mod's own tool in `cutOwn`, and one that only watches a call in `wat
 answers nothing so that a cut watcher never refuses an ordinary call. A hook at `tool.run`, which
 Claude Code raises once a call's permission is settled, may only watch, and the check below passes
 it in one shape alone (#6015): it ends in `watchesOnly`, and its handler, written in place, answers
-`next(e)` itself on its only path, after at most handing `e.tool_use_id` to functions of the mod's
-own. A refusal through a helper, a computed key, a changed event, a second return, a handler given
-by name and anything else it cannot read that way fail. A guard that is cut now tells Claude:
+`next(e)` itself on its only path, after at most handing `e.tool_use_id` to functions called by a
+plain name. A refusal through a helper, a computed key, a changed event, a second return, a handler
+given by name and anything else it cannot read that way fail. A guard that is cut now tells Claude:
 "Blocked: the style check could not check this call (it ran out of time), so the call was refused
 and did not run. This is not a judgement of what the call does: send the same call again. If it
 keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
