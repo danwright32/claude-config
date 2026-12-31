@@ -3364,8 +3364,15 @@ are given as full ids, and `pg_commit` turns `HEAD` or a full `refs/...` name in
 own no (the merge conflicts, the reference is not there, the commit is no ancestor). Exit 3
 (`PG_UNREAD`) means it could not be read, never that nothing changed, so a caller checks the exit code
 before the text: a comparison that failed partway has already printed some of it. The folder of a
-reader that was killed is removed by the next reading. `pg_diff` compares every file as text
-(`--text`), so the lines a file with a null byte adds are shown, and it writes a name with a letter
+reader that was killed is removed by the next reading. `pg_diff` compares every file as text, so
+the lines a file with a null byte adds are shown, apart from a known binary asset: a file whose
+name ends in one of `PG_ASSET_TYPES` (fonts, images, office files, archives, sound and video, in
+small letters or capitals) and that git's own check of its first 8000 bytes finds binary. Of such
+a file it says only that it differs, as git does without `--text`. It does this with an attributes
+file of its own in the reading's folder (`* diff`, then `!diff` for each type), handed to that one
+git call as `core.attributesFile`, so no list of files goes on a command line and no attribute of
+the repository is read. `pg_asset_file <path>` answers the same question of a file on disk, for a
+file no commit holds yet. `pg_diff` writes a name with a letter
 outside ASCII as it is (`core.quotePath=false`), where git's default puts it in quotes and a caller
 that cuts `b/` off the `+++` line gets a name that matches no path. A gate that keeps a patch in a
 variable takes it through `pg_without_nulls` (`"$(pg_without_nulls pg_diff ...)"`, and the same
@@ -3393,8 +3400,8 @@ closes it in its `EXIT` trap, so every way out closes it, a refusal included.
 `lessons-advisory.sh` open it only when there are commits to read. `check-doc-issue-refs.sh` opens
 it for every push it judges, after it finds where the range starts and before it reads anything in
 that range, and refuses when that fails.
-`require-tests-before-push.sh` opens one for every push too, and goes on without it when that
-fails; its reads then fail one at a time, as below. All five gates load `lib/push-git.sh` before
+`require-tests-before-push.sh` and `simplify-before-push.sh` open one for every push too, and go
+on without it when that fails; their reads then fail one at a time, as below. All five gates load `lib/push-git.sh` before
 they look for the repository, so with that file missing the four refuse every push, naming it, and
 the advisory says it did not run. Where a range starts still comes from `ps_merge_base`, `ps_pending_base` and
 `ps_merged_apart` in the checkout (later changes move those); the commit they answer goes to the
@@ -3409,21 +3416,19 @@ What an ordinary push can newly meet:
   converter, is compared as it stands, because the reader reads no attributes. A line in
   it that breaks a rule is now refused.
 - A file that holds a null byte is compared as text by the style, deferrals and grep gates and the
-  advisory, because `pg_diff` asks for `--text`. A line added in such a file is now judged like any
-  other, where main's gates saw only that a binary file differed.
-- The style gate leaves a font, an icon, an image, an archive or a sound or video file out of that,
-  because its bytes read as text hold an emoji sequence by chance (about one in every 37 KB of
-  random bytes). A file is left out only when both hold: its name ends in one of the types listed
-  as `BINARY_TYPES` in `check-style-guide.sh`, and git's own detection, asked through the reader
-  with `diff --numstat`, calls it binary. The reader reads no attributes, so neither a committed
+  advisory. A line added in such a file is now judged like any other, where main's gates saw only
+  that a binary file differed.
+- All four leave a known binary asset out of that, through `pg_diff`: a font, an image, an office
+  file, an archive, a sound or video file. Its bytes read as text hold an emoji sequence by chance
+  (about one in every 37 KB of random bytes), and a large one read whole could run a hook past its
+  time (not measured). A file is left out only when both hold: its name ends in one of
+  `PG_ASSET_TYPES` in `lib/push-git.sh`, in small letters or capitals, and git's own detection
+  calls it binary. The reader reads no attributes of the repository, so neither a committed
   `binary` rule nor `-diff` in `.git/info/attributes` can make it say so of a text file (measured
-  2026-12-31 with git 2.51.1, and held by a row in `test-check-style-guide.sh`). A source file
-  that holds a null byte is still judged, and so is a text file named `x.woff`. The other gates
-  are left as they are. The doc gate reads only docs. The grep gate needs the words of a grep call
-  with both flags, which bytes do not spell. The deferrals gate reads a file of a type it does not
-  know as code, where only a comment counts, so bytes would have to spell one of its four letter
-  phrases after a comment mark: by arithmetic about once in several hundred MB of such files, an
-  estimate and not a measurement.
+  2026-12-31 with git 2.51.1, and held by rows in `test-push-git.sh` and each gate's suite). A
+  source file that holds a null byte is still judged, and so is a text file named `x.woff`. The
+  style gate asks `pg_asset_file` the same of a new file the pushing command adds and commits, so
+  a font is treated alike before and after its commit.
 - A clone that lacks an object the commits name (a partial clone) cannot be read. The four gates
   refuse it, the advisory says it did not run, and `scanners-before-push.sh` refuses a listing it
   could not read. `require-tests-before-push.sh` and `simplify-before-push.sh` do not refuse it:
@@ -3431,10 +3436,16 @@ What an ordinary push can newly meet:
   unjudged, as they do for every push they cannot read.
 
 `lib/push-changes.sh` has `pc_reading_open [folder]`, which opens a reading a gate holds for its run
-(`PC_READING`, `PC_HEAD`), and `pc_reading_close`. `require-tests-before-push.sh` holds one. With
-none held, `pc_files_since` and `pc_diff_since` open and close their own for each call, which is
-what `simplify-before-push.sh` and `scanners-before-push.sh` do today. Both functions return 3 when
-the commits could not be read. A name with a letter outside ASCII is still written as it is.
+(`PC_READING`, `PC_HEAD`), and `pc_reading_close`. `require-tests-before-push.sh` and
+`simplify-before-push.sh` hold one. With none held, `pc_files_since` and `pc_diff_since` open and
+close their own for each call, which is what `scanners-before-push.sh` does today. Both functions
+return 3 when the commits could not be read. A name with a letter outside ASCII is still written
+as it is. When `pc_reading_open` fails it keeps the reader's reason in `PC_SAID`, and the reads
+after it return 3 without trying again. `PC_LIST_WHY` and `pc_diff_unread <status>` word the
+failure for a notice: `no reading of the commits could be opened (<reason>), so git was never
+asked for ...` when that is what happened, and `git failed reading ...` when git was asked. The
+test gate and the simplify gate say those words. A gate that holds no reading loses the reason in
+the command substitution, so the scanners gate still says git failed.
 
 `lib/push-changes.sh` loads `lib/push-git.sh` and does not load without it: it sets `PC_UNLOADED`
 to `push-git.sh` and returns 1, so a missing reader is never taken for a failure of git. The test
@@ -3493,8 +3504,9 @@ refusing hook that could not read a push still refuses it, so that stays "unread
 Every answer is kept with a mark of both copies of the hooks (the five hooks and every file under
 `lib`) and of the time each hook is given. When any of those has changed, the ranges are asked
 again, the count says how many, and an older answer is never counted. Each hook is held to the time
-`settings.hooks.json` gives it (30 seconds,
-60 for the doc gate; `--hook-seconds` sets another) through `lib/bounded-run.sh`. A push main's
+`payload/settings.hooks.json` gives it, read from that file when the count starts (30 seconds,
+60 for the doc gate; `--hook-seconds` sets another, `--hook-settings` names another file), through
+`lib/bounded-run.sh`. The count is not made when that file gives one of the five no time. A push main's
 copy ran past it on is counted apart as no verdict, and so is one main's copy allows that the
 other ran past it on: without the bound main's advisory ran 19
 minutes on one real range (measured on 2026-12-30) and the count stood still. `--results` is kept so a stopped count goes on where it was; `--scratch`
