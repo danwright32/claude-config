@@ -1,7 +1,9 @@
 # Design rounds: the deliverable
 
-Part of [SKILL.md](SKILL.md), its section of the same name. The score this text calls below is in
-[scoring.md](scoring.md), and what closes a design's milestone in [score-gate.md](score-gate.md).
+Part of [SKILL.md](SKILL.md), its section of the same name. What the score's two halves are is in
+SKILL.md, under "Scoring the build against the settled design". The score's adapters, what a check
+reads, the terminal adapter's capture and the headless shell, which this text calls below, are in
+[scoring.md](scoring.md), and what closes a design's milestone is in [score-gate.md](score-gate.md).
 
 The settled design is ONE self contained file committed in the repo: no build step, no
 hosted URL, fonts and assets embedded so it renders identically with no network. It is

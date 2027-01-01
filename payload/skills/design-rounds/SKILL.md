@@ -198,9 +198,10 @@ from PET #1876, whose 1280 options were cut off at the right in a 1900px window)
 
 ## Rounds about a Claude Code mod: the shared terminal
 
-**Read [terminal-rounds.md](terminal-rounds.md) before you write the builder of a mod's round.** The
-terminal ships with the tool, asked for as `"screen": "terminal"`, and that file holds every call
-that draws in it. It is not needed for a round about a web page, an app or a message. Without it the
+**Read [terminal-rounds.md](terminal-rounds.md) before you write the spec or the builder of a mod's
+round, and before you change either.** The terminal ships with the tool, asked for as
+`"screen": "terminal"`, and that file holds every call that draws in it. It is not needed for a round
+or a settled design about a web page, an app or a message. Without it the
 terminal is drawn by hand again, so the options differ in something nobody chose, or the tool
 refuses the builder.
 
@@ -219,7 +220,7 @@ under "The wording is yours to choose".
 **Read [slack-rounds.md](slack-rounds.md) before you write a Slack round's spec, or put a Slack
 message in `settled.json`.** It holds the spec, what each tab says of its message, the checker every
 message passes first, and where the sender's name and picture come from. It is not needed for any
-other round, nor for a message that has no round. Without it the tool refuses the round, or a message
+other round, nor for a message that is in no round and no settled design. Without it the tool refuses the round, or a message
 is retyped by hand and Dan picks words the code does not send.
 
 The tool also refuses a builder declaring `SlackMock` itself, and one calling it from a spec that
@@ -420,7 +421,7 @@ which keeps it.
 **A round whose options belong to different pages is still one round** (claude-config#1536): a panel
 in edit mode against a card in view mode, say. List every captured page in `"chromes"`, in place of
 `"chrome"`, each with a `"name"`, and have each option name the one it is drawn in, as a settled
-design's frames do (below):
+design's frames do ([settled-design.md](settled-design.md)):
 
 ```json
 "chromes": [{"name": "edit", "captured": "edit.html", "from": "<URL, edit mode, date>", "slot": "#panel", "width": 1280},
@@ -453,8 +454,8 @@ product is never a kind: capture its page.
 
 ## The deliverable
 
-**Read [settled-design.md](settled-design.md) before you write the settled file, and before you
-change one.** The settled design is one self contained file in the repository, written by
+**Read [settled-design.md](settled-design.md) before you write the settled file, before you change,
+copy or commit one, and when Dan may mean to keep a difference between the build and the design.** The settled design is one self contained file in the repository, written by
 `make-settled.py` and never by hand. That file holds its spec, how Dan's answer on how far to go is
 bound to the branch, where the file is copied, his exceptions, and the decision map. It is not
 needed while rounds are still being shown. Without it the chooser is committed as though it were the
@@ -486,13 +487,15 @@ every time. Nothing else excuses a difference.
 
 **Read [scoring.md](scoring.md) before you score a build, write a decision's check, or copy the score
 into an app's repository.** It holds the commands, the adapter for a web page, a SwiftUI view and a
-mod, and which browser draws. It is not needed before there is a build. Without it a frame is pictured
-half loaded, the two sides draw different data, or a frame that was never measured is read as a match.
+mod, and which browser draws. Checks are written with the settled design, before there is a build, so
+it is needed then too, and so it is when a tool finds no Chrome or Playwright to draw with. It is not
+needed while rounds are still being shown. Without it a frame is pictured half loaded, the two sides draw different data, or a frame that was never measured is read as a match.
 
 **Read [score-gate.md](score-gate.md) before you post a score, and before you close or merge anything
-in a design milestone.** Done is 100% on both halves, and a hook holds the close. That file holds the
-post, what the hook refuses and why, and when an update from main keeps a score. It is not needed for
-a design with no milestone. Without it the close is refused with no way on that you can see, or an
+in a design milestone, a design Dan abandons included.** Done is 100% on both halves, and a hook holds
+the close. That file holds the post, what the hook refuses and why, and when an update from main keeps
+a score. It is not needed while there is no score to post and nothing in a design milestone to close
+or merge. Without it the close is refused with no way on that you can see, or an
 issue closed below 100% is reopened the next day.
 
 ## Common mistakes
