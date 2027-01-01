@@ -30,7 +30,7 @@ check_eq(){ if [[ "$2" == "$3" ]]; then ok; else bad "$1"; echo "  expected: $2"
 count_of(){ awk -v want="$2" '{ label = $0; sub(/^ *[0-9]+  /, "", label); if (label == want) print $1 }' <<< "$1"; }
 
 # --- a records folder in the shapes Claude Code writes ---
-REC="$WORK/records"; mkdir -p "$REC/proj/sess1/subagents" "$REC/other"
+REC="$WORK/records"; mkdir -p "$REC/proj/11111111-1111-4111-8111-111111111111/subagents" "$REC/other"
 cat > "$WORK/mk.py" <<'PY'
 import json, sys
 out = sys.argv[1]
@@ -80,8 +80,8 @@ rows = {
 }[sys.argv[2]]
 open(out, "w").write("\n".join(rows) + "\n")
 PY
-python3 "$WORK/mk.py" "$REC/proj/sess1.jsonl" running
-python3 "$WORK/mk.py" "$REC/proj/sess1/subagents/agent-1.jsonl" plain   # a subagent's record, a level deeper
+python3 "$WORK/mk.py" "$REC/proj/11111111-1111-4111-8111-111111111111.jsonl" running
+python3 "$WORK/mk.py" "$REC/proj/11111111-1111-4111-8111-111111111111/subagents/agent-1.jsonl" plain   # a subagent's record, a level deeper
 python3 "$WORK/mk.py" "$REC/other/old.jsonl" plain
 touch -t 202601010000 "$REC/other/old.jsonl"                             # older than the default window
 printf 'not a record\n' > "$REC/proj/notes.txt"
@@ -165,7 +165,7 @@ check "it says what it did not count" "NOT COUNTED: the lessons review's state a
 check_not "no word of a recorded command is printed" "OKAPITITLE" "$out"
 check_not "nor of a branch" "QUAGGABRANCH" "$out"
 check_not "nor of a description" "ZEBRADESC" "$out"
-check_not "nor a path of a record" "sess1" "$out"
+check_not "nor a path of a record" "11111111-1111-4111-8111-111111111111" "$out"
 # A reviewer that reported and was then sent a message is running again: the first opening is one
 # the guard refuses, and the second, after that run's report was shown, is not.
 REC2="$WORK/records-resumed"; mkdir -p "$REC2/proj"
@@ -247,7 +247,7 @@ check_eq "with no --ledger it reads the one in the lessons review's state folder
 echo "the success figures: pushes after opening, and opened to merged (claude-config#4358)"
 # Openings in a main session's record and in a subagent's, each with the answer gh pr create
 # printed, and a stand in gh that answers for each pull request as GitHub does.
-PRREC="$WORK/records-prs"; mkdir -p "$PRREC/proj/sessp/subagents"
+PRREC="$WORK/records-prs"; mkdir -p "$PRREC/proj/22222222-2222-4222-8222-222222222222/subagents"
 cat > "$WORK/mkpr.py" <<'PY'
 import json, sys
 def line(kind, **more):
@@ -269,12 +269,12 @@ main = [opened(11, "toolu_p11", "Creating pull request\n" + url % 11 + "\n"),
         opened(16, "toolu_p16", "a pull request for branch already exists:\n" + url % 16, error=True),
         # The same opening again, as a retry that printed the same address: counted once.
         opened(11, "toolu_p11b", url % 11)]
-open(sys.argv[1] + "/proj/sessp.jsonl", "w").write("\n".join(main) + "\n")
-open(sys.argv[1] + "/proj/sessp/subagents/agent-p.jsonl", "w").write(opened(17, "toolu_p17", url % 17) + "\n")
+open(sys.argv[1] + "/proj/22222222-2222-4222-8222-222222222222.jsonl", "w").write("\n".join(main) + "\n")
+open(sys.argv[1] + "/proj/22222222-2222-4222-8222-222222222222/subagents/agent-p.jsonl", "w").write(opened(17, "toolu_p17", url % 17) + "\n")
 PY
 python3 "$WORK/mkpr.py" "$PRREC"
 # A record holding an opening in the window was last written in it.
-TZ=America/New_York touch -t 202612081200 "$PRREC/proj/sessp.jsonl" "$PRREC/proj/sessp/subagents/agent-p.jsonl"
+TZ=America/New_York touch -t 202612081200 "$PRREC/proj/22222222-2222-4222-8222-222222222222.jsonl" "$PRREC/proj/22222222-2222-4222-8222-222222222222/subagents/agent-p.jsonl"
 PRBIN="$WORK/prbin"; mkdir -p "$PRBIN"
 cat > "$PRBIN/gh" <<'EOS'
 #!/usr/bin/env bash

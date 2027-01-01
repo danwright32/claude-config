@@ -66,13 +66,13 @@ answered(){ printf '{"questions":[{"question":"%s","header":"H","multiSelect":fa
   tall="For o/r#7, which version?$(printf '\\n  Risk: line %s' $(seq 1 17))\\n  Ceiling, measured: $(printf 'x%.0s' $(seq 1 60))\\nRecommended: Bigger. $(printf 'x%.0s' $(seq 1 60))"
   picker u5 "$(q "$tall" 'bigger-is-better:o1')" "$(answered "$tall")"
   picker u6 "$(q "$tall" 'none')" "$(answered "$tall")"
-} > "$W/projects/two/s2.jsonl"
+} > "$W/projects/two/22222222-2222-4222-8222-222222222222.jsonl"
 printf 'not a session record\n' > "$W/projects/two/notes.txt"
 
 out="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "the count runs and exits 0" ok || check "the count runs and exits 0" "exit=$code out=$out"
 has "it says how many records it read, how many pickers reached the dialog and how many no guard reads" "$out" "2 session records read in $W/projects; 11 pickers of the main conversation reached the dialog, 1 of them read by no guard below."
-has "#5949 how far back each kind of record reaches is stated with the result" "$out" "agent records: "
+has "#5949 how far back each kind of record reaches is stated with the result" "$(grep "Dan's own sessions: " <<< "$out")" "; the oldest record was last written "
 mkdir -p "$W/projects/shut"
 if locks_out "a folder of records that cannot be listed" "$W/projects/shut"; then
   shut="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?

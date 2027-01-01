@@ -42,7 +42,7 @@ user(){ printf '{"type":"user","message":{"content":"%s"}}' "$1"; }
 
 # Session A (Slate): prose cites L1 twice and L2 once; a commit in a tool call cites L3; thinking
 # cites L4; a sidechain cites L5; the user message cites L6; a #L7 line anchor; code fence cites L8.
-mk "-Users-x-Slate" sessA \
+mk "-Users-x-Slate" 11111111-1111-4111-8111-111111111111 \
   "$(text 'This repeats L1: a guard never seen to fail. And L1 again, plus L2.')" \
   "$(tool 'git commit -m \"fix (L3)\"')" \
   "$(think 'maybe L4 applies')" \
@@ -62,7 +62,7 @@ mk "-Users-x-Overture" sessB "$(text 'Per L1 the test must fail first.')"
 # A claude-config session: cites L2, excluded.
 mk "-Users-x-Non-icloudDocuments-Apps-claude-config" sessC "$(text 'L2 matters here')"
 # A subagent transcript on disk: excluded.
-mk "-Users-x-Slate/sessA/subagents" agent1 "$(text 'agent cites L9')"
+mk "-Users-x-Slate/11111111-1111-4111-8111-111111111111/subagents" agent-1 "$(text 'agent cites L9')"
 # The recording session itself: excluded by id.
 mk "-Users-x-Slate" sessREC "$(text 'while recording, L10 and L1')"
 
@@ -76,8 +76,8 @@ printf '%s\tpr\tSlate\told\t1\tL11\n' "$((now_s - 90 * 86400))" >> "$LEDGER"
 out="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>&1)"; rc=$?
 check "the run succeeds" "END" "$out"
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; }
-check "#5949 the header says how far back each kind of record reaches, so the recorded counts carry it" " REACH own_days=" "$(grep '^HOST ' <<< "$out")"
-check "#5949 and the reader's whole statement is given beside the counts" "agent records: " "$out"
+check "#5949 the header says how far back each kind of record reaches, so the recorded counts carry it" " REACH own_days=0.0 agent_days=0.0 run_days=n/a " "$(grep '^HOST ' <<< "$out")"
+check "#5949 and the reader's whole statement is given beside the counts" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
 mkdir -p "$P/-Users-x-Slate/made-up-plugin"
 printf '{"invented":"log"}\n' > "$P/-Users-x-Slate/made-up-plugin/injections.jsonl"
 counts="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>/dev/null)"

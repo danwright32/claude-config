@@ -23,7 +23,7 @@ absent(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 
 is(){ if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected: $2"; echo "  actual: $3"; fi; }
 
 P="$WORK/projects"
-mkdir -p "$P/-proj-a/s1/subagents/workflows/w1" "$P/-proj-b/s2/subagents"
+mkdir -p "$P/-proj-a/11111111-1111-4111-8111-111111111111/subagents/workflows/w1" "$P/-proj-b/22222222-2222-4222-8222-222222222222/subagents"
 
 # Agent a1, session s1, working folder /work/alpha.
 #   A line from the day BEFORE the window (9999 tokens) that must be ignored.
@@ -37,7 +37,7 @@ mkdir -p "$P/-proj-a/s1/subagents/workflows/w1" "$P/-proj-b/s2/subagents"
 #   10:10:00 to 10:20:00  a second stretch of 600 seconds.
 # Active 640 seconds, 300 output tokens, 2 requests, 40 seconds inside the shell.
 # Set by the fixture, not measured.
-cat > "$P/-proj-a/s1/subagents/agent-a1.jsonl" <<'EOF'
+cat > "$P/-proj-a/11111111-1111-4111-8111-111111111111/subagents/agent-a1.jsonl" <<'EOF'
 {"timestamp":"2026-11-09T23:00:00Z","cwd":"/work/alpha","message":{"id":"m0","model":"model-x","usage":{"output_tokens":9999},"content":[]}}
 {"timestamp":"2026-11-10T10:00:00Z","cwd":"/work/alpha","message":{"id":"m1","model":"model-x","usage":{"output_tokens":60},"content":[{"type":"text","text":"x"}]}}
 {"timestamp":"2026-11-10T10:00:00Z","cwd":"/work/alpha","message":{"id":"m1","model":"model-x","usage":{"output_tokens":100},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npx vitest run secretsuite"}}]}}
@@ -59,7 +59,7 @@ EOF
 #   A 20 second test run from 10:15:10 and a 240 second wait on CI from 10:16:00.
 # Active 480 seconds, 400 output tokens, 1 request, 260 seconds inside the shell.
 # Set by the fixture, not measured.
-cat > "$P/-proj-a/s1/subagents/agent-a2.jsonl" <<'EOF'
+cat > "$P/-proj-a/11111111-1111-4111-8111-111111111111/subagents/agent-a2.jsonl" <<'EOF'
 {"timestamp":"2026-11-10T10:12:00Z","cwd":"/work/alpha/.claude/worktrees/issue-9","message":{"id":"m1","model":"model-x","usage":{"output_tokens":400},"content":[]}}
 {"timestamp":"2026-11-10T10:15:10Z","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"npm test"}}]}}
 {"timestamp":"2026-11-10T10:15:30Z","message":{"content":[{"type":"tool_result","tool_use_id":"t2"}]}}
@@ -68,7 +68,7 @@ cat > "$P/-proj-a/s1/subagents/agent-a2.jsonl" <<'EOF'
 EOF
 
 # Agent a3 ran five seconds: it never really ran and is left out, and said to be.
-cat > "$P/-proj-a/s1/subagents/agent-a3.jsonl" <<'EOF'
+cat > "$P/-proj-a/11111111-1111-4111-8111-111111111111/subagents/agent-a3.jsonl" <<'EOF'
 {"timestamp":"2026-11-10T10:30:00Z","cwd":"/work/alpha","message":{"content":[]}}
 {"timestamp":"2026-11-10T10:30:05Z","message":{"content":[]}}
 EOF
@@ -76,7 +76,7 @@ EOF
 # A workflow's agent in s1 over the same 8 minutes. Workflow agents are counted on their own line
 # and left out of every other figure (the 2026-11-09 baseline never read their folder), so s1 must
 # still read two at once, not three.
-cat > "$P/-proj-a/s1/subagents/workflows/w1/agent-w1.jsonl" <<'EOF'
+cat > "$P/-proj-a/11111111-1111-4111-8111-111111111111/subagents/workflows/w1/agent-w1.jsonl" <<'EOF'
 {"timestamp":"2026-11-10T10:12:00Z","cwd":"/work/alpha","message":{"content":[]}}
 {"timestamp":"2026-11-10T10:16:00Z","message":{"content":[]}}
 {"timestamp":"2026-11-10T10:20:00Z","message":{"content":[]}}
@@ -87,7 +87,7 @@ EOF
 #   message at 10:19:00 (05:19 on Nov 10 in New York).
 # Active 240 seconds, 240 output tokens, 1 request, 30 seconds inside the shell.
 # Set by the fixture, not measured.
-cat > "$P/-proj-b/s2/subagents/agent-b1.jsonl" <<'EOF'
+cat > "$P/-proj-b/22222222-2222-4222-8222-222222222222/subagents/agent-b1.jsonl" <<'EOF'
 {"timestamp":"2026-11-10T10:15:00Z","cwd":"/work/beta","message":{"id":"m1","model":"model-y","usage":{"output_tokens":240},"content":[{"type":"tool_use","id":"t4","name":"Bash","input":{"command":"npx tsc --noEmit"}}]}}
 {"timestamp":"2026-11-10T10:15:30Z","message":{"content":[{"type":"tool_result","tool_use_id":"t4"}]}}
 {"timestamp":"2026-11-10T10:19:00Z","isApiErrorMessage":true,"message":{"model":"<synthetic>","id":"e1","usage":{"output_tokens":0},"content":[{"type":"text","text":"You've hit your 5-hour limit, resets 3pm (America/New_York)"}]}}
@@ -96,7 +96,7 @@ EOF
 # A second workflow agent that ran five seconds: it is counted with the workflow agents, where the
 # reader looks for it, not with the ordinary agents that were too short.
 # Set by the fixture, not measured.
-cat > "$P/-proj-a/s1/subagents/workflows/w1/agent-w2.jsonl" <<'EOF'
+cat > "$P/-proj-a/11111111-1111-4111-8111-111111111111/subagents/workflows/w1/agent-w2.jsonl" <<'EOF'
 {"timestamp":"2026-11-10T10:12:00Z","cwd":"/work/alpha","message":{"content":[]}}
 {"timestamp":"2026-11-10T10:12:05Z","message":{"content":[]}}
 EOF
@@ -107,7 +107,7 @@ out="$(run --cap 2)"; rc=$?
 is "a window with agents in it exits 0" 0 "$rc"
 check "the window, its length and the cap judged are stated" \
   $'WINDOW\tsince=2026-11-10T00:00:00+00:00\tuntil=2026-11-11T00:00:00+00:00\tdays=1.0\tcap=2\ttz=America/New_York' "$out"
-check "#5949 how far back the agent records reach is stated with the result" "agent records: " "$out"
+check "#5949 how far back the agent records reach is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
 check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 1 day, from " "$out"
 mkdir -p "$P/-proj-shut/s9/subagents"
 if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
@@ -205,7 +205,7 @@ check "and says so" "NEEDS AN OFFSET" "$out"
 
 # A transcript that cannot be read is counted and named as unreadable, and the rest are still measured.
 U="$WORK/unreadable"; mkdir -p "$U/-proj-u/s5/subagents/agent-dir.jsonl"
-cp "$P/-proj-b/s2/subagents/agent-b1.jsonl" "$U/-proj-u/s5/subagents/agent-b1.jsonl"
+cp "$P/-proj-b/22222222-2222-4222-8222-222222222222/subagents/agent-b1.jsonl" "$U/-proj-u/s5/subagents/agent-b1.jsonl"
 # A link to a transcript that is gone stands for one deleted between the listing and the read.
 ln -s "$U/gone.jsonl" "$U/-proj-u/s5/subagents/agent-gone.jsonl"
 out="$(python3 "$TOOL" --root "$U" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 7 2>&1)"; rc=$?

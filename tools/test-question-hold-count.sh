@@ -7,7 +7,7 @@ set -uo pipefail
 }
 suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-for need in node perl; do
+for need in node perl python3; do
   if ! command -v "$need" >/dev/null 2>&1; then
     echo "SUITE-UNMEASURED $need is not installed, so the count could not be run"
     exit 0
@@ -51,8 +51,8 @@ interrupt(){ printf '{"parentUuid":"u","isSidechain":false,"promptId":"%s","type
   prompt p15; said p15 'Shall I drop the old labels now?'; asked p15 a15; unanswered p15 a15 '' '{"question":"Which labels to drop?","multiSelect":true}'
   prompt p16; said p16 'Shall I move the two reports now?'; asked p16 a16; unanswered p16 a16 ',"response":"  "' '{"question":"Move the two reports?","multiSelect":false}'
   prompt p17; said p17 'Shall I close the old board now?'; asked p17 a17; unanswered p17 a17 '' '{"question":"Which lists to close?","multiSelect":true},{"question":"And when?","multiSelect":false}'
-} > "$W/projects/one/s1.jsonl"
-{ prompt p1; said p1 'Both fixes are written up.'; } > "$W/projects/two/s1.jsonl"
+} > "$W/projects/one/11111111-1111-4111-8111-111111111111.jsonl"
+{ prompt p1; said p1 'Both fixes are written up.'; } > "$W/projects/two/11111111-1111-4111-8111-111111111111.jsonl"
 { prompt h1 sdk-cli; said h1 'Shall I go on with the next file?'; } > "$W/projects/two/h1.jsonl"
 printf '{"parentUuid":null,"isSidechain":false,"promptId":"n1","type":"user","message":{"role":"user","content":"do the work"}}\n' > "$W/projects/two/n1.jsonl"
 said n1 'Shall I go on with the next file?' >> "$W/projects/two/n1.jsonl"
@@ -61,6 +61,7 @@ printf '{"since":%s}\n' "$(node -e 'console.log(Date.parse("2026-12-28T03:00:00.
 out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/sleep" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "the count runs" ok || check "the count runs" "exit=$code: $out"
 has "records at the prompt are read, a headless one and one naming no entrypoint are passed over" "$out" "2 session records of a session at the prompt, last written in 7 days, read in $W/projects; 1 headless and 1 naming no entrypoint passed over"
+has "#5949 how far back each kind of record reaches is stated with the result" "$(grep "Dan's own sessions: " <<< "$out")" "; the oldest record was last written "
 has "turns are counted once, a copy in a second record apart" "$out" "17 turns of the main conversation, 1 more kept in a second record; 17 turn ends, 1 turn interrupted"
 has "a turn that ends on a question to Dan would be held, once however many of its ends ask" "$out" "would hold 8 turns, in 1 of them after a picker was refused"
 has "a question asked in a night of sleep mode is not held" "$out" "1 turn end in sleep mode ends on a question and is left alone"
@@ -72,19 +73,19 @@ lacks "no word of a reply is printed" "$out" "Shall I"
 lacks "and no word of a question either" "$out" "reports-inbox"
 
 out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/sleep" --where 2>&1)"
-has "where names the record and the turn of a hold" "$out" "hold s1.jsonl turn 1 end 1"
-has "and of the hold after a refused picker" "$out" "hold s1.jsonl turn 2 end 1 (ends)"
-has "and of a hold for a picker that closed while he was away" "$out" "hold s1.jsonl turn 11 end 1 (ends)"
-has "and of one that came back empty" "$out" "hold s1.jsonl turn 12 end 1 (ends)"
-has "and of a question with a sentence after it" "$out" "hold s1.jsonl turn 13 end 1 (then-more)"
+has "where names the record and the turn of a hold" "$out" "hold 11111111-1111-4111-8111-111111111111.jsonl turn 1 end 1"
+has "and of the hold after a refused picker" "$out" "hold 11111111-1111-4111-8111-111111111111.jsonl turn 2 end 1 (ends)"
+has "and of a hold for a picker that closed while he was away" "$out" "hold 11111111-1111-4111-8111-111111111111.jsonl turn 11 end 1 (ends)"
+has "and of one that came back empty" "$out" "hold 11111111-1111-4111-8111-111111111111.jsonl turn 12 end 1 (ends)"
+has "and of a question with a sentence after it" "$out" "hold 11111111-1111-4111-8111-111111111111.jsonl turn 13 end 1 (then-more)"
 lacks "a tick box picker sent with nothing ticked is Dan's answer, so its question is not held" "$out" "turn 15 end"
-has "an answer in his own words that is only spaces is no answer" "$out" "hold s1.jsonl turn 16 end 1 (ends)"
-has "and a picker with a tick box question and one that is not, sent back empty, is no answer either" "$out" "hold s1.jsonl turn 17 end 1 (ends)"
+has "an answer in his own words that is only spaces is no answer" "$out" "hold 11111111-1111-4111-8111-111111111111.jsonl turn 16 end 1 (ends)"
+has "and a picker with a tick box question and one that is not, sent back empty, is no answer either" "$out" "hold 11111111-1111-4111-8111-111111111111.jsonl turn 17 end 1 (ends)"
 lacks "a decision asked for with no question mark is not held, since 11 of 43 such holds were right when measured" "$out" "turn 14 end"
-has "and the first end of a turn that asks twice" "$out" "hold s1.jsonl turn 7 end 1"
-lacks "never its second end" "$out" "hold s1.jsonl turn 7 end 2"
-has "and of a pass that holds a question mark" "$out" "pass s1.jsonl turn 5 end 1"
-has "and of the other" "$out" "pass s1.jsonl turn 10 end 1"
+has "and the first end of a turn that asks twice" "$out" "hold 11111111-1111-4111-8111-111111111111.jsonl turn 7 end 1"
+lacks "never its second end" "$out" "hold 11111111-1111-4111-8111-111111111111.jsonl turn 7 end 2"
+has "and of a pass that holds a question mark" "$out" "pass 11111111-1111-4111-8111-111111111111.jsonl turn 5 end 1"
+has "and of the other" "$out" "pass 11111111-1111-4111-8111-111111111111.jsonl turn 10 end 1"
 lacks "where prints no word of a reply either" "$out" "Shall I"
 
 out="$(node "$TOOL" --projects "$W/projects" --sleep "$W/nosleep" 2>&1)"
@@ -110,10 +111,18 @@ out="$(node "$TOOL" --projects "$W/limit" --sleep "$W/badsleep" 2>&1)"; code=$?
 has "and it is counted and said" "$out" "0 nights read, 1 night record could not be read"
 { prompt k1; said k1 'Both fixes are written up.'; } > "$W/linked/one/k1.jsonl"
 ln -s "$W/linked/one/gone.jsonl" "$W/linked/one/k2.jsonl"
-ln -s "$W/linked/gone" "$W/linked/two"
 out="$(node "$TOOL" --projects "$W/linked" --sleep "$W/sleep" 2>&1)"; code=$?
-[ "$code" -eq 0 ] && check "a record or a project folder that is a link to nothing does not stop the count" ok || check "a record or a project folder that is a link to nothing does not stop the count" "exit=$code: $out"
-has "and each is counted as not read" "$out" "1 session record of a session at the prompt, last written in 7 days, read in $W/linked; 0 headless and 0 naming no entrypoint passed over, 2 more could not be read"
+[ "$code" -eq 0 ] && check "a record that is a link to nothing does not stop the count" ok || check "a record that is a link to nothing does not stop the count" "exit=$code: $out"
+has "and it is counted as not read" "$out" "1 session record of a session at the prompt, last written in 7 days, read in $W/linked; 0 headless and 0 naming no entrypoint passed over, 1 more could not be read"
+ln -s "$W/projects/one" "$W/linked/two"
+out="$(node "$TOOL" --projects "$W/linked" --sleep "$W/sleep" 2>&1)"; code=$?
+rm "$W/linked/two"
+[ "$code" -eq 3 ] && check "#5949 a project folder that is a link stops the count" ok || check "#5949 a project folder that is a link stops the count" "exit=$code"
+has "#5949 and the count says why" "$out" "1 folder of records could not be read (1 of them a link, which is never followed)"
+mkdir -p "$W/no-python"; ln -s "$(command -v node)" "$W/no-python/node"
+out="$(PATH="$W/no-python" node "$TOOL" --projects "$W/projects" --sleep "$W/sleep" 2>&1)"; code=$?
+[ "$code" -eq 5 ] && check "#5949 a missing python3 has an exit code of its own" ok || check "#5949 a missing python3 has an exit code of its own" "exit=$code"
+has "#5949 and is said to be what is missing" "$out" "question-hold-count: python3 could not be run, so no session record was read."
 ln -s "$TOOL" "$W/count-by-another-name.ts"
 out="$(node "$W/count-by-another-name.ts" --projects "$W/linked" --sleep "$W/sleep" 2>&1)"
 has "run through a link of another name, it still counts" "$out" "1 session record of a session at the prompt"

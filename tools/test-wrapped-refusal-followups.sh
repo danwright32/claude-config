@@ -21,7 +21,7 @@ check(){ if [[ "$3" == *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1
 absent(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected NOT to contain: $2"; fi; }
 
 P="$WORK/projects"
-mkdir -p "$P/-proj-a/s1/subagents" "$P/-proj-b"
+mkdir -p "$P/-proj-a/11111111-1111-4111-8111-111111111111/subagents" "$P/-proj-b"
 
 # Fixture transcripts, built from a compact list: each call is (id, minute, command, result), where
 # the result is ok, err (a failure of the command itself), refused (the gate's refusal, as Claude
@@ -61,11 +61,11 @@ s1 = [
     ("b14", 10, "~/claude-config-sync/claude-sync lesson L1 && git status", "refused"),
     ("b15", 11, "git status", "ok"),
 ]
-write(os.path.join(P, "-proj-a", "s1.jsonl"), s1, extra=['{"type":"assistant","message":{"content":[{"type":"tool_use", this line is not json'])
+write(os.path.join(P, "-proj-a", "11111111-1111-4111-8111-111111111111.jsonl"), s1, extra=['{"type":"assistant","message":{"content":[{"type":"tool_use", this line is not json'])
 # The same session resumed into a second file: its history repeated with the same ids, counted once.
 write(os.path.join(P, "-proj-a", "s1-resumed.jsonl"), s1[:4])
 # A subagent. Episode 5: a shell fed from a pipe, then a call naming none of the three, then the end.
-write(os.path.join(P, "-proj-a", "s1", "subagents", "agent-q.jsonl"), [
+write(os.path.join(P, "-proj-a", "11111111-1111-4111-8111-111111111111", "subagents", "agent-q.jsonl"), [
     ("b8", 20, "cat steps-zq | bash && git status", "refused"),
     ("b9", 21, "echo hi", "ok"),
 ])
@@ -100,7 +100,7 @@ out="$(run)"; rc=$?
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; echo "${out:0:3000}"; }
 
 check "the period is stated in ET, with its length" "2026-10-23 ET to 2026-11-04 ET (12 days, the last day not included)" "$out"
-check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
 check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 12.0 days, from 2026-10-23" "$out"
 mkdir -p "$P/-proj-shut/s9"
 if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
@@ -164,7 +164,7 @@ def echo(cid, cmd, result):
 with open(os.path.join(E, "-proj-b", "0-echo.jsonl"), "w") as f:
     f.write(echo("b10", "./deploy-zq.sh && git push", REFUSAL) + "\n")
 # Ahead of the call it echoes, in the call's own file.
-path = os.path.join(E, "-proj-a", "s1.jsonl")
+path = os.path.join(E, "-proj-a", "11111111-1111-4111-8111-111111111111.jsonl")
 body = open(path).read()
 with open(path, "w") as f:
     f.write(echo("b2", "bash ./build-zq.sh && git push origin feature-zq", REFUSAL) + "\n" + body)
@@ -218,8 +218,8 @@ EOF
 F="$WORK/workflow"
 mkdir -p "$F"
 cp -R "$P/." "$F/"
-mkdir -p "$F/-proj-a/s1/subagents/workflows/run1"
-printf '%s\n' '{"type":"assistant","timestamp":"2026-10-25T15:00:00Z","message":{"content":[{"type":"tool_use","id":"w1","name":"Bash","input":{"command":"ls"}}]}}' > "$F/-proj-a/s1/subagents/workflows/run1/agent-w.jsonl"
+mkdir -p "$F/-proj-a/11111111-1111-4111-8111-111111111111/subagents/workflows/run1"
+printf '%s\n' '{"type":"assistant","timestamp":"2026-10-25T15:00:00Z","message":{"content":[{"type":"tool_use","id":"w1","name":"Bash","input":{"command":"ls"}}]}}' > "$F/-proj-a/11111111-1111-4111-8111-111111111111/subagents/workflows/run1/agent-w.jsonl"
 out="$(python3 "$TOOL" --root "$F" --ledger "$L/refusals.tsv" --since 2026-10-23 --until 2026-11-04 2>&1)"
 check "#5949 the Bash calls of a workflow's agents are counted" "Bash calls: 18" "$out"
 

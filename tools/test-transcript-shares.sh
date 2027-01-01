@@ -23,7 +23,7 @@ absent(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 
 exit_is(){ if [ "$2" -eq "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: exit $2, expected $3"; fi; }
 
 P="$WORK/projects"
-mkdir -p "$P/-fx-alpha/s1/subagents" "$P/-fx-beta"
+mkdir -p "$P/-fx-alpha/11111111-1111-4111-8111-111111111111/subagents" "$P/-fx-beta"
 
 # Every number here is set by this fixture, not measured. The window is 2 March 2026 00:00 to 9 March 2026 00:00 in America/New_York. Clocks there go
 # forward on 8 March, so the start is 05:00Z (EST) and the end is 04:00Z (EDT). A request at
@@ -82,7 +82,7 @@ def write(path, lines):
 LONG = "\n".join(["l" * 12] * 200)
 SHORT = "\n".join(["s" * 120] * 3)
 assert (len(LONG), LONG.count("\n") + 1, len(SHORT)) == (2599, 200, 362)
-write(os.path.join(alpha, "s1", "subagents", "agent-a1.jsonl"), [
+write(os.path.join(alpha, "11111111-1111-4111-8111-111111111111","subagents", "agent-a1.jsonl"), [
     json.dumps({"type": "user", "isSidechain": True, "timestamp": "2026-03-04T12:00:00Z",
                 "message": {"role": "user", "content": "Invented brief."}}),
     asst("m1", "2026-03-04T12:00:01Z", 2000, [
@@ -147,14 +147,14 @@ exit_is "a run that measured something exits 0" "$rc" 0
 
 check "the window is stated in the zone it was given in" \
   $'WINDOW\tsince=2026-03-02T00:00:00-05:00\tuntil=2026-03-09T00:00:00-04:00\ttz=America/New_York' "$out"
-check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
 check "#5949 and labeled as covering every project, whatever --project names" $'REACH\tevery project, whatever --project names:\nSession records' "$out"
 check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 7.0 days, from 2026-03-02" "$out"
 check "what was read is counted, so a zero can be told from an empty input" \
   $'INPUT\tprojects=1\tfiles_found=5\tfiles_older_than_window=1\tfiles_read=3\tfiles_with_requests_in_window=3\trequests_in_window=8\tunreadable=1\tmalformed_lines=1\tuntimed_requests=0' "$out"
 check "an unreadable file is named" $'UNREADABLE\t'"$P/-fx-alpha/gone.jsonl" "$out"
 check "a broken line is counted against the file it is in" \
-  $'MALFORMED\t'"$P/-fx-alpha/s1/subagents/agent-a1.jsonl"$'\tlines=1' "$out"
+  $'MALFORMED\t'"$P/-fx-alpha/11111111-1111-4111-8111-111111111111/subagents/agent-a1.jsonl"$'\tlines=1' "$out"
 check "the total excludes the requests outside the window, by their own times" $'TOTAL\ttokens=120000' "$out"
 absent "a request half an hour past a daylight saving end is outside" "199999" "$out"
 check "interactive sessions" \

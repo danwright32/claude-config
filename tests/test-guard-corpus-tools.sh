@@ -194,16 +194,16 @@ strip "a quoted run of three words keeps none of them, and one of two keeps both
 
 # A transcript that cannot be read is counted apart from the ones read, never as one with no refusals.
 mkdir -p "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger"
-printf '%s\n' '{"type":"user","message":{"content":"hello"}}' >"$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/readable.jsonl"
-printf '%s\n' '{"type":"user","message":{"content":"hello"}}' >"$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"
-if locks_out "a transcript that cannot be read" "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"; then
+printf '%s\n' '{"type":"user","message":{"content":"hello"}}' >"$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/11111111-1111-4111-8111-111111111111.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"hello"}}' >"$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/22222222-2222-4222-8222-222222222222.jsonl"
+if locks_out "a transcript that cannot be read" "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/22222222-2222-4222-8222-222222222222.jsonl"; then
   out="$(invented "$TOOLS/refusals.py" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "^transcripts read: 1; could not be read, so left out of every count below: 1;"; then
     check "a transcript that cannot be read is counted apart, not as read" ok
   else
     check "a transcript that cannot be read is counted apart, not as read" "exit $rc: $(printf '%s\n' "$out" | head -3)"
   fi
-  if [[ "$out" == *"agent records: "* ]]; then
+  if [[ "$out" == *"Dan's own sessions: 2 transcripts in the window; the oldest record was last written "* ]]; then
     check "#5949 the tally says how far back each kind of record reaches" ok
   else
     check "#5949 the tally says how far back each kind of record reaches" "$(printf '%s\n' "$out" | head -3)"
@@ -222,10 +222,10 @@ if locks_out "a transcript that cannot be read" "$TMP/home/zzuser/.claude/projec
   esac
   # The dump reads a transcript a second time for the folder each call ran in. One that fails there,
   # after the first read found refusals in it, is unread too, never refusals with no folder.
-  out="$(invented -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import extract; extract.c.scan = lambda path: [{"id": "toolu_zz"}]; print(extract.scan(sys.argv[2]))' "$TOOLS" "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl" 2>&1)"
+  out="$(invented -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import extract; extract.c.scan = lambda path: [{"id": "toolu_zz"}]; print(extract.scan(sys.argv[2]))' "$TOOLS" "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/22222222-2222-4222-8222-222222222222.jsonl" 2>&1)"
   [ "$out" = "None" ] && check "a transcript the dump cannot read again for the folders is counted as unread" ok || check "a transcript the dump cannot read again for the folders is counted as unread" "it gave $out"
 fi
-chmod 600 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"
+chmod 600 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/22222222-2222-4222-8222-222222222222.jsonl"
 rm -rf "$TMP/home/zzuser/.claude"
 
 # The labeler reads the commands around a heredoc, never its body: the marker is the whole word after

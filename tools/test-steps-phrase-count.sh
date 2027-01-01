@@ -31,7 +31,7 @@ lacks(){ case "$2" in *"$3"*) check "$1" "must not hold: $3" ;; *) check "$1" ok
 TOOL="$DIR/steps-phrase-count.ts"
 W="$(mktemp -d "${TMPDIR:-/tmp}/steps-phrase-count.XXXXXX")" || exit 1
 trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/projects/one/s1/subagents" "$W/projects/two" "$W/empty"
+mkdir -p "$W/projects/one/11111111-1111-4111-8111-111111111111/subagents" "$W/projects/two" "$W/empty"
 
 # The lines of a session record. $1 is the prompt's id on each.
 prompt(){ printf '{"parentUuid":null,"isSidechain":false,"promptId":"%s","type":"user","message":{"role":"user","content":"do the work"},"uuid":"u"}\n' "$1"; }
@@ -91,7 +91,7 @@ STEPS=mcp__manual-steps__steps
   # 14: refused, and the turn already holds one of the mod's own holds, so the check may not have
   # held it for the refusal: left out of the low figure, kept in the high one.
   prompt p14; refused p14 automode-blocked; said p14 'The deploy is waiting on you.'; feedback p14; said p14 'Carrying on.'
-} > "$W/projects/one/s1.jsonl"
+} > "$W/projects/one/11111111-1111-4111-8111-111111111111.jsonl"
 # The cross check's records, in a folder of their own: results that begin with the permission
 # check's sentence, some in a record the mod's reader would not read as refused.
 mkdir -p "$W/drift/one"
@@ -124,11 +124,11 @@ mkdir -p "$W/mixed/one"
 mkdir -p "$W/home/kept/one"
 { prompt h1; said h1 'Nothing here.'; } > "$W/home/kept/one/h.jsonl"
 # A subagent's own record, in its folder: never read.
-{ prompt q1; refused q1 automode-blocked; said q1 'The row still needs you to set Status to Done.'; } > "$W/projects/one/s1/subagents/a.jsonl"
+{ prompt q1; refused q1 automode-blocked; said q1 'The row still needs you to set Status to Done.'; } > "$W/projects/one/11111111-1111-4111-8111-111111111111/subagents/agent-a.jsonl"
 # The same session's record under a second project folder, as Claude Code keeps one when a session
 # changes folder, holding less of turn 2 (its prompt and a first message, from before the call was
 # refused): the turn is counted once, as the record holding more of it has it.
-{ prompt p2; said p2 'Starting.'; } > "$W/projects/two/s1.jsonl"
+{ prompt p2; said p2 'Starting.'; } > "$W/projects/two/11111111-1111-4111-8111-111111111111.jsonl"
 # A record last written before the days asked for: not read.
 { prompt o1; refused o1 automode-blocked; said o1 'The row still needs you to set Status to Done.'; } > "$W/projects/two/old.jsonl"
 touch -t 202001010000 "$W/projects/two/old.jsonl"
@@ -137,7 +137,7 @@ before="$(find "$W" -type f | sort | xargs cksum)"
 out="$(node "$TOOL" --projects "$W/projects" --where 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "the count runs, exit 0" ok || check "the count runs, exit 0" "exit=$code: $out"
 has "two records read, the old one and the subagent's passed over" "$out" "2 session records last written in 30 days read"
-has "#5949 how far back each kind of record reaches is stated with the result" "$out" "agent records: "
+has "#5949 how far back each kind of record reaches is stated with the result" "$(grep 'agent records: ' <<< "$out")" "; the oldest record was last written "
 mkdir -p "$W/projects/shut"
 if locks_out "a folder of records that cannot be listed" "$W/projects/shut"; then
   shut="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
@@ -158,17 +158,17 @@ has "#5949 and is said to be what is missing" "$gone" "steps-phrase-count: pytho
 has "fourteen turns, the one kept in both records counted once" "$out" "; 14 turns of the main conversation, 1 more kept in a second record and counted once."
 has "the one only you can do: said in 2, newly read in 1, would newly hold 1" "$out" 'phrase "the one only you can do": said in 2; newly read in 1; would newly hold at most 1.'
 has "step left for you: said in 3, one of them in a turn the main conversation pinned a step in, so it would newly hold 2" "$out" 'phrase "step left for you": said in 3; newly read in 3; would newly hold at most 2.'
-has "--where names the turn a phrase alone would hold" "$out" "  s1.jsonl turn 1"
-has "--where names the turn only a subagent pinned in" "$out" "  s1.jsonl turn 13"
+has "--where names the turn a phrase alone would hold" "$out" "  11111111-1111-4111-8111-111111111111.jsonl turn 1"
+has "--where names the turn only a subagent pinned in" "$out" "  11111111-1111-4111-8111-111111111111.jsonl turn 13"
 lacks "a wording the check does not read is not counted: Still yours" "$out" "Still yours"
 lacks "nor needs you to set" "$out" "needs you to set"
 lacks "nor because my update was refused" "$out" "because my"
 has "the refused call: 6 turns, 1 answered by a pin, 1 by the line, 4 left, 1 of them held already and 1 with a new phrase too, so between 3 and 6" "$out" "a call the permission check refused: in 6 turns; answered by a steps tool call after it in 1; answered in words in 1; left unanswered at the turn's end in 4, of which 1 the check had already held for another reason and 1 a new phrase would hold too; would be held once each: between 3 and 6."
 has "the second line says the refused call figure is a range, and why" "$out" "the refused call figure is between two numbers"
 lacks "and no longer calls every figure the most it could be" "$out" "Every figure is the most it could be"
-has "--where names the record and the turn" "$out" "  s1.jsonl turn 2"
-has "--where names the turn held for both" "$out" "  s1.jsonl turn 9"
-has "--where names the turn a subagent's pin did not answer" "$out" "  s1.jsonl turn 12"
+has "--where names the record and the turn" "$out" "  11111111-1111-4111-8111-111111111111.jsonl turn 2"
+has "--where names the turn held for both" "$out" "  11111111-1111-4111-8111-111111111111.jsonl turn 9"
+has "--where names the turn a subagent's pin did not answer" "$out" "  11111111-1111-4111-8111-111111111111.jsonl turn 12"
 has "the cross check: each refused call's result begins with the sentence, and the check reads every one" "$out" "cross check: 6 tool results of the main conversation begin with the permission check's \"denied\" sentence; 0 of them the check would not read as a refused call. Of the 6 refused calls the check did read, 0 have a result that does not begin with it."
 lacks "no word of what was said is printed" "$out" "Waiting"
 lacks "nor of the reply" "$out" "deploy"

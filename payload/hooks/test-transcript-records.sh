@@ -257,6 +257,12 @@ fi
 out="$(chmod() { [ "$1" = 000 ] || command chmod "$@"; }; locks_out "an invented case" "$LOG" "$P")"; rc=$?
 exits "a user permissions do not stop: the cases that need them are skipped" 1
 says "and said to be unmeasured, with which" "SUITE-PART-UNMEASURED an invented case: "
+mkdir -p "$WORK/there"
+out="$(locks_out "an invented case" "$WORK/there" "$WORK/not-there" 2>&1)"; rc=$?
+exits "a fixture path that is not there: the cases that need it are not run as if it were locked" 1
+says "a fixture path that is not there: said, with which" "SUITE-PART-UNMEASURED an invented case: "
+out="$(ls -ld "$WORK/there")"
+says "a fixture path that is not there: the one beside it is not left locked" "drwx"
 
 plant
 mkdir -p "$WORK/elsewhere/subagents"
@@ -310,7 +316,7 @@ if locks_out "a project folder that cannot be listed" "$P/-Users-x-proj--claude-
   out="$(script nameless 2>&1)"
   chmod 755 "$P/-Users-x-proj--claude-worktrees-w1"
   says "a statement for a page others read: says what is missing" "1 folder of records could not be read"
-  says "a statement for a page others read: and how far back each kind reaches" "agent records: 2 transcripts in the window"
+  says "a statement for a page others read: and how far back each kind reaches" "agent records: 2 transcripts in the window; the oldest record was last written "
   silent "a statement for a page others read: names no folder" "$WORK"
   silent "a statement for a page others read: nor a project" "-Users-x-proj"
 fi

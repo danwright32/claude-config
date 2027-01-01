@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process'
-import { closeSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, type Stats } from 'node:fs'
+import { closeSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { askAtEnd, askingIn, questionAtEnd, questionAtStop, type Ask } from '../payload/mods/manual-steps/hooks/question.ts'
 import { recordsIn, textOf, turnIn, turnReadArgv, type Rec } from '../payload/mods/manual-steps/hooks/turn.ts'
+import { mainSessions, NoPython } from './lib/session-records.ts'
 import { fromTilde, turnsOf } from './steps-phrase-count.ts'
 
 const USAGE = `Usage: node tools/question-hold-count.ts [--projects <folder>] [--sleep <folder>] [--days <n>] [--where]
@@ -20,7 +21,8 @@ and of each turn end that holds a question mark and passes, never a word of a re
 
 A record of a headless run, and one that names no entrypoint, is passed over: the mod holds
 nothing where nobody is at the prompt. A turn end inside a night of sleep mode is left alone.
-Exit codes: 0 counted, 2 bad arguments, 3 the projects folder could not be read, 4 perl could not be run.`
+Exit codes: 0 counted, 2 bad arguments, 3 the projects folder could not be read, 4 perl could not be run,
+5 python3 could not be run.`
 
 const ENTRY = '"entrypoint":"'
 const CHUNK = 1 << 20
@@ -68,14 +70,6 @@ export const nightsIn = (folder: string): { nights: Night[]; unread: number } | 
     return []
   })
   return { nights, unread }
-}
-
-const statOf = (path: string): Stats | null => {
-  try {
-    return statSync(path)
-  } catch {
-    return null
-  }
 }
 
 type End = { lines: string[]; at: number | null }
@@ -170,7 +164,6 @@ const main = (): number => {
       return 2
     }
   }
-  const since = Date.now() - days * 86_400_000
   const read = nightsIn(sleep)
   const nights = read?.nights ?? []
   const seen = new Map<string, Judged>()
@@ -179,48 +172,46 @@ const main = (): number => {
   let unnamed = 0
   let unread = 0
   let copies = 0
+  let reach = ''
   try {
-    for (const project of readdirSync(projects).sort()) {
-      const dir = join(projects, project)
-      const folder = statOf(dir)
-      if (folder === null) unread++
-      if (!folder?.isDirectory()) continue
-      for (const name of readdirSync(dir).sort()) {
-        if (!name.endsWith('.jsonl')) continue
-        const path = join(dir, name)
-        const stat = statOf(path)
-        if (stat === null) unread++
-        if (stat === null || stat.mtimeMs < since) continue
-        let entrypoint: string | null
-        try {
-          entrypoint = entrypointOf(path)
-        } catch {
-          unread++
-          continue
-        }
-        if (entrypoint === null) {
-          unnamed++
-          continue
-        }
-        if (isHeadless(entrypoint)) {
-          headless++
-          continue
-        }
-        const [cmd, ...argv] = turnReadArgv(path, stat.size + 1)
-        const r = spawnSync(cmd as string, argv, { encoding: 'utf8', maxBuffer: 2 ** 31 - 1 })
-        if (r.error && (r.error as { code?: string }).code === 'ENOENT') {
-          console.error('question-hold-count: perl could not be run, so no session record was read.')
-          return 4
-        }
-        if (r.error || r.status !== 0) {
-          unread++
-          continue
-        }
-        files++
-        copies += takeRecord(seen, name, r.stdout, nights)
+    const { paths, statement } = mainSessions(projects, days)
+    reach = statement
+    for (const path of paths) {
+      let entrypoint: string | null
+      let size: number
+      try {
+        entrypoint = entrypointOf(path)
+        size = statSync(path).size
+      } catch {
+        unread++
+        continue
       }
+      if (entrypoint === null) {
+        unnamed++
+        continue
+      }
+      if (isHeadless(entrypoint)) {
+        headless++
+        continue
+      }
+      const [cmd, ...argv] = turnReadArgv(path, size + 1)
+      const r = spawnSync(cmd as string, argv, { encoding: 'utf8', maxBuffer: 2 ** 31 - 1 })
+      if (r.error && (r.error as { code?: string }).code === 'ENOENT') {
+        console.error('question-hold-count: perl could not be run, so no session record was read.')
+        return 4
+      }
+      if (r.error || r.status !== 0) {
+        unread++
+        continue
+      }
+      files++
+      copies += takeRecord(seen, basename(path), r.stdout, nights)
     }
   } catch (err) {
+    if (err instanceof NoPython) {
+      console.error(`question-hold-count: ${err.message}`)
+      return 5
+    }
     console.error(fromTilde(`question-hold-count: ${projects} could not be read (${err instanceof Error ? err.message : String(err)}), so nothing was counted.`))
     return 3
   }
@@ -231,6 +222,7 @@ const main = (): number => {
   console.log(
     `question-hold-count: ${plural(files, 'session record', 'session records')} of a session at the prompt, last written in ${days} days, read in ${fromTilde(projects)}; ${headless} headless and ${unnamed} naming no entrypoint passed over${unread ? `, ${unread} more could not be read` : ''}.`,
   )
+  console.log(fromTilde(reach))
   console.log(
     `${plural(turns.length, 'turn', 'turns')} of the main conversation, ${copies} more kept in a second record; ${plural(sum(j => j.ends), 'turn end', 'turn ends')}, ${plural(turns.filter(j => j.isInterrupted).length, 'turn', 'turns')} interrupted.`,
   )
