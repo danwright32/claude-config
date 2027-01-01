@@ -429,6 +429,16 @@ describe('a merge, a deploy or a push to the default branch is judged wherever i
     expect(await bash(`chronic node -e 'require("child_process").execSync("npx wrangler@4 secret put NAME")'`)).toBe('change a secret with wrangler secret put')
     expect(await held('GH_REPO=o/r noglob gh pr merge 5 --squash', CLOSED, HOME)).toBe('merge a PR')
   })
+  test('behind npx or bunx, written once or more than once, a gh command is judged as the gh command it is (#4925)', async () => {
+    for (const w of ['npx', 'bunx', 'npx -y', 'npx npx', 'bunx bunx', 'npx bunx npx', 'bunx --bun npx -y']) {
+      expect({ w, held: await held(`${w} gh pr merge 5 --squash`) }).toEqual({ w, held: 'merge a PR' })
+      expect({ w, open: await held(`${w} gh pr merge 5 --squash`, OPEN) }).toEqual({ w, open: undefined })
+      expect({ w, held: await held(`${w} gh workflow run deploy.yml`) }).toEqual({ w, held: 'run a workflow (gh workflow run)' })
+      expect({ w, held: await held(`${w} gh run rerun 5`) }).toEqual({ w, held: 'rerun a workflow run (gh run rerun)' })
+      expect({ w, r: await bash(`${w} gh pr merge 5 --admin --squash`) }).toEqual({ w, r: UNHELD })
+    }
+    for (const c of ['npx cowsay gh pr merge 5 --squash', 'npx npx cowsay gh workflow run deploy.yml', 'npm install gh', 'pnpm add -D gh']) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
+  })
   test('a program fed by a quoted heredoc is not refused for a quote in its own text (#5195)', async () => {
     const c = `python3 - <<'PY'\ns = "it's here"\nopen('a.sh', 'w').write(s.replace("don't", ''))\nPY\ngrep -n here a.sh`
     expect(await bash(c)).toBeUndefined()
@@ -536,7 +546,17 @@ describe('a merge, a deploy or a push to the default branch is judged wherever i
       'ls supabase functions',
     ]
     await passes(harmless)
-    for (const c of harmless) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
+    const WRAPPED_RERUN = 'mise exec -- gh run rerun 5'
+    for (const c of harmless.filter(c => c !== WRAPPED_RERUN)) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
+    expect(await held(WRAPPED_RERUN, OPEN)).toBeUndefined()
+  })
+  test('a wrapped rerun and a wrapped start of a listed workflow are the wrapped commands refused where the repository may not deploy, since each goes through there only as one plain command (#4919, #4925)', async () => {
+    expect(await held('mise exec -- gh run rerun 5')).toBe('rerun a workflow run (gh run rerun)')
+    expect(await held('gh run rerun 5')).toBeUndefined()
+    const LISTED = night({ mergeOnly: [{ repo: 'o/r', mergeDeploys: false, nightWorkflows: ['visual.yml'] }] })
+    expect(await held('mise exec -- gh workflow run visual.yml --ref fix-1', LISTED)).toBe('run a workflow (gh workflow run)')
+    expect(await held('gh workflow run visual.yml --ref fix-1', LISTED)).toBeUndefined()
+    expect(await held('mise exec -- gh run view 5', LISTED)).toBeUndefined()
   })
   test('a write to the default branch through the contents API is a push to it', async () => {
     const file = 'gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA=='

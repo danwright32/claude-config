@@ -3,7 +3,8 @@ export type NightLine = { key: string; says: string }
 export const NIGHT_GOES_AHEAD: readonly NightLine[] = [
   { key: 'merge', says: 'a merge whose required checks are green, through the merge helper, where the repository allows a merge' },
   { key: 'database', says: 'a database change that deletes nothing, where the repository allows one (send `supabase db push --dry-run`, then the push, each as the whole of its command)' },
-  { key: 'issues', says: 'issue edits, comments and reruns' },
+  { key: 'issues', says: 'issue edits and comments' },
+  { key: 'runs', says: 'a rerun or workflow start, limited where the repository may not deploy' },
   { key: 'branch', says: 'deleting a merged branch' },
   { key: 'drafts', says: 'Slack drafts' },
 ]

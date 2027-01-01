@@ -46,6 +46,9 @@ import {
   type Place,
   pinnedMergesOf,
   type PinnedMerge,
+  nightAsksOf,
+  type GhSession,
+  type NightAsk,
   nightRepos,
   QUESTION_MS,
   readRepoLists,
@@ -63,6 +66,7 @@ import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
 import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
+import { apiFailureOf, judgeNightAsks, rerunsDirOf, uncheckedAsk, type AskRefusal, type NightApi } from './nightruns.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
@@ -111,7 +115,7 @@ import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { type AskedIo, type AskedOptions, recordedAsk } from './mod-kit/asked.ts'
 import { asSettled, openQuestionsIn, withItemChecked, withQuestion } from './mod-kit/openquestions.ts'
 import { guardQuestion } from './mod-kit/designquestions.ts'
-import { askAnyAccount } from './mod-kit/ghaccounts.ts'
+import { askAnyAccount, type GhAccountsAsked } from './mod-kit/ghaccounts.ts'
 import { answeredLook, failedLook, nextWaitMs, pollLib, takeLook, type Poll } from './mod-kit/ghpoll.ts'
 import { type Parked, parkedIn } from './mod-kit/parked.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
@@ -576,13 +580,7 @@ type GhRun = { exitCode: number; stdout: string; stderr: string }
 const notFoundOnGitHub = (r: { stderr: string }) => /Could not resolve to a Repository/i.test(r.stderr)
 const ghSaid = (r: { stderr: string; exitCode: number }) => r.stderr.trim().split('\n')[0] || `gh exited ${r.exitCode}`
 
-// One gh call as each account gh is logged in to, until one answers: Dan's work repositories are
-// visible only to his work account. The active account first, then each other's token, scoped to
-// the call (never gh auth switch, which other sessions share) and never printed. `tryNext` says
-// which failures are worth asking the next account about; a write passes only GitHub's own not
-// found, so a write that may have landed is never sent again as another account (assume it runs twice).
-// The one helper, mod-kit's hooks/ghaccounts.ts, copied here (#1279 lessons review).
-const ghAnyAccount = ($: EngineInterface, args: string[], tryNext: (r: GhRun) => boolean = () => true, stdin?: string, timeoutMs = RUN_MS): Promise<{ stdout: string } | { failures: GhRun[] }> =>
+const ghAnyAccount = ($: EngineInterface, args: string[], tryNext: (r: GhRun) => boolean = () => true, stdin?: string, timeoutMs = RUN_MS): Promise<{ stdout: string } | { failures: GhRun[]; accounts?: GhAccountsAsked }> =>
   askAnyAccount((argv, env, input) => run($, argv, timeoutMs, env, input), args, tryNext, stdin)
 
 // Whether GitHub knows a repository under any account gh is logged in to.
@@ -1404,14 +1402,14 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   return { left, notes, said }
 }
 
-const mergeDeployRefusal =async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string, agentId: unknown): Promise<{ over: ReturnType<typeof judgeNight>; pinned: PinnedMerge[] }> => {
+const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string, agentId: unknown): Promise<{ over: ReturnType<typeof judgeNight>; pinned: PinnedMerge[]; asks: NightAsk[] }> => {
   // A call with nothing to refuse even judged at its strictest (no folder, branch or scripts known)
   // is most calls, and needs nothing read.
   // A push or a gh call is never let through on that pass: which branch is the default is only
   // known once the folder is read (`develop` is neither main nor master). Nor is a merge helper:
   // one that names its repository has nothing to refuse on that pass, and is still a merge the
   // stop after a failed overnight deploy must be asked about.
-  if (!needsOf(commands).branch && !commands.some(c => c.mergeHelper) && !judgeNight(night, commands, commands.map(() => null), undefined, raw)) return { over: undefined, pinned: [] }
+  if (!needsOf(commands).branch && !commands.some(c => c.mergeHelper) && !judgeNight(night, commands, commands.map(() => null), undefined, raw)) return { over: undefined, pinned: [], asks: [] }
   const needs = needsOf(commands)
   const home = (await $.env.get('HOME')) ?? ''
   const dirs = dirsOf(commands, (await senderFolder($, agentId)).cwd || NO_FOLDER, home, raw)
@@ -1452,13 +1450,31 @@ const mergeDeployRefusal =async ($: EngineInterface, night: unknown, commands: C
   }
   const places: (Place | null)[] = []
   for (const d of dirs) places.push(d === null ? null : await placeAt(d))
-  const over = judgeNight(night, commands, places, home, raw)
-  return { over, pinned: over ? [] : pinnedMergesOf(night, commands, places, home, raw) }
+  const session = await sessionGh($)
+  const over = judgeNight(night, commands, places, home, raw, session)
+  return { over, pinned: over ? [] : pinnedMergesOf(night, commands, places, home, raw), asks: over ? [] : nightAsksOf(night, commands, places, home, raw, session) }
 }
 
-// The night's folder of merges that deploy (#4920, deploynight.ts), on this Mac's disk. A file is
-// made by linking a finished copy to its name, which fails where the name is taken, so of two
-// sessions writing one entry exactly one makes it and neither replaces the other's.
+const sessionGh = async ($: EngineInterface): Promise<GhSession> => {
+  const spelling = (await $.env.get('GH_REPO')) || undefined
+  const ghRepo = spelling === undefined ? undefined : await $.modkit.ghRepo({ spelling }).catch(() => null)
+  const ghHost = (await $.env.get('GH_HOST')) || undefined
+  return { ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}) }
+}
+
+const nightApiOf = ($: EngineInterface): NightApi => async (endpoint, pick) => {
+  const r = await ghAnyAccount($, ['api', endpoint, '--jq', pick])
+  if ('failures' in r) return apiFailureOf(r.failures.map(ghSaid), r.accounts)
+  try {
+    return { json: JSON.parse(r.stdout) as unknown }
+  } catch {
+    return { why: 'its answer was not JSON' }
+  }
+}
+
+const nightAskStop = async ($: EngineInterface, record: SleepRecord, asks: NightAsk[]): Promise<AskRefusal | undefined> =>
+  judgeNightAsks(asks, { api: nightApiOf($), store: deployStoreOf($, rerunsDirOf((await sleepPaths($)).dir, record.generation)), session: await $.session.id(), now: await $.clock.now() })
+
 const deployStoreOf = ($: EngineInterface, dir: string): DeployStore => ({
   list: async () => ((await $.fs.exists(dir)) ? (await $.fs.list(dir)).map(entry => entry.name) : []),
   read: async name => ((await $.fs.exists(`${dir}/${name}`)) ? await $.fs.read(`${dir}/${name}`) : null),
@@ -1673,9 +1689,7 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
   const raw = commandOf(tool, input)
   const cwd = await $.session.cwd()
   const home = (await $.env.get('HOME')) ?? ''
-  const spelling = (await $.env.get('GH_REPO')) || undefined
-  const ghRepo = spelling === undefined ? undefined : await $.modkit.ghRepo({ spelling }).catch(() => null)
-  const ghHost = (await $.env.get('GH_HOST')) || undefined
+  const session = await sessionGh($)
   // An admin merge (#2125) is judged by the lists the sleep record carries (none when it is not
   // asleep or cannot be read, which refuses) and GitHub's answers, all in adminmerge.ts.
   const adminMerge = async (g: ModKitGh, repo: string) => {
@@ -1683,7 +1697,7 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
     return judgeAdminMerge(reading.state === 'asleep' ? reading.record.repos : undefined, g, repo, ghApiOf(argv => run($, argv)), checkRunPagesOf(argv => run($, argv, RUN_PAGES * RUN_MS)), link => $.modkit.linkRepo({ link }))
   }
   return overnightRefusal(
-    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}), read: text => readCommands($, text), adminMerge },
+    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...session, read: text => readCommands($, text), adminMerge },
     lookOf($),
   )
 }
@@ -3253,6 +3267,13 @@ const keepForWake = ($: EngineInterface, h: HeldItem) =>
     if (row === was) return held
     return was ? held.map(x => (x.call === h.call ? row : x)) : [...held, row]
   })
+const noLongerHeld = async ($: EngineInterface, raw: string, what: string): Promise<void> => {
+  try {
+    if ((await heldList($)).some(h => h.call === raw && !isRefused(h))) await changeHeld($, list => list.filter(h => h.call !== raw || isRefused(h)))
+  } catch (err) {
+    $.ui.log(`scope-modes: ${what} let through could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
+  }
+}
 const heldCall = (tool: string, input: Record<string, unknown>, raw: string): string => raw || `${tool} ${JSON.stringify(toolArgs(input))}`
 const heldMarked = (call: string): boolean => heldNow?.some(h => h.call === call && h.database !== undefined) ?? false
 const keepBanned = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string, database?: HeldDatabase): Promise<boolean> => {
@@ -7145,6 +7166,7 @@ export const register: Register = on => {
     const sleeping = await sleepNow($)
     // The merges this call makes where a merge deploys, for the stop after a failed deploy below.
     let pinned: PinnedMerge[] = []
+    let asks: NightAsk[] = []
     let expanded: Cmd[] | undefined
     if (sleeping.state === 'asleep' && !raw) {
       let closed: Awaited<ReturnType<typeof connectorListRefusal>>
@@ -7169,7 +7191,7 @@ export const register: Register = on => {
       let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
         expanded = await expandedOf($, raw)
-        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, expanded, raw, input.agentId))
+        ;({ over, pinned, asks } = await mergeDeployRefusal($, sleeping.record.repos, expanded, raw, input.agentId))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is
@@ -7184,13 +7206,15 @@ export const register: Register = on => {
       }
       if (over) {
         await noteFirstMet($, sleeping.record, over)
-        const database = await heldDatabase($, tool, input, input.agentId, expanded)
-        try {
-          await keepForWake($, { label: over.what, call: raw, why: over.why, ...(database ? { database } : {}) })
-        } catch (err) {
-          $.ui.log(`scope-modes: a merge held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+        if (!over.otherForm) {
+          const database = await heldDatabase($, tool, input, input.agentId, expanded)
+          try {
+            await keepForWake($, { label: over.what, call: raw, why: over.why, ...(database ? { database } : {}) })
+          } catch (err) {
+            $.ui.log(`scope-modes: a merge held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+          }
         }
-        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${over.what}: ${over.why}.`, safeWay: 'Claude leaves it for the morning report.' })
+        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${over.what}: ${over.why}.`, safeWay: over.otherForm ? 'Claude sends it again the way the refusal says.' : 'Claude leaves it for the morning report.' })
         return { deny: over.deny }
       }
     }
@@ -7279,6 +7303,26 @@ export const register: Register = on => {
       } else verdict = { deny: modeCheckFailed(modes, asleep, msg(err)) }
     }
     if (verdict && 'deny' in verdict) return verdict
+    if (sleeping.state === 'asleep' && asks.length) {
+      let stopped: AskRefusal | undefined
+      try {
+        stopped = await nightAskStop($, sleeping.record, asks)
+      } catch (err) {
+        stopped = uncheckedAsk(msg(err))
+      }
+      if (stopped) {
+        if (!stopped.again) {
+          try {
+            await keepForWake($, { label: stopped.what, call: raw, why: stopped.why })
+          } catch (err) {
+            $.ui.log(`scope-modes: a workflow start or rerun held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+          }
+        }
+        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${stopped.what}: ${stopped.why}.`, safeWay: stopped.again ? 'Claude sends the same command again as the refusal says.' : 'Claude leaves it for the morning report.' })
+        return { deny: stopped.deny }
+      }
+      await noLongerHeld($, raw, 'a workflow start or rerun')
+    }
     // Asked last, once nothing else refuses the call, so the night's record holds only merges that
     // were let through (#4920). A stop that throws refuses, as every check here does.
     if (sleeping.state === 'asleep' && pinned.length) {
@@ -7301,11 +7345,7 @@ export const register: Register = on => {
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${held.what}: ${held.why}.`, safeWay: held.again ? 'Claude sends the merge again as the refusal says.' : 'Claude leaves it for the morning report.' })
         return { deny: held.deny }
       }
-      try {
-        if ((await heldList($)).some(h => h.call === raw && !isRefused(h))) await changeHeld($, list => list.filter(h => h.call !== raw || isRefused(h)))
-      } catch (err) {
-        $.ui.log(`scope-modes: a merge let through could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
-      }
+      await noLongerHeld($, raw, 'a merge')
     }
     return go(verdict?.cleanups ?? [])
     // #3655: a hook cut for time, or one that throws outside the try above, is refused here. A

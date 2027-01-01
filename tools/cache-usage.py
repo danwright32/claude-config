@@ -27,7 +27,8 @@ with tokens ESTIMATED as characters / 4 (labelled so; nothing here calls a token
 A transcript active in the window with no usage field at all is UNMEASURED, never zero (L90).
 Exits 1 with NO TRANSCRIPTS ROOT or NO REQUESTS IN WINDOW rather than report an empty measurement.
 
-Output is tab separated: WINDOW, RULES, SESSION rows (main and subagent), UNMEASURED rows, SUMMARY
+Output is tab separated: WINDOW, then (not with `--post`) sentences, not columns, that say how far back
+each kind of session record goes, RULES, SESSION rows (main and subagent), UNMEASURED rows, SUMMARY
 per kind (main also split by `entrypoint`: `cli` is an interactive session, `sdk-cli` a headless
 `claude -p` run), CONTEXT per kind (requests over the context line, `--context-line`, and their
 share of requests and of tokens, claude-config#1960), COMPACTIONS (main sessions compacted at least
@@ -64,7 +65,6 @@ writes no file.
 """
 import argparse
 import datetime
-import glob
 import hashlib
 import json
 import os
@@ -89,6 +89,7 @@ CUTOFF_RULE = "middle of the longest run of the emptiest 10% buckets from 10% to
 sys.dont_write_bytecode = True   # no cache left in the hooks lib (#2600)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload", "hooks", "lib"))
 import context_size  # noqa: E402
+import transcript_records  # noqa: E402
 
 
 def parse_ts(text):
@@ -736,7 +737,17 @@ def main(argv):
         print("NO TRANSCRIPTS ROOT" if a.post else "NO TRANSCRIPTS ROOT: %s" % a.root)
         return 1
 
-    out = ["WINDOW\tsince=%s\tuntil=%s" % (iso(since), iso(until))]
+    try:
+        reading = transcript_records.read(root=a.root, since=since.timestamp(),
+                                          until=until.timestamp() if a.now else None, say=None)
+    except transcript_records.NoRecords as e:
+        print("NO TRANSCRIPTS ROOT" if a.post else "NO TRANSCRIPTS ROOT: %s" % e)
+        return 1
+    agents = reading.paths("agents")
+    subagents = [p for p in agents if os.path.basename(os.path.dirname(p)) == "subagents"]
+    left_out = ["workflow_agents_left_out=%d" % (len(agents) - len(subagents))] if len(agents) > len(subagents) else []
+    out = ["\t".join(["WINDOW", "since=%s" % iso(since), "until=%s" % iso(until)] + reading.window_fields() + left_out),
+           reading.statement()]
     rule_files, rule_missing = measure_rules(a.rules)
     for p, chars in rule_files:
         out.append("RULES\tfile\t%s\tchars=%d" % (p, chars))
@@ -747,8 +758,7 @@ def main(argv):
     out.append("RULES\ttotal\tfiles=%d\tchars=%d\tapprox_tokens=%d (chars/4, an estimate)"
                % (len(rule_files), rule_chars, rule_tokens))
 
-    paths = glob.glob(os.path.join(a.root, "*", "*.jsonl"))
-    paths += glob.glob(os.path.join(a.root, "*", "*", "subagents", "*.jsonl"))
+    paths = reading.paths("sessions") + subagents
     counters = {"malformed": 0, "unreadable": 0, "lines": 0, "untimed": 0}
     rows, unmeasured = [], []
     kinds = {kind: {"usages": [], "transcripts": 0, "unmeasured": 0, "over": 0, "per": [],
@@ -828,7 +838,8 @@ def main(argv):
 
     if not kinds["main"]["usages"] and not kinds["subagent"]["usages"]:
         if a.post:
-            print("NO REQUESTS IN WINDOW: between %s and %s" % (iso(since), iso(until)))
+            print("NO REQUESTS IN WINDOW: between %s and %s, of which each kind of record has %s"
+                  % (iso(since), iso(until), " ".join(reading.window_fields())))
             return 1
         print("\n".join(out))
         print("NO REQUESTS IN WINDOW: no transcript under %s recorded a usage field between %s and %s"
