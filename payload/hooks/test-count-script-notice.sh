@@ -1067,13 +1067,15 @@ in_its_language() {
   esac
 }
 
-while IFS= read -r line; do
-  in_its_language "$line"
-  handed "$line" "$WORDS"
-  quiet "words handed to a program that has its script draw no notice: $line"
-  handed "$line" "$lists"
-  quiet "nor does code handed to it as data: $line"
-done <<'LINES'
+has_its_script() {
+  in_its_language "$1"
+  handed "$1" "$WORDS"
+  quiet "words handed to a program that has its script draw no notice: $1"
+  handed "$1" "$lists"
+  quiet "nor does code handed to it as data: $1"
+}
+has_its_script "bun run tools/add-note.ts <<'EOF'"
+while IFS= read -r line; do has_its_script "$line"; done <<'LINES'
 python3 tools/add_note.py <<'EOF'
 node -e 'console.log(require("fs").readFileSync(0, "utf8"))' <<'EOF'
 python3 -u -W ignore -Xutf8 "$DIR/add_note.py" - <<'EOF'
@@ -1082,17 +1084,18 @@ python3 -Im json.tool <<'EOF'
 node --no-warnings --import ./invented.mjs tools/add-note.mjs <<'EOF'
 node --eval='process.stdin.resume()' <<'EOF'
 node -- tools/add-note <<'EOF'
-bun run tools/add-note.ts <<'EOF'
 bash -eo pipefail tools/add-note.sh <<'EOF'
 bash -lc 'cat > /invented/notes.txt' <<'EOF'
 cat <<'EOF' | python3 tools/add_note.py | sort
 LINES
 
-while IFS= read -r line; do
-  in_its_language "$line"
-  handed "$line" "$lists"
-  says "a script on the input of a program that has none is met: $line" "the $language script this command ran lists"
-done <<'LINES'
+takes_its_script() {
+  in_its_language "$1"
+  handed "$1" "$lists"
+  says "a script on the input of a program that has none is met: $1" "the $language script this command ran lists"
+}
+takes_its_script "deno run -A - <<'EOF'"
+while IFS= read -r line; do takes_its_script "$line"; done <<'LINES'
 python3 <<'EOF'
 python3 - <<'EOF'
 python3 - tools/one.py <<'EOF'
@@ -1112,7 +1115,6 @@ node --import=./x.mjs <<'EOF'
 node --stack-size 900 <<'EOF'
 node --interactive tools/one.js <<'EOF'
 node -- - <<'EOF'
-deno run -A - <<'EOF'
 bash <<'EOF'
 bash -s one two <<'EOF'
 bash -o pipefail -s <<'EOF'
