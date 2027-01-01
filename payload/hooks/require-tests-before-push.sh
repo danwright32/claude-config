@@ -498,13 +498,13 @@ sealed_list=""
 leave_out_sealed_pages() {
   local f tree
   tree="$(pc_push_tree)"
-  [ -n "$tree" ] || return 1
+  [ -n "$tree" ] && [ -n "${PC_READING:-}" ] || return 1
   while IFS= read -r f; do
     case "$f" in *['*?[\']*) continue ;; [Dd][Oo][Cc][Ss]/*) ;; *) continue ;; esac
     gate_over && time_cut "checking which settled design pages are sealed"
     is_test "$f" && continue
     LC_ALL=C grep -Fxq -- "rename to $f" <<< "$diff_code" && continue
-    [ "$(printf '%s\n' "$f" | bash "$HOOK_DIR/lib/sealed-design-pages.sh" "$tree" 2>/dev/null)" = "$f" ] || continue
+    [ "$(printf '%s\n' "$f" | bash "$HOOK_DIR/lib/sealed-design-pages.sh" "$tree" "$PC_READING" 2>/dev/null)" = "$f" ] || continue
     PC_EXCLUDES+=(":(exclude)$f")
     sealed_list="${sealed_list}  - ${f}"$'\n'
   done <<< "$PC_FILES"

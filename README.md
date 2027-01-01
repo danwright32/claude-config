@@ -11621,6 +11621,11 @@ tests together fit one reading leaves out nothing, and a page with no seal, one 
 seal, one moved from another path (left out, its old path would read as the whole page deleted), one
 outside `docs/design/`, one whose name holds `*`, `?`, `[` or a backslash, and every page where the
 check cannot run are read as before. The cases are in `test-require-tests-push-sealed.sh`.
+The test gate hands the helper its open reading of the commits, and the helper then takes each page
+through the one reader (`pg_ask` in `lib/push-git.sh`, #3925), so a replace ref or a setting of the
+checkout cannot answer for an edited page with a sealed one. With no reading to hand over the gate
+leaves no page out. The lessons review hands it none yet, so there the helper still reads the page
+in the checkout.
 
 The test gate's own cases were one suite, `test-require-tests-before-push.sh`, until two opening
 checks on 2026-12-24 timed it at 831 and 841 seconds, past the 600 second cost ceiling, with every

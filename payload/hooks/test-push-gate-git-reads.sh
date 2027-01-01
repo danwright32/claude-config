@@ -115,6 +115,8 @@ HOLDS = "show|log|ls-tree|grep|diff-tree|diff-index|blame|whatchanged|format-pat
 IN_CHECKOUT = re.compile(r'(?<![\w./$-])(?:git|ps_git_read)((?:\s+' + OPTION + r')*)\s+(diff|' + HOLDS + r')(?![\w-])(.*)')
 ENDS = re.compile(r'\s\d*[<>]|[)|;&]')
 STARTS = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*[({]')
+RUNS = re.compile(r'(?:^|[\s;&|({])(?:python3(?:\s+-[A-Za-z]+)*|bash|sh)\s+"?[^\s"]*?/([A-Za-z0-9_.-]+\.(?:sh|py))"?([^|;&)]*)')
+HANDED = re.compile(r'"\$\{?(?:PC_READING|PC__DIR|PG_DIR|reading)\}?"')
 
 
 def names_a_commit(rest):
@@ -151,6 +153,25 @@ def scoped_lines(root, entry):
     return name, function, (lines if seen else None)
 
 
+def checkout_reads(lines):
+    for number, line in lines:
+        for match in IN_CHECKOUT.finditer(line):
+            read = match.group(2)
+            if read == "diff" and not names_a_commit(match.group(3)):
+                continue
+            yield number, "git " + read, line
+        if WORDS.search(line):
+            yield number, "git run from a list of words", line
+
+
+def helpers_run(root, line):
+    for match in RUNS.finditer(line):
+        for candidate in ("lib/" + match.group(1), match.group(1)):
+            if os.path.isfile(os.path.join(root, candidate)):
+                yield candidate, match.group(2)
+                break
+
+
 def committed_findings(root, entry):
     name, function, lines = scoped_lines(root, entry)
     where = name + ("::" + function if function else "")
@@ -160,14 +181,24 @@ def committed_findings(root, entry):
     text = "\n".join(line for _, line in lines)
     if not function and not ("pg_open" in text and "pg_close" in text):
         yield "%s: never opens a reading of the commits (pg_open) and closes it (pg_close)" % where
-    for number, line in lines:
-        for match in IN_CHECKOUT.finditer(line):
-            read = match.group(2)
-            if read == "diff" and not names_a_commit(match.group(3)):
-                continue
-            yield "%s:%d: git %s reads what the commits hold in the checkout, where its settings can answer for git, and not through the one reader (pg_diff, pg_names or pg_ask in lib/push-git.sh): %s" % (name, number, read, line.strip()[:120])
-        if WORDS.search(line):
+    for number, read, line in checkout_reads(lines):
+        if read.endswith("words"):
             yield "%s:%d: git run from a list of words reads in the checkout, and not through the one reader in lib/push-git.sh: %s" % (name, number, line.strip()[:120])
+        else:
+            yield "%s:%d: %s reads what the commits hold in the checkout, where its settings can answer for git, and not through the one reader (pg_diff, pg_names or pg_ask in lib/push-git.sh): %s" % (name, number, read, line.strip()[:120])
+    for number, line in lines:
+        for helper, handed in helpers_run(root, line):
+            helper_lines = list(code_lines(os.path.join(root, helper)))
+            reads = list(checkout_reads(helper_lines))
+            if not reads:
+                continue
+            through = any("pg_ask " in helper_line for _, helper_line in helper_lines)
+            if through and HANDED.search(handed):
+                continue
+            yield "%s:%d: runs %s, which reads what the commits hold in the checkout (%s:%d, %s) %s: %s" % (
+                name, number, helper, helper, reads[0][0], reads[0][1],
+                "and is handed no open reading to read them through" if through else "and has no way to read them through the one reader (pg_ask in lib/push-git.sh)",
+                line.strip()[:120])
 
 
 def main():
@@ -192,7 +223,7 @@ scan() { python3 "$SCAN" "$@"; }
 GATES=(require-tests-before-push.sh simplify-before-push.sh)
 
 real_files="$(scan files "$DIR" "${GATES[@]}")"
-for needed in require-tests-before-push.sh simplify-before-push.sh lib/push-changes.sh lib/push-scope.sh lib/comment-removals.py lib/py-docstring-lines.py lib/stacked-base.sh lib/source-class.sh lib/failure-handling.sh; do
+for needed in require-tests-before-push.sh simplify-before-push.sh lib/push-changes.sh lib/push-scope.sh lib/sealed-design-pages.sh lib/comment-removals.py lib/py-docstring-lines.py lib/stacked-base.sh lib/source-class.sh lib/failure-handling.sh; do
   case $'\n'"$real_files"$'\n' in *$'\n'"$needed"$'\n'*) ok ;; *) bad "(control) the scan did not follow the gates to $needed, so a git read there is judged by nothing: [$(printf '%s' "$real_files" | tr '\n' ' ')]" ;; esac
 done
 
@@ -302,7 +333,8 @@ for pin in core.quotePath=false diff.ignoreSubmodules=untracked diff.autoRefresh
   case $'\n'"$PINS"$'\n' in *$'\n'"$pin"$'\n'*) ok ;; *) bad "the pinned form in lib/push-scope.sh does not hold $pin" ;; esac
 done
 READER_GATES=(check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-doc-issue-refs.sh lessons-advisory.sh
-  lib/push-changes.sh::pc_files_since lib/push-changes.sh::pc_diff_since lib/push-changes.sh::pc_diff require-tests-before-push.sh::branch_tests)
+  lib/push-changes.sh::pc_files_since lib/push-changes.sh::pc_diff_since lib/push-changes.sh::pc_diff require-tests-before-push.sh::branch_tests
+  require-tests-before-push.sh::leave_out_sealed_pages)
 committed_found="$(scan committed "$DIR" "${READER_GATES[@]}")"; committed_rc=$?
 if [ "$committed_rc" -eq 0 ] && [ -z "$committed_found" ]; then ok; else
   bad "#3925 a push gate reads what the commits hold another way than through the one reader (lib/push-git.sh), so a setting of the checkout can change what it reads:$(printf '\n%s' "$committed_found" | sed '2,$s/^/  /')"
@@ -354,6 +386,38 @@ pending_in "a new file against nothing" 'git diff --no-index "${CTX[@]}" /dev/nu
 pending_in "a pinned read of the working tree" 'ps_git_read diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 4'
 pending_in "whether git tracks a file" 'if git -C "$top" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then :; fi'
 pending_in "a git call that reads no content" 'top="$(git rev-parse --show-toplevel 2>/dev/null)"; mb="$(git hash-object -t tree /dev/null)"'
+
+helper_gate() {
+  reader_gate "$1"
+  mkdir -p "$FX/lib"
+  printf '%s\n' "$2" > "$FX/lib/sealed-design-pages.sh"
+}
+helper_found() {
+  helper_gate "$2" "$3"
+  local out rc
+  out="$(scan committed "$FX" gate.sh)"; rc=$?
+  case "$rc $out" in "1 gate.sh:3: runs lib/sealed-design-pages.sh, which reads what the commits hold in the checkout (lib/sealed-design-pages.sh:"*"$4"*) ok ;;
+    *) bad "#3925 the scan passed $1: [$out] (exit $rc)" ;; esac
+}
+helper_clean() {
+  helper_gate "$2" "$3"
+  local out rc
+  out="$(scan committed "$FX" gate.sh)"; rc=$?
+  if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok; else bad "#3925 the scan refused $1: [$out] (exit $rc)"; fi
+}
+SEALED_CALL_ON_MAIN='[ "$(printf '"'"'%s\n'"'"' "$f" | bash "$HOOK_DIR/lib/sealed-design-pages.sh" "$tree" 2>/dev/null)" = "$f" ] || continue'
+SEALED_CALL_HANDED='[ "$(printf '"'"'%s\n'"'"' "$f" | bash "$HOOK_DIR/lib/sealed-design-pages.sh" "$tree" "$PC_READING" 2>/dev/null)" = "$f" ] || continue'
+SEALED_READ_ON_MAIN='answer="$(git cat-file blob "$TREE:$path" 2>/dev/null | python3 -I "$CHECK" --sealed 2>/dev/null)" || continue'
+SEALED_READ_EITHER='page_of() { git cat-file blob "$TREE:$1"; }
+[ "$#" -lt 2 ] || page_of() { pg_ask "$READING" cat-file blob "$TREE:$1"; }'
+helper_found "the test gate's question about a sealed page as main has it, asked by a helper that reads the page in the checkout" \
+  "$SEALED_CALL_ON_MAIN" "$SEALED_READ_ON_MAIN" "has no way to read them through the one reader"
+helper_found "a reading handed to a helper that can only read in the checkout" \
+  "$SEALED_CALL_HANDED" "$SEALED_READ_ON_MAIN" "has no way to read them through the one reader"
+helper_found "a helper that can read through the one reader, run as main runs it, with no reading handed to it" \
+  "$SEALED_CALL_ON_MAIN" "$SEALED_READ_EITHER" "is handed no open reading"
+helper_clean "a helper that reads through the one reader, handed the gate's open reading" "$SEALED_CALL_HANDED" "$SEALED_READ_EITHER"
+helper_clean "a helper that reads nothing of the commits, handed no reading" "$SEALED_CALL_ON_MAIN" 'answer="$(python3 -I "$CHECK" --sealed < "$page")"'
 
 rm -rf "$FX"; mkdir -p "$FX"
 printf '%s\n' 'committed_diff="$(some_reader "$from")"' > "$FX/gate.sh"

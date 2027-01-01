@@ -108,6 +108,14 @@ W="$(mk_repo)"; seed_source_and_test "$W"
 judged "$W" "git add $PAGE && git commit -qm edit && git push"
 read_by_judge "a sealed page the command's own commit edits by hand"
 
+W="$(mk_repo)"; seed_source_and_test "$W"
+( cd "$W" && mkdir -p docs/design/settled && cp "$EDITED" "$PAGE" && git add -A && git commit -qm "edit the picker by hand" \
+  && git replace "$(git rev-parse "HEAD:$PAGE")" "$(git hash-object -w "$SEALED")" ) >/dev/null 2>&1
+if [ "$(cd "$W" && git cat-file blob "HEAD:$PAGE" 2>/dev/null | cksum)" = "$(cksum < "$SEALED")" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3925 (control) the checkout does not answer for the page edited by hand with the sealed one, so the row after this asks nothing"; fi
+judged "$W" "git push"
+read_by_judge "(#3925) a page edited by hand, where a replace ref in the checkout answers for it with the sealed page,"
+
 HOOK_NOW="$HOOK"
 NO_CHECKER="$TMPROOT/no-checker/hooks"; mkdir -p "$NO_CHECKER"
 cp "$HOOK" "$NO_CHECKER/"; cp -RL "$DIR/lib" "$NO_CHECKER/lib"
