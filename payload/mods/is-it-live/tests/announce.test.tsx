@@ -138,6 +138,7 @@ type World = {
   clockFails?: string
   /** What Slack's draft tool answers, or the refusal of a gate beneath the mod. */
   slackDraft: { text: string; isError?: true; deny?: string }
+  dropsPrompt?: string | undefined
 }
 
 const answer = (o: Partial<Owed> & { state: Owed['state'] }): Gh => {
@@ -256,7 +257,10 @@ const world = (on: On, init: Partial<World> = {}) => {
   on('env.get', ($, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? HOME : undefined }) as never)
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false }, text: '' }) as never)
   on('classic.Stop', () => ({}) as never)
-  on('prompt.submit', ($, e) => ({ text: e.text, context: [] }) as never)
+  on('prompt.submit', ($, e) => {
+    delivered = e.context ?? []
+    return (w.dropsPrompt === undefined ? { text: e.text } : { drop: w.dropsPrompt }) as never
+  })
   on('tool.call', { tool: [DRAFT, DRAFT_OTHER] }, () => (w.slackDraft.deny ? { deny: w.slackDraft.deny } : w.slackDraft.isError ? { isError: true, result: w.slackDraft.text, text: w.slackDraft.text } : { result: w.slackDraft.text, text: w.slackDraft.text }) as never)
   on('ui.log', () => ({ value: undefined }) as never)
   on('tool.register', ($, e) => {
@@ -568,7 +572,12 @@ test('a draft that is not the announcement is left alone: another channel, a thr
 
 const live =async ($: unknown) =>
   String(((await ($ as { command: { run: (x: never) => Promise<unknown> } }).command.run({ command: 'live', args: '', origin: { kind: 'human' }, presentation: {} } as never)) as { text?: string }).text)
-const says = async ($: unknown, text: string) => (await ($ as { prompt: { submit: (e: never) => Promise<unknown> } }).prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)) as { context?: string[] }
+let delivered: readonly string[] = []
+const says = async ($: unknown, text: string): Promise<readonly string[]> => {
+  delivered = []
+  await ($ as { prompt: { submit: (e: never) => Promise<unknown> } }).prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+  return delivered
+}
 const turnEnd = async ($: unknown, isActive = false) =>
   (await ($ as { classic: { Stop: (e: object) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', session_id: 's1', transcript_path: '/t', cwd: FOLDER, stop_hook_active: isActive, last_assistant_message: 'Done.' })) as { block?: string }
 // What another session left in the store: the entry, and that a card said its change is out.
@@ -584,20 +593,29 @@ test('every session started in that project says it in one line, to Dan and in i
   expect(toasts).toEqual([LINE])
   expect(await shown($)).toEqual(ROW)
   expect(await buttons($)).toEqual(ALL_THREE)
-  const first = (await says($, 'Morning')).context ?? []
+  const first = await says($, 'Morning')
   expect(first.length).toBe(1)
   expect(first[0]).toContain(LINE)
   expect(first[0]).toContain('call the is it live card for that pull request with deploy "live"')
-  expect((await says($, 'And then?')).context ?? []).toEqual([])
+  expect(await says($, 'And then?')).toEqual([])
   // A session that only heard of it holds no turn end for it: the session that carded it live does.
   expect((await turnEnd($)).block).toBeUndefined()
+})
+
+test('the line for the first prompt waits for the next one where that prompt was dropped (#6182)', withKit, async ($, on) => {
+  const { w } = world(on, { stored: OWED_AND_OUT, dropsPrompt: 'a hook beneath dropped it' })
+  await start($)
+  await says($, 'Morning')
+  w.dropsPrompt = undefined
+  expect((await says($, 'Morning again')).join(' ')).toContain('An announcement for agents is still owed')
+  expect(await says($, 'And then?')).toEqual([])
 })
 
 test('a session in another project is told nothing, and one settled or owed by no change says nothing at start', withKit, async ($, on) => {
   const { toasts } = world(on, { stored: OWED_AND_OUT, remote: 'git@github.com:acme/other.git' })
   await start($)
   expect(toasts).toEqual([])
-  expect((await says($, 'Morning')).context ?? []).toEqual([])
+  expect(await says($, 'Morning')).toEqual([])
   expect(await live($)).not.toContain('nnouncement')
   expect(await shown($)).toEqual(['engine band'])
 })
@@ -608,7 +626,7 @@ test('an announcement settled in any of the three ways is not said at start, in 
     store.set(DONE_KEY, done)
     await start($)
     expect(toasts).toEqual([])
-    expect((await says($, 'Morning')).context ?? []).toEqual([])
+    expect(await says($, 'Morning')).toEqual([])
     expect(await live($)).not.toContain('nnouncement')
     expect(await shown($)).toEqual(['engine band'])
   }

@@ -10099,8 +10099,10 @@ What picker manners does:
     request for fewer pickers ("stop giving me pickers for small things") can do the same. In the replay of
     the week this let through one question of 852, about 20 hours after such a message, since a request
     stands until it is spent.
-  - Since #6182 the session is told, by a line in the `context` of the `prompt.submit` result
-    (`askAgainNote` in `hooks/missed.ts`): which question, clipped at 200 characters, what it was refused
+  - Since #6182 the session is told, by a line in the `context` the `prompt.submit` hook hands down
+    through `next` (`askAgainNote` in `hooks/missed.ts`). The first version added it to what `next`
+    returned, which Claude Code drops: in a hidden session on 2.1.358 a line handed down reached both
+    messages sent and a line on the result reached neither. The line says: which question, clipped at 200 characters, what it was refused
     for, what to put right, and not to ask where the message says he wants no question. Both are named where
     one was refused and another was put in plain words. Each refusal is kept with what it was for
     (`because`: its reason, several questions in one call, answers filled in, or text he could not read

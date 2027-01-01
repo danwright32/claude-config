@@ -4,7 +4,7 @@ import type { Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { acknowledge, ackOff, ackOn, ackOnSaid, MODE_DEF } from '../hooks/modes.ts'
 import { PAGE_TOOL, publishInstead } from '../hooks/mod-kit/deliver.ts'
-import { asleepRecord, AWAY_TEXT, bash, call, closingChecks, type ClosingRefFixture, command, CURRENT, deps, DIALOG, edit, isItLive, lastModes, MIN, PHONE_LINE, type Row, say, SCRATCH, start, stop, T0, type $T, withDeps, withoutIsItLive, world } from './engine-harness.tsx'
+import { asleepRecord, AWAY_TEXT, bash, call, closingChecks, type ClosingRefFixture, command, CURRENT, deps, DIALOG, edit, isItLive, lastModes, MIN, PHONE_LINE, type Row, say, SCRATCH, start, stop, submitted, T0, type $T, withDeps, withoutIsItLive, world } from './engine-harness.tsx'
 import { ctxOf, merged, cleaned, PLACE, madeOwn } from './register-shared.ts'
 
 // ---- Scope modes (#616) ----
@@ -131,8 +131,7 @@ test("each mode's note on every prompt carries the same definition its acknowled
 
 // A message Dan types while a turn runs reaches prompt.submit at Enter carrying that turn's id
 // (the engine's PromptSubmitInput.turnId), so it is read like any other (#805).
-const sayMidTurn = async ($: $T, text: string) =>
-  (await $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false, turnId: 'turn-running' } as never)) as { text: string; context?: string[] }
+const sayMidTurn = ($: $T, text: string) => submitted($, { text, origin: { kind: 'composer' }, wait: false, turnId: 'turn-running' })
 
 test('"stop winding down mode" sent mid turn turns winding down off, and the turn end is no longer refused (#805)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { gh: merged('OPEN') })
