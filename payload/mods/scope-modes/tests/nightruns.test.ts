@@ -375,7 +375,7 @@ describe('a rerun where the repository only merges overnight (#4919)', () => {
     const files = new Map<string, string>()
     const answers = { ...HAS_PULL, [runEndpoint('o/r', '12')]: prRun(), [runEndpoint('o/r', '13')]: prRun(), [jobEndpoint('o/r', '77')]: { run_id: 12 } }
     const ONE =
-      ' Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> && and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
+      ' Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> &&, GH_TOKEN=$(gh auth token -u <account>) and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
     const SHAPE = `, and a run is rerun once a night, which is kept only where the whole call is one plain rerun command, and this call is not.${ONE}`
     const several: [string, number][] = [
       [`${RERUN} && gh run watch 12 --exit-status || ${RERUN}`, 2],

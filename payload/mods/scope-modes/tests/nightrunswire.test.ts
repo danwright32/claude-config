@@ -131,7 +131,7 @@ test('asleep, a rerun goes ahead only as one plain command that is the whole cal
   const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...run('12', 'pull_request'), ...pulls(OPEN_PULL) } })
   await start($ as never, clock)
   const ONE =
-    'Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> && and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
+    'Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> &&, GH_TOKEN=$(gh auth token -u <account>) and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
   expect(await call($ as never, bash(`${RERUN} && gh run watch 12 --exit-status || ${RERUN}`))).toBe(
     `Blocked overnight: this would rerun a workflow run (gh run rerun), and this call makes 2 reruns, and a run is rerun once a night, which is kept only where a call makes one rerun. ${ONE}`,
   )
@@ -145,6 +145,70 @@ test('asleep, a rerun goes ahead only as one plain command that is the whole cal
   expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([])
   expect(await call($ as never, bash(`cd /repo && ${RERUN} 2>&1 | tail -5`, 'c3'))).toBe('ran')
   expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([`${RERUNS}/${rerunFileOf('o/r', '12')}`])
+})
+
+const AS_WORK = 'GH_TOKEN=$(gh auth token -u work)'
+const TOKEN_AND_MORE = [
+  `${AS_WORK} GH_PAGER=cat ${RERUN}`,
+  `GH_PAGER=cat ${AS_WORK} ${RERUN}`,
+  `GIT_DIR=/other/.git ${AS_WORK} ${RERUN}`,
+  `GH_TOKEN=$(gh auth token -u work --hostname ghe.example.com) ${RERUN}`,
+  `GH_TOKEN=$(gh auth token --hostname ghe.example.com) ${RERUN}`,
+  `GH_TOKEN=$(cat token.txt) ${RERUN}`,
+  `GH_TOKEN=$(gh auth token -u work; echo x) ${RERUN}`,
+  `GH_TOKEN=$TOKEN ${RERUN}`,
+  `GITHUB_TOKEN=$(gh auth token -u work) ${RERUN}`,
+  `rtk ${AS_WORK} ${RERUN}`,
+  `${AS_WORK} env ${RERUN}`,
+  `${AS_WORK} gh api --hostname ghe.example.com -X POST repos/o/r/actions/runs/12/rerun`,
+]
+
+test("asleep, a rerun may carry an account's token in front of gh as a listed start may, with nothing else set beside it and nothing else inside its substitution (#4919)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...run('12', 'pull_request'), ...run('13', 'pull_request'), ...run('14', 'pull_request'), ...run('15', 'pull_request'), ...pulls(OPEN_PULL) } })
+  await start($ as never, clock)
+  const got: { command: string; said: string }[] = []
+  for (const [i, command] of TOKEN_AND_MORE.entries()) got.push({ command, said: await call($ as never, bash(command, `t${i}`)) })
+  expect(got.filter(g => !g.said.startsWith('Blocked overnight: this would rerun a workflow run '))).toEqual([])
+  expect(got.filter(g => !g.said.includes('which is kept only where the whole call is one plain rerun command, and this call is not')).map(g => g.command)).toEqual([
+    `${AS_WORK} gh api --hostname ghe.example.com -X POST repos/o/r/actions/runs/12/rerun`,
+  ])
+  expect(got[0]?.said).toContain('with nothing before it but cd <folder> &&, GH_TOKEN=$(gh auth token -u <account>) and rtk, and nothing after it but')
+  expect(githubAsks(w)).toEqual([])
+  expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([])
+  const allowed = [
+    `${AS_WORK} ${RERUN}`,
+    'cd /repo && GH_TOKEN="$(gh auth token --user work)" rtk gh run rerun 13 --failed 2>&1 | tail -5',
+    `${AS_WORK} gh api -X POST repos/o/r/actions/runs/14/rerun`,
+    'GH_TOKEN=abc gh run rerun 15 --failed',
+  ]
+  for (const [i, command] of allowed.entries()) expect({ command, said: await call($ as never, bash(command, `k${i}`)) }).toEqual({ command, said: 'ran' })
+  expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`)).sort()).toEqual(['12', '13', '14', '15'].map(id => `${RERUNS}/${rerunFileOf('o/r', id)}`))
+})
+
+test('asleep, a rerun with a token in front is asked about as every account gh is logged in to until one answers, as a rerun with none is, so the token never picks which answer counts (#4919)', withDeps, async ($, on) => {
+  const asWork = (answers: Record<string, string>) => Object.fromEntries(Object.entries(answers).map(([asked, answer]) => [`GH_TOKEN=work ${asked}`, answer]))
+  const hidden = { fails: 'gh: Not Found (HTTP 404)' }
+  const { w, clock } = world(on, {
+    ...night(ONLY_MERGES),
+    githubRepos: { default: [], work: ['o/r'] },
+    night: {
+      [asks(runEndpoint('o/r', '12'), RUN_PICK)]: hidden,
+      [asks(runEndpoint('o/r', '13'), RUN_PICK)]: hidden,
+      [asks(pullsEndpoint('o/r', 'fix-1'), PULLS_PICK)]: hidden,
+      ...asWork(run('12', 'pull_request')),
+      ...asWork(run('13', 'push')),
+      ...asWork(pulls(OPEN_PULL)),
+    },
+  })
+  await start($ as never, clock)
+  const asksAbout = (from: number, id: string) => w.runs.slice(from).filter(r => r.some(word => word.includes(`/runs/${id}`))).map(r => r.map(word => word.replace(`/runs/${id}`, '/runs/N')))
+  const before = w.runs.length
+  expect(await call($ as never, bash(RERUN))).toBe('ran')
+  const plain = asksAbout(before, '12')
+  expect(plain.length).toBe(2)
+  const between = w.runs.length
+  expect(await call($ as never, bash('GH_TOKEN=abc gh run rerun 13 --failed', 'c2'))).toMatch(/^Blocked overnight: this would rerun run 13 in o\/r, and GitHub says run 13 in o\/r was started by push, not by a pull request/)
+  expect(asksAbout(between, '13')).toEqual(plain)
 })
 
 test('asleep, a run one account cannot find while gh gives no token for another is one to send again, never one refused for the night (#4919)', withDeps, async ($, on) => {

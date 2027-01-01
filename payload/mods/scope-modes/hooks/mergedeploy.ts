@@ -658,7 +658,7 @@ function notOnePlainStart(file: string, raw: string | undefined): string | undef
 }
 
 const ONE_RERUN =
-  'Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> && and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
+  'Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> &&, GH_TOKEN=$(gh auth token -u <account>) and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
 const ONCE = 'a run is rerun once a night'
 const GAP = '[ \\t]'
 const BARE = '[A-Za-z0-9_./:@,+=-]'
@@ -670,11 +670,12 @@ const REDIRECTION = `(?:2>&1|[12]?>>?${GAP}*${PLAIN_PATH})`
 const READER = `(?:tail|head|cat)(?:${GAP}+${PLAIN_WORD})*`
 const IN_A_FOLDER = `^${GAP}*(?:cd${GAP}+${PLAIN_PATH}${GAP}*&&${GAP}*)?`
 const WORDS_THEN_OUTPUT = `(?:${GAP}+${PLAIN_WORD})*(?:${GAP}+${REDIRECTION})*(?:${GAP}*\\|${GAP}*${READER}(?:${GAP}+${REDIRECTION})*)?${GAP}*\\n?$`
-const PLAIN_RERUN = new RegExp(`${IN_A_FOLDER}(?:rtk${GAP}+)?gh${GAP}+(?:run${GAP}+rerun|api)${WORDS_THEN_OUTPUT}`)
-export const plainRerunLine = (raw: string): boolean => PLAIN_RERUN.test(raw)
 const ACCOUNT_TOKEN = `\\$\\(gh${GAP}+auth${GAP}+token${GAP}+(?:-u|--user)${GAP}+[A-Za-z0-9][A-Za-z0-9-]*\\)`
 const TOKEN_SET = `GH_TOKEN=(?:[A-Za-z0-9_]+|${ACCOUNT_TOKEN}|"${ACCOUNT_TOKEN}")`
-const PLAIN_START = new RegExp(`${IN_A_FOLDER}(?:${TOKEN_SET}${GAP}+)?(?:rtk${GAP}+)?gh${GAP}+workflow${GAP}+run${WORDS_THEN_OUTPUT}`)
+const AS_AN_ACCOUNT = `(?:${TOKEN_SET}${GAP}+)?(?:rtk${GAP}+)?`
+const PLAIN_RERUN = new RegExp(`${IN_A_FOLDER}${AS_AN_ACCOUNT}gh${GAP}+(?:run${GAP}+rerun|api)${WORDS_THEN_OUTPUT}`)
+export const plainRerunLine = (raw: string): boolean => PLAIN_RERUN.test(raw)
+const PLAIN_START = new RegExp(`${IN_A_FOLDER}${AS_AN_ACCOUNT}gh${GAP}+workflow${GAP}+run${WORDS_THEN_OUTPUT}`)
 
 function notOnePlainRerun(reruns: number, raw: string | undefined): string | undefined {
   if (reruns > 1) return `this call makes ${reruns} reruns, and ${ONCE}, which is kept only where a call makes one rerun`

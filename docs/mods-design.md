@@ -2855,17 +2855,28 @@ for one) is still asked once at bedtime and closed if unanswered.
   zsh's `foreach` runs again. Listing the words that repeat a command missed two of those in one
   review, so the rule names what is let through (`plainRerunLine`, as `plainHelperLine` does for
   the merge helper): the call makes exactly one rerun, and its text, as written, is one line of
-  an optional `cd <plain folder> &&`, an optional `rtk`, then `gh run rerun` or `gh api` with
+  an optional `cd <plain folder> &&`, an optional `GH_TOKEN=<token>` held to the two spellings
+  a listed start may carry (`AS_AN_ACCOUNT`, one constant for both shapes), an optional `rtk`,
+  then `gh run rerun` or `gh api` with
   plain words only (letters, digits and `_ . / : @ , + = -`, or such text in quotes, where a
   space, `?`, `{` and `}` may stand too), then at most output redirections (`2>&1`, `>`, `>>`
   to a plain path) and one pipe into `tail`, `head` or `cat` with plain words. Every other call
   that makes a rerun is refused before GitHub is asked and before anything is written: `;`, `&`,
   `||`, a second `&&`, a second line, `$`, a backtick, a bracket or brace outside quotes, a
-  heredoc, an assignment or any other program in front (`time`, `env`, `nohup`, `eval`, `trap`,
+  heredoc, any other assignment or any other program in front (`time`, `env`, `nohup`, `eval`, `trap`,
   `bash -c`, `find`, `fd`, `xargs`, `mise`, `curl`, inline code). So is the harmless
   `gh run rerun 12 --failed && gh run watch 12`: the watch goes in a call of its own. The refusal
   says the shape that goes through, never which word it met. mod-kit's `helperline.ts` exports
   only the helper's whole line, so the shape is written beside the rule in `mergedeploy.ts`.
+  The token in front (the review of 4c458002e): until then a rerun could not carry
+  `GH_TOKEN=$(gh auth token -u <account>)` though a listed start could, so where only the
+  account that is not active can see a repository no rerun could be sent there overnight. Main
+  let that call run unasked in a repository that only merges and in one that waits (measured
+  through main's hook), so letting it through under the rerun rule is no looser than main. Any
+  other setting beside the token, anything else inside the substitution (`--hostname`, a second
+  command) and any other substitution in its place stay refused. The token picks the account the
+  rerun is sent as and never the answer: the run is asked about as every account gh is logged
+  in to until one answers, with the token or without (`ghAnyAccount`).
   The flags are on a short list as the shape is: `RERUN_FLAGS` for `gh run rerun`, and for a
   rerun through `gh api` the method, a header, a field, `--include`, `--silent` and `--jq`
   (`API_RERUN_FLAGS`). `gh api --hostname <other host> -X POST repos/o/r/actions/runs/12/rerun`

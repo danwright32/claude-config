@@ -22655,10 +22655,16 @@ is written to `state/sleep/reruns/<generation>/` with the attempt GitHub showed,
 that never replaces a file, and a later rerun of that run is refused once GitHub shows a later
 attempt. Both asks of one call are judged before either runs, so a rerun is let through in one
 shape only (`plainRerunLine`): the call makes one rerun and its whole text is one line, an
-optional `cd <folder> &&`, an optional `rtk`, then `gh run rerun ...` or `gh api ...` in plain
+optional `cd <folder> &&`, an optional `GH_TOKEN=<token>` as a listed start may carry it (one
+constant for both, `AS_AN_ACCOUNT`, since where only the account that is not active can see a
+repository no rerun could be sent there otherwise), an optional `rtk`, then `gh run rerun ...` or
+`gh api ...` in plain
 words (quoted plain text included), then at most output redirections and one pipe into `tail`,
-`head` or `cat`. Every other call that makes a rerun (a second command, `gh run watch` after it
-included, a loop, `find -exec`, `bash -c`, a variable, a substitution, another program in front)
+`head` or `cat`. The token chooses the account gh sends the rerun as and nothing else: GitHub is
+asked about the run as every account gh is logged in to until one answers, whatever token stands
+in front. Every other call that makes a rerun (a second command, `gh run watch` after it
+included, a loop, `find -exec`, `bash -c`, a variable, any other substitution or setting, another
+program in front)
 is refused before GitHub is asked, in words that say the shape that goes through. The flags a
 rerun carries are on a short list too: `RERUN_FLAGS` for `gh run rerun`, and for `gh api` the
 method, a header, a field, `--include`, `--silent` and `--jq` (`API_RERUN_FLAGS`). So a rerun
@@ -25875,7 +25881,8 @@ repository, so a run that fired when its pull request merged or closed, which ca
 not rerun either. Each run is rerun once a night at most, so a real failure cannot loop. That
 holds in every repository that may not deploy overnight: one that only merges, one that waits, one
 on no list, and all of them on a night when the lists file could not be read. The rerun has to be
-the whole call, one plain `gh run rerun` line: a call that does anything else beside it (a second
+the whole call, one plain `gh run rerun` line, with `GH_TOKEN=$(gh auth token -u <account>)` in
+front where another account has to send it: a call that does anything else beside it (a second
 rerun, a loop, even `gh run watch` after it) is refused and told the shape that goes through, and
 so is a rerun through `gh api` with `--hostname` or a full address, which can name another host.
 When

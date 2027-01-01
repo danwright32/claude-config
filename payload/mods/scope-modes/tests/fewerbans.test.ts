@@ -550,9 +550,13 @@ describe('a merge, a deploy or a push to the default branch is judged wherever i
     for (const c of harmless.filter(c => c !== WRAPPED_RERUN)) expect({ c, held: await held(c) }).toEqual({ c, held: undefined })
     expect(await held(WRAPPED_RERUN, OPEN)).toBeUndefined()
   })
-  test('a wrapped rerun is the one wrapped command refused where the repository may not deploy, since a rerun goes through there only as one plain command (#4919)', async () => {
+  test('a wrapped rerun and a wrapped start of a listed workflow are the wrapped commands refused where the repository may not deploy, since each goes through there only as one plain command (#4919, #4925)', async () => {
     expect(await held('mise exec -- gh run rerun 5')).toBe('rerun a workflow run (gh run rerun)')
     expect(await held('gh run rerun 5')).toBeUndefined()
+    const LISTED = night({ mergeOnly: [{ repo: 'o/r', mergeDeploys: false, nightWorkflows: ['visual.yml'] }] })
+    expect(await held('mise exec -- gh workflow run visual.yml --ref fix-1', LISTED)).toBe('run a workflow (gh workflow run)')
+    expect(await held('gh workflow run visual.yml --ref fix-1', LISTED)).toBeUndefined()
+    expect(await held('mise exec -- gh run view 5', LISTED)).toBeUndefined()
   })
   test('a write to the default branch through the contents API is a push to it', async () => {
     const file = 'gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA=='
