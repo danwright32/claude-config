@@ -112,6 +112,8 @@ const labelsOf = (call: Call) => (call.questions[0]?.options as { label: string;
 const HELD_LABELS = ['Keep building until it meets it', 'Ship it as it is', 'Ship what I asked for instead']
 const LIVE_LABELS = ['Close the gap, two versions first', 'Keep it as shipped', 'Roll it back, two versions first']
 const NEEDS = 'It is not asked yet: it needs your recommendation first.'
+const LETS_GO =
+  'The guard no longer holds the merge for this result. Where the title or description of the pull request holds it for Dan because of this result, take that out, leave any hold there for another reason, and merge it once its checks pass.'
 // What the session is told once Dan chose to roll back, which starts a job and changes nothing itself.
 const ROLL_BACK_TOLD =
   'Dan chose Roll it back, two versions first: it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change.'
@@ -919,7 +921,7 @@ test('R5: a result an earlier guard could not judge asks first only whether it m
   expect(w.kept('resultAsked:')).toEqual([{ v: 1, offer: 'o1', about: { kind: 'happened', what: NAME, day: '2026-12-02' }, judge: { question: 't1' }, typed: [] }])
   expect(w.kept('owed:')[0]).toMatchObject({ v: 4, id: 't1', called: `the result for ${SHOWN} the guard cannot judge`, parts: { step: 'judge' } })
   const told = await chose($, w, call, 'Yes, it met it, let it ship (Recommended)')
-  expect(said(told)).toContain('Dan chose Yes, it met it, let it ship: it is recorded as met. The guard no longer holds the merge for this result. Recorded on t1.')
+  expect(said(told)).toContain(`Dan chose Yes, it met it, let it ship: it is recorded as met. ${LETS_GO} Recorded on t1.`)
   expect(said(told)).not.toContain('the next step')
   expect(kept(w)[0]).toMatchObject({ verdict: 'unjudged', answer: { chose: 'met' } })
   expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { question: 't1', answer: { chose: 'met', session: 's1', wording: 1, recommended: 'met' } } })
@@ -1502,11 +1504,26 @@ test("Dan's choice on a short result is read from the dialog, kept on the questi
   const r = await result($, FORTY)
   const call = await recommended($, said(r), 'keep-going')
   const told = await chose($, w, call, 'Ship what I asked for instead')
-  expect(said(told)).toContain('Dan chose Ship what I asked for instead: take the bigger version out and ship the version he asked for (Cache the report query for ten minutes). The guard no longer holds the merge for this result. Recorded on t1.')
+  expect(said(told)).toContain(`Dan chose Ship what I asked for instead: take the bigger version out and ship the version he asked for (Cache the report query for ten minutes). ${LETS_GO} Recorded on t1.`)
   expect(w.kept('owed:')[0]).toMatchObject({ answer: { chose: 'fall-back', session: 's1', wording: 1, recommended: 'keep-going' } })
   expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'worded', chose: 'fall-back', label: 'Ship what I asked for instead', question: SHORT_RECORD, offer: 'o1', recommended: 'keep-going' })
   const twice = await ask($, call)
   expect(twice.deny).toContain('was already answered: Dan chose Ship what I asked for instead')
+})
+
+test('#6092: shipping a short result tells the session to take its own hold off the pull request and merge', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  const shipped = await chose($, w, await recommended($, said(await result($, FORTY)), 'ship'), 'Ship it as it is (Recommended)')
+  expect(said(shipped)).toContain(`it ships as it is. ${LETS_GO} Recorded on t1.`)
+})
+
+test('#6092: keeping on building a short result leaves the hold on its pull request', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  const going = await chose($, w, await recommended($, said(await result($, FORTY)), 'keep-going'), 'Keep building until it meets it (Recommended)')
+  expect(said(going)).toContain('The guard holds the merge until then.')
+  expect(said(going)).not.toContain('take that out')
 })
 
 test('a short result holds the turn end once, as every question the guard owes does, with what sends the session to recommend an answer first', KIT, async ($, on) => {
