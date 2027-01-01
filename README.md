@@ -10012,24 +10012,14 @@ each where zsh writes a file of that name and moves, and the reader followed all
 with bash 3.2.57 and zsh 5.9, and the suite's grid of operators now writes those targets too.
 A descriptor is one digit in zsh and any number in bash. `10>o cd sub` runs a command named `10`
 in zsh, and `cd sub 10>o` and `cd 10>o sub` hand its `cd` a second word, so zsh stays for each
-where bash moves. The reader followed all three until 2026-12-31, and main the last two, which
-have nothing in front of the `cd`. Now a `cd` with a redirection whose descriptor is longer than
-one digit, in front of it, in front of its folder or behind it, is named and not followed, and
-a push behind it is judged in the session's folder; measured that day with bash 3.2.57 and zsh
-5.9, and the suite's grid of operators now writes the descriptor 10 too. Not followed is not
-the same as moving nothing, since bash moves: an `eval` of such a `cd` and braces that make one
-(`eval 'cd sub 10>o'`, `{cd,sub} 10>o`) are still marked as changing folder in the shell around
-them, and a `cd` to a word with braces keeps its mark, so `check-wrapped-commands.sh` refuses
-each beside a push as it does on main (`_moves_a_shell`; eight lines in its suite). A gate
-that asks the reader for one `cd`'s folder, and not for the reading, asks `cd_target`, and that
-answers as it does on main: the folder bash enters for `cd sub 10>o` and `cd 10>o sub`, and none
-for `10>o cd sub`. So `payload-write-gate.sh` judges a write behind such a `cd` in the folder
-bash enters, as on main (14 commands asked of main's gate and this one by hand on 2026-12-31,
-the same answers). The reading itself asks `_folder_both_shells_enter`, which gives none for
-all three. A gate that takes each command's folder from the reading judges the session's
-folder alone behind such a `cd`: `slack_drafts_only_gate.py` reads a script file run behind
-`cd sub 10>o` there, where main reads it in `sub` (13 commands asked of both gates that day:
-three let through that main refuses, three refused that main lets through).
+where bash moves (bash 3.2.57 and zsh 5.9, 2026-12-31). Main follows none with the redirection
+in front of the `cd`, and neither does this reader, which names it. Nor does it follow one with
+such a redirection anywhere in a `cd` that only this reader would follow (`>p cd sub 10>o`,
+`A[1]=x cd sub 10>o`). With nothing in front of the `cd` (`cd sub 10>o`, `cd 10>o sub`) main
+follows it into `sub`, where bash goes and zsh does not, and so does this reader, in `cd_target`
+and in the reading, so every gate answers as on main. Naming those as well was tried that day
+and taken back: `slack_drafts_only_gate.py` then read a script file behind such a `cd` in the
+session's folder, and let through one that posts from `sub`, which main refuses.
 A `cd` behind any other is named as a change of folder the reading does not follow, as
 all of them were before: a file read with `<` (the reader cannot tell `<i` from `<missing`), a
 heredoc, a file in another folder, one named by a variable, a tilde or a pattern, another
@@ -10075,7 +10065,7 @@ with the shells that run it, and every one run under the bash and zsh this machi
 time limit. Each shell runs in a process group of its own. A line that outlasts the limit has its
 whole group ended and fails the suite by name, since no row can say what the shell ran of it. With
 no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
-runs are then compared with no shell. A merge behind a `cd`, 229 lines of it, is run the same
+runs are then compared with no shell. A merge behind a `cd`, 222 lines of it, is run the same
 way with a stand in that records its folder: the reader must place the merge where each shell ran
 it or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
@@ -10124,7 +10114,7 @@ a dash, 496 lines more under the same rule. Eight pushes behind a `cd` with such
 of it are run under bash with a stand in that records its folder, and the reader must place each
 where bash ran it; that row is compared only where bash is the version measured. Five pushes
 behind a `cd` with a descriptor of two digits are run under both shells the same way, and the
-reader must follow none that a shell runs where the line started. It does not cover
+reader must follow none of the three main does not follow. It does not cover
 a thing not in the lists. `noglob` is left out of the second list: bash has no such command, so
 it stays where zsh moves, and the reader follows the `cd` as it did before. The counts are the
 suite's own, read from its lists on 2026-12-31.

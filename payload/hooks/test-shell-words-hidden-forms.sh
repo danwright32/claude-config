@@ -810,13 +810,6 @@ A_CD_THE_READING_DOES_NOT_FOLLOW = [
     ("100>/dev/null cd sub; gh pr merge 7", SUB, HERE),
     ("A=1 10>o cd sub; gh pr merge 7", SUB, HERE),
     (">p 10>o cd sub; gh pr merge 7", SUB, HERE),
-    ("cd sub 10>o; gh pr merge 7", SUB, HERE),
-    ("cd sub 10>/dev/null; gh pr merge 7", SUB, HERE),
-    ("cd sub 10>&1; gh pr merge 7", SUB, HERE),
-    ("cd sub 10</dev/null; gh pr merge 7", SUB, HERE),
-    ("cd 10>o sub; gh pr merge 7", SUB, HERE),
-    ("cd 10> o sub; gh pr merge 7", SUB, HERE),
-    ("cd -P 10>o sub; gh pr merge 7", SUB, HERE),
     (">p cd sub 10>o; gh pr merge 7", SUB, HERE),
     (">p cd 10>o sub; gh pr merge 7", SUB, HERE),
     ("A[1]=x cd sub 10>o; gh pr merge 7", SUB, HERE),
@@ -1033,21 +1026,28 @@ answer("a row that says what one shell ran is compared only where that shell is 
         ((("bash",), ["zsh"]), (("bash",), ["bash", "zsh"]), (("bash",), ["bash"]), (("bash", "zsh"), ["bash"]),
          (("bash",), []), ((), ["zsh"]), ((), []))],
        [False, True, True, False, False, True, False])
-A_CD_WITH_A_DESCRIPTOR_OF_MORE_THAN_ONE_DIGIT = (
+A_CD_MAIN_DOES_NOT_FOLLOW_WITH_A_DESCRIPTOR_OF_MORE_THAN_ONE_DIGIT = (
     "10>o cd sub; git push", "10>>o cd sub; git push", "10>|o cd sub; git push", "10> o cd sub; git push",
     "10>/dev/null cd sub; git push", "10</dev/null cd sub; git push", "10<>o cd sub; git push", "10>&1 cd sub; git push",
     "10<&0 cd sub; git push", "10>&- cd sub; git push", "10<<<x cd sub; git push", "12>o cd sub; git push",
     "100>o cd sub; git push", "00>o cd sub; git push", "01>o cd sub; git push", "A=1 10>o cd sub; git push",
     "10>o A=1 cd sub; git push", ">p 10>o cd sub; git push", "10>o >p cd sub; git push", "builtin 10>o cd sub; git push",
+    ">p cd sub 10>o; git push", ">p cd 10>o sub; git push", "A[1]=x cd sub 10>o; git push", "A[1]=x 10>o cd sub; git push",
+    "bash -c '10>o cd sub; git push'")
+answer("a cd with a redirection whose descriptor is longer than one digit is not followed where main follows none: with "
+       "that redirection in front of the cd, or anywhere in it behind another redirection or a subscripted setting in front",
+       [(line, push_folder(line)) for line in A_CD_MAIN_DOES_NOT_FOLLOW_WITH_A_DESCRIPTOR_OF_MORE_THAN_ONE_DIGIT
+        if push_folder(line) != [""]], [])
+A_CD_MAIN_FOLLOWS_WITH_A_DESCRIPTOR_OF_MORE_THAN_ONE_DIGIT = (
     "cd sub 10>o; git push", "cd sub 10>>o; git push", "cd sub 10> o; git push", "cd sub 10>/dev/null; git push",
     "cd sub 10</dev/null; git push", "cd sub 10>&1; git push", "cd sub 10>&-; git push", "cd sub 10<<<x; git push",
     "cd sub 01>o; git push", "cd sub 2>e 10>o; git push", "cd sub 10>o && git push", "cd 10>o sub; git push",
     "cd 10> o sub; git push", "cd 10</dev/null sub; git push", "cd -P 10>o sub; git push", "cd 2>e 10>o sub; git push",
-    ">p cd sub 10>o; git push", ">p cd 10>o sub; git push", "A[1]=x cd sub 10>o; git push", "A[1]=x 10>o cd sub; git push",
-    "bash -c '10>o cd sub; git push'", "bash -c 'cd sub 10>o; git push'")
-answer("a cd with a redirection whose descriptor is longer than one digit, in front of it, in front of its folder or behind "
-       "it, is not followed: zsh takes one digit for a descriptor and a longer number for a word",
-       [(line, push_folder(line)) for line in A_CD_WITH_A_DESCRIPTOR_OF_MORE_THAN_ONE_DIGIT if push_folder(line) != [""]], [])
+    "bash -c 'cd sub 10>o; git push'")
+answer("a cd with such a redirection behind it or in front of its folder, and nothing in front of the cd, is followed as "
+       "on main, where bash moves and zsh stays",
+       [push_folder(line) for line in A_CD_MAIN_FOLLOWS_WITH_A_DESCRIPTOR_OF_MORE_THAN_ONE_DIGIT],
+       [["sub"]] * len(A_CD_MAIN_FOLLOWS_WITH_A_DESCRIPTOR_OF_MORE_THAN_ONE_DIGIT))
 answer("a cd with a redirection whose descriptor is one digit, and one with digits that are no descriptor, is followed",
        [push_folder(line) for line in ("9>o cd sub; git push", "3>/dev/null cd sub; git push", "cd sub 9>o; git push",
                                        "cd 9>o sub; git push", ">p cd sub 9>o; git push", "cd sub 2>/dev/null; git push",
@@ -1057,33 +1057,39 @@ answer("a cd with a redirection whose descriptor is one digit, and one with digi
 A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS = ("cd sub 10>o", "cd 10>o sub", "cd -P 10>o sub", "cd sub 10>/dev/null",
                                               "cd sub 10>&1", "cd 10> o sub", "builtin cd sub 10>o", "A=1 cd sub 10>o")
 A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES = ("10>o cd sub", "10>/dev/null cd sub", "A=1 10>o cd sub", "10>o cd sub 10>o",
-                                            "10>o cd 10>o sub")
+                                            "10>o cd 10>o sub", ">p cd sub 10>o", ">p cd 10>o sub", "A[1]=x cd sub 10>o")
 AS_MAIN_GIVES = ["sub"] * len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS) + [None] * len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES)
-answer("cd_target, the name callers outside the reader ask, gives the folder bash enters for a cd with a descriptor longer "
-       "than one digit behind its folder or in front of it, as on main, and none with one in front of the cd, as on main; "
-       "a reader loaded to name builtin gives none behind that word, as on main",
+answer("cd_target gives the folder bash enters for a cd with a descriptor longer than one digit behind its folder or in "
+       "front of it, as on main, and none with one in front of the cd or with anything main does not pass over in front "
+       "of the cd, as on main; a reader loaded to name builtin gives none behind that word, as on main",
        [reader.cd_target(text) for reader in (sw, names_kept)
         for text in A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS + A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES],
        AS_MAIN_GIVES + [None if text.startswith("builtin ") else folder for text, folder in zip(
            A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS + A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES, AS_MAIN_GIVES)])
-answer("the reading itself follows none of those: each is named as a change of folder, a merge behind it is placed in the "
-       "session's folder and so is a push",
+answer("the reading follows each of those as cd_target answers: a merge and a push behind one cd_target gives a folder "
+       "for are placed in it with no change of folder named, and behind one it gives none for in the session's folder "
+       "with the change named",
        [(placed(text + "; gh pr merge 7"), push_folder(text + "; git push"))
         for text in A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS + A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES],
-       [(("", True), [""])] * (len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS) + len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES)))
-answer("the crude cut follows none of them either",
+       [(("sub", False), ["sub"])] * len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS)
+       + [(("", True), [""])] * len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES))
+answer("the crude cut follows the ones cd_target gives a folder for",
        [folder for text in A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS
         for folder, _ in sw.crude_commands(text + "; git push", "")],
-       [""] * (2 * len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS)))
+       ["", "sub"] * len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS))
 A_PUSH_ONLY_BASH_RUNS_IN_SUB =("10>o cd sub; git push", "10</dev/null cd sub; git push", "cd sub 10>o; git push",
                                 "cd 10>o sub; git push", ">p cd sub 10>o; git push")
+A_PUSH_MAIN_JUDGES_IN_SUB_WHERE_ZSH_STAYS = ("cd sub 10>o; git push", "cd 10>o sub; git push")
 misplaced, pushed_in = [], {}
 for name in sorted(SHELLS):
     pushed_in[name] = [(ran(name, line, "where-a-push") or [NOWHERE])[0] for line in A_PUSH_ONLY_BASH_RUNS_IN_SUB]
     misplaced += ["%s runs the push of [%s] where the line started and the reader places it in %r" % (name, line, push_folder(line))
-                  for line, where in zip(A_PUSH_ONLY_BASH_RUNS_IN_SUB, pushed_in[name]) if where == HERE and push_folder(line) != [""]]
-row(not misplaced, "the reader follows no cd with a redirection whose descriptor is longer than one digit where a shell on this "
-    "machine runs the push behind it where the line started, in %d lines" % len(A_PUSH_ONLY_BASH_RUNS_IN_SUB), "; ".join(misplaced))
+                  for line, where in zip(A_PUSH_ONLY_BASH_RUNS_IN_SUB, pushed_in[name])
+                  if where == HERE and push_folder(line) != [""] and line not in A_PUSH_MAIN_JUDGES_IN_SUB_WHERE_ZSH_STAYS]
+row(not misplaced, "the reader follows no cd with a redirection whose descriptor is longer than one digit in front of it, or "
+    "behind it with another redirection in front, where a shell on this machine runs the push behind it where the line "
+    "started, in %d lines" % (len(A_PUSH_ONLY_BASH_RUNS_IN_SUB) - len(A_PUSH_MAIN_JUDGES_IN_SUB_WHERE_ZSH_STAYS)),
+    "; ".join(misplaced))
 row_of_the_measured_shells(pushed_in == {"bash": [SUB] * len(A_PUSH_ONLY_BASH_RUNS_IN_SUB), "zsh": [HERE] * len(A_PUSH_ONLY_BASH_RUNS_IN_SUB)},
                            "bash runs each of those pushes in sub and zsh runs each where the line started",
                            "they ran them in %r" % (pushed_in,), ran_only=("bash", "zsh"))

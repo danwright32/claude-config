@@ -1041,55 +1041,19 @@ def cd_target(text):
     A bare cd goes home. Only a leading tilde is expanded later; a variable stays as written, so
     the caller refuses it rather than guessing what it holds. `cd>/dev/null <dir>` is a cd too
     (spaced, claude-config#3252).
-
-    A descriptor is one digit in zsh and any number in bash, so a redirection with a longer one
-    moves bash alone (claude-config#5132). Behind the word cd (`cd sub 10>o`, `cd 10>o sub`) this
-    gives the folder bash enters, as it did before that issue: the gates outside this file ask
-    this name, and each judges what is run in that folder. In front of the word cd (`10>o cd sub`)
-    it gives none, as it did before. So a folder here is not one both shells enter, which is what
-    _folder_both_shells_enter gives and this file's own reading asks, and None does not say that
-    nothing moves, which is what _moves_a_shell says.
     """
-    return _folder_of_a_cd(text, False)
-
-
-def _folder_both_shells_enter(text):
-    """The folder cd_target gives where bash and zsh both enter it, or None: none for a cd with a
-    redirection whose descriptor is longer than one digit, which moves bash alone
-    (claude-config#5132). Asked through cd_target, so an answer a gate keeps of that is used."""
-    folder = cd_target(text)
-    if folder is None:
-        return None
-    written = _words_of_a_cd(text)
-    return None if written is None or _redirects_a_descriptor_only_bash_reads(written[1], written[2]) else folder
-
-
-def _moves_a_shell(text):
-    """Whether a simple command is a cd that moves bash or zsh: one cd_target gives a folder for,
-    or one it gives none for only because a redirection in front of the cd has a descriptor longer
-    than one digit, which moves bash to a folder no reading follows (claude-config#5132)."""
-    return _folder_of_a_cd(text, True) is not None
-
-
-def _words_of_a_cd(text):
     text = spaced(join_continuations(text))
+    behind_a_subscript = False
     if "[" in text and not ADDS_NAME:
         behind = _behind_subscripted_settings(text)
         if behind is not None:
             if behind[2] or not MOVES_BOTH_SHELLS_BEHIND_A_SETTING.match(behind[1]):
                 return None
-            text = " ".join(behind[0] + [behind[1]])
+            text, behind_a_subscript = " ".join(behind[0] + [behind[1]]), True
     typed = text
     if ZSH_PAST:
         text = _zsh_in_shell(text)
-    return (typed,) + tuple(_words_as_written(text))
-
-
-def _folder_of_a_cd(text, with_a_descriptor_only_bash_reads_in_front):
-    written = _words_of_a_cd(text)
-    if written is None:
-        return None
-    typed, words, bare = written
+    words, bare = _words_as_written(text)
     i, n = 0, len(words)
     files_written = []
     redirected = False
@@ -1109,8 +1073,7 @@ def _folder_of_a_cd(text, with_a_descriptor_only_bash_reads_in_front):
             files_written.append(posixpath.normpath(opened[1]))
     if i >= n or words[i] != "cd":
         return None
-    if not with_a_descriptor_only_bash_reads_in_front and _redirects_a_descriptor_only_bash_reads(
-            words[:i], None if bare is None else bare[:i]):
+    if (redirected or behind_a_subscript) and _redirects_a_descriptor_only_bash_reads(words, bare):
         return None
     if redirected and not _both_shells_run_a_cd_behind(typed):
         return None
@@ -1708,7 +1671,7 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                           "how": how})
         if bars is not None:
             text = "".join(s[a:b] for a, b in zip([bars[0]] + [bar + 1 for bar in bars[1]], bars[1] + [end]))
-        target = _folder_both_shells_enter(text)
+        target = cd_target(text)
         if target is not None and how not in ("|", "&"):
             f["cwd"], f["old"] = moved(f["cwd"], f["old"], target)
 
@@ -2634,7 +2597,7 @@ def crude_commands(s, cwd=""):
         if text.strip():
             found.extend((cwd, inner) for inner in crude_inner(text))
             out.append((cwd, text))
-            target = _folder_both_shells_enter(text)
+            target = cd_target(text)
             if target is not None:
                 cwd, old = moved(cwd, old, target)
     return out + found
@@ -5540,7 +5503,7 @@ def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None)
     # runs them (_braces_judged), and what a later command is read against only where the
     # command is a cd. Elsewhere it is left as typed, as it was before any word but the name
     # was read.
-    if why and behind and not (unsure or _moves_a_shell(t) or _braces_judged(lead + t, headed)):
+    if why and behind and not (unsure or cd_target(t) is not None or _braces_judged(lead + t, headed)):
         why = ""
         if made is None:
             return [], False
@@ -5557,7 +5520,7 @@ def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None)
             more, crude = _records(string, d, depth, scripts, fields, unheld, feed, braces="top")
         if crude or unsure:
             why = why or (WHY_BRACE if named else WHY_BRACE_WORD)
-        elif _moves_a_shell(string):
+        elif cd_target(string) is not None:
             why = WHY_EVAL_CD if named else why or WHY_BRACE_WORD
     if why:
         more.append((d, t, BRACE + "\x1d" + why, rest, assigns, field, depth))
@@ -6568,7 +6531,7 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
                     head, _ = first_word(rest2)
                     if head and head[0] in "$`":
                         why = WHY_VARIABLE
-                    elif wrapper == "eval" and _moves_a_shell(t2):
+                    elif wrapper == "eval" and cd_target(t2) is not None:
                         why = WHY_EVAL_CD
         out.append((d, t, wrapper + ("\x1d" + why if why else ""), rest, assigns, field, depth))
         out.extend(inner)
@@ -6929,8 +6892,8 @@ def read_lists(raw, first, reading, in_bytes, places=False, by_number=frozenset(
 
 
 # ---- a folder change the commands reading does not follow (claude-config#5300) -------------------
-# commands() moves a shell's directory for a cd that shell runs itself (_folder_both_shells_enter)
-# and for nothing else, so the directory a record carries says nothing of a command that changes folder any other
+# commands() moves a shell's directory for a cd that shell runs itself (cd_target) and for nothing
+# else, so the directory a record carries says nothing of a command that changes folder any other
 # way. The shells do not agree on where three of the other forms leave the shell (`command cd a`
 # moves bash, sh and dash and not zsh; `chdir a` moves zsh and dash and is no command to bash or
 # sh; `pushd a` moves bash, sh and zsh and is no command to dash: bash 3.2.57, zsh 5.9, sh and
@@ -7079,9 +7042,8 @@ def folder_moves(text, words, rest, wrap, place):
     """What one command does to the folder commands run in that commands() does not follow, as
     marks with 0x1d between them, or "" for a command that does nothing of the kind:
 
-      S:<form>  it moves the shell around it: pushd, popd, chdir, a cd that
-                _folder_both_shells_enter gives no folder for (`command cd`, `cd sub 10>o`), an
-                eval or a braced word that holds a cd
+      S:<form>  it moves the shell around it: pushd, popd, chdir, a cd that cd_target does not
+                read (`command cd`), an eval or a braced word that holds a cd
       M:<form>  it runs a text no reading holds, which may move the shell around it: a sourced
                 file, an alias the command defines, a trap, an eval of a variable. The form is
                 the command as written, what it is, and MAY_MOVE
@@ -7114,7 +7076,7 @@ def folder_moves(text, words, rest, wrap, place):
     elif head in SHELL_MOVES:
         found.append("S:" + head)
     elif head == "cd":
-        if name is None and _folder_both_shells_enter(text) is None:
+        if name is None and cd_target(text) is None:
             found.append("S:" + " ".join(before + ["cd"]) if before else "S:a cd written a way no gate reads")
     elif head in ("source", "."):
         found.append("M:%s, a sourced file%s" % (_as_written(rest), MAY_MOVE))
