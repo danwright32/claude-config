@@ -263,19 +263,21 @@ else fail=$((fail+1)); echo "FAIL: #3901 a push holding a counted copy should ha
 FAKE_GIT_2337="$TMPROOT/fake-git-2337"; mkdir -p "$FAKE_GIT_2337"
 cat > "$FAKE_GIT_2337/git" <<STUB
 #!/usr/bin/env bash
-case "\${STUB_GIT_FAIL:-}" in
-  tree) [ "\${1:-}" = rev-parse ] && [[ "\$*" == *'HEAD^{tree}'* ]] && exit 128 ;;
+fail=""; IFS= read -r fail < "$FAKE_GIT_2337/fail" 2>/dev/null
+case "\$fail" in
+  tree) [ "\${1:-}" = rev-parse ] && [[ "\$*" == *'^{tree}'* ]] && exit 128 ;;
   copy) [[ " \$* " == *" ls-tree "* ]] && [[ "\$*" == *newmod* ]] && exit 128 ;;
   src)  [[ " \$* " == *" ls-tree "* ]] && [[ "\$*" == *mod-kit/hooks/hold.ts* ]] && [[ "\$*" != *newmod* ]] && exit 128 ;;
   grep) [[ " \$* " == *" grep -l "* ]] && exit 128 ;;
-  emptytree) [ "\${1:-}" = rev-parse ] && [[ "\$*" == *'HEAD^{tree}'* ]] && exit 0 ;;
+  emptytree) [ "\${1:-}" = rev-parse ] && [[ "\$*" == *'^{tree}'* ]] && exit 0 ;;
 esac
 exec "$GIT_REAL" "\$@"
 STUB
 chmod +x "$FAKE_GIT_2337/git"
 for mode in none tree copy src grep emptytree; do
   W="$(mk_modkit_repo)"; put_copy "$W" hold.ts 'export const HOLD = 1\n' "new mod"
-  STUB_GIT_FAIL="$mode" run_hook "$W" "git push" "$FAKE_GIT_2337:$PATH_STUB"
+  printf '%s\n' "$mode" > "$FAKE_GIT_2337/fail"
+  run_hook "$W" "git push" "$FAKE_GIT_2337:$PATH_STUB"
   if [ "$mode" = none ]; then
     want_code 0 "#2337 control: the same stub with nothing failing still counts the identical copy"
   else
