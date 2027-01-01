@@ -25805,8 +25805,15 @@ them. A flag may or may not take the word after it (`supabase projects --region 
 runs as the create), so the command is read both ways for each flag and refused where any
 reading is one of the four; `--workdir` alone always takes its value. The same reading finds
 `supabase db reset` behind a flag such as `--last 2`. Only `--help`
-lets one through, since `--local` and `--dry-run` mean nothing to them. `supabase projects list`,
+lets one through, since `--local` and `--dry-run` mean nothing to them, and only where no flag
+sits right before it: a flag may take it for its value, so `--db-password --help` sets a password
+and asks for no help. `supabase projects list`,
 `supabase branches list` and `supabase branches get` go ahead, and by day nothing changes.
+What counts as a deploy or a database change is read the same way, by day and by night
+(`readEitherWay` in `hooks/nobuild.ts`, one copy for both files): `supabase functions --jobs 2
+deploy hello`, `supabase secrets --env-file x set` and `supabase db --jobs 2 push` are the
+deploy and the database change they run as, where the value of a flag off the list used to be
+read as the subcommand. A dry run and a request for help are judged as before.
 
 **A connected service's own confirmation is declined while you sleep** (#5968). A connector can
 stop in the middle of a call and ask for a confirmation in a dialog of its own (Claude Code's

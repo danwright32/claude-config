@@ -1769,6 +1769,16 @@ describe("the Supabase connector's calls that spend or deploy overnight (#6074)"
     ])
     await passes(['supabase db --last 2 reset', 'supabase db --last 2 reset --linked=false', 'supabase db --last 2 reset --linked --help'])
   })
+  test('a help word right after a flag may be that flag\'s value and no request for help, so it lets no paid command through', async () => {
+    for (const sub of TYPED_ADDS_TO_BILL)
+      await refused([
+        [`supabase ${sub} x --db-password --help`, typedBill(sub)],
+        [`supabase ${sub} x --region -h`, typedBill(sub)],
+        [`supabase ${sub} --org-id --help x --region us-east-1`, typedBill(sub)],
+        [`supabase ${sub} x -p --help`, typedBill(sub)],
+      ])
+    await passes(['supabase projects create x --region us-east-1 --help', 'supabase projects create --region=us-east-1 --help', 'supabase branches create x -h', 'supabase bootstrap --help'])
+  })
   test('the refusal of a typed one reads as the connector one does: it can add to the bill and waits for the morning', () => {
     expect(overnightDeny(typedBill('projects create'))).toBe(
       'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not make or wake a database with supabase projects create, which can add to the bill. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.',

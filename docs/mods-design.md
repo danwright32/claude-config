@@ -2461,9 +2461,15 @@ the ban list knowing that an action it does not name is approved.
   `readEitherWay` reads the command both ways at each flag (`--workdir` alone always takes its
   value, a flag joined by `=` takes none) and refuses where any reading opens with one of the
   four. It keeps a reading only by the words it has matched, so forty flags cost no more than
-  one. The same reading finds `supabase db reset` behind a flag such as `--last 2`. The delete and
+  one. The same reading finds `supabase db reset` behind a flag such as `--last 2`. It lives in
+  `hooks/nobuild.ts`, one copy, and that file's `supabaseDeploys` and `supabaseDatabaseChange`
+  read with it too, by day and by night, so `supabase functions --jobs 2 deploy hello` is a
+  deploy and `supabase db --jobs 2 push` a database change; `supabaseReadings`, which took a
+  value only for the flags in `SUPABASE_VALUED`, is gone, and that list now decides only which
+  `--dry-run` or `--help` is a flag's value. The delete and
   pause verbs need none of it, being looked for among the first five words and not by place. Only
-  a request for help lets a typed one through: `--local` and `--dry-run` mean nothing to them.
+  a request for help lets a typed one through, and only where no flag sits right before it, since
+  `--db-password --help` sets a password: `--local` and `--dry-run` mean nothing to them.
   Those are every subcommand that makes or wakes one in Supabase's command line 2.75.0, read on
   2027-01-01, and in its published reference that day. `supabase backups restore` rewinds a
   database and adds nothing to the bill, so it is not among them (#6218). A function deploy

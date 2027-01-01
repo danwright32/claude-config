@@ -1,6 +1,6 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
-import { flagWords, ghWords, hasFlag, packageName, type Cmd } from './nobuild.ts'
+import { flagWords, ghWords, hasFlag, packageName, readEitherWay, type Cmd } from './nobuild.ts'
 import { asTyped, codeLines } from './inlinecode.ts'
 import { asGhApi, isGithubApi, webRequest } from './webrequest.ts'
 import { gitGlobals } from './gitplace.ts'
@@ -228,29 +228,9 @@ const subcommandWords = (cmd: string, args: readonly string[]): string[] =>
 const LINKED_OFF = /^(?:0|f|false)$/i
 const linkedOn = (w: string): boolean => w === '--linked' || (w.startsWith('--linked=') && !LINKED_OFF.test(w.slice('--linked='.length)))
 
-type Reading = { seen: readonly string[]; skips: boolean }
-const ALWAYS_TAKES_NEXT = '--workdir'
-const readEitherWay = (args: readonly string[], paths: readonly (readonly string[])[]): string | undefined => {
-  let readings: Reading[] = [{ seen: [], skips: false }]
-  for (const w of args) {
-    const next = new Map<string, Reading>()
-    const keep = (seen: readonly string[], skips: boolean) => next.set(`${skips} ${seen.join(' ')}`, { seen, skips })
-    for (const { seen, skips } of readings) {
-      if (skips) keep(seen, false)
-      else if (w.startsWith('-') && w !== '-') {
-        if (w !== ALWAYS_TAKES_NEXT) keep(seen, false)
-        if (w !== '--' && !w.includes('=')) keep(seen, true)
-      } else {
-        const now = [...seen, w]
-        const open = paths.filter(path => now.every((word, i) => path[i] === word))
-        if (open.some(path => path.length === now.length)) return now.join(' ')
-        if (open.length) keep(now, false)
-      }
-    }
-    readings = [...next.values()]
-  }
-  return undefined
-}
+const isHelp = (w: string): boolean => w === '--help' || w === '-h'
+const mayTakeNext = (w: string | undefined): boolean => w !== undefined && w.startsWith('-') && w !== '-' && !w.includes('=')
+const helpThatNoFlagTakes = (flags: readonly string[]): boolean => flags.some((w, i) => isHelp(w) && !mayTakeNext(flags[i - 1]))
 const TYPED_ADDS_TO_BILL = [['bootstrap'], ['projects', 'create'], ['branches', 'create'], ['branches', 'unpause']]
 const DB_RESET = [['db', 'reset']]
 
@@ -259,9 +239,9 @@ export const serviceBan = (words: readonly string[]): string | undefined => {
   if (!SERVICE_CLIS.has(cmd)) return undefined
   const args = words.slice(1)
   const flags = flagWords(args)
-  if (flags.some(w => w === '--help' || w === '-h')) return undefined
-  const paid = cmd === 'supabase' ? readEitherWay(args, TYPED_ADDS_TO_BILL) : undefined
+  const paid = cmd === 'supabase' && !helpThatNoFlagTakes(flags) ? readEitherWay(args, TYPED_ADDS_TO_BILL) : undefined
   if (paid) return `make or wake a database with supabase ${paid}, which can add to the bill`
+  if (flags.some(isHelp)) return undefined
   if (flags.some(w => w === '--local' || w === '--dry-run')) return undefined
   const plain = subcommandWords(cmd, args).slice(0, DEPTH)
   if (OWN_SETTINGS.has(cmd) && /^config(?::|$)/.test(plain[0] ?? '')) return undefined
