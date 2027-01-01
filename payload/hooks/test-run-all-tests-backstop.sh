@@ -240,7 +240,7 @@ lacks "... and leaves the backstop to that run" "the backstop stops every suite"
 lacks "... saying nothing of having none" "no backstop" "$out"
 
 mkdir -p "$TMPROOT/runner-copy"; COPY="$(cd "$TMPROOT/runner-copy" && pwd)"
-cp "$RUNNER" "$COPY/" && cp -R "$DIR/lib" "$COPY/lib"
+cp "$RUNNER" "$COPY/" && cp -RL "$DIR/lib" "$COPY/lib"
 copy_run() {
   RUNNER="$COPY/run-all-tests.sh" run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150
 }

@@ -113,7 +113,7 @@ session(){ # id lastSeen closedAt cwd request
 }
 process_runs(){
   mkdir -p "$WORK/pids"
-  [ -s "$WORK/pids/$1" ] || (sleep 1200 >/dev/null 2>&1 & echo $! > "$WORK/pids/$1")
+  [ -s "$WORK/pids/$1" ] || (sleep 1200 </dev/null >/dev/null 2>&1 & echo $! > "$WORK/pids/$1") </dev/null >/dev/null 2>&1
   printf '{"pid":%s,"sessionId":"%s","cwd":"%s"}' "$(cat "$WORK/pids/$1")" "$1" "$WORK" > "$HOME/.claude/sessions/$(cat "$WORK/pids/$1").json"
 }
 process_gone(){ [ ! -s "$WORK/pids/$1" ] || rm -f "$HOME/.claude/sessions/$(cat "$WORK/pids/$1").json"; }
