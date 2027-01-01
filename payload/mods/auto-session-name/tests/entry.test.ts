@@ -64,6 +64,8 @@ test('an answer settles only the try it belongs to, and never one already seen c
   expect(takesAnswer(second, second, 'failed')).toBe(true)
   expect(takesAnswer(second, { ...second, count: 1 }, 'connected')).toBe(false)
   expect(takesAnswer(second, { ...second, account: 'a:o' }, 'connected')).toBe(false)
+  expect(takesAnswer({ ...second, at: 9 }, second, 'failed')).toBe(false)
+  expect(takesAnswer({ ...second, at: 9 }, second, 'connected')).toBe(false)
   expect(takesAnswer({ ...second, outcome: 'opened' }, second, 'connected')).toBe(false)
   expect(takesAnswer({ ...second, outcome: 'opened' }, second, 'failed')).toBe(false)
   expect(takesAnswer({ ...second, outcome: 'failed' }, second, 'failed')).toBe(false)

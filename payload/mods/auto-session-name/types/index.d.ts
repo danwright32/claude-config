@@ -18,8 +18,8 @@ export type AutoSessionNameRecord = {
   gap?: { account: string; since: number } | null
   offByHandAt?: number | null
   opened?: { account: string; at: number; count: number } | null
-  byName?: { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; isSaid?: boolean } | null
-  typed?: { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; why?: string; entry?: string } | null
+  byName?: { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; askedAt?: number; count?: number; isSaid?: boolean } | null
+  typed?: { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; why?: string; typedAt?: number | null; entry?: string } | null
 }
 
 declare module 'claude-code' {
@@ -27,6 +27,14 @@ declare module 'claude-code' {
     'auto-session-name': {
       record: AutoSessionNameRecord | null
       runningTurn: string | null
+      known: {
+        copy: string
+        turn: string | null
+        calls: Record<string, { isDialog: boolean; isRunning: boolean; agentId: string | null; at: number; heardBy: string }>
+        keyHolders: string[]
+        isPromptCovered: boolean
+        isShellMode: boolean
+      } | null
       aside: { isHeld: boolean; text: string | null; clearedAt: number; before: { isHeld: boolean; text: string | null } } | null
     }
   }

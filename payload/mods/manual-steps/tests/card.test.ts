@@ -197,6 +197,12 @@ describe('putBack', () => {
     expect(putBack(prior, null)).toEqual({ ...prior, steps: [open] } as StepsCard)
   })
 
+  test('brings back a question that only the card taken away asked as a step (#6161)', () => {
+    const asksIt = { heading: 'Another', steps: [{ title: 'May I list them?', location: 'this session' }] } as StepsCard
+    expect(keepAdded(asksIt, { ...prior, steps: [{ ...question, isAdded: true }] })).toEqual(asksIt)
+    expect(putBack(prior, asksIt)).toEqual(prior)
+  })
+
   test('leaves no card where nothing open is left', () => {
     expect(putBack(null, prior)).toBeNull()
     expect(putBack({ heading: 'A question for you', steps: [question] } as StepsCard, null)).toBeNull()
