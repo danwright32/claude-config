@@ -1886,7 +1886,12 @@ class SkillDocTests(unittest.TestCase):
     def test_the_optional_serve_settings_and_their_refusals_are_documented(self):
         for phrase in ("areas-serve-incomplete", "areas-web-needs-serve", "every area is native"):
             self.assertIn(phrase, self.text)
-        self.assertNotIn("A run also still needs `url`, `serve` and `ready`", self.text)
+        folder = os.path.join(HERE, "..")
+        pages = sorted(name for name in os.listdir(folder) if name.endswith(".md"))
+        self.assertIn("run-folders.md", pages)
+        for name in pages:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                self.assertNotIn("A run also still needs `url`, `serve` and `ready`", f.read(), name)
 
     def test_maintain_names_who_decides(self):
         self.assertIn("the runner, not the builder", self.text)

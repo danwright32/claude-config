@@ -16121,9 +16121,10 @@ can report success when it failed (claude-config#676, #677). `test-skill-integri
 a `SKILL.md` over 59,000 bytes, naming it and its length, because Claude Code puts a skill back after
 a compaction cut to 60,000 characters (claude-config#6130). A skill that long moves whole
 parts, steps and rules among them, to files beside `SKILL.md`, and leaves in each part's place a
-paragraph starting `**Read [<file>](<file>)` that says when to read it; `skill-audit.py whole <skill folder>` prints the
-skill with those parts put back, which is what a test of its words reads. What the check of skill
-helpers refuses includes a long running process
+paragraph starting `**Read [<file>](<file>)` that says when to read it. Each of those files holds,
+within its first five lines, a paragraph starting `Part of [SKILL.md](SKILL.md)` with a blank line
+after it. `skill-audit.py whole <skill folder>` prints the skill with those parts put back, which is
+what a test of its words reads. What the check of skill helpers refuses includes a long running process
 whose status is checked only as it starts: one held on an attribute is followed through the methods
 of its class, and a method that ends it must read how it ended. A local process whose status was
 read while it ran and which is then handed to something the check cannot follow is printed as a

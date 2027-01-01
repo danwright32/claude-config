@@ -69,9 +69,19 @@ if [[ -z "$missing" ]]; then ok; else bad "SKILL.md's last step does not ask the
 # The skill says what records the settlement, and what never does.
 grep -q 'Only Dan.s own choice of Settled records it' "$SKILL" && ok || bad "SKILL.md does not say only Dan's choice of Settled records it"
 grep -q '"issue": <the issue number>' "$SKILL" && ok || bad "SKILL.md does not show naming the issue in the metadata"
-# The skill reaches every project, so a literal number there is one project's issue, and the worked
-# example is what gets copied (L562): it names the issue by a placeholder, never a number (#987 review).
-grep -q -E '"issue": [0-9]' "$SKILL" && bad "SKILL.md shows a literal issue number in the metadata, which every project would copy" || ok
+says_nowhere() {
+  local words="$1" why="$2" found
+  shift 2
+  found="$(grep -lE "$words" "$@")"
+  case $? in
+    0) bad "$(basename "$(head -n 1 <<< "$found")") $why" ;;
+    1) ok ;;
+    *) bad "the skill's files could not all be read for: $words" ;;
+  esac
+}
+NUMBERED='"issue": [0-9]'
+ALWAYS_ENDS='Every run of this skill ends with'
+says_nowhere "$NUMBERED" "shows a literal issue number in the metadata, which every project would copy" "$DIR"/*.md
 
 # #1010: Settled was recorded for the session's folder (Slate) while the refused edit was on another
 # project. The worked call names the refused call, and the skill says how to name a project when no
@@ -94,8 +104,12 @@ else
   [[ "$exit_section" == *"\"source\": \"$skip_source:"* ]] && ok || bad "the nothing to render section does not show the guard's own question's source"
   [[ "$exit_section" == *"no switcher"* ]] && ok || bad "the nothing to render section does not say no switcher is built"
 fi
-# Its "ask nothing" must not be contradicted by a last step that every run ends with the picker.
-grep -q 'Every run of this skill ends with' "$SKILL" && bad "SKILL.md says every run ends with the settled picker, which the nothing to render exit contradicts" || ok
+says_nowhere "$ALWAYS_ENDS" "says every run ends with the settled picker, which the nothing to render exit contradicts" "$DIR"/*.md
+printf '%s\n' '{"issue": 12}' "$ALWAYS_ENDS the picker." > "$TMP/part.md"
+for words in "$NUMBERED" "$ALWAYS_ENDS"; do
+  said="$(says_nowhere "$words" "was caught" "$SKILL" "$TMP/part.md")"
+  [[ "$said" == "FAIL: part.md was caught" ]] && ok || bad "'$words' in a part beside SKILL.md was not caught (got: $said)"
+done
 
 # The check is seen to fail: a skill whose source drifted from the guard's is caught.
 sed "s/\"source\": \"$source_v\"/\"source\": \"design-done\"/" "$SKILL" > "$TMP/drifted.md"
