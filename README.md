@@ -15993,7 +15993,13 @@ named with both figures and counted neither passed nor failed, and its piece pri
 the core count, or one that cannot be read, it is a failure (#5378). Beside it,
 `test-skill-integrity.sh` fails on a relative link in a skill's markdown that reaches no file and on
 a file shaped like a test that nothing runs, and `test-skill-helper-exits.sh` on a skill helper that
-can report success when it failed (claude-config#676, #677). That includes a long running process
+can report success when it failed (claude-config#676, #677). `test-skill-integrity.sh` also fails on
+a `SKILL.md` over 59,000 bytes, naming it and its length, because Claude Code puts a skill back after
+a compaction cut to 60,000 characters (claude-config#6130). A skill that long keeps its steps and
+rules in `SKILL.md` and moves reference parts to files beside it, each under a paragraph starting
+`**Read [<file>](<file>)` that says when to read it; `skill-audit.py whole <skill folder>` prints the
+skill with those parts put back, which is what a test of its words reads. What the check of skill
+helpers refuses includes a long running process
 whose status is checked only as it starts: one held on an attribute is followed through the methods
 of its class, and a method that ends it must read how it ended. A local process whose status was
 read while it ran and which is then handed to something the check cannot follow is printed as a
