@@ -103,9 +103,9 @@ cp "$HOOK_NOW" "$NO_READER/"; cp -RL "$DIR/lib" "$NO_READER/lib"; cp -RL "$DIR/.
 HOOK="$NO_READER/${HOOK_NOW##*/}"
 push_page "$SEALED" "$PAGE"
 unshown "SEALED_PAGE_TEXT" "#5679 (control) a copy of the gate with the check beside it leaves the page out"
-rm -f "$NO_READER/lib/ar-review-diff.sh"
+rm -f "$NO_READER/lib/sealed-design-pages.sh"
 push_page "$SEALED" "$PAGE"
-read_by_judge "a sealed page where the lessons review's reader is missing"
+read_by_judge "a sealed page where the shared reader of seals is missing"
 HOOK="$HOOK_NOW"
 
 require_tests_suite_result

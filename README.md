@@ -11389,7 +11389,7 @@ A push whose code is more than one reading holds leaves out its settled design r
 (#5679; Dan, 2027-01-01: leave out a page whose seal is intact, as the lessons review already
 does). An Ovation branch changed 15 of them, 8.8 of the 10 MB of its diff, and was past the cap of
 32 parts at any load, while the code beside them was about 200 KB. The question is the lessons
-review's own (`ar_sealed_design_page` in `lib/ar-review-diff.sh`, described under "A branch over the
+review's own (`lib/sealed-design-pages.sh`, which both run, described under "A branch over the
 cap"), asked of the tree the push delivers, so a page the same command's commit edits by hand is
 read. The page is added to the patterns no gate shows, so the judge sees its path marked never
 shown, and the gate's record of the push and every refusal name it. A push that fits one reading

@@ -169,8 +169,6 @@ PC_GATE=tests
 # whole_above_zero is not found, which reads as a value that failed, so the default deadline stands.
 # shellcheck source=lib/whole-number.sh
 . "$HOOK_DIR/lib/whole-number.sh" 2>/dev/null || true
-# shellcheck source=lib/ar-review-diff.sh
-. "$HOOK_DIR/lib/ar-review-diff.sh" 2>/dev/null || true
 TESTS_DEADLINE="$(whole_above_zero "${REQUIRE_TESTS_DEADLINE_SECONDS:-}" 2>/dev/null)" || :
 [ "$TESTS_DEADLINE" -le 110 ] 2>/dev/null || TESTS_DEADLINE=110
 # The cap on further readings, lowered for the suite; a value above 40 or one that fails leaves 40.
@@ -493,18 +491,18 @@ modkit_note() {
 
 sealed_list=""
 leave_out_sealed_pages() {
-  local f tree
-  declare -F ar_sealed_design_page >/dev/null 2>&1 || return 1
+  local f tree asked=""
   tree="$(pc_push_tree)"
   [ -n "$tree" ] || return 1
   while IFS= read -r f; do
     case "$f" in ''|*['*?[\']*) continue ;; esac
+    is_test "$f" || asked="$asked$f"$'\n'
+  done <<< "$PC_FILES"
+  while IFS= read -r f; do
     gate_over && time_cut "checking which settled design pages are sealed"
-    is_test "$f" && continue
-    ar_sealed_design_page "$tree" "$f" || continue
     PC_EXCLUDES+=(":(exclude)$f")
     sealed_list="${sealed_list}  - ${f}"$'\n'
-  done <<< "$PC_FILES"
+  done < <(printf '%s' "$asked" | bash "$HOOK_DIR/lib/sealed-design-pages.sh" "$tree" 2>/dev/null)
   [ -n "$sealed_list" ]
 }
 sealed_note() {
