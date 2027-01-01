@@ -79,22 +79,23 @@ const PICKERS = 'pickers?(?! (?:manners|mods?|guards?|code|files?|rules?|tests?|
 const NONE_GIVEN =
   '(?:no|not|never|without|cannot|cant|(?:did|do|does|was|were|is|are|have|has|had|wo|could|would|should)nt|missing|refused|blocked|hidden|hid|hiding|gone|lost|dropped|instead of|rather than|skip\\w*|stopp\\w+|turn(?:ed)? off|forg[eo]t|disappeared|vanished|should have|shouldve|supposed to)'
 
-const TO_A_PICKER = `(?:(?!(?:without|instead|unless|until|before|if|and|but|or|for|want|need|skip\\w*|hid\\w*) )\\w+ ){0,5}?${PICKERS}`
+const TO_A_PICKER = `(?:(?:me|us|you|a|the|any|that|this|my|your|another|more|those|these|some|such|to|be|see|have|use|using|showing|giving|asking|with|in) )*${PICKERS}`
 const PUT_ONE = '(?:show|give|ask|use|send|bring|make|open|raise|put|present|bother|worry)'
-const TOLD_TO_USE_NONE = [
-  `(?:dont|do not|never|no need to) (?:ever |even |just |please )*${PUT_ONE} ${TO_A_PICKER}`,
-  `(?:stop|quit|no more|enough) ${TO_A_PICKER}`,
-  `(?:skip|drop|forget|never mind|turn off|avoid) ${TO_A_PICKER}`,
-  `(?:do|decide|go|pick|choose|answer|tell|say|list|ask|write|put) ${few(6)}(?:instead of|rather than|without) ${TO_A_PICKER}`,
-].map(told => anyOf(told))
-const LEADS_IN = '(?:(?:ok|okay|yes|no|please|just|and|then|so|but|actually|also|now|again|always|tonight|today|i said|from now on|(?:for|on|in) (?:(?!you )\\w+ ){0,3}\\w+) )*'
-const TELLS_IT_TO = new RegExp(`^${LEADS_IN}$|^(?!.*\\b(?:you|they|why|when|if)\\b).*(?:and|then|but|so) ${LEADS_IN}$|(?:^| )(?:(?:can|could|would|will|rather) you|(?:told|asked|want|need) you(?: to)?|why (?:dont|cant|wont) (?:you|we)|why not)(?: (?:please|just))* $`)
+const TOLD_TO_USE_NONE = anyOf(
+  `(?:dont|do not|never) (?:ever |even |just |please )*${PUT_ONE} ${TO_A_PICKER}`,
+  `(?:stop|quit|no more|enough|skip|drop|forget|never mind|turn off|avoid) ${TO_A_PICKER}`,
+  `(?:do|decide|go|pick|choose|answer|tell|say|list|ask|write|put) (?:(?:it|that|this|them|me|us|in|plain|text|words|here|now|again|yourself) )*(?:instead of|rather than|without) ${TO_A_PICKER}`,
+)
+const SAID_FIRST = 'ok|okay|yes|no|please|just|then|actually|now|tonight|today|i said|from now on'
+const LEADS_IN = `(?:(?:${SAID_FIRST}|also|always|(?:for|on|in) (?:(?!you )\\w+ ){0,3}\\w+) )*`
+const TELLS_IT_TO = new RegExp(`^${LEADS_IN}$|^(?!.*\\b(?:you|they|sessions?|why|when|if)\\b).*(?:and|then|but|so) ${LEADS_IN}$|(?:^| )(?:(?:can|could|would|will|rather) you|(?:told|asked|want|need) you(?: to)?|why (?:dont|cant|wont) (?:you|we)|why not)(?: (?:please|just))* $`)
 const WANTS_NONE = anyOf(
-  `(?:dont|do not|doesnt|never) (?:really )?(?:want|need) ${TO_A_PICKER}`,
+  `(?:dont|do not|doesnt|never|no) (?:really )?(?:want|need) (?:for )?${TO_A_PICKER}`,
   `(?:should|must|need)(?:nt| not) (?:be|${PUT_ONE}) ${TO_A_PICKER}`,
   `no ${PICKERS} (?:needed|necessary|required|please|thanks)`,
 )
-const NO_PICKER = new RegExp(`^(?!(?:so|but|and) )${LEADS_IN}no ${PICKERS}(?! (?:again|yet|either|came|showed|shown|appeared|was|here|there|this time|for (?:that|it)))(?= |$)`)
+const NO_PICKER = new RegExp(`^(?:(?:${SAID_FIRST}) )*no ${PICKERS}(?:$| (?:just|tonight|today|from now on|for(?! (?:that|it)(?: |$)))(?: |$))`)
+const ASKED_WHY_NONE = /(\bno pickers?)[\s.,;:!]+(?=(?:again|why|how come)\b)/gi
 
 const COMPLAINS = anyOf(`${NONE_GIVEN} (?:\\w+ )*?${PICKERS}`, `${PICKERS} (?:\\w+ )*?${NONE_GIVEN}`)
 const NOT_A_REQUEST = /(?:^| )(?:why|keep|keeps|kept|you always|did you|do you)(?: |$)/
@@ -110,20 +111,16 @@ const ASKS_FOR_ONE = anyOf(
 )
 
 type Said = 'wants' | 'declines' | 'neither'
-const isInstruction = (words: string): boolean =>
-  TOLD_TO_USE_NONE.some(told => {
-    const at = told.exec(words)?.index
-    return at !== undefined && TELLS_IT_TO.test(words.slice(0, at))
-  })
 const inClause = (words: string, isQuestion: boolean, ended: boolean): Said => {
-  if (isInstruction(words) || WANTS_NONE.test(words)) return 'declines'
+  const told = TOLD_TO_USE_NONE.exec(words)
+  if ((told !== null && TELLS_IT_TO.test(words.slice(0, told.index))) || WANTS_NONE.test(words)) return 'declines'
   if (!isQuestion && NO_PICKER.test(words)) return !ended && words.split(' ').length === 2 ? 'neither' : 'declines'
   return COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)) ? 'wants' : 'neither'
 }
 
 const SENTENCE_READ = 1000
 export const asksForPicker = (text: string): Said =>
-  (text.replace(/\[Image #\d+\]/g, ' ').match(/[^.!?\n]+[.!?]*/g) ?? [])
+  (text.replace(/\[Image #\d+\]/g, ' ').replace(ASKED_WHY_NONE, '$1 ').match(/[^.!?\n]+[.!?]*/g) ?? [])
     .flatMap(sentence => {
       const isQuestion = sentence.trimEnd().endsWith('?')
       return (sentence.slice(0, SENTENCE_READ).match(/[^,;:]+[,;:]?/g) ?? []).map(clause => inClause(wordsOf(clause).join(' '), isQuestion, /[.,;:]\s*$/.test(clause)))

@@ -214,6 +214,7 @@ describe('needsFault', () => {
       ['Please check the Harbor launch day with\nme before launching.', 'check the Harbor launch day with me before launching'],
       ['Build it, then stop and\r\n  ask me which day the Harbor launch goes live.', 'ask me which day the Harbor launch goes live'],
       ['Do not skip\n\nAsk me which day the Harbor launch goes live.', 'Ask me which day the Harbor launch goes live'],
+      ['Could you check the Harbor launch day with me before launching?', 'check the Harbor launch day with me before launching'],
       ['Things we never\n- Ask me which day the Harbor launch goes live.\n2. Then report', 'Ask me which day the Harbor launch goes live'],
       ['# What we do not\nAsk me which day the Harbor launch goes live.', 'Ask me which day the Harbor launch goes live'],
     ] as const)
@@ -228,6 +229,9 @@ describe('needsFault', () => {
       ['Finish the Harbor launch without having to ask me about the day.', 'Finish the Harbor launch without having to ask me about the day'],
       ["You shouldn't need to ask me about the Harbor launch day.", 'need to ask me about the Harbor launch day'],
       ["You mustn't ask me about the Harbor launch day.", 'ask me about the Harbor launch day'],
+      ['You are not required to ask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
+      ['It is not necessary to ask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
+      ["You aren't expected to ask me about the Harbor launch day.", 'ask me about the Harbor launch day'],
       ['There is no reason to ask me about the Harbor launch day.', 'no reason to ask me about the Harbor launch day'],
       ['Wait to check if the Harbor launch day is on the live account.', 'Wait to check if the Harbor launch day is on the live account'],
       ['Stop and check whether the Harbor launch is live.', 'Stop and check whether the Harbor launch is live'],

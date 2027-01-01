@@ -55,6 +55,19 @@ test('messages that ask where the picker is, or for one, are told from the ones 
     'no picker again',
     'I should not have to ask for a picker',
     "don't use plain text, use a picker",
+    "don't use plain text use a picker",
+    "don't ask me anything outside a picker",
+    'never ask me anything except in a picker',
+    'no picker at all',
+    'no picker popped up',
+    'no picker on that one',
+    'again no picker',
+    'no picker, again',
+    'No picker. Why?',
+    'no picker today?',
+    'The session stopped and put the question in text instead of a picker',
+    'tell me why you asked without a picker',
+    "don't make me ask for a picker",
     'skip the picker for the small ones. But where is the picker for the merge?',
   ])
     expect([text, asksForPicker(text)]).toEqual([text, 'wants'])
@@ -87,6 +100,13 @@ test('messages that ask where the picker is, or for one, are told from the ones 
     'can you stop giving me pickers',
     'ask me in plain text instead of a picker',
     'never mind the picker',
+    'no picker for this',
+    'No picker. Decide it yourself.',
+    'no need for a picker',
+    "I don't need to see a picker for this",
+    'decide without a picker',
+    'ask me again without a picker',
+    "I don't want you to use a picker",
   ])
     expect([text, asksForPicker(text)]).toEqual([text, 'declines'])
   for (const text of [

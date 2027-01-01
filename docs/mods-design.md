@@ -9827,19 +9827,24 @@ What picker manners does:
     different choices shared .81 and .32, and .74 and .29. The same choice reworded reached .82 and .50, but
     five rewordings fell short (the nearest at .86 and .46) and would still be refused: the strict side was
     taken, since a different question must not ride on his asking, and asking it nearer its first words
-    works. A number or a name swapped for another refuses it whatever the share.
+    works. A number or a name swapped for another refuses it whatever the share. One that only adds a
+    second target still counts as the same choice: refusing those lost one of the five questions the replay
+    recovers, whose picker had only added a date in its explanation, and he reads the added target in the
+    question before he answers.
   - What he types is read for the cheaper mistake: read wrongly as asking, one question already refused
-    reaches him; read wrongly as wanting none, a question he asked for is lost. So only a plain instruction
-    to the session, or a "no picker" that is not a question, takes a request back; a complaint in any
-    wording asks for it, and anything unclear leaves a request as it was.
+    reaches him; read wrongly as wanting none, a question he asked for is lost. So wanting none is the
+    short, closed list: an instruction to the session with only listed words between its verb and "picker",
+    or "no picker" followed by the end of the clause, "needed", "please", "just", "tonight", "for this" and
+    the like. Everything else about a missing picker asks for it. Two rounds of listing complaints instead
+    each left some out. Bare "no picker" with no mark after it leaves a request as it was.
   - A question put in plain words is remembered too, because one of the three had never been refused: the
     session had asked it at the end of a reply and he then asked why there was no picker.
   - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,
     so they start no interview and turn no picker off. Only the one session that handed over counts, not the
     ones before it. A sentence that session wrote into the prompt is not his, as Dan decided on 2026-10-13
     for every mod, and both real quotes of a handoff were such sentences, so both are still refused.
-  - Nothing of this skips a question that reached him before: it only adds quotes that pass. The rule for
-    `tool-asked` is as it was.
+  - Nothing of this skips a question that reached him before: it only lets more questions through, by
+    quotes that now pass and by a refused question he asks to see. The rule for `tool-asked` is as it was.
 - A call under the morning's source
   (`scope-modes-morning:<id>`) needs no reason of its own, since scope modes checked each row's, and is
   asked only where it is, to the letter, the one that mod keeps in its own state: any other is refused

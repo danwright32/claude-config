@@ -178,8 +178,8 @@ const TELLS_TO_ASK = new RegExp(
   ].join('|')})(?= |$)`,
   'g',
 )
-const TOLD_NOT_TO = /(?:^| )(?:dont|do not|never|no need|no reason|no point|not|no longer|without|avoid|rather than|instead of|cannot|cant|wont|(?:does|did|need|should|must|would|could)nt)(?: (?:stop|stopping|wait|waiting|hold|pause|pausing|and|to|then|or|just|ever|even|come|coming|go|going|back|have|having|need|needing|bother|worry|about|always|first|keep|in|for|you))* $/
-const SOMEBODY_ELSE_DOES = /(?:^| )(?:i|he|she|we|they|who|people|folks|everyone|everybody|someone|somebody|nobody|customers?|users?|clients?|readers?|friends?|managers?|teammates?|leads?|advisors?|agents?|reviewers?|(?:if|when|did|do|does|will|would|can|could) you)(?: (?:often|always|sometimes|usually|will|would|might|may|can|could|did|do|have|had|to|still|just|never|also|then))* $/
+const TOLD_NOT_TO = /(?:^| )(?:dont|do not|never|no need|no reason|no point|not|no longer|without|avoid|rather than|instead of|cannot|cant|wont|(?:is|are|does|did|need|should|must|would|could)nt)(?: (?:required|necessary|expected|stop|stopping|wait|waiting|hold|pause|pausing|and|to|then|or|just|ever|even|come|coming|go|going|back|have|having|need|needing|bother|worry|about|always|first|keep|in|for|you))* $/
+const SOMEBODY_ELSE_DOES = /(?:^| )(?:i|he|she|we|they|who|people|folks|everyone|everybody|someone|somebody|nobody|customers?|users?|clients?|readers?|friends?|managers?|teammates?|leads?|advisors?|agents?|reviewers?|(?:if|when|did|do|does) you)(?: (?:often|always|sometimes|usually|will|would|might|may|can|could|did|do|have|had|to|still|just|never|also|then))* $/
 const CLAUSE_ENDS = /[.,;:!?()\[\]\n\u2013\u2014]+/g
 const HEADING_OR_RULE = /^\s*(?:#{1,6} |[-=*_`~]{3,})/
 const LIST_ITEM = /^\s*(?:[-*+\u2022>|]|\(?\d{1,3}[.)]) /

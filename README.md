@@ -15010,8 +15010,10 @@ know was waiting:
   last question refused goes through, whatever it was refused for, once: until he chooses an answer. So does
   the last question the session put to him in plain words in place of a picker. It has to be that question or
   the same choice reworded. One that swaps a number or a name for another is a different question and is
-  refused. "No picker, just ask" and "don't show me a picker" let nothing through; any complaint that there
-  was none ("you never showed me a picker") counts as asking for it. One question per call, a
+  refused; one that only adds a second thing still counts, and he reads what was added in the question.
+  Saying he wants none is a short list: "No picker, just ask", "no picker tonight", "no picker needed",
+  "don't show me a picker". Those let nothing through. Anything else about a missing picker ("no picker at
+  all", "you never showed me a picker") counts as asking for it. One question per call, a
   question he could not read whole and one with answers filled in are refused as before
   (`hooks/missed.ts` in picker manners).
 - **What he typed in the session that handed over.** The handoff mod saves it with the handoff, and pressing
