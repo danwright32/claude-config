@@ -562,6 +562,8 @@ test('asleep, a rerun through gh api carries only the flags a rerun needs, so on
     'gh api -X POST https://ghe.example.com/api/v3/repos/o/r/actions/runs/12/rerun',
     'gh api -X POST //ghe.example.com/repos/o/r/actions/runs/12/rerun',
     'gh api -X POST https://api.github.com/repos/o/r/actions/runs/12/rerun',
+    'gh api -X POST "$BASE/actions/runs/12/rerun"',
+    'gh api -X POST $BASE/actions/jobs/77/rerun-failed-jobs',
   ]
   for (const [i, command] of other.entries()) got.push({ command, said: await call($ as never, bash(command, `a${i}`)) })
   expect(got.filter(g => !/^Blocked overnight: this would rerun a workflow run .*, and (?:it carries --(?:hostname|input|paginate), which |its path \(\S+\) does not start at repos\/)/.test(g.said))).toEqual([])
@@ -585,6 +587,63 @@ test("asleep, on a night whose lists hold only repositories that may deploy, a r
   await start($ as never, clock)
   expect(await call($ as never, bash(RERUN))).toBe('ran')
   expect(githubAsks(w)).toEqual([])
+})
+
+const MORNING = 'Claude leaves it for the morning report.'
+const OTHER_FORM = 'Claude sends it again the way the refusal says.'
+const keptOf = (s: { writes: { key: string; value: unknown }[] }) => ((s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as { call: string }[]).map(h => h.call)
+const TOLD_ANOTHER_FORM: [string, RegExp][] = [
+  [`${RERUN} && gh run watch 12 --exit-status`, /Send the rerun as a call of its own on one line/],
+  [`${START} && sleep 20`, /Send the start as a call of its own on one line/],
+  ['gh run rerun $RUN --failed', /Send it as gh run rerun <run id> --failed or gh run rerun --job <job id>/],
+  ['gh workflow run visual.yml', /Send it that way if mods\/sleep-repos\.local\.json lists the workflow for o\/r/],
+  ['gh api -X POST repos/$REPO/actions/runs/12/rerun', /Name the repository in the command \(gh run rerun <run id> --failed --repo <owner\/name>\)/],
+]
+
+test('asleep, a start or a rerun refused only for its form, and told the form to send, is not kept for the morning, so the morning never offers what the corrected call already did (#4925, #4919)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, ...pulls(OPEN_PULL), ...run('12', 'pull_request') } })
+  await start($ as never, clock)
+  for (const [i, [command, told]] of TOLD_ANOTHER_FORM.entries()) expect({ command, said: await call($ as never, bash(command, `f${i}`)) }).toEqual({ command, said: expect.stringMatching(told) })
+  expect(keptOf(s)).toEqual([])
+  expect(w.cards.map(c => c.safeWay)).toEqual(TOLD_ANOTHER_FORM.map(() => OTHER_FORM))
+  expect(await call($ as never, bash(RERUN, 'ok1'))).toBe('ran')
+  expect(await call($ as never, bash(START, 'ok2'))).toBe('ran')
+  expect(keptOf(s)).toEqual([])
+  const LEFT = ['gh workflow run release.yml --ref fix-1', 'npx wrangler deploy']
+  for (const [i, command] of LEFT.entries()) expect(await call($ as never, bash(command, `l${i}`))).toMatch(/^Blocked overnight: /)
+  expect(keptOf(s)).toEqual(LEFT)
+  expect(w.cards.slice(-2).map(c => c.safeWay)).toEqual([MORNING, MORNING])
+})
+
+test('asleep, a start or a rerun told to name its repository is not kept for the morning, while one refused for another host, which no other form cures, is (#4925, #4919)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const named = world(on, { ...night(ONLY_MERGES), ghRepoEnv: 'o/deploys', night: ELSEWHERE })
+  await start($ as never, named.clock)
+  expect(await call($ as never, bash(START))).toMatch(/Name the repository in the command .*, and send it again\.$/)
+  expect(await call($ as never, bash(RERUN, 'c2'))).toMatch(/Name the repository in the command .*, and send it again\.$/)
+  expect(keptOf(s)).toEqual([])
+  expect(named.w.cards.map(c => c.safeWay)).toEqual([OTHER_FORM, OTHER_FORM])
+  expect(await call($ as never, bash(NAMED_RERUN, 'c3'))).toBe('ran')
+  expect(keptOf(s)).toEqual([])
+})
+
+test('asleep, a rerun refused because GH_HOST names another host is kept for the morning, since sending it another way changes nothing (#4919)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), ghHostEnv: 'ghe.example.com', night: ELSEWHERE })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(RERUN))).toMatch(/GH_HOST is set to ghe\.example\.com .* Leave the run as it is and write a note for the morning report/)
+  expect(keptOf(s)).toEqual([RERUN])
+  expect(w.cards.map(c => c.safeWay)).toEqual([MORNING])
+})
+
+test('asleep, a start with no --ref is kept for the morning where the list names no workflow for the repository, since no other form of it would be let through (#4925)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night({ mayDeploy: ['o/deploys'], mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], closed: [] }), night: {} })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh workflow run deploy.yml'))).toMatch(/^Blocked overnight: this would run a workflow \(gh workflow run\), and /)
+  expect(keptOf(s)).toEqual(['gh workflow run deploy.yml'])
+  expect(w.cards.map(c => c.safeWay)).toEqual([MORNING])
 })
 
 test('/sleep says so when an entry in the lists file gives a nightWorkflows that is not a list of file names, and every repository waits (#4925)', withDeps, async ($, on) => {

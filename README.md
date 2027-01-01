@@ -22669,9 +22669,13 @@ is refused before GitHub is asked, in words that say the shape that goes through
 rerun carries are on a short list too: `RERUN_FLAGS` for `gh run rerun`, and for `gh api` the
 method, a header, a field, `--include`, `--silent` and `--jq` (`API_RERUN_FLAGS`). So a rerun
 with `--hostname`, which gh sends to another host while GitHub.com is asked about the run, is
-refused, and so are `--input` and `--paginate`. Its `gh api` path starts at `repos/`: a full
-address (`https://<host>/...`), which was judged as the folder's repository whatever host it
-names, is refused as well. A run or
+refused, and so are `--input` and `--paginate`. Its `gh api` path is wholly
+`repos/<owner>/<name>/actions/...`: a full address (`https://<host>/...`), which was judged as the
+folder's repository whatever host it names, is refused as well, and so is a path whose front the
+shell fills in (`repos/$REPO/actions/runs/12/rerun`), which was read as no rerun at all. A start
+or a rerun refused only for its form, and told the form to send, is not kept for the morning
+(`otherForm`), since the corrected call has other text and a kept row would offer Dan what
+already ran; every other such refusal is kept, but one GitHub's silence caused. A run or
 job id that is not a number written out, a check asked for again through the API (`rerequest`),
 and a rerun whose repository cannot be told are refused there; the last is let through only on a
 night whose lists read and hold nothing but repositories that may deploy, and not where the
@@ -25887,7 +25891,11 @@ rerun, a loop, even `gh run watch` after it) is refused and told the shape that 
 so is a rerun through `gh api` with `--hostname` or a full address, which can name another host.
 When
 GitHub cannot be asked, the command is refused and may be sent again; when GitHub says, to every
-account gh is logged in to, that there is no such run, it is refused for the night. A bad `nightWorkflows` makes the whole file unreadable,
+account gh is logged in to, that there is no such run, it is refused for the night. A start or a
+rerun refused for the night is a row of your morning pickers, beside the merges and deploys held
+there. One refused only for how it was written, and told how to send it, is not: the session
+sends it again the right way, and a row for the first try would offer you something that
+already ran. A bad `nightWorkflows` makes the whole file unreadable,
 like any other bad entry. Where a repository may deploy, starting a workflow and rerunning a run
 work overnight as they did before.
 

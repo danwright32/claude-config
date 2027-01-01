@@ -2887,6 +2887,13 @@ for one) is still asked once at bedtime and closed if unanswered.
   full address among them (`https://<host>/api/v3/repos/o/r/actions/runs/12/rerun`), and judged
   it as the folder's repository. That gh sends such an address to the host it names is read
   from gh's source and was not measured, since measuring it sends a request to another host.
+  The other way round was open too until the review of f42309729 was worked: a rerun was read
+  only where the path named an owner and a name as two parts, so `repos/$REPO/actions/runs/12/rerun`
+  and `"$BASE/actions/runs/12/rerun"` were read as no rerun at all and ran. A rerun is now any
+  path that ends `actions/runs/<id>/rerun`, `actions/jobs/<id>/rerun` or either with
+  `rerun-failed-jobs` (`API_RERUN`), and one that is not wholly
+  `repos/<owner>/<name>/actions/...` is a rerun that could not be read
+  (`API_RERUN_AT_A_REPOSITORY`). A path whose last part the shell fills in is still not read.
   Once a night for each run: a rerun let through is first written to the night's record of reruns
   (`state/sleep/reruns/<generation>/<owner>--<name>.<run>.rerun.json`: repository, run, the
   attempt GitHub showed, time and session), linked to its name so a second write leaves the first.
@@ -2895,7 +2902,18 @@ for one) is still asked once at bedtime and closed if unanswered.
   that cannot be read or written refuses the rerun, saying why.
   The tool hook asks GitHub after every other refusal has had its turn and before the stop for a
   merge that deploys; if the judge throws, the call is refused. A refusal GitHub's silence caused
-  is not kept for the morning; every other is.
+  is not kept for the morning. Nor is a start or a rerun refused only for its form and told the
+  form to send (`otherForm` on the refusal `judgeNight` returns): not the one plain command
+  (`ONE_RERUN`, `ONE_START`), a rerun that could not be read, a repository to name in the
+  command, and a start that could not be read where the entry lists a workflow. The corrected
+  call has other text, and the morning's row is taken away only by the same text going through
+  (`noLongerHeld`), so a kept row would have offered Dan a rerun or a start that already ran
+  (the review of f42309729). None of those refusals says the call waits for the morning, and its
+  card says Claude sends it again the way the refusal says. Every other refusal is kept: one
+  GitHub's answer caused, a workflow the list does not hold, a start that could not be read
+  where the entry lists none, and `GH_HOST` naming another host, which no other form cures.
+  The morning names the 4.n rows as merges, deploys, workflow starts, reruns and database
+  changes, from one constant in `wake.ts` (`HELD_BY_LISTS`).
   What this does not do: it does not read what a listed workflow does, so the list is Dan's
   judgment of each workflow, and a pull request's branch can change a listed workflow's own
   file. A tag named like the branch is not told apart from it. A rerun the merge helper or a

@@ -7207,13 +7207,15 @@ export const register: Register = on => {
       }
       if (over) {
         await noteFirstMet($, sleeping.record, over)
-        const database = await heldDatabase($, tool, input, input.agentId, expanded)
-        try {
-          await keepForWake($, { label: over.what, call: raw, why: over.why, ...(database ? { database } : {}) })
-        } catch (err) {
-          $.ui.log(`scope-modes: a merge held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+        if (!over.otherForm) {
+          const database = await heldDatabase($, tool, input, input.agentId, expanded)
+          try {
+            await keepForWake($, { label: over.what, call: raw, why: over.why, ...(database ? { database } : {}) })
+          } catch (err) {
+            $.ui.log(`scope-modes: a merge held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+          }
         }
-        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${over.what}: ${over.why}.`, safeWay: 'Claude leaves it for the morning report.' })
+        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${over.what}: ${over.why}.`, safeWay: over.otherForm ? 'Claude sends it again the way the refusal says.' :'Claude leaves it for the morning report.' })
         return { deny: over.deny }
       }
     }
