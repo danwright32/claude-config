@@ -3,7 +3,8 @@ export type PickerMannersQuiet = boolean
 
 export type PickerMannersSaid = readonly string[]
 export type PickerMannersPasted = readonly string[]
-export type PickerMannersMissed = { refused: readonly string[]; plain?: string; wanted?: { refused: readonly string[]; plain?: string } }
+export type PickerMannersRefusedFor = 'reason' | 'several' | 'prefilled' | 'unread'
+export type PickerMannersMissed = { refused: readonly string[]; because?: PickerMannersRefusedFor; plain?: string; wanted?: { refused: readonly string[]; because?: PickerMannersRefusedFor; plain?: string } }
 export type PickerMannersQuoted = readonly { quote: string; question: string }[]
 export type PickerMannersToolSaid = readonly string[]
 export type PickerMannersInterview = boolean
