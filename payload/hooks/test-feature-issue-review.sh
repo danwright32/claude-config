@@ -998,6 +998,360 @@ else
 fi
 rm -rf "${TMPDIR%/}/claude-issue-findings-0000000000aa.sess-r.seen" "$CLAUDE_ISSUE_SPOOL_DIR/seen"
 
+RF_LIB="$DIR/lib/issue-spool.sh"
+RF_HEAD="THE FINDINGS STORE COULD NOT BE READ IN FULL"
+RF_LIST="the list of findings"
+RF_ANY="whether any finding is waiting"
+RF_WEEKLY="the weekly held back count"
+RF_HELD='"ts":"2026-08-29T09:00:00Z","status":"error","agent":"subagent","error":"the named agent transcript does not exist"'
+rf_new() {
+  local case_name="$1"
+  RF_SPOOL="$WORK/rf-$case_name-spool"; mkdir -p "$RF_SPOOL"
+  RF_PROJ="$(mktemp -d "$WORK/rf-$case_name.XXXXXX")"
+  RF_FILE="$(rf_lib path "$RF_PROJ" "$TRANSCRIPT")"
+  RF_WEEK="$(rf_lib muted-stamp "$RF_PROJ")"
+  RF_COOLDOWN="${TMPDIR%/}/claude-feature-issue-review-$(printf '%s' "$RF_PROJ" | shasum | cut -c1-12).$(basename "$TRANSCRIPT" .jsonl)"
+}
+rf_lib() { CLAUDE_ISSUE_SPOOL_DIR="$RF_SPOOL" bash "$RF_LIB" "$@"; }
+rf_review() { reason_of "$(CLAUDE_ISSUE_SPOOL_DIR="$RF_SPOOL" run_review "$RF_PROJ")"; }
+rf_cooldown_over() {
+  printf '1' > "$RF_COOLDOWN.stamp"
+  [ ! -f "$RF_COOLDOWN.read-failed" ] || printf '1' > "$RF_COOLDOWN.read-failed"
+}
+rf_lacks() {
+  local row="$1" reason="$2" text="$3"
+  case "$reason" in
+    "NO PAYLOAD AT ALL"|"PAYLOAD DOES NOT PARSE"*) check "$row" "the review itself did not go out: ${reason:0:200}"; return 0 ;;
+  esac
+  if holds "$reason" "$text"; then check "$row" "reason=${reason:0:600}"; else check "$row" ok; fi
+}
+rf_says() {
+  local row="$1" reason="$2" text="$3"
+  if holds "$reason" "$text"; then check "$row" ok; else check "$row" "reason=${reason:0:600}"; fi
+}
+
+rf_new empty
+rf_rc=0; rf_lib pending "$RF_PROJ" "$TRANSCRIPT" >/dev/null 2>&1 || rf_rc=$?
+rf_rc2=0; rf_lib has-findings "$RF_PROJ" "$TRANSCRIPT" >/dev/null 2>&1 || rf_rc2=$?
+[ "$rf_rc" -eq 5 ] && [ "$rf_rc2" -eq 5 ] \
+  && check "#4948 a list and a check that find nothing say so with exit 5, which no failure gives" ok \
+  || check "#4948 a list and a check that find nothing say so with exit 5, which no failure gives" "pending=$rf_rc has-findings=$rf_rc2"
+rf_lacks "#4948 three reads that work and find nothing say nothing" "$(rf_review)" "$RF_HEAD"
+[ -f "$RF_WEEK" ] \
+  && check "#4948 and the weekly count that found nothing starts its week" ok \
+  || check "#4948 and the weekly count that found nothing starts its week" "no stamp at $RF_WEEK"
+
+rf_new works
+rf_lib note "$RF_PROJ" "rf a finding the store can give" tester "$TRANSCRIPT" >/dev/null 2>&1
+rf_lib append "$RF_PROJ" "{$RF_HELD,\"count\":6}" "$TRANSCRIPT" >/dev/null 2>&1
+rf_r="$(rf_review)"
+rf_lacks "#4948 three reads that work and find something say nothing of a failure" "$rf_r" "$RF_HEAD"
+rf_says "#4948 and their weekly count goes out as before" "$rf_r" "6 agent harvest"
+
+rf_new unopenable
+RF_MARK="rf the finding in a store file nobody can open"
+rf_lib note "$RF_PROJ" "$RF_MARK" tester "$TRANSCRIPT" >/dev/null 2>&1
+rf_before="$(shasum < "$RF_FILE")"
+chmod 000 "$RF_FILE"
+if ( : < "$RF_FILE" ) 2>/dev/null; then
+  chmod 600 "$RF_FILE"
+  echo "SUITE-PART-UNMEASURED #4948 a store file that cannot be opened cannot be made here (chmod does not restrict this user)"
+else
+  rf_rc=0; rf_err="$(rf_lib pending "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+  rf_rc2=0; rf_lib has-findings "$RF_PROJ" "$TRANSCRIPT" >/dev/null 2>&1 || rf_rc2=$?
+  rf_rc3=0; rf_lib muted-summary "$RF_PROJ" "$TRANSCRIPT" >/dev/null 2>&1 || rf_rc3=$?
+  [ "$rf_rc" -eq 6 ] && [ "$rf_rc2" -eq 6 ] && [ "$rf_rc3" -eq 6 ] && holds "$rf_err" "could not read ${RF_FILE##*/}: " \
+    && check "#4948 each reader gives exit 6 for a store file it could not open, and names it" ok \
+    || check "#4948 each reader gives exit 6 for a store file it could not open, and names it" "pending=$rf_rc has-findings=$rf_rc2 muted-summary=$rf_rc3 said=${rf_err:0:300}"
+
+  rf_r="$(rf_review)"
+  rf_says "#4948 a store file that cannot be opened is said in the review" "$rf_r" "$RF_HEAD"
+  rf_says "#4948 the list of findings that failed is named, with its exit and the library's words" "$rf_r" "$RF_LIST (exit 6: could not read ${RF_FILE##*/}: "
+  rf_says "#4948 the check for waiting findings that failed is named" "$rf_r" "$RF_ANY (exit 6: "
+  rf_says "#4948 the weekly count that failed is named" "$rf_r" "$RF_WEEKLY (exit 6: "
+  rf_lacks "#4948 the line does not print the store's path" "$rf_r" "$RF_SPOOL"
+  [ -f "$RF_WEEK" ] \
+    && check "#4948 a weekly count that could not open the store does not start the week" "stamp=$(cat "$RF_WEEK")" \
+    || check "#4948 a weekly count that could not open the store does not start the week" ok
+  rf_r="$(rf_review)"
+  [ "$rf_r" = "NO PAYLOAD AT ALL" ] \
+    && check "#4948 reads that fail do not make the review speak inside its cooldown" ok \
+    || check "#4948 reads that fail do not make the review speak inside its cooldown" "reason=${rf_r:0:400}"
+  rf_cooldown_over
+  rf_says "#4948 reads that go on failing are said again once the cooldown is over" "$(rf_review)" "$RF_HEAD"
+  chmod 600 "$RF_FILE"
+  [ "$(shasum < "$RF_FILE")" = "$rf_before" ] && [ -z "$(find "$RF_SPOOL" -name '*.filed.jsonl')" ] \
+    && check "#4948 reads that failed file, clear and mark nothing" ok \
+    || check "#4948 reads that failed file, clear and mark nothing" "files=$(find "$RF_SPOOL" -type f | tr '\n' ' ')"
+  rf_r="$(rf_review)"
+  rf_lacks "#4948 the first review that can read the store again says no failure" "$rf_r" "$RF_HEAD"
+  rf_file="$(named_in "$rf_r")"
+  grep -qF "$RF_MARK" "$rf_file" 2>/dev/null \
+    && check "#4948 and shows the finding that was waiting" ok \
+    || check "#4948 and shows the finding that was waiting" "file=[$rf_file] reason=${rf_r:0:300}"
+fi
+
+rf_new weekly
+rf_lib note "$RF_PROJ" "rf a finding beside a bad count" tester "$TRANSCRIPT" >/dev/null 2>&1
+rf_lib append "$RF_PROJ" "{$RF_HELD,\"count\":\"many\"}" "$TRANSCRIPT" >/dev/null 2>&1
+rf_r="$(rf_review)"
+rf_says "#4948 a weekly count that crashed on a record is said, with its exit code" "$rf_r" "$RF_WEEKLY (exit 1)"
+rf_lacks "#4948 and the list of findings that worked is not named" "$rf_r" "$RF_LIST"
+rf_lacks "#4948 and the check for waiting findings that worked is not named" "$rf_r" "$RF_ANY"
+[ -f "$RF_WEEK" ] \
+  && check "#4948 a weekly count that crashed does not start the week" "stamp=$(cat "$RF_WEEK")" \
+  || check "#4948 a weekly count that crashed does not start the week" ok
+rf_lacks "#4948 a review that a finding makes speak every turn says the failure once a cooldown" "$(rf_review)" "$RF_HEAD"
+rf_cooldown_over
+rf_says "#4948 and says it again after the cooldown" "$(rf_review)" "$RF_WEEKLY (exit 1)"
+printf '%s\n' "{$RF_HELD,\"count\":6}" > "$RF_FILE"
+rf_cooldown_over
+rf_r="$(rf_review)"
+rf_says "#4948 the weekly count is tried again and sent once the record can be counted" "$rf_r" "6 agent harvest"
+rf_lacks "#4948 and no failure is said beside it" "$rf_r" "$RF_HEAD"
+
+rf_new undelivered
+rf_lib append "$RF_PROJ" "{$RF_HELD,\"count\":\"many\"}" "$TRANSCRIPT" >/dev/null 2>&1
+RF_LOST_BIN="$WORK/rf-lost-bin"; mkdir -p "$RF_LOST_BIN"
+printf '#!/bin/bash\ncase "$1" in */review-reason.py) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v python3)" > "$RF_LOST_BIN/python3"
+chmod +x "$RF_LOST_BIN/python3"
+rf_r="$(PATH="$RF_LOST_BIN:$PATH" rf_review)"
+rf_says "#4948 the stand in python3 makes the reason builder fail" "$rf_r" "could not be built, so find the file yourself"
+printf '1' > "$RF_COOLDOWN.stamp"
+rf_says "#4948 a failure no review has carried yet is said by the next one that goes out" "$(rf_review)" "$RF_WEEKLY (exit 1)"
+
+rf_new list
+printf '%s\n' '{"ts":"2026-08-29T09:00:00Z","status":"found","agent":"tester","findings":7}' > "$RF_FILE"
+rf_r="$(rf_review)"
+rf_says "#4948 a list of findings that crashed on a record is said, with its exit code" "$rf_r" "$RF_LIST (exit 1)"
+rf_lacks "#4948 and the weekly count that worked is not named beside it" "$rf_r" "$RF_WEEKLY"
+rf_r="$(rf_review)"
+[ "$rf_r" = "NO PAYLOAD AT ALL" ] \
+  && check "#4948 findings the list cannot show do not make the review speak at every turn" ok \
+  || check "#4948 findings the list cannot show do not make the review speak at every turn" "reason=${rf_r:0:400}"
+
+rf_new any
+mkdir -p "$WORK/rf-bin"
+RF_PYTHON="$(command -v python3)"; export RF_PYTHON
+printf '#!/usr/bin/env bash\nif [ -n "${CLAUDE_SPOOL_SEEN_PY:-}" ] && [ -z "${CLAUDE_SPOOL_MUTED:-}" ]; then echo "rf a word of a finding" >&2; exit 9; fi\nexec "$RF_PYTHON" "$@"\n' > "$WORK/rf-bin/python3"
+chmod +x "$WORK/rf-bin/python3"
+rf_lib note "$RF_PROJ" "rf a finding nobody could be asked about" tester "$TRANSCRIPT" >/dev/null 2>&1
+rf_r="$(PATH="$WORK/rf-bin:$PATH" rf_review)"
+rf_says "#4948 a check for waiting findings that failed alone is said, with its exit code" "$rf_r" "$RF_ANY (exit 9)"
+rf_lacks "#4948 and neither of the two that worked is named: the list" "$rf_r" "$RF_LIST"
+rf_lacks "#4948 and neither of the two that worked is named: the weekly count" "$rf_r" "$RF_WEEKLY"
+rf_lacks "#4948 words the library did not write are never repeated" "$rf_r" "rf a word of a finding"
+
+rf_new partial
+RF_OTHER="$(rf_lib path "$RF_PROJ")"
+rf_lib note "$RF_PROJ" "rf a finding in the file that opens" tester "$TRANSCRIPT" >/dev/null 2>&1
+rf_lib append "$RF_PROJ" '{"ts":"2026-08-29T09:00:00Z","status":"error","agent":"tester","error":"rf the harvest model exited 1"}' "$TRANSCRIPT" >/dev/null 2>&1
+rf_lib append "$RF_PROJ" "{$RF_HELD,\"count\":6}" "$TRANSCRIPT" >/dev/null 2>&1
+rf_before="$(shasum < "$RF_FILE")"
+mkdir "$RF_OTHER"
+if [ "$RF_OTHER" = "$RF_FILE" ] || [ ! -s "$RF_OTHER" ]; then
+  check "#4948 the project reads a second store file, which cannot be read" "first=[$RF_FILE] second=[$RF_OTHER]"
+fi
+rf_r="$(rf_review)"
+rf_file="$(named_in "$rf_r")"
+grep -qF "rf a finding in the file that opens" "$rf_file" 2>/dev/null \
+  && check "#4948 findings in the files that open are shown when another cannot be read" ok \
+  || check "#4948 findings in the files that open are shown when another cannot be read" "file=[$rf_file] reason=${rf_r:0:400}"
+rf_says "#4948 and the list says it is not whole" "$rf_r" "$RF_LIST (exit 6: could not read ${RF_OTHER##*/}: "
+rf_lacks "#4948 a check that found one waiting did its work, so it is not named" "$rf_r" "$RF_ANY"
+rf_says "#4948 a weekly count that missed a file is said" "$rf_r" "$RF_WEEKLY (exit 6: "
+rf_lacks "#4948 and is not sent short" "$rf_r" "6 agent harvest"
+[ ! -f "$RF_WEEK" ] && [ "$(shasum < "$RF_FILE")" = "$rf_before" ] \
+  && check "#4948 a review with a read short of the whole store files nothing and starts no week" ok \
+  || check "#4948 a review with a read short of the whole store files nothing and starts no week" "stamp=$(cat "$RF_WEEK" 2>/dev/null) left=$(cut -c1-300 "$RF_FILE")"
+
+rf_new third
+RF_THIRD_KEY=0000000000cc
+RF_THIRD="$RF_SPOOL/$RF_THIRD_KEY.jsonl"
+RF_THIRD_SAYS="could not open $RF_THIRD_KEY.jsonl, which may hold records of this project"
+RF_MINE="$(rf_lib key "$RF_PROJ")"
+printf '%s\n' "{\"ts\":\"2026-12-30T00:00:00Z\",\"status\":\"found\",\"agent\":\"x\",\"project\":\"$RF_MINE\",\"cwd\":\"$RF_PROJ\",\"findings\":[\"rf a finding under a third key\"]}" > "$RF_THIRD"
+has_line "$(rf_lib read-keys "$RF_PROJ" "$TRANSCRIPT" 2>/dev/null)" "$RF_THIRD_KEY" \
+  && check "#4948 the store file under a third key is this project's while it opens" ok \
+  || check "#4948 the store file under a third key is this project's while it opens" "keys=$(rf_lib read-keys "$RF_PROJ" "$TRANSCRIPT" 2>&1 | tr '\n' ' ')"
+rf_before="$(shasum < "$RF_THIRD")"
+chmod 000 "$RF_THIRD"
+if ( : < "$RF_THIRD" ) 2>/dev/null; then
+  echo "SUITE-PART-UNMEASURED #4948 a store file under a third key that cannot be opened cannot be made here (chmod does not restrict this user)"
+else
+  rf_keys="$(rf_lib read-keys "$RF_PROJ" "$TRANSCRIPT" 2>/dev/null)"
+  for rf_read in pending has-findings muted-summary; do
+    rf_rc=0; rf_err="$(rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+    [ "$rf_rc" -eq 6 ] && holds "$rf_err" "$RF_THIRD_SAYS" \
+      && check "#4948 $rf_read gives exit 6 for a file under a third key it could not open, and names it" ok \
+      || check "#4948 $rf_read gives exit 6 for a file under a third key it could not open, and names it" "exit $rf_rc said=${rf_err:0:400}"
+    rf_rc=0; rf_err="$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$rf_keys" rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+    [ "$rf_rc" -eq 6 ] && holds "$rf_err" "$RF_THIRD_SAYS" \
+      && check "#4948 $rf_read does the same when handed the keys already worked out" ok \
+      || check "#4948 $rf_read does the same when handed the keys already worked out" "exit $rf_rc keys=[$rf_keys] said=${rf_err:0:400}"
+  done
+  rf_r="$(rf_review)"
+  for rf_read in "$RF_LIST" "$RF_ANY" "$RF_WEEKLY"; do
+    rf_says "#4948 a review that could not open a file under a third key says so of $rf_read" "$rf_r" "$rf_read (exit 6: $RF_THIRD_SAYS"
+  done
+  [ -f "$RF_WEEK" ] \
+    && check "#4948 and its weekly count does not start the week" "stamp=$(cat "$RF_WEEK")" \
+    || check "#4948 and its weekly count does not start the week" ok
+  rf_r="$(rf_review)"
+  [ "$rf_r" = "NO PAYLOAD AT ALL" ] \
+    && check "#4948 and it does not speak again inside the cooldown" ok \
+    || check "#4948 and it does not speak again inside the cooldown" "reason=${rf_r:0:400}"
+  rf_lib note "$RF_PROJ" "rf a finding of its own" tester "$TRANSCRIPT" >/dev/null 2>&1
+  rf_r="$(rf_review)"
+  rf_lacks "#4948 nor does a review its own finding brings forward say it twice in a cooldown" "$rf_r" "$RF_HEAD"
+  rf_file="$(named_in "$rf_r")"
+  grep -qF "rf a finding of its own" "$rf_file" 2>/dev/null \
+    && check "#4948 and that review shows its own finding" ok \
+    || check "#4948 and that review shows its own finding" "file=[$rf_file] reason=${rf_r:0:300}"
+  for rf_read in clear file-errors file-muted; do rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" >/dev/null 2>&1; done
+  chmod 600 "$RF_THIRD"
+  [ "$(shasum < "$RF_THIRD")" = "$rf_before" ] \
+    && check "#4948 and nothing that files touched the file it could not open" ok \
+    || check "#4948 and nothing that files touched the file it could not open" "left=$(cut -c1-300 "$RF_THIRD" 2>/dev/null)"
+  rf_rc=0; rf_out="$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$rf_keys" rf_lib pending "$RF_PROJ" "$TRANSCRIPT" 2>/dev/null)" || rf_rc=$?
+  [ "$rf_rc" -eq 6 ] && ! holds "$rf_out" "under a third key" \
+    && check "#4948 a file that opens again after the keys were worked out is not read as this project's" ok \
+    || check "#4948 a file that opens again after the keys were worked out is not read as this project's" "exit $rf_rc out=${rf_out:0:300}"
+  rf_cooldown_over
+  rf_r="$(rf_review)"
+  grep -qF "rf a finding under a third key" "$(named_in "$rf_r")" 2>/dev/null \
+    && check "#4948 and its finding is shown by the next review" ok \
+    || check "#4948 and its finding is shown by the next review" "reason=${rf_r:0:400}"
+fi
+
+rf_new clear
+RF_CLEAR="$RF_SPOOL/0000000000cd.jsonl"
+RF_CLEAR_LAST="issue-spool: ${RF_CLEAR##*/} was not looked at, because it could not be opened"
+rf_clear_ends() {
+  local row="$1" said="$2" last="${2##*$'\n'}" untrue
+  for untrue in "nothing was pending" "did not reach" "without retyping" "most likely filed it already" "no command run here"; do
+    holds "$said" "$untrue" && { check "$row" "it says [$untrue]: ${said:0:600}"; return 0; }
+  done
+  case "$last" in "$3"*) check "$row" ok ;; *) check "$row" "last line=${last:0:400} all=${said:0:600}" ;; esac
+}
+printf '%s\n' "{\"ts\":\"2026-12-30T00:00:00Z\",\"status\":\"found\",\"agent\":\"x\",\"project\":\"$(rf_lib key "$RF_PROJ")\",\"cwd\":\"$RF_PROJ\",\"findings\":[\"rf a finding the clear cannot open\"]}" > "$RF_CLEAR"
+rf_stamp="$WORK/rf-clear.stamp"
+rf_lib pending "$RF_PROJ" "$TRANSCRIPT" "$rf_stamp" >/dev/null 2>&1 || true
+has_line "$(cut -d' ' -f1 "$rf_stamp" 2>/dev/null)" "0000000000cd" \
+  && check "#4948 the stamp a clear is given holds a record of the file it will not open" ok \
+  || check "#4948 the stamp a clear is given holds a record of the file it will not open" "stamp=$(cat "$rf_stamp" 2>&1)"
+rf_before="$(shasum < "$RF_CLEAR")"
+chmod 000 "$RF_CLEAR"
+if ( : < "$RF_CLEAR" ) 2>/dev/null; then
+  echo "SUITE-PART-UNMEASURED #4948 a clear that meets a store file it cannot open cannot be made here (chmod does not restrict this user)"
+else
+  rf_out="$(rf_lib clear "$RF_PROJ" "$TRANSCRIPT" 2>&1)" || true
+  rf_clear_ends "#4948 a clear that could not open a file never says nothing was pending, and ends by naming it" "$rf_out" "$RF_CLEAR_LAST"
+  rf_out="$(rf_lib clear "$RF_PROJ" "$TRANSCRIPT" "$rf_stamp" 2>&1)" || true
+  rf_clear_ends "#4948 a clear given a stamp for a file it could not open blames the file, not the folder it was given" "$rf_out" "$RF_CLEAR_LAST"
+  printf '%s\n' '{"ts":"2026-12-30T00:00:00Z","status":"found","agent":"x","session":"rf-another-session","findings":["rf a finding of another session"]}' > "$RF_FILE"
+  rf_out="$(rf_lib clear "$RF_PROJ" "$TRANSCRIPT" 2>&1)" || true
+  rf_clear_ends "#4948 and with only other sessions' records in the files it could open it claims nothing of the one it could not" "$rf_out" "$RF_CLEAR_LAST"
+  rf_rc=0; rf_out="$(rf_lib raw "$RF_PROJ" "$TRANSCRIPT" 2>/dev/null)" || rf_rc=$?
+  [ "$rf_rc" -eq 6 ] && holds "$rf_out" "rf a finding of another session" \
+    && check "#4948 raw prints what it could read and exits 6 for a file it could not" ok \
+    || check "#4948 raw prints what it could read and exits 6 for a file it could not" "exit $rf_rc out=${rf_out:0:300}"
+  chmod 600 "$RF_CLEAR"
+  [ "$(shasum < "$RF_CLEAR")" = "$rf_before" ] \
+    && check "#4948 and no clear touched the file it could not open" ok \
+    || check "#4948 and no clear touched the file it could not open" "left=$(cut -c1-300 "$RF_CLEAR" 2>/dev/null)"
+  rm -f "$RF_CLEAR"
+  rf_own="$(cat "$RF_FILE")"
+  for rf_read in "clear $TRANSCRIPT" "clear" "file-errors $TRANSCRIPT" "file-muted $TRANSCRIPT"; do
+    printf '%s\n' "$rf_own" > "$RF_FILE"; chmod 000 "$RF_FILE"
+    rf_rc=0
+    case "$rf_read" in
+      clear) rf_target="$(rf_lib path "$RF_PROJ")"; [ "$rf_target" = "$RF_FILE" ] || mv "$RF_FILE" "$rf_target"
+             rf_out="$(rf_lib clear "$RF_PROJ" 2>&1)" || rf_rc=$? ;;
+      *) rf_target="$RF_FILE"; rf_out="$(rf_lib "${rf_read%% *}" "$RF_PROJ" "${rf_read#* }" 2>&1)" || rf_rc=$? ;;
+    esac
+    chmod 600 "$rf_target" 2>/dev/null
+    rf_row="#4948 ${rf_read%% *} leaves the project's own file where it is when it cannot open it"
+    [ "$rf_read" != clear ] || rf_row="$rf_row, with no session to go by"
+    [ "$rf_rc" -ne 0 ] && [ "$(cat "$rf_target" 2>/dev/null)" = "$rf_own" ] && holds "$rf_out" "${rf_target##*/}" \
+      && ! holds "$rf_out" "nothing was pending" \
+      && check "$rf_row, and says so" ok \
+      || check "$rf_row, and says so" "exit $rf_rc left=$(ls "$RF_SPOOL" | tr '\n' ' ') said=${rf_out:0:500}"
+    rm -f "$RF_SPOOL"/*.jsonl* 2>/dev/null
+  done
+fi
+
+rf_new folder
+rf_lib note "$RF_PROJ" "rf a finding in a closed folder" tester "$TRANSCRIPT" >/dev/null 2>&1
+chmod 400 "$RF_SPOOL"
+if [ -e "$RF_FILE" ]; then
+  echo "SUITE-PART-UNMEASURED #4948 a store folder whose files cannot be reached cannot be made here (chmod does not restrict this user)"
+else
+  for rf_read in pending has-findings muted-summary; do
+    rf_rc=0; rf_err="$(rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+    [ "$rf_rc" -ne 0 ] && [ "$rf_rc" -ne 5 ] && holds "$rf_err" "could not open the files in $RF_SPOOL" \
+      && check "#4948 $rf_read does not answer nothing for a store folder whose files it cannot reach" ok \
+      || check "#4948 $rf_read does not answer nothing for a store folder whose files it cannot reach" "exit $rf_rc said=${rf_err:0:400}"
+  done
+fi
+chmod 700 "$RF_SPOOL"
+
+rf_new copy
+printf '{"ts":"2026-12-30T00:00:00Z","status":"found","agent":"x","findings":["rf a long finding %060000d"]}\n' 7 > "$RF_FILE"
+RF_COPY_SAYS="could not write a temporary copy of the store in ${TMPDIR%/}: "
+rf_small_files() { ( trap '' XFSZ; ulimit -f 40; "$@" ); }
+for rf_read in pending has-findings muted-summary; do
+  rf_rc=0; rf_err="$(rf_small_files rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+  [ "$rf_rc" -eq 7 ] && holds "$rf_err" "$RF_COPY_SAYS" && ! holds "$rf_err" "could not read" \
+    && check "#4948 $rf_read that cannot write its temporary copy gives exit 7 and names the temp folder" ok \
+    || check "#4948 $rf_read that cannot write its temporary copy gives exit 7 and names the temp folder" "exit $rf_rc said=${rf_err:0:400}"
+done
+rf_rc=0; rf_err="$(TMPDIR="$WORK/rf-no-such-folder" rf_lib pending "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+[ "$rf_rc" -eq 7 ] && holds "$rf_err" "could not write a temporary copy of the store in $WORK/rf-no-such-folder: " \
+  && check "#4948 a temp folder no file can be made in is said the same way" ok \
+  || check "#4948 a temp folder no file can be made in is said the same way" "exit $rf_rc said=${rf_err:0:400}"
+rf_no_room() { ( trap '' XFSZ; ulimit -f 0; "$@" ); }
+for rf_read in pending has-findings muted-summary; do
+  rf_rc=0; rf_err="$(rf_no_room rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+  [ "$rf_rc" -eq 7 ] && holds "$rf_err" "${RF_COPY_SAYS%: }" \
+    && check "#4948 $rf_read on a disk with no room at all gives exit 7 and names the temp folder" ok \
+    || check "#4948 $rf_read on a disk with no room at all gives exit 7 and names the temp folder" "exit $rf_rc said=${rf_err:0:400}"
+done
+rf_r="$(rf_small_files rf_review)"
+rf_says "#4948 the review says a copy that could not be written as that" "$rf_r" "$RF_LIST (exit 7: $RF_COPY_SAYS"
+rf_lacks "#4948 and never as a store file it could not read" "$rf_r" "could not read ${RF_FILE##*/}"
+rf_left="$(find "$TMPDIR" -name 'claude-spool-read.*' 2>/dev/null)"
+[ -z "$rf_left" ] \
+  && check "#4948 and no part of a copy is left behind" ok \
+  || check "#4948 and no part of a copy is left behind" "$rf_left"
+
+rf_new home
+RF_HOME="$WORK/rf-somebody"; RF_SPOOL="$RF_HOME/.claude-issue-spool"; mkdir -p "$RF_SPOOL"
+rf_lib note "$RF_PROJ" "rf a finding in a store that cannot be listed" tester "$TRANSCRIPT" >/dev/null 2>&1
+chmod 000 "$RF_SPOOL"
+if ( ls "$RF_SPOOL" ) >/dev/null 2>&1; then
+  chmod 700 "$RF_SPOOL"
+  echo "SUITE-PART-UNMEASURED #4948 a store that cannot be listed cannot be made here (chmod does not restrict this user)"
+else
+  rf_r="$(HOME="$RF_HOME" rf_review)"
+  chmod 700 "$RF_SPOOL"
+  for rf_read in "$RF_LIST" "$RF_ANY" "$RF_WEEKLY"; do
+    rf_says "#4948 a store that cannot be listed fails $rf_read, said with the home folder left out" "$rf_r" "$rf_read (exit 1: could not list ~/.claude-issue-spool "
+  done
+fi
+
+rf_new nokey
+rf_bin="$WORK/rf-noshasum"; mkdir -p "$rf_bin"
+printf '#!/usr/bin/env bash\nexit 3\n' > "$rf_bin/shasum"; chmod +x "$rf_bin/shasum"
+rf_r="$(PATH="$rf_bin:$PATH" rf_review)"
+rf_says "#4948 a store with no key is said in its own words" "$rf_r" "no spool key could be made"
+rf_lacks "#4948 and is not said a second time as three failed reads" "$rf_r" "$RF_HEAD"
+
+rf_left="$(find "$TMPDIR" -name 'claude-issue-stamp.*' 2>/dev/null)"
+[ -z "$rf_left" ] \
+  && check "#4948 the reviews above leave no temporary file of their reads behind" ok \
+  || check "#4948 the reviews above leave no temporary file of their reads behind" "$rf_left"
+
 # ---------------------------------------------------------------------------
 # The area check's weekly line and its escalations (claude-config#1511).
 # ---------------------------------------------------------------------------
