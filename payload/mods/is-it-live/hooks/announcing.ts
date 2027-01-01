@@ -643,15 +643,11 @@ export async function announcementPressed($: EngineInterface, p: { verb: Pressed
   $.ui.toast(settledOf(a, how, await takeDown($, p.row)))
 }
 
-function lineFailed($: EngineInterface, err: unknown): void {
-  $.ui.log(`is-it-live: could not hand the session the line about announcements still owed: ${msg(err)}`, { to: 'debug' })
-}
-
 export async function announcementLine($: EngineInterface): Promise<string> {
   try {
     return (await $.state.get(lineRef)).value ?? ''
   } catch (err) {
-    lineFailed($, err)
+    $.ui.log(`is-it-live: could not read the line about announcements still owed, so the session was not handed it: ${msg(err)}`, { to: 'debug' })
     return ''
   }
 }
@@ -660,6 +656,6 @@ export async function announcementLineSaid($: EngineInterface): Promise<void> {
   try {
     await $.state.set(lineRef, '')
   } catch (err) {
-    lineFailed($, err)
+    $.ui.log(`is-it-live: the session was handed the line about announcements still owed, but it could not be cleared, so the next prompt carries it again: ${msg(err)}`, { to: 'debug' })
   }
 }

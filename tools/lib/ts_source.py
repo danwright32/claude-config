@@ -34,12 +34,6 @@ As a command:
       Prints, one per line as <file>:<line><TAB><what>, each wait on real time in the mod's tests: a
       setTimeout or setInterval whose delay is not a number at or under REAL_WAIT_FLOOR_MS, Bun.sleep,
       Atomics.wait, or timers taken from timers/promises (#1789). Exit 1 when a file cannot be read.
-  ts_source.py returned-notes <mod dir>
-      Prints, one per line as <file>:<line><TAB>result, each place a prompt.submit hook of the mod adds
-      a note to the context of what next returned, which Claude Code drops (#6182), and as
-      <file>:<line><TAB>stand-in each stand-in for Claude Code in its tests that hands the context
-      back, then always a last line `read<TAB>hooks=N stand-ins=N`, how many of each it read. Exit 1
-      when a file or a hook's handler cannot be read, named as `cannot be read: <why>`.
   ts_source.py unanswered-readers <mod dir>
       Prints, one per line as <file>:<line><TAB><what>, each pattern or search text in the mod's
       hooks that picks out the words Claude Code fails a call to another mod's noun in when no
@@ -723,7 +717,6 @@ QUOTED_CONTEXT_KEY = re.compile(r"(['\"])context\1\s*:")
 
 
 def _parameters(code):
-    """The parameter names of the function whose code this is, or None when they cannot be read."""
     arrow = code.find("=>")
     declared = re.search(r"\bfunction\b[^(]*\(", code)
     if declared and (arrow < 0 or declared.start() < arrow):
@@ -736,8 +729,6 @@ def _parameters(code):
 
 
 def _context_literals(code, text, kind, start, end):
-    """Each object literal between start and end that holds a context key: (where the key is, where the
-    literal's { is, its top level entries), one pulled apart by a destructuring left out."""
     spots = [m.start() for m in CONTEXT_KEY.finditer(code, start, end)]
     spots += [m.start() for m in QUOTED_CONTEXT_KEY.finditer(text, start, end) if kind[m.start()] == STRING]
     opens = []
@@ -753,20 +744,15 @@ def _context_literals(code, text, kind, start, end):
 
 
 def _is_returned(code, at):
-    """Whether the literal whose { is at `at` is what the function gives back, not something it assigns
-    to a name or hands to a call."""
     before = code[:at].rstrip()
     while before.endswith("("):
         before = before[:-1].rstrip()
         if re.search(r"[\w$]$", before) and not re.search(r"\b(?:return|await)$", before):
             return False
-    return not before.endswith("=") or before.endswith("=>")
+    return not before.endswith(("=", ",", "["))
 
 
 def returned_notes(mod):
-    """Each prompt.submit hook of a mod that adds a note to the context of what next returned, which
-    Claude Code drops (measured on 2.1.358, claude-config#6182), and each stand-in for Claude Code in
-    its tests that hands the context back, which hides the same fault."""
     found, failed, hooks, stand_ins = [], 0, 0, 0
     sources = []
     tests = os.path.join(mod, "tests")
@@ -811,7 +797,13 @@ def returned_notes(mod):
             literals = _context_literals(code, text, kind, *span)
             if in_tests and not down:
                 stand_ins += 1
-                found += [f"{rel}:{line_of(at)}\tstand-in" for at, opened, _ in literals if _is_returned(code, opened)]
+                back = {at for at, opened, _ in literals if _is_returned(code, opened)}
+                if event_name:
+                    back |= {w.start(1) for w in re.compile(r"(?:=>\s*|\breturn\s+)(" + re.escape(event_name) + r")(?![\w$])(?!\s*(?:\?\.|[.(\[?=]))").finditer(code, *span)}
+                    for s in re.compile(r"\{\s*\.\.\." + re.escape(event_name) + r"(?![\w$.(\[])").finditer(code, *span):
+                        if _is_returned(code, s.start()) and not any(opened == s.start() for _, opened, _ in literals):
+                            back.add(s.start())
+                found += [f"{rel}:{n}\tstand-in" for n in sorted({line_of(at) for at in back})]
                 continue
             hooks += 1
             passed = [(c.end() - 1, closing(code, c.end() - 1) or c.end()) for c in NAMED_CALL.finditer(code, *span) if c.group(1) == down]
