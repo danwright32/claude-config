@@ -25800,7 +25800,11 @@ day none of the four is changed. A deploy or a paid create on another service's 
 read: only these four names are. The typed commands that make or wake a paid database are refused
 in the same words (`serviceBan` in that file): `supabase projects create`,
 `supabase branches create`, `supabase branches unpause` and `supabase bootstrap`, which makes a
-project, whether typed plainly, through `npx` or with a flag and its value in front. Only `--help`
+project, whether typed plainly, through `npx`, or with flags in front of the words or between
+them. A flag may or may not take the word after it (`supabase projects --region us-east-1 create`
+runs as the create), so the command is read both ways for each flag and refused where any
+reading is one of the four; `--workdir` alone always takes its value. The same reading finds
+`supabase db reset` behind a flag such as `--last 2`. Only `--help`
 lets one through, since `--local` and `--dry-run` mean nothing to them. `supabase projects list`,
 `supabase branches list` and `supabase branches get` go ahead, and by day nothing changes.
 

@@ -857,7 +857,7 @@ test('asleep, the typed commands that make or wake a paid database are refused a
   await start($ as never, clock)
   for (const [n, typed] of TYPED_ADDS_TO_BILL.entries()) {
     const said = asRegExp(`Refused: sleep mode is on and Dan bans this while he sleeps, so this did not make or wake a database with ${typed}, which can add to the bill.`)
-    for (const [m, command] of [`${typed} x`, `npx ${typed} x`, `${typed.replace('supabase ', 'supabase --workdir x ')} x`].entries()) {
+    for (const [m, command] of [`${typed} x`, `npx ${typed} x`, `${typed.replace('supabase ', 'supabase --workdir x ')} x`, `${typed.replace(/ (\w+)$/, ' --region us-east-1 $1')} x`].entries()) {
       expect({ command, said: await call($ as never, bash(command, `t${n}${m}`)) }).toEqual({ command, said: expect.stringMatching(said) })
       expect({ command, prompt: (await permission($ as never, 'Bash', { command })).decision }).toEqual({ command, prompt: { behavior: 'deny', message: expect.stringMatching(/can add to the bill\. Do not look for another way to do it; it waits for the morning\./) } })
     }

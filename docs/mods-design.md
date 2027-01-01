@@ -2455,12 +2455,19 @@ the ban list knowing that an action it does not name is approved.
   add to the bill (#6074): the Supabase connector's `create_branch`, `create_project` and
   `restore_project`, on any server whose name holds supabase (`connectorBan`), and their typed
   twins `supabase projects create`, `supabase branches create`, `supabase branches unpause` and
-  `supabase bootstrap`, which makes a project (`serviceBan`, which reads both of
-  `supabaseReadings` so a flag with a value in front hides none). Only a request for help lets a
-  typed one through: `--local` and `--dry-run` mean nothing to them. Those are every subcommand
-  that makes or wakes one in Supabase's command line 2.75.0, read on 2027-01-01, and in its
-  published reference that day. `supabase backups restore` rewinds a database and adds nothing to
-  the bill, so it is not among them. A function deploy through that connector
+  `supabase bootstrap`, which makes a project (`serviceBan`). A flag may or may not take the word
+  after it, and the command line itself skips the value of a flag it does not know when it looks
+  for the subcommand, so `supabase projects --region us-east-1 create` runs as the create. So
+  `readEitherWay` reads the command both ways at each flag (`--workdir` alone always takes its
+  value, a flag joined by `=` takes none) and refuses where any reading opens with one of the
+  four. It keeps a reading only by the words it has matched, so forty flags cost no more than
+  one. The same reading finds `supabase db reset` behind a flag such as `--last 2`. The delete and
+  pause verbs need none of it, being looked for among the first five words and not by place. Only
+  a request for help lets a typed one through: `--local` and `--dry-run` mean nothing to them.
+  Those are every subcommand that makes or wakes one in Supabase's command line 2.75.0, read on
+  2027-01-01, and in its published reference that day. `supabase backups restore` rewinds a
+  database and adds nothing to the bill, so it is not among them (#6218). A function deploy
+  through that connector
   (`deploy_edge_function`) is no ban: `connectorListRefusal` in `hooks/register.ts` holds it to
   phase 7's lists as the typed `supabase functions deploy` is, by the repository of the folder it
   was sent from, and refuses it where that repository cannot be told.

@@ -1,6 +1,6 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
-import { flagWords, ghWords, hasFlag, packageName, supabaseReadings, type Cmd } from './nobuild.ts'
+import { flagWords, ghWords, hasFlag, packageName, type Cmd } from './nobuild.ts'
 import { asTyped, codeLines } from './inlinecode.ts'
 import { asGhApi, isGithubApi, webRequest } from './webrequest.ts'
 import { gitGlobals } from './gitplace.ts'
@@ -228,11 +228,31 @@ const subcommandWords = (cmd: string, args: readonly string[]): string[] =>
 const LINKED_OFF = /^(?:0|f|false)$/i
 const linkedOn = (w: string): boolean => w === '--linked' || (w.startsWith('--linked=') && !LINKED_OFF.test(w.slice('--linked='.length)))
 
-const TYPED_ADDS_TO_BILL = new Set(['bootstrap', 'projects create', 'branches create', 'branches unpause'])
-const supabaseAddsToBill = (args: readonly string[]): string | undefined =>
-  supabaseReadings(args)
-    .flatMap(read => [read[0] ?? '', read.slice(0, 2).join(' ')])
-    .find(sub => TYPED_ADDS_TO_BILL.has(sub))
+type Reading = { seen: readonly string[]; skips: boolean }
+const ALWAYS_TAKES_NEXT = '--workdir'
+const readEitherWay = (args: readonly string[], paths: readonly (readonly string[])[]): string | undefined => {
+  let readings: Reading[] = [{ seen: [], skips: false }]
+  for (const w of args) {
+    const next = new Map<string, Reading>()
+    const keep = (seen: readonly string[], skips: boolean) => next.set(`${skips} ${seen.join(' ')}`, { seen, skips })
+    for (const { seen, skips } of readings) {
+      if (skips) keep(seen, false)
+      else if (w.startsWith('-') && w !== '-') {
+        if (w !== ALWAYS_TAKES_NEXT) keep(seen, false)
+        if (w !== '--' && !w.includes('=')) keep(seen, true)
+      } else {
+        const now = [...seen, w]
+        const open = paths.filter(path => now.every((word, i) => path[i] === word))
+        if (open.some(path => path.length === now.length)) return now.join(' ')
+        if (open.length) keep(now, false)
+      }
+    }
+    readings = [...next.values()]
+  }
+  return undefined
+}
+const TYPED_ADDS_TO_BILL = [['bootstrap'], ['projects', 'create'], ['branches', 'create'], ['branches', 'unpause']]
+const DB_RESET = [['db', 'reset']]
 
 export const serviceBan = (words: readonly string[]): string | undefined => {
   const cmd = toolOf(words[0])
@@ -240,7 +260,7 @@ export const serviceBan = (words: readonly string[]): string | undefined => {
   const args = words.slice(1)
   const flags = flagWords(args)
   if (flags.some(w => w === '--help' || w === '-h')) return undefined
-  const paid = cmd === 'supabase' ? supabaseAddsToBill(args) : undefined
+  const paid = cmd === 'supabase' ? readEitherWay(args, TYPED_ADDS_TO_BILL) : undefined
   if (paid) return `make or wake a database with supabase ${paid}, which can add to the bill`
   if (flags.some(w => w === '--local' || w === '--dry-run')) return undefined
   const plain = subcommandWords(cmd, args).slice(0, DEPTH)
@@ -257,7 +277,8 @@ export const serviceBan = (words: readonly string[]): string | undefined => {
   if (gone >= 0) return `delete with ${upTo(gone)}`
   const paused = plain.findIndex(w => VERB_PAUSES.test(w))
   if (paused >= 0) return `pause with ${upTo(paused)}`
-  if (cmd === 'supabase' && [plain, ...supabaseReadings(args)].some(read => read[0] === 'db' && read[1] === 'reset') && flags.some(w => linkedOn(w) || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
+  const resets = (plain[0] === 'db' && plain[1] === 'reset') || readEitherWay(args, DB_RESET) !== undefined
+  if (cmd === 'supabase' && resets && flags.some(w => linkedOn(w) || w.startsWith('--db-url'))) return 'delete with supabase db reset, which empties the live database'
   return undefined
 }
 

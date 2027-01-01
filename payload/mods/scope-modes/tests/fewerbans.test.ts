@@ -1719,6 +1719,56 @@ describe("the Supabase connector's calls that spend or deploy overnight (#6074)"
       await passes([`supabase ${sub} --help`, `supabase ${sub} x -h`, `supabase --workdir x ${sub} --help`, `npx supabase ${sub} --help`])
     }
   })
+  const MANY_FLAGS = Array.from({ length: 40 }, (_, i) => `--f${i} v${i}`).join(' ')
+  const flagBetween = (sub: string, flag: string) => `supabase ${sub.includes(' ') ? sub.replace(' ', ` ${flag} `) : `${flag} ${sub}`} x`
+  test('a flag the reader does not know hides no paid command, whether its value sits between the words or before them, is joined by = or is absent, and however many there are', async () => {
+    for (const sub of TYPED_ADDS_TO_BILL)
+      await refused([
+        [flagBetween(sub, '--region us-east-1'), typedBill(sub)],
+        [flagBetween(sub, '-r us-east-1'), typedBill(sub)],
+        [flagBetween(sub, '--region=us-east-1'), typedBill(sub)],
+        [flagBetween(sub, '--persistent'), typedBill(sub)],
+        [flagBetween(sub, '--size small --region us-east-1'), typedBill(sub)],
+        [flagBetween(sub, MANY_FLAGS), typedBill(sub)],
+        [`supabase --org-id abc ${sub} x`, typedBill(sub)],
+        [`supabase -q abc ${sub} x`, typedBill(sub)],
+        [`supabase --org-id=abc ${sub} x`, typedBill(sub)],
+        [`supabase --yes --org-id abc ${sub} x`, typedBill(sub)],
+        [`supabase --org-id abc --experimental ${sub} x`, typedBill(sub)],
+        [`supabase ${MANY_FLAGS} ${sub} x`, typedBill(sub)],
+        [`npx supabase --org-id abc ${flagBetween(sub, '--region us-east-1').slice('supabase '.length)}`, typedBill(sub)],
+      ])
+  })
+  test('a read of projects or branches with a flag the reader does not know in front or between is left alone, as is a command that only carries one of the words', async () => {
+    await passes([
+      'supabase projects --output json list',
+      'supabase projects --region us-east-1 list',
+      'supabase --org-id abc projects list',
+      'supabase -q abc branches list',
+      'supabase branches --experimental list',
+      'supabase branches --region us-east-1 get x',
+      `supabase ${MANY_FLAGS} projects list`,
+      `supabase branches ${MANY_FLAGS} get x`,
+      'supabase --org-id abc migration new bootstrap',
+      'supabase functions --region us-east-1 new create',
+      'supabase --workdir bootstrap projects --region us-east-1 list',
+      'supabase projects --region us-east-1 create --help',
+    ])
+  })
+  test('emptying a live database with supabase db reset is hidden by no flag the reader does not know either, and a delete or a pause is found wherever its verb sits', async () => {
+    const empties = 'delete with supabase db reset, which empties the live database'
+    await refused([
+      ['supabase db --last 2 reset --linked', empties],
+      ['supabase --last 2 db reset --linked', empties],
+      ['supabase db --no-seed --last 2 reset --linked', empties],
+      [`supabase ${MANY_FLAGS} db ${MANY_FLAGS} reset --linked`, empties],
+      ['supabase db --last 2 reset --db-url postgresql://u:p@db.example.com:5432/app', empties],
+      ['supabase projects --region us-east-1 delete abc', /^delete with supabase projects/],
+      ['supabase --org-id abc branches --region us-east-1 delete x', /^delete with supabase/],
+      ['supabase branches --region us-east-1 pause x', /^pause with supabase branches/],
+    ])
+    await passes(['supabase db --last 2 reset', 'supabase db --last 2 reset --linked=false', 'supabase db --last 2 reset --linked --help'])
+  })
   test('the refusal of a typed one reads as the connector one does: it can add to the bill and waits for the morning', () => {
     expect(overnightDeny(typedBill('projects create'))).toBe(
       'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not make or wake a database with supabase projects create, which can add to the bill. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.',
