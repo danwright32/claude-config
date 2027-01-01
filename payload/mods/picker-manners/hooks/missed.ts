@@ -1,6 +1,7 @@
 import { named, stems } from './mod-kit/needsdan.ts'
-import { namesAnother, putPlainly, sameChoice, wordsOf } from './mod-kit/samequestion.ts'
-import { withoutPasted } from './pickers.ts'
+import { putPlainly, sameChoice, wordsOf } from './mod-kit/samequestion.ts'
+import { shownFault } from './mod-kit/shown.ts'
+import { heldToReadable, withoutPasted } from './pickers.ts'
 
 const REFUSED_FOR = {
   reason: 'The refusal was for its reason.',
@@ -25,12 +26,17 @@ const TEXT_LONGEST = 4000
 const shortened = (text: string): string => text.replace(/\p{Cf}/gu, '').trim().slice(0, TEXT_LONGEST)
 
 const ASKING_STEMS_MIN = 3
-const sentencesThatAsk = (text: string): string[] => text.split(/(?<=[.!?\u2026])\s+|\n+/).filter(sentence => sentence.endsWith('?') && stems(sentence).size >= ASKING_STEMS_MIN)
-const isSameAsked = (refused: string, question: string): boolean =>
-  sameChoice(refused, question) ||
-  (!namesAnother(refused, question) && sentencesThatAsk(refused).some(one => sentencesThatAsk(question).some(other => sameChoice(one, other))))
+const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?\u2026])\s+|\n+/).map(sentence => sentence.trim()).filter(sentence => wordsOf(sentence).length > 0)
+const sentencesThatAsk = (text: string): string[] => sentencesOf(text).filter(sentence => sentence.endsWith('?') && stems(sentence).size >= ASKING_STEMS_MIN)
+const inWords = (text: string): string => wordsOf(text).join(' ')
+const isCutDownFrom = (refused: string, question: string): boolean => {
+  const had = new Set(sentencesOf(refused).map(inWords))
+  return sentencesThatAsk(question).length > 0 && sentencesOf(question).every(sentence => had.has(inWords(sentence)))
+}
+const couldNotBeRead = (refused: string, because: RefusedFor | undefined): boolean => because === 'unread' || (heldToReadable(refused, undefined) && shownFault(refused) !== undefined)
+const isSameAsked = (refused: string, question: string, because: RefusedFor | undefined): boolean => sameChoice(refused, question) || (couldNotBeRead(refused, because) && isCutDownFrom(refused, question))
 
-const holds = (put: Put, question: string, whole: string): boolean => put.refused.some(refused => isSameAsked(refused, question)) || (put.plain !== undefined && putPlainly(put.plain, question, whole))
+const holds = (put: Put, question: string, whole: string): boolean => put.refused.some(refused => isSameAsked(refused, question, put.because)) || (put.plain !== undefined && putPlainly(put.plain, question, whole))
 
 export const isWanted = (missed: Missed, question: string, whole: string = question): boolean => missed.wanted !== undefined && holds(missed.wanted, question, whole)
 
@@ -83,7 +89,7 @@ export const asksForPicker = (text: string): boolean =>
     .some(words => COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)))
 
 const without = (put: Put, question: string, whole: string): Put => ({
-  refused: put.refused.filter(refused => !isSameAsked(refused, question)),
+  refused: put.refused.filter(refused => !isSameAsked(refused, question, put.because)),
   ...(put.because === undefined ? {} : { because: put.because }),
   ...(put.plain === undefined || putPlainly(put.plain, question, whole) ? {} : { plain: put.plain }),
 })
@@ -112,16 +118,22 @@ export const askAgainNote = (before: Missed, now: Missed): string | undefined =>
   const questions = [...refused, ...(plain === undefined || refused.some(question => putPlainly(plain, question, question)) ? [] : [plain])].map(question => `"${named(question, SHOWN_LONGEST)}"`)
   const [one] = questions
   const which = questions.length === 1 ? `The question he got no picker for is ${one}.` : `He got no picker for ${questions.join(' or ')}: take the one he means.`
-  const keep = because === 'unread' ? sentencesThatAsk(refused[0] ?? '').at(-1) : undefined
-  const isSame = because !== 'unread' || refused.length === 0 || keep !== undefined
+  const cut = refused.find(question => couldNotBeRead(question, because))
+  const keep = cut === undefined ? undefined : sentencesThatAsk(cut).findLast(sentence => shownFault(sentence) === undefined)
+  const isPassed = cut === undefined || keep !== undefined
   return [
     `Picker manners: Dan's message reads as asking where a picker went. ${which}`,
     ...(refused.length === 0 ? [] : [because === undefined ? 'Put right anything its refusal named besides its reason.' : REFUSED_FOR[because]]),
-    ...(because === 'unread' && refused.length > 0
-      ? [keep === undefined ? 'Change what that refusal named, and give it a true reason.' : `Change only what that refusal named, name nothing new, and keep this sentence of the refused one word for word: "${keep}"`]
-      : []),
-    `Ask it now with AskUserQuestion${because === 'unread' ? '' : ', in the same words'}, by itself in the call and with no answers filled in.`,
-    isSame ? 'Its reason to need him is not checked this once; every other check still holds.' : 'Every check still holds.',
+    ...(cut === undefined || because === 'unread' ? [] : [`${refused.length === 1 ? 'It' : `"${named(cut, SHOWN_LONGEST)}"`} would also be refused as one he could not read whole.`]),
+    ...(cut === undefined
+      ? []
+      : [
+          keep === undefined
+            ? 'Change what could not be read, and give it a true reason.'
+            : `Change only what could not be read: in the question itself leave out whole sentences, add and reword nothing, and keep this one word for word: "${keep}"`,
+        ]),
+    `Ask it now with AskUserQuestion, in the same words${cut === undefined ? '' : ' apart from that'}, by itself in the call and with no answers filled in.`,
+    isPassed ? 'Its reason to need him is not checked this once; every other check still holds.' : 'Every check still holds.',
     'If his message says he wants no question, do not ask it.',
   ].join(' ')
 }

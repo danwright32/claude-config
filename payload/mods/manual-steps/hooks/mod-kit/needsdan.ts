@@ -173,6 +173,17 @@ const yesNeededAt = (plain: string): { at: number; says: string }[] => {
   return places
 }
 
+const OUR_OWN_WORDS = [NEEDS['tool-asked'], ...READ_AS.filter(([, ...kinds]) => kinds.includes('tool-asked')).map(([words]) => words)].flatMap(text => {
+  const plain = plainWords(text)
+  const [asks] = yesNeededAt(plain)
+  if (asks === undefined) return []
+  const read = (words: string): string => words.trim().replace(/\bpersons\b/g, 'person ?s')
+  const [before, says, after] = [read(plain.slice(0, asks.at)), read(asks.says), read(plain.slice(asks.at + asks.says.length))]
+  return [`${before} ${says}(?: ${after})?`, ...(after === '' ? [] : [`${says} ${after}`])]
+})
+const OURS = new RegExp(`(?<![^ ])(?:${OUR_OWN_WORDS.join('|')})(?![^ ])`, 'g')
+const withoutOurs = (plain: string): string => plain.replace(OURS, '/')
+
 const HIM = '(?:me|dan)'
 const HIS_OWN = '(?:my|dans)'
 const HIS_YES = '(?:yes|ok|okay|approval|confirmation|consent|permission|sign off|signoff|go ahead|say so)'
@@ -263,7 +274,7 @@ export const ownWordsOf = (input: unknown): string => plainWords(textsIn(input).
 
 export const yesNeededIn = (text: string, ...own: readonly string[]): string[] => {
   const scanned = text.length > 2 * SCANNED_EACH_END ? `${text.slice(0, SCANNED_EACH_END)}\n${text.slice(-SCANNED_EACH_END)}` : text
-  const plain = plainWords(scanned)
+  const plain = withoutOurs(plainWords(scanned))
   const words = plain.split(' ')
   const kept: { from: number; to: number; saysFrom: number; saysTo: number }[] = []
   let [read, wordsBefore] = [0, 0]

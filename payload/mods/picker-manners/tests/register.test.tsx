@@ -7,6 +7,7 @@ import { AS_IT_REALLY_WAS, REFUSED, type Before, type Picker } from './refused-q
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { checkOffAnswered, offTheDialog } from '../hooks/register.ts'
 import { GO_TO_SLEEP, itemChoices, openQuestionsIn, SKIP_QUESTION } from '../hooks/mod-kit/openquestions.ts'
+import { NEEDS_LISTED } from '../hooks/mod-kit/needsdan.ts'
 import { dialogOf } from '../hooks/mod-kit/asked.ts'
 import { rowsAt } from '../hooks/mod-kit/shown.ts'
 import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
@@ -1811,4 +1812,22 @@ test('nothing of the morning picker is written onto an issue it names: scope mod
   await askAbout($ as never, MORNING_MERGE.question)
   await w.settle()
   expect(w.edits.length).toBe(1)
+})
+
+test('the steps card refusal leaves nothing behind that a picker can quote as a tool asking for a yes (#6161)', KIT, async ($, on) => {
+  const w = world(on, { answer: 'Merge it' })
+  const kept: unknown[] = []
+  on('state.set', async (_$, e, next) => {
+    if ((e as { key?: string }).key === 'toolSaid') kept.push(e)
+    return next(e)
+  })
+  const refusal = `Nothing was pinned: step 1 ("May I merge the held harbor import?") only asks Dan for a yes or a decision. Where it needs him, ask with AskUserQuestion, or pin it again with "needs" set to one of ${NEEDS_LISTED}.`
+  const quote = "it will not go on without a person's own yes"
+  const merge = { ...QUESTION, question: 'May I merge the held harbor import, which deletes the record of a real customer?\n\nNeeds you: a tool asks for a yes.' }
+  for (const tool of ['mcp__manual-steps__steps', 'mcp__harbor__save']) {
+    await toolSays($ as never, tool, { heading: 'Harbor' }, refusal, { refused: true })
+    expect(kept).toEqual([])
+    expect(refused(await ask($ as never, merge, { metadata: { needs: 'tool-asked', quote } }))).toContain('"tool-asked" is not true of this question')
+  }
+  expect(w.reachedEngine).toEqual([])
 })

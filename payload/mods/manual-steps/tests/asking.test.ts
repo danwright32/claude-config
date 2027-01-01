@@ -194,6 +194,7 @@ test('where the act cannot be read the two are kept apart, unless they ask it in
     ['Choose between merging the harbor nightly copy fix on Friday and waiting', 'Choose between reverting the harbor nightly copy fix on Friday and waiting'],
     ['Give me your OK for the harbor nightly copy fix merge before Friday', 'Give me your OK for the harbor nightly copy fix revert before Friday'],
     ['Give me your OK for harbor nightly copy fix merge before Friday', 'Give me your OK for harbor nightly copy fix revert before Friday'],
+    ['Give me your OK for harbor nightly copy fix split before Friday', 'Give me your OK for harbor nightly copy fix rewrite before Friday'],
     ['Is it OK to go ahead with the harbor nightly copy fix merge before Friday?', 'Is it OK to go ahead with the harbor nightly copy fix revert before Friday?'],
     ['Should I start the merge of the harbor nightly copy fix before Friday?', 'Should I start the revert of the harbor nightly copy fix before Friday?'],
     ['Decide whether I may merge the harbor nightly copy fix before Friday', 'Ready to revert the harbor nightly copy fix before Friday?'],
@@ -204,4 +205,51 @@ test('where the act cannot be read the two are kept apart, unless they ask it in
   }
   expect(asksTheSame(at('Say whether the harbor nightly copy fix should be merged before Friday'), 'Should I merge the harbor nightly copy fix before Friday?')).toBe(true)
   expect(asksTheSame(at('Should I run the harbor nightly export before Friday?'), 'Is it OK to run the harbor nightly export before Friday?')).toBe(true)
+})
+
+test('a verb that ends in ly is the act, and an adverb is not (#6161)', async () => {
+  const at = (title: string): StepsStep => ({ title, location: HERE })
+  const LY = ['apply', 'reply to', 'supply', 'comply with', 'rely on', 'multiply']
+  for (const one of LY)
+    for (const other of LY) expect([one, other, asksTheSame(at(`Decide whether I may ${one} the 4 harbor database changes`), `Should I ${other} the 4 harbor database changes?`)]).toEqual([one, other, one === other])
+  expect(asksTheSame(at('Tell me to apply the 4 database changes to the harbor ledger'), 'Should I now apply the 4 harbor ledger database changes?')).toBe(true)
+  expect(asksTheSame(at('Decide whether I may quickly merge the harbor nightly copy fix'), 'Should I merge the harbor nightly copy fix?')).toBe(true)
+  expect(asksTheSame(at('Decide whether I may sternly split the harbor nightly copy fix'), 'Should I sternly rewrite the harbor nightly copy fix?')).toBe(false)
+})
+
+test('a question that asks for more than the step, or for its opposite, is kept apart (#6161)', async () => {
+  for (const [step, question] of [
+    ['Decide whether I may turn on the harbor nightly export', 'Should I turn off the harbor nightly export?'],
+    ['Decide whether I may turn off the harbor nightly export', 'Should I turn on the harbor nightly export?'],
+    ['Decide whether I may merge the harbor nightly copy fix after the release', 'Should I merge the harbor nightly copy fix before the release?'],
+    ['Decide whether I may merge the harbor nightly copy fix with a backup', 'Should I merge the harbor nightly copy fix without a backup?'],
+    ['May I merge pull request 12?', 'Should I merge pull requests 12 and 13?'],
+    ['May I merge pull request 12 for the harbor nightly copy?', 'Should I merge pull requests 12 and 13 for the harbor nightly copy?'],
+    ['Decide whether I may merge the harbor nightly copy fix for the registry before Friday', 'Should I merge the harbor nightly copy fix for the registry before Friday and delete it?'],
+    ['Decide whether I may delete the harbor branch', 'Should I delete the harbor branch and the quarry table?'],
+  ] as const)
+    expect([question, asksTheSame({ title: step, location: HERE }, question)]).toEqual([question, false])
+})
+
+test('a step that asks is still read as asking however its words or its place are dressed (#6161)', async () => {
+  for (const step of [
+    { title: 'May I merge the harbor fix, then delete its branch?', location: HERE },
+    { title: 'The harbor fix is ready. May I merge it?', location: HERE },
+    { title: 'Harbor fix: OK to merge it now?', location: HERE },
+    { title: ' "May  I\u00a0merge the harbor fix?"', location: HERE },
+    { title: 'May I merge the harbor fix?', location: 'Here' },
+    { title: 'May I merge the harbor fix?', location: 'Claude Code' },
+    { title: 'May I merge the harbor fix?', location: 'This session, in a new message' },
+    { title: 'May I merge the harbor fix?', location: 'This session, then press Return' },
+    { title: 'May I merge the harbor fix?', location: HERE, value: '/yes' },
+    { title: 'May I merge the harbor fix?', location: HERE, value: '! ok' },
+  ] as StepsStep[])
+    expect([step.title, step.location, step.value, onlyAsks(step)]).toEqual([step.title, step.location, step.value, true])
+  for (const step of [
+    { title: 'Decide whether I may merge the harbor fix, then press Approve', location: HERE },
+    { title: 'May I merge the harbor fix?', location: 'Claude Code, a new session in the harbor folder' },
+    { title: 'May I reload the mods?', location: HERE, value: '/reload-plugins' },
+    { title: 'May I send the harbor file?', location: HERE, value: '! yesterday.sh' },
+  ] as StepsStep[])
+    expect([step.title, step.location, step.value, onlyAsks(step)]).toEqual([step.title, step.location, step.value, false])
 })

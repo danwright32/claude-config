@@ -4195,26 +4195,34 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   is no answer, so it can serve a later question too: the side that reaches him.
   How a step that asks is told from one he does: it has to ask leave, ask for a decision or offer both a
   yes and a no, and any sign of a thing he does lets it through. It has to be answered in the session
-  itself, except that a step asking leave is judged too where it gives a link and no place. Every rule was read against the 1,271 steps (876 titles) pinned on the work MacBook in the 14 days
-  to 2026-12-31: 5 would be refused (4 titles), each asking leave to send a timed out call again, and the
-  three approvals of a database change in his own words pass. What it lets through on purpose: a step
-  worded as an approval for him to paste ("Approve the ...", "Tell me to ..."), since a check that takes
-  only his own typed words needs exactly that step, and the two cannot be told apart by their words.
+  itself ("here" and "Claude Code" alone count), except that a step asking leave is judged too where it
+  gives a link and no place. The question may be a later sentence of the title, and a "then" inside a
+  title that ends in a question mark is the session's own next act, not his. Every rule was read against
+  the 1,271 steps (876 titles) pinned on the work MacBook in the 14 days to 2026-12-31: 5 would be
+  refused (4 titles), each asking leave to send a timed out call again, and the three approvals of a
+  database change in his own words pass. What it lets through on purpose: a step worded as an approval
+  for him to paste ("Approve the ...", "Tell me to ..."), since a check that takes only his own typed
+  words needs exactly that step, and the two cannot be told apart by their words.
   The refusal says to do what the session recommends and list it, or where it needs him to ask with a
   picker or pin it with a true reason, and that the same question in other words is not a way past it.
   One question, one row: `asksTheSame` compares a step with a question row by the comparison picker
   manners uses for a reworded question, moved to `mod-kit/hooks/samequestion.ts`, and by the act asked
   about, so "merge" and "split" of one pull request stay two. The act is read past the words that lead
   into it, which come from the same two lists that pick an asking step out (`LEAVE_LEADS`,
-  `DECISION_LEADS`), so a lead in added there is read here too. Where no act can be read ("give me your OK
-  for the fix") they are the same only in the same words. When it is not sure both stay. A row a step
-  replaced comes back when that pin is withdrawn because another session holds the step (`putBack`).
-  Carried to a later session: the kind and the quote are not kept, and the words a reason quotes are often
-  only in the session before, so pinning a carried asking step again would refuse the whole card. So a step
-  that passed is kept with `isAskPassed`, and one with the same link, place, title, clicks and value as an
-  unfinished step so marked on the card is not judged again. The mark is read from the card alone: the
-  tool's input is rebuilt field by field (`cardFrom`), so a session that sends it is ignored. A step pinned
-  unjudged, because what Dan said could not be read, gets no mark, and the note says what it then needs.
+  `DECISION_LEADS`), so a lead in added there is read here too. Where no act can be read ("give me your
+  OK for the fix") they are the same only in the same words. The one that goes is always the question
+  row, so it has to ask for nothing the step does not: no further name or number, no further act, at
+  most a fifth of its words missing from the step, and no opposite (on and off, before and after, with
+  and without, a "not"). When it is not sure both stay. A row a step replaced comes back when that pin
+  is withdrawn because another session holds the step (`putBack`).
+  Carried to a later session: the kind and the quote are not kept, and the words a reason quotes are
+  often only in the session before, so pinning a carried asking step again would refuse the whole card.
+  So a step that passed is kept with `isAskPassed`, and one with the same link, place, title, clicks and
+  value as an unfinished step so marked on the card is not judged again. The quote it passed on is kept
+  beside the mark (`passedOn`), so another step in that call cannot use it too. The mark is read from
+  the card alone: the tool's input is rebuilt field by field (`cardFrom`), so a session that sends it is
+  ignored. A step pinned unjudged, while an interview runs or because what Dan said could not be read,
+  gets no mark, and the note says what it then needs.
 
 ### The band, shared by every mod
 
@@ -9893,9 +9901,11 @@ What picker manners does:
     (`because`: its reason, several questions in one call, answers filled in, or text he could not read
     whole), and a record from before that gets a line that holds for any of them. Only the reason is let
     through, once: the other three refusals stand, and the line says so and names what to change. A question
-    cut down to be readable no longer shares most of its words with the one refused, so it is also known
-    again by a sentence that ends in a question mark, kept word for word, with no other name or number put
-    in. Where there is no such sentence the line promises nothing about the reason and asks for a true one.
+    cut down to be readable no longer shares most of its words with the one refused, so that one is also
+    known again where every sentence of the new one is a sentence of it, word for word, and one of them asks.
+    That reading is used only for a question he could not read whole, or that would be refused as one: a
+    closing sentence in common says nothing about two questions. The sentence the line says to keep has to be
+    readable by itself. Where there is none the line promises nothing about the reason and asks for a true one.
     The line comes only once the mark was kept, and each message that marks a question again brings it again.
   - A question put in plain words is remembered too, because one of the three had never been refused: the
     session had asked it at the end of a reply and he then asked why there was no picker.
@@ -9904,7 +9914,11 @@ What picker manners does:
     ones before it. A sentence that session wrote into the prompt is not his, as Dan decided on 2026-10-13
     for every mod, and both real quotes of a handoff were such sentences, so both are still refused.
   - Nothing of this skips a question that reached him before: it only lets more questions through, by
-    quotes that now pass and by a refused question he asks to see. The rule for `tool-asked` is as it was.
+    quotes that now pass and by a refused question he asks to see.
+  - For `tool-asked`, the guards' own description of that kind reads like a tool asking for a yes. It is cut
+    out of every result before it is read (`OURS` in `mod-kit/hooks/needsdan.ts`, built from `NEEDS` and
+    `READ_AS`), so it is no proof whichever tool prints it, and a tool's own words beside it still count.
+    Nothing the steps card's two tools return counts at all: it is the card's words and the session's.
 - A call under the morning's source
   (`scope-modes-morning:<id>`) needs no reason of its own, since scope modes checked each row's, and is
   asked only where it is, to the letter, the one that mod keeps in its own state: any other is refused

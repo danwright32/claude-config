@@ -249,3 +249,42 @@ test('what each refusal was for is kept with the question, and a later one repla
   expect(unread.wanted?.because).toBe('unread')
   expect(afterMissed(unread, { kind: 'refused', questions: [MONITORS], because: 'reason' })).toEqual({ refused: [MONITORS], because: 'reason', wanted: { refused: [SAVE], because: 'unread' } })
 })
+
+const STALE = 'The harbor database is stale. Should I go ahead with that plan today?'
+const DROP = 'Drop the quarry tables without a backup. Should I go ahead with that plan today?'
+const LONG_STALE = `The harbor database is stale. Its copy is a week old. ${'The registry reads it every hour. '.repeat(50)}Should I go ahead with that plan today?`
+const wants = (question: string, because: 'reason' | 'several' | 'prefilled' | 'unread') => after({ kind: 'refused', questions: [question], because }, { kind: 'typed', text: 'no picker?' })
+
+test('one closing sentence in common never makes two questions the same, whatever the first was refused for (#6182)', async () => {
+  for (const because of ['reason', 'several', 'prefilled', 'unread'] as const)
+    for (const [refused, other] of [[STALE, DROP], [DROP, STALE], [LONG_STALE, DROP]] as const) {
+      expect([because, other, isWanted(wants(refused, because), other)]).toEqual([because, other, false])
+      expect(afterMissed(wants(refused, because), { kind: 'answered', question: other }).refused).toEqual([refused.trim()])
+    }
+})
+
+test('a question cut down from one he could not read is the same only where every sentence of it comes from that one (#6182)', async () => {
+  const unread = wants(LONG_STALE, 'unread')
+  for (const cut of [STALE, 'Should I go ahead with that plan today?', 'Its copy is a week old.\nShould I go ahead with that plan today?']) expect([cut, isWanted(unread, cut)]).toEqual([cut, true])
+  for (const other of [`${STALE} Its tables go too.`, 'The harbor database is not stale. Should I go ahead with that plan today?', 'Should I go ahead with that plan today, and drop its copy?', 'The harbor database is stale.', 'Its copy is a week old.'])
+    expect([other, isWanted(unread, other)]).toEqual([other, false])
+  expect(isWanted(wants(LONG_STALE, 'reason'), STALE)).toBe(false)
+})
+
+test('the line never says to keep a sentence he could not read by itself (#6182)', async () => {
+  const noteOf = (question: string, because: 'several' | 'prefilled' | 'unread') => {
+    const before = after({ kind: 'refused', questions: [question], because })
+    return askAgainNote(before, afterMissed(before, { kind: 'typed', text: 'no picker?' })) ?? ''
+  }
+  for (const alone of [`For o/r#12, should the registry keep ${'every one of the old records '.repeat(60)}for 7 days?`, 'It is for o/r#12. Should the registry keep [the harbor log](https://a.example/log) for 7 days?'])
+    for (const because of ['unread', 'several', 'prefilled'] as const) {
+      const line = noteOf(alone, because)
+      expect(line).toContain('give it a true reason')
+      expect(line).not.toMatch(/word for word|is not checked/)
+    }
+  const marked = noteOf('It is for o/r#12. Read [the harbor log](https://a.example/log). Should the registry keep that log for 7 days?', 'unread')
+  expect(marked).toContain('word for word: "Should the registry keep that log for 7 days?"')
+  expect(marked).toContain('leave out')
+  expect(noteOf(`It is for o/r#12. ${LONG_STALE}`, 'several')).toContain('word for word: "Should I go ahead with that plan today?"')
+  expect(noteOf(STALE, 'several')).not.toContain('word for word')
+})

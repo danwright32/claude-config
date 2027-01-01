@@ -541,7 +541,7 @@ const askingNote = (step: StepsStep, n: number): string[] => {
   const { title, url, location, clicks, value } = step
   return [
     step.isAskPassed
-      ? `  step ${n} only asks Dan, and it passed when it was pinned: pinned again with exactly these fields, no reason is asked for. ${JSON.stringify({ title, url, location, clicks, value })}`
+      ? `  step ${n} only asks Dan, and it passed when it was pinned: pinned again with exactly these fields, and "checked" beside them, no reason is asked for. ${JSON.stringify({ title, url, location, clicks, value })}`
       : `  step ${n} only asks Dan, and nothing kept says it passed: pin it again only with a true reason as its "needs", and its "quote" where that kind takes one. Otherwise do what you recommend, list it under "Decided for you", and leave it off the card.`,
   ]
 }

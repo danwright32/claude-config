@@ -15,13 +15,11 @@ const tellingApart = (text: string): Set<string> => {
   const names = [NAMED_MID_SENTENCE, QUOTED_NAME, PATH_OR_FILE].flatMap(named => text.match(named) ?? [])
   return new Set([...numbers, ...wordsOf(names.join(' ')).filter(word => word.length > 1)])
 }
-export const namesAnother = (one: string, other: string): boolean => {
-  const lacks = (from: string, to: string): boolean => {
-    const there = new Set(wordsOf(to))
-    return [...tellingApart(from)].some(word => !there.has(word))
-  }
-  return lacks(one, other) && lacks(other, one)
+export const namesMore = (one: string, other: string): boolean => {
+  const there = new Set(wordsOf(other))
+  return [...tellingApart(one)].some(word => !there.has(word))
 }
+const namesAnother = (one: string, other: string): boolean => namesMore(one, other) && namesMore(other, one)
 
 const SHARE_OF_SMALLER = 0.8
 const SHARE_OF_BOTH = 0.5

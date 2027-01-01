@@ -397,8 +397,9 @@ export const withOwnCall = (calls: Map<string, OwnCall>, id: string, call: OwnCa
 const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map(block => (typeof (block as { text?: unknown } | null)?.text === 'string' ? (block as { text: string }).text : '')).join('\n') : ''
 
+const SAYS_THE_CARD = /^mcp__manual-steps__/
 export const toolWordsFrom = (call: OwnCall | undefined, content: unknown): string[] =>
-  call === undefined || !call.whole || onlyReads(call.tool) ? [] : yesNeededIn(textOf(content), call.words)
+  call === undefined || !call.whole || onlyReads(call.tool) || SAYS_THE_CARD.test(call.tool) ? [] : yesNeededIn(textOf(content), call.words)
 
 export const withToolSaid = (toolSaid: readonly string[], more: readonly string[]): readonly string[] => (more.length === 0 ? toolSaid : [...toolSaid, ...more].slice(-TOOL_SAID_KEPT))
 

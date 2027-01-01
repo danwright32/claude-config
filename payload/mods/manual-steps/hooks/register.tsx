@@ -16,7 +16,7 @@ import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import { askFault } from './mod-kit/shown.ts'
 import { NEEDS, heardOf, interviewRunning, servedFrom, textsFrom } from './mod-kit/needsdan.ts'
-import { askingFault, hasPassed, onlyAsks, withoutKind } from './asking.ts'
+import { askingFault, onlyAsks, passedAs, passedOn, withoutKind, type Given } from './asking.ts'
 
 // The manual steps card (#614), settled with Dan on 2026-10-03 (spec) and 2026-10-04 (design
 // rounds, docs/mods-design.md "Manual steps"). Claude hands steps over through the `steps` tool,
@@ -845,18 +845,26 @@ const heldElsewhere = async ($: EngineInterface, card: StepsCard, pinnedAt?: num
 const judgeAsking = async ($: EngineInterface, steps: readonly StepsStep[], given: unknown): Promise<{ refusal: string } | { steps: StepsStep[] }> => {
   const prior = (await $.state.get(cardRef)).value?.steps ?? []
   const asks = (s: StepsStep): boolean => s.finished === undefined && onlyAsks(s)
-  const marked = (isPassed: boolean): { steps: StepsStep[] } => ({ steps: steps.map(s => withoutKind(asks(s) && (isPassed || hasPassed(s, prior)) ? { ...s, isAskPassed: true } : s)) })
-  if (!steps.some(s => asks(s) && !hasPassed(s, prior))) return marked(true)
+  const reasons: readonly Given[] = Array.isArray(given) ? given : []
+  const marked = (isJudged: boolean): { steps: StepsStep[] } => ({
+    steps: steps.map((s, i) => {
+      const was = asks(s) ? passedAs(s, prior) : undefined
+      if (was === undefined && !(isJudged && asks(s))) return withoutKind(s)
+      const on = was === undefined ? passedOn(reasons[i] ?? {}) : was.passedOn
+      return withoutKind({ ...s, isAskPassed: true, ...(on === undefined ? {} : { passedOn: on }) })
+    }),
+  })
+  if (!steps.some(s => asks(s) && passedAs(s, prior) === undefined)) return marked(false)
   try {
     const interview = (await $.state.get({ plugin: 'picker-manners', key: 'interview' } as never)).value as unknown
     const lastAnswerAt = (await $.state.get({ plugin: 'picker-manners', key: 'interviewAt' } as never)).value as unknown
-    if (interviewRunning(interview, lastAnswerAt, await now($))) return marked(true)
+    if (interviewRunning(interview, lastAnswerAt, await now($))) return marked(false)
     const said = (await $.state.get({ plugin: 'picker-manners', key: 'said' } as never)).value as unknown
     const pasted = (await $.state.get({ plugin: 'picker-manners', key: 'pasted' } as never)).value as unknown
     const quoted = (await $.state.get({ plugin: 'picker-manners', key: 'quoted' } as never)).value as unknown
     const toolSaid = (await $.state.get({ plugin: 'picker-manners', key: 'toolSaid' } as never)).value as unknown
     const carried = await $.state.get({ plugin: 'handoff', key: 'carried' } as never).then(({ value }) => value as unknown, (err: unknown) => ({ missing: message(err) }))
-    const refusal = askingFault(steps, Array.isArray(given) ? given : [], { heard: heardOf(said, pasted, carried), served: servedFrom(quoted), toolSaid: textsFrom(toolSaid) }, prior)
+    const refusal = askingFault(steps, reasons, { heard: heardOf(said, pasted, carried), served: servedFrom(quoted), toolSaid: textsFrom(toolSaid) }, prior)
     return refusal === undefined ? marked(true) : { refusal }
   } catch (err) {
     $.ui.log(`Manual steps pinned a step that only asks Dan without judging its reason, because what he said could not be read: ${message(err)}`)

@@ -15034,10 +15034,11 @@ know was waiting:
   Since #6182 the session is told as well: a line beside that message names the question, says what it was refused
   for and what to put right, and says to ask it now, or not to where his message says he wants no question. What is
   let through once is the reason alone. A question refused for being one of several in a call, for answers filled
-  in or as one he could not read whole is refused again until that is put right. One made shorter to be read is
-  known again by the sentence of it that ends in a question mark, and one with no such sentence has to give a true
-  reason. Before that the question could come back and the session, not knowing, explained the guard instead (two
-  of two sessions tried on 2026-12-31). A message he did not type, or only pasted, brings no line.
+  in or as one he could not read whole is refused again until that is put right. One he could not read is known
+  again when cut down only where every sentence left is one of its own and one of them asks. One with no asking
+  sentence he could read by itself has to give a true reason. Before that the question could come back and the
+  session, not knowing, explained the guard instead (two of two sessions tried on 2026-12-31). A message he did not
+  type, or only pasted, brings no line.
   One question per call, a question he could not read whole and one with answers filled in are refused as before
   (`hooks/missed.ts` in picker manners).
 - **What he typed in the session that handed over.** The handoff mod saves it with the handoff, and pressing
@@ -15071,7 +15072,9 @@ the call itself (`onlyPrints` in `hooks/pickers.ts`, over mod-kit's reading of t
 `gh issue view`, `git show`, `python3 -c`). A `git` or `gh` command counts as a read only in the forms
 `GIT_READS`, `GIT_LISTS` and `GH_READS` name, read by mod-kit's own readers, so a refusal of any other form
 (`git reset`, `gh workflow run`) is kept, and an interpreter's `-c` or `-e` counts only before its script.
-A sentence saying no yes is needed ("does not need a person's approval") is not kept. On the 131 questions refused in the week before it, that last
+A sentence saying no yes is needed ("does not need a person's approval") is not kept. Nor are the guards'
+own words for this kind, which a refusal prints, whichever tool's result carries them, nor anything the
+steps card's two tools return (#6161). On the 131 questions refused in the week before it, that last
 rule and the four words below took the questions a session could have got through on words it had only
 read from 77 to 14, of which 6 were the real case. The quote has to hold the sentence that says a yes is needed, and what the tool said
 around it has to share four words that are not common ones with the question and its answers, counted
@@ -23066,13 +23069,15 @@ judged, and where what he said cannot be read the step is pinned and the log say
 read from `needs`, the same field that says what a step uses from an earlier one, and is never
 drawn.
 A step that passed is kept with a mark (`isAskPassed`), set by the `steps` tool and never read
-from what a session sends. Pinned again with the same words it is not judged again, so a card
-carried into a later session can be pinned there; any word changed is judged afresh. The note
-about carried steps gives the fields of such a step, and says what one without the mark needs.
+from what a session sends. One pinned unjudged gets none, in an interview too. Pinned again with
+the same words it is not judged again, so a card carried into a later session can be pinned there;
+any word changed is judged afresh. The note about carried steps gives the fields of such a step,
+and says what one without the mark needs.
 A question is on the card once: one that a shown step already asks gets no row, and a step that
 asks what a row asks takes its place (`asksTheSame`, the comparison picker manners uses for a
 reworded question, and the same act besides, read past the words that lead into it; where no act
-can be read both stay). A card he has not been shown yet does not count.
+can be read, or the row asks for more or for the opposite, both stay). A card he has not been
+shown yet does not count.
 A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do

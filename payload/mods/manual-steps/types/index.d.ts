@@ -45,6 +45,7 @@ export type StepsStep = {
   isNoDone?: boolean
   isQuestion?: boolean
   isAskPassed?: boolean
+  passedOn?: { needs: string; quote: string }
   isDrawn?: boolean
   /**
    * The session that pinned it, by its id (#3770): set when the steps tool pins the step or another
