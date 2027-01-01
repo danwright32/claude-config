@@ -275,6 +275,14 @@ test('a question cut down from one he could not read is the same only where ever
   expect(isWanted(wants(LONG_STALE, 'reason'), STALE)).toBe(false)
 })
 
+test('a question set in bold, quotes or brackets still asks when it is cut down (#6182)', async () => {
+  for (const [open, close] of [['**', '**'], ['"', '"'], ['\u201c', '\u201d'], ['(', ')'], ['_', '_'], ['`', '`']] as const) {
+    const asks = `${open}Should the registry keep that log for 7 days?${close}`
+    const unread = wants(`${open}The harbor log is long.${close} ${'The registry reads it every hour. '.repeat(50)}${asks}`, 'unread')
+    for (const cut of [asks, 'Should the registry keep that log for 7 days?', `The harbor log is long. ${asks}`]) expect([cut, isWanted(unread, cut)]).toEqual([cut, true])
+  }
+})
+
 test('the line never says to keep a sentence he could not read by itself (#6182)', async () => {
   const noteOf = (question: string, because: 'several' | 'prefilled' | 'unread') => {
     const before = after({ kind: 'refused', questions: [question], because })

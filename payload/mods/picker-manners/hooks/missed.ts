@@ -65,8 +65,11 @@ const putPlainly = (plain: string, question: string, whole: string): boolean => 
 }
 
 const ASKING_STEMS_MIN = 3
-const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?\u2026])\s+|\n+/).map(sentence => sentence.trim()).filter(sentence => wordsOf(sentence).length > 0)
-const sentencesThatAsk = (text: string): string[] => sentencesOf(text).filter(sentence => sentence.endsWith('?') && stems(sentence).size >= ASKING_STEMS_MIN)
+const CLOSING = '["\'\\u2019\\u201d)*_`]*'
+const BETWEEN_SENTENCES = new RegExp(`(?<=[.!?\\u2026]${CLOSING})\\s+|\\n+`)
+const ENDS_ASKING = new RegExp(`\\?${CLOSING}$`)
+const sentencesOf = (text: string): string[] => text.split(BETWEEN_SENTENCES).map(sentence => sentence.trim()).filter(sentence => wordsOf(sentence).length > 0)
+const sentencesThatAsk = (text: string): string[] => sentencesOf(text).filter(sentence => ENDS_ASKING.test(sentence) && stems(sentence).size >= ASKING_STEMS_MIN)
 const inWords = (text: string): string => wordsOf(text).join(' ')
 const isCutDownFrom = (refused: string, question: string): boolean => {
   const had = new Set(sentencesOf(refused).map(inWords))
@@ -85,10 +88,10 @@ export const lastAsked = (reply: string): string | undefined => {
     .replace(/^ *(`{3,}|~{3,})[\s\S]*?(?:^ *\1.*$|$(?![\s\S]))/gm, '\n')
     .replace(/^ *>.*$/gm, '')
     .trim()
-  const end = [...prose.matchAll(/\?(?=["'\u2019\u201d)*_`]*(?:\s|$))/g)].at(-1)?.index
+  const end = [...prose.matchAll(new RegExp(`\\?(?=${CLOSING}(?:\\s|$))`, 'g'))].at(-1)?.index
   if (end === undefined || prose.length - end > AFTER_ASKING_LONGEST) return undefined
   const before = prose.slice(0, end)
-  const from = [...before.matchAll(/[.!?]["'\u2019\u201d)*_`]*\s|\n/g)].at(-1)
+  const from = [...before.matchAll(new RegExp(`[.!?]${CLOSING}\\s|\\n`, 'g'))].at(-1)
   const asked = shortened(prose.slice(from === undefined ? 0 : from.index + from[0].length, end + 1))
   return wordsOf(asked).length === 0 ? undefined : asked
 }

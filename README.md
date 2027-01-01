@@ -15036,10 +15036,10 @@ know was waiting:
   for and what to put right, and says to ask it now, or not to where his message says he wants no question. What is
   let through once is the reason alone. A question refused for being one of several in a call, for answers filled
   in or as one he could not read whole is refused again until that is put right. One he could not read is known
-  again when cut down only where every sentence left is one of its own and one of them asks. One with no asking
-  sentence he could read by itself has to give a true reason. Before that the question could come back and the
-  session, not knowing, explained the guard instead (two of two sessions tried on 2026-12-31). A message he did not
-  type, or only pasted, brings no line.
+  again when cut down only where every sentence left is one of its own and one of them asks. For one with no
+  asking sentence he could read by itself, the line says to give a true reason; the same question closely reworded
+  is still known again. Before that the question could come back and the session, not knowing, explained the guard
+  instead (two of two sessions tried on 2026-12-31). A message he did not type, or only pasted, brings no line.
   One question per call, a question he could not read whole and one with answers filled in are refused as before
   (`hooks/missed.ts` in picker manners).
 - **What he typed in the session that handed over.** The handoff mod saves it with the handoff, and pressing
