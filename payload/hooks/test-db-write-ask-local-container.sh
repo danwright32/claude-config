@@ -1986,6 +1986,22 @@ for label, command in [
         ("a cd away and back", "cd r10; cd ..; " + V10 + "< delete.sql"),
         ("a cd that ended with one side of a pipe", "cd r10 | true; " + V10 + "< delete.sql")]:
     let_through("let through although unread: a file that reaches nowhere, found after " + label, command, cwd=work + "/sql")
+sql_file("r10/there.sql", "select dblink('host=x', 'delete from runs');\n")
+sql_file("there.sql", "begin; delete from runs; commit;")
+sql_file("here.sql", "select dblink('host=x', 'delete from runs');\n")
+sql_file("r10/here.sql", "begin; delete from runs; commit;")
+let_through("let through although unread: a file that reaches nowhere in the folder the command is in, and out in r10",
+            V10 + "< there.sql", cwd=work + "/sql")
+let_through("let through although unread: a file that reaches nowhere in r10, and out in the folder the command is in",
+            "cd r10 && " + V10 + "< here.sql", cwd=work + "/sql")
+for label, command in [
+        ("behind its folder", "cd r10 10>o && "),
+        ("in front of its folder", "cd 10>o r10 && "),
+        ("behind its folder, before a semicolon", "cd r10 10>o; ")]:
+    asks("still asked about, a file that reaches out in the folder bash alone enters, by a cd with a descriptor of two "
+         "digits " + label, command + V10 + "< there.sql", cwd=work + "/sql")
+    asks("still asked about, a file that reaches out in the folder zsh stays in, at a cd with a descriptor of two "
+         "digits " + label, command + V10 + "< here.sql", cwd=work + "/sql")
 
 for label, command in [
         ("node with a settings file that is there", "node --env-file r10/.env tools/opens.js"),

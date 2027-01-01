@@ -10020,7 +10020,16 @@ a push behind it is judged in the session's folder; measured that day with bash 
 the same as moving nothing, since bash moves: an `eval` of such a `cd` and braces that make one
 (`eval 'cd sub 10>o'`, `{cd,sub} 10>o`) are still marked as changing folder in the shell around
 them, and a `cd` to a word with braces keeps its mark, so `check-wrapped-commands.sh` refuses
-each beside a push as it does on main (`_moves_a_shell`; eight lines in its suite).
+each beside a push as it does on main (`_moves_a_shell`; eight lines in its suite). A gate
+that asks the reader for one `cd`'s folder, and not for the reading, asks `cd_target`, and that
+answers as it does on main: the folder bash enters for `cd sub 10>o` and `cd 10>o sub`, and none
+for `10>o cd sub`. So `payload-write-gate.sh` judges a write behind such a `cd` in the folder
+bash enters, as on main (14 commands asked of main's gate and this one by hand on 2026-12-31,
+the same answers). The reading itself asks `_folder_both_shells_enter`, which gives none for
+all three. A gate that takes each command's folder from the reading judges the session's
+folder alone behind such a `cd`: `slack_drafts_only_gate.py` reads a script file run behind
+`cd sub 10>o` there, where main reads it in `sub` (13 commands asked of both gates that day:
+three let through that main refuses, three refused that main lets through).
 A `cd` behind any other is named as a change of folder the reading does not follow, as
 all of them were before: a file read with `<` (the reader cannot tell `<i` from `<missing`), a
 heredoc, a file in another folder, one named by a variable, a tilde or a pattern, another

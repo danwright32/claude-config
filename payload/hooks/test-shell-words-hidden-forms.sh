@@ -1054,7 +1054,28 @@ answer("a cd with a redirection whose descriptor is one digit, and one with digi
                                        "cd sub10>o; git push", "cd sub/10>o; git push", "cd 10; git push",
                                        "cd '10>o'; git push", "cd 10\\>o; git push")],
        [["sub"]] * 6 + [["sub10"], ["sub/10"], ["10"], ["10>o"], ["10>o"]])
-A_PUSH_ONLY_BASH_RUNS_IN_SUB = ("10>o cd sub; git push", "10</dev/null cd sub; git push", "cd sub 10>o; git push",
+A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS = ("cd sub 10>o", "cd 10>o sub", "cd -P 10>o sub", "cd sub 10>/dev/null",
+                                              "cd sub 10>&1", "cd 10> o sub", "builtin cd sub 10>o", "A=1 cd sub 10>o")
+A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES = ("10>o cd sub", "10>/dev/null cd sub", "A=1 10>o cd sub", "10>o cd sub 10>o",
+                                            "10>o cd 10>o sub")
+AS_MAIN_GIVES = ["sub"] * len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS) + [None] * len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES)
+answer("cd_target, the name callers outside the reader ask, gives the folder bash enters for a cd with a descriptor longer "
+       "than one digit behind its folder or in front of it, as on main, and none with one in front of the cd, as on main; "
+       "a reader loaded to name builtin gives none behind that word, as on main",
+       [reader.cd_target(text) for reader in (sw, names_kept)
+        for text in A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS + A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES],
+       AS_MAIN_GIVES + [None if text.startswith("builtin ") else folder for text, folder in zip(
+           A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS + A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES, AS_MAIN_GIVES)])
+answer("the reading itself follows none of those: each is named as a change of folder, a merge behind it is placed in the "
+       "session's folder and so is a push",
+       [(placed(text + "; gh pr merge 7"), push_folder(text + "; git push"))
+        for text in A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS + A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES],
+       [(("", True), [""])] * (len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS) + len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_NAMES)))
+answer("the crude cut follows none of them either",
+       [folder for text in A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS
+        for folder, _ in sw.crude_commands(text + "; git push", "")],
+       [""] * (2 * len(A_CD_ONLY_BASH_MOVES_FOR_THAT_MAIN_FOLLOWS)))
+A_PUSH_ONLY_BASH_RUNS_IN_SUB =("10>o cd sub; git push", "10</dev/null cd sub; git push", "cd sub 10>o; git push",
                                 "cd 10>o sub; git push", ">p cd sub 10>o; git push")
 misplaced, pushed_in = [], {}
 for name in sorted(SHELLS):
