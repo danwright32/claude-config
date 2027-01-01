@@ -14,13 +14,16 @@ export type HandoffShown = { key: string; savedAt: number; file?: string }
  */
 export type HandoffOffered = { n: number; file: string; savedAt: number; title?: string; changes?: string[]; unread?: string }
 
+export type HandoffCarried = { said: readonly string[]; pasted: readonly string[]; missing?: undefined } | { missing: string }
+
 declare module 'claude-code' {
   interface PluginState {
     /**
      * In $.state so a reload of the mod keeps them: the handoffs offered at this session's start that
-     * are still on offer (null before any were), the handoff a band drawn before #4441 showed, and
-     * whether Dan ran /handoff in this session, which alone lets the save tool write one.
+     * are still on offer (null before any were), the handoff a band drawn before #4441 showed,
+     * whether Dan ran /handoff in this session, which alone lets the save tool write one, and what he
+     * typed in the session behind each handoff used here, or why that is missing.
      */
-    handoff: { offered: HandoffOffered[] | null; shown: HandoffShown | null; armed: boolean }
+    handoff: { offered: HandoffOffered[] | null; shown: HandoffShown | null; armed: boolean; carried: readonly HandoffCarried[] }
   }
 }

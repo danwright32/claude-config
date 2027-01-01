@@ -413,7 +413,11 @@ commit nobody has pushed. A push chained after its own commit is refused too, si
 not written yet, and so are messages it could not judge. `check-work-names-merge.sh` reads the title,
 the description and every commit message of a pull request before it merges, in any repository whose
 base commit holds `payload/hooks/lib/work-names.py` (every other merge leaves after two reads), by
-every route and from `merge-when-ready.sh`; a list of 100 commits or more, one page of what gh reads and so possibly cut short, is refused. The merge gate has no override, and the push refusal
+every route and from `merge-when-ready.sh`. A pull request of 100 commits or more, as many as gh's
+one answer holds, has every commit read page by page between its base and its head (#5965), 100 to
+a request. It is refused only when that list is not known to be whole: a page that fails, a count
+read that differs from the total GitHub states, a commit listed twice, a head that moved while the
+pages were read, or the read budget running out. The merge gate has no override, and the push refusal
 offers none (the gate's own `SKIP_SCANNERS_CHECK=1` still skips the whole gate, as it always has),
 so a message pushed past it is still judged at the merge. The remedy is always to reword.
 Both gates also refuse a message naming a work repository (#2111): they pass the scanner
@@ -1033,7 +1037,8 @@ about 280 MB a day, so a count of agent activity can reach back two weeks. The r
   when its registry record says it closed, or when that record has been silent for five minutes or
   is not there and no process of its own is running, AND in either case no file in its notes folder
   was written for 3 days. A process record that cannot be read keeps every session whose registry
-  record does not say it closed. Then each folder inside a task folder taking 1 MB or more goes,
+  record does not say it closed, and so do records that name no running process for a session stamped
+  within five minutes (#6115). Then each folder inside a task folder taking 1 MB or more goes,
   unless it is a git checkout or mostly images or documents, and so do tar files. Every other file
   (handoff.md, evidence.md, tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and
   a link is never followed or removed. A folder not named like a session id is never touched.
@@ -1066,7 +1071,8 @@ removes and `/disk-clean` offers with a tick (Dan, 2026-11-19, both recorded on 
   definition of bulky for the rule that removes and for this list. A task folder that is a git
   checkout is left out, and so is one that is, or holds, the working folder an open session's
   registry or process record names. When a record of either kind that may be an open session's
-  cannot be read, the list says unmeasured.
+  cannot be read, or the process records name no running process for a session stamped within five
+  minutes (#6115), the list says unmeasured.
 - `kept-checkouts.tsv` ("Offer when git says safe"): in each ended session, every task folder and
   every folder in one that the notes rule keeps because it is a git checkout.
 
@@ -6611,7 +6617,11 @@ new and the refusal says why.
 A pull request the merge gate sends back for being behind its base (`block-red-merge.sh`, #766) can
 be updated, waited on and merged in one step, run in the background from a checkout of the
 repository: `bash ~/.claude/hooks/lib/merge-when-ready.sh <pr> [--repo owner/name] --squash`
-(claude-config#851). For a log of the run, add `--log=<file>` rather than piping it into `tee`: a
+(claude-config#851). Run with `--repo` from a checkout that is not that repository's (another
+repository's, one with no origin, or one whose origin does not read as a GitHub address), it stops
+at once, exit 64, before any call to GitHub or place in line to merge, and says to run it from a
+checkout of the repository asked for (claude-config#5822). For a log of the run, add
+`--log=<file>` rather than piping it into `tee`: a
 background command reports its pipeline's last exit, so `... 2>&1 | tee <log>` reads as exit 0
 however the helper ended, and on 2026-11-05 ten helpers stopped by a network outage were each
 reported "completed (exit code 0)", the same as a merge (claude-config#2304). With `--log` the
@@ -8351,7 +8361,10 @@ beginning with how long the run has gone. The deadline, the beat and the poll ar
 (`PR_OPENING_CHECK_DEADLINE_SECONDS`, `PR_OPENING_CHECK_BEAT_SECONDS`,
 `PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. At the deadline it stops everything it
 started and records no pass, and a run ended by a signal does the same and says `STOPPED` as its
-last line. The still running count is read from the runner's own progress lines. An empty
+last line. The still running count is read from the runner's own progress lines. So are the suites that
+have ended in an error so far, said on that line as soon as each ends (the first ten by name, the
+rest as a count) and worded as a first reading,
+never the verdict: a rerun, or main failing the same way, may still clear one (#5892). An empty
 listing, a runner that does not say every suite passed, and a suite that could not run or be
 measured are each a failure, never a pass. A head already passed is not run again: a run on it
 renews its pass. A record two weeks old is removed by a later run, with the runner output kept
@@ -11791,8 +11804,9 @@ the same reading the sleep queue uses: closed, or silent for over five minutes o
 registry with no process of its own running (#1787, #4564). A session left open and idle for days
 has no turn end to rewrite its file, so the
 file's age alone proves nothing, and its hold stays. Any doubt keeps the file too: no `python3`, a
-registry or a record that cannot be read, or a registry that does not show the session doing the
-cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
+registry or a record that cannot be read, process records that name no running process for that
+session or for one stamped within five minutes (#6115), or a registry that does not show the session
+doing the cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
 when the command runs several merges nothing can name, a hold could never be released, so the quiz
 fires at once and says the merge may still be running.
 
@@ -15022,8 +15036,8 @@ names that answer by its label (Dan, 2026-12-25, of ten questions asked that mor
 solved automatically by just following the recommend choice"). The rest are plain rules, with no model:
 a fact only he has recommends no answer, a branch GitHub can restore or whose work is already elsewhere
 is no deletion, a guard that ran out of time, a check left as strict as it was and a command that only
-reads let nobody in, and "he asked to choose this himself" quotes three words or more he typed in that
-session.
+reads let nobody in, and "he asked to choose this himself, or to be asked" quotes three words or more he
+typed in that session or in the one that handed over to it, or pasted text that itself says to ask him.
 
 Since #5960 that quote also has to be about the choice, and it serves one question. It is about the
 choice where it shares two words or more that are not common ones with the question and its answers. The
@@ -15034,11 +15048,38 @@ typed, is refused. The same question asked again is not, and a question he typed
 unanswered spends nothing, so asking it again in better words still reaches him. Words that ask to
 choose each one ("each", "every", "all", "any", "always", "whenever", "both", "from now on") are never
 used up, so every question they are about still reaches him. Which question a quote
-served is kept in the mod's own state for the session (`quoted`, beside `said`) and never on disk. A later
-session has neither, so a quote from an earlier session matches nothing he typed there and is refused
-until he says it again. A refused quote tells the session to ask under the kind that is true of the
+served is kept in the mod's own state for the session (`quoted`, beside `said`) and never on disk. A
+refused quote tells the session to ask under the kind that is true of the
 question where one is, and to settle it only where none is, so a question that is his for another reason
 is never kept from him by this rule.
+
+Since #6126 and #5797 three more things reach him, since a question he never saw was also one he did not
+know was waiting:
+
+- **An instruction in text he pasted.** Pasted text is kept apart from what he types. A quote from it counts
+  only where the quoted words themselves tell the session to ask him, check with him or stop for him ("if the
+  count would go above 10, stop and ask me first"), and are about the choice by the test above. "Let me pick
+  the retention" inside a pasted article is still refused, and so are "no need to ask me" and "customers ask
+  me". A line that only wraps is read on into the next; a blank line, a list item or a heading ends it. Only
+  the sentences around such an instruction are kept (`pasted` in the mod's state), never the paste.
+- **A question he asks to see.** When he types that there was no picker, asks where it is or asks for it, the
+  last question refused goes through, whatever it was refused for, once: until he chooses an answer. So does
+  the last question the session put to him in plain words in place of a picker. It has to be that question or
+  the same choice reworded. One that swaps a number or a name for another is a different question and is
+  refused; one that only adds a second thing still counts, and he reads what was added in the question.
+  Any message about a missing picker counts as asking, "no picker, just ask" and "skip the picker" included, and
+  so can one asking for fewer pickers. Nothing he types takes the request back or turns these questions off. Five
+  review rounds each found a complaint misread as an instruction, which hides a question he asked for; reading
+  an instruction as asking costs him one extra question.
+  One question per call, a question he could not read whole and one with answers filled in are refused as before
+  (`hooks/missed.ts` in picker manners).
+- **What he typed in the session that handed over.** The handoff mod saves it with the handoff, and pressing
+  Use gives it to the new session, with what he pasted still marked as pasted. Only words he typed count: a
+  sentence the old session wrote into the handoff's prompt is not his, however much it reads like him. Where
+  the words are missing (an older handoff, a guard that would not have them on disk, a file that cannot be
+  read), the refusal of a quote says so and only the words of this session are judged.
+
+The first and the third hold for a row of the morning picker as well.
 
 Since #6058 there is a tenth kind, `tool-asked`, for a step a tool or a check will not take without a
 person's own yes: a command that sends one real test before it saves a change to something live, a run
@@ -16745,7 +16786,10 @@ not depend on how busy the Mac is (#1937); it is refused the same way.
 
 It also arms a backstop (`hooks/lib/run-backstop.sh`) wherever the deadline came from the CI job, or
 `HOOK_TESTS_BACKSTOP_RESERVE` is set. A deadline handed down by the run around this one arms none, and
-leaves the backstop to that run. `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
+leaves the backstop to that run. The backstop marks itself armed (`backstop.armed` in the run's work
+folder) once its own checks have passed, and only then does the run say it has one. A backstop that ended
+unarmed means the run says it has none and why; one still not armed after 30 seconds means the run says
+it does not promise a stop. Either way it still runs every suite (#6109). `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
 `150`), the backstop names every suite still running and stops it. After that the run starts no
 further suite and no flake recheck, and names each suite it did not start as not run (#5699). A red
 CI job's note marks both kinds, `test-x.sh STOPPED BY THE RUN` and `test-x.sh NOT STARTED`, so the
@@ -16805,10 +16849,30 @@ fighting itself.
 
 Results are collected and printed in the order the suites were FOUND, never the order they
 finished, so two runs of the same tree produce the same page and a difference between them is a
-difference in the suites rather than in the machine's mood. Suites are launched longest first,
-judged by what each one was MEASURED to cost: every run records each suite's wall clock with the
-share it ran at, and the next run orders by the figure below. Lane 1 carries the largest share of the budget and lane 1 is whatever
-launches first, so this is what decides which suite the machine is spent on.
+difference in the suites rather than in the machine's mood. Suites are launched by what each one was
+MEASURED to cost: every run records each suite's wall clock with the share it ran at, and the next
+run orders by the figure below. Lane 1 carries the largest share of the budget and lane 1 is
+whatever launches first, so this is what decides which suite the machine is spent on.
+
+The order (`hooks/lib/launch-first.sh`, #5892) is the longest suite, which keeps lane 1; then what a
+failure is most likely to show in soonest; then the rest longest first, and suites with no time yet
+last. What goes early, in this order:
+
+1. quick suites that failed in the last 14 days, most failures first
+2. up to ten longer suites that failed twice or more in the last 14 days, most failures first
+3. every other quick suite, shortest first
+
+A quick suite is one recorded at 15 seconds or less. With one suite at a time there is no share to
+keep, so the longest waits its turn after those. Replayed on 2026-12-31 over 288 opening checks kept on the personal MacBook, the first failure came at a median
+of 79 seconds against 523 longest first, and the checks took 1% longer in all.
+
+Each run records the suites whose first run in it failed, a flaky one too, as an empty file per
+failure in `.failed-lately/` inside the timings folder, so moving or turning off the timings does the
+same to it. A suite the run's backstop stopped or never started is not recorded, nor is
+one that fails because it could not run, take its lock or measure what it judges, and a run
+ended before its report (a deadline, a cancel) records none. The newest ten
+failures of a suite are kept, none past 14 days. Where that record cannot be read the run says so and
+launches every suite longest first. A run with no timing record at all goes by file size, as before.
 
 What a suite is ranked by is its time at the smallest share it has been measured at, recorded with
 that share, never simply its last wall clock (#3388). A suite that divides its own work by its share
@@ -18744,9 +18808,19 @@ names only where it started, so where each open session is now is read from its 
 session counts as open while its own process runs, even when its record has had no stamp for over
 five minutes because the Mac slept (#4564).
 Its work counts as kept elsewhere when its PR merged holding every commit, or when
-every commit on its branch is also on another branch, local or remote (which covers work shipped in
-a combined batch branch, or pushed with no PR), or, for a worktree on no branch, when its HEAD is on
-the default branch. The sweep also keeps a worktree whose branch has an open pull request, and,
+every commit on its branch is on a remote branch, the remote's default branch among them (which
+covers work pushed with no PR), or was in a merged pull request of any branch, or, for a worktree on
+no branch, when its HEAD is on the default branch. A second local branch holding the same commits
+counts for nothing (#6045): a review branch cut from an unpushed branch is in the same clone, so it
+is no backup and says nothing of whether the work is finished, and each of the two once vouched for
+the other. So a branch holding a commit that is on no remote branch and was in no merged pull
+request keeps its worktree, and so does every copy of it. A review or helper worktree, whose branch is never pushed and has no pull
+request of its own, goes once a merged pull request held its commits: its HEAD is that pull
+request's last commit as GitHub recorded it, or a commit before it. A commit of the reviewer's own,
+a merge of main among them, keeps it. A merged pull request is read from the newest
+`STALE_WT_LIMIT` of them, so a copy whose pull request is older than those is kept, and one that
+merged at a commit this repository does not have holds nothing here: the line that keeps a worktree
+says how many of those there were. The sweep also keeps a worktree whose branch has an open pull request, and,
 while the Mac is asleep, one that a session sleep mode has working overnight has worked in (its
 session registry folder or a file it edited is inside it), because a pushed branch counts as kept
 elsewhere and an idle session looks abandoned after six hours (#2943). When the open pull requests,
@@ -20386,9 +20460,13 @@ named by a shell command, noted by the collision guard; scratch such as `/tmp`, 
 scratchpad is left out, as is a file in no checkout), transcript path, a beat every minute, closed
 on a clean end, dead after five quiet minutes unless its process is still running, as every open
 session's is just after the Mac wakes. Which processes run is read from Claude Code's own records
-(`~/.claude/sessions`) and one `ps`, only when a record is quiet, and the answer is kept for a
-minute; while it cannot be read, a quiet session counts as open and its record is not archived,
-said once in the debug log (#5990). A record that ended over an hour ago moves at the
+(`~/.claude/sessions`) and one `ps`, when a record is quiet and a minute after an interactive
+session starts, to find its own. An answer about a quiet record is kept for a minute; while it
+cannot be read, a quiet session counts as open and its record is not archived, said once
+in the debug log (#5990). Records that name no running process for the session asking, or
+for one stamped within five minutes, cannot be read either, here and in the shell hooks' reader; an
+interactive session whose own process they lack says so once, in the transcript, about two minutes
+after it starts (#6115). A record that ended over an hour ago moves at the
 next session start to `~/.claude/state/sessions-archive/<the UTC day it ended>`, never deleted on
 the way, unless it still names background jobs, which the job watcher reads for its full 7 days; a
 day's folder goes once that whole day is 7 days past (#633). The list reads again only the records
@@ -20433,7 +20511,7 @@ looked for again on the next read (#1636).
 
 </td><td>
 
-#605, #611, #612, #700, #911, #1636, #4476, #5990
+#605, #611, #612, #700, #911, #1636, #4476, #5990, #6115
 
 </td></tr>
 <tr><td>
@@ -23290,7 +23368,9 @@ with the rest counted (`+3 more changed`, capped 2026-12-05), so it is 16 termin
 one saved after the
 start is never added. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
 or Dismiss moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is
-ever deleted. Hide takes it off this session's band only: it stays saved, other sessions are still
+ever deleted. The save also keeps what Dan typed in that session, and the few pasted sentences that
+ask for him, and Use gives them to the new session, so a question there can quote them (#5797).
+Hide takes it off this session's band only: it stays saved, other sessions are still
 offered it, and a resume or a compaction of the same session keeps it hidden (kept in the mod's
 store under the session's id). `/handoff list` names every saved handoff and where it stands in
 this session, and `/handoff unhide <number>` puts a hidden one back on the band (`/handoff unhide`
@@ -23300,7 +23380,7 @@ before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offer
 
 </td><td>
 
-#613, #707, #4319, #4330
+#613, #707, #4319, #4330, #5797
 
 </td></tr>
 <tr><td>
@@ -23638,9 +23718,12 @@ the edit's record and its hold say it could not be read and name the print, and 
 that day the same session does not read git again. An earlier reading stands in only for an edit
 that ran out of time waiting on a read, as before: it judges that edit, and the record names the
 read that failed.
-Where only the history or the line counts were cut, the list of files is kept with the cut, so an
-issue still holds a file beside the one it names; where the list itself was cut, an issue holds
-only the file it names.
+The list of the default branch's files is read on its own, apart from the history, by the first edit
+that needs it at a commit, under a limit of 2 seconds, and kept by repository and commit for later
+edits (#6081). So an issue still holds a file beside the one it names
+whatever happened to the history: late, failed, cut, or a reading of another commit standing in.
+Where the list itself could not be read, an issue holds only the file it names, and the edit's
+record says in `files` that it was unlisted and why.
 Issues are read
 unfiltered once per repository and kept an hour (a failure ten minutes), warmed at session start, as
 each account gh is logged in to, all under one 7 second deadline, and an edit with nothing to hold

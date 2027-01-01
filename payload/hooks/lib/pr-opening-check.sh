@@ -1633,16 +1633,22 @@ finished_in(){
   [ -n "$n" ] || n="$(grep -c -E '^  (ok|FAIL|NOT RUN|UNMEASURED) ' "$1" 2>/dev/null || true)"
   printf '%s' "${n:-0}"
 }
-# Waits for the runner, saying it is alive every BEAT. Returns 1 when the deadline came first.
-runner_wait(){   # $1 = its output, $2 = how many suites, $3 = what is running, for the line
-  local said now
+first_reading_in(){
+  awk '/^run-all-tests progress: [0-9]+ of [0-9]+ suite\(s\) finished, .* exited [1-9][0-9]*$/ {
+      m = split($0, w, " "); if (++n <= 10) names = names (n == 1 ? "" : ", ") w[m - 2]
+    }
+    END { if (n) printf "First reading, not the verdict: %d ended in an error so far (%s%s), before any rerun.", n, names, (n > 10 ? " and " (n - 10) " more" : "") }' "$1" 2>/dev/null
+}
+runner_wait(){
+  local said now reading="" told=""
   said="$(date +%s)"
   while job_running "$runner_pid"; do
     if out_of_time; then return 1; fi
     now="$(date +%s)"
-    if [ $(( now - said )) -ge "$BEAT" ]; then
-      say "STILL RUNNING: $3, $(finished_in "$1") of $2 finished."
-      said="$now"
+    [ "${4:-}" != branch ] || reading="$(first_reading_in "$1")"
+    if [ $(( now - said )) -ge "$BEAT" ] || [ "$reading" != "$told" ]; then
+      say "STILL RUNNING: $3, $(finished_in "$1") of $2 finished.${reading:+ $reading}"
+      said="$now"; told="$reading"
     fi
     "$SLEEP" "$POLL"
   done
@@ -1862,7 +1868,7 @@ DIRECT
       runner_start "$wt" "$work/deal" "$kept" "$work/runner.exit"
       note_group "$runner_pid"
       printf '%s' "$live" | write_record running || say "The record could not be told what this run started, so a later run could not stop it if this one were killed."
-      if ! runner_wait "$kept" "$k" "the whole repository suites on $short"; then
+      if ! runner_wait "$kept" "$k" "the whole repository suites on $short" branch; then
         stopped="the whole repository suites ($(finished_in "$kept") of $k had finished$(parts_unfinished "$kept"))"
       else
         wait "$runner_pid" 2> "$work/runner.exit.wait"

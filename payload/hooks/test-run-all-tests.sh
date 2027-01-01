@@ -721,20 +721,6 @@ out_s1="$(HOOK_TESTS_BUDGET=6 bash "$RUNNER" "$S1" 2>&1)"
   && check "a single suite is handed the whole budget" ok \
   || check "a single suite is handed the whole budget" "it was handed '$(slots_seen "$S1" only)', out=$out_s1"
 
-# The long pole (claude-config#139). The budget used to divide itself equally between the suites
-# running at once, so the one suite taking most of the wall clock got no more of the machine than a
-# suite finishing in a second: measured on this Mac on 2026-08-21, 124 seconds against 88 the old
-# oversubscribed way. The suites are launched longest first, so the first launch is the one worth spending on, and
-# it is granted the largest share the budget allows while still leaving every other suite that can
-# run alongside it a slot of its own.
-#
-# Never more than half the budget while anything else has to run, which is the other half of the
-# rule: a grant is fixed for the life of the suite, so handing one suite most of the machine would
-# leave a second long suite crawling on the remainder for the whole run, which is the same defect
-# one level down.
-#
-# Asserted on the FIRST launch only. Which grant a later suite receives depends on which share came
-# free first, and asserting on that would be asserting on the machine's mood.
 SLP="$TMPROOT/slots-long-pole"
 mk_slot_suite "$SLP" biggest
 for n in two three four five; do mk_slot_suite "$SLP" "$n"; done
