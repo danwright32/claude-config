@@ -85,7 +85,7 @@ TURN_PID_START="${TURN_PID_START:-}"
 # The fixed form of this run's start, and the "<pid> <start>" it was read with: written only for
 # that same pid and start, so a start the caller names is never paired with one read elsewhere.
 TURN_PID_STARTC=""; TURN__STARTC_OF=""
-TURN_TICKET=""; TURN_REPO_DIR=""; TURN_ERR=""
+TURN_TICKET=""; TURN_REPO_DIR=""; TURN_ERR=""; TURN_LIMIT=""
 
 # Every reader here runs in the shell's own builtins, never a sed, cat or grep per field (claude-config
 # #2694): a look reads every ticket in the line, and at a program per field a line of 15 started about
@@ -118,8 +118,8 @@ turn_field(){
 # each as turn_field reads it (the first line starting "<key> "), set in TF_<key> rather than printed,
 # so a look at a line of N tickets costs no subshell a field (claude-config#4519). Empty when absent.
 turn__fields(){
-  local l p="" s="" c="" r="" f="" o=""
-  TF_pid=""; TF_start=""; TF_startc=""; TF_pr=""; TF_first=""; TF_order=""
+  local l p="" s="" c="" r="" f="" o="" b=""
+  TF_pid=""; TF_start=""; TF_startc=""; TF_pr=""; TF_first=""; TF_order=""; TF_limit=""
   while IFS= read -r l || [ -n "$l" ]; do
     case "$l" in
       "pid "*) [ -n "$p" ] || { TF_pid="${l#pid }"; p=1; } ;;
@@ -128,10 +128,13 @@ turn__fields(){
       "pr "*) [ -n "$r" ] || { TF_pr="${l#pr }"; r=1; } ;;
       "first "*) [ -n "$f" ] || { TF_first="${l#first }"; f=1; } ;;
       "order "*) [ -n "$o" ] || { TF_order="${l#order }"; o=1; } ;;
+      "limit "*) [ -n "$b" ] || { TF_limit="${l#limit }"; b=1; } ;;
     esac
   done 2>/dev/null < "$1" || true
+  turn__limit_ok "$TF_limit" || TF_limit=""
   return 0
 }
+turn__limit_ok(){ [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]]; }
 # turn__slurp <file>: sets TURN__TEXT to the file as $(cat) gives it (trailing newlines dropped), or
 # empty when it cannot be read.
 turn__slurp(){
@@ -250,7 +253,8 @@ turn_tickets(){   # the ticket numbers in the repository's folder, lowest first
 # turn__ticket <pr> <joined> <front line or nothing>: writes this run's ticket to a private file,
 # TURN__TMP, complete before it is linked into the line, or returns 1 with TURN_ERR.
 turn__ticket(){
-  local startc=""
+  local startc="" limit=""
+  ! turn__limit_ok "${TURN_LIMIT:-}" || limit="limit $TURN_LIMIT"$'\n'
   if ! mkdir -p "$TURN_REPO_DIR" 2>/dev/null || [ ! -d "$TURN_REPO_DIR" ]; then
     TURN_ERR="could not make $TURN_REPO_DIR"; return 1
   fi
@@ -262,7 +266,7 @@ turn__ticket(){
   TURN__TMP="$TURN_REPO_DIR/.join.$TURN_PID.$RANDOM"
   # "order 2": this run reads the line with its front (see turn_order), so a run at the front may
   # go ahead of it; a ticket without it is an older helper's, which reads the line in number order.
-  if ! printf 'pr %s\npid %s\nstart %s\n%sjoined %s\norder 2\n%s' "$1" "$TURN_PID" "$TURN_PID_START" "$startc" "$2" "$3" > "$TURN__TMP" 2>/dev/null; then
+  if ! printf 'pr %s\npid %s\nstart %s\n%sjoined %s\norder 2\n%s%s' "$1" "$TURN_PID" "$TURN_PID_START" "$startc" "$2" "$limit" "$3" > "$TURN__TMP" 2>/dev/null; then
     rm -f "$TURN__TMP"; TURN_ERR="could not write in $TURN_REPO_DIR"; return 1
   fi
   return 0
@@ -400,8 +404,8 @@ turn_tell(){   # $1 = what about (a key), $2 = the line
 }
 
 turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
-  local now="$1" bound="$2" n f pid start startc pr fv seen_own="" head="" order pids cpids
-  TURN_MINE=0; TURN_HEAD_PR=""; TURN_HEAD_SINCE=""; TURN_HEAD_HELD=""; TURN_HEAD_TICKET=""; TURN_AHEAD=0; TURN_WAITING=0; TURN_GONE=""; TURN_SAID=""; TURN_OVERTOOK=0
+  local now="$1" bound="$2" n f pid start startc pr fv limit past seen_own="" head="" order pids cpids
+  TURN_MINE=0; TURN_HEAD_LIMIT=""; TURN_HEAD_PR=""; TURN_HEAD_SINCE=""; TURN_HEAD_HELD=""; TURN_HEAD_TICKET=""; TURN_AHEAD=0; TURN_WAITING=0; TURN_GONE=""; TURN_SAID=""; TURN_OVERTOOK=0
   order="$(turn_order)"
   # Every other run's start time in one ps, read before the loop (claude-config#2694): one for the
   # tickets carrying the fixed form (#2828), and one more only while an older ticket is in line.
@@ -420,7 +424,7 @@ turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
   for n in $order; do
     f="$TURN_REPO_DIR/$n"
     [ -s "$f" ] || continue
-    turn__fields "$f"; pid="$TF_pid"; start="$TF_start"; startc="$TF_startc"; pr="$TF_pr"; fv="$TF_first"
+    turn__fields "$f"; pid="$TF_pid"; start="$TF_start"; startc="$TF_startc"; pr="$TF_pr"; fv="$TF_first"; limit="$TF_limit"
     if [ "$n" != "$TURN_TICKET" ] && ! turn_alive "$pid" "$start" "$startc"; then
       rm -f "$f" "$f.head" "$f.held" "$f.updated"
       TURN_SAID="${TURN_SAID}#${pr:-?}'s place in line was passed over: its run (pid $pid) is no longer running."$'\n'
@@ -433,12 +437,14 @@ turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
     fi
     if [ -z "$head" ]; then
       turn_mark "$n" "$pid" "$now"
-      if [ "$n" != "$TURN_TICKET" ] && [ -n "$TURN_TICKET" ] && [ $(( now - turn_since )) -ge "$bound" ]; then
+      if [ "$n" != "$TURN_TICKET" ] && [ -n "$TURN_TICKET" ] && [ $(( now - turn_since )) -ge "${limit:-$bound}" ]; then
         rm -f "$f" "$f.head" "$f.held" "$f.updated"
-        TURN_SAID="${TURN_SAID}#${pr:-?}'s turn ran out after $(turn_dur $(( now - turn_since ))), past the $(turn_dur "$bound") any one pull request may hold it, so it passed to the next in line."$'\n'
+        past="$(turn_dur "$bound") any one pull request may hold it"
+        [ -z "$limit" ] || past="$(turn_dur "$limit") its own ticket gives it"
+        TURN_SAID="${TURN_SAID}#${pr:-?}'s turn ran out after $(turn_dur $(( now - turn_since ))), past the $past, so it passed to the next in line."$'\n'
         continue
       fi
-      head="$n"; TURN_HEAD_PR="$pr"; TURN_HEAD_SINCE="$turn_since"; TURN_HEAD_TICKET="$n"
+      head="$n"; TURN_HEAD_LIMIT="$limit"; TURN_HEAD_PR="$pr"; TURN_HEAD_SINCE="$turn_since"; TURN_HEAD_TICKET="$n"
       TURN_HEAD_HELD="$turn_since"; turn__held "$f" "$pid"
     fi
     TURN_WAITING=$((TURN_WAITING + 1))

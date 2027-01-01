@@ -8324,27 +8324,24 @@ the background, does this, in order:
    it whole. The other 16 parts were recorded at 1,554 to 2,682 seconds in the four runs of
    2026-12-25 that ran all 17, and at 2,960 by this Mac's runner that day, so a check that
    picks the suite runs 9 to 16 minutes longer at three suites at once. The whole suite was
-   recorded at 3,090 of the 5,400 seconds the ceiling below allows at the default deadline. Of
-   the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less at the seconds
-   recorded on 2026-12-25, and with the whole suite 1 does, so a branch that picks the suite is
-   usually refused at once with the deadline that fits, and run again with it.
+   recorded at 3,090 seconds. Of the 45 recorded runs that ran any part of it, 12 cost the 5,400
+   seconds a 30 minute deadline fits or less, at the seconds recorded on 2026-12-25, and with the
+   whole suite 1 does, so a branch that picks the suite is usually given a longer deadline (below).
    What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
    2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
    5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
    another, running none. The 69 listed suites were recorded at 1,189 seconds. The picks added
    between 0 and 105 suites to them, 13 at the median where the picks before #5515 added 1, and
    between 0 and 13,858 seconds, 1,434 at the median where those added 3. On 5 of the 14 heads
-   the suites chosen cost more than the ceiling below at the default deadline (5,495 to 15,047
-   seconds against 5,400), where the picks before #5515 were past it on 1, so on those the check
-   refuses at once and names a deadline of 39 to 105 minutes that fits. The costliest was PR
-   5453's head, 174 suites: run on 2026-12-19 they took 56 minutes against 5 for the 69 listed.
+   the suites chosen cost more than 30 minutes fits (5,495 to 15,047 seconds against 5,400), where
+   the picks before #5515 did on 1, so those are given a deadline of 39 to 105 minutes. The
+   costliest was PR 5453's head, 174 suites: run on 2026-12-19 they took 56 minutes against 5 for
+   the 69 listed.
    A branch that changes a file many suites name (`claude-sync`, `lib/merge-target.sh`,
    `lib/merge-when-ready.sh`) waits that much longer at the opening, for suites CI would
-   otherwise be the first to run on its head. As a guard, the suites are costed first by the
-   seconds the runner's deal records each took on this Mac, one after another, and a cost past
-   three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once with the cost,
-   the files that chose most of them, and the `PR_OPENING_CHECK_DEADLINE_SECONDS` that would fit,
-   never cut down to what fits. Beside them it runs each script a pull request workflow step runs on the pull
+   otherwise be the first to run on its head. How long the check may run is worked out from that
+   cost, and a large check waits its turn on this Mac, both described below.
+   Beside the suites it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it. A review that
@@ -8357,13 +8354,12 @@ the background, does this, in order:
    of the first.
 
 It says `STARTED` once, `STILL RUNNING` every 30 seconds with how many suites have finished,
-then `PASSED`, or `FAILED` once a check, or `STOPPED` at its own deadline of 30 minutes, each line
-beginning with how long the run has gone. The deadline, the beat and the poll are settings
-(`PR_OPENING_CHECK_DEADLINE_SECONDS`, `PR_OPENING_CHECK_BEAT_SECONDS`,
-`PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. At the deadline it stops everything it
-started and records no pass, and a run ended by a signal does the same and says `STOPPED` as its
-last line. The still running count is read from the runner's own progress lines. So are the suites that
-have ended in an error so far, said on that line as soon as each ends (the first ten by name, the
+then `PASSED`, or `FAILED` once a check, or `STOPPED` at its own deadline, each line
+beginning with how long the run has gone. The beat and the poll are settings
+(`PR_OPENING_CHECK_BEAT_SECONDS`, `PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. When
+it stops it ends everything it started and records no pass, and a run ended by a signal does the
+same and says `STOPPED` as its last line. The still running count is read from the runner's own
+progress lines. So are the suites that have ended in an error so far, said on that line as soon as each ends (the first ten by name, the
 rest as a count) and worded as a first reading,
 never the verdict: a rerun, or main failing the same way, may still clear one (#5892). An empty
 listing, a runner that does not say every suite passed, and a suite that could not run or be
@@ -8371,6 +8367,57 @@ measured are each a failure, never a pass. A head already passed is not run agai
 renews its pass. A record two weeks old is removed by a later run, with the runner output kept
 for it, which is the age the lessons review's own files are removed at; its head then reads as
 never checked.
+
+**How long it may run (#5790).** Once the suites are picked, the seconds this Mac's runner last
+recorded for each are added up. The deadline is that sum over the three suites that run at once,
+and a quarter more, in whole minutes. It is never under the longest suite's own time and the same
+quarter, since no lane shortens one suite, and never under 30 minutes. The line that starts the
+suites says the deadline, the sum and the longest suite. So no check is refused in advance for the
+time its suites take. A suite with no recorded time is counted at the middle of the times recorded
+for the others, as the runner deals it, and at 60 seconds where no suite has one, never at nothing,
+and the same line says how many were counted that way. A deadline set by hand
+(`PR_OPENING_CHECK_DEADLINE_SECONDS`) is used as it is. Suites costing more than three times that
+one, or more than `PR_OPENING_CHECK_SUITE_SECONDS` where that is set, are refused before any
+starts, with the cost, the files that chose most of them and the deadline that would fit. The 30
+minutes and the 60 seconds are settings, not measured.
+
+The runner is handed the deadline too. It stops the suites still going at that moment and reports
+every suite that finished, so the check names each late suite (still running, or never started),
+counts it as failed without running it on main, and judges the finished ones as usual. The runner
+has 150 seconds to report (a setting, not measured). Only when it says nothing in that time does the check stop it and say
+`STOPPED`. A deadline under 10 minutes, which only a hand setting gives, is not handed over, since
+150 seconds would be much of it: the check stops everything then.
+
+The suites that failed and were not late are then run again on main, as on any run. That comparison
+has up to 30 minutes of its own, or as long as the deadline where that is shorter, so one begun at
+or near the deadline is not lost (a setting, not measured). The line that starts it says so. A
+comparison that could not be made, or had not finished in that time, is stopped alone: each failure
+it was for says it was not compared with main and why, and the other suites still count. A lessons
+review still going when the time is up is asked for once more before it is called late.
+
+**A large check waits its turn on this Mac (#5726).** A check that picks any suite beyond those the
+push gate lists takes the one place this Mac keeps for large runs, which whole suite runs take too
+(`lib/full-run-slot.sh`, "the full suite slot" under "Tests"), so two large checks never run their
+suites side by side. A check that picks no more than the push gate lists never waits.
+`line_wanted` in `lib/pr-opening-check.sh` is the one place that says which checks wait. The place
+is taken after the suites are picked and before any starts, and the deadline is moved on by the
+time spent waiting, for a check the line turned away too. While it waits it says `IN LINE`, with
+which run holds the place (its folder and, for an opening check, its branch) and for how long, and
+repeats that every minute. The `verdict` question answers that the check is in line and has
+started no suite. A check's ticket carries how long it may hold the place: its deadline, the
+comparison's own time and ten minutes. A ticket with no such number is held to the 45 minutes
+every ticket was before (settings, not measured). A holder that was killed, or whose process
+number another program has now, is passed over at once. The place is given back once the last
+suite has ended, the comparison with main included, so neither a workflow's script nor the lessons
+review still going holds the next check up, and it is given back on every other way out. A check
+that cannot wait any longer, since the line has stood still past its bound, runs nothing, says `FAILED: this Mac's line for large runs`, and records no pass.
+
+A merge is never in this line. The suites the merge helper runs itself (#3312) set
+`HOOK_TESTS_SLOT=0`, so a merge that meets a large check runs beside it, as it did before. A whole
+run does wait behind a large check. The nightly run waits at most 90 minutes, then runs nothing
+and is recorded as one that waited, and the run after a pull waits at most 15 minutes, runs
+nothing, and is owed to the next pull (both settings, not measured). A checkout whose copy of the line is older than #5726 does
+not read the number on a ticket, so it passes a holder over after 45 minutes.
 
 **Two runs of one head, and a run that is killed.** A run takes a lock on its head's record from
 reading the record to writing that it is running, so two runs started together cannot both read
@@ -8383,8 +8430,10 @@ repository on whatever head, stop those groups, remove the clones, and write the
 stopped with no process or group in it, so no later reader tests numbers the system has since
 handed to something else. A group is stopped only while its first process is the one recorded, by
 when it began. A group whose first process is gone is known by its number alone, so it is stopped
-only while the run that named it began no longer ago than a run's deadline and ten minutes (a
-setting, not measured). Group 0, group 1 and the group the reader itself is in are never signaled.
+only while the run that named it began no longer ago than that run's own deadline, any time it
+waited in line, its comparison's own time, which its record adds up, and ten minutes more (a
+setting, not measured).
+Group 0, group 1 and the group the reader itself is in are never signaled.
 A first process the reader could not look at (another account's) is not read as none: that group
 is left. Each group is judged again, the same way, just before it is killed, so one whose number
 came to name something else after it was asked to end is left. One thing more says a group is
@@ -16062,9 +16111,12 @@ of 20 to 30 minutes is served, however long that takes in all; when the bound wa
 such a run was refused twice with nothing run though the line was moving. `HOOK_TESTS_SLOT_WAIT`,
 unset by default, bounds the whole wait, and claude-sync's pull sets it to keep its run inside its
 own deadline (#2758). A holder whose process has gone is passed over at once. So is a live one past
-`HOOK_TESTS_SLOT_HOLD` (45 minutes), and either is said. The queue is `hooks/lib/merge-turn.sh`, the
-merge helper's own turn, in `~/.claude/state/full-run-slot` (`hooks/lib/full-run-slot.sh`). Only a
-whole run queues, and a run naming directories counts as whole when they hold half the tree's suites
+`HOOK_TESTS_SLOT_HOLD` (45 minutes), or past the time its own ticket gives it where it carries one,
+as a large opening check's does (#5726), and either is said. Behind such a ticket a line may stand
+still for the ticket's time and 15 minutes, where that is longer than the hour.
+The queue is `hooks/lib/merge-turn.sh`, the merge helper's own turn, in `~/.claude/state/full-run-slot` (`hooks/lib/full-run-slot.sh`). Of the
+runner's own runs only a whole run queues, and a run naming
+directories counts as whole when they hold half the tree's suites
 or more and at least 3 of them (#2034). On 2026-11-01 the tree held 250 suites: `payload/hooks` 159
 (64%), `tests` 34, `tools` 20 and no other folder more than 6, so every folder but `payload/hooks`
 together is 36%. Half sits in that gap, so `run-all-tests.sh payload/hooks` queues and a run of
@@ -16819,9 +16871,11 @@ only when it names no directories (or names directories holding half the tree's 
 least 3, #2034), sets no `HOOK_TESTS_ROOT`, was not started inside another run and is not under CI,
 and not when a run above it holds the slot. `HOOK_TESTS_SLOT_STILL` (`3600`) is how long the line
 may stand still (no run ahead finishing, leaving or passed over) before a waiting run refuses with
-exit 75 (#2835), `HOOK_TESTS_SLOT_WAIT` (unset, no bound) how long the whole wait may last before
+exit 75 (#2835), and unset it is longer behind a ticket that gives its holder more (#5726).
+`HOOK_TESTS_SLOT_WAIT` (unset, no bound) is how long the whole wait may last before
 the same refusal, `HOOK_TESTS_SLOT_HOLD` (`2700`) how long a live holder keeps the slot before a
-waiter passes it over, `HOOK_TESTS_SLOT_SAY_EVERY` (`60`) how often a wait says it is still waiting,
+waiter passes it over where its ticket gives no time of its own,
+`HOOK_TESTS_SLOT_SAY_EVERY` (`60`) how often a wait says it is still waiting,
 `HOOK_TESTS_SLOT_POLL` (`2`) how often it looks, and `HOOK_TESTS_SLOT_DIR` where the queue lives.
 They are settings, not measurements: the line may stand still longer than one hold so the run first
 in line is never refused while the holder is inside its own, and claude-sync's check after a pull

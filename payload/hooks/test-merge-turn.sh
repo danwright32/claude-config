@@ -145,6 +145,25 @@ check "#1515 saying whose turn ran out" "#9" "$TURN_SAID"
 check "#1515 and for how long it was held" "ran out after 10m" "$TURN_SAID"
 check_eq "#1515 the new holder's time starts now" "1600" "$TURN_HEAD_SINCE"
 
+reset
+( TURN_LIMIT=9000; other_joins acme/widget 9 900 "$LIVE" "$LIVE_START" ) >/dev/null
+turn_open acme/widget; turn_join 7 1000
+turn_look 1000 600
+turn_look 9999 600
+check_eq "#5726 a holder whose ticket says how long it may hold keeps the turn past the looker's own bound" "0" "$TURN_MINE"
+check_eq "#5726 and the looker is told that limit" "9000" "$TURN_HEAD_LIMIT"
+turn_look 10000 600
+check_eq "#5726 at the limit on its ticket the turn passes on" "1" "$TURN_MINE"
+check "#5726 naming that limit, and where it came from" "past the 150m its own ticket gives it" "$TURN_SAID"
+for lim in soon 0 -5 "90 00"; do
+  reset
+  ( TURN_LIMIT="$lim"; other_joins acme/widget 9 900 "$LIVE" "$LIVE_START" ) >/dev/null
+  turn_open acme/widget; turn_join 7 1000
+  turn_look 1000 600; turn_look 1600 600
+  check_eq "#5726 a limit that is no number of seconds above zero ('$lim') is not read: the looker's bound holds" "1" "$TURN_MINE"
+done
+reset
+
 # The holder itself is never passed over by its own look, however long it holds: only a run that
 # is waiting can take a turn over, so with nobody waiting the holder simply goes on.
 reset

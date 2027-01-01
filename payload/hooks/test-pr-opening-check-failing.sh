@@ -476,6 +476,12 @@ printf 'group\t%s\tMon Jan  1 00:00:00 2001\n' "$orphan" | left "$(( $(date +%s)
 g_verdict
 check_eq "a group with no first process is left alone once the run that named it is older than any run lasts" "0" "$(signaled "$orphan")"
 check_eq "and the verdict is still stopped without finishing" "5" "$VRC"
+printf 'lasts\t9000\ngroup\t%s\tMon Jan  1 00:00:00 2001\n' "$orphan" | left "$(( $(date +%s) - 9000 ))"
+g_verdict
+if [ "$(signaled "$orphan")" -ge 1 ]; then ok; else bad "a group with no first process was not signaled though the run that named it said it may last that long (claude-config#5790): $(tr '\n' ';' < "$KILL_LOG")"; fi
+printf 'lasts\t9000\ngroup\t%s\tMon Jan  1 00:00:00 2001\n' "$orphan" | left "$(( $(date +%s) - 9660 ))"
+g_verdict
+check_eq "and is left alone once it is older than that run said it may last, and ten minutes" "0" "$(signaled "$orphan")"
 printf 'group\t%s\tMon Jan  1 00:00:00 2001\n' "$orphan" | left "$(( $(date +%s) + 86400 ))"
 g_verdict
 check_eq "nor is one signaled for a record stamped later than now" "0" "$(signaled "$orphan")"
