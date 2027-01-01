@@ -151,7 +151,7 @@ def framed(fields):
         n += 1
     mark = b"@nv%d;" % n
     return mark + b"\n" + b"".join(
-        name.encode() + b"\x1f%d\x1f%d\x1f%d\x1f" % (code, len(text.decode("utf-8", "surrogateescape")), len(text)) + text + mark
+        name.encode("ascii", "strict") + b"\x1f%d\x1f%d\x1f%d\x1f" % (code, len(text.decode("utf-8", "surrogateescape")), len(text)) + text + mark
         for name, code, text in fields)
 sys.stdout.buffer.write(framed([("head", 0, head)]))
 sys.stdout.buffer.flush()
