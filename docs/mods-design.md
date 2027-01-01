@@ -9833,11 +9833,14 @@ What picker manners does:
     recovers, whose picker had only added a date in its explanation, and he reads the added target in the
     question before he answers.
   - What he types is read for the cheaper mistake: read wrongly as asking, one question already refused
-    reaches him; read wrongly as wanting none, a question he asked for is lost. So wanting none is the
-    short, closed list: an instruction to the session with only listed words between its verb and "picker",
-    or "no picker" followed by the end of the clause, "needed", "please", "just", "tonight", "for this" and
-    the like. Everything else about a missing picker asks for it. Two rounds of listing complaints instead
-    each left some out. Bare "no picker" with no mark after it leaves a request as it was.
+    reaches him; read wrongly as wanting none, a question he asked for is lost. So wanting none
+    takes a clear instruction, and everything else about a missing picker asks for it, "no picker" alone
+    included. The instruction is one that opens its clause or follows "can you", "I told you" and the like,
+    with only listed words between its verb and "picker" ("skip the picker"); "no picker" with "needed",
+    "please", "thanks", "tonight", "today" or "from now on"; or "no picker" with an order after it ("just
+    ask", "Decide it yourself"). One after "and" is not read as an instruction, since "it stopped and put it
+    in plain text instead of a picker" is a report: "do it and skip the picker" costs one question. Three
+    rounds of review each found unclear messages read as wanting none, so unclear ones no longer are.
   - A question put in plain words is remembered too, because one of the three had never been refused: the
     session had asked it at the end of a reply and he then asked why there was no picker.
   - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,
