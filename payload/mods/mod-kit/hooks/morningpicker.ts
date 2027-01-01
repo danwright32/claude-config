@@ -36,19 +36,34 @@ export type Ticks = { state: 'unanswered' } | { state: 'picked'; labels: string[
 const quotedForms = (label: string): string[] => [`"${label}"`, JSON.stringify(label), `"${label.replaceAll('"', '""')}"`]
 const isLabel = (given: string, label: string): boolean => given === label || quotedForms(label).includes(given)
 
+type Readings = { inEvery: Set<string>; inSome: Set<string>; fewest: number }
+
+const NO_MORE: Readings = { inEvery: new Set(), inSome: new Set(), fewest: 0 }
+
 const joinedLabels = (given: string, labels: readonly string[]): string[] | undefined => {
-  for (const label of labels) {
-    if (isLabel(given, label)) return [label]
-    for (const form of new Set(label.includes(',') ? quotedForms(label) : [label, ...quotedForms(label)])) {
-      if (!given.startsWith(`${form}, `)) continue
-      const rest = joinedLabels(
-        given.slice(form.length + 2),
-        labels.filter(l => l !== label),
-      )
-      if (rest !== undefined) return [label, ...rest]
+  const written = labels.map(label => [label, [...new Set([label, ...quotedForms(label)])]] as const)
+  const starts = [0]
+  for (let comma = given.indexOf(', '); comma !== -1; comma = given.indexOf(', ', comma + 1)) starts.push(comma + 2)
+  const readingsFrom = new Map<number, Readings>()
+  for (const start of starts.reverse()) {
+    let here: Readings | undefined
+    for (const [label, forms] of written) {
+      for (const form of forms) {
+        if (!given.startsWith(form, start)) continue
+        const end = start + form.length
+        const rest = end === given.length ? NO_MORE : given.startsWith(', ', end) ? readingsFrom.get(end + 2) : undefined
+        if (rest === undefined) continue
+        const inEvery = new Set([label, ...rest.inEvery])
+        here =
+          here === undefined
+            ? { inEvery, inSome: new Set([label, ...rest.inSome]), fewest: rest.fewest + 1 }
+            : { inEvery: new Set([...here.inEvery].filter(l => inEvery.has(l))), inSome: new Set([...here.inSome, label, ...rest.inSome]), fewest: Math.min(here.fewest, rest.fewest + 1) }
+      }
     }
+    if (here !== undefined) readingsFrom.set(start, here)
   }
-  return undefined
+  const all = readingsFrom.get(0)
+  return all !== undefined && all.inSome.size === all.inEvery.size && all.fewest === all.inEvery.size ? [...all.inEvery] : undefined
 }
 
 export const ticksIn = (q: MorningQuestion, answers: unknown): Ticks => {
@@ -58,7 +73,8 @@ export const ticksIn = (q: MorningQuestion, answers: unknown): Ticks => {
   if (!list.length) return { state: 'unanswered' }
   const words = list.join(', ')
   const whole = list.map(g => labels.find(l => isLabel(g, l)))
-  const picked = whole.every(l => l !== undefined) ? [...new Set(whole)] : list.length === 1 ? joinedLabels(list[0] ?? '', labels) : undefined
+  const wholeEntries = (Array.isArray(given) || !q.multiSelect) && whole.every(l => l !== undefined)
+  const picked = wholeEntries ? [...new Set(whole)] : list.length === 1 ? joinedLabels(list[0] ?? '', labels) : undefined
   if (picked === undefined || (!q.multiSelect && picked.length !== 1)) return { state: 'typed', words }
   return { state: 'picked', labels: labels.filter(l => picked.includes(l)) }
 }
