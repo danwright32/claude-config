@@ -474,7 +474,7 @@ const hidden = (call: OvernightCall): string | undefined => {
   if (ENV_SPLIT.test(call.raw)) return 'env splits a string into a command'
   return call.commands.some(c => name(c.words[0]) === 'eval' && c.words.slice(1).some(w => /\bgh\b/.test(w))) ? 'eval runs text naming gh' : undefined
 }
-const otherHost = (call: OvernightCall): string | undefined => {
+export const otherHost = (call: Pick<OvernightCall, 'ghHost'>): string | undefined => {
   if (!call.ghHost) return undefined
   const host = call.ghHost.trim().toLowerCase()
   if (host === 'github.com') return undefined

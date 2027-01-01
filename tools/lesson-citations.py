@@ -19,8 +19,9 @@ sessions but in prose in 13. That ranking measured annotation habit, so this one
 Plus the PR lessons review's own citations, from the ledger it keeps (--ledger, default
 ~/.claude/state/ai-review/citations.tsv), counted as the number of reviews citing each lesson.
 
-Prints a header line (host, window, files read, unread, excluded by reason, and AT, the UTC instant
-the counts describe, which is --now when given), then one line per
+Prints a header line (host, window, files read, files and folders unread, excluded by reason, REACH, how many days back
+each kind of record really reaches, so counts over 60 days say how much of them is there, and AT, the
+UTC instant the counts describe, which is --now when given), then one line per
 lesson, tab separated: lesson, prose sessions, prose mentions, reviews citing, then END. Prints
 lesson numbers and counts only, never conversation text, except under --sample, which prints each
 sentence that cited the named lessons so a person can judge the counter's precision (L147).
@@ -28,13 +29,16 @@ Exits 1 when no transcript could be read, since an empty table would read as not
 """
 import argparse
 import datetime
-import glob
 import json
 import os
 import re
 import socket
 import sys
 import time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload", "hooks", "lib"))
+import transcript_records  # noqa: E402
 
 LESSON = re.compile(r"(?<![A-Za-z0-9#/._-])L([1-9][0-9]{0,3})(?![0-9])")
 FENCE = re.compile(r"```.*?(```|$)", re.S)
@@ -87,7 +91,13 @@ def main(argv):
     dismissed = 0
     samples = []
 
-    for f in sorted(glob.glob(os.path.join(a.projects, "**", "*.jsonl"), recursive=True)):
+    try:
+        reading = transcript_records.read(root=a.projects, days=a.days, now=now, say=None)
+    except transcript_records.NoRecords as e:
+        print(f"NOTHING READ: {e}")
+        return 1
+    unread += len(reading.unread)
+    for f in reading.paths():
         try:
             if os.path.getmtime(f) < cutoff:
                 continue
@@ -160,9 +170,12 @@ def main(argv):
 
     host = socket.gethostname().split(".")[0]
     ex = " ".join(f"{k}={v}" for k, v in excluded.items())
-    print(f"HOST {host} DAYS {a.days} READ {read} UNREAD {unread} EXCLUDED {ex} LEDGER {ledger_state} DISMISSED {dismissed} AT {stamp}")
     if read == 0:
         print("NOTHING READ: no transcript in the window could be read, so these counts measure nothing")
+    print(f"HOST {host} DAYS {a.days} READ {read} UNREAD {unread} EXCLUDED {ex} LEDGER {ledger_state} DISMISSED {dismissed}"
+          f" REACH {' '.join(reading.reach_fields())} AT {stamp}")
+    print(reading.statement(), file=sys.stderr)
+    if read == 0:
         return 1
     for n in sorted(set(sessions) | set(mentions) | set(reviews)):
         print(f"L{n}\t{sessions.get(n, 0)}\t{mentions.get(n, 0)}\t{reviews.get(n, 0)}")

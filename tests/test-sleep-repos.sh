@@ -45,17 +45,11 @@ fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sleep-repos.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
-# The reader's rules, as readRepoLists applies them: a record, v >= 1, both lists, every entry
-# owner/name, mergeDeploys true or false when given, adminMerge (on a mergeOnly entry, when given)
-# only "green-pinned" (#2125), deployingMerge (when given) only "green-pinned" and only beside
-# mergeDeploys true (#4920), deployChecks beside every deployingMerge and nowhere else, a list of
-# at least one check name and none of them blank, waitOwners (when given) a list of owner names,
-# no repository on both lists, and (stricter than the reader, which waits on it) no entry under an
-# owner that waits, so a file never carries a conflict.
-shape_of(){   # $1 = a lists file -> "ok" or what is wrong
+shape_of(){
   python3 - "$1" <<'PY' 2>&1
 import json, re, sys
 slug = re.compile(r"^[\w.-]+/[\w.-]+$")
+workflow = re.compile(r"^[\w.-]+\.ya?ml\Z", re.ASCII)
 owner = re.compile(r"^[\w.-]+$")
 try:
     j = json.load(open(sys.argv[1]))
@@ -78,6 +72,9 @@ for e in j["mergeOnly"]:
     if "deployChecks" in e:
         c = e["deployChecks"]
         if not isinstance(c, list) or not c or not all(isinstance(n, str) and n.strip() for n in c): print("bad deployChecks on %s" % e["repo"]); sys.exit(0)
+    if "nightWorkflows" in e:
+        f = e["nightWorkflows"]
+        if not isinstance(f, list) or not f or not all(isinstance(n, str) and workflow.match(n) for n in f): print("bad nightWorkflows on %s" % e["repo"]); sys.exit(0)
 w = j.get("waitOwners", [])
 if not isinstance(w, list): print("waitOwners is not a list"); sys.exit(0)
 for e in w:
@@ -171,6 +168,13 @@ done
 printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":true,"deployChecks":["Deploy app"]}],"mayDeploy":[]}\n' > "$BAD"
 out="$(shape_of "$BAD")"
 caught "deployChecks on an entry that does not say deployingMerge is caught (#4920)" "deployChecks without deployingMerge on o/x" "$out"
+printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":false,"nightWorkflows":["visual-baselines.yml","e2e.yaml"]}],"mayDeploy":[]}\n' > "$BAD"
+check "nightWorkflows that lists workflow file names reads (#4925)" "$(shape_of "$BAD")"
+for files in '[]' '"visual.yml"' '["visual.yml",7]' '[".github/workflows/visual.yml"]' '["visual"]' '["visual.yml "]' '["$FILE.yml"]' 'true' 'null'; do
+  printf '{"v":1,"mergeOnly":[{"repo":"o/x","mergeDeploys":false,"nightWorkflows":%s}],"mayDeploy":[]}\n' "$files" > "$BAD"
+  out="$(shape_of "$BAD")"
+  caught "nightWorkflows that is not a list of workflow file names is caught: $files (#4925)" "bad nightWorkflows on o/x" "$out"
+done
 printf '{"v":1,' > "$BAD"
 out="$(shape_of "$BAD")"
 caught "a file that does not parse is caught" "does not parse" "$out"
