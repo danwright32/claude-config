@@ -367,7 +367,7 @@ const noteResult = async ($: EngineInterface, tried: Try, outcome: 'connected' |
     const held = cur?.byName
     if (!cur || !takesAnswer(held, tried, outcome)) return undefined
     isNews = outcome === 'failed' && !held.isSaid
-    return { ...cur, byName: { ...held, outcome, at, isSaid: held.isSaid || (isNews && why !== '' && isLastTry(tried)) } }
+    return { ...cur, byName: { ...held, outcome, at, ...(outcome === 'failed' ? { askedAt: held.askedAt ?? held.at } : {}), isSaid: held.isSaid || (isNews && why !== '' && isLastTry(tried)) } }
   })
   if (!isNews) return
   debug($, `try ${triesOf(tried)} to connect by name failed (${why || 'canceled'})`)
@@ -430,8 +430,10 @@ const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, acc
   })
   if (!isMine) return
   let typed: Typed
+  let isTabFound = false
   try {
     const tab = await findTab($)
+    isTabFound = true
     const running = await turn.running(turnStore($)).catch(() => '')
     typed = isLeft(tab)
       ? { outcome: 'failed', why: tab.left, isUntyped: true }
@@ -446,7 +448,7 @@ const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, acc
           return now === 'running' ? '' : 'the turn has ended'
         })
   } catch (err) {
-    typed = { outcome: 'failed', why: errText(err) }
+    typed = { outcome: 'failed', why: errText(err), ...(isTabFound ? {} : { isUntyped: true as const }) }
   }
   if (typed.outcome === 'not typed' && typed.why !== lastNotTyped) debug($, `did not type /remote-control: ${typed.why}. The next look tries again`)
   lastNotTyped = typed.outcome === 'not typed' ? typed.why : ''
@@ -520,15 +522,21 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   await noteResult($, mine, why === undefined ? 'connected' : 'failed', why ?? '')
 }
 
+const mayBeTyped = (typed: Rec['typed']): boolean => !!typed && !typed.isUntyped
+const askedSinceTyping = ({ byName, typed }: Rec): Rec['byName'] => {
+  if (!byName || !typed || !mayBeTyped(typed)) return byName
+  const since = byName.outcome === 'failed' ? (byName.askedAt ?? byName.at) : byName.at
+  return since >= typed.at ? byName : null
+}
+
 const noteConnected = async ($: EngineInterface, entry: string) => {
   const now = await $.clock.now()
   await update($, was => {
     const isNewlyOpen = !!was?.typed && (was.typed.outcome !== 'opened' || was.typed.entry !== entry)
-    const mayBeTyped = !!was?.typed && !was.typed.isUntyped
-    const asked = was?.byName && was.byName.outcome !== 'failed' && (!mayBeTyped || was.byName.at >= (was.typed?.at ?? 0)) ? was.byName : null
-    const isByName = asked?.outcome === 'connected' || (!!asked && !mayBeTyped)
+    const byName = was && askedSinceTyping(was)
+    const isByName = byName?.outcome === 'connected' || (byName?.outcome === 'asked' && !mayBeTyped(was?.typed))
     const cur: Rec | null =
-      was?.typed && isNewlyOpen ? { ...was, byName: asked, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry, isUntyped: false } } : was
+      was?.typed && isNewlyOpen ? { ...was, byName, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry, isUntyped: false } } : was
     if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
     if (cur?.gap) return { ...cur, gap: null }
     return cur && isNewlyOpen ? cur : undefined

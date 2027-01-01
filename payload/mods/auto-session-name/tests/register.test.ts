@@ -32,6 +32,7 @@ type Terminal = {
   box: { text: string; cursor: number }
   hasDialog: boolean
   editor: string
+  isConfigUnread: boolean
   fails: Partial<Record<'find' | 'type', Fails>>
   atStep: Partial<Record<Step, () => void | Promise<unknown>>>
   onType: (how: string) => Promise<void>
@@ -172,6 +173,7 @@ const world = (on: On, o: Opts = {}) => {
       box: { text: '', cursor: 0 },
       hasDialog: false,
       editor: 'normal',
+      isConfigUnread: false,
       fails: {},
       atStep: {},
       onType: async () => {},
@@ -310,7 +312,7 @@ const world = (on: On, o: Opts = {}) => {
     return {}
   })
   on('session.append', ($, e, next) => next(e))
-  on('config.list', () => ({ value: [{ key: 'editor', value: w.terminal.editor }] }) as never)
+  on('config.list', () => (w.terminal.isConfigUnread ? { deny: 'the settings are busy' } : { value: [{ key: 'editor', value: w.terminal.editor }] }) as never)
   on('prompt.read', () => ({ value: w.terminal.box }) as never)
   on('prompt.fill', async ($, e) => {
     if (e.text === '') await w.terminal.onBox?.()
@@ -4573,23 +4575,46 @@ test('a copy loaded just after a long turn gives the request that waited behind 
   expect(hasFailed()).toBe(true)
 })
 
-test('a request by name that opens the entry before it answers is what connected a session nothing could be typed in (#6138)', withKit, async ($, on) => {
-  const { w, idle } = await asksByName($, on, { terminal: { app: 'vscode' }, connect: 'slow' })
-  await looks(w)
-  await turnEnds($)
-  idle.open()
-  await looks(w)
-  w.connected()
-  await looks(w)
-  expect(w.connects).toEqual(['First name'])
-  expect(args(w)).toEqual(['First name'])
-  drops(w)
-  await settles(w, 2 * MIN)
-  w.connected()
-  await looks(w)
-  expect(args(w)).toEqual(['First name'])
-  expect(tries(w)).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
-})
+for (const [what, terminal] of [
+  ['nothing could be typed in', { app: 'vscode' }],
+  ['whose Terminal tab could not be looked for', { isConfigUnread: true }],
+] as [string, Partial<Terminal>][]) {
+  test(`a request by name that opens the entry before it answers is what connected a session ${what} (#6138)`, withKit, async ($, on) => {
+    const { w, idle } = await asksByName($, on, { terminal, connect: 'slow' })
+    await looks(w)
+    await turnEnds($)
+    idle.open()
+    await looks(w)
+    w.connected()
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+    expect(args(w)).toEqual(['First name'])
+    drops(w)
+    await settles(w, 2 * MIN)
+    w.connected()
+    await looks(w)
+    expect(args(w)).toEqual(['First name'])
+    expect(tries(w)).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
+  })
+}
+
+for (const [what, terminal] of [
+  ['could type nothing', { app: 'vscode' }],
+  ['may have typed', { fails: { type: 'late' } }],
+] as [string, Partial<Terminal>][]) {
+  test(`a request by name that opens its entry only after it counted as failed keeps its count, though an earlier try ${what} (#6138)`, withKit, async ($, on) => {
+    const w = await isBusy($, on, terminal, { connect: ['silent', 'opens'] })
+    w.terminal.onType = async () => {}
+    await looks(w)
+    await turnEnds($)
+    while (!w.debug.join('\n').includes('try 1 to connect by name failed')) await oneLook(w)
+    opens(w, 'e2')
+    await looks(w)
+    drops(w)
+    await settles(w, 2 * MIN)
+    expect(tries(w).filter(why => why.startsWith('asked'))).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
+  })
+}
 
 test('a request by name that opens nothing with no turn running fails after three minutes (#6138)', withKit, async ($, on) => {
   const stuck = gate()

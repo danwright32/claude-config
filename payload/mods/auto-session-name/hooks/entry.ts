@@ -27,7 +27,7 @@ export const respaced = (name: string): string => {
 
 export type Gap = { account: string; since: number }
 export type Opened = { account: string; at: number; count: number }
-export type Try = { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; isSaid?: boolean }
+export type Try = { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; askedAt?: number; count?: number; isSaid?: boolean }
 
 const DISCONNECTED = '<local-command-stdout>Remote Control disconnected.</local-command-stdout>'
 
