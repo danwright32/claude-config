@@ -305,6 +305,9 @@ describe('a pinned question names every file, folder and command as the reply wr
       ['**Done.** **Shall I push?**', 'Shall I push?'],
       ['**Done.** `main` is green, shall I push?', '`main` is green, shall I push?'],
       ['**Done.** shall I push?', 'shall I push?'],
+      ['__Done.__ shall I push?', 'shall I push?'],
+      ['***Done.*** `main` is green, shall I push?', '`main` is green, shall I push?'],
+      ['__Done.__ __shall I push?__', 'shall I push?'],
       ['**Done.** **`main` is green, shall I push?**', '`main` is green, shall I push?'],
       ['It is *green*. _Shall I push?_', 'Shall I push?'],
       ['_Shall I delete a_b.ts?_', 'Shall I delete a_b.ts?'],
@@ -808,6 +811,22 @@ describe('the review of the whole branch (#6073)', () => {
     expect(questionEnd('Still open.\n\nMerge?', heldAsking({ heldFor: 'Merge?' }), true)).toEqual({ does: 'pin', question: 'Merge?' })
   })
 
+  test('a held turn that ends on the question about another name pins both, however alike the names (#6150)', () => {
+    for (const [held, question] of [
+      ['Should I delete __init__.py?', 'Should I delete init.py?'],
+      ['Should I delete *.env?', 'Should I delete .env?'],
+    ] as const)
+      expect(questionEnd(`Still open.\n\n${question}`, heldAsking({ heldFor: held }), true)).toEqual({ does: 'pin', question, held })
+  })
+
+  test('a picker that words the held question without its marks still answers it (#6150)', () => {
+    const answeredAfterAsk = ['Should I delete the old reader files now?']
+    expect(questionEnd('It is done.', heldAsking({ heldFor: 'Should I delete the **old** `reader` _files_ now?', answeredAfterAsk }), true)).toEqual({
+      does: 'nothing',
+      letGo: { question: 'Should I delete the **old** `reader` _files_ now?', by: 'picker' },
+    })
+  })
+
   test('a held turn that ends on a question sharing words with the held one, or on the held one reworded, pins both, the held one first', () => {
     for (const [held, question] of [
       ['Shall I delete the old backups and rotate the keys?', 'Shall I rotate the keys now?'],
@@ -1019,6 +1038,16 @@ describe('isSameQuestion: the question Dan answered, told apart from every other
       ['Should I merge pull request 12 now?', 'Should I merge pull request 13 now?'],
       ['Should I merge https://github.example/pull/12?', 'Should I merge https://github.example/pull/13?'],
       ['Should I merge [the fix](https://github.example/pull/12)?', 'Should I merge [the fix](https://github.example/pull/13)?'],
+      ['Should I delete __init__.py?', 'Should I delete init.py?'],
+      ['Should I delete __init__?', 'Should I delete init?'],
+      ['Should I delete *.env?', 'Should I delete .env?'],
+      ['Should I delete *test*?', 'Should I delete test?'],
+      ['Should I delete a_b.ts?', 'Should I delete ab.ts?'],
+      ['Should I delete **/old and docs/**?', 'Should I delete /old and docs/?'],
+      ['Should I delete **old**.ts?', 'Should I delete old.ts?'],
+      ['Should I run `rm **old** new`?', 'Should I run `rm old new`?'],
+      ['Should I delete files > 5 MB?', 'Should I delete files 5 MB?'],
+      ['Should I merge https://a.example/x_y?', 'Should I merge https://a.example/xy?'],
       ['Should I turn the nightly copy on?', 'Should I turn the nightly copy off?'],
       ['Should I merge main into the branch?', 'Should I merge the branch into main?'],
       ['Should I merge the pull request now?', 'Would you merge the pull request now?'],

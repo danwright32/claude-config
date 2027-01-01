@@ -22843,7 +22843,8 @@ included (`asWritten`, #6150), since a star or an underscore can be part of a na
 come off, a list mark before them or brackets inside them aside. Marks around a label ("**Order:**
 shall I push?") or around one name stay, and so do marks that open before the question and close in
 a later sentence. Where it cannot be told whether a mark belongs to a name, it stays. A question
-longer than 300 characters is cut on the row, and the cut ends in "...". The check
+longer than 300 characters is cut on the row, and the cut ends in "...". Two that differ only past
+the cut are still two rows, since rows are matched on the whole question. The check
 reads the last paragraph of the last reply and nothing above it. A question that ends
 that paragraph is held. So is a question with at most 250 characters after it when it is put to
 him: it opens with words put to him ("Do you want me to", "Shall I", "Can I"), says "you", asks
@@ -22884,9 +22885,11 @@ hold names that question. A message that only reports a step done ("step 2 done"
 neither stops the pin nor takes a pinned question off, and "step 2 done, and yes, merge it" does
 both. His message answers only the question the turn was held for, so
 another question the turn then ends on is still pinned. The same one asked again is told by its
-exact words (`isSameQuestion`), its opening ("Should I", "Do you want me to") left out; where
-that leaves a doubt, it is pinned. There are three things that name a question, and the log
-records each with the question it let go. Dan answered a picker about it, or closed one himself.
+exact words (`isSameQuestion`), its opening ("Should I", "Do you want me to"), quote marks,
+backticks and bold stars around whole words left out. Every other star or underscore counts, so
+`__init__.py` and `init.py` are two. Where that leaves a doubt, it is pinned.
+There are three things that name a question, and the log records each with the question it let go.
+Dan answered a picker about it, or closed one himself.
 A picker is about it (`isAskedIn`) when its question, its header and the labels of its options
 quote the question
 word for word, or hold enough of its telling words. A telling word has four letters or more and

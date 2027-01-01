@@ -43,6 +43,7 @@ export type StepsStep = {
   /** Drawn with no Done (#3770): the step is done by an act that ends the session, so a press could only start a turn. */
   isNoDone?: boolean
   isQuestion?: boolean
+  wholeQuestion?: string
   isDrawn?: boolean
   /**
    * The session that pinned it, by its id (#3770): set when the steps tool pins the step or another

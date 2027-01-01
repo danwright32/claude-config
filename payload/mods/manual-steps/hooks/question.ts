@@ -217,16 +217,17 @@ const lineOf = (reply: string, at: number): number => (at === 0 ? 0 : reply.last
 
 const isAfterAName = (reply: string, plain: Plain, first: number, end: number): boolean => {
   const from = lineOf(reply, first)
-  const found = counted(ENDS_ON_MARKS).exec(reply.slice(from, marksBefore(reply, spanAt(plain, first).from)))
+  const { from: words } = spanAt(plain, first)
+  const found = counted(ENDS_ON_MARKS).exec(reply.slice(from, marksBefore(reply, words)))
   if (!found) return false
   const [, run = ''] = found
   const at = from + found.index + 1
   const after = at + run.length
   const isClosing = openMarks(reply, plain, from, after).length < openMarks(reply, plain, from, at).length
   const behind = past(reply, CLOSING_LETTERS, end)
-  const isClosedLater = reply.slice(behind, past(reply, EMPHASIS, behind)).includes(run[0] as string) && !openMarks(reply, plain, after, end).some(mark => mark.letter === run[0])
+  const isClosedLater = reply.slice(behind, past(reply, EMPHASIS, behind)).includes(run[0] as string) && !openMarks(reply, plain, after, end).some(mark => mark.letter === run[0] && mark.at < words)
   const letter = reply[first] as string
-  return !isClosing || isClosedLater || (run !== '**' && letter !== letter.toUpperCase())
+  return !isClosing || isClosedLater || (run.length === 1 && letter !== letter.toUpperCase())
 }
 
 const asWritten = (reply: string, plain: Plain, from: number, to: number): string => {
@@ -619,7 +620,11 @@ const heldGone = (heldFor: string, asking: Asking, last: string | null): LetGo |
 
 const ASKS_FOR_LEAVE_TO = /^(?:(?:and|or|so|also|then),? )?(?:(?:should|shall|may|can|could) i|(?:do you )?want me to|would you like me to) /
 
-const askedFor = (question: string): string => withoutClosing(quotable(question)).replace(counted(ASKS_FOR_LEAVE_TO), '')
+const BOLD_WORDS = /`[^`]*`|(?<![^\s("'\u2018\u201c])\*\*([\p{L}\p{N}`"'(\u2018\u201c][^*_]*)\*\*(?=[?!.,;:)"'\u2019\u201d]*(?:\s|$))/gu
+const QUOTING = /[`"'\u2018\u2019\u201c\u201d\u00ab\u00bb]/g
+
+const askedFor = (question: string): string =>
+  withoutClosing(question.replace(counted(BOLD_WORDS), (shown: string, words?: string) => words ?? shown).replace(counted(QUOTING), '').toLowerCase().replace(counted(/\s+/g), ' ').trim()).replace(counted(ASKS_FOR_LEAVE_TO), '')
 
 export const isSameQuestion = (one: string, other: string): boolean => askedFor(one) === askedFor(other)
 
