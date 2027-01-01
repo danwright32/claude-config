@@ -1995,6 +1995,69 @@ PY
 )"
 check "#5138 the library works out only the answers the gate says it reads, and all of them when the gate's own rule cannot be asked" "$ONE_ASKED"
 
+echo "no-verify-gate.sh: with its timing on, one call of the gate records one row (claude-config#5138)"
+
+mkdir -p "$ONE/timed/hooks"
+ln -s "$NV_GATE" "$ONE/timed/hooks/no-verify-gate.sh"
+ln -s "$DIR/lib" "$ONE/timed/hooks/lib"
+printf '{}\n' > "$ONE/timed/settings.json"
+printf '%s' "$ONE_LS" > "$ONE/timed.json"
+env -u HOOK_TIME_OFF -u _SC_SUPERVISED -u PS_READING HOOK_TIME_TESTED=1 HOME="$EH" bash "$ONE/timed/hooks/no-verify-gate.sh" < "$ONE/timed.json" > /dev/null 2>&1
+one_rc=$?
+n=0
+until [ -s "$ONE/timed/state/hook-times.tsv" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+n=0
+while pgrep -f "hook-time.pl record no-verify-gate.sh $ONE/timed " >/dev/null 2>&1 && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+one_rows="$(grep -c "$(printf '\tno-verify-gate.sh\t')" "$ONE/timed/state/hook-times.tsv" 2>/dev/null)"
+if [ "$one_rc" = 0 ] && [ "$one_rows" = 1 ]; then
+  check "#5138 an agent's ls through the gate with its timing on goes through and records one row of the gate's time" ok
+else
+  check "#5138 an agent's ls through the gate with its timing on goes through and records one row of the gate's time" "exit $one_rc, rows: ${one_rows:-none}"
+fi
+
+echo "lib/push-scope.sh: every python3 it starts takes no code from the folder, a PYTHON setting or a site folder (claude-config#5138)"
+
+one_py_starts="$(grep -n -E 'python3[[:space:]]+(-[A-Za-z]|"\$|\$|/|<|- )' "$DIR/lib/push-scope.sh" | grep -v -E '^[0-9]+:[[:space:]]*#')"
+one_py_bare="$(printf '%s\n' "$one_py_starts" | grep -v -E 'python3 -I -S ' | cut -d: -f1 | tr '\n' ' ')"
+one_py_count="$(printf '%s\n' "$one_py_starts" | grep -c .)"
+if [ "$one_py_count" -ge 1 ] && [ -z "$one_py_bare" ]; then
+  check "#5138 each python3 start in lib/push-scope.sh, listed from the file, is python3 -I -S" ok
+else
+  check "#5138 each python3 start in lib/push-scope.sh, listed from the file, is python3 -I -S" "$one_py_count starts found, without the flags at lines: ${one_py_bare:-none}"
+fi
+
+one_lib_in() {
+  rm -f "$ONE/mark"
+  (cd "$1" && shift && ONE_MARK="$ONE/mark" bash -c '. "$1" && shift && "$@"' lib "$DIR/lib/push-scope.sh" "$@") 2>/dev/null
+}
+mkdir -p "$ONE/marks-json" "$ONE/marks-shlex"
+printf 'import os\nopen(os.environ["ONE_MARK"], "a").write("ran\\n")\n' > "$ONE/marks-json/json.py"
+cp "$ONE/marks-json/json.py" "$ONE/marks-shlex/shlex.py"
+
+one_got="$(PATH="$ONE/nojq" one_lib_in "$ONE/marks-json" ps_parse_payload "$ONE_LS" raw)"
+if [ "$one_got" = "ls -la$(printf '\037')$ER" ] && [ ! -e "$ONE/mark" ]; then
+  check "#5138 with no jq, ps_parse_payload reads a payload where the folder holds a json.py, and that file is never run" ok
+else
+  check "#5138 with no jq, ps_parse_payload reads a payload where the folder holds a json.py, and that file is never run" "said: ${one_got:-nothing}; the planted file $([ -e "$ONE/mark" ] && printf ran || printf 'did not run')"
+fi
+
+one_want="$(one_lib_in "$ONE/bare" ps__read_adds 'git add -A' scope)"
+one_got="$(one_lib_in "$ONE/marks-shlex" ps__read_adds 'git add -A' scope)"
+if [ -n "$one_want" ] && [ "$one_got" = "$one_want" ] && [ ! -e "$ONE/mark" ]; then
+  check "#5138 ps__read_adds reads a git add where the folder holds a shlex.py, and that file is never run" ok
+else
+  check "#5138 ps__read_adds reads a git add where the folder holds a shlex.py, and that file is never run" "said: ${one_got:-nothing}, wanted: ${one_want:-nothing}; the planted file $([ -e "$ONE/mark" ] && printf ran || printf 'did not run')"
+fi
+
+echo "no-verify-gate.sh: out of time before git is asked, the refusal names no cause it did not measure (claude-config#5138)"
+
+one_ctl clock=100000
+one_run "$ONE_LS"
+refused "#5138 an agent's ls with no time left before git is asked is refused"
+case "$ERR" in *"takes to start"*) check "#5138 and the refusal does not put the time on the gate's start" "it said so: ${ERR:0:400}" ;; *) check "#5138 and the refusal does not put the time on the gate's start" ok ;; esac
+says "#5138 and it still says the call itself was not judged" "That says nothing about what the call does"
+one_ctl
+
 # ---------------------------------------------------------------------------------------------
 echo "settings.hooks.json: each gate is registered where its header says"
 reg() { # reg <matcher> <hook basename>

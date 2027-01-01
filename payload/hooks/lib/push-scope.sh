@@ -317,7 +317,7 @@ ps_parse_payload() {   # $1 = payload JSON  $2 = segmented (default) | raw
   # A caller that captured the payload some other way still gets it cleaned (#1944).
   payload="$(ps_clean_payload "${1:-}")"
   if [ "$mode" = segmented ] && [ "$PS__READING" = second ]; then
-    out="$(printf '%s' "$payload" | python3 "${PS_SHELL_WORDS:-}" second 2>/dev/null && printf x)" \
+    out="$(printf '%s' "$payload" | python3 -I -S "${PS_SHELL_WORDS:-}" second 2>/dev/null && printf x)" \
       && [ "${out: -1}" = x ] || return 1
     printf '%s' "${out%x}"; return 0
   fi
@@ -326,7 +326,7 @@ ps_parse_payload() {   # $1 = payload JSON  $2 = segmented (default) | raw
       *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*)
         # Printed only once the reader has finished, the x keeping a line break that ends the text.
         if command -v python3 >/dev/null 2>&1 && [ -f "${PS_SHELL_WORDS:-}" ]; then
-          if out="$(printf '%s' "$payload" | python3 "$PS_SHELL_WORDS" flatten 2>/dev/null && printf x)" \
+          if out="$(printf '%s' "$payload" | python3 -I -S "$PS_SHELL_WORDS" flatten 2>/dev/null && printf x)" \
             && [ "${out: -1}" = x ]; then
             printf '%s' "${out%x}"; return 0
           fi
@@ -340,7 +340,7 @@ ps_parse_payload() {   # $1 = payload JSON  $2 = segmented (default) | raw
       + "\u001f" + (.cwd // "")
     ' 2>/dev/null && return 0
   fi
-  printf '%s' "$payload" | PS_SEP="$sep" python3 -c '
+  printf '%s' "$payload" | PS_SEP="$sep" python3 -I -S -c '
 import os, sys, json
 # UTF-8 whatever the locale, as jq writes, so the U+FFFD below is never written as a question mark.
 # The program itself is ASCII alone, U+FFFD spelled as an escape: under the C locale on Linux,
@@ -531,7 +531,7 @@ ps_both_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
   # holds more commands after its heredoc openers than it rewrites, with that number alone on
   # standard error: a text rewritten only that far would pass whatever stands after it. Any
   # other failure is the reader not saying, which is not a command with nothing hidden.
-  said="$(printf '%s' "$clean" | python3 "$PS_SHELL_WORDS" second 2>&1 >/dev/null)"; rc=$?
+  said="$(printf '%s' "$clean" | python3 -I -S "$PS_SHELL_WORDS" second 2>&1 >/dev/null)"; rc=$?
   [ "$rc" -ne 4 ] || return 0
   if [ "$rc" -eq 5 ]; then
     case "$said" in ''|*[!0-9]*) ;; *) over="$said" ;; esac
@@ -1169,7 +1169,7 @@ ps__read() {
   [ -f "$PS_SHELL_WORDS" ] || { PS__READ_NONE=file; return 1; }
   if [ "$PS__M_ASKED" -lt "$PS__M_MAX" ]; then first=${#PS__R_TEXT[@]}; reading=${#PS__M_KEY[@]}; keyed="${!PS__M_KEYED[*]}"; fi
   [ "${#two_bytes}" = 1 ] || unit=bytes
-  out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read-lists "$first" "$reading" "$unit" places "$keyed" 2>/dev/null)"; rc=$?
+  out="$(printf '%s' "$1" | python3 -I -S "$PS_SHELL_WORDS" read-lists "$first" "$reading" "$unit" places "$keyed" 2>/dev/null)"; rc=$?
   case "$rc" in 0|3) ;; *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;; esac
   PS__GOT=()
   case "$out" in
@@ -1560,7 +1560,7 @@ ps__read_each() {   # $@ = commands
   [ "$n" -gt 0 ] || return 0
   command -v python3 >/dev/null 2>&1 || return 0
   [ -f "$PS_SHELL_WORDS" ] || return 0
-  out="$(printf '%s\x1e' "${need[@]}" | python3 "$PS_SHELL_WORDS" read-each "$n" 2>/dev/null)" || return 0
+  out="$(printf '%s\x1e' "${need[@]}" | python3 -I -S "$PS_SHELL_WORDS" read-each "$n" 2>/dev/null)" || return 0
   [ "$PS__M_ASKED" -lt "$PS__M_MAX" ] || ps__forget
   PS__M_ASKED=$((PS__M_ASKED + 1))
   while IFS= read -r -d $'\x1e' rec; do
@@ -1767,7 +1767,7 @@ ps__runs_tool() {   # $1 = one command, $2 = gh | git, $3 = the subcommand, $4 =
     ps__tool_field "${PS__R_TOOL[$PS__REC]}" "$2" "$3" "${4:-}"; return
   fi
   if [ -f "$PS_SHELL_WORDS" ] && command -v python3 >/dev/null 2>&1 \
-    && field="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" tool 2>/dev/null)"; then
+    && field="$(printf '%s' "$1" | python3 -I -S "$PS_SHELL_WORDS" tool 2>/dev/null)"; then
     ps__tool_field "$field" "$2" "$3" "${4:-}"; return
   fi
   # The words after the last one asked about are taken for its own, split on whitespace, so a caller
@@ -2029,7 +2029,7 @@ ps__named_path() {   # $1 = path as written  $2 = session directory
   local p="$1" cwd="${2:-}"
   case "$p" in
     "~"|"~/"*) p="$HOME${p#\~}" ;;
-    "~"*) p="$(PS_P="$p" python3 -c 'import os; print(os.path.expanduser(os.environ["PS_P"]), end="")' 2>/dev/null || printf '%s' "$p")" ;;
+    "~"*) p="$(PS_P="$p" python3 -I -S -c 'import os; print(os.path.expanduser(os.environ["PS_P"]), end="")' 2>/dev/null || printf '%s' "$p")" ;;
   esac
   case "$p" in
     /*) printf '%s' "$p" ;;
@@ -2141,7 +2141,7 @@ ps__action_records() {   # $1 = command  $2 = the action's predicate
           done
           if [ "$n" -gt 1 ]; then
             heads=(); pieces=(); m=-1
-            got="$(printf '%s\x1e' "${ask[@]}" | python3 "$PS_SHELL_WORDS" bare-each "$n" 2>/dev/null)" || got=""
+            got="$(printf '%s\x1e' "${ask[@]}" | python3 -I -S "$PS_SHELL_WORDS" bare-each "$n" 2>/dev/null)" || got=""
             while IFS= read -r -d $'\x1e' piece; do
               if [ "$m" -lt 0 ]; then read -r -a heads <<< "$piece"; m=0
               else pieces[$m]="$piece"; m=$((m + 1)); fi
@@ -2172,7 +2172,7 @@ LOOP_INPUT
         if [ -n "${known[$p]-}" ]; then
           b="${bared[$p]}"
           if ! "$pred" "$b" </dev/null; then continue; fi
-        elif b="$(printf '%s' "$text" | python3 "$PS_SHELL_WORDS" bare 2>/dev/null)" \
+        elif b="$(printf '%s' "$text" | python3 -I -S "$PS_SHELL_WORDS" bare 2>/dev/null)" \
           && ! "$pred" "$b" </dev/null; then
           continue
         fi ;;
@@ -2237,7 +2237,7 @@ ps_git_c_target() {   # $1 = one command; prints the path, or nothing
   if ps__record_of "$1"; then printf '%s' "${PS__R_GITDIR[$PS__REC]}"; return 0; fi
   command -v python3 >/dev/null 2>&1 || return 0
   [ -f "$PS_SHELL_WORDS" ] || return 0
-  printf '%s' "$1" | python3 "$PS_SHELL_WORDS" gitdir 2>/dev/null
+  printf '%s' "$1" | python3 -I -S "$PS_SHELL_WORDS" gitdir 2>/dev/null
 }
 
 # ps_git_c_target into PS__GIT_C, for a caller asking about many commands: with no subshell for a
@@ -2382,7 +2382,7 @@ ps__read_adds() {   # $1 = command  $2 = scope | takes  $3 = the session directo
   # -B: loading shell-words.py as a module would otherwise leave a bytecode cache in the hooks' lib/.
   local git_names_add=0
   ps__git_names_add "$1" && git_names_add=1
-  printf '%s' "$1" | PS_MODE="${2:-scope}" PS_GIT_NAMES_ADD="$git_names_add" PS_SCRIPTS_CWD="${3:-}" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c '
+  printf '%s' "$1" | PS_MODE="${2:-scope}" PS_GIT_NAMES_ADD="$git_names_add" PS_SCRIPTS_CWD="${3:-}" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -I -S -B -c '
 import importlib.util, io, os, re, shlex, sys
 cmd = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read()
 mode = os.environ.get("PS_MODE", "scope")

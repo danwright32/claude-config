@@ -9559,10 +9559,14 @@ Three gates close the three parts of that, all reading commands through one libr
   Which answers the gate reads for a command (the one about standard input's device path, and the
   one about skips) is one rule, `nv_reads` in the gate. The library asks it by starting the gate's
   own bash on the command (`no-verify-gate.sh reads`) and works out only those answers, or all of
-  them when that start fails, says anything else, or counted other bytes than it was sent.
-  Every python3 the gate starts is started `python3 -I -S` (its reader, and `ps_clean_payload`,
-  `ps_payload_text` and `ps_payload_unread` in `lib/push-scope.sh`), so no file of the folder the
-  hook is started in, no `PYTHON*` setting and no site folder chooses code that runs inside it.
+  them when that start fails, says anything else, or counted other bytes than it was sent. That
+  start has the hook timing off (`HOOK_TIME_OFF=1`), so one call of the gate still records one row
+  in `hook-times.tsv`, which a suite row holds with the timing on.
+  The gate's reader and every python3 that `lib/push-scope.sh` starts (15 starts, which a suite
+  row lists from the file, so a new one without the flags fails) are started `python3 -I -S`, so
+  no file of the folder the hook is started in, no `PYTHON*` setting and no site folder chooses
+  code that runs inside them. The python3 starts of the other hooks and libraries are unchanged
+  and stay with claude-config#5240.
   Run on 2026-12-31 with a file planted in that folder: a `json.py` let a skip through the gate
   as it was before this change, and a `json.py`, `shlex.py`, `subprocess.py`, `selectors.py`,
   `signal.py` or `traceback.py` did so in this change's first build. All are refused now, as is a

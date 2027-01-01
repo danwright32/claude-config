@@ -1383,8 +1383,7 @@ LATE = ("the gate ran out of time: git was still reading %s near the end of the 
         "depends on how busy the Mac is.")
 LATE_UNASKED = ("the gate ran out of time: the %d seconds this hook may take were nearly gone before the gate could "
                 "ask git for %s, so the gate does not know which files git reads its config from or what they "
-                "set, and it judged nothing (claude-config#5138). That says nothing about what the call does: "
-                "how long the gate takes to start depends on how busy the Mac is.")
+                "set, and it judged nothing (claude-config#5138). That says nothing about what the call does.")
 ENDS_THE_HOOK = ("SIGTERM", "SIGINT", "SIGHUP")
 
 
@@ -1933,7 +1932,7 @@ def _gate_reads(shell, gate, command):
         return None
     try:
         p = subprocess.run([shell, gate, "reads"], input=command, stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL, timeout=left)
+                           stderr=subprocess.DEVNULL, timeout=left, env=dict(os.environ, HOOK_TIME_OFF="1"))
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     said = re.fullmatch(rb"device (0|10)\nskips (0|10)\nbytes ([0-9]+)\n", p.stdout)
