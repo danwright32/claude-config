@@ -556,16 +556,25 @@ export const addedText = (content: string, old: string | undefined): string => {
   return added.length ? added.join('\n') : trim(content)
 }
 
-/**
- * What Claude reads when the hook could not finish, from the failure the engine hands its catch
- * handler. Built from whatever arrives, so the refusal can never itself throw: a hook that throws
- * is skipped, and the save would go through unasked (lessons review of #731).
- */
-export const cannotCheck = (failure: { message?: string } | undefined): string =>
-  `Not saved: Ask before saving could not check whether this writes lasting memory (${failure?.message || 'it failed'}). Tell Dan what you meant to save instead.`
+export type Failure = { readonly kind?: string; readonly message?: string } | undefined
 
-/** The engine's own words for a hook out of time, for a catch that had too little grace left (#2039). */
-export const OUT_OF_TIME = { message: 'it ran out of time' }
+const RESEND_RULE = '"One unchanged resend after no verdict" in ~/.claude/CLAUDE.md says how many times and how long to wait.'
+
+const becauseOf = (failure: Failure): string => (failure?.message ? ` (${failure.message})` : '')
+
+const timedOut = (failure: Failure): boolean => failure?.kind === 'timeout'
+
+export const cannotCheck = (failure: Failure): string =>
+  timedOut(failure)
+    ? `Not run: Ask before saving ran out of time, so it could not check whether this writes lasting memory${becauseOf(failure)}. This is not a judgment that the call is unsafe or that it saves anything. Send the same call again, unchanged, and do not ask Dan about it: ${RESEND_RULE}`
+    : `Not saved: Ask before saving could not check whether this writes lasting memory (${failure?.message || 'it failed'}). Tell Dan what you meant to save instead.`
+
+export const cannotReadRemoval = (failure: Failure): string =>
+  timedOut(failure)
+    ? `Not asked: Ask before saving ran out of time, so it could not read what this removal takes now${becauseOf(failure)}. Nothing is approved. This is not a judgment of the removal. Send the same question again, unchanged: ${RESEND_RULE}`
+    : `Ask before saving could not read what this removal takes now (${failure?.message || 'it failed'}), so nothing is approved. Ask him again.`
+
+export const OUT_OF_TIME = { kind: 'timeout' } as const
 
 /**
  * How each of the mod's catches judges the call once more (#2026, #2039). The engine gives a catch
@@ -1973,8 +1982,7 @@ export const LOOKS_MS = 3000
 /** How long the reading from the words alone may take, once the looks ran out of time. It asks the disk nothing. */
 export const WORDS_MS = 1000
 
-/** Why a call was read from its words alone, as Dan and Claude read it. */
-export const NO_ANSWER = { message: 'the disk did not answer in time' }
+export const NO_ANSWER = { kind: 'timeout', message: 'the disk did not answer in time' } as const
 
 /**
  * The commands that may stand beside a move of lasting memory without changing how it is worded
