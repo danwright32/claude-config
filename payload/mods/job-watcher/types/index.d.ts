@@ -25,7 +25,7 @@ export type JobsEntry = {
   quietMs: number | null
 }
 
-/** A background agent listed as running whose tool calls have stopped for twenty minutes (#759), never one whose claim with the bigger is better guard moved in the last two minutes (#6165). */
+/** A background agent listed as running whose tool calls have stopped for twenty minutes (#759), never one whose claim with the bigger is better guard moved in the last two minutes and since the shared worker last started (#6165). */
 export type QuietAgent = {
   /** Its task's description, as the Agent call gave it. */
   name: string

@@ -14682,8 +14682,8 @@ reader in the job watcher's `hooks/register.ts`.
   lost too, and its shape is already in `errors.jsonl`.
 - **A claim says where it is.** `claiming` in `$.state` holds, for each agent with a claim under
   way, its step and when it last moved, and is taken off when the claim ends, whatever it came to.
-  The job watcher takes a claim for moving only while the agent has a call in flight, the claim
-  moved in the last two minutes, and it did so since the worker every mod shares last started.
+  The job watcher takes a claim for moving only when it moved in the last two minutes and since
+  the worker every mod shares last started.
 - **Not covered.** The gap of about two minutes between claims seen on the work MacBook is not
   explained. #5678 and #5415 have the same cause, a read of every record of a kind one at a time,
   and are not changed here.

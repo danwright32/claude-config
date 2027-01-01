@@ -233,7 +233,8 @@ const isAfterAName = (reply: string, plain: Plain, first: number, end: number): 
 const OPENER_OF: ReadonlyMap<string, string> = new Map([[')', '('], [']', '[']])
 const closesInside = (row: string, next: string | undefined): boolean => {
   const opener = OPENER_OF.get(next ?? '')
-  return opener !== undefined && row.split(opener).length > row.split(next as string).length
+  const count = (bracket: string | undefined): number => [...row].filter(letter => letter === bracket).length
+  return opener !== undefined && count(opener) > count(next)
 }
 
 const asWritten = (reply: string, plain: Plain, from: number, to: number): string => {
