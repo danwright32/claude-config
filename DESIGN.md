@@ -7395,6 +7395,6 @@ Not covered:
   still a note and never a refusal. 12 of the 96 passes carried one, 7 for a reason no commit on
   the branch can clear.
 - The push gate runs what it lists and nothing here changes it.
-- The largest thing left alone: the ceiling. A branch that picks the suite now usually needs
-  `PR_OPENING_CHECK_DEADLINE_SECONDS` raised to the number the refusal names. Raising the default,
-  or running more than three suites at once, would remove that second run and was not asked for.
+- The largest thing left alone: the ceiling. A branch that picked the suite then usually needed
+  `PR_OPENING_CHECK_DEADLINE_SECONDS` raised to the number the refusal named. #5790 removed that
+  second run: the check now works its deadline out from the recorded time of the suites it picked.

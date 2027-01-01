@@ -131,9 +131,9 @@ new_holder(){ # new_holder <name> -> its pid, also kept in $T/holders/<name> for
 }
 # A ticket in the slot's queue for pid $1, through the queue's own writer, marked as holding the turn
 # since epoch $3 so "held for" has a known value.
-hold_slot(){ # hold_slot <pid> <worktree label> <held since>
+hold_slot(){ # hold_slot <pid> <worktree label> <held since> [seconds it may hold]
   ( . "$DIR/lib/merge-turn.sh"
-    TURN_PID="$1"; TURN_PID_START=""
+    TURN_PID="$1"; TURN_PID_START=""; TURN_LIMIT="${4:-}"
     MWR_TURN_DIR="$SLOT" turn_open "full-run"
     turn_join "$2" "$3" || exit 1
     turn_look "$3" 999999 )
@@ -669,6 +669,28 @@ _for17="$(sed -n "s/^run-all-tests: REFUSED: waited \(.*\) for this Mac's full s
   || check "#2835 the refusal reads as claude-sync's pull parses it: 15m, and who holds it" "for='$_for17' who='$_who17' out=$o17"
 has "#2835 the wait names both bounds when the whole wait has one" "or once it has waited 15m in all" "$o17"
 kill "$H15a" "$H15b" "$H15c" "$H16" "$W16" 2>/dev/null
+
+clear_slot
+H18="$(new_holder hp18)"
+hold_slot "$H18" "/work/trees/long-check, for the opening check of sleep/long" 1000000 10000 || check "fixture: the long holder's ticket was written" "turn_join failed"
+printf '1000000\n' > "$T/clock.now"
+printf '#!/usr/bin/env bash\ncat "%s"\n' "$T/clock.now" > "$T/clock18"
+printf '#!/usr/bin/env bash\nn="$(cat "%s")"; printf "%%s\\n" "$(( n + 500 ))" > "%s"\n' "$T/clock.now" "$T/clock.now" > "$T/sleep18"
+chmod +x "$T/clock18" "$T/sleep18"; rm -f "$T/mark18"
+fx_run "$T/out18" HOOK_TESTS_SLOT_NOW="$T/clock18" HOOK_TESTS_SLOT_SLEEP="$T/sleep18" HOOK_TESTS_SLOT_SAY_EVERY=6000 SLOT_MARK="$T/mark18"; rc18=$?
+o18="$(cat "$T/out18")"
+{ [ "$rc18" -eq 0 ] && [ -f "$T/mark18" ]; } && check "#5726 a full run behind a holder that may keep the slot for hours waits that out, and is not refused after an hour" ok \
+  || check "#5726 a full run behind a holder that may keep the slot for hours waits that out, and is not refused after an hour" "exit=$rc18 out=$o18"
+has "#5726 it says how long it is ready to wait on that holder" "stands still for 181m 40s" "$o18"
+has "#5726 and took the slot only at the limit on the holder's ticket" "took this Mac's full suite slot after waiting 166m 40s" "$o18"
+has "#5726 naming the limit that ran out, and not this run's own setting" "past the 166m 40s its own ticket gives it" "$o18"
+clear_slot
+hold_slot "$H18" "/work/trees/long-check" 1000000 10000 || check "fixture: the long holder's ticket was written" "turn_join failed"
+printf '1000000\n' > "$T/clock.now"; rm -f "$T/mark18"
+fx_run "$T/out19" HOOK_TESTS_SLOT_NOW="$T/clock18" HOOK_TESTS_SLOT_SLEEP="$T/sleep18" HOOK_TESTS_SLOT_STILL=3600 SLOT_MARK="$T/mark18"; rc19=$?
+{ [ "$rc19" -eq 75 ] && [ ! -f "$T/mark18" ]; } && check "#5726 a bound on the line standing still that a run was given is kept as it is" ok \
+  || check "#5726 a bound on the line standing still that a run was given is kept as it is" "exit=$rc19 out=$(cat "$T/out19")"
+kill "$H18" 2>/dev/null
 
 # The settings are read by indirection, never eval (#2465, which the Slack drafts gate cannot follow):
 # a set bad value is still refused by name, an unset one still skipped, a set good one still taken.

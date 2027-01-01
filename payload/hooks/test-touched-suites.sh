@@ -313,7 +313,7 @@ says_it_tests() {
 }
 pieces_of() { (cd "$DIR" && grep -lF "$1" test-*.sh | grep -v '^test-touched-suites\.sh$'); }
 says_it_tests 7 "ai-review-run.py ar-review-diff.sh review-answered.py" $(pieces_of '. "$DIR/lib/pr-review-harness.sh"')
-says_it_tests 5 "pr-opening-check.sh ci-direct-checks.py ai-review-common.sh merge-ahead.sh" $(pieces_of '. "$DIR/lib/pr-opening-check-harness.sh"')
+says_it_tests 6 "pr-opening-check.sh ci-direct-checks.py ai-review-common.sh merge-ahead.sh" $(pieces_of '. "$DIR/lib/pr-opening-check-harness.sh"')
 says_it_tests 5 "py-file-runs.py" $(cd "$DIR" && ls test-slack-drafts-python-file-runs*.sh)
 says_it_tests 4 "program-writes.py written-paths.py" test-slack-drafts-only-gate-{data-files,sourced-paths,written-files,program-writes}.sh
 
