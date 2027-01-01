@@ -423,11 +423,6 @@ describe('typedCommands, the misreads of #3865', () => {
   })
 })
 
-// A hook that never yields is stopped after about six seconds and the turn ends unheld, so the work
-// the check does is part of what it holds. It is counted in the steps its patterns take
-// (tests/regex-work.ts), never timed: a time measures the Mac's load as much as the check, and a
-// count is the same however busy the Mac is. Each count is judged against plain words of the same
-// length, or against the check as it was, never against a fixed number.
 describe('typedCommands, the cost of a long reply', () => {
   const work = (text: string): number => workOf(() => typedCommands(text))
   // Long enough that every slowdown the limits below guard against shows, each limit set between

@@ -328,6 +328,10 @@ const before = new Date()
 expect(+new Date() - before.getTime()).toBeLessThan(50)
 const ns = process.hrtime.bigint()
 const bun = Bun.nanoseconds()
+const sinceStart = (rows: Row[], started = Date.now()) => {
+  read(rows)
+  return Date.now() - started
+}
 TS
 printf "export const timed = (run: () => void): number => {\n  const from = performance.now()\n  run()\n  return performance.now() - from\n}\n" > "$M9OT/times/tests/stopwatch.ts"
 mkmodsrc "$M9OT" stamps "export const register = () => {}"
@@ -349,7 +353,7 @@ TS
 out="$(bash "$SHARED" "$M9OT" 2>&1)"; code=$?
 [ "$code" -eq 1 ] && check "#6145: a mod test timing its work itself fails the run" ok \
   || check "#6145: a mod test timing its work itself fails the run" "exit=$code out=$out"
-for at in "times's tests/register.test.ts:2" "times's tests/register.test.ts:3" "times's tests/register.test.ts:4" "times's tests/register.test.ts:8" "times's tests/register.test.ts:10" "times's tests/register.test.ts:12" "times's tests/register.test.ts:13" "times's tests/register.test.ts:14" "times's tests/stopwatch.ts:2" "times's tests/stopwatch.ts:4" "mod-kit's tests/kit.test.ts:2"; do
+for at in "times's tests/register.test.ts:2" "times's tests/register.test.ts:3" "times's tests/register.test.ts:4" "times's tests/register.test.ts:8" "times's tests/register.test.ts:10" "times's tests/register.test.ts:12" "times's tests/register.test.ts:13" "times's tests/register.test.ts:14" "times's tests/register.test.ts:17" "times's tests/stopwatch.ts:2" "times's tests/stopwatch.ts:4" "mod-kit's tests/kit.test.ts:2"; do
   printf '%s\n' "$out" | grep -F "$at " | grep -q 'takesUnder.*fastest-times.ts' \
     && check "#6145: $at is named, pointing at the shared measure" ok \
     || check "#6145: $at is named, pointing at the shared measure" "$out"

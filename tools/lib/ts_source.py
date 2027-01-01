@@ -690,7 +690,7 @@ STOPWATCH = re.compile(
 )
 STOPWATCH_NAMES = ("performance", "process.hrtime", "Bun.nanoseconds")
 DATE_READ = r"(?:Date\s*\.\s*now\s*\(\s*\)|\+?\s*new\s+Date\s*(?:\(\s*\))?(?:\s*\.\s*(?:getTime|valueOf)\s*\(\s*\))?)"
-DATE_KEPT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=;\n]*)?=\s*" + DATE_READ + r"(?=\s*(?:[;,)\n]|$))")
+DATE_KEPT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=;,)\n]*)?=\s*" + DATE_READ + r"(?=\s*(?:[;,)\n]|$))")
 
 
 def own_timings(mod):
