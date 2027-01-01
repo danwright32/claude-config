@@ -68,14 +68,8 @@
 # always open. Nor is a command written so that the pull request it merges cannot be told (Dan,
 # 2026-11-26, claude-config#3742): its remedy, naming the pull request plainly, is always open too.
 #
-# An announce pull request also merges only on wording Dan approved (claude-config#3666): the
-# Announcement block as GitHub holds it at the merge must hash to an approval lib/announce-approval.py
-# holds for this repository, from his own picker answer about the file he was shown, and one
-# approval covers one pull request (Dan, 2026-11-25). The last section of this file says how, and
-# records the pull request as the one using the approval when the merge is let through.
-#
 # Seams, for the tests: CHANGELOG_REGISTRY points at a different registry file, and
-# ANNOUNCE_APPROVALS_DIR (read by lib/announce-approval.py) at a different record of approved wording.
+# ANNOUNCE_APPROVALS_DIR (read by lib/announce-approval.py) at a different record of announcements.
 
 set -uo pipefail
 
@@ -351,7 +345,7 @@ if span_why="$(mt_merge_span_why "$command" "$cwd")"; then
   # (#3665) let the command through when the override was typed, saying an announcement could not be
   # ruled out. But the override covers a pull request this gate read and found was no announcement,
   # and here it reads one of several, so an announcement among the others would merge with its post
-  # and Dan's approval of it unjudged. Unlike a pull request that cannot be read at all, where the
+  # unjudged and unrecorded. Unlike a pull request that cannot be read at all, where the
   # override is the only way on, the remedy here is always open: one pull request per command. So it
   # is refused with or without the override, and the refusal no longer offers it (L111).
   overridden=false
@@ -556,9 +550,9 @@ read_closing() {
 # A pull request that does NOT carry changelog/announce, in a repository that announces, is asked
 # here whether it closes the last open issue of a milestone whose line says yes. When it does, and
 # this Mac's record holds neither an announcement merged for that milestone nor his decline, it is
-# DENIED: label it changelog/announce with wording he approved, or ask him with a picker whether it
-# is still being announced. His `Not announcing` is read into the record by the same path as an
-# approval (lib/announce-approval.py says how), and only that clears it.
+# DENIED: label it changelog/announce with its post, or ask him with a picker whether it is still
+# being announced. His `Not announcing` is read into the record from that picker
+# (lib/announce-approval.py says how), and only that clears it.
 #
 # The judge is lib/announce-approval.py's `finishes`, handed GitHub's own answer: which milestone
 # says yes, which is finished, and what the record holds are all its to say, so this file reads
@@ -688,8 +682,8 @@ This is checked at merge time because the pull request that closes a milestone's
 #
 # It leaves here only once the label has been read and is not the announce label
 # (claude-config#3703). This exit used to stand above that question, so a pull request the bot
-# opened, relabelled changelog/announce and given an Announcement block, merged on wording nobody
-# approved and left no line on the record. One that carries the label is judged like any other from
+# opened, relabelled changelog/announce and given an Announcement block, merged with its post
+# unjudged and left no line on the record. One that carries the label is judged like any other from
 # here on, and so is one whose labels could not be read, since that is not known to be free of it.
 #
 # It does not leave past the question of whether it finishes a feature Dan said yes to announcing
@@ -757,6 +751,10 @@ This is checked at merge time because the post under changelog/announce is draft
       deny "PR #$number cannot merge as it stands. $verdict_reason
 
 This is checked at merge time because a post written under an Announcement heading is one somebody meant agents to read, and only changelog/announce drafts it." ;;
+    AGENTS_*)
+      deny "PR #$number cannot merge as it stands. $verdict_reason
+
+This is checked at merge time because a change people would notice is the kind agents may need to hear about, and once it has merged nothing asks again." ;;
   esac
   deny "PR #$number carries no usable changelog record. $verdict_reason
 
@@ -774,10 +772,10 @@ fi
 #
 # Everything below judges the Announcement block as GitHub holds it NOW, which is before this call
 # runs. A call that edits the description and then merges (`gh pr edit 7 --body-file new.md && gh pr
-# merge 7`) was judged on the wording as it stood: approved wording was found and claimed, then the
-# command replaced the block and merged wording Dan never saw. So for an announcement a call holding
-# any other GitHub write beside the one merge is refused and told to run them apart, which is always
-# open. It is asked here, before the approval is claimed, so a call refused for it claims nothing.
+# merge 7`) was judged on the wording as it stood, and the command then replaced the block and
+# merged wording nothing judged, under a recorded hash that is not its own. So for an announcement
+# a call holding any other GitHub write beside the one merge is refused and told to run them apart,
+# which is always open. It is asked here, before anything is recorded.
 #
 # The count is gh_issue_scan.py's gh_writes, the one the label hook asks (announce_label_gate.py),
 # never a second reading of the call kept here. A merge through the GitHub API is itself one of the
@@ -797,76 +795,12 @@ case "$writes" in
     deny "PR #$number cannot merge in this call: it carries changelog/announce, and whether the call holds another GitHub write beside the merge could not be read (${writes_why:-gh_issue_scan.py, which python3 runs beside this hook, gave no count}). Its announcement is judged as the description holds it before the call runs, so a write ahead of the merge could change the wording after it was judged. Run the merge as a call of its own: gh pr merge $number --repo $slug. If it is refused again, reinstall the hooks with claude-sync pull. $not_covered" ;;
 esac
 if [ "$writes" -gt "$merge_writes" ]; then
-  deny "PR #$number cannot merge in this call: it carries changelog/announce, and the call holds $((writes - merge_writes)) other GitHub write$([ $((writes - merge_writes)) -eq 1 ] || printf 's') beside the merge (gh pr create, gh pr edit, gh issue edit or a gh api call that writes). Its announcement is judged as the description holds it before the call runs, so a write ahead of the merge could change the wording after Dan approved it and after it was judged. Run them apart: the other write in a call of its own, then the merge alone. $not_covered"
+  deny "PR #$number cannot merge in this call: it carries changelog/announce, and the call holds $((writes - merge_writes)) other GitHub write$([ $((writes - merge_writes)) -eq 1 ] || printf 's') beside the merge (gh pr create, gh pr edit, gh issue edit or a gh api call that writes). Its announcement is judged as the description holds it before the call runs, so a write ahead of the merge could change the wording after it was judged. Run them apart: the other write in a call of its own, then the merge alone. $not_covered"
 fi
 
-# THE WORDING DAN APPROVED (claude-config#3666; Dan: "it should ask me before applying the label").
-#
-# The record passed, so this is an announcement carrying its post. That post is drafted for agents
-# exactly as the pull request holds it once the change is live, so it merges only when it is wording
-# Dan approved, after it was opened in front of him. The Announcement block as GitHub holds it NOW is
-# hashed by lib/changelog-entry.js (its one normalised form) and lib/announce-approval.py is asked
-# whether that hash is one he approved for this repository, in this session's own picker or on this
-# Mac's record. An edit to the wording after he approved, by any route including GitHub's own page,
-# changes the hash; an edit anywhere else in the description does not.
-#
-# This is the step every session route to a merge passes, which is why R2 is held here and not by
-# the commands that add the label (announce-label-ask.sh is only the early refusal for those).
-#
-# Every refusal is a deny, never `ask`: a permission prompt shows the command and not the wording,
-# and sleep mode can answer one with Dan asleep (db-write-ask.sh). Only his picker clears it. And a
-# check that gives no verdict (python3 or node missing, the library throwing, an answer that cannot
-# be read) is refused in its own words, since nothing at all is never an approval (L98).
-#
-# ONE APPROVAL COVERS ONE PULL REQUEST (Dan, 2026-11-25, by picker: "One approval, one pull
-# request"). The question names this pull request and claims: the library, holding a lock on the
-# record, decides and writes this pull request down as the one using the approval in one step, so
-# of two pull requests reaching this gate at once on one approval exactly one is let through. The
-# pull request that used an approval may try its merge again; a different one carrying the same
-# wording is refused and asks him again. An approval nobody has used covers whichever pull request
-# gets here first. And when the claim cannot be written the merge is REFUSED, saying what could not
-# be written and where (Dan, 2026-11-25, by picker: "Refuse the merge"): let through unrecorded, the
-# next pull request with the same wording would merge on the same approval. This is the last thing
-# that can refuse, so a pull request refused for anything else has claimed nothing.
-#
-# The library's answer says which of these it is (.state), so each refusal's first sentence says
-# what was found and no other (L11): wording he never approved, an approval another pull request
-# used, or a use that could not be recorded.
 block=$(printf '%s' "$view" | jq -r '.body // ""' | node "$HOOK_DIR/lib/changelog-entry.js" announcement-hash --body 2>/dev/null)
 block_hash=$(printf '%s' "$block" | jq -r '.hash // ""' 2>/dev/null)
-approval=""
-if [ -n "$block_hash" ] && command -v python3 >/dev/null 2>&1; then
-  approval=$(printf '%s' "$payload" | python3 -B "$HOOK_DIR/lib/announce-approval.py" check --repo "$slug" --hash "$block_hash" --pr "$number" --claim 2>/dev/null)
-fi
-case "$(printf '%s' "$approval" | jq -r 'if .approved == true then "yes" elif .approved == false then (if .state == "used" or .state == "unrecorded" then .state else "no" end) else "" end' 2>/dev/null)" in
-  yes) ;;
-  no)
-    deny "PR #$number cannot merge as it stands: it carries changelog/announce, and its announcement is not wording Dan approved. $(printf '%s' "$approval" | jq -r '.why // ""') $(printf '%s' "$approval" | jq -r '.how // ""')
-
-This is checked at merge time because the post is drafted for agents exactly as the pull request holds it once the change is live, so an edit to it after he approved, by any route, is asked about again. $not_covered" ;;
-  used)
-    deny "PR #$number cannot merge as it stands: it carries changelog/announce, and Dan's approval of its announcement was used by another pull request. $(printf '%s' "$approval" | jq -r '.why // ""') $(printf '%s' "$approval" | jq -r '.how // ""')
-
-This is checked at merge time because each announcement that merges is drafted for agents once the change is live, so the same post in a second pull request is a second post, and he is asked about it. $not_covered" ;;
-  unrecorded)
-    deny "PR #$number cannot merge as it stands: it carries changelog/announce, and that it is using Dan's approval of its announcement could not be recorded. $(printf '%s' "$approval" | jq -r '.why // ""') $(printf '%s' "$approval" | jq -r '.how // ""')
-
-This is checked at merge time because one approval of his covers one pull request, and a merge let through unrecorded would leave that approval open to the next pull request carrying the same wording. $not_covered" ;;
-  *)
-    deny "Cannot tell whether Dan approved the announcement in PR #$number: hashing its Announcement block through lib/changelog-entry.js and asking lib/announce-approval.py produced no verdict at all (python3 and node both run them). That is the gate failing, not the wording being approved, so it refuses rather than merging blind. Reinstall the hooks with claude-sync pull. $not_covered" ;;
-esac
-
-# THE ISSUES IT CLOSES. The gate is letting this merge go ahead, and the claim above already recorded
-# this pull request as the one using the approval. Beside it goes each issue the pull request closes
-# with that issue's milestone: what the later check that a feature Dan said yes to announcing does
-# not finish under another label reads. Both are written before the merge runs, so they say this
-# gate let it through, never that GitHub merged it. Nothing from here on can stop the merge: issues
-# that cannot be read are recorded as unread with why, and a line that cannot be written is said
-# beside the merge.
-said=$(printf '%s' "$approval" | jq -r '(.notes // []) | join(" ")' 2>/dev/null)
 closes=""; closes_unread=""
-# The one read of the issues it closes (read_closing, above). Each is recorded with its milestone's
-# title and number: the number is what `finishes` finds an announced milestone by (claude-config#3669).
 if read_closing; then
   closes=$(jq -c '[.data.repository.pullRequest.closingIssuesReferences.nodes[] | {issue: .number, repo: .repository.nameWithOwner, milestone: (.milestone.title // null), milestone_number: (.milestone.number // null)}]' "$closing_file" 2>/dev/null)
   [ -n "$closes" ] || closes_unread="GitHub's answer about the issues this pull request closes could not be read"
@@ -874,15 +808,24 @@ if read_closing; then
 else
   closes_unread="$closing_unread"
 fi
-used=$(python3 -B "$HOOK_DIR/lib/announce-approval.py" used --repo "$slug" --hash "$block_hash" --pr "$number" \
-  ${closes:+--closes "$closes"} ${closes_unread:+--unread "$closes_unread"} 2>/dev/null)
-if [ "$(printf '%s' "$used" | jq -r '.written // false' 2>/dev/null)" != "true" ]; then
-  said="${said:+$said }PR #$number is recorded as the one using Dan's approval, but the issues it closes could not be added to this Mac's record of approved announcements ($(printf '%s' "$used" | jq -r '.why // ""' 2>/dev/null)), so the check that a feature Dan said yes to announcing does not finish under another label will not find them there."
+used=""
+if [ -n "$block_hash" ] && command -v python3 >/dev/null 2>&1; then
+  used=$(python3 -B "$HOOK_DIR/lib/announce-approval.py" used --repo "$slug" --hash "$block_hash" --pr "$number" \
+    ${closes:+--closes "$closes"} ${closes_unread:+--unread "$closes_unread"} 2>/dev/null)
 fi
+case "$(printf '%s' "$used" | jq -r 'if .written == true then "yes" elif .written == false then "no" else "" end' 2>/dev/null)" in
+  yes) ;;
+  no)
+    deny "PR #$number cannot merge as it stands: it carries changelog/announce, and the wording it merges on could not be recorded ($(printf '%s' "$used" | jq -r '.why // ""')).
+
+This is checked at merge time because an announcement is drafted for agents only when it is the wording this Mac's record holds the pull request as merged on, so one merged unrecorded would never be drafted. Put that right (the record is kept in ${ANNOUNCE_APPROVALS_DIR:-${CLAUDE_HOME:-$HOME/.claude}/state/announce-approvals}, which must take a line), then run the same merge again. $not_covered" ;;
+  *)
+    deny "Cannot record the announcement PR #$number merges on: hashing its Announcement block through lib/changelog-entry.js and writing its line through lib/announce-approval.py produced no answer at all (node and python3 run them). That is the gate failing, not the wording being recorded, so it refuses rather than merging an announcement nothing could draft. Reinstall the hooks with claude-sync pull. $not_covered" ;;
+esac
 # THIS MERGE OWES A DRAFT (claude-config#3667). Only an announcement the gate lets through reaches
 # here, so its allow always says one line, to Dan and to the session, after anything said above:
 # what the is it live card asks for once the change is live, and that a card silent about it is an
 # old copy of the mod. Nothing the gate decides depends on it.
-hook_allow_notice "${said:+$said }PR #$number owes agents its announcement: once its change is live, the is it live card for it tells the session to save the approved wording as a Slack draft for Dan to send. A session whose card for it says nothing about an announcement is running an old copy of the is it live mod: run /reload-plugins, then make the card again." PreToolUse
+hook_allow_notice "PR #$number owes agents its announcement: once its change is live, the is it live card for it tells the session to save its wording as a Slack draft for Dan to send. A session whose card for it says nothing about an announcement is running an old copy of the is it live mod: run /reload-plugins, then make the card again." PreToolUse
 
 exit 0

@@ -3816,338 +3816,159 @@ an agent to read `core.hooksPath` right after `git worktree add` and run the ins
 before its first commit, because until the folder exists git runs none of the repository's hooks on a
 commit either, and this refusal only arrives at the push.
 
-#### An announcement merges only on wording Dan approved (#3666)
+#### A noticeable change says yes or no on telling agents, and an announcement merges recorded (#3666, #6204)
 
-A pull request labelled `changelog/announce` carries the post for agents under `## Announcement`,
-and Dan's words for the label were "it should ask me before applying the label". So the session
-writes the post to a file, runs `/no-ai-tells` on it, runs
-`node ~/.claude/hooks/lib/changelog-entry.js announcement-refusal <file>` and changes the wording
-until that refuses nothing (#3846, below), opens it in BBEdit with the front window flag,
-and asks ONE picker of one question (`Approve the wording` or `Not yet`) naming the pull request or
-feature and the channel and ending `Save the file before you answer.`, with this metadata:
+Dan's words for #6204: "every new thing we build should check if we should announce it to agents
+moving forward". In a repository whose registry entry names an `announceChannel`, the merge gate
+(`require-changelog-tag.sh`, through `gateRefusal` in `hooks/lib/changelog-entry.js`) holds one
+question for every pull request under `changelog/visible`: must or can agents act differently?
 
-```json
-{"source": "changelog-announce", "repo": "<owner/name>", "file": "<absolute path>"}
-```
+- **No** is an `## Agents` heading in the pull request's description with one line under it,
+  `No: <reason>`. A pull request with no such heading, with nothing under it, with a line that is
+  neither a yes nor a no, or with a reason that says nothing (`n/a`, `none`, `TBD`, no words at
+  all) is refused, and the refusal names both ways on: give the reason, or relabel it
+  `changelog/announce` with the post.
+- **Yes** is the `changelog/announce` label with the post for agents under `## Announcement`. A
+  yes written under `changelog/visible` is refused and told to relabel, and an `## Agents` line
+  saying No beside the announce label is refused as a contradiction.
+- A repository that names no announcements channel is asked nothing: its pull requests merge with
+  the label and sentence they carry today, whatever an `## Agents` heading in them says.
+  `changelog/technical` and `changelog/none` are asked nothing anywhere.
+- The rule is the merge gate's alone. The reader of merged history (`parseEntry`, which the dev
+  update reads every merged pull request with) does not hold it, so a change that merged before
+  the rule reads as the record it was.
+- `ALLOW_UNTAGGED_MERGE=1` clears a missing yes or no as it clears the rest of a missing record,
+  and says nothing. A pull request with no label at all already merges under it, so refusing the
+  one that carries more of its record would close nothing. The refusal does not print the
+  override, since its remedy is one line and always open.
 
-He may edit the file before he answers, and the pull request's Announcement block is then that
-file's text. `hooks/lib/announce-approval.py` says whether a given wording is one he approved. His
-answer counts by the rules `hooks/lib/db-apply-approval.py` already holds for "he answered it
-himself" (one question, no answer filled in by the caller, not closed by its timeout, read from the
-session's own transcript, readable as written), which it calls and does not copy, and then only
-when all of these hold, each failure said in its own words:
+What this does not see: a merge made on GitHub's own page or from a teammate's machine, a pull
+request the dependency bot opened (which leaves the gate before its record is read unless it
+carries the announce label), and whether a stated reason is right.
 
-- the transcript holds a Bash call that is nothing but a BBEdit open of that file (the helper with
-  `--front-window`, or `open -a BBEdit`), finished without error before he answered;
-- between that open and his answer the session did not write the file, run a command naming it, or
-  send an agent a prompt naming it, so what he had in front of him is what he answered about;
-- that open is the session's last tool call before the picker (#3742): no call of any tool stands
-  between the two. The picker shows him no file name, so with two wording files open his answer
-  about the first was given with the second in front. The refusal names the call that came
-  between and says to open the file again and ask in the very next call;
-- the question he was shown holds the sentence `Save the file before you answer.`, word for word
-  (#3742). An edit he makes in the window and does not save is not in the file, so it is not in the
-  wording that is hashed, and nothing here can ask BBEdit whether a window holds unsaved changes. A
-  picker whose question does not say it approves nothing, and the refusal gives the sentence to add;
-- he typed nothing beside the option he chose (#3742). The picker lets him type words beside his
-  choice and hands them back beside his answer, and "approve, but fix line 2" used to count as his
-  approval of the wording as it stood. An Approve that comes with words of his approves nothing
-  (Dan, by picker, 2026-11-26: "Refuse and ask again"): it is an answer of his that is no approval,
-  as `Not yet` is, and the refusal gives his words and says to fix the wording and ask him again.
-  White space is no words, and neither is the chosen option's own preview. Anything that comes
-  back there in a form the library does not read is taken as words of his, which includes anything
-  under a key other than his notes and that preview;
-- the file has not changed since he answered (its status change time is before his answer);
-- no later picker about the same file ended any other way;
-- the file holds no run of more than two blank lines with wording below it (#3703). Blank lines are
-  dropped before the hash, so a file holding the post, a long run of blank lines and then more text
-  hashes the same as those lines written together, while the window it was opened in showed him the
-  post and then white space. The refusal says how long the run is, the line it starts at, and to
-  leave no more than two in a row, then open the file and ask him again. Blank lines after the last
-  line of wording hide nothing and pass. The run is counted by `hooks/lib/changelog-entry.js`
-  (`blankRunBeforeWording`, in the answer of its `announcement-hash` command), by the same reading
-  of a blank line the hash drops them by, and an answer without the count approves nothing;
-- the merge would not refuse the wording for what it holds (#3846). On 2026-11-27 he approved, by
-  picker, wording whose first line was the mention followed by a sentence. Only the merge gate read
-  the rules for what a post may hold (the mention alone on its first line, only the markdown that
-  was measured to arrive in Slack, no dash as punctuation, no HTML comment), so the approval
-  counted, the label went on, the merge was refused for the opener, and he was asked a second
-  time. An Approve of wording the merge would refuse now approves nothing, and the refusal carries
-  the gate's code and its own words. Two rules came with the review of that change. Wording that
-  holds a carriage return inside a line is refused by the gate and so by the approval
-  (`ANNOUNCEMENT_CARRIAGE_RETURN`): the hash reads that character as a line's end and the rules
-  did not, so a block quote or a table behind it was judged by nothing. And a wording file in
-  which any line is a heading is refused (`WORDING_FILE_HEADING`): a pull request's block ends at
-  the next heading, so the block could never be that file whole. There is one judge and no copy of the rules:
-  `hooks/lib/changelog-entry.js`'s `blockRefusal` is what the merge gate judges a pull request's
-  block with, and its command line `announcement-refusal [--body] <file | ->` puts the same
-  function to a wording file (read as the block it becomes), printing `{refused, code, reason}`
-  and exiting 0 for wording the gate takes, 1 for wording it refuses and 3 for a file it cannot
-  read. It changes nothing. Of a file it also refuses a run of more than two blank lines above
-  wording (`WORDING_FILE_BLANK_RUN`), which the approval refuses a file for (#3703, above): the
-  count is the same `blankRunBeforeWording`, and `hooks/test-announce-approval.sh` holds the two
-  limits equal. So the command judges everything the approval refuses about what the file holds;
-  the file's size and its name are not content, and only the approval refuses those. Two of the
-  gate's sentences are about a pull request and are not true of a file, so the file form gives
-  words of its own under the gate's code: a file that holds no post (`EMPTY_ANNOUNCEMENT`), and
-  a file that begins with a byte order mark (`ANNOUNCEMENT_NO_OPENER`, naming the mark, since a
-  first line quoted with it reads as the mention alone). The library
-  hands that command the same bytes it hashed, and an answer
-  from it that cannot be read approves nothing. How to ask him, which the label hook and the merge
-  gate print, names the command as the step before the file is opened, so a session that follows
-  it never puts wording the merge would refuse in front of him.
+**Dan's approval of the wording before the merge is gone** (#6204; Dan, 2027-01-01, by picker:
+"Remove it", replacing his rule of 2026-11-25, #3666). An announcement is only ever saved as a
+Slack draft that he sends himself, so he reads and edits the wording there. Sessions write the
+post, run `/no-ai-tells` on it, and the merge goes ahead. Neither hook below asks him anything,
+and neither reads a picker about wording.
 
-What is written to the record did not change with that rule. A note of wording the merge would
-refuse still holds the wording's hash, so his `Not yet` about it takes back what it always did, and
-its `why` says what an Approve of it is stopped by. An approval the record already held still
-counts wherever its wording passes. One of wording that does not pass could never merge, and
-`announce-label-ask.sh` refuses the label for it: before it looks for any approval, it puts the
-Announcement block the command would leave to the same judge and refuses wording the merge would
-refuse, with the gate's code and words. The hash and that judging share the library's one five
-second bound, so the hook's longest wait is what it was.
+What the post may hold is still judged, by one judge (#3846). `hooks/lib/changelog-entry.js`'s
+`blockRefusal` is what the merge gate judges a pull request's Announcement block with: the mention
+alone on its first line, only the markdown that was measured to arrive in Slack, no dash as
+punctuation, no HTML comment, no carriage return inside a line (`ANNOUNCEMENT_CARRIAGE_RETURN`).
+Its command line `node ~/.claude/hooks/lib/changelog-entry.js announcement-refusal [--body]
+<file | ->` puts the same function to a wording file (read as the block it becomes), printing
+`{refused, code, reason}` and exiting 0 for wording the gate takes, 1 for wording it refuses and 3
+for a file it cannot read. It changes nothing. Of a file it also refuses a line that is a heading
+(`WORDING_FILE_HEADING`, since a pull request's block ends at the next heading) and a run of more
+than two blank lines above wording (`WORDING_FILE_BLANK_RUN`). Two of the gate's sentences are
+about a pull request and are not true of a file, so the file form gives words of its own under the
+gate's code: a file that holds no post (`EMPTY_ANNOUNCEMENT`), and a file that begins with a byte
+order mark (`ANNOUNCEMENT_NO_OPENER`).
 
-Wording nobody could judge is not wording that was refused (the review of #3846). The hash and the
-judging are each one bounded question to `changelog-entry.js`, and either can run out of time on a
-loaded Mac. With no note that refuses the one call that met it. In a note it used to be permanent:
-when the review ran it on 2026-11-27,
-the note of good wording carried "did not judge the wording in 1.7 seconds" as its `why`, and a note
-that carries a `why` approves nothing for good. So a note whose reason is that the wording could not
-be judged now also says `"unjudged": true`, and the call that reads it judges the file again, only
-while the file's change time is still the one noted. What each state of a note reads as:
+Two hooks hold this, and both DENY, never ask: a permission prompt shows the command and not the
+wording, and sleep mode can answer one with Dan asleep.
 
-| The note holds | An Approve read with it |
-|---|---|
-| its ids alone, or another repository or file than the picker names | is judged by the file as it stands, as with no note |
-| a hash, no `why` | counts, by the hash noted, when the change time noted is before his answer |
-| a `why`, no `unjudged` | approves nothing, for good, in the words of the `why` |
-| a `why` and `"unjudged": true`, the file unchanged since the note | has the file judged now (the three outcomes are below) |
-| a `why` and `"unjudged": true`, the file changed since or unreadable | approves nothing, and the refusal says to open the file and ask him again |
-| no change time, or one at or after his answer | approves nothing |
-
-A `why` with no `unjudged` is refused wording, a file that could not be read when noted, held no
-wording, was too large, held a long run of blank lines or changed while it was hashed, and any note
-written before the field. A file judged now and taken counts. One judged now and refused approves
-nothing, in the gate's words. One still not judged approves nothing for that call, and the next
-call judges again.
-
-The fourth row is the only way a note that carries a `why` ends in an approval, and it does so
-only by the file being judged and taken by the merge gate's own judge.
-
-What is hashed is the FILE as it stands, never a hash the session supplies, by
-`hooks/lib/changelog-entry.js`'s `announcementHash`: the sha256 of the one normalised form (line
-endings, spaces at the ends of lines, every blank line) every comparison uses, so the file on this
-Mac and the block GitHub returns are hashed by one function. A hook run that reads his Approve
-writes `{"kind": "approved", "repo", "hash", "at", "session", "picker", "file", "answered"}` to
-`~/.claude/state/announce-approvals/record.jsonl`, on this Mac only and never synced, so wording he
-approved merges unchanged in a later session or overnight. A subagent's call counts his picker for
-that call and writes nothing.
-
-Every picker is noted when he answers it (#3742, #3789). A hook run reads a session's pickers only from the
-transcript its payload names, and `hooks/lib/merge-when-ready.sh` hands the gates a payload naming
-none, so an approval reached the record only when a label command or a typed merge followed his
-answer. On any other flow (the wording revised after the label went on, the label put on in
-GitHub's page) the merge through the helper was refused, told to ask him, and asking him again
-changed nothing. `hooks/announce-answer-note.sh` runs after every picker (PostToolUse on
-AskUserQuestion) and has the library write an `answered` line for every picker a main session put,
-whatever it asked: the session, its transcript, the picker's id, and `held`, whether the transcript
-held the picker's line when the hook ran. The hook says nothing.
-
-It notes them all because it cannot tell what a picker asked. As first built (#3780) it noted only
-a picker it could tell was an announcement's and said a notice for one it could not tell. Measured
-on the installed hook on 2026-11-26, for two pickers, one sent with metadata naming a source: no
-line of the session's transcript held the picker's id when the hook ran, and the hook's own copy of
-the picker carried no metadata, while the transcript read afterwards held both. So it told nothing,
-said its notice after every picker in every session, and noted none, an approval picker included
-(#3789). An earlier reading of another session (#3742) had found the transcript ending at the
-call's `tool_use` when its PostToolUse hook ran, so the line may be there or not, and `held` on
-each note says which; it decides nothing. The transcript's size is not the cause: the suite builds
-one of the measured size (20 MB, 10,000 lines) and the hook finds a picker in it in 0.11 seconds,
-one pass of the reader alone taking 0.009.
-
-When the hook can already tell the picker is an announcement's, with a repository and a file (the
-transcript holds it, or failing that the hook's own copy carries the metadata), the note also
-carries the repository, the file, and the file's hash and status change time as they stood then.
-
-A note is not an approval and is not his answer: it names no answer. His answer is in the payload
-the hook is handed, and it is deliberately not read from there, since a payload is whatever the
-caller hands over. Whichever hook next asks the library (the label hook, the merge gate typed or
-through the helper) reads each noted session's transcript back, in one pass for all of the
-session's noted pickers the record has no outcome for (no `approved`, `withdrawn`, `settled` or
-`decided` line), and judges each from the transcript. An announcement's picker is judged by every
-rule above, unchanged. A picker that names no source the record reads gets a `settled` line naming
-no repository, so it is read once and never again: it approves nothing and takes nothing back,
-whatever he answered it. So does an announcement's picker that can never count (its metadata names
-no repository and file, or the session sent it with its answer filled in), once it has been read.
-One the transcript does not hold yet is left and looked for again, and one
-whose transcript is gone is settled, since what it asked can never be read: one noted by its ids
-alone with nothing said, and one whose note names a repository with one sentence, said once by the
-call that settles it, that an answer of his there is lost. On the call that settles either kind a
-decline of his does not clear a finishing merge (#3669, below), and there the settling of notes by
-their ids alone is said too, once: a picker asking whether a feature is announced is always noted
-by its ids alone, so a newer answer of his may have been among them. On every later call the
-decline clears.
-The picker that asks whether a feature is announced at all (#3669, below) is the record's other
-source, with a judge of its own: the judge of wording gives it no line and leaves it for that one.
-One call reads back at most fifty sessions (Dan, 2026-11-26, by picker: "Raise it to 50
-(Recommended)"; it was five), the ones whose newest unjudged note is newest, newest first.
-
-The wording he answered about comes from the note only when the note holds a hash for the same
-repository and file as the transcript's picker: then a write to the file afterwards neither loses
-his approval nor rides on it, and a note taken later than his answer, over a file changed since,
-approves nothing. A note that holds no hash gives no wording: the picker is judged exactly as one
-with no note is, by the file as it stands, unchanged since his answer. Where the file has changed,
-his Approve does not count and the refusal says to open the file and ask him again. So a note by
-ids alone lets nothing through that the same picker, read from its own session's transcript, would
-not.
-
-A subagent's picker writes nothing and says nothing. The hook speaks only when the note itself
-could not be written (the record cannot be read or appended to, the hook was not handed the
-session, its transcript and the picker's id, or the library could not be asked): the one case where
-an answer of his would be lost. It says so to Dan and to the session in the same words (one notice
-through `hooks/lib/hook-notice.sh`, on exit 0, the picker being already answered), with what reads
-his answer into the record for each of the two pickers it may have been (the label command for an
-approval of wording; a Bash call that runs `create-milestone.sh` or the dev update's `gather.js`, or
-a merge typed in that session, for whether a feature is announced), and that nothing is lost if it
-was neither.
-
-What bounds it: one call reads back at most fifty sessions' transcripts, one pass each, and only
-while its 12 seconds last (`CHECK_SECONDS`): a call out of time stops before the next session. At
-five, an approval was missed, and he was asked again, whenever five or more other sessions had a
-picker answered between his Approve and a merge that names no session. A call that stops short
-says so: the sessions it left unread, past the fifty or because its time ran out, are counted in
-its answer, so a refusal after a short read never reads as one that looked everywhere and found
-nothing. Nothing
-shortens the record itself, which is only ever added to: a picker costs it one `answered` line
-(about 280 bytes) and, once judged, one line more (about 350). Measured on invented lines of those
-shapes on 2026-11-26, a record of 10,000 judged pickers is 6.3 MB and reads in 0.04 to 0.25
-seconds, and one of 100,000 is 63 MB and reads in 1.3 to 3.8.
-
-`hooks/test-announce-answer-note.sh` holds the hook, and `hooks/test-merge-when-ready-ci.sh`
-merges an announcement through the helper, with the real gate and the real hook, on an approval
-that was only ever in the session.
-
-His last answer on a wording decides, on the record as in the session (#3742). An approval on the
-record used never to be taken back: he approved, it was recorded, the session asked again about
-the same unchanged file, he answered `Not yet`, and the merge went through on the recorded
-approval. A hook run that reads a picker of this source he answered with anything but Approve
-alone (`Not yet`, words of his own, or an Approve with words typed beside it) now writes a `withdrawn` line with when he answered and the hash
-of the wording he answered about (the hash noted when he answered, else the file's while it has
-not changed since). An approval of that repository and wording given before that answer no longer
-counts, whichever session or file it came from, one given after it does, and the refusal says he
-approved it and then answered otherwise. When the wording can no longer be hashed the line names
-the file and takes back his earlier approvals naming that file. A picker that came back in error
-or closed on its own timeout is no answer of his and takes nothing back from the record; it gets
-a `settled` line, so a noted session whose pickers all have an outcome is not read back again.
-
-A refusal says what was found, where it used to say only that he has not approved the wording
-(#3742). An Approve in the session's transcript that is not an answer of his (the picker timed out,
-came back in error, asked more than one question, or was sent with its answer filled in) is named
-with that reason. Wording he approved for a repository the record holds under another name is said
-to be approved there, with the metadata to ask again with. And a pull request the record holds as
-let through on the wording, with no approval behind that use (a subagent's call writes the use and
-no approval), is told so. None of the three lets anything through.
-
-One approval covers one pull request (Dan, 2026-11-25, by picker: "One approval, one pull request").
-An approval is one answer of his in one picker, counted once by the picker it came from, whichever
-session id its lines are found under (#3742: a resumed or forked session may carry an earlier
-session's lines under its own id, and counted by session and picker the one answer was two
-approvals). An approval nobody has used covers whichever pull request reaches the merge gate first, so he
-can approve the wording before the pull request exists. The pull request that used it may try a
-failed merge again without asking him. A different pull request carrying the same wording is
-refused, named the pull request that used the approval, and told to ask him again; his second
-approval of the same wording covers it.
-
-Two hooks ask the library, and both DENY, never ask: a permission prompt shows the command and not
-the wording, and sleep mode can answer one with Dan asleep.
-
-- `require-changelog-tag.sh`, at the merge. For an announce pull request it hashes the Announcement
-  block as GitHub holds it and refuses unless that hash is approved for the repository, saying how
-  to ask him. An edit to the wording after his approval, by any route including GitHub's own page,
-  changes the hash and is refused the same way; an edit elsewhere in the description is not. Its
-  question names the pull request and claims the approval: holding a lock on the record, the
-  library decides and writes a `used` line marked `"claim": true` for that pull request in one
-  step, so of two pull requests reaching the gate at once on one approval, the first is let through
-  and the second is refused. When that claim cannot be written (the record's folder or file cannot
-  take a line, or its lock is held for 3 seconds), the merge is refused, saying what could not be
-  written and where (Dan, 2026-11-25, by picker: "Refuse the merge"); the remedy is the record, and
-  he is not asked again. After the claim it adds a `used` line naming, for each issue the pull
-  request closes, its milestone (read in one GraphQL call; issues that cannot be read are recorded
-  as unread with why, and block nothing). These lines say the gate let the merge go ahead, never
-  that GitHub merged it, and a `used` line approves nothing by itself. A pull request the
-  dependency bot opened is let through unjudged only once its labels have been read and it does not
-  carry `changelog/announce` (#3703): one that carries the label is judged like any other, and one
+- `require-changelog-tag.sh`, at the merge. For an announce pull request whose record passes, it
+  hashes the Announcement block as GitHub holds it (`announcementHash`: the sha256 of the one
+  normalised form, line endings, spaces at the ends of lines and every blank line, that every
+  comparison uses) and writes one line to `~/.claude/state/announce-approvals/record.jsonl`, on
+  this Mac only and never synced: `{"kind": "used", "repo", "hash", "pr", "closes", "unread",
+  "at"}`, naming for each issue the pull request closes its milestone (read in one GraphQL call;
+  issues that cannot be read are recorded as unread with why, and block nothing). The line says
+  the gate let the merge go ahead, never that GitHub merged it. The is it live card and the dev
+  update draft an announcement only when it is the wording on the latest such line for that pull
+  request (`hooks/lib/announce-compare.js`), and the check that a feature Dan said yes to
+  announcing does not finish under another label reads the issues (#3669, below). A merge tried
+  again adds nothing it already said, and an edit to the wording before the merge is recorded as
+  the wording that merged. When the line cannot be written (the record's folder or file cannot
+  take one, or the library gives no answer), the merge is refused, saying what could not be
+  written and where (Dan, 2026-11-25, by picker: "Refuse the merge", given then for the claim the
+  line replaces): merged unrecorded, the announcement would never be drafted. `ALLOW_UNTAGGED_MERGE=1`
+  does not cover a pull request carrying the announce label. A pull request the dependency bot
+  opened is let through unjudged only once its labels have been read and it does not carry
+  `changelog/announce` (#3703): one that carries the label is judged like any other, and one
   whose labels could not be read is refused like any other the judge could not read. The merge must
   be its call's one GitHub write (#3742). The gate reads the description before the command runs,
   so `gh pr edit 7 --body-file new.md && gh pr merge 7` was judged on the wording as it stood, then
   replaced the block and merged. For an announce pull request a call holding `gh pr create`, `gh pr
   edit`, `gh issue edit` or a `gh api` write beside the one merge is refused before anything is
-  claimed and told to run them apart, with or without the override; a merge through the API counts
+  recorded and told to run them apart, with or without the override; a merge through the API counts
   as the one. The count is `gh_writes` in `hooks/gh_issue_scan.py`, the one the label hook asks,
   reached from bash as `gh_issue_scan.py writes`, and a count that cannot be made is refused in its
   own words. Every other pull request is untouched by it. It does not see a write gh makes under
   another subcommand, which cannot change a description, or one made by anything but gh.
 - `announce-label-ask.sh`, before the label goes on. It reads every Bash call naming the label:
   `gh pr create --label`, `gh pr edit --add-label`, `gh issue edit --add-label` and a `gh api`
-  write to a pull request's labels are refused unless the wording the command would leave is
-  approved, read from its `--body`, from the file its `--body-file` names, or from GitHub for an
-  edit that gives neither. Wording the merge would refuse for what it holds is refused first,
-  approved or not, by the merge gate's own judge and in its words (#3846, above). It asks for the pull request the command names by number or link (or
-  GitHub's answer names) and records nothing: the pull request that used an approval keeps it, and
-  any other, or a command naming none (a create), goes through only while an approval of that
-  wording is unused. A form the wording cannot be read from (`--fill`, a template, a body on
-  standard input, a body file the same command writes, an empty body, more than one pull request,
-  another GitHub write in the same call) is refused with the form to use. So is a call that puts
-  the label on in more than one command: each is judged by reads of its own, and one per call is
-  what keeps the hook inside the time it is registered with. Renaming another label onto it is
-  always refused. Making the label (`gh label create`, `gh label clone`, the API form) always goes
-  through, with no approval (Dan, 2026-11-25: "Always allow it"): it puts the label on no pull
-  request, so there is no wording to read, and the merge gate still holds what merges.
-  Taking the label off, reading it and naming it in text pass. This is the early refusal for the
-  ordinary routes; the merge gate is what holds the rule.
+  write to a pull request's labels. It puts the Announcement block the command would leave (read
+  from its `--body`, from the file its `--body-file` names, or from GitHub for an edit that gives
+  neither) to the merge gate's own judge, and refuses a description with no block and wording the
+  merge would refuse, in the gate's code and words. Wording the gate takes gets the label, with
+  nothing asked and nothing written. A form the wording cannot be read from (`--fill`, a template,
+  a body on standard input, a body file the same command writes, an empty body, more than one pull
+  request, another GitHub write in the same call) is refused with the form to use. So is a call
+  that puts the label on in more than one command: each is judged by reads of its own, and one per
+  call is what keeps the hook inside the time it is registered with. Renaming another label onto
+  it is always refused. Making the label (`gh label create`, `gh label clone`, the API form) always
+  goes through (Dan, 2026-11-25: "Always allow it"): it puts the label on no pull request, so there
+  is no wording to read. Taking the label off, reading it and naming it in text pass. This is the
+  early refusal for the ordinary routes; the merge gate is what holds the rule.
 
 The same hook guards the record, which is why it is registered for the edit tools as well as Bash:
 an Edit, Write, MultiEdit or NotebookEdit under `state/announce-approvals` is refused, and so is a
-Bash command naming that folder that is not one only reading it.
+Bash command naming that folder that is not one only reading it. Only a hook adds to the record:
+the merge gate when it lets an announcement through, the hook that notes a picker, and the hook
+that reads Dan's answer about announcing a feature.
 
-Reading whether a wording is approved and writing an approval are separate (#3703). A review found
-that the library's `check` command read a session's pickers from whatever transcript its standard
-input named and wrote what it found, so a made up transcript left a line saying Dan approved
-wording he never saw. Three things now hold that:
+The library's command line (#3703):
 
 - **The command line a session can run only reads the record.** `python3
   ~/.claude/hooks/lib/announce-approval.py list` prints it (with `--repo <owner/name> --pr
   <number>`, only the lines naming that pull request), and `... check --repo <owner/name>
-  --hash <sha256> [--pr <number>]` says whether that wording is approved on it. Neither reads
-  standard input, a transcript or a picker, and neither writes.
-- **An approval is written only when a hook asks.** The merge gate asks through `check ... --claim`
-  with the payload Claude Code handed it, and the label hook asks in process. Whoever asks, a
-  picker counts only from a session transcript (`.jsonl`) under the projects folder beside the
-  record's own state folder (`~/.claude/projects`), which is where Claude Code keeps them: a
-  transcript anywhere else is not read, and the refusal names it and that folder.
-  `ANNOUNCE_APPROVALS_DIR`, the tests' seam, names another record and lets its transcripts be
-  anywhere, unless the folder it names is this user's own record, however that is spelled or
-  linked, and the user's own folder is read from the account database, not from `HOME` or
-  `CLAUDE_HOME`.
+  --hash <sha256> [--pr <number>]` says whether the record holds an approval of that wording, from
+  the time approvals were asked for. Neither reads standard input, a transcript or a picker, and
+  neither writes.
 - **A session's Bash command that runs the library in any other form is refused** by
   `announce-label-ask.sh`, whose first test knows the library's file name: `check --claim`,
-  `used`, `answered` (the form the hook that notes his answer uses, #3742), a verb it cannot read, a program handed to python that names the file, and a heredoc
-  body naming it. Commands that name the file without running it (git, grep, a test suite) pass.
-  It judges python wherever a command names it and keeps no list of other programs that could
-  run the file, which has no interpreter line and so cannot be run by its own path.
+  `used`, `answered` (the form the hook that notes a picker uses, #3742), a verb it cannot read, a
+  program handed to python that names the file, and a heredoc body naming it. Commands that name
+  the file without running it (git, grep, a test suite) pass. It judges python wherever a command
+  names it and keeps no list of other programs that could run the file, which has no interpreter
+  line and so cannot be run by its own path.
 
-What none of this sees: a merge made in GitHub's own page; a write to the wording file, between the
-open and his answer, by something the transcript does not name it in (a script building the name at
-run time, a subagent's own tools); whether the picker's question named the right channel; a record
-line written by a script that builds the path at run time; a transcript forged in the folder Claude
-Code keeps them in, or the library reached without naming it (a script file, a path built at run
-time, a hook run by hand) or run by a program that is not python by name (`uv run`), since the
-record and the transcripts are files on a Mac the session can write; a label put on by a route the
-hook cannot read (a variable, a file, a script, an alias, a wrapped `gh api`), which still cannot
-merge; and an approval given on one Mac, which the other does not know and asks for again.
+What the record still holds from before, and what still writes to it:
 
-#### An approved announcement is owed as a Slack draft until it is settled (#3667)
+- A record written while approvals were asked for keeps its `approved`, `withdrawn` and `settled`
+  lines and its `used` lines marked `"claim": true`. Nothing reads them to decide a merge now.
+  `list` prints them, and `announce-compare.js` still takes a claim line as the wording a pull
+  request merged on, so an announcement that merged before #6204 and is not yet drafted is still
+  drafted.
+- `hooks/announce-answer-note.sh` still runs after every picker (PostToolUse on AskUserQuestion)
+  and has the library write an `answered` line for every picker a main session put: the session,
+  its transcript, the picker's id, and `held`, whether the transcript held the picker's line when
+  the hook ran (#3742, #3789). It notes them all because it cannot tell what a picker asked, and
+  it says nothing unless the note could not be written. The picker that asks whether a feature is
+  announced at all (#3669, below) is judged from those notes, by a judge of its own, when a Bash
+  call runs `create-milestone.sh` or the dev update's `gather.js`, or at a merge. One call reads
+  back at most fifty sessions (Dan, 2026-11-26, by picker: "Raise it to 50 (Recommended)"), only
+  while its 12 seconds last, and a call that stops short says so. A picker about wording, which no
+  session has a reason to ask any more, is judged by nothing: its note stays unsettled and is read
+  back on later calls.
+- The code that judged an approval (`check --claim`, the reading of a wording picker, one approval
+  for one pull request) is still in `hooks/lib/announce-approval.py` and no hook calls it.
+  `hooks/test-announce-approval.sh` still holds it.
 
-Once an announce pull request merges, its approved wording is owed to agents as a Slack draft Dan
+What none of this sees: a merge made in GitHub's own page; a record line written by a script that
+builds the path at run time; the library reached without naming it (a script file, a path built at
+run time, a hook run by hand) or run by a program that is not python by name (`uv run`), since the
+record is a file on a Mac the session can write; a label put on by a route the hook cannot read (a
+variable, a file, a script, an alias, a wrapped `gh api`), whose post the merge gate still judges;
+and a merge recorded on one Mac, which the other does not know, so its card and its dev update do
+not draft that announcement.
+
+#### A merged announcement is owed as a Slack draft until it is settled (#3667)
+
+Once an announce pull request merges, its wording is owed to agents as a Slack draft Dan
 sends himself. The is it live mod keeps that owed, asks for the draft, and says it until it is
 settled:
 
@@ -4161,7 +3982,7 @@ settled:
 - A card saying the change is live tells the session to save the announcement as a Slack draft in
   its channel, with no thread, word for word and without rewording it. A deploying card, or one
   that could not confirm live, asks for nothing and settles nothing.
-- A draft counts only when Slack's answer holds a `draft_id` and the draft's words are the approved
+- A draft counts only when Slack's answer holds a `draft_id` and the draft's words are the recorded
   wording's, judged by the one comparison in `hooks/lib/announce-compare.js` (the dev update skill
   loads the same copy). A draft that differs, an answer with no `draft_id`, each error Slack names,
   and a judgement that could not be made each have a sentence of their own and leave it owed. Once
@@ -4174,15 +3995,15 @@ settled:
   stays owed until the right one is counted or he settles it in the row.
 - Only the wording the pull request merged on is drafted, counted or copied, since a description
   can be edited after the merge by a command no hook judges. The same library's `claimed` check
-  holds the wording's hash to the hash of that pull request's latest claim line in the record of
-  approvals, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which
+  holds the wording's hash to the hash of that pull request's latest `used` line in the record of
+  announcements, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which
   writes nothing and prints only that pull request's lines (#4723: the whole record passed 3 MB
   within weeks, past the 1 MB a child's output gets by default, and every listing failed). The mod
   asks it before a card asks for a draft, before a draft is counted and before Copy hands the
   wording over. Wording that fails it is kept as an entry that cannot be drafted, with the reason;
-  a listing that fails says so, and names the record, which holds his approval and the name of the
-  file holding the wording he approved. A pull request that
-  went back to wording it claimed earlier reads as changed, which refuses a draft: the harmless side.
+  a listing that fails says so, and names the record, which holds the wording each announcement
+  merged on, by its hash. A pull request that
+  went back to wording recorded for it earlier reads as changed, which refuses a draft: the harmless side.
 - While one is owed it is said in four places. A row pinned in the band, "Announcement for agents"
   in violet, one line saying where the draft stands, then Copy, Mark sent and Not announcing; the
   row never draws the wording, and Copy copies nothing for wording that failed the claimed check,
@@ -4266,7 +4087,7 @@ only where this Mac's dev update registry names an announcements channel for the
   GitHub that a command or a hand can drop or alter; the record is the guarded store, and since
   the helper writes the line only from his answer about the title, the title is the one name
   both are looked up by), the merge is denied, saying
-  either to label it with wording he approved or to ask him with a picker whether it is still
+  either to label it `changelog/announce` with its post or to ask him with a picker whether it is still
   being announced, and giving that picker's metadata (the same as above, with `"milestone":
   <number>` and the milestone's title as the feature). It is let through when the record holds an
   announcement let through for that milestone that GitHub says merged, written after his last yes
@@ -4305,7 +4126,7 @@ only where this Mac's dev update registry names an announcements channel for the
   GitHub reads (`mt_pr_view` and `mt_api_read` run gh as it is), so the 180 seconds the gate is
   registered with hold the whole of it only while GitHub answers promptly.
 
-How his answer reaches the record is the path an approval takes (#3789, above). The picker is
+How his answer reaches the record is the path every noted picker takes (#3789, above). The picker is
 noted when he answers it, by its ids alone like every picker, and a hook that asks later reads the
 session's transcript and writes one `decided` line for the picker (`answer` yes, no or other), or a
 `settled` line for one that was no answer of his. Two hooks ask: the merge gate, at the merge, and
@@ -10747,7 +10568,7 @@ names supabase leaves after reading its input, before loading anything
 
 2026-11-25: 0.004 to 0.005 seconds, five readings of the hook alone on a plain `git push` at load
 average 5 to 7; it reads every Bash call and every file edit, and one naming neither the
-`changelog/announce` label nor the record of approved wording leaves after reading its input, before
+`changelog/announce` label nor the record of announcements leaves after reading its input, before
 loading anything. Since #3703 that first test also looks for the file name of the library that
 writes the record, one more pattern in the same test, and the hook was not timed again
 
@@ -21208,12 +21029,12 @@ tool, that its merges have nothing to do with the threads (#2653); since #2849 t
 merges already landed as well as later ones. It never clears a reply owed to a thread pasted mid
 session that a PR links, nor a card's message; a PR's link to a thread the session started from is
 cleared, as before.
-A merge labelled `changelog/announce` also owes agents a Slack draft of the wording Dan approved
+A merge labelled `changelog/announce` also owes agents a Slack draft of the wording it merged on
 (#3667). The mod keeps it in its store outside the cards, the live card asks for the draft, and a
 band row with Copy, Mark sent and Not announcing, `/live`, each session start in that project and
 one refused turn end say it until it is drafted on the claimed wording or Dan settles it. Not
 announcing settles only on a second press within 10 seconds of the first (#3847). The rules
-are in "An approved announcement is owed as a Slack draft until it is settled (#3667)" above.
+are in "A merged announcement is owed as a Slack draft until it is settled (#3667)" above.
 
 </td><td>
 

@@ -209,11 +209,11 @@ function claimedWording(input) {
   const listed = input.listed;
   if (!listed || typeof listed !== 'object' || !Array.isArray(listed.entries)) {
     const said = listed && typeof listed === 'object' && typeof listed.why === 'string' ? listed.why.trim() : '';
-    return { state: 'unread', why: said || 'this Mac\'s record of the announcements Dan approved could not be read' };
+    return { state: 'unread', why: said || 'this Mac\'s record of the announcements that merged could not be read' };
   }
   const repo = input.repo.trim().toLowerCase();
   const claims = listed.entries.filter(function (e) {
-    return e && typeof e === 'object' && e.kind === 'used' && e.claim === true && e.pr === input.pr
+    return e && typeof e === 'object' && e.kind === 'used' && e.pr === input.pr
       && typeof e.repo === 'string' && e.repo.toLowerCase() === repo && typeof e.hash === 'string' && e.hash !== '';
   });
   if (claims.length === 0) {
@@ -250,7 +250,7 @@ function listApprovals(repo, pr, withinMs) {
   const within = withinMs === undefined ? LIST_MS : withinMs;
   const r = require('child_process').spawnSync('python3', ['-B', require('path').join(__dirname, 'announce-approval.py'), 'list', '--repo', repo, '--pr', String(pr)], { encoding: 'utf8', timeout: within, maxBuffer: LIST_MAX_BYTES });
   const failed = function (why) {
-    return { entries: null, why: 'this Mac\'s record of the announcements Dan approved could not be listed (' + why + '); this Mac keeps his approvals, and the name of the file holding the wording he approved, in ' + recordPath() };
+    return { entries: null, why: 'this Mac\'s record of the announcements that merged could not be listed (' + why + '); this Mac keeps the wording each one merged on, by its hash, in ' + recordPath() };
   };
   if (r.error && r.error.code === 'ETIMEDOUT') return failed('announce-approval.py list did not answer within ' + within + ' ms');
   if (r.error && r.error.code === 'ENOBUFS') return failed('its answer was larger than ' + LIST_MAX_BYTES.toLocaleString('en-US') + ' bytes, more than is read');

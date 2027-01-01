@@ -183,7 +183,6 @@ if (typeof claimed === 'function') {
   [
     ['another pull request claimed that wording', [approvedLine(HASH), claimLine(HASH, 8)]],
     ['the approval was never used', [approvedLine(HASH)]],
-    ['only the line naming the issues it closes names it', [approvedLine(HASH), { kind: 'used', repo: 'acme/widget', hash: HASH, pr: 7, closes: [], at: 'x' }]],
     ['the claim is another repository\'s', [approvedLine(HASH), claimLine(HASH, 7, 'acme/other')]],
     ['the record is empty', []],
     ['the claim line holds no hash', [{ kind: 'used', repo: 'acme/widget', pr: 7, claim: true }]],
@@ -192,6 +191,15 @@ if (typeof claimed === 'function') {
     check(r.state === 'unread' && /names no approval/.test(r.why || ''), 'no claim by pull request 7 (' + c[0] + ') was not judged unread, saying the record names none', JSON.stringify(r));
   });
 
+  const usedLine = function (hash, pr) { return { kind: 'used', repo: 'acme/widget', hash: hash, pr: pr, closes: [{ issue: 11, repo: 'acme/widget', milestone: null, milestone_number: null }], unread: null, at: '2027-01-01T10:05:00Z' }; };
+  v = ask(POST, [usedLine(HASH, 7)]);
+  check(v.state === 'approved', '#6204 the wording the gate recorded pull request 7 as merging on, with no approval on the record, is not the wording to draft', JSON.stringify(v));
+  v = ask(OTHER, [usedLine(HASH, 7)]);
+  check(v.state === 'changed', '#6204 wording changed after the gate recorded it was judged the wording to draft', JSON.stringify(v));
+  v = ask(POST, [usedLine(HASH, 8)]);
+  check(v.state === 'unread', '#6204 another pull request\'s line was read as this one\'s', JSON.stringify(v));
+  v = ask(POST, [approvedLine(HASH), claimLine(HASH, 7), usedLine(HASH, 7)]);
+  check(v.state === 'approved', '#6204 a record written before the approval was removed, a claim and then the issues it closes, no longer reads', JSON.stringify(v));
   // The latest claim is the one it merged on: wording approved and claimed earlier, then replaced, is changed.
   const LATER = entry.announcementHash(OTHER);
   v = ask(POST, [approvedLine(HASH), claimLine(HASH, 7), approvedLine(LATER), claimLine(LATER, 7)]);
@@ -351,8 +359,8 @@ if (typeof claimed === 'function') {
       return { status: r.status, json: j, err: r.stderr };
     };
     let f = failedWhy({});
-    check(f.status === 0 && f.json && f.json.state === 'unread' && /could not be listed/.test(f.json.why) && f.json.why.indexOf(path.join(BIG, 'record.jsonl')) !== -1 && /file holding the wording he approved/.test(f.json.why),
-      'a listing that failed did not name the file where the approval and its wording file are kept', JSON.stringify(f));
+    check(f.status === 0 && f.json && f.json.state === 'unread' && /could not be listed/.test(f.json.why) && f.json.why.indexOf(path.join(BIG, 'record.jsonl')) !== -1 && /keeps the wording each one merged on/.test(f.json.why),
+      'a listing that failed did not name the file where the wording each announcement merged on is kept', JSON.stringify(f));
     // With no folder named for the tests, the record is where the library itself keeps it.
     const home = path.join(T, 'claude home');
     const homeEnv = { ANNOUNCE_APPROVALS_DIR: '', CLAUDE_HOME: home };

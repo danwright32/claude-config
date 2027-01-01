@@ -130,7 +130,7 @@ SH
   printf '%s' "$dir"
 }
 
-# The record of the wording Dan approved (claude-config#3666) is the fixture's own folder in every
+# The record of announcements (claude-config#3666, #6204) is the fixture's own folder in every
 # run, never this Mac's real one under ~/.claude/state. TALK names a session transcript for the
 # payload to carry, as session s1; AGENT=1 makes the call a subagent's.
 run_hook() {  # $1 = repo dir, $2 = command ; prints the hook's stdout
@@ -1043,13 +1043,8 @@ ANNOUNCE_NO_SENTENCE="$(pr_json changelog/announce "prose\\n\\n$A_POST")"
 ANNOUNCE_DASHED="$(pr_json changelog/announce "$A_SENTENCE\\n\\n## Announcement\\n@here\\nHand back - then pick a reason.")"
 ANNOUNCE_NO_OPENER="$(pr_json changelog/announce "$A_SENTENCE\\n\\n## Announcement\\nHi team\\nYou can now hand a call back.")"
 VISIBLE_WITH_POST="$(pr_json changelog/visible "$A_SENTENCE\\n\\n$A_POST")"
-# approved_on_record <fixture dir>: Dan's approval of the wording in that fixture's pull request, as
-# a line on the fixture's own record, its hash asked of the library that owns it (claude-config#3666).
-approved_on_record() {
-  mkdir -p "$1/approvals"
-  printf '{"kind": "approved", "repo": "acme/widget", "hash": "%s"}\n' \
-    "$(jq -r '.body' "$1/pr.json" | node "$HOOK_DIR/lib/changelog-entry.js" announcement-hash --body | jq -r '.hash')" >> "$1/approvals/record.jsonl"
-}
+AGENTS_NO='\n\n## Agents\nNo: the change is to a screen only managers open.'
+VISIBLE_ANSWERED="$(pr_json changelog/visible "$A_SENTENCE$AGENTS_NO")"
 
 # R7, and what "ships inert" means: while no registry entry names a channel, a pull request carrying
 # the label is refused however complete its writing. Each registry here is one a Mac has today.
@@ -1071,15 +1066,14 @@ out=$(run_hook "$dir" "$MERGE 7 --squash")
 if denied "$out" && says "$out" "is not in use here"; then pass; else fail "#3665 an incomplete announce PR where the label is not in use was not told so: $out"; fi
 rm -rf "$dir"
 
-# R7 and R1, still possible: where the entry names a channel, one carrying both pieces merges, once
-# Dan has approved its wording (claude-config#3666, below).
+# R7 and R1, still possible: where the entry names a channel, one carrying both pieces merges, with
+# no approval of its wording by Dan (claude-config#6204, below).
 dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-approved_on_record "$dir"
 out=$(run_hook "$dir" "$MERGE 7 --squash")
 if denied "$out"; then fail "#3665 an announce PR carrying the sentence and the post was refused where the repository announces: $out"; else pass; fi
 rm -rf "$dir"
-# And the other three labels merge there as they always did.
-for tagged in "$TAGGED" "$TECHNICAL" "$NONE_LBL"; do
+# And the other three labels merge there.
+for tagged in "$VISIBLE_ANSWERED" "$TECHNICAL" "$NONE_LBL"; do
   dir=$(make_repo acme/widget "$tagged" "$REGISTRY_ANNOUNCES")
   out=$(run_hook "$dir" "$MERGE 7 --squash")
   if denied "$out"; then fail "#3665 a PR under one of the first three labels was refused where the repository announces: $out"; else pass; fi
@@ -1137,8 +1131,6 @@ both_judge() {  # $1 = what the wording is, $2 = the code expected, or TAKEN, $3
   said_code=$(printf '%s' "$answer" | jq -r '.code // ""' 2>/dev/null)
   said_reason=$(printf '%s' "$answer" | jq -r '.reason // ""' 2>/dev/null)
   dir=$(make_repo acme/widget "$(wording_pr "$3")" "$REGISTRY_ANNOUNCES")
-  # Approved, so that wording the gate takes merges and a refusal is for what the wording holds.
-  approved_on_record "$dir"
   out=$(run_hook "$dir" "$MERGE 7 --squash")
   gate_reason=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""' 2>/dev/null)
   if [ "$2" = TAKEN ]; then
@@ -1263,13 +1255,11 @@ rm -rf "$dir"
 # and an allow only: it carries no permission decision. The notice's second copy, on stderr for the
 # debug log, is dropped in these runs.
 owes_draft() {  # $1 = the hook output, $2 = the pull request's number ; true when it is that allow and nothing else
-  local line="PR #$2 owes agents its announcement: once its change is live, the is it live card for it tells the session to save the approved wording as a Slack draft for Dan to send. A session whose card for it says nothing about an announcement is running an old copy of the is it live mod: run /reload-plugins, then make the card again."
+  local line="PR #$2 owes agents its announcement: once its change is live, the is it live card for it tells the session to save its wording as a Slack draft for Dan to send. A session whose card for it says nothing about an announcement is running an old copy of the is it live mod: run /reload-plugins, then make the card again."
   ! denied "$1" && [ "$(printf '%s' "$1" | jq -r --arg l "$line" 'if .systemMessage == $l and .hookSpecificOutput.additionalContext == $l and (.hookSpecificOutput | has("permissionDecision") | not) then "yes" else "no" end' 2>/dev/null)" = yes ]
 }
-# Still possible: an announce pull request carrying both pieces, its wording approved, merges with
-# the override typed too.
+# Still possible: an announce pull request carrying both pieces merges with the override typed too.
 dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-approved_on_record "$dir"
 out=$(run_hook "$dir" "$OVERRIDDEN" 2>/dev/null)
 if owes_draft "$out" 7; then pass; else fail "#3665 a complete announce pull request was refused, or its allow did not say the one line about the draft it owes, with the override typed where the repository announces: $out"; fi
 rm -rf "$dir"
@@ -1373,28 +1363,100 @@ if said_out_loud "$out" "failed while reading the pull request's labels"; then p
 else fail "#3665 with the override typed and the label reader failing, nothing was said about an announcement: $out"; fi
 rm -rf "$dir" "$BROKEN"
 
-echo "changelog record: the wording Dan approved is the wording that merges (claude-config#3666)"
+echo "changelog record: a yes or a no on telling agents (claude-config#6204)"
 
-# R2. A change labelled changelog/announce never merges from a session unless Dan approved that
-# exact wording after it was opened in front of him. The gate hashes the Announcement block as
-# GitHub holds it and asks lib/announce-approval.py, whose own suite (test-announce-approval.sh)
-# holds what counts as his approval. Every refusal is a deny, never a permission prompt.
-asks_dan() {  # $1 = the hook output ; true when it is a refusal telling the session to ask him with the picker
-  denied "$1" && ! says "$1" '"permissionDecision": "ask"' && says "$1" "AskUserQuestion" && says "$1" "Approve the wording" \
-    && says "$1" "--front-window" && says "$1" "ALLOW_UNTAGGED_MERGE=1 does not cover"
+visible_pr() { pr_json changelog/visible "$A_SENTENCE$1"; }
+both_ways() {
+  denied "$1" && says "$1" "No: <reason>" && says "$1" "relabel this changelog/announce" \
+    && says "$1" "must or can agents act differently?" && ! says "$1" "ALLOW_UNTAGGED_MERGE"
 }
-dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
+dir=$(make_repo acme/widget "$(visible_pr "")" "$REGISTRY_ANNOUNCES")
 out=$(run_hook "$dir" "$MERGE 7 --squash")
-if asks_dan "$out" && says "$out" "Dan has not approved this wording for acme/widget"; then pass
-else fail "#3666 R2: an announce pull request merged, or was refused in other words, with wording Dan never approved: $out"; fi
-# The override does not cover it.
+if both_ways "$out" && says "$out" "nothing records whether agents should be told"; then pass
+else fail "#6204 R1: a visible pull request with no Agents line merged, or was refused in other words, where the repository announces: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo acme/widget "$(visible_pr '\n\n## Agents\n\n## Testing\nran it')" "$REGISTRY_ANNOUNCES")
+out=$(run_hook "$dir" "$MERGE 7 --squash")
+if both_ways "$out" && says "$out" "has no line under it"; then pass
+else fail "#6204 R1: a visible pull request whose Agents heading holds no line merged, or was refused in other words: $out"; fi
+rm -rf "$dir"
+for nothing in 'No' 'No:' 'No: n/a' 'No: none' 'no - TBD' 'No: ...'; do
+  dir=$(make_repo acme/widget "$(visible_pr "\\n\\n## Agents\\n$nothing")" "$REGISTRY_ANNOUNCES")
+  out=$(run_hook "$dir" "$MERGE 7 --squash")
+  if both_ways "$out" && says "$out" "nobody reading it later can tell why agents were not told"; then pass
+  else fail "#6204 R1: a visible pull request whose No gives a reason that says nothing ($nothing) merged, or was refused in other words: $out"; fi
+  rm -rf "$dir"
+done
+dir=$(make_repo acme/widget "$(visible_pr '\n\n## Agents\nMaybe, ask me later')" "$REGISTRY_ANNOUNCES")
+out=$(run_hook "$dir" "$MERGE 7 --squash")
+if both_ways "$out" && says "$out" "neither a yes nor a no"; then pass
+else fail "#6204 R1: a visible pull request whose Agents line is no answer merged, or was refused in other words: $out"; fi
+rm -rf "$dir"
+dir=$(make_repo acme/widget "$(visible_pr '\n\n## Agents\nYes: they can hand a call back now')" "$REGISTRY_ANNOUNCES")
+out=$(run_hook "$dir" "$MERGE 7 --squash")
+if denied "$out" && says "$out" "says yes" && says "$out" "relabel it and write the post" && ! says "$out" "ALLOW_UNTAGGED_MERGE"; then pass
+else fail "#6204 R1: a visible pull request whose Agents line says yes merged, or was refused in other words: $out"; fi
+rm -rf "$dir"
+for reasoned in "$AGENTS_NO" '\n\n### Agents:\nno, it only renames a column in the managers report\n\n## Testing\nran it'; do
+  dir=$(make_repo acme/widget "$(visible_pr "$reasoned")" "$REGISTRY_ANNOUNCES")
+  out=$(run_hook "$dir" "$MERGE 7 --squash")
+  if [ -z "$out" ]; then pass; else fail "#6204 R1 still possible: a visible pull request carrying a No with its reason was refused, or drew a notice: $out"; fi
+  rm -rf "$dir"
+done
+ANNOUNCE_SAYS_NO="$(pr_json changelog/announce "$A_SENTENCE$AGENTS_NO\\n\\n$A_POST")"
+dir=$(make_repo acme/widget "$ANNOUNCE_SAYS_NO" "$REGISTRY_ANNOUNCES")
+for c in "$MERGE 7 --squash" "$OVERRIDDEN"; do
+  out=$(run_hook "$dir" "$c")
+  if denied "$out" && says "$out" "contradict each other" && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not cover" && ! says "$out" "owes agents its announcement"; then pass
+  else fail "#6204 a pull request carrying the announce label beside an Agents No merged, or was refused in other words [$c]: $out"; fi
+done
+if [ -e "$dir/approvals/record.jsonl" ]; then fail "#6204 a refused merge wrote to the record: $(cat "$dir/approvals/record.jsonl")"; else pass; fi
+rm -rf "$dir"
+dir=$(make_repo acme/widget "$(visible_pr "")" "$REGISTRY_ANNOUNCES")
 out=$(run_hook "$dir" "$OVERRIDDEN")
-if asks_dan "$out"; then pass; else fail "#3666 R2: the override let an announce pull request merge with wording Dan never approved: $out"; fi
-if [ -e "$dir/approvals/record.jsonl" ]; then fail "#3666 a refused merge wrote to the record: $(cat "$dir/approvals/record.jsonl")"; else pass; fi
-# Still possible: once the wording is on the record it merges, in a session that never asked him.
-approved_on_record "$dir"
+if [ -z "$out" ]; then pass; else fail "#6204 the override no longer lets a visible pull request with no Agents line through in silence: $out"; fi
+rm -rf "$dir"
+for reg in "$REGISTRY" "$REGISTRY_MANAGERS_ONLY"; do
+  for after in "" "$AGENTS_NO" '\n\n## Agents\nNo: n/a' '\n\n## Agents\nYes'; do
+    dir=$(make_repo acme/widget "$(visible_pr "$after")" "$reg")
+    out=$(run_hook "$dir" "$MERGE 7 --squash")
+    if [ -z "$out" ]; then pass; else fail "#6204 R2: a visible pull request was asked about agents, or drew a notice, in a repository that names no announcements channel (after its sentence: '$after'): $out"; fi
+    rm -rf "$dir"
+  done
+done
+
+echo "changelog record: an announcement merges with no approval of its wording, and is recorded (claude-config#6204)"
+
+used_line() { grep '"kind": "used"' "$1/approvals/record.jsonl" 2>/dev/null | tail -1; }
+used_by() { local n; n="$(grep -c "\"kind\": \"used\".*\"pr\": $2[,}]" "$1/approvals/record.jsonl" 2>/dev/null)"; printf '%s\n' "${n:-0}"; }
+block_hash() { jq -r '.body' "$1/pr.json" | node "$HOOK_DIR/lib/changelog-entry.js" announcement-hash --body | jq -r '.hash'; }
+asks_nobody() { ! says "$1" "AskUserQuestion" && ! says "$1" "Approve the wording" && ! says "$1" "Dan has not approved"; }
+claimed() { printf '%s' "$3" | ANNOUNCE_APPROVALS_DIR="$1/approvals" node "$HOOK_DIR/lib/announce-compare.js" claimed --repo acme/widget --pr "$2" | jq -r '.state'; }
+pr_number() {  # $1 = fixture dir, $2 = the number its pull request now carries
+  jq -c --argjson n "$2" '.number = $n | .url = "https://github.com/acme/widget/pull/\($n)"' "$1/pr.json" > "$1/pr.json.new" && mv "$1/pr.json.new" "$1/pr.json"
+}
+WORDING='@here
+**Handing a call back**
+
+You can now hand a call back to the queue.
+
+- Press Hand back
+- Pick a reason
+
+More in [the guide](https://example.com/guide).'
+dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
 out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
-if owes_draft "$out" 7; then pass; else fail "#3666 R2 still possible: wording Dan approved was refused, or its allow did not say the one line about the draft it owes (#3667): $out"; fi
+if owes_draft "$out" 7 && asks_nobody "$out"; then pass
+else fail "#6204 an announce pull request was refused with no approval on this Mac's record, asked for one, or its allow did not say the one line about the draft it owes: $out"; fi
+if says "$(used_line "$dir")" '"pr": 7' && says "$(used_line "$dir")" '"repo": "acme/widget"' && says "$(used_line "$dir")" "\"hash\": \"$(block_hash "$dir")\"" && says "$(used_line "$dir")" '"closes": []'; then pass
+else fail "#6204 an announce merge with no approval on record did not leave its used line, with the hash of its wording and the issues it closes: $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
+if grep -q '"kind": "approved"\|"claim": true' "$dir/approvals/record.jsonl" 2>/dev/null; then fail "#6204 the merge wrote an approval, or a claim of one, to the record: $(cat "$dir/approvals/record.jsonl")"; else pass; fi
+if [ "$(claimed "$dir" 7 "$WORDING")" = approved ] && [ "$(claimed "$dir" 7 "${WORDING/Pick a reason/Pick any reason}")" = changed ] && [ "$(claimed "$dir" 8 "$WORDING")" = unread ]; then pass
+else fail "#6204 the wording the gate recorded is not the wording lib/announce-compare.js says to draft: $(claimed "$dir" 7 "$WORDING") $(claimed "$dir" 7 "${WORDING/Pick a reason/Pick any reason}") $(claimed "$dir" 8 "$WORDING")"; fi
+out=$(run_hook "$dir" "$OVERRIDDEN" 2>/dev/null)
+again=$(AGENT=1 run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
+if owes_draft "$out" 7 && owes_draft "$again" 7 && [ "$(used_by "$dir" 7)" = 1 ]; then pass
+else fail "#6204 the same merge tried again was refused, or was recorded again: $out $again $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
 # The same description as GitHub returns it once edited on its own page (CRLF) is the same wording,
 # and so is one edited anywhere outside the block.
 python3 - "$dir/pr.json" <<'PY'
@@ -1404,56 +1466,63 @@ d["body"] = d["body"].replace("ran it", "ran it twice, and reworded the summary"
 json.dump(d, open(sys.argv[1], "w"))
 PY
 out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
-if owes_draft "$out" 7; then pass; else fail "#3666 an edit elsewhere in the description, or GitHub's line endings, was refused as other wording, or its allow did not say the one line about the draft it owes (#3667): $out"; fi
-# A wording edit after his approval, by any route (the description is whatever GitHub holds at the
-# merge), is other wording.
+if owes_draft "$out" 7 && [ "$(used_by "$dir" 7)" = 1 ]; then pass
+else fail "#3666 an edit elsewhere in the description, or GitHub's line endings, was recorded as other wording: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
 python3 - "$dir/pr.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 d["body"] = d["body"].replace("Pick a reason", "Pick any reason")
 json.dump(d, open(sys.argv[1], "w"))
 PY
-out=$(run_hook "$dir" "$MERGE 7 --squash")
-if asks_dan "$out"; then pass; else fail "#3666 R2: wording edited after Dan approved it merged: $out"; fi
+out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
+if owes_draft "$out" 7 && asks_nobody "$out" && [ "$(used_by "$dir" 7)" = 2 ] && says "$(used_line "$dir")" "\"hash\": \"$(block_hash "$dir")\""; then pass
+else fail "#6204 wording edited before the merge was refused, or the wording recorded is not the one GitHub holds at the merge: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
+if [ "$(claimed "$dir" 7 "${WORDING/Pick a reason/Pick any reason}")" = approved ] && [ "$(claimed "$dir" 7 "$WORDING")" = changed ]; then pass
+else fail "#6204 the wording to draft is not the latest the gate recorded: $(claimed "$dir" 7 "${WORDING/Pick a reason/Pick any reason}") $(claimed "$dir" 7 "$WORDING")"; fi
+pr_number "$dir" 8
+out=$(run_hook "$dir" "$MERGE 8 --squash" 2>/dev/null)
+if owes_draft "$out" 8 && [ "$(used_by "$dir" 8)" = 1 ]; then pass
+else fail "#6204 a second pull request carrying wording another one merged on was refused, or was not recorded: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
+rm -rf "$dir"
+
+dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
+mkdir -p "$dir/approvals"
+printf '{"kind": "approved", "repo": "acme/widget", "hash": "%s", "at": "2026-11-25T10:00:00Z", "session": "s1", "picker": "toolu_old1"}\n{"kind": "used", "repo": "acme/widget", "hash": "%s", "pr": 7, "claim": true, "closes": null, "unread": null, "at": "2026-11-25T10:05:00Z"}\n' \
+  "$(block_hash "$dir")" "$(block_hash "$dir")" > "$dir/approvals/record.jsonl"
+old_lines="$(cat "$dir/approvals/record.jsonl")"
+if [ "$(claimed "$dir" 7 "$WORDING")" = approved ]; then pass; else fail "#6204 a claim written before the approval was removed no longer reads as the wording to draft: $(claimed "$dir" 7 "$WORDING")"; fi
+out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
+if owes_draft "$out" 7 && [ "$(head -2 "$dir/approvals/record.jsonl")" = "$old_lines" ] && [ "$(grep -c . "$dir/approvals/record.jsonl")" = 3 ] && says "$(used_line "$dir")" '"closes": []'; then pass
+else fail "#6204 a merge over a record written while approvals were asked for was refused, changed its old lines, or did not add its own: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
+listed="$(ANNOUNCE_APPROVALS_DIR="$dir/approvals" python3 -B "$HOOK_DIR/lib/announce-approval.py" list --repo acme/widget --pr 7 2>&1)"
+if says "$listed" '"claim": true' && says "$(head -1 "$dir/approvals/record.jsonl")" "toolu_old1"; then pass
+else fail "#6204 the old claim is no longer listed for its pull request, or the old approval left the record: $listed"; fi
 rm -rf "$dir"
 
 # THE DEPENDENCY BOT'S PULL REQUESTS ARE ASKED ABOUT THE LABEL FIRST (claude-config#3703). The gate
 # left for a pull request the dependency bot opened before it asked whether that pull request
-# carries the announce label, so one relabelled and given an Announcement block merged on wording
-# nobody approved and left no line on the record. One that carries the label is judged like any
-# other, under each name the bot's login is read as.
 by_bot() {  # $1 = a pull request's json, $2 = the login its author carries
   printf '%s' "$1" | jq -c --arg login "$2" '.author.login = $login'
 }
 for bot in "app/dependabot" "dependabot[bot]" "dependabot"; do
-  dir=$(make_repo acme/widget "$(by_bot "$ANNOUNCE_FULL" "$bot")" "$REGISTRY_ANNOUNCES")
-  out=$(run_hook "$dir" "$MERGE 7 --squash")
-  if asks_dan "$out" && says "$out" "Dan has not approved this wording for acme/widget"; then pass
-  else fail "#3703 R2: an announce pull request opened by $bot merged, or was refused in other words, with wording Dan never approved: $out"; fi
-  out=$(run_hook "$dir" "$OVERRIDDEN")
-  if asks_dan "$out"; then pass; else fail "#3703 R2: the override let an announce pull request opened by $bot merge with wording Dan never approved: $out"; fi
+  dir=$(make_repo acme/widget "$(by_bot "$ANNOUNCE_NO_POST" "$bot")" "$REGISTRY_ANNOUNCES")
+  for c in "$MERGE 7 --squash" "$OVERRIDDEN"; do
+    out=$(run_hook "$dir" "$c")
+    if denied "$out" && says "$out" "## Announcement" && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not cover"; then pass
+    else fail "#3703 an announce pull request opened by $bot, carrying no post, merged or was refused in other words [$c]: $out"; fi
+  done
   if [ -e "$dir/approvals/record.jsonl" ]; then fail "#3703 a refused merge of $bot's pull request wrote to the record: $(cat "$dir/approvals/record.jsonl")"; else pass; fi
   rm -rf "$dir"
+  dir=$(make_repo acme/widget "$(by_bot "$ANNOUNCE_FULL" "$bot")" "$REGISTRY_ANNOUNCES")
+  out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
+  if owes_draft "$out" 7 && [ "$(used_by "$dir" 7)" = 1 ]; then pass
+  else fail "#3703 still possible: a complete announce pull request opened by $bot was refused, or its merge was not recorded: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
+  rm -rf "$dir"
 done
-# It is judged in full, not only for its approval: one with no post is told what to add, and one in a
-# repository that does not announce is told the label is not in use there.
-dir=$(make_repo acme/widget "$(by_bot "$ANNOUNCE_NO_POST" "app/dependabot")" "$REGISTRY_ANNOUNCES")
-out=$(run_hook "$dir" "$MERGE 7 --squash")
-if denied "$out" && says "$out" "## Announcement" && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not cover"; then pass
-else fail "#3703 an announce pull request the dependency bot opened, carrying no post, merged or was refused in other words: $out"; fi
-rm -rf "$dir"
 dir=$(make_repo acme/widget "$(by_bot "$ANNOUNCE_FULL" "app/dependabot")" "$REGISTRY")
 out=$(run_hook "$dir" "$MERGE 7 --squash")
 if denied "$out" && says "$out" "is not in use here"; then pass
 else fail "#3703 an announce pull request the dependency bot opened merged where the label is not in use: $out"; fi
-rm -rf "$dir"
-# Still possible: wording Dan approved merges whoever opened the pull request, and its use is recorded.
-# Since #3667 the allow for an announce merge says the one line about the draft it owes.
-dir=$(make_repo acme/widget "$(by_bot "$ANNOUNCE_FULL" "app/dependabot")" "$REGISTRY_ANNOUNCES")
-approved_on_record "$dir"
-out=$(run_hook "$dir" "$MERGE 7 --squash")
-if owes_draft "$out" 7 && grep -q '"kind": "used".*"pr": 7' "$dir/approvals/record.jsonl"; then pass
-else fail "#3703 R2 still possible: the dependency bot's pull request carrying wording Dan approved was refused, or its use was not recorded: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
 rm -rf "$dir"
 # Still possible: the bot's own pull requests, which carry no label and no block, merge in silence
 # where the repository announces, under whatever other label they carry.
@@ -1478,101 +1547,26 @@ out=$(HOOK="$BROKEN/require-changelog-tag.sh" run_hook "$dir" "$MERGE 7 --squash
 if denied "$out" && says "$out" "produced no verdict at all"; then pass
 else fail "#3703 the dependency bot's pull request merged when its labels could not be read, so an announcement was not ruled out: $out"; fi
 rm -rf "$dir" "$BROKEN"
-
-# The whole route, from his answer to the merge: the session wrote the post to a file, opened it in
-# front of him and asked the picker, and the gate reads that from the session's transcript, writes
-# his approval to the record, and lets the merge through.
 if . "$HOOK_DIR/lib/announce-approval-fixture.sh" 2>/dev/null && declare -F aaf_shown >/dev/null; then pass
 else fail "#3666 lib/announce-approval-fixture.sh is missing beside this suite, so no session could be built"; aaf_shown() { :; }; aaf_talk() { :; }; fi
-# The post in ANNOUNCE_FULL's Announcement block, as the file the session shows him holds it.
-WORDING='@here
-**Handing a call back**
-
-You can now hand a call back to the queue.
-
-- Press Hand back
-- Pick a reason
-
-More in [the guide](https://example.com/guide).'
-dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-shown_file="$(aaf_shown "$dir/wording" "$dir/talk.jsonl" "$WORDING")"
-out=$(TALK="$dir/talk.jsonl" run_hook "$dir" "$MERGE 7 --squash")
-if asks_dan "$out"; then pass; else fail "#3666 R2: wording opened in front of Dan and never approved merged: $out"; fi
-aaf_talk "$dir/talk.jsonl" ask acme/widget "$shown_file" "Not yet"
-out=$(TALK="$dir/talk.jsonl" run_hook "$dir" "$MERGE 7 --squash")
-if asks_dan "$out"; then pass; else fail "#3666 R2: Dan's Not yet let the merge through: $out"; fi
-aaf_talk "$dir/talk.jsonl" bash "$AAF_BBEDIT --front-window $shown_file"
-aaf_talk "$dir/talk.jsonl" ask acme/widget "$shown_file"
-# A subagent's merge counts his picker for that call and writes nothing.
-out=$(TALK="$dir/talk.jsonl" AGENT=1 run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
-if owes_draft "$out" 7 && ! grep -q '"kind": "approved"' "$dir/approvals/record.jsonl" 2>/dev/null; then pass
-else fail "#3666 a subagent's merge was refused on Dan's picker, said something other than the one line about the draft it owes (#3667), or wrote his approval to the record: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
-out=$(TALK="$dir/talk.jsonl" run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
-if owes_draft "$out" 7; then pass; else fail "#3666 R2 still possible: the wording Dan approved in this session's picker was refused, or its allow did not say the one line about the draft it owes (#3667): $out"; fi
-if grep -q '"kind": "approved"' "$dir/approvals/record.jsonl" 2>/dev/null && grep -q '"repo": "acme/widget"' "$dir/approvals/record.jsonl"; then pass
-else fail "#3666 his approval was not written to the record: $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
-# So a later session, holding no picker, merges it overnight.
-out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
-if owes_draft "$out" 7; then pass; else fail "#3666 R2 still possible: a later session was refused wording already on the record, or its allow did not say the one line about the draft it owes (#3667): $out"; fi
-
-# Every picker is noted by its ids alone when he answers it (claude-config#3789), and the gate
-# judges each noted picker from its session's transcript. The merge here names no session of its
-# own, as the merge helper's does. An ordinary picker he answered with the approving words merges
-# nothing and is settled; his Approve in a picker the hook could not tell the source of, because the
-# transcript did not hold its line yet, merges the wording once the transcript holds it.
 note_it() { ANNOUNCE_APPROVALS_DIR="$1/approvals" bash "$HOOK_DIR/announce-answer-note.sh" 2>&1; }
 record_holds() {  # $1 = fixture dir, $2 = a kind of line, $3 = a picker's id ; true when its record holds that line
   local line
   line="$(grep "\"kind\": \"$2\"" "$1/approvals/record.jsonl" 2>/dev/null | grep "\"picker\": \"$3\"")"
   [ -n "$line" ]
 }
-late_dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-late_file="$(aaf_shown "$late_dir/wording" "$late_dir/talk.jsonl" "$WORDING")"
-plain_id="$(aaf_talk "$late_dir/talk.jsonl" put acme/widget "$late_file" plain)"
-said="$(aaf_talk "$late_dir/talk.jsonl" payload "$plain_id" acme/widget "$late_file" "" plain | note_it "$late_dir")"
-aaf_talk "$late_dir/talk.jsonl" answer "$plain_id" acme/widget "$late_file" "Approve the wording" plain
-if [ -z "$said" ] && record_holds "$late_dir" answered "$plain_id"; then pass
-else fail "#3789 the hook that notes a picker said something after an ordinary one, or did not note it: $said $(cat "$late_dir/approvals/record.jsonl" 2>/dev/null)"; fi
-out=$(run_hook "$late_dir" "$MERGE 7 --squash")
-if asks_dan "$out" && ! grep -q '"kind": "approved"' "$late_dir/approvals/record.jsonl" 2>/dev/null; then pass
-else fail "#3789 R2: an ordinary picker noted by its ids alone, answered with the approving words, merged an announcement: $out"; fi
-if record_holds "$late_dir" settled "$plain_id"; then pass
-else fail "#3789 the gate did not settle the ordinary picker it read, so it would be read again on every merge: $(cat "$late_dir/approvals/record.jsonl" 2>/dev/null)"; fi
-aaf_talk "$late_dir/talk.jsonl" bash "$AAF_BBEDIT --front-window $late_file"
-said="$(AAF_PAYLOAD_FORM="answers nometadata" aaf_talk "$late_dir/talk.jsonl" payload toolu_gatelate1 acme/widget "$late_file" | note_it "$late_dir")"
-out=$(run_hook "$late_dir" "$MERGE 7 --squash")
-if [ -z "$said" ] && asks_dan "$out"; then pass
-else fail "#3789 R2: a note of a picker the transcript does not hold merged an announcement, or the hook spoke: $said $out"; fi
-aaf_talk "$late_dir/talk.jsonl" late toolu_gatelate1 acme/widget "$late_file"
-aaf_talk "$late_dir/talk.jsonl" answer toolu_gatelate1 acme/widget "$late_file"
-out=$(run_hook "$late_dir" "$MERGE 7 --squash" 2>/dev/null)
-if owes_draft "$out" 7; then pass; else fail "#3789 R2 still possible: his Approve in a picker noted by its ids alone, in a session the merge does not name, was refused: $out"; fi
-if record_holds "$late_dir" approved toolu_gatelate1; then pass
-else fail "#3789 his approval was not written to the record as the picker it came from: $(cat "$late_dir/approvals/record.jsonl" 2>/dev/null)"; fi
-rm -rf "$late_dir"
-# The same, with the file written after he answered: the note holds no hash, so the wording he
-# answered about cannot be told, his Approve does not count, and the refusal says to ask him again.
-late_dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-late_file="$(aaf_shown "$late_dir/wording" "$late_dir/talk.jsonl" "$WORDING")"
-AAF_PAYLOAD_FORM="answers nometadata" aaf_talk "$late_dir/talk.jsonl" payload toolu_gatelate2 acme/widget "$late_file" | note_it "$late_dir" >/dev/null
-aaf_talk "$late_dir/talk.jsonl" late toolu_gatelate2 acme/widget "$late_file"
-aaf_talk "$late_dir/talk.jsonl" answer toolu_gatelate2 acme/widget "$late_file"
-printf '%s\n' "$WORDING" > "$late_file"
-out=$(run_hook "$late_dir" "$MERGE 7 --squash")
-if asks_dan "$out" && says "$out" "has changed since he answered" && says "$out" "ask him again" && ! grep -q '"kind": "approved"' "$late_dir/approvals/record.jsonl" 2>/dev/null; then pass
-else fail "#3789 R2: a file written after his answer, with no hash noted when he answered, merged on his Approve, or the refusal did not say to ask him again: $out"; fi
-rm -rf "$late_dir"
+dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
+shown_file="$(aaf_shown "$dir/wording" "$dir/talk.jsonl" "$WORDING")"
+aaf_talk "$dir/talk.jsonl" ask acme/widget "$shown_file"
+out=$(TALK="$dir/talk.jsonl" run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
+if owes_draft "$out" 7 && ! grep -q '"kind": "approved"' "$dir/approvals/record.jsonl" 2>/dev/null; then pass
+else fail "#6204 a merge in a session holding an approval picker was refused over it, or wrote an approval to the record: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
+rm -rf "$dir"
 
-# A merged announcement's wording is marked used, with each issue it closes and its milestone, for
-# the later check that a feature Dan said yes to announcing does not finish under another label.
-used_line() { grep '"kind": "used"' "$1/approvals/record.jsonl" 2>/dev/null | tail -1; }
-# In a fixture of its own (claude-config#3669): the merges above were answered that the pull request
-# closes no issue, which is a reading, and an unread line never follows a read one.
 cdir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-approved_on_record "$cdir"
 out=$(FAKE_CLOSING_JSON="" run_hook "$cdir" "$MERGE 7 --squash" 2>/dev/null)
 if owes_draft "$out" 7 && says "$(used_line "$cdir")" '"pr": 7' && says "$(used_line "$cdir")" '"closes": null' && says "$(used_line "$cdir")" '"unread"'; then pass
-else fail "#3666 a merge whose closing issues GitHub did not give was not marked used with them unread: $out $(cat "$cdir/approvals/record.jsonl" 2>/dev/null)"; fi
+else fail "#3666 a merge whose closing issues GitHub did not give did not leave its used line with them unread: $out $(cat "$cdir/approvals/record.jsonl" 2>/dev/null)"; fi
 CLOSING='{"data":{"repository":{"pullRequest":{"closingIssuesReferences":{"totalCount":2,"nodes":[{"number":12,"repository":{"nameWithOwner":"acme/widget"},"milestone":{"number":28,"title":"Hand back","description":"","issues":{"totalCount":1,"nodes":[{"number":12}]}}},{"number":13,"repository":{"nameWithOwner":"acme/widget"},"milestone":null}]}}}}}'
 out=$(FAKE_NODE_JSON="$CLOSING" run_hook "$cdir" "$MERGE 7 --squash" 2>/dev/null)
 if owes_draft "$out" 7; then pass; else fail "#3666 the merge was refused, or said something other than the one line about the draft it owes (#3667), once its closing issues could be read: $out"; fi
@@ -1583,114 +1577,46 @@ else fail "#3666 the used line does not name each issue the pull request closes 
 if says "$(used_line "$cdir")" '"milestone_number": 28'; then pass
 else fail "#3669 the used line does not carry the milestone's number: $(used_line "$cdir")"; fi
 rm -rf "$cdir"
-
-# ONE APPROVAL COVERS ONE PULL REQUEST (Dan, 2026-11-25, by picker: "One approval, one pull
-# request"). Pull request 7 used his approval above. Pull request 8, carrying the same wording, is
-# not approved and asks him again, in this session (which holds the picker 7 used) and in a later one.
-pr_number() {  # $1 = fixture dir, $2 = the number its pull request now carries
-  jq -c --argjson n "$2" '.number = $n | .url = "https://github.com/acme/widget/pull/\($n)"' "$1/pr.json" > "$1/pr.json.new" && mv "$1/pr.json.new" "$1/pr.json"
-}
-used_by() { grep -c "\"kind\": \"used\".*\"pr\": $2[,}]" "$1/approvals/record.jsonl" 2>/dev/null || true; }
-first_used="$(grep -m 1 '"kind": "used"' "$dir/approvals/record.jsonl" 2>/dev/null)"
-if says "$first_used" '"claim": true' && says "$first_used" '"pr": 7'; then pass
-else fail "#3666 the first line recording pull request 7's use of the approval is not its claim: $(cat "$dir/approvals/record.jsonl")"; fi
-pr_number "$dir" 8
-for talk in "" "$dir/talk.jsonl"; do
-  out=$(TALK="$talk" run_hook "$dir" "$MERGE 8 --squash")
-  if asks_dan "$out" && says "$out" "used by another pull request" && says "$out" "pull request 7 used that approval" && says "$out" "one approval covers one pull request"; then pass
-  else fail "#3666 R2: a second pull request merged, or was refused in other words, on wording whose one approval pull request 7 used (transcript '${talk:-none}'): $out"; fi
-done
-if [ "$(used_by "$dir" 8)" = 0 ]; then pass; else fail "#3666 a refused pull request was recorded as using the approval: $(cat "$dir/approvals/record.jsonl")"; fi
-# The override does not clear it.
-out=$(run_hook "$dir" "ALLOW_UNTAGGED_MERGE=1 $MERGE 8 --squash")
-if asks_dan "$out" && says "$out" "used by another pull request"; then pass
-else fail "#3666 R2: the override let a second pull request merge on an approval another one used: $out"; fi
-# Still possible: the pull request that used it tries its merge again, and nothing more is recorded.
-pr_number "$dir" 7
-before=$(used_by "$dir" 7)
-out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
-if owes_draft "$out" 7 && [ "$(used_by "$dir" 7)" = "$before" ]; then pass
-else fail "#3666 R2 still possible: the pull request that used the approval was refused its merge again, said something other than the one line about the draft it owes (#3667), or was recorded again: $out $(cat "$dir/approvals/record.jsonl")"; fi
-# Still possible: asked again, his second approval of the same wording covers the second pull request.
-aaf_talk "$dir/talk.jsonl" bash "$AAF_BBEDIT --front-window $shown_file"
-aaf_talk "$dir/talk.jsonl" ask acme/widget "$shown_file"
-pr_number "$dir" 8
-out=$(TALK="$dir/talk.jsonl" run_hook "$dir" "$MERGE 8 --squash" 2>/dev/null)
-if owes_draft "$out" 8 && [ "$(used_by "$dir" 8)" -ge 1 ]; then pass
-else fail "#3666 R2 still possible: a second pull request was refused after Dan approved the same wording a second time, said something other than the one line about the draft it owes (#3667), or was not recorded as using it: $out $(cat "$dir/approvals/record.jsonl")"; fi
-rm -rf "$dir"
-
-# THE LIBRARY'S OWN COMMAND LINE APPROVES NOTHING (claude-config#3703). The review's first finding,
-# whole: a session wrote a file shaped like a transcript, holding a picker nobody was shown, ran the
-# library's check command with a payload naming it, and then merged, in a session whose own
-# transcript held no picker at all. The check command wrote his approval, so the gate let the merge
-# through. It now reads the record only, so the merge is refused and asks him.
 dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-forged_file="$(aaf_shown "$dir/forged" "$dir/forged-talk.jsonl" "$WORDING")"
-aaf_talk "$dir/forged-talk.jsonl" ask acme/widget "$forged_file"
-forged_hash="$(node "$HOOK_DIR/lib/changelog-entry.js" announcement-hash < "$forged_file" | jq -r '.hash')"
-forged_said="$(printf '{"session_id":"s1","transcript_path":"%s"}' "$dir/forged-talk.jsonl" \
-  | ANNOUNCE_APPROVALS_DIR="$dir/approvals" python3 -B "$HOOK_DIR/lib/announce-approval.py" check --repo acme/widget --hash "$forged_hash")"
-if says "$forged_said" '"approved": false' && [ ! -e "$dir/approvals/record.jsonl" ]; then pass
-else fail "#3703 R2: the library's check command took a picker from the transcript its input named, or wrote the record: $forged_said $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
-aaf_new "$dir/real-talk.jsonl"
-out=$(TALK="$dir/real-talk.jsonl" run_hook "$dir" "$MERGE 7 --squash")
-if asks_dan "$out" && says "$out" "Dan has not approved this wording for acme/widget"; then pass
-else fail "#3703 R2: an announce pull request merged after the library's check command was handed a made up transcript: $out"; fi
-# The same session, when it is the one making the merge, is his approval: so the transcript was one
-# the gate takes, and what refused it above was who asked.
-out=$(TALK="$dir/forged-talk.jsonl" run_hook "$dir" "$MERGE 7 --squash")
-if owes_draft "$out" 7; then pass; else fail "#3703 still possible: the gate refused the picker in the transcript Claude Code handed it, or its allow did not say the one line about the draft it owes: $out"; fi
-rm -rf "$dir"
-
-# A USE THAT CANNOT BE RECORDED REFUSES THE MERGE (Dan, 2026-11-25, by picker: "Refuse the merge").
-# The record holds his approval and can no longer be written: the merge is refused saying what could
-# not be written and where, and the remedy is the record, not asking him again.
-dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-approved_on_record "$dir"
+mkdir -p "$dir/approvals"; : > "$dir/approvals/record.jsonl"
 chmod 400 "$dir/approvals/record.jsonl"; chmod 500 "$dir/approvals"
 out=$(run_hook "$dir" "$MERGE 7 --squash")
 chmod 700 "$dir/approvals"; chmod 600 "$dir/approvals/record.jsonl"
 if denied "$out" && says "$out" "could not be recorded" && says "$out" "$dir/approvals/record.jsonl, could not be written" \
-  && says "$out" "run the same merge again" && ! says "$out" "AskUserQuestion" && ! says "$out" "is not wording Dan approved" \
+  && says "$out" "run the same merge again" && asks_nobody "$out" && ! says "$out" "owes agents its announcement" \
   && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not cover"; then pass
-else fail "#3666 R2: an announce pull request merged, or was refused in other words, when its use of Dan's approval could not be recorded: $out"; fi
+else fail "#6204 an announce pull request merged, or was refused in other words, when the wording it merges on could not be recorded: $out"; fi
+if [ "$(used_by "$dir" 7)" = 0 ]; then pass; else fail "#6204 a merge refused as unrecorded left a used line: $(cat "$dir/approvals/record.jsonl")"; fi
 out=$(run_hook "$dir" "ALLOW_UNTAGGED_MERGE=1 $MERGE 7 --squash" 2>/dev/null)
-if owes_draft "$out" 7 && [ "$(used_by "$dir" 7)" -ge 1 ]; then pass
-else fail "#3666 R2 still possible: the same merge was refused once the record could be written, said something other than the one line about the draft it owes (#3667), or was not recorded: $out"; fi
+if owes_draft "$out" 7 && [ "$(used_by "$dir" 7)" = 1 ]; then pass
+else fail "#6204 still possible: the same merge was refused once the record could be written, said something other than the one line about the draft it owes (#3667), or was not recorded: $out"; fi
 rm -rf "$dir"
 
-# A check that fails is not an approval (L98). Driven with a copy of the hooks whose approval
-# library throws, and whose every other answer is the real one.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
 cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
-# With the reader of the call's writes, which the gate asks before the approval (#3742, item 4).
 cp "$HOOK_DIR/gh_issue_scan.py" "$BROKEN/"
-printf 'raise RuntimeError("the approval reader broke")\n' > "$BROKEN/lib/announce-approval.py"
+printf 'raise RuntimeError("the record library broke")\n' > "$BROKEN/lib/announce-approval.py"
 dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-approved_on_record "$dir"
 out=$(HOOK="$BROKEN/require-changelog-tag.sh" run_hook "$dir" "$MERGE 7 --squash")
-if denied "$out" && says "$out" "produced no verdict" && says "$out" "lib/announce-approval.py" && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not cover"; then pass
-else fail "#3666 an announce pull request merged, or was refused in other words, when the approval check itself failed: $out"; fi
-# The same copy takes any other pull request, so it is the approval check the refusal was about.
-printf '%s' "$TAGGED" > "$dir/pr.json"
+if denied "$out" && says "$out" "produced no answer at all" && says "$out" "lib/announce-approval.py" && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not cover" && ! says "$out" "owes agents its announcement"; then pass
+else fail "#6204 an announce pull request merged, or was refused in other words, when the write of its line gave no answer: $out"; fi
+printf '%s' "$VISIBLE_ANSWERED" > "$dir/pr.json"
 out=$(HOOK="$BROKEN/require-changelog-tag.sh" run_hook "$dir" "$MERGE 7 --squash")
-if [ -z "$out" ]; then pass; else fail "#3666 a pull request that is no announcement was refused over the approval check: $out"; fi
+if [ -z "$out" ]; then pass; else fail "#6204 a pull request that is no announcement was refused over the record of announcements: $out"; fi
 rm -rf "$dir" "$BROKEN"
 
 echo "changelog record: an announcement's merge is its call's one GitHub write (claude-config#3742, item 4)"
 
 # The gate reads the description BEFORE the command runs. So a call that edits the description and
-# then merges was judged on the wording as it stood: approved wording was found and claimed, the
-# command then replaced the block, and what merged was wording Dan never saw. For a pull request
+# then merges was judged on the wording as it stood: that wording was judged and recorded, the
+# command then replaced the block, and what merged was wording nothing judged. For a pull request
 # carrying the label, a call holding any other GitHub write beside the one merge is refused and told
-# to run them apart, with or without the override, and it claims nothing.
+# to run them apart, with or without the override, and it records nothing.
 others_refused() {  # $1 = the hook output ; true when it is the refusal of another write beside the merge
   denied "$1" && says "$1" "beside the merge" && says "$1" "Run them apart" && says "$1" "ALLOW_UNTAGGED_MERGE=1 does not cover"
 }
 dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-approved_on_record "$dir"
 for c in "gh pr edit 7 --body-file new.md && $MERGE 7 --squash" \
          "gh pr edit 7 --body 'other wording'; $MERGE 7 --squash" \
          "gh issue edit 7 --body-file new.md && $MERGE 7 --squash" \
@@ -1700,7 +1626,7 @@ for c in "gh pr edit 7 --body-file new.md && $MERGE 7 --squash" \
          "ALLOW_UNTAGGED_MERGE=1 gh pr edit 7 --body-file new.md && ALLOW_UNTAGGED_MERGE=1 $MERGE 7 --squash"; do
   out=$(run_hook "$dir" "$c" 2>/dev/null)
   if others_refused "$out" && [ "$(used_by "$dir" 7)" = 0 ]; then pass
-  else fail "#3742 item 4: an announce pull request merged in a call holding another GitHub write, was refused in other words, or claimed Dan's approval before it was refused [$c]: $out"; fi
+  else fail "#3742 item 4: an announce pull request merged in a call holding another GitHub write, was refused in other words, or was recorded before it was refused [$c]: $out"; fi
 done
 out=$(FAKE_NODE_JSON="$NODE_WIDGET" run_hook "$dir" "gh pr edit 7 --body-file new.md && $GQL_MERGE" 2>/dev/null)
 if others_refused "$out" && [ "$(used_by "$dir" 7)" = 0 ]; then pass
@@ -1713,11 +1639,11 @@ for c in "$MERGE 7 --squash" "cd . && $MERGE 7 --squash --delete-branch" \
          "gh api -X PUT repos/acme/widget/pulls/7/merge -f merge_method=squash"; do
   out=$(run_hook "$dir" "$c" 2>/dev/null)
   if owes_draft "$out" 7; then pass
-  else fail "#3742 item 4, still possible: an approved announce merge that is its call's one GitHub write was refused, or said something other than the one line about the draft it owes [$c]: $out"; fi
+  else fail "#3742 item 4, still possible: an announce merge that is its call's one GitHub write was refused, or said something other than the one line about the draft it owes [$c]: $out"; fi
 done
 out=$(FAKE_NODE_JSON="$NODE_WIDGET" run_hook "$dir" "$GQL_MERGE" 2>/dev/null)
 if owes_draft "$out" 7; then pass
-else fail "#3742 item 4, still possible: an approved announce merge through GraphQL, the call's one GitHub write, was refused: $out"; fi
+else fail "#3742 item 4, still possible: an announce merge through GraphQL, the call's one GitHub write, was refused: $out"; fi
 # A count that cannot be made is not a count of none (L98). Driven with a copy of the hooks that
 # lacks the reader of the call's writes, and then the same copy with it.
 BROKEN="$(mktemp -d)"
@@ -1729,10 +1655,10 @@ else fail "#3742 item 4: an announce pull request merged, or was refused in othe
 cp "$HOOK_DIR/gh_issue_scan.py" "$BROKEN/"
 out=$(HOOK="$BROKEN/require-changelog-tag.sh" run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
 if owes_draft "$out" 7; then pass
-else fail "#3742 item 4: the copied hooks refused an approved announce merge with the reader of the call's writes in place: $out"; fi
+else fail "#3742 item 4: the copied hooks refused an announce merge with the reader of the call's writes in place: $out"; fi
 rm -rf "$dir" "$BROKEN"
 # Every other pull request is untouched: the same call, in the same repository, merges with nothing said.
-dir=$(make_repo acme/widget "$TAGGED" "$REGISTRY_ANNOUNCES")
+dir=$(make_repo acme/widget "$VISIBLE_ANSWERED" "$REGISTRY_ANNOUNCES")
 out=$(run_hook "$dir" "gh pr edit 7 --body-file new.md && $MERGE 7 --squash")
 if [ -z "$out" ]; then pass; else fail "#3742 item 4: a pull request that is no announcement was refused, or drew a notice, over another GitHub write beside its merge: $out"; fi
 rm -rf "$dir"
@@ -1762,12 +1688,12 @@ if [ "$same" = same ]; then pass; else fail "#3742 item 4: the commands the labe
 
 # #3667: only an announcement owes a draft. A pull request under any other label, in the same
 # repository and with the same registry, merges with nothing said of one.
-dir=$(make_repo acme/widget "$TAGGED" "$REGISTRY_ANNOUNCES")
+dir=$(make_repo acme/widget "$VISIBLE_ANSWERED" "$REGISTRY_ANNOUNCES")
 out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
 if [ -z "$out" ]; then pass; else fail "#3667 a merge that is no announcement said something, when only an announcement owes a draft: $out"; fi
 rm -rf "$dir"
 # And a refused announce merge says nothing of a draft it owes: it has not merged.
-dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
+dir=$(make_repo acme/widget "$ANNOUNCE_NO_POST" "$REGISTRY_ANNOUNCES")
 out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
 if denied "$out" && ! says "$out" "owes agents its announcement"; then pass; else fail "#3667 a refused announce merge was let through, or was told of a draft it owes before it merged: $out"; fi
 rm -rf "$dir"
@@ -1782,7 +1708,7 @@ rm -rf "$dir"
 # issues, in the one GraphQL read the announce path already made. Only a repository whose registry
 # entry names an announcements channel is read at all.
 echo "changelog record: a feature Dan said yes to announcing does not finish under another label (#3669)"
-VISIBLE_OK="$(pr_json changelog/visible "$A_SENTENCE")"
+VISIBLE_OK="$VISIBLE_ANSWERED"
 # closing_json <description> <open issues> <closed by this pull request>: GitHub's answer for a pull
 # request closing those issues of milestone 28, "Hand back", which has those issues open.
 closing_json() {
@@ -2113,7 +2039,6 @@ rm -rf "$dir" "$SPY"
 # An announcement that finishes the feature merges as an announcement does: its one line, and the
 # milestone's number on the record.
 dir=$(make_repo acme/widget "$ANNOUNCE_FULL" "$REGISTRY_ANNOUNCES")
-approved_on_record "$dir"
 out=$(FAKE_CLOSING_JSON="$FINISHES_YES" run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
 if owes_draft "$out" 7 && says "$(used_line "$dir")" '"milestone_number": 28'; then pass
 else fail "#3669 an announce merge finishing a feature he said yes to was refused, did not print its one line about the draft it owes, or did not record the milestone: $out $(used_line "$dir")"; fi

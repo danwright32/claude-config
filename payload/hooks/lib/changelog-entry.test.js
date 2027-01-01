@@ -431,13 +431,14 @@ function gateAllows(name, labels, body, scopeOf) {
   const got = gate(labels, body, scopeOf);
   check(got === null, name + ': the gate refused what it should take: ' + JSON.stringify(got));
 }
+const AGENTS_NO = '\n## Agents\nNo: it changes only the report managers read, and agents never open it.\n';
 function withPost(post) { return SENTENCE + '\n## Announcement\n' + post + '\n'; }
 
 // R1 and R7, still possible: both pieces of writing, in the repository that names a channel.
 gateAllows('an announce change with both pieces of writing, where the repository announces', ['changelog/announce'], ANNOUNCE_BODY, HERE);
 // The other three are judged exactly as before, in either kind of repository.
 [HERE, NOT_HERE].forEach(function (sc) {
-  gateAllows('a visible change', ['changelog/visible'], SENTENCE, sc);
+  gateAllows('a visible change', ['changelog/visible'], sc === HERE ? SENTENCE + AGENTS_NO : SENTENCE, sc);
   gateAllows('a technical change', ['changelog/technical'], 'prose only', sc);
   gateAllows('a none change', ['changelog/none'], 'prose only', sc);
   check((gate(['changelog/visible'], 'prose only', sc) || {}).code === 'NO_BLOCK', 'a visible change with no block is no longer refused as NO_BLOCK by the gate');
@@ -476,8 +477,8 @@ let stray = gateRefuses('a visible change carrying an Announcement block, where 
 check(/changelog\/announce/.test(stray.reason) && /changelog\/visible/.test(stray.reason), 'the refusal does not name the label carried and the one that uses the block: ' + stray.reason);
 stray = gateRefuses('a technical change carrying an Announcement block, where the repository does not announce', ['changelog/technical'], '## Announcement\n' + POST, NOT_HERE, 'ANNOUNCEMENT_WITHOUT_LABEL');
 check(!/relabel/i.test(stray.reason) && /announceChannel/.test(stray.reason), 'a repository that does not announce was told to relabel to the label it is refused for: ' + stray.reason);
-gateAllows('a visible change whose Announcement heading has nothing under it', ['changelog/visible'], SENTENCE + '\n## Announcement\n\n## Testing\nx', HERE);
-gateAllows('a visible change whose Announcement block says None', ['changelog/visible'], SENTENCE + '\n## Announcement\nNone.\n', HERE);
+gateAllows('a visible change whose Announcement heading has nothing under it', ['changelog/visible'], SENTENCE + '\n## Announcement\n\n## Testing\nx' + AGENTS_NO, HERE);
+gateAllows('a visible change whose Announcement block says None', ['changelog/visible'], SENTENCE + '\n## Announcement\nNone.\n' + AGENTS_NO, HERE);
 
 // The opener: @here typed plainly on its own first line, which is what became a real mention when
 // the draft was sent (measured 2026-11-25, claude-config#3664). Nothing is added to the wording
@@ -534,6 +535,48 @@ gateAllows('dash bullets, hyphenated words and a negative number', ['changelog/a
 gateRefusals.push(['a dash as punctuation', (gate(['changelog/announce'], withPost('@here\nHand back - then pick a reason.'), HERE) || {}).reason]);
 // The refusal quotes the line, so it can be found.
 check(/Hand back - then pick a reason\./.test((gate(['changelog/announce'], withPost('@here\nFine.\nHand back - then pick a reason.'), HERE) || {}).reason || ''), 'the dash refusal does not quote the line');
+
+function withAgents(line) { return SENTENCE + '\n## Agents\n' + line + '\n'; }
+let agents = gateRefuses('#6204 R1 a visible change with no Agents heading, where the repository announces', ['changelog/visible'], SENTENCE, HERE, 'AGENTS_MISSING');
+check(/No: <reason>/.test(agents.reason) && /changelog\/announce/.test(agents.reason) && /## Announcement/.test(agents.reason) && /must or can agents act differently/.test(agents.reason),
+  '#6204 the refusal of a missing yes or no does not name both ways on and the test to apply: ' + agents.reason);
+gateAllows('#6204 R1 a visible change with a No and its reason, where the repository announces', ['changelog/visible'], SENTENCE + AGENTS_NO, HERE);
+gateAllows('#6204 a No whose reason runs over two lines', ['changelog/visible'], withAgents('No: it changes only the report managers read,\nand agents never open it.'), HERE);
+gateAllows('#6204 a No under a deeper heading and in another case', ['changelog/visible'], SENTENCE + '\n### agents:\nno: managers alone see the new column.\n', HERE);
+agents = gateRefuses('#6204 R1 a visible change with an empty Agents heading', ['changelog/visible'], SENTENCE + '\n## Agents\n\n## Testing\nx', HERE, 'AGENTS_EMPTY');
+check(/changelog\/announce/.test(agents.reason) && /No: <reason>/.test(agents.reason), '#6204 the refusal of an empty Agents heading does not name both ways on: ' + agents.reason);
+agents = gateRefuses('#6204 R1 a No with no reason', ['changelog/visible'], withAgents('No:'), HERE, 'AGENTS_NO_REASON');
+check(/changelog\/announce/.test(agents.reason) && /must or can agents act differently/.test(agents.reason), '#6204 the refusal of a No with no reason does not name both ways on and the test: ' + agents.reason);
+['No', 'No.', 'No: none', 'No: N/A', 'No: n/a.', 'No: -', 'No: ...', 'No: nothing', 'No: no', 'No: no reason', 'No: <reason>', 'No: reason', 'No: TBD', 'No: todo', 'No: not needed', 'No: not applicable', 'No - none'].forEach(function (line) {
+  check((gate(['changelog/visible'], withAgents(line), HERE) || {}).code === 'AGENTS_NO_REASON', '#6204 R1 a reason that says nothing was taken as a reason (' + JSON.stringify(line) + '): ' + JSON.stringify(gate(['changelog/visible'], withAgents(line), HERE)));
+});
+check(/"N\/A"/.test((gate(['changelog/visible'], withAgents('No: N/A'), HERE) || {}).reason || ''), '#6204 the refusal of a reason that says nothing does not quote it');
+agents = gateRefuses('#6204 a Yes under the visible label', ['changelog/visible'], withAgents('Yes: they pick a reason when they hand back.'), HERE, 'AGENTS_YES_WITHOUT_LABEL');
+check(/changelog\/announce/.test(agents.reason) && /## Announcement/.test(agents.reason), '#6204 a Yes under the visible label is not told that yes is the announce label with its post: ' + agents.reason);
+agents = gateRefuses('#6204 an Agents line that is neither a yes nor a no', ['changelog/visible'], withAgents('Agents are not affected by this.'), HERE, 'AGENTS_NOT_AN_ANSWER');
+check(/No: <reason>/.test(agents.reason) && /changelog\/announce/.test(agents.reason), '#6204 the refusal of a line that is no answer does not name both ways on: ' + agents.reason);
+agents = gateRefuses('#6204 a No beside the announce label', ['changelog/announce'], ANNOUNCE_BODY + AGENTS_NO, HERE, 'AGENTS_NO_WITH_ANNOUNCE');
+check(/contradict/.test(agents.reason) && /changelog\/visible/.test(agents.reason), '#6204 a No beside the announce label is not called a contradiction with the way out: ' + agents.reason);
+check((gate(['changelog/announce'], SENTENCE + AGENTS_NO, HERE) || {}).code === 'AGENTS_NO_WITH_ANNOUNCE', '#6204 a No beside the announce label with no post was told to write the post, not that the two contradict');
+gateAllows('#6204 a Yes beside the announce label', ['changelog/announce'], ANNOUNCE_BODY + '\n## Agents\nYes: see the announcement.\n', HERE);
+gateAllows('#6204 an empty Agents heading beside the announce label', ['changelog/announce'], ANNOUNCE_BODY + '\n## Agents\n', HERE);
+gateAllows('#6204 R2 a visible change with no Agents heading, where the repository names no channel', ['changelog/visible'], SENTENCE, NOT_HERE);
+gateAllows('#6204 R2 a visible change carrying an Agents line nobody asked for, where the repository names no channel', ['changelog/visible'], withAgents('No:'), NOT_HERE);
+check(gateRefusal(parse(['changelog/visible'], SENTENCE), SENTENCE, { inScope: true, from: '2026-09-01', name: 'Old' }) === null && gateRefusal(parse(['changelog/visible'], SENTENCE), SENTENCE, undefined) === null,
+  '#6204 R2 a scope naming no channel at all was asked for a yes or a no');
+gateAllows('#6204 a technical change is asked nothing, where the repository announces', ['changelog/technical'], 'prose only', HERE);
+gateAllows('#6204 a none change is asked nothing, where the repository announces', ['changelog/none'], 'prose only', HERE);
+check((gate(['changelog/visible'], 'prose only\n## Agents\nNo: managers alone see it.', HERE) || {}).code === 'NO_BLOCK', '#6204 a visible change with no Changelog sentence is no longer refused for the sentence first');
+[['changelog/visible'], ['changelog/announce']].forEach(function (labels) {
+  [SENTENCE, SENTENCE + AGENTS_NO, withAgents('No:'), withAgents('Yes'), ANNOUNCE_BODY, ANNOUNCE_BODY + AGENTS_NO].forEach(function (body) {
+    const before = labels[0] === 'changelog/visible'
+      ? { ok: true, kind: 'visible', line: 'Agents can now hand a call back to the queue.' }
+      : (/## Announcement/.test(body) ? { ok: true, kind: 'announce', line: 'Agents can now hand a call back to the queue.', announcement: POST } : null);
+    const read = parse(labels, body);
+    if (before === null) check(read.ok === false && read.code === 'NO_ANNOUNCEMENT', '#6204 R4 the history reader changed what it refuses: ' + JSON.stringify(read));
+    else check(JSON.stringify(read) === JSON.stringify(before), '#6204 R4 the history reader reads a merged record differently (' + labels[0] + ', ' + JSON.stringify(body.slice(-30)) + '): ' + JSON.stringify(read));
+  });
+});
 
 // Each gate refusal has its own sentence.
 (function () {

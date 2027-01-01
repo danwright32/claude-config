@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # announce-label-ask.sh: a session's ordinary command to put the changelog/announce label on a pull
-# request is refused until Dan has approved the wording (claude-config#3666, R10), and the record of
-# what he approved is not a session's to write.
+# request is refused while the post it would sit on is one the merge would refuse, and asks Dan
+# nothing (claude-config#6204, replacing the approval of claude-config#3666). The record of the
+# wording each announcement merged on is not a session's to write.
 #
 # The hook is a wrapper around announce_label_gate.py, which holds the rule, the commands it reads and
 # its messages, so every case here drives that file through the wrapper, as Claude Code does.
@@ -20,9 +21,8 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
-# The cases that take his answer wait for the picker check's verdict, never on how fast a loaded
-# machine starts node, as test-db-write-ask.sh says (claude-config#5043). The library's own
-# deadline for reading pickers back (CHECK_SECONDS in lib/announce-approval.py) still bounds it.
+# The cases that take his answer about announcing a feature wait for the picker check's verdict,
+# never on how fast a loaded machine starts node, as test-db-write-ask.sh says (claude-config#5043).
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 HOOK="$DIR/announce-label-ask.sh"
@@ -33,7 +33,7 @@ fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 (${2:0:700})"; fi; }
 
 if [ ! -f "$HOOK" ]; then
-  echo "FAIL: there is no announce-label-ask.sh beside this suite at $DIR, so nothing refuses the announce label on wording Dan has not approved"
+  echo "FAIL: there is no announce-label-ask.sh beside this suite at $DIR, so nothing refuses the announce label on a post the merge would refuse"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 fi
@@ -93,8 +93,6 @@ chmod +x "$WORK/bin/gh"
 
 hash_text() { printf '%s' "$1" | node "$ENTRY" announcement-hash | python3 -c 'import json, sys; print(json.load(sys.stdin)["hash"])'; }
 H="$(hash_text "$POST")"
-# approve [repo]: Dan's approval of POST for that repository, as a line on the suite's record.
-approve() { mkdir -p "$STORE"; printf '{"kind": "approved", "repo": "%s", "hash": "%s"}\n' "${1:-acme/widget}" "$H" >> "$STORE/record.jsonl"; }
 forget() { rm -rf "$STORE"; }
 # call <tool> <tool input json> [cwd]: the hook's answer, as "<decision> rc=<exit>|<reason>|<notice>".
 # TALK names a session transcript to carry (session s1, or the one SESSION names); AGENT=1 makes the
@@ -123,27 +121,21 @@ print(h.get("permissionDecision", "none") + " rc=" + sys.argv[1] + "|" + h.get("
 run() { call Bash "$(python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1")" "${2:-}"; }
 refused() { [[ "$1" == "deny rc=0|"* ]]; }
 passed() { [[ "$1" == "none rc=0||" ]]; }
-# asks_dan <answer>: a refusal that tells the session to ask him with the picker, and is no question.
-asks_dan() { refused "$1" && [[ "$1" == *"AskUserQuestion"* && "$1" == *"Approve the wording"* && "$1" == *"--front-window"* ]]; }
+unmergeable() { refused "$1" && [[ "$1" == *"no \`## Announcement\` block"* && "$1" != *"AskUserQuestion"* && "$1" != *"Approve the wording"* ]]; }
+no_record() { [ ! -e "$STORE/record.jsonl" ]; }
 
-echo "the label goes on only wording Dan approved (R10)"
+echo "the label goes on with no approval of Dan's, and never on a post the merge would refuse (#6204)"
 
 EDIT="gh pr edit 7 --add-label $LABEL"
-r="$(run "$EDIT")"
-check "R10 the label added to a pull request whose wording Dan has not approved is refused" "$(asks_dan "$r" && echo ok || echo "$r")"
-check "the refusal names the repository and that he has not approved this wording" "$([[ "$r" == *"Dan has not approved this wording for acme/widget"* ]] && echo ok || echo "$r")"
-check "it is a refusal, never a question a permission prompt could answer" "$([[ "$r" != ask* ]] && echo ok || echo "$r")"
-approve
-r="$(run "$EDIT")"
-check "R10 still possible: the same command goes through once he has approved the wording" "$(passed "$r" && echo ok || echo "$r")"
-# The wording on GitHub edited since: other wording, refused again.
-printf '%s\n' "${BODY/Pick a reason/Pick any reason}" > "$WORK/edited-body.md"
-r="$(FAKE_BODY="$WORK/edited-body.md" run "$EDIT")"
-check "R10 the label on wording edited since he approved is refused" "$(asks_dan "$r" && echo ok || echo "$r")"
-# A description with no Announcement block has no wording to approve.
 printf 'Why.\n\n## Changelog\nA sentence.\n' > "$WORK/no-block.md"
+printf '%s\n' "${BODY/Pick a reason/Pick any reason}" > "$WORK/edited-body.md"
+r="$(run "$EDIT")"
+check "#6204 the label goes on a pull request carrying its post, with no approval of Dan's on the record" "$(passed "$r" && no_record && echo ok || echo "$r")"
+r="$(FAKE_BODY="$WORK/edited-body.md" run "$EDIT")"
+check "#6204 and on wording edited since, which nobody is asked about" "$(passed "$r" && no_record && echo ok || echo "$r")"
 r="$(FAKE_BODY="$WORK/no-block.md" run "$EDIT")"
-check "the label on a description with no Announcement block is refused, saying so" "$(refused "$r" && [[ "$r" == *"no \`## Announcement\` block"* ]] && echo ok || echo "$r")"
+check "the label on a description with no Announcement block is refused, saying so, and asks Dan nothing" "$(unmergeable "$r" && echo ok || echo "$r")"
+check "it is a refusal, never a question a permission prompt could answer" "$([[ "$r" != ask* ]] && echo ok || echo "$r")"
 # GitHub gives no answer: the wording it would leave cannot be read.
 r="$(FAKE_BODY="" run "$EDIT")"
 check "the label where the description cannot be read from GitHub is refused, saying so" "$(refused "$r" && [[ "$r" == *"could not be read from GitHub"* && "$r" == *"--body-file"* ]] && echo ok || echo "$r")"
@@ -154,35 +146,31 @@ r="$(FAKE_SLOW=30 ANNOUNCE_LABEL_GITHUB_SECONDS=1 run "$EDIT")"
 wall_within 4 30; label_ask_rc=$?
 check "a GitHub that does not answer is refused at the hook's own bound, saying so" "$(refused "$r" && [[ "$r" == *"did not answer in 1 seconds"* && "$r" == *"--body-file"* ]] && echo ok || echo "$r")"
 check "and the hook does not wait on the gh it left behind" "$([ "$label_ask_rc" = 0 ] && echo ok || echo "$WALL_SAID")"
-forget
 
-# Every ordinary spelling of the same thing.
+# Every ordinary spelling of the same thing is read: refused over a description with no post, and
+# let through over one that carries it.
 for cmd in "gh pr edit 7 --add-label=$LABEL" "gh pr edit 7 --add-label bug,$LABEL" "gh pr edit 7 --add-label Changelog/Announce" \
            "gh pr edit --add-label $LABEL" "gh pr edit https://github.com/acme/widget/pull/7 --add-label $LABEL" \
            "gh pr edit 7 -R acme/widget --add-label $LABEL" "gh issue edit 7 --add-label $LABEL" \
            "cd $REPO && gh pr edit 7 --add-label $LABEL" "bash -c 'gh pr edit 7 --add-label $LABEL'" \
            "gh api repos/acme/widget/issues/7/labels -f 'labels[]=$LABEL'" "gh api --method POST /repos/{owner}/{repo}/issues/7/labels -f labels[]=$LABEL" \
            "gh api repos/acme/widget/issues/7/labels --input - <<< '{\"labels\": [\"$LABEL\"]}'"; do
+  r="$(FAKE_BODY="$WORK/no-block.md" run "$cmd")"
+  check "refused over a description with no post: $cmd" "$(unmergeable "$r" && echo ok || echo "$r")"
   r="$(run "$cmd")"
-  check "R10 refused until he approves: $cmd" "$(asks_dan "$r" && echo ok || echo "$r")"
-  approve
-  r="$(run "$cmd")"
-  check "R10 still possible once he has: $cmd" "$(passed "$r" && echo ok || echo "$r")"
-  forget
+  check "#6204 still possible with no approval, over a description carrying its post: $cmd" "$(passed "$r" && echo ok || echo "$r")"
 done
 # A pair of braces both shells expand makes the label's name in a command that holds it nowhere
 # (claude-config#5178): they run the first of these as gh pr edit 7 --add-label=changelog/announce
 # --add-label=changelog/a.
 BRACED="gh pr edit 7 --add-label=changelog/a{nnounce,}"
+r="$(FAKE_BODY="$WORK/no-block.md" run "$BRACED")"
+check "#5178 the label's name made by a pair of braces is refused over a description with no post" "$(unmergeable "$r" && echo ok || echo "$r")"
 r="$(run "$BRACED")"
-check "#5178 the label's name made by a pair of braces is refused until he approves" "$(asks_dan "$r" && echo ok || echo "$r")"
-approve
-r="$(run "$BRACED")"
-check "#5178 and still possible once he has" "$(passed "$r" && echo ok || echo "$r")"
-forget
-r="$(run "gh pr edit 7 --add-label=changelog/announce --add-label=changelog/a")"
-check "#5178 control: the command that pair makes, typed plain, is refused" "$(asks_dan "$r" && echo ok || echo "$r")"
-r="$(run "gh pr edit 7 --add-label=bug{,fix}")"
+check "#5178 and still possible over a description carrying its post" "$(passed "$r" && echo ok || echo "$r")"
+r="$(FAKE_BODY="$WORK/no-block.md" run "gh pr edit 7 --add-label=changelog/announce --add-label=changelog/a")"
+check "#5178 control: the command that pair makes, typed plain, is refused" "$(unmergeable "$r" && echo ok || echo "$r")"
+r="$(FAKE_BODY="$WORK/no-block.md" run "gh pr edit 7 --add-label=bug{,fix}")"
 check "#5178 control: a pair that makes other labels passes" "$(passed "$r" && echo ok || echo "$r")"
 # The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
 # so defines nothing: the load line's stand in answers, and the gate decides as it does with the
@@ -192,32 +180,30 @@ KEPT_HOOK="$HOOK"
 for bp_how in gone cut; do
   hooks_without "$WORK/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORK/bp-$bp_how"
   HOOK="$WORK/bp-$bp_how/announce-label-ask.sh"
-  r="$(run "$BRACED")"
-  check "#5178 the label's name made by a pair of braces is refused until he approves, with lib/brace-pair.sh $bp_how" "$(asks_dan "$r" && echo ok || echo "$r")"
-  r="$(run "gh pr edit 7 --add-label=bug{,fix}")"
+  r="$(FAKE_BODY="$WORK/no-block.md" run "$BRACED")"
+  check "#5178 the label's name made by a pair of braces is refused over a description with no post, with lib/brace-pair.sh $bp_how" "$(unmergeable "$r" && echo ok || echo "$r")"
+  r="$(FAKE_BODY="$WORK/no-block.md" run "gh pr edit 7 --add-label=bug{,fix}")"
   check "#5178 control: a pair that makes other labels passes, with lib/brace-pair.sh $bp_how" "$(passed "$r" && echo ok || echo "$r")"
 done
 HOOK="$KEPT_HOOK"
 
 echo "the wording a create or an edit would leave is read from the command"
 CREATE="gh pr create --title T --label $LABEL"
+cp "$WORK/no-block.md" "$REPO/bad.md"
 for cmd in "$CREATE --body-file body.md" "$CREATE --body-file $REPO/body.md" "$CREATE -F body.md" "gh pr new -t T -l $LABEL -F body.md" \
            "gh pr create -t T -dl $LABEL -F body.md" \
            "gh pr edit 7 --add-label $LABEL --body-file body.md"; do
-  r="$(FAKE_BODY="$WORK/edited-body.md" run "$cmd")"
-  check "R10 refused until he approves: $cmd" "$(asks_dan "$r" && echo ok || echo "$r")"
-  approve
-  r="$(FAKE_BODY="$WORK/edited-body.md" run "$cmd")"
-  check "R10 still possible once he has, read from the file and not from GitHub: $cmd" "$(passed "$r" && echo ok || echo "$r")"
-  forget
+  r="$(run "${cmd//body.md/bad.md}")"
+  check "refused over a file with no post, whatever GitHub holds: $cmd" "$(unmergeable "$r" && echo ok || echo "$r")"
+  r="$(FAKE_BODY="$WORK/no-block.md" run "$cmd")"
+  check "#6204 still possible with no approval, read from the file and not from GitHub: $cmd" "$(passed "$r" && echo ok || echo "$r")"
 done
-approve
 # The description in single quotes, its lines as they are: a shell reads no \n inside any quotes.
 r="$(run "$CREATE --body '$BODY'")"
-check "still possible: a description given with --body whose wording he approved" "$(passed "$r" && echo ok || echo "$r")"
-r="$(run "$CREATE --body '${BODY/Pick a reason/Pick any reason}'")"
-check "R10 a description given with --body whose wording he has not approved is refused" "$(asks_dan "$r" && [[ "$r" == *"Dan has not approved this wording for acme/widget"* ]] && echo ok || echo "$r")"
-# A form the wording cannot be read from is refused with the form to use, approved or not.
+check "#6204 still possible: a description given with --body carrying its post, with no approval" "$(passed "$r" && echo ok || echo "$r")"
+r="$(run "$CREATE --body 'Why we did it.'")"
+check "a description given with --body that carries no post is refused" "$(unmergeable "$r" && echo ok || echo "$r")"
+# A form the wording cannot be read from is refused with the form to use, whatever the wording.
 for cmd in "$CREATE --fill" "$CREATE" "$CREATE --body-file -" "cat body.md | $CREATE -F -" "$CREATE --template bug.md" \
            "printf 'x' > body.md && $CREATE --body-file body.md" "$CREATE --body-file \$BODY_FILE_NOBODY_SET" \
            "gh pr edit 7 8 --add-label $LABEL"; do
@@ -231,14 +217,14 @@ for cmd in "gh pr edit 7 --add-label $LABEL --body-file=" \
 ## Announcement
 other wording'" "gh pr edit 7 --add-label $LABEL -b ''" "gh pr edit 7 --add-label $LABEL --body-file ''"; do
   r="$(run "$cmd")"
-  check "an edit whose own description cannot be read is refused, approved wording on GitHub or not: ${cmd:0:60}" "$(refused "$r" && [[ "$r" == *"--body-file <file>"* && "$r" != *"has no \`## Announcement\`"* ]] && echo ok || echo "$r")"
+  check "an edit whose own description cannot be read is refused, whatever GitHub holds: ${cmd:0:60}" "$(refused "$r" && [[ "$r" == *"--body-file <file>"* && "$r" != *"has no \`## Announcement\`"* ]] && echo ok || echo "$r")"
 done
 # An empty description glued to its flag (--body=, -b=) IS read: the command would leave an empty
 # description, so the refusal says what is true of it, that it leaves no Announcement block, and the
-# approved wording GitHub holds now does not carry it through.
+# wording GitHub holds now does not carry it through.
 for cmd in "gh pr edit 7 --add-label $LABEL --body=" "gh pr edit 7 --add-label $LABEL -b="; do
   r="$(run "$cmd")"
-  check "an edit that empties the description is refused, saying it leaves no Announcement block, approved wording on GitHub or not: $cmd" "$(refused "$r" && [[ "$r" == *"the description it would leave has no \`## Announcement\` block"* ]] && echo ok || echo "$r")"
+  check "an edit that empties the description is refused, saying it leaves no Announcement block, whatever GitHub holds: $cmd" "$(refused "$r" && [[ "$r" == *"the description it would leave has no \`## Announcement\` block"* ]] && echo ok || echo "$r")"
 done
 # The label added after another write in the same call: what GitHub holds now is not what it would sit on.
 for cmd in "gh pr edit 7 --body-file body.md && gh pr edit 7 --add-label $LABEL" "gh api -X PATCH repos/acme/widget/pulls/7 -f body=x; gh pr edit 7 --add-label $LABEL" \
@@ -256,105 +242,14 @@ for cmd in "$CREATE --body-file body.md && gh pr create --title U --label $LABEL
 done
 r="$(run "gh pr view 7 --json labels && gh pr edit 7 --add-label $LABEL")"
 check "still possible: the label added after a command that only reads" "$(passed "$r" && echo ok || echo "$r")"
-# A repository that cannot be told is no place to look an approval up for.
 mkdir -p "$WORK/norepo"; cp "$REPO/body.md" "$WORK/norepo/body.md"
 r="$(run "$CREATE --body-file body.md" "$WORK/norepo")"
-check "a create whose repository cannot be told is refused, saying to name it" "$(refused "$r" && [[ "$r" == *"--repo owner/name"* ]] && echo ok || echo "$r")"
-r="$(run "$CREATE --body-file body.md --repo acme/widget" "$WORK/norepo")"
-check "and goes through, approved, once it names the repository" "$(passed "$r" && echo ok || echo "$r")"
-# His approval for one repository puts the label on nothing in another.
-r="$(run "$CREATE --body-file body.md --repo acme/other" "$WORK/norepo")"
-check "R10 his approval for one repository approves no label in another" "$(asks_dan "$r" && echo ok || echo "$r")"
-forget
+check "#6204 a create in a folder whose repository cannot be told goes through: no approval is looked up for it" "$(passed "$r" && echo ok || echo "$r")"
+check "#6204 none of these calls wrote the record" "$(no_record && echo ok || cat "$STORE/record.jsonl")"
 
-echo "his answer in this session's picker counts, and is kept"
-F="$(aaf_shown "$WORK/wording" "$WORK/talk.jsonl" "$POST")"
-r="$(TALK="$WORK/talk.jsonl" run "$EDIT")"
-check "R10 wording opened in front of him and not yet approved is refused" "$(asks_dan "$r" && echo ok || echo "$r")"
-aaf_talk "$WORK/talk.jsonl" ask acme/widget "$F"
-r="$(TALK="$WORK/talk.jsonl" AGENT=1 run "$EDIT")"
-check "a subagent's command counts his picker for that call" "$(passed "$r" && echo ok || echo "$r")"
-check "and writes nothing to the record" "$([ ! -e "$STORE/record.jsonl" ] && echo ok || cat "$STORE/record.jsonl")"
-r="$(TALK="$WORK/talk.jsonl" run "$EDIT")"
-check "R10 still possible: the command goes through on his picker in this session" "$(passed "$r" && echo ok || echo "$r")"
-check "and his approval is written to the record" "$(grep -q "\"hash\": \"$H\"" "$STORE/record.jsonl" 2>/dev/null && echo ok || echo "no line")"
-r="$(run "$EDIT")"
-check "so a later session's command goes through on the record" "$(passed "$r" && echo ok || echo "$r")"
-forget
-# The picker's question must tell him to save the file (#3742 item 7): an edit he left unsaved in
-# the window is not in the wording that is hashed, so his Approve in a picker that does not say so
-# puts the label on nothing.
-F="$(aaf_shown "$WORK/nosave" "$WORK/nosave.jsonl" "$POST")"
-aaf_talk "$WORK/nosave.jsonl" ask acme/widget "$F" "" nosave
-r="$(TALK="$WORK/nosave.jsonl" run "$EDIT")"
-check "R10 his Approve in a picker whose question does not tell him to save the file puts no label on" "$(asks_dan "$r" && [[ "$r" == *"did not tell him to save the file"* ]] && echo ok || echo "$r")"
-check "and nothing is written to the record for it" "$(! grep -q '"kind": "approved"' "$STORE/record.jsonl" 2>/dev/null && echo ok || cat "$STORE/record.jsonl")"
-aaf_talk "$WORK/nosave.jsonl" bash "$AAF_BBEDIT --front-window $F"
-aaf_talk "$WORK/nosave.jsonl" ask acme/widget "$F"
-r="$(TALK="$WORK/nosave.jsonl" run "$EDIT")"
-check "R10 still possible: asked again with the sentence, the command goes through" "$(passed "$r" && echo ok || echo "$r")"
-forget
-# An Approve with words typed beside it approves nothing (#3742 low 20; Dan, 2026-11-26): what he
-# typed is a change he wants, so the label goes on nothing and the refusal gives his words.
-F="$(aaf_shown "$WORK/typed" "$WORK/typed.jsonl" "$POST")"
-aaf_talk "$WORK/typed.jsonl" ask acme/widget "$F" "" "typed:approve, but fix line 2"
-r="$(TALK="$WORK/typed.jsonl" run "$EDIT")"
-check "R10 his Approve with words typed beside it puts no label on, and the refusal gives his words" "$(asks_dan "$r" && [[ "$r" == *"approve, but fix line 2"* && "$r" == *"approves nothing"* ]] && echo ok || echo "$r")"
-check "and no approval is written to the record for it" "$(! grep -q '"kind": "approved"' "$STORE/record.jsonl" 2>/dev/null && echo ok || cat "$STORE/record.jsonl")"
-aaf_talk "$WORK/typed.jsonl" bash "$AAF_BBEDIT --front-window $F"
-aaf_talk "$WORK/typed.jsonl" ask acme/widget "$F"
-r="$(TALK="$WORK/typed.jsonl" run "$EDIT")"
-check "R10 still possible: asked again and approved with nothing typed, the command goes through" "$(passed "$r" && echo ok || echo "$r")"
-forget
-# Every picker is noted by its ids alone when he answers it (#3789), and this hook judges each noted
-# picker from its session's transcript. The command here is another session's (s2), which holds no
-# picker. An ordinary picker he answered with the approving words puts no label on and is settled;
-# his Approve in a picker the hook could not tell the source of, because the transcript did not
-# hold its line yet, puts the label on once the transcript holds it.
-noted() { ANNOUNCE_APPROVALS_DIR="$STORE" bash "$DIR/announce-answer-note.sh" 2>&1; }
-# on_record <kind> <picker> [needle]: whether the record holds a line of that kind for that picker,
-# holding the needle. Read into a variable and matched there, never piped into a quiet grep.
-on_record() {
-  local line
-  line="$(grep "\"kind\": \"$1\"" "$STORE/record.jsonl" 2>/dev/null | grep "\"picker\": \"$2\"")"
-  [[ -n "$line" && "$line" == *"${3:-}"* ]]
-}
-F="$(aaf_shown "$WORK/elsewhere" "$WORK/elsewhere.jsonl" "$POST")"
-PL="$(aaf_talk "$WORK/elsewhere.jsonl" put acme/widget "$F" plain)"
-said="$(aaf_talk "$WORK/elsewhere.jsonl" payload "$PL" acme/widget "$F" "" plain | noted)"
-aaf_talk "$WORK/elsewhere.jsonl" answer "$PL" acme/widget "$F" "Approve the wording" plain
-check "#3789 the hook that notes a picker says nothing after an ordinary one, and notes it" "$([ -z "$said" ] && on_record answered "$PL" && echo ok || echo "$said $(cat "$STORE/record.jsonl" 2>&1)")"
-r="$(SESSION=s2 run "$EDIT")"
-check "R10 #3789 an ordinary picker noted in another session, answered with the approving words, puts no label on" "$(asks_dan "$r" && ! grep -q '"kind": "approved"' "$STORE/record.jsonl" && echo ok || echo "$r")"
-check "#3789 and this hook settled it, so it is read once" "$(on_record settled "$PL" && echo ok || cat "$STORE/record.jsonl" 2>&1)"
-aaf_talk "$WORK/elsewhere.jsonl" bash "$AAF_BBEDIT --front-window $F"
-said="$(AAF_PAYLOAD_FORM="answers nometadata" aaf_talk "$WORK/elsewhere.jsonl" payload toolu_elsewhere1 acme/widget "$F" | noted)"
-r="$(SESSION=s2 run "$EDIT")"
-check "R10 #3789 a note of a picker the transcript does not hold puts no label on, and the hook that noted it said nothing" "$([ -z "$said" ] && asks_dan "$r" && echo ok || echo "$said $r")"
-aaf_talk "$WORK/elsewhere.jsonl" late toolu_elsewhere1 acme/widget "$F"
-aaf_talk "$WORK/elsewhere.jsonl" answer toolu_elsewhere1 acme/widget "$F"
-r="$(SESSION=s2 AGENT=1 run "$EDIT")"
-check "#3789 a subagent's command counts his Approve in that session for the call, and writes nothing" "$(passed "$r" && ! grep -q '"kind": "approved"' "$STORE/record.jsonl" && echo ok || echo "$r")"
-r="$(SESSION=s2 run "$EDIT")"
-check "R10 still possible #3789: his Approve in another session, in a picker noted by its ids alone, lets the label on" "$(passed "$r" && echo ok || echo "$r")"
-check "#3789 and his approval is written to the record as the picker it came from" "$(on_record approved toolu_elsewhere1 "\"hash\": \"$H\"" && echo ok || cat "$STORE/record.jsonl" 2>&1)"
-forget
-# The same, with the file written after he answered: no hash was noted, so his Approve does not count.
-F="$(aaf_shown "$WORK/elsewhere-changed" "$WORK/elsewhere-changed.jsonl" "$POST")"
-AAF_PAYLOAD_FORM="answers nometadata" aaf_talk "$WORK/elsewhere-changed.jsonl" payload toolu_elsewhere2 acme/widget "$F" | noted >/dev/null
-aaf_talk "$WORK/elsewhere-changed.jsonl" late toolu_elsewhere2 acme/widget "$F"
-aaf_talk "$WORK/elsewhere-changed.jsonl" answer toolu_elsewhere2 acme/widget "$F"
-printf '%s\n' "$POST" > "$F"
-r="$(SESSION=s2 run "$EDIT")"
-check "R10 #3789 a file written after his answer, with no hash noted, puts no label on, and the refusal says to ask him again" "$(asks_dan "$r" && [[ "$r" == *"has changed since he answered"* && "$r" == *"ask him again"* ]] && ! grep -q '"kind": "approved"' "$STORE/record.jsonl" && echo ok || echo "$r")"
-forget
-
-echo "the label never goes on wording the merge would refuse, approved or not (#3846)"
-# On 2026-11-27 Dan approved, by picker, wording whose first line was the mention followed by a
-# sentence. This hook let the label on, on that approval, and the merge gate then refused the same
-# wording for its opener, so he was asked a second time. The rules for what a post may hold are the
-# merge gate's, and this hook and the approval now ask the gate's own judge: the label is refused
-# with the gate's code and words, and his Approve of such wording approves nothing.
+echo "the label never goes on wording the merge would refuse (#3846)"
+# The rules for what a post may hold are the merge gate's, and this hook asks the gate's own judge:
+# the label is refused with the gate's code and words, and Dan is asked nothing (#6204).
 SHARED_LINE='@here Calls can now be handed back to the queue.
 
 - Press Hand back
@@ -363,57 +258,35 @@ SHARED_LINE='@here Calls can now be handed back to the queue.
 body_with() { printf 'Why.\n\n## Changelog\nAgents can now hand a call back to the queue.\n\n## Announcement\n%s\n\n## Testing\nran it\n' "$1"; }
 # gate_says <file> <field>: the merge gate's judge on a wording file, asked directly.
 gate_says() { node "$ENTRY" announcement-refusal "$1" | python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]], end="")' "$2"; }
-F="$(aaf_shown "$WORK/sharedline" "$WORK/sharedline.jsonl" "$SHARED_LINE")"
-aaf_talk "$WORK/sharedline.jsonl" ask acme/widget "$F"
+printf '%s\n' "$SHARED_LINE" > "$WORK/sharedline.txt"
 body_with "$SHARED_LINE" > "$WORK/sharedline-body.md"
-WORDS="$(gate_says "$F" reason)"
-check "the merge gate's judge refuses that day's wording for its opener, which the cases below depend on" "$([ "$(gate_says "$F" code)" = ANNOUNCEMENT_NO_OPENER ] && [[ "$WORDS" == *"on a line of its own"* ]] && echo ok || echo "$(gate_says "$F" code): $WORDS")"
-r="$(TALK="$WORK/sharedline.jsonl" FAKE_BODY="$WORK/sharedline-body.md" run "$EDIT")"
-check "R10 #3846 his Approve of wording whose first line is the mention followed by a sentence puts no label on" "$(refused "$r" && echo ok || echo "$r")"
+WORDS="$(gate_says "$WORK/sharedline.txt" reason)"
+check "the merge gate's judge refuses wording whose first line is the mention followed by a sentence, which the cases below depend on" "$([ "$(gate_says "$WORK/sharedline.txt" code)" = ANNOUNCEMENT_NO_OPENER ] && [[ "$WORDS" == *"on a line of its own"* ]] && echo ok || echo "$(gate_says "$WORK/sharedline.txt" code): $WORDS")"
+r="$(FAKE_BODY="$WORK/sharedline-body.md" run "$EDIT")"
+check "#3846 wording whose first line is the mention followed by a sentence gets no label" "$(refused "$r" && echo ok || echo "$r")"
 check "#3846 the refusal holds the merge gate's code and its own words about the opener, whole" "$([ -n "$WORDS" ] && [[ "$r" == *"ANNOUNCEMENT_NO_OPENER"*"$WORDS"* ]] && echo ok || echo "$r")"
-check "#3846 and says how to ask him, naming the command that judges the file before it is opened" "$(asks_dan "$r" && [[ "$r" == *"/no-ai-tells"*"changelog-entry.js announcement-refusal <file>"*"--front-window"* ]] && echo ok || echo "$r")"
-check "R10 #3846 and no approval of it is written to the record" "$(! grep -q '"kind": "approved"' "$STORE/record.jsonl" 2>/dev/null && echo ok || cat "$STORE/record.jsonl")"
-forget
-# An approval of such wording that this Mac's record already held, from before the rule, puts no
-# label on either: the merge would refuse the wording whatever was approved.
+check "#6204 and it asks Dan nothing: it says to put the wording right" "$([[ "$r" != *"AskUserQuestion"* && "$r" != *"Approve the wording"* && "$r" == *"Put the wording right"* ]] && echo ok || echo "$r")"
 mkdir -p "$STORE"; printf '{"kind": "approved", "repo": "acme/widget", "hash": "%s"}\n' "$(hash_text "$SHARED_LINE")" >> "$STORE/record.jsonl"
 r="$(FAKE_BODY="$WORK/sharedline-body.md" run "$EDIT")"
-check "R10 #3846 an approval of such wording the record already held puts no label on, in the gate's own words" "$(asks_dan "$r" && [[ "$r" == *"ANNOUNCEMENT_NO_OPENER"*"$WORDS"* ]] && echo ok || echo "$r")"
+check "#3846 an approval of such wording the record already held puts no label on, in the gate's own words" "$(refused "$r" && [[ "$r" == *"ANNOUNCEMENT_NO_OPENER"*"$WORDS"* ]] && echo ok || echo "$r")"
 forget
 # The same for a description the command gives itself, and for a rule of the markdown nobody measured.
 CODE_SPAN='@here
 Run `the thing` now.'
-F="$(aaf_shown "$WORK/codespan" "$WORK/codespan.jsonl" "$CODE_SPAN")"
-aaf_talk "$WORK/codespan.jsonl" ask acme/widget "$F"
+printf '%s\n' "$CODE_SPAN" > "$WORK/codespan.txt"
 body_with "$CODE_SPAN" > "$REPO/codespan-body.md"
-WORDS="$(gate_says "$F" reason)"
-r="$(TALK="$WORK/codespan.jsonl" run "gh pr create --title T --label $LABEL --body-file codespan-body.md")"
-check "R10 #3846 his Approve of wording holding markdown nobody measured puts no label on, in the gate's own words" "$(asks_dan "$r" && [ -n "$WORDS" ] && [[ "$r" == *"ANNOUNCEMENT_MARKDOWN"*"$WORDS"* && "$WORDS" == *"never measured to arrive in Slack: code (a backtick)"* ]] && echo ok || echo "$r")"
-check "R10 #3846 and no approval of it is written to the record" "$(! grep -q '"kind": "approved"' "$STORE/record.jsonl" 2>/dev/null && echo ok || cat "$STORE/record.jsonl")"
-forget
-# The approval itself, through this hook: the pull request holds wording that passes, and the file
-# he approved holds wording the merge would refuse. The refusal says his Approve does not count and
-# why, in the gate's words, where it used to say only that the two wordings differ.
-F="$(aaf_shown "$WORK/sharedline-file" "$WORK/sharedline-file.jsonl" "$SHARED_LINE")"
-aaf_talk "$WORK/sharedline-file.jsonl" ask acme/widget "$F"
-WORDS="$(gate_says "$F" reason)"
-r="$(TALK="$WORK/sharedline-file.jsonl" run "$EDIT")"
-check "R10 #3846 his Approve of a file the merge would refuse approves nothing, and the refusal says why in the gate's words" "$(asks_dan "$r" && [ -n "$WORDS" ] && [[ "$r" == *"his Approve for $F does not count"*"ANNOUNCEMENT_NO_OPENER"*"$WORDS"* ]] && echo ok || echo "$r")"
-check "R10 #3846 and no approval of it is written to the record" "$(! grep -q '"kind": "approved"' "$STORE/record.jsonl" 2>/dev/null && echo ok || cat "$STORE/record.jsonl")"
-forget
+WORDS="$(gate_says "$WORK/codespan.txt" reason)"
+r="$(run "gh pr create --title T --label $LABEL --body-file codespan-body.md")"
+check "#3846 wording holding markdown nobody measured gets no label, in the gate's own words" "$(refused "$r" && [ -n "$WORDS" ] && [[ "$r" == *"ANNOUNCEMENT_MARKDOWN"*"$WORDS"* && "$WORDS" == *"never measured to arrive in Slack: code (a backtick)"* ]] && echo ok || echo "$r")"
 # Still possible: the same post with the mention alone on its first line.
 OWN_LINE='@here
 Calls can now be handed back to the queue.
 
 - Press Hand back
 - Pick a reason'
-F="$(aaf_shown "$WORK/ownline" "$WORK/ownline.jsonl" "$OWN_LINE")"
-aaf_talk "$WORK/ownline.jsonl" ask acme/widget "$F"
 body_with "$OWN_LINE" > "$WORK/ownline-body.md"
-r="$(TALK="$WORK/ownline.jsonl" FAKE_BODY="$WORK/ownline-body.md" run "$EDIT")"
-check "R10 #3846 still possible: the same post with the mention alone on its first line, approved, lets the label on" "$(passed "$r" && echo ok || echo "$r")"
-check "#3846 and his approval of it is written to the record" "$(grep -q "\"hash\": \"$(hash_text "$OWN_LINE")\"" "$STORE/record.jsonl" 2>/dev/null && echo ok || echo "no line")"
-forget
+r="$(FAKE_BODY="$WORK/ownline-body.md" run "$EDIT")"
+check "#3846 #6204 still possible: the same post with the mention alone on its first line lets the label on, with no approval" "$(passed "$r" && no_record && echo ok || echo "$r")"
 # An answer of the judge that cannot be read lets no label on (L98): a node in front of the real one
 # that answers that one command as a broken or older lib/changelog-entry.js would.
 NOVERDICT="$WORK/node-without-the-verdict"; mkdir -p "$NOVERDICT"
@@ -433,44 +306,39 @@ case " $* " in
 esac
 SH
 chmod +x "$NOVERDICT/node"
-approve
 for verdict in usage empty refuses-and-exits-0; do
   r="$(FAKE_VERDICT="$verdict" REAL_NODE="$REAL_NODE" PATH="$NOVERDICT:$PATH" run "$EDIT")"
-  check "R10 #3846 an answer of the judge that cannot be read ($verdict) lets no label on, approved wording or not, and says so" "$(refused "$r" && [[ "$r" == *"did not say whether the merge would refuse"* ]] && echo ok || echo "$r")"
+  check "#3846 an answer of the judge that cannot be read ($verdict) lets no label on, and says so" "$(refused "$r" && [[ "$r" == *"did not say whether the merge would refuse"* ]] && echo ok || echo "$r")"
 done
 r="$(run "$EDIT")"
 check "#3846 and the same command goes through once the judge answers, so it was the unread answer that refused it" "$(passed "$r" && echo ok || echo "$r")"
+
+echo "his answer in a picker about the wording is read by nothing (#6204)"
+noted() { ANNOUNCE_APPROVALS_DIR="$STORE" bash "$DIR/announce-answer-note.sh" 2>&1; }
+# on_record <kind> <picker> [needle]: whether the record holds a line of that kind for that picker,
+# holding the needle. Read into a variable and matched there, never piped into a quiet grep.
+on_record() {
+  local line
+  line="$(grep "\"kind\": \"$1\"" "$STORE/record.jsonl" 2>/dev/null | grep "\"picker\": \"$2\"")"
+  [[ -n "$line" && "$line" == *"${3:-}"* ]]
+}
+F="$(aaf_shown "$WORK/wording" "$WORK/talk.jsonl" "$POST")"
+aaf_talk "$WORK/talk.jsonl" ask acme/widget "$F"
+r="$(TALK="$WORK/talk.jsonl" run "$EDIT")"
+check "#6204 the label goes on in a session holding his Approve of the wording, and this hook writes no approval to the record" "$(passed "$r" && no_record && echo ok || echo "$r $(cat "$STORE/record.jsonl" 2>&1)")"
 forget
 
-echo "one approval covers one pull request (Dan, 2026-11-25: \"One approval, one pull request\")"
-# Pull request 7 merged on his one approval of this wording: the merge gate recorded it as the one
-# that used it. The label still goes on pull request 7, however the command names it, and on no
-# other pull request, nor on one not yet made, until he approves the wording again.
-approve
-printf '{"kind": "used", "repo": "acme/widget", "hash": "%s", "pr": 7, "claim": true, "closes": null}\n' "$H" >> "$STORE/record.jsonl"
-for cmd in "gh pr edit 7 --add-label $LABEL" "gh pr edit --add-label $LABEL" "gh pr edit 7 --add-label $LABEL --body-file body.md" \
-           "gh pr edit https://github.com/acme/widget/pull/7 --add-label $LABEL --body-file body.md" \
-           "gh issue edit 7 --add-label $LABEL --body-file body.md" "gh api repos/acme/widget/issues/7/labels -f 'labels[]=$LABEL'"; do
+echo "no approval is counted against a pull request (#6204, replacing \"One approval, one pull request\")"
+mkdir -p "$STORE"
+printf '{"kind": "approved", "repo": "acme/widget", "hash": "%s"}\n{"kind": "used", "repo": "acme/widget", "hash": "%s", "pr": 7, "claim": true, "closes": null}\n' "$H" "$H" >> "$STORE/record.jsonl"
+record_before="$(cat "$STORE/record.jsonl")"
+for cmd in "$CREATE --body-file body.md" "gh pr edit 8 --add-label $LABEL --body-file body.md" "gh pr edit some-branch --add-label $LABEL --body-file body.md"; do
   r="$(run "$cmd")"
-  check "still possible: the label goes on the pull request that used his approval: $cmd" "$(passed "$r" && echo ok || echo "$r")"
+  check "#6204 the label goes on another pull request carrying wording an earlier one used: $cmd" "$(passed "$r" && echo ok || echo "$r")"
 done
-for cmd in "$CREATE --body-file body.md" "gh pr edit 8 --add-label $LABEL --body-file body.md" \
-           "gh pr edit https://github.com/acme/widget/pull/8 --add-label $LABEL --body-file body.md" \
-           "gh pr edit some-branch --add-label $LABEL --body-file body.md"; do
-  r="$(run "$cmd")"
-  check "R10 the label on another pull request with the same wording is refused, and asks him again: $cmd" "$(asks_dan "$r" && [[ "$r" == *"pull request 7 used that approval"* && "$r" == *"one approval covers one pull request"* && "$r" != *"Dan has not approved"* ]] && echo ok || echo "$r")"
-done
-r="$(run "$CREATE --body-file body.md")"
-check "a command naming no pull request by number is told so" "$([[ "$r" == *"names no pull request by number"* ]] && echo ok || echo "$r")"
-# Approved a second time, the same wording goes on a second pull request.
-printf '{"kind": "approved", "repo": "acme/widget", "hash": "%s", "session": "s0", "picker": "toolu_second"}\n' "$H" >> "$STORE/record.jsonl"
-for cmd in "$CREATE --body-file body.md" "gh pr edit 8 --add-label $LABEL --body-file body.md"; do
-  r="$(run "$cmd")"
-  check "still possible: approved a second time, the wording goes on a second pull request: $cmd" "$(passed "$r" && echo ok || echo "$r")"
-done
-# The label hook only asks: the use of an approval is recorded at the merge, never here.
-check "the label hook records no use of an approval" "$([ "$(grep -c '"kind": "used"' "$STORE/record.jsonl")" = 1 ] && [ "$(wc -l < "$STORE/record.jsonl" | tr -d ' ')" = 3 ] && echo ok || cat "$STORE/record.jsonl")"
+check "the label hook writes nothing to the record" "$([ "$(cat "$STORE/record.jsonl")" = "$record_before" ] && echo ok || cat "$STORE/record.jsonl")"
 forget
+
 
 echo "commands that put the label on no pull request"
 for cmd in "gh pr edit 7 --remove-label $LABEL" "gh pr view 7 --json labels | grep $LABEL" "gh pr list --label $LABEL" \
@@ -484,22 +352,21 @@ done
 
 echo "the label itself"
 # Making the label in a repository puts it on no pull request, so there is no wording to read and
-# nothing to approve: it always goes through (Dan, 2026-11-25: "Always allow it"). The merge gate
-# still holds that an announcement merges only on wording he approved.
+# nothing to judge: it always goes through (Dan, 2026-11-25: "Always allow it"). The merge gate
+# still judges the post an announcement merges on.
 for cmd in "gh label create $LABEL --color 82D0FF" "gh label create $LABEL -R acme/widget" "gh api repos/acme/widget/labels -f name=$LABEL -f color=82D0FF" \
            "gh label clone acme/other --repo acme/widget # brings $LABEL" "gh api repos/acme/widget/labels --input - <<< '{\"name\": \"$LABEL\"}'" \
            "gh label create $LABEL && gh label create changelog/visible"; do
   r="$(run "$cmd")"
-  check "making the label needs no approval: $cmd" "$(passed "$r" && echo ok || echo "$r")"
+  check "making the label is asked nothing: $cmd" "$(passed "$r" && echo ok || echo "$r")"
 done
 # Renaming another label onto it puts it on every pull request carrying that one, with no wording
-# read for any of them, so it is refused whatever is approved. So is a write this hook cannot place.
-approve
+# read for any of them, so it is refused whatever the wording. So is a write this hook cannot place.
 for cmd in "gh label edit changelog/visible --name $LABEL" "gh api -X PATCH repos/acme/widget/labels/changelog/visible -f new_name=$LABEL" \
            "gh api -X PATCH repos/acme/widget/issues/7 -f 'labels[]=$LABEL'" \
            "gh api graphql -f query='mutation { addLabelsToLabelable(input: {labelableId: \"PR_x\", labelIds: [\"$LABEL\"]}) { clientMutationId } }'"; do
   r="$(run "$cmd")"
-  check "refused with the form to use, whatever is approved: $cmd" "$(refused "$r" && [[ "$r" == *"gh pr edit <number> --add-label $LABEL"* ]] && echo ok || echo "$r")"
+  check "refused with the form to use, whatever the wording: $cmd" "$(refused "$r" && [[ "$r" == *"gh pr edit <number> --add-label $LABEL"* ]] && echo ok || echo "$r")"
 done
 forget
 
@@ -508,7 +375,7 @@ r="$(run "gh pr edit 7 --add-label $LABEL --title 'unclosed")"
 check "a command it cannot read that names the label and a gh write is refused" "$(refused "$r" && [[ "$r" == *"could not read this command"* ]] && echo ok || echo "$r")"
 r="$(run "echo 'unclosed $LABEL")"
 check "a command it cannot read that runs no gh write passes" "$(passed "$r" && echo ok || echo "$r")"
-# Making the label needs no approval, so a command it cannot read that only makes it passes too,
+# Making the label is asked nothing, so a command it cannot read that only makes it passes too,
 # and one that may rename another label onto it is still refused.
 for cmd in "gh label create $LABEL --description 'unclosed" "gh label clone acme/other --repo acme/widget # $LABEL 'unclosed"; do
   r="$(run "$cmd")"
@@ -560,11 +427,11 @@ r="$(printf '%s' '{"tool_name": "Bash", "tool_input": {"command": "gh pr edit 7 
 check "a library that will not load is refused by name" "$([[ "$r" == *"could not load"*"push-scope.sh"*" rc=2" ]] && [ -e "$WORK/leak/seen.ran" ] && echo ok || echo "$r")"
 check "the first test's match in any letter case is not left on for the libraries the hook loads" "$([ ! -e "$WORK/leak/seen" ] && echo ok || echo "nocasematch was still on when lib/push-scope.sh was loaded")"
 
-echo "the record of what he approved is not a session's to write"
+echo "the record of announcements is not a session's to write"
 mkdir -p "$STORE"; printf '' > "$STORE/record.jsonl"
 for tool in Write Edit MultiEdit; do
   r="$(call "$tool" "$(python3 -c 'import json, sys; print(json.dumps({"file_path": sys.argv[1], "content": "x", "old_string": "a", "new_string": "b", "edits": []}))' "$STORE/record.jsonl")")"
-  check "R2 a $tool of the record is refused" "$(refused "$r" && [[ "$r" == *"only his own answer in the picker adds to it"* ]] && echo ok || echo "$r")"
+  check "R2 a $tool of the record is refused" "$(refused "$r" && [[ "$r" == *"only a hook adds to it"* && "$r" != *"AskUserQuestion"* ]] && echo ok || echo "$r")"
 done
 r="$(call Write "$(python3 -c 'import json, sys; print(json.dumps({"file_path": sys.argv[1], "content": "x"}))' "$STORE/another.jsonl")")"
 check "R2 a Write of a new file under the record's folder is refused" "$(refused "$r" && echo ok || echo "$r")"
@@ -574,7 +441,7 @@ check "R2 a Write of a new file under the record's folder is refused" "$(refused
 other_case="$(dirname "$(dirname "$STORE")")/$(basename "$(dirname "$STORE")" | tr '[:lower:]' '[:upper:]')/$(basename "$STORE" | tr '[:lower:]' '[:upper:]')/record.jsonl"
 for tool in Write Edit; do
   r="$(call "$tool" "$(python3 -c 'import json, sys; print(json.dumps({"file_path": sys.argv[1], "content": "x", "old_string": "a", "new_string": "b"}))' "$other_case")")"
-  check "R2 a $tool of the record named in other capitals is refused" "$([ "$other_case" != "$STORE/record.jsonl" ] && refused "$r" && [[ "$r" == *"only his own answer in the picker adds to it"* ]] && echo ok || echo "$other_case: $r")"
+  check "R2 a $tool of the record named in other capitals is refused" "$([ "$other_case" != "$STORE/record.jsonl" ] && refused "$r" && [[ "$r" == *"only a hook adds to it"* && "$r" != *"AskUserQuestion"* ]] && echo ok || echo "$other_case: $r")"
 done
 r="$(call Write "$(python3 -c 'import json, sys; print(json.dumps({"file_path": sys.argv[1], "content": "the record is at state/announce-approvals"}))' "$WORK/notes.md")")"
 check "a Write elsewhere that only mentions the record passes" "$(passed "$r" && echo ok || echo "$r")"
@@ -634,7 +501,7 @@ for cmd in "$FORGED | python3 $LIBRARY check --repo acme/widget --hash $H --pr 7
 done
 check "R2 and none of them wrote the record" "$([ ! -e "$STORE/record.jsonl" ] && echo ok || cat "$STORE/record.jsonl")"
 r="$(run "$FORGED | python3 $LIBRARY check --repo acme/widget --hash $H --pr 7 --claim")"
-check "the refusal says only a hook writes his approval, the forms that read, and how to ask him" "$([[ "$r" == *"only a hook writes"*"announce-approval.py list"*"without --claim"*"AskUserQuestion"* ]] && echo ok || echo "$r")"
+check "the refusal says only a hook writes there and the form that reads, and asks Dan nothing" "$([[ "$r" == *"only a hook writes there"*"announce-approval.py list"* && "$r" != *"AskUserQuestion"* ]] && echo ok || echo "$r")"
 SCOPED_LIST='`python3 ~/.claude/hooks/lib/announce-approval.py list --repo <owner/name> --pr <number>`'
 names_scoped_list() { refused "$1" && [[ "$1" == *"$SCOPED_LIST"* && "$1" != *'announce-approval.py list`'* ]]; }
 check "#4760 the refusal of a command running the library names the listing for one pull request, never the whole record's" "$(names_scoped_list "$r" && echo ok || echo "$r")"
@@ -712,8 +579,9 @@ r="$(TALK="$S2" SESSION=s2 AGENT=1 run "$HELPER_CALL")"
 check "#3669 a subagent's call running the helper writes nothing of that picker" "$(passed "$r" && [ "$(decided_lines)" = 0 ] && echo ok || echo "$r $(decided_lines) lines")"
 r="$(TALK="$S2" SESSION=s2 run "$HELPER_CALL")"
 check "R9 still possible #3669: his Not announcing in another session, in a picker noted by its ids alone, is on the record before the helper runs" "$(passed "$r" && on_record decided toolu_decelse1 '"answer": "no"' && [ "$(decided_lines)" = 1 ] && echo ok || echo "$r $(cat "$STORE/record.jsonl" 2>&1)")"
-# An approval picker noted in that same session is none of this job's: the call that runs the helper
-# gives it no line, and the label command still finds his Approve afterwards.
+# A picker about the wording noted in that same session, as sessions made before claude-config#6204,
+# is none of this job's: the call that runs the helper gives it no line, and neither does the label
+# command, which reads no picker.
 forget
 F2="$(aaf_shown "$WORK/both-kinds" "$WORK/both-kinds.jsonl" "$POST")"
 AAF_PAYLOAD_FORM=nometadata aaf_talk "$WORK/both-kinds.jsonl" payload toolu_bothapprove acme/widget "$F2" | noted >/dev/null
@@ -722,7 +590,7 @@ aaf_talk "$WORK/both-kinds.jsonl" answer toolu_bothapprove acme/widget "$F2"
 r="$(TALK="$S2" SESSION=s2 run "$HELPER_CALL")"
 check "#3669 a call running the helper gives a noted approval picker no line: it is neither settled nor approved there" "$(passed "$r" && ! on_record settled toolu_bothapprove && ! on_record approved toolu_bothapprove && echo ok || echo "$r $(cat "$STORE/record.jsonl" 2>&1)")"
 r="$(SESSION=s2 run "$EDIT")"
-check "R10 still possible #3669: and the label command then finds his Approve, in that picker noted by its ids alone" "$(passed "$r" && on_record approved toolu_bothapprove && echo ok || echo "$r $(cat "$STORE/record.jsonl" 2>&1)")"
+check "#6204 and the label command then goes through and writes no approval for that picker" "$(passed "$r" && ! on_record approved toolu_bothapprove && echo ok || echo "$r $(cat "$STORE/record.jsonl" 2>&1)")"
 # One job per call: a call that also names the label is judged for the label alone, inside the time
 # the hook is registered with, and reads no answer in.
 forget

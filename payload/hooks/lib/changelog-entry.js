@@ -60,7 +60,6 @@ const KINDS = [VISIBLE, TECHNICAL, NONE, ANNOUNCE];
 // so a fourth kind would have been quiet there without anybody deciding it (L96). A kind added to
 // KINDS with no entry in each map fails changelog-entry.test.js, which walks KIND_FACTS.
 const MANAGER_VISIBLE = { visible: true, technical: false, none: false, announce: true };
-// The wording under this label is Dan's to approve before it merges.
 const NEEDS_DAN = { visible: false, technical: false, none: false, announce: true };
 // The label is in use only where the repository's registry entry names an announcements channel.
 const NEEDS_ANNOUNCE_CHANNEL = { visible: false, technical: false, none: false, announce: true };
@@ -93,6 +92,7 @@ function countWord(n) { return COUNT_WORDS[n] || String(n); }
 // a block.
 const BLOCK_HEADING = /^[ \t]{0,3}#{1,6}[ \t]*changelog[ \t]*:?[ \t]*$/i;
 const ANNOUNCEMENT_HEADING = /^[ \t]{0,3}#{1,6}[ \t]*announcement[ \t]*:?[ \t]*$/i;
+const AGENTS_HEADING = /^[ \t]{0,3}#{1,6}[ \t]*agents[ \t]*:?[ \t]*$/i;
 // Any other heading closes it. Whitespace after the hashes is required so that a
 // "#1186" cross reference at the start of a line is not read as a heading.
 const ANY_HEADING = /^[ \t]{0,3}#{1,6}[ \t]+\S/;
@@ -565,10 +565,77 @@ function wordingRefusal(text) {
   return blockRefusal(extractAnnouncement(WORDING_HEADING + '\n' + raw));
 }
 
-// What the MERGE GATE refuses, beyond what parseEntry refuses on every Mac (the head of this file).
-// Called by hooks/require-changelog-tag.sh and by nothing else: `entry` is parseEntry's answer for
-// the pull request, `body` its description, `scope` what repoScope said about its repository.
-// Returns null when the merge may go ahead, or { code, reason }.
+const AGENTS_TEST = 'must or can agents act differently?';
+const AGENTS_NO_LINE = 'No: <reason>';
+const AGENTS_SAID_NO = /^no(?![a-z0-9])[\s:.,;!\u2014\u2013-]*(.*)$/i;
+const AGENTS_SAID_YES = /^yes(?![a-z0-9])/i;
+const REASONS_THAT_SAY_NOTHING = ['none', 'nothing', 'no', 'nope', 'na', 'n a', 'reason', 'no reason', 'tbd', 'todo',
+  'not needed', 'no need', 'none needed', 'not applicable', 'not required', 'not relevant', 'see above', 'same', 'x', 'xx', 'xxx'];
+const AGENTS_QUOTED_CHARS = 120;
+
+function extractAgents(body) {
+  const collected = linesUnder(body, AGENTS_HEADING);
+  return collected === null ? null : collected.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function reasonSaysNothing(reason) {
+  const plain = reason.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return plain === '' || REASONS_THAT_SAY_NOTHING.indexOf(plain) !== -1;
+}
+
+function agentsAnswer(body) {
+  const line = extractAgents(body);
+  if (line === null) return { says: 'missing', line: '' };
+  if (line === '') return { says: 'empty', line: '' };
+  const no = AGENTS_SAID_NO.exec(line);
+  if (no) return { says: 'no', line: line, reason: no[1].trim() };
+  if (AGENTS_SAID_YES.test(line)) return { says: 'yes', line: line };
+  return { says: 'other', line: line };
+}
+
+function quoted(text) {
+  return '"' + (text.length > AGENTS_QUOTED_CHARS ? text.slice(0, AGENTS_QUOTED_CHARS) + '...' : text) + '"';
+}
+
+function agentsBothWays() {
+  return 'The test to apply is "' + AGENTS_TEST + '" If they need not, write one line under an "## Agents" heading, "'
+    + AGENTS_NO_LINE + '", with the reason in plain words. If they must or can, relabel this ' + LABEL_PREFIX + ANNOUNCE
+    + ' and write the post for agents under an "## Announcement" heading.';
+}
+
+function visibleAgentsRefusal(answer) {
+  const label = LABEL_PREFIX + VISIBLE;
+  if (answer.says === 'missing') {
+    return gateRefuse('AGENTS_MISSING',
+      'This pull request is labelled ' + label + ' in a repository that announces to agents, and its body has no '
+      + '"## Agents" heading, so nothing records whether agents should be told about this change. ' + agentsBothWays());
+  }
+  if (answer.says === 'empty') {
+    return gateRefuse('AGENTS_EMPTY',
+      'The "## Agents" heading in this pull request has no line under it, so it records neither a yes nor a no on '
+      + 'telling agents about this change. ' + agentsBothWays());
+  }
+  if (answer.says === 'yes') {
+    return gateRefuse('AGENTS_YES_WITHOUT_LABEL',
+      'The "## Agents" line in this pull request says yes, and its label (' + label + ') drafts nothing for agents. '
+      + 'A yes is the ' + LABEL_PREFIX + ANNOUNCE + ' label with the post for agents under an "## Announcement" heading: '
+      + 'relabel it and write the post. If agents need not act differently after all, change the line to "'
+      + AGENTS_NO_LINE + '".');
+  }
+  if (answer.says === 'other') {
+    return gateRefuse('AGENTS_NOT_AN_ANSWER',
+      'The "## Agents" line in this pull request reads ' + quoted(answer.line) + ', which is neither a yes nor a no on '
+      + 'telling agents about this change. ' + agentsBothWays());
+  }
+  if (reasonSaysNothing(answer.reason)) {
+    return gateRefuse('AGENTS_NO_REASON',
+      'The "## Agents" line in this pull request says No and '
+      + (answer.reason === '' ? 'gives no reason' : 'gives ' + quoted(answer.reason) + ' as its reason, which says nothing')
+      + ', so nobody reading it later can tell why agents were not told. ' + agentsBothWays());
+  }
+  return null;
+}
+
 function gateRefusal(entry, body, scope) {
   const valid = kindsValidFor(scope);
   const announces = valid.indexOf(ANNOUNCE) !== -1;
@@ -584,6 +651,14 @@ function gateRefusal(entry, body, scope) {
       + 'is not in use here. An entry that lost its announceChannel key looks exactly the same as one '
       + 'that never had it, so check which this is with: ' + howToCheckChannel(scope) + '. If this '
       + 'repository does not announce, use one of: ' + labelList(valid) + '.');
+  }
+
+  if (labelKind === ANNOUNCE && agentsAnswer(body).says === 'no') {
+    return gateRefuse('AGENTS_NO_WITH_ANNOUNCE',
+      'This pull request is labelled ' + LABEL_PREFIX + ANNOUNCE + ', which says agents must or can act differently, '
+      + 'and its "## Agents" line says No, so the two contradict each other. If agents should be told, delete the '
+      + '"## Agents" block and keep the label with its post. If they need not be, relabel this ' + LABEL_PREFIX + VISIBLE
+      + ', delete the "## Announcement" block and keep the No with its reason.');
   }
 
   if (!entry || entry.ok !== true) {
@@ -606,6 +681,7 @@ function gateRefusal(entry, body, scope) {
         : 'This repository\'s registry entry names no announcements channel (announceChannel), so '
           + 'that label is not in use here: delete the block.'));
   }
+  if (announces && entry.kind === VISIBLE) return visibleAgentsRefusal(agentsAnswer(body));
   return null;
 }
 
@@ -777,6 +853,7 @@ module.exports = {
   gateRefusal: gateRefusal,
   extractBlock: extractBlock,
   extractAnnouncement: extractAnnouncement,
+  extractAgents: extractAgents,
   normalizeAnnouncement: normalizeAnnouncement,
   blankRunBeforeWording: blankRunBeforeWording,
   announcementHash: announcementHash,

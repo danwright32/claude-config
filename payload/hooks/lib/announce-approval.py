@@ -637,7 +637,7 @@ def read_record():
     except FileNotFoundError:
         return [], None
     except OSError as e:
-        return None, ("the record of the wording Dan approved, " + path + ", could not be read ("
+        return None, ("this Mac's record of announcements, " + path + ", could not be read ("
                       + type(e).__name__ + ")")
     out = []
     for line in raw.split("\n"):
@@ -742,7 +742,7 @@ def _covers(count, users, pr):
 
 
 def _unwritable(path, e):
-    return ("the record of the wording Dan approved, " + path + ", could not be written ("
+    return ("this Mac's record of announcements, " + path + ", could not be written ("
             + type(e).__name__ + (": " + e.strerror if e.strerror else "") + ")")
 
 
@@ -762,7 +762,7 @@ def _append(entries):
     except OSError as e:
         return _unwritable(path, e)
     if written != len(data):
-        return ("the record of the wording Dan approved, " + path + ", took only " + str(written) + " of the "
+        return ("this Mac's record of announcements, " + path + ", took only " + str(written) + " of the "
                 + str(len(data)) + " bytes written to it")
     return None
 
@@ -2684,8 +2684,8 @@ def finishes(repo, pr, answer, payload=None, unmerged=(), spent=None):
             why.append("about " + (json.dumps(u["feature"]) if u["feature"] else "a feature it did not name") + ": " + u["why"])
     out["state"] = "owed"
     out["why"] = ". ".join(w.rstrip(".") for w in why) + "."
-    out["how"] = ("Either label this pull request changelog/announce, with its post under `## Announcement` in wording "
-                  "he approved, or " + ". Or ".join(h.rstrip(".") for h in how) + ".")
+    out["how"] = ("Either label this pull request changelog/announce, with its post under `## Announcement`, or "
+                  + ". Or ".join(h.rstrip(".") for h in how) + ".")
     return out
 
 

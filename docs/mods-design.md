@@ -6213,7 +6213,7 @@ ones marked open are the builder's choice, waiting on Dan.
 - **An announcement owed is kept beside the cards, not among them** (#3667): an announce merge's
   owed Slack draft is kept in the same store under keys of its own per pull request
   (`announce:`, `announce-out:`, `announce-done:`), outside the newest 50, so cards piling up
-  never drop it. The README section "An approved announcement is owed as a Slack draft until it is
+  never drop it. The README section "A merged announcement is owed as a Slack draft until it is
   settled (#3667)" holds the rules.
 - **The card is mod-kit's boxed card** (`$.modkit.card`, #663), since only mod-kit draws a result
   row: the state word leads the bold title in its colour (green `success`, grey, amber `warning`),
