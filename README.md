@@ -25853,8 +25853,12 @@ a flag's value is neither a dry run nor a request for help. `supabase migrations
 as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
 `bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
 and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
-reads `npx`. The reader finds a client behind `pnpx` and judges it, but does not take a run
-through `pnpx` to be one on this Mac, so that run is refused at night. Whatever the night judge
+reads `npx`, and since #6106 so does the reader when it asks where a run goes: `pnpx supabase
+migration up` and `pnpx supabase db push --local` are runs on this Mac. Two things the reader
+follows through none of them. A flag that has the fetcher fetch another package or hand its words
+to a shell (`-p`, `--package`, `-c`, `--call`, `--shell-mode`, or any flag written with `=`) makes
+the run one another program runs. And a statement file sent through `pnpx` still counts as unread
+when a later push is judged, as does one behind such a flag. Whatever the night judge
 counts as a database change must reach a verdict here. The judge counts over the commands as the
 merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
 a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
@@ -25978,24 +25982,41 @@ What the reader counts as deleting, and as a change it cannot tell:
   named by a shell variable, gone, or handed to a client another program carries, `docker exec`
   or `ssh`, counts as unread), `--db-url`, `--include-seed`,
   `--include-roles`, a different `--include-all`, a push beside another command, and a `supabase
-  migration up` that is not told to stay on this Mac. Its refusal says which of three it was: it
+  migration up` that is not told to stay on this Mac. Its refusal says which of five it was: it
   carries a target flag (`--linked`, `--db-url`, `--project-ref`), another command in the call
-  names a database client (`supabase start && supabase migration up`), or another program or a
-  shell runs it (`bash -c`, `pnpx`). The last two say to send `supabase migration up` alone.
+  names a database client and is not one the reader knows to reach no database (`psql -c 'select
+  1' && supabase migration up`), another program or a shell runs it (`bash -c`, `doppler run --`),
+  a run has a setting or another program in front of it in a call that names a client outside the
+  run (`cd supabase && SUPABASE_DB_URL=... supabase migration up`), or it is beside a command the
+  reader does not know in such a call (`make deploy && echo supabase && supabase migration up`,
+  where `make deploy` names none). The last four say to send `supabase migration up` alone.
 - Deletes nothing: the same words in a comment, a string that is stored or printed and not run, a
   `COMMENT ON` or the body of a `CREATE FUNCTION` or `PROCEDURE` (running that function later is
   another matter, below), and dropping a
   function, a policy, a trigger, an index, a view, a constraint, a default or a `NOT NULL`. An
   `UPDATE` deletes no row and goes ahead, as it did.
 - Exempt: a database on this Mac (`--local` with no other target, `supabase migration up` with no
-  target, either one through `npx`, `bunx` or `pnpm dlx` as well, a throwaway container), and a project on the
+  target, either one through `npx`, `bunx`, `pnpx` or `pnpm dlx` as well, a throwaway container), and a project on the
   checkout's approved test list (`.claude/supabase-test-projects`, #3023), for a push, for a
   `supabase db query` that is the whole of its command (a file or a statement typed into it) and
   for a connector call that names the project (the list read is the one at the project root above
   the folder the call is sent from, as for the other two); `psql` sent to a listed project is not exempt.
   `psql` aimed at a loopback address is not exempt,
   since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
-  goes ahead.
+  goes ahead. Since #6106 a run on this Mac stays exempt beside `supabase start` or `supabase
+  status` with no target flag, and beside a command that runs nothing it is handed even where its
+  words name a client: `cd`, `echo`, `printf`, `pwd`, `true`, `ls`, `mkdir`, `sleep`, and `git add`,
+  `status`, `diff` or `commit` (the lists beside `_not_local` in `db-write-calls.py`). Such a
+  command counts only by its bare name, with the git subcommand as its next word, and with no
+  redirection, substitution, shell variable, bracket, brace or `#` outside quotes, so one that
+  writes a file (`echo ... > .git/hooks/pre-commit`) or runs its words (zsh's `*(e:'...':)`) does
+  not; nor does a `printf -v`, which sets a variable, or a git command with `--output` or
+  `--ext-diff`, whole or shortened, which writes a file or runs a program. Once the call names a
+  client outside the run that way, every other command in it must be on those lists or a run on
+  this Mac, so a function or an alias made in the call cannot stand in for one, and each run must
+  be sent bare, with no setting (`SUPABASE_DB_URL=...`) and no other program (`env`, `command`)
+  in front of it. Anything else that names a client (another program, a script, a shell variable, a
+  target flag) makes the whole call one that is not on this Mac, by day and at night.
 - What the reader cannot see: what a function, trigger or rule already in the database does when a
   statement fires it, unless the push itself defines or replaces a trigger function as above; a
   function that is no trigger function, replaced with a deleting body, that something already in

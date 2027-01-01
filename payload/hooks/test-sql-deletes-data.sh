@@ -756,6 +756,25 @@ DATABASE_LIST='[]' run "an empty list counts nothing" "$PASSES" "ls -la"
 run "a migration up through npx, which goes to the database on this Mac, goes ahead" "$PASSES" "npx supabase migration up"
 run "and one through npx with a flag of its own" "$PASSES" "npx -y supabase migration up"
 DATABASE_LIST="$ONE" run "a push through bunx to the database on this Mac goes ahead" "$PASSES" "bunx supabase db push --local"
+run "a migration up through pnpx, which goes to the database on this Mac, goes ahead as through npx" "$PASSES" "pnpx supabase migration up"
+run "and one through pnpx with a flag of its own" "$PASSES" "pnpx -y supabase migration up"
+run "and one through pnpx at a named version" "$PASSES" "pnpx supabase@latest migration up"
+DATABASE_LIST="$ONE" run "a push through pnpx to the database on this Mac goes ahead" "$PASSES" "pnpx supabase db push --local"
+run "a migration up through pnpx to the linked database is still refused" 'refuse|False|True|run supabase migration up|*not on this Mac (it carries --linked)*' "pnpx supabase migration up --linked"
+run "and so is one through pnpx to a database by its address" 'refuse|False|True|run supabase migration up|*not on this Mac (it carries --db-url)*' "pnpx supabase migration up --db-url postgresql://u:p@db.other-host.example/app"
+run "a migration up behind a pnpx flag that takes a value is not read as local" 'refuse|False|*' "pnpx --package x supabase migration up"
+run "nor is one behind a package pnpx is told to fetch by -p" 'refuse|False|*' "pnpx -p x supabase migration up"
+for fetcher in npx pnpx bunx "pnpm dlx"; do
+  run "a migration up through $fetcher at a version written as a number goes ahead" "$PASSES" "$fetcher supabase@2.1.0 migration up"
+  for flag in --package=x -p=x --call=x -c --shell-mode; do
+    run "a migration up behind a flag that has $fetcher fetch another package, or hand its words to a shell, is not read as local: $flag" 'refuse|False|True|run supabase migration up|*not sent as its own command*' "$fetcher $flag supabase migration up"
+  done
+done
+run "a push through pnpx to the linked database is refused as not the whole of its command, as through npx" 'refuse|False|True|run supabase db push|*not the whole*' "pnpx supabase db push --linked"
+run "and so is one through pnpx that names no database" 'refuse|False|True|run supabase db push|*not the whole*' "pnpx supabase db push"
+run "a delete sent by db query through pnpx to the linked database is refused" 'refuse|True|False|run a statement with db query|*' "pnpx supabase db query --linked 'delete from runs'"
+run "a delete sent by psql through pnpx is refused" 'refuse|True|False|run a statement with psql|*' "pnpx psql -c 'delete from runs'"
+run "a shell that pnpx starts to run a push to the linked database is refused" 'refuse|False|*' "pnpx -c 'supabase db push --linked'"
 run "a migration up through npx to the linked database is still refused" 'refuse|False|True|run supabase migration up|*not on this Mac*' "npx supabase migration up --linked"
 run "a migration up behind an npx flag that takes a value is not read as local" 'refuse|False|*' "npx --package x supabase migration up"
 run "a migration up of the linked database through npx at a named version is refused" 'refuse|False|True|run supabase migration up|*not on this Mac*' "npx supabase@latest migration up --linked"
@@ -766,9 +785,6 @@ while IFS= read -r beside; do
   run "a migration up beside another command that names a client is still refused, as beside it: $beside" 'refuse|False|True|run supabase migration up|*another command in the call names a database client*send `supabase migration up` alone*' "$beside"
   lacks "and it is not said to go to a database that is not on this Mac: $beside" "not on this Mac" Bash "$(bash_in "$beside")" "$PROJ" "$NONE_T"
 done <<'BESIDE'
-supabase start && supabase migration up
-cd ~/code/supabase && supabase migration up
-echo supabase; supabase migration up
 psql -c 'select 1' && supabase migration up
 supabase migration up && supabase db push
 BESIDE
@@ -778,10 +794,98 @@ while IFS= read -r through; do
   lacks "nor to have another command beside it: $through" "another command in the call" Bash "$(bash_in "$through")" "$PROJ" "$NONE_T"
 done <<'THROUGH'
 bash -c 'supabase migration up'
-pnpx supabase migration up
 doppler run -- supabase migration up
 THROUGH
 run "a migration up of the linked project beside another command is said to go to one that is not on this Mac" 'refuse|False|True|run supabase migration up|*not on this Mac (it carries --linked)*' "supabase start && supabase migration up --linked"
+while IFS= read -r beside; do
+  [ -n "$beside" ] || continue
+  run "a run on this Mac beside commands that reach no database goes ahead: $beside" "$PASSES" "$beside"
+done <<'RUNS'
+supabase start && supabase migration up
+cd ~/code/supabase && supabase migration up
+echo supabase; supabase migration up
+supabase db push --local && git add supabase/migrations
+cd supabase && supabase migration up
+supabase migration up && echo "supabase done"
+supabase status && supabase db push --local && git status && git commit -m "supabase migrations"
+mkdir -p supabase/migrations && supabase migration up
+make build && supabase migration up
+supabase db push --local && rm -rf build
+pnpx supabase start && pnpx supabase migration up && git add supabase/migrations/*.sql
+printf '%s\n' "psql is not run here" && sleep 1 && ls supabase && pwd && true && supabase migration up
+RUNS
+while IFS= read -r beside; do
+  [ -n "$beside" ] || continue
+  run "a run on this Mac beside a command that reaches a live database, or that cannot be read, is still refused: $beside" 'refuse|*' "$beside"
+done <<'REFUSED'
+supabase start && supabase migration up --linked
+supabase start && supabase db push
+supabase start && supabase db push --linked
+echo supabase && supabase db push --db-url postgresql://u:p@db.other-host.example/app
+cd supabase && supabase migration up --project-ref abcdefghijklmnopqrst
+supabase link --project-ref abcdefghijklmnopqrst && supabase migration up
+git add supabase/migrations && psql -c "delete from runs"
+supabase start && supabase db query --linked "delete from runs"
+echo() { "$@"; }; echo supabase db push --linked && supabase migration up
+alias go='supabase db push --linked'; supabase migration up
+trap 'supabase db push --linked' EXIT; supabase migration up
+python3 -c 'import os; os.system("psql -c \"delete from t\"")' && supabase migration up
+echo "supabase db push --linked" | sh; supabase migration up
+git -c alias.x='!supabase db push --linked' x && supabase migration up
+echo "supabase $TARGET" && supabase migration up
+./echo supabase db push --linked && supabase migration up
+npm run supabase:deploy && supabase migration up
+make deploy && echo supabase && supabase migration up
+supabase start && ./node_modules/.bin/supabase migration up
+supabase start && cat list.txt | xargs supabase migration up
+supabase migration up && bash supabase/deploy.sh
+supabase functions deploy f && supabase migration up
+supabase db reset --linked && supabase migration up
+echo supabase > >(psql -c "delete from runs") && supabase migration up
+FOO=1 echo supabase && supabase migration up
+git grep -Opsql supabase && supabase migration up
+supabase stop --no-backup && supabase migration up
+echo "supabase db push --linked" > .git/hooks/pre-commit && git commit -m x && supabase migration up
+printf 'psql -c "delete from runs"\n' >> .husky/pre-commit; git commit -m x; supabase migration up
+echo *(e:'supabase db push --linked':) && supabase migration up
+echo =(supabase db push --linked) && supabase migration up
+echo `supabase db push --linked` && supabase migration up
+echo <(supabase db push --linked) && supabase migration up
+/bin/echo supabase && supabase migration up
+command echo supabase && supabase migration up
+git -C ../supabase commit -m x && supabase migration up
+git --exec-path=./supabase status && supabase migration up
+git push supabase main && supabase migration up
+alias echo='sh -c'; echo "supabase db push --linked"; supabase migration up
+alias -g start='db push --linked'; supabase start; supabase migration up
+make build && supabase start && supabase migration up
+export GIT_EXTERNAL_DIFF=./deploy.sh; git diff supabase; supabase migration up
+supabase start --linked && supabase migration up
+supabase status --project-ref abcdefghijklmnopqrst && supabase migration up
+supabase start && pnpx supabase migration up --linked
+pnpx supabase start && pnpx -p x supabase migration up
+cd supabase && pnpx supabase db push
+if true; then echo supabase; fi; make deploy; supabase migration up
+git diff --output=.husky/pre-commit supabase && git commit -m x && supabase migration up
+git diff --ext-diff supabase && supabase migration up
+cd supabase && SUPABASE_DB_URL=postgres://h/d supabase migration up
+echo supabase && env SUPABASE_DB_URL=postgres://h/d supabase migration up
+supabase start && PGHOST=db.other-host.example supabase migration up
+echo supabase && command supabase migration up
+printf -v PATH '%s' ./supabase/bin && supabase migration up
+git diff --out=.husky/pre-commit supabase && git commit -m x && supabase migration up
+FOO=1 supabase start && supabase migration up
+REFUSED
+UNKNOWN_BESIDE='make deploy && echo supabase && supabase migration up'
+run "a migration up beside a command the reader does not know, in a call that names a client outside the run, is refused in words that are true of it" 'refuse|False|True|run supabase migration up|*does not know to reach no database (make deploy)*names a database client outside the run*send `supabase migration up` alone*' "$UNKNOWN_BESIDE"
+lacks "and no other command is said to name a database client, since make deploy names none" "another command in the call names a database client" Bash "$(bash_in "$UNKNOWN_BESIDE")" "$PROJ" "$NONE_T"
+lacks "nor is it said to go to a database that is not on this Mac" "not on this Mac" Bash "$(bash_in "$UNKNOWN_BESIDE")" "$PROJ" "$NONE_T"
+run "the same is said of one beside supabase start and a command the reader does not know" 'refuse|False|True|run supabase migration up|*does not know to reach no database (make build)*names a database client outside the run*' "make build && supabase start && supabase migration up"
+SET_IN_FRONT='cd supabase && SUPABASE_DB_URL=postgres://h/d supabase migration up'
+run "a migration up with a setting in front, in a call that names a client outside the run, is refused in words that are true of it" 'refuse|False|True|run supabase migration up|*a setting or another program in front of it (SUPABASE_DB_URL=postgres://h/d supabase migration up)*names a database client outside the run*send `supabase migration up` alone*' "$SET_IN_FRONT"
+lacks "and it is not said to be beside a command the reader does not know" "does not know to reach no database" Bash "$(bash_in "$SET_IN_FRONT")" "$PROJ" "$NONE_T"
+run "a migration up with a setting in front and nothing else in the call goes ahead, as it did" "$PASSES" "SUPABASE_X=1 supabase migration up"
+run "a migration up beside an echo that writes a file is refused as beside a command that names a client" 'refuse|False|True|run supabase migration up|*another command in the call names a database client (echo supabase > out.txt)*not one this reader knows to reach no database*' "echo supabase > out.txt && supabase migration up"
 run "a delete sent by db query through bunx at a named version is refused" 'refuse|True|False|run a statement with db query|*' "bunx supabase@latest db query --linked 'delete from runs'"
 run "a package that only starts with a client's name is not read as the client" "$PASSES" "npx supabase-to-zod@latest --input types.ts"
 run "a host that ssh is given a client's name as the user of is not read as the client, and the command line after it is" 'refuse|True|False|run a statement with psql|*' "ssh supabase@db.example.com \"psql -c 'delete from runs'\""
@@ -880,6 +984,12 @@ talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="psql -f
 sends "a psql file that deletes from that table, sent after the dry run, makes it stale" 'refuse|False|True|*|*schema_migrations*unrecord.sql*after the dry run*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="npx supabase db query --linked -f $WORK/unrecord.sql && ls"
 sends "the same file sent through npx beside another command makes it stale" 'refuse|False|True|*|*schema_migrations*unrecord.sql*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="pnpx supabase db query --linked -f $WORK/read.sql"
+sends "a file sent through pnpx after the dry run still makes it stale, since the reader does not follow pnpx to the file" 'refuse|False|True|*|*read.sql*where pnpx runs the client*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="npx --package=x supabase db query --linked -f $WORK/unrecord.sql"
+sends "a file sent through npx behind a flag that fetches another package makes it stale, as one the reader does not follow" 'refuse|False|True|*|*unrecord.sql*where npx runs the client*after the dry run*' "$T"
+talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="npx -p x supabase db query --linked -f $WORK/unrecord.sql"
+sends "and so does one behind that flag with its package as the next word" 'refuse|False|True|*|*unrecord.sql*where npx runs the client*after the dry run*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="supabase db query --linked -f $WORK/gone.sql"
 sends "a db query file that cannot be read, sent after the dry run, makes it stale" 'refuse|False|True|*|*gone.sql*could not be read*after the dry run*' "$T"
 talk "$T" s1 cmd="$DRY" cwd="$PROJ" out="$(dry_out 001_first.sql)" then="psql --file $WORK/gone.sql"

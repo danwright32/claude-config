@@ -714,8 +714,18 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
                                "reader can tell; use `supabase db push`, after its dry run", False, True)
             if kind == calls.BESIDE_A_CLIENT:
                 return _refuse("run supabase migration up", "another command in the call names a database client ("
-                               + shown + "), and this reader takes a run to stay on this Mac only where no other "
-                               "command does; send `supabase migration up` alone", False, True)
+                               + shown + ") and is not one this reader knows to reach no database, so the run is "
+                               "not taken to stay on this Mac; send `supabase migration up` alone", False, True)
+            if kind == calls.SET_IN_FRONT:
+                return _refuse("run supabase migration up", "a run in the call has a setting or another program in "
+                               "front of it (" + shown + "), in a call that also names a database client outside the "
+                               "run: this reader lets that stand only where each run is sent bare; send `supabase "
+                               "migration up` alone", False, True)
+            if kind == calls.BESIDE_AN_UNKNOWN:
+                return _refuse("run supabase migration up", "it is beside a command this reader does not know to "
+                               "reach no database (" + shown + "), in a call that also names a database client "
+                               "outside the run: this reader lets that stand only where it knows every command in "
+                               "the call; send `supabase migration up` alone", False, True)
             return _refuse("run supabase migration up", "it is not sent as its own command: another program or a "
                            "shell runs it, or its words are filled in as it runs" + (" (" + shown + ")" if shown else "")
                            + ", so which database it goes to could not be told; send `supabase migration up` alone, "
