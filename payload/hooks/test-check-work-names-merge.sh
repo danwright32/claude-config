@@ -111,6 +111,17 @@ case "$*" in
       fails) printf 'gh: Bad Gateway (HTTP 502)\n' >&2; exit 1 ;;
       *) printf '{"name":"work-names.py"}\n' ;;
     esac ;;
+  *"/compare/"*)
+    asked="$*"; page="${asked##*page=}"
+    if [ -n "${FAKE_CLOCK_AT_PAGE+set}" ] && [ "$page" = "${FAKE_CLOCK_PAGE:-1}" ]; then printf '%s\n' "$FAKE_CLOCK_AT_PAGE" > "$WN_MERGE_CLOCK_FILE"; fi
+    if [ "$page" = "${FAKE_PAGE_ERR_AT:-}" ] && [ ! -f "${FAKE_PAGE_ERR_ONCE:-/nowhere/never}" ]; then
+      [ -z "${FAKE_PAGE_ERR_ONCE:-}" ] || : > "$FAKE_PAGE_ERR_ONCE"
+      printf '%s\n' "$FAKE_PAGE_ERR" >&2; exit 1
+    fi
+    if [ -f "$FAKE_PAGES/page-$page.json" ]; then cat "$FAKE_PAGES/page-$page.json"; else cat "$FAKE_PAGES/past-the-end.json"; fi ;;
+  "api repos/acme/widget/pulls/7")
+    if [ -n "${FAKE_PULL_ERR:-}" ]; then printf '%s\n' "$FAKE_PULL_ERR" >&2; exit 1; fi
+    cat "$FAKE_PAGES/pull.json" ;;
   *"api graphql"*) printf '%s\n' "${FAKE_NODE_JSON:-}" ;;
 esac
 SH
@@ -143,6 +154,7 @@ run_hook() {
       "$(printf '%s' "$cmd" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
       "$(printf '%s' "$WORK/repo" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
     | ( cd "$WORK/repo" && env PATH="$WORK/bin:$PATH" FAKE_PR_JSON="$WORK/pr.json" FAKE_GH_LOG="$WORK/gh.log" FAKE_LIST="$WORK/list.json" \
+          FAKE_PAGES="$WORK/pages" \
           WORK_NAMES_EXTRA_HASHES="$FAKE_HASH" WORK_NAMES_REGISTRY_READER="$WORK/registry-missing.js" \
           WN_MERGE_SLEEP=true HOOK_TESTS_RUNNING=1 WN_MERGE_CLOCK_FILE="$WORK/clock" STUB_BUDGET_FILE="$WORK/budget" \
           "$@" ${alarm[@]+"${alarm[@]}"} bash "$HOOK" 2>&1 ))"
@@ -331,15 +343,6 @@ expect_deny "an answer about another repository is refused" "someone/else"
 printf '%s' '{"number":7,"url":"https://github.com/acme/widget/pull/7","baseRefOid":"b0b0","title":"t","body":"b"}' > "$WORK/pr.json"
 run_hook "$MERGE 7 --squash"
 expect_deny "an answer with no commit list cannot be judged" "Cannot tell"
-# gh reads a pull request's commits a page at a time and hands back one page, so a list as long as a
-# page may be cut short, with the later messages never seen: that is no clean list.
-python3 -c '
-import json
-commits = [{"oid": "%040x" % i, "messageHeadline": "Step %d" % i, "messageBody": ""} for i in range(100)]
-print(json.dumps({"number": 7, "url": "https://github.com/acme/widget/pull/7", "baseRefOid": "b0b0",
-                  "title": "t", "body": "b", "commits": commits}))' > "$WORK/pr.json"
-run_hook "$MERGE 7 --squash"
-expect_deny "a commit list as long as one page of gh's answer may be cut short, and is refused" "100 commits"
 pr_json "Add the reader" "Adds the reader." "clean" > "$WORK/pr.json"
 run_hook "$MERGE 7 --squash" WORK_NAMES_REGISTRY_READER="$WORK/registry-broken.js"
 expect_deny "a scanner that cannot judge refuses rather than passes" "gave no verdict"
@@ -483,6 +486,169 @@ run_hook "$TOOL_MERGE" PATH="$NOPY"
 expect_deny "with no python3 a pull request in a guarded repository is refused, not passed unread" "python3"
 run_hook "$TOOL_MERGE" PATH="$NOPY" FAKE_SCOPE=absent
 expect_allow "with no python3 a repository that is not guarded loses nothing"
+
+cat > "$WORK/long-pr.py" <<'PY'
+import json, os, shutil, sys
+
+work, n = sys.argv[1], int(sys.argv[2])
+opt = dict(a.split("=", 1) for a in sys.argv[3:])
+PAGE = 100
+
+
+def sha(i):
+    return "%07x" % (i + 1) + "c" * 33
+
+
+commits = [{"sha": sha(i), "commit": {"message": "Step\n\nrefs widget#3"}} for i in range(n)]
+if "named" in opt:
+    commits[int(opt["named"])]["commit"]["message"] = "Quote the refusal\n\nit named acme-hq/widget#4 in the fixture"
+if "odd" in opt:
+    commits[int(opt["odd"])]["commit"]["message"] = opt["oddtext"].replace("NUL", "\x00").replace("NL", "\n")
+if "twice" in opt:
+    commits[int(opt["twice"])] = dict(commits[int(opt["twice"]) - 1])
+head = sha(n - 1)
+listed = commits[:n - int(opt.get("short", 0))]
+stated = int(opt.get("stated", n))
+
+pages = os.path.join(work, "pages")
+shutil.rmtree(pages, ignore_errors=True)
+os.makedirs(pages)
+for start in range(0, len(listed), PAGE):
+    number = start // PAGE + 1
+    total = int(opt["page2stated"]) if number == 2 and "page2stated" in opt else stated
+    answer = {"total_commits": total, "commits": listed[start:start + PAGE]}
+    if opt.get("shapeless") == str(number):
+        answer = {"message": "nothing a commit list could be read from"}
+    with open(os.path.join(pages, "page-%d.json" % number), "w") as f:
+        json.dump(answer, f)
+with open(os.path.join(pages, "past-the-end.json"), "w") as f:
+    json.dump({"total_commits": stated, "commits": []}, f)
+with open(os.path.join(pages, "pull.json"), "w") as f:
+    json.dump({"head": {"sha": opt.get("pullhead", head)}, "commits": int(opt.get("pullcount", n))}, f)
+
+view_commits = []
+for c in commits[:PAGE]:
+    headline, _, body = c["commit"]["message"].partition("\n\n")
+    view_commits.append({"oid": c["sha"], "messageHeadline": headline, "messageBody": body})
+view = {"number": 7, "url": "https://github.com/acme/widget/pull/7", "baseRefOid": "b0b0b0b0b0b0b0b0b0b0",
+        "headRefOid": head, "title": "Add the reader", "body": "Adds the reader.", "commits": view_commits}
+if "nohead" in opt:
+    del view["headRefOid"]
+with open(os.path.join(work, "pr.json"), "w") as f:
+    json.dump(view, f)
+PY
+long_pr() { python3 "$WORK/long-pr.py" "$WORK" "$@"; }
+asked() { grep -c -- "$1" "$WORK/gh.log"; }
+no_old_advice() {  # $1 = description
+  if says "Squash" || says "force push"; then fail "$1: the refusal still says to squash or force push: $hook_out"; else pass; fi
+}
+
+pr_json "Add the reader" "Adds the reader." "clean" > "$WORK/pr.json"
+run_hook "$MERGE 7 --squash"
+short_calls="$(wc -l < "$WORK/gh.log" | tr -d ' ')"
+long_pr 99
+run_hook "$MERGE 7 --squash"
+expect_allow "99 clean commits pass"
+if [ "$(wc -l < "$WORK/gh.log" | tr -d ' ')" = "$short_calls" ] && [ "$(asked '/compare/')" = 0 ] && [ "$(asked 'pulls/7')" = 0 ]; then pass
+else fail "a pull request under 100 commits cost a request a short one does not ($short_calls calls for two commits): $(cat "$WORK/gh.log")"; fi
+long_pr 99 named=98
+run_hook "$MERGE 7 --squash"
+expect_deny "the last of 99 commits naming a work organisation is refused from the one answer" "commit 0000063:3: a work organisation name"
+long_pr 99 odd=50 oddtext='SteadyNLNLoneNULtwo'
+run_hook "$MERGE 7 --squash"
+expect_allow "a NUL inside a clean message of a short pull request does not cut the scanner's stream short"
+
+long_pr 100
+run_hook "$MERGE 7 --squash"
+expect_allow "100 clean commits, as many as gh's one page holds, pass once every one is read"
+if [ "$(asked 'page=1')" = 1 ] && [ "$(asked '/compare/')" = 1 ] && [ "$(asked 'pulls/7')" = 1 ]; then pass
+else fail "100 commits are one page and one read of the pull request after it: $(cat "$WORK/gh.log")"; fi
+long_pr 150
+run_hook "$MERGE 7 --squash"
+expect_allow "150 clean commits pass, counted as 150 though every one carries the same message"
+if grep -q 'compare/b0b0b0b0b0b0b0b0b0b0\.\.\.0000096c.*page=2$' "$WORK/gh.log" && [ "$(asked '/compare/')" = 2 ]; then pass
+else fail "150 commits are two pages between the base and the head the answer named: $(cat "$WORK/gh.log")"; fi
+long_pr 150 named=120
+run_hook "$MERGE 7 --squash"
+expect_deny "a work organisation named only in commit 121 of 150 is refused, naming that commit" "commit 0000079:3: a work organisation name"
+never_repeats "a refusal of a commit past the first page"
+long_pr 300 named=270
+run_hook "$MERGE 7 --squash"
+expect_deny "a work organisation named only in commit 271 of 300 is refused, naming that commit" "commit 000010f:3: a work organisation name"
+long_pr 150 odd=119 oddtext='He said "stop"NLNLlineNULcommit 0000001NULNLNLsee acme-hq/widget#4'
+run_hook "$MERGE 7 --squash"
+expect_deny "a quote, a newline and a NUL inside a message stay that commit's text" "commit 0000078:5: a work organisation name"
+if says "commit 0000001:"; then fail "a NUL inside a message started a text of its own: $hook_out"; else pass; fi
+
+long_pr 150 stated=160
+run_hook "$MERGE 7 --squash"
+expect_deny "a total GitHub states that the pages do not reach is refused" "GitHub states 160 commits"
+expect_deny "and says how many were listed" "its pages listed 150"
+no_old_advice "a list that is not whole"
+long_pr 150 short=30
+run_hook "$MERGE 7 --squash"
+expect_deny "a second page that ends early is refused" "its pages listed 120"
+long_pr 150 stated=140
+run_hook "$MERGE 7 --squash"
+expect_deny "more commits listed than the total states is refused" "its pages listed 150"
+long_pr 150 page2stated=151
+run_hook "$MERGE 7 --squash"
+expect_deny "a total that differs between two pages is refused" "150 commits on page 1 and 151 on page 2"
+long_pr 150 twice=120
+run_hook "$MERGE 7 --squash"
+expect_deny "a commit listed twice is refused, since another may be missing" "only 149 of them are distinct"
+long_pr 150 shapeless=2
+run_hook "$MERGE 7 --squash"
+expect_deny "a page carrying no commit list is refused" "carried no total and commit list"
+expect_deny "and says how far the reading got" "100 of 150 read"
+long_pr 150 nohead=1
+run_hook "$MERGE 7 --squash"
+expect_deny "100 commits or more with no head commit named cannot be read page by page" "named no head commit"
+if [ "$(asked '/compare/')" = 0 ]; then pass; else fail "pages were asked for with no head to read them at: $(cat "$WORK/gh.log")"; fi
+
+long_pr 150
+run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Unprocessable Entity (HTTP 422)"
+expect_deny "a page GitHub refuses is refused, naming the page" "page 2 of the commits"
+expect_deny "with what GitHub said" "HTTP 422"
+expect_deny "and how far the reading got" "100 of 150 read"
+no_old_advice "a failed page"
+if [ "$(asked 'page=2')" = 1 ]; then pass; else fail "a page GitHub refused was asked for again: $(cat "$WORK/gh.log")"; fi
+run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=1 FAKE_PAGE_ERR="gh: Not Found (HTTP 404)"
+expect_deny "a comparison GitHub does not have is refused, never read as no commits" "GitHub has nothing at page 1 of the commits"
+run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" WN_MERGE_READ_TRIES=3
+expect_deny "a page that fails on every try is refused" "page 2 of the commits"
+expect_deny "as GitHub not answering within the budget" "did not answer within this hook's read budget"
+if [ "$(asked 'page=2')" = 3 ]; then pass; else fail "a page that failed transiently was not asked for 3 times: $(cat "$WORK/gh.log")"; fi
+rm -f "$WORK/failed-once"
+run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" FAKE_PAGE_ERR_ONCE="$WORK/failed-once" WN_MERGE_READ_TRIES=3
+expect_allow "a page that fails once and then answers is read"
+if [ "$(asked 'page=2')" = 2 ]; then pass; else fail "the page that failed once was not asked for twice: $(cat "$WORK/gh.log")"; fi
+
+long_pr 150 pullhead=9999999ddddddddddddddddddddddddddddddddd
+run_hook "$MERGE 7 --squash"
+expect_deny "a head that moved while the pages were read is refused" "head was 0000096 when its commits were read and is 9999999 now"
+no_old_advice "a head that moved"
+long_pr 150 pullcount=151
+run_hook "$MERGE 7 --squash"
+expect_deny "a pull request stating another count than the pages is refused" "GitHub states 151 commits on PR #7 and 150 between"
+long_pr 150
+run_hook "$MERGE 7 --squash" FAKE_PULL_ERR="gh: Unprocessable Entity (HTTP 422)"
+expect_deny "a pull request that cannot be read again after its commits is refused" "asked again after its commits were read"
+expect_deny "saying what is then not known" "Whether a push arrived"
+printf '{"head":{},"commits":150}\n' > "$WORK/pages/pull.json"
+run_hook "$MERGE 7 --squash"
+expect_deny "a second answer naming no head is refused" "named no head commit and commit count"
+
+long_pr 150
+run_hook "$MERGE 7 --squash" FAKE_CLOCK_PAGE=1 FAKE_CLOCK_AT_PAGE=$(( READ_USED + 1 ))
+expect_deny "time running out between two pages is refused" "ran out before page 2 of the commits"
+expect_deny "saying how far the reading got" "100 of 150 read"
+no_old_advice "time running out"
+if [ "$(asked 'page=2')" = 0 ]; then pass; else fail "a page was asked for after the read budget was spent: $(cat "$WORK/gh.log")"; fi
+run_hook "$MERGE 7 --squash" FAKE_CLOCK_PAGE=2 FAKE_CLOCK_AT_PAGE=$(( READ_USED + 1 ))
+expect_deny "time running out before the pull request is read again is refused" "ran out before PR #7 in acme/widget, asked again"
+run_hook "$MERGE 7 --squash" FAKE_CLOCK_PAGE=2 FAKE_CLOCK_AT_PAGE=$(( READ_USED ))
+expect_allow "pages that end on the last second of the budget are read, and the list still has its time"
 
 echo
 echo "passed: $passed   failed: $failed"

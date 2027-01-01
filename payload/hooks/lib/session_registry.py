@@ -82,9 +82,28 @@ def written_before_start(record, pid):
         return False
 
 
+def session_named(record):
+    try:
+        with open(record, errors="replace") as fh:
+            r = json.load(fh)
+    except Exception:
+        return None
+    sid = r.get("sessionId") if isinstance(r, dict) else None
+    return sid if isinstance(sid, str) and SESSION_ID.match(sid) else None
+
+
 class Processes:
-    def __init__(self, path):
-        self.running, self.unread = {}, None
+    def __init__(self, path, asker=None, stamped=()):
+        self.running, self.ended, self.unread = {}, set(), None
+        self._read(path)
+        if self.unread is None:
+            missing = [(asker, "is the one asking")] if asker is not None and asker not in self.running else [
+                (sid, "the session registry saw within the last %d minutes" % (DEAD_MS // 60_000))
+                for sid in sorted(set(stamped) - {asker} - set(self.running) - self.ended)]
+            if missing:
+                self.unread = "Claude Code's process records %s name no running process for session %s, which %s" % ((path,) + missing[0])
+
+    def _read(self, path):
         try:
             names = sorted(os.listdir(path))
         except OSError as e:
@@ -92,9 +111,12 @@ class Processes:
             return
         for name in names:
             m = PROCESS_RECORD.match(name)
-            if not m or not is_running(int(m.group(1))):
+            if not m:
                 continue
             full = os.path.join(path, name)
+            if not is_running(int(m.group(1))):
+                self.ended.add(session_named(full))
+                continue
             try:
                 with open(full, errors="replace") as fh:
                     r = json.load(fh)
@@ -124,8 +146,8 @@ class Processes:
 class Registry:
     """The registry read once per call. `missing` names a directory that cannot be read at all."""
 
-    def __init__(self, path, now):
-        self.path, self.now = path, now
+    def __init__(self, path, now, asker=None):
+        self.path, self.now, self.asker = path, now, asker
         self.missing = None
         self._processes = None
         try:
@@ -137,8 +159,26 @@ class Registry:
     @property
     def processes(self):
         if self._processes is None:
-            self._processes = Processes(processes_path(self.path))
+            stamped = self.stamped()
+            self._processes = Processes(processes_path(self.path), self.asker, stamped)
         return self._processes
+
+    def stamped(self):
+        out = []
+        for name in self.names:
+            if not name.endswith(".json") or name.startswith("."):
+                continue
+            try:
+                with open(os.path.join(self.path, name), errors="replace") as fh:
+                    r = json.load(fh)
+            except Exception:
+                continue
+            if not isinstance(r, dict) or not num(r.get("lastSeen")) or r.get("closedAt") is not None:
+                continue
+            sid = r.get("sessionId")
+            if self.now - r["lastSeen"] <= DEAD_MS and isinstance(sid, str) and SESSION_ID.match(sid):
+                out.append(sid)
+        return out
 
     def session(self, sid, by_stamp=False):
         if self.missing:
@@ -200,13 +240,14 @@ class Registry:
 
 
 def ended(registry, self_id, sids):
-    """The ids among `sids` whose session has ended, or none at all when the registry cannot vouch for itself."""
     if registry.missing:
         return [], registry.missing
     state, why = registry.session(self_id, by_stamp=True)
     if state != "open":
         return [], "the session registry does not show this session (%s) open%s, so it is not believed about any other" % (self_id, ": " + why if why else "")
-    return [s for s in sids if registry.session(s)[0] == "gone"], ""
+    states = [(s, registry.session(s)[0]) for s in sids]
+    is_any_untold = any(st == "unknown" for _, st in states)
+    return [s for s, st in states if st == "gone"], (is_any_untold and registry.processes.unread) or ""
 
 
 def short_name(sid):
@@ -377,7 +418,7 @@ def main(argv):
             print("session_registry.py: NOW_MS must be a whole number of milliseconds, got %r" % argv[2], file=sys.stderr)
             return 2
         shorts = [l.strip() for l in io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
-        for s, st, why in claims(Registry(default_path(), now), argv[3], shorts):
+        for s, st, why in claims(Registry(default_path(), now, argv[3]), argv[3], shorts):
             print("%s\t%s\t%s" % (s, st, why))
         return 0
     if len(argv) == 4 and argv[1] == "ended":
@@ -387,7 +428,7 @@ def main(argv):
             print("session_registry.py: NOW_MS must be a whole number of milliseconds, got %r" % argv[2], file=sys.stderr)
             return 2
         sids = [l.strip() for l in io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
-        out, why = ended(Registry(default_path(), now), argv[3], sids)
+        out, why = ended(Registry(default_path(), now, argv[3]), argv[3], sids)
         if why:
             print("session_registry.py: %s" % why, file=sys.stderr)
         for s in out:
