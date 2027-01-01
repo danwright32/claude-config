@@ -329,7 +329,10 @@ expect_allow "a command that merges nothing"
 if [ -s "$WORK/gh.log" ]; then fail "a command that merges nothing still asked GitHub: $(cat "$WORK/gh.log")"; else pass; fi
 
 # 3. Cannot tell is never "nothing wrong" (L98, L490).
-run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3
+CLOCK_HELD="SECONDS=-100000"
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails SECONDS=1000
+expect_deny "(control) the gate's read budget is timed on the SECONDS a case starts it with" "this hook's read budget of $READ_USED seconds was spent"
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 "$CLOCK_HELD"
 expect_deny "a scope read that keeps failing is a refusal" "Cannot tell"
 tries="$(grep -c 'contents/payload' "$WORK/gh.log")"
 if [ "$tries" -ge 3 ]; then pass; else fail "a transient scope failure was asked $tries times, wanted 3"; fi
@@ -390,9 +393,9 @@ chmod +x "$WORK/record-sleep"
 # cases record their waits too and still never wait in real time.
 mkdir -p "$WORK/sleep-bin"
 cp "$WORK/record-sleep" "$WORK/sleep-bin/sleep"
-slept_run() {  # [VAR=value ...] ; a scope read that keeps failing, its waits in $WORK/slept
+slept_run() {
   rm -f "$WORK/slept"
-  run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_SLEEP="$WORK/record-sleep" SLEPT_FILE="$WORK/slept" \
+  run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_SLEEP="$WORK/record-sleep" SLEPT_FILE="$WORK/slept" "$CLOCK_HELD" \
     PATH="$WORK/sleep-bin:$WORK/bin:$PATH" "$@"
   slept="$(cat "$WORK/slept" 2>/dev/null | tr '\n' ' ')"
 }
@@ -615,12 +618,12 @@ no_old_advice "a failed page"
 if [ "$(asked 'page=2')" = 1 ]; then pass; else fail "a page GitHub refused was asked for again: $(cat "$WORK/gh.log")"; fi
 run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=1 FAKE_PAGE_ERR="gh: Not Found (HTTP 404)"
 expect_deny "a comparison GitHub does not have is refused, never read as no commits" "GitHub has nothing at page 1 of the commits"
-run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" WN_MERGE_READ_TRIES=3
+run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" WN_MERGE_READ_TRIES=3 "$CLOCK_HELD"
 expect_deny "a page that fails on every try is refused" "page 2 of the commits"
 expect_deny "as GitHub not answering within the budget" "did not answer within this hook's read budget"
 if [ "$(asked 'page=2')" = 3 ]; then pass; else fail "a page that failed transiently was not asked for 3 times: $(cat "$WORK/gh.log")"; fi
 rm -f "$WORK/failed-once"
-run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" FAKE_PAGE_ERR_ONCE="$WORK/failed-once" WN_MERGE_READ_TRIES=3
+run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" FAKE_PAGE_ERR_ONCE="$WORK/failed-once" WN_MERGE_READ_TRIES=3 "$CLOCK_HELD"
 expect_allow "a page that fails once and then answers is read"
 if [ "$(asked 'page=2')" = 2 ]; then pass; else fail "the page that failed once was not asked for twice: $(cat "$WORK/gh.log")"; fi
 
