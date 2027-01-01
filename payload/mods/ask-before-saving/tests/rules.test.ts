@@ -3,12 +3,13 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
 import { againOf, approvalOf, byShellOnly, lessonsByShell, pickerOnly } from '../hooks/rules.ts'
+import { register } from '../hooks/register.ts'
 import { answeredBefore, editFirstInstruction, lessonNote, memoryNote, noSaveWaiting, notTriedByEdit, sendFirstNote, unknownRemedy, type HandedUnknown } from '../hooks/rules.ts'
 import { NO_FACTS, cannotHold, cannotName, coversFacts, entriesTouched, factNames, factsAsk, factsSaid, heldToFacts, lessonFacts, notCovered, unnamed, unshownName } from '../hooks/rules.ts'
 import { SHAPED, entryOf, without } from './lessons-shaped.ts'
 import { LESSON_SHORT_KEY, MAX_CHECK, MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SHORT, MAX_SHORT_TEXT, QUESTION_COLUMNS, addsThis, askFault, checkLine, editedFile, indexLineAdded, linksOnlyTo, memoryFileOf, readCheckLine, readShortLine, rowsAt, ruleText, shellAppended, shortLine, shownFault, unseenIn } from '../hooks/rules.ts'
 import type { AskBeforeSavingApproval } from '../types/index.d.ts'
-import { APPROVAL_MS, untimed, certainLoopPath, addedText, addsLesson, lessonAddition, lessonPlaced, callShown, cannotCheck, display, lapseWait, lastingFiles, lastingMemory, madePermanent, mentioned, askInstruction, dialogOptions, patchNames, rerunInGrace, resolvePath, ruleOf, saveIdOf, saveKey, sourceOf, stands, withoutPythonText, writesWhat } from '../hooks/rules.ts'
+import { APPROVAL_MS, OUT_OF_TIME, untimed, certainLoopPath, addedText, addsLesson, lessonAddition, lessonPlaced, callShown, cannotCheck, display, lapseWait, lastingFiles, lastingMemory, madePermanent, mentioned, askInstruction, dialogOptions, patchNames, rerunInGrace, resolvePath, ruleOf, saveIdOf, saveKey, sourceOf, stands, withoutPythonText, writesWhat } from '../hooks/rules.ts'
 import { pythonText } from './mod-kit/hooks/code.ts'
 import { INDEX_LINE_CASES } from './index-lines.ts'
 
@@ -735,6 +736,53 @@ test('a hook that could not finish is refused with its reason, and with no reaso
   expect(cannotCheck(undefined)).toContain('could not check whether this writes lasting memory (it failed)')
 })
 
+test('a refusal asks for the same call again only where the failure is a guard out of time, never where its words merely say so (#5614)', () => {
+  const again = 'This is not a judgment that the call is unsafe or that it saves anything. Send the same call again, unchanged, and do not ask Dan about it'
+  const final = 'Tell Dan what you meant to save instead.'
+  for (const failure of [NO_ANSWER, OUT_OF_TIME, { kind: 'timeout' }, { kind: 'timeout', message: '' }]) {
+    const said = cannotCheck(failure)
+    expect(said.startsWith('Not run: Ask before saving ran out of time, so it could not check whether this writes lasting memory')).toBe(true)
+    expect(said).toContain(again)
+    expect(said).not.toContain(final)
+  }
+  expect(cannotCheck(NO_ANSWER)).toContain('lasting memory (the disk did not answer in time). ')
+  expect(cannotCheck(OUT_OF_TIME)).toContain('lasting memory. ')
+  for (const failure of [{ message: NO_ANSWER.message }, { message: 'it ran out of time' }, { kind: 'throw', message: 'timed out after 5000ms' }, { kind: 'throw' }, {}, undefined]) {
+    const said = cannotCheck(failure)
+    expect(said.endsWith(final)).toBe(true)
+    expect(said).not.toContain('again')
+    expect(said).not.toContain('not a judgment')
+  }
+})
+
+const catchesOf = (event: string) => {
+  const caught: ((...args: never[]) => unknown)[] = []
+  const on = (name: string, ...rest: unknown[]) => {
+    const filter = rest[0] as { tool?: unknown } | undefined
+    const other = typeof filter === 'object' && !(Array.isArray(filter.tool) && filter.tool.includes('Bash'))
+    return { catch: (handler: (...args: never[]) => unknown) => void (name === event && !other && caught.push(handler)) }
+  }
+  register(on as never, undefined as never)
+  return caught
+}
+
+test('each hook the engine cuts for time asks for the call again, and each that failed any other way does not (#5614)', async () => {
+  const broken = new Proxy({}, { get: () => { throw new Error('the engine is gone') } })
+  const e = { tool: 'Bash', command: 'ls', tool_use_id: 't1' }
+  const said = async (event: string, error: { kind: string; message?: string }, remainingMs: number) => {
+    const [handler, ...others] = catchesOf(event)
+    expect(others.length).toBe(0)
+    const next = Object.assign(async () => ({}), { called: false, error, budget: { remainingMs } })
+    const answered = (await handler?.(broken as never, e as never, next as never)) as { deny?: string; reason?: string }
+    return answered.deny ?? answered.reason ?? ''
+  }
+  for (const event of ['tool.call', 'tool.check']) {
+    expect(await said(event, { kind: 'timeout' }, 1000)).toBe(cannotCheck(OUT_OF_TIME))
+    expect(await said(event, { kind: 'throw', message: 'EACCES: /tmp/locked' }, 0)).toBe(cannotCheck(OUT_OF_TIME))
+    expect(await said(event, { kind: 'throw', message: 'EACCES: /tmp/locked' }, 1000)).toBe(cannotCheck({ message: 'EACCES: /tmp/locked' }))
+  }
+})
+
 // #2039: a catch that judges the call once more does it inside the 1,000 ms grace the engine gives a
 // catch, and a catch cut at the grace lets the call run unjudged. Both of the mod's catches start the
 // rerun through rerunInGrace, so with less than half the grace left the judgement never starts and
@@ -746,8 +794,7 @@ test('a catch judges the call once more only while half its grace is left, and h
     return 'judged again'
   }
   const held = (reason: string) => `held: ${reason}`
-  const outOfTime = `held: ${cannotCheck({ message: 'it ran out of time' })}`
-  expect(outOfTime).toContain('could not check whether this writes lasting memory (it ran out of time)')
+  const outOfTime = `held: ${cannotCheck({ kind: 'timeout' })}`
 
   expect(await rerunInGrace({ remainingMs: 0 }, rerun, held)).toBe(outOfTime)
   expect(await rerunInGrace({ remainingMs: 499 }, rerun, held)).toBe(outOfTime)
