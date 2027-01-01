@@ -70,6 +70,11 @@ case "$behavior" in
   skipped) cat "$dir/skipped.$gate" >&2 ;;
   crash) exit 1 ;;
   lock) rmdir "$TMPDIR" && : > "$TMPDIR" && chmod a-w "${TMPDIR%/*}" ;;
+  leftover) mkdir "$TMPDIR/kept" && : > "$TMPDIR/kept/file" && chmod a-w "$TMPDIR/kept" ;;
+  kept-fixed) chmod a-w "$(cat "$dir/results")"/*.tsv ;;
+  fixed-*) chmod a-w "${TMPDIR%/*}/${behavior#fixed-}" ;;
+  shut-*) chmod 000 "${TMPDIR%/*}/${behavior#shut-}" ;;
+  gone-*) rm -f "${TMPDIR%/*}/${behavior#gone-}" ;;
   hang) sleep "$(cat "$dir/hang-seconds")" ;;
 esac
 exit 0
@@ -116,7 +121,7 @@ run_count "$WORK/results-a" "$REPO"
 after="$(snapshot "$REPO")"
 
 check_eq "a push main's copy refuses and the other allows ends the count with exit 1" "1" "$rc"
-check "every range but the first commit is asked" "merged ranges asked: 4 (could not be checked out: 0)" "$out"
+check "every range but the first commit is asked" "merged ranges asked: 4 (could not be placed: 0)" "$out"
 check "one push is asked for each range and hook" "pushes asked, one for each range and hook: 20" "$out"
 check "the same verdict is counted, and the same verdict in other words within it" "same verdict: 13 (of those, said in other words: 1)" "$out"
 check "a push only the compared copy refuses is newly refused" "newly refused: 2" "$out"
@@ -134,10 +139,11 @@ check_eq "the repository is left on the branch it was on" "secretbranch" "$(quie
 
 TEMPLATE='repositories given: N (not a repository: N, could not be counted: N)
 checkouts holding a local git setting of #N or a replace ref: N
+checkouts whose local git settings could not be read: N
 checkouts whose main branch marks a file that starts as text binary by a committed rule: N
 checkouts whose main branch sends a file through a converter this Mac has set: N
 checkouts whose committed rules could not be read: N
-merged ranges asked: N (could not be checked out: N)
+merged ranges asked: N (could not be placed: N)
 merged ranges asked again because the hooks, the time they are given or the count itself changed: N
 pushes asked, one for each range and hook: N
 same verdict: N (of those, said in other words: N)
@@ -527,7 +533,7 @@ lost="$(quiet_git -C "$BROKEN" rev-parse 'HEAD~1:app/secretfile.txt')"
 rm -f "$BROKEN/.git/objects/${lost:0:2}/${lost:2}"
 : > "$M/rules"; : > "$B/rules"
 run_count "$WORK/results-b" "$BROKEN"
-check "#3925 a range whose commit cannot be checked out is counted as one that could not be, and the rest are asked" "merged ranges asked: 2 (could not be checked out: 1)" "$out"
+check "#3925 a range whose commit cannot be checked out is counted as one that could not be placed, and the rest are asked" "merged ranges asked: 2 (could not be placed: 1)" "$out"
 check_eq "and it does not fail the count" "0" "$rc"
 
 NOMAIN="$WORK/checkout-with-no-main"
@@ -539,7 +545,7 @@ printf 'one\n' >> "$NOMAIN/file.txt"
 commit_in "$NOMAIN" one
 run_count "$WORK/results-no-main" --ranges 1 "$NOMAIN" "$REPO"
 check "#3925 a repository with no main or master branch and no origin is counted as one that could not be counted" "repositories given: 2 (not a repository: 0, could not be counted: 1)" "$out"
-check "and its ranges are not asked, and those of the repository given after it are" "merged ranges asked: 1 (could not be checked out: 0)" "$out"
+check "and its ranges are not asked, and those of the repository given after it are" "merged ranges asked: 1 (could not be placed: 0)" "$out"
 check "each of them at every hook" "pushes asked, one for each range and hook: ${#GATES[@]}" "$out"
 
 SRC="$WORK/src"
@@ -625,6 +631,131 @@ chmod +x "$WORK/failing-git/git"
 said="$(PATH="$WORK/failing-git:$PATH" settings_line rule-unread "$WORK/rule-text")"
 check "committed rules git failed to read are said as not read" "$UNREAD_RULES" "$said"
 check "with every rule read, none is said as not read" "checkouts whose committed rules could not be read: 0" "$(settings_line rule-read "$WORK/rule-text")"
+
+SPOILED="$WORK/spoiled-git"
+mkdir -p "$SPOILED"
+cat > "$SPOILED/git" <<'SPOILED_GIT'
+#!/bin/sh
+here="${0%/*}"
+while IFS= read -r want; do
+  found=0
+  for word in "$@"; do [ "$word" != "$want" ] || found=1; done
+  [ "$found" -eq 1 ] || exec "$(cat "$here/real")" "$@"
+done < "$here/words"
+exit 128
+SPOILED_GIT
+chmod +x "$SPOILED/git"
+command -v git > "$SPOILED/real"
+spoiled_count() {
+  local results="$1"
+  shift
+  out="$(PATH="$SPOILED:$PATH" bash "$TOOL" --results "$results" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" "$@" 2>&1)"; rc=$?
+}
+lines_of() { cat "$@" 2>/dev/null | wc -l | tr -d ' '; }
+: > "$M/rules"; : > "$B/rules"
+two_id="$(quiet_git -C "$REPO" rev-parse main~2)"
+three_id="$(quiet_git -C "$REPO" rev-parse main~1)"
+
+printf '%s\n' update-ref "$two_id" > "$SPOILED/words"
+spoiled_count "$WORK/results-no-ref" --ranges 4 "$REPO"
+check_eq "#3925 a range whose commit before it could not be set as what origin holds is written down as one that could not be placed" "1" "$(lines_of "$WORK/results-no-ref"/*.unplaced)"
+check "#3925 and the count says so, and asks the rest" "merged ranges asked: 3 (could not be placed: 1)" "$out"
+check_eq "#3925 and it does not fail the count" "0" "$rc"
+printf '%s\n' symbolic-ref refs/remotes/origin/main > "$SPOILED/words"
+spoiled_count "$WORK/results-no-head" --ranges 4 "$REPO"
+check_eq "#3925 a range origin's main branch could not be named for is written down as one that could not be placed" "4" "$(lines_of "$WORK/results-no-head"/*.unplaced)"
+check "#3925 and the count says so" "merged ranges asked: 0 (could not be placed: 4)" "$out"
+printf '%s\n' rev-parse "$three_id^1^{commit}" > "$SPOILED/words"
+spoiled_count "$WORK/results-no-parent" --ranges 4 "$REPO"
+check_eq "#3925 a range whose commit before it could not be read is written down as one that could not be placed" "1" "$(lines_of "$WORK/results-no-parent"/*.unplaced)"
+check "#3925 and the count says so, and asks the rest" "merged ranges asked: 3 (could not be placed: 1)" "$out"
+kept_name="${kept_file##*/}"
+mkdir -p "$WORK/results-no-note/${kept_name%.tsv}.unplaced"
+printf '%s\n' update-ref "$two_id" > "$SPOILED/words"
+spoiled_count "$WORK/results-no-note" --ranges 4 "$REPO"
+check "#3925 a count that cannot write down a range it could not place stops and says so" "a range that could not be placed could not be written down" "$out"
+check_eq "#3925 and it stops as no count" "2" "$rc"
+
+for setup in "config branch.replay.merge" "remote set-url"; do
+  printf '%s\n' "${setup% *}" "${setup#* }" > "$SPOILED/words"
+  spoiled_count "$WORK/results-no-${setup#* }" --ranges 1 "$REPO"
+  check "#3925 a repository whose throwaway clone could not be set up (${setup#* }) is one that could not be counted" "repositories given: 1 (not a repository: 0, could not be counted: 1)" "$out"
+  check_eq "#3925 and no hook is asked in a clone left half set up (${setup#* })" "0" "$(lines_of "$WORK/results-no-${setup#* }"/*.tsv)"
+done
+
+printf '%s\n' for-each-ref refs/replace > "$SPOILED/words"
+spoiled_count "$WORK/results-no-settings" --ranges 1 "$REPO"
+check "#3925 a checkout whose local git settings could not be read is said as that, and not as one holding none" "checkouts whose local git settings could not be read: 1" "$out"
+run_count "$WORK/results-settings-read" --ranges 1 "$REPO"
+check "#3925 with every setting read, none is said as not read" "checkouts whose local git settings could not be read: 0" "$out"
+
+for made in "run-hook|the program that starts a hook could not be written" "stand-ins/gh|the stand in for gh could not be written"; do
+  name="${made%%|*}"; name="${name##*/}"
+  mkdir -p "$WORK/scratch-pre-$name/${made%%|*}"
+  out="$(bash "$TOOL" --results "$WORK/results-pre-$name" --scratch "$WORK/scratch-pre-$name" --main-hooks "$M" --branch-hooks "$B" --ranges 1 "$REPO" 2>&1)"; rc=$?
+  check "#3925 a count that cannot write what it runs a hook with ($name) stops and says so" "${made#*|}" "$out"
+  check_eq "#3925 and it stops as no count ($name)" "2" "$rc"
+  check_eq "#3925 and keeps no answer ($name)" "0" "$(lines_of "$WORK/results-pre-$name"/*.tsv)"
+done
+
+for spoiled in "leftover|the folder a hook works in could not be made afresh" "fixed-asked|the request handed to a hook could not be written" \
+  "fixed-out|the file a hook answers in could not be emptied" "fixed-said|the file a hook's other words go to could not be emptied" \
+  "shut-out|what a hook answered could not be read" "shut-said|what a hook said beside its answer could not be read" \
+  "gone-run-hook|a hook could not be started" "kept-fixed|an answer could not be added to those kept for a repository"; do
+  behavior="${spoiled%%|*}"
+  printf '%s\n' "check-style-guide.sh four $behavior" > "$M/rules"
+  printf '%s\n' "$WORK/results-$behavior" > "$M/results"
+  out="$(bash "$TOOL" --results "$WORK/results-$behavior" --scratch "$WORK/scratch-$behavior" --main-hooks "$M" --branch-hooks "$B" --ranges 1 "$REPO" 2>&1)"; rc=$?
+  chmod -R u+w "$WORK/scratch-$behavior" "$WORK/results-$behavior"
+  check "#3925 a count whose own step failed ($behavior) stops and says which" "${spoiled#*|}" "$out"
+  check_eq "#3925 and it stops as no count ($behavior)" "2" "$rc"
+  check_eq "#3925 and keeps no answer it did not get ($behavior)" "0" "$(lines_of "$WORK/results-$behavior"/*.tsv)"
+done
+: > "$M/rules"
+
+mkdir -p "$WORK/no-sum"
+cat > "$WORK/no-sum/cksum" <<'NO_SUM'
+#!/bin/sh
+[ "$#" -eq 0 ] || exec /usr/bin/cksum "$@"
+said="$(cat)"
+case "$said" in *"no sum for this"*) exit 1 ;; esac
+printf '%s' "$said" | /usr/bin/cksum
+NO_SUM
+chmod +x "$WORK/no-sum/cksum"
+printf '%s\n' "check-style-guide.sh four words" > "$M/rules"
+printf 'PUSH BLOCKED: no sum for this\n' > "$M/words.check-style-guide.sh.four"
+out="$(PATH="$WORK/no-sum:$PATH" bash "$TOOL" --results "$WORK/results-no-sum" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 1 "$REPO" 2>&1)"; rc=$?
+check "#3925 a count that cannot sum what a hook said stops and says so" "what a hook said could not be summed" "$out"
+check_eq "#3925 and it stops as no count" "2" "$rc"
+check_eq "#3925 and keeps no answer with its sum missing" "0" "$(lines_of "$WORK/results-no-sum"/*.tsv)"
+: > "$M/rules"
+
+run_count "$WORK/results-cut-row" --ranges 1 "$REPO"
+cut_file="$(printf '%s\n' "$WORK/results-cut-row"/*.tsv)"
+awk 'NR == 1 { print $1, $2, $3, $5, $6, $7; next } { print }' "$cut_file" > "$WORK/cut-row.tsv"
+cp "$WORK/cut-row.tsv" "$cut_file"
+run_count "$WORK/results-cut-row" --ranges 1 "$REPO"
+check "#3925 a kept answer that is not in the form the count writes stops the count, where it was once left out of the totals" "an answer kept for a repository is not in the form the count writes" "$out"
+check_eq "#3925 and it stops as no count" "2" "$rc"
+
+run_count "$WORK/results-state" --ranges 1 "$REPO"
+state_file="$(printf '%s\n' "$WORK/results-state"/*.state)"
+rm -f "$state_file"; mkdir "$state_file"
+run_count "$WORK/results-state" --ranges 1 "$REPO"
+check "#3925 a count that cannot write down what became of a repository stops and says so" "what became of a repository could not be written down" "$out"
+check_eq "#3925 and it stops as no count" "2" "$rc"
+
+run_count "$WORK/results-list" --ranges 2 "$REPO"
+list_file="$(printf '%s\n' "$WORK/results-list"/*.ranges)"
+chmod a-w "$list_file"
+run_count "$WORK/results-list" --ranges 4 "$REPO"
+check "#3925 a count that cannot write the list of a repository's ranges stops, where it once counted an older list" "the list of a repository's ranges could not be written" "$out"
+check_eq "#3925 and it stops as no count" "2" "$rc"
+chmod 200 "$list_file"
+run_count "$WORK/results-list" --ranges 4 "$REPO"
+chmod 644 "$list_file"
+check "#3925 a count that cannot read the list of a repository's ranges back stops, where it once left them all out" "the list of a repository's ranges could not be read" "$out"
+check_eq "#3925 and it stops as no count" "2" "$rc"
 
 EM="$(printf '\342\200\224')"
 REAL="$WORK/real"

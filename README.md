@@ -3623,7 +3623,16 @@ minutes on one real range (measured on 2026-12-30) and the count stood still. `-
 is thrown away. The count stops with exit 2, and changes nothing it kept, when it cannot read the
 answers kept for a repository: it once took a read that failed for a file with nothing to keep and
 wrote a cut copy over them. It also stops when it cannot make the folder a hook works in, where it
-once kept that as the hook crashing. Suite: `tools/test-push-gate-reader-count.sh`.
+once kept that as the hook crashing. Since 2027-01-01 no step of the count's own fails unseen. It
+stops, naming the step, when it cannot write the request or empty the two files a hook answers in,
+start a hook, read or sum what the hook said, add an answer to those kept, or write and read back
+a repository's list of ranges; and when a kept answer is not in the form it writes. Before that a
+hook it never started was kept as a crash and an answer it could not read as an allowed push. A
+range it cannot set up (the commit before it unread, or origin's main branch not set to it) is
+counted under "could not be placed", as one it cannot check out is, where it was once passed over.
+A clone it cannot finish setting up makes the repository one that "could not be counted", and a
+checkout whose local settings git fails to read has a line of its own in place of "holds none".
+Suite: `tools/test-push-gate-reader-count.sh`.
 
 ### The lessons advisory on every push
 

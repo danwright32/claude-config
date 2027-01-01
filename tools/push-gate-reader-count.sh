@@ -158,7 +158,7 @@ plain_git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PRO
 if [ -z "$MAIN_HOOKS" ]; then
   left_main="$(plain_git -C "$OWN_REPO" merge-base HEAD refs/remotes/origin/main 2>/dev/null)" \
     || fail "where this checkout left origin/main could not be found, so main's hooks cannot be exported (name them with --main-hooks)"
-  rm -rf "$SCRATCH/main"
+  rm -rf "$SCRATCH/main" || fail "the folder main's hooks were last exported to could not be cleared, so an older copy could have been asked"
   mkdir -p "$SCRATCH/main" || fail "a folder for main's hooks could not be made"
   plain_git -C "$OWN_REPO" archive "$left_main" payload/hooks | tar -x -C "$SCRATCH/main" \
     || fail "main's hooks could not be exported"
@@ -171,9 +171,18 @@ done
 
 STUBS="$SCRATCH/stand-ins"
 mkdir -p "$STUBS" "$SCRATCH/home" || fail "the scratch folder could not be written"
-printf '%s\n' '#!/bin/sh' 'printf '"'"'{"state":"CLOSED","title":"a stand in"}\n'"'"'' > "$STUBS/gh"
-printf '%s\n' '#!/bin/sh' 'exec bash "$1" < "$2" > "$3" 2> "$4"' > "$SCRATCH/run-hook"
-chmod +x "$STUBS/gh" "$SCRATCH/run-hook"
+printf '%s\n' '#!/bin/sh' 'printf '"'"'{"state":"CLOSED","title":"a stand in"}\n'"'"'' > "$STUBS/gh" \
+  || fail "the stand in for gh could not be written, so a hook would have asked GitHub itself"
+printf '%s\n' '#!/bin/sh' 'exec < "$2" > "$3" 2> "$4" || exit 126' 'command -v bash > /dev/null || exit 127' ': > "$5" || exit 126' 'exec bash "$1"' > "$SCRATCH/run-hook" \
+  || fail "the program that starts a hook could not be written, so no hook could be asked"
+chmod +x "$STUBS/gh" "$SCRATCH/run-hook" || fail "the stand in for gh and the program that starts a hook could not be made to run"
+
+kept_count() {
+  local said rc=0
+  said="$(LC_ALL=C grep -c -- "$1" "$2" 2>/dev/null)" || rc=$?
+  [ "$rc" -le 1 ] || return 1
+  printf '%s' "$said"
+}
 
 main_ref_of() {
   local repo="$1" ref
@@ -186,16 +195,21 @@ main_ref_of() {
 }
 
 holds_setting() {
-  local repo="$1" said common
+  local repo="$1" said refs common marked rc=0
   [ -z "${GIT_EXTERNAL_DIFF:-}" ] || return 0
-  said="$(git -C "$repo" config --get-regexp '^(color\.(ui|diff)|diff\.external|diff\..*\.textconv|core\.bigfilethreshold)$' 2>/dev/null)" || said=""
+  said="$(git -C "$repo" config --get-regexp '^(color\.(ui|diff)|diff\.external|diff\..*\.textconv|core\.bigfilethreshold)$' 2>/dev/null)" || rc=$?
+  [ "$rc" -le 1 ] || return 2
   case $'\n'"$said" in
     *$'\ncolor.ui always'*|*$'\ncolor.diff always'*|*$'\ndiff.external '*|*.textconv\ *|*$'\ncore.bigfilethreshold '*) return 0 ;;
   esac
-  [ -z "$(git -C "$repo" for-each-ref --count=1 refs/replace 2>/dev/null)" ] || return 0
-  common="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
-  if [ -n "$common" ] && [ -f "$common/info/attributes" ]; then
-    if [ "$(LC_ALL=C grep -cE '(^|[[:space:]])(-diff|binary|diff=[^[:space:]]+)([[:space:]]|$)' "$common/info/attributes")" != 0 ]; then return 0; fi
+  refs="$(git -C "$repo" for-each-ref --count=1 refs/replace 2>/dev/null)" || return 2
+  [ -z "$refs" ] || return 0
+  common="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 2
+  [ -n "$common" ] || return 2
+  if [ -f "$common/info/attributes" ]; then
+    marked="$(LC_ALL=C grep -cE '(^|[[:space:]])(-diff|binary|diff=[^[:space:]]+)([[:space:]]|$)' "$common/info/attributes" 2>/dev/null)" || rc=$?
+    [ "$rc" -le 1 ] || return 2
+    [ "$marked" = 0 ] || return 0
   fi
   return 1
 }
@@ -209,7 +223,9 @@ hidden_by_rule() {
   if [ "$unread" -eq 0 ]; then
     while IFS= read -r -d '' entry; do
       case "${entry%%$'\t'*}" in *" blob "*) printf '%s\0' "${entry#*$'\t'}" ;; esac
-    done < "$SCRATCH/rule-tree" > "$SCRATCH/rule-names"
+    done < "$SCRATCH/rule-tree" > "$SCRATCH/rule-names" || unread=1
+  fi
+  if [ "$unread" -eq 0 ]; then
     pg_attributes "$reading" "$id" diff < "$SCRATCH/rule-names" > "$SCRATCH/rule-said" 2>/dev/null || unread=1
   fi
   if [ "$unread" -eq 0 ]; then
@@ -218,8 +234,7 @@ hidden_by_rule() {
         unspecified|set) ;;
         unset)
           if ! pg_ask "$reading" cat-file blob "$id:$path" > "$SCRATCH/rule-blob" 2>/dev/null; then unread=1; break; fi
-          whole="$(head -c 8000 "$SCRATCH/rule-blob" | wc -c)"
-          text="$(head -c 8000 "$SCRATCH/rule-blob" | LC_ALL=C tr -d '\0' | wc -c)"
+          if ! whole="$(head -c 8000 "$SCRATCH/rule-blob" | wc -c)" || ! text="$(head -c 8000 "$SCRATCH/rule-blob" | LC_ALL=C tr -d '\0' | wc -c)"; then unread=1; break; fi
           if [ "$((whole))" -gt 0 ] && [ "$((whole))" -eq "$((text))" ]; then marked=$((marked + 1)); fi ;;
         *)
           case "$known" in
@@ -268,17 +283,23 @@ verdict_of() {
   local -a held
   held=(PATH="$STUBS:$PATH" HOME="$SCRATCH/home" TMPDIR="$tmp" LESSONS_FILE="$LESSONS" GIT_TERMINAL_PROMPT=0 LANG="${LANG:-en_US.UTF-8}")
   [ -z "$USER_CONFIG" ] || held+=(GIT_CONFIG_GLOBAL="$USER_CONFIG")
-  rm -rf "$tmp" 2>/dev/null
-  mkdir -p "$tmp" 2>/dev/null || return 1
-  printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$clone" > "$SCRATCH/asked"
-  : > "$SCRATCH/out"
-  : > "$SCRATCH/said"
-  bounded_run "$seconds" env -i "${held[@]}" "$SCRATCH/run-hook" "$hooks/$gate" "$SCRATCH/asked" "$SCRATCH/out" "$SCRATCH/said"
+  { rm -rf "$tmp" && mkdir -p "$tmp"; } 2>/dev/null \
+    || fail "the folder a hook works in could not be made afresh, so the count stopped and kept no answer for a hook it did not ask"
+  printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$clone" > "$SCRATCH/asked" \
+    || fail "the request handed to a hook could not be written, so the count stopped and kept no answer for a hook it did not ask"
+  : > "$SCRATCH/out" || fail "the file a hook answers in could not be emptied, so the count stopped and kept no answer for a hook it did not ask"
+  : > "$SCRATCH/said" || fail "the file a hook's other words go to could not be emptied, so the count stopped and kept no answer for a hook it did not ask"
+  rm -f "$SCRATCH/started" || fail "the mark a started hook leaves could not be cleared, so the count stopped and kept no answer for a hook it did not ask"
+  bounded_run "$seconds" env -i "${held[@]}" "$SCRATCH/run-hook" "$hooks/$gate" "$SCRATCH/asked" "$SCRATCH/out" "$SCRATCH/said" "$SCRATCH/started"
   rc="$BOUNDED_RC"
   if [ "$rc" -eq 124 ]; then printf 'timeout 0'; return 0; fi
-  out="$(cat "$SCRATCH/out" 2>/dev/null)"
-  err="$(cat "$SCRATCH/said" 2>/dev/null)"
+  [ -f "$SCRATCH/started" ] || fail "a hook could not be started (exit $rc), so the count stopped and kept no answer for a hook it did not ask"
+  out="$(cat "$SCRATCH/out" 2>/dev/null)" || fail "what a hook answered could not be read, so the count stopped and kept no answer in its place"
+  err="$(cat "$SCRATCH/said" 2>/dev/null)" || fail "what a hook said beside its answer could not be read, so the count stopped and kept no answer in its place"
   words="$(printf '%s\n%s' "$out" "$err" | cksum | tr -d ' ')"
+  case "$words" in
+    ''|*[!0-9]*) fail "what a hook said could not be summed, so the count stopped and kept no answer with its sum missing" ;;
+  esac
   case "$gate" in
     lessons-advisory.sh)
       case "$rc:$out" in
@@ -303,50 +324,65 @@ verdict_of() {
   printf '%s %s' "$verdict" "$words"
 }
 
+KEPT_UNREAD="the answers kept for a repository could not be read, so they were left as they were and the count stopped"
+state_is() {
+  printf '%s\n' "$2" > "$RESULTS/$1.state" || fail "what became of a repository could not be written down, so the count stopped"
+}
+unplaced() {
+  printf '%s unplaced\n' "$2" >> "$RESULTS/$1.unplaced" || fail "a range that could not be placed could not be written down, so the count stopped"
+}
+
 count_repository() {
-  local repo="$1" key="$2" ref clone="$SCRATCH/clone-$2" record="$RESULTS/$2.tsv" list commit parent all_rows done_rows index gate main_said branch_said kept_rc=0
-  ref="$(main_ref_of "$repo")" || { printf 'no-main\n' > "$RESULTS/$key.state"; return 0; }
-  list="$(plain_git -C "$repo" rev-list --first-parent -n "$RANGES" "$ref" 2>/dev/null)" || { printf 'no-list\n' > "$RESULTS/$key.state"; return 0; }
-  printf '%s\n' "$list" > "$RESULTS/$key.ranges"
-  touch "$record"
+  local repo="$1" key="$2" ref clone="$SCRATCH/clone-$2" record="$RESULTS/$2.tsv" list commit parent root all_rows done_rows index gate main_said branch_said kept_rc=0
+  ref="$(main_ref_of "$repo")" || { state_is "$key" no-main; return 0; }
+  list="$(plain_git -C "$repo" rev-list --first-parent -n "$RANGES" "$ref" 2>/dev/null)" || { state_is "$key" no-list; return 0; }
+  printf '%s\n' "$list" > "$RESULTS/$key.ranges" || fail "the list of a repository's ranges could not be written, so the count stopped"
+  touch "$record" || fail "the file of answers kept for a repository could not be made, so the count stopped"
   rm -rf "$clone"
-  plain_git clone -q --shared --no-checkout --no-tags "$repo" "$clone" 2>/dev/null || { printf 'no-clone\n' > "$RESULTS/$key.state"; return 0; }
-  {
-    plain_git -C "$clone" remote set-url origin https://github.com/example/example.git
-    plain_git -C "$clone" config branch.replay.remote origin
-    plain_git -C "$clone" config branch.replay.merge refs/heads/main
-  } >/dev/null 2>&1
+  if ! plain_git clone -q --shared --no-checkout --no-tags "$repo" "$clone" >/dev/null 2>&1 \
+    || ! plain_git -C "$clone" remote set-url origin https://github.com/example/example.git >/dev/null 2>&1 \
+    || ! plain_git -C "$clone" config branch.replay.remote origin >/dev/null 2>&1 \
+    || ! plain_git -C "$clone" config branch.replay.merge refs/heads/main >/dev/null 2>&1; then
+    rm -rf "$clone"
+    state_is "$key" no-clone
+    return 0
+  fi
   while IFS= read -r commit; do
     [ -n "$commit" ] || continue
-    all_rows="$(LC_ALL=C grep -c "^$commit " "$record" 2>/dev/null)" || all_rows=0
-    done_rows="$(LC_ALL=C grep -c "^$commit .* $STAMP\$" "$record" 2>/dev/null)" || done_rows=0
+    all_rows="$(kept_count "^$commit " "$record")" || fail "$KEPT_UNREAD"
+    done_rows="$(kept_count "^$commit .* $STAMP\$" "$record")" || fail "$KEPT_UNREAD"
     [ "$done_rows" -lt "${#GATES[@]}" ] || [ "$all_rows" -ne "$done_rows" ] || continue
-    parent="$(plain_git -C "$clone" rev-parse -q --verify "$commit^1^{commit}" 2>/dev/null)" || continue
-    plain_git -C "$clone" update-ref refs/remotes/origin/main "$parent" 2>/dev/null || continue
-    plain_git -C "$clone" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main 2>/dev/null || continue
-    if ! plain_git -C "$clone" checkout -q -f -B replay "$commit" >/dev/null 2>&1; then
-      printf '%s unplaced\n' "$commit" >> "$RESULTS/$key.unplaced"
+    if ! parent="$(plain_git -C "$clone" rev-parse -q --verify "$commit^1^{commit}" 2>/dev/null)"; then
+      root="$(plain_git -C "$clone" rev-list --no-walk --max-parents=0 "$commit" 2>/dev/null)" || root=""
+      [ "$root" = "$commit" ] || unplaced "$key" "$commit"
+      continue
+    fi
+    if ! plain_git -C "$clone" update-ref refs/remotes/origin/main "$parent" 2>/dev/null \
+      || ! plain_git -C "$clone" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main 2>/dev/null \
+      || ! plain_git -C "$clone" checkout -q -f -B replay "$commit" >/dev/null 2>&1; then
+      unplaced "$key" "$commit"
       continue
     fi
     if [ "$all_rows" -ne "$done_rows" ]; then ranges_again=$((ranges_again + 1)); fi
     LC_ALL=C grep -v "^$commit " "$record" > "$record.next" 2>/dev/null || kept_rc=$?
     if [ "${kept_rc:-0}" -gt 1 ]; then
       rm -f "$record.next"
-      fail "the answers kept for a repository could not be read, so they were left as they were and the count stopped"
+      fail "$KEPT_UNREAD"
     fi
     kept_rc=0
     mv "$record.next" "$record" || fail "the answers kept for a repository could not be written, so the count stopped"
     for index in "${!GATES[@]}"; do
       gate="${GATES[$index]}"
       main_said="$(verdict_of "$MAIN_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" \
-        || fail "the folder a hook works in could not be made, so the count stopped and kept no answer for a hook it did not ask"
+        || fail "the count stopped at a hook of main's it got no answer from"
       branch_said="$(verdict_of "$BRANCH_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" \
-        || fail "the folder a hook works in could not be made, so the count stopped and kept no answer for a hook it did not ask"
-      printf '%s %s %s %s %s\n' "$commit" "$index" "$main_said" "$branch_said" "$STAMP" >> "$record"
+        || fail "the count stopped at a hook to compare it got no answer from"
+      printf '%s %s %s %s %s\n' "$commit" "$index" "$main_said" "$branch_said" "$STAMP" >> "$record" \
+        || fail "an answer could not be added to those kept for a repository, so the count stopped"
     done
   done <<< "$list"
   rm -rf "$clone"
-  printf 'counted\n' > "$RESULTS/$key.state"
+  state_is "$key" counted
 }
 
 main_stamp="$(stamp_of "$MAIN_HOOKS")" || fail "main's hooks could not be read to tell one copy of them from another"
@@ -358,6 +394,7 @@ ranges_again=0
 given=0
 unplaced_repos=0
 with_setting=0
+settings_unread=0
 with_rule=0
 with_converter=0
 rules_unread=0
@@ -370,8 +407,14 @@ for repo in "${REPOS[@]}"; do
     continue
   fi
   key="$(printf '%s' "$top" | cksum | tr -d ' ')"
+  case "$key" in ''|*[!0-9]*) fail "a repository could not be given a name for its kept answers, so the count stopped" ;; esac
   KEYS+=("$key")
-  if holds_setting "$top"; then with_setting=$((with_setting + 1)); fi
+  holds_setting "$top"
+  case "$?" in
+    0) with_setting=$((with_setting + 1)) ;;
+    1) ;;
+    *) settings_unread=$((settings_unread + 1)) ;;
+  esac
   if ref="$(main_ref_of "$top")" && hidden="$(hidden_by_rule "$top" "$ref")"; then
     case "${hidden%% *}" in ''|0) ;; *) with_rule=$((with_rule + 1)) ;; esac
     case "${hidden##* }" in ''|0) ;; *) with_converter=$((with_converter + 1)) ;; esac
@@ -409,16 +452,23 @@ ranges_unplaced=0
 not_counted=0
 for key in ${KEYS[@]+"${KEYS[@]}"}; do
   if [ "$(cat "$RESULTS/$key.state" 2>/dev/null)" != counted ]; then not_counted=$((not_counted + 1)); continue; fi
+  list="$(cat "$RESULTS/$key.ranges" 2>/dev/null)" || fail "the list of a repository's ranges could not be read, so no totals were given"
   while IFS= read -r commit; do
     [ -n "$commit" ] || continue
-    rows="$(LC_ALL=C grep "^$commit .* $STAMP\$" "$RESULTS/$key.tsv")" || rows=""
+    rows_rc=0
+    rows="$(LC_ALL=C grep "^$commit .* $STAMP\$" "$RESULTS/$key.tsv" 2>/dev/null)" || rows_rc=$?
+    [ "$rows_rc" -le 1 ] || fail "the answers kept for a repository could not be read, so no totals were given"
     if [ -z "$rows" ]; then
-      if [ -f "$RESULTS/$key.unplaced" ] && [ "$(LC_ALL=C grep -c "^$commit " "$RESULTS/$key.unplaced")" != 0 ]; then ranges_unplaced=$((ranges_unplaced + 1)); fi
+      if [ -f "$RESULTS/$key.unplaced" ]; then
+        was_unplaced="$(kept_count "^$commit " "$RESULTS/$key.unplaced")" || fail "the ranges that could not be placed could not be read, so no totals were given"
+        [ "$was_unplaced" = 0 ] || ranges_unplaced=$((ranges_unplaced + 1))
+      fi
       continue
     fi
     ranges_asked=$((ranges_asked + 1))
     while read -r _ index main_verdict main_words branch_verdict branch_words stamp; do
-      [ "${stamp:-}" = "$STAMP" ] || continue
+      { [ "${stamp:-}" = "$STAMP" ] && [ -n "$index" ] && [ -z "${index//[0-9]/}" ] && [ "$index" -lt "${#GATES[@]}" ]; } \
+        || fail "an answer kept for a repository is not in the form the count writes, so no totals were given"
       ASKED[$index]=$((ASKED[$index] + 1))
       if gave_verdict "$main_verdict" && gave_verdict "$branch_verdict"; then judged_by_both=$((judged_by_both + 1)); fi
       if [ "$main_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))
@@ -432,16 +482,17 @@ for key in ${KEYS[@]+"${KEYS[@]}"}; do
       elif [ "$main_verdict" = allow ] && [ "$branch_verdict" = refuse ]; then REFUSED[$index]=$((REFUSED[$index] + 1))
       else OTHER[$index]=$((OTHER[$index] + 1)); fi
     done <<< "$rows"
-  done < "$RESULTS/$key.ranges"
+  done <<< "$list"
 done
 
 total() { local sum=0 value; for value in "$@"; do sum=$((sum + value)); done; printf '%s' "$sum"; }
 printf 'repositories given: %s (not a repository: %s, could not be counted: %s)\n' "$given" "$unplaced_repos" "$not_counted"
 printf 'checkouts holding a local git setting of #3925 or a replace ref: %s\n' "$with_setting"
+printf 'checkouts whose local git settings could not be read: %s\n' "$settings_unread"
 printf 'checkouts whose main branch marks a file that starts as text binary by a committed rule: %s\n' "$with_rule"
 printf 'checkouts whose main branch sends a file through a converter this Mac has set: %s\n' "$with_converter"
 printf 'checkouts whose committed rules could not be read: %s\n' "$rules_unread"
-printf 'merged ranges asked: %s (could not be checked out: %s)\n' "$ranges_asked" "$ranges_unplaced"
+printf 'merged ranges asked: %s (could not be placed: %s)\n' "$ranges_asked" "$ranges_unplaced"
 printf 'merged ranges asked again because the hooks, the time they are given or the count itself changed: %s\n' "$ranges_again"
 printf 'pushes asked, one for each range and hook: %s\n' "$(total "${ASKED[@]}")"
 printf 'same verdict: %s (of those, said in other words: %s)\n' "$(total "${SAME[@]}")" "$(total "${WORDS[@]}")"
