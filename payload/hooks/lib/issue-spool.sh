@@ -28,7 +28,8 @@
 #                                              `kept` marks one that failed to file or
 #                                              waits on Dan
 #                                              (agents pass `.` as <dir>, never "$PWD": see #1342)
-#   issue-spool.sh raw          <dir>          the pending records, verbatim
+#   issue-spool.sh raw          <dir>          the pending records, verbatim; 6 and 7 as for
+#                                              pending, after printing what it could read
 #   issue-spool.sh pending <dir> [transcript] [stamp-out] [seen-ledger]
 #                                              what a person should read; exit 5 if nothing,
 #                                              6 if a store file could not be read, one that
@@ -326,11 +327,21 @@ issue_spool_copy_failed() {
   return "$ISSUE_SPOOL_NO_COPY_RC"
 }
 
-issue_spool_say_unopened() {
-  local file why
+issue_spool_is_unopened() {
+  local file
+  case "$1" in \?*) return 0 ;; esac
   file="$(issue_spool_path_for_key "$1")"
-  why="$(cat "$file" 2>&1 > /dev/null)" || true
-  echo "issue-spool: could not open ${file##*/}, which may hold records of this project${why:+: ${why##*: }}" >&2
+  [ -s "$file" ] && ! ( : < "$file" ) 2>/dev/null && [ -e "$file" ]
+}
+
+issue_spool_why_unopened() {
+  local why
+  why="$(cat "$(issue_spool_path_for_key "$1")" 2>&1 > /dev/null)" || true
+  printf '%s' "${why:+: ${why##*: }}"
+}
+
+issue_spool_say_unopened() {
+  echo "issue-spool: could not open $1.jsonl, which may hold records of this project$(issue_spool_why_unopened "$1")" >&2
 }
 
 issue_spool_collect_done() { rm -f "$1" "$1.sources" "$1.ranges" "$1.snap" "$1.seen"; }
@@ -1746,7 +1757,7 @@ PY_MUTED
 }
 
 issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pending records
-  local key rc=0 total=0 left_total=0 later_total=0 unshown_total=0 n nleft nlater nunshown pair keys="" keys_sp=" " stamp="${3:-}" ledger="" failed=0 taken=0 unreached="" read_keys
+  local key rc=0 total=0 left_total=0 later_total=0 unshown_total=0 n nleft nlater nunshown pair keys="" keys_sp=" " stamp="${3:-}" ledger="" failed=0 taken=0 unreached="" read_keys unopened=""
   issue_spool_forget_issue_lists "$stamp" || true
   # Read before the loop, so a key that could not be made stops the clear with its own words rather
   # than reading as no keys, which said "nothing was pending" (claude-config#2639).
@@ -1766,9 +1777,13 @@ issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pen
   fi
   while IFS= read -r key; do
     [ -n "$key" ] || continue
-    case "$key" in \?*) issue_spool_say_unopened "${key#\?}"; continue ;; esac
-    keys="${keys:+$keys, }$key"
-    keys_sp="$keys_sp$key "
+    keys_sp="$keys_sp${key#\?} "
+    case "$key" in \?*) ;; *) keys="${keys:+$keys, }$key" ;; esac
+    if issue_spool_is_unopened "$key"; then
+      unopened="${unopened:+$unopened }${key#\?}"
+      case "$key" in \?*) ;; *) failed=$(( failed + 1 )); rc=1 ;; esac
+      continue
+    fi
     if pair="$(issue_spool_clear_key "$key" "$(issue_spool_session_id "${2:-}")" "$stamp" "$ledger")"; then
       read -r n nleft nlater nunshown <<CLEAR_PAIR
 $pair
@@ -1841,7 +1856,9 @@ CLEAR_UNREACHED
   if [ "$unshown_total" -gt 0 ]; then
     echo "issue-spool: left $unshown_total record(s) that the review which wrote this command read but did not show, because one review carries only so many. They stay pending, unmarked, and the next review shows them; nothing needs running."
   fi
-  if [ "$total" -eq 0 ] && [ "$rc" -eq 0 ] && [ $(( later_total + unshown_total )) -gt 0 ]; then
+  if [ "$total" -eq 0 ] && [ "$rc" -eq 0 ] && [ -n "$unopened" ]; then
+    echo "issue-spool: nothing was filed from the files this clear could open (key(s) ${keys:-none})."
+  elif [ "$total" -eq 0 ] && [ "$rc" -eq 0 ] && [ $(( later_total + unshown_total )) -gt 0 ]; then
     # Neither the empty key message nor #322's fits: the key is not empty, and not everything under
     # it is somebody else's. What is true is that nothing the review read was still here for this
     # session to file, most often because an earlier clear already filed it, and that the rest is
@@ -1882,8 +1899,11 @@ CLEAR_UNREACHED
   # sentence a reader cannot miss, and it exists because a failed run that filed nothing used to
   # print nothing at all.
   if [ "$rc" -ne 0 ]; then
-    echo "issue-spool: this clear did NOT finish: $failed of the key(s) it read (${keys:-none}) could not be settled, as said above, and it filed $total record(s) in all. What it could not file is still pending and comes back at the next review."
+    echo "issue-spool: this clear did NOT finish: $failed of the key(s) it read (${keys:-none}) could not be settled, and it filed $total record(s) in all. What it could not file is still pending and comes back at the next review."
   fi
+  for key in $unopened; do
+    echo "issue-spool: $key.jsonl was not looked at, because it could not be opened$(issue_spool_why_unopened "$key"). It may hold records of this project. Whatever it holds stays pending, and the first review that can open it shows it."
+  done
   return $rc
 }
 
@@ -2190,7 +2210,11 @@ issue_spool_file_subset() { # file-subset <dir> <errors|muted> [session-transcri
   read_keys="$(issue_spool_read_keys "${1:-$PWD}" "${3:-}")" || return
   while IFS= read -r key; do
     [ -n "$key" ] || continue
-    case "$key" in \?*) issue_spool_say_unopened "${key#\?}"; continue ;; esac
+    if issue_spool_is_unopened "$key"; then
+      issue_spool_say_unopened "${key#\?}"
+      case "$key" in \?*) ;; *) rc=1 ;; esac
+      continue
+    fi
     issue_spool_file_subset_key "$key" "${2:-errors}" || rc=1
   done <<SUBSET_KEYS
 $read_keys
@@ -2291,7 +2315,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     append)       issue_spool_append "${1:-$PWD}" "${2:-}" "${3:-}" ;;
     note)         issue_spool_note "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
     mark-ended)   issue_spool_mark_ended "${1:-}" ;;
-    raw)          raw_rc=0; f="$(issue_spool_collect "${1:-$PWD}" "${2:-}")" || raw_rc=$?; [ -n "$f" ] || exit "$raw_rc"; [ -s "$f" ] && cat "$f"; issue_spool_collect_done "$f"; exit 0 ;;
+    raw)          raw_rc=0; f="$(issue_spool_collect "${1:-$PWD}" "${2:-}")" || raw_rc=$?; [ -n "$f" ] || exit "$raw_rc"; [ -s "$f" ] && cat "$f"; issue_spool_collect_done "$f"; exit "$raw_rc" ;;
     pending)      issue_spool_pending "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" ;;
     has-findings) issue_spool_has_findings "${1:-$PWD}" "${2:-}" "${3:-}" ;;
     seen-ledger)  issue_spool_seen_ledger "${1:-}" ;;

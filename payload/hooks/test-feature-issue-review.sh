@@ -1224,6 +1224,63 @@ else
     || check "#4948 and its finding is shown by the next review" "reason=${rf_r:0:400}"
 fi
 
+rf_new clear
+RF_CLEAR="$RF_SPOOL/0000000000cd.jsonl"
+RF_CLEAR_LAST="issue-spool: ${RF_CLEAR##*/} was not looked at, because it could not be opened"
+rf_clear_ends() {
+  local row="$1" said="$2" last="${2##*$'\n'}" untrue
+  for untrue in "nothing was pending" "did not reach" "without retyping" "most likely filed it already" "no command run here"; do
+    holds "$said" "$untrue" && { check "$row" "it says [$untrue]: ${said:0:600}"; return 0; }
+  done
+  case "$last" in "$3"*) check "$row" ok ;; *) check "$row" "last line=${last:0:400} all=${said:0:600}" ;; esac
+}
+printf '%s\n' "{\"ts\":\"2026-12-30T00:00:00Z\",\"status\":\"found\",\"agent\":\"x\",\"project\":\"$(rf_lib key "$RF_PROJ")\",\"cwd\":\"$RF_PROJ\",\"findings\":[\"rf a finding the clear cannot open\"]}" > "$RF_CLEAR"
+rf_stamp="$WORK/rf-clear.stamp"
+rf_lib pending "$RF_PROJ" "$TRANSCRIPT" "$rf_stamp" >/dev/null 2>&1 || true
+has_line "$(cut -d' ' -f1 "$rf_stamp" 2>/dev/null)" "0000000000cd" \
+  && check "#4948 the stamp a clear is given holds a record of the file it will not open" ok \
+  || check "#4948 the stamp a clear is given holds a record of the file it will not open" "stamp=$(cat "$rf_stamp" 2>&1)"
+rf_before="$(shasum < "$RF_CLEAR")"
+chmod 000 "$RF_CLEAR"
+if ( : < "$RF_CLEAR" ) 2>/dev/null; then
+  echo "SUITE-PART-UNMEASURED #4948 a clear that meets a store file it cannot open cannot be made here (chmod does not restrict this user)"
+else
+  rf_out="$(rf_lib clear "$RF_PROJ" "$TRANSCRIPT" 2>&1)" || true
+  rf_clear_ends "#4948 a clear that could not open a file never says nothing was pending, and ends by naming it" "$rf_out" "$RF_CLEAR_LAST"
+  rf_out="$(rf_lib clear "$RF_PROJ" "$TRANSCRIPT" "$rf_stamp" 2>&1)" || true
+  rf_clear_ends "#4948 a clear given a stamp for a file it could not open blames the file, not the folder it was given" "$rf_out" "$RF_CLEAR_LAST"
+  printf '%s\n' '{"ts":"2026-12-30T00:00:00Z","status":"found","agent":"x","session":"rf-another-session","findings":["rf a finding of another session"]}' > "$RF_FILE"
+  rf_out="$(rf_lib clear "$RF_PROJ" "$TRANSCRIPT" 2>&1)" || true
+  rf_clear_ends "#4948 and with only other sessions' records in the files it could open it claims nothing of the one it could not" "$rf_out" "$RF_CLEAR_LAST"
+  rf_rc=0; rf_out="$(rf_lib raw "$RF_PROJ" "$TRANSCRIPT" 2>/dev/null)" || rf_rc=$?
+  [ "$rf_rc" -eq 6 ] && holds "$rf_out" "rf a finding of another session" \
+    && check "#4948 raw prints what it could read and exits 6 for a file it could not" ok \
+    || check "#4948 raw prints what it could read and exits 6 for a file it could not" "exit $rf_rc out=${rf_out:0:300}"
+  chmod 600 "$RF_CLEAR"
+  [ "$(shasum < "$RF_CLEAR")" = "$rf_before" ] \
+    && check "#4948 and no clear touched the file it could not open" ok \
+    || check "#4948 and no clear touched the file it could not open" "left=$(cut -c1-300 "$RF_CLEAR" 2>/dev/null)"
+  rm -f "$RF_CLEAR"
+  rf_own="$(cat "$RF_FILE")"
+  for rf_read in "clear $TRANSCRIPT" "clear" "file-errors $TRANSCRIPT" "file-muted $TRANSCRIPT"; do
+    printf '%s\n' "$rf_own" > "$RF_FILE"; chmod 000 "$RF_FILE"
+    rf_rc=0
+    case "$rf_read" in
+      clear) rf_target="$(rf_lib path "$RF_PROJ")"; [ "$rf_target" = "$RF_FILE" ] || mv "$RF_FILE" "$rf_target"
+             rf_out="$(rf_lib clear "$RF_PROJ" 2>&1)" || rf_rc=$? ;;
+      *) rf_target="$RF_FILE"; rf_out="$(rf_lib "${rf_read%% *}" "$RF_PROJ" "${rf_read#* }" 2>&1)" || rf_rc=$? ;;
+    esac
+    chmod 600 "$rf_target" 2>/dev/null
+    rf_row="#4948 ${rf_read%% *} leaves the project's own file where it is when it cannot open it"
+    [ "$rf_read" != clear ] || rf_row="$rf_row, with no session to go by"
+    [ "$rf_rc" -ne 0 ] && [ "$(cat "$rf_target" 2>/dev/null)" = "$rf_own" ] && holds "$rf_out" "${rf_target##*/}" \
+      && ! holds "$rf_out" "nothing was pending" \
+      && check "$rf_row, and says so" ok \
+      || check "$rf_row, and says so" "exit $rf_rc left=$(ls "$RF_SPOOL" | tr '\n' ' ') said=${rf_out:0:500}"
+    rm -f "$RF_SPOOL"/*.jsonl* 2>/dev/null
+  done
+fi
+
 rf_new folder
 rf_lib note "$RF_PROJ" "rf a finding in a closed folder" tester "$TRANSCRIPT" >/dev/null 2>&1
 chmod 400 "$RF_SPOOL"
