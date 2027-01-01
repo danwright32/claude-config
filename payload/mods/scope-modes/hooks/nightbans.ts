@@ -19,14 +19,18 @@ const SLACK_QUIET = /draft|canvas|^(?:create_list|update_list|add_list_record|up
 const REACHES = /(?:^|_)(?:send|share|invite|notify|escalate|respond|reply|forward)(?:_|$)|^request_access$|^submit_feedback$/
 const REACHES_WHEN_CHANGED = /status_(?:report|update)|team_member|subscriber|incident|campaign/
 
-const toolParts = (tool: string): { server: string; words: string[] } => {
+export const toolParts = (tool: string): { server: string; name: string; words: string[] } => {
   const rest = tool.slice('mcp__'.length)
   const at = rest.lastIndexOf('__')
   const server = at < 0 ? '' : rest.slice(0, at).toLowerCase()
-  const own = at < 0 ? rest : rest.slice(at + 2)
-  const words = own.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-  return { server, words: words.length > 1 && server.split(/[^a-z0-9]+/).includes(words[0] as string) ? words.slice(1) : words }
+  const name = at < 0 ? rest : rest.slice(at + 2)
+  const words = name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  return { server, name, words: words.length > 1 && server.split(/[^a-z0-9]+/).includes(words[0] as string) ? words.slice(1) : words }
 }
+
+const SUPABASE = /supabase/
+const ADDS_TO_BILL = new Set(['create_branch', 'create_project', 'restore_project'])
+const FUNCTION_DEPLOY = 'deploy_edge_function'
 
 const CODE_DELETES = /method\s*:\s*['"`]DELETE['"`]|\bapi\s*\.\s*delete\s*\(/i
 const CODE_WRITES_SECRET =
@@ -48,6 +52,7 @@ export const connectorBan = (tool: string, input: Record<string, unknown>): stri
   const secret = `use ${tool}, which changes a password or a key`
   const gone = `use ${tool}, which deletes or pauses something in an outside service`
   if (READS_FIRST.has(first)) return undefined
+  if (SUPABASE.test(server) && ADDS_TO_BILL.has(own)) return `use ${tool}, which makes or wakes a database that can add to the bill`
   if (typeof input.code === 'string') {
     if (CODE_WRITES_SECRET.test(input.code)) return secret
     if (CODE_DELETES.test(input.code)) return gone
@@ -59,6 +64,15 @@ export const connectorBan = (tool: string, input: Record<string, unknown>): stri
   if (REACHES.test(own) || (CHANGES_FIRST.test(first) && REACHES_WHEN_CHANGED.test(own))) return people
   return undefined
 }
+
+export const connectorDeploy = (tool: string): string | undefined => {
+  if (!tool.startsWith('mcp__')) return undefined
+  const { server, words } = toolParts(tool)
+  return SUPABASE.test(server) && words.join('_') === FUNCTION_DEPLOY ? `deploy an edge function with ${FUNCTION_DEPLOY}` : undefined
+}
+
+export const connectorDeployDeny = (what: string, why: string): string =>
+  `Blocked overnight: this would ${what}, and ${why}. Leave the function undeployed and write a note for the morning report saying what is waiting and why; carry on with other work.`
 
 const GH_CREDENTIALS = new Set(['secret', 'ssh-key', 'gpg-key'])
 const GH_AUTH_CHANGES = new Set(['login', 'logout', 'switch', 'refresh'])

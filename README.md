@@ -15804,7 +15804,8 @@ call, as `db-write-ask.sh` does for database writes. The rule is `hooks/lib/conn
 - The question names the connector, the tool, what it does by its name, and what it was called
   with (the first 300 characters).
 - While sleep mode is on the call is refused, with the reason, and nothing is asked. An ask
-  alone would not hold at night: sleep mode refuses only the connector calls in its four bans, and
+  alone would not hold at night: sleep mode refuses only the connector calls in its four bans and
+  the Supabase connector's three that can add to the bill (#6074), and
   answers an enrolled session's own permission prompt yes for every other one (#4583).
 - What it cannot read it asks about, or refuses at night: a name on one of these servers with no
   tool after it; a payload that is not a tool call whose text names a tool the rule asks about, or
@@ -22582,7 +22583,9 @@ allowed, and everything else was refused; about 300 calls were refused in 30 day
 Since #4583 it is a list of what is banned, the same in every repository, and everything not on it
 goes ahead, code the reader cannot follow included. The four bans are in `hooks/nightbans.ts`: a
 message to a person (Slack drafts allowed), a force push or the delete of an unmerged branch, a
-change to a password or key, and a delete, archive, disable or pause in an outside service. A
+change to a password or key, and a delete, archive, disable or pause in an outside service. Beside
+them it refuses three calls of the Supabase connector by name, the ones that make or wake a paid
+database (#6074, below). A
 connector's tool is judged by the words of its own name and a pause its input carries, and a
 service's command line tool by its verb. Each call's commands are expanded once
 (`expandCommands`), and the bans, the admin merge judge and the merge and deploy lists all judge
@@ -25771,6 +25774,23 @@ ahead. Deleting a label or a milestone itself counts under 4, while taking one o
 not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,
 `gh auth setup-git`), a value written to a key value store, a call to this Mac itself, and a row
 deleted from a database by its address go ahead too. A database write made overnight is one you see
+**The Supabase connector's calls that deploy or can add to the bill** (#6074). Its
+`deploy_edge_function` is held to tonight's lists as a typed `supabase functions deploy` is, by
+the same reader (`policyOf` and `refusalOf` in `hooks/mergedeploy.ts`, the lists the sleep record
+carries from `mods/sleep-repos.local.json`), so there is one list and one rule. The repository is
+the one of the folder the session or the agent sending it is in, as for the connector's database
+changes: the deploy runs where that repository is listed `mayDeploy`, and is refused where it is
+listed `mergeOnly`, waits tonight, has no entry or cannot be told, in the words the typed deploy
+gets, then kept for the morning. Its `create_branch`, `create_project` and `restore_project` make
+or wake a database that is paid for, so each is refused at night in every session and every
+repository, at the call and at its permission prompt, in words that say it can add to the bill
+and waits for the morning. These are named by the server (any whose name holds `supabase`: the
+claude.ai connector, a plugin's, a project's own) and the tool's exact name (`connectorBan` and
+`connectorDeploy` in `hooks/nightbans.ts`), so GitHub's `create_branch`, Linear's `create_project`
+and the connector's own reads (`list_projects`, `get_cost`, `list_edge_functions`) go ahead. By
+day none of the four is changed. A deploy or a paid create on another service's connector is not
+read: only these four names are.
+
 only in the morning. `supabase db reset` aimed at a live database (`--linked`, however it is written,
 or `--db-url`) is refused, because it empties it. A word after a bare `--` is no flag, so a `--local`,
 `--dry-run` or `--help` written there lifts no ban.

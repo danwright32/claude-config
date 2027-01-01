@@ -49,7 +49,9 @@ import {
   nightAsksOf,
   type GhSession,
   type NightAsk,
+  policyOf,
   nightRepos,
+  refusalOf,
   QUESTION_MS,
   readRepoLists,
   REPO_LIST_FILE,
@@ -63,7 +65,7 @@ import { NEVER_ASKED, awakeMarkRefusal, modeCheckFailed, namesSleepState, overni
 import { SEND_AGAIN_RULE } from './sendagain.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, namesPush, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
-import { expandCommands } from './nightbans.ts'
+import { connectorDeploy, connectorDeployDeny, expandCommands } from './nightbans.ts'
 import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
 import { apiFailureOf, judgeNightAsks, rerunsDirOf, uncheckedAsk, type AskRefusal, type NightApi } from './nightruns.ts'
@@ -1708,9 +1710,14 @@ const senderFolder = async ($: EngineInterface, agentId: unknown): Promise<{ age
 }
 const connectorListRefusal = async ($: EngineInterface, night: unknown, tool: string, input: Record<string, unknown>, agentId: unknown): Promise<ReturnType<typeof judgeNightChange>> => {
   const change = connectorChange(tool, input)
-  if (change === undefined) return undefined
+  const deploy = connectorDeploy(tool)
+  if (change === undefined && deploy === undefined) return undefined
   const { cwd } = await senderFolder($, agentId)
-  return judgeNightChange(night, change, cwd ? ((await folderRepo($, cwd)) ?? undefined) : undefined)
+  const repo = cwd ? ((await folderRepo($, cwd)) ?? undefined) : undefined
+  if (change !== undefined) return judgeNightChange(night, change, repo)
+  if (deploy === undefined) return undefined
+  const why = refusalOf({ kind: 'deploy', what: deploy }, policyOf(night, repo))
+  return why === undefined ? undefined : { what: deploy, ...(repo ? { repo } : {}), why, deny: connectorDeployDeny(deploy, why) }
 }
 const expandedOf = async ($: EngineInterface, raw: string): Promise<Cmd[]> => expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw))
 const nightDatabaseRefusal = async ($: EngineInterface, tool: string, input: Record<string, unknown>, agentId: unknown, expanded?: Cmd[]): Promise<DatabaseRefusal | undefined> => {
@@ -7173,7 +7180,7 @@ export const register: Register = on => {
       try {
         closed = await connectorListRefusal($, sleeping.record.repos, tool, input, input.agentId)
       } catch (err) {
-        closed = { deny: `Blocked overnight: whether tonight's lists let this database change through could not be checked (${msg(err)}), so it did not run. Leave it for the morning and note it.`, what: 'run a call the check could not judge', why: msg(err) }
+        closed = { deny: `Blocked overnight: whether tonight's lists let this ${connectorDeploy(tool) ? 'function deploy' : 'database change'} through could not be checked (${msg(err)}), so it did not run. Leave it for the morning and note it.`, what: 'run a call the check could not judge', why: msg(err) }
       }
       if (closed) {
         await noteFirstMet($, sleeping.record, closed)
@@ -7181,7 +7188,7 @@ export const register: Register = on => {
         try {
           await keepForWake($, { label: closed.what, call: `${tool} ${JSON.stringify(toolArgs(input))}`, why: closed.why, ...(database ? { database } : {}) })
         } catch (err) {
-          $.ui.log(`scope-modes: a database change held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+          $.ui.log(`scope-modes: a ${connectorDeploy(tool) ? 'function deploy' : 'database change'} held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
         }
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${closed.what}: ${closed.why}.`, safeWay: 'Claude leaves it for the morning report.' })
         return { deny: closed.deny }

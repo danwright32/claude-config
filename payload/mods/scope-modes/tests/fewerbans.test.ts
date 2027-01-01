@@ -1,8 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { overnightRefusal, type BranchPlace, type Look } from '../hooks/overnight.ts'
+import { overnightDeny, overnightRefusal, type BranchPlace, type Look } from '../hooks/overnight.ts'
 import { dirsOf, judgeNight, nightRepos, readRepoLists, type Place } from '../hooks/mergedeploy.ts'
-import { connectorBan, expandCommands } from '../hooks/nightbans.ts'
+import { connectorBan, connectorDeploy, expandCommands } from '../hooks/nightbans.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { readCommands } from './read.ts'
 import { MAYBE_ADDRESSES, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
@@ -1657,5 +1657,48 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
       ['echo -D feature | xargs git branch', FED('branch')],
       ['echo feature | xargs git branch -f', FED('branch')],
     ])
+  })
+})
+
+describe("the Supabase connector's calls that spend or deploy overnight (#6074)", () => {
+  const SUPABASE = ['mcp__claude_ai_Supabase__', 'mcp__plugin_supabase_supabase__', 'mcp__supabase__']
+  const bill = (t: string) => `use ${t}, which makes or wakes a database that can add to the bill`
+  test('making a database branch, making a project and waking a paused project are refused on every Supabase server, in words that name the bill', async () => {
+    for (const server of SUPABASE)
+      for (const own of ['create_branch', 'create_project', 'restore_project']) expect({ t: server + own, r: await tool(server + own, { name: 'x' }) }).toEqual({ t: server + own, r: bill(server + own) })
+  })
+  test('the refusal the session reads says it can add to the bill and waits for the morning', () => {
+    expect(overnightDeny(bill('mcp__claude_ai_Supabase__create_project'))).toBe(
+      'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not use mcp__claude_ai_Supabase__create_project, which makes or wakes a database that can add to the bill. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.',
+    )
+  })
+  test('a tool of the same name on another service is left alone, as is every Supabase tool that only reads', async () => {
+    for (const t of [
+      'mcp__github__create_branch',
+      'mcp__claude_ai_GitHub__create_branch',
+      'mcp__claude_ai_Linear__create_branch',
+      'mcp__linear__create_project',
+      'mcp__claude_ai_Linear__create_project',
+      'mcp__sentry__create_project',
+      'mcp__claude_ai_Supabase__list_branches',
+      'mcp__claude_ai_Supabase__list_projects',
+      'mcp__claude_ai_Supabase__get_project',
+      'mcp__claude_ai_Supabase__get_cost',
+      'mcp__claude_ai_Supabase__confirm_cost',
+      'mcp__claude_ai_Supabase__list_edge_functions',
+      'mcp__claude_ai_Supabase__get_edge_function',
+      'mcp__claude_ai_Supabase__generate_typescript_types',
+    ])
+      expect({ t, r: await tool(t, { name: 'x' }) }).toEqual({ t, r: undefined })
+  })
+  test("a function deploy is named for the night's lists on every Supabase server, and is no ban of its own", async () => {
+    for (const server of SUPABASE) {
+      expect({ server, what: connectorDeploy(`${server}deploy_edge_function`) }).toEqual({ server, what: 'deploy an edge function with deploy_edge_function' })
+      expect({ server, r: await tool(`${server}deploy_edge_function`, { name: 'hello', files: [] }) }).toEqual({ server, r: undefined })
+    }
+  })
+  test('no other tool is named a deploy: a read of functions, a deploy on another service, a command tool', () => {
+    for (const t of ['mcp__claude_ai_Supabase__list_edge_functions', 'mcp__claude_ai_Supabase__get_edge_function', 'mcp__claude_ai_Supabase__apply_migration', 'mcp__netlify__deploy_edge_function', 'mcp__claude_ai_Vercel__deploy_to_vercel', 'Bash', 'deploy_edge_function'])
+      expect({ t, what: connectorDeploy(t) }).toEqual({ t, what: undefined })
   })
 })
