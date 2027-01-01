@@ -1475,9 +1475,6 @@ const nightApiOf = ($: EngineInterface): NightApi => async (endpoint, pick) => {
 const nightAskStop = async ($: EngineInterface, record: SleepRecord, asks: NightAsk[]): Promise<AskRefusal | undefined> =>
   judgeNightAsks(asks, { api: nightApiOf($), store: deployStoreOf($, rerunsDirOf((await sleepPaths($)).dir, record.generation)), session: await $.session.id(), now: await $.clock.now() })
 
-// The night's folder of merges that deploy (#4920, deploynight.ts), on this Mac's disk. A file is
-// made by linking a finished copy to its name, which fails where the name is taken, so of two
-// sessions writing one entry exactly one makes it and neither replaces the other's.
 const deployStoreOf = ($: EngineInterface, dir: string): DeployStore => ({
   list: async () => ((await $.fs.exists(dir)) ? (await $.fs.list(dir)).map(entry => entry.name) : []),
   read: async name => ((await $.fs.exists(`${dir}/${name}`)) ? await $.fs.read(`${dir}/${name}`) : null),

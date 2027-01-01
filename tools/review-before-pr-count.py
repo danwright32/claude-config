@@ -385,7 +385,7 @@ def count_records(paths, ra, parser):
     return counts
 
 
-def read_records(records, since, hooks, until=None, kinds=None):
+def read_records(records, since, hooks, until=None, kinds=None, now=None):
     sys.dont_write_bytecode = True
     sys.path.insert(0, os.path.join(hooks, "lib"))
     try:
@@ -393,7 +393,7 @@ def read_records(records, since, hooks, until=None, kinds=None):
     except ImportError as e:
         fail(2, "the shared reader of session records is not in %s/lib (%s)" % (hooks, e))
     try:
-        reading = transcript_records.read(root=records, since=since, until=until, kinds=kinds, say=None)
+        reading = transcript_records.read(root=records, since=since, until=until, kinds=kinds, now=now, say=None)
     except transcript_records.NoRecords as e:
         fail(2, e.unnamed)
     if reading.root in reading.unread:
@@ -885,8 +885,9 @@ def main():
         sys.stdout.write("%7d  records that could not be opened, so what was opened in them is not counted below\n" % unopened)
         print_pr_figures(pr_figures(pulls, start, end, gh_pull), args.first, args.last)
         return
-    since = time.time() - args.days * 86400
-    reading = read_records(args.records, since, args.hooks, kinds=["own", "run"])
+    now = time.time()
+    since = now - args.days * 86400
+    reading = read_records(args.records, since, args.hooks, kinds=["own", "run"], now=now)
     counts = count_records(reading.paths("sessions"), ra, parser)
     parser.close()
     ledger_there = count_ledger([args.ledger + ".1", args.ledger], since, counts)
