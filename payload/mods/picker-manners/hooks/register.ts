@@ -530,8 +530,7 @@ export const register: Register = on => {
       $.ui.invalidate('prompt.section')
       $.ui.log('Next issue pickers are off for this session; /pickers on brings them back.')
     }
-    const r = await next(e)
-    return askAgain === undefined || r.drop !== undefined ? r : { ...r, context: [...(r.context ?? []), askAgain] }
+    return next(askAgain === undefined ? e : { ...e, context: [...(e.context ?? []), askAgain] })
   })
 
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
