@@ -25179,6 +25179,13 @@ whole test 4.6 s at load 237) and the job watcher's (its `never()` holds 1.8 s a
 slowest test 3.7 s at load 237); every other mod test that holds a call took 2.3 s or less at load
 178. Ask before saving's two second real deadline on a held call was the one real wait, and now
 waits on the condition itself.
+Since #6182 a mod that puts a note beside a message Dan sends hands it down, in the `context` of
+what its `prompt.submit` hook passes to `next`. Claude Code 2.1.358 delivers such a note and drops
+one added to what `next` returned, so the notes of three mods (picker manners, the area check, is it
+live) never reached a session, while their tests passed because the stand-in for Claude Code handed
+the context back. `tools/check-mod-shared-parts.sh` fails both, by file and line, through
+`tools/lib/ts_source.py returned-notes`. A tool call's result is another matter: a note added to
+that one is delivered, and passes.
 It also runs `tools/check-mod-dependencies.sh`, which fails a mod whose `plugin.json` lists a
 dependency its code never uses (neither a noun the dependency's contract declares on `$` nor the
 dependency's name, comments left out by `tools/lib/ts_source.py`, which reads a regex literal and JSX text as what they are (#735), in any source file of the mod but its tests and contract),

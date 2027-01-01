@@ -1161,7 +1161,8 @@ export const world = (on: On, o: Opts = {}) => {
       throw new Error('the prompt could not be entered')
     }
     w.prompts.push(e.text)
-    return { text: e.text, context: e.context } as never
+    besidePrompt = e.context
+    return { text: e.text } as never
   })
   on('turn.complete', ($, e) => ({ text: e.answer }) as never)
   on('turn.start', ($, e) => ({ turnId: e.turnId }) as never)
@@ -1282,8 +1283,14 @@ export const start = async ($: $T, clock: { settle: () => Promise<void> }) => {
 }
 export const command = async ($: $T, name: string, origin: string = 'composer') =>
   (await $.command.run({ command: name, args: '', origin: { kind: origin }, presentation: {} } as never)) as { text?: string; context?: string[] }
-export const say = async ($: $T, text: string, origin: string | object = 'composer') =>
-  (await $.prompt.submit({ text, origin: typeof origin === 'string' ? { kind: origin } : origin, wait: false } as never)) as { text: string; context?: string[] }
+let besidePrompt: readonly string[] | undefined
+export const submitted = async ($: $T, prompt: object) => {
+  besidePrompt = undefined
+  const r = (await $.prompt.submit(prompt as never)) as { text: string }
+  return { ...r, context: besidePrompt } as { text: string; context?: string[] }
+}
+export const say = ($: $T, text: string, origin: string | object = 'composer') =>
+  submitted($, { text, origin: typeof origin === 'string' ? { kind: origin } : origin, wait: false })
 export const bash = (command: string, id = 'c1') => ({ tool: 'Bash', command, tool_use_id: id }) as never
 // What away and sleep still hold after #1269, standing for "needs Dan at the Mac" wherever a test
 // asks only whether a call is held: a dialog waits for a press nobody is there to give.

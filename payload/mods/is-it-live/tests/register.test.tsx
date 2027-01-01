@@ -299,7 +299,7 @@ const world = (on: On, init: Partial<World> = {}) => {
   })
   on('classic.Stop', () => ({}) as never)
   // #2436: Dan's prompt and Slack's own tools, beneath the mod.
-  on('prompt.submit', ($, e) => ({ text: e.text, context: [] }) as never)
+  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
   on('tool.call', { tool: ['mcp__claude_ai_Slack__slack_send_message_draft', 'mcp__plugin_slack_slack__slack_send_message_draft', 'mcp__claude_ai_Slack__slack_read_thread'] }, ($, e) => {
     slackCalls.push(String(e.tool))
     const d = String(e.tool).endsWith('slack_read_thread') ? (w.slackRead ?? { text: 'messages' }) : w.slackDraft
