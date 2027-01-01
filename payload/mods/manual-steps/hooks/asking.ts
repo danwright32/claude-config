@@ -134,7 +134,7 @@ export const withoutKind = (step: StepsStep): StepsStep => {
 
 const PUTS_AN_APPROVAL = /^(?:approve|authorize|allow|tell me to|let me)\b/i
 const LEADS_IN = startsWith([...leaveLeads('(?:i|we)'), '(?:decide|choose|pick|say|tell me|answer|let me know|confirm) (?:whether|if) to', 'say yes (?:to|that (?:i|we) may)', 'tell me to', 'let me'])
-const whatIsAsked = (text: string): string => plainWords(text.replace(/\s+/g, ' ').trim().replace(LEADS_IN, ''))
+const whatIsAsked = (text: string): string => plainWords(text.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim().replace(LEADS_IN, ''))
 
 export const asksTheSame = (step: StepsStep, question: string): boolean =>
   step.finished === undefined &&

@@ -8325,16 +8325,18 @@ the background, does this, in order:
    2026-12-25 that ran all 17, and at 2,960 by this Mac's runner that day, so a check that
    picks the suite runs 9 to 16 minutes longer at three suites at once. The whole suite was
    recorded at 3,090 seconds. Of the 45 recorded runs that ran any part of it, 12 cost the 5,400
-   seconds a 30 minute deadline fits or less, at the seconds recorded on 2026-12-25, and with the
-   whole suite 1 does, so a branch that picks the suite is usually given a longer deadline (below).
+   seconds three suites at once get through in 30 minutes or less, at the seconds recorded on
+   2026-12-25, and with the whole suite 1 does. A 30 minute deadline is given up to 4,320, so a
+   branch that picks the suite is usually given a longer one (below).
    What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
    2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
    5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
    another, running none. The 69 listed suites were recorded at 1,189 seconds. The picks added
    between 0 and 105 suites to them, 13 at the median where the picks before #5515 added 1, and
    between 0 and 13,858 seconds, 1,434 at the median where those added 3. On 5 of the 14 heads
-   the suites chosen cost more than 30 minutes fits (5,495 to 15,047 seconds against 5,400), where
-   the picks before #5515 did on 1, so those are given a deadline of 39 to 105 minutes. The
+   the suites chosen cost more than three at once get through in 30 minutes (5,495 to 15,047
+   seconds against 5,400), where the picks before #5515 did on 1, so those are given a deadline of
+   39 to 105 minutes. The
    costliest was PR 5453's head, 174 suites: run on 2026-12-19 they took 56 minutes against 5 for
    the 69 listed.
    A branch that changes a file many suites name (`claude-sync`, `lib/merge-target.sh`,

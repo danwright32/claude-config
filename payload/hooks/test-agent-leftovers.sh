@@ -564,7 +564,7 @@ APP="/Applications/Some Mail.app/Contents"
 HELPED="$APP/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler"
 HELPER="$HELPED --monitor-self"
 mkdir -p "$ROOT/sess-app"
-app_case() { # app_case <name> : the lines of its world on stdin; an agent with no transcript stops
+app_case() {
   local lines; lines="$(cat)"
   fixture "$1" <<< "$lines"
   GATE_SESSION="sess-app" gate "$1" SubagentStop "agent-$1"
