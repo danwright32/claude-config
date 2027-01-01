@@ -125,6 +125,7 @@ type World = {
    */
   claim: (repo: string, pr: string, text: string) => Gh
   remote: string | null
+  sweep: () => Gh
   stored?: Record<string, unknown>
   /** When set, every read of the store fails with these words. */
   storeFails?: string
@@ -193,8 +194,14 @@ const stillClock = (on: On, w: { clockFails?: string }) => {
   }
 }
 
+type ReadRepo = { repo: string; why: string; pulls: { pr: number; merged: number; asked: Owed }[] }
+const swept = (repos: ReadRepo[], why = ''): Gh => ({ exitCode: 0, stdout: JSON.stringify({ why, repos }) + '\n' })
+const SWEEP = `${HOME}/.claude/hooks/lib/announce-sweep.js`
+const SWEEP_KEY = 'announce-read'
+
 const world = (on: On, init: Partial<World> = {}) => {
-  const w: World = { prs: {}, reader: reads, judge: judges, claim: () => ({ exitCode: 0, stdout: '{"state":"approved"}\n' }), remote: `git@github.com:${REPO}.git`, slackDraft: { text: '{"result":"Draft created","draft_id":"Dr0123ABC"}' }, ...init }
+  const w: World = { prs: {}, reader: reads, judge: judges, claim: () => ({ exitCode: 0, stdout: '{"state":"approved"}\n' }), remote: `git@github.com:${REPO}.git`, sweep: () => swept([]), slackDraft: { text: '{"result":"Draft created","draft_id":"Dr0123ABC"}' }, ...init }
+  repoReads = 0
   const toasts: string[] = []
   const copies: string[] = []
   const tools: string[] = []
@@ -246,12 +253,16 @@ const world = (on: On, init: Partial<World> = {}) => {
       else g = { exitCode: 0, stdout: JSON.stringify({ number: Number(n), state: p.state ?? 'MERGED', mergedAt: new Date(T0 + 30_000).toISOString(), title: 'Hand a call back', url: `https://github.com/${repo}/pull/${n}` }) }
     } else if (a === 'gh auth status') g = { exitCode: 0, stdout: '', stderr: '  Logged in to github.com account dan (keyring)' }
     else if (a.startsWith('gh repo view')) g = { exitCode: 0, stdout: `${e.argv[3]}\n` }
+    else if (e.argv[0] === 'node' && e.argv[1] === SWEEP) g = w.sweep()
     else if (e.argv[0] === 'node' && e.argv[1] === `${HOME}/.claude/hooks/lib/changelog-entry.js` && e.argv[2] === 'announcement') g = w.reader(e.argv[3] as string, JSON.parse(stdin ?? 'null'))
     else if (e.argv.join(' ') === `node ${HOME}/.claude/hooks/lib/announce-compare.js draft`) g = w.judge(JSON.parse(stdin ?? 'null'))
     else if ((e.argv.length === 7 || (e.argv.length === 9 && e.argv[7] === '--within-ms')) && e.argv.slice(0, 4).join(' ') === `node ${HOME}/.claude/hooks/lib/announce-compare.js claimed --repo` && e.argv[5] === '--pr') g = w.claim(e.argv[4] as string, e.argv[6] as string, stdin ?? '')
     return { value: { exitCode: g.exitCode, stdout: g.stdout, stderr: g.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
-  on('session.repo', () => ({ value: { root: FOLDER, remote: w.remote, isOwn: false } }) as never)
+  on('session.repo', () => {
+    repoReads++
+    return { value: { root: FOLDER, remote: w.remote, isOwn: false } } as never
+  })
   on('session.start', ($, e) => ({ cwd: e.cwd }) as never)
   on('session.cwd', () => ({ value: FOLDER }) as never)
   on('env.get', ($, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? HOME : undefined }) as never)
@@ -280,9 +291,10 @@ const world = (on: On, init: Partial<World> = {}) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine band</Text>
   })
-  return { w, toasts, copies, tools, runs, limits, clock, store, keys: () => [...store.keys()].sort() }
+  return { w, toasts, copies, tools, runs, limits, clock, store, keys: () => [...store.keys()].filter(k => k !== SWEEP_KEY).sort() }
 }
 
+let repoReads = 0
 const DRAFT = 'mcp__plugin_slack_slack__slack_send_message_draft'
 const DRAFT_OTHER = 'mcp__claude_ai_Slack__slack_send_message_draft'
 type Out = { deny?: string; result?: unknown; text?: string; context?: readonly string[]; isError?: boolean }
@@ -290,8 +302,8 @@ const call = async ($: unknown, tool: string, input: Record<string, unknown>) =>
   (await ($ as { tool: { call: (e: never) => Promise<unknown> } }).tool.call({ tool, tool_use_id: 't1', ...input } as never)) as Out
 const bash = ($: unknown, command: string) => call($, 'Bash', { command })
 const said = (o: Out) => (o.context ?? []).join('\n')
-const start = async ($: unknown) => {
-  await ($ as { session: { start: (x: never) => Promise<unknown> } }).session.start({ cwd: FOLDER, surface: 'terminal', isInteractive: true } as never)
+const start = async ($: unknown, isInteractive = true) => {
+  await ($ as { session: { start: (x: never) => Promise<unknown> } }).session.start({ cwd: FOLDER, surface: 'terminal', isInteractive } as never)
 }
 const readerRuns = (runs: string[][]) => runs.filter(r => r[0] === 'node' && r[2] === 'announcement')
 // The band above the prompt, as mod-kit draws it: its lines of text, and a press of one of its buttons.
@@ -410,6 +422,8 @@ const draft = ($: unknown, input: Record<string, unknown> = {}, tool = DRAFT) =>
 const NAME = `${REPO} pull request 7`
 const DONE_KEY = `announce-done:${REPO}#7`
 const OUT_KEY = `announce-out:${REPO}#7`
+const DRAFT_KEY = `announce-draft:${REPO}#7`
+const DRAFTED_ROW = ['Announcement for agents', `${NAME}: a Slack draft of it waits in channel ${CH}, not marked sent.`]
 
 test('a card saying the change is live tells the session to save the approved wording as a draft in the channel, no thread, word for word', withKit, async ($, on) => {
   const { store } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
@@ -470,7 +484,7 @@ test('a card for a change that owes none says nothing of one, and one whose labe
 
 // ---- R8: the draft counts only when Slack kept it and it is the approved wording ----
 
-test('a draft Slack kept, holding the approved wording, moves the announcement to drafted, and no later card asks for it again (R8)', withKit, async ($, on) => {
+test('a draft Slack kept, holding the recorded wording, is kept as where the draft is and never as sent, and no later card asks for a second one (R2)', withKit, async ($, on) => {
   const { store, toasts, clock } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
   await start($)
   await bash($, 'gh pr merge 7 --squash')
@@ -478,14 +492,54 @@ test('a draft Slack kept, holding the approved wording, moves the announcement t
   toasts.length = 0
   await clock.advance(5_000)
   const r = await draft($)
-  expect(store.get(DONE_KEY)).toEqual({ how: 'drafted', at: T0 + 5_000, draftId: 'Dr0123ABC' })
-  expect(said(r)).toContain(`The announcement for agents for ${NAME} is saved as a Slack draft in channel ${CH}, word for word the wording Dan approved`)
+  expect(store.get(DRAFT_KEY)).toEqual({ at: T0 + 5_000, draftId: 'Dr0123ABC' })
+  expect(store.get(DONE_KEY)).toBeUndefined()
+  expect(said(r)).toContain(`The announcement for agents for ${NAME} is saved as a Slack draft in channel ${CH}, word for word the wording recorded at its merge`)
   expect(said(r)).toContain('nothing was sent')
-  expect(toasts).toEqual([`Announcement for agents drafted in Slack: ${NAME}. It waits in your Drafts for you to send.`])
-  // Drafted is never asked for again, so a second card cannot make a duplicate.
-  expect(said(await card($))).not.toContain('nnouncement')
+  expect(toasts).toEqual([`Announcement for agents drafted in Slack: ${NAME}. It waits in your Drafts for you to send, and stays listed until you mark it sent.`])
+  expect(await shown($)).toEqual(DRAFTED_ROW)
+  const again = said(await card($))
+  expect(again).toContain(`a Slack draft of it already waits in channel ${CH}`)
+  expect(again).not.toContain('call slack_send_message_draft')
+  expect(await live($)).toContain(`- ${NAME}: found live moments ago, and a Slack draft saved moments ago waits in channel ${CH}.`)
   toasts.length = 0
+  expect((await draft($, { message: 'Lunch is at noon.' })).context ?? []).toEqual([])
+  expect(toasts).toEqual([])
+})
+
+test('an announcement marked sent before any draft of it existed is listed again once its draft is saved, in every session (R1)', withKit, async ($, on) => {
+  const why = 'the wording recorded at its merge could not be read (the check gave no answer)'
+  const { w, store, toasts, clock } = world(on, { stored: { ...OWED_AND_OUT, [`announce:${REPO}#7`]: { ...ENTRY, why } } })
+  w.claim = () => ({ exitCode: 1, stdout: '', stderr: 'spawnSync python3 ENOBUFS' })
+  await start($)
+  await press($, `${BUTTON}sent-${ID}`)
+  expect(store.get(DONE_KEY)).toEqual({ how: 'sent', at: T0 })
+  expect(toasts[toasts.length - 1]).toContain('No Slack draft of it was saved from this Mac')
+  expect(await live($)).not.toContain('nnouncement')
+  await clock.advance(7 * 60_000)
+  const r = await draft($)
+  expect(store.get(DRAFT_KEY)).toEqual({ at: T0 + 7 * 60_000, draftId: 'Dr0123ABC' })
+  expect(said(r)).toContain(NAME)
+  await clock.advance(24 * DAY)
+  toasts.length = 0
+  await start($)
+  expect(toasts[0]).toContain(`An announcement for agents is not marked sent: ${NAME}, found live 24 days ago, and a Slack draft saved 24 days ago waits in channel ${CH}`)
+  expect(toasts[0]).toContain('it was marked sent before that draft was saved')
+  await press($, `${BUTTON}sent-${ID}`)
+  toasts.length = 0
+  await start($)
+  expect(toasts).toEqual([])
+  expect(await shown($)).toEqual(['engine band'])
+})
+
+test('a draft of other words, or one of an announcement he is not making, brings nothing settled back', withKit, async ($, on) => {
+  const { store, toasts } = world(on, { stored: { ...OWED_AND_OUT, [DONE_KEY]: { how: 'sent', at: T0 - 1 } } })
+  await start($)
+  expect((await draft($, { message: 'Lunch is at noon.' })).context ?? []).toEqual([])
+  expect(store.get(DRAFT_KEY)).toBeUndefined()
+  store.set(DONE_KEY, { how: 'not-announcing', at: T0 - 1 })
   expect((await draft($)).context ?? []).toEqual([])
+  expect(await live($)).not.toContain('nnouncement')
   expect(toasts).toEqual([])
 })
 
@@ -497,13 +551,13 @@ test('a draft that differs from the approved wording is said as that, to Dan and
   toasts.length = 0
   const r = await draft($, { message: POST.replace('Pick a reason', 'Choose a reason') })
   expect(store.get(DONE_KEY)).toBeUndefined()
-  expect(said(r)).toContain(`The draft in Slack differs from the approved wording of the announcement for agents for ${NAME}`)
+  expect(said(r)).toContain(`The draft in Slack differs from the recorded wording of the announcement for agents for ${NAME}`)
   expect(said(r)).toContain('they first differ at word 20')
   expect(said(r)).toContain('It is not counted as its draft, and the announcement is still owed.')
-  expect(said(r)).toContain('he can put the approved wording in its place (Copy on the "Announcement for agents" row in the band copies it) or delete it')
+  expect(said(r)).toContain('he can put the recorded wording in its place (Copy on the "Announcement for agents" row in the band copies it) or delete it')
   expect(said(r)).not.toContain('is saved as a Slack draft')
   expect(toasts.length).toBe(1)
-  expect(toasts[0]).toContain(`The draft in Slack differs from the approved wording of the announcement for agents for ${NAME}`)
+  expect(toasts[0]).toContain(`The draft in Slack differs from the recorded wording of the announcement for agents for ${NAME}`)
   // Still owed: the next card asks for it again.
   expect(said(await card($))).toContain(`call slack_send_message_draft with channel_id "${CH}"`)
 })
@@ -565,12 +619,14 @@ test('a draft that is not the announcement is left alone: another channel, a thr
   // The other connector's draft tool is the same tool.
   w.slackDraft = { text: '{"result":"Draft created","draft_id":"Dr9"}' }
   await draft($, {}, DRAFT_OTHER)
-  expect(store.get(DONE_KEY)).toEqual({ how: 'drafted', at: T0, draftId: 'Dr9' })
+  expect(store.get(DRAFT_KEY)).toEqual({ at: T0, draftId: 'Dr9' })
+  expect(store.get(DONE_KEY)).toBeUndefined()
 })
 
 // ---- R4: said in every session until it is settled ----
 
-const live =async ($: unknown) =>
+const DAY = 86_400_000
+const live = async ($: unknown) =>
   String(((await ($ as { command: { run: (x: never) => Promise<unknown> } }).command.run({ command: 'live', args: '', origin: { kind: 'human' }, presentation: {} } as never)) as { text?: string }).text)
 let delivered: readonly string[] = []
 const says = async ($: unknown, text: string): Promise<readonly string[]> => {
@@ -586,10 +642,10 @@ const OWED_AND_OUT = { [`announce:${REPO}#7`]: ENTRY, [OUT_KEY]: { at: T0 } }
 const ROW = ['Announcement for agents', `${NAME}: not yet a Slack draft in channel ${CH}.`]
 const ALL_THREE = ['Copy', 'Mark sent', 'Not announcing']
 
-test('every session started in that project says it in one line, to Dan and in its first prompt, and pins its row, though no card is kept for it (R4)', withKit, async ($, on) => {
+test('every session says it in one line, to Dan and in its first prompt, with its age, and pins its row, though no card is kept for it (R1)', withKit, async ($, on) => {
   const { toasts } = world(on, { stored: OWED_AND_OUT })
   await start($)
-  const LINE = `An announcement for agents is still owed in this project: ${NAME} is live and not yet a Slack draft. /live lists it, and its row in the band has Copy, Mark sent and Not announcing.`
+  const LINE = `An announcement for agents is not marked sent: ${NAME}, found live moments ago, not yet a Slack draft in channel ${CH}. /live lists it, and its row in the band has Copy, Mark sent and Not announcing.`
   expect(toasts).toEqual([LINE])
   expect(await shown($)).toEqual(ROW)
   expect(await buttons($)).toEqual(ALL_THREE)
@@ -607,22 +663,53 @@ test('the line for the first prompt waits for the next one where that prompt was
   await start($)
   await says($, 'Morning')
   w.dropsPrompt = undefined
-  expect((await says($, 'Morning again')).join(' ')).toContain('An announcement for agents is still owed')
+  expect((await says($, 'Morning again')).join(' ')).toContain('An announcement for agents is not marked sent')
   expect(await says($, 'And then?')).toEqual([])
 })
 
-test('a session in another project is told nothing, and one settled or owed by no change says nothing at start', withKit, async ($, on) => {
-  const { toasts } = world(on, { stored: OWED_AND_OUT, remote: 'git@github.com:acme/other.git' })
+test('a session in any other folder is told the same, a folder with no repository included, and no repository is read at its start (R1)', withKit, async ($, on) => {
+  const { w, toasts } = world(on, { stored: OWED_AND_OUT, remote: 'git@github.com:acme/other.git' })
   await start($)
-  expect(toasts).toEqual([])
-  expect(await says($, 'Morning')).toEqual([])
-  expect(await live($)).not.toContain('nnouncement')
-  expect(await shown($)).toEqual(['engine band'])
+  expect(repoReads).toBe(0)
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain(NAME)
+  expect((await says($, 'Morning')).join(' ')).toContain(NAME)
+  expect(await live($)).toContain(`- ${NAME}: found live moments ago, not yet a Slack draft in channel ${CH}.`)
+  w.remote = null
+  toasts.length = 0
+  await start($)
+  expect(toasts[0]).toContain(NAME)
+  expect(await live($)).toContain(`This folder has no GitHub repository, so it has no cards.\n\nAnnouncements for agents not marked sent, oldest first:\n- ${NAME}:`)
+  expect(await shown($)).toEqual(ROW)
 })
 
-test('an announcement settled in any of the three ways is not said at start, in the first prompt or in /live', withKit, async ($, on) => {
+test('a session nobody is at the prompt of says nothing and reads nothing, and one with nothing owed starts with nothing said (R3)', withKit, async ($, on) => {
+  const { toasts, runs, clock, store } = world(on, { stored: OWED_AND_OUT })
+  await start($, false)
+  await clock.advance(1)
+  await clock.settle()
+  expect(toasts).toEqual([])
+  expect(await says($, 'Morning')).toEqual([])
+  expect(runs.filter(r => r[1] === SWEEP)).toEqual([])
+  store.clear()
+  await start($)
+  await clock.advance(1)
+  await clock.settle()
+  expect(runs.filter(r => r[1] === SWEEP).length).toBe(1)
+  expect(toasts).toEqual([])
+  expect(await says($, 'Morning')).toEqual([])
+})
+
+test('a draft kept as the settling of one before drafts stopped settling is listed as a draft that waits (R2)', withKit, async ($, on) => {
+  const { toasts } = world(on, { stored: { ...OWED_AND_OUT, [OUT_KEY]: { at: T0 - 24 * DAY }, [DONE_KEY]: { how: 'drafted', at: T0 - 20 * DAY, draftId: 'Dr1' } } })
+  await start($)
+  expect(toasts).toEqual([`An announcement for agents is not marked sent: ${NAME}, found live 24 days ago, and a Slack draft saved 20 days ago waits in channel ${CH}. /live lists it, and its row in the band has Copy, Mark sent and Not announcing.`])
+  expect(await shown($)).toEqual(DRAFTED_ROW)
+})
+
+test('an announcement marked sent or not being announced is not said at start, in the first prompt or in /live, in any session (R1)', withKit, async ($, on) => {
   const { toasts, store } = world(on, { stored: OWED_AND_OUT })
-  for (const done of [{ how: 'drafted', at: T0, draftId: 'Dr1' }, { how: 'sent', at: T0 }, { how: 'not-announcing', at: T0 }]) {
+  for (const done of [{ how: 'sent', at: T0 }, { how: 'not-announcing', at: T0 }]) {
     store.set(DONE_KEY, done)
     await start($)
     expect(toasts).toEqual([])
@@ -632,7 +719,7 @@ test('an announcement settled in any of the three ways is not said at start, in 
   }
   // A record under that key that does not read settles nothing.
   store.set(DONE_KEY, { how: 'maybe', at: T0 })
-  expect(await live($)).toContain(`- ${NAME}: not yet a Slack draft in channel ${CH}.`)
+  expect(await live($)).toContain(`- ${NAME}: found live moments ago, not yet a Slack draft in channel ${CH}.`)
   expect(await shown($)).toEqual(ROW)
 })
 
@@ -648,19 +735,29 @@ test('one merged that no card has found out yet, one that cannot be drafted here
     },
   })
   await start($)
-  expect(toasts).toEqual([`3 announcements for agents are still owed in this project: ${REPO} pull requests 7, 9 and 12. /live says where each stands, and each one that is live has its row in the band.`])
+  expect(toasts).toEqual([
+    `3 announcements for agents are not marked sent, oldest first. ${REPO} pull request 7: merged moments ago, and no card has said it is live yet, so nothing is drafted. ${REPO} pull request 9: found live moments ago, cannot be drafted from this Mac (${why}). ${REPO} pull request 12: found live moments ago, not yet a Slack draft in channel ${CH}. /live lists them, and 2 of them have a row in the band.`,
+  ])
   // A row for each one a card found live, oldest first, and none for the one no card has found live.
   const ROWS = ['Announcement for agents', `${REPO} pull request 9: cannot be drafted from this Mac (${why}).`, 'Announcement for agents', `${REPO} pull request 12: not yet a Slack draft in channel ${CH}.`]
   expect(await shown($)).toEqual(ROWS)
   expect(await buttons($)).toEqual([...ALL_THREE, ...ALL_THREE])
   expect(await live($)).toContain(
     [
-      'Announcements for agents still owed:',
-      `- ${REPO} pull request 7: merged, and no card has said it is live yet, so nothing is drafted.`,
-      `- ${REPO} pull request 9: cannot be drafted from this Mac (${why}).`,
-      `- ${REPO} pull request 12: not yet a Slack draft in channel ${CH}.`,
+      'Announcements for agents not marked sent, oldest first:',
+      `- ${REPO} pull request 7: merged moments ago, and no card has said it is live yet, so nothing is drafted.`,
+      `- ${REPO} pull request 9: found live moments ago, cannot be drafted from this Mac (${why}).`,
+      `- ${REPO} pull request 12: found live moments ago, not yet a Slack draft in channel ${CH}.`,
     ].join('\n'),
   )
+})
+
+test('one merged a day ago that no card ever found live has its row too, so he can settle it', withKit, async ($, on) => {
+  const { store } = world(on, { stored: { [`announce:${REPO}#7`]: { ...ENTRY, at: T0 - DAY } } })
+  await start($)
+  expect(await shown($)).toEqual(['Announcement for agents', `${NAME}: merged, and no card has said it is live yet, so nothing is drafted.`])
+  await press($, `${BUTTON}sent-${ID}`)
+  expect(store.get(DONE_KEY)).toEqual({ how: 'sent', at: T0 })
 })
 
 test('/live says nothing of announcements when none is owed, lists one after its card, and stops once another session settled it', withKit, async ($, on) => {
@@ -669,7 +766,7 @@ test('/live says nothing of announcements when none is owed, lists one after its
   expect(await live($)).not.toContain('nnouncement')
   await card($)
   // After the cards, under a heading of its own.
-  expect(await live($)).toBe(`- Live: Hand a call back (#7)\n\nAnnouncements for agents still owed:\n- ${NAME}: not yet a Slack draft in channel ${CH}.`)
+  expect(await live($)).toBe(`- Live: Hand a call back (#7)\n\nAnnouncements for agents not marked sent, oldest first:\n- ${NAME}: found live moments ago, not yet a Slack draft in channel ${CH}.`)
   store.set(DONE_KEY, { how: 'sent', at: T0 })
   expect(await live($)).not.toContain('nnouncement')
 })
@@ -678,8 +775,7 @@ test('a store that cannot be read is said as that at a session start, never as n
   const { toasts } = world(on, { stored: OWED_AND_OUT, storeFails: 'the store is locked' })
   await start($)
   expect(toasts.length).toBe(1)
-  // The engine's own words for a read nothing answered follow the colon.
-  expect(toasts[0]).toContain('Is it live could not read whether this project still owes an announcement for agents: ')
+  expect(toasts[0]).toContain('Is it live could not read which announcements for agents are not marked sent: ')
 })
 
 test('the turn end of the session that carded it live is refused once, then let go and said, and never once the draft is saved', withKit, async ($, on) => {
@@ -720,7 +816,7 @@ const ID = 'acme-widget-7'
 const typed = async ($: unknown, element: string) =>
   JSON.parse(String(((await ($ as { command: { run: (x: never) => Promise<unknown> } }).command.run({ command: 'raise-press', args: element, origin: { kind: 'human' }, presentation: {} } as never)) as { text?: string }).text)) as { isAnswered: boolean }
 
-test('the live card pins an Announcement for agents row with Copy, Mark sent and Not announcing, and the saved draft takes it down', withKit, async ($, on) => {
+test('the live card pins an Announcement for agents row with Copy, Mark sent and Not announcing, and the saved draft leaves it up, saying where the draft waits', withKit, async ($, on) => {
   const { copies } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
   await start($)
   await bash($, 'gh pr merge 7 --squash')
@@ -741,7 +837,8 @@ test('the live card pins an Announcement for agents row with Copy, Mark sent and
   expect(copies).toEqual([POST])
   expect(await shown($)).toEqual(ROW)
   await draft($)
-  expect(await shown($)).toEqual(['engine band'])
+  expect(await shown($)).toEqual(DRAFTED_ROW)
+  expect(await buttons($)).toEqual(ALL_THREE)
 })
 
 // #3847: Not announcing takes two presses. The first changes its label to this and settles nothing,
@@ -764,7 +861,7 @@ test('Mark sent in one press, and Not announcing in two, each settle it for ever
   // Mark sent keeps its one press: it records that he posted it, which loses nothing.
   await press($, `${BUTTON}sent-${ID}`)
   expect(store.get(DONE_KEY)).toEqual({ how: 'sent', at: T0 + 1_000 })
-  expect(toasts).toEqual([`Marked sent: the announcement for agents for ${NAME}. It is no longer asked for.`])
+  expect(toasts).toEqual([`Marked sent: the announcement for agents for ${NAME}. It is no longer asked for. No Slack draft of it was saved from this Mac, so if it was never posted, saving its draft lists it again.`])
   expect(await shown($)).toEqual(['Announcement for agents', `${REPO} pull request 8: not yet a Slack draft in channel ${CH}.`])
   toasts.length = 0
   await press($, `${BUTTON}none-acme-widget-8`)
@@ -956,7 +1053,7 @@ test('Copy pressed while Not announcing is armed disarms it and still copies, an
   toasts.length = 0
   await press($, `${BUTTON}sent-${ID}`)
   expect(store.get(DONE_KEY)).toEqual({ how: 'sent', at: T0 + 1_000 })
-  expect(toasts).toEqual([`Marked sent: the announcement for agents for ${NAME}. It is no longer asked for.`])
+  expect(toasts).toEqual([`Marked sent: the announcement for agents for ${NAME}. It is no longer asked for. No Slack draft of it was saved from this Mac, so if it was never posted, saving its draft lists it again.`])
   expect(await buttons($)).toEqual([...ALL_THREE.slice(0, 2), confirmOf(8)])
 })
 
@@ -1053,14 +1150,14 @@ test('a row whose announcement another session settled says so when pressed, and
   const { store, toasts, copies } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED, [`${REPO}#8`]: ANNOUNCED, [`${REPO}#9`]: ANNOUNCED } })
   await start($)
   await card($)
-  store.set(DONE_KEY, { how: 'drafted', at: T0, draftId: 'Dr1' })
+  store.set(DONE_KEY, { how: 'not-announcing', at: T0 })
   toasts.length = 0
   await press($, `${BUTTON}copy-${ID}`)
   expect(copies).toEqual([])
   expect(toasts).toEqual(['That announcement for agents is already settled, so its row was taken down.'])
   expect(await shown($)).toEqual(['engine band'])
   // Settled is never taken back by a press that arrives late.
-  expect(store.get(DONE_KEY)).toEqual({ how: 'drafted', at: T0, draftId: 'Dr1' })
+  expect(store.get(DONE_KEY)).toEqual({ how: 'not-announcing', at: T0 })
   await card($, { pr: 8 })
   expect((await shown($)).length).toBe(2)
   store.set(`announce-done:${REPO}#8`, { how: 'sent', at: T0 })
@@ -1077,7 +1174,7 @@ test('an announcement whose wording was not read has no Copy, and its session st
   const why = 'the description holds no post under its heading'
   const { toasts } = world(on, { stored: { [`announce:${REPO}#7`]: { ...ENTRY, text: '', normalized: '', hash: '', channel: '', why }, [OUT_KEY]: { at: T0 } } })
   await start($)
-  expect(toasts).toEqual([`An announcement for agents is still owed in this project: ${NAME} is live and cannot be drafted from this Mac (${why}). /live lists it, and its row in the band has Mark sent and Not announcing.`])
+  expect(toasts).toEqual([`An announcement for agents is not marked sent: ${NAME}, found live moments ago, cannot be drafted from this Mac (${why}). /live lists it, and its row in the band has Mark sent and Not announcing.`])
   expect(await shown($)).toEqual(['Announcement for agents', `${NAME}: cannot be drafted from this Mac (${why}).`])
   expect(await buttons($)).toEqual(['Mark sent', 'Not announcing'])
   // Typed, the button that is not drawn copies nothing and says why.
@@ -1090,7 +1187,7 @@ test('a band that refuses the row is said where it happened, and no sentence the
   const { toasts, w } = world(on, { stored: OWED_AND_OUT, prs: { [`${REPO}#7`]: ANNOUNCED }, bandFails: 'the band is full' })
   await start($)
   const UNPINNED = `The announcement for agents for ${NAME} could not be pinned in the band (the band is full)`
-  expect(toasts).toEqual([`${UNPINNED}; /live lists it and tries to pin it again.`, `An announcement for agents is still owed in this project: ${NAME} is live and not yet a Slack draft. /live lists it.`])
+  expect(toasts).toEqual([`${UNPINNED}; /live lists it and tries to pin it again.`, `An announcement for agents is not marked sent: ${NAME}, found live moments ago, not yet a Slack draft in channel ${CH}. /live lists it.`])
   expect(said(await card($))).toContain(`${UNPINNED}; /live lists it and tries to pin it again.`)
   expect(await live($)).toContain(`\n\n${UNPINNED}.`)
   toasts.length = 0
@@ -1098,7 +1195,7 @@ test('a band that refuses the row is said where it happened, and no sentence the
   await turnEnd($, true)
   expect(toasts).toEqual([`Is it live let the turn end with the announcement for agents for ${NAME} not yet a Slack draft. It is still owed, and /live lists it.`])
   const r = await draft($, { message: POST.replace('Pick a reason', 'Choose a reason') })
-  expect(said(r)).toContain('he can put the approved wording in its place or delete it')
+  expect(said(r)).toContain('he can put the recorded wording in its place or delete it')
   expect(said(r)).not.toContain('row in the band')
   // Once the band takes rows again, /live pins it.
   w.bandFails = undefined
@@ -1145,10 +1242,10 @@ const NO_CLAIM = "this Mac's record of the announcements Dan approved names no a
 // printed it with a python3 that exits 1: the card names where his approval is kept.
 const LIST_FAILED =
   "this Mac's record of the announcements Dan approved could not be listed (announce-approval.py list exited 1); this Mac keeps his approvals, and the name of the file holding the wording he approved, in /private/tmp/someone/.claude/state/announce-approvals/record.jsonl"
-const WAS_CHANGED = 'the wording in its pull request was changed after Dan approved it'
+const WAS_CHANGED = 'the wording in its pull request is not the wording recorded at its merge'
 const claimRuns = (runs: string[][]) => runs.filter(r => r[0] === 'node' && r[2] === 'claimed')
 
-test('wording changed after Dan approved it is never asked for as a draft: the card says so in one sentence, and it stays owed until the pull request holds the approved wording again (R8)', withKit, async ($, on) => {
+test('wording edited after the merge is never asked for as a draft: the card says so in one sentence, and it stays owed until the pull request holds the recorded wording again (R8)', withKit, async ($, on) => {
   const asked: { repo: string; pr: string; text: string }[] = []
   const { w, store, runs } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
   w.claim = (repo, pr, text) => {
@@ -1162,13 +1259,13 @@ test('wording changed after Dan approved it is never asked for as a draft: the c
   expect(asked).toEqual([{ repo: REPO, pr: '7', text: POST }])
   expect(claimRuns(runs)[0]).toEqual(['node', `${HOME}/.claude/hooks/lib/announce-compare.js`, 'claimed', '--repo', REPO, '--pr', '7'])
   expect(told).toContain(`${NAME} owes an announcement for agents, and it is not drafted: ${WAS_CHANGED}.`)
-  expect(told).toContain('he must be asked again')
+  expect(told).toContain('unless Dan says to')
   // No draft is asked for, and the changed wording is not handed to the session at all.
   expect(told).not.toContain('slack_send_message_draft with channel_id')
   expect(told).not.toContain('Handing a call back')
   expect(store.get(DONE_KEY)).toBeUndefined()
   expect(await shown($)).toEqual(['Announcement for agents', `${NAME}: cannot be drafted from this Mac (${WAS_CHANGED}).`])
-  expect(await live($)).toContain(`- ${NAME}: cannot be drafted from this Mac (${WAS_CHANGED}).`)
+  expect(await live($)).toContain(`- ${NAME}: found live moments ago, cannot be drafted from this Mac (${WAS_CHANGED}).`)
   // The turn end holds nothing for a draft that was never asked for.
   expect((await turnEnd($)).block ?? '').not.toContain('nnouncement')
   // Once the check passes for what the pull request holds, the next card reads it again and asks.
@@ -1195,15 +1292,15 @@ test('an approval that cannot be read, or a check that cannot be run, drafts not
   for (const [g, why] of answers) {
     w.claim = () => g
     const told = said(await card($))
-    expect(told).toContain(`${NAME} owes an announcement for agents, and it is not drafted: Dan's approval of its wording could not be read (${why}).`)
-    expect(told).toContain('he must be asked again')
+    expect(told).toContain(`${NAME} owes an announcement for agents, and it is not drafted: the wording recorded at its merge could not be compared with (${why}).`)
+    expect(told).toContain('unless Dan says to')
     expect(told).not.toContain('slack_send_message_draft with channel_id')
     expect(told).not.toContain('Handing a call back')
     expect(store.get(DONE_KEY)).toBeUndefined()
   }
 })
 
-test('a draft of wording that was changed after Dan approved it is not counted, whoever made it, and Copy hands none of it over (R8)', withKit, async ($, on) => {
+test('a draft of wording edited after the merge is not counted, whoever made it, and Copy hands none of it over (R8)', withKit, async ($, on) => {
   // Owed and live, and no card in this session checked it: a session drafts it on its own.
   const { w, store, toasts, copies } = world(on, { stored: OWED_AND_OUT })
   w.claim = () => CHANGED
@@ -1212,15 +1309,15 @@ test('a draft of wording that was changed after Dan approved it is not counted, 
   const r = await draft($)
   expect(store.get(DONE_KEY)).toBeUndefined()
   expect(said(r)).toContain(`A Slack draft was just made in channel ${CH}, and it is not counted as the announcement for agents for ${NAME}: ${WAS_CHANGED}.`)
-  expect(said(r)).toContain('he must be asked again')
+  expect(said(r)).toContain('should not send it as it stands')
   expect(said(r)).not.toContain('is saved as a Slack draft')
   expect(toasts).toEqual([`A Slack draft in channel ${CH} is not counted as the announcement for agents for ${NAME}: ${WAS_CHANGED}. It is still owed.`])
-  expect(await shown($)).toEqual(['Announcement for agents', `${NAME}: cannot be drafted from this Mac (${WAS_CHANGED}).`])
+  expect(await shown($)).toEqual(['Announcement for agents', `${NAME}: a Slack draft of it waits in channel ${CH}, not marked sent (check its wording before sending: ${WAS_CHANGED}).`])
   // Copy is still on the row, and copies nothing that is not the approved wording.
   toasts.length = 0
   await press($, `${BUTTON}copy-${ID}`)
   expect(copies).toEqual([])
-  expect(toasts).toEqual([`Not copied: the wording kept for ${NAME} is not known to be the wording you approved (${WAS_CHANGED}).`])
+  expect(toasts).toEqual([`Not copied: the wording kept for ${NAME} is not known to be the wording recorded at its merge (${WAS_CHANGED}).`])
   // Mark sent and Not announcing still settle it: they hand no wording to anyone. Not announcing
   // takes its two presses here as anywhere (#3847).
   await press($, `${BUTTON}none-${ID}`)
@@ -1257,4 +1354,129 @@ test('a press of Copy gives its check of the wording less than the 10 seconds Cl
   expect(toasts[0]).toContain('the check could not be run:')
   expect(JSON.stringify(store.get(`announce:${REPO}#7`))).toBe(kept)
   expect(store.get(DONE_KEY)).toBeUndefined()
+})
+
+// ---- R1 and R3: a merge no session on this Mac saw is found on GitHub, and a read that failed says so ----
+
+const reading = async (clock: { advance: (ms: number) => Promise<unknown>; settle: () => Promise<unknown> }) => {
+  await clock.advance(1)
+  await clock.settle()
+}
+const merged = (pr: number, at: number, asked: Partial<Owed> & { state: Owed['state'] } = { state: 'owed', channel: CH, text: POST }) => ({ pr, merged: at, asked: JSON.parse(answer(asked).stdout) as Owed })
+const sweepRuns = (runs: string[][]) => runs.filter(r => r[1] === SWEEP)
+const HOUR = 3_600_000
+const MAY_MISS = 'so an announcement for agents may be missing here'
+
+test('a merge no session here saw is found on GitHub after a session starts, kept with its merge time, said, and carried by the next prompt (R1)', withKit, async ($, on) => {
+  const { w, store, toasts, clock, runs } = world(on, { sweep: () => swept([{ repo: REPO, why: '', pulls: [merged(7, T0 - 3 * DAY), merged(8, T0, { state: 'none' })] }]) })
+  await start($)
+  expect(toasts).toEqual([])
+  await reading(clock)
+  expect(store.get(`announce:${REPO}#7`)).toEqual({ ...ENTRY, at: T0 - 3 * DAY })
+  expect(store.get(`announce:${REPO}#8`)).toBeUndefined()
+  expect(toasts).toEqual([`An announcement for agents is not marked sent: ${NAME}, merged 3 days ago, and no card has said it is live yet, so nothing is drafted. /live lists it, and its row in the band has Copy, Mark sent and Not announcing.`])
+  expect((await says($, 'Morning')).join(' ')).toContain(`${NAME}, merged 3 days ago`)
+  expect(sweepRuns(runs)).toEqual([['node', SWEEP]])
+  w.sweep = () => swept([{ repo: REPO, why: '', pulls: [merged(7, T0 - 3 * DAY)] }])
+  await press($, `${BUTTON}sent-${ID}`)
+  await clock.advance(7 * HOUR)
+  toasts.length = 0
+  await start($)
+  await reading(clock)
+  expect(sweepRuns(runs).length).toBe(2)
+  expect(toasts).toEqual([])
+  expect(await live($)).not.toContain('nnouncement')
+})
+
+test('the read never writes over what is kept: a whole entry, one whose wording was edited after the merge, or one settled stay as they are', withKit, async ($, on) => {
+  const edited = { ...ENTRY, pr: 8, why: WAS_CHANGED }
+  const unread = { ...ENTRY, pr: 9, channel: '', why: 'the registry could not be read' }
+  const { store, clock } = world(on, {
+    stored: { ...OWED_AND_OUT, [`announce:${REPO}#8`]: edited, [`announce:${REPO}#9`]: unread, [`announce-done:${REPO}#10`]: { how: 'not-announcing', at: T0 } },
+    sweep: () => swept([{ repo: REPO, why: '', pulls: [7, 8, 9, 10].map(n => merged(n, T0 - DAY, { state: 'owed', channel: CH, text: POST + ' Edited.' })) }]),
+  })
+  await start($)
+  await reading(clock)
+  expect(store.get(`announce:${REPO}#7`)).toEqual(ENTRY)
+  expect(store.get(`announce:${REPO}#8`)).toEqual(edited)
+  expect(store.get(`announce:${REPO}#9`)).toMatchObject({ channel: CH, text: POST + ' Edited.', at: T0 })
+  expect(store.get(`announce:${REPO}#10`)).toBeUndefined()
+})
+
+test('GitHub is read at most once in six hours, half an hour after a read that failed, and never twice within fifteen minutes', withKit, async ($, on) => {
+  const { w, runs, clock } = world(on)
+  const startsRead = async (after: number) => {
+    await clock.advance(after)
+    const before = sweepRuns(runs).length
+    await start($)
+    await reading(clock)
+    return sweepRuns(runs).length - before
+  }
+  expect(await startsRead(0)).toBe(1)
+  expect(await startsRead(5 * HOUR)).toBe(0)
+  w.sweep = () => swept([{ repo: REPO, why: 'HTTP 502', pulls: [] }])
+  expect(await startsRead(HOUR)).toBe(1)
+  expect(await startsRead(20 * 60_000)).toBe(0)
+  expect(await startsRead(10 * 60_000)).toBe(1)
+})
+
+test('a read that failed says which repository and why, when it fails, at each start until one works, and in /live, never as nothing owed (R3)', withKit, async ($, on) => {
+  const { w, toasts, clock } = world(on, { sweep: () => swept([{ repo: REPO, why: 'gh api failed: HTTP 502', pulls: [] }, { repo: 'acme/other', why: '', pulls: [] }]) })
+  await start($)
+  await reading(clock)
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain(`${REPO} (gh api failed: HTTP 502)`)
+  expect(toasts[0]).toContain(MAY_MISS)
+  expect(toasts[0]).not.toContain('acme/other')
+  expect(await live($)).toContain(`${REPO} (gh api failed: HTTP 502)`)
+  toasts.length = 0
+  await clock.advance(5 * 60_000)
+  await start($)
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain(MAY_MISS)
+  expect((await says($, 'Morning')).join(' ')).toContain(MAY_MISS)
+  await clock.advance(HOUR)
+  toasts.length = 0
+  await start($)
+  await reading(clock)
+  expect(toasts.length).toBe(1)
+  w.sweep = () => swept([{ repo: REPO, why: '', pulls: [] }])
+  await clock.advance(HOUR)
+  await start($)
+  await reading(clock)
+  toasts.length = 0
+  await start($)
+  expect(toasts).toEqual([])
+  expect(await live($)).not.toContain('nnouncement')
+})
+
+test('a registry that is not there, a reader that fails, and an answer that does not read are each a read that failed (R3)', withKit, async ($, on) => {
+  const { w, toasts, clock } = world(on)
+  const answers: [Gh, string][] = [
+    [swept([], 'The dev update registry is not at /x'), 'The dev update registry is not at /x'],
+    [{ exitCode: 1, stdout: '', stderr: 'node: cannot find module' }, 'node: cannot find module'],
+    [{ exitCode: 0, stdout: 'not json' }, 'its answer was not JSON'],
+    [{ exitCode: 0, stdout: '{"why":""}' }, 'its answer was not one this reader knows'],
+    [{ exitCode: 0, stdout: '{"why":"","repos":[{"repo":"acme/widget","why":"","pulls":[{"pr":7,"merged":"soon","asked":{}}]}]}' }, 'its answer was not one this reader knows'],
+  ]
+  for (const [g, why] of answers) {
+    w.sweep = () => g
+    await clock.advance(7 * HOUR)
+    await start($)
+    toasts.length = 0
+    await reading(clock)
+    expect(await live($)).toContain(why)
+    expect(await live($)).toContain(MAY_MISS)
+  }
+})
+
+test('reads that start and never finish for a day are said, and one cut short by a session ending is not (R3)', withKit, async ($, on) => {
+  const { toasts, store } = world(on, { stored: { [SWEEP_KEY]: { started: T0 - HOUR, since: T0 - HOUR } }, timersNeverRun: true })
+  await start($)
+  expect(toasts).toEqual([])
+  store.set(SWEEP_KEY, { started: T0 - HOUR, since: T0 - 2 * DAY, last: { at: T0 - 3 * DAY, failed: [] } })
+  await start($)
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('2 days ago')
+  expect(toasts[0]).toContain(MAY_MISS)
 })

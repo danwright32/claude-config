@@ -139,6 +139,20 @@ function readAnnounceChannel(slug, file) {
   return { state: 'ok', file: got.file, why: '', channel: judged.channel };
 }
 
+function managerUpdateOf(registry) {
+  const inUpdate = [];
+  const leftOut = [];
+  const bad = registry.repos.filter(function (entry) {
+    const value = entry && typeof entry === 'object' ? entry.managerUpdate : undefined;
+    if (value !== undefined && typeof value !== 'boolean') return true;
+    (value === false ? leftOut : inUpdate).push(entry);
+    return false;
+  })[0];
+  const why = bad === undefined ? '' : 'The managerUpdate of ' + (bad.name || bad.repo) + ' in the dev update registry is ' + JSON.stringify(bad.managerUpdate)
+    + ', which is not true or false. false leaves the app out of the managers\' update; leaving the field off keeps it in.';
+  return { why: why, inUpdate: inUpdate, leftOut: leftOut };
+}
+
 module.exports = {
   registryPath: registryPath,
   readRegistry: readRegistry,
@@ -147,6 +161,7 @@ module.exports = {
   badAnnounceWhy: badAnnounceWhy,
   readAnnounceChannel: readAnnounceChannel,
   missingWhy: missingWhy,
+  managerUpdateOf: managerUpdateOf,
   FILE_NAME: FILE_NAME,
   SKILL_DIR: SKILL_DIR,
 };

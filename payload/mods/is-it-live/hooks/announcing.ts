@@ -1,11 +1,14 @@
 import type { EngineInterface } from 'claude-code'
-import type { IsItLiveAnnounceDone, IsItLiveAnnouncement } from '../types/index.d.ts'
+import type { IsItLiveAnnounceDone, IsItLiveAnnounceRead, IsItLiveAnnouncement } from '../types/index.d.ts'
 import {
   ARMED_MS,
   type Asked,
   type Claimed,
+  type FoundMerge,
   type Judged,
+  type Kept,
   NO_WORDING,
+  READ_KEY,
   OWED,
   type Pressed,
   type Said,
@@ -28,51 +31,51 @@ import {
   listOf,
   startLineOf,
   cardDraftOf,
+  cardDraftedOf,
   cardUndraftableOf,
   cardUnreadOf,
   cardWaitsOf,
   doneKey,
-  doneOf,
+  draftKey,
   draftOutcomeOf,
   draftable,
   entryFrom,
-  entryOf,
+  failedKeyOf,
+  hasRow,
   idOf,
+  isReadDue,
   judgeArgv,
   judgedOf,
+  keptOf,
   labelsOf,
   notArmedOf,
   notKeptOf,
   outKey,
   owedKey,
   pressUnreadOf,
+  readOf,
   readerArgv,
   rowIdOf,
   settledOf,
+  sweepArgv,
+  sweptOf,
   unpinnedOf,
+  unreadMergesOf,
   unreadOf,
+  unreadPromptOf,
   unsettledOf,
 } from './announce.ts'
 import { MOD, type State, isOut } from './card.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { NEVER, UNASKED } from './threads.ts'
 
-// The announcement for agents a merged change owes (#3667; announce.ts says why, and how it is kept
-// so that two sessions writing at once cannot lose it). This file reads and writes the store and
-// runs the hooks' command lines; register.ts calls it when a merge lands and when a card is made.
-//
-// Every function here that is handed $ is a function declaration, the one form the engine follows
-// $ into past an import.
-
 const msg = (err: unknown) => errorText(err, MOD)
 const SAID: Said = { never: NEVER, unasked: UNASKED }
 
-// Per session, in $.state: which announcements this session's own card asked a draft of, the holds
-// already refused in this chain of turn ends, the line its first prompt still has to carry, and the
-// announcements whose row this session pinned in its band.
 const askedRef = { plugin: 'is-it-live', key: 'announceAsked' } as const
 const refusedRef = { plugin: 'is-it-live', key: 'announceRefused' } as const
 const lineRef = { plugin: 'is-it-live', key: 'announceLine' } as const
+const readSaidRef = { plugin: 'is-it-live', key: 'announceReadSaid' } as const
 const pinnedRef = { plugin: 'is-it-live', key: 'announcePinned' } as const
 
 // Every change to what this session asked for goes through here, so two at once both land.
@@ -129,16 +132,10 @@ async function disarm($: EngineInterface, row: string): Promise<boolean> {
   }
 }
 
-// ---- the row in the band (announce.ts says what it holds) ----
-
-// Pins one announcement's row in this session's band and notes that it did, or answers why it could
-// not. Pinning again replaces the row, so every caller may pin what is already there. The label of
-// Not announcing is read from whether it is armed, here and nowhere else (#3847): a card, /live or a
-// turn end pinning the row again cannot put Not announcing back over a button a press would settle.
-async function pinAnnouncement($: EngineInterface, a: IsItLiveAnnouncement): Promise<string | undefined> {
+async function pinAnnouncement($: EngineInterface, s: Standing): Promise<string | undefined> {
   try {
-    const id = idOf(a.repo, a.pr)
-    await $.modkit.bandRow(announceRow(MOD, a, await isArmed($, rowIdOf(id))) as never)
+    const id = idOf(s.a.repo, s.a.pr)
+    await $.modkit.bandRow(announceRow(MOD, s, await isArmed($, rowIdOf(id))) as never)
     await changePinned($, ids => (ids.includes(id) ? ids : [...ids, id]))
     return undefined
   } catch (err) {
@@ -162,17 +159,17 @@ async function takeDown($: EngineInterface, row: string): Promise<string | undef
 // Arms a row's Not announcing (#3847), or answers why it could not: kept in this session's state,
 // then drawn under its Confirm label, then timed. Armed only when all three happened, since a second
 // press confirms the label and nothing else. What could not be finished is undone.
-async function arm($: EngineInterface, a: IsItLiveAnnouncement, row: string): Promise<string | undefined> {
+async function arm($: EngineInterface, s: Standing, row: string): Promise<string | undefined> {
   try {
     const until = (await $.clock.now()) + ARMED_MS
     await changeArmed($, armed => ({ ...armed, [row]: until }))
-    const why = await pinAnnouncement($, a)
+    const why = await pinAnnouncement($, s)
     if (why !== undefined) throw new Error(why)
     $.clock.after(ARMED_MS, () => void putBack($, row, until))
     return undefined
   } catch (err) {
     await disarm($, row)
-    await drawAtRest($, a, row)
+    await drawAtRest($, s, row)
     return msg(err)
   }
 }
@@ -180,8 +177,8 @@ async function arm($: EngineInterface, a: IsItLiveAnnouncement, row: string): Pr
 // Draws a row again once its arming was forgotten, so its label reads Not announcing. One that
 // cannot be drawn keeps the Confirm label over a button that is not armed, whose next press is a
 // first press: the harmless side, noted in the debug log.
-async function drawAtRest($: EngineInterface, a: IsItLiveAnnouncement, row: string): Promise<void> {
-  const why = await pinAnnouncement($, a)
+async function drawAtRest($: EngineInterface, s: Standing, row: string): Promise<void> {
+  const why = await pinAnnouncement($, s)
   if (why !== undefined) $.ui.log(`is-it-live: the row ${row} could not be drawn again with Not announcing: ${why}`, { to: 'debug' })
 }
 
@@ -197,33 +194,51 @@ async function putBack($: EngineInterface, row: string, until?: number): Promise
     })
     if (!ours) return
     const found = await announcementOfRow($, row)
-    const why = found && !found.done ? await pinAnnouncement($, found.entry) : await takeDown($, row)
+    const why = found && !found.isSettled ? await pinAnnouncement($, found.standing) : await takeDown($, row)
     if (why !== undefined) $.ui.log(`is-it-live: the row ${row} could not be put back once Not announcing was no longer armed: ${why}`, { to: 'debug' })
   } catch (err) {
     $.ui.log(`is-it-live: the row ${row} could not be put back once Not announcing was no longer armed: ${msg(err)}`, { to: 'debug' })
   }
 }
 
-// The rows this session pinned whose announcement is no longer owed (a draft was saved, Dan pressed
-// Mark sent or Not announcing, here or in another session) are taken down. One that will not come
-// down stays noted and is tried again at the next turn end or /live; a press on it says it is settled.
 async function sweepRows($: EngineInterface): Promise<void> {
   const pinned = (await $.state.get(pinnedRef)).value ?? []
   if (!pinned.length) return
-  const owed = (await announcementsOwed($)).map(a => idOf(a.repo, a.pr))
+  const owed = await announcementsOwed($)
   for (const id of pinned) {
-    if (owed.includes(id)) continue
-    const why = await takeDown($, rowIdOf(id))
-    if (why !== undefined) $.ui.log(`is-it-live: the row of a settled announcement for agents (${id}) could not be taken down: ${why}`, { to: 'debug' })
+    const s = owed.find(o => idOf(o.a.repo, o.a.pr) === id)
+    const why = s ? await pinAnnouncement($, s) : await takeDown($, rowIdOf(id))
+    if (why !== undefined) $.ui.log(`is-it-live: the row of an announcement for agents (${id}) could not be ${s ? 'drawn again' : 'taken down'}: ${why}`, { to: 'debug' })
   }
 }
 
-/** What is kept for one pull request: its entry, and how it was settled, each absent where none reads. */
-export async function announcementKept($: EngineInterface, repo: string, pr: number): Promise<{ entry?: IsItLiveAnnouncement; done?: IsItLiveAnnounceDone }> {
-  const id = idOf(repo, pr)
-  const entry = entryOf(await $.store.get(owedKey(id)))
-  const done = doneOf(await $.store.get(doneKey(id)))
-  return { ...(entry ? { entry } : {}), ...(done ? { done } : {}) }
+async function keptUnder($: EngineInterface, id: string): Promise<Kept> {
+  return keptOf(await $.store.get(owedKey(id)), await $.store.get(doneKey(id)), await $.store.get(draftKey(id)))
+}
+
+export async function announcementKept($: EngineInterface, repo: string, pr: number): Promise<Kept> {
+  return keptUnder($, idOf(repo, pr))
+}
+
+async function everyKept($: EngineInterface): Promise<(Kept & { entry: IsItLiveAnnouncement })[]> {
+  const all: (Kept & { entry: IsItLiveAnnouncement })[] = []
+  for (const k of await $.store.keys()) {
+    if (!k.startsWith(OWED)) continue
+    const kept = await keptUnder($, k.slice(OWED.length))
+    if (kept.entry) all.push({ ...kept, entry: kept.entry })
+  }
+  return all.sort((a, b) => a.entry.at - b.entry.at)
+}
+
+async function standingNow($: EngineInterface, kept: Kept & { entry: IsItLiveAnnouncement }): Promise<Standing> {
+  const out = (await $.store.get(outKey(idOf(kept.entry.repo, kept.entry.pr)))) as { at?: unknown } | null | undefined
+  return {
+    a: kept.entry,
+    isOut: out !== undefined,
+    ...(typeof out?.at === 'number' ? { outAt: out.at } : {}),
+    ...(kept.draft ? { draft: kept.draft } : {}),
+    ...(kept.isMarkedBeforeDraft ? { isMarkedBeforeDraft: kept.isMarkedBeforeDraft } : {}),
+  }
 }
 
 /**
@@ -274,20 +289,10 @@ export async function noteAnnouncement($: EngineInterface, repo: string, pr: num
   return asked
 }
 
-/** Every announcement kept and not settled, oldest first, whether or not its change is out yet. */
-export async function announcementsOwed($: EngineInterface): Promise<IsItLiveAnnouncement[]> {
-  const out: IsItLiveAnnouncement[] = []
-  for (const k of await $.store.keys()) {
-    if (!k.startsWith(OWED)) continue
-    const entry = entryOf(await $.store.get(k))
-    if (entry && doneOf(await $.store.get(doneKey(idOf(entry.repo, entry.pr)))) === undefined) out.push(entry)
-  }
-  return out.sort((a, b) => a.at - b.at)
-}
-
-/** Whether a card has said this announcement's change is out. */
-export async function announcementOut($: EngineInterface, a: { repo: string; pr: number }): Promise<boolean> {
-  return (await $.store.get(outKey(idOf(a.repo, a.pr)))) !== undefined
+export async function announcementsOwed($: EngineInterface): Promise<Standing[]> {
+  const out: Standing[] = []
+  for (const kept of await everyKept($)) if (!kept.done) out.push(await standingNow($, kept))
+  return out
 }
 
 // Whether the wording kept for an announcement is the wording its pull request merged on, by the
@@ -316,37 +321,24 @@ async function claimedAtPress($: EngineInterface, a: IsItLiveAnnouncement): Prom
   }
 }
 
-// An entry whose wording is not known to be the approved one is kept as one that cannot be drafted,
-// with why: /live, the row and each session start then say that, no draft is asked for or counted,
-// and, as with any entry kept with a why, the next card reads the pull request again, so wording put
-// back to what Dan approved is found.
 async function keepUnapproved($: EngineInterface, a: IsItLiveAnnouncement, c: Unapproved): Promise<IsItLiveAnnouncement> {
   const kept: IsItLiveAnnouncement = { ...a, why: unapprovedOf(c) }
   await $.store.set(owedKey(idOf(a.repo, a.pr)), kept)
   return kept
 }
 
-// Settled, under its own key: written once and never taken back. Two sessions settling at once both
-// write that it is settled, and the later way of settling is the one kept.
-async function settle($: EngineInterface, a: { repo: string; pr: number }, how: IsItLiveAnnounceDone['how'], draftId?: string): Promise<void> {
-  await $.store.set(doneKey(idOf(a.repo, a.pr)), { how, at: await $.clock.now(), ...(draftId ? { draftId } : {}) } satisfies IsItLiveAnnounceDone)
+async function settle($: EngineInterface, a: { repo: string; pr: number }, how: 'sent' | 'not-announcing'): Promise<void> {
+  await $.store.set(doneKey(idOf(a.repo, a.pr)), { how, at: await $.clock.now() } satisfies IsItLiveAnnounceDone)
 }
 
-/**
- * What a card's answer says of the announcement its pull request owes, once register.ts has asked
- * about it (`asked`, absent where what is kept was enough). Nothing for a change that owes none or
- * whose announcement is settled, so `drafted` is never asked for again and a second card cannot make
- * a duplicate. A card saying the change is out records that under the pull request's own key and
- * asks for the draft; any other card asks for nothing and settles nothing.
- */
 export async function announcementAtCard($: EngineInterface, repo: string, pr: number, state: State, asked: Asked | undefined): Promise<string[]> {
   try {
-    const { entry, done } = await announcementKept($, repo, pr)
+    const before = await announcementKept($, repo, pr)
+    const { entry, done } = before
     if (done) return []
     if (!entry) return asked?.kind === 'unread' ? [cardUnreadOf({ repo, pr }, asked.why)] : []
     if (!isOut(state)) return [cardWaitsOf(entry)]
-    if (!(await announcementOut($, entry))) await $.store.set(outKey(idOf(repo, pr)), { at: await $.clock.now() })
-    // A draft is asked for only where the wording kept is the wording the pull request merged on.
+    if (!(await standingNow($, { ...before, entry })).isOut) await $.store.set(outKey(idOf(repo, pr)), { at: await $.clock.now() })
     let kept = entry
     let refused: Unapproved | undefined
     if (draftable(entry)) {
@@ -356,12 +348,11 @@ export async function announcementAtCard($: EngineInterface, repo: string, pr: n
         kept = await keepUnapproved($, entry, c)
       }
     }
-    // Owed and out: its row is pinned, so Mark sent and Not announcing are at hand from now on.
-    const unpinned = await pinAnnouncement($, kept)
+    const unpinned = await pinAnnouncement($, await standingNow($, { ...before, entry: kept }))
     const notes = unpinned === undefined ? [] : [unpinnedOf(kept, unpinned)]
+    if (before.draft) return [cardDraftedOf(kept), ...notes]
     if (refused) return [cardUnapprovedOf(kept, refused, unpinned === undefined), ...notes]
     if (!draftable(kept)) return [cardUndraftableOf(kept, unpinned === undefined), ...notes]
-    // This session's card asked for the draft, so its turn end is held for it once (announcementHold).
     await changeAsked($, ids => (ids.includes(idOf(repo, pr)) ? ids : [...ids, idOf(repo, pr)]))
     return [cardDraftOf(kept, SAID), ...notes]
   } catch (err) {
@@ -382,206 +373,205 @@ async function judge($: EngineInterface, a: IsItLiveAnnouncement, message: unkno
   }
 }
 
-/**
- * A Slack draft to a channel with no thread went through the guards beneath (drafts.ts hands it
- * here): judged as the draft of each announcement that channel is still owed. One Slack kept that
- * holds an announcement's approved wording settles that announcement as drafted. Anything else
- * leaves every one owed and is said, to the session in the call's answer and to Dan on the spot,
- * never passed off as saved. A draft to a channel that is owed nothing, and a call a guard refused,
- * are not this mod's and are handed back untouched.
- */
+async function pinIfDue($: EngineInterface, a: IsItLiveAnnouncement): Promise<boolean> {
+  const s = await standingNow($, { ...(await announcementKept($, a.repo, a.pr)), entry: a })
+  return hasRow(s, await $.clock.now()) && (await pinAnnouncement($, s)) === undefined
+}
+
+async function keepDraft($: EngineInterface, a: IsItLiveAnnouncement, at: number, draftId: string): Promise<void> {
+  await $.store.set(draftKey(idOf(a.repo, a.pr)), { at, draftId })
+}
+
+async function keepChecked($: EngineInterface, a: IsItLiveAnnouncement): Promise<IsItLiveAnnouncement> {
+  if (a.why === undefined) return a
+  const { why: _mended, ...checked } = a
+  await $.store.set(owedKey(idOf(a.repo, a.pr)), checked)
+  return checked
+}
+
 export async function announcementDrafted<T extends Called>($: EngineInterface, call: { channel: string; message: unknown }, done: T): Promise<T> {
   if (done.deny !== undefined) return done
   try {
-    const owed = (await announcementsOwed($)).filter(a => draftable(a) && a.channel === call.channel)
-    if (!owed.length) return done
-    const judged: { a: IsItLiveAnnouncement; j: Judged }[] = []
-    const unapproved: { context: string; toast: string }[] = []
-    for (const a of owed) {
-      // A draft is compared only with wording known to be what the pull request merged on: wording
-      // changed since, or whose approval cannot be read, is no approved wording to count a draft by.
-      const c = await claimed($, a)
-      if (c.state === 'approved') {
-        judged.push({ a, j: await judge($, a, call.message, done) })
-        continue
-      }
-      const kept = await keepUnapproved($, a, c)
-      if (await announcementOut($, kept)) await pinAnnouncement($, kept)
-      unapproved.push(draftUnapprovedOf(kept, c))
-    }
-    // The draft is one message, so it is at most one announcement's: the first whose wording it holds.
-    const saved = judged.find(x => x.j.state === 'saved')
+    const answeredAt = await $.clock.now()
+    const inChannel = (await everyKept($)).filter(k => k.entry.channel === call.channel && k.entry.text.trim() !== '')
+    const candidates = inChannel.filter(k => !k.done || (k.done.how === 'sent' && !k.draft))
+    if (!candidates.length) return done
     const said: { context: string; toast: string }[] = []
-    if (saved && saved.j.state === 'saved') {
-      await settle($, saved.a, 'drafted', saved.j.draftId)
-      // Drafted, so its row comes down. One that will not is tried again at the next turn end or /live.
-      const stuck = await takeDown($, rowIdOf(idOf(saved.a.repo, saved.a.pr)))
-      if (stuck !== undefined) $.ui.log(`is-it-live: the row of the announcement for agents just drafted could not be taken down: ${stuck}`, { to: 'debug' })
-      said.push(draftOutcomeOf(saved.a, saved.j, NEVER, false))
-    } else {
-      // Still owed: what Dan is told names its row's buttons only where the row is in this session's
-      // band, which is where its change is out and the band took the row (pinned again here, so a
-      // session that never carded it has it too).
-      for (const x of judged) said.push(draftOutcomeOf(x.a, x.j, NEVER, (await announcementOut($, x.a)) && (await pinAnnouncement($, x.a)) === undefined))
+    const unsaved: { context: string; toast: string }[] = []
+    let isSaved = false
+    for (const k of candidates) {
+      const j = await judge($, k.entry, call.message, done)
+      const saved = !isSaved && j.state === 'saved' ? j : undefined
+      if (k.done && !saved) continue
+      const c = await claimed($, k.entry)
+      const a = c.state === 'approved' ? await keepChecked($, k.entry) : await keepUnapproved($, k.entry, c)
+      const wasKnown = k.draft !== undefined || k.entry.why !== undefined
+      if (saved) {
+        isSaved = true
+        await keepDraft($, a, answeredAt, saved.draftId)
+      } else if (wasKnown) continue
+      const row = await pinIfDue($, a)
+      if (c.state !== 'approved') said.push(draftUnapprovedOf(a, c))
+      else if (saved) said.push(draftOutcomeOf(a, saved, NEVER, row))
+      else unsaved.push(draftOutcomeOf(a, j, NEVER, row))
     }
-    said.push(...unapproved)
+    if (!isSaved) said.push(...unsaved)
+    if (!said.length) return done
     for (const s of said) $.ui.toast(s.toast)
     return { ...done, context: [...(done.context ?? []), ...said.map(s => s.context)] }
   } catch (err) {
-    // Said, never swallowed: a draft nobody could check against what is owed has settled nothing.
-    const why = `Is it live could not check the Slack draft in channel ${call.channel} against the announcements for agents still owed (${msg(err)}), so none was settled by it.`
+    const why = `Is it live could not check the Slack draft in channel ${call.channel} against the announcements for agents not marked sent (${msg(err)}), so it is not kept as the draft of any.`
     $.ui.toast(why)
     return { ...done, context: [...(done.context ?? []), `${why} Tell Dan that.`] }
   }
 }
 
-// Where each owed announcement stands, oldest first; given repository names, only theirs (GitHub's
-// names are one name in any case).
-async function standings($: EngineInterface, names?: readonly string[]): Promise<Standing[]> {
-  const wanted = names?.map(n => n.toLowerCase())
-  const out: Standing[] = []
-  for (const a of await announcementsOwed($)) {
-    if (wanted && !wanted.includes(a.repo.toLowerCase())) continue
-    out.push({ a, out: await announcementOut($, a) })
+async function pinOwed($: EngineInterface, all: Standing[]): Promise<{ rows: number; unpinned: { a: IsItLiveAnnouncement; why: string }[] }> {
+  const now = await $.clock.now()
+  const unpinned: { a: IsItLiveAnnouncement; why: string }[] = []
+  let rows = 0
+  for (const s of all) {
+    if (!hasRow(s, now)) continue
+    const why = await pinAnnouncement($, s)
+    if (why === undefined) rows++
+    else unpinned.push({ a: s.a, why })
   }
-  return out
+  return { rows, unpinned }
 }
 
-/**
- * /live: what the repository, under each name it is kept by, still owes agents, to follow its cards.
- * A list that cannot be read is said as that, never as nothing owed. Each one whose change is out is
- * pinned in the band again, as /live pins each message not yet sent, and the rows of those settled
- * since come down.
- */
-export async function announcementList($: EngineInterface, names: readonly string[]): Promise<string> {
+export async function announcementList($: EngineInterface): Promise<string> {
+  let listed: string
   try {
-    const all = await standings($, names)
-    const unpinned: string[] = []
-    for (const s of all) {
-      if (!s.out) continue
-      const why = await pinAnnouncement($, s.a)
-      if (why !== undefined) unpinned.push(unpinnedOf(s.a, why, true))
-    }
+    const all = await announcementsOwed($)
+    const { unpinned } = await pinOwed($, all)
     await sweepRows($)
-    return listOf(all) + unpinned.map(u => `\n\n${u}`).join('')
+    listed = listOf(all, await $.clock.now()) + unpinned.map(u => `\n\n${unpinnedOf(u.a, u.why, true)}`).join('')
   } catch (err) {
-    return `\n\nThe announcements for agents this project still owes could not be read (${msg(err)}).`
+    listed = `\n\nThe announcements for agents not marked sent could not be read (${msg(err)}).`
+  }
+  try {
+    const unread = unreadMergesOf(readOf(await $.store.get(READ_KEY)), await $.clock.now())
+    return unread === undefined ? listed : `${listed}\n\n${unread}`
+  } catch (err) {
+    return `${listed}\n\nWhether merged changes were read on GitHub for announcements for agents could not be told (${msg(err)}).`
   }
 }
 
-// A session start in a project that still owes an announcement says it in one line: to Dan now, and
-// to the session with its first prompt, since a session start carries nothing to the model. Asked
-// of the store first, so a session in a project owing nothing reads no repository at all. The
-// project is the session folder's GitHub repository by its remote's name, as mod-kit reads it.
-// Called from register.ts's session.start, the one hook this mod may register on that event.
-export async function announcementsAtStart($: EngineInterface): Promise<void> {
-  // #3847: a session starting again has no button armed, whatever the engine kept of its state:
-  // each armed row goes back to Not announcing before anything else is read.
+export async function announcementsAtStart($: EngineInterface, isInteractive: boolean): Promise<void> {
   try {
     for (const row of Object.keys((await $.state.get(armedRef)).value ?? {})) await putBack($, row)
   } catch (err) {
     $.ui.log(`is-it-live: could not read which rows had Not announcing armed at this session's start: ${msg(err)}`, { to: 'debug' })
   }
+  if (!isInteractive) return
   try {
-    if (!(await announcementsOwed($)).length) return
-    const here = await $.session.repo()
-    const repo = here ? (await $.modkit.repo({ root: here.root, remote: here.remote })).github : null
-    if (!repo) return
-    const all = await standings($, [repo])
-    // Each one whose change is out gets its row, so the line below names a row only where one is.
-    let rows = true
-    for (const s of all) {
-      if (!s.out) continue
-      const why = await pinAnnouncement($, s.a)
-      if (why === undefined) continue
-      rows = false
-      $.ui.toast(unpinnedOf(s.a, why))
-    }
-    const line = startLineOf(all, rows)
-    if (!line) return
-    await $.state.set(lineRef, firstPromptOf(line))
-    $.ui.toast(line)
+    const now = await $.clock.now()
+    const read = readOf(await $.store.get(READ_KEY))
+    const unread = unreadMergesOf(read, now)
+    await $.state.set(readSaidRef, unread !== undefined && read?.last ? failedKeyOf(read.last.failed) : '')
+    await sayOwed($, await announcementsOwed($), unread)
+    if (isReadDue(read, now)) $.clock.after(0, () => void readMerged($).catch(err => $.ui.toast(`Is it live could not read merged changes on GitHub for announcements for agents: ${msg(err)}`)))
   } catch (err) {
-    $.ui.toast(`Is it live could not read whether this project still owes an announcement for agents: ${msg(err)}`)
+    $.ui.toast(`Is it live could not read which announcements for agents are not marked sent: ${msg(err)}`)
   }
 }
 
-/**
- * The hold a turn end carries for the announcements this session's own card found live and asked a
- * draft of, while they are still not drafted, or undefined. Held once per announcement in a chain
- * of turn ends, as the thread reply's hold is, so a draft that cannot be saved never traps the turn:
- * the next end in the chain goes ahead, said. A session that only heard of one holds nothing.
- */
+async function sayOwed($: EngineInterface, all: Standing[], unread: string | undefined): Promise<void> {
+  const { rows, unpinned } = await pinOwed($, all)
+  for (const u of unpinned) $.ui.toast(unpinnedOf(u.a, u.why))
+  const line = startLineOf(all, rows, await $.clock.now())
+  const said = [line, unread].filter(x => x !== undefined).join(' ')
+  if (!said) return
+  await $.state.set(lineRef, line === undefined ? unreadPromptOf(said) : firstPromptOf(said))
+  $.ui.toast(said)
+}
+
+const SWEEP_MS = 10 * 60_000
+
+async function readMerged($: EngineInterface): Promise<void> {
+  const started = await $.clock.now()
+  const before = readOf(await $.store.get(READ_KEY))
+  if (!isReadDue(before, started)) return
+  const under = { started, since: before?.since ?? started, ...(before?.last ? { last: before.last } : {}) } satisfies IsItLiveAnnounceRead
+  await $.store.set(READ_KEY, under)
+  const { found, failed } = await sweepMerged($)
+  const fresh: string[] = []
+  for (const m of found) if (await keepFound($, m)) fresh.push(idOf(m.repo, m.pr))
+  const at = await $.clock.now()
+  const read = { started, last: { at, failed } } satisfies IsItLiveAnnounceRead
+  await $.store.set(READ_KEY, read)
+  const isNews = failed.length > 0 && (await $.state.get(readSaidRef)).value !== failedKeyOf(failed)
+  if (isNews) await $.state.set(readSaidRef, failedKeyOf(failed))
+  const isLineWaiting = Boolean((await $.state.get(lineRef)).value)
+  const owed = await announcementsOwed($)
+  const news = owed.filter(s => fresh.includes(idOf(s.a.repo, s.a.pr)))
+  if (!news.length && !isNews) return
+  await sayOwed($, isLineWaiting ? owed : news, isNews ? unreadMergesOf(read, at) : undefined)
+}
+
+async function sweepMerged($: EngineInterface): Promise<ReturnType<typeof sweptOf>> {
+  try {
+    return sweptOf(await $.process.run(sweepArgv((await $.env.get('HOME')) ?? ''), { timeoutMs: SWEEP_MS }))
+  } catch (err) {
+    return { found: [], failed: [{ repo: '', why: `the reader could not be run: ${msg(err)}` }] }
+  }
+}
+
+async function keepFound($: EngineInterface, m: FoundMerge): Promise<boolean> {
+  const before = await announcementKept($, m.repo, m.pr)
+  if (before.done || (before.entry && before.entry.channel !== '')) return false
+  await $.store.set(owedKey(idOf(m.repo, m.pr)), entryFrom(m.repo, m.pr, m.asked, before.entry?.at ?? m.merged))
+  return before.entry === undefined
+}
+
 export async function announcementHold($: EngineInterface, e: { stop_hook_active?: boolean }): Promise<string | undefined> {
-  // First the rows of those settled since the last turn end come down, whoever settled them.
   await sweepRows($)
   const asked = (await $.state.get(askedRef)).value ?? []
   if (!asked.length) return undefined
-  const due = (await announcementsOwed($)).filter(a => draftable(a) && asked.includes(idOf(a.repo, a.pr)))
-  // One settled since, by a draft or by Dan, is asked of no later turn end.
-  if (due.length !== asked.length) await changeAsked($, ids => ids.filter(id => due.some(a => idOf(a.repo, a.pr) === id)))
+  const keyOf = (s: Standing) => idOf(s.a.repo, s.a.pr)
+  const due = (await announcementsOwed($)).filter(s => draftable(s.a) && !s.draft && asked.includes(idOf(s.a.repo, s.a.pr)))
+  if (due.length !== asked.length) await changeAsked($, ids => ids.filter(id => due.some(s => keyOf(s) === id)))
   if (!due.length) return undefined
-  const keyOf = (a: IsItLiveAnnouncement) => idOf(a.repo, a.pr)
   const held = (await $.state.get(refusedRef)).value
   const before = e.stop_hook_active && held ? held : { keys: [], told: [] }
-  const fresh = due.filter(a => !before.keys.includes(keyOf(a)))
+  const fresh = due.filter(s => !before.keys.includes(keyOf(s)))
   if (!fresh.length) {
-    const untold = due.filter(a => !before.told.includes(keyOf(a)))
+    const untold = due.filter(s => !before.told.includes(keyOf(s)))
     if (untold.length) {
-      // Said to stay in the band only where each one's row is there now: pinned again to be sure.
       let rows = true
-      for (const a of untold) if ((await pinAnnouncement($, a)) !== undefined) rows = false
-      $.ui.toast(announceLetGoOf(untold, rows))
+      for (const s of untold) if ((await pinAnnouncement($, s)) !== undefined) rows = false
+      $.ui.toast(announceLetGoOf(untold.map(s => s.a), rows))
       await $.state.set(refusedRef, { keys: before.keys, told: [...before.told, ...untold.map(keyOf)] })
     }
     return undefined
   }
   await $.state.set(refusedRef, { keys: [...before.keys, ...fresh.map(keyOf)], told: before.told })
-  return holdOf(due, SAID)
+  return holdOf(due.map(s => s.a), SAID)
 }
 
-// The announcement a row is for, with how it was settled when it was: found among every entry kept,
-// settled or not, by the row's id. Two repositories whose names differ only in punctuation share a
-// row id, as they share the message row's (card.ts, buttonId), so one still owed is taken first.
-async function announcementOfRow($: EngineInterface, row: string): Promise<{ entry: IsItLiveAnnouncement; done?: IsItLiveAnnounceDone } | undefined> {
-  let settled: { entry: IsItLiveAnnouncement; done: IsItLiveAnnounceDone } | undefined
-  for (const k of await $.store.keys()) {
-    if (!k.startsWith(OWED)) continue
-    const entry = entryOf(await $.store.get(k))
-    if (!entry || rowIdOf(idOf(entry.repo, entry.pr)) !== row) continue
-    const done = doneOf(await $.store.get(doneKey(idOf(entry.repo, entry.pr))))
-    if (!done) return { entry }
-    settled ??= { entry, done }
-  }
-  return settled
+type Found = { entry: IsItLiveAnnouncement; standing: Standing; isSettled: boolean }
+
+async function announcementOfRow($: EngineInterface, row: string): Promise<Found | undefined> {
+  const matching = (await everyKept($)).filter(k => rowIdOf(idOf(k.entry.repo, k.entry.pr)) === row)
+  const kept = matching.find(k => !k.done) ?? matching[0]
+  return kept ? { entry: kept.entry, standing: await standingNow($, kept), isSettled: kept.done !== undefined } : undefined
 }
 
-/**
- * A press of Copy, Mark sent or Not announcing on an announcement's row, as mod-kit raised it: a
- * click on the button, or /press typed at the prompt. This is the only place `sent` and
- * `not-announcing` are ever written, and the only place Not announcing is armed, so nothing a
- * session can call settles an announcement that way or makes either of the two presses it takes.
- * Copy copies the approved wording and settles nothing. Every outcome is said to Dan, and a press
- * that could not be recorded leaves the row up for another.
- *
- * #3847: Not announcing settles on its second press. The first arms it and records nothing; a press
- * while it is armed settles it; a press of Copy or Mark sent disarms it and does its own work.
- */
 export async function announcementPressed($: EngineInterface, p: { verb: Pressed; row: string }, surface: unknown): Promise<void> {
-  let found: { entry: IsItLiveAnnouncement; done?: IsItLiveAnnounceDone } | undefined
+  let found: Found | undefined
   try {
     found = await announcementOfRow($, p.row)
   } catch (err) {
     $.ui.toast(pressUnreadOf(msg(err)))
     return
   }
-  // Settled since the row was pinned, or no longer kept: nothing is written over what is settled.
-  if (!found || found.done) {
+  if (!found || found.isSettled) {
     const stuck = await takeDown($, p.row)
     $.ui.toast(found ? alreadySettledOf(stuck) : notKeptOf(stuck))
     return
   }
   const a = found.entry
+  const standing = found.standing
   if (p.verb === 'none') {
     // Read before anything is forgotten: whether this press is the second one. What cannot be read
     // is not a confirmation.
@@ -593,7 +583,7 @@ export async function announcementPressed($: EngineInterface, p: { verb: Pressed
       return
     }
     if (!confirming) {
-      const why = await arm($, a, p.row)
+      const why = await arm($, standing, p.row)
       // Armed, the sentence stays up for as long as the button is, so it is on screen while it is true.
       if (why === undefined) $.ui.toast(armedOf(a), { timeoutMs: ARMED_MS })
       else $.ui.toast(notArmedOf(a, why))
@@ -605,12 +595,11 @@ export async function announcementPressed($: EngineInterface, p: { verb: Pressed
   // up: after Copy, and after a write that failed.
   const wasArmed = await disarm($, p.row)
   if (p.verb === 'copy') {
-    if (wasArmed) await drawAtRest($, a, p.row)
+    if (wasArmed) await drawAtRest($, standing, p.row)
     if (!a.text.trim()) {
       $.ui.toast(NO_WORDING)
       return
     }
-    // Copy hands over only the wording the pull request merged on, as a draft would.
     const c = await claimedAtPress($, a)
     if (c.state !== 'approved') {
       $.ui.toast(notCopiedOf(a, c))
@@ -636,11 +625,11 @@ export async function announcementPressed($: EngineInterface, p: { verb: Pressed
       owed = undefined
     }
     // Settled all the same means another write settled it, perhaps another way: said as that.
-    if (owed !== false && wasArmed) await drawAtRest($, a, p.row)
+    if (owed !== false && wasArmed) await drawAtRest($, standing, p.row)
     $.ui.toast(owed === false ? alreadySettledOf(await takeDown($, p.row)) : unsettledOf(a, msg(err), owed))
     return
   }
-  $.ui.toast(settledOf(a, how, await takeDown($, p.row)))
+  $.ui.toast(settledOf(a, how, standing.draft !== undefined, await takeDown($, p.row)))
 }
 
 export async function announcementLine($: EngineInterface): Promise<string> {

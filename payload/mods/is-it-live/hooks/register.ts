@@ -489,8 +489,7 @@ export const register: Register = on => {
     await registerUnrelated($)
     await $.command.register({ name: 'live', description: "This project's recent change cards, and the messages not yet sent." })
     const started = await next(e)
-    // #3667: a session started in a project that still owes an announcement for agents says so.
-    await announcementsAtStart($)
+    await announcementsAtStart($, e.isInteractive === true)
     return started
   })
 
@@ -780,9 +779,9 @@ export const register: Register = on => {
       const here = await $.session.repo()
       repo = here ? (await $.modkit.repo({ root: here.root, remote: here.remote })).github : null
     } catch (err) {
-      return { text: `This session's repository could not be read (${String((err as Error)?.message ?? err)}), so its cards cannot be listed.` }
+      return { text: `This session's repository could not be read (${String((err as Error)?.message ?? err)}), so its cards cannot be listed.${await announcementList($)}` }
     }
-    if (!repo) return { text: 'This folder has no GitHub repository, so it has no cards.' }
+    if (!repo) return { text: `This folder has no GitHub repository, so it has no cards.${await announcementList($)}` }
     // Cards are kept under the name GitHub's own link gives the repository, which after a rename is
     // not the name a checkout's origin may still carry, so GitHub is asked for its name now (it
     // follows renames). When it cannot be asked, the remote's name alone is read, and /live says so.
@@ -811,7 +810,6 @@ export const register: Register = on => {
     for (const { c, owing } of shown) if (owing) await pin($, { ...owing, state: c.state })
     const cards = shown.map(({ c, owing }) => (owing && owing !== c ? { ...c, requester: owing.requester, message: owing.message, sentAt: undefined } : c))
     const unasked = now.error !== undefined ? `\n\nGitHub could not be asked for the name this repository has now (${now.error}), so any cards kept under another name for it may be missing.` : ''
-    // #3667: then the announcements for agents the project still owes, which outlive their cards.
-    return { text: liveList(cards) + (await announcementList($, names)) + unasked }
+    return { text: liveList(cards) + (await announcementList($)) + unasked }
   })
 }

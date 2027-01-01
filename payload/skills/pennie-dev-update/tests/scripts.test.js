@@ -730,6 +730,48 @@ function sonarGather(checkRuns, extra) {
     'a first appearance with no merged PR has nothing to introduce and says so', s && JSON.stringify(s));
 }
 
+// ---------------------------------------------------------------- an app left out of this post (managerUpdate, claude-config#6205)
+
+function leftOutConfig(value) {
+  return { repos: [
+    { name: 'PET', repo: PET, deployRecord: 'build_history', deployRecordFrom: '2026-07-29', changelogFrom: '2026-08-31', managerUpdate: value },
+    { name: 'Sonar', repo: SONAR, changelogFrom: '2026-09-28' },
+  ] };
+}
+const LEFT_OUT_WORLD = { pulls: { [PET]: [pr(70, '2026-10-02T12:00:00Z')], [SONAR]: [pr(20, '2026-10-02T12:00:00Z')] } };
+{
+  const ws = workspace(LEFT_OUT_WORLD, leftOutConfig(false), { [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  const r = gather(ws);
+  check(r.code === 0 && r.json && r.json.repos.length === 1 && r.json.repos[0].repo === SONAR,
+    'an app its entry leaves out of the managers\' update is not gathered, neither as a launch nor at all (R4)', r.all);
+  const log = fs.existsSync(ws.ghLog) ? fs.readFileSync(ws.ghLog, 'utf8') : '';
+  check(log.indexOf(PET) === -1 && log.indexOf(SONAR) !== -1, 'and nothing of it is read from GitHub for the post', log);
+  const only = gather(ws, ['--only', 'PET']);
+  check(only.code === 1 && /PET is left out of the managers' update/.test(only.err) && /managerUpdate/.test(only.err),
+    '--only naming it is refused, saying its entry leaves it out', only.all);
+}
+{
+  const ws = workspace(LEFT_OUT_WORLD, leftOutConfig(true), { [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  check((gather(ws).json || { repos: [] }).repos.length === 2, 'an entry saying true is gathered, as one saying nothing is', '');
+}
+{
+  const ws = workspace(LEFT_OUT_WORLD, leftOutConfig('no'), { [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  const r = gather(ws);
+  check(r.code === 1 && /PET/.test(r.err) && /managerUpdate/.test(r.err) && /true or false/.test(r.err),
+    'a managerUpdate that is neither true nor false refuses the run, never guessed either way (R4)', r.all);
+}
+{
+  const cfg = leftOutConfig(false);
+  cfg.repos[1].managerUpdate = false;
+  const r = gather(workspace(LEFT_OUT_WORLD, cfg, {}));
+  check(r.code === 1 && /every repo/i.test(r.err) && /managerUpdate/.test(r.err), 'a registry leaving every repo out has nothing to gather and says so', r.all);
+}
+{
+  const ws = workspace({ issueCommands: true }, leftOutConfig(false), {});
+  const r = run(GATHER, ['gh', '--config', ws.config, '--', 'issue', 'list', '--repo', PET], ws);
+  check(r.code === 0 && /fake gh ran issue list/.test(r.out), 'an app left out of the post still runs its gh commands as its own account', r.all);
+}
+
 // ---------------------------------------------------------------- state and options
 
 {
@@ -1107,7 +1149,8 @@ function commitUnderWrapper(script) {
   const hooked = src.replace('function cmdCommitState(args) {', "function cmdCommitState(args) {\n  require('net').connect(9, '127.0.0.1');");
   check(hooked !== src, 'the copy of gather.js with a network call differs from it', 'the line it is added after was not found');
   const copy = path.join(SCRATCH, 'gather with a network call.js');
-  fs.writeFileSync(copy, hooked);
+  const installed = JSON.stringify(path.dirname(GATHER));
+  fs.writeFileSync(copy, hooked.replace(/path\.join\(__dirname, /g, 'path.join(' + installed + ', '));
   const r = commitUnderWrapper(copy);
   if (r.unmeasured) console.log('SUITE-PART-UNMEASURED a commit-state that opens a connection failing under the wrapper: ' + r.unmeasured);
   else {
@@ -1292,6 +1335,34 @@ function multi(opener, order, gapAfterOpener, gapBetween) {
     + '\n\nBEHIND THE SCENES (technical, skip unless curious)\nSlate releases: each release goes to 10% first\n';
 }
 const MULTI_OPENER = 'Updates for September 29 to October 13 :thread:';
+function lintLeavingOut(value, text) {
+  const config = path.join(SCRATCH, 'lint left out ' + (++caseNo) + '.json');
+  const file = path.join(SCRATCH, 'post ' + caseNo + '.txt');
+  fs.writeFileSync(config, JSON.stringify({ repos: [{ name: 'Slate', repo: 'acme/slate' }, { name: 'PET', repo: PET }, { name: 'Sonar', repo: SONAR, managerUpdate: value }] }));
+  fs.writeFileSync(file, text);
+  return run(LINT, ['--config', config, file], { scenario: '', ghLog: '' });
+}
+{
+  const r = lintLeavingOut(false, multi([MULTI_OPENER, 'Slate | PET'], ['Slate', 'PET']));
+  check(r.code === 0 && !/line \d/.test(r.out), 'a post without the app left out of it passes clean', r.all);
+}
+{
+  const r = lintLeavingOut(false, multi([MULTI_OPENER, 'Slate | PET | Sonar'], ['Slate', 'PET', 'Sonar']));
+  check(r.code === 1 && /line 2\b[^\n]*Sonar is left out/.test(r.out) && /line \d+: [^\n]*Sonar is left out/.test(r.out.replace(/line 2\b[^\n]*\n/g, '')),
+    'a post with a section for the app left out of it is refused, at its product line and at its heading (R4)', r.all);
+}
+{
+  const r = lintLeavingOut(false, multi([MULTI_OPENER, 'Slate | PET', 'Including the launch of a new tool, Sonar!'], ['Slate', 'PET']));
+  check(r.code === 1 && /line 3\b[^\n]*Sonar is left out/.test(r.out), 'nor may its launch be announced in the opener (R4)', r.all);
+}
+{
+  const r = lintLeavingOut(true, multi([MULTI_OPENER, 'Slate | PET | Sonar'], ['Slate', 'PET', 'Sonar']));
+  check(r.code === 0, 'an entry saying true is a product of the post like any other', r.all);
+}
+{
+  const r = lintLeavingOut('no', multi([MULTI_OPENER, 'Slate | PET'], ['Slate', 'PET']));
+  check(r.code === 2 && /managerUpdate/.test(r.err) && /true or false/.test(r.err), 'a managerUpdate that is neither true nor false cannot be linted against', r.all);
+}
 {
   const r = lintWith(multi([MULTI_OPENER, 'Slate | PET | Sonar'], ['Slate', 'PET', 'Sonar']));
   check(r.code === 0 && !/line \d/.test(r.out), 'a three product post with its product line in order passes clean', r.all);
