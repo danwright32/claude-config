@@ -21177,16 +21177,18 @@ owner (`1 job running`, `dev server running 2h 14m`, `agent fix CI: PR 776 rerun
 this conversation's background command the watcher measured as stalled shows only once Claude's turn
 has ended, named with what was measured (`merge helper for #2733 quiet 12m, ask Claude to check`,
 settled with Dan in `docs/design/1583-quiet-background-command.html`, #1583), and background agents
-quiet twenty minutes (`agent fix CI quiet 34m, left to Claude`), and unpushed commits (kept as last
-read, with its age, when git cannot answer); under it the Compact row, each line saying why it shows
-(#1596): `context 82%` and Compact when context passes 70%, and `cache goes cold in 4m: send any
-message to keep it warm` when the cache is 5 minutes from cold, with Compact beside it (`, or [
-Compact ]`) only from 150,000 tokens of context, where compacting starts costing less than the cold
-re-read (the arithmetic is on `COMPACT_SAVES_TOKENS` in `hooks/facts.ts`), and one toast at that
-moment saying the same, neither for the cache while a turn runs. Claude Code refuses a compaction
-while a turn runs, so Compact pressed then is queued (#1278): the row reads `Compact queued, runs
-when this reply ends` with Cancel, the compaction runs when the turn ends and says in a toast if it
-then does not, and a `/clear` drops it. The session queues the same Compact itself with the tool
+quiet twenty minutes (`agent fix CI quiet 34m, left to Claude`), leaving out one whose claim with
+the bigger is better guard has moved in the last two minutes (#6165), and unpushed commits (kept
+as last read, with its age, when git cannot answer); under it the Compact row, each line saying why
+it shows (#1596): `context 82%` and Compact when context passes 70%, and `cache goes cold in 4m:
+send any message to keep it warm` when the cache is 5 minutes from cold, with Compact beside it
+(`, or [ Compact ]`) only from 150,000 tokens of context, where compacting starts costing less than
+the cold re-read (the arithmetic is on `COMPACT_SAVES_TOKENS` in `hooks/facts.ts`), and one toast at
+that moment saying the same, neither for the cache while a turn runs. Claude Code refuses a
+compaction while a turn runs, so Compact pressed then is queued (#1278): the row reads
+`Compact queued, runs when this reply ends` with Cancel, the compaction runs when the turn ends and
+says in a toast if it then does not, and a `/clear` drops it. The session queues the
+same Compact itself with the tool
 `mcp__status-bar__queue_compact` at the context line (#2025, the notice from
 `hooks/context-size-notice.sh` names it): it takes the absolute path of `handoff.md` at the root of
 the session's scratchpad folder and refuses a subagent, a missing, empty or non file note, and a
@@ -23621,8 +23623,12 @@ turn of its own running), that notice starts a turn of its own through `$.prompt
 waking it once per quiet spell; one that reaches the twenty minutes while a turn runs rides on its
 next tool call, and one that turn ends without reading wakes it as the turn ends. A wake that is
 refused or fails is said once in a line
-and carried on the next tool call instead. While the Mac is asleep the conversation is still
-woken (it reaches Claude, never Dan) and the agent is noted for the morning report (#1234). A
+and carried on the next tool call instead. An agent quiet that long because it waits on a claim
+with the bigger is better guard is said to be waiting on the guard instead, once, with the claim's
+step and how long ago it last moved, and that notice wakes nobody. It holds only while the claim
+has moved in the last two minutes: once it stops, a second notice says the agent may be hung, and
+that one wakes an idle conversation as above (#6165). While the Mac is asleep the conversation is
+still woken (it reaches Claude, never Dan) and the agent is noted for the morning report (#1234). A
 session list that cannot be asked is said as such and asked again once a minute later; an unreadable
 record is named (#753). The status bar reads this session's jobs through `$.jobs.list()` and the
 quiet agents through `$.jobs.agents()`; each listed job carries its task id, which is it live reads

@@ -282,7 +282,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     release?: string | null
     offerReadMs?: number
   } = { appendFails: [], rotated: {}, running: {} }
-  const storeAsks = { gets: {} as Record<string, number>, keys: 0 }
+  const storeAsks = { gets: {} as Record<string, number>, keys: 0, writes: 0 }
+  const stateSets: { key: string; value: unknown }[] = []
   const looked: number[] = []
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : init.env?.[e.name] }) as never)
@@ -314,6 +315,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     return answer as never
   })
   on('store.set', ($, e) => {
+    storeAsks.writes += 1
     if (ctl.setFails) return { deny: 'the store could not be written' } as never
     if (ctl.storeLimit !== undefined) {
       const chars = JSON.stringify({ ...store, [e.key]: e.value }).length
@@ -330,6 +332,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   })
   on('store.keys', () => ((storeAsks.keys += 1), isTheReadToRefuse() ? { deny: 'the store could not be read' } : { value: Object.keys(store) }) as never)
   on('store.delete', ($, e) => {
+    storeAsks.writes += 1
     const first = ahead.storeDelete?.(e)
     if (first !== undefined) return first as never
     const at = (e as StoreAsk).ifVersion
@@ -353,7 +356,12 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   on('tool.list', () =>
     (ctl.tools === null ? { deny: 'the tools could not be listed' } : { value: (ctl.tools ?? ['Bash', 'Read', 'AskUserQuestion', 'Artifact']).map(name => ({ name, description: '', mcp: name.startsWith('mcp__') })) }) as never,
   )
-  on('state.set', async ($, e, next) => {
+  on('state.set', async ($, e, onward) => {
+    const next = async (kept: typeof e) => {
+      const r = await onward(kept)
+      if ((r as { value?: { isSet?: boolean } }).value?.isSet === true) stateSets.push({ key: kept.key, value: copy(kept.value) })
+      return r
+    }
     if (ctl.stateFails || ctl.stateUnkept?.includes(e.key)) return { deny: 'the state could not be kept' } as never
     const versioned = (e as { ifVersion?: number }).ifVersion
     if (versioned !== undefined && ctl.stateRefused?.includes(e.key)) return { value: { isSet: false, version: versioned } } as never
@@ -536,7 +544,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, storeAsks, versions, land, logs, debug, appended, pages, marksSought, offersSought, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, archive, written, seedEvents, dir }
+  return { clock, ctl, store, storeAsks, stateSets, versions, land, logs, debug, appended, pages, marksSought, offersSought, ran, looked, asked, sentWhole, tools, typed, decisions, events, errors, archive, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -606,14 +614,26 @@ export const engine = (store: Record<string, unknown> = {}, state: Record<string
   // The version each key is held at, counted as the world's store counts it.
   const versions: Record<string, number> = {}
   const ver = (key: string) => (store[key] === undefined ? 0 : (versions[key] ??= 1))
+  const gets: string[] = []
+  const put: (() => unknown)[] = []
+  const later = async () => {
+    for (const run of put.splice(0)) await run()
+  }
   const $ = {
     env: { get: async (name: string) => (name === 'HOME' ? HOME : undefined) },
-    clock: { now: async () => T0 },
+    clock: { now: async () => T0, after: (_ms: number, run: () => unknown) => void put.push(run) },
     session: { id: async () => 's1' },
-    state: { get: async (ref?: { key?: string }) => ({ value: state[ref?.key ?? ''] ?? false }) },
+    state: {
+      get: async (ref?: { key?: string }) => ({ value: state[ref?.key ?? ''] ?? false }),
+      set: async (ref: { key: string }, value: unknown) => {
+        state[ref.key] = JSON.parse(JSON.stringify(value))
+        return { isSet: true }
+      },
+    },
     ui: { log: async (text: string, to?: { to?: string }) => void (to?.to === 'debug' || logs.push(text)) },
     store: {
       get: async (key: string, asked?: { isVersioned?: true }) => {
+        gets.push(key)
         if (ctl.getFails) throw new Error('the store could not be read')
         const value: unknown = store[key] === undefined ? undefined : JSON.parse(JSON.stringify(store[key]))
         return asked?.isVersioned ? { value, version: ver(key) } : value
@@ -651,7 +671,7 @@ export const engine = (store: Record<string, unknown> = {}, state: Record<string
     },
   }
   const lines = (name: string) => (files[`${DIR}/${name}`] ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>)
-  return { $, ctl, store, logs, files, decisions: () => lines('decisions.jsonl'), events: () => lines('events.jsonl'), errors: () => lines('errors.jsonl') }
+  return { $, ctl, store, logs, files, gets, later, decisions: () => lines('decisions.jsonl'), events: () => lines('events.jsonl'), errors: () => lines('errors.jsonl') }
 }
 
 // ---- Checkouts, passes and the watcher ----
