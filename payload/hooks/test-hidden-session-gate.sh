@@ -104,6 +104,32 @@ hidden-session|CLAUDE_DETACHED_RUN=$MARK claude -p hi
 hidden-session|export FOO=1; claude -p hi
 hidden-session|bash -c 'export CLAUDE_DETACHED_RUN=1'; claude -p hi
 hidden-session|export CLAUDE_DETACHED_RUN=1; unset CLAUDE_DETACHED_RUN; claude -p hi
+hidden-session|(export CLAUDE_DETACHED_RUN=1; claude -p a); claude -p b
+hidden-session|(export CLAUDE_DETACHED_RUN=1); claude -p b
+hidden-session|(export HOME=/tmp/h); claude -p b
+hidden-session|(export HOME=/tmp/h; claude -p a)\nclaude -p b
+hidden-session|X=$(export CLAUDE_DETACHED_RUN=1; echo hi); claude -p b
+hidden-session|echo "$(export HOME=/tmp/h)"; claude -p b
+hidden-session|`export CLAUDE_DETACHED_RUN=1`; claude -p b
+hidden-session|cat <(export CLAUDE_DETACHED_RUN=1); claude -p b
+hidden-session|true && (export CLAUDE_DETACHED_RUN=1) && claude -p b
+hidden-session|bash -c '(export CLAUDE_DETACHED_RUN=1); claude -p hi'
+hidden-session|export CLAUDE_DETACHED_RUN=1 | cat; claude -p b
+hidden-session|true | export CLAUDE_DETACHED_RUN=1; claude -p b
+hidden-session|export CLAUDE_DETACHED_RUN=1 & claude -p b
+hidden-session|export CLAUDE_DETACHED_RUN=1; (unset CLAUDE_DETACHED_RUN; claude -p a)
+hidden-session|export HOME=/tmp/h; (export HOME=~; claude -p a)
+hidden-session|bash <<'EOF'\n(export CLAUDE_DETACHED_RUN=1)\nclaude -p hi\nEOF
+hidden-session|bash <<'EOF'\nexport CLAUDE_DETACHED_RUN=1\nclaude -p hi\nEOF
+hidden-session|tmux new-session -d -s t '(export CLAUDE_DETACHED_RUN=1); claude'
+hidden-session|(HOME=/tmp/h); claude -p hi
+hidden-session|export HOME=/tmp/h; HOME=~; claude
+hidden-session|export HOME=/tmp/h\nHOME=$HOME\nclaude -p hi
+hidden-session|export CLAUDE_DETACHED_RUN=1; CLAUDE_DETACHED_RUN=; claude -p hi
+hidden-session|export CLAUDE_DETACHED_RUN=1; true | CLAUDE_DETACHED_RUN=; claude -p hi
+hidden-session|CLAUDE_DETACHED_RUN=1; claude -p hi
+hidden-session|CLAUDE_DETACHED_RUN=1\nclaude -p hi
+hidden-session|FOO=1 HOME=$HOME; claude -p hi
 hidden-session|claude --settings /dev/stdin -p hi
 hidden-session|claude --debug -p hi
 hidden-session|claude --bg "do the work"
@@ -136,6 +162,30 @@ pass|CLAUDE_DETACHED_RUN=1 claude -p hi
 pass|CLAUDE_DETACHED_RUN=yes claude
 pass|env CLAUDE_DETACHED_RUN=1 claude -p hi
 pass|export CLAUDE_DETACHED_RUN=1 && claude -p hi
+pass|(export CLAUDE_DETACHED_RUN=1; claude -p a)
+pass|(export HOME=/tmp/h; claude -p a)
+pass|echo "$(export CLAUDE_DETACHED_RUN=1; claude -p a)"
+pass|export CLAUDE_DETACHED_RUN=1; (claude -p a); claude -p b
+pass|export CLAUDE_DETACHED_RUN=1; (unset CLAUDE_DETACHED_RUN); claude -p b
+pass|export HOME=/tmp/h; (export HOME=~; true); claude -p b
+pass|export CLAUDE_DETACHED_RUN=1; claude -p "$(cat p.txt)" | tee out.txt
+pass|export CLAUDE_DETACHED_RUN=1\nclaude -p hi
+pass|export CLAUDE_DETACHED_RUN=1; true | cat; claude -p hi &
+pass|bash -c 'export CLAUDE_DETACHED_RUN=1; claude -p hi'
+pass|bash -c '(export CLAUDE_DETACHED_RUN=1; claude -p hi)'
+pass|export CLAUDE_DETACHED_RUN=1; bash -c '(claude -p hi)'
+pass|(export CLAUDE_DETACHED_RUN=1; bash -c 'claude -p hi')
+pass|bash <<'EOF'\nCLAUDE_DETACHED_RUN=1 claude -p hi\nEOF
+pass|tmux new-session -d -s t 'export CLAUDE_DETACHED_RUN=1; claude'
+pass|export CLAUDE_DETACHED_RUN=1 && claude -p {a,b}
+pass|export CLAUDE_DETACHED_RUN=1; for f in a b; do claude -p $f; done
+pass|HOME=/tmp/h; claude -p hi
+pass|HOME=/tmp/h\nclaude -p hi
+pass|FOO=1 HOME=/tmp/h; claude -p hi
+pass|(HOME=/tmp/h; claude -p hi)
+pass|export HOME=~; HOME=/tmp/h; claude -p hi
+pass|export CLAUDE_DETACHED_RUN=; CLAUDE_DETACHED_RUN=1; claude -p hi
+pass|export CLAUDE_DETACHED_RUN=1; CLAUDE_DETACHED_RUN=2; claude -p hi
 pass|CLAUDE_DETACHED_RUN=1 nohup claude -p hi &
 pass|CLAUDE_DETACHED_RUN=1 script -q /dev/null claude -p hi
 pass|CLAUDE_DETACHED_RUN=1 bash -c 'cd /x && claude -p hi'
@@ -293,6 +343,20 @@ check_eq "#6159 a start under tmux is refused in a marked session too, since tmu
 write_payload "unset CLAUDE_DETACHED_RUN; claude -p hi"
 out="$(CLAUDE_DETACHED_RUN=1 bash "$HOOK" < "$WORKDIR/p.json" 2>&1)"; rc=$?
 check_eq "#6159 a start after the mark is unset is refused in a marked session" "2" "$rc"
+write_payload "CLAUDE_DETACHED_RUN=; claude -p hi"
+out="$(CLAUDE_DETACHED_RUN=1 bash "$HOOK" < "$WORKDIR/p.json" 2>&1)"; rc=$?
+check_eq "#6159 a start after the mark is emptied on a line of its own is refused in a marked session, which exported it" "2" "$rc"
+write_payload "CLAUDE_DETACHED_RUN=2; claude -p hi"
+out="$(CLAUDE_DETACHED_RUN=1 bash "$HOOK" < "$WORKDIR/p.json" 2>&1)"; rc=$?
+check_eq "#6159 control: the mark set again on a line of its own still marks the start in a marked session" "0|" "$rc|$out"
+write_payload "(unset CLAUDE_DETACHED_RUN); claude -p hi"
+out="$(CLAUDE_DETACHED_RUN=1 bash "$HOOK" < "$WORKDIR/p.json" 2>&1)"; rc=$?
+check_eq "#6159 the mark unset inside a subshell is still on the start after it in a marked session" "0|" "$rc|$out"
+write_payload "CLAUDE_DETACHED_RUN=1; claude -p hi"
+out="$(CLAUDE_DETACHED_RUN= bash "$HOOK" < "$WORKDIR/p.json" 2>&1)"; rc=$?
+check_eq "#6159 the mark set on a line of its own reaches the start in a session that exported it empty" "0|" "$rc|$out"
+hs_refused "the second start, after a subshell that marked only the first" "(export CLAUDE_DETACHED_RUN=1; claude -p a); claude -p b" "claude -p b"
+hs_refused "the start inside a subshell that unset the mark" "export CLAUDE_DETACHED_RUN=1; (unset CLAUDE_DETACHED_RUN; claude -p a); claude -p b" "claude -p a"
 mkfifo "$DISK/hooks-pipe.json" 2>/dev/null || bad "#6159 a pipe could not be made, so the row below reads nothing"
 judge "claude --settings hooks-pipe.json -p hi"
 check_eq "#6159 a settings file that is a pipe is not waited on, and the start is refused" "2" "$rc"

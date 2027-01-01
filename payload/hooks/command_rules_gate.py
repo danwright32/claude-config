@@ -1,5 +1,4 @@
-"""The judge for check-command-rules.sh (claude-config#5333): does a Bash command break one of the
-hard rules of the global CLAUDE.md that the command's own words show?
+"""The judge for check-command-rules.sh (claude-config#5333).
 
     verdict(command, cwd) -> ("pass", "", "")
                              ("refuse", the rule's name, what the command does, a line break, and
@@ -28,9 +27,7 @@ rules are about a handful of programs, and a # between backquotes in a commit me
 about any of them, so the hook's crude reading of the text decides.
 
 rg's flags were read from `rg -h` of ripgrep 14.1.1, and open's from open(1) and the usage text open
-prints, on macOS 27.2. claude's flags and the subcommands that start no session were read from
-`claude --help` of Claude Code 2.1.358. tmux's options that take a value are the ones tmux(1) lists
-for tmux 3, written without a tmux to read them from: the Mac this was built on has none.
+prints, on macOS 27.2.
 """
 import importlib.util
 import json
@@ -89,8 +86,8 @@ def shown(word):
 
 class Command:
     """One command the call runs: its words from its own name on with redirections taken out, the
-    name it runs (the last part of a path), the folder it runs in, whether DISABLE_TELEMETRY=1
-    is set for it, the NAME=value settings it is given, and whether `command -v` only looks it up."""
+    name it runs (the last part of a path), the folder it runs in, and whether DISABLE_TELEMETRY=1
+    is set for it."""
 
     def __init__(self, words, folder, telemetry_off, settings=None, looked_up=False):
         self.words = words
@@ -362,6 +359,7 @@ def bbedit_front_window(c):
 
 
 MARK = "CLAUDE_DETACHED_RUN"
+SHELL_OF_ITS_OWN = frozenset(("|", "&"))
 CLAUDE_STARTS_NO_SESSION = frozenset((
     "accept-program", "agents", "attach", "auth", "auto-mode", "doctor", "gateway", "import", "install", "logs",
     "mcp", "plugin", "plugins", "purge", "rm", "setup-token", "stop", "kill", "ultrareview", "update", "upgrade",
@@ -591,36 +589,100 @@ def _looked_up(text, words):
     return False
 
 
+def _placed(text, cwd):
+    if not isinstance(text, str):
+        return None
+    try:
+        text = sw.quoting_off(text, cwd)
+        parts = []
+        cut = sw.commands(text, cwd, parts=parts)
+    except Exception:  # noqa: BLE001
+        return None
+    if len(parts) != len(cut):
+        return None
+    placed, ended = [], {}
+    for (_folder, written), part in zip(cut, parts):
+        scope, how = part["scope"], part["how"]
+        placed.append((written, scope, how not in SHELL_OF_ITS_OWN and ended.get(scope) != "|"))
+        ended[scope] = how
+    return placed
+
+
+class _Exported:
+    def __init__(self, placed, given):
+        self.placed = placed
+        self.next = 0
+        self.shells = {0: dict(given)}
+
+    def place(self, text):
+        for k in range(self.next, len(self.placed or ())):
+            if self.placed[k][0] == text:
+                self.next = k + 1
+                return self.placed[k][1:]
+        return None
+
+    def _shell(self, scope):
+        for k, shell in enumerate(scope):
+            if shell not in self.shells:
+                self.shells[shell] = dict(self.shells[scope[k - 1]]) if k else {}
+        return self.shells[scope[-1]]
+
+    def held(self, place):
+        if place:
+            return self._shell(place[0])
+        first, *others = self.shells.values()
+        return {name: value for name, value in first.items()
+                if all(name in other and other[name] == value for other in others)}
+
+    def change(self, place, exported, assigned, unset):
+        reaches = bool(place and place[1])
+        for shell in [self._shell(place[0])] if place else list(self.shells.values()):
+            if reaches:
+                shell.update(exported)
+                shell.update({name: value for name, value in assigned.items() if name == "HOME" or name in shell})
+            for name in list(unset) + ([] if reaches else list(exported) + list(assigned)):
+                shell.pop(name, None)
+
+
+def _string_run(rest):
+    try:
+        found = sw.wrapped(rest)
+    except Exception:  # noqa: BLE001
+        return None
+    return found[1] if found and not found[2] else None
+
+
 def _commands(command, cwd, given):
-    off, held = [False], [dict(given)]
+    off, held = [False], [_Exported(_placed(command, cwd), given)]
     for folder, text, wrapper, _why, depth in sw.every_command(command, cwd):
         del off[depth + 1:]
         del held[depth + 1:]
         while len(off) <= depth:
             off.append(off[-1])
-            held.append(dict(held[-1]))
+            held.append(_Exported(None, held[-1].held(None)))
         rest, settings = sw.command_rest(text)
         words = sw.tool_words(rest)
         lines = settings.split("\n")
         here = off[depth] or _sets_telemetry_off(lines)
-        mine = dict(held[depth], **_named(lines))
+        place = held[depth].place(text)
+        named = _named(lines)
+        mine = dict(held[depth].held(place), **named)
         if words:
             yield Command(words, folder, here, mine, _looked_up(text, words))
             if _exports_telemetry_off(words):
                 off[depth] = True
-            held[depth].update(_exported(words))
-            if words[0] == "unset":
-                for name in words[1:]:
-                    held[depth].pop(name, None)
+            held[depth].change(place, _exported(words), {}, words[1:] if words[0] == "unset" else ())
+        else:
+            held[depth].change(place, {}, named, ())
         if wrapper:
             off.append(here)
-            held.append(mine)
+            held.append(_Exported(_placed(_string_run(rest), folder), mine))
 
 
 def _first_refusal(command, cwd):
     """(rule, what the command does, what to write) for the first command of one reading that a
     rule refuses, else None."""
-    given = {MARK: os.environ[MARK]} if os.environ.get(MARK) else {}
+    given = {MARK: os.environ[MARK]} if MARK in os.environ else {}
     for c in _commands(command, cwd, given):
         for name, rule in RULES:
             found = rule(c)

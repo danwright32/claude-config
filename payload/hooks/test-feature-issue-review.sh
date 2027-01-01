@@ -1868,9 +1868,19 @@ HS_FILE="$(hs_real path "$HS_PROJ" "$TRANSCRIPT")"
 printf '{%s,"cwd":"%s"}\n' "$RF_HELD" "$HS_PROJ" >> "$HS_FILE"
 printf '{"ts":"2026-08-29T09:00:00Z","status":"error","agent":"subagent","error":"hs6159 a fault of its own kind","cwd":"%s"}\n' "$HS_PROJ" >> "$HS_FILE"
 HS_COOLDOWN="${TMPDIR%/}/claude-feature-issue-review-$(printf '%s' "$HS_PROJ" | shasum | cut -c1-12).$(basename "$TRANSCRIPT" .jsonl).stamp"
+HS_LEDGER="${TMPDIR%/}/claude-issue-findings-hs6159.seen"
+printf 'issue-spool seen v1\n%s\n' "hs-live 0123456789ab" > "$HS_LEDGER"
+mkdir -p "$HS_REAL/seen"
+printf 'issue-spool seen v1\n%s\n' "hs-spent ba9876543210" > "$HS_REAL/seen/claude-issue-findings-hs6159-old.seen"
+touch -t 202601010000 "$HS_REAL/seen/claude-issue-findings-hs6159-old.seen"
 hs_before="$(hs_snap "$HS_REAL")"
 hs_first="$(reason_of "$(hs_review "$HS_PROJ" hs-suite HOME="$HS_HOME" CLAUDE_ISSUE_SPOOL_DIR="" CLAUDE_SUITE_RUN_ID=suite-x 2>/dev/null)")"
 hs_after="$(hs_snap "$HS_REAL")"
+rm -f "$HS_LEDGER"
+hs_refusal="$(grep -s "refusing to" "$(named_in "$hs_first")")"
+[ -z "$hs_refusal" ] && ! holds "$hs_first" "refusing to" \
+  && check "#6159 and neither the review nor the file it names repeats the refusal of the seen marks it may not keep or sweep" ok \
+  || check "#6159 and neither the review nor the file it names repeats the refusal of the seen marks it may not keep or sweep" "reason=${hs_first:0:400} file=${hs_refusal:0:300}"
 holds "$hs_first" "HARVEST UNREADABLE" && [ -n "$(named_in "$hs_first")" ] \
   && check "#6159 under a suite, a review of the real spool still shows what is waiting" ok \
   || check "#6159 under a suite, a review of the real spool still shows what is waiting" "reason=${hs_first:0:400}"

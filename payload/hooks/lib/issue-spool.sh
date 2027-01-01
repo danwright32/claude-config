@@ -90,18 +90,17 @@ issue_spool_root() { printf '%s' "${CLAUDE_ISSUE_SPOOL_DIR:-$HOME/.claude-issue-
 
 ISSUE_SPOOL_HANDS_OFF_RC=3
 
-issue_spool_links_followed() {
-  python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null
-}
-
 issue_spool_root_is_real() {
-  local root real
+  local root real told
   root="$(issue_spool_root)"
   real="${HOME%/}/.claude-issue-spool"
   [ "$root" = "$real" ] && return 0
-  root="$(issue_spool_links_followed "$root")" && [ -n "$root" ] || return 2
-  real="$(issue_spool_links_followed "$real")" && [ -n "$real" ] || return 2
-  [ "$root" = "$real" ]
+  told="$(python3 -c 'import os, sys; print("same" if os.path.realpath(sys.argv[1]) == os.path.realpath(sys.argv[2]) else "apart")' "$root" "$real" 2>/dev/null)" || return 2
+  case "$told" in
+    same) return 0 ;;
+    apart) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 issue_spool_hands_off() {
@@ -598,6 +597,7 @@ issue_spool_keep_ledgers() { # keep-ledgers <dir> <prefix>
     echo "issue-spool: keep-ledgers needs the review's temp directory and its file name prefix" >&2
     return 2
   fi
+  issue_spool_hands_off settle "keep seen marks beside" || return
   CLAUDE_SPOOL_LEDGER_HEADER="$ISSUE_SPOOL_LEDGER_HEADER" python3 - "$1" "$2" "$(issue_spool_root)/seen" <<'PY'
 import os, stat, sys, tempfile
 
@@ -682,6 +682,7 @@ issue_spool_sweep_stamps() { # sweep-stamps <dir> <prefix>
     echo "issue-spool: sweep-stamps needs the review's temp directory and its file name prefix" >&2
     return 2
   fi
+  issue_spool_hands_off settle "remove spent seen marks from" || return
   CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" python3 - "$1" "$2" "$(issue_spool_root)/seen" \
     "$(issue_spool_issue_list_dir_in "$1")" "$(issue_spool_root)" "$ISSUE_SPOOL_KEYS_CACHE_NAME" <<'PY'
 import os, stat, sys, time
@@ -874,8 +875,11 @@ KEYS_FROM_CWDS
 # CLAUDE_ISSUE_SPOOL_KEYS_TRACE names a file that gets one line a read: how many files were parsed.
 ISSUE_SPOOL_KEYS_CACHE_NAME="read-keys-cache.json"
 issue_spool_scan_files() { # scan-files <root> <mine>
-  local guard=""
-  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ] && [ "$1" = "${HOME%/}/.claude-issue-spool" ]; then guard=1; fi
+  local guard="" real=0
+  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ]; then
+    issue_spool_root_is_real || real=$?
+    [ "$real" -eq 1 ] || guard=1
+  fi
   CLAUDE_SPOOL_CACHE_READONLY="$guard" python3 - "$1" "$2" "$ISSUE_SPOOL_KEYS_CACHE_NAME" <<'PY'
 import errno, json, os, re, sys
 

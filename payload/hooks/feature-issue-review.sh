@@ -313,7 +313,9 @@ if [ -f "$SPOOL_LIB" ]; then
   # every session's, is copied into its kept copy here, on each working turn rather than only at a
   # render with findings, because the cleaner does not wait for a review. Reading both means a mark is
   # honoured whichever copy holds it, including ledgers written before this shipped.
-  kept_said="$(bash "$SPOOL_LIB" keep-ledgers "$findings_dir" "$findings_prefix" 2>&1)" || true
+  kept_rc=0
+  kept_said="$(bash "$SPOOL_LIB" keep-ledgers "$findings_dir" "$findings_prefix" 2>&1)" || kept_rc=$?
+  [ "$kept_rc" -ne "$SPOOL_HANDS_OFF_RC" ] || kept_said=""
   _kept_ledger="$(bash "$SPOOL_LIB" kept-ledger "$stamp_file" 2>/dev/null)" || _kept_ledger=""
   _temp_ledger="$(bash "$SPOOL_LIB" seen-ledger "$stamp_file" 2>/dev/null)" || _temp_ledger=""
   # One path per line; the reader skips an empty one.
@@ -507,7 +509,9 @@ if [ -n "$pending" ]; then
   # the clear line, because review/issue-review.md tells the reader the file ends with that line.
   _rv_mark sweep
   if [ -n "$findings_file" ] && [ -f "$SPOOL_LIB" ]; then
-    swept="$(bash "$SPOOL_LIB" sweep-stamps "$findings_dir" "$findings_prefix" 2>&1)" || true
+    swept_rc=0
+    swept="$(bash "$SPOOL_LIB" sweep-stamps "$findings_dir" "$findings_prefix" 2>&1)" || swept_rc=$?
+    [ "$swept_rc" -ne "$SPOOL_HANDS_OFF_RC" ] || swept=""
     if [ -n "$swept" ]; then printf '\n%s\n' "$swept" >> "$findings_file" 2>/dev/null || _rv_drop_unwritten; fi
   fi
   if [ -n "$findings_file" ]; then

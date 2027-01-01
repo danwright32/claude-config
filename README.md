@@ -14731,8 +14731,18 @@ holds no line of the global rules: it is the gate's half of
   `expect`); a program named by a variable (`"$CLAUDE_BIN" -p`) or run as a package (`npx
   @anthropic-ai/claude-code`); a `HOME` given as a variable or a command's output, which passes
   as a home of its own whatever it holds; and the mark taken away again by `env -u` or `env -i`
-  in a session that carries it. A variable set on a line of its own with no `export` does not
-  reach the session, so it is not counted and the start is refused. Nothing reads what Dan types
+  in a session that carries it. A variable set on a line of its own with no `export` reaches the
+  session only where the name is already exported, so it is counted for `HOME`, which always is,
+  and for a name the call or the session exported before it, and for no other. An `export`, a
+  variable set alone or an `unset` made in a subshell or a substitution ends where that shell
+  ends: it counts for a start inside it and for none after it. One made in a pipeline or sent to
+  the background takes the name out of the count from there on, since shells differ on whether a
+  pipeline's last command runs in the shell itself. Where the reader gives no shells for a text
+  (one fed to a shell through a heredoc or a pipe, or one only its crude cut can read) every
+  name set or unset in it is taken out the same way, so a start after it is refused. Still not
+  seen: an `export` in braces that are piped or sent to the background, one a condition skips
+  (`false && export ...`), and a mark or a home undone inside `eval` or a sourced file, which
+  changes nothing outside it for this gate. Nothing reads what Dan types
   in a terminal of his own. A command he types with `!` inside a session was not measured: the 14
   days of records read on 2027-01-01 hold 3 such commands and no hook's answer to any. If Claude
   Code puts it through this gate he sees the `BLOCKED:` lines above, the command does not run,
@@ -14786,17 +14796,24 @@ temporary folder, or a headless job with no mark, is reviewed like any other.
 - **The findings spool keeps its hands off.** One function of `hooks/lib/issue-spool.sh`,
   `issue_spool_hands_off`, answers for every command that changes the spool. Under a suite it
   refuses each write to the real spool (`note`, `append`, `mark-ended`), as it did, and now each
-  command that settles notes too: `clear`, `file-errors`, `file-muted` and the weekly stamp
-  `muted-sent`. In a session that carries the mark it refuses only those four, so a headless
-  job's `note` is still kept. A refusal exits 3, says why and that every note is still pending,
-  and leaves the spool, the filed copies and the seen marks as they were. The spool judged is
-  the folder the command would really write to, with links followed: a suite whose
-  `CLAUDE_ISSUE_SPOOL_DIR` is a folder of its own is never refused, and one pointed at the real
-  spool through a link is. Where python3 cannot follow the links the command is refused and says
-  it could not tell.
+  command that settles notes too: `clear`, `file-errors`, `file-muted`, the weekly stamp
+  `muted-sent`, and the review's two commands for seen marks, `keep-ledgers`, which copies them
+  beside the spool, and `sweep-stamps`, which removes spent ones. In a session that carries the
+  mark it refuses only those six, so a headless job's `note` is still kept. Seen marks are what
+  the incident was about, so a marked session writes none and removes none; the next review of a
+  session that is no test keeps and sweeps them. A refusal exits 3, says why and that every note
+  is still pending, and leaves the spool, the filed copies and the seen marks as they were. The
+  spool judged is the folder the command would really write to, with links followed: a suite
+  whose `CLAUDE_ISSUE_SPOOL_DIR` is a folder of its own is never refused, and one pointed at the
+  real spool through a link is. Where python3 cannot follow the links the command is refused and
+  says it could not tell. Two more things under a suite go by that same reading
+  (`issue_spool_root_is_real`), and take "could not tell" as the real spool: a read writes no
+  cache of its keys into the real spool, and `hooks/lib/spool-end-marker.sh` gives the session
+  end hooks no marker to place or take there.
 - **The end of turn review does not read a refusal as filed.** `hooks/feature-issue-review.sh`
   restarts the week of the held back count only when `file-muted` did not exit 3, and after a
-  refused `file-errors` the next review shows the same failures again. It still stands down for
+  refused `file-errors` the next review shows the same failures again. A refused `keep-ledgers`
+  or `sweep-stamps` is repeated neither in the review nor in the file it names. It still stands down for
   the mark, and in a marked session at a prompt (`CLAUDE_CODE_ENTRYPOINT=cli`) it says so once,
   in a line the person sees: the reviews are off here, notes can be added and none filed, and a
   session somebody is working in got the mark from whatever started it, so quit it and start

@@ -1,15 +1,5 @@
 #!/bin/bash
 . "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
-# PreToolUse gate: refuse a Bash command that breaks one of the hard rules of the global CLAUDE.md
-# that the command's own words show, before it runs, and name the form to write
-# (claude-config#5333).
-#
-# WHY. Each of these was a sentence in the rules and nothing else, so it held only while a session
-# remembered it. A command breaking one of them does its harm quietly: gh auth switch changes the
-# account for every session on the Mac, rg -rl prints every match rewritten and exits 0, a stash
-# pop can take another session's work, the web guidance tool sends its search phrases out, and a
-# bare open or a BBEdit helper with no front window flag shows Dan nothing.
-#
 # WHAT IT DOES. The command is read word by word by command_rules_gate.py over lib/shell-words.py,
 # the one reading every gate shares. The judge's table names the rules and says, rule by rule, what
 # is refused and what passes; rule_words below holds, under the same names, why each rule exists
@@ -17,16 +7,6 @@
 # shell reads) passes. The fix is always to write the form the refusal names, so there is no
 # override. lib/command-rules-ledger.tsv names the line of the rules each one holds, and
 # test-command-rules-ledger.sh fails when the rules gain a line with no row there.
-#
-# When it cannot read the command word by word (no python3, the judge or lib/shell-words.py
-# missing, a payload nothing can parse or read as a call, a line the shared reader cannot vouch
-# for), it refuses a command whose text plainly runs rg, the web guidance tool, open, the BBEdit
-# helper or claude against its rule at the start of a command or of a quoted string (the CRUDE_* readings
-# below), and one whose text names gh or git with the words of its rule (the NAMES_* readings),
-# saying it could not be read, and passes everything else. Those readings know nothing of the
-# folder a search runs in, take a help flag for the command, and can take a mention for a command,
-# so they err toward refusing; they are reached only when the word by word reading could not be
-# made.
 
 # Bash builtins only up to the python call: with python3 missing, PATH may hold nothing else.
 IFS= read -r -d '' payload
@@ -91,9 +71,6 @@ rule_words() {   # $1 = a rule's name
   esac
 }
 
-# The crude readings of rg, the web guidance tool, open and the BBEdit helper, each from the start
-# of a command or of a quoted string, past assignments, the runners that only run the next word,
-# and a path in front of the program's name.
 START='(^|"command"[[:space:]]*:[[:space:]]*"|[;&|({`'\''"'"$NL"']|\\n|\$\()[[:space:]]*'
 PRE='(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|rtk|sudo|command|env|exec|nohup|time|xargs|noglob)[[:space:]]+)*([^[:space:];&|"'\''`$(){}]*/)?'
 END='([^A-Za-z0-9_./-]|$)'

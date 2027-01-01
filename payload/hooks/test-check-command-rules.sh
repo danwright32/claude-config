@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Tests for check-command-rules.sh and its judge command_rules_gate.py (claude-config#5333): a Bash
-# command that breaks one of the hard rules of the global CLAUDE.md that a command's own words
-# show is refused before it runs, naming what to write, and a command that only mentions one, or
-# that is right as written, passes.
+# Tests for check-command-rules.sh and its judge command_rules_gate.py (claude-config#5333).
 #
 # The judge holds its rules in one table. Each rule is asked here two ways:
 #   1. the judge's own answer for a table of commands, in one python3 for the whole table, which

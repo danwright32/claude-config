@@ -71,10 +71,15 @@ plant() {
     printf '{"ts":"%s","status":"unparsed","agent":"a","cwd":"%s","raw":"words nobody could parse","project":"%s"}\n' "$now" "$PROJ" "$key"
   } >> "$file"
   mkdir -p "${file%/*}/ended" && : > "${file%/*}/ended/ended-x"
+  printf 'issue-spool seen v1\n%s\n' "live-y 0123456789ab" > "$stamps/${LEDGERS}abc.seen"
+  mkdir -p "${file%/*}/seen"
+  printf 'issue-spool seen v1\n%s\n' "spent-w ba9876543210" > "${file%/*}/seen/${LEDGERS}old.seen"
+  touch -t 202601010000 "${file%/*}/seen/${LEDGERS}old.seen"
   spool "$home" "$root" "" "" pending "$PROJ" "$TESTER" "$stamps/review.stamp" >/dev/null 2>&1
   [ -s "$stamps/review.stamp" ]
 }
 
+LEDGERS="claude-issue-findings-"
 FHOME="$TMPROOT/home"
 REAL="$FHOME/.claude-issue-spool"
 STAMPS="$TMPROOT/stamps"
@@ -105,6 +110,14 @@ control clear-with-stamp clear "$PROJ" "$TESTER" "$TMPROOT/control-stamps-clear-
 control file-errors file-errors "$PROJ" "$TESTER"
 control file-muted file-muted "$PROJ" "$TESTER"
 control muted-sent muted-sent "$PROJ"
+control keep-ledgers keep-ledgers "$TMPROOT/control-stamps-keep-ledgers" "$LEDGERS"
+[ -s "$TMPROOT/control-keep-ledgers/.claude-issue-spool/seen/${LEDGERS}abc.seen" ] \
+  && check "control: an unmarked keep-ledgers keeps the seen marks beside the spool" ok \
+  || check "control: an unmarked keep-ledgers keeps the seen marks beside the spool" "no kept ledger"
+control sweep-stamps sweep-stamps "$TMPROOT/control-stamps-sweep-stamps" "$LEDGERS"
+[ ! -e "$TMPROOT/control-sweep-stamps/.claude-issue-spool/seen/${LEDGERS}old.seen" ] \
+  && check "control: an unmarked sweep-stamps removes a spent seen ledger from the spool" ok \
+  || check "control: an unmarked sweep-stamps removes a spent seen ledger from the spool" "the spent ledger is still there"
 CH="$TMPROOT/control-clear-with-stamp/.claude-issue-spool"
 filed="$(cat "$CH/$ARCHIVE_NAME" 2>&1)"
 case "$filed" in
@@ -137,6 +150,8 @@ settles() {
   refused "$who" "$suite" "$marked" file-errors "$names" file-errors "$PROJ" "$TESTER"
   refused "$who" "$suite" "$marked" file-muted "$names" file-muted "$PROJ" "$TESTER"
   refused "$who" "$suite" "$marked" muted-sent "$names" muted-sent "$PROJ"
+  refused "$who" "$suite" "$marked" keep-ledgers "$names" keep-ledgers "$STAMPS" "$LEDGERS"
+  refused "$who" "$suite" "$marked" sweep-stamps "$names" sweep-stamps "$STAMPS" "$LEDGERS"
 }
 settles "a marked session" "" 1 CLAUDE_DETACHED_RUN
 settles "a suite" suite-x "" "CLAUDE_SUITE_RUN_ID=suite-x"
@@ -202,7 +217,54 @@ for who in marked suite; do
   n=$((n + 1)); own "$who" "$s" "$m" muted-sent "$n" muted-sent "$PROJ"
   [ -n "$(find "$TMPROOT/own-$n/muted" -name '*.stamp' 2>/dev/null)" ] && check "$who: that muted-sent wrote its stamp" ok || check "$who: that muted-sent wrote its stamp" "no stamp under $TMPROOT/own-$n/muted"
   n=$((n + 1)); own "$who" "$s" "$m" note "$n" note "$PROJ" "a note in a spool of its own" "own"
+  n=$((n + 1)); own "$who" "$s" "$m" keep-ledgers "$n" keep-ledgers "$TMPROOT/own-stamps-own-$n" "$LEDGERS"
+  [ -s "$TMPROOT/own-$n/seen/${LEDGERS}abc.seen" ] && check "$who: that keep-ledgers kept the marks" ok || check "$who: that keep-ledgers kept the marks" "no kept ledger under $TMPROOT/own-$n/seen"
+  n=$((n + 1)); own "$who" "$s" "$m" sweep-stamps "$n" sweep-stamps "$TMPROOT/own-stamps-own-$n" "$LEDGERS"
+  [ ! -e "$TMPROOT/own-$n/seen/${LEDGERS}old.seen" ] && check "$who: that sweep-stamps removed the spent ledger" ok || check "$who: that sweep-stamps removed the spent ledger" "it is still under $TMPROOT/own-$n/seen"
 done
+
+CACHE="$REAL/read-keys-cache.json"
+rm -f "$CACHE"
+spool "$FHOME" "$TMPROOT/spool-link" suite-x "" pending "$PROJ" "$TESTER" >/dev/null 2>&1
+[ ! -e "$CACHE" ] && check "a suite: a read of the real spool behind a link writes no cache of its keys there" ok \
+  || check "a suite: a read of the real spool behind a link writes no cache of its keys there" "the cache was written"
+HOME_AS_LINK="$TMPROOT/home-link"
+spool "$HOME_AS_LINK" "$REAL" suite-x "" pending "$PROJ" "$TESTER" >/dev/null 2>&1
+[ ! -e "$CACHE" ] && check "a suite: a read of the real spool, its home behind a link, writes no cache of its keys there" ok \
+  || check "a suite: a read of the real spool, its home behind a link, writes no cache of its keys there" "the cache was written"
+spool "$FHOME" "$TMPROOT/spool-link" "" "" pending "$PROJ" "$TESTER" >/dev/null 2>&1
+[ -s "$CACHE" ] && check "control: the same read with no suite writes the cache" ok \
+  || check "control: the same read with no suite writes the cache" "no cache at $CACHE"
+
+mkdir -p "$TMPROOT/only-bash" "$TMPROOT/sem-own"
+ln -s /bin/bash "$TMPROOT/only-bash/bash"
+sem() {
+  local home="$1" dir="$2" suite="$3" path="${4:-$PATH}"
+  env -u CLAUDE_SUITE_RUN_ID -u CLAUDE_DETACHED_RUN HOME="$home" CLAUDE_ISSUE_SPOOL_DIR="$dir" PATH="$path" \
+    ${suite:+CLAUDE_SUITE_RUN_ID="$suite"} SEM_LIB="$DIR/lib/spool-end-marker.sh" \
+    /bin/bash -c '. "$SEM_LIB" && sem_paths && printf "%s|%s" "$SEM_SPOOL_FILE" "$SEM_TMP_FILE"'
+}
+sem_none() {
+  local name="$1" got
+  shift
+  got="$(sem "$@" 2>&1)"
+  [ "$got" = "|" ] && check "the session end marker: $name, so no marker is placed or taken" ok \
+    || check "the session end marker: $name, so no marker is placed or taken" "paths: $got"
+}
+sem_some() {
+  local name="$1" want="$2" got
+  shift 2
+  got="$(sem "$@" 2>&1)"
+  case "$got" in "$want/session-end-failed|"?*) check "the session end marker: $name, so the marker has its place" ok ;;
+    *) check "the session end marker: $name, so the marker has its place" "paths: $got" ;; esac
+}
+sem_none "a suite with the spool left at its real place" "$FHOME" "" suite-x
+sem_none "a suite with the real spool behind a link" "$FHOME" "$TMPROOT/spool-link" suite-x
+sem_none "a suite with the real spool named through a home behind a link" "$TMPROOT/home-link" "$REAL" suite-x
+sem_none "a suite with a spool of its own and no python3 to follow links" "$FHOME" "$TMPROOT/sem-own" suite-x "$TMPROOT/only-bash"
+sem_some "a suite with a spool of its own" "$TMPROOT/sem-own" "$FHOME" "$TMPROOT/sem-own" suite-x
+sem_some "no suite, the real spool behind a link" "$TMPROOT/spool-link" "$FHOME" "$TMPROOT/spool-link" ""
+sem_some "no suite, the spool at its real place" "$REAL" "$FHOME" "" ""
 
 mkdir -p "$TMPROOT/no-python"
 plant "$FHOME" "$TMPROOT/own-unresolved" "$TMPROOT/own-stamps-unresolved" || check "the fixture for a path nothing can resolve was planted" "planting failed"
