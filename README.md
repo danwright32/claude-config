@@ -16119,9 +16119,9 @@ the core count, or one that cannot be read, it is a failure (#5378). Beside it,
 a file shaped like a test that nothing runs, and `test-skill-helper-exits.sh` on a skill helper that
 can report success when it failed (claude-config#676, #677). `test-skill-integrity.sh` also fails on
 a `SKILL.md` over 59,000 bytes, naming it and its length, because Claude Code puts a skill back after
-a compaction cut to 60,000 characters (claude-config#6130). A skill that long keeps its steps and
-rules in `SKILL.md` and moves reference parts to files beside it, each under a paragraph starting
-`**Read [<file>](<file>)` that says when to read it; `skill-audit.py whole <skill folder>` prints the
+a compaction cut to 60,000 characters (claude-config#6130). A skill that long moves whole
+parts, steps and rules among them, to files beside `SKILL.md`, and leaves in each part's place a
+paragraph starting `**Read [<file>](<file>)` that says when to read it; `skill-audit.py whole <skill folder>` prints the
 skill with those parts put back, which is what a test of its words reads. What the check of skill
 helpers refuses includes a long running process
 whose status is checked only as it starts: one held on an attribute is followed through the methods
