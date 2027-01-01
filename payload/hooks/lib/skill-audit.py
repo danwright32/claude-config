@@ -52,7 +52,7 @@ exits  A helper must not report success when it failed. Three shapes are refused
        S1  a `gh issue create` in a helper with no `--milestone` or no label: the issue field gate
            only sees commands typed in a session, so a script's own call goes past it.
 
-Exit:0 clean, 1 findings, 2 a folder is missing or holds nothing to check.
+Exit: 0 clean, 1 findings, 2 a folder is missing or holds nothing to check.
 """
 
 import ast
