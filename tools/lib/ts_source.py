@@ -667,9 +667,6 @@ def _arguments(code, open_at):
 
 
 def _test_sources(mod):
-    """Each source file of a mod's tests as (path in the mod, text, None), or (path, None, why) for one
-    that cannot be read. Copies of mod-kit's files (any folder named mod-kit) are mod-kit's own, read
-    in mod-kit."""
     for top, dirs, files in os.walk(os.path.join(mod, "tests")):
         dirs[:] = sorted(x for x in dirs if x not in ("node_modules", ".claude-plugin", "mod-kit"))
         for f in sorted(files):
@@ -697,8 +694,6 @@ DATE_KEPT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=;\n]*)?=\s*" + D
 
 
 def own_timings(mod):
-    """Each place a mod's tests read real elapsed time themselves, as <file>:<line><TAB><what>
-    (claude-config#6145), and a file that cannot be read as <file><TAB>cannot be read: why."""
     found, failed = [], 0
     is_kit = os.path.basename(os.path.normpath(mod)) == "mod-kit"
     for rel, text, why in _test_sources(mod):
