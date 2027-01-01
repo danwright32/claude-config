@@ -6938,7 +6938,8 @@ lasting memory file, or moved one away, ran with no question. Measured in the mo
   bring back (`removalsUnseen`), a move included, since whether the file arrives could not be
   looked at; a save is asked about by the files the words name. A command that reads a patch or a
   script file, which may name any file, and one whose words name no lasting memory, is refused
-  outright with no question: the look that ran out of time was made for something. Dan's
+  outright with no question: the look that ran out of time was made for something. That refusal
+  says the guard ran out of time and asks for the same call again, judged in full (#5614). Dan's
   permanent words cover nothing on such a reading. The words only reading has one second of its
   own (`WORDS_MS`) and never throws, so nothing is passed for want of it. A look that fails,
   rather than never answering, still fails the hook, which judges once more and then refuses, as
