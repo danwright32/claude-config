@@ -228,12 +228,21 @@ const subcommandWords = (cmd: string, args: readonly string[]): string[] =>
 const LINKED_OFF = /^(?:0|f|false)$/i
 const linkedOn = (w: string): boolean => w === '--linked' || (w.startsWith('--linked=') && !LINKED_OFF.test(w.slice('--linked='.length)))
 
+const TYPED_ADDS_TO_BILL = new Set(['bootstrap', 'projects create', 'branches create', 'branches unpause'])
+const supabaseAddsToBill = (args: readonly string[]): string | undefined =>
+  supabaseReadings(args)
+    .flatMap(read => [read[0] ?? '', read.slice(0, 2).join(' ')])
+    .find(sub => TYPED_ADDS_TO_BILL.has(sub))
+
 export const serviceBan = (words: readonly string[]): string | undefined => {
   const cmd = toolOf(words[0])
   if (!SERVICE_CLIS.has(cmd)) return undefined
   const args = words.slice(1)
   const flags = flagWords(args)
-  if (flags.some(w => w === '--help' || w === '-h' || w === '--local' || w === '--dry-run')) return undefined
+  if (flags.some(w => w === '--help' || w === '-h')) return undefined
+  const paid = cmd === 'supabase' ? supabaseAddsToBill(args) : undefined
+  if (paid) return `make or wake a database with supabase ${paid}, which can add to the bill`
+  if (flags.some(w => w === '--local' || w === '--dry-run')) return undefined
   const plain = subcommandWords(cmd, args).slice(0, DEPTH)
   if (OWN_SETTINGS.has(cmd) && /^config(?::|$)/.test(plain[0] ?? '')) return undefined
   const upTo = (i: number) => [cmd, ...plain.slice(0, i + 1)].join(' ')

@@ -2451,6 +2451,19 @@ the ban list knowing that an action it does not name is approved.
      Dan allowed live database changes in the same answer. The one exception is `supabase db reset`
      with `--linked` or `--db-url`, which empties a live database. Rerunning a check
      (`check-suites/N/rerequest`) is not a write to what green checks rest on.
+  Beside the four, `hooks/nightbans.ts` refuses what makes or wakes a paid database, since it can
+  add to the bill (#6074): the Supabase connector's `create_branch`, `create_project` and
+  `restore_project`, on any server whose name holds supabase (`connectorBan`), and their typed
+  twins `supabase projects create`, `supabase branches create`, `supabase branches unpause` and
+  `supabase bootstrap`, which makes a project (`serviceBan`, which reads both of
+  `supabaseReadings` so a flag with a value in front hides none). Only a request for help lets a
+  typed one through: `--local` and `--dry-run` mean nothing to them. Those are every subcommand
+  that makes or wakes one in Supabase's command line 2.75.0, read on 2027-01-01, and in its
+  published reference that day. `supabase backups restore` rewinds a database and adds nothing to
+  the bill, so it is not among them. A function deploy through that connector
+  (`deploy_edge_function`) is no ban: `connectorListRefusal` in `hooks/register.ts` holds it to
+  phase 7's lists as the typed `supabase functions deploy` is, by the repository of the folder it
+  was sent from, and refuses it where that repository cannot be told.
   Green checks stay a condition of every merge, so a merge through the GitHub API is refused
   (`gh pr merge` and the merge helper are the routes the checks gate reads), and so are writes to
   branch protection, rulesets, commit statuses and check runs. A merge whose repository cannot be
@@ -3050,10 +3063,10 @@ for one) is still asked once at bedtime and closed if unanswered.
 
 - Every route that can reach Dan is derived, never listed (L96): `tests/test-sleep-silence.sh`
   enumerates the settings hooks on turn end and waiting events, every mod's notifier, sound and
-  question, every classic Stop, Notification or PermissionRequest hook a mod registers, and
-  claude-sync's `notify`, and fails on one that neither reads the sleep predicate nor sits on its
-  exempt list with a reason (L129). A text match proves only that the predicate is named, so every
-  shell route is also run asleep and awake in the same fixture (L159).
+  question, every classic Stop, Notification, PermissionRequest or Elicitation hook a mod
+  registers, and claude-sync's `notify`, and fails on one that neither reads the sleep predicate
+  nor sits on its exempt list with a reason (L129). A text match proves only that the predicate is
+  named, so every shell route is also run asleep and awake in the same fixture (L159).
 - A route that consulted the predicate cannot vanish unnoticed (#3411): the suite also keeps a
   recorded list of the routes that consult it, `CONSULTING`, held both ways against the derivation.
   A route found consulting but not listed fails, and so does a listed one no longer found or no

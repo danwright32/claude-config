@@ -850,6 +850,37 @@ test("by day a connector's function deploy and its three calls that can add to t
   expect(w.reached.filter(r => all.includes(r)).length).toBe(8)
 })
 
+const TYPED_ADDS_TO_BILL = ['supabase projects create', 'supabase branches create', 'supabase branches unpause', 'supabase bootstrap']
+
+test('asleep, the typed commands that make or wake a paid database are refused as the connector calls are, at the call and at a worker prompt, even where the repository may deploy (#6074)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: { mayDeploy: ['o/r'], mergeOnly: [], closed: [] } }) }, night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  for (const [n, typed] of TYPED_ADDS_TO_BILL.entries()) {
+    const said = asRegExp(`Refused: sleep mode is on and Dan bans this while he sleeps, so this did not make or wake a database with ${typed}, which can add to the bill.`)
+    for (const [m, command] of [`${typed} x`, `npx ${typed} x`, `${typed.replace('supabase ', 'supabase --workdir x ')} x`].entries()) {
+      expect({ command, said: await call($ as never, bash(command, `t${n}${m}`)) }).toEqual({ command, said: expect.stringMatching(said) })
+      expect({ command, prompt: (await permission($ as never, 'Bash', { command })).decision }).toEqual({ command, prompt: { behavior: 'deny', message: expect.stringMatching(/can add to the bill\. Do not look for another way to do it; it waits for the morning\./) } })
+    }
+  }
+  expect(w.reached).toEqual([])
+  for (const [n, command] of ['supabase projects list', 'supabase branches list', 'supabase branches get x', 'supabase projects create --help'].entries()) {
+    expect({ command, said: await call($ as never, bash(command, `r${n}`)) }).toEqual({ command, said: 'ran' })
+    expect({ command, prompt: (await permission($ as never, 'Bash', { command })).decision }).toEqual({ command, prompt: { behavior: 'allow' } })
+  }
+})
+
+test('by day the typed commands that make or wake a paid database run where the night would refuse them, and run again once woken (#6074)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  const all = TYPED_ADDS_TO_BILL.map(typed => `${typed} x`)
+  for (const [n, command] of all.entries()) expect({ command, said: await call($ as never, bash(command, `d${n}`)) }).toEqual({ command, said: 'ran' })
+  w.files[CURRENT] = asleepRecord({ repos: MERGE_ONLY_NIGHT })
+  for (const [n, command] of all.entries()) expect({ command, held: /^Refused: sleep mode is on and Dan bans this while he sleeps/.test(await call($ as never, bash(command, `n${n}`))) }).toEqual({ command, held: true })
+  delete w.files[CURRENT]
+  for (const [n, command] of all.entries()) expect({ command, said: await call($ as never, bash(command, `w${n}`)) }).toEqual({ command, said: 'ran' })
+  expect(w.reached.filter(r => all.includes(r)).length).toBe(8)
+})
+
 test('asleep, a database change that deletes data or cannot be told is refused and waits for Dan, at the call and at its permission prompt (#5964)', withDeps, async ($, on) => {
   const why = 'supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note'
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: readerRefuses('run supabase db push', why, true) } })

@@ -2,7 +2,8 @@ import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { overnightRules } from '../hooks/driver.ts'
 import type { DeployStore } from '../hooks/deploynight.ts'
-import { dirsOf, judgeNight, judgeNightChange, nightAsksOf, nightRepos, readRepoLists } from '../hooks/mergedeploy.ts'
+import { dirsOf, judgeNight, judgeNightChange, nightAsksOf, nightRepos, policyOf, readRepoLists, refusalOf } from '../hooks/mergedeploy.ts'
+import { connectorDeploy } from '../hooks/nightbans.ts'
 import { asksReader, connectorChange, readAnswer, unreadChange } from '../hooks/nightdatabase.ts'
 import { judgeNightAsks, pullsEndpoint, repoEndpoint, runEndpoint } from '../hooks/nightruns.ts'
 import { NIGHT_GOES_AHEAD, NIGHT_LATEST, NIGHT_REFUSED, nightSaid } from '../hooks/nightsaid.ts'
@@ -60,6 +61,9 @@ const everyJudge = async (sent: Sent, reader = READER_PASSES, night = NIGHT): Pr
   const change = command ? undefined : connectorChange(tool, input)
   const closed = change === undefined ? undefined : judgeNightChange(night, change, 'o/r')
   if (closed) return closed.deny
+  const deploy = command ? undefined : connectorDeploy(tool)
+  const unlisted = deploy === undefined ? undefined : refusalOf({ kind: 'deploy', what: deploy }, policyOf(night, 'o/r'))
+  if (unlisted) return unlisted
   const banned = await overnightRefusal({ tool, input, raw: command, commands, writes: command ? commandWrites(command, WORKTREE, HOME) : { files: [], changes: [], unnamed: [] }, cwd: WORKTREE, home: HOME, read: async text => readCommands(text) }, look)
   if (banned) return banned
   const unread = unreadChange(tool)
@@ -89,9 +93,19 @@ const REFUSED: Record<string, { sent: Sent; why: RegExp; reader?: typeof READER_
   ],
   secret: [{ sent: { command: 'gh secret set TOKEN --body x' }, why: /secret/ }],
   outside: [{ sent: { command: 'supabase projects delete abc' }, why: /delete with supabase projects delete/ }],
+  paid: [
+    { sent: { tool: 'mcp__claude_ai_Supabase__create_project', input: { name: 'x' } }, why: /^use mcp__claude_ai_Supabase__create_project, which makes or wakes a database that can add to the bill$/ },
+    { sent: { tool: 'mcp__claude_ai_Supabase__create_branch', input: { name: 'x' } }, why: /makes or wakes a database that can add to the bill$/ },
+    { sent: { tool: 'mcp__claude_ai_Supabase__restore_project', input: { project_id: 'abc' } }, why: /makes or wakes a database that can add to the bill$/ },
+    { sent: { command: 'supabase projects create x' }, why: /^make or wake a database with supabase projects create, which can add to the bill$/ },
+    { sent: { command: 'supabase branches create x' }, why: /^make or wake a database with supabase branches create, which can add to the bill$/ },
+    { sent: { command: 'supabase branches unpause x' }, why: /^make or wake a database with supabase branches unpause, which can add to the bill$/ },
+    { sent: { command: 'supabase bootstrap x' }, why: /^make or wake a database with supabase bootstrap, which can add to the bill$/ },
+  ],
   deploy: [
     { sent: { command: 'npx wrangler deploy' }, why: /o\/r may merge overnight but never deploy/ },
     { sent: { command: 'supabase functions deploy hello' }, why: /o\/r may merge overnight but never deploy/ },
+    { sent: { tool: 'mcp__claude_ai_Supabase__deploy_edge_function', input: { name: 'hello', files: [] } }, why: /^o\/r may merge overnight but never deploy$/ },
   ],
   deletes: [
     { sent: { command: 'supabase db push' }, why: /deletes data/, reader: READER_REFUSES },
@@ -152,6 +166,11 @@ describe('what every session is told at night, from one list (#5964)', () => {
   test('a statement through the connector that only reads is no database change, and runs wherever the session is (#5964)', async () => {
     const reads: Sent = { tool: 'mcp__claude_ai_Supabase__execute_sql', input: { query: 'select count(*) from t' } }
     for (const night of [NIGHT, WAITS, ON_NO_LIST]) expect(await everyJudge(reads, READER_PASSES, night)).toBeUndefined()
+  })
+  test('a deploy is refused however it is sent, so its line names no command, and making or waking a paid database has a line of its own (#6074)', () => {
+    expect(NIGHT_REFUSED.find(l => l.key === 'deploy')?.says).toBe('a deploy where the repository only merges')
+    expect(NIGHT_REFUSED.find(l => l.key === 'paid')?.says).toBe('making or waking a paid database')
+    expect(nightSaid()).not.toMatch(/a deploy command/)
   })
   test('the text names every line, and says that what Dan said most recently decides', () => {
     const said = nightSaid()

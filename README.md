@@ -15804,7 +15804,7 @@ call, as `db-write-ask.sh` does for database writes. The rule is `hooks/lib/conn
 - The question names the connector, the tool, what it does by its name, and what it was called
   with (the first 300 characters).
 - While sleep mode is on the call is refused, with the reason, and nothing is asked. An ask
-  alone would not hold at night: sleep mode refuses only the connector calls in its four bans and
+  alone would not hold at night: sleep mode refuses the connector calls in its four bans and
   the Supabase connector's three that can add to the bill (#6074), and
   answers an enrolled session's own permission prompt yes for every other one (#4583).
 - What it cannot read it asks about, or refuses at night: a name on one of these servers with no
@@ -22490,7 +22490,8 @@ notes a save rather than asking); the turn end sound (`hooks/turn-end-sound.sh`)
 reflection and issue review, the PR quiz, the lesson fan out notice and claude-sync's desktop alert
 (written to its log instead) all stand down. `tests/test-sleep-silence.sh` derives every route that
 can reach Dan (settings hooks on turn end and waiting events, every mod's notifier, sound, question
-and classic Stop, Notification or PermissionRequest hook, claude-sync's `notify`) and fails on one
+and classic Stop, Notification, PermissionRequest or Elicitation hook, claude-sync's `notify`)
+and fails on one
 that neither reads the sleep record nor sits on its exempt list with a reason. It also keeps a
 recorded list of the routes that read it, held both ways, so one that is no longer found, or no
 longer reads it, fails by name until the list changes in the same pull request (#3411). It then
@@ -22585,7 +22586,7 @@ goes ahead, code the reader cannot follow included. The four bans are in `hooks/
 message to a person (Slack drafts allowed), a force push or the delete of an unmerged branch, a
 change to a password or key, and a delete, archive, disable or pause in an outside service. Beside
 them it refuses three calls of the Supabase connector by name, the ones that make or wake a paid
-database (#6074, below). A
+database, and the typed commands that do the same (#6074, below). A
 connector's tool is judged by the words of its own name and a pause its input carries, and a
 service's command line tool by its verb. Each call's commands are expanded once
 (`expandCommands`), and the bans, the admin merge judge and the merge and deploy lists all judge
@@ -25796,7 +25797,12 @@ claude.ai connector, a plugin's, a project's own) and the tool's exact name (`co
 `connectorDeploy` in `hooks/nightbans.ts`), so GitHub's `create_branch`, Linear's `create_project`
 and the connector's own reads (`list_projects`, `get_cost`, `list_edge_functions`) go ahead. By
 day none of the four is changed. A deploy or a paid create on another service's connector is not
-read: only these four names are.
+read: only these four names are. The typed commands that make or wake a paid database are refused
+in the same words (`serviceBan` in that file): `supabase projects create`,
+`supabase branches create`, `supabase branches unpause` and `supabase bootstrap`, which makes a
+project, whether typed plainly, through `npx` or with a flag and its value in front. Only `--help`
+lets one through, since `--local` and `--dry-run` mean nothing to them. `supabase projects list`,
+`supabase branches list` and `supabase branches get` go ahead, and by day nothing changes.
 
 **A connected service's own confirmation is declined while you sleep** (#5968). A connector can
 stop in the middle of a call and ask for a confirmation in a dialog of its own (Claude Code's

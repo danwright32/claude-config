@@ -1691,6 +1691,55 @@ describe("the Supabase connector's calls that spend or deploy overnight (#6074)"
     ])
       expect({ t, r: await tool(t, { name: 'x' }) }).toEqual({ t, r: undefined })
   })
+  const TYPED_ADDS_TO_BILL = ['projects create', 'branches create', 'branches unpause', 'bootstrap']
+  const typedBill = (sub: string) => `make or wake a database with supabase ${sub}, which can add to the bill`
+  test('the typed commands that make or wake a paid database are refused as the connector calls are: typed plainly, through npx, and with a flag and its value in front', async () => {
+    for (const sub of TYPED_ADDS_TO_BILL)
+      await refused([
+        [`supabase ${sub} x`, typedBill(sub)],
+        [`npx supabase ${sub} x`, typedBill(sub)],
+        [`npx -y supabase@latest ${sub} x`, typedBill(sub)],
+        [`supabase --workdir x ${sub} x`, typedBill(sub)],
+        [`supabase --workdir=x ${sub} x`, typedBill(sub)],
+        [`supabase --profile other ${sub} x`, typedBill(sub)],
+        [`supabase --dns-resolver https ${sub} x`, typedBill(sub)],
+        [`supabase -o json ${sub} x`, typedBill(sub)],
+        [`supabase --experimental ${sub} x --region us-east-1`, typedBill(sub)],
+        [`cd app && supabase ${sub} x`, typedBill(sub)],
+      ])
+  })
+  test('no flag but a request for help lets one through: --local and --dry-run mean nothing to these commands, and a word after a bare -- is no flag', async () => {
+    for (const sub of TYPED_ADDS_TO_BILL) {
+      await refused([
+        [`supabase ${sub} x --local`, typedBill(sub)],
+        [`supabase ${sub} x --dry-run`, typedBill(sub)],
+        [`supabase ${sub} x -- --help`, typedBill(sub)],
+        [`supabase ${sub} x -- -h`, typedBill(sub)],
+      ])
+      await passes([`supabase ${sub} --help`, `supabase ${sub} x -h`, `supabase --workdir x ${sub} --help`, `npx supabase ${sub} --help`])
+    }
+  })
+  test('the refusal of a typed one reads as the connector one does: it can add to the bill and waits for the morning', () => {
+    expect(overnightDeny(typedBill('projects create'))).toBe(
+      'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not make or wake a database with supabase projects create, which can add to the bill. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.',
+    )
+  })
+  test('a typed command that only reads projects or branches is left alone, as is one that only carries one of the words', async () => {
+    await passes([
+      'supabase projects list',
+      'supabase branches list',
+      'supabase branches get x',
+      'supabase projects api-keys --project-ref abc',
+      'supabase projects --help',
+      'supabase branches --help',
+      'supabase --workdir bootstrap projects list',
+      'supabase migration new bootstrap',
+      'supabase functions new create',
+      'supabase help projects create',
+      'echo "1 major (typed supabase projects create etc)"',
+      'git commit -m "refuse supabase branches create at night"',
+    ])
+  })
   test("a function deploy is named for the night's lists on every Supabase server, and is no ban of its own", async () => {
     for (const server of SUPABASE) {
       expect({ server, what: connectorDeploy(`${server}deploy_edge_function`) }).toEqual({ server, what: 'deploy an edge function with deploy_edge_function' })
