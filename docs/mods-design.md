@@ -2912,6 +2912,12 @@ for one) is still asked once at bedtime and closed if unanswered.
   card says Claude sends it again the way the refusal says. Every other refusal is kept: one
   GitHub's answer caused, a workflow the list does not hold, a start that could not be read
   where the entry lists none, and `GH_HOST` naming another host, which no other form cures.
+  A refusal for form alone never stands in front of a final one: `judgeNight` judges every act
+  of a call and gives the first refusal that is not `otherForm`, and one for form alone only
+  where the call holds no other. Until the review of 85806a8cb it gave the first refusal of
+  any kind, so in `gh run rerun 12 --failed && gh pr merge 5 --squash` where the merge is held
+  the rerun's form was refused, nothing was kept, and the held merge never reached the morning.
+  The order among refusals of one kind is unchanged, so no other refusal changed its words.
   The morning names the 4.n rows as merges, deploys, workflow starts, reruns and database
   changes, from one constant in `wake.ts` (`HELD_BY_LISTS`).
   What this does not do: it does not read what a listed workflow does, so the list is Dan's

@@ -7215,7 +7215,7 @@ export const register: Register = on => {
             $.ui.log(`scope-modes: a merge held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
           }
         }
-        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${over.what}: ${over.why}.`, safeWay: over.otherForm ? 'Claude sends it again the way the refusal says.' :'Claude leaves it for the morning report.' })
+        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${over.what}: ${over.why}.`, safeWay: over.otherForm ? 'Claude sends it again the way the refusal says.' : 'Claude leaves it for the morning report.' })
         return { deny: over.deny }
       }
     }

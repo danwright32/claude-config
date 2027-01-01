@@ -614,7 +614,7 @@ export const judgeNight = (
 ): NightRefusal | undefined => {
   const judged = [...judgedActs(night, commands, places, home, raw, session)]
   const reruns = judged.filter(j => heldRerun(j.act, j.policy)).length
-  for (const { act, repo, policy, form, elsewhere } of judged) {
+  const refusalAt = ({ act, repo, policy, form, elsewhere }: (typeof judged)[number]): NightRefusal | undefined => {
     if (elsewhere) return refused(act, undefined, policy, elsewhere.why, elsewhere)
     const why = refusalOf(act, policy, form)
     if (why) return refused(act, repo, policy, why)
@@ -622,9 +622,15 @@ export const judgeNight = (
     if (more) return refused(act, repo, policy, more, { next: ONE_RERUN, otherForm: true })
     const file = listedStart(act, policy)
     const unplain = file === undefined ? undefined : notOnePlainStart(file, raw)
-    if (unplain) return refused(act, repo, policy, unplain, { next: ONE_START, otherForm: true })
+    return unplain ? refused(act, repo, policy, unplain, { next: ONE_START, otherForm: true }) : undefined
   }
-  return undefined
+  let forFormAlone: NightRefusal | undefined
+  for (const j of judged) {
+    const refusal = refusalAt(j)
+    if (refusal && !refusal.otherForm) return refusal
+    forFormAlone ??= refusal
+  }
+  return forFormAlone
 }
 
 export type NightRefusal = { deny: string; what: string; repo?: string; why: string; otherForm?: true }

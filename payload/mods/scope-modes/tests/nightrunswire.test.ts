@@ -616,6 +616,26 @@ test('asleep, a start or a rerun refused only for its form, and told the form to
   expect(w.cards.slice(-2).map(c => c.safeWay)).toEqual([MORNING, MORNING])
 })
 
+test('asleep, a refusal for form alone never hides a final one later in the same call, so a held merge behind a rerun or a start still reaches the morning (#4925, #4919)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const MERGE_DEPLOYS = { mayDeploy: ['o/deploys'], mergeOnly: [{ repo: 'o/r', mergeDeploys: true, nightWorkflows: ['visual.yml'] }], closed: [] }
+  const { w, clock } = world(on, { ...night(MERGE_DEPLOYS), night: { ...DEFAULT_IS_MAIN, ...pulls(OPEN_PULL), ...run('12', 'pull_request') } })
+  await start($ as never, clock)
+  const MERGE = 'gh pr merge 5 --squash'
+  const HELD_MERGE = /^Blocked overnight: this would merge a PR, and a merge in o\/r deploys, so it is never merged overnight\. /
+  const twoForms = `${RERUN} && ${START}`
+  expect(await call($ as never, bash(twoForms))).toMatch(/^Blocked overnight: this would rerun a workflow run \(gh run rerun\), and a run is rerun once a night, which is kept only where the whole call is one plain rerun command, and this call is not\. Send the rerun as a call of its own/)
+  expect(keptOf(s)).toEqual([])
+  expect(w.cards.map(c => c.safeWay)).toEqual([OTHER_FORM])
+  const behind = [`${RERUN} && ${MERGE}`, `${START} && ${MERGE}`, `${RERUN} && ${START} && ${MERGE}`]
+  const got: { command: string; said: string }[] = []
+  for (const [i, command] of behind.entries()) got.push({ command, said: await call($ as never, bash(command, `b${i}`)) })
+  expect(got.filter(g => !HELD_MERGE.test(g.said))).toEqual([])
+  expect(keptOf(s)).toEqual(behind)
+  expect(w.cards.slice(1).map(c => c.safeWay)).toEqual(behind.map(() => MORNING))
+  expect(githubAsks(w)).toEqual([])
+})
+
 test('asleep, a start or a rerun told to name its repository is not kept for the morning, while one refused for another host, which no other form cures, is (#4925, #4919)', withDeps, async ($, on) => {
   const s = stateWrites(on)
   const named = world(on, { ...night(ONLY_MERGES), ghRepoEnv: 'o/deploys', night: ELSEWHERE })
