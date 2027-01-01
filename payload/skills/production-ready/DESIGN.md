@@ -181,7 +181,7 @@ claude-config#1753); the rest queue and still complete. Heavy by design (decisio
    public repository" holds for the user and what its "Already filed, or already turned down" says to
    drop (named in the report instead), grouping tightly related ones,
    and list them under "Decided for you": in the **audited repo**, labeled `production-readiness`, the **domain**, the
-   `priority-pN` the audit severity maps to (critical p0, high p1, medium p2, low p3), and
+   `priority-pN` the audit severity maps to (the table in SKILL.md), and
    `legal-risk` when the item carries a `law`. Create missing labels first. Never apply any
    Claude/AI-attribution label. The report also carries `notInspected`, `unauditedDomains` and
    `lawTagsLost`, each shown even when empty.

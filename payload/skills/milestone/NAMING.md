@@ -270,14 +270,41 @@ Every issue carries exactly one priority label. This is the only urgency scale.
 
 | Label | Meaning |
 |---|---|
-| `priority-p0` | Broken now, drop everything |
-| `priority-p1` | Important, do next |
-| `priority-p2` | Normal, the default for real work |
-| `priority-p3` | Nice to have |
-| `priority-p4` | Someday, maybe never |
+| `priority-p0` | Someone cannot get work done, it is failing for customers now, or it speeds up all our work |
+| `priority-p1` | Top priority: a valuable feature, makes money, leadership asked, or a risk that is real today |
+| `priority-p2` | Normal work, and the level when nothing points higher or lower |
+| `priority-p3` | Backlog: worth doing, and nobody is waiting on it |
+| `priority-p4` | Nice to do, and fine if it never happens |
+
+These are Dan's own definitions (2026-12-31): "p0 = either actively stopping someone getting work
+done or is so valuable that it will increase the speed that we finish work, p1 is something that's
+top priority (either because it's a valuable feature, will make us money, or is a direct request
+from [leadership], p2 is normal work, p3 is backlog, p4 is nice to do but ultimately if I don't get
+to it it's fine". The same day he settled three cases those words leave open:
+
+- Something failing for customers right now, such as orders being lost, is `p0` even when no
+  teammate is stopped. It has to be failing now, not a failure that could happen.
+- A risk that is real today is `p1`: contacting people against their wishes, breaking the law,
+  exposed credentials or personal data. A risk that is only theoretical is `p2` or lower.
+- `p2` stays the level when nothing points higher or lower.
+
+Reading them:
+
+- A speedup is `p0` only when it is large and shared: a big cut in test, merge or deploy time, or a
+  flaky check that keeps blocking merges. Name who is stopped, or how much time it gives back.
+- Being mentioned by leadership, or asked a question, is not a direct request.
+- A step of a valuable feature is not `p1` because the feature is. The next step that can start now
+  is; later steps are `p2`.
+
+`priority-levels.tsv`, beside this file, is the one home of these meanings. The scripts read it, the
+end of turn review sends the session to it, and `test-priority-levels.sh` fails when this table or
+`/next-issue` says anything else. To change a meaning, change it there, move the old words to its last column so the
+labels already on GitHub are recognized and refreshed, then follow the test.
 
 If a repo does not have the labels yet, create them first. Idempotent, safe to
-re-run, and it reports any leftover rival labels without deleting them:
+re-run, and it reports any leftover rival labels without deleting them. It also
+brings a label description that is empty or in former words up to date, and leaves
+one somebody wrote themselves:
 
     bash ~/.claude/skills/milestone/ensure-priority-labels.sh "<owner/name>"
 
