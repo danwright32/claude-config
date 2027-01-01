@@ -1238,7 +1238,7 @@ PART_OF = "Part of [SKILL.md](SKILL.md)"
 
 
 def read_lines(path: str) -> list:
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", errors="strict") as f:
         return f.read().rstrip("\n").split("\n")
 
 
@@ -1261,7 +1261,7 @@ def cmd_whole(argv) -> int:
         return refuse("usage: skill-audit.py whole <one skill's folder>")
     folder = argv[0]
     try:
-        lines = open(os.path.join(folder, "SKILL.md"), encoding="utf-8").read().split("\n")
+        lines = open(os.path.join(folder, "SKILL.md"), encoding="utf-8", errors="strict").read().split("\n")
     except (OSError, ValueError) as exc:
         return refuse(f"{folder}/SKILL.md could not be read: {exc}")
     out, waiting, put_back = [], None, set()
