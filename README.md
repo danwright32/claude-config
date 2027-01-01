@@ -22836,7 +22836,14 @@ The same turn end holds a turn that ends on a question to Dan in plain text (#60
 `hooks/question.ts`), so a question he was shown no picker for is less likely to scroll past
 him. It turns the reply into plain text once (`plainOf`): bold and italic marks and the brackets
 and address of a link are gone, inline code is the letters in it, a list mark is one mark and each
-line of a code block is another, and the row's title is taken back from the words as written. It
+line of a code block is another. That text only decides whether the reply asks him something. What
+the hold quotes and the row shows is the question as the reply wrote it, its bold and italic marks
+included (`asWritten`, #6150), since a star or an underscore can be part of a name: `test-*.sh`,
+`__init__.py` and `**/ship**` each show whole. Only bold or italic marks around the whole question
+come off, a list mark before them or brackets inside them aside. Marks around a label ("**Order:**
+shall I push?") or around one name stay, and so do marks that open before the question and close in
+a later sentence. Where it cannot be told whether a mark belongs to a name, it stays. A question
+longer than 300 characters is cut on the row, and the cut ends in "...". The check
 reads the last paragraph of the last reply and nothing above it. A question that ends
 that paragraph is held. So is a question with at most 250 characters after it when it is put to
 him: it opens with words put to him ("Do you want me to", "Shall I", "Can I"), says "you", asks
@@ -22918,8 +22925,9 @@ under either rule, so on these records the stricter rule took wrong answers away
 way of letting a short question go was not seen once.
 A held turn that ends on another question has both
 pinned, the held one first, each unless something named here lets it go; the same question
-asked again, by the exact words above, is one row, and one asked again in other words is two,
-which his next message takes off together. Where the record shows the hold and not the reply
+asked again, by the exact words above, is one row, in the words asked last, and one asked again in
+other words is two, which his next message takes off together.
+Where the record shows the hold and not the reply
 before it (a reply further back than the reader's window), the question kept in the session's
 state is the one pinned; where the hold itself is further back than the reader goes, that
 question is pinned
@@ -22975,7 +22983,7 @@ not judged. Behaviour in `docs/mods-design.md`, "Manual steps behaviour".
 </td><td>
 
 #614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1824, #1955, #3652,
-#3842, #3860, #6073
+#3842, #3860, #6073, #6150
 
 </td></tr>
 <tr><td>

@@ -3266,7 +3266,26 @@ test('a turn that ends on a question to Dan with no picker tried is held once an
   expect((await bandText($))[1]).toMatch(/^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/)
 })
 
-const FILES_QUESTION_ROW = /^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/
+test('a pinned question asked again with other marks around its words stays one row, in the words asked last (#6150)', withKit, async ($, on) => {
+  const first = 'Both are in.\n\nShould I delete the old __init__.py now?'
+  const again = 'Both are in.\n\nShould I delete the **old** __init__.py now?'
+  const { w } = world(on, { turn: afterRefusal(first) })
+  await start($)
+  const rows = async () => (await bandText($)).filter(row => /^\d+\. /.test(row))
+  const endsAgain = async (reply: string) => {
+    w.turn = [afterRefusal(first), questionHeld(), wrote(reply)].join('\n')
+    await turnStop($, reply, true)
+  }
+  await pinnedQuestion($, w, first)
+  expect(await rows()).toEqual(['1. Should I delete the old __init__.py now?'])
+  await endsAgain(again)
+  expect(await rows()).toEqual(['1. Should I delete the **old** __init__.py now?'])
+  await endsAgain('Both are in.\n\nShould I delete a_b.ts?')
+  await endsAgain('Both are in.\n\nShould I delete ab.ts?')
+  expect((await rows()).map(row => row.slice(3))).toEqual(expect.arrayContaining(['Should I delete a_b.ts?', 'Should I delete ab.ts?']))
+})
+
+const FILES_QUESTION_ROW =/^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/
 const heldThenSaid = async ($: Engine, w: { turn: unknown }, after: string, between: string[] = [], id = 'p1') => {
   const as = (lines: string[]) => lines.join('\n').replaceAll('"p1"', `"${id}"`)
   w.turn = as([prompt(), wrote(NO_PICKER_REPLY)])

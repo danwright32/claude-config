@@ -8,7 +8,7 @@ import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
 import { ASK_TOOL, PROSE_MARK, REFUSED_MARK, TURN_TIMEOUT_MS, refusalAsk, turnOf, turnRead, unreadStep, type TurnAt, type TurnPrinted } from './turn.ts'
-import { answeredIn, clipped, isAbout, isSameQuestion, questionAtStop, questionHold } from './question.ts'
+import { answeredIn, clipped, isAbout, isSameQuestion, isSameUnmarked, questionAtStop, questionHold } from './question.ts'
 import { saysNoneNow, saysNothingFromRefusal, waitingPhrase } from './waiting.ts'
 import { apartFromTyped, onCard, typedCommands } from './typed.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
@@ -925,6 +925,8 @@ const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0],
   const how = await change($, card => {
     if (!card || nextStep(card) === undefined) return { card: { ...made.card, steps: [added] }, out: 'shown' as const }
     if (card.steps.some(s => !s.finished && s.title === added.title)) return { card, out: holdOf(card) }
+    const isAskedAgain = (s: StepsStep) => mark.isQuestion === true && isAskedBy(s, row => isSameUnmarked(row.title, added.title))
+    if (card.steps.some(isAskedAgain)) return { card: { ...card, steps: card.steps.map(s => (isAskedAgain(s) ? { ...s, title: added.title } : s)) }, out: holdOf(card) }
     return { card: withStep(card, added, made.card.heading), out: holdOf(card) }
   })
   if (how === HELD_UNCHECKED) return { value: { isShown: false, held: HELD_UNCHECKED, reason: CARRIED_HELD } }

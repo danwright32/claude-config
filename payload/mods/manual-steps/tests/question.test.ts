@@ -193,8 +193,8 @@ describe('a reply read as plain text, whatever its marks (#6073)', () => {
     for (const mark of NAMES) {
       const word = MARKS[mark]('reader')
       const first = MARKS[mark]('Should')
-      expect({ mark, found: askAtEnd(`Both are in.\n\nShould the ${word} go first?`) }).toEqual({ mark, found: { question: `Should the ${written(mark, 'reader')} go first?`, kind: 'ends' } })
-      expect({ mark, found: askAtEnd(`Both are in.\n\n${first} the reader go first? It is ready.`) }).toEqual({ mark, found: { question: `${written(mark, 'Should')} the reader go first?`, kind: 'then-more' } })
+      expect({ mark, found: askAtEnd(`Both are in.\n\nShould the ${word} go first?`) }).toEqual({ mark, found: { question: `Should the ${word} go first?`, kind: 'ends' } })
+      expect({ mark, found: askAtEnd(`Both are in.\n\n${first} the reader go first? It is ready.`) }).toEqual({ mark, found: { question: `${first} the reader go first?`, kind: 'then-more' } })
     }
   })
 
@@ -227,8 +227,8 @@ describe('a reply read as plain text, whatever its marks (#6073)', () => {
   })
 
   test('a bold label before the question leaves it put to Dan', () => {
-    expect(askAtEnd('Both are in.\n\n**Order:** should the reader go first? It is ready.')).toEqual({ question: 'Order: should the reader go first?', kind: 'then-more' })
-    expect(askAtEnd('Both are in.\n\n- **Order** should the reader go first? It is ready.')).toEqual({ question: 'Order should the reader go first?', kind: 'then-more' })
+    expect(askAtEnd('Both are in.\n\n**Order:** should the reader go first? It is ready.')).toEqual({ question: '**Order:** should the reader go first?', kind: 'then-more' })
+    expect(askAtEnd('Both are in.\n\n- **Order** should the reader go first? It is ready.')).toEqual({ question: '**Order** should the reader go first?', kind: 'then-more' })
   })
 
   test('marks that mark nothing stay in the words, and code with a stop or a quotation mark in it ends no sentence', () => {
@@ -248,6 +248,120 @@ describe('a reply read as plain text, whatever its marks (#6073)', () => {
     }
     for (const written of ['*Shall I merge it?*', '**Shall I merge it?**']) see(written, 'Shall I merge it?')
     expect(wrong).toEqual([])
+  })
+
+  test('a star beside a slash opens no italics, so a question in italics that names a path is still read as put to Dan', () => {
+    for (const asked of ['*Should the */5 job go first?*', '*Should the docs/* folder go first?*', '**Should the **/*.ts files go first?**'])
+      expect({ asked, kind: askAtEnd(`Both are in.\n\n${asked} It is ready.`)?.kind }).toEqual({ asked, kind: 'then-more' })
+  })
+})
+
+describe('a pinned question names every file, folder and command as the reply wrote it (#6150)', () => {
+  const pinned = (written: string) => questionAtEnd(`Both are in.\n\n${written}`)
+  const check = (rows: readonly (readonly [string, string])[]) => {
+    const wrong = rows.flatMap(([written, question]) => {
+      const got = pinned(written)
+      return got === question ? [] : [{ written, question, got }]
+    })
+    expect(wrong).toEqual([])
+  }
+
+  test('marks that are part of a name stay, and so do marks around a part of the question', () => {
+    check(
+      [
+        'Should I delete test-*.sh and build-*.sh?',
+        'Should I delete *.ts and foo.*?',
+        'Should I delete __init__.py?',
+        'Should I delete __tests__/ and its files?',
+        'Shall I run **/ship** now?',
+        '__init__.py is empty, should I delete it?',
+        '*.ts and foo.* are old, should I delete them?',
+        '*.ts is old, should I delete it?',
+        'Should I delete foo.* and bar.sh?',
+        'Should I delete foo.* and bar.* now? And may I delete baz.* too?',
+        'Are the foo.* Python files yours?',
+        'Should I delete a.* b.* c.* d.* e.* f.* g.* h.*?',
+        '**Question:** shall I push?',
+        '**a.ts** and **b.ts**?',
+        '**a.ts** or **b.ts?**',
+        'Shall I delete **a.ts**?',
+        'Shall I delete **a.ts?**',
+        '**Question:** **shall I push?**',
+        '~~Shall~~ should I delete *~ files?',
+        'Should I allow Bash(git:*) and Bash(gh:*)?',
+      ].map(asked => [asked, asked] as const),
+    )
+  })
+
+  test('a pair of marks around the whole question comes off, whatever stands in front of it or behind it', () => {
+    check([
+      ['**Shall I push?**', 'Shall I push?'],
+      ['***Shall I push?***', 'Shall I push?'],
+      ['**_Shall I push?_**', 'Shall I push?'],
+      ['- **Shall I push?**', 'Shall I push?'],
+      ['**Done.** **Shall I push?**', 'Shall I push?'],
+      ['It is *green*. _Shall I push?_', 'Shall I push?'],
+      ['_Shall I delete a_b.ts?_', 'Shall I delete a_b.ts?'],
+      ['**(Shall I push?)**', '(Shall I push?'],
+      ['**Shall I push?** It is green.', 'Shall I push?'],
+      ['**_Shall_ I push?**', '_Shall_ I push?'],
+      ['***Shall* I push?**', '*Shall* I push?'],
+      ['**Shall I *push*?**', 'Shall I *push*?'],
+      ['**Both are in. Shall I push?**', 'Shall I push?'],
+      ['**`a.ts` is old, shall I delete it?**', '`a.ts` is old, shall I delete it?'],
+      ['**[a_b](https://a.example/_b) is old, shall I delete it?**', '[a_b](https://a.example/_b) is old, shall I delete it?'],
+      ['**Should I delete test-*.sh and build-*.sh?**', 'Should I delete test-*.sh and build-*.sh?'],
+      ['*Should I delete test-*.sh and build-*.sh?*', 'Should I delete test-*.sh and build-*.sh?'],
+      ['**Should I delete __init__.py?**', 'Should I delete __init__.py?'],
+      ['__Should I delete __init__.py?__', 'Should I delete __init__.py?'],
+      ['**Should I allow Bash(git:*)?**', 'Should I allow Bash(git:*)?'],
+    ])
+  })
+
+  test('a mark that opens before the question and closes in a later sentence stays, since a name can open on one', () => {
+    check([
+      ['**Shall I push? It is green.**', '**Shall I push?'],
+      ['_private.ts is unused, may I delete it? The reader is test_.', '_private.ts is unused, may I delete it?'],
+    ])
+  })
+
+  test('a name that opens the question keeps its mark where the italics around it opened a sentence earlier', () => {
+    for (const name of ['_private.ts', '*.ts', '*foo.ts']) {
+      const mark = name[0]
+      expect(pinned(`${mark}Both are in. ${name} is unused, may I delete it?${mark}`)).toContain(`${name} is unused, may I delete it?`)
+    }
+  })
+
+  const MARKS = ['*', '**', '_', '__', '~', '~~', '-', '--']
+  const NAMES = MARKS.flatMap(a => [`${a}ab.ts`, `ab${a}`, `ab${a}.ts`, `ab-${a}.ts`, `a${a}b.ts`, `ab.${a}`, `ab/${a}`, `${a}/ab.ts`, `${a}ab${a}/`, `${a}ab${a}.py`, `a${a}b${a}c`, ...MARKS.map(b => `${a}ab${b}.ts`)])
+  const WRAPS = ['', '*', '**', '***', '_', '__', '**_']
+  const ASKS: readonly ((one: string, other: string) => string)[] = [
+    (one, other) => `Should I delete ${one} and ${other}?`,
+    (one, other) => `${one} and ${other} are old, should I delete them?`,
+    (one, other) => `Should ${one} go, or you want ${other}?`,
+  ]
+
+  test('no mark of a made up name is lost, wherever the name stands and whatever is around the question', () => {
+    const wrong: unknown[] = []
+    let alone = 0
+    let followed = 0
+    NAMES.forEach((name, i) => {
+      for (const other of ['plain.ts', NAMES[(i + 7) % NAMES.length] as string])
+        for (const ask of ASKS)
+          for (const wrap of WRAPS)
+            for (const more of ['', ' Say _yes_ or foo_ or bar*.']) {
+              const question = ask(name, other)
+              const written = `${wrap}${question}${[...wrap].reverse().join('')}`
+              const got = pinned(written + more)
+              if (more === '') alone++
+              else if (got === null) continue
+              else followed++
+              if (got !== question && (wrap === '' || got === null || !got.includes(question) || !written.includes(got))) wrong.push({ written: written + more, got })
+            }
+    })
+    expect(alone).toBe(NAMES.length * 2 * ASKS.length * WRAPS.length)
+    expect(followed).toBeGreaterThan(alone * 0.9)
+    expect({ wrong: wrong.length, first: wrong.slice(0, 5) }).toEqual({ wrong: 0, first: [] })
   })
 })
 
@@ -684,7 +798,7 @@ describe('the review of the whole branch (#6073)', () => {
 
   test('a held turn that ends on the same question, the same words in order however it is opened, pins it once', () => {
     expect(questionEnd(`Still open.\n\n${HELD_Q}`, heldAsking(), true)).toEqual({ does: 'pin', question: HELD_Q })
-    expect(questionEnd('Still open.\n\nDo you want me to save the **three rules** now?', heldAsking(), true)).toEqual({ does: 'pin', question: 'Do you want me to save the three rules now?' })
+    expect(questionEnd('Still open.\n\nDo you want me to save the **three rules** now?', heldAsking(), true)).toEqual({ does: 'pin', question: 'Do you want me to save the **three rules** now?' })
     expect(questionEnd('Still open.\n\nMerge?', heldAsking({ heldFor: 'Merge?' }), true)).toEqual({ does: 'pin', question: 'Merge?' })
   })
 
