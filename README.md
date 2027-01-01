@@ -16505,8 +16505,22 @@ is, and a timeout in it is still recorded under no name. Each run adds one line 
 milliseconds counted from the hook process's own start, the strictest timeout settings.json gives
 it, and the one minute load average when it ended. The command is never written. The timing runs
 in a separate Perl process the hook does not wait on, which ends when the hook's process does,
-killed or not. The file is moved to `hook-times.tsv.1` past 256 KB, so the two hold the last few
-thousand runs. Nothing is recorded where no settings.json sits above the hooks folder (the
+killed or not. The file is moved to `hook-times.tsv.1` before a line would take it past 256 KB, so
+the two hold the last few thousand runs, which on a busy Mac is minutes.
+
+A run past a third of its limit is written a second time, to `hook-times-slow.tsv` beside it, so a
+slow spell can still be read a week later (#6163). That file is moved to `hook-times-slow.tsv.1`
+before a line would take it past 16 MB (16,777,216 bytes, `SLOW_CAP` in `hook-time.pl`), and the
+copy moved aside replaces the one before it. The cap was set from a reading taken on the personal
+MacBook at 4:23 AM ET on 2027-01-01, with the load near 70: about 12 slow runs a minute at about 60
+bytes each, which is about 1 MB a day. At that rate one file takes about 16 days to fill, so the
+copy moved aside still holds about 16 days, and the two never take more than 32 MB. If slow runs
+ever come more than twice as often as that for days on end, read the rate again and set the cap from
+it. A run whose limit could not be read (`?`) is kept in the ordinary record alone: with no limit,
+nothing says whether it was slow or fast. Each record has its own lock and is written apart from the
+other, so one that cannot be written never stops the other, or the hook.
+
+Nothing is recorded where no settings.json sits above the hooks folder (the
 repository's `payload/`), with `HOOK_TIME_OFF=1` (which every suite sets for what it runs as it arms,
 in `lib/suite-isolation.sh`, however it was started), in a run the hooks' own suites make
 (`HOOK_TESTS_RUNNING=1`, unless `HOOK_TIME_TESTED` is set too), or in the second process a gate
@@ -16518,11 +16532,21 @@ perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude
 ```
 
 It lists each hook's runs, median and longest time and limit, and marks with `yes` every one whose
-longest run passed a third of its limit. `test-hook-time.sh` refuses a hook registered for Bash
-that does not source the helper, registered for some commands only or for all, and exempts
-`rtk-rewrite.sh` alone, by name. `test-hook-time-supervised.sh` drives the two gates that supervise
-their own run (`lib/gate-budget.sh` and `scanners-before-push.sh`) with the timing on and off, and
-refuses one that hangs or answers differently with it on.
+longest run passed a third of its limit, and with `?` one that has no run whose limit could be read.
+A run with no readable limit is never what earns a `yes`, and a line names the hooks that had one.
+The slow record follows as a part of its own, none of it added to those runs and medians: from when
+to when it reaches, then for each day in this Mac's time and each hook, how many slow runs, how many
+reached their limit (`at_limit`, which counts a run from a quarter of a second short of it, since a
+hook killed at its limit is timed from its own start and not from the moment Claude Code began
+counting), the longest, and the limit that one had. It says how many slow runs of the first table never reached
+the slow record. A slow record with nothing in it, one that cannot be read, and lines in it that
+cannot be read each get their own sentence, and the report exits 1 when anything could not be read.
+
+`test-hook-time.sh` refuses a hook registered for Bash that does not source the helper, registered
+for some commands only or for all, and exempts `rtk-rewrite.sh` alone, by name.
+`test-hook-time-supervised.sh` drives the two gates that supervise their own run
+(`lib/gate-budget.sh` and `scanners-before-push.sh`) with the timing on and off, and refuses one
+that hangs or answers differently with it on.
 
 ### Measuring the section time budget's margin
 

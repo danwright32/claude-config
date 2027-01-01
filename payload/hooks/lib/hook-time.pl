@@ -5,6 +5,9 @@ use Time::HiRes ();
 use Fcntl qw(:flock);
 
 my $CAP = 262144;
+my $SLOW_CAP = 16777216;
+my $SLOW_SHARE = 3;
+my $AT_LIMIT_MARGIN_MS = 250;
 my $DEFAULT_LIMIT = 600;
 my $LINUX_TICKS = 100;
 my $PROC = $ENV{HOOK_TIME_PROC} // '/proc';
@@ -122,40 +125,125 @@ sub record {
   mkdir $dir unless -d $dir;
   my $limit = limit_of($name, $home, $dir);
   my $load = load_now();
-  my $file = "$dir/hook-times.tsv";
+  my $row = sprintf("%s\t%s\t%d\t%s\t%s\n", stamp($t0), $name, $ms, $limit, $load);
+  append_row("$dir/hook-times.tsv", $CAP, $row);
+  append_row("$dir/hook-times-slow.tsv", $SLOW_CAP, $row) if is_slow($ms, $limit);
+}
+
+sub is_slow {
+  my ($ms, $limit) = @_;
+  return $limit =~ /^\d+$/ && $ms > $limit * 1000 / $SLOW_SHARE;
+}
+
+sub append_row {
+  my ($file, $cap, $row) = @_;
   open(my $lock, '>>', "$file.lock") or return;
   flock($lock, LOCK_EX) or return;
-  rename $file, "$file.1" if (-s $file // 0) > $CAP;
+  my $size = (-s $file) || 0;
+  if ($size && $size + length($row) > $cap) { rename $file, "$file.1" or return }
   if (open(my $out, '>>', $file)) {
-    printf $out "%s\t%s\t%d\t%s\t%s\n", stamp($t0), $name, $ms, $limit, $load;
+    print $out $row;
     close $out;
   }
   close $lock;
 }
 
+sub epoch_of {
+  my ($stamp) = @_;
+  my ($y, $mon, $d, $h, $min, $s, $sign, $oh, $om) = $stamp =~ /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)([+-])(\d\d)(\d\d)$/ or return undef;
+  require Time::Local;
+  my $t = eval { Time::Local::timegm($s, $min, $h, $d, $mon - 1, $y) };
+  return undef unless defined $t;
+  return $t - ($sign eq '-' ? -1 : 1) * ($oh * 3600 + $om * 60);
+}
+
+sub read_record {
+  my ($file, $called, $take) = @_;
+  require Errno;
+  my $unread = sub { print "The $called cannot be read: $file: $_[0]. Nothing it holds is counted here.\n"; return 1 };
+  my $fh;
+  if (!open($fh, '<', $file)) { return $! == Errno::ENOENT() ? 0 : $unread->("$!") }
+  return $unread->('it is a folder') if -d $fh;
+  my $broken = 0;
+  my $stopped;
+  while (1) {
+    $! = 0;
+    my $line = <$fh>;
+    if (!defined $line) { $stopped = "$!" if $!; last }
+    my ($at, $name, $ms, $limit) = $line =~ /^(\S+)\t([^\t]+)\t(\d+)\t(\d+|\?)\t\S+\n\z/;
+    my $t = defined $at ? epoch_of($at) : undef;
+    if (defined $t) { $take->($line, $t, $name, $ms, $limit) } else { $broken++ }
+  }
+  close $fh;
+  printf "%d line%s of the %s could not be read, in %s, and %s not counted here.\n", $broken, $broken == 1 ? '' : 's', $called, $file, $broken == 1 ? 'is' : 'are' if $broken;
+  print "The $called could be read only in part: $file: $stopped. The rest of it is not counted here.\n" if defined $stopped;
+  return $broken || defined $stopped ? 1 : 0;
+}
+
+sub report_slow {
+  my ($home, $expected, $no_limit) = @_;
+  my $called = 'slow record';
+  print "\nSlow runs: every run past a third of its hook's limit, kept longer than the runs above and counted apart from them.\n";
+  my (%day, $from, $to);
+  my $faults = 0;
+  for my $file ("$home/state/hook-times-slow.tsv.1", "$home/state/hook-times-slow.tsv") {
+    $faults += read_record($file, $called, sub {
+      my ($line, $t, $name, $ms, $limit) = @_;
+      delete $expected->{$line};
+      $from = $t if !defined $from || $t < $from;
+      $to = $t if !defined $to || $t > $to;
+      my $r = $day{ substr(stamp($t), 0, 10) }{$name} //= { runs => 0, at_limit => 0, longest => -1 };
+      $r->{runs}++;
+      $r->{at_limit}++ if $limit =~ /^\d+$/ && $ms >= $limit * 1000 - $AT_LIMIT_MARGIN_MS;
+      ($r->{longest}, $r->{limit}) = ($ms, $limit) if $ms > $r->{longest};
+    });
+  }
+  if (defined $from) {
+    printf "The slow record reaches from %s to %s, in this Mac's time.\n", map { join ' ', split /T/, substr(stamp($_), 0, 16) } $from, $to;
+    print "day\thook\tslow_runs\tat_limit\tlongest_ms\tlimit_s\n";
+    for my $d (sort { $b cmp $a } keys %day) {
+      my $of = $day{$d};
+      for my $name (sort { $of->{$b}{at_limit} <=> $of->{$a}{at_limit} || $of->{$b}{runs} <=> $of->{$a}{runs} || $a cmp $b } keys %$of) {
+        print join("\t", $d, $name, @{ $of->{$name} }{qw(runs at_limit longest limit)}), "\n";
+      }
+    }
+  } elsif (!$faults) {
+    print "The slow record holds no run.\n";
+  }
+  my $missing = keys %$expected;
+  printf "%d slow run%s counted in the first table %s not in the slow record. Either that record was begun later, or a row could not be written to it or read back.\n", $missing, $missing == 1 ? '' : 's', $missing == 1 ? 'is' : 'are' if $missing;
+  my $unjudged = 0;
+  $unjudged += $_ for values %$no_limit;
+  printf "%d run%s in the first table had no limit that could be read, of %s. Such a run is counted neither slow nor fast, and is not kept in the slow record.\n", $unjudged, $unjudged == 1 ? '' : 's', join(', ', sort keys %$no_limit) if $unjudged;
+  return $faults;
+}
+
 sub report {
   my ($home) = @_;
-  my %ms; my %limit;
+  my (%ms, %limit, %longest_judged, %no_limit, %slow);
+  my $faults = 0;
   for my $file ("$home/state/hook-times.tsv.1", "$home/state/hook-times.tsv") {
-    open(my $fh, '<', $file) or next;
-    while (my $line = <$fh>) {
-      chomp $line;
-      my (undef, $name, $ms, $lim) = split /\t/, $line;
-      next unless defined $lim && $ms =~ /^\d+$/;
+    $faults += read_record($file, 'record of every run', sub {
+      my ($line, undef, $name, $ms, $limit) = @_;
       push @{ $ms{$name} }, $ms;
-      $limit{$name} = $lim;
-    }
+      if ($limit eq '?') { $no_limit{$name}++; return }
+      $limit{$name} = $limit;
+      $longest_judged{$name} = $ms if $ms > ($longest_judged{$name} // -1);
+      $slow{$line} = 1 if is_slow($ms, $limit);
+    });
   }
   print "hook\truns\tmedian_ms\tmax_ms\tlimit_s\tnear_limit\n";
   my @rows;
   for my $name (keys %ms) {
     my @s = sort { $a <=> $b } @{ $ms{$name} };
     my $max = $s[-1];
-    my $lim = $limit{$name};
-    my $near = ($lim =~ /^\d+$/ && $max > $lim * 1000 / 3) ? 'yes' : '';
+    my $lim = $limit{$name} // '?';
+    my $near = $lim eq '?' ? '?' : is_slow($longest_judged{$name}, $lim) ? 'yes' : '';
     push @rows, [$name, scalar(@s), $s[int($#s / 2)], $max, $lim, $near];
   }
   for my $r (sort { ($b->[5] cmp $a->[5]) || ($b->[3] <=> $a->[3]) } @rows) {
     print join("\t", @$r), "\n";
   }
+  $faults += report_slow($home, \%slow, \%no_limit);
+  exit 1 if $faults;
 }
