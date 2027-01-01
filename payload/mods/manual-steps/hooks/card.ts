@@ -209,7 +209,7 @@ export const withStep = (card: StepsCard, added: StepsStep, heading: string): St
 export const keptOf = (card: StepsCard | null | undefined): StepsCard | null => {
   if (!card) return null
   const { isCarried: _carried, isPinnedAway: _away, ...rest } = card
-  const steps = rest.steps.filter(s => !s.isSessionOnly).map(({ isSent: _sent, heldAt: _held, toldAt: _told, ...s }) => s)
+  const steps = rest.steps.filter(s => !s.isSessionOnly).map(({ isSent: _sent, heldAt: _held, toldAt: _told, passedOn: _quote, ...s }) => s)
   return steps.some(s => !s.finished) ? { ...rest, steps } : null
 }
 

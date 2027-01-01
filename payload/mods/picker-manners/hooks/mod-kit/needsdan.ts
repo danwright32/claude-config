@@ -48,7 +48,7 @@ export const interviewRunning = (started: unknown, lastAnswerAt: unknown, now: n
 
 const QUOTE_WORDS_MIN = 3
 
-const plainWords = (text: string): string =>
+export const plainWords = (text: string): string =>
   text
     .toLowerCase()
     .replace(/['\u2018\u2019]/g, '')

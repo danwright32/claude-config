@@ -23072,12 +23072,12 @@ A step that passed is kept with a mark (`isAskPassed`), set by the `steps` tool 
 from what a session sends. One pinned unjudged gets none, in an interview too. Pinned again with
 the same words it is not judged again, so a card carried into a later session can be pinned there;
 any word changed is judged afresh. The note about carried steps gives the fields of such a step,
-and says what one without the mark needs.
+and says what one without the mark needs. The quote a step passed on is kept beside the mark for the
+session, so no other step uses it too, and never on disk.
 A question is on the card once: one that a shown step already asks gets no row, and a step that
-asks what a row asks takes its place (`asksTheSame`, the comparison picker manners uses for a
-reworded question, and the same act besides, read past the words that lead into it; where no act
-can be read, or the row asks for more or for the opposite, both stay). A card he has not been
-shown yet does not count.
+asks what a row asks takes its place (`asksTheSame`). The two have to be in the same words in the
+same order after a lead in such as "Decide whether I may" or "Should I"; anything else is two
+questions and both stay. A card he has not been shown yet does not count.
 A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do

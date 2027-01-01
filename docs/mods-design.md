@@ -4205,24 +4205,24 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   words needs exactly that step, and the two cannot be told apart by their words.
   The refusal says to do what the session recommends and list it, or where it needs him to ask with a
   picker or pin it with a true reason, and that the same question in other words is not a way past it.
-  One question, one row: `asksTheSame` compares a step with a question row by the comparison picker
-  manners uses for a reworded question, moved to `mod-kit/hooks/samequestion.ts`, and by the act asked
-  about, so "merge" and "split" of one pull request stay two. The act is read past the words that lead
-  into it, which come from the same two lists that pick an asking step out (`LEAVE_LEADS`,
-  `DECISION_LEADS`), so a lead in added there is read here too. Where no act can be read ("give me your
-  OK for the fix") they are the same only in the same words. The one that goes is always the question
-  row, so it has to ask for nothing the step does not: no further name or number, no further act, at
-  most a fifth of its words missing from the step, and no opposite (on and off, before and after, with
-  and without, a "not"). When it is not sure both stay. A row a step replaced comes back when that pin
-  is withdrawn because another session holds the step (`putBack`).
-  Carried to a later session: the kind and the quote are not kept, and the words a reason quotes are
-  often only in the session before, so pinning a carried asking step again would refuse the whole card.
-  So a step that passed is kept with `isAskPassed`, and one with the same link, place, title, clicks and
-  value as an unfinished step so marked on the card is not judged again. The quote it passed on is kept
-  beside the mark (`passedOn`), so another step in that call cannot use it too. The mark is read from
-  the card alone: the tool's input is rebuilt field by field (`cardFrom`), so a session that sends it is
-  ignored. A step pinned unjudged, while an interview runs or because what Dan said could not be read,
-  gets no mark, and the note says what it then needs.
+  One question, one row: `asksTheSame` takes a step and a question row for one question only where the
+  two are in the same words in the same order, once a lead in that says nothing more is set aside
+  ("Decide whether I may", "Should I", "Give me your OK for"). A lead in that names an agent or asks how
+  is not set aside. The row is what goes, so a wrong match hides a question from him, and measuring how
+  many words the two share hid a different question in each of three reviews ("the staging branch" and
+  "the production branch" share all but one). So one question put in two ways is shown twice, which is
+  the accepted cost. A row a step replaced comes back when that pin is withdrawn because another session
+  holds the step (`putBack`).
+  Carried to a later session: no kind and no quote reaches the store, since those are his words or a
+  tool's, and the words a reason quotes are often only in the session before, so pinning a carried
+  asking step again would refuse the whole card. So a step that passed is kept with `isAskPassed`, and
+  one with the same link, place, title, clicks and value as an unfinished step so marked on the card is
+  not judged again. Within the session, the quote and its kind stay beside the mark (`passedOn`, left
+  out by `keptOf` as `isSent` is), so another step cannot use that quote too. A later session has the
+  mark alone: the quote lets no other step through there unless a handoff carried his words over, and
+  then it can serve one more. The mark is read from the card alone: the tool's input is rebuilt field by
+  field (`cardFrom`), so a session that sends it is ignored. A step pinned unjudged, while an interview
+  runs or because what Dan said could not be read, gets no mark, and the note says what it then needs.
 
 ### The band, shared by every mod
 

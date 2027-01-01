@@ -115,7 +115,7 @@ test('of several steps, each that only asks is named with its own fault, and the
 
 const RETRY_ASKED = "May I send the failed import's log download and the harbor agent's three file edit again unchanged, with up to five tries each?"
 test('the same question as a step and as a question row is told from another one in like words (#6161)', async () => {
-  expect(asksTheSame(RETRY, RETRY_ASKED)).toBe(true)
+  expect(asksTheSame(RETRY, RETRY_ASKED)).toBe(false)
   expect(asksTheSame({ title: 'Decide whether I may merge the pull request now', location: HERE }, 'Should I merge the pull request now?')).toBe(true)
   for (const [step, question] of [
     ['Decide whether I may merge the pull request for the nightly copy retry before the release', 'Should the pull request for the nightly copy retry be split before the release?'],
@@ -173,48 +173,47 @@ const WAYS = { merge: { do: 'merge', doing: 'merging', done: 'merged' }, revert:
 const FIX = 'the harbor nightly copy fix before Friday?'
 const said = ([lead, form]: readonly [string, 'do' | 'doing' | 'done'], act: 'merge' | 'revert') => `${lead} ${WAYS[act][form]} ${FIX}`
 
-test('whatever words lead into it, a step and a question about one act are the same, and about another act are not (#6161)', async () => {
+const SAYS_MORE = /agent|how|what/
+test('whatever words lead into it, a step and a question in the same words are the same, and about another act are not (#6161)', async () => {
   const wrong: string[] = []
   for (const lead of LEADS) {
     const step: StepsStep = { title: said(lead, 'merge'), location: HERE }
     if (!onlyAsks(step)) wrong.push(`not read as asking: ${step.title}`)
-    for (const other of [lead, LEADS[7]!, LEADS[15]!, LEADS[26]!, LEADS[35]!]) {
-      if (!asksTheSame(step, said(other, 'merge'))) wrong.push(`not the same: ${step.title} / ${said(other, 'merge')}`)
+    for (const other of LEADS) {
+      const isSame = lead === other || (lead[1] === other[1] && !SAYS_MORE.test(lead[0]) && !SAYS_MORE.test(other[0]))
+      if (asksTheSame(step, said(other, 'merge')) !== isSame) wrong.push(`${isSame ? 'not the same' : 'the same'}: ${step.title} / ${said(other, 'merge')}`)
       if (asksTheSame(step, said(other, 'revert'))) wrong.push(`the same: ${step.title} / ${said(other, 'revert')}`)
     }
   }
   expect(wrong).toEqual([])
 })
 
-test('where the act cannot be read the two are kept apart, unless they ask it in the same words (#6161)', async () => {
+test('a question with one word the step lacks, or the same words in another order, is kept beside it (#6161)', async () => {
   const at = (title: string): StepsStep => ({ title, location: HERE })
+  for (const [one, other] of [
+    ['delete the old harbor nightly staging branch', 'delete the old harbor nightly production branch'],
+    ['run the old harbor nightly export on Monday', 'run the old harbor nightly export on Friday'],
+    ['send the harbor outage note to every customer today', 'send the harbor outage note to every agent today'],
+    ['turn on read access to the harbor nightly export', 'turn on write access to the harbor nightly export'],
+    ['delete the staged harbor nightly copy files', 'delete the staging harbor nightly copy files'],
+    ['scrap the harbor nightly page', 'scrape the harbor nightly page'],
+    ['copy the harbor staging table into the production one', 'copy the harbor production table into the staging one'],
+    ['delete the harbor nightly branch', 'delete all the harbor nightly branch'],
+    ['delete the harbor nightly branch', 'delete the other harbor nightly branch'],
+    ['apply the 4 harbor database changes', 'supply the 4 harbor database changes'],
+    ['sternly split the harbor nightly copy fix', 'sternly rewrite the harbor nightly copy fix'],
+  ] as const)
+    for (const [a, b] of [[one, other], [other, one]] as const) {
+      expect([a, b, asksTheSame(at(`Decide whether I may ${a}`), `Should I ${b}?`)]).toEqual([a, b, false])
+      expect([a, asksTheSame(at(`Decide whether I may ${a}`), `Should I ${a}?`)]).toEqual([a, true])
+    }
   for (const [step, question] of [
-    ['Pick which harbor nightly copy fix to merge before Friday', 'Pick which harbor nightly copy fix to revert before Friday'],
-    ['Say whether the harbor nightly copy fix should be merged before Friday', 'Say whether the harbor nightly copy fix should be reverted before Friday'],
-    ['Choose between merging the harbor nightly copy fix on Friday and waiting', 'Choose between reverting the harbor nightly copy fix on Friday and waiting'],
-    ['Give me your OK for the harbor nightly copy fix merge before Friday', 'Give me your OK for the harbor nightly copy fix revert before Friday'],
-    ['Give me your OK for harbor nightly copy fix merge before Friday', 'Give me your OK for harbor nightly copy fix revert before Friday'],
-    ['Give me your OK for harbor nightly copy fix split before Friday', 'Give me your OK for harbor nightly copy fix rewrite before Friday'],
-    ['Is it OK to go ahead with the harbor nightly copy fix merge before Friday?', 'Is it OK to go ahead with the harbor nightly copy fix revert before Friday?'],
-    ['Should I start the merge of the harbor nightly copy fix before Friday?', 'Should I start the revert of the harbor nightly copy fix before Friday?'],
-    ['Decide whether I may merge the harbor nightly copy fix before Friday', 'Ready to revert the harbor nightly copy fix before Friday?'],
-    ['Approve the merge of the harbor nightly copy fix before Friday', 'Approve the revert of the harbor nightly copy fix before Friday'],
-  ] as const) {
+    ['Say whether the harbor import may be merged', 'Say whether the quarry import may be merged'],
+    ['May the harbor agent delete the nightly branch?', 'May the quarry agent delete the nightly branch?'],
+    ['Choose how to merge the harbor nightly copy fix', 'May I merge the harbor nightly copy fix?'],
+  ] as const)
     expect([question, asksTheSame(at(step), question)]).toEqual([question, false])
-    expect([step, asksTheSame(at(step), `${step}?`)]).toEqual([step, true])
-  }
-  expect(asksTheSame(at('Say whether the harbor nightly copy fix should be merged before Friday'), 'Should I merge the harbor nightly copy fix before Friday?')).toBe(true)
-  expect(asksTheSame(at('Should I run the harbor nightly export before Friday?'), 'Is it OK to run the harbor nightly export before Friday?')).toBe(true)
-})
-
-test('a verb that ends in ly is the act, and an adverb is not (#6161)', async () => {
-  const at = (title: string): StepsStep => ({ title, location: HERE })
-  const LY = ['apply', 'reply to', 'supply', 'comply with', 'rely on', 'multiply']
-  for (const one of LY)
-    for (const other of LY) expect([one, other, asksTheSame(at(`Decide whether I may ${one} the 4 harbor database changes`), `Should I ${other} the 4 harbor database changes?`)]).toEqual([one, other, one === other])
-  expect(asksTheSame(at('Tell me to apply the 4 database changes to the harbor ledger'), 'Should I now apply the 4 harbor ledger database changes?')).toBe(true)
-  expect(asksTheSame(at('Decide whether I may quickly merge the harbor nightly copy fix'), 'Should I merge the harbor nightly copy fix?')).toBe(true)
-  expect(asksTheSame(at('Decide whether I may sternly split the harbor nightly copy fix'), 'Should I sternly rewrite the harbor nightly copy fix?')).toBe(false)
+  expect(asksTheSame({ ...at('Decide whether I may delete the old harbor nightly staging branch'), clicks: ['Type yes: the production branch stays'] }, 'Should I delete the old harbor nightly production branch?')).toBe(false)
 })
 
 test('a question that asks for more than the step, or for its opposite, is kept apart (#6161)', async () => {

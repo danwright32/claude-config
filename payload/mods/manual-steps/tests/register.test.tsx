@@ -4061,6 +4061,7 @@ const ASKING_STEP = {
 const ASKED_AGAIN = "May I send the failed import's log download and the harbor agent's three file edit again unchanged, with up to five tries each?"
 const ONE_CLICK = { ...ASKING_STEP, clicks: ASKING_STEP.clicks.join('. ') }
 const MERGE_STEP = { title: 'May I merge the harbor import now?', location: 'paste it where you type your messages to me', checked: 'not-done' }
+const MERGE_ASKED = 'Should I merge the harbor import now?'
 
 test('a step that only asks Dan for a yes is refused with nothing pinned, and the card already there stays as it was (#6161)', withKit, async ($, on) => {
   const { mem } = world(on)
@@ -4136,11 +4137,27 @@ test('a question a step on the card already asks is not pinned again as a row, a
   const { w, logs } = world(on)
   pickerKeeps(on, {})
   await start($)
-  expect(await hand($, [{ ...ONE_CLICK, needs: 'spending' }])).toMatch(/^Pinned/)
-  await endsOn($, w, ASKED_AGAIN)
-  expect(await numberedRows($)).toEqual([`1. ${ASKING_STEP.title}`])
+  expect(await hand($, [{ ...MERGE_STEP, needs: 'design' }])).toMatch(/^Pinned/)
+  await endsOn($, w, MERGE_ASKED)
+  expect(await numberedRows($)).toEqual([`1. ${MERGE_STEP.title}`])
   expect(logs.filter(l => l.includes('because a step on the card already asks it'))).toHaveLength(1)
 })
+
+for (const [about, step, asked] of [
+  ['for production beside a step that asks for staging', { ...MERGE_STEP, title: 'Decide whether I may delete the old harbor nightly staging branch' }, 'Should I delete the old harbor nightly production branch?'],
+  ['for staging beside a step that asks for production', { ...MERGE_STEP, title: 'Decide whether I may delete the old harbor nightly production branch' }, 'Should I delete the old harbor nightly staging branch?'],
+  ['that asks what a step asks in other words', ONE_CLICK, ASKED_AGAIN],
+] as const)
+  test(`a question ${about} is on the card too, whichever came first (#6161)`, withKit, async ($, on) => {
+    const { w } = world(on)
+    pickerKeeps(on, {})
+    await start($)
+    expect(await hand($, [{ ...step, needs: 'spending' }])).toMatch(/^Pinned/)
+    await endsOn($, w, asked)
+    expect(await numberedRows($)).toEqual([`1. ${step.title}`, `2. ${asked}`])
+    expect(await hand($, [{ ...step, needs: 'spending' }])).toMatch(/^Pinned/)
+    expect(await numberedRows($)).toEqual([`1. ${step.title}`, `2. ${asked}`])
+  })
 
 test('a question about another thing is pinned beside a step that asks (#6161)', withKit, async ($, on) => {
   const { w } = world(on)
@@ -4165,12 +4182,12 @@ test('a step that asks what a question row asks takes that row\'s place, and a r
   const { w } = world(on)
   pickerKeeps(on, {})
   await start($)
-  await endsOn($, w, ASKED_AGAIN)
+  await endsOn($, w, MERGE_ASKED)
   w.turn = nextPrompt([prompt()])
   await endsOn($, w, 'May I merge pull request 13?')
-  expect(await numberedRows($)).toEqual([`1. ${ASKED_AGAIN}`, '2. May I merge pull request 13?'])
-  expect(await hand($, [{ ...ONE_CLICK, needs: 'spending' }])).toMatch(/^Pinned/)
-  expect(await numberedRows($)).toEqual([`1. ${ASKING_STEP.title}`, '2. May I merge pull request 13?'])
+  expect(await numberedRows($)).toEqual([`1. ${MERGE_ASKED}`, '2. May I merge pull request 13?'])
+  expect(await hand($, [{ ...MERGE_STEP, needs: 'design' }])).toMatch(/^Pinned/)
+  expect(await numberedRows($)).toEqual([`1. ${MERGE_STEP.title}`, '2. May I merge pull request 13?'])
 })
 
 const contextNote = async ($: Engine) => {
@@ -4281,6 +4298,26 @@ test('a quote that let one step through is not free again for another step becau
   const other = { ...MERGE_STEP, title: 'May I delete the harbor import that was merged?', needs: 'he-asked', quote }
   expect(await hand($, [MERGE_STEP, other])).toMatch(/^refused: Nothing was pinned: step 2 [\s\S]*taken by another one/)
   expect(await hand($, [{ ...MERGE_STEP, title: 'May I merge the harbor import today?', needs: 'he-asked', quote }])).toMatch(/^Pinned/)
+})
+
+test('the words a step passed on are never in the store, whosever they are, and its mark is (#6161)', withKit, async ($, on) => {
+  const { mem } = world(on)
+  const tool = 'a person has to say yes first before the harbor release check starts'
+  pickerKeeps(on, { said: ['Please ask me before the harbor import is merged.'], toolSaid: [`release check ${tool}`] })
+  await start($)
+  const release = { ...MERGE_STEP, title: 'May I start the harbor release check?' }
+  const given = [{ ...MERGE_STEP, needs: 'he-asked', quote: 'ask me before the harbor import is merged' }, { ...release, needs: 'tool-asked', quote: tool }]
+  expect(await hand($, given)).toMatch(/^Pinned/)
+  expect(stored(mem)?.steps.map(s => s.isAskPassed)).toEqual([true, true])
+  expect(JSON.stringify(mem)).not.toMatch(/passedOn|before the harbor import is merged|has to say yes first|he-asked|tool-asked/)
+})
+
+test('in a later session the words a carried step passed on let no other step through (#6161)', withKit, async ($, on) => {
+  world(on, {}, KEPT_CARD({ ...MERGE_CARRIED, isAskPassed: true }))
+  pickerKeeps(on, {})
+  await start($)
+  const other = { ...MERGE_CARRIED, title: 'May I delete the harbor import that was merged?', checked: 'not-done', needs: 'he-asked', quote: 'ask me before the harbor import is merged' }
+  expect(await hand($, [{ ...MERGE_CARRIED, checked: 'not-done' }, other])).toMatch(/^refused: Nothing was pinned: step 2 /)
 })
 
 test('the note gives a step that passed every field pinning it again takes, the check of its state among them (#6161)', withKit, async ($, on) => {
