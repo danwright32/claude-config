@@ -306,15 +306,28 @@ export const pinnedFormOf = (c: Cmd, home?: string, raw?: string): PinnedForm | 
 export const BRANCH_WRITTEN = /^[\w.][\w./-]*$/
 const START_FLAGS: ReadonlySet<string> = new Set(['--ref', '-R', '--repo'])
 const FIELD_FLAGS: ReadonlySet<string> = new Set(['-f', '--raw-field', '-F', '--field'])
-const fileNamed = (a: ModKitGh): { named?: string } => {
-  const [file, ...rest] = a.positionals
+const SHORT_REF = '-r'
+const pastShortRefs = (a: ModKitGh, words: readonly string[]): string[] | undefined => {
+  const left = [...a.positionals]
+  const at = words.flatMap((w, i) => (w === SHORT_REF ? [i] : []))
+  if (at.length !== a.flags.filter(f => f.name === SHORT_REF && f.value === true).length) return undefined
+  for (const i of at) {
+    const value = words[i + 1]
+    const found = value === undefined ? -1 : left.indexOf(value)
+    if (found < 0) return undefined
+    left.splice(found, 1)
+  }
+  return left
+}
+const fileNamed = (a: ModKitGh, words: readonly string[]): { named?: string } => {
+  const [file, ...rest] = pastShortRefs(a, words) ?? []
   const fields = a.flags.filter(f => FIELD_FLAGS.has(f.name) && f.value === true).length
-  const known = a.flags.every(f => START_FLAGS.has(f.name) || FIELD_FLAGS.has(f.name))
+  const known = a.flags.every(f => START_FLAGS.has(f.name) || FIELD_FLAGS.has(f.name) || f.name === SHORT_REF)
   return file !== undefined && WORKFLOW_FILE.test(file) && known && rest.length <= fields && rest.every(r => r.includes('=')) ? { named: file } : {}
 }
-const startOf = (a: ModKitGh): WorkflowStart => {
+const startOf = (a: ModKitGh, words: readonly string[]): WorkflowStart => {
   const file = a.positionals[0]
-  const named = fileNamed(a)
+  const named = fileNamed(a, words)
   const other = a.flags.find(f => !START_FLAGS.has(f.name))
   if (other) return { unread: `it carries ${other.name}, and only the file name, --ref and --repo are read`, ...named }
   if (a.positionals.length > 1) return { unread: 'it names more than one workflow' }
@@ -327,7 +340,11 @@ const startOf = (a: ModKitGh): WorkflowStart => {
   if (typeof ref !== 'string' || !BRANCH_WRITTEN.test(ref) || ref.startsWith('refs/') || ref.includes('..')) return { unread: `its --ref (${typeof ref === 'string' ? ref : 'which has no value'}) is not a branch name written out`, ...named }
   return { file, ref }
 }
-const API_START: WorkflowStart = { unread: 'a start through the GitHub API is not read for either' }
+const API_START_OF_A_FILE = /\/actions\/workflows\/([^/]+)\/dispatches\/?$/
+const apiStartOf = (path: string): WorkflowStart => {
+  const file = API_START_OF_A_FILE.exec(path)?.[1]
+  return { unread: 'a start through the GitHub API is not read for either', ...(file !== undefined && WORKFLOW_FILE.test(file) ? { named: file } : {}) }
+}
 
 const RUN_ID = /^[1-9]\d{0,18}$/
 const RERUN_FLAGS: ReadonlySet<string> = new Set(['--failed', '-d', '--debug', '--job', '-j', '-R', '--repo'])
@@ -423,7 +440,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
     const repo = hostAdded ? null : viaEnv ? c.ghRepoSet : named
     if (a.unreadable) out.push({ kind: 'merge', what: 'run a gh command whose flags cannot be read', repo: null })
     if (sub === 'pr' && act === 'merge') out.push({ kind: 'merge', what: `merge a PR${hasFlag(a, '--auto') ? ' (auto merge)' : ''}`, repo })
-    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo: viaEnv || hostAdded ? null : named, start: startOf(a) })
+    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo: viaEnv || hostAdded ? null : named, start: startOf(a, words) })
     if (sub === 'run' && act === 'rerun') out.push({ kind: 'rerun', what: 'rerun a workflow run (gh run rerun)', repo: viaEnv || hostAdded ? null : named, rerun: rerunOf(a, words) })
     if (sub === 'api' && a.api) {
       const { method, endpoint, query: doc } = a.api
@@ -443,7 +460,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
       }
       if (merges.some(m => m.by === 'rest')) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
       if (graphql !== 'sure' && method !== 'GET' && endpoint) {
-        if (/\/dispatches\/?$/.test(pathOf(endpoint))) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at, start: API_START })
+        if (/\/dispatches\/?$/.test(pathOf(endpoint))) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at, start: apiStartOf(pathOf(endpoint)) })
         const rerun = apiRerunOf(a, endpoint)
         if (rerun) out.push({ ...rerun, repo: at })
         const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(pathOf(endpoint))?.[1]
