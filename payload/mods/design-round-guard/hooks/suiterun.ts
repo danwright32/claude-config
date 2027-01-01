@@ -34,10 +34,10 @@ const LOADS_OR_RUNS_AGAIN = ['zmodload', 'sched', 'fc', 'r']
 const MOVES_UNFOLLOWED = ['chdir']
 const SETS_A_NAME_IT_IS_HANDED = ['export', 'readonly', 'local', 'private', 'integer', 'float', 'let', 'read', 'getopts', 'vared', 'getln', 'zparseopts', 'zstyle', 'zformat', 'zregexparse', 'mapfile', 'readarray']
 const CHANGES_WHAT_RUNS = new RegExp(`${WORD_STARTS}(?:${[...RUNS_LATER_OR_RENAMES, ...TAKES_AWAY_A_NAME, ...LOADS_OR_RUNS_AGAIN, ...MOVES_UNFOLLOWED].join('|')}|\\.)${WORD_ENDS}`)
-const WORDS_AND_REDIRECTS = String.raw`(?:[^;&|\n<>]|[<>](?:&\|?|\|)?|&(?=>))`
+const WORDS_AND_REDIRECTS = String.raw`(?:[^;&|\n<>]|[<>](?:&\|?|\|)?|(?<![<>])&(?=>))`
 const SETS_A_NAME_NOT_TYPED = new RegExp(`${WORD_STARTS}(?:${SETS_A_NAME_IT_IS_HANDED.join('|')})${WORD_ENDS}(?=${WORDS_AND_REDIRECTS}*?[ \\t](?!$|[-;&|)\\s]|[A-Za-z_]\\w*(?:\\+?=|${WORD_ENDS})))`)
-const REDIRECT_ANYWHERE = String.raw`[<>]+(?:&\|?|[|!])?\s*(?:\([^()\n]*\)|[^\s;&|()<>]+)`
-const FLAG_OR_REDIRECT = String.raw`(?:\s+-[^\s<>]+|\s+(?:\d+|&)?${REDIRECT_ANYWHERE}|&?${REDIRECT_ANYWHERE})`
+const REDIRECT_ANYWHERE = String.raw`[<>]+(?:&\|?|[|!]|(?!![^\s;&|()<>]))\s*(?:\([^()\n]*\)|[^\s;&|()<>]+)`
+const FLAG_OR_REDIRECT = String.raw`(?:\s+-[^\s<>](?:[^\s<>&]|&(?![<>]))*|\s+(?:\d+|&)?${REDIRECT_ANYWHERE}|&?${REDIRECT_ANYWHERE})`
 const PRINTS_INTO_A_NAME = new RegExp(`${WORD_STARTS}(?:printf${FLAG_OR_REDIRECT}*?\\s+-[A-Za-z]*v|print${WORD_ENDS}${WORDS_AND_REDIRECTS}*?\\s-[A-Za-z]*v)`)
 const SHELL_READS =
   /(?<![\w$])(?:PATH|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PS4|PROMPT4|IFS|CDPATH|FPATH|MODULE_PATH|GLOBIGNORE|EXECIGNORE|POSIXLY_CORRECT|NULLCMD|READNULLCMD|ZDOTDIR|ARGV0|HISTCHARS|LD_\w+|DYLD_\w+)(?!\w)/

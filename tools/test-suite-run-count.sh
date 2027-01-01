@@ -263,37 +263,41 @@ import { homedir } from 'node:os'
 const [tool, repo] = process.argv.slice(2)
 const { plainRunsIn } = await import(tool)
 const home = homedir()
-const judged = behind => {
+const judged = line => {
   const from = performance.now()
-  const runs = plainRunsIn(`bash tools/test-a.sh ${behind}`, repo, home)
+  const runs = plainRunsIn(line, repo, home)
   return { plain: runs.plain.length, took: performance.now() - from }
 }
-console.log(`control: ${judged('> out.log 2>&1').plain} plain run`)
+console.log(`control: ${judged('bash tools/test-a.sh > out.log 2>&1').plain} plain run`)
 const SHAPES = [
-  ['digits', repeats => `${'>11'.repeat(repeats)} x`],
-  ['names', repeats => `> ${'$ab'.repeat(repeats)} x`],
-  ['one name', repeats => `> $${'a'.repeat(repeats)} x`],
+  ['digits', 0, repeats => `bash tools/test-a.sh ${'>11'.repeat(repeats)} x`],
+  ['names', 0, repeats => `bash tools/test-a.sh > ${'$ab'.repeat(repeats)} x`],
+  ['one name', 0, repeats => `bash tools/test-a.sh > $${'a'.repeat(repeats)} x`],
+  ['export', 1, repeats => `bash tools/test-a.sh; export x${'>&'.repeat(repeats)}`],
+  ['print', 1, repeats => `bash tools/test-a.sh; print x${'>&'.repeat(repeats)}`],
+  ['printf flags', 1, repeats => `bash tools/test-a.sh; printf${' -a&>x'.repeat(repeats)} z`],
+  ['printf bang', 1, repeats => `bash tools/test-a.sh; printf${' >!x'.repeat(repeats)} z`],
 ]
 const STEPS = [
   [12, 20],
   [2000, 16000],
 ]
-for (const [what, behind] of SHAPES) {
+for (const [what, each, line] of SHAPES) {
   const said = []
   for (const [few, many] of STEPS) {
     let short = Infinity
     let long = Infinity
     let plain = 0
     for (let round = 0; round < 7; round++) {
-      const one = judged(behind(few))
-      const other = judged(behind(many))
+      const one = judged(line(few))
+      const other = judged(line(many))
       short = Math.min(short, one.took)
       long = Math.min(long, other.took)
       plain += one.plain + other.plain
     }
     const growth = long / short
     const allowed = (3 * many) / few
-    if (plain > 0) said.push(`${few} to ${many} repeats were a plain run ${plain} times`)
+    if (plain !== 14 * each) said.push(`${few} to ${many} repeats were a plain run ${plain} times of 14, where ${14 * each} is the answer`)
     else if (growth > 0 && growth < allowed) said.push(`${few} to ${many} repeats held`)
     else said.push(`${few} to ${many} repeats took ${growth.toFixed(1)} times as long, where under ${allowed} is held to, so no longer line was tried`)
     if (!said[said.length - 1].endsWith('held')) break
@@ -306,6 +310,10 @@ has "where growth is measured, a redirect on the list behind a test file is a pl
 has "digits that could end a name or open the next redirect are judged in time that grows with the line, 48,002 characters against 6,002" "$out" "digits: 12 to 20 repeats held, 2000 to 16000 repeats held"
 has "names that could each be cut in two are too" "$out" "names: 12 to 20 repeats held, 2000 to 16000 repeats held"
 has "and one name that could be cut anywhere is too" "$out" "one name: 12 to 20 repeats held, 2000 to 16000 repeats held"
+has "beside a plain run, an export with >& repeated, whose & could be the redirect's or stand alone, is too, and the run stays plain" "$out" "export: 12 to 20 repeats held, 2000 to 16000 repeats held"
+has "and a print with >& repeated is too" "$out" "print: 12 to 20 repeats held, 2000 to 16000 repeats held"
+has "and a printf with flags that end in & in front of a redirect is too" "$out" "printf flags: 12 to 20 repeats held, 2000 to 16000 repeats held"
+has "and a printf with redirects whose ! could be the operator's or the name's is too" "$out" "printf bang: 12 to 20 repeats held, 2000 to 16000 repeats held"
 
 echo
 echo "passed: $pass, failed: $fail"

@@ -9828,7 +9828,22 @@ looks at what the run did.
     0.85 ms for 2,000 and 32,000 times (10:02 to 10:07 am ET on 2027-01-01). The engine the
     mod's tests run in never showed that growth (25 times on the old pattern in 0.04 ms,
     10:09 am ET on 2027-01-01), so the row that holds growth between two lengths is in
-    `tools/test-suite-run-count.sh`, where it was seen to fail. The reading is what says
+    `tools/test-suite-run-count.sh`, where it was seen to fail. The review of bba27c9af named
+    the same doubling in two more patterns, and timing every pattern of suiterun.ts that
+    repeats a group found a third (under node, 12, 20 and 25 repeats, 11:05 am ET on
+    2027-01-01): in `WORDS_AND_REDIRECTS` the `&` of `>&>` could be the redirect's or stand
+    alone (`export x` and `>&` repeated: 0.04, 8.4 and 272 ms; `print x` the same way: 0.02,
+    5.0 and 158 ms), in `FLAG_OR_REDIRECT` a flag could end in the `&` that opens the next
+    redirect (`printf` and ` -a&>x` repeated: 0.2, 55 and 1,790 ms), and in
+    `REDIRECT_ANYWHERE` a `!` could be the operator's or the name's (` >!x` repeated: 0.1, 32
+    and 1,012 ms). Each now matches one way and takes under 0.01 ms for 25 repeats and under
+    1 ms for 16,000 (11:19 am ET on 2027-01-01). The lines they take are the same: 17.4
+    million short texts got one answer from the patterns before and after, and so did each
+    recorded call. Five patterns grow by the square of a line and were left: `export a=1 `
+    repeated (each word that sets a name reads on to the end of its command), a run of new
+    lines in front of a run or a `done`, a run of blanks behind a loop's list, and `,test-a`
+    repeated; 16,000 repeats take 0.16 to 4.7 s under node and 12 to 25 take under 0.02 ms.
+    No other pattern that repeats a group grew faster than its line. The reading is what says
     whether a script can write
     what it is handed (#2924), and a file left unread had lost that answer, so until the
     review of 7ba33b429 `bash tools/test-a.sh app/page.tsx` was held on this branch where

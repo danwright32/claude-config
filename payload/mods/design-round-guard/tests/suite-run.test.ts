@@ -1509,6 +1509,10 @@ const PLACED: [string, string, Record<string, string>, Placed][] = [
       ['one stream sent to the other, by zsh', 'print 2>&1 -v'],
       ['a redirect that overwrites, by zsh', 'print >|/dev/null -v'],
       ['both streams sent to a file, by zsh', 'print -n &>/dev/null -v'],
+      ['a redirect that overwrites with !', 'printf >!/dev/null -v'],
+      ['a redirect to a name that opens with !', 'printf > !out -v'],
+      ['a flag that ends in & in front of a redirect', 'printf -a&>/dev/null -v'],
+      ['one stream sent to the other and on to a file, by zsh', 'print >&2>/dev/null -v'],
     ] as const
   ).map(([what, prints]): [string, string, Record<string, string>, Placed] => [`a print into a name put together on the line, its -v behind ${what}`, `x=PA; ${prints} "\${x}TH" /tmp/x; bash tools/test-real.sh`, CHANGED_APP, READ_AND_RAN]),
   ...(
