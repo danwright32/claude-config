@@ -1369,16 +1369,152 @@ def check_report(report, transcript):
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
 
 
-def _git(args, cwd=None):
-    """git's output, or None when git cannot run there. Never raises: a caller must not read None
-    as git having nothing to say about that directory. The config read refuses when git cannot list
-    a folder's config (claude-config#2160), so None there means unlisted, never clean."""
+HOOK_LIMIT_UNSET = 600
+KEPT_BACK = 3
+LATE_EXIT = 20
+CLOCK_FILE_ENV = "AGENT_OVERRIDES_CLOCK_FILE"
+STEPPED_CLOCK_LOOK = 0.02
+LATE = ("the gate ran out of time: git was still reading %s near the end of the %d seconds this hook may take, "
+        "so the gate does not know which files git reads its config from or what they set, and it judged "
+        "nothing (claude-config#5138). That says nothing about what the call does: how long git takes "
+        "depends on how busy the Mac is.")
+
+
+class Late(Exception):
+    pass
+
+
+def hook_limit(root, hook):
+    for name in ("settings.hooks.json", "settings.json"):
+        path = os.path.join(root, name)
+        if os.path.isfile(path):
+            break
+    else:
+        return HOOK_LIMIT_UNSET
+    try:
+        with open(path, encoding="utf-8") as f:
+            events = json.load(f).get("hooks")
+    except (OSError, ValueError, AttributeError):
+        return HOOK_LIMIT_UNSET
+    limits = []
+    for groups in events.values() if isinstance(events, dict) else ():
+        for group in groups if isinstance(groups, list) else ():
+            for entry in (group.get("hooks") or ()) if isinstance(group, dict) else ():
+                command = entry.get("command") if isinstance(entry, dict) else None
+                named = re.search(r"hooks/([A-Za-z0-9_.-]+\.sh)", command) if isinstance(command, str) else None
+                if not named or named.group(1) != hook:
+                    continue
+                limit = entry.get("timeout")
+                whole = isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0
+                limits.append(limit if whole else HOOK_LIMIT_UNSET)
+    return min(limits) if limits else HOOK_LIMIT_UNSET
+
+
+def _clock_file_moves():
+    path = os.environ.get(CLOCK_FILE_ENV)
+    if not path:
+        return None
+
+    def moved():
+        try:
+            with open(path, encoding="ascii") as f:
+                text = f.readline().strip()
+        except (OSError, ValueError):
+            return 0
+        return int(text) if text.isdigit() else 0
+    return moved
+
+
+class TimeLeft:
+    def __init__(self, limit, used=0, began=None, now=None, moved=None):
+        import time
+        self.limit = limit
+        self.used = used
+        self.now = now or time.monotonic
+        self.began = self.now() if began is None else began
+        self.stepped = moved is not None
+        self.moved = moved or (lambda: 0)
+
+    def left(self):
+        return self.limit - KEPT_BACK - self.used - (self.now() - self.began) - self.moved()
+
+
+_time_left = None
+
+
+def _clock():
+    global _time_left
+    if _time_left is None:
+        _time_left = TimeLeft(HOOK_LIMIT_UNSET, moved=_clock_file_moves())
+    return _time_left
+
+
+def _stop_group(p):
+    import signal
     import subprocess
     try:
-        p = subprocess.run(["git"] + args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    return p
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        p.stdout.close()
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _git_reads(asks):
+    import selectors
+    import subprocess
+    clock = _clock()
+    kept = [None] * len(asks)
+    running = {}
+    watch = selectors.DefaultSelector()
+    try:
+        if clock.left() <= 0:
+            raise Late(LATE % (" and ".join(what for _args, _cwd, what in asks), clock.limit))
+        for n, (args, cwd, _what) in enumerate(asks):
+            try:
+                p = subprocess.Popen(["git"] + args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
+            running[n] = [p, [], True]
+            watch.register(p.stdout, selectors.EVENT_READ, n)
+        while running:
+            left = clock.left()
+            if left <= 0:
+                raise Late(LATE % (" and ".join(asks[n][2] for n in sorted(running)), clock.limit))
+            writing = any(still for _p, _chunks, still in running.values())
+            if writing:
+                for key, _events in watch.select(min(left, STEPPED_CLOCK_LOOK) if clock.stepped else left):
+                    chunk = os.read(key.fileobj.fileno(), 65536)
+                    if chunk:
+                        running[key.data][1].append(chunk)
+                    else:
+                        watch.unregister(key.fileobj)
+                        running[key.data][2] = False
+            for n in [n for n, (_p, _chunks, still) in running.items() if not still]:
+                p, chunks, _still = running[n]
+                try:
+                    code = p.wait(timeout=0 if writing else min(left, STEPPED_CLOCK_LOOK))
+                except subprocess.TimeoutExpired:
+                    continue
+                p.stdout.close()
+                kept[n] = subprocess.CompletedProcess(p.args, code, b"".join(chunks), None)
+                del running[n]
+    finally:
+        for p, _chunks, _still in running.values():
+            _stop_group(p)
+        watch.close()
+    return kept
+
+
+def _git(args, cwd=None, what="the text of a git config file"):
+    return _git_reads([(args, cwd, what)])[0]
 
 
 def _real(path, base):
@@ -1406,7 +1542,10 @@ def _config_files(dirs):
     for d in dirs:
         if not d or not os.path.isdir(d):
             continue
-        p = _git(["config", "--list", "--show-origin", "--includes", "-z"], d)
+        p, placed = _git_reads([
+            (["config", "--list", "--show-origin", "--includes", "-z"], d, "the config of %s" % d),
+            (["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], d,
+             "where the repository of %s is" % d)])
         if p is not None and p.returncode == 0:
             parts = p.stdout.decode("utf-8", "replace").split("\0")
             for origin, entry in zip(parts[::2], parts[1::2]):
@@ -1419,7 +1558,7 @@ def _config_files(dirs):
                     files.add(_real(value, os.path.dirname(src)))
         else:
             unlisted.append(d)
-        p = _git(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], d)
+        p = placed
         if p is not None and p.returncode == 0:
             for g in p.stdout.decode("utf-8", "replace").splitlines():
                 if g:
@@ -1675,6 +1814,9 @@ def main(argv):
         except ValueError as e:
             sys.stderr.write("%s\n" % e)
             return 2
+        except Late as e:
+            print(e)
+            return LATE_EXIT
         if refusal:
             print(refusal)
         # Not 1: a crash must never read as an edit that moves nothing (#1869).
@@ -1726,6 +1868,48 @@ def main(argv):
         return 0 if lines else 10
     sys.stderr.write("usage: agent-overrides.py skips | hooks-location-advice | config-edit | config-commands | stdin-device | stdin-device-refusal <agent> | rewrite-refusal <agent> | environment-refusal <agent> | runs-script <name> | check-report <transcript>  (input on stdin)\n")
     return 64
+
+
+def _asked(mode, data, *more):
+    import traceback
+    said, failed = io.StringIO(), io.StringIO()
+    was = sys.stdin, sys.stdout, sys.stderr
+    sys.stdin, sys.stdout, sys.stderr = io.TextIOWrapper(io.BytesIO(data)), said, failed
+    try:
+        try:
+            code = main(["agent-overrides.py", mode] + list(more))
+        except Exception:
+            traceback.print_exc()
+            code = 1
+    finally:
+        sys.stdin, sys.stdout, sys.stderr = was
+    written = was[1].encoding or "utf-8"
+    return code, said.getvalue().encode(written, "replace"), failed.getvalue().encode(written, "backslashreplace")
+
+
+def no_verify_answers(payload, head, hooks_dir, hook, used, began):
+    global _time_left
+    _time_left = TimeLeft(hook_limit(os.path.dirname(hooks_dir), hook), used=used, began=began,
+                          moved=_clock_file_moves())
+    agent, _, rest = head.partition(b"\x1f")
+    tool, _, command = rest.partition(b"\x1f")
+    told = []
+
+    def ask(name, mode, data, *more, failures=True):
+        code, said, failed = _asked(mode, data, *more)
+        told.append((name, code, ((failed if failures else b"") + said).replace(b"\0", b"").rstrip(b"\n")))
+        return code
+    if tool in (b"Edit", b"Write", b"MultiEdit"):
+        ask("edit", "config-edit", payload)
+    elif tool != b"NotebookEdit":
+        if b"/dev/stdin" in command or b"/dev/fd/0" in command:
+            if ask("device", "stdin-device-refusal", command, os.fsdecode(agent) or "(no id given)") != 10:
+                return told
+        if tool == b"Bash" and ask("named", "config-commands", payload) != 10:
+            return told
+        if ask("skips", "skips", command) == 0:
+            ask("advice", "hooks-location-advice", command, failures=False)
+    return told
 
 
 if __name__ == "__main__":

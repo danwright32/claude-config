@@ -9429,6 +9429,26 @@ Three gates close the three parts of that, all reading commands through one libr
   same commands from a subagent with the same words: both take them from the library's
   `stdin-device-refusal`, and this hook's suite holds the hook to them word for word. The rule here
   stays, since it costs nothing and catches the command if Claude Code ever runs the hooks first.
+  Since claude-config#5138 the gate asks all of this in one start of python3, where it started two
+  to four: its inline reader loads `lib/agent-overrides.py` and asks it every question
+  (`no_verify_answers`), and the bash around it only reads the answers, each cut out by its length.
+  git's two reads of a folder (its config list, and where its repository is) run side by side, each
+  in a process group of its own, under one stop: the limit `settings.hooks.json` gives this hook,
+  less 3 seconds kept back for the refusal, counted from the hook's start. A read still running at
+  that stop is killed by its group and the call is refused in the gate's own words (it "ran out of
+  time", and "Send the same call again, unchanged"), where before Claude Code cut the hook off at
+  its limit and refused with nothing said. Each read's own 5 second cut is gone: a read has until
+  the stop to answer, and one that never does is refused there, where it used to be cut after 5
+  seconds and the call judged without it. No other answer changed. Replayed on 2026-12-31 through
+  the gate before and the gate after: 4,881 distinct calls from the personal MacBook's agent
+  transcripts of 2026-12-16 to 2026-12-31 (every call recorded as refused by this gate, every one
+  the library before would not pass, every one naming one of 19 skip or config words, and 1 in 8
+  of the calls from 2026-12-28 on). All 4,881 got the same exit code and the same words, 33 of
+  them refusals. That says nothing of a read that hangs, which no replayed call met. Processor
+  time of the whole hook the same day, the median of 9 readings a side taken in turn: `ls -la`
+  0.175 s before and 0.169 after, `git status` 0.120 and 0.109, `git commit -m wip` 0.197 and
+  0.110, a refused `git commit --no-verify` 0.329 and 0.137. Most of what is left is python3
+  compiling the two libraries from their source on every call.
 - `monitor-action-gate.sh` (PreToolUse, Monitor) refuses a Monitor whose command merges a pull
   request, pushes, commits, or runs `lib/merge-when-ready.sh`. Every merge and push gate is registered
   for Bash, and Claude Code runs a hook only for the tools its matcher names, so a merge inside a
