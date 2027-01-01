@@ -27,7 +27,7 @@ starts and stops serve is [scripts/run_session.py](scripts/run_session.py). Both
 | `schema` | `"verification-areas/1"` |
 | `mode` | `"warn"` or `"block"`: how the merge check treats a missing or failing record. Start at `warn`. |
 | `url` | Where serve listens. Only `http://127.0.0.1`, `http://localhost` or `http://[::1]`, any port: a run never drives a deployment. Optional with serve and ready when every area is native (below). |
-| `commands.setup` | Optional. What must be fetched before the app can be built: a dependency install. Run once from the checkout root, to its end, before serve is started, and judged against `egress.setup_allow` and never `egress.allow` (Setup, below). A project with nothing to serve may not give one (`areas-setup-no-serve`). |
+| `commands.setup` | Optional. What must be fetched before the app can be built: a dependency install. Run once from the checkout root, to its end, before serve is started, and judged against `egress.setup_allow` and never `egress.allow` (Setup, in [setup.md](setup.md)). A project with nothing to serve may not give one (`areas-setup-no-serve`). |
 | `commands.serve` | Builds and serves the app in the foreground, from the checkout root. A production build, never a dev server, with no URL or key pointing at production (L719). |
 | `commands.ready` | Exits 0 once serve answers. Retried every `ready_interval_s` until `ready_s`. |
 | `commands.stop` | The project's own cleanup (containers, a seeded database). Run before serve's process group is stopped. |
@@ -35,7 +35,7 @@ starts and stops serve is [scripts/run_session.py](scripts/run_session.py). Both
 | `commands.stamp` | Optional. Prints the commit the SERVED build reports (a `/__build` route, a footer). Recorded as the receipt's `build_stamp`; the merge check wants it to equal the head SHA. |
 | `commands.native_shot` | Required when any screen is native, else absent. Runs the offscreen test that photographs one native screen, from the checkout root, with the shot named in `VERIFICATION_SHOT_*` (below). The drive helper is handed it in `VERIFICATION_NATIVE_SHOT`, from the run's own copy of areas.json. |
 | `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long each of the egress monitor's canaries may take to show up, at the start and at the end), `setup_s` 600 (how long `commands.setup` may run before it is ended and the run with it). |
-| `egress` | Optional `{"allow": [<host>, ...], "setup_allow": [<host>, ...], "method": "measure"}`. `allow` is the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. `setup_allow`, written the same way, is the hosts `commands.setup` may reach and nothing else may; it is refused (`areas-setup-allow-no-setup`) where there is no setup command. A package registry belongs on `setup_allow`, never on `allow`. `method` is how the run's egress is judged: `measure`, which is what a project that names none gets, or `refuse` (The egress method, below). Any other value is refused (`areas-bad-egress-method`), and so is `refuse` with a host on either list that is not this machine (`areas-refuse-outside-host`, naming the host). |
+| `egress` | Optional `{"allow": [<host>, ...], "setup_allow": [<host>, ...], "method": "measure"}`. `allow` is the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. `setup_allow`, written the same way, is the hosts `commands.setup` may reach and nothing else may; it is refused (`areas-setup-allow-no-setup`) where there is no setup command. A package registry belongs on `setup_allow`, never on `allow`. `method` is how the run's egress is judged: `measure`, which is what a project that names none gets, or `refuse` (The egress method, in [egress.md](egress.md)). Any other value is refused (`areas-bad-egress-method`), and so is `refuse` with a host on either list that is not this machine (`areas-refuse-outside-host`, naming the host). |
 | `areas` | A list of `{"name", "guide", "owns", "screens"}`: a lower case hyphenated name, the guide's repository path, the glob patterns of the files the area owns, and optionally the screens its pull requests are pictured at (below). |
 | `exempt` | A list of `{"glob", "why"}`: files no area verifies, each with its reason. |
 | `seeds` | Optional `{<name>: {"synthetic": true or false, "why": <one line>}}`: the data each screen is shot with. `synthetic` true declares it made up, the only data a PUBLIC repository may show pictures of. |
@@ -81,33 +81,36 @@ guides, below). A guide is one kind or the other by its sections, the way a scre
 by its keys: a guide with sections of both is refused as `guide-mixed-kinds`.
 `verification.py guide check <guide>` refuses any other shape and prints the guide's `kind`.
 
-**Read [run-record.md](run-record.md) before you act on a posted record that was refused, on a `stop`
-that exits non zero, or on a receipt's own words.** It holds the run record's shape, what the receipt
+**Read [run-record.md](run-record.md) before you act on a posted record that was refused, on a
+`start`, `drive` or `stop` that exits non zero, or on a receipt's own words.** It holds the run record's shape, what the receipt
 says, and how a run ends what it started. On every run the record is rendered by
 `verification.py record render`, never typed, and the rendered comment is posted unchanged. The file
-is not needed for a run that rendered, posted and stopped with exit 0. Without it a refused record
+is not needed for a run that started, was driven, rendered, posted and stopped with exit 0 each time. Without it a refused record
 is mended by hand and refused again, or a process that is not the run's is ended by hand while the
 app still holds its port.
 
-**Read [egress.md](egress.md) before you choose a project's `egress.method`, and when a run's `egress`
-is not `clean`.** It holds what each verdict means and "The egress method". It is not needed for a
-run that read `clean` in a project whose method is set. Without it an `unmeasured` run is taken for a
+**Read [egress.md](egress.md) before you choose a project's `egress.method` or change a host on its
+lists, when a run's `egress` is not `clean`, and before you say what a `clean` run proves.** It holds
+what each verdict means and "The egress method". It is not needed to go on from a run that read
+`clean`. Without it an `unmeasured` run is taken for a
 fault of the app, or a `clean` one for proof that the app tried nothing.
 
 **Read [setup.md](setup.md) ("Setup") before you give a project a `commands.setup` or change its
-hosts, and when a run ends as `setup-failed` or its `why` names setup.** It is not needed for a
-project with no setup command. Without it a package registry goes on `egress.allow`, where the served
+hosts, when `start` is refused as `setup-failed` or `supervisor-failed`, and when a run's `why` names
+setup.** It is not needed for a project that neither has a setup command nor needs one. Without it a package registry goes on `egress.allow`, where the served
 app can reach it for the whole run and still read `clean`.
 
 **Read [egress-reports.md](egress-reports.md) when a run's `why` names a refused connection, a test
-connection, a canary or the ledger, and before you change a profile or the drive helper's browser.**
-It is not needed otherwise. Without it a run is repeated against a Mac that withholds its reports, or
+connection, a beat, a canary, a report this Mac did not write or the ledger, and before you change a
+profile or choose or change the drive helper's browser.** It is not needed otherwise. Without it a run is repeated against a Mac that withholds its reports, or
 a refusal the profile is meant to make is taken for a leak.
 
-**Read [run-folders.md](run-folders.md) when a command is refused as `run-busy`, `run-not-kept`,
-`receipt-disagrees`, `record-held`, `worktree-left` or a `run-copy-` word, and before you change what
-the harness reads or writes.** It holds what a run keeps, where, and what is decided from it. It is
-not needed for a run nothing refused. Without it a run is trusted from a folder the served app can
+**Read [run-folders.md](run-folders.md) when a command or a merge is refused as `run-busy`,
+`run-not-kept`, `receipt-disagrees`, `record-held`, `record-not-rendered`, `drive-failed`,
+`start-error`, `egress-unavailable`, `stop-command-not-run`, `worktree-left`, `screenshots-edited`,
+`screenshots-picture-too-large`, `runs-not-one-version` or a `run-copy-` word, when a config pull
+lands while a run is going, and before you change what the harness reads or writes.** It holds what a run keeps, where, and what is decided from it. It is
+not needed otherwise. Without it a run is trusted from a folder the served app can
 write in, or an app left running keeps the port for the next one.
 
 **Read [kernel-log.md](kernel-log.md) after every macOS update, and when a run's `why` names the
@@ -131,7 +134,7 @@ For a project that has no `.claude/verification/areas.json` yet.
 3. Settle the commands. Serve must be a local production build reading no production credential;
    read its env before writing it down. Where the build first has to fetch something (a
    dependency install), that goes in `setup` and never in serve, with the registry it fetches from
-   on `egress.setup_allow` and never on `egress.allow` (Setup, above the profiles). A project whose areas are all native leaves out serve,
+   on `egress.setup_allow` and never on `egress.allow` (Setup, in [setup.md](setup.md)). A project whose areas are all native leaves out serve,
    ready and url unless it has something to serve. If the project has no drive helper, building one (a
    headless browser script or request sender the project owns) is its own issue in that project:
    the runner may never drive through the Playwright tools. Add `stamp` if the build can report
@@ -468,7 +471,7 @@ A run that refuses to start, or ends at its deadline (`timeouts.max_run_s`), say
 tell Dan. In `mode: warn` a run that started and ended at its deadline was attempted, so the merge
 goes ahead and the merge check records what is missing; one that refused to start left nothing, so
 the merge check refuses the merge until a run starts, and merging without one is Dan's call, with
-the override below. In `mode: block` the merge waits for a passing run. The run starts here, at the merge, rather than when
+the override `ALLOW_UNVERIFIED_MERGE=1 <the same command>` ([merge-check.md](merge-check.md)). In `mode: block` the merge waits for a passing run. The run starts here, at the merge, rather than when
 the pull request opens, because its record counts only at the head it ran at (or at an earlier one
 whose area the pull request's own patch has not changed since), and review fixes go on moving the
 head until the merge.
@@ -571,9 +574,10 @@ the pstack plugin (MIT license), first tried on 2026-11-22 (#3471). No text of i
 ## The merge check
 
 **Read [merge-check.md](merge-check.md) when a merge is refused by this check or its verdict names a
-fault, before you use either override, and before a project moves to `block`.** It judges every merge
+fault, before you use either override, before you ask Dan about a check the pull request rewords, and
+before a project moves to `block`.** It judges every merge
 by the base branch's areas.json and guides, and a merge must pin its head with `--match-head-commit`.
-It is not needed for a merge it passed. Without it Dan is asked to approve a check's wording that a
+It is not needed for a merge it passed with no fault named. Without it Dan is asked to approve a check's wording that a
 new run would settle, or a merge is forced past a run that was never attempted.
 
 ## Not built yet
