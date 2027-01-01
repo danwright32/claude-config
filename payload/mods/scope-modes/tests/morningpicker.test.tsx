@@ -515,6 +515,25 @@ for (const { name, heard, asks } of [
     expect(flagRecords(w).map(r => r.how)).toEqual(asks ? [] : ['settled'])
   })
 
+for (const [what, carried, asks] of [
+  ['he typed in the session that handed over', [{ said: ['Ask me about the old flag, always.'], pasted: [] }], true],
+  ['of a session whose words were not carried', [{ missing: 'the handoff was saved without them' }], false],
+] as const)
+  test(`a question noted overnight is ${asks ? 'asked' : 'refused as his'} on words ${what} (#5797)`, withDeps, async ($, on) => {
+    const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+    on('state.get', ($, e, next) => {
+      const { plugin, key } = e as { plugin?: string; key?: string }
+      return plugin === 'handoff' && key === 'carried' ? ({ value: { value: carried, version: 1 } } as never) : next(e)
+    })
+    await start($ as never, clock)
+    await command($ as never, 'wake')
+    await clock.settle()
+    const said = await tool4561($, { rows: [{ ...FLAG_ROW, needs: 'he-asked', quote: 'ask me about the old flag' }] }, 'm1')
+    if (asks) expect(said.deny).toBeUndefined()
+    else expect(said.deny).toContain('could not be read (the handoff was saved without them)')
+    expect(flagRecords(w)).toEqual([])
+  })
+
 test('a question settled whose post fails is still to settle, and posts when it is settled again (#5715)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, commentFails: { 7: 'HTTP 502: Bad Gateway' }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
   await start($ as never, clock)

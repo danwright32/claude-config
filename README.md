@@ -14980,8 +14980,8 @@ names that answer by its label (Dan, 2026-12-25, of ten questions asked that mor
 solved automatically by just following the recommend choice"). The rest are plain rules, with no model:
 a fact only he has recommends no answer, a branch GitHub can restore or whose work is already elsewhere
 is no deletion, a guard that ran out of time, a check left as strict as it was and a command that only
-reads let nobody in, and "he asked to choose this himself" quotes three words or more he typed in that
-session.
+reads let nobody in, and "he asked to choose this himself, or to be asked" quotes three words or more he
+typed in that session or in the one that handed over to it, or pasted text that itself says to ask him.
 
 Since #5960 that quote also has to be about the choice, and it serves one question. It is about the
 choice where it shares two words or more that are not common ones with the question and its answers. The
@@ -14992,11 +14992,38 @@ typed, is refused. The same question asked again is not, and a question he typed
 unanswered spends nothing, so asking it again in better words still reaches him. Words that ask to
 choose each one ("each", "every", "all", "any", "always", "whenever", "both", "from now on") are never
 used up, so every question they are about still reaches him. Which question a quote
-served is kept in the mod's own state for the session (`quoted`, beside `said`) and never on disk. A later
-session has neither, so a quote from an earlier session matches nothing he typed there and is refused
-until he says it again. A refused quote tells the session to ask under the kind that is true of the
+served is kept in the mod's own state for the session (`quoted`, beside `said`) and never on disk. A
+refused quote tells the session to ask under the kind that is true of the
 question where one is, and to settle it only where none is, so a question that is his for another reason
 is never kept from him by this rule.
+
+Since #6126 and #5797 three more things reach him, since a question he never saw was also one he did not
+know was waiting:
+
+- **An instruction in text he pasted.** Pasted text is kept apart from what he types. A quote from it counts
+  only where the quoted words themselves tell the session to ask him, check with him or stop for him ("if the
+  count would go above 10, stop and ask me first"), and are about the choice by the test above. "Let me pick
+  the retention" inside a pasted article is still refused, and so are "no need to ask me" and "customers ask
+  me". A line that only wraps is read on into the next; a blank line, a list item or a heading ends it. Only
+  the sentences around such an instruction are kept (`pasted` in the mod's state), never the paste.
+- **A question he asks to see.** When he types that there was no picker, asks where it is or asks for it, the
+  last question refused goes through, whatever it was refused for, once: until he chooses an answer. So does
+  the last question the session put to him in plain words in place of a picker. It has to be that question or
+  the same choice reworded. One that swaps a number or a name for another is a different question and is
+  refused; one that only adds a second thing still counts, and he reads what was added in the question.
+  Any message about a missing picker counts as asking, "no picker, just ask" and "skip the picker" included, and
+  so can one asking for fewer pickers. Nothing he types takes the request back or turns these questions off. Five
+  review rounds each found a complaint misread as an instruction, which hides a question he asked for; reading
+  an instruction as asking costs him one extra question.
+  One question per call, a question he could not read whole and one with answers filled in are refused as before
+  (`hooks/missed.ts` in picker manners).
+- **What he typed in the session that handed over.** The handoff mod saves it with the handoff, and pressing
+  Use gives it to the new session, with what he pasted still marked as pasted. Only words he typed count: a
+  sentence the old session wrote into the handoff's prompt is not his, however much it reads like him. Where
+  the words are missing (an older handoff, a guard that would not have them on disk, a file that cannot be
+  read), the refusal of a quote says so and only the words of this session are judged.
+
+The first and the third hold for a row of the morning picker as well.
 
 Since #6058 there is a tenth kind, `tool-asked`, for a step a tool or a check will not take without a
 person's own yes: a command that sends one real test before it saves a change to something live, a run
@@ -23248,7 +23275,9 @@ with the rest counted (`+3 more changed`, capped 2026-12-05), so it is 16 termin
 one saved after the
 start is never added. Use submits it as Dan's prompt, or runs the slash command it starts with; Use
 or Dismiss moves it into `archive/` in one step, so two sessions cannot both take it, and nothing is
-ever deleted. Hide takes it off this session's band only: it stays saved, other sessions are still
+ever deleted. The save also keeps what Dan typed in that session, and the few pasted sentences that
+ask for him, and Use gives them to the new session, so a question there can quote them (#5797).
+Hide takes it off this session's band only: it stays saved, other sessions are still
 offered it, and a resume or a compaction of the same session keeps it hidden (kept in the mod's
 store under the session's id). `/handoff list` names every saved handoff and where it stands in
 this session, and `/handoff unhide <number>` puts a hidden one back on the band (`/handoff unhide`
@@ -23258,7 +23287,7 @@ before #4330, in `~/.claude/state/handoff/<folder>/current.json`, is still offer
 
 </td><td>
 
-#613, #707, #4319, #4330
+#613, #707, #4319, #4330, #5797
 
 </td></tr>
 <tr><td>
