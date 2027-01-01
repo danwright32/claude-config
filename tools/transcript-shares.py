@@ -50,13 +50,14 @@ counted and named, and END then says `complete=no`:
 
 - MALFORMED, per file: lines that are not JSON, are nested too deep to parse, or carry an id that is
   not a string. The line is skipped and the rest of the file is read.
-- UNREADABLE: a file that cannot be opened, a folder that cannot be listed, and a file whose read
+- UNREADABLE: a file that cannot be opened, a folder that cannot be listed or is a link, and a file whose read
   fails part way. For the last, NOTHING from that file is counted (a partial transcript would carry
   a wrong context into every share), and the line says after which line it failed.
 
-Output is tab separated: WINDOW, INPUT, UNREADABLE, MALFORMED, TOTAL, HOOKNUMBERS, then KIND,
+Output is tab separated: WINDOW, REACH, INPUT, UNREADABLE, MALFORMED, TOTAL, HOOKNUMBERS, then KIND,
 INFERRED, SNAPSHOT, NOT_SENT, HOOK, SHARE, READS and WORDS per kind, SESSION for the largest main sessions,
-COMPACTIONS, END.
+COMPACTIONS, END. The lines under REACH are sentences, not columns: how far back each kind of record
+goes, over every project whatever --project names.
 """
 import argparse
 import collections
@@ -77,6 +78,7 @@ except ImportError:  # Python before 3.9, or a build without it: refused in main
 sys.dont_write_bytecode = True   # no cache left in the hooks lib (#2600)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload", "hooks", "lib"))
 import context_size  # noqa: E402
+import transcript_records  # noqa: E402
 
 CPT = 2.78                       # characters a token, the baseline's figure
 IMAGE_CHARS = int(1500 * CPT)    # an image counted as about 1,500 tokens (an estimate)
@@ -484,34 +486,26 @@ def read_transcript(job, out):
     return out
 
 
-def find_files(root, projects, since):
+def find_files(root, projects, since, until):
     """(matched project count, [(path, problem or None)], files older than the window,
-    [(folder, problem)] for folders that could not be listed, whose transcripts are unknown)."""
-    names = sorted(n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n))
-                   and (not projects or any(p in n for p in projects)))
-    found, old, unlisted = [], 0, []
-    floor = since.timestamp()
+    [(folder, problem)] for folders that were not read, whose transcripts are unknown, and the
+    statement of how far back each kind of record reaches)."""
+    names = {n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n))
+             and (not projects or any(p in n for p in projects))}
+    reading = transcript_records.read(root=root, since=since.timestamp(), until=until.timestamp(), say=None)
 
-    def cannot_list(e):
-        unlisted.append((e.filename, "folder cannot be listed: %s" % (e.strerror or str(e))))
+    def wanted(paths):
+        return [p for p in paths if os.path.relpath(p, reading.root).split(os.sep)[0] in names]
 
-    for n in names:
-        for dp, _dn, fn in os.walk(os.path.join(root, n), onerror=cannot_list):
-            for f in sorted(fn):
-                if not f.endswith(".jsonl"):
-                    continue
-                p = os.path.join(dp, f)
-                try:
-                    mtime = os.stat(p).st_mtime
-                except OSError as e:
-                    found.append((p, e.strerror or str(e)))
-                    continue
-                # A file last written before the window began cannot hold a request inside it.
-                if mtime < floor:
-                    old += 1
-                    continue
-                found.append((p, None))
-    return len(names), found, old, unlisted
+    def problem(path):
+        try:
+            os.stat(path)
+        except OSError as e:
+            return e.strerror or str(e)
+        return None
+
+    return (len(names), [(p, problem(p)) for p in wanted(reading.paths())], len(wanted(reading.older())),
+            [(p, transcript_records.why_unread(p)) for p in wanted(reading.unread)], reading.statement(name_folders=False))
 
 
 def home_relative(path):
@@ -587,10 +581,14 @@ def main(argv):
         print("\n".join(out + ["NO TRANSCRIPTS ROOT: %s" % a.root]))
         return 1
     try:
-        nproj, found, old, unlisted = find_files(a.root, a.project, since)
+        nproj, found, old, unlisted, reach = find_files(a.root, a.project, since, until)
     except OSError as e:
         print("\n".join(out + ["NO TRANSCRIPTS ROOT: %s cannot be listed: %s" % (a.root, e.strerror or e)]))
         return 1
+    except transcript_records.NoRecords as e:
+        print("\n".join(out + ["NO TRANSCRIPTS ROOT: %s" % e]))
+        return 1
+    out += ["REACH\tevery project, whatever --project names:", reach]
     jobs = [(p, since, until) for p, err in found if err is None]
     if a.jobs > 1 and len(jobs) > 1:
         from multiprocessing import Pool
@@ -614,7 +612,7 @@ def main(argv):
     out += ["UNREADABLE\t%s\t%s" % (p, err) for p, err in sorted(unreadable)]
     out += ["MALFORMED\t%s\tlines=%d" % (p, n) for p, n in malformed]
     if not found and not old:
-        out.append("NO TRANSCRIPTS: no .jsonl file in %d matching project folder(s) under %s" % (nproj, a.root))
+        out.append("NO TRANSCRIPTS: no readable transcript was found in %d matching project folder(s) under %s" % (nproj, a.root))
         print("\n".join(out))
         return 1
     if not requests:

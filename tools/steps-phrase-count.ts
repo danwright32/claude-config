@@ -47,11 +47,12 @@
 // sentence is seen at once and not only when none is found at all, which the line says too.
 //
 // Exit codes, each distinct (L11): 0 counted, 2 bad arguments, 3 the folder could not be read,
-// 4 perl could not be run.
+// 4 perl could not be run, 5 python3 could not be run.
 import { spawnSync } from 'node:child_process'
-import { readdirSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, normalize } from 'node:path'
+import { basename, join, normalize } from 'node:path'
+import { mainSessions, NoPython } from './lib/session-records.ts'
 import { turnIn, turnReadArgv } from '../payload/mods/manual-steps/hooks/turn.ts'
 import { AFTER_REFUSAL, PHRASES, phraseIn, saysNoneNow, saysNothingFromRefusal } from '../payload/mods/manual-steps/hooks/waiting.ts'
 
@@ -267,12 +268,13 @@ export const countOf = (seen: ReadonlyMap<string, Judged>): Count => {
   return count
 }
 
-/** `text` with the home folder's path, as given and as node tidies it, written as a tilde. */
 export const fromTilde = (text: string, home: string = homedir()): string => {
   let out = text
   for (const h of new Set([home, normalize(home)])) {
     const bare = h.replace(/\/+$/, '')
-    if (bare) out = out.split(bare).join('~')
+    if (!bare) continue
+    const asClaudeCodeNamesAProjectFolder = bare.replace(/[^A-Za-z0-9]/g, '-')
+    out = out.split(bare).join('~').split(asClaudeCodeNamesAProjectFolder).join('~')
   }
   return out
 }
@@ -292,7 +294,7 @@ const main = (): number => {
       return 2
     }
   }
-  const since = Date.now() - days * 86_400_000
+  let reach = ''
   const seen = new Map<string, Judged>()
   const denied = new Map<string, Denied>()
   const read = new Map<string, boolean>()
@@ -300,40 +302,45 @@ const main = (): number => {
   let unread = 0
   let copies = 0
   try {
-    for (const project of readdirSync(projects).sort()) {
-      const dir = join(projects, project)
-      if (!statSync(dir).isDirectory()) continue
-      for (const name of readdirSync(dir).sort()) {
-        if (!name.endsWith('.jsonl')) continue
-        const path = join(dir, name)
-        const stat = statSync(path)
-        if (stat.mtimeMs < since) continue
-        // The mod's own reader, over the whole record: one byte more than it holds.
-        const [cmd, ...argv] = turnReadArgv(path, stat.size + 1)
-        const r = spawnSync(cmd as string, argv, { encoding: 'utf8', maxBuffer: 2 ** 31 - 1 })
-        if (r.error && (r.error as { code?: string }).code === 'ENOENT') {
-          console.error('steps-phrase-count: perl could not be run, so no session record was read.')
-          return 4
-        }
-        // The cross check's own read of the same record. A record only one of the two could read
-        // is counted as not read, so the two are never compared over different records.
-        const d = r.error || r.status !== 0 ? null : spawnSync('perl', ['-e', DENIED_READ, '--', DENIED_SENTENCE, path], { encoding: 'utf8', maxBuffer: 2 ** 31 - 1 })
-        if (!d || d.error || d.status !== 0) {
-          unread++
-          continue
-        }
-        files++
-        copies += takeRecord(seen, name, r.stdout)
-        takeDenied(denied, name, d.stdout, r.stdout)
-        takeRead(read, name, r.stdout)
+    const { paths, statement } = mainSessions(projects, days)
+    reach = statement
+    for (const path of paths) {
+      const name = basename(path)
+      let wholeRecordAndOneByte = 0
+      try {
+        wholeRecordAndOneByte = statSync(path).size + 1
+      } catch {
+        unread++
+        continue
       }
+      const [cmd, ...argv] = turnReadArgv(path, wholeRecordAndOneByte)
+      const r = spawnSync(cmd as string, argv, { encoding: 'utf8', maxBuffer: 2 ** 31 - 1 })
+      if (r.error && (r.error as { code?: string }).code === 'ENOENT') {
+        console.error('steps-phrase-count: perl could not be run, so no session record was read.')
+        return 4
+      }
+      const d = r.error || r.status !== 0 ? null : spawnSync('perl', ['-e', DENIED_READ, '--', DENIED_SENTENCE, path], { encoding: 'utf8', maxBuffer: 2 ** 31 - 1 })
+      const readByOnlyOneOfTheTwo = !d || d.error || d.status !== 0
+      if (readByOnlyOneOfTheTwo) {
+        unread++
+        continue
+      }
+      files++
+      copies += takeRecord(seen, name, r.stdout)
+      takeDenied(denied, name, d.stdout, r.stdout)
+      takeRead(read, name, r.stdout)
     }
   } catch (err) {
+    if (err instanceof NoPython) {
+      console.error(`steps-phrase-count: ${err.message}`)
+      return 5
+    }
     console.error(fromTilde(`steps-phrase-count: ${projects} could not be read (${err instanceof Error ? err.message : String(err)}), so nothing was counted.`))
     return 3
   }
   const count = countOf(seen)
   console.log(`steps-phrase-count: ${files} session records last written in ${days} days read in ${fromTilde(projects)}${unread ? `, ${unread} more could not be read` : ''}; ${count.turns} turns of the main conversation, ${copies} more kept in a second record and counted once.`)
+  console.log(fromTilde(reach))
   console.log(
     'Each phrase figure is the most it could be, and the refused call figure is between two numbers: a turn is judged once here, at its end, while the check judges at every turn end inside it, so a step pinned or the one line said only after a first turn end counts as answered here though the check would have held first. A run with nobody at the prompt is never held and is counted all the same, and the card as it stood is not in the record.',
   )
