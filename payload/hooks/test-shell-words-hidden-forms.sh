@@ -970,7 +970,7 @@ answer("a push behind a cd with redirections in front of it is read in the folde
        [["sub"]] * len(A_PUSH_BEHIND_A_CD_WITH_A_REDIRECTION_IN_FRONT_OF_IT) + [[os.path.expanduser("~")]])
 A_CD_NOT_FOLLOWED_PAST_WHAT_IS_IN_FRONT_OF_IT = (
     ">| cd sub; git push", "> cd sub; git push", "echo x >| cd sub; git push", "<i cd sub; git push", "< i cd sub; git push",
-    "<missing cd sub && git push", ">nodir/o cd sub; git push", ">/tmp/o cd sub; git push",
+    "<missing cd sub && git push", ">nodir/o cd sub; git push", ">/srv/o cd sub; git push",
     ">$F cd sub; git push", ">~/o cd sub; git push", ">&9 cd sub; git push", "2>&7 cd sub; git push",
     "> >(cat) cd sub; git push", "< <(true) cd sub; git push", ">o cd sub | cat; git push", ">o ! cd sub; git push",
     ">o time cd sub; git push", ">. cd sub; git push", ">.. cd sub; git push", ">sub cd sub; git push",
@@ -1710,7 +1710,7 @@ for c in "A[1]=x echo 'supabase db query --linked \"delete from runs\"' | bash" 
   if [ "$got" = ask ]; then pass; else fail "db-write-ask.sh answered [$c], a write piped into a shell from behind a form the reading of pipes does not follow, with [$got], not [ask]"; fi
 done
 opens_a_pr() {
-  python3 -c '
+  python3 -B -c '
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("session_open_prs", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
