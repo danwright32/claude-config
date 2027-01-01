@@ -7885,6 +7885,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L957. A sync that writes a person's consent to another system (an opt in, a subscription, a permission) must never send yes as a fixed value, because it overwrites a refusal that system already holds; read its current answer first or leave the field out.**
+  (slate#5682, 2026-12-31)
+  NO CHECK: only the other system knows a refusal is on record, so no scan of our code can see it overwritten
+  SHORT: Never send consent as a fixed yes to another system: it overwrites a refusal held there, so read its answer first or leave the field out.
 - **L946. Ask a count as a GET of one row beside the exact count, never a HEAD request: a refused HEAD has no body, so the reason for the refusal is lost.**
   (slate#6626, 2026-12-23)
   NO CHECK: each repository needs its own scan; Slate's is planned in slate#6626 and is not built yet
