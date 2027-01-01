@@ -22739,7 +22739,10 @@ folder's repository whatever host it names, is refused as well, and so is a path
 shell fills in (`repos/$REPO/actions/runs/12/rerun`), which was read as no rerun at all. A start
 or a rerun refused only for its form, and told the form to send, is not kept for the morning
 (`otherForm`), since the corrected call has other text and a kept row would offer Dan what
-already ran; every other such refusal is kept, but one GitHub's silence caused. A run or
+already ran; every other such refusal is kept, but one GitHub's silence caused. Where one call
+holds both, the refusal that is kept is the one given (`judgeNight` judges every act and gives a
+refusal for form alone only where there is no other), so a held merge written after a rerun
+still reaches the morning. A run or
 job id that is not a number written out, a check asked for again through the API (`rerequest`),
 and a rerun whose repository cannot be told are refused there; the last is let through only on a
 night whose lists read and hold nothing but repositories that may deploy, and not where the
