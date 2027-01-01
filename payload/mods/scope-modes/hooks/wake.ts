@@ -338,7 +338,7 @@ export const morningPrompt = (o: {
     data.push(...skipped.map((q, k) => `10.${k + 1} ${placeOf(q)}${q.text} (${skippedSaid(q.skipped)})`))
   }
   if (merges.length) {
-    out.push("The merges, deploys and database changes the night's lists held in this session, numbered 4.n in the block below: each is a row of this morning's pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. " + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.'))
+    out.push(`The ${HELD_BY_LISTS} the night's lists held in this session, numbered 4.n in the block below: each is a row of this morning's pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. ` + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.'))
     data.push(...merges.map((m, k) => `4.${k + 1} ${m.label} (${m.why}). The call held: ${m.call}`))
   }
   if (o.needsUnread !== undefined)
@@ -405,7 +405,7 @@ export const morningPrompt = (o: {
     `Everything from the night that Dan has to answer, decide or approve${butLeft}${left.length ? ',' : ''} is put to him as a picker, never left only in the report. A picker that comes back unanswered (dismissed, closed by itself or refused) is not dropped: keep that item and put it to him again the next time he writes in this session.`
   const asked = [
     questions.length || o.unread !== undefined ? 'the questions, 3.n' : '',
-    merges.length ? 'the merges, deploys and database changes, 4.n' : '',
+    merges.length ? `the ${HELD_BY_LISTS}, 4.n` : '',
     look.length ? 'what needs a look, 7.n' : '',
     parked.length ? 'what was parked or failed, 8.n' : '',
     !banned.length ? '' : allHeldDatabases ? 'the database changes held for what they may delete, 9.n' : heldDatabases.length ? 'the actions refused as banned and the database changes held for what they may delete, 9.n' : 'the actions refused as banned, 9.n',
@@ -423,7 +423,7 @@ export const morningPrompt = (o: {
         overnightData({
           holds: [
             questions.length ? 'the questions for Dan noted overnight that this session asks (3.n)' : '',
-            merges.length ? 'the merges, deploys and database changes held in it (4.n)' : '',
+            merges.length ? `the ${HELD_BY_LISTS} held in it (4.n)` : '',
             look.length ? "what the night's report says needs a look (7.n)" : '',
             parked.length ? 'what it parked or failed (8.n)' : '',
             !banned.length
@@ -504,6 +504,7 @@ export const morningPrompt = (o: {
 const READ_REPORT = (path: string) => `read the whole night's report at ${path} with the Read tool`
 
 const PROPOSED_OPENING = 'Proposed issues:'
+const HELD_BY_LISTS = 'merges, deploys, workflow starts, reruns and database changes'
 const HELD_UNCHECKED = 'Nothing has checked whether each is still needed, so check that yourself before doing one.'
 const HELD_DATABASE = 'held as a database change that deletes data or could not be told to delete nothing'
 const refusedIntro = (heldDatabases: readonly string[], rows: number, unchecked: boolean): string => {

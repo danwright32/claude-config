@@ -1,13 +1,13 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { NOTHING_MISSED, afterMissed, asksForPicker, isWanted, lastAsked, missedFrom, type Missed, type MissedEvent } from '../hooks/missed.ts'
+import { askAgainNote, NOTHING_MISSED, afterMissed, asksForPicker, isWanted, lastAsked, missedFrom, type Missed, type MissedEvent } from '../hooks/missed.ts'
 
 const after = (...events: MissedEvent[]): Missed => events.reduce(afterMissed, NOTHING_MISSED)
 const SAVE = 'Save the new version of the Harbor intake job to the live account now, after its real test?'
 const SAVE_REWORDED = 'The real test of the Harbor intake job passed. Save its new version to the live account now?'
 const MONITORS = 'Create two monitors for the Lantern import, on the usual alert rule?'
 
-test('messages that ask where the picker is, or for one, or wanting none, are told from the ones about something else (#6126)', async () => {
+test('messages that say a picker is missing, ask for one or ask for none are told from the ones about something else (#6126, #6161)', async () => {
   for (const text of [
     'no picker?',
     'No picker??',
@@ -101,6 +101,16 @@ test('messages that ask where the picker is, or for one, or wanting none, are to
     'You ask in plain text, never use a picker.',
     'It did this again: skip the picker, build it, move on',
     'You... skip the picker.',
+    'I was expecting a picker',
+    'I expected a picker here',
+    'what happened to the picker?',
+    'What happened to the pickers today?',
+    "What's happened to the picker?",
+    "I'm expecting a picker",
+    "I'd expected a picker",
+    "I've been expecting a picker",
+    'Wait\u2026 where is the picker?',
+    'Why did you do that\u2026 picker please',
     'skip the picker?!',
     'No picker. Just ask me in a picker.',
     'No picker. Just do it properly next time.',
@@ -226,4 +236,67 @@ test('a record that is not one this mod wrote is read as nothing missed (#6126)'
   for (const kept of [undefined, null, 7, 'x', [], { refused: 'x', plain: 3, wanted: 1 }]) expect(missedFrom(kept)).toEqual(NOTHING_MISSED)
   const real = after({ kind: 'refused', questions: [SAVE] }, { kind: 'said', reply: 'Shall I merge it?' }, { kind: 'typed', text: 'no picker?' })
   expect(missedFrom(JSON.parse(JSON.stringify(real)))).toEqual(real)
+})
+
+test('a record kept before refusals said what they were for gets a line that holds for any of them, and a kind this mod never wrote is read as none (#6182)', async () => {
+  for (const kept of [{ refused: [SAVE] }, { refused: [SAVE], because: 'toString' }]) {
+    const before = missedFrom(kept)
+    expect(before).toEqual({ refused: [SAVE] })
+    const line = askAgainNote(before, afterMissed(before, { kind: 'typed', text: 'no picker?' })) ?? ''
+    for (const part of ['Put right anything its refusal named besides its reason', 'is not checked this once', 'every other check still holds']) expect(line).toContain(part)
+  }
+})
+
+test('what each refusal was for is kept with the question, and a later one replaces it (#6182)', async () => {
+  const unread = after({ kind: 'refused', questions: [SAVE], because: 'unread' }, { kind: 'typed', text: 'no picker?' })
+  expect(missedFrom(JSON.parse(JSON.stringify(unread)))).toEqual(unread)
+  expect(unread.wanted?.because).toBe('unread')
+  expect(afterMissed(unread, { kind: 'refused', questions: [MONITORS], because: 'reason' })).toEqual({ refused: [MONITORS], because: 'reason', wanted: { refused: [SAVE], because: 'unread' } })
+})
+
+const STALE = 'The harbor database is stale. Should I go ahead with that plan today?'
+const DROP = 'Drop the quarry tables without a backup. Should I go ahead with that plan today?'
+const LONG_STALE = `The harbor database is stale. Its copy is a week old. ${'The registry reads it every hour. '.repeat(50)}Should I go ahead with that plan today?`
+const wants = (question: string, because: 'reason' | 'several' | 'prefilled' | 'unread') => after({ kind: 'refused', questions: [question], because }, { kind: 'typed', text: 'no picker?' })
+
+test('one closing sentence in common never makes two questions the same, whatever the first was refused for (#6182)', async () => {
+  for (const because of ['reason', 'several', 'prefilled', 'unread'] as const)
+    for (const [refused, other] of [[STALE, DROP], [DROP, STALE], [LONG_STALE, DROP]] as const) {
+      expect([because, other, isWanted(wants(refused, because), other)]).toEqual([because, other, false])
+      expect(afterMissed(wants(refused, because), { kind: 'answered', question: other }).refused).toEqual([refused.trim()])
+    }
+})
+
+test('a question cut down from one he could not read is the same only where every sentence of it comes from that one (#6182)', async () => {
+  const unread = wants(LONG_STALE, 'unread')
+  for (const cut of [STALE, 'Should I go ahead with that plan today?', 'Its copy is a week old.\nShould I go ahead with that plan today?']) expect([cut, isWanted(unread, cut)]).toEqual([cut, true])
+  for (const other of [`${STALE} Its tables go too.`, 'The harbor database is not stale. Should I go ahead with that plan today?', 'Should I go ahead with that plan today, and drop its copy?', 'The harbor database is stale.', 'Its copy is a week old.'])
+    expect([other, isWanted(unread, other)]).toEqual([other, false])
+  expect(isWanted(wants(LONG_STALE, 'reason'), STALE)).toBe(false)
+})
+
+test('a question set in bold, quotes or brackets still asks when it is cut down (#6182)', async () => {
+  for (const [open, close] of [['**', '**'], ['"', '"'], ['\u201c', '\u201d'], ['(', ')'], ['_', '_'], ['`', '`']] as const) {
+    const asks = `${open}Should the registry keep that log for 7 days?${close}`
+    const unread = wants(`${open}The harbor log is long.${close} ${'The registry reads it every hour. '.repeat(50)}${asks}`, 'unread')
+    for (const cut of [asks, 'Should the registry keep that log for 7 days?', `The harbor log is long. ${asks}`]) expect([cut, isWanted(unread, cut)]).toEqual([cut, true])
+  }
+})
+
+test('the line never says to keep a sentence he could not read by itself (#6182)', async () => {
+  const noteOf = (question: string, because: 'several' | 'prefilled' | 'unread') => {
+    const before = after({ kind: 'refused', questions: [question], because })
+    return askAgainNote(before, afterMissed(before, { kind: 'typed', text: 'no picker?' })) ?? ''
+  }
+  for (const alone of [`For o/r#12, should the registry keep ${'every one of the old records '.repeat(60)}for 7 days?`, 'It is for o/r#12. Should the registry keep [the harbor log](https://a.example/log) for 7 days?'])
+    for (const because of ['unread', 'several', 'prefilled'] as const) {
+      const line = noteOf(alone, because)
+      expect(line).toContain('give it a true reason')
+      expect(line).not.toMatch(/word for word|is not checked/)
+    }
+  const marked = noteOf('It is for o/r#12. Read [the harbor log](https://a.example/log). Should the registry keep that log for 7 days?', 'unread')
+  expect(marked).toContain('word for word: "Should the registry keep that log for 7 days?"')
+  expect(marked).toContain('leave out')
+  expect(noteOf(`It is for o/r#12. ${LONG_STALE}`, 'several')).toContain('word for word: "Should I go ahead with that plan today?"')
+  expect(noteOf(STALE, 'several')).not.toContain('word for word')
 })

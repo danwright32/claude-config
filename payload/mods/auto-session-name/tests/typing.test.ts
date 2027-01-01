@@ -4,6 +4,10 @@ import { asideAfter, COMMAND, FIND_SCRIPT, isDamaged, isLeft, NOTHING_ASIDE, pro
 import { callEnds, callStarts, noteTurnStart, typeInTab } from '../hooks/midturn.ts'
 
 const TTY = '/dev/ttys004'
+const stateOf = () => {
+  const kept: Record<string, unknown> = {}
+  return { get: async (ref: { key: string }) => ({ value: kept[ref.key], version: 0 }), set: async (ref: { key: string }, next: unknown) => ((kept[ref.key] = next), { isSet: true }) }
+}
 const edit = (e: Partial<Edit>): Edit => ({ text: '', cursor: 0, start: 0, end: 0, inputText: COMMAND, ...e })
 
 test('the only words the script can type are /remote-control, with no name (#6015)', () => {
@@ -104,11 +108,11 @@ test('a slow prompt box does not stretch the wait for a message set aside (#6015
     clock: { now: async () => at, sleep: async (ms: number) => void (at += ms), after: (_: number, open: () => void) => void (holdEnds = open) },
     prompt: { read: box, fill: box },
     process: { run: async () => ({ exitCode: 0, stdout: 'typed', stderr: '' }) },
-    state: { get: async () => ({ value: undefined }), set: async () => undefined },
+    state: stateOf(),
     ui: { log: (_: string, how?: unknown) => void (how || (saidAt = at)) },
   }
-  noteTurnStart()
-  await typeInTab($ as never, { tty: TTY, window: '1', index: '1' }, async () => '')
+  await noteTurnStart('t')
+  await typeInTab($ as never, { tty: TTY, window: '1', index: '1' }, 't', async () => '')
   for (let i = 0; i < 2_000 && !saidAt; i += 1) await null
   holdEnds()
   expect(saidAt > 0).toBe(true)
@@ -116,9 +120,9 @@ test('a slow prompt box does not stretch the wait for a message set aside (#6015
 })
 
 test('a timer that fails leaves no call held (#6015)', async () => {
-  const $ = { clock: { now: async () => 0, sleep: async () => undefined, after: () => { throw new Error('no timers') } } }
-  noteTurnStart()
-  const typed = await typeInTab($ as never, { tty: TTY, window: '1', index: '1' }, async () => '')
+  const $ = { state: stateOf(), clock: { now: async () => 0, sleep: async () => undefined, after: () => { throw new Error('no timers') } } }
+  await noteTurnStart('t')
+  const typed = await typeInTab($ as never, { tty: TTY, window: '1', index: '1' }, 't', async () => '')
   expect(typed.outcome).toBe('not typed')
   expect('why' in typed && typed.why).toContain('no timers')
   await callStarts('u1', 'Bash')
