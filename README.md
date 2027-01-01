@@ -286,10 +286,11 @@ which names the work repositories the manager update covers and the account that
 so it stays out of this public repository (#1526). The skill's scripts and the changelog merge gate
 read it through one reader, `hooks/lib/dev-update-registry.js`, and refuse, naming that path and
 what goes in it, when a Mac has none. It used to travel as `skills/pennie-dev-update/repos.json`.
-An entry may say `"managerUpdate": false`, which leaves that app out of the managers' update for good
-while it goes on using the changelog labels and announcing to agents (#6205): `gather.js` never reads
-or introduces it, and `lint-post.js` refuses a post that gives it a section or names it in the
-opener. Left off, or `true`, the app is in the update as before; anything else refuses the run.
+An entry may say `"managerUpdate": false`, which leaves that app out of the managers' update for
+good while it goes on using the changelog labels and announcing to agents (#6205): `gather.js`
+never reads or introduces it, and `lint-post.js` refuses a post that gives it a section or names
+it in the opener. Left off, or `true`, the app is in the update as before; anything else refuses
+the run.
 A file that leaves the payload is deleted from every Mac by the next pull, so `claude-sync` lists
 such files in `MOVED_TO_LOCAL`: each apply first moves the old copy to its local name (setting it
 aside beside the local one if both exist and differ), and the old name is never sent or deleted
@@ -4166,13 +4167,13 @@ Dan marks it sent or says it is not being announced:
   its channel, with no thread, word for word and without rewording it. A deploying card, or one
   that could not confirm live, asks for nothing and settles nothing.
 - A merge no session on this Mac saw is found on GitHub. After a session starts, and never on the
-  start's own path, `hooks/lib/announce-sweep.js` reads the merged `changelog/announce` pull requests
-  of every repository in this Mac's dev update registry, each as the account its entry names
-  (`hooks/lib/gh-account.js`, which the dev update skill shares) and through the GitHub allowance
-  floor. It runs at most once in six hours across every session, or half an hour after a read that
-  failed. It adds what is missing and never writes over an entry already kept or settled. A read that
-  failed is said with the repository and why, at that moment, at each session start until one works,
-  and in `/live`; so is a day in which no read finished.
+  start's own path, `hooks/lib/announce-sweep.js` reads the merged `changelog/announce` pull
+  requests of every repository in this Mac's dev update registry, each as the account its entry
+  names (`hooks/lib/gh-account.js`, which the dev update skill shares) and through the GitHub
+  allowance floor. It runs at most once in six hours across every session, or half an hour after a
+  read that failed. It adds what is missing and never writes over an entry already kept or
+  settled. A read that failed is said with the repository and why, at that moment, at each session
+  start until one works, and in `/live`; so is a day in which no read finished.
 - A draft counts only when Slack's answer holds a `draft_id` and the draft's words are the recorded
   wording's, judged by the one comparison in `hooks/lib/announce-compare.js` (the dev update skill
   loads the same copy). A draft that differs, an answer with no `draft_id`, each error Slack names,
@@ -21225,11 +21226,12 @@ tool, that its merges have nothing to do with the threads (#2653); since #2849 t
 merges already landed as well as later ones. It never clears a reply owed to a thread pasted mid
 session that a PR links, nor a card's message; a PR's link to a thread the session started from is
 cleared, as before.
-A merge labeled `changelog/announce` also owes agents a Slack draft of its wording (#3667). The mod keeps it in its store outside the cards, the live card asks for the draft, and a
-band row with Copy, Mark sent and Not announcing, `/live` and each session start, in any folder,
-list it until Dan marks it sent or not being announced; a saved draft does not settle it (#6205). Not
-announcing settles only on a second press within 10 seconds of the first (#3847). The rules
-are in "An announcement is listed for agents until it is marked sent (#3667, #6205)" above.
+A merge labeled `changelog/announce` also owes agents a Slack draft of its wording (#3667). The
+mod keeps it in its store outside the cards, the live card asks for the draft, and a band row with
+Copy, Mark sent and Not announcing, `/live` and each session start, in any folder, list it until
+Dan marks it sent or not being announced; a saved draft does not settle it (#6205). Not announcing
+settles only on a second press within 10 seconds of the first (#3847). The rules are in "An
+announcement is listed for agents until it is marked sent (#3667, #6205)" above.
 
 </td><td>
 
