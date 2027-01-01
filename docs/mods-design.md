@@ -1591,7 +1591,10 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   own reader rather than a stand-in that split inside quotes: a test cannot import another mod's
   files, so each mod whose tests need it keeps a byte for byte copy under `tests/mod-kit`, which
   `tools/check-mod-shared-parts.sh` holds to mod-kit's own, naming the `cp` that brings a stale one
-  back.
+  back. The test parts are kept the same way: `tests/hang-ceiling.ts` (`test` itself, with a limit
+  only a hang reaches), `tests/core.ts` (Claude Code's core standing in) and, since #6145,
+  `tests/fastest-times.ts` (`takesUnder`, which compares two timings and keeps measuring before it
+  fails).
 - Winding down finds what to finish from the branch the session is on when it turns on: its PR, the
   issues the PR closes or refers to (Refs, Ref or References, never Part of, which names an epic as
   often, #1812), and the branch and worktree. An open one is finished, the verification its fix

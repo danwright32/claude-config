@@ -660,15 +660,8 @@ def _arguments(code, open_at):
     return args
 
 
-def real_waits(mod):
-    """Each wait on real time in a mod's tests, as <file>:<line><TAB><what> (claude-config#1789), and a
-    file that cannot be read as <file><TAB>cannot be read: why. Copies of mod-kit's files (any folder
-    named mod-kit) are mod-kit's own, read in mod-kit."""
-    tests = os.path.join(mod, "tests")
-    found, failed = [], 0
-    if not os.path.isdir(tests):
-        return found, failed
-    for top, dirs, files in os.walk(tests):
+def _test_sources(mod):
+    for top, dirs, files in os.walk(os.path.join(mod, "tests")):
         dirs[:] = sorted(x for x in dirs if x not in ("node_modules", ".claude-plugin", "mod-kit"))
         for f in sorted(files):
             if not f.endswith(SOURCE) or f.endswith(".d.ts"):
@@ -679,34 +672,83 @@ def real_waits(mod):
                 with open(path) as fh:
                     text = fh.read()
             except (OSError, UnicodeDecodeError) as e:
-                found.append(f"{rel}\tcannot be read: {e}")
-                failed = 1
+                yield rel, None, e
                 continue
-            jsx = is_jsx(path)
-            code = code_only(text, jsx)
-            line_of = lambda i: code.count("\n", 0, i) + 1
-            for m in REAL_TIMER.finditer(code):
-                # A declaration of the timer's type (declare function setTimeout(...)) waits on nothing.
-                if m.group(1) and re.search(r"\bfunction\s*$", code[: m.start()]):
-                    continue
-                name = m.group(1) or ("Bun." + m.group(2) if m.group(2) else "Atomics." + m.group(3))
-                if m.group(3):
-                    found.append(f"{rel}:{line_of(m.start())}\t{name}, which blocks on real time")
-                    continue
-                args = _arguments(code, m.end() - 1)
-                if args is None:
-                    found.append(f"{rel}:{line_of(m.start())}\t{name}, a call that never closes, so its delay cannot be read")
-                    continue
-                delay = (args[1] if len(args) > 1 else "") if m.group(1) else (args[0] if args else "")
-                if delay == "" and m.group(1):
-                    continue
-                if NUMBER_LITERAL.fullmatch(delay) and int(delay.replace("_", "")) <= REAL_WAIT_FLOOR_MS:
-                    continue
-                said = f"{delay} ms" if NUMBER_LITERAL.fullmatch(delay) else f"a delay of {' '.join(delay.split()) or 'nothing'}, not a number"
-                found.append(f"{rel}:{line_of(m.start())}\t{name}, {said}")
-            clean = strip_comments(text, jsx)
-            for m in TIMERS_MODULE.finditer(clean):
-                found.append(f"{rel}:{clean.count(chr(10), 0, m.start()) + 1}\ttimers taken from timers/promises")
+            yield rel, text, None
+
+
+SHARED_MEASURE = os.path.join("tests", "fastest-times.ts")
+STOPWATCH = re.compile(
+    r"(?<![\w$.])(?:(?:window|globalThis|self)\s*\.\s*)?"
+    r"(?:(performance)(?![\w$])(?!\s*\??\s*:)|(process)\s*\.\s*hrtime(?![\w$])|(Bun)\s*\.\s*nanoseconds(?![\w$]))"
+)
+STOPWATCH_NAMES = ("performance", "process.hrtime", "Bun.nanoseconds")
+DATE_READ = r"(?:Date\s*\.\s*now\s*\(\s*\)|\+?\s*new\s+Date\s*(?:\(\s*\))?(?:\s*\.\s*(?:getTime|valueOf)\s*\(\s*\))?)"
+DATE_KEPT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=;,)\n]*)?=\s*" + DATE_READ + r"(?=\s*(?:[;,)\n]|$))")
+
+
+EMPTY_DATE = re.compile(r"new\s+Date\s*\(\s*\)")
+
+
+def without_given_dates(code, text):
+    return EMPTY_DATE.sub(lambda m: m[0] if m[0] == text[m.start():m.end()] else m[0].replace("Date", "    "), code)
+
+
+def own_timings(mod):
+    found, failed = [], 0
+    is_kit = os.path.basename(os.path.normpath(mod)) == "mod-kit"
+    for rel, text, why in _test_sources(mod):
+        if is_kit and rel == SHARED_MEASURE:
+            continue
+        if text is None:
+            found.append(f"{rel}\tcannot be read: {why}")
+            failed = 1
+            continue
+        code = without_given_dates(code_only(text, is_jsx(rel)), text)
+        hits = [(m.start(), STOPWATCH_NAMES[m.lastindex - 1]) for m in STOPWATCH.finditer(code)]
+        kept = sorted({m.group(1) for m in DATE_KEPT.finditer(code)})
+        names = "".join(rf"|{re.escape(name)}(?:\s*\.\s*(?:getTime|valueOf)\s*\(\s*\))?" for name in kept)
+        reading = rf"(?:{DATE_READ}{names})"
+        taken = re.compile(rf"(?<![\w$.]){reading}\s*-\s*{reading}(?![\w$.(])")
+        hits += [(m.start(), "one reading of Date taken from another") for m in taken.finditer(code)]
+        found += [f"{rel}:{code.count(chr(10), 0, at) + 1}\t{what}" for at, what in sorted(hits)]
+    return found, failed
+
+
+def real_waits(mod):
+    """Each wait on real time in a mod's tests, as <file>:<line><TAB><what> (claude-config#1789), and a
+    file that cannot be read as <file><TAB>cannot be read: why. Copies of mod-kit's files (any folder
+    named mod-kit) are mod-kit's own, read in mod-kit."""
+    found, failed = [], 0
+    for rel, text, why in _test_sources(mod):
+        if text is None:
+            found.append(f"{rel}\tcannot be read: {why}")
+            failed = 1
+            continue
+        jsx = is_jsx(rel)
+        code = code_only(text, jsx)
+        line_of = lambda i: code.count("\n", 0, i) + 1
+        for m in REAL_TIMER.finditer(code):
+            if m.group(1) and re.search(r"\bfunction\s*$", code[: m.start()]):
+                continue
+            name = m.group(1) or ("Bun." + m.group(2) if m.group(2) else "Atomics." + m.group(3))
+            if m.group(3):
+                found.append(f"{rel}:{line_of(m.start())}\t{name}, which blocks on real time")
+                continue
+            args = _arguments(code, m.end() - 1)
+            if args is None:
+                found.append(f"{rel}:{line_of(m.start())}\t{name}, a call that never closes, so its delay cannot be read")
+                continue
+            delay = (args[1] if len(args) > 1 else "") if m.group(1) else (args[0] if args else "")
+            if delay == "" and m.group(1):
+                continue
+            if NUMBER_LITERAL.fullmatch(delay) and int(delay.replace("_", "")) <= REAL_WAIT_FLOOR_MS:
+                continue
+            said = f"{delay} ms" if NUMBER_LITERAL.fullmatch(delay) else f"a delay of {' '.join(delay.split()) or 'nothing'}, not a number"
+            found.append(f"{rel}:{line_of(m.start())}\t{name}, {said}")
+        clean = strip_comments(text, jsx)
+        for m in TIMERS_MODULE.finditer(clean):
+            found.append(f"{rel}:{clean.count(chr(10), 0, m.start()) + 1}\ttimers taken from timers/promises")
     return found, failed
 
 
@@ -1404,8 +1446,8 @@ if __name__ == "__main__":
         if lines:
             print("\n".join(lines))
         sys.exit(bad)
-    if len(sys.argv) == 3 and sys.argv[1] == "real-waits":
-        lines, bad = real_waits(sys.argv[2])
+    if len(sys.argv) == 3 and sys.argv[1] in ("real-waits", "own-timings"):
+        lines, bad = (real_waits if sys.argv[1] == "real-waits" else own_timings)(sys.argv[2])
         if lines:
             print("\n".join(lines))
         sys.exit(bad)
@@ -1418,5 +1460,5 @@ if __name__ == "__main__":
         if lines:
             print("\n".join(lines))
         sys.exit(bad)
-    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | returned-notes <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts] | uncounted-patterns <mod dir>", file=sys.stderr)
+    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | own-timings <mod dir> | returned-notes <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts] | uncounted-patterns <mod dir>", file=sys.stderr)
     sys.exit(2)
