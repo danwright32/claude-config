@@ -10954,9 +10954,16 @@ line is a reader's one time `proceed` on a held command (#5706). The rules and t
   to 20% in those ending 12-21 to 12-25, and 24% to 49% in those ending 12-26 to 12-29, when the
   read hardly ever finished (552 of 564 first edits on 12-27 and 12-28 unread). Half stands clear of
   every week the read was working in, and a whole week like those two days would pass it; no week so
-  far has. Under 50 first edits (`GROWTH_FLOOR`) it says nothing about the rate: of 15,542 first
+  far has. Under 50 first edits (`FIRST_EDITS_FLOOR`) it says nothing about the rate: of 15,542 first
   edits up to 12-18, no run of 50 in a row was over half unread (40% at most), while some runs of 30
   were. On 12-19, as the read slowed, some runs of 50 were too. The quietest week here had 607.
+- **When most first edits were judged with no list of files** (#6152). One more sentence, with its
+  two counts, by the same counting, the same half and the same floor of 50, read from `files.state`
+  on the `judged` records: `unlisted` against `listed`. It says none of those edits could be held
+  because an issue names another file in the same folder. A record with neither, as every record
+  written before #6081 is, is left out of both counts. The half and the floor are carried over from
+  growth, not measured for the list: records had carried `files` for one hour when this was built,
+  and all 27 first edits in them were `listed` (the personal MacBook's log, 2027-01-01).
 - **The stamp.** `weekly-line.stamp` sits beside the log in `~/.claude-area-check`, outside the temp
   folder macOS cleans after about three and a half days. The review writes it, from the runner's
   `now`, only in the branch where its reason was delivered, so a review that failed to build its
