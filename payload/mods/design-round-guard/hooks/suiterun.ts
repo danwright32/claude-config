@@ -9,6 +9,7 @@ const PLAIN_FLAG = /^-[euvx]+$/
 const REDIRECT_WORD = /^(?:\d*[<>]|&>)/
 const PROCESS_SUBSTITUTION = /^\d*[<>]\(/
 const REDIRECT_TAKES_THE_NEXT_WORD = /^(?:\d*(?:>>?[|!]?|>&|<>?|<&)|&>>?[|!]?)$/
+const ENDS_THE_COMMAND = /[;\n)]|(?<![<>])\||(?<![<>])&(?!>)/
 const NOT_AS_TYPED = /[$`*?[\]{}~\\'"\s]/
 const NOT_COMMITTED = /^0+$/
 const MOVED_TO_BACKGROUND = /^Command (?:running in background with ID|was manually backgrounded by user with ID|did not complete within its \S+ timeout and was moved to the background|was moved to the background)/
@@ -255,13 +256,29 @@ const loopOnlyRunsItsWord = (line: string, bare: string, starts: number, from: n
     const uses = times(raw, used)
     if (uses === 0) continue
     if (k > 0 && REDIRECTS_ON.test(pieces[k - 2] as string)) return false
-    if (uses === 1 && run.test(raw)) continue
+    const runs = uses === 1 ? run.exec(raw) : null
+    if (runs && typedHandsNothing(piece.slice(runs[0].length))) continue
+    if (runs) return false
     const bothStreamsSent = pieces[k + 1] === '&' && (pieces[k + 2] ?? '').startsWith('>')
     const prints = ECHOES.test(piece) || PLAIN_PRINTF.test(raw)
     if (prints && !/[<>]/.test(piece) && pieces[k + 1] !== '|' && !bothStreamsSent && !raw.includes('`')) continue
     return false
   }
   return true
+}
+
+const handsNothing = (words: readonly string[], from: number): boolean => {
+  for (let at = from; at < words.length; at++) {
+    const word = words[at] as string
+    if (!REDIRECT_WORD.test(word) || PROCESS_SUBSTITUTION.test(word)) return false
+    if (REDIRECT_TAKES_THE_NEXT_WORD.test(word)) at++
+  }
+  return true
+}
+
+const typedHandsNothing = (bareBehind: string): boolean => {
+  const ends = ENDS_THE_COMMAND.exec(bareBehind)
+  return handsNothing((ends ? bareBehind.slice(0, ends.index) : bareBehind).split(/\s+/).filter(word => word !== ''), 0)
 }
 
 const namedOnlyWhereRun = (typed: string, word: string, name: string): boolean => {
@@ -273,21 +290,16 @@ const namedOnlyWhereRun = (typed: string, word: string, name: string): boolean =
   if (CHANGES_WHAT_RUNS.test(words) || SETS_A_NAME_NOT_TYPED.test(words) || PRINTS_INTO_A_NAME.test(words) || ZSH_READS.test(words) || ZSH_TABLES.test(words) || SHELL_READS.test(flat)) return false
   const named = nameIn(name)
   const run = new RegExp(`${STARTS}(?:[A-Za-z_]\\w*=[^\\s;&|<>()]*\\s+)*${BASH_WORD}${escaped(word)}(?=$|[\\s;&|)])`, 'g')
-  let placed = times(bare, run)
+  let placed = 0
+  for (const ran of bare.matchAll(run)) {
+    if (!typedHandsNothing(bare.slice((ran.index ?? 0) + ran[0].length))) return false
+    placed++
+  }
   for (const loop of bare.matchAll(FOR_LOOP)) {
     const at = loop.index ?? 0
     if (loopOnlyRunsItsWord(line, bare, at + loop[0].search(LOOP_WORD), at + loop[0].length, loop[1] as string)) placed += times(loop[2] as string, named)
   }
   return placed > 0 && times(flat, named) === placed
-}
-
-const handsNothing = (words: readonly string[], from: number): boolean => {
-  for (let at = from; at < words.length; at++) {
-    const word = words[at] as string
-    if (!REDIRECT_WORD.test(word) || PROCESS_SUBSTITUTION.test(word)) return false
-    if (REDIRECT_TAKES_THE_NEXT_WORD.test(word)) at++
-  }
-  return true
 }
 
 export const plainSuiteRun = (c: RunCommand, run: { word: string }, path: string, line: string): boolean => {

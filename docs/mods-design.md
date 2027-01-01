@@ -9804,7 +9804,14 @@ looks at what the run did.
     read as before, and a process substitution, `<(...)` or `>(...)`, is such a word (the
     review of cb9522ed0: the first build took it for a redirect; mod-kit's `redirectAt` was
     not used for this, since its commands.ts is no part this mod keeps a copy of and it takes
-    `>(...)` for an output redirect). The reading is what says whether a script can write
+    `>(...)` for an output redirect). What is a redirect is decided from the typed line with
+    its quoted and escaped characters hidden, and never from the command's words alone, which
+    arrive with their quotes off (the lessons review of cc8ccb9b4): `'>'`, `">"`, `\>`,
+    `'<App />'` and `'&>'` behind the file are arguments, in a loop's body too, where until
+    then each was stepped over with the word behind it and the run started unread (10 rows,
+    each seen to fail; 4 more hold that real redirects, a quoted name behind one among them,
+    are still no argument). The count of this Mac's recorded calls gave the same figures
+    before and after (3:48 and 3:53 am ET on 2027-01-01). The reading is what says whether a script can write
     what it is handed (#2924), and a file left unread had lost that answer, so until the
     review of 7ba33b429 `bash tools/test-a.sh app/page.tsx` was held on this branch where
     the test file writes only names its own text spells, though it runs unasked on main

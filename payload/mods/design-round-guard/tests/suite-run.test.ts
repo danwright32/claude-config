@@ -26,6 +26,20 @@ for (const [what, command, wanted] of [
   ['a process substitution written to is an argument', 'bash tools/test-closed.sh >(cat)', { ran: 1, held: false, statusAsks: 0 }],
   ['a process substitution is an argument behind a redirect too', 'bash tools/test-closed.sh 2>&1 <(cat in.txt)', { ran: 1, held: false, statusAsks: 0 }],
   ['a test file run by its own path and handed a process substitution', 'tools/test-closed.sh <(cat in.txt)', { ran: 1, held: false, statusAsks: 0 }],
+  ["a '>' in single quotes is an argument, and so is the word behind it", "bash tools/test-closed.sh '>' notes.txt", { ran: 1, held: false, statusAsks: 0 }],
+  ['a ">" in double quotes is an argument', 'bash tools/test-closed.sh ">" notes.txt', { ran: 1, held: false, statusAsks: 0 }],
+  ['a > behind a backslash is an argument', 'bash tools/test-closed.sh \\> notes.txt', { ran: 1, held: false, statusAsks: 0 }],
+  ['a quoted word that opens with < is an argument', "bash tools/test-closed.sh '<App />'", { ran: 1, held: false, statusAsks: 0 }],
+  ["a quoted '&>' is an argument", "bash tools/test-closed.sh '&>' notes.txt", { ran: 1, held: false, statusAsks: 0 }],
+  ['a quoted number and > is an argument', "bash tools/test-closed.sh '2>' notes.txt", { ran: 1, held: false, statusAsks: 0 }],
+  ["a quoted '>' behind a real redirect is an argument", "bash tools/test-closed.sh 2>&1 '>' notes.txt", { ran: 1, held: false, statusAsks: 0 }],
+  ["a quoted '>' handed to a test file run by its own path", "tools/test-closed.sh '>' notes.txt", { ran: 1, held: false, statusAsks: 0 }],
+  ["a quoted '>' handed in a loop that fills the test file in", 'for t in tools/test-closed.sh; do bash "$t" \'>\' notes.txt; done', { ran: 1, held: false, statusAsks: 0 }],
+  ["a quoted '>' with a screen file behind it is judged as it was, before the run and never after it", "bash tools/test-open.sh '>' src/App.tsx", { ran: 0, held: true, statusAsks: 0 }],
+  ['a real redirect to a quoted name is no argument', "bash tools/test-closed.sh >'out file.log' 2> \"err file.log\"", { ran: 1, held: false, statusAsks: 2 }],
+  ['a real redirect of both streams is no argument', 'bash tools/test-closed.sh &> out.log', { ran: 1, held: false, statusAsks: 2 }],
+  ['real redirects with their names attached, one stream sent to the other, are no argument', 'bash tools/test-closed.sh >out.log 2>&1 <in.txt', { ran: 1, held: false, statusAsks: 2 }],
+  ['a real redirect in a loop that fills the test file in is no argument', 'for t in tools/test-closed.sh; do bash "$t" > out.log 2>&1; done', { ran: 1, held: false, statusAsks: 2 }],
 ] as const)
   test(`#3602: a test file handed an argument is read as before, so its arguments are judged as they were (${what})`, withKit, async ($, on) => {
     const w = start($, on, { 'tools/test-closed.sh': WRITES_ONLY_ITS_OWN_NAMES, 'tools/test-open.sh': WRITES_WHAT_IT_IS_HANDED })

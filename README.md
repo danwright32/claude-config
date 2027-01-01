@@ -21698,8 +21698,9 @@ under #5709 says what was built, what was dropped and what still runs unasked),
 and since #3602 and #4697 (Dan, 2026-12-29) a plain run of a test file not read at all: a file
 named `test-*.sh` that lies in the checkout the command runs in, run by its own path or by `bash`
 with only `-e`, `-u`, `-v` or `-x` before it, its name typed as it is and nothing handed to it
-but a redirect (with an argument, a `<(...)` or `>(...)` among them, the file is read as
-before, so that its arguments are judged as they were: one that cannot write what it is
+but a redirect (with an argument, a `<(...)`, a `>(...)` or a quoted `'>'` among them, the
+file is read as before,
+so that its arguments are judged as they were: one that cannot write what it is
 handed still runs with a page's name behind it), on a line that holds the
 file's name nowhere but where a command runs it, a `bash -n` checks its syntax, or a `for` loop
 that only runs or prints its word lists it (never in an array, a print holding `$(` or a
