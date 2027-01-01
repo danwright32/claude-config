@@ -825,6 +825,19 @@ test('the carried note names a way out that clears: every step re-pinned as alre
   expect(await slashSteps($, w.w)).toBe('No manual steps are pinned for this project.')
 })
 
+test('a kept card whose only step asks Dan and never passed is cleared by what the note says, and does not come back (#6161)', withKit, async ($, on) => {
+  const asks = { title: 'Decide whether I may merge the harbor nightly copy fix', location: 'this Claude Code session' }
+  const w = world(on, {}, { [`card:${ROOT}`]: { heading: 'Harbor nightly copy', steps: [asks] } })
+  await start($)
+  const line = (await context($)).find(b => b.name === 'manualSteps')?.text.split('\n').find(l => l.includes('only asks Dan'))
+  expect(line).toMatch(/Otherwise[^\n]*"Decided for you"[^\n]*"checked" already-done/)
+  expect(line).not.toContain('leave it off')
+  expect(await hand($, [{ ...asks, checked: 'already-done' }])).toMatch(/already done, so nothing was pinned/)
+  expect(stored(w.mem)).toBeUndefined()
+  await start($)
+  expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+})
+
 test('steps are kept under the repository root, so a worktree session and the main checkout share one card', withKit, async ($, on) => {
   const w = world(on, { root: `${ROOT}/.claude/worktrees/a1`, repoRoot: ROOT })
   await start($)
