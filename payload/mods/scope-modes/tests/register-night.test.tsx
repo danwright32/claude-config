@@ -763,6 +763,7 @@ test('asleep where the repository only merges, a function deploy, a secret and a
   expect(await call($ as never, bash('supabase db reset --linked', 'k2'))).toMatch(/^Blocked overnight: this would deploy with supabase/)
   expect(await call($ as never, bash('supabase secrets set A=b', 'k3'))).toMatch(/^Blocked overnight: this would deploy with supabase/)
 })
+
 const FUNCTION_DEPLOY = { tool: 'mcp__claude_ai_Supabase__deploy_edge_function', project_id: 'p', name: 'hello', files: [], tool_use_id: 'f1' }
 const TYPED_DEPLOY = 'supabase functions deploy hello'
 const ADDS_TO_BILL = ['create_branch', 'create_project', 'restore_project'].map(own => `mcp__claude_ai_Supabase__${own}`)
@@ -848,7 +849,6 @@ test("by day a connector's function deploy and its three calls that can add to t
   for (const [n, tool] of all.entries()) expect({ tool, said: await call($ as never, { tool, name: 'x', tool_use_id: `w${n}` } as never) }).toEqual({ tool, said: 'ran' })
   expect(w.reached.filter(r => all.includes(r)).length).toBe(8)
 })
-
 
 test('asleep, a database change that deletes data or cannot be told is refused and waits for Dan, at the call and at its permission prompt (#5964)', withDeps, async ($, on) => {
   const why = 'supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note'

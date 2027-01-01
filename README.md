@@ -25774,6 +25774,10 @@ ahead. Deleting a label or a milestone itself counts under 4, while taking one o
 not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,
 `gh auth setup-git`), a value written to a key value store, a call to this Mac itself, and a row
 deleted from a database by its address go ahead too. A database write made overnight is one you see
+only in the morning. `supabase db reset` aimed at a live database (`--linked`, however it is written,
+or `--db-url`) is refused, because it empties it. A word after a bare `--` is no flag, so a `--local`,
+`--dry-run` or `--help` written there lifts no ban.
+
 **The Supabase connector's calls that deploy or can add to the bill** (#6074). Its
 `deploy_edge_function` is held to tonight's lists as a typed `supabase functions deploy` is, by
 the same reader (`policyOf` and `refusalOf` in `hooks/mergedeploy.ts`, the lists the sleep record
@@ -25790,10 +25794,6 @@ claude.ai connector, a plugin's, a project's own) and the tool's exact name (`co
 and the connector's own reads (`list_projects`, `get_cost`, `list_edge_functions`) go ahead. By
 day none of the four is changed. A deploy or a paid create on another service's connector is not
 read: only these four names are.
-
-only in the morning. `supabase db reset` aimed at a live database (`--linked`, however it is written,
-or `--db-url`) is refused, because it empties it. A word after a bare `--` is no flag, so a `--local`,
-`--dry-run` or `--help` written there lifts no ban.
 
 **A database change that deletes data waits for you** (your decision of 2026-12-30, #5964, which
 replaced your answer of 2026-12-29 on the same issue). A `supabase db push` or `supabase migration

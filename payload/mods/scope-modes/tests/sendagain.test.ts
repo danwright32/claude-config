@@ -2,8 +2,8 @@ import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { callCutRefusal, promptCutRefusal } from '../hooks/cutstops.ts'
 import { oneMergeACall, prOfPinned, stopDeny } from '../hooks/deploynight.ts'
-import { connectorDeployDeny } from '../hooks/nightbans.ts'
 import { judgeNight, nightAsksOf, nightRepos, readRepoLists, type GhSession, type Where } from '../hooks/mergedeploy.ts'
+import { connectorDeployDeny } from '../hooks/nightbans.ts'
 import { databaseDeny } from '../hooks/nightdatabase.ts'
 import { judgeNightAsks, pullsEndpoint, repoEndpoint, type NightApi } from '../hooks/nightruns.ts'
 import { MARK_UNNAMED, modeCheckFailed, overnightDeny } from '../hooks/overnight.ts'
@@ -74,14 +74,14 @@ describe("which refusals a sleeping session may follow when they say to send the
     expect(sleepWorded(final)).toBe(true)
     expect(final).toContain('do not make the change another way')
     expect(SAYS_AGAIN.some(r => final.includes(r.words))).toBe(false)
+    expect(overnightDeny('force push')).toContain('Do not look for another way to do it; it waits for the morning.')
+  })
   test("the night's refusals of the Supabase connector's deploy and of its calls that can add to the bill are final: none says to send it again (#6074)", () => {
     const bill = overnightDeny('use mcp__claude_ai_Supabase__create_project, which makes or wakes a database that can add to the bill')
     const deploy = connectorDeployDeny('deploy an edge function with deploy_edge_function', 'o/r may merge overnight but never deploy')
     for (const refusal of [bill, deploy]) expect({ refusal, sleeps: sleepWorded(refusal), again: SAYS_AGAIN.filter(r => refusal.includes(r.words)).map(r => r.words), againSaid: /\bagain\b/.test(refusal) }).toEqual({ refusal, sleeps: true, again: [], againSaid: false })
     expect(bill).toContain('it waits for the morning')
     expect(deploy).toBe('Blocked overnight: this would deploy an edge function with deploy_edge_function, and o/r may merge overnight but never deploy. Leave the function undeployed and write a note for the morning report saying what is waiting and why; carry on with other work.')
-  })
-    expect(overnightDeny('force push')).toContain('Do not look for another way to do it; it waits for the morning.')
   })
   test("a stop the merge helper prints is sleep mode's own where it says so after the helper's name and time, and nowhere else (#6116)", () => {
     const held = 'Blocked overnight: sleep mode is on and holds the merge of #8 in o/r: the deploy of PR #7 could not be read yet. This refusal is not final: send the same command again in a few minutes. Nothing was merged.'
