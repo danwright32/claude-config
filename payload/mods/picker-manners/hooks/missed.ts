@@ -79,20 +79,6 @@ const PICKERS = 'pickers?(?! (?:manners|mods?|guards?|code|files?|rules?|tests?|
 const NONE_GIVEN =
   '(?:no|not|never|without|cannot|cant|(?:did|do|does|was|were|is|are|have|has|had|wo|could|would|should)nt|missing|refused|blocked|hidden|hid|hiding|gone|lost|dropped|instead of|rather than|skip\\w*|stopp\\w+|turn(?:ed)? off|forg[eo]t|disappeared|vanished|should have|shouldve|supposed to)'
 
-const SAID_FIRST = '(?:ok|okay|yes|please|just|actually|from now on)'
-const wholly = (...patterns: readonly string[]): RegExp => new RegExp(`^(?:${SAID_FIRST} ){0,3}(?:${patterns.join('|')})$`)
-const ONE = `(?:(?:a|the|any|more|any more) )?${PICKERS}(?: (?:please|thanks|here|tonight|today))?`
-const TO_HIM = '(?:(?:me|us) )?(?:(?:with|in) )?'
-const WANTS_NONE = wholly(
-  `(?:dont|do not|never) (?:show|give|use|ask|send) ${TO_HIM}${ONE}(?: again)?`,
-  `(?:stop|quit|skip|forget|avoid|never mind) (?:(?:showing|giving|using|asking) ${TO_HIM})?${ONE}`,
-  `no (?:more )?${PICKERS} (?:needed|necessary|required|please|thanks|from now on)`,
-  `i (?:dont|do not) (?:want|need) ${ONE}`,
-)
-const NO_PICKER = wholly(`no ${PICKERS}`)
-const JUST_DO_IT = /^just (?:ask|decide|do|go|pick|choose|build)(?: (?:me|it|that|this|one|ahead|yourself))*$/
-const LEADS_IN = new RegExp(`^(?:${SAID_FIRST}|never mind)?$`)
-
 const COMPLAINS = anyOf(`${NONE_GIVEN} (?:\\w+ )*?${PICKERS}`, `${PICKERS} (?:\\w+ )*?${NONE_GIVEN}`)
 const NOT_A_REQUEST = /(?:^| )(?:why|keep|keeps|kept|you always|did you|do you)(?: |$)/
 const ASKS_FOR_ONE = anyOf(
@@ -106,25 +92,14 @@ const ASKS_FOR_ONE = anyOf(
   `${PICKERS} please`,
 )
 
-type Said = 'wants' | 'declines' | 'neither'
 const SENTENCE_READ = 1000
-export const asksForPicker = (text: string): Said => {
-  let said: Said = 'neither'
-  let noneGiven = false
-  for (const sentence of text.replace(/\[Image #\d+\]/g, ' ').replace(/\.{2,}|\u2026/g, ',').match(/[^.!?\n]+[.!?]*/g) ?? []) {
-    const isQuestion = /\?[.!?]*$/.test(sentence)
-    let opens = true
-    for (const clause of sentence.slice(0, SENTENCE_READ).split(/[,;:]/)) {
-      const words = wordsOf(clause).join(' ')
-      const declines: boolean = !isQuestion && ((opens && WANTS_NONE.test(words)) || (noneGiven && JUST_DO_IT.test(words)))
-      const asks: boolean = !declines && (COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)))
-      said = declines ? 'declines' : asks ? 'wants' : said
-      noneGiven = !isQuestion && ((opens && NO_PICKER.test(words)) || (noneGiven && !asks && !/\b(?:again|why|where)\b/.test(words)))
-      opens &&= LEADS_IN.test(words)
-    }
-  }
-  return said
-}
+export const asksForPicker = (text: string): boolean =>
+  text
+    .replace(/\[Image #\d+\]/g, ' ')
+    .split(/[.!?\n]+/)
+    .flatMap(sentence => sentence.slice(0, SENTENCE_READ).split(/[,;:]/))
+    .map(clause => wordsOf(clause).join(' '))
+    .some(words => COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)))
 
 const without = (put: Put, question: string, whole: string): Put => ({
   refused: put.refused.filter(refused => !sameChoice(refused, question)),
@@ -138,11 +113,7 @@ export const afterMissed = (missed: Missed, event: MissedEvent): Missed => {
     const plain = lastAsked(event.reply)
     return plain === undefined ? missed : { ...missed, plain }
   }
-  if (event.kind === 'typed') {
-    const asks = asksForPicker(withoutPasted(event.text))
-    if (asks === 'declines') return wanted === undefined ? missed : put
-    return asks === 'wants' && (put.refused.length > 0 || put.plain !== undefined) ? { ...put, wanted: put } : missed
-  }
+  if (event.kind === 'typed') return asksForPicker(withoutPasted(event.text)) && (put.refused.length > 0 || put.plain !== undefined) ? { ...put, wanted: put } : missed
   const whole = event.whole ?? event.question
   const spent = wanted !== undefined && holds(wanted, event.question, whole)
   return { ...without(put, event.question, whole), ...(wanted === undefined || spent ? {} : { wanted }) }

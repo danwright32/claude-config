@@ -329,15 +329,12 @@ test('a question he was away for or typed at stays let through until he answers 
   expect(w.reachedEngine.length).toBe(3)
 })
 
-test('a message that wants no picker, one not his own, and one about something else let nothing through (#6126)', KIT, async ($, on) => {
+test('a message not typed by him, and one about something else, let nothing through (#6126)', KIT, async ($, on) => {
   const w = world(on)
   await ask($ as never, QUESTION, {})
   await type($ as never, 'no picker?', 'plugin')
   await type($ as never, '<pasted_content id="a">no picker?</pasted_content id="a">')
   await type($ as never, 'the picker manners mod is missing a test')
-  expect(refused(await ask($ as never, QUESTION, {}))).toMatch(/^Nothing was asked/)
-  await type($ as never, 'no picker?')
-  await type($ as never, "No picker. We're still in sleep mode. Just ask")
   expect(refused(await ask($ as never, QUESTION, {}))).toMatch(/^Nothing was asked/)
   expect(w.reachedEngine).toEqual([])
 })

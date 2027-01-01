@@ -15011,10 +15011,10 @@ know was waiting:
   the last question the session put to him in plain words in place of a picker. It has to be that question or
   the same choice reworded. One that swaps a number or a name for another is a different question and is
   refused; one that only adds a second thing still counts, and he reads what was added in the question.
-  Saying he wants none takes a whole clause from a short fixed list: "don't show me a picker", "skip the
-  picker", "no picker needed", "I don't want a picker", or "no picker" with "just ask" after it. Those let
-  nothing through. Anything else about a missing picker ("no picker" alone, "no picker tonight", "don't show
-  me a picker for this", "you never showed me a picker") counts as asking for it.
+  Any message about a missing picker counts as asking, "no picker, just ask" and "skip the picker" included, and
+  so can one asking for fewer pickers. Nothing he types takes the request back or turns these questions off. Five
+  review rounds each found a complaint misread as an instruction, which hides a question he asked for; reading
+  an instruction as asking costs him one extra question.
   One question per call, a question he could not read whole and one with answers filled in are refused as before
   (`hooks/missed.ts` in picker manners).
 - **What he typed in the session that handed over.** The handoff mod saves it with the handoff, and pressing

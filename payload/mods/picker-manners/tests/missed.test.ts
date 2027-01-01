@@ -7,7 +7,7 @@ const SAVE = 'Save the new version of the Harbor intake job to the live account 
 const SAVE_REWORDED = 'The real test of the Harbor intake job passed. Save its new version to the live account now?'
 const MONITORS = 'Create two monitors for the Lantern import, on the usual alert rule?'
 
-test('messages that ask where the picker is, or for one, are told from the ones that want none and the ones about something else (#6126)', async () => {
+test('messages that ask where the picker is, or for one, or wanting none, are told from the ones about something else (#6126)', async () => {
   for (const text of [
     'no picker?',
     'No picker??',
@@ -123,9 +123,6 @@ test('messages that ask where the picker is, or for one, are told from the ones 
     'ask me in plain text instead of a picker',
     "You shouldn't use a picker for this",
     "I don't need to see a picker for this",
-  ])
-    expect([text, asksForPicker(text)]).toEqual([text, 'wants'])
-  for (const text of [
     "No picker. We're still in sleep mode. Just ask",
     'no picker, just ask',
     'No picker! Just go ahead.',
@@ -136,8 +133,6 @@ test('messages that ask where the picker is, or for one, are told from the ones 
     "please just don't use a picker here",
     "don't ask me with a picker again",
     'never ask me with a picker',
-    'stop showing me pickers',
-    'stop using pickers',
     'skip the picker',
     'Yes, skip the picker. Build it.',
     'never mind the picker',
@@ -149,7 +144,7 @@ test('messages that ask where the picker is, or for one, are told from the ones 
     'I do not want a picker',
     "I don't need any more pickers today",
   ])
-    expect([text, asksForPicker(text)]).toEqual([text, 'declines'])
+    expect([text, asksForPicker(text)]).toEqual([text, true])
   for (const text of [
     '',
     'yes',
@@ -160,12 +155,14 @@ test('messages that ask where the picker is, or for one, are told from the ones 
     'how many pickers per day did we count?',
     'I answered the picker',
     'drop a picker here',
+    'stop showing me pickers',
+    'stop using pickers',
     'just ask',
     'why not merge it?',
     'why do you keep giving me pickers?',
     'you keep giving me pickers for small things',
   ])
-    expect([text, asksForPicker(text)]).toEqual([text, 'neither'])
+    expect([text, asksForPicker(text)]).toEqual([text, false])
 })
 
 test('the question refused last is wanted once he asks for the picker, reworded or not, and no other is (#6126)', async () => {
@@ -208,10 +205,9 @@ test('one message lets one question through, whether it was refused or put to hi
   expect([isWanted(answered, SAVE), isWanted(answered, PICKER)]).toEqual([false, false])
 })
 
-test('a message that wants no picker takes back one that asked for it (#6126)', async () => {
+test('no later message takes a request back, one that wants no picker included (#6126)', async () => {
   const asked = after({ kind: 'refused', questions: [SAVE] }, { kind: 'typed', text: 'no picker?' })
-  expect(isWanted(afterMissed(asked, { kind: 'typed', text: "No picker. We're still in sleep mode. Just ask" }), SAVE)).toBe(false)
-  for (const text of ['the header is wrong too', 'you never showed me a picker', 'you keep giving me pickers for small things', 'no picker'])
+  for (const text of ['no picker, just ask', 'stop showing me pickers', 'the header is wrong too', 'you never showed me a picker', 'you keep giving me pickers for small things', 'no picker'])
     expect([text, isWanted(afterMissed(asked, { kind: 'typed', text }), SAVE)]).toEqual([text, true])
   expect(isWanted(after({ kind: 'refused', questions: [SAVE] }, { kind: 'typed', text: 'see <pasted_content id="a">no picker?</pasted_content id="a">' }), SAVE)).toBe(false)
 })

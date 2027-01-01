@@ -9832,18 +9832,14 @@ What picker manners does:
     second target still counts as the same choice: refusing those lost one of the five questions the replay
     recovers, whose picker had only added a date in its explanation, and he reads the added target in the
     question before he answers.
-  - What he types is read for the cheaper mistake: read wrongly as asking, one question already refused
-    reaches him; read wrongly as wanting none, a question he asked for is lost. So wanting none
-    takes a whole clause, matched from its first word to its last, outside a question and opening its
-    sentence. There are four: "don't show me a picker" (or never, stop, skip, forget, avoid, never mind),
-    "no picker needed" (or necessary, required, please, thanks, from now on), "I don't want a picker" (or
-    need), and "no picker" with a later clause that is only "just ask" (or decide, do, go, pick, choose,
-    build). A few words such as "ok" and "please" may stand before one, and one such as "here" or "today"
-    after the first and third. Everything else that says none was given asks for it. Four rounds of review
-    each found a complaint holding the words of an instruction ("I never told you to skip the picker"),
-    because the words were looked for anywhere in a clause. The cost is an instruction worded another
-    way ("no picker tonight", "don't show me a picker for this"), which reads as asking and lets one
-    question through.
+  - Any message he types about a missing picker counts as asking for it, and nothing he types takes the
+    request back or turns these questions off. Until the fifth review round some messages were read as
+    wanting none. Each round found a complaint misread as such an instruction ("No picker, you just typed
+    it out. Just ask me."), and that mistake hides a question he asked for. The other mistake costs one
+    question: "no picker, just ask" and "skip the picker" let the last refused question through once, and a
+    request for fewer pickers ("stop giving me pickers for small things") can do the same. In the replay of
+    the week this let through one question of 852, about 20 hours after such a message, since a request
+    stands until it is spent.
   - A question put in plain words is remembered too, because one of the three had never been refused: the
     session had asked it at the end of a reply and he then asked why there was no picker.
   - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,
