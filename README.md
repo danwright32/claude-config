@@ -21000,15 +21000,16 @@ has ended, named with what was measured (`merge helper for #2733 quiet 12m, ask 
 settled with Dan in `docs/design/1583-quiet-background-command.html`, #1583), and background agents
 quiet twenty minutes (`agent fix CI quiet 34m, left to Claude`), leaving out one whose claim with
 the bigger is better guard has moved in the last two minutes (#6165), and unpushed commits (kept
-as last read, with its age, when git cannot answer); under it the Compact row, each line saying why it shows
-(#1596): `context 82%` and Compact when context passes 70%, and `cache goes cold in 4m: send any
-message to keep it warm` when the cache is 5 minutes from cold, with Compact beside it (`, or [
-Compact ]`) only from 150,000 tokens of context, where compacting starts costing less than the cold
-re-read (the arithmetic is on `COMPACT_SAVES_TOKENS` in `hooks/facts.ts`), and one toast at that
-moment saying the same, neither for the cache while a turn runs. Claude Code refuses a compaction
-while a turn runs, so Compact pressed then is queued (#1278): the row reads `Compact queued, runs
-when this reply ends` with Cancel, the compaction runs when the turn ends and says in a toast if it
-then does not, and a `/clear` drops it. The session queues the same Compact itself with the tool
+as last read, with its age, when git cannot answer); under it the Compact row, each line saying why
+it shows (#1596): `context 82%` and Compact when context passes 70%, and `cache goes cold in 4m:
+send any message to keep it warm` when the cache is 5 minutes from cold, with Compact beside it
+(`, or [ Compact ]`) only from 150,000 tokens of context, where compacting starts costing less than
+the cold re-read (the arithmetic is on `COMPACT_SAVES_TOKENS` in `hooks/facts.ts`), and one toast at
+that moment saying the same, neither for the cache while a turn runs. Claude Code refuses a
+compaction while a turn runs, so Compact pressed then is queued (#1278): the row reads
+`Compact queued, runs when this reply ends` with Cancel, the compaction runs when the turn ends and
+says in a toast if it then does not, and a `/clear` drops it. The session queues the
+same Compact itself with the tool
 `mcp__status-bar__queue_compact` at the context line (#2025, the notice from
 `hooks/context-size-notice.sh` names it): it takes the absolute path of `handoff.md` at the root of
 the session's scratchpad folder and refuses a subagent, a missing, empty or non file note, and a
