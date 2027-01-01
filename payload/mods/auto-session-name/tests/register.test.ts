@@ -4699,6 +4699,25 @@ for (const [what, look] of [
   })
 }
 
+test('a connection made by hand after a try that typed nothing is not read as typed, so a slow one by name after it is not credited to the typing (#6138)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { app: 'vscode' }, { connect: ['slow'] })
+  for (let i = 0; i < 20 && !reasons(w).at(-1)?.why.startsWith('try 1 by typing failed'); i += 1) await oneLook(w)
+  expect(reasons(w).at(-1)?.why).toContain('try 1 by typing failed')
+  const lostTyping = () => w.debug.filter(l => l.includes('by typing') && l.includes('lost soon after it opened')).length
+  opens(w, 'by-hand')
+  await oneLook(w)
+  drops(w)
+  await turnEnds($)
+  for (let i = 0; i < 20 && w.connects.length < 1; i += 1) await oneLook(w)
+  expect(w.connects).toEqual(['First name'])
+  await oneLook(w)
+  const before = lostTyping()
+  drops(w)
+  await settles(w, MIN)
+  expect(w.terminal.typed).toEqual([])
+  expect(lostTyping()).toBe(before)
+})
+
 for (const [what, blocks, why] of [
   ['typed nothing', w => void (w.terminal.hasDialog = true), 'a dialog is open'],
   ['failed before it typed', w => void (w.terminal.app = 'vscode'), 'try 2 by typing failed'],

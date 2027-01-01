@@ -546,9 +546,10 @@ const noteConnected = async ($: EngineInterface, entry: string) => {
   await update($, was => {
     const isNewlyOpen = !!was?.typed && (was.typed.outcome !== 'opened' || was.typed.entry !== entry)
     const byName = was && askedSinceTyping(was)
-    const isByName = byName?.outcome === 'connected' || (byName?.outcome === 'asked' && lastTypedAt(was?.typed) === null)
+    const typedAt = lastTypedAt(was?.typed) === null ? null : now
+    const isByName = byName?.outcome === 'connected' || (byName?.outcome === 'asked' && typedAt === null)
     const cur: Rec | null =
-      was?.typed && isNewlyOpen ? { ...was, byName, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry, why: undefined, typedAt: now } } : was
+      was?.typed && isNewlyOpen ? { ...was, byName, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry, why: undefined, typedAt } } : was
     if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
     if (cur?.gap) return { ...cur, gap: null }
     return cur && isNewlyOpen ? cur : undefined
