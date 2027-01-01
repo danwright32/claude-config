@@ -1085,20 +1085,86 @@ removes and `/disk-clean` offers with a tick (Dan, 2026-11-19, both recorded on 
 - Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent
   is a copy. Until it is installed, `claude-sync stuck` says so in every session on that Mac.
 
-#### Copy the records before a count (#3413)
+#### Count the records through one reader (#5949)
 
 Because this job removes agent and run transcripts at 14 days, and Claude Code removes Dan's own at
-30, a count that reads `~/.claude/projects` over "the last N days" can read fewer days than it says,
-and a recount hours later reads a different set. So a count first runs `tools/record-copy.py`:
+30, a count that lists `~/.claude/projects` itself can read fewer days than it says. Three counts in
+December said their records went back 261 days: the files that old were a plugin's logs, which sit
+beside the transcripts. So every count takes its files from `hooks/lib/transcript_records.py`, which
+is installed with the hooks and works from any repository:
+
+- In Python: put `~/.claude/hooks/lib` on `sys.path`, `import transcript_records`, then
+  `reading = transcript_records.read(days=30)` and `reading.paths()`, or `paths("sessions")` and
+  `paths("agents")` for one half.
+- From anything else: `python3 ~/.claude/hooks/lib/transcript_records.py paths --days 30` prints the
+  paths, one a line, and `window --days 30` prints only how far back the records go.
+- Both say, for Dan's own sessions, agent records, and worktree and temporary folder runs, how many
+  transcripts are in the window, how far back that kind really reaches, how many transcripts the
+  daily cleanup removed and when it last removed any record of that kind (from `removed.log`), and
+  in capitals when the window asked for is longer than that. The Python form prints it on standard
+  error by itself, so a count cannot forget it. When `removed.log`, or a line of it, cannot be read,
+  no kind is said to have the whole window, only how far back its oldest record goes.
+- A window that ended before now is asked for with both its ends (`since` and `until`, as seconds),
+  and what is said is the part of that window each kind has.
+- A `.jsonl` file that is no transcript is left out, and how many there were is said: a plugin's log,
+  or a workflow's `journal.jsonl` beside its agents, where only a file named `agent-<id>.jsonl` is
+  read. A main session under a name Claude Code does not use today is read and said, and does not set
+  how far back its kind reaches. A link or folder in a transcript's place is said apart. A folder that
+  cannot be listed, or a project or session folder that is a link (never followed), stops the
+  command, and is in `reading.unread` for a Python caller, which says it or counts it.
+
+`hooks/count-script-notice.sh` runs after every script a session writes, by a file tool or in a
+heredoc. When the script lists `~/.claude/projects` itself, it tells the session the reader's name
+and the line to write. It never refuses: of 293 past scripts naming the folder it meets 239, and 15 of
+those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the paths
+`script_paths.py` works out (`script_tree.py` reads JavaScript, `shell-words.py` shell):
+
+- It meets a script that lists the folder, or anything under it that spans sessions, however the path
+  is spelled: whole, joined, split over names, added to a name with `+=`, from a working folder, or
+  by an option such as `root_dir` or `cwd`. In Python and JavaScript that is any call that walks,
+  reads or globs a folder, and a shell command either runs whose own words name the folder. In shell
+  it is find, ls, rg or `grep -r` on it, also after a setting (`LC_ALL=C`, `env TZ=UTC`), or a `*`
+  the shell opens itself, in any command or loop. JavaScript is read only when it names `.jsonl`.
+- It says nothing of a script that takes its files from the reader, or of one that looks up one
+  project, session or agent, one id tried in each project included. Nor of one that searches other
+  files for the folder's name: the pattern of rg or `grep -r` is no place searched. Nor of a heredoc
+  handed to a program that is given its script (a file, `-c`, `-e` or `-m`), which is only data. Where
+  the script is a name alone (`python3 "$SCRIPT"`), or an option it does not know may take the next
+  word, the heredoc is still read as the script.
+- It does not see a program other than those four that walks the folder by itself, such as fd, du or
+  tar, a script given as `python3 -c` or `node -e`, `pushd`, any other language, a script file whose
+  name has no ending or ends in `.mts` or `.cts`, a script fed to a shell, Python or Node that a
+  program it does not pass over starts (`uv run python3 -`, `ssh`, `bash -lc 'python3 -'`), or a
+  script that is handed the folder and never names it. Nor does it see a shell command that a Python
+  or JavaScript script runs in the folder without naming it (by `cwd`, or after `os.chdir`), or one
+  written as a list that hands a shell its text (`["bash", "-c", "find ..."]`).
+- A path or pattern that comes from outside the script (its command line, a file) is taken for one
+  session and nothing is said, and a script that walks every session and keeps one afterwards is met.
+- A script it cannot read goes ahead and is said to be unread.
+
+The counting tools under `tools/` all take their files from the reader and print its lines with
+their results (`tools/lib/session-records.ts` is the TypeScript half). `tools/cache-usage.py --post`,
+`tools/lesson-citations.py` and `tools/review-before-pr-count.py`, whose output is held to a fixed
+form, give the days each kind reaches (`review-before-pr-count.py`: only the kinds that count reads;
+`cache-usage.py`: the days of the window asked for that each kind has), how many folders could not be listed or are links, and how many removal logs or lines of
+them could not be read, as numbers in it. Tests:
+`hooks/test-transcript-records.sh`, `hooks/test-count-script-notice.sh`.
+
+#### Copy the records before a count (#3413)
+
+A recount hours later reads a different set, since the cleanup runs every day. So a count that will
+be made again first runs `tools/record-copy.py`, which finds the records through the reader above:
 
 - `python3 tools/record-copy.py report --days 14` says, for Dan's own sessions, agent records, and
   worktree and temporary folder runs (sorted by `transcript_files` in keep_rules.py, never a copy of
-  it), how many files fall in the window and how far back the oldest one is. It writes nothing.
+  it), how many transcripts fall in the window and how far back that kind reaches. It writes nothing.
 - `python3 tools/record-copy.py copy --days 14 --label 3230` copies the records in the window to
   `~/.claude/state/record-copies/<label>-<date and time>/projects/`, each with its own time, readable
   only by this user, and prints how many files it holds for each date. The count reads that copy.
-- Both refuse a window longer than the oldest record of a kind asked for (`--kinds own,agent,run`),
-  unless `--accept-shorter`, when they state the window each kind really has.
+- Both refuse a window longer than a kind asked for reaches (`--kinds own,agent,run`), unless
+  `--accept-shorter`, when they state the window each kind really has. A record left behind when
+  others of its age were removed does not lengthen what its kind reaches (#5949). A removal log that
+  cannot be read is refused the same way, and an accepted copy says so in its `COPY.txt`.
 - The copy lives in `~/.claude/state`, which the sync never carries, the keep rules never walk, and
   `/disk-clean` never offers. Nothing removes a copy: delete it with the `rm -rf` line it prints
   once the count is finished.
@@ -2564,7 +2630,8 @@ the reading, a Mac whose counts say its review ledger was absent or unreadable) 
 changes the length; the job passes `--lessons payload/LESSONS.md`.
 
 **How the counts travel.** Each Mac counts its own transcripts (`tools/lesson-citations.py`, whose
-header now carries `AT`, the UTC instant counted) and records them with
+header now carries `AT`, the UTC instant counted, and `REACH`, how many days back each kind of
+transcript goes, so counts over 60 days say how much of them was there, #5949) and records them with
 `claude-sync record-lesson-counts <file>`, which writes `lesson-counts/<host>.tsv` in the repo and
 commits it under the sync lock; the next sync carries it, the same way `lesson-bands/` travels. One
 file per Mac, so two Macs never conflict. It refuses counts naming another Mac, counts with no time
@@ -6428,7 +6495,8 @@ counts as real. Nothing is deleted from the record.
 
 The record cannot say how many Bash calls its refusals were out of, or whether a refusal taught
 anything. `python3 tools/wrapped-refusal-followups.py --since <day> --until <day>` reads this Mac's
-transcripts for both: every Bash call in the period, each refusal the gate wrote back, the shape
+transcripts for both: every Bash call in the period, those of a workflow's agents included, each
+refusal the gate wrote back, the shape
 today's gate gives each refused command (it reruns the gate itself on it, with a throwaway record),
 the script a script-file refusal names (by name only for the shared config's own installed files),
 and what came next per episode: the git, gh or rtk part run on its own, an override, or neither
@@ -19729,8 +19797,9 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   repository's worktree folders and any folder it was in before a move; check which folders it
   matched before comparing two runs. A part starting with a dash is written `--project=-...`.
   It can be repeated, or left out to read every project. Its INPUT line says how many
-  files and requests it read. A file it cannot open, a folder it cannot list, and a file whose
-  read fails part way are each named on an UNREADABLE line; from the last, nothing is counted.
+  files and requests it read. A file it cannot open, a folder it cannot list, a project or session
+  folder that is a link (never followed), and a file whose read fails part way are each named on an
+  UNREADABLE line; from the last, nothing is counted.
   A line that is not JSON, is nested too deep to parse, or carries an id that is not a string is
   counted on its file's MALFORMED line, and the rest of that file is read. Any of these puts
   `complete=no` on END.
@@ -22859,8 +22928,9 @@ variable set anywhere in the line, a file written, or another program in front c
 line holding anything else is no helper form, harmless or not. Every other way of merging there is
 refused in words that name those two forms (`pinnedFormOf` and `refusalOf` in
 `hooks/mergedeploy.ts`, the helper's shape read by `plainHelperLine` in the mod's copy of mod-kit's
-`hooks/helperline.ts`), and a deploy typed there (`wrangler deploy`, `gh workflow run`) is refused
-as before. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
+`hooks/helperline.ts`), and a deploy tool typed there (`wrangler deploy`) is refused as before; a
+`gh workflow run` there is judged as in any `mergeOnly` repository, by the `nightWorkflows` rule
+below. Any other `deployingMerge` value, or one on an entry that does not say `"mergeDeploys":
 true`, makes the whole file unreadable. So does an entry that says `deployingMerge` without
 `"deployChecks": ["<check name>", ...]`, the names of the checks that are that repository's deploy
 (at least one, none blank), and one that says `deployChecks` without `deployingMerge`: a merge there
@@ -22920,7 +22990,85 @@ refuses the call, for the helper however it names its repository and for a typed
 the merge helper asks it again before each merge it sends. A repository's record that cannot be
 read or written refuses the merges of that repository only, a named revert or fix among them, and
 says why, while another repository is judged from its own files; `docs/mods-design.md` has the
-whole rule. Dan's list,
+whole rule. A `mergeOnly` entry may also say `"nightWorkflows": ["<workflow file>", ...]` (#4925; no
+entry says it unless Dan writes it), as in `{ "repo": "o/r", "mergeDeploys": false,
+"nightWorkflows": ["visual-baselines.yml"] }`: the workflows a sleeping session may start there,
+each a file name with no folder that ends `.yml` or `.yaml`, at least one. Anything else under that
+key makes the whole file unreadable. A start goes ahead only as
+`gh workflow run <file> --ref <branch>` (with `-R` or `--repo` at most), the file on that list and
+the branch written out, and
+only once GitHub, asked at that moment, names another branch as the repository's default and shows
+an open pull request from that branch whose head repository is the same repository, never a fork
+(`startOf`, `startRefusal` and `nightAsksOf` in `hooks/mergedeploy.ts`, `judgeNightAsks` in
+`hooks/nightruns.ts`). No `--ref`, an input (`-f`, `-F`, `--json`), a workflow named by its title
+or id, a name or branch the shell fills in, and a start through the API are refused, and so is a
+workflow the list does not hold, in words that say the list was read and not whether the workflow
+deploys. A listed start is let through in one shape only (`notOnePlainStart`, on `PLAIN_START`),
+as a rerun is: its whole text is one line, an optional `cd <folder> &&`, an optional
+`GH_TOKEN=<token>` (letters, digits and `_`, or `$(gh auth token -u <account>)`, bare or in double
+quotes), an optional `rtk`, then `gh workflow run ...` in plain words, then at most output
+redirections and one pipe into `tail`, `head` or `cat`. Every other call that makes a listed start
+is refused before GitHub is asked, in words that say the shape that goes through: a second
+command, a loop, `xargs`, `find -exec`, `bash -c`, any other program or setting in front of gh
+(`env -C`, `sudo -D`, `pnpm -C`, `pnpm -r exec`, `GIT_DIR=`, `GH_REPO=`, `PATH=`), a variable, a
+substitution. The rule names what goes through because a list of what to refuse missed a spelling
+in each of three reviews: a program in front can run gh in another folder, repeat it or add words,
+and a setting in the line can send gh to another repository, none of which the start's own words
+show. A start
+or a rerun that names no repository is refused where `GH_REPO` in the session's own environment
+names another repository than the folder's, or one that cannot be read, since gh would act there;
+named with `--repo` it is judged as before. Where the session's `GH_HOST` names another host than
+github.com, every start and rerun is refused, whatever repository it names (`elsewhereOf`; both
+are read by `sessionGh` in `hooks/register.ts`, as phase 3 reads them). In every repository that
+may not deploy tonight (a `mergeOnly` one, one that waits, one
+on no list, and every repository on a night whose lists file did not read) a rerun
+(`gh run rerun <run id>`, with `--failed` or `--debug`, or `--job <job id>`, whose run GitHub is
+asked to name, and the same write through `gh api`) goes ahead only where GitHub says a
+`pull_request` event started the run (#4919) and the branch that run ran for still has an open
+pull request from the same repository, asked as a start asks it (`heldForNoOpenPull`). A workflow
+on `pull_request: types: [closed]` reports that event too and can deploy the merge, so a run whose
+pull request merged or closed is not rerun, nor is one that ran for a fork's branch or one whose
+branch GitHub does not name. A rerun goes ahead once a night for each run: the rerun let through
+is written to `state/sleep/reruns/<generation>/` with the attempt GitHub showed, by an operation
+that never replaces a file, and a later rerun of that run is refused once GitHub shows a later
+attempt. Both asks of one call are judged before either runs, so a rerun is let through in one
+shape only (`plainRerunLine`): the call makes one rerun and its whole text is one line, an
+optional `cd <folder> &&`, an optional `GH_TOKEN=<token>` as a listed start may carry it (one
+constant for both, `AS_AN_ACCOUNT`, since where only the account that is not active can see a
+repository no rerun could be sent there otherwise), an optional `rtk`, then `gh run rerun ...` or
+`gh api ...` in plain
+words (quoted plain text included), then at most output redirections and one pipe into `tail`,
+`head` or `cat`. The token chooses the account gh sends the rerun as and nothing else: GitHub is
+asked about the run as every account gh is logged in to until one answers, whatever token stands
+in front. Every other call that makes a rerun (a second command, `gh run watch` after it
+included, a loop, `find -exec`, `bash -c`, a variable, any other substitution or setting, another
+program in front)
+is refused before GitHub is asked, in words that say the shape that goes through. The flags a
+rerun carries are on a short list too: `RERUN_FLAGS` for `gh run rerun`, and for `gh api` the
+method, a header, a field, `--include`, `--silent` and `--jq` (`API_RERUN_FLAGS`). So a rerun
+with `--hostname`, which gh sends to another host while GitHub.com is asked about the run, is
+refused, and so are `--input` and `--paginate`. Its `gh api` path is wholly
+`repos/<owner>/<name>/actions/...`: a full address (`https://<host>/...`), which was judged as the
+folder's repository whatever host it names, is refused as well, and so is a path whose front the
+shell fills in (`repos/$REPO/actions/runs/12/rerun`), which was read as no rerun at all. A start
+or a rerun refused only for its form, and told the form to send, is not kept for the morning
+(`otherForm`), since the corrected call has other text and a kept row would offer Dan what
+already ran; every other such refusal is kept, but one GitHub's silence caused. Where one call
+holds both, the refusal that is kept is the one given (`judgeNight` judges every act and gives a
+refusal for form alone only where there is no other), so a held merge written after a rerun
+still reaches the morning. A run or
+job id that is not a number written out, a check asked for again through the API (`rerequest`),
+and a rerun whose repository cannot be told are refused there; the last is let through only on a
+night whose lists read and hold nothing but repositories that may deploy, and not where the
+session's `GH_REPO` or `GH_HOST` sends gh elsewhere, which refuses on every night. An answer
+GitHub does
+not give (a rate limit, a server error, a time out, no login) refuses in words that say the same
+command may be sent again. `gh: Not Found (HTTP 404)` from every account gh is logged in to is
+final: GitHub has no such run, job or repository that those accounts can see. It is final only
+where every one of them was asked (`apiFailureOf`): where gh could not list its accounts or gave
+no token for one, the 404 refuses as a command to send again. A full page of pull
+requests with none from that branch refuses for the night too. Where the repository may deploy,
+a start and a rerun are let through as before and GitHub is asked nothing. Dan's list,
 confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
 below, without naming the
 repositories (#2112). Labels are not judged
@@ -23995,6 +24143,10 @@ read the whole issue list and found no issue naming it, gets one spool note aski
 about its structure, at most once per 30 days per file (a claim file in `escalated/` there). A
 runner that fails is said in the review at most once a week. A suite never reaches the real log:
 under a test run or a redirected spool nothing runs unless `CLAUDE_AREA_CHECK_DIR` names a folder.
+The review's own reads of the spool (the list of findings, whether any is waiting, and the weekly
+held back count) are said too when one could not be made, by name and exit code, at most once every
+30 minutes in a session and never by making a review speak (#4948). A pending file that will not
+open is named in every project, since it may hold any project's records.
 
 </td><td>
 
@@ -25805,7 +25957,8 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a
    machine, turning maintenance mode on, and an update that sets `paused` all count.
 
-So labels, milestones, editing and closing issues, comments in any repository, rerunning checks,
+So labels, milestones, editing and closing issues, comments in any repository, rerunning checks
+in a repository that may deploy (in any other, only a pull request's run, once a night: #4919),
 deleting a merged branch, database writes that delete nothing (below), any page in Chrome and code the guard cannot read all go
 ahead. Deleting a label or a milestone itself counts under 4, while taking one off an issue does
 not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,
@@ -26133,6 +26286,46 @@ deploy, one whose check was skipped beside a check that failed, and
 a record of deploys that could not be read, are also the first rows of the morning, asked only where
 one needs him (#5715).
 A night whose deploys all went live asks him nothing.
+
+**Starting a workflow, or rerunning a run, where a repository only merges** (#4925, #4919). A
+`mergeOnly` entry can name the workflows a sleeping session may start in that repository, by file
+name, under `nightWorkflows`, as in `{ "repo": "o/r", "mergeDeploys": false, "nightWorkflows":
+["visual-baselines.yml"] }`. No repository has such a list until you add one, and it counts from
+the next night. A workflow on the list is started only as `gh workflow run <file> --ref <branch>`,
+and only when GitHub shows, at that moment, an open pull request from that branch in the same
+repository (not from a fork) and the branch is not the default branch. A workflow that is not on
+the list, one with no `--ref`, one given inputs, and one named any other way wait for the morning;
+the refusal says the list does not hold it, never that it deploys, since nothing read that. The
+list is a judgment about each workflow that only you can make: one that deploys or writes outside
+a pull request's checks should not go on it, and nothing here checks what a listed workflow does.
+The start has to be the whole call, one plain line: `cd <folder> &&` at most in front of it,
+`GH_TOKEN=$(gh auth token -u <account>)` and `rtk` at most before `gh`, `--repo` at most beside
+`--ref`, and after it only output redirections and one pipe into `tail`, `head` or `cat`. A call
+that does anything else beside it (a second command, a loop, another program or a setting such as
+`GIT_DIR=` in front of gh) is refused and told that shape, since gh could then act somewhere the
+line does not show, or more than once. With `GH_REPO` in the session's environment naming another
+repository, a start or a rerun has to name its own with `--repo`; with `GH_HOST` naming another
+host, both wait, on every night, one whose repositories may all deploy included.
+A rerun (`gh run rerun`) goes ahead only where GitHub says a pull request started the run, so a
+deploy that already ran on the main branch, a scheduled run and a run started by hand are not
+rerun overnight. The branch of that run must also still have an open pull request in the same
+repository, so a run that fired when its pull request merged or closed, which can be a deploy, is
+not rerun either. Each run is rerun once a night at most, so a real failure cannot loop. That
+holds in every repository that may not deploy overnight: one that only merges, one that waits, one
+on no list, and all of them on a night when the lists file could not be read. The rerun has to be
+the whole call, one plain `gh run rerun` line, with `GH_TOKEN=$(gh auth token -u <account>)` in
+front where another account has to send it: a call that does anything else beside it (a second
+rerun, a loop, even `gh run watch` after it) is refused and told the shape that goes through, and
+so is a rerun through `gh api` with `--hostname` or a full address, which can name another host.
+When
+GitHub cannot be asked, the command is refused and may be sent again; when GitHub says, to every
+account gh is logged in to, that there is no such run, it is refused for the night. A start or a
+rerun refused for the night is a row of your morning pickers, beside the merges and deploys held
+there. One refused only for how it was written, and told how to send it, is not: the session
+sends it again the right way, and a row for the first try would offer you something that
+already ran. A bad `nightWorkflows` makes the whole file unreadable,
+like any other bad entry. Where a repository may deploy, starting a workflow and rerunning a run
+work overnight as they did before.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
 noted something overnight; a session with nothing to say gets none. Each is kept in that night's
