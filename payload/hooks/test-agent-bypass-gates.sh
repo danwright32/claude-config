@@ -1790,7 +1790,11 @@ ONE_WIDE=$'git commit --no-verify -m "caf\xc3\xa9 \xe2\x98\x95 \xf0\x9f\x8e\x89 
 ONE_BAD_HEAD='{"session_id":"s-5138","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"toolu_06","agent_id":"a1b2c3d4","tool_input":{"command":"'
 ONE_BAD_SKIP="$ONE_BAD_HEAD"$'git c\\\\ommit -n -m caf\xe9"}}'
 ONE_BAD_LS="$ONE_BAD_HEAD"$'ls caf\xe9"}}'
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/test_bad_byte_locale.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/test_bad_byte_locale.sh" || {
+  echo "FAIL: $(basename "$0"): lib/test_bad_byte_locale.sh is missing, so this suite cannot ask for a locale that reads several bytes as one character."
+  printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$((fail + 1))"
+  exit 1
+}
 one_locales=(C)
 if BAD_BYTE_LOCALE="$(bad_byte_locale)" && [ "$(LC_ALL="$BAD_BYTE_LOCALE" bash -c 'printf %s "${#1}"' _ $'\xc3\xa9' 2>/dev/null)" = 1 ]; then
   one_locales+=("$BAD_BYTE_LOCALE")

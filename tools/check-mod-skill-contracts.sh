@@ -69,7 +69,7 @@ for skill in "$dir"/skills/*/SKILL.md; do
     while IFS= read -r ex; do
       [ -n "$ex" ] || continue
       if [ "$ex" != "$n" ]; then
-        echo "check-mod-skill-contracts: $rel shows \"contract\": $ex in an example, and states contract $n with $mod"
+        echo "check-mod-skill-contracts: $rel or a part beside it shows \"contract\": $ex in an example, and states contract $n with $mod"
         failed=1
       fi
     done <<EXAMPLES

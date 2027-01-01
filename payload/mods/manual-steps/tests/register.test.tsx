@@ -3516,6 +3516,14 @@ test('a pinned question is one row, however many times the turn ends on it (#607
   expect((await bandText($)).filter(l => l.includes(REFUSED_PICKER_QUESTION))).toHaveLength(1)
 })
 
+test('a pinned question asked again with a word in bold is the same row (#6150)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: afterRefusal() })
+  await start($)
+  await pinnedQuestion($, w)
+  await turnStop($, REFUSED_PICKER_REPLY.replace(' once,', ' **once**,'), true)
+  expect((await bandText($)).filter(l => l.includes('Can I list the files'))).toHaveLength(1)
+})
+
 test('a pinned question is drawn as the row any step added to the card is drawn (#6073)', withCaller, async ($, on) => {
   const { w } = world(on, { turn: afterRefusal() }, {}, { KIT_DANS: '1' })
   await start($)

@@ -909,6 +909,9 @@ const holdOf = (card: StepsCard) => (!card.isCarried ? ('shown' as const) : card
 
 type Pinned = { value: Awaited<ReturnType<ManualSteps['add']>>; deny?: undefined } | { deny: string; value?: undefined }
 
+const isSameRow = (one: StepsStep, other: StepsStep): boolean =>
+  isQuestionRow(one) && isQuestionRow(other) ? isSameQuestion(wholeTitle(one), wholeTitle(other)) : wholeTitle(one) === wholeTitle(other)
+
 const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0], mark: Pick<StepsStep, 'isQuestion' | 'wholeQuestion'> = {}): Promise<Pinned> => {
   if (!interactive) return { value: { isShown: false, reason: 'this session has nobody at its prompt' } }
   const made = cardFrom({ heading: e.heading, steps: [{ ...e.step, checked: 'not-done' }] })
@@ -924,7 +927,7 @@ const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0],
   }
   const how = await change($, card => {
     if (!card || nextStep(card) === undefined) return { card: { ...made.card, steps: [added] }, out: 'shown' as const }
-    if (card.steps.some(s => !s.finished && wholeTitle(s) === wholeTitle(added))) return { card, out: holdOf(card) }
+    if (card.steps.some(s => !s.finished && isSameRow(s, added))) return { card, out: holdOf(card) }
     return { card: withStep(card, added, made.card.heading), out: holdOf(card) }
   })
   if (how === HELD_UNCHECKED) return { value: { isShown: false, held: HELD_UNCHECKED, reason: CARRIED_HELD } }

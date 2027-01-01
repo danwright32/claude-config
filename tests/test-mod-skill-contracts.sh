@@ -48,7 +48,7 @@ payload "$TMP/part-old" 2 2 2
 printf '\n**Read [part.md](part.md) before you ask.**\n\nThe end.\n' >> "$TMP/part-old/skills/steps/SKILL.md"
 printf '# Part\n\nPart of [SKILL.md](SKILL.md).\n\n`{ "contract": 1 }`\n' > "$TMP/part-old/skills/steps/part.md"
 run "$TMP/part-old"
-[ "$code" -eq 1 ] && printf '%s' "$out" | grep -q 'shows "contract": 1 in an example' && check "an old number in a part moved beside the skill fails" ok || check "an old number in a part moved beside the skill fails" "exit $code: $out"
+[ "$code" -eq 1 ] && printf '%s' "$out" | grep -q 'SKILL.md or a part beside it shows "contract": 1 in an example' && check "an old number in a part moved beside the skill fails" ok || check "an old number in a part moved beside the skill fails" "exit $code: $out"
 
 rm -f "$TMP/part-old/skills/steps/part.md"
 run "$TMP/part-old"

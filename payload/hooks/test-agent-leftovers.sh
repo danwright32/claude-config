@@ -57,15 +57,6 @@ printf '#!/bin/sh\nexit 0\n' > "$WORK/disk-ok"; chmod +x "$WORK/disk-ok"
 export AGENT_SCRATCH_FREE_SPACE_CHECK="$WORK/disk-ok"
 SESSION="sess-one"
 NOW=1795620000   # a fixed instant: every time below is this plus or minus seconds
-# The world a case stands in: fixture <name> then lines on stdin, each one of
-#   proc <pid> <ppid> <pgid> <started, seconds from NOW> <command...>
-#   mark <session> <pid> <made, seconds from NOW> [command...]   a shell that recorded itself: with a
-#        command, its marker holds the start string of a Bash tool shell running that command; with
-#        none it is empty, as a time limit runner's is and as every shell's was before commands
-#        were recorded
-#   raw  <session> <pid> <made> <text...>                  a marker holding that text and nothing else
-#   bash <agent file> <tool id> <began> <ended or -> <command...>   a Bash call in a transcript
-#   hook <agent file> <tool id> <at> <command...>          a hook rewrote that call to this command
 fixture() {
   local name="$1"
   mkdir -p "$WORK/$name"
