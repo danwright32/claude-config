@@ -19,8 +19,11 @@ check(){ local name="$1"; shift; if "$@"; then pass=$((pass + 1)); echo "ok: $na
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill-kept.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 SKILL="$WORK/whole.md"
-python3 "$ROOT/payload/hooks/lib/skill-audit.py" whole "$ROOT/payload/skills/bigger-is-better" > "$SKILL"; rc=$?
-check "the skill is put back together with the parts moved to files beside it" test "$rc" -eq 0
+if ! python3 "$ROOT/payload/hooks/lib/skill-audit.py" whole "$ROOT/payload/skills/bigger-is-better" > "$SKILL" 2> "$WORK/whole.err"; then
+  echo "FAIL: the skill could not be put back together with the parts beside it: $(cat "$WORK/whole.err" "$SKILL" | tail -3)"
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
 
 cat > "$WORK/kept.py" <<'PY'
 import re, sys

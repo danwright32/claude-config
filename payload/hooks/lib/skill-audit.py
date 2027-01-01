@@ -1250,6 +1250,8 @@ def moved_words(path: str) -> list:
     head = part_line(lines)
     if head is None:
         raise ValueError(f"it has no line starting {PART_OF!r} near its top")
+    if "" not in lines[head:]:
+        raise ValueError(f"its paragraph starting {PART_OF!r} has no blank line after it")
     return lines[lines.index("", head) + 1:]
 
 

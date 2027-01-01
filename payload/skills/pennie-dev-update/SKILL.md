@@ -688,7 +688,7 @@ files in the session scratchpad.
 A change labeled `changelog/announce` also owes agents a post, written in its pull request under
 `## Announcement` and approved word for word by Dan at merge. Once the change is live the post is
 saved as a Slack draft in the repo's announcements channel and Dan sends it; this skill sends
-nothing, and saves a draft only when Dan picks "Draft it now" below. What it does is the safety net
+nothing, and saves a draft only when Dan picks "Draft it now". What it does is the safety net
 Dan chose on 2026-11-25: every run lists each announcement not yet settled, so an unsent one is
 seen.
 

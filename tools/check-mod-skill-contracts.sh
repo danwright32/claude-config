@@ -13,7 +13,8 @@
 #   - every mod holding CONTRACT is stamped by some skill (a version nothing states guards nothing).
 #
 # Exit codes, each distinct (L11): 0 every pair agrees (the count is printed, so none is visibly
-# none, L98), 1 at least one disagreement, each named, 2 the payload folder is not there.
+# none, L98), 1 at least one disagreement, or a skill that could not be read with its parts put back,
+# each named, 2 the payload folder is not there.
 set -u
 dir="${1:-}"
 if [ -z "$dir" ] || [ ! -d "$dir/skills" ] || [ ! -d "$dir/mods" ]; then

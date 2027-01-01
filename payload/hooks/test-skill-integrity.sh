@@ -265,6 +265,10 @@ printf '# Omega: one\n\nThe words of one.\n' > "$W/one.md"
 out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && has "$out" "one.md: SKILL.md points at it and it could not be read: it has no line starting" && ok \
   || bad "a part that does not say it is one is refused by name (rc=$rc)" "$out"
+printf '# Omega: one\n\nPart of [SKILL.md](SKILL.md), which says when to read this.\nThe words of one.\n' > "$W/one.md"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "one.md: SKILL.md points at it and it could not be read: its paragraph starting 'Part of [SKILL.md](SKILL.md)' has no blank line after it" && ok \
+  || bad "a part whose opening paragraph runs into its words is refused for the missing blank line (rc=$rc)" "$out"
 part one
 printf '## One\n\n**Read [one.md](one.md) before one.**' > "$W/SKILL.md"
 out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
