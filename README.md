@@ -1078,20 +1078,82 @@ removes and `/disk-clean` offers with a tick (Dan, 2026-11-19, both recorded on 
 - Install it on a Mac: `claude-sync install-autosync`, run once on each Mac, since a launch agent
   is a copy. Until it is installed, `claude-sync stuck` says so in every session on that Mac.
 
-#### Copy the records before a count (#3413)
+#### Count the records through one reader (#5949)
 
 Because this job removes agent and run transcripts at 14 days, and Claude Code removes Dan's own at
-30, a count that reads `~/.claude/projects` over "the last N days" can read fewer days than it says,
-and a recount hours later reads a different set. So a count first runs `tools/record-copy.py`:
+30, a count that lists `~/.claude/projects` itself can read fewer days than it says. Three counts in
+December said their records went back 261 days: the files that old were a plugin's logs, which sit
+beside the transcripts. So every count takes its files from `hooks/lib/transcript_records.py`, which
+is installed with the hooks and works from any repository:
+
+- In Python: put `~/.claude/hooks/lib` on `sys.path`, `import transcript_records`, then
+  `reading = transcript_records.read(days=30)` and `reading.paths()`, or `paths("sessions")` and
+  `paths("agents")` for one half.
+- From anything else: `python3 ~/.claude/hooks/lib/transcript_records.py paths --days 30` prints the
+  paths, one a line, and `window --days 30` prints only how far back the records go.
+- Both say, for Dan's own sessions, agent records, and worktree and temporary folder runs, how many
+  transcripts are in the window, how far back that kind really reaches, how many transcripts the
+  daily cleanup removed and when it last removed any record of that kind (from `removed.log`), and
+  in capitals when the window asked for is longer than that. The Python form prints it on standard
+  error by itself, so a count cannot forget it. When `removed.log`, or a line of it, cannot be read,
+  no kind is said to have the whole window, only how far back its oldest record goes.
+- A window that ended before now is asked for with both its ends (`since` and `until`, as seconds),
+  and what is said is the part of that window each kind has.
+- A `.jsonl` file that is no transcript is left out, and how many there were is said: a plugin's log,
+  or a workflow's `journal.jsonl` beside its agents, where only a file named `agent-<id>.jsonl` is
+  read. A main session under a name Claude Code does not use today is read and said, and does not set
+  how far back its kind reaches. A link or folder in a transcript's place is said apart. A folder that
+  cannot be listed, or a project or session folder that is a link (never followed), stops the
+  command, and is in `reading.unread` for a Python caller, which says it or counts it.
+
+`hooks/count-script-notice.sh` runs after every script a session writes, by a file tool or in a
+heredoc. When the script lists `~/.claude/projects` itself, it tells the session the reader's name
+and the line to write. It never refuses: of 293 past scripts naming the folder it meets 239, and 15 of
+those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the paths
+`script_paths.py` works out (`script_tree.py` reads JavaScript, `shell-words.py` shell):
+
+- It meets a script that lists the folder, or anything under it that spans sessions, however the path
+  is spelled: whole, joined, split over names, added to a name with `+=`, from a working folder, or
+  by an option such as `root_dir` or `cwd`. In Python and JavaScript that is any call that walks,
+  reads or globs a folder, and a shell command either runs whose own words name the folder. In shell
+  it is find, ls, rg or `grep -r` on it, also after a setting (`LC_ALL=C`, `env TZ=UTC`), or a `*`
+  the shell opens itself, in any command or loop. JavaScript is read only when it names `.jsonl`.
+- It says nothing of a script that takes its files from the reader, or of one that looks up one
+  project, session or agent, one id tried in each project included. Nor of one that searches other
+  files for the folder's name: the pattern of rg or `grep -r` is no place searched.
+- It does not see a program other than those four that walks the folder by itself, such as fd, du or
+  tar, a script given as `python3 -c` or `node -e`, `pushd`, any other language, a script file whose
+  name has no ending or ends in `.mts` or `.cts`, or a script that is handed the folder and never
+  names it. Nor does it see a shell command that a Python or JavaScript script runs in the folder
+  without naming it (by `cwd`, or after `os.chdir`), or one written as a list that hands a shell its
+  text (`["bash", "-c", "find ..."]`).
+- A path or pattern that comes from outside the script (its command line, a file) is taken for one
+  session and nothing is said, and a script that walks every session and keeps one afterwards is met.
+- A script it cannot read goes ahead and is said to be unread.
+
+The counting tools under `tools/` all take their files from the reader and print its lines with
+their results (`tools/lib/session-records.ts` is the TypeScript half). `tools/cache-usage.py --post`,
+`tools/lesson-citations.py` and `tools/review-before-pr-count.py`, whose output is held to a fixed
+form, give the days each kind reaches (`cache-usage.py`: the days of the window asked for that each
+kind has), how many folders could not be listed or are links, and how many removal logs or lines of
+them could not be read, as numbers in it. Tests:
+`hooks/test-transcript-records.sh`, `hooks/test-count-script-notice.sh`.
+
+#### Copy the records before a count (#3413)
+
+A recount hours later reads a different set, since the cleanup runs every day. So a count that will
+be made again first runs `tools/record-copy.py`, which finds the records through the reader above:
 
 - `python3 tools/record-copy.py report --days 14` says, for Dan's own sessions, agent records, and
   worktree and temporary folder runs (sorted by `transcript_files` in keep_rules.py, never a copy of
-  it), how many files fall in the window and how far back the oldest one is. It writes nothing.
+  it), how many transcripts fall in the window and how far back that kind reaches. It writes nothing.
 - `python3 tools/record-copy.py copy --days 14 --label 3230` copies the records in the window to
   `~/.claude/state/record-copies/<label>-<date and time>/projects/`, each with its own time, readable
   only by this user, and prints how many files it holds for each date. The count reads that copy.
-- Both refuse a window longer than the oldest record of a kind asked for (`--kinds own,agent,run`),
-  unless `--accept-shorter`, when they state the window each kind really has.
+- Both refuse a window longer than a kind asked for reaches (`--kinds own,agent,run`), unless
+  `--accept-shorter`, when they state the window each kind really has. A record left behind when
+  others of its age were removed does not lengthen what its kind reaches (#5949). A removal log that
+  cannot be read is refused the same way, and an accepted copy says so in its `COPY.txt`.
 - The copy lives in `~/.claude/state`, which the sync never carries, the keep rules never walk, and
   `/disk-clean` never offers. Nothing removes a copy: delete it with the `rm -rf` line it prints
   once the count is finished.
@@ -2557,7 +2619,8 @@ the reading, a Mac whose counts say its review ledger was absent or unreadable) 
 changes the length; the job passes `--lessons payload/LESSONS.md`.
 
 **How the counts travel.** Each Mac counts its own transcripts (`tools/lesson-citations.py`, whose
-header now carries `AT`, the UTC instant counted) and records them with
+header now carries `AT`, the UTC instant counted, and `REACH`, how many days back each kind of
+transcript goes, so counts over 60 days say how much of them was there, #5949) and records them with
 `claude-sync record-lesson-counts <file>`, which writes `lesson-counts/<host>.tsv` in the repo and
 commits it under the sync lock; the next sync carries it, the same way `lesson-bands/` travels. One
 file per Mac, so two Macs never conflict. It refuses counts naming another Mac, counts with no time
@@ -6421,7 +6484,8 @@ counts as real. Nothing is deleted from the record.
 
 The record cannot say how many Bash calls its refusals were out of, or whether a refusal taught
 anything. `python3 tools/wrapped-refusal-followups.py --since <day> --until <day>` reads this Mac's
-transcripts for both: every Bash call in the period, each refusal the gate wrote back, the shape
+transcripts for both: every Bash call in the period, those of a workflow's agents included, each
+refusal the gate wrote back, the shape
 today's gate gives each refused command (it reruns the gate itself on it, with a throwaway record),
 the script a script-file refusal names (by name only for the shared config's own installed files),
 and what came next per episode: the git, gh or rtk part run on its own, an override, or neither

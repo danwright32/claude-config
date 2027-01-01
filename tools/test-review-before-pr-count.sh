@@ -14,6 +14,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/review-before-pr-count.py"
 HOOKS="$DIR/../payload/hooks"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/review-before-pr-count-test.XXXXXXXX")" || exit 1
@@ -134,6 +135,23 @@ echo "the count: what it reads, and what it prints"
 out="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$NO_LEDGER" 2>&1)"; rc=$?
 check_eq "a count over the records exits 0" "0" "$rc"
 check_eq "it reads the main session's record, and neither the subagent's nor the old one" "1" "$(count_of "$out" "main session records read")"
+check "#5949 it says how far back each kind of record reaches, in whole days under a fixed label" "  whole days back that the agent records reach" "$out"
+KEEP="$(dirname "$REC")/state/keep-rules"
+mkdir -p "$KEEP" "$REC/shut"; printf 'x\n' > "$KEEP/removed.log"
+cut_line="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$NO_LEDGER" 2>&1)"
+check_eq "#5949 a line of the removal log that cannot be read is counted" "1" "$(count_of "$cut_line" "lines of the removal log that could not be read, so the days above may be too many")"
+check_eq "#5949 and the log itself is not said to be unread" "" "$(count_of "$cut_line" "removal logs that could not be read, so the days above may be too many")"
+if locks_out "a folder of records and a removal log that cannot be read" "$KEEP/removed.log" "$REC/shut"; then
+  shut="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$NO_LEDGER" 2>&1)"
+  check_eq "#5949 a folder of records that cannot be listed is counted" "1" "$(count_of "$shut" "folders of records that could not be listed or are links, so not counted below")"
+  check_eq "#5949 a removal log that cannot be read is counted" "1" "$(count_of "$shut" "removal logs that could not be read, so the days above may be too many")"
+fi
+chmod 755 "$REC/shut"; rmdir "$REC/shut"; rm -rf "$KEEP"
+ODD="$WORK/records-odd-names"; mkdir -p "$ODD/proj"; printf '%s\n' '{"type":"user","message":{"role":"user","content":"go"}}' > "$ODD/proj/an-invented-name.jsonl"
+odd="$(python3 -I "$TOOL" --records "$ODD" --days 30 --ledger "$NO_LEDGER" 2>&1)"
+check_eq "#5949 a kind whose only record is under a name that sets no reach is not said to have none" "" "$(count_of "$odd" "records at all of the sessions run at the prompt")"
+check_eq "#5949 and how far back it goes is said not to be known" "1" "$(count_of "$odd" "records of the sessions run at the prompt, none under a name that tells how far back they go")"
+check_eq "#5949 a kind with no record at all is still said to have none" "0" "$(count_of "$odd" "records at all of the agent records")"
 check_eq "it counts the opening by the guard's own test" "1" "$(count_of "$out" "Bash calls the guard reads as opening a pull request")"
 check_eq "it counts the declared review still running at the opening" "1" "$(count_of "$out" "DECLARED: openings the guard would have refused as STILL RUNNING")"
 check_eq "and that it neither reported nor was stopped by the end of the record" "1" "$(count_of "$out" "DECLARED:   the agent neither reported after that nor was stopped by the end of the record")"
@@ -256,7 +274,7 @@ open(sys.argv[1] + "/proj/sessp/subagents/agent-p.jsonl", "w").write(opened(17, 
 PY
 python3 "$WORK/mkpr.py" "$PRREC"
 # A record holding an opening in the window was last written in it.
-touch -t 202612081200 "$PRREC/proj/sessp.jsonl" "$PRREC/proj/sessp/subagents/agent-p.jsonl"
+TZ=America/New_York touch -t 202612081200 "$PRREC/proj/sessp.jsonl" "$PRREC/proj/sessp/subagents/agent-p.jsonl"
 PRBIN="$WORK/prbin"; mkdir -p "$PRBIN"
 cat > "$PRBIN/gh" <<'EOS'
 #!/usr/bin/env bash
@@ -276,6 +294,7 @@ prbefore="$(find "$PRREC" -type f -exec shasum {} + | sort -k2)"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$PRREC" 2>&1)"; rc=$?
 check_eq "the success figures exit 0" "0" "$rc"
 check "they run the planted rows first" "planted rows: all " "$out"
+check "#5949 they say how far back each kind of record reaches" "  whole days back that the agent records reach" "$out"
 check_eq "every pull request gh pr create opened, in a main session's record or a subagent's, once each" "6" "$(count_of "$out" "pull requests gh pr create opened, found in the records")"
 check_eq "a pull request GitHub would not answer for is counted apart" "1" "$(count_of "$out" "could not be read from GitHub, so not counted below")"
 check_eq "merged pull requests opened in the window, the one opened before it and the open one left out" "3" "$(count_of "$out" "MERGED: merged pull requests opened in the window")"
@@ -288,6 +307,19 @@ check_not "no title is printed" "OKAPITITLE" "$out"
 check_not "no pull request address is printed" "acme/widget" "$out"
 check_eq "GitHub was asked once a pull request, the failed opening never" "6" "$(grep -c '^pr view' "$PR_GH_LOG")"
 check_eq "nothing it read was changed" "$prbefore" "$(find "$PRREC" -type f -exec shasum {} + | sort -k2)"
+check_eq "#5949 every record could be opened, and that is said beside the figures" "0" "$(count_of "$out" "records that could not be opened, so what was opened in them is not counted below")"
+ln -s "$WORK/nowhere" "$PRREC/proj/dangling.jsonl"
+dangling="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$PRREC" 2>&1)"; rc=$?
+rm "$PRREC/proj/dangling.jsonl"
+check_eq "#5949 a record that cannot be opened does not stop the figures" "0" "$rc"
+check_eq "#5949 it is counted beside them" "1" "$(count_of "$dangling" "records that could not be opened, so what was opened in them is not counted below")"
+check_eq "#5949 and the pull requests in the others are still found" "6" "$(count_of "$dangling" "pull requests gh pr create opened, found in the records")"
+check "#5949 records that begin partway through the window say how much of it they have" "the agent records do not reach back to the start of the window asked for: the window it really has is 4.5 days (7 asked)" "$out"
+check "#5949 and a kind with no record says that too" "the worktree and temporary folder runs do not reach back to the start of the window asked for: there are none at all" "$out"
+early="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-11-29 --to 2026-12-06 --records "$PRREC" 2>&1)"
+check "#5949 records that begin after the window say they have none of it" "the agent records do not reach back to the start of the window asked for: it has none of that window" "$early"
+late="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-09 --to 2026-12-13 --records "$PRREC" 2>&1)"
+check_not "#5949 records that begin before the window say nothing of the kind" "the agent records do not reach back" "$late"
 # Which headlines are a merge of the base, asked of the tool's own test: the ones git and GitHub
 # write, and the four a session writes by hand: `Merge <base> into ` and `Merge <base>, with `
 # (claude-config#5136), `Merge <base>: ` and `Merge <base> after ` (claude-config#5640).
@@ -341,7 +373,11 @@ check_eq "figures that come out wrong on the planted rows exit 3" "3" "$rc"
 check "naming the figure" "pushed: planted 2, counted" "$out"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$WORK/no-such-records" 2>&1)"; rc=$?
 check_eq "a records folder that is not there is refused, never counted as no pull requests" "2" "$rc"
-check "saying the folder could not be read" "the records folder could not be listed" "$out"
+check "saying the folder is not there" "there is no records folder at the path given" "$out"
+mkdir -p "$WORK/records-linked-to"; ln -s "$WORK/records-linked-to" "$WORK/records-linked"
+linked="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$WORK/records-linked" 2>&1)"; rc=$?
+check_eq "a records folder that is a link is refused too" "2" "$rc"
+check "with its own reason" "is a link, and a link is never followed" "$linked"
 check_not "and printing no figure that would read as a real zero" "pull requests gh pr create opened, found in the records" "$out"
 NOPR="$WORK/records-none"; mkdir -p "$NOPR/proj"; printf '%s\n' '{"type":"user","message":{"role":"user","content":"go"}}' > "$NOPR/proj/s.jsonl"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-06 --to 2026-12-13 --records "$NOPR" 2>&1)"; rc=$?

@@ -13,6 +13,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/command-rules-replay.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -74,8 +75,15 @@ PY
 
 run(){ out="$(python3 "$TOOL" "$@" 2>&1)"; rc=$?; }
 
+mkdir -p "$P/-proj-shut"
+if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
+  run --root "$P"
+  check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" "$out"
+fi
+chmod 755 "$P/-proj-shut"; rmdir "$P/-proj-shut"
 run --root "$P"
 exits "#5333 a replay of the last 30 days ends well" 0 "$rc" "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
 check "#5333 it counts each Bash call once by its id, and no other tool's" "Bash calls, once by id: 7" "$out"
 check "#5333 it says how many transcripts it read" "transcripts read: 3" "$out"
 check "#5333 it counts the line that is not JSON" "lines that were not JSON: 1" "$out"
@@ -157,6 +165,19 @@ exits "#5333 a folder holding no transcript fails" 1 "$rc" "$out"
 check "#5333 and says nothing was replayed" "no transcript" "$out"
 run --root "$WORK/not-there"
 exits "#5333 a folder that is not there fails" 1 "$rc" "$out"
+check "#5949 and says there is none" "there is no records folder at the path given" "$out"
+ln -s "$P" "$WORK/linked"
+run --root "$WORK/linked"
+exits "#5949 a folder that is a link fails" 1 "$rc" "$out"
+check "#5949 and says it is a link" "the records folder at the path given is a link" "$out"
+printf 'x\n' > "$WORK/a-file"
+run --root "$WORK/a-file"
+exits "#5949 a file in the folder's place fails" 1 "$rc" "$out"
+check "#5949 and says it is not a folder" "the path given is not a folder" "$out"
+for root in not-there linked a-file; do
+  run --root "$WORK/$root"
+  absent "#5949 the path is not printed ($root)" "$WORK" "$out"
+done
 mkdir -p "$WORK/talk/-Users-someone-Apps-gamma"
 printf '%s\n' '{"type": "user", "timestamp": "2026-01-01T00:00:00.000Z", "message": {"role": "user", "content": "hello"}}' > "$WORK/talk/-Users-someone-Apps-gamma/sess3.jsonl"
 run --root "$WORK/talk" --days 100000

@@ -13,6 +13,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/agent-cap-report.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -106,6 +107,13 @@ out="$(run --cap 2)"; rc=$?
 is "a window with agents in it exits 0" 0 "$rc"
 check "the window, its length and the cap judged are stated" \
   $'WINDOW\tsince=2026-11-10T00:00:00+00:00\tuntil=2026-11-11T00:00:00+00:00\tdays=1.0\tcap=2\ttz=America/New_York' "$out"
+check "#5949 how far back the agent records reach is stated with the result" "agent records: " "$out"
+check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 1 day, from " "$out"
+mkdir -p "$P/-proj-shut/s9/subagents"
+if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
+  check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" "$(run --cap 2)"
+fi
+chmod 755 "$P/-proj-shut"; rm -rf "$P/-proj-shut"
 # 640 + 480 + 240 = 1360 seconds = 0.38 hours. The pause, the day before and the 5 second agent are out.
 # Set by the fixture, not measured.
 check "agent hours count running time only, and what was left out is said" \
@@ -271,7 +279,7 @@ M="$WORK/mixed"; mkdir -p "$M/-proj-o/s9/subagents"
 sort -r "$O/-proj-o/s9/subagents/agent-o1.jsonl" > "$M/-proj-o/s9/subagents/agent-o1.jsonl"
 sort -r "$O/-proj-o/s9/subagents/agent-o2.jsonl" > "$M/-proj-o/s9/subagents/agent-o2.jsonl"
 mixed="$(python3 "$TOOL" --root "$M" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 2 2>&1)"
-is "the same records written newest first give the same report" "$out" "$mixed"
+is "the same records written newest first give the same report" "${out#*$'\nWINDOW\t'}" "${mixed#*$'\nWINDOW\t'}"
 
 Z="$WORK/zero"; mkdir -p "$Z/-proj-z/s10/subagents"
 cat > "$Z/-proj-z/s10/subagents/agent-z1.jsonl" <<'EOF'

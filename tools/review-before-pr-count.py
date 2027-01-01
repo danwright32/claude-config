@@ -75,11 +75,10 @@ ledger is said to have none, which is not the same answer as a ledger with nothi
 --records the folder holding one folder a project, each with one .jsonl a main session
            (default ~/.claude/projects). In the guard's count, records of subagents sit a level
            deeper and are not read, as the guard reads only the session's own transcript;
-           --pr-figures reads them too, since a subagent can open a pull request. A folder that
-           cannot be listed stops either with exit 2.
+           --pr-figures reads them too, since a subagent can open a pull request.
 --hooks    the hooks folder whose lib/ the reading comes from (default: payload/hooks beside this
            script's checkout).
-Exit 0 counted; 2 wrong arguments or a library missing; 3 the planted rows came out wrong.
+Exit 0 counted; 2 wrong arguments, a library missing or the records folder not read; 3 the planted rows came out wrong.
 """
 import argparse
 import collections
@@ -379,27 +378,49 @@ def count_ledger(paths, since, counts):
     return found
 
 
-def count_folder(records, since, ra, parser):
+def count_records(paths, ra, parser):
     counts = collections.Counter()
-    try:
-        projects = sorted(os.listdir(records))
-    except OSError:
-        fail(2, "the records folder could not be listed")
-    for project in projects:
-        folder = os.path.join(records, project)
-        try:
-            names = sorted(n for n in os.listdir(folder) if n.endswith(".jsonl"))
-        except OSError:
-            continue
-        for name in names:
-            path = os.path.join(folder, name)
-            try:
-                if os.path.getmtime(path) < since:
-                    continue
-            except OSError:
-                continue
-            count_record(path, ra, parser, counts)
+    for path in paths:
+        count_record(path, ra, parser, counts)
     return counts
+
+
+def read_records(records, since, hooks, until=None):
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.path.join(hooks, "lib"))
+    try:
+        import transcript_records
+    except ImportError as e:
+        fail(2, "the shared reader of session records is not in %s/lib (%s)" % (hooks, e))
+    try:
+        reading = transcript_records.read(root=records, since=since, until=until, say=None)
+    except transcript_records.NoRecords as e:
+        fail(2, e.unnamed)
+    if reading.root in reading.unread:
+        fail(2, "the records folder could not be listed")
+    return reading
+
+
+REACHES = {"own": "sessions run at the prompt", "agent": "agent records", "run": "worktree and temporary folder runs"}
+
+
+def print_reach(reading):
+    for kind in reading.kinds:
+        reach = kind.reach(reading.now)
+        if kind.empty():
+            sys.stdout.write("%7d  records at all of the %s\n" % (0, REACHES[kind.key]))
+        elif reach is None:
+            sys.stdout.write("%7d  records of the %s, %s\n" % (
+                len(kind.files + kind.older + kind.no_plain_files), REACHES[kind.key], kind.no_reach_text()))
+        else:
+            sys.stdout.write("%7d  whole days back that the %s reach\n" % (reach, REACHES[kind.key]))
+    if reading.unread:
+        import transcript_records
+        sys.stdout.write("%7d  %s, so not counted below\n" % (len(reading.unread), transcript_records.UNREAD_FOLDERS))
+    if reading.log_unread:
+        sys.stdout.write("%7d  removal logs that could not be read, so the days above may be too many\n" % len(reading.log_unread))
+    if reading.log_bad_lines:
+        sys.stdout.write("%7d  lines of the removal log that could not be read, so the days above may be too many\n" % reading.log_bad_lines)
 
 
 # --- planted rows: records written here, whose answers are known ---
@@ -651,7 +672,7 @@ def planted_rows(ra, parser):
         for name, lines in PLANTED.items():
             with open(os.path.join(root, "planted", name), "w", encoding="utf-8") as out:
                 out.write("\n".join(lines) + "\n")
-        counts = count_folder(root, 0, ra, parser)
+        counts = count_records([os.path.join(root, "planted", name) for name in sorted(PLANTED)], ra, parser)
         ledger = os.path.join(root, "ledger.tsv")
         with open(ledger, "w", encoding="utf-8") as out:
             out.write("\n".join(PLANTED_LEDGER) + "\n")
@@ -668,53 +689,39 @@ GH_WORKERS = 6
 EASTERN = "America/New_York"
 
 
-def pr_openings(records, since, parser, ra):
-    """The pull requests gh pr create opened, read from every record written on or after since,
-    a subagent's included: (owner/name, number) for each Bash call the guard's test reads as one
-    opening whose answer was no error, from the last pull request address that answer printed.
-    gh pr create that fails on a pull request already open prints that one's address too, as an
-    error, so an error answer opens nothing."""
-    found = set()
-    # os.walk passes over a folder it cannot list in silence, which would print a real looking zero.
-    try:
-        os.listdir(records)
-    except OSError:
-        fail(2, "the records folder could not be listed")
-    for folder, _dirs, names in os.walk(records):
-        for name in sorted(n for n in names if n.endswith(".jsonl")):
-            path = os.path.join(folder, name)
-            try:
-                if os.path.getmtime(path) < since:
+def pr_openings(paths, parser, ra):
+    found, unopened = set(), 0
+    for path in paths:
+        try:
+            handle = open(path, "rb")
+        except OSError:
+            unopened += 1
+            continue
+        calls = set()
+        with handle:
+            for raw in handle:
+                if b"pr" not in raw and b"/pull/" not in raw:
                     continue
-                handle = open(path, "rb")
-            except OSError:
-                continue
-            calls = set()
-            with handle:
-                for raw in handle:
-                    # An opening's command holds pr; its answer holds an address with /pull/.
-                    if b"pr" not in raw and b"/pull/" not in raw:
-                        continue
-                    try:
-                        entry = json.loads(raw.decode("utf-8", "replace"))
-                    except ValueError:
-                        continue
-                    if not isinstance(entry, dict):
-                        continue
-                    for block in ra.blocks(entry):
-                        if block.get("type") == "tool_use" and block.get("name") == "Bash":
-                            given = block.get("input") if isinstance(block.get("input"), dict) else {}
-                            command = given.get("command")
-                            if not isinstance(command, str) or not all(word.search(command) for word in MAY_OPEN):
-                                continue
-                            kind, creates, _head = parser.ask(command, entry.get("cwd") if isinstance(entry.get("cwd"), str) else "/")
-                            if kind == "opening" and creates == 1:
-                                calls.add(block.get("id"))
-                        elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls and not block.get("is_error"):
-                            addresses = PR_URL.findall(ra.said(block))
-                            if addresses:
-                                found.add((addresses[-1][0].lower(), int(addresses[-1][1])))
-    return found
+                try:
+                    entry = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                for block in ra.blocks(entry):
+                    if block.get("type") == "tool_use" and block.get("name") == "Bash":
+                        given = block.get("input") if isinstance(block.get("input"), dict) else {}
+                        command = given.get("command")
+                        if not isinstance(command, str) or not all(word.search(command) for word in MAY_OPEN):
+                            continue
+                        kind, creates, _head = parser.ask(command, entry.get("cwd") if isinstance(entry.get("cwd"), str) else "/")
+                        if kind == "opening" and creates == 1:
+                            calls.add(block.get("id"))
+                    elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls and not block.get("is_error"):
+                        addresses = PR_URL.findall(ra.said(block))
+                        if addresses:
+                            found.add((addresses[-1][0].lower(), int(addresses[-1][1])))
+    return found, unopened
 
 
 def gh_pull(repo, number):
@@ -864,15 +871,23 @@ def main():
         parser.close()
         return
     if args.pr_figures:
-        pulls = pr_openings(args.records, start, parser, ra)
+        reading = read_records(args.records, start, args.hooks, until=end)
+        pulls, unopened = pr_openings(reading.paths(), parser, ra)
         parser.close()
+        print_reach(reading)
+        for kind in reading.short():
+            sys.stdout.write("the %s do not reach back to the start of the window asked for: %s\n" % (
+                REACHES[kind.key], reading.real_window(kind)))
+        sys.stdout.write("%7d  records that could not be opened, so what was opened in them is not counted below\n" % unopened)
         print_pr_figures(pr_figures(pulls, start, end, gh_pull), args.first, args.last)
         return
     since = time.time() - args.days * 86400
-    counts = count_folder(args.records, since, ra, parser)
+    reading = read_records(args.records, since, args.hooks)
+    counts = count_records(reading.paths("sessions"), ra, parser)
     parser.close()
     ledger_there = count_ledger([args.ledger + ".1", args.ledger], since, counts)
     sys.stdout.write("records changed in the last %d days\n" % args.days)
+    print_reach(reading)
     for key, label in LABELS:
         if key.startswith("ledger_") and not ledger_there:
             continue

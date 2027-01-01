@@ -497,6 +497,18 @@ worktree and /private/tmp folders plus 5.1 GB of subagent transcripts):
   What the job removes is otherwise unchanged. Counts now run `tools/record-copy.py` first, which
   reads the kinds from `transcript_files` here, refuses a window longer than the records reach, and
   copies the window to `~/.claude/state/record-copies`, so a recount reads the same set.
+- **One reader states the window with every count (#5949).** The copy above was a step a count could
+  skip, and three December counts did: each listed the folder itself and gave the age of its oldest
+  file, a plugin's log, as its window, 261 days over transcripts kept 30 and 14. So the listing moved
+  out of `tools/record-copy.py` into `hooks/lib/transcript_records.py`, which says how far back each
+  kind reaches whenever it is asked for files. A kind reaches as far as the nearer of its oldest
+  record and the last removal less 14 days, since an old file left behind proves nothing about the
+  ones that went with its age. The counting tools under `tools/` use it.
+- **The check on a script that lists the folder itself tells and never refuses (#5949).** A refusal
+  was to be built only if no harmless past script would have been stopped. Of 293 past scripts that
+  name the folder, the rule meets 239, and 15 of those are no count: copies of installed libraries
+  and of their tests, and searches for one record. Refusing would need those told apart, which the text of a
+  script does not do, or an exemption for each. `hooks/lib/count_scripts.py` holds the rule.
 
 ### A live session's scratchpad is guarded at the hand back (#4056)
 

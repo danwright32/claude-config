@@ -12,6 +12,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/builder-load.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -124,6 +125,14 @@ out="$(run --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 --runs)"; rc=
 exits "a measured window exits 0" 0 "$rc" "$out"
 
 check "the window is stated" $'WINDOW\tsince=2026-10-20T00:00:00\tuntil=2026-10-21T00:00:00' "$out"
+check "#5949 how far back the agent records reach is stated with the result" "agent records: " "$out"
+check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 1 day, from " "$out"
+mkdir -p "$P/-proj-shut/s9"
+if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
+  check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" \
+    "$(run --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00)"
+fi
+chmod 755 "$P/-proj-shut"; rm -rf "$P/-proj-shut"
 check "every transcript is accounted for, the untyped run among them" \
   $'FILES\ttranscripts=8\toutside_window=2\tunreadable=0\tin_window_no_requests=0\tin_window_measured=6\tuntyped=1' "$out"
 absent "a run starting before --since is outside" "111111" "$out"
@@ -281,6 +290,19 @@ out="$(trun "$T" "$H" --since type)"; rc=$?
 exits "no builder run exits 1" 1 "$rc" "$out"
 check "and says so" "NO BUILDER RUN: no run of type builder is on record" "$out"
 absent "and measures no window" "WINDOW" "$out"
+
+: > "$WORK/a-file"
+ln -s "$WORK/type-none" "$WORK/a-link"
+while IFS='|' read -r root why; do
+  out="$(python3 -I "$TOOL" --root "$WORK/$root" --since 2026-10-20T00:00:00 2>&1)"; rc=$?
+  exits "a root that cannot be read exits 1 ($root)" 1 "$rc" "$out"
+  check "and says which reason it was ($root)" "NO TRANSCRIPTS ROOT: $why" "$out"
+  absent "and names no path ($root)" "$WORK" "$out"
+done <<'ROWS'
+not-there|there is no records folder at the path given
+a-file|the path given is not a folder
+a-link|the records folder at the path given is a link
+ROWS
 
 # A transcripts folder named anything at all is read, and its project folders still found.
 E="$WORK/elsewhere/-Users-someone-Apps-claude-config/sessdddd4444/subagents"; mkdir -p "$E"

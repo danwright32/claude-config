@@ -13,6 +13,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/cache-usage.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -70,6 +71,12 @@ out="$(run)"; rc=$?
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; echo "${out:0:2000}"; }
 
 check "the window is stated" $'WINDOW\tsince=2026-10-16T00:00:00Z\tuntil=2026-10-23T00:00:00Z' "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
+absent "#5949 with no workflow agents, none are said to be left out" "workflow_agents_left_out" "$out"
+mkdir -p "$P/-proj-a/sess1/subagents/workflows/run1"
+printf '{}\n' > "$P/-proj-a/sess1/subagents/workflows/run1/agent-w1.jsonl"
+check "#5949 a workflow's agents, which this does not measure, are said to be left out" $'\tworkflow_agents_left_out=1' "$(run | grep '^WINDOW')"
+rm -rf "$P/-proj-a/sess1/subagents/workflows"
 check "a main session row counts a split message once and skips the synthetic one" \
   $'SESSION\tmain\tsess1\t-proj-a\tentrypoint=cli\trequests=2\tinput=15\tcache_read=1000\tcache_write=1200\thit_rate=45.1%\tfirst_write=1000\tfirst_read=0' "$out"
 check "an assistant line with no usage is counted on its row" $'lines_without_usage=1' "$out"
@@ -329,6 +336,25 @@ absent "post: no connector name (R6)" "otterconnect" "$out"
 absent "post: no message marker (R6)" "QUOKKA" "$out"
 absent "post: no path" "$WORK" "$out"
 absent "post: no per transcript rows" $'\tk1' "$out"
+check "#5949 post: a line of the removal log that cannot be read has a number of its own" $'\tremoval_log_bad_lines=0' "$(grep '^WINDOW' <<< "$out")"
+REACH="$WORK/reach/projects"; mkdir -p "$REACH/-proj-r/22222222-2222-4222-8222-222222222222/subagents"
+printf '{}\n' > "$REACH/-proj-r/11111111-1111-4111-8111-111111111111.jsonl"
+printf '{}\n' > "$REACH/-proj-r/22222222-2222-4222-8222-222222222222/subagents/agent-a1.jsonl"
+TZ=UTC touch -t 202610200000 "$REACH/-proj-r/11111111-1111-4111-8111-111111111111.jsonl"
+TZ=UTC touch -t 202610010000 "$REACH/-proj-r/22222222-2222-4222-8222-222222222222/subagents/agent-a1.jsonl"
+past="$(python3 "$TOOL" --root "$REACH" --rules "$R/CLAUDE.md" --now 2026-10-23T00:00:00Z --days 7 2>&1 | grep '^WINDOW')"
+check "#5949 a window that ended before today: the days of it each kind has, never the days back from today, nor more than were asked for" \
+  $'\town_window_days=3.0\tagent_window_days=7.0\trun_window_days=n/a\t' "$past"
+past="$(python3 "$TOOL" --root "$REACH" --rules "$R/CLAUDE.md" --now 2026-10-10T00:00:00Z --days 7 --post 2>&1)"
+check "#5949 post: with no request in the window, the days of it each kind has are said the same way" \
+  "own_window_days=0.0 agent_window_days=7.0 run_window_days=n/a" "$past"
+check "#5949 post: every folder of records was listed" $'\tfolders_unread=0' "$(grep '^WINDOW' <<< "$out")"
+mkdir -p "$K/-proj-shut/s9"
+if locks_out "a folder of records that cannot be listed" "$K/-proj-shut"; then
+  check "#5949 post: a folder of records that cannot be listed is on the window line" $'\tfolders_unread=1' "$(runk --post | grep '^WINDOW')"
+fi
+chmod 755 "$K/-proj-shut"; rm -rf "$K/-proj-shut"
+check "#5949 the window stated is the one asked for, to --now" "Window asked for: 7 days, from " "$(runk)"
 check "post: totals by kind" $'WEIGHTED\tkind=cli\ttranscripts=1\trequests=4\tprompts=2\tunits=5928' "$out"
 check "post: a subagent type defined nowhere public is other" $'WEIGHTED\tkind=subagent:other\ttranscripts=1' "$out"
 check "post: a built in type keeps its name" $'WEIGHTED\tkind=subagent:Explore' "$out"

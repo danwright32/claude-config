@@ -28,6 +28,7 @@ ROOT="$(cd "$DIR/.." && pwd)"
   exit 1
 }
 suite_deadline_arm || exit $?
+. "$ROOT/payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 pass=0; fail=0
 check(){   # $1 = name  $2 = "ok" or the evidence of failure
   if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
@@ -195,16 +196,30 @@ strip "a quoted run of three words keeps none of them, and one of two keeps both
 mkdir -p "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger"
 printf '%s\n' '{"type":"user","message":{"content":"hello"}}' >"$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/readable.jsonl"
 printf '%s\n' '{"type":"user","message":{"content":"hello"}}' >"$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"
-chmod 000 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"
-if [ -r "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl" ]; then
-  echo "SUITE-PART-UNMEASURED a transcript that cannot be read, because this suite runs as a user who can read a file with no permissions"
-else
+if locks_out "a transcript that cannot be read" "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl"; then
   out="$(invented "$TOOLS/refusals.py" 2>&1)"; rc=$?
   if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "^transcripts read: 1; could not be read, so left out of every count below: 1;"; then
     check "a transcript that cannot be read is counted apart, not as read" ok
   else
     check "a transcript that cannot be read is counted apart, not as read" "exit $rc: $(printf '%s\n' "$out" | head -3)"
   fi
+  if [[ "$out" == *"agent records: "* ]]; then
+    check "#5949 the tally says how far back each kind of record reaches" ok
+  else
+    check "#5949 the tally says how far back each kind of record reaches" "$(printf '%s\n' "$out" | head -3)"
+  fi
+  mkdir -p "$TMP/home/zzuser/.claude/projects/-Users-zzuser-shut"; chmod 000 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-shut"
+  shut="$(invented "$TOOLS/refusals.py" 2>/dev/null)"
+  dumped="$(invented "$TOOLS/extract.py" 2>/dev/null)"
+  chmod 755 "$TMP/home/zzuser/.claude/projects/-Users-zzuser-shut"; rmdir "$TMP/home/zzuser/.claude/projects/-Users-zzuser-shut"
+  case "$shut" in
+    *"folders of records that could not be listed or are links, so left out too: 1;"*) check "#5949 a folder of records that cannot be listed is in the tally" ok ;;
+    *) check "#5949 a folder of records that cannot be listed is in the tally" "$(printf '%s\n' "$shut" | sed -n 1p)" ;;
+  esac
+  case "$dumped" in
+    *"folders of records that could not be listed or are links, so left out too 1;"*) check "#5949 and in the dump's" ok ;;
+    *) check "#5949 and in the dump's" "$(printf '%s\n' "$dumped" | sed -n 1p)" ;;
+  esac
   # The dump reads a transcript a second time for the folder each call ran in. One that fails there,
   # after the first read found refusals in it, is unread too, never refusals with no folder.
   out="$(invented -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import extract; extract.c.scan = lambda path: [{"id": "toolu_zz"}]; print(extract.scan(sys.argv[2]))' "$TOOLS" "$TMP/home/zzuser/.claude/projects/-Users-zzuser-Apps-Zzledger/unreadable.jsonl" 2>&1)"

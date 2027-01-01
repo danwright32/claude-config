@@ -17,6 +17,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/lesson-citations.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -75,6 +76,29 @@ printf '%s\tpr\tSlate\told\t1\tL11\n' "$((now_s - 90 * 86400))" >> "$LEDGER"
 out="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>&1)"; rc=$?
 check "the run succeeds" "END" "$out"
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; }
+check "#5949 the header says how far back each kind of record reaches, so the recorded counts carry it" " REACH own_days=" "$(grep '^HOST ' <<< "$out")"
+check "#5949 and the reader's whole statement is given beside the counts" "agent records: " "$out"
+mkdir -p "$P/-Users-x-Slate/made-up-plugin"
+printf '{"invented":"log"}\n' > "$P/-Users-x-Slate/made-up-plugin/injections.jsonl"
+counts="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>/dev/null)"
+check "#5949 a plugin's log is not one of the transcripts read" "$(grep -o ' READ [0-9]* ' <<< "$out")" "$counts"
+unread_in(){ grep -o ' UNREAD [0-9]*' <<< "$1" | tr -dc '0-9'; }
+mkdir -p "$P/-Users-x-shut"
+if locks_out "a folder of records that cannot be listed" "$P/-Users-x-shut"; then
+  shut="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" 2>/dev/null | grep '^HOST ')"
+  check "#5949 a folder of records that cannot be listed is unread in the header the other Mac gets" "$(( $(unread_in "$counts") + 1 ))" "$(unread_in "$shut")"
+fi
+chmod 755 "$P/-Users-x-shut"; rmdir "$P/-Users-x-shut"
+faulty="$(python3 -B -c '
+import runpy, socket, sys
+def broken():
+    raise RuntimeError("an invented fault while counting")
+socket.gethostname = broken
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")' "$TOOL" --projects "$P" --days 60 --ledger "$LEDGER" 2>&1 >/dev/null)"
+check_not "#5949 a count that breaks says only what broke, since the re-rank job keeps the first 300 characters" "Session records" "$faulty"
+check "#5949 and that is there" "an invented fault while counting" "$faulty"
+check "#5949 the header stays the first line of the counts, where claude-sync reads it" "HOST " "${counts%%$'\n'*}"
 check "L1: two sessions of prose, three mentions, one review" $'L1\t2\t3\t1' "$(row "$out" L1)"
 check "L2: one session of prose (the claude-config session is not counted)" $'L2\t1\t1\t0' "$(row "$out" L2)"
 check_not "a lesson number in a tool call is not prose" "L3	" "$out"
@@ -104,12 +128,16 @@ out="$(python3 "$TOOL" --projects "$WORK/nothing" --days 60 --ledger "$LEDGER" 2
 check "no transcript read says so" "NOTHING READ" "$out"
 [ "$rc" -ne 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: nothing read must not exit 0"; }
 
+mkdir -p "$WORK/no-records"
+out="$(python3 "$TOOL" --projects "$WORK/no-records" --days 60 --ledger "$LEDGER" 2>/dev/null)"
+check "#5949 the reason nothing was read comes first, where the re-rank job's cut keeps it" "NOTHING READ" "${out:0:60}"
+
 # THE TIME STAMP (claude-config#566). The monthly re-rank adds both Macs' counts together and refuses
 # when either Mac's are stale, so every header says WHEN it was counted, from the clock the counter
 # was given, never one it reads behind the caller's back (L130).
 at_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 out="$(python3 "$TOOL" --projects "$P" --days 60 --exclude-session sessREC --ledger "$LEDGER" --now "$at_now" 2>&1)"
-check "the header carries the time the counts were taken" "AT $at_now" "${out%%$'\n'*}"
+check "the header carries the time the counts were taken" "AT $at_now" "$(grep '^HOST ' <<< "$out")"
 check "and the counts themselves are unchanged by it" $'L1\t2\t3\t1' "$(row "$out" L1)"
 # The window is measured back from that same instant: 59 days on, the ledger row an hour old is still
 # in and the one a day old has gone, which a cutoff read from the real clock would keep.

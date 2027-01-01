@@ -7,7 +7,8 @@
 Reads every transcript under ~/.claude/projects changed in the last 31 days, keeps only
 conversation records (this checkout's payload/hooks/lib/conversation_records.py, never the
 installed copy, which a machine such as CI does not have: its is_conversation_record), and prints
-to standard output. It writes no file anywhere.
+to standard output. How far back each kind of record really reaches is said on standard error by the
+shared reader (payload/hooks/lib/transcript_records.py). It writes no file anywhere.
 
 Each refused command is put in one class by `classify`, which is deliberately narrow: a command
 is counted as a read only where every simple command in it is a program on SAFE below in a form
@@ -24,6 +25,7 @@ from multiprocessing import Pool
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "payload", "hooks", "lib"))
+import transcript_records  # noqa: E402
 from conversation_records import is_conversation_record  # noqa: E402
 
 ROOT = os.path.expanduser("~/.claude/projects")
@@ -116,16 +118,11 @@ def scan(path):
 
 
 def files():
-    floor = NOW.timestamp() - 31 * 86400
-    for d, _, names in os.walk(ROOT):
-        for n in names:
-            if n.endswith(".jsonl"):
-                p = os.path.join(d, n)
-                try:
-                    if os.path.getmtime(p) >= floor:
-                        yield p
-                except OSError:
-                    pass
+    try:
+        reading = transcript_records.read(root=ROOT, days=31, now=NOW.timestamp())
+        return reading.paths(), len(reading.unread)
+    except transcript_records.NoRecords as e:
+        sys.exit(f"refusals: {e}")
 
 
 def one_line(s, n):
@@ -366,7 +363,7 @@ def secret_kind(cmd):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "tally"
-    paths = list(files())
+    paths, unlisted = files()
     seen, unread = {}, 0
     with Pool(8) as pool:
         for found in pool.imap_unordered(scan, paths, chunksize=64):
@@ -375,7 +372,7 @@ def main():
                 continue
             for h in found:
                 seen.setdefault(h["id"], h)
-    print(f"transcripts read: {len(paths) - unread}; could not be read, so left out of every count below: {unread}; records since {CUTOFF}Z; distinct refused or held tool calls: {len(seen)}")
+    print(f"transcripts read: {len(paths) - unread}; could not be read, so left out of every count below: {unread}; {transcript_records.UNREAD_FOLDERS}, so left out too: {unlisted}; records since {CUTOFF}Z; distinct refused or held tool calls: {len(seen)}")
     by = {}
     for h in seen.values():
         by.setdefault(h["guard"], []).append(h)

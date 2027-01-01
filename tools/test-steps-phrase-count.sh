@@ -17,6 +17,7 @@ set -uo pipefail
 }
 suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 for need in node perl; do
   if ! command -v "$need" >/dev/null 2>&1; then
     echo "SUITE-UNMEASURED $need is not installed, so the count could not be run"
@@ -136,6 +137,24 @@ before="$(find "$W" -type f | sort | xargs cksum)"
 out="$(node "$TOOL" --projects "$W/projects" --where 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "the count runs, exit 0" ok || check "the count runs, exit 0" "exit=$code: $out"
 has "two records read, the old one and the subagent's passed over" "$out" "2 session records last written in 30 days read"
+has "#5949 how far back each kind of record reaches is stated with the result" "$out" "agent records: "
+mkdir -p "$W/projects/shut"
+if locks_out "a folder of records that cannot be listed" "$W/projects/shut"; then
+  shut="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
+  [ "$code" -eq 3 ] && check "#5949 a folder of records that cannot be listed stops the count" ok || check "#5949 a folder of records that cannot be listed stops the count" "exit=$code"
+  has "#5949 and the count says why" "$shut" "1 folder of records could not be read"
+fi
+chmod 755 "$W/projects/shut"; rmdir "$W/projects/shut"
+ln -s "$W/nowhere" "$W/projects/two/dangling.jsonl"
+dangling="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
+rm "$W/projects/two/dangling.jsonl"
+[ "$code" -eq 0 ] && check "#5949 a record whose size cannot be asked does not stop the count" ok || check "#5949 a record whose size cannot be asked does not stop the count" "exit=$code"
+has "#5949 it is counted as one that could not be read, beside the two that were" "$dangling" "2 session records last written in 30 days read in $W/projects, 1 more could not be read; 14 turns"
+mkdir -p "$W/no-python"; ln -s "$(command -v node)" "$W/no-python/node"
+gone="$(PATH="$W/no-python" node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?
+rm -rf "$W/no-python"
+[ "$code" -eq 5 ] && check "#5949 a missing python3 has an exit code of its own" ok || check "#5949 a missing python3 has an exit code of its own" "exit=$code"
+has "#5949 and is said to be what is missing" "$gone" "steps-phrase-count: python3 could not be run, so no session record was read."
 has "fourteen turns, the one kept in both records counted once" "$out" "; 14 turns of the main conversation, 1 more kept in a second record and counted once."
 has "the one only you can do: said in 2, newly read in 1, would newly hold 1" "$out" 'phrase "the one only you can do": said in 2; newly read in 1; would newly hold at most 1.'
 has "step left for you: said in 3, one of them in a turn the main conversation pinned a step in, so it would newly hold 2" "$out" 'phrase "step left for you": said in 3; newly read in 3; would newly hold at most 2.'
@@ -206,6 +225,12 @@ lacks "and the home folder's path is not printed" "$out" "$W/home"
 out="$(HOME="$W/home" node "$TOOL" --projects "$W/home/missing" 2>&1)"
 has "the folder that cannot be read is printed the same way" "$out" "~/missing could not be read"
 lacks "and its error does not print the home folder either" "$out" "$W/home"
+mkdir -p "$W/home/linked"
+dashed="$(printf '%s' "$W/home" | tr -c 'A-Za-z0-9' '-')"
+ln -s "$W/home/kept" "$W/home/linked/$dashed-proj"
+out="$(HOME="$W/home" node "$TOOL" --projects "$W/home/linked" 2>&1)"
+has "a project folder that was not read is named from the tilde" "$out" "~/linked/~-proj"
+lacks "and never by the home folder's path as Claude Code writes it into the name" "$out" "$dashed"
 out="$(node "$TOOL" --days nine 2>&1)"; code=$?
 [ "$code" -eq 2 ] && check "an argument it does not understand exits 2" ok || check "an argument it does not understand exits 2" "exit=$code"
 
