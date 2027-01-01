@@ -23049,15 +23049,16 @@ finding it; a check that fails before it has read the reply has no question to n
 only that the turn ends unchecked. `tools/question-hold-count.ts` counts, with the mod's own
 reader and check, the turns of the last days it would hold, by kind, and the pickers that closed
 unanswered, and prints counts only.
-A step that only asks Dan for a yes or a decision is refused unless it gives a reason that is true of
-it (#6161, `onlyAsks` and `askingFault` in `hooks/asking.ts`). It only asks when he would answer it in
-the session itself and it either asks leave ("Decide whether I may ...", "May I ...", "Press Done to
-say yes: the agents may ..."), asks him to decide ("Decide which ..."), or offers him both a yes and a
-no, and nothing else in it is something he does. A slash command or a `!` command to type, a dialog or
-another window, a button or a setting named in its clicks, a fact he is asked for, and an approval of a
-database change he pastes are all steps of his own. Over the 1,271 steps of the 14 days to 2026-12-31
-it would have refused 5, each asking for leave to send a timed out call again, and none of the three
-database approvals. While an interview he asked for is running nothing is judged, and where what he
+A step that only asks Dan for a yes or a decision is refused unless it gives a reason that is
+true of it (#6161, `onlyAsks` and `askingFault` in `hooks/asking.ts`). It only asks when he would
+answer it in the session itself and it either asks leave ("Decide whether I may ...",
+"May I ...", "Press Done to say yes: the agents may ..."), asks him to decide
+("Decide which ..."), or offers him both a yes and a no, and nothing else in it is something he
+does. A slash command or a `!` command to type, a dialog or another window, a button or a setting
+named in its clicks, a fact he is asked for, and an approval of a database change he pastes are
+all steps of his own. Over the 1,271 steps of the 14 days to 2026-12-31 it would have refused 5,
+each asking for leave to send a timed out call again, and none of the three database approvals.
+While an interview he asked for is running nothing is judged, and where what he
 said cannot be read the step is pinned and the log says so. The kind is read from `needs`, the same
 field that says what a step uses from an earlier one, and is never drawn.
 A question is on the card once: one that a shown step already asks gets no row, and a step that asks
