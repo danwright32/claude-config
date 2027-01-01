@@ -9800,25 +9800,23 @@ looks at what the run did.
     substitution, behind `xargs`, a program that runs another (`timeout`), another language or
     a script, and the script is not read from standard input (`bash < tools/test-x.sh` is no
     plain run; input fed to the suite, as in `echo y | bash tools/test-a.sh`, leaves it one).
-    Nothing is handed to the file but a redirect: with any other word behind it the file is
-    read as before, and a process substitution, `<(...)` or `>(...)`, is such a word (the
-    review of cb9522ed0: the first build took it for a redirect; mod-kit's `redirectAt` was
-    not used for this, since its commands.ts is no part this mod keeps a copy of and it takes
-    `>(...)` for an output redirect). What is a redirect is decided from the typed line with
-    its quoted and escaped characters hidden, and never from the command's words alone, which
-    arrive with their quotes off (the lessons review of cc8ccb9b4): `'>'`, `">"`, `\>`,
-    `'<App />'` and `'&>'` behind the file are arguments, in a loop's body too, where until
-    then each was stepped over with the word behind it and the run started unread (10 rows,
-    each seen to fail; 4 more hold that real redirects, a quoted name behind one among them,
-    are still no argument). In a loop's body the words are read from the run to the
-    command's own end in the whole line (the lessons review of 96d1dc204): the loop check
-    cuts the body at every `&` and `|`, those inside `2>&1`, `>&2`, `&>` and `>|` too, so a
-    quoted `'>'` behind one of those sat in a piece that was never looked at (8 rows, each
-    seen to fail, and 4 that those redirects alone are no argument). That cut is the only
-    one in suiterun.ts made at a bare `&` or `|`; its other two uses, a redirect onto the
-    loop's word and a print of it, were looked at and each already refuses on a `<` or `>`
-    in the piece. The count of this Mac's recorded calls gave the same figures
-    before and after (3:48 and 3:53 am ET on 2027-01-01). The reading is what says whether a script can write
+    Behind the file, up to the end of its command (`;`, a new line, `|`, an `&` that opens no
+    `&>`, or the `)` of a group opened before the run), the typed line may hold only
+    redirects in the forms listed (`ONLY_REDIRECTS` in suiterun.ts): one of `>`, `>>`, `<`,
+    `>&`, `<&`, `&>` and `&>>`, a `|` or `!` behind a `>` form, a descriptor's digits in
+    front of all but `&>`, and a name of letters, digits, `.`, `/`, `_`, `-`, `~`, quoted
+    text and a plain `$NAME`. With anything else there the file is read as before: any other
+    word, a quoted or escaped `>` (the list is matched on the typed line with its quoted and
+    escaped characters hidden), and every `$(`, backtick, `<(...)`, `>(...)`, `${...}`, `$1`
+    and `$$`, in quotes too. A loop's body is read the same way. Four reviews (of cb9522ed0,
+    cc8ccb9b4, 96d1dc204 and 5916ba655) had each named one more shape for a rule that looked
+    for what is no redirect, so the rule was turned around, and the walk over the command's
+    words, which arrive with their quotes off, was taken out: the old rule, the list beside
+    that walk and the list alone gave each of this Mac's 104,254 recorded calls one answer
+    (5:16 am ET on 2027-01-01). A quoted name and `$NAME` are listed because recorded runs
+    use them (271 and 411 times behind the 6,359 calls the rule passes, 4:54 am ET on
+    2027-01-01); `~` and the operators beyond `>`, `>>`, `<` and `2>&1` stand behind none of
+    those and were a plain run before. The reading is what says whether a script can write
     what it is handed (#2924), and a file left unread had lost that answer, so until the
     review of 7ba33b429 `bash tools/test-a.sh app/page.tsx` was held on this branch where
     the test file writes only names its own text spells, though it runs unasked on main

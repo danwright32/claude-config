@@ -48,6 +48,28 @@ for (const [what, command, wanted] of [
         [`in a loop, ${redirect} with nothing behind it is no argument`, `for t in tools/test-closed.sh; do bash "$t" ${redirect}; done`, { ran: 1, held: false, statusAsks: 2 }],
       ] as const,
   ),
+  ...(
+    [
+      ['a command substitution', '> out-$(date +%s).log', 0],
+      ['backticks', '> out-`date +%s`.log', 0],
+      ['a process substitution', '> >(tee out.log)', 1],
+      ['a process substitution it reads', '< <(cat in.txt)', 1],
+    ] as const
+  ).flatMap(
+    ([what, redirect, ran]) =>
+      [
+        [`a quoted '>' behind a redirect to a name that holds ${what} is an argument`, `bash tools/test-closed.sh ${redirect} '>' notes.txt`, { ran, held: false, statusAsks: 0 }],
+        [`the same in a loop, behind ${what}`, `for t in tools/test-closed.sh; do bash "$t" ${redirect} '>' notes.txt; done`, { ran, held: false, statusAsks: 0 }],
+        [`a redirect to a name that holds ${what}, with nothing behind it, is no form on the list`, `bash tools/test-closed.sh ${redirect}`, { ran, held: false, statusAsks: 0 }],
+      ] as const,
+  ),
+  ...(['> "${OUT}"/run.log', '> out.$$', '> out:1.log', '2 > out.log', '> out.log }', '<> out.log', '> $1', "> '$5 fee.log'"] as const).map(
+    behind => [`behind the file, ${behind} is no form on the list`, `bash tools/test-closed.sh ${behind}`, { ran: 1, held: false, statusAsks: 0 }] as const,
+  ),
+  ...(['> $OUT/run.log 2>&1', '> "$OUT/run.log" 2>&1', '>& out.log', '>> out.log', '2>/dev/null', '&>> out.log', '>| out.log', '< in.txt > out.log 2>&1', '>&2', '<&-', '> ~/out.log &'] as const).map(
+    behind => [`behind the file, ${behind} is on the list`, `bash tools/test-closed.sh ${behind}`, { ran: 1, held: false, statusAsks: 2 }] as const,
+  ),
+  ['a group closed behind the run ends the command', '(bash tools/test-closed.sh > out.log 2>&1)', { ran: 1, held: false, statusAsks: 2 }],
 ] as const)
   test(`#3602: a test file handed an argument is read as before, so its arguments are judged as they were (${what})`, withKit, async ($, on) => {
     const w = start($, on, { 'tools/test-closed.sh': WRITES_ONLY_ITS_OWN_NAMES, 'tools/test-open.sh': WRITES_WHAT_IT_IS_HANDED })

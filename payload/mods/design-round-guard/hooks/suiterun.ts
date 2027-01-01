@@ -6,15 +6,15 @@ import { errorText } from './mod-kit/skew.ts'
 const SUITE_FILE = /^test-[^/]*\.sh$/
 const BASH = /^(?:.*\/)?bash$/
 const PLAIN_FLAG = /^-[euvx]+$/
-const REDIRECT_WORD = /^(?:\d*[<>]|&>)/
-const PROCESS_SUBSTITUTION = /^\d*[<>]\(/
-const REDIRECT_TAKES_THE_NEXT_WORD = /^(?:\d*(?:>>?[|!]?|>&|<>?|<&)|&>>?[|!]?)$/
-const ENDS_THE_COMMAND = /[;\n)]|(?<![<>])\||(?<![<>])&(?!>)/
 const NOT_AS_TYPED = /[$`*?[\]{}~\\'"\s]/
 const NOT_COMMITTED = /^0+$/
 const MOVED_TO_BACKGROUND = /^Command (?:running in background with ID|was manually backgrounded by user with ID|did not complete within its \S+ timeout and was moved to the background|was moved to the background)/
 const STATUS = ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--no-renames']
 const MASK = '\u0000'
+const REDIRECT_TO = String.raw`(?:\d*(?:>>?[|!]?|>&|<&?)|&>>?[|!]?)`
+const REDIRECT_TARGET = String.raw`(?:[\w./~-]|${MASK}|\$[A-Za-z_]\w*)+`
+const ONLY_REDIRECTS = new RegExp(`^(?:[ \\t]*${REDIRECT_TO}[ \\t]*${REDIRECT_TARGET})*[ \\t]*(?=$|[;\\n|)]|&(?!>))`)
+const FILLED_IN_AS_IT_RUNS = /`|\$(?![A-Za-z_])/
 const STARTS = String.raw`(?:^|[;\n]|(?<![<>&])&&?|(?<![<>|])\|[|&]?)\s*(?:(?:do|then|else|if|elif|while|until|time|!|\{)\s+|\(\s*)*`
 const BASH_WORD = String.raw`(?:(?:[\w./~-]*/)?bash\s+(?:-[enuvx]+\s+)*)?`
 const FOR_LOOP = new RegExp(`${STARTS}for\\s+([A-Za-z_]\\w*)\\s+in\\s([^;\\n|&<>(){}$\`\\\\${MASK}]*?)\\s*[;\\n]\\s*do\\s`, 'g')
@@ -258,7 +258,7 @@ const loopOnlyRunsItsWord = (line: string, bare: string, starts: number, from: n
     if (uses === 0) continue
     if (k > 0 && REDIRECTS_ON.test(pieces[k - 2] as string)) return false
     const runs = uses === 1 ? run.exec(raw) : null
-    if (runs && typedHandsNothing(bare.slice(starts + runs[0].length))) continue
+    if (runs && onlyRedirectsBehind(line, bare, starts + runs[0].length)) continue
     if (runs) return false
     const bothStreamsSent = pieces[k + 1] === '&' && (pieces[k + 2] ?? '').startsWith('>')
     const prints = ECHOES.test(piece) || PLAIN_PRINTF.test(raw)
@@ -268,18 +268,9 @@ const loopOnlyRunsItsWord = (line: string, bare: string, starts: number, from: n
   return true
 }
 
-const handsNothing = (words: readonly string[], from: number): boolean => {
-  for (let at = from; at < words.length; at++) {
-    const word = words[at] as string
-    if (!REDIRECT_WORD.test(word) || PROCESS_SUBSTITUTION.test(word)) return false
-    if (REDIRECT_TAKES_THE_NEXT_WORD.test(word)) at++
-  }
-  return true
-}
-
-const typedHandsNothing = (bareBehind: string): boolean => {
-  const ends = ENDS_THE_COMMAND.exec(bareBehind)
-  return handsNothing((ends ? bareBehind.slice(0, ends.index) : bareBehind).split(/\s+/).filter(word => word !== ''), 0)
+const onlyRedirectsBehind = (line: string, bare: string, from: number): boolean => {
+  const behind = ONLY_REDIRECTS.exec(bare.slice(from))
+  return behind !== null && !FILLED_IN_AS_IT_RUNS.test(line.slice(from, from + behind[0].length))
 }
 
 const namedOnlyWhereRun = (typed: string, word: string, name: string): boolean => {
@@ -293,7 +284,7 @@ const namedOnlyWhereRun = (typed: string, word: string, name: string): boolean =
   const run = new RegExp(`${STARTS}(?:[A-Za-z_]\\w*=[^\\s;&|<>()]*\\s+)*${BASH_WORD}${escaped(word)}(?=$|[\\s;&|)])`, 'g')
   let placed = 0
   for (const ran of bare.matchAll(run)) {
-    if (!typedHandsNothing(bare.slice((ran.index ?? 0) + ran[0].length))) return false
+    if (!onlyRedirectsBehind(line, bare, (ran.index ?? 0) + ran[0].length)) return false
     placed++
   }
   for (const loop of bare.matchAll(FOR_LOOP)) {
@@ -308,9 +299,9 @@ export const plainSuiteRun = (c: RunCommand, run: { word: string }, path: string
   if (!SUITE_FILE.test(name) || NOT_AS_TYPED.test(run.word)) return false
   if (c.second || c.unread !== undefined || c.substitution || c.xargs || c.found !== undefined || c.program !== undefined || c.language !== undefined || (c.behind?.length ?? 0) > 0) return false
   if (!namedOnlyWhereRun(line, run.word, name)) return false
-  if (c.script === undefined) return c.words[0] === run.word && handsNothing(c.words, 1)
+  if (c.script === undefined) return c.words[0] === run.word
   const at = c.words.indexOf(run.word)
-  return !c.script.stdin && c.script.files[0] === run.word && at >= 1 && handsNothing(c.words, at + 1) && BASH.test(c.words[0] ?? '') && c.words.slice(1, at).every(word => PLAIN_FLAG.test(word))
+  return !c.script.stdin && c.script.files[0] === run.word && at >= 1 && BASH.test(c.words[0] ?? '') && c.words.slice(1, at).every(word => PLAIN_FLAG.test(word))
 }
 
 export const mayRunOn = (typed: string): boolean => {
