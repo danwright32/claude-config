@@ -830,12 +830,20 @@ test('a kept card whose only step asks Dan and never passed is cleared by what t
   const w = world(on, {}, { [`card:${ROOT}`]: { heading: 'Harbor nightly copy', steps: [asks] } })
   await start($)
   const line = (await context($)).find(b => b.name === 'manualSteps')?.text.split('\n').find(l => l.includes('only asks Dan'))
-  expect(line).toMatch(/Otherwise[^\n]*"Decided for you"[^\n]*"checked" already-done/)
-  expect(line).not.toContain('leave it off')
+  expect(line).toMatch(/Otherwise[^\n]*"Decided for you"[^\n]*leave it off the card, or where that leaves no step to pin, pin it alone with "checked" already-done/)
   expect(await hand($, [{ ...asks, checked: 'already-done' }])).toMatch(/already done, so nothing was pinned/)
   expect(stored(w.mem)).toBeUndefined()
   await start($)
   expect((await context($)).find(b => b.name === 'manualSteps')).toBeUndefined()
+})
+
+test('a kept step that asks Dan and never passed is gone once the other kept steps are pinned without it (#6161)', withKit, async ($, on) => {
+  const purge = { title: 'Purge the cache', url: 'https://b.example' }
+  const w = world(on, {}, { [`card:${ROOT}`]: { heading: 'Harbor nightly copy', steps: [{ title: 'Decide whether I may merge the harbor nightly copy fix', location: 'this Claude Code session' }, purge] } })
+  await start($)
+  await hand($, [{ ...purge, checked: 'not-done' }])
+  expect(stored(w.mem)?.steps.map(s => s.title)).toEqual(['Purge the cache'])
+  expect(w.mem[`card:${ROOT}`]).toBeUndefined()
 })
 
 test('steps are kept under the repository root, so a worktree session and the main checkout share one card', withKit, async ($, on) => {

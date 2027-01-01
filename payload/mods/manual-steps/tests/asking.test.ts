@@ -30,6 +30,7 @@ const ASKING: StepsStep[] = [
   { title: 'The harbor retries', location: HERE, clicks: ['Type yes to go ahead', 'Type no to leave them'] },
   { title: 'Decide whether I may merge the harbor fix', url: 'https://github.com/exampleco/ledger/pull/12', clicks: ['Open the pull request', 'Type yes or no here'] },
   { title: 'Choose between the two retention periods', location: HERE, clicks: ['Paste the line you want', 'Press Return'] },
+  { title: 'May I retry the migration log download?', location: HERE, value: 'Yes, retry the migration log download' },
 ]
 const DOING: StepsStep[] = [
   { title: 'Tell me to apply the 4 database changes', location: HERE, clicks: ['Paste the message below', 'Press Return'], value: 'Yes, run supabase db push now to apply the four migrations (20300101000100 to 20300101000400) to the production ledger database' },

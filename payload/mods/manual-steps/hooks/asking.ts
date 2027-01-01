@@ -37,7 +37,7 @@ const ONLY_REPLIES = /^(?:(?:then )?(?:paste|type|say|answer|reply|tell me|read|
 const ACTS = 'add approve archive attach authorize cancel change click connect copy create delete disable download edit enable fill install log make merge move publish quit remove rename restart run save select set sign start stop submit switch tick toggle turn update upload'.replaceAll(' ', '|')
 const CHANGES = new RegExp(`^(?:then )?(?:${ACTS}|paste the command|press (?!return\\b|enter\\b|done\\b)|send (?!it\\b|the message\\b))\\b`, 'i')
 
-const APPROVES_A_DATABASE_CHANGE = /^(?:i (?:approve|authorize)|approved|yes\b)[\s\S]*\b(?:migrations?|db push)\b/i
+const APPROVES_A_DATABASE_CHANGE = /^(?:i (?:approve|authorize)|approved|yes\b)[\s\S]*\b(?:appl(?:y|ying)\b[\s\S]*\bmigrations?|db push)\b/i
 
 const TO_TYPE = /^\s*[/!](?!\s*(?:yes|no|ok|okay|approved?|go ahead)\b)/i
 const ways = (title: string): string[] => [title, ...title.split(/(?<=[.!?:;]) /)].map(part => `${part.replace(/^[^\p{L}\p{N}]+/u, '')} `)
