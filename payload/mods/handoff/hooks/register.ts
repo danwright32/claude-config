@@ -4,7 +4,7 @@ import { cutOwn } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld, type Held } from './mod-kit/held.ts'
 import { allowanceLib, allowanceRun, allowanceStop, allowanceWarning, viaAllowance } from './mod-kit/ghallowance.ts'
-import type { HandoffOffered } from '../types/index.d.ts'
+import type { HandoffCarried, HandoffOffered } from '../types/index.d.ts'
 import { ageOf, BAND_MAX, bandOf, changesOf, keyOf, MOD, namesIn, onBand, readingOf, slashOf } from './handoff.ts'
 import type { Name, Reading } from './handoff.ts'
 
@@ -37,6 +37,7 @@ import type { Name, Reading } from './handoff.ts'
 
 const offeredRef = { plugin: 'handoff', key: 'offered' } as const
 const shownRef = { plugin: 'handoff', key: 'shown' } as const
+const carriedRef = { plugin: 'handoff', key: 'carried' } as const
 const armedRef = { plugin: 'handoff', key: 'armed' } as const
 
 // What a session hid (#4441) is kept in $.store, which outlives the process, under the session's id:
@@ -115,9 +116,44 @@ const sweepStarted = async ($: EngineInterface, now: number) => {
 
 // Version 1 is the one per folder handoff written before #4330; it is never written again.
 type Saved1 = { v: 1; repo: string; savedAt: number; title: string; prompt: string; baseline: Reading[] }
-// Version 2: `repo` is the GitHub repository as owner/name in lower case, `session` the saving one.
-type Saved2 = { v: 2; repo: string; session: string; savedAt: number; title: string; prompt: string; baseline: Reading[] }
+type Saved2 = { v: 2; repo: string; session: string; savedAt: number; title: string; prompt: string; baseline: Reading[]; typed?: unknown }
 type Saved = Saved1 | Saved2
+
+const TYPED_LONGEST = 200_000
+const newestWithin = (texts: readonly string[], room: number): string[] => {
+  let left = room
+  const from = texts.findLastIndex(text => (left -= text.length) < 0)
+  return texts.slice(from + 1)
+}
+const areTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(text => typeof text === 'string')
+const typedHere = async ($: EngineInterface): Promise<HandoffCarried> => {
+  try {
+    const said = (await $.state.get({ plugin: 'picker-manners', key: 'said' } as never)).value as unknown
+    const asks = (await $.state.get({ plugin: 'picker-manners', key: 'pasted' } as never)).value as unknown
+    if (said === undefined && asks === undefined) return { missing: 'picker manners had kept nothing he typed in the session that saved the handoff' }
+    if (!areTexts(said ?? []) || !areTexts(asks ?? [])) return { missing: 'what picker manners had kept was damaged when the handoff was saved' }
+    const pasted = newestWithin((asks ?? []) as string[], TYPED_LONGEST / 2)
+    const typed = { said: newestWithin((said ?? []) as string[], TYPED_LONGEST - pasted.join('').length), pasted }
+    const refused = await $.modkit.screen({ tool: 'mcp__handoff__save', ...typed })
+    return refused ? { missing: 'a guard would not have them written to disk with the handoff' } : typed
+  } catch (err) {
+    return { missing: `they could not be read when the handoff was saved (${errorText(err, MOD)})` }
+  }
+}
+const typedIn = (rec: Saved): HandoffCarried => {
+  const { typed } = rec as { typed?: unknown }
+  if (typed === undefined) return { missing: 'it was saved before his words were kept with a handoff' }
+  const { said, pasted, missing } = (typeof typed === 'object' && typed !== null ? typed : {}) as { said?: unknown; pasted?: unknown; missing?: unknown }
+  if (areTexts(said) && areTexts(pasted)) return { said, pasted }
+  return { missing: typeof missing === 'string' ? missing : 'they are damaged in its file' }
+}
+const setCarried = async ($: EngineInterface, next: (carried: readonly HandoffCarried[]) => readonly HandoffCarried[], failed: (why: string) => string): Promise<void> => {
+  try {
+    await $.state.set(carriedRef, next((await $.state.get(carriedRef)).value ?? []))
+  } catch (err) {
+    $.ui.log(failed(errorText(err, MOD)))
+  }
+}
 
 const WRITE = (notes: string, needsRepository: boolean) =>
   [
@@ -584,7 +620,7 @@ export const register: Register = on => {
     const session = await $.session.id()
     const slot = lineSlot(repoDir(w.home, github), session)
     const read = await readAll($, w.home, github, namesIn(`${title}\n${prompt}`))
-    const record: Saved2 = { v: 2, repo: github, session, savedAt: await $.clock.now(), title, prompt, baseline: read.readings }
+    const record: Saved2 = { v: 2, repo: github, session, savedAt: await $.clock.now(), title, prompt, baseline: read.readings, typed: await typedHere($) }
     // Written whole beside it, then moved into place; this session's earlier one is archived first.
     // Another session's line is never touched.
     const tmp = `${slot.dir}/.line-${keyOf(session)}.json.tmp`
@@ -640,6 +676,8 @@ const pressUse = async ($: EngineInterface, n: number) => {
   const got = await claim($, n, 'used')
   if (!got) return
   const slash = slashOf(got.rec.prompt)
+  const words = typedIn(got.rec)
+  await setCarried($, carried => [...carried, words], why => `handoff could not give this session the words you typed in the one that saved it (${why}), so a question that quotes them may be refused here.`)
   try {
     // Off the band before it is sent: the prompt can wait a while on a busy session, and its
     // buttons would press a handoff already taken.
@@ -650,8 +688,7 @@ const pressUse = async ($: EngineInterface, n: number) => {
       else await $.prompt.submit({ text: got.rec.prompt, asUser: true })
     })
   } catch (err) {
-    // Not sent, so not used: it goes back to being the saved handoff, on the band under its
-    // number, unless a newer one was saved meanwhile, which it must not overwrite.
+    await setCarried($, carried => carried.filter((_, i) => i !== carried.findLastIndex(one => JSON.stringify(one) === JSON.stringify(words))), why => `handoff could not take back the words you typed in the session that saved it, though its prompt was not sent (${why}), so a question that quotes them can still be asked here.`)
     if (await got.back()) {
       $.ui.toast(`Use did not send the handoff: ${message(err)}`)
       await change($, list => [...list.filter(o => o.n !== n), got.entry])

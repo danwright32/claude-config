@@ -89,7 +89,8 @@ while IFS=$'\t' read -r part s; do
       END { if (n > max) printf "          ...and %d more failure(s), %d line(s) in all, not shown\n", n - max, n - max }')"
     [ -z "$detail" ] || table+="$detail"$'\n'
   fi
-  while [ "$ran" -eq 1 ] && [ -n "${RUNNER_HOLD:-}" ] && [ -e "$RUNNER_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+  hold="${RUNNER_HOLD:-}"; [ "${root##*/}" != base ] || hold="${RUNNER_BASE_HOLD:-$hold}"
+  while [ "$ran" -eq 1 ] && [ -n "$hold" ] && [ -e "$hold" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
 done < "$HOOK_TESTS_DEALT"
 printf '%s' "$table"
 [ -z "$guessed" ] || { echo "NO RESULT LINE from:$guessed"; echo "  Their scores were guessed from their prose."; }

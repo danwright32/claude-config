@@ -11974,18 +11974,6 @@ check "#210 and the deadline comparison would catch it" \
   "[ -n \"\$_wf_short_probe\" ]"
 
 section "== the shards are dealt by measured section time, not by counting them (#203) =="
-# The selector grouped sections by `# needs:` and dealt whole groups round robin to the shard
-# carrying the FEWEST SECTIONS so far. Sections are not the same size. Measured 2026-08-29 from a
-# serial run of 463 seconds of section time, the slowest five were 52, 38, 27, 27 and 24 seconds
-# against a median under two, so counting them balanced nothing: at two shards the split was 185s
-# against 276s where a time balanced deal is 231 and 230, and at four it was 76, 165, 115 and 105
-# where balanced is 116 each.
-#
-# The runner one level up already had this: it keeps what each suite was last measured at and
-# launches longest first (#144). This is the same idea one level down, and it carries the same two
-# obligations. A section nobody has measured must not be invented a duration for, and the run has
-# to SAY which rule it used, because a run that fell back to counting reads exactly like one that
-# balanced by time (L11).
 ST_STORE="$WORK/section-timings"; mkdir -p "$ST_STORE"
 st_seconds(){   # st_seconds <coverage lines> -> the seconds= field of each, space separated
   printf '%s\n' "$1" | grep '^SUITE-SHARD-COVERAGE ' \

@@ -67,6 +67,28 @@ set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
+HOOKS_KEY_ANY_CASE='[hH][oO][oO][kK][sS][pP][aA][tT][hH]'
+INCLUDE_ANY_CASE='[iI][nN][cC][lL][uU][dD][eE]'
+
+nv_bytes() { local LC_ALL=C; printf '%s' "${#1}"; }
+nv_reads() {
+  local device=10 skips=0
+  case "$1" in */dev/stdin*|*/dev/fd/0*) device=0 ;; esac
+  case "$1" in
+    *commit*|*no-verify*|*$HOOKS_KEY_ANY_CASE*|*HUSKY*|*LEFTHOOK*|*SIMPLE_GIT_HOOKS*|*config*|*CONFIG*|*-c*|*$INCLUDE_ANY_CASE*|\
+    *GIT_*|*git-dir*|*'{'*,*'}'*) ;;
+    *) bp_holds_pair "$1" command || skips=10 ;;
+  esac
+  printf 'device %s\nskips %s\nbytes ' "$device" "$skips"
+  nv_bytes "$1"
+  printf '\n'
+}
+if [ "${1:-}" = reads ]; then
+  { . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+  asked="$(</dev/stdin)" || exit 3
+  nv_reads "$asked"
+  exit 0
+fi
 payload="$(cat 2>/dev/null || true)"
 
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
@@ -77,12 +99,6 @@ case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
 case "$payload" in *git*|*'"file_path"'*|*'"command"'*) ;; *) exit 0 ;; esac
 
 refuse() { printf '%s\n' "$1" >&2; exit 2; }
-
-# core.hooksPath as git reads it, in any case (claude-config#2135): a glob, used unquoted in a case
-# pattern so its brackets match.
-HOOKS_KEY_ANY_CASE='[hH][oO][oO][kK][sS][pP][aA][tT][hH]'
-# A config include (include.path, includeIf), in any case, the same way (claude-config#2140).
-INCLUDE_ANY_CASE='[iI][nN][cC][lL][uU][dD][eE]'
 
 # EVERY path that cannot read the command judges the same words the reading path acts on: a skip's
 # words and standard input's device path (#1765). Three lessons review rounds on #1587 each found a degraded path judging fewer things than the
@@ -112,11 +128,14 @@ fi
 # command is written back out (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
 
-parsed="$(printf '%s' "$payload" | python3 -c '
-import json, sys
+heard="$(printf '%s' "$payload" | python3 -I -S -c '
+import json, sys, time
+began = time.monotonic()
+sys.dont_write_bytecode = True
 sys.stdout.reconfigure(errors="replace")
+payload = sys.stdin.buffer.read()
 try:
-    d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    d = json.loads(payload.decode("utf-8", "replace"))
 except Exception:
     sys.exit(3)
 if not isinstance(d, dict) or "agent_id" not in d:
@@ -124,12 +143,89 @@ if not isinstance(d, dict) or "agent_id" not in d:
 ti = d.get("tool_input") or {}
 cmd = ti.get("command") if isinstance(ti, dict) else ""
 tool = d.get("tool_name")
-sys.stdout.write(str(d.get("agent_id") or "") + "\x1f" + (tool if isinstance(tool, str) else "") + "\x1f"
-                 + (cmd if isinstance(cmd, str) else ""))
-' 2>/dev/null)"; prc=$?
-# JSON that parses but is not shaped like a call (the command as a list of its words, the input as
-# one string, the payload inside a list) read above as an empty command or a call from nobody, and
-# passed in silence. It is judged by every word it holds instead, by the shared rule (#2057).
+head = (str(d.get("agent_id") or "") + "\x1f" + (tool if isinstance(tool, str) else "") + "\x1f"
+        + (cmd if isinstance(cmd, str) else "")).encode(sys.stdout.encoding, "replace").replace(b"\0", b"").rstrip(b"\n")
+def framed(fields):
+    n = 0
+    while any(b"@nv%d;" % n in text for _name, _code, text in fields):
+        n += 1
+    mark = b"@nv%d;" % n
+    return mark + b"\n" + b"".join(
+        name.encode() + b"\x1f%d\x1f%d\x1f%d\x1f" % (code, len(text.decode("utf-8", "surrogateescape")), len(text)) + text + mark
+        for name, code, text in fields)
+sys.stdout.buffer.write(framed([("head", 0, head)]))
+sys.stdout.buffer.flush()
+try:
+    import importlib.util, os
+    spec = importlib.util.spec_from_file_location("agent_overrides", os.path.join(sys.argv[1], "lib", "agent-overrides.py"))
+    lib = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lib)
+    told = lib.no_verify_answers(payload, head, sys.argv[1], sys.argv[2], int(sys.argv[3]), began, sys.argv[4])
+except Exception:
+    import traceback
+    crash = traceback.format_exc().encode("utf-8", "backslashreplace").replace(b"\0", b"").rstrip(b"\n")
+    told = [(name, 1, crash) for name in ("edit", "device", "named", "skips", "advice")]
+sys.stdout.buffer.write(framed(told))
+' "$HOOK_DIR" "${BASH_SOURCE[0]##*/}" "$SECONDS" "${BASH:-}" 2>/dev/null)"; prc=$?
+pyrc=$prc; parsed=""
+NV_REST="$heard"; NV_MARK=""; NV_NAME=""; NV_CODE=""; NV_TEXT=""
+nv_mark() {
+  local lead="${NV_REST:0:32}"
+  case "$lead" in '@nv'*';'$'\n'*) ;; *) return 1 ;; esac
+  NV_MARK="${lead%%$'\n'*}"
+  NV_REST="${NV_REST:${#NV_MARK}+1}"
+}
+nv_field() {
+  local lead="${NV_REST:0:96}" chars bytes n
+  case "$lead" in *$'\x1f'*$'\x1f'*$'\x1f'*$'\x1f'*) ;; *) return 1 ;; esac
+  NV_NAME="${lead%%$'\x1f'*}"; lead="${lead#*$'\x1f'}"
+  NV_CODE="${lead%%$'\x1f'*}"; lead="${lead#*$'\x1f'}"
+  chars="${lead%%$'\x1f'*}"; lead="${lead#*$'\x1f'}"
+  bytes="${lead%%$'\x1f'*}"
+  for n in "$NV_CODE" "$chars" "$bytes"; do
+    case "$n" in ''|*[!0-9]*) return 1 ;; esac
+  done
+  NV_REST="${NV_REST:${#NV_NAME}+${#NV_CODE}+${#chars}+${#bytes}+4}"
+  for n in "$chars" "$bytes"; do
+    n=$((10#$n))
+    [ "${NV_REST:n:${#NV_MARK}}" = "$NV_MARK" ] || continue
+    NV_TEXT="${NV_REST:0:n}"
+    case "$NV_TEXT" in *"$NV_MARK"*) continue ;; esac
+    NV_REST="${NV_REST:n+${#NV_MARK}}"
+    return 0
+  done
+  case "$NV_REST" in *"$NV_MARK"*) ;; *) return 1 ;; esac
+  NV_TEXT="${NV_REST%%"$NV_MARK"*}"
+  NV_REST="${NV_REST:${#NV_TEXT}+${#NV_MARK}}"
+}
+NV_edit_code=""; NV_device_code=""; NV_named_code=""; NV_skips_code=""; NV_advice_code=""
+NV_edit_said=""; NV_device_said=""; NV_named_said=""; NV_skips_said=""; NV_advice_said=""
+nv_answers() {
+  nv_mark || return 0
+  while nv_field; do
+    case "$NV_NAME" in
+      edit) NV_edit_code="$NV_CODE"; NV_edit_said="$NV_TEXT" ;;
+      device) NV_device_code="$NV_CODE"; NV_device_said="$NV_TEXT" ;;
+      named) NV_named_code="$NV_CODE"; NV_named_said="$NV_TEXT" ;;
+      skips) NV_skips_code="$NV_CODE"; NV_skips_said="$NV_TEXT" ;;
+      advice) NV_advice_code="$NV_CODE"; NV_advice_said="$NV_TEXT" ;;
+    esac
+  done
+}
+if nv_mark && nv_field && [ "$NV_NAME" = head ]; then
+  parsed="$NV_TEXT"; prc=0
+  nv_answers
+else
+  [ "$prc" -ne 0 ] || prc=1
+fi
+ARC=1; ASAID=""
+answer() {
+  local code="NV_$1_code" said="NV_$1_said"
+  ARC="$pyrc"; ASAID=""
+  case "$ARC" in ''|0|10|20) ARC=1 ;; esac
+  [ -n "${!code:-}" ] || return 0
+  ARC="${!code}"; ASAID="${!said:-}"
+}
 case "$prc" in 0|4) ps_payload_unread "$payload" command && prc=3 ;; esac
 [ "$prc" -eq 4 ] && exit 0
 [ "$prc" -eq 0 ] || refuse_unread "$(ps_payload_text "$payload")" "the gate could not read the hook payload as a call"
@@ -139,91 +235,51 @@ tool="${rest%%$'\x1f'*}"
 cmd="${rest#*$'\x1f'}"
 [ -n "$agent" ] || agent="(no id given)"
 
-# AN EDIT, WRITE OR MULTIEDIT OF A GIT CONFIG FILE (claude-config#2140). No Bash gate reads the file
-# tools, so an agent writing the hooks location or an include into a git config file with Write moved
-# the hooks with nothing refusing it. lib/agent-overrides.py config-edit finds the files git reads
-# config from (the repository's, a worktree's, the global ones and every file an include names) and
-# compares the hooks location and the includes as git reads them, before the edit and after it.
 case "$tool" in
   Edit|Write|MultiEdit)
     ps_payload_unread "$payload" file_path && refuse_unread "$(ps_payload_text "$payload")" "the gate could not read the hook payload as a file edit"
-    edit="$(printf '%s' "$payload" | python3 "$HOOK_DIR/lib/agent-overrides.py" config-edit 2>&1)"; erc=$?
-    # 10 is the reader's "moves nothing"; 1 is what Python exits on a crash, so it is unread (#1869).
+    answer edit; edit="$ASAID"; erc="$ARC"
     case "$erc" in
       10) exit 0 ;;
       0) refuse "REFUSED (no-verify-gate.sh): agent $agent: $edit
 Hand back to the main session saying which hooks setting the work needs, rather than writing it." ;;
+      20) refuse "REFUSED (no-verify-gate.sh): agent $agent: $edit
+Send the same call again, unchanged." ;;
       *) refuse_unread "$(ps_payload_text "$payload")" "lib/agent-overrides.py could not read the edit (exit $erc: ${edit##*$'\n'})" ;;
     esac ;;
   NotebookEdit) exit 0 ;;
 esac
 
-# Standard input by its device path first: it hangs the agent rather than skipping a check, and the
-# reading is the same one (claude-config#1765). The words come from the library's
-# stdin-device-refusal, which the job watcher mod also says at Claude Code's permission prompt (it
-# comes BEFORE this hook, so the live hang is answered there), so the two cannot drift (L263, L370).
-case "$cmd" in
-  */dev/stdin*|*/dev/fd/0*)
-    dev="$(printf '%s' "$cmd" | python3 "$HOOK_DIR/lib/agent-overrides.py" stdin-device-refusal "$agent" 2>&1)"; drc=$?
-    # 10 is the reader's "no read of the device path"; 1 is what Python exits on a crash, so it is
-    # unread like every other code (claude-config#1869, L1033).
-    case "$drc" in
-      10) ;;
-      0) refuse "REFUSED (no-verify-gate.sh): $dev" ;;
-      *) refuse_unread "$cmd" "lib/agent-overrides.py could not read it (exit $drc: ${dev##*$'\n'})" ;;
-    esac ;;
+answer device; dev="$ASAID"; drc="$ARC"
+case "$drc" in
+  10) ;;
+  0) refuse "REFUSED (no-verify-gate.sh): $dev" ;;
+  *) refuse_unread "$cmd" "lib/agent-overrides.py could not read it (exit $drc: ${dev##*$'\n'})" ;;
 esac
 
-# A SHELL COMMAND NAMING A GIT CONFIG FILE (claude-config#2160). A redirect, cp, tee, sed -i or a
-# script writes the hooks location or an include into a git config file with no git config to read,
-# and what it does to a file it names cannot be read before it runs, so an agent's command other than
-# git naming one (the repository's, a worktree's, the global one, or any file an include names) is
-# refused outright, and so is a git command whose output a redirect or --output sends into one.
-# lib/agent-overrides.py config-commands finds the files the way config-edit does,
-# and refuses when git cannot list a folder's config, whose includes are then unknown.
 if [ "$tool" = "Bash" ]; then
-  named="$(printf '%s' "$payload" | python3 "$HOOK_DIR/lib/agent-overrides.py" config-commands 2>&1)"; nrc=$?
-  # 10 is the reader's "names none"; 1 is what Python exits on a crash, so it is unread (#1869).
+  answer named; named="$ASAID"; nrc="$ARC"
   case "$nrc" in
     10) ;;
     0) refuse "REFUSED (no-verify-gate.sh): agent $agent: $named
 Hand back to the main session saying which hooks setting the work needs, rather than writing it." ;;
+    20) refuse "REFUSED (no-verify-gate.sh): agent $agent: $named
+Send the same call again, unchanged." ;;
     *) refuse_unread "$cmd" "lib/agent-overrides.py could not read it (exit $nrc: ${named##*$'\n'})" ;;
   esac
 fi
 
-# A git config is read whatever it names, since a section's removal or an edit changes the key
-# without naming it (claude-config#2135). So is config through the environment, any -c (whose key the
-# shell may spell so no word names it), and a config include (claude-config#2140). So is any of git's
-# environment settings, and a git directory named on the command (claude-config#2160). So is a
-# command holding a pair of braces, which can make any of those words with none of them in the
-# text (`git push --no-verif{y,y}`, claude-config#5178), and one holding a word cut by a quote or
-# a backslash, which the shells take out (`git c\ommit -n`, `git push --no-verif\y`,
-# claude-config#5179): lib/brace-pair.sh says which commands hold one.
-{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
-case "$cmd" in
-  *commit*|*no-verify*|*$HOOKS_KEY_ANY_CASE*|*HUSKY*|*LEFTHOOK*|*SIMPLE_GIT_HOOKS*|*config*|*CONFIG*|*-c*|*$INCLUDE_ANY_CASE*|\
-  *GIT_*|*git-dir*|*'{'*,*'}'*) ;;
-  *) bp_holds_pair "$cmd" command || exit 0 ;;
-esac
-
-found="$(printf '%s' "$cmd" | python3 "$HOOK_DIR/lib/agent-overrides.py" skips 2>&1)"; rc=$?
-# 10 is the reader's "no skip"; 1 is what Python exits on a crash, so it is unread (#1869, L1033).
+answer skips; found="$ASAID"; rc="$ARC"
 case "$rc" in
   10) exit 0 ;;
   0) ;;
   *) refuse_unread "$cmd" "lib/agent-overrides.py could not read it (exit $rc: ${found##*$'\n'})" ;;
 esac
 
-# A persistent change of where git reads the hooks from has its own remedy: the repository's own
-# install script sets the hooks up, and an agent never writes the setting itself (claude-config#2135).
-# The advice is chosen by the reader from its reasons, never by searching the found text, which holds
-# the command and so whatever its message says (claude-config#2140). Any answer but 0 is no advice:
-# the refusal below stands either way.
 install=""
-advice="$(printf '%s' "$cmd" | python3 "$HOOK_DIR/lib/agent-overrides.py" hooks-location-advice 2>/dev/null)" \
-  && install="
-$advice"
+answer advice
+[ "$ARC" = 0 ] && install="
+$ASAID"
 
 refuse "REFUSED (no-verify-gate.sh): agent $agent ran a command that skips the repository's own git hooks:
   ${found//$'\n'/$'\n'  }$install
