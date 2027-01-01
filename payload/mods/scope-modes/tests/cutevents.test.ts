@@ -334,4 +334,61 @@ test('#3655: a catch at a refused permission that starts with too little of its 
   expect(next.asked).toBe(1)
 })
 
+const CONFIRMS = { hook_event_name: 'Elicitation', mcp_server_name: 'claude.ai Supabase', message: 'Confirm DROP of 2 functions.', mode: 'form' }
+const DECLINES = { block: 'Declined: Dan is asleep (sleep mode), so no confirmation a connected service asks for is answered tonight.' }
+
+test("#5968: the stand in engine reads to the confirmation hook's own lines as the harness does: asleep a worker's is declined and nothing beneath is asked, and awake or for another session it is passed on", async () => {
+  const { hook } = registered('classic.Elicitation')
+  const made = engine()
+  const asleep = nextOf(false, () => ({}))
+  expect(await hook!(made.$, CONFIRMS, asleep)).toEqual(DECLINES)
+  expect(asleep.asked).toBe(0)
+  for (const record of [null, asleepRecord({ workers: ['s9'] }), '{"v":1', asleepRecord({ workers: ['s1'], until: T0 - 1 })]) {
+    made.record = record
+    const next = nextOf(false, () => ({}))
+    expect(await hook!(made.$, CONFIRMS, next)).toEqual({})
+    expect(next.asked).toBe(1)
+  }
+})
+
+test('#5968: once the hook knows Dan is asleep, a failure of what it does after that still declines', async () => {
+  const { hook } = registered('classic.Elicitation')
+  const unplaced = engine()
+  unplaced.$.session.cwd = async () => {
+    throw new Error('the folder could not be read')
+  }
+  const next = nextOf(false, () => ({}))
+  expect(await hook!(unplaced.$, CONFIRMS, next)).toEqual(DECLINES)
+  expect(next.asked).toBe(0)
+  const unwritten = engine()
+  const run = unwritten.$.process.run
+  unwritten.$.process.run = async (argv: string[]) => {
+    if (argv[0] === 'python3') throw new Error('python3 could not be started')
+    return run(argv)
+  }
+  expect(await hook!(unwritten.$, CONFIRMS, nextOf(false, () => ({})))).toEqual(DECLINES)
+  expect(await hook!(engine().$, { ...CONFIRMS, mcp_server_name: 7 }, nextOf(false, () => ({})))).toEqual(DECLINES)
+})
+
+test("#5968: a confirmation hook cut for time or thrown out declines for the night's worker, answers nothing for any other session, and passes on what it had already passed on", async () => {
+  const { caught } = registered('classic.Elicitation')
+  expect(typeof caught).toBe('function')
+  for (const kind of ['timeout', 'throw']) {
+    const next = nextOf(false, () => ({}), kind)
+    expect(await caught!(engine().$, CONFIRMS, next)).toEqual(DECLINES)
+    expect(next.asked).toBe(0)
+  }
+  for (const record of [null, asleepRecord({ workers: ['s9'] }), '{"v":1', asleepRecord({ workers: ['s1'], until: T0 - 1 })]) {
+    const next = nextOf(false, () => ({}))
+    expect({ record, answer: await caught!(engine(record).$, CONFIRMS, next) }).toEqual({ record, answer: undefined })
+    expect(next.asked).toBe(0)
+  }
+  const unread = engine()
+  unread.idThrows = true
+  expect(await caught!(unread.$, CONFIRMS, nextOf(false, () => ({})))).toBeUndefined()
+  const passed = nextOf(true, () => ({ block: 'an answer from beneath' }))
+  expect(await caught!(engine().$, CONFIRMS, passed)).toEqual({ block: 'an answer from beneath' })
+  expect(passed.asked).toBe(1)
+})
+
 closingChecks({ holds: [] })

@@ -25488,7 +25488,10 @@ once ("scope modes could not check whether this turn may end") and lets the next
 it cannot check that either, saying so. Its hook at a permission prompt, cut while Dan is asleep
 and the session is one of the night's workers, denies the prompt rather than leave it waiting
 until morning, leaves every other prompt as it was, and never approves one. Its hook at a refused
-permission, cut while asleep, still keeps the refused call from being run again. None of the four
+permission, cut while asleep, still keeps the refused call from being run again. Its hook at a
+connected service's own confirmation (`classic.Elicitation`, #5968), an event the check does not
+hold, has a catch through `neverThrows` all the same: cut while the session is one of the night's
+workers it declines the confirmation, and it answers nothing for any other session. None of the four
 has been cut in a live session: they are read in the test engine. The list of hooks owed a catch
 is still inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`) and holds no entry:
 `python3 -I tools/lib/ts_source.py owed-list` prints it, and the check's suite fails any entry put
@@ -25794,6 +25797,30 @@ claude.ai connector, a plugin's, a project's own) and the tool's exact name (`co
 and the connector's own reads (`list_projects`, `get_cost`, `list_edge_functions`) go ahead. By
 day none of the four is changed. A deploy or a paid create on another service's connector is not
 read: only these four names are.
+
+**A connected service's own confirmation is declined while you sleep** (#5968). A connector can
+stop in the middle of a call and ask for a confirmation in a dialog of its own (Claude Code's
+`Elicitation` event), which is no permission prompt, so nothing above answered it and the session
+sat on it until morning. In a session working overnight, and only while the sleep record reads
+asleep, the mod's hook at `classic.Elicitation` declines it at once. It never accepts one. By
+day, in a session that is not one of the night's workers, and whenever the sleep record cannot be
+read, it answers nothing and the dialog appears as before. The event names the service and not
+the tool, so the hook matches it to the connector calls open at that moment: with one call open
+to that service it names the tool; with two or more it names each and says it is not known which;
+with none it names the service alone. It never picks one. The call that asked, a subagent's
+included, gets a line on its own result saying the confirmation was declined, that the call did
+not run, not to send it again tonight, not to do the same thing another way, and to go on with
+other work; with no call open to the service the line goes to every connector call that is open,
+or to the main conversation's next tool result. What the service asked (its message, the form it
+sent, its address) is never copied: not to that line, the note, the report or a log, since it can
+hold a statement or a person's data. The night's notes get a `confirmation` note holding the
+service, the tool names, the session, its folder and the time, and the report lists it under
+Needs a look. If the note cannot be written the confirmation is still declined and the session
+is told to say so in its last message. If the hook is cut or throws once the session is known to
+be a worker, its catch declines. A dialog already open when you go to sleep is not closed (the
+hook runs when a dialog is raised), and no real connector's confirmation has been declined at
+night yet: the proof is a stand in server in a scratch home, so the first real one is the last
+check.
 
 **A database change that deletes data waits for you** (your decision of 2026-12-30, #5964, which
 replaced your answer of 2026-12-29 on the same issue). A `supabase db push` or `supabase migration
@@ -26171,7 +26198,8 @@ and is rebuilt after every note, so it is there however the night ends. At wake 
 done is read from GitHub (merged pull requests and closed issues) and checked against what the
 sessions noted, with any disagreement flagged. Above that comes Needs a look (anything outward,
 anything that could not be checked, any session or claim that went quiet without saying why, any
-limit that reached 100%, and any lasting save held for you),
+limit that reached 100%, any lasting save held for you, and any confirmation a connected service
+asked for on its own, which sleep mode declined, #5968),
 then Questions for you; below it Parked and failed, Proposed issues, Proposed lessons, Progress
 toward goals, Findings, and Limits and usage (each wait on a limit, the usage readings and paid
 usage). Its header says which sessions had no goal, and so did no work, and each worker's row at the

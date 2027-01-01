@@ -1,5 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { declinedLine } from '../hooks/confirmations.ts'
 import { callCutRefusal, promptCutRefusal } from '../hooks/cutstops.ts'
 import { oneMergeACall, prOfPinned, stopDeny } from '../hooks/deploynight.ts'
 import { judgeNight, nightAsksOf, nightRepos, readRepoLists, type GhSession, type Where } from '../hooks/mergedeploy.ts'
@@ -75,6 +76,12 @@ describe("which refusals a sleeping session may follow when they say to send the
     expect(final).toContain('do not make the change another way')
     expect(SAYS_AGAIN.some(r => final.includes(r.words))).toBe(false)
     expect(overnightDeny('force push')).toContain('Do not look for another way to do it; it waits for the morning.')
+  })
+  test("a connected service's confirmation declined overnight tells the session not to send the call again, in words the rule does not reach (#5968)", () => {
+    for (const tools of [['execute_sql'], ['execute_sql', 'apply_migration'], []]) {
+      const line = declinedLine('claude.ai Supabase', tools, null)
+      expect({ tools, never: line.includes('Do not send it again tonight, and do not do the same thing another way'), sleeps: sleepWorded(line), again: SAYS_AGAIN.filter(r => line.includes(r.words)).map(r => r.words) }).toEqual({ tools, never: true, sleeps: false, again: [] })
+    }
   })
   test("the night's refusals of the Supabase connector's deploy and of its calls that can add to the bill are final: none says to send it again (#6074)", () => {
     const bill = overnightDeny('use mcp__claude_ai_Supabase__create_project, which makes or wakes a database that can add to the bill')
