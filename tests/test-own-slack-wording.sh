@@ -44,7 +44,11 @@ whole() {
   skill="$(dirname "$1")"
   mkdir -p "$WORK/whole/$(basename "$skill")"
   local to="$WORK/whole/$(basename "$skill")/SKILL.md"
-  python3 -I "$ROOT/payload/hooks/lib/skill-audit.py" whole "$skill" > "$to" 2>/dev/null || : > "$to"
+  rm -f "$to.why"
+  if ! python3 -I "$ROOT/payload/hooks/lib/skill-audit.py" whole "$skill" > "$to" 2> "$to.err"; then
+    cat "$to.err" "$to" | tail -1 > "$to.why"
+    : > "$to"
+  fi
   echo "$to"
 }
 named() { echo "$(basename "$(dirname "$1")")/$(basename "$1")"; }
@@ -55,6 +59,7 @@ says() {
   grep -qF -- "$2" "$WORK/flat" && echo ok || echo "$(named "$1") lacks '$2'"
 }
 old_rule_gone() {
+  [ -s "$1.why" ] && { echo "$(named "$1") could not be put back together with the parts beside it: $(cat "$1.why")"; return 0; }
   [ -s "$1" ] || { echo "$(named "$1") is missing or empty"; return 0; }
   flat "$1" || { echo "$(named "$1") could not be read"; return 0; }
   local words
@@ -89,7 +94,9 @@ check "a missing file is never read as saying the words" "$(caught "$(says "$WOR
 check "a missing file is never read as free of the old rule" "$(caught "$(old_rule_gone "$WORK/none.md")")"
 mkdir -p "$WORK/parts"
 printf '%s\n' '## Rules' '' '**Read [part.md](part.md) before you start.**' '' 'The end.' > "$WORK/parts/SKILL.md"
-check "a skill pointing at a part that is not there is never read as free of the old rule" "$(caught "$(old_rule_gone "$(whole "$WORK/parts/SKILL.md")")")"
+no_part="$(old_rule_gone "$(whole "$WORK/parts/SKILL.md")")"
+check "a skill pointing at a part that is not there is never read as free of the old rule" "$(caught "$no_part")"
+check "it is said in the words of what refused it, never as a missing SKILL.md" "$([[ "$no_part" == *"part.md: SKILL.md points at it and it could not be read"* ]] && echo ok || echo "$no_part")"
 printf '%s\n' '# Part' '' 'Part of [SKILL.md](SKILL.md).' '' "$OLD_TITLE" > "$WORK/parts/part.md"
 check "the rule of 2026-11-30 in a part moved beside a skill is caught" "$(caught "$(old_rule_gone "$(whole "$WORK/parts/SKILL.md")")")"
 

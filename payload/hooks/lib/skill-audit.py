@@ -52,15 +52,7 @@ exits  A helper must not report success when it failed. Three shapes are refused
        S1  a `gh issue create` in a helper with no `--milestone` or no label: the issue field gate
            only sees commands typed in a session, so a script's own call goes past it.
 
-length No SKILL.md is longer than a compaction puts back (claude-config#6130). It is counted in bytes,
-       with room left for the line Claude Code puts in front of a skill.
-
-whole  Prints one skill with each part moved to a file beside it put back under the paragraph of
-       SKILL.md that starts `**Read [<file>](<file>)`, for a suite that reads what the skill says.
-
-Prints one line per finding (and per U1), then a summary line (`LINKS ...`, `UNRUN ...`,
-`EXITS ... findings=N unjudged=M`, `LENGTH ...`).
-Exit: 0 clean, 1 findings, 2 a folder is missing or holds nothing to check.
+Exit:0 clean, 1 findings, 2 a folder is missing or holds nothing to check.
 """
 
 import ast
@@ -1244,9 +1236,18 @@ POINTER = re.compile(r"^\*\*Read \[([^\]/]+\.md)\]\(\1\)")
 PART_OF = "Part of [SKILL.md](SKILL.md)"
 
 
+def read_lines(path: str) -> list:
+    with open(path, encoding="utf-8") as f:
+        return f.read().rstrip("\n").split("\n")
+
+
+def part_line(lines: list) -> "int | None":
+    return next((i for i, line in enumerate(lines[:5]) if line.startswith(PART_OF)), None)
+
+
 def moved_words(path: str) -> list:
-    lines = open(path, encoding="utf-8").read().rstrip("\n").split("\n")
-    head = next((i for i, line in enumerate(lines[:5]) if line.startswith(PART_OF)), None)
+    lines = read_lines(path)
+    head = part_line(lines)
     if head is None:
         raise ValueError(f"it has no line starting {PART_OF!r} near its top")
     return lines[lines.index("", head) + 1:]
@@ -1258,13 +1259,18 @@ def cmd_whole(argv) -> int:
     folder = argv[0]
     try:
         lines = open(os.path.join(folder, "SKILL.md"), encoding="utf-8").read().split("\n")
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return refuse(f"{folder}/SKILL.md could not be read: {exc}")
-    out, waiting = [], None
+    out, waiting, put_back = [], None, set()
     for line in lines:
         pointer = POINTER.match(line)
         if pointer:
+            if waiting:
+                print(f"{waiting} and {pointer.group(1)}: SKILL.md points at both in one paragraph, and a part is put "
+                      f"back under a paragraph of its own. Put a blank line between them.")
+                return 1
             waiting = pointer.group(1)
+            put_back.add(waiting)
         out.append(line)
         if waiting and not line.strip():
             try:
@@ -1276,6 +1282,18 @@ def cmd_whole(argv) -> int:
     if waiting:
         print(f"{waiting}: SKILL.md ends in the paragraph that points at it, with no blank line after it")
         return 1
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".md") or name == "SKILL.md" or name in put_back:
+            continue
+        try:
+            says_part = part_line(read_lines(os.path.join(folder, name))) is not None
+        except (OSError, ValueError) as exc:
+            print(f"{name}: it is beside SKILL.md and could not be read, so whether it is a part is not known: {exc}")
+            return 1
+        if says_part:
+            print(f"{name}: it says it is part of SKILL.md, and no paragraph there starts `**Read [{name}]({name})`, "
+                  f"so its words would be left out")
+            return 1
     sys.stdout.write("\n".join(out))
     return 0
 

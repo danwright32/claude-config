@@ -44,6 +44,16 @@ payload "$TMP/example-old" 2 2 1
 run "$TMP/example-old"
 [ "$code" -eq 1 ] && printf '%s' "$out" | grep -q 'shows "contract": 1 in an example' && check "an example left at the old number fails" ok || check "an example left at the old number fails" "exit $code: $out"
 
+payload "$TMP/part-old" 2 2 2
+printf '\n**Read [part.md](part.md) before you ask.**\n\nThe end.\n' >> "$TMP/part-old/skills/steps/SKILL.md"
+printf '# Part\n\nPart of [SKILL.md](SKILL.md).\n\n`{ "contract": 1 }`\n' > "$TMP/part-old/skills/steps/part.md"
+run "$TMP/part-old"
+[ "$code" -eq 1 ] && printf '%s' "$out" | grep -q 'shows "contract": 1 in an example' && check "an old number in a part moved beside the skill fails" ok || check "an old number in a part moved beside the skill fails" "exit $code: $out"
+
+rm -f "$TMP/part-old/skills/steps/part.md"
+run "$TMP/part-old"
+[ "$code" -eq 1 ] && printf '%s' "$out" | grep -q 'skills/steps/SKILL.md could not be read with its parts put back.*part.md' && check "a skill whose part is missing fails, named, never read as holding no example" ok || check "a skill whose part is missing fails, named, never read as holding no example" "exit $code: $out"
+
 payload "$TMP/unstamped" 2 "" 2
 run "$TMP/unstamped"
 [ "$code" -eq 1 ] && printf '%s' "$out" | grep -q 'guard declares a CONTRACT, and no skill' && check "a mod's contract no skill states fails" ok || check "a mod's contract no skill states fails" "exit $code: $out"

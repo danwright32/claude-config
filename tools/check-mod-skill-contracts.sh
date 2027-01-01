@@ -21,6 +21,7 @@ if [ -z "$dir" ] || [ ! -d "$dir/skills" ] || [ ! -d "$dir/mods" ]; then
   exit 2
 fi
 dir="${dir%/}"
+AUDIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/skill-audit.py"
 failed=0
 pairs=0
 stamped_mods=""
@@ -58,8 +59,12 @@ for skill in "$dir"/skills/*/SKILL.md; do
       echo "check-mod-skill-contracts: $rel states contract $n with $mod, and $mod's CONTRACT is $have: raise both together"
       failed=1
     fi
-    # Every example of the metadata in the skill carries the same number.
-    examples="$(grep -o -E '"contract": *[0-9]+' "$skill" | sed -E 's/.*: *//')"
+    if ! whole="$(python3 -I "$AUDIT" whole "${skill%/SKILL.md}" 2>&1)"; then
+      echo "check-mod-skill-contracts: $rel could not be read with its parts put back, so its examples were not checked: $(printf '%s\n' "$whole" | tail -1)"
+      failed=1
+      continue
+    fi
+    examples="$(grep -o -E '"contract": *[0-9]+' <<< "$whole" | sed -E 's/.*: *//')"
     while IFS= read -r ex; do
       [ -n "$ex" ] || continue
       if [ "$ex" != "$n" ]; then

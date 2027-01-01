@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Dan's own bigger-is-better skill keeps every instruction it had before its shared parts were
-# marked for the team's copy (claude-config#4692, R5).
-#
-# tests/fixtures/bigger-is-better-skill-before-4692.md is that skill as it stood, proved here to be
-# the very file by its git blob id. It is cut into units (a heading, a paragraph, a list item, a
-# code block), and every unit must still stand in payload/skills/bigger-is-better, SKILL.md with each
-# part moved beside it put back at its pointer (claude-config#6130), word for word, or be listed in tests/fixtures/bigger-is-better-skill-reworded.txt with the text that now
-# carries it, each piece of which must stand in the skill. A rewording is therefore a line in a diff
-# a reviewer reads, never a silent loss. An entry whose old unit is gone from the frozen file, or
-# that still stands word for word, is stale and refused, so the list cannot grow cover for nothing.
-#
-# The check is seen to fail here on every run: the same comparison against the skill with one
-# sentence taken out must refuse it.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

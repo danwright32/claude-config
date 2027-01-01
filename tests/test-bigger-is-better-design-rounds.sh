@@ -181,7 +181,11 @@ for (const [file, fixture, record] of [
 console.log(`DONE\t${n}`)
 JS
 
-python3 -I "$ROOT/payload/hooks/lib/skill-audit.py" whole "$SKILL" > "$TMP/whole.md" || : > "$TMP/whole.md"
+if ! python3 -I "$ROOT/payload/hooks/lib/skill-audit.py" whole "$SKILL" > "$TMP/whole.md" 2> "$TMP/whole.err"; then
+  echo "FAIL: the design rounds skill could not be put back together with the parts beside it: $(cat "$TMP/whole.err" "$TMP/whole.md" | tail -1)"
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
 out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$MOD/hooks/design.ts" "$MOD/tests/fixtures.ts" "$MOD/hooks/offer-format-1.ts" "$SKILL" "$TMP" 2>&1)"; rc=$?
 # The checks node does not run are taken off: the designs written, the refused spec, the page
 # settled before the round, the count under node itself and the bytecode folder.
