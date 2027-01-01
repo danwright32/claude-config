@@ -34,7 +34,7 @@ test('an event that changes nothing leaves the record as it is, so nothing is wr
 
 const session = () => {
   const kept: Record<string, { value: unknown; version: number }> = {}
-  const s = { typed: [] as string[], isBroken: false, writes: 0, misses: 0, agents: [] as { id: string; status: string }[] | null, rows: {} as Record<string, unknown[]>, unreadable: '', passes: (ms: number) => void (at += ms) }
+  const s = { typed: [] as string[], isBroken: false, writes: 0, misses: 0, agents: [] as { id: string; status: string }[] | null, rows: {} as Record<string, unknown[]>, unreadable: '', isClockBroken: false, passes: (ms: number) => void (at += ms) }
   const refuse = () => {
     if (s.isBroken) throw new Error('state store unavailable')
   }
@@ -52,7 +52,7 @@ const session = () => {
         return { isSet: true }
       },
     },
-    clock: { now: async () => at, sleep: async (ms: number) => void (at += ms), after: () => ({ cancel: () => {} }) },
+    clock: { now: async () => { if (s.isClockBroken) throw new Error('the clock is gone'); return at }, sleep: async (ms: number) => void (at += ms), after: () => ({ cancel: () => {} }) },
     prompt: { read: box, fill: box },
     agent: {
       list: async () => {
@@ -116,6 +116,7 @@ for (const [what, happens] of [
   ['its agent is listed as idle', async at => void (at.s.agents = [{ id: 'a1', status: 'idle' }])],
   ["its agent's transcript holds its result, though the agent works on", async at => void (at.s.rows.a1 = asked('done'))],
   ['its agent is no longer listed nor readable, and an hour has passed', async at => (at.s.passes(HOUR + 1), (at.s.agents = []), void delete at.s.rows.a1)],
+  ['its agent is no longer listed, and an hour has passed with no result in its transcript', async at => (at.s.passes(HOUR + 1), void (at.s.agents = []))],
 ] as [string, (at: Session) => Promise<void>][]) {
   test(`a subagent's call whose end was lost with an earlier copy stops the typing until ${what} (#6138)`, async () => {
     const at = await losesTheEnd('Bash', 'a1')
@@ -175,6 +176,14 @@ for (const [what, breaks] of [
     await noteAgentTurn('a1')
   })
 }
+
+test('a fault before anything is typed is no failed try (#6138)', async () => {
+  const at = await losesTheEnd('Bash')
+  at.s.isClockBroken = true
+  expect(await at.types()).toEqual({ outcome: 'not typed', why: 'the clock is gone' })
+  expect(at.s.typed).toEqual([])
+  await callEnds('u1')
+})
 
 test('a copy loaded in a turn no copy heard start types nothing in it (#6138)', async () => {
   const at = session()

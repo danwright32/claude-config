@@ -261,15 +261,15 @@ async function whyUnknown($: EngineInterface, running: string): Promise<string> 
 }
 
 export async function typeInTab($: EngineInterface, tab: Tab, running: string, whyNot: () => Promise<string>): Promise<Typed> {
-  const unknown = await whyUnknown($, running)
-  if (unknown) return notTyped(unknown)
-  await dropLostCalls($)
-  const isDrained = await sleepUntil($, DRAIN_MS, async () => (await catchUp($)) && !mayStillAsk(knownNow()))
-  if (!isDrained) return notTyped((await whyUnknown($, running)) || STILL_ASKS)
-  if (hold || watch) return notTyped('it is already typing')
   let held: Hold | null = null
   let isTyped = false
   try {
+    const unknown = await whyUnknown($, running)
+    if (unknown) return notTyped(unknown)
+    await dropLostCalls($)
+    const isDrained = await sleepUntil($, DRAIN_MS, async () => (await catchUp($)) && !mayStillAsk(knownNow()))
+    if (!isDrained) return notTyped((await whyUnknown($, running)) || STILL_ASKS)
+    if (hold || watch) return notTyped('it is already typing')
     const since = await $.clock.now()
     held = startHold($)
     const draft = await draftToType($)

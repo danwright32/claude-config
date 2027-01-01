@@ -4632,6 +4632,18 @@ test('a request by name that opens nothing with no turn running fails after thre
   expect(hasFailed()).toBe(true)
 })
 
+test('a typed connection that opened late and was soon lost is held back for that loss, not for why the typing failed (#6025)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { fails: { type: 'late' } })
+  w.terminal.onType = async () => {}
+  await looks(w)
+  expect(reasons(w).at(-1)?.why).toContain('AppleEvent timed out')
+  opens(w, 'e2')
+  await oneLook(w)
+  drops(w)
+  await settles(w, 2 * LOOK)
+  expect(reasons(w).at(-1)?.why).toContain('the connection was lost soon after it opened')
+})
+
 test('a store that never answers a reason does not hold up the reconnect (#6025)', withKit, async ($, on) => {
   const stuck = gate()
   const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], reasonsWait: stuck.wait })

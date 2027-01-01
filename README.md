@@ -20735,7 +20735,7 @@ second opens the `/remote-control` menu.
 A copy of the mod loaded during a turn knows the calls the copy before it heard, and types nothing
 while one of them may still ask. Where the end of such a call was never heard, it counts as over
 once the transcript holds its result, or its agent starts or ends a turn or is listed as ended. An
-agent that is neither listed nor readable, as a workflow's is not, is waited for one hour.
+agent that is not listed, as a workflow's is not, is waited for one hour.
 Each time the reason a session is still waiting to connect changes, the mod records it with the time
 and the turn believed running (#6025), and shows nothing. Its store keeps the newest 30 reasons of
 each of the 100 sessions whose last reason is newest. This one command, on one line, prints one
