@@ -20761,9 +20761,9 @@ session starts, to find its own. An answer about a quiet record is kept for a mi
 cannot be read, a quiet session counts as open and its record is not archived, said once
 in the debug log (#5990). Records that name no running process for the session asking, or
 hold none, running or ended, for one stamped within five minutes, cannot be read either, here and
-in the shell hooks' reader; an interactive session whose own process they lack, or that finds the folder of them gone, says so
-once, in the transcript, two to five minutes after it starts (#6115, #6157). A record that ended
-over an hour ago moves at the
+in the shell hooks' reader; an interactive session whose own process they lack, or that finds the
+folder of them gone, says so once, in the transcript, two to five minutes after it starts (#6115,
+#6157). A record that ended over an hour ago moves at the
 next session start to `~/.claude/state/sessions-archive/<the UTC day it ended>`, never deleted on
 the way, unless it still names background jobs, which the job watcher reads for its full 7 days; a
 day's folder goes once that whole day is 7 days past (#633). The list reads again only the records
