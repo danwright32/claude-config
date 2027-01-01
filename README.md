@@ -9904,7 +9904,9 @@ merge, a force push or a commit that skips its hooks (#5132, #5153). Each was ru
 For the two in the middle, the command's first record stays exactly what it was, named for the setting or
 the closing word, and the command behind it is a second record right after it
 (`_command_behind_what_names_it`). The commands of a subshell behind a closing word are read as a
-command line of their own and follow it (`_subshell_behind_a_closer`). Several closing words in a
+command line of their own and follow it (`_subshell_behind_a_closer`), at the depth of the command
+around them, as an ordinary subshell's are, so the two zsh gates, which tell a command's shell by
+its depth, judge them; a nest of such subshells is read five deep. Several closing words in a
 row are passed over the same way, for the command and for the subshell: zsh runs the merge of `if
 for i in 1; do { true } done gh pr merge 7` and of `if case x in x) { true } esac ( gh pr merge 7
 )`. So a gate that refused such

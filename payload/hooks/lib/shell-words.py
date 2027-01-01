@@ -6236,7 +6236,8 @@ def _quoting_off_all(s):
     return "".join(out)
 
 
-def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, braces=True, read_as_commands=None, on_record=None):
+def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, braces=True, read_as_commands=None, on_record=None,
+             subshells_behind_closers=0):
     """(records, crude) for a command line: each record (dir, text, wrap, rest, assigns, field, depth), a
     wrapper's commands right after it (claude-config#1478). wrap is "" for a command that is no
     wrapper, the wrapper's name (`bash -c`, `eval`, ...) for one whose string was read, and that name
@@ -6274,16 +6275,19 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     if again is None:
         _READING_AGAIN.now = _ReadAgain()
         try:
-            return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)[:2]
+            return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record,
+                                 subshells_behind_closers)[:2]
         finally:
             _READING_AGAIN.last_left_ways_untried = _READING_AGAIN.now.left_ways_untried
             _READING_AGAIN.now = None
     if read_as_commands is not None or not (again.keeping or again.another_way):
-        return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)[:2]
-    asked = (s, cwd, depth, fields, feed, braces, scripts is None, unheld is None)
+        return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record,
+                             subshells_behind_closers)[:2]
+    asked = (s, cwd, depth, fields, feed, braces, scripts is None, unheld is None, subshells_behind_closers)
     if on_record is not None:
         if asked not in again.kept:
-            _records(s, cwd, depth, None if scripts is None else [], fields, None if unheld is None else [], feed, braces)
+            _records(s, cwd, depth, None if scripts is None else [], fields, None if unheld is None else [], feed, braces,
+                     subshells_behind_closers=subshells_behind_closers)
         return _kept_and_new(again.kept[asked], on_record, scripts, unheld)
     kept = again.kept.get(asked) if again.another_way else None
     if kept is not None:
@@ -6294,7 +6298,8 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
             unheld.extend(left_unheld)
         return list(records), crude
     scripts_before, unheld_before = len(scripts or ()), len(unheld or ())
-    records, crude, starts = _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)
+    records, crude, starts = _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record,
+                                           subshells_behind_closers)
     again.kept[asked] = (tuple(records), crude, tuple((scripts or ())[scripts_before:]), tuple((unheld or ())[unheld_before:]),
                          tuple((at, script - scripts_before) for at, script in starts))
     return records, crude
@@ -6319,7 +6324,7 @@ def _kept_and_new(kept, on_record, scripts, unheld):
     return out, crude
 
 
-def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record):
+def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record, subshells_behind_closers):
     again = _READING_AGAIN.now
     if read_as_commands is None:
         s = quoting_off(s, cwd)
@@ -6395,10 +6400,11 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
     while to_read:
         nth, d, t, behind = to_read.pop()
         if behind is not None and behind[0] is _SUBSHELL_BEHIND:
-            if depth >= MAX_DEPTH:
+            if subshells_behind_closers >= MAX_DEPTH:
                 crude = True
             else:
-                handed, handed_crude = _records(t, d, depth + 1, scripts, fields, unheld, feed, behind[1])
+                handed, handed_crude = _records(t, d, depth, scripts, fields, unheld, feed, behind[1],
+                                                subshells_behind_closers=subshells_behind_closers + 1)
                 out.extend(handed)
                 crude = crude or handed_crude
             continue

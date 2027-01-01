@@ -1272,6 +1272,32 @@ row(not sure, "a subshell behind the word that closes a compound command that ne
     % len(SUBSHELL_BEHIND_A_CLOSER_THAT_NEVER_CLOSES), "; ".join(sure))
 answer("the commands of a subshell behind a closer are records right after the one named for the closer",
        rests("if true; { true } ( gh pr merge 7 )")[2:4], ["} ( gh pr merge 7 )", "gh pr merge 7"])
+def depths(line):
+    return [(text.strip(), depth) for _, text, _, _, depth in sw.every_command(line)]
+
+
+answer("the commands of a subshell behind a closer carry the depth of the command around them, as an ordinary subshell's "
+       "do, and a wrapper in one is one deeper",
+       (depths("( gh pr merge 7 )"), depths("if true; { true } ( gh pr merge 7 )")[3],
+        depths("if true; { true } ( bash -c 'gh pr merge 7' )")[3:5],
+        depths("bash -c 'if true; { true } ( gh pr merge 7 )'")[4]),
+       ([("gh pr merge 7", 0)], ("gh pr merge 7", 0),
+        [("bash -c 'gh pr merge 7'", 0), ("gh pr merge 7", 1)], ("gh pr merge 7", 1)))
+
+
+def nest_of_subshells_behind_closers(levels):
+    line = "gh pr merge 7"
+    for _ in range(levels):
+        line = "if true; { true } ( %s )" % line
+    return line
+
+
+answer("a nest of such subshells is read as deep as the reader follows a wrapper, with every record at the depth of the "
+       "line, and one deeper ends and is marked unreadable",
+       [(reads(sw, nest_of_subshells_behind_closers(levels), MERGE), records(sw, nest_of_subshells_behind_closers(levels))[1],
+         sorted({depth for _, depth in depths(nest_of_subshells_behind_closers(levels))}))
+        for levels in (sw.MAX_DEPTH, sw.MAX_DEPTH + 1, 40)],
+       [(True, 0, [0]), (False, 3, [0]), (False, 3, [0])])
 answer("a cd in a subshell behind a closer moves the commands in it and none after it",
        [(rec[0], rec[5].strip()) for rec in records(sw, "if true; { true } ( cd /usr && gh pr merge 7 ) && gh pr view 7")[0]
         if rec[7]], [("/usr", "gh pr merge 7"), ("", "gh pr view 7")])
