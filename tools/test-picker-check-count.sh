@@ -12,10 +12,12 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
-if ! command -v node >/dev/null 2>&1; then
-  echo "SUITE-UNMEASURED node is not installed, so the count could not be run"
-  exit 0
-fi
+for need in node python3; do
+  if ! command -v "$need" >/dev/null 2>&1; then
+    echo "SUITE-UNMEASURED $need is not installed, so the count could not be run"
+    exit 0
+  fi
+done
 pass=0; fail=0
 check(){ if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
 has(){ case "$2" in *"$3"*) check "$1" ok ;; *) check "$1" "wanted: $3 / got: $2" ;; esac; }

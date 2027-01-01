@@ -18,7 +18,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
-for need in node perl; do
+for need in node perl python3; do
   if ! command -v "$need" >/dev/null 2>&1; then
     echo "SUITE-UNMEASURED $need is not installed, so the count could not be run"
     exit 0
