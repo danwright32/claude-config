@@ -138,6 +138,9 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     refuse?: boolean
     slowLogOnce?: boolean
     logMs?: number
+    historyFails?: string
+    listMs?: number
+    listFails?: string
     logsRunning: number
     logsPeak: number
     kept: Record<string, string>
@@ -454,6 +457,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
       if (argv[3] === 'merge-base' && argv[4] === '--is-ancestor') return answer({ exitCode: ctl.unrelated.includes(argv[5] as string) ? 1 : 0, stdout: '', stderr: '' })
       if (sub === 'rev-parse --is-shallow-repository') return answer(ok(`${ctl.isShallow ?? false}\n`))
       const isGrowthLog = GROWTH_LOG.test(sub)
+      if (isGrowthLog && ctl.historyFails) return answer({ exitCode: 128, stdout: '', stderr: ctl.historyFails })
       if (isGrowthLog && ctl.logMs !== undefined) {
         const answered = ctl.numstat ?? NUMSTAT
         ctl.logLimits.push(timeoutMs)
@@ -477,7 +481,15 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
         }
         return answer(ok(ctl.numstat ?? NUMSTAT))
       }
-      if (argv[3] === 'ls-tree') return answer(ok((ctl.tracked ?? TRACKED) + '\n'))
+      if (argv[3] === 'ls-tree') {
+        if (ctl.listMs !== undefined) {
+          const ms = Math.min(ctl.listMs, timeoutMs ?? Infinity)
+          await clock.sleep(ms)
+          if (ms < ctl.listMs) return { deny: `git ls-tree was still running after ${ms} ms` } as never
+        }
+        if (ctl.listFails) return answer({ exitCode: 128, stdout: '', stderr: ctl.listFails })
+        return answer(ok((ctl.tracked ?? TRACKED) + '\n'))
+      }
       if (argv[3] === 'grep') return answer(ok((ctl.lines ?? 'origin/main:src/big.ts:2400\n').replace(/^origin\/main:/gm, `${argv[6]}:`)))
     }
     if (argv[0] === 'gh' && argv[1] === 'issue' && argv[2] === 'list') {

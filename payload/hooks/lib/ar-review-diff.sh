@@ -143,8 +143,7 @@ ar_left_out_note() {   # $1 = the .leftout file, $2 = the review's status
 # Anything not proven is not printed, and so is read: an unproven file is never left out (L93).
 AR_FIXTURE_DATA_RE='(^|/)(fixtures|__fixtures__)/(.*/)?[^/]+\.(json|jsonl|ndjson|csv|tsv|xml|txt)$'
 AR_MODKIT_COPY_RE='^(.*/)?mods/([^/]+)/tests/mod-kit/(.+)$'
-AR_DESIGN_RECORD_RE='^[Dd][Oo][Cc][Ss]/[Dd][Ee][Ss][Ii][Gg][Nn]/[^/].*\.[Hh][Tt][Mm][Ll]?$'
-# The skill's check, beside these hooks in the checkout (payload/skills) and once installed
+# The skill's check, which sealed-design-pages.sh runs, is beside these hooks in the checkout and once installed
 # (~/.claude/skills) alike, and no setting points it anywhere else: one would let a caller name a
 # program that calls every page sealed, so a branch over the cap skips reading any docs/design page,
 # and a marker gating it stops nothing, since whoever sets one can set the other. A test of another
@@ -155,19 +154,11 @@ AR_DESIGN_RECORD_RE='^[Dd][Oo][Cc][Ss]/[Dd][Ee][Ss][Ii][Gg][Nn]/[^/].*\.[Hh][Tt]
 AR_COMMON_DIR="${BASH_SOURCE[0]%/*}"; [ "$AR_COMMON_DIR" != "${BASH_SOURCE[0]}" ] || AR_COMMON_DIR=.
 AR_COMMON_DIR="$(cd "${AR_COMMON_DIR:-/}" 2>/dev/null && pwd)"
 
-# Whether the file at $2 in commit $1 is a settled design exactly as make-settled.py sealed it. Only
-# an exit 0 that says "sealed" counts, as the design round guard reads it: a design_file.py from
-# before #1524 ignores --sealed and exits 0 saying nothing.
-ar__design_sealed() {   # $1 = commit, $2 = path
-  local py="$AR_COMMON_DIR/../../skills/design-rounds/design_file.py" out
-  [ -f "$py" ] || return 1
-  out="$(git show "$1:$2" 2>/dev/null | python3 -I "$py" --sealed 2>/dev/null)" || return 1
-  [ "$out" = sealed ]
-}
 ar_left_out_candidates() {   # $1 = base, $2 = head
-  local base="$1" head="$2" names gen p src a b
+  local base="$1" head="$2" names gen sealed p src a b
   names="$(git -c core.quotepath=false diff --name-only "$base" "$head" 2>/dev/null)"
   [ -n "$names" ] || return 0
+  sealed="$(printf '%s\n' "$names" | bash "$AR_COMMON_DIR/sealed-design-pages.sh" "$head" 2>/dev/null)"
   gen="$(ar_generated_paths "$base" "$head")"
   if [ -n "$gen" ]; then
     # Marked at the base too, read from the base commit itself, or it is not proven.
@@ -183,7 +174,7 @@ $p
     if [[ "$p" =~ $AR_FIXTURE_DATA_RE ]]; then
       printf '%s\tfixture\tfixture data\n' "$p"; continue
     fi
-    if [[ "$p" =~ $AR_DESIGN_RECORD_RE ]] && [[ "/$p/" != */../* ]] && ar__design_sealed "$head" "$p"; then
+    if [[ $'\n'"$sealed"$'\n' == *$'\n'"$p"$'\n'* ]]; then
       printf '%s\tdesign\ta settled design round page, sealed by make-settled.py\n' "$p"; continue
     fi
     if [[ "$p" =~ $AR_MODKIT_COPY_RE ]] && [ "${BASH_REMATCH[2]}" != "mod-kit" ]; then

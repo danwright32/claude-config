@@ -412,7 +412,20 @@ choices, from the plan Dan approved on #4036 on 2026-12-02 ("Approve as recommen
   2026-12-02 and 22 at 00:25 AM ET on 2026-12-03 (725 processes, load average 21.8), so 300 is about
   14 times ordinary. The measured climb on 2026-12-01 was about 33 new processes a second, so 300 to
   the 10,666 limit is about five minutes, and the threshold decides false alarms rather than how much
-  warning there is. The hourly log exists to replace this with a week's measurement (plan step 23).
+  warning there is. The hourly log then measured it (plan step 23): in about 450 hours on the
+  personal MacBook no readable command passed 161 copies, and Dan kept 300 on 2026-12-27.
+- **Processes that cannot be read are not one command** (Dan, 2026-12-27: "Keep 300, leave the unread
+  group out"). They were first grouped by program name, so that a runaway of half dead processes
+  would show. That group is many different commands: it reached 265 in those hours, near a false
+  alarm, and could hide the readable command under it. What this gives up is a warning at 300 for a
+  runaway whose copies cannot be read, which now warns only at half the limit. A poll that read
+  nothing cannot tell that a command has stopped, so it does not count toward ending a warning
+  unless the whole total is below half the threshold. Nor does a poll in which the highest count
+  plus the rise in unread processes since the warning began reaches half the threshold: on a live
+  Mac something is always readable while the runaway's own copies may not be. The rise is measured
+  from the fewest unread in any poll of the warning, so ones that left and others that came are not
+  taken for the same. What that gives up is that a warning can outlast its runaway while the unread
+  number stays high for another reason.
 - **Half the per user limit as well**, so a runaway spread over many different lines is not missed.
 - **Every 20 seconds.** Measured on 2026-12-03 at 00:38 AM ET while the load average was 113: 0.030 s
   of CPU per poll (median of 12, range 0.028 to 0.034), about 130 CPU seconds a day, and 29 MB
@@ -484,6 +497,80 @@ worktree and /private/tmp folders plus 5.1 GB of subagent transcripts):
   What the job removes is otherwise unchanged. Counts now run `tools/record-copy.py` first, which
   reads the kinds from `transcript_files` here, refuses a window longer than the records reach, and
   copies the window to `~/.claude/state/record-copies`, so a recount reads the same set.
+- **One reader states the window with every count (#5949).** The copy above was a step a count could
+  skip, and three December counts did: each listed the folder itself and gave the age of its oldest
+  file, a plugin's log, as its window, 261 days over transcripts kept 30 and 14. So the listing moved
+  out of `tools/record-copy.py` into `hooks/lib/transcript_records.py`, which says how far back each
+  kind reaches whenever it is asked for files. A kind reaches as far as the nearer of its oldest
+  record and the last removal less 14 days, since an old file left behind proves nothing about the
+  ones that went with its age. The counting tools under `tools/` use it.
+- **The check on a script that lists the folder itself tells and never refuses (#5949).** A refusal
+  was to be built only if no harmless past script would have been stopped. Of 293 past scripts that
+  name the folder, the rule meets 239, and 15 of those are no count: copies of installed libraries
+  and of their tests, and searches for one record. Refusing would need those told apart, which the text of a
+  script does not do, or an exemption for each. `hooks/lib/count_scripts.py` holds the rule.
+
+### A live session's scratchpad is guarded at the hand back (#4056)
+
+The daily removal above reaches only an ended session, and a session that orchestrates for days is
+never one: on 2026-12-01 such a session's scratchpad held 19 GB when the disk ran out. What it does
+is README "What an agent leaves in the scratchpad" and "The low free space warning". The choices:
+
+- **A separate guard from #3235, not a kind for disk-clean.** disk-clean judges a session from the
+  outside, after it has ended, by quiet and the registry; a live session's folders are being
+  written as it reads them, and only the session knows which are finished. The hand back is the
+  one moment both are known: the agent is done with its folder, and the session is about to read.
+- **The hand back report carries it, not a prompt hook.** A hand back that arrives while the
+  orchestrating session is busy is a queued message that runs no prompt hook (475 of 843 hand
+  backs in that session), so only the report itself reaches the session every time. A PreToolUse
+  hook could rewrite the report (`updatedInput`), but that was not measured to work on the hand
+  back tool, and a refusal there is (agent-leftovers-gate.sh has refused hand backs since #3561).
+  The cost is one extra round trip for an agent when there is something to say; below 100 MB in
+  its own folder and 2 GB in the scratchpad, and with the free space check answering neither 3 (under
+  the floor) nor 4 (falling fast toward zero), nothing is asked.
+- **Extended into agent-leftovers-gate.sh, as a second reader.** That gate already owns "what an
+  agent leaves behind at its hand back" for processes; a second hook on the same event would have
+  repeated its payload reading, sleep handling, spool and refusal count.
+- **A hand back it cannot read is let through, saying the check did not run.** The gate reports what
+  an agent left and stops nothing, and what makes a payload unreadable is not something the agent can
+  change, so a refusal there would take away the hand back with no remedy (#3561).
+- **Whose folder, when finished and which hand back are one question, answered from evidence.** The
+  first version took a folder an agent named in any command as its own, a hand back it let through as
+  the agent's end, and one count of refusals for the agent's whole life. The opening review found
+  what each cost: an agent that had only listed a folder was told to remove it, a folder was offered
+  as finished while a later hook sent its agent back, and a fix round was never asked. So a folder is
+  owned by a write or by being the one folder the brief names, it is finished by its agent's stop
+  while nobody at work names it, and the count belongs to one accepted hand back. Every doubt falls
+  on the side that leaves files alone: an unread command owns nothing, and an unread folder or an
+  agent with no recorded stop finishes nothing. The price is a folder nobody is asked about, which
+  still counts in the total and in what is not known to be finished.
+- **It never removes.** Who removes is who owns the files: the agent its own, the session the
+  finished folders of its own scratchpad (L9). The refusal names what to remove first.
+- **The warning rides on PostToolUse and PostToolUseFailure, not PreToolUse.** After a command
+  runs, nothing a hook does can hold that command up or refuse it, which is right for a notice on
+  every Bash call of every agent. The answer is reused for a minute, so the check's own readings
+  are not taken every few seconds. It is a hook of its own beside the prompt's: a prompt hook's
+  plain output is context and a tool call hook's is lost, so one script serving both could print
+  words that reach nobody, and the scan for that (`test-hook-notice.sh`) reads a script as a whole.
+- **An event says only what it measured, and reads the rest from a record.** Several events
+  describe one folder or one warning (a hand back, its retry, the stop after it, a later hand back;
+  a prompt and a tool call), and each is a process of its own that knows nothing of the others.
+  Written as if each were the only one, they contradict or repeat each other: a stop said a report
+  did not name a folder when a stop reads no report, and a tool call answered from a reading older
+  than the one a prompt had just acted on. So what each event leaves for the next has one home per
+  hook (the session's record in `lib/agent-scratch.py`, the hearers' records and the last reading
+  in `lib/free-space-answer.sh`), every event reads and writes it, and a sentence about something the
+  event did not measure is worded as what the record holds. Whether a report arrived is the one fact
+  the record cannot hold: this hook runs before the others on the same event, so a hand back it lets
+  through can still be refused, and the stop then kept quiet about a folder nobody had been told of.
+  So the stop reads the reports that were accepted from the agent's transcript, by the same rule for
+  naming a folder. It waits up to 3 seconds for an answer not yet written, since whether Claude Code
+  has written it by the time the stop runs was not measured.
+- **A reading that has to guess gives no owner.** The review of the first version found the same
+  fault in several programs: a `-` taken for a file, an option's value for a destination, a word only
+  the shell can finish for a path. Each made another agent's folder this one's, and the refusal then
+  told an agent to clear it. So one function decides which word is a place, each program lists the
+  options it knows, and an option outside the list gives nothing (L192).
 
 ### Keeping the test runner's boundary at one directory
 
@@ -2203,6 +2290,20 @@ name their own organisation. The merge gate has no override, and the push refusa
 though the push gate's own `SKIP_SCANNERS_CHECK=1` still skips everything it does; the merge gate
 reads the commit messages too, so a message pushed past the one is judged by the other. Both now
 match work repository names as well (#2111, below the #2105 record).
+
+A pull request of 100 commits or more used to be refused at the merge, since gh's one answer holds
+100 of its commits and the rest would pass unread. The only way through was to squash the branch
+and force push, which sleep mode refuses, so a finished pull request waited for morning (#5965).
+The gate now reads every commit, 100 to a request, from GitHub's REST comparison of the base and
+head commits the pull request names, and reads the pull request once more after the last page. Two
+commits name a list no push can change, so the pages cannot shift under the read, and the second
+read catches a head that moved meanwhile. The route was chosen by measurement on a public pull
+request of 1,370 commits (2026-12-31): the pull request's own commit list stops at 250 in REST and
+in GraphQL, where it still states the total of 1,370, GraphQL's comparison stopped short as well,
+and the REST comparison gave all 1,370 in 14 pages of about a second each. A list is passed only
+when the count read, the total every page states and the pull request's own count are one number of
+distinct commits at an unmoved head; anything else, a failed page and a spent read budget included,
+refuses in its own words. That budget is what bounds the length: about a thousand commits fit.
 
 So does a copy of the tool with no scanner beside it (#1621). #1568 let that send go ahead with a
 notice, on the reasoning that only a copy run outside its checkout lacks the scanner and several

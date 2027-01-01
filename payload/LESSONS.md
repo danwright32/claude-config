@@ -4872,6 +4872,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: eligibility of a denominator is a domain judgment no scan can read.
   SHORT: A rate alert divides only by members that could reach the numerator, or a change in who arrives pages as a fault that does not exist.
 ## State and identity
+- **L1051. Show a late answer on the record it was asked about, never on whichever is open when it lands, or a refusal is read as being about another record.** (ovation#1311, 2027-01-01)
+  NO CHECK: which record an answer belongs to depends on what each screen shows, and no scan can read that
 
 - **L951. When comparing two timestamps kept at different resolutions (git keeps whole seconds,
   JavaScript milliseconds, Postgres microseconds), compare them at the coarser one and record what
@@ -7885,6 +7887,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L957. A sync that writes a person's consent to another system (an opt in, a subscription, a permission) must never send yes as a fixed value, because it overwrites a refusal that system already holds; read its current answer first or leave the field out.**
+  (slate#5682, 2026-12-31)
+  NO CHECK: only the other system knows a refusal is on record, so no scan of our code can see it overwritten
+  SHORT: Never send consent as a fixed yes to another system: it overwrites a refusal held there, so read its answer first or leave the field out.
 - **L946. Ask a count as a GET of one row beside the exact count, never a HEAD request: a refused HEAD has no body, so the reason for the refusal is lost.**
   (slate#6626, 2026-12-23)
   NO CHECK: each repository needs its own scan; Slate's is planned in slate#6626 and is not built yet

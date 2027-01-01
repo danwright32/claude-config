@@ -1,17 +1,9 @@
 #!/usr/bin/env bash
-# Tests for check-free-space.sh and free-space-nudge.sh (claude-config#363).
-#
 # On 2026-09-10 the boot volume hit zero free space, and the first sign of it inside Claude Code
 # was an unrelated hook failing with "cannot create temp file for here document", followed by every
 # Bash call failing with ENOSPC before it could run. A full disk is the one state where the tool
 # that would diagnose it cannot run, so the warning has to arrive while there is still room to act,
 # and the diagnosis has to be written down in advance.
-#
-# Two things are measured here. That the check answers each of its states apart from the others,
-# including the one where it could not measure at all, because a check that reports "fine" when it
-# read nothing is indistinguishable from a healthy disk (L98, L11). And that the rate half refuses
-# to speak from readings too close together to mean anything, because a rate taken over seconds of
-# a machine's ordinary churn would fire constantly and teach everyone to skip the warning (L36).
 #
 # Nothing here runs df or reads the real clock: every reading and every instant is supplied, so the
 # suite measures the code rather than the machine it happens to run on (L2, L504).
@@ -30,6 +22,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 CHECK="$DIR/check-free-space.sh"
 NUDGE="$DIR/free-space-nudge.sh"
+TOOL_NUDGE="$DIR/free-space-tool-nudge.sh"
 
 pass=0
 fail=0
@@ -2239,6 +2232,193 @@ check "a check that could not measure is reported rather than passed over" \
   "$(grep -qi 'could not' <<< "$n_blind" && echo ok || echo "said: $n_blind")"
 check "and still does not block the prompt" "$([ "$n_blind_rc" -eq 0 ] && echo ok || echo "exit $n_blind_rc")"
 
+NSTATE_T="$TMPROOT/nudge-tool-state"; mkdir -p "$NSTATE_T"
+tool_payload(){
+  if [ -n "${2:-}" ]; then
+    printf '{"session_id": "%s", "agent_id": "%s", "hook_event_name": "%s", "tool_name": "Bash", "tool_input": {"command": "ls"}}' "$1" "$2" "${TOOL_EVENT:-PostToolUse}"
+  else
+    printf '{"session_id": "%s", "hook_event_name": "%s", "tool_name": "Bash", "tool_input": {"command": "ls"}}' "$1" "${TOOL_EVENT:-PostToolUse}"
+  fi
+}
+tool_nudge(){
+  tool_payload "$4" "${5:-}" | FREE_SPACE_BYTES="$1" FREE_SPACE_NOW="$2" FREE_SPACE_STATE_DIR="$3" \
+    FREE_SPACE_PATH=/fixture FREE_SPACE_NUDGE_STATE_DIR="$NSTATE_T" bash "$TOOL_NUDGE" 2>&1
+}
+tool_context(){
+  printf '%s' "$1" | python3 -c '
+import json, sys
+raw = sys.stdin.read()
+try:
+    d = json.loads(raw)
+    h = d["hookSpecificOutput"]
+    assert h["hookEventName"] == sys.argv[1]
+    print(h["additionalContext"])
+except Exception as e:
+    print("NOT A %s ANSWER (%s): %r" % (sys.argv[1], type(e).__name__, raw[:300]))' "${TOOL_EVENT:-PostToolUse}"
+}
+NT1="$TMPROOT/nt1"; mkdir -p "$NT1"
+t_fine="$(tool_nudge "$((200 * GB))" "$((T0 - 1000))" "$NT1" sess-tool a1)"; t_fine_rc=$?
+check "a tool call on a healthy disk is told nothing" "$([ -z "$t_fine" ] && echo ok || echo "said: $t_fine")"
+check "and the tool call is never blocked" "$([ "$t_fine_rc" -eq 0 ] && echo ok || echo "exit $t_fine_rc")"
+NT2="$TMPROOT/nt2"; mkdir -p "$NT2"
+t_low="$(tool_nudge "$((7 * GB))" "$T0" "$NT2" sess-tool a1)"; t_low_rc=$?
+t_ctx="$(tool_context "$t_low")"
+check "an agent's tool call on a low disk is told, as context the agent reads" \
+  "$(grep -q '^claude-sync: .*GB free on' <<< "$t_ctx" && echo ok || echo "said: $t_low")"
+check "and the agent is told to make no new copy and hand back if it needs more room" \
+  "$(grep -q 'no new copy' <<< "$t_ctx" && grep -q 'hand back' <<< "$t_ctx" && echo ok || echo "said: $t_ctx")"
+check "and that tool call is not blocked" "$([ "$t_low_rc" -eq 0 ] && echo ok || echo "exit $t_low_rc")"
+t_again="$(tool_nudge "$((7 * GB))" "$((T0 + 90))" "$NT2" sess-tool a1)"
+check "the same agent is not told the same answer again" "$([ -z "$t_again" ] && echo ok || echo "said: $t_again")"
+t_other="$(tool_nudge "$((7 * GB))" "$((T0 + 95))" "$NT2" sess-tool a2)"
+check "but a second agent of the same session is told" \
+  "$(grep -q 'GB free on' <<< "$(tool_context "$t_other")" && echo ok || echo "said: $t_other")"
+t_main="$(tool_nudge "$((7 * GB))" "$((T0 + 100))" "$NT2" sess-tool)"
+t_main_ctx="$(tool_context "$t_main")"
+check "and so is the session itself on its own next tool call" \
+  "$(grep -q 'GB free on' <<< "$t_main_ctx" && echo ok || echo "said: $t_main")"
+check "which is told to remove only the folders a report's Scratchpad line lists as finished" \
+  "$(grep -q 'remove only the folders .*Scratchpad: line .*lists as finished' <<< "$t_main_ctx" && echo ok || echo "said: $t_main_ctx")"
+check "and to ask Dan about any other folder there" \
+  "$(grep -q 'ask Dan' <<< "$t_main_ctx" && echo ok || echo "said: $t_main_ctx")"
+check "and is never told a round that handed back is finished" \
+  "$(grep -q 'handed back' <<< "$t_main_ctx" && echo "said: $t_main_ctx" || echo ok)"
+NSTATE_TP="$TMPROOT/nudge-tool-prompt-state"; mkdir -p "$NSTATE_TP"
+TP_SPY="$TMPROOT/tp-sweep-spy"; TP_CALLS="$TMPROOT/tp-sweep-calls"
+printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TP_CALLS" > "$TP_SPY"; chmod +x "$TP_SPY"
+tp_run(){
+  local hook="$NUDGE"; [ "$1" = tool ] && hook="$TOOL_NUDGE"
+  { if [ "$1" = tool ]; then tool_payload "$5"; else payload "$5"; fi; } \
+    | FREE_SPACE_BYTES="$2" FREE_SPACE_NOW="$3" FREE_SPACE_STATE_DIR="$4" FREE_SPACE_PATH=/fixture \
+      FREE_SPACE_NUDGE_STATE_DIR="${TP_STATE:-$NSTATE_TP}" FREE_SPACE_DERIVED_DATA_SWEEP="$TP_SPY" bash "$hook" 2>&1
+}
+NT5="$TMPROOT/nt5"; mkdir -p "$NT5"
+tp_tool="$(tp_run tool "$((7 * GB))" "$T0" "$NT5" sess-tp)"
+tp_calls_tool="$(cat "$TP_CALLS" 2>/dev/null)"
+tp_prompt="$(tp_run prompt "$((7 * GB))" "$((T0 + 5))" "$NT5" sess-tp)"
+check "a warning first said on the session's own tool call is said again on its next prompt" \
+  "$(grep -q 'GB free on' <<< "$(tool_context "$tp_tool")" && grep -q '^claude-sync: .*GB free on' <<< "$tp_prompt" && echo ok || echo "tool call said: $tp_tool; prompt said: $tp_prompt")"
+check "and that prompt starts the Xcode sweep, which the tool call did not" \
+  "$([ -z "$tp_calls_tool" ] && [ "$(tr '\n' ' ' < "$TP_CALLS" 2>/dev/null)" = "--last --start " ] && echo ok || echo "sweep calls after the tool call: '$tp_calls_tool', after the prompt: '$(tr '\n' ' ' < "$TP_CALLS" 2>/dev/null)'")"
+check "and names the disk-full skill" \
+  "$(grep -q 'disk-full skill' <<< "$tp_prompt" && echo ok || echo "said: $tp_prompt")"
+tp_prompt_again="$(tp_run prompt "$((7 * GB))" "$((T0 + 10))" "$NT5" sess-tp)"
+check "the prompt after that is not told the same answer again" \
+  "$([ -z "$tp_prompt_again" ] && echo ok || echo "said: $tp_prompt_again")"
+tp_tool_again="$(tp_run tool "$((7 * GB))" "$((T0 + 90))" "$NT5" sess-tp)"
+check "nor is the session's next tool call" "$([ -z "$tp_tool_again" ] && echo ok || echo "said: $tp_tool_again")"
+NT6="$TMPROOT/nt6"; mkdir -p "$NT6"
+tp_run prompt "$((7 * GB))" "$((T0 + 200))" "$NT6" sess-tp2 >/dev/null
+tp_after_prompt="$(tp_run tool "$((7 * GB))" "$((T0 + 290))" "$NT6" sess-tp2)"
+check "a tool call is quiet about an answer the session's prompt already said" \
+  "$([ -z "$tp_after_prompt" ] && echo ok || echo "said: $tp_after_prompt")"
+tp_run tool "$((200 * GB))" "$((T0 + 400))" "$NT6" sess-tp2 >/dev/null
+tp_back_prompt="$(tp_run prompt "$((7 * GB))" "$((T0 + 500))" "$NT6" sess-tp2)"
+tp_run prompt "$((200 * GB))" "$((T0 + 600))" "$NT5" sess-tp >/dev/null
+tp_back_tool="$(tp_run tool "$((7 * GB))" "$((T0 + 700))" "$NT5" sess-tp)"
+check "a recovery seen on a tool call lets the next prompt say the warning again" \
+  "$(grep -q 'GB free on' <<< "$tp_back_prompt" && echo ok || echo "said: $tp_back_prompt")"
+check "and a recovery seen on a prompt lets the next tool call say it again" \
+  "$(grep -q 'GB free on' <<< "$(tool_context "$tp_back_tool")" && echo ok || echo "said: $tp_back_tool")"
+NSTATE_TC="$TMPROOT/nudge-tool-cache-state"; mkdir -p "$NSTATE_TC"
+NT7="$TMPROOT/nt7"; mkdir -p "$NT7"
+TP_STATE="$NSTATE_TC" tp_run tool "$((200 * GB))" "$T0" "$NT7" sess-tc >/dev/null
+tc_prompt="$(TP_STATE="$NSTATE_TC" tp_run prompt "$((7 * GB))" "$((T0 + 10))" "$NT7" sess-tc)"
+tc_tool="$(TP_STATE="$NSTATE_TC" tp_run tool "$((7 * GB))" "$((T0 + 20))" "$NT7" sess-tc)"
+tc_prompt_again="$(TP_STATE="$NSTATE_TC" tp_run prompt "$((7 * GB))" "$((T0 + 30))" "$NT7" sess-tc)"
+check "a prompt that finds the disk low says so whatever a tool call read before it" \
+  "$(grep -q '^claude-sync: .*GB free on' <<< "$tc_prompt" && echo ok || echo "said: $tc_prompt")"
+check "a tool call just after it is quiet, the prompt having said that answer" \
+  "$([ -z "$tc_tool" ] && echo ok || echo "said: $tc_tool")"
+check "and does not clear what the prompt said from an older healthy reading, so the next prompt is quiet too" \
+  "$([ -z "$tc_prompt_again" ] && echo ok || echo "said: $tc_prompt_again")"
+NSTATE_TC2="$TMPROOT/nudge-tool-cache-state-2"; mkdir -p "$NSTATE_TC2"
+NT8="$TMPROOT/nt8"; mkdir -p "$NT8"
+tc2_low="$(TP_STATE="$NSTATE_TC2" tp_run tool "$((7 * GB))" "$T0" "$NT8" sess-tc2)"
+TP_STATE="$NSTATE_TC2" tp_run prompt "$((200 * GB))" "$((T0 + 10))" "$NT8" sess-tc2 >/dev/null
+tc2_tool="$(TP_STATE="$NSTATE_TC2" tp_run tool "$((200 * GB))" "$((T0 + 20))" "$NT8" sess-tc2)"
+check "a tool call that finds the disk low says so" \
+  "$(grep -q 'GB free on' <<< "$(tool_context "$tc2_low")" && echo ok || echo "said: $tc2_low")"
+check "and a tool call after a prompt saw the disk recover does not say the older low reading again" \
+  "$([ -z "$tc2_tool" ] && echo ok || echo "said: $tc2_tool")"
+NT3="$TMPROOT/nt3"; mkdir -p "$NT3"
+tool_nudge "$((200 * GB))" "$T0" "$NT3" sess-reuse a1 >/dev/null
+t_reuse="$(tool_nudge "$((7 * GB))" "$((T0 + 30))" "$NT3" sess-reuse a1)"
+check "within a minute of the last check a tool call uses its answer again" \
+  "$([ -z "$t_reuse" ] && echo ok || echo "said: $t_reuse")"
+t_fresh="$(tool_nudge "$((7 * GB))" "$((T0 + 61))" "$NT3" sess-reuse a1)"
+check "and after a minute the check runs again and the low disk is said" \
+  "$(grep -q 'GB free on' <<< "$(tool_context "$t_fresh")" && echo ok || echo "said: $t_fresh")"
+NT9="$TMPROOT/nt9"; mkdir -p "$NT9"
+t_failed="$(TOOL_EVENT=PostToolUseFailure tool_nudge "$((7 * GB))" "$((T0 + 2000))" "$NT9" sess-failed a1)"
+check "an agent's command that failed is told of the low disk too, in the failure event's own answer" \
+  "$(grep -q '^claude-sync: .*GB free on' <<< "$(TOOL_EVENT=PostToolUseFailure tool_context "$t_failed")" && echo ok || echo "said: $t_failed")"
+check "and only once, a command that then succeeds being told the same answer already" \
+  "$([ -z "$(tool_nudge "$((7 * GB))" "$((T0 + 2005))" "$NT9" sess-failed a1)" ] && echo ok || echo "said it again")"
+NSTATE_MV="$TMPROOT/nudge-tool-mv-state"; mkdir -p "$NSTATE_MV" "$TMPROOT/no-mv"
+printf '#!/bin/sh\nexit 1\n' > "$TMPROOT/no-mv/mv"; chmod +x "$TMPROOT/no-mv/mv"
+NSTATE_T="$NSTATE_MV" PATH="$TMPROOT/no-mv:$PATH" tool_nudge "$((200 * GB))" "$T0" "$NT9" sess-mv a1 >/dev/null
+check "a reading that could not be kept leaves no file behind for every call of a full disk" \
+  "$([ -z "$(ls -A "$NSTATE_MV")" ] && echo ok || echo "left: $(ls -A "$NSTATE_MV")")"
+NSTATE_EP="$TMPROOT/nudge-episode-state"; mkdir -p "$NSTATE_EP"
+hearer_payload(){
+  if [ "$2" = prompt ]; then payload "$1"; elif [ "$2" = tool ]; then tool_payload "$1"; else tool_payload "$1" "$2"; fi
+}
+hears(){
+  local hook="$TOOL_NUDGE" who="$2" said
+  [ "$who" = prompt ] && hook="$NUDGE"
+  EP_N="$(( $(cat "$TMPROOT/ep-n" 2>/dev/null || echo 0) + 1 ))"; printf '%s' "$EP_N" > "$TMPROOT/ep-n"
+  mkdir -p "$TMPROOT/ep/$EP_N"
+  said="$(hearer_payload "$1" "$who" | FREE_SPACE_BYTES="$3" FREE_SPACE_NOW="$((T0 + EP_N * 100))" FREE_SPACE_STATE_DIR="$TMPROOT/ep/$EP_N" FREE_SPACE_PATH=/fixture \
+      FREE_SPACE_NUDGE_STATE_DIR="$NSTATE_EP" FREE_SPACE_DERIVED_DATA_SWEEP="$TP_SPY" FREE_SPACE_SWAP_CMD="${EP_SWAP:-$SWAP_SMALL}" \
+      bash "$hook" 2>&1)"
+  grep -q ' free on\|[Ss]wap' <<< "$said" && echo told || echo "quiet$said"
+}
+LOW=$((7 * GB)); ROOM=$((200 * GB))
+for sees in prompt tool a1; do
+  for who in prompt tool a1 a2; do hears "sess-ep-$sees" "$who" "$LOW" >/dev/null; done
+  hears "sess-ep-$sees" "$sees" "$ROOM" >/dev/null
+  for who in a2 a1 tool prompt; do
+    check "a recovery seen by $sees lets a second fall be told to $who" \
+      "$([ "$(hears "sess-ep-$sees" "$who" "$LOW")" = told ] && echo ok || echo quiet)"
+  done
+done
+for who in prompt tool a1; do
+  hover=""
+  for bytes in 10300000000 9700000000 10300000000 9700000000 10300000000 4000000000 9700000000; do
+    hover="$hover $(hears "sess-hover-$who" "$who" "$bytes")"
+  done
+  check "a figure that hovers on a 5 GB line is told to $who once on each side, then only when it falls lower" \
+    "$([ "$hover" = " told told quiet quiet quiet told quiet" ] && echo ok || echo "$hover")"
+done
+swap_fall="$(hears sess-swapfall a1 "$LOW") $(EP_SWAP="$SWAP_NEAR_FULL" hears sess-swapfall a1 "$ROOM") $(EP_SWAP="$SWAP_NEAR_FULL" hears sess-swapfall a1 "$ROOM") $(hears sess-swapfall a1 "$LOW")"
+check "a disk with room again whose swap is nearly full is a recovery of the disk, so a second fall is told" \
+  "$([ "$swap_fall" = "told told quiet told" ] && echo ok || echo "$swap_fall")"
+printf '5 4' > "$NSTATE_EP/sess_band5-agent-a1"
+band5="$(EP_SWAP="$SWAP_NEAR_FULL" hears sess-band5 a1 "$ROOM")"
+check "a fall told with 25 to 30 GB free, band 5, is never read as the swap warning, answer 5, already said" \
+  "$([ "$band5" = told ] && echo ok || echo "$band5")"
+NT4="$TMPROOT/nt4"; mkdir -p "$NT4"
+t_blind="$(tool_payload sess-tblind a1 | FREE_SPACE_BYTES=nonsense FREE_SPACE_NOW="$T0" FREE_SPACE_STATE_DIR="$NT4" \
+  FREE_SPACE_PATH=/fixture FREE_SPACE_NUDGE_STATE_DIR="$NSTATE_T" bash "$TOOL_NUDGE" 2>&1)"
+check "a check that could not measure is said on a tool call too" \
+  "$(grep -qi 'could not' <<< "$(tool_context "$t_blind")" && echo ok || echo "said: $t_blind")"
+
+mkdir -p "$TMPROOT/lone-hooks"
+cp "$NUDGE" "$TOOL_NUDGE" "$CHECK" "$TMPROOT/lone-hooks/"
+lone_tool="$(tool_payload sess-lone a1 | bash "$TMPROOT/lone-hooks/free-space-tool-nudge.sh" 2>/dev/null)"
+check "without its library the tool call warning says it did not run" \
+  "$(python3 -c 'import json, sys; sys.exit("LOW DISK WARNING DID NOT RUN" not in json.loads(sys.argv[1])["systemMessage"])' "$lone_tool" 2>/dev/null && echo ok || echo "said: $lone_tool")"
+lone_prompt="$(payload sess-lone | bash "$TMPROOT/lone-hooks/free-space-nudge.sh" 2>/dev/null)"
+check "and so does the prompt's" \
+  "$(python3 -c 'import json, sys; sys.exit("LOW DISK WARNING DID NOT RUN" not in json.loads(sys.argv[1])["systemMessage"])' "$lone_prompt" 2>/dev/null && echo ok || echo "said: $lone_prompt")"
+mkdir -p "$TMPROOT/lone-hooks/lib"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$TMPROOT/lone-hooks/lib" free-space-answer.sh >/dev/null
+lone_with="$(tool_payload sess-lone-with a1 | FREE_SPACE_BYTES=nonsense FREE_SPACE_STATE_DIR="$TMPROOT/lone-state" \
+  FREE_SPACE_NUDGE_STATE_DIR="$TMPROOT/lone-state" bash "$TMPROOT/lone-hooks/free-space-tool-nudge.sh" 2>/dev/null)"
+check "with it, the same copy runs the check and says its answer" \
+  "$([ -n "$lone_with" ] && ! grep -q 'DID NOT RUN' <<< "$lone_with" && grep -q 'could not' <<< "$lone_with" && echo ok || echo "said: $lone_with")"
+
 # ================== Claude Code's share of the disk (claude-config#3235) ==================
 # When the warning speaks it asks claude-share.sh --warn, which says the last figure and starts the
 # next measure in the background. The stub records what it was asked and answers as the real one
@@ -2292,6 +2472,19 @@ check "there is a settings file holding the hooks block to read" \
   "$([ -n "$SETTINGS" ] && echo ok || echo "neither settings.hooks.json nor settings.json beside $DIR")"
 check "the nudge is named in the hooks block that is actually loaded" \
   "$([ -n "$SETTINGS" ] && grep -q 'free-space-nudge.sh' "$SETTINGS" 2>/dev/null && echo ok || echo "not in ${SETTINGS:-<no settings file>}")"
+for event in PostToolUse PostToolUseFailure; do
+  check "and it runs after every Bash call too, on $event (claude-config#4056)" \
+    "$([ -n "$SETTINGS" ] && python3 -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+s = s.get("hooks", s)
+for g in s.get(sys.argv[2], []):
+    if "Bash" in (g.get("matcher") or "").split("|"):
+        for h in g.get("hooks", []):
+            if h.get("command", "").endswith("/hooks/free-space-tool-nudge.sh") and h.get("timeout"):
+                sys.exit(0)
+sys.exit(1)' "$SETTINGS" "$event" && echo ok || echo "no $event Bash entry for free-space-tool-nudge.sh with a timeout in ${SETTINGS:-<no settings file>}")"
+done
 
 # The skill the notice points at has to exist, or the remedy names nothing (L111).
 SKILL="$DIR/../skills/disk-full/SKILL.md"

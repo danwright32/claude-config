@@ -18112,10 +18112,6 @@ report_other_clones_position(){
   return 0
 }
 
-# A registered checkout on a branch that is not the upstream's (claude-config#1198): finished if
-# its PR merged, otherwise behind on its own branch, and told the remedy for whichever it is. The
-# merged PRs are read once per run, through the same reading check-stale-worktrees.sh removes
-# finished worktrees by, so the two can never disagree about which are finished (L261).
 OC_MERGED=""; OC_MERGED_READ=0
 other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  $5 upstream
   local d="$1" br="$2" head="$3" n="$4" up="$5" verdict num slug main landing rc=0
@@ -20001,7 +19997,7 @@ processes_stuck_records(){   # $1 = now
 
 # Status's line about the counter.
 report_processes_job(){   # $1 = the agents folder
-  local plist="$1/$PROCESSES_LABEL.plist" hb when pid ver outcome top prog total limit unread reason age dir
+  local plist="$1/$PROCESSES_LABEL.plist" hb when pid ver outcome top prog total limit unread reason age dir most
   dir="$(processes_dir)"; hb="$dir/heartbeat"
   if [ ! -f "$plist" ]; then
     echo "process counter: not installed, so nothing notices one command line running away into hundreds of copies before the process table fills. Install it with: claude-sync install-autosync"
@@ -20019,10 +20015,12 @@ report_processes_job(){   # $1 = the agents folder
   elif [ "$age" -ge "$PROCESSES_STALE" ]; then
     echo "process counter: installed, but it last polled $(age_in_words "$age"). Its output is in ~/.claude-sync.log."
   else
-    echo "process counter: running, last polled $(age_in_words "$age"): ${total:-?} processes of a limit of ${limit:-?}, the most copies of one command line ${top:-?} copies (${prog:-?}). It stops nothing.$( [ "${reason:--}" = "-" ] || printf ' But: %s.' "$reason")"
+    most=", the most copies of one command line ${top:-?} copies (${prog:-?})"
+    [ "$top" != 0 ] || most=""
+    echo "process counter: running, last polled $(age_in_words "$age"): ${total:-?} processes of a limit of ${limit:-?}$most. It stops nothing.$( [ "${reason:--}" = "-" ] || printf ' But: %s.' "$reason")"
   fi
   if [ -e "$dir/warning" ]; then
-    echo "  A runaway warning stands, in $dir/warning; the session notice names the command."
+    echo "  A runaway warning stands, in $dir/warning; the session notice says more."
   fi
   return 0
 }

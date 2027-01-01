@@ -1,5 +1,5 @@
 import type { ClaimReading, Note } from './driver.ts'
-import type { HeldDelivery } from './nightheld.ts'
+import { bannedRows, isRefused, type HeldDelivery } from './nightheld.ts'
 import { endSaid, type SessionReading, type SleepRecord } from './sleep.ts'
 import { morningPrompt } from './wake.ts'
 
@@ -225,11 +225,11 @@ export const leaveNight = async (io: HereIo): Promise<HereOutcome> => {
 
 // ---- What the session held ----
 
-type Held = HeldDelivery & { why?: string; banned?: true }
+type Held = HeldDelivery & { why?: string; banned?: true; database?: unknown }
 
 export const hereRows = (held: readonly Held[]) => ({
-  merges: held.filter((h): h is Held & { why: string } => h.why !== undefined && !h.banned),
-  banned: held.filter(h => h.banned).map(h => ({ label: h.label, call: h.call })),
+  merges: held.filter((h): h is Held & { why: string } => h.why !== undefined && !isRefused(h)),
+  banned: bannedRows(held),
 })
 
 export const herePrompt = (held: readonly Held[]): string =>
@@ -242,7 +242,7 @@ export const herePrompt = (held: readonly Held[]): string =>
     summaryLater: true,
     issues: [],
     lessons: [],
-    held: held.filter(h => h.why === undefined && !h.banned),
+    held: held.filter(h => h.why === undefined && !isRefused(h)),
     ...hereRows(held),
   })
 

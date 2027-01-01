@@ -893,6 +893,8 @@ declare_advisory(){ printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
   declare_advisory announce-answer-note.sh PostToolUse  "gh pr view 5"
   # An Agent call, written agent: and the brief, whose brief names the branch it reviews.
   declare_advisory review-after-pr-nudge.sh PreToolUse "agent:REVIEWS BRANCH: feat/x"
+  declare_advisory free-space-nudge.sh     UserPromptSubmit "-"
+  declare_advisory free-space-tool-nudge.sh PostToolUse "ls"
 } > "$WORK/advisory"
 # A stand in rtk, so rtk-rewrite.sh reaches the reading it needs the library for on a machine with no
 # rtk or a different one: it rewrites every command by putting rtk in front.
@@ -1018,15 +1020,10 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   judged check-screenshot-window.sh   Bash "$(bash_call 'screencapture -x /tmp/shot.png')" '{}' refuse
   judged check-wrapped-commands.sh    Bash "$(bash_call 'eval $CMD && git status')" '{}' refuse
   judged stacked-branch-delete-gate.sh Bash "$(bash_call 'git push origin :feat/x')" '{}' refuse
-  # Five gates let a call they cannot parse through, saying so, by the decision each records in its
-  # header: refusing there takes away the scratchpad, the hand-back or a browser with no remedy
-  # inside the session, since what makes a payload unparseable is not something the agent can change.
   judged scratchpad-subagent-gate.sh  Write '{"file_path": "/private/tmp/claude-501/proj/sess/scratchpad/notes.md", "content": "cut @@", "description": "cut @@"}' "$AGENT" "notice scratchpad-subagent-gate.sh header"
   judged monitor-action-gate.sh       Monitor "$(bash_call 'gh pr merge 5 --squash')" '{}' refuse
   judged handback-claims-gate.sh      SubagentHandback '{"message": "Done. No --no-verify, no overrides. cut @@", "description": "cut @@"}' "{\"agent_id\": \"a1b2c3d4\", \"agent_transcript_path\": \"$WORK/hb/agent.jsonl\"}" "notice handback-claims-gate.sh header"
-  # It reports what an agent's commands left running and stops nothing, so a hand back it cannot
-  # read is let through, saying the check did not run, by the decision in its header (#3561).
-  judged agent-leftovers-gate.sh      SubagentHandback '{"message": "Done. cut @@", "description": "cut @@"}' "{\"agent_id\": \"a1b2c3d4\", \"agent_transcript_path\": \"$WORK/hb/agent.jsonl\"}" "notice agent-leftovers-gate.sh header"
+  judged agent-leftovers-gate.sh      SubagentHandback '{"message": "Done. cut @@", "description": "cut @@"}' "{\"agent_id\": \"a1b2c3d4\", \"agent_transcript_path\": \"$WORK/hb/agent.jsonl\"}" "notice DESIGN.md #4056"
   # It runs a repository's own check for a builder and refuses only on a script that said red, so a
   # hand back it cannot read is let through, saying the check did not run, by the decision in its
   # header (#5338).

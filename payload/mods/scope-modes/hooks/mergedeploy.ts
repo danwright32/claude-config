@@ -2,7 +2,7 @@ import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
 import { plainHelperLine } from './mod-kit/helperline.ts'
 import { databaseChange, deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
-import { resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall } from './overnight.ts'
+import { otherHost, resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall, type OvernightCall } from './overnight.ts'
 import { FILE_COMMIT } from './nightbans.ts'
 import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
@@ -21,21 +21,13 @@ import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNami
 // Pure: the shell is read by mod-kit's one reader and handed in, and the deploy tools are no build's
 // own list (nobuild.ts), so a tool added there is refused here too (L613).
 
-/**
- * One mergeOnly entry: `mergeDeploys` true when a merge itself deploys, `unknown` when the file does
- * not say. Only false lets a merge run overnight. `adminMerge`, present only as "green-pinned", is
- * still read from older files and changes nothing (#4583). `deployingMerge`, present only as
- * "green-pinned" and only beside `mergeDeploys: true`, lets a merge that deploys run overnight in a
- * pinned form (#4920, `pinnedFormOf`); absent, a merge that deploys is never made overnight.
- * `deployChecks`, present beside every `deployingMerge` and nowhere else, names the checks on the
- * merge commit that are the deploy: how they ended is how the deploy ended (deploynight.ts).
- */
 export type RepoEntry = {
   repo: string
   mergeDeploys: boolean | 'unknown'
   adminMerge?: typeof ADMIN_MERGE
   deployingMerge?: typeof DEPLOYING_MERGE
   deployChecks?: string[]
+  nightWorkflows?: string[]
 }
 /** The one adminMerge value this reader knows. */
 export const ADMIN_MERGE = 'green-pinned'
@@ -48,10 +40,9 @@ export type ClosedRepo = { repo: string; why: string }
 /** What the sleep record carries for the night (`repos`): the lists as settled at bedtime. */
 export type NightRepos = { mayDeploy: string[]; mergeOnly: RepoEntry[]; closed: ClosedRepo[]; waitOwners?: string[]; listWhy?: string }
 
-/** What a repository may do tonight. */
 export type Policy =
   | { kind: 'deploy'; repo: string }
-  | { kind: 'merge-only'; repo: string; mergeDeploys: boolean | 'unknown'; adminMerge?: typeof ADMIN_MERGE; deployingMerge?: typeof DEPLOYING_MERGE; deployChecks?: string[] }
+  | { kind: 'merge-only'; repo: string; mergeDeploys: boolean | 'unknown'; adminMerge?: typeof ADMIN_MERGE; deployingMerge?: typeof DEPLOYING_MERGE; deployChecks?: string[]; nightWorkflows?: string[] }
   | { kind: 'closed'; repo?: string; why: string }
 
 export const REPO_LIST_FILE = 'mods/sleep-repos.local.json'
@@ -67,6 +58,8 @@ const waitingOwner = (owners: string[], repo: string): string | undefined => {
 /** This Mac's lists file's text (null when there is none) as lists, or why it cannot be trusted at all. */
 /** Whether a value is a list of check names: at least one, each a string that is not blank. */
 const checkNames = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(n => typeof n === 'string' && n.trim() !== '')
+const WORKFLOW_FILE = /^[\w.-]+\.ya?ml$/
+const workflowFiles = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(n => typeof n === 'string' && WORKFLOW_FILE.test(n))
 
 export const readRepoLists = (text: string | null): { lists: RepoLists } | { why: string } => {
   if (text === null) return { why: `${REPO_LIST_FILE} is missing` }
@@ -107,13 +100,17 @@ export const readRepoLists = (text: string | null): { lists: RepoLists } | { why
       return { why: `${REPO_LIST_FILE} gives ${o.repo} a deployChecks, which is only for an entry that says deployingMerge` }
     if (o.deployChecks !== undefined && !checkNames(o.deployChecks))
       return { why: `${REPO_LIST_FILE} gives ${o.repo} a deployChecks that is not a list of check names, at least one and none of them empty` }
-    // Unsaid is the strict answer: a merge is taken to deploy until the file says it does not (L72).
+    if (o.nightWorkflows !== undefined && !workflowFiles(o.nightWorkflows))
+      return {
+        why: `${REPO_LIST_FILE} gives ${o.repo} a nightWorkflows that is not a list of workflow file names, at least one, each a name with no folder that ends .yml or .yaml (such as "visual-baselines.yml")`,
+      }
     mergeOnly.push({
       repo: o.repo,
       mergeDeploys: o.mergeDeploys === undefined ? 'unknown' : o.mergeDeploys,
       ...(o.adminMerge === ADMIN_MERGE ? { adminMerge: ADMIN_MERGE } : {}),
       ...(o.deployingMerge === DEPLOYING_MERGE ? { deployingMerge: DEPLOYING_MERGE } : {}),
       ...(checkNames(o.deployChecks) ? { deployChecks: [...o.deployChecks] } : {}),
+      ...(workflowFiles(o.nightWorkflows) ? { nightWorkflows: [...o.nightWorkflows] } : {}),
     })
   }
   const waitOwners: string[] = []
@@ -185,10 +182,9 @@ export const policyOf = (night: unknown, repo: string | undefined): Policy => {
   if (shut) return { kind: 'closed', repo, why: shut.why }
   if (night.mayDeploy.some(r => key(r) === key(repo))) return { kind: 'deploy', repo }
   const m = night.mergeOnly.find(e => key(e.repo) === key(repo))
-  // The record is read back from disk, so only the exact known value opts in (L50), and a merge
-  // that deploys is opened only together with the checks its deploy is read from.
   if (m) {
     const checks: unknown = m.deployChecks
+    const workflows: unknown = m.nightWorkflows
     const pinned = m.mergeDeploys === true && m.deployingMerge === DEPLOYING_MERGE && checkNames(checks)
     return {
       kind: 'merge-only',
@@ -196,17 +192,15 @@ export const policyOf = (night: unknown, repo: string | undefined): Policy => {
       mergeDeploys: m.mergeDeploys,
       ...(m.adminMerge === ADMIN_MERGE ? { adminMerge: ADMIN_MERGE } : {}),
       ...(pinned ? { deployingMerge: DEPLOYING_MERGE, deployChecks: [...(checks as string[])] } : {}),
+      ...(workflowFiles(workflows) ? { nightWorkflows: [...workflows] } : {}),
     }
   }
   return { kind: 'closed', repo, why: `${repo} is on neither list in ${REPO_LIST_FILE}` }
 }
 
-/**
- * One thing a command would do that this phase judges, and the repository it names, when it names
- * one. `rewrite` is how the command is written so that it can be read (#3272), where the act is only
- * that it could not be: the refusal says it, since a refused call is otherwise sent no other way.
- */
-export type Act = { kind: 'merge' | 'deploy' | 'database' | 'push-default'; what: string; repo?: string | null; rewrite?: string }
+export type WorkflowStart = { file: string; ref: string } | { unread: string; named?: string }
+export type RerunNamed = { run: string } | { job: string } | { unread: string }
+export type Act = { kind: 'merge' | 'deploy' | 'database' | 'push-default' | 'rerun'; what: string; repo?: string | null; rewrite?: string; start?: WorkflowStart; rerun?: RerunNamed }
 
 /**
  * A package.json's scripts as the judge needs them: each script's body as the commands mod-kit's
@@ -309,7 +303,98 @@ export const pinnedFormOf = (c: Cmd, home?: string, raw?: string): PinnedForm | 
   return undefined
 }
 
-/** What one command would do that this phase judges: merge a PR, deploy, or push to the default branch. */
+export const BRANCH_WRITTEN = /^[\w.][\w./-]*$/
+const START_FLAGS: ReadonlySet<string> = new Set(['--ref', '-R', '--repo'])
+const FIELD_FLAGS: ReadonlySet<string> = new Set(['-f', '--raw-field', '-F', '--field'])
+const SHORT_REF = '-r'
+const pastShortRefs = (a: ModKitGh, words: readonly string[]): string[] | undefined => {
+  const left = [...a.positionals]
+  const at = words.flatMap((w, i) => (w === SHORT_REF ? [i] : []))
+  if (at.length !== a.flags.filter(f => f.name === SHORT_REF && f.value === true).length) return undefined
+  for (const i of at) {
+    const value = words[i + 1]
+    const found = value === undefined ? -1 : left.indexOf(value)
+    if (found < 0) return undefined
+    left.splice(found, 1)
+  }
+  return left
+}
+const fileNamed = (a: ModKitGh, words: readonly string[]): { named?: string } => {
+  const [file, ...rest] = pastShortRefs(a, words) ?? []
+  const fields = a.flags.filter(f => FIELD_FLAGS.has(f.name) && f.value === true).length
+  const known = a.flags.every(f => START_FLAGS.has(f.name) || FIELD_FLAGS.has(f.name) || f.name === SHORT_REF)
+  return file !== undefined && WORKFLOW_FILE.test(file) && known && rest.length <= fields && rest.every(r => r.includes('=')) ? { named: file } : {}
+}
+const startOf = (a: ModKitGh, words: readonly string[]): WorkflowStart => {
+  const file = a.positionals[0]
+  const named = fileNamed(a, words)
+  const other = a.flags.find(f => !START_FLAGS.has(f.name))
+  if (other) return { unread: `it carries ${other.name}, and only the file name, --ref and --repo are read`, ...named }
+  if (a.positionals.length > 1) return { unread: 'it names more than one workflow' }
+  if (file === undefined) return { unread: 'it names no workflow' }
+  if (!WORKFLOW_FILE.test(file)) return { unread: `it names the workflow as ${file}, not by a file name written out (such as visual-baselines.yml)` }
+  const refs = a.flags.filter(f => f.name === '--ref')
+  if (!refs.length) return { unread: 'it names no branch with --ref, so it would run on the default branch', ...named }
+  if (refs.length > 1) return { unread: 'it names more than one --ref', ...named }
+  const ref = refs[0]?.value
+  if (typeof ref !== 'string' || !BRANCH_WRITTEN.test(ref) || ref.startsWith('refs/') || ref.includes('..')) return { unread: `its --ref (${typeof ref === 'string' ? ref : 'which has no value'}) is not a branch name written out`, ...named }
+  return { file, ref }
+}
+const API_START_OF_A_FILE = /\/actions\/workflows\/([^/]+)\/dispatches\/?$/
+const apiStartOf = (path: string): WorkflowStart => {
+  const file = API_START_OF_A_FILE.exec(path)?.[1]
+  return { unread: 'a start through the GitHub API is not read for either', ...(file !== undefined && WORKFLOW_FILE.test(file) ? { named: file } : {}) }
+}
+
+const RUN_ID = /^[1-9]\d{0,18}$/
+const RERUN_FLAGS: ReadonlySet<string> = new Set(['--failed', '-d', '--debug', '--job', '-j', '-R', '--repo'])
+const rerunOf = (a: ModKitGh, words: readonly string[]): RerunNamed => {
+  const other = a.flags.find(f => !RERUN_FLAGS.has(f.name))
+  if (other) return { unread: `it carries ${other.name}, which this reader does not know` }
+  const jobs = a.flags.filter(f => f.name === '--job' || f.name === '-j')
+  if (jobs.length > 1) return { unread: 'it names more than one job' }
+  const flag = jobs[0]
+  if (flag) {
+    const joined = typeof flag.value === 'string'
+    const after = words[words.lastIndexOf(flag.name) + 1]
+    const job = joined ? (flag.value as string) : after !== undefined && a.positionals.includes(after) ? after : undefined
+    if (job === undefined) return { unread: `it names no job after ${flag.name}` }
+    if (a.positionals.length > (joined ? 0 : 1)) return { unread: 'it names a run and a job' }
+    if (!RUN_ID.test(job)) return { unread: `the job it names (${job}) is not a number written out` }
+    return { job }
+  }
+  if (a.positionals.length > 1) return { unread: 'it names more than one run' }
+  const run = a.positionals[0]
+  if (run === undefined) return { unread: 'it names no run' }
+  if (!RUN_ID.test(run)) return { unread: `the run it names (${run}) is not a number written out` }
+  return { run }
+}
+const API_RERUN = /(?:^|\/)actions\/(runs|jobs)\/([^/]+)\/(?:rerun|rerun-failed-jobs)\/?$/
+const API_RERUN_AT_A_REPOSITORY = /^\/?repos\/[^/]+\/[^/]+\/actions\/[^/]+\/[^/]+\/[^/]+\/?$/
+const API_REREQUEST = /(?:^|\/)repos\/[^/]+\/[^/]+\/check-(?:runs|suites)\/[^/]+\/rerequest\/?$/
+const API_REREQUESTED: RerunNamed = { unread: 'a check asked for again through the GitHub API names no workflow run for GitHub to be asked about' }
+const pathOf = (endpoint: string): string => endpoint.replace(/[?#].*$/, '')
+const API_RERUN_FLAGS: ReadonlySet<string> = new Set(['-X', '--method', '-H', '--header', '-f', '--raw-field', '-F', '--field', '-i', '--include', '--silent', '-q', '--jq'])
+const apiRerunOf = (a: ModKitGh, endpoint: string): Act | undefined => {
+  const path = pathOf(endpoint)
+  const named = API_RERUN.exec(path)
+  if (named) {
+    const [, of, id] = named as unknown as [string, 'runs' | 'jobs', string]
+    const what = `rerun a workflow run through the GitHub API (${endpoint})`
+    const other = a.flags.find(f => !API_RERUN_FLAGS.has(f.name))
+    const unread = other
+      ? `it carries ${other.name}, which is not among the flags a rerun through the GitHub API is read with (the method, a header, a field, --include, --silent and --jq)`
+      : !API_RERUN_AT_A_REPOSITORY.test(path)
+        ? `its path (${endpoint}) does not start at repos/<owner>/<name>/actions/, so where gh sends it could not be told`
+        : !RUN_ID.test(id)
+          ? `the ${of === 'runs' ? 'run' : 'job'} it names (${id}) is not a number written out`
+          : undefined
+    return { kind: 'rerun', what, rerun: unread !== undefined ? { unread } : of === 'runs' ? { run: id } : { job: id } }
+  }
+  if (API_REREQUEST.test(path)) return { kind: 'rerun', what: `ask for a check again through the GitHub API (${endpoint})`, rerun: API_REREQUESTED }
+  return undefined
+}
+
 export const actsOf = (c: Cmd, where: Where): Act[] => {
   const out: Act[] = []
   const words = c.words
@@ -355,7 +440,8 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
     const repo = hostAdded ? null : viaEnv ? c.ghRepoSet : named
     if (a.unreadable) out.push({ kind: 'merge', what: 'run a gh command whose flags cannot be read', repo: null })
     if (sub === 'pr' && act === 'merge') out.push({ kind: 'merge', what: `merge a PR${hasFlag(a, '--auto') ? ' (auto merge)' : ''}`, repo })
-    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo: viaEnv || hostAdded ? null : named })
+    if (sub === 'workflow' && act === 'run') out.push({ kind: 'deploy', what: 'run a workflow (gh workflow run)', repo: viaEnv || hostAdded ? null : named, start: startOf(a, words) })
+    if (sub === 'run' && act === 'rerun') out.push({ kind: 'rerun', what: 'rerun a workflow run (gh run rerun)', repo: viaEnv || hostAdded ? null : named, rerun: rerunOf(a, words) })
     if (sub === 'api' && a.api) {
       const { method, endpoint, query: doc } = a.api
       // The repository its endpoint names as gh reaches it, else the one the command names; an
@@ -370,11 +456,14 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
         const said = graphqlWords(graphql, endpoint)
         for (const m of merges) if (m.by === 'graphql') out.push({ kind: 'merge', what: said(m.isRead ? 'merge a PR through the GitHub API' : 'call the GitHub API with a query that could not be read'), repo: atGraphql })
         if (doc !== null && mutationFields(doc).some(f => BRANCH_MUTATION.test(f))) out.push({ kind: 'push-default', what: said('write a branch through the GitHub API, which can be the default branch'), repo: atGraphql })
+        if (doc !== null && mutationFields(doc).includes('rerequestCheckSuite')) out.push({ kind: 'rerun', what: said('ask for a check again through the GitHub API'), repo: atGraphql, rerun: API_REREQUESTED })
       }
       if (merges.some(m => m.by === 'rest')) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
       if (graphql !== 'sure' && method !== 'GET' && endpoint) {
-        if (/\/dispatches\/?$/.test(endpoint)) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at })
-        const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(endpoint)?.[1]
+        if (/\/dispatches\/?$/.test(pathOf(endpoint))) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at, start: apiStartOf(pathOf(endpoint)) })
+        const rerun = apiRerunOf(a, endpoint)
+        if (rerun) out.push({ ...rerun, repo: at })
+        const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(pathOf(endpoint))?.[1]
         const unread = unreadDefault(where)
         if (ref && defaultsOf(where).includes(ref)) out.push({ kind: 'push-default', what: `move ${ref} through the GitHub API`, repo: at })
         else if (ref && unread !== undefined) out.push({ kind: 'push-default', what: `move ${ref} through the GitHub API from a checkout whose default branch could not be read (${unread})`, repo: at })
@@ -526,60 +615,166 @@ export const dirsOf = (commands: Cmd[], cwd: string, home: string, raw: string):
   return out
 }
 
-/** What a call needs read before it can be judged: whether it pushes or calls gh, or runs a package script. */
+const carriesGh = (c: Cmd): boolean => c.gh !== undefined || name(c.words[0]) === 'gh'
 export const needsOf = (commands: Cmd[]) => ({
-  branch: commands.some(c => (c.git?.sub !== undefined && GIT_PUSHES.has(c.git.sub)) || name(c.words[0]) === 'gh'),
+  branch: commands.some(c => (c.git?.sub !== undefined && GIT_PUSHES.has(c.git.sub)) || carriesGh(c)),
   scripts: commands.some(c => runnerScript(c.words) !== undefined),
 })
 
-/**
- * The first act in a call tonight's lists refuse, with the refusal Claude reads. The repository is
- * the one a command names (--repo, a repos/ endpoint), else the one in the folder it runs in
- * (`places`, one per command, null where the folder could not be followed or read, which is a
- * repository that cannot be told, closed, L75). `home` is the home folder, when the caller has read
- * it: without it the installed merge helper is known only by its `~` and `$HOME` spellings. `raw`
- * is the call's text as written: without it no merge helper counts as a pinned form.
- */
-export const judgeNight = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): { deny: string; what: string; repo?: string; why: string } | undefined => {
-  for (const { act, repo, policy, form } of judgedActs(night, commands, places, home, raw)) {
+export const judgeNight = (
+  night: unknown,
+  commands: Cmd[],
+  places: (Place | null)[],
+  home?: string,
+  raw?: string,
+  session?: GhSession,
+): NightRefusal | undefined => {
+  const judged = [...judgedActs(night, commands, places, home, raw, session)]
+  const reruns = judged.filter(j => heldRerun(j.act, j.policy)).length
+  const refusalAt = ({ act, repo, policy, form, elsewhere }: (typeof judged)[number]): NightRefusal | undefined => {
+    if (elsewhere) return refused(act, undefined, policy, elsewhere.why, elsewhere)
     const why = refusalOf(act, policy, form)
     if (why) return refused(act, repo, policy, why)
+    const more = heldRerun(act, policy) ? notOnePlainRerun(reruns, raw) : undefined
+    if (more) return refused(act, repo, policy, more, { next: ONE_RERUN, otherForm: true })
+    const file = listedStart(act, policy)
+    const unplain = file === undefined ? undefined : notOnePlainStart(file, raw)
+    return unplain ? refused(act, repo, policy, unplain, { next: ONE_START, otherForm: true }) : undefined
   }
-  return undefined
+  let forFormAlone: NightRefusal | undefined
+  for (const j of judged) {
+    const refusal = refusalAt(j)
+    if (refusal && !refusal.otherForm) return refusal
+    forFormAlone ??= refusal
+  }
+  return forFormAlone
 }
 
-function refused(act: Act, repo: string | undefined, policy: Policy, why: string): { deny: string; what: string; repo?: string; why: string } {
+export type NightRefusal = { deny: string; what: string; repo?: string; why: string; otherForm?: true }
+type Told = { next: string; otherForm: boolean }
+
+export type GhSession = Pick<OvernightCall, 'ghRepo' | 'ghHost'>
+type Elsewhere = Told & { why: string }
+
+function elsewhereOf(act: Act, own: string | undefined, session: GhSession | undefined): Elsewhere | undefined {
+  if (!session || (act.kind !== 'rerun' && act.start === undefined)) return undefined
+  const host = otherHost(session)
+  if (host !== undefined)
+    return {
+      why: `GH_HOST is set to ${host} in this session's environment, so gh goes to that host and which repository this reaches could not be told`,
+      next: `Leave ${act.kind === 'rerun' ? 'the run as it is' : 'it unstarted'} and ${NOTE_UNSTARTED}`,
+      otherForm: false,
+    }
+  if (act.repo !== undefined || session.ghRepo === undefined) return undefined
+  if (session.ghRepo !== null && own !== undefined && key(session.ghRepo) === key(own)) return undefined
+  return {
+    why: `GH_REPO in this session's environment names ${session.ghRepo ?? 'a repository that could not be read'}, so gh would act there ${own === undefined ? 'and the repository of the folder this runs in could not be read' : `and not in ${own}, the repository of the folder this runs in`}`,
+    next: 'Name the repository in the command (--repo <owner/name>, or the owner and name written out in a gh api path), which gh takes over GH_REPO, and send it again.',
+    otherForm: true,
+  }
+}
+
+const ONE_START =
+  'Send the start as a call of its own on one line: gh workflow run <file> --ref <branch>, with --repo <owner/name> at most, nothing before it but cd <folder> &&, GH_TOKEN=$(gh auth token -u <account>) and rtk, and nothing after it but output redirections and one pipe into tail, head or cat. If it is still refused, leave it unstarted and write a note for the morning report saying what is waiting and why; carry on with other work.'
+
+function listedStart(act: Act, policy: Policy): string | undefined {
+  return policy.kind === 'merge-only' && act.kind === 'deploy' && act.start && 'file' in act.start ? act.start.file : undefined
+}
+
+function notOnePlainStart(file: string, raw: string | undefined): string | undefined {
+  if (raw === undefined) return `the text of this call was not given to this reader, so whether it is one plain command starting ${file} is not known`
+  return PLAIN_START.test(raw) ? undefined : `${file} is started overnight only where the whole call is one plain start command, and this call is not`
+}
+
+const ONE_RERUN =
+  'Send the rerun as a call of its own on one line: gh run rerun <run id> --failed, or gh api with its path and flags as plain words, with nothing before it but cd <folder> &&, GH_TOKEN=$(gh auth token -u <account>) and rtk, and nothing after it but output redirections and one pipe into tail, head or cat.'
+const ONCE = 'a run is rerun once a night'
+const GAP = '[ \\t]'
+const BARE = '[A-Za-z0-9_./:@,+=-]'
+const INSIDE_QUOTES = '[A-Za-z0-9_./:@,+=?{} -]'
+const PLAIN_PIECE = `(?:${BARE}|'${INSIDE_QUOTES}*'|"${INSIDE_QUOTES}*")`
+const PLAIN_WORD = `(?!=)${PLAIN_PIECE}+`
+const PLAIN_PATH = `(?![-=])(?:~\\/)?${PLAIN_PIECE}+`
+const REDIRECTION = `(?:2>&1|[12]?>>?${GAP}*${PLAIN_PATH})`
+const READER = `(?:tail|head|cat)(?:${GAP}+${PLAIN_WORD})*`
+const IN_A_FOLDER = `^${GAP}*(?:cd${GAP}+${PLAIN_PATH}${GAP}*&&${GAP}*)?`
+const WORDS_THEN_OUTPUT = `(?:${GAP}+${PLAIN_WORD})*(?:${GAP}+${REDIRECTION})*(?:${GAP}*\\|${GAP}*${READER}(?:${GAP}+${REDIRECTION})*)?${GAP}*\\n?$`
+const ACCOUNT_TOKEN = `\\$\\(gh${GAP}+auth${GAP}+token${GAP}+(?:-u|--user)${GAP}+[A-Za-z0-9][A-Za-z0-9-]*\\)`
+const TOKEN_SET = `GH_TOKEN=(?:[A-Za-z0-9_]+|${ACCOUNT_TOKEN}|"${ACCOUNT_TOKEN}")`
+const AS_AN_ACCOUNT = `(?:${TOKEN_SET}${GAP}+)?(?:rtk${GAP}+)?`
+const PLAIN_RERUN = new RegExp(`${IN_A_FOLDER}${AS_AN_ACCOUNT}gh${GAP}+(?:run${GAP}+rerun|api)${WORDS_THEN_OUTPUT}`)
+export const plainRerunLine = (raw: string): boolean => PLAIN_RERUN.test(raw)
+const PLAIN_START = new RegExp(`${IN_A_FOLDER}${AS_AN_ACCOUNT}gh${GAP}+workflow${GAP}+run${WORDS_THEN_OUTPUT}`)
+
+function notOnePlainRerun(reruns: number, raw: string | undefined): string | undefined {
+  if (reruns > 1) return `this call makes ${reruns} reruns, and ${ONCE}, which is kept only where a call makes one rerun`
+  if (raw === undefined) return 'the text of this call was not given to this reader, so whether it is one plain rerun command is not known'
+  return plainRerunLine(raw) ? undefined : `${ONCE}, which is kept only where the whole call is one plain rerun command, and this call is not`
+}
+
+function heldRerun(act: Act, policy: Policy): boolean {
+  return act.kind === 'rerun' && policy.kind !== 'deploy'
+}
+
+const NOTE_UNSTARTED = 'write a note for the morning report saying what is waiting and why; carry on with other work.'
+function runNext(act: Act, policy: Policy): Told | undefined {
+  if (act.kind === 'rerun')
+    return {
+      next:
+        policy.kind === 'closed' && !policy.repo
+          ? 'Name the repository in the command (gh run rerun <run id> --failed --repo <owner/name>), from a folder this reader can follow, and send it again.'
+          : 'Send it as gh run rerun <run id> --failed or gh run rerun --job <job id>, each id a number written out, so that GitHub can be asked what started the run.',
+      otherForm: true,
+    }
+  if (act.kind !== 'deploy' || policy.kind !== 'merge-only' || !act.start) return undefined
+  return 'unread' in act.start && unlistedStart(act.start, policy.nightWorkflows ?? []) === undefined
+    ? { next: `Send it that way if ${REPO_LIST_FILE} lists the workflow for ${policy.repo}; otherwise leave it unstarted and ${NOTE_UNSTARTED}`, otherForm: (policy.nightWorkflows ?? []).length > 0 }
+    : { next: `Leave it unstarted and ${NOTE_UNSTARTED}`, otherForm: false }
+}
+
+function refused(act: Act, repo: string | undefined, policy: Policy, why: string, instead?: Told): NightRefusal {
+  const told = instead ?? runNext(act, policy)
   const next =
-    act.kind === 'database'
+    told?.next ??
+    (act.kind === 'database'
       ? 'Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.'
       : needsPinnedForm(act, policy)
         ? 'Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.'
-        : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`
-  return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}` }
+        : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`)
+  return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}`, ...(told?.otherForm ? { otherForm: true as const } : {}) }
 }
 
-export const judgeNightChange = (night: unknown, what: string, repo: string | undefined): { deny: string; what: string; repo?: string; why: string } | undefined => {
+export const judgeNightChange = (night: unknown, what: string, repo: string | undefined): NightRefusal | undefined => {
   const act: Act = { kind: 'database', what }
   const policy = policyOf(night, repo)
   const why = refusalOf(act, policy)
   return why ? refused(act, repo, policy, why) : undefined
 }
 
-// Each act a call makes that this phase judges, with the repository it reaches, tonight's policy
-// there and the pinned form of its command: the one reading judgeNight refuses by and
-// pinnedMergesOf lists by. A function declaration, so both can call it.
-function* judgedActs(night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string): Generator<{ command: Cmd; act: Act; repo: string | undefined; policy: Policy; form: PinnedForm | undefined }> {
+function* judgedActs(
+  night: unknown,
+  commands: Cmd[],
+  places: (Place | null)[],
+  home?: string,
+  raw?: string,
+  session?: GhSession,
+): Generator<{ command: Cmd; act: Act; repo: string | undefined; policy: Policy; form: PinnedForm | undefined; elsewhere?: Elsewhere }> {
   const unseen: Place = { defaultBranch: null, currentBranch: null, scripts: { unreadable: 'the folder it runs in could not be followed' }, own: undefined }
   for (let i = 0; i < commands.length; i++) {
     const command = commands[i] as Cmd
     const place = places[i] ?? unseen
     const form = pinnedFormOf(command, home, raw)
     for (const act of actsOf(command, place)) {
-      // A repository the command names but that cannot be read (null) is one that cannot be told.
-      const repo = act.repo === null ? undefined : (act.repo ?? place.own)
-      yield { command, act, repo, policy: policyOf(night, repo), form }
+      const elsewhere = elsewhereOf(act, place.own, session)
+      const repo = elsewhere || act.repo === null ? undefined : (act.repo ?? place.own)
+      if (act.kind === 'rerun' && repo === undefined && !elsewhere && !rerunsHeldSomewhere(night)) continue
+      yield { command, act, repo, policy: elsewhere ? { kind: 'closed', why: elsewhere.why } : policyOf(night, repo), form, ...(elsewhere ? { elsewhere } : {}) }
     }
   }
+}
+
+function rerunsHeldSomewhere(night: unknown): boolean {
+  return !isNight(night) || Boolean(night.listWhy) || night.mergeOnly.length > 0 || night.closed.length > 0 || (night.waitOwners ?? []).length > 0
 }
 
 // A merge in a repository whose merge deploys and whose entry lets one run overnight: allowed, and
@@ -616,6 +811,19 @@ export const pinnedMergesOf = (night: unknown, commands: Cmd[], places: (Place |
   return out
 }
 
+export type NightAsk = { kind: 'workflow'; repo: string; file: string; ref: string } | { kind: 'rerun'; repo: string; tonight: string; run?: string; job?: string }
+
+export const nightAsksOf = (night: unknown, commands: Cmd[], places: (Place | null)[], home?: string, raw?: string, session?: GhSession): NightAsk[] => {
+  const out: NightAsk[] = []
+  for (const { act, repo, policy } of judgedActs(night, commands, places, home, raw, session)) {
+    if (!repo || policy.kind === 'deploy') continue
+    if (policy.kind === 'merge-only' && act.kind === 'deploy' && act.start && 'file' in act.start && policy.nightWorkflows?.includes(act.start.file))
+      out.push({ kind: 'workflow', repo, file: act.start.file, ref: act.start.ref })
+    if (act.kind === 'rerun' && act.rerun && !('unread' in act.rerun)) out.push({ kind: 'rerun', repo, tonight: `${repo} ${policy.kind === 'merge-only' ? ONLY_MERGES : WAITS}`, ...act.rerun })
+  }
+  return out
+}
+
 /** Every repository closed tonight, as one sentence for /sleep's answer, or empty. */
 export const closedSentence = (night: NightRepos): string => {
   if (night.listWhy) return ` Merging, deploying and database changes are off for every repository tonight: ${night.listWhy}.`
@@ -630,8 +838,9 @@ export const closedSentence = (night: NightRepos): string => {
  */
 export const refusalOf = (act: Act, policy: Policy, form?: PinnedForm): string | undefined => {
   if (act.kind === 'push-default') return 'a direct push to a default branch is never made overnight; push a branch and open a PR'
+  if (act.kind === 'rerun') return rerunRefusal(act, policy)
   if (policy.kind === 'closed') return `${policy.why}, so tonight it ${act.kind === 'database' ? 'applies no database change, as it ' : ''}neither merges nor deploys`
-  if (act.kind === 'deploy' && policy.kind === 'merge-only') return `${policy.repo} may merge overnight but never deploy`
+  if (act.kind === 'deploy' && policy.kind === 'merge-only') return act.start ? startRefusal(act.start, policy.repo, policy.nightWorkflows ?? []) : `${policy.repo} may merge overnight but never deploy`
   if (needsPinnedForm(act, policy))
     return form
       ? undefined
@@ -640,4 +849,31 @@ export const refusalOf = (act: Act, policy: Policy, form?: PinnedForm): string |
   if (act.kind === 'merge' && policy.kind === 'merge-only' && policy.mergeDeploys !== false)
     return `whether a merge in ${policy.repo} deploys is not recorded in ${REPO_LIST_FILE}, so it is never merged overnight`
   return undefined
+}
+
+function unlistedStart(start: WorkflowStart, listed: string[]): string | undefined {
+  const file = 'unread' in start ? start.named : start.file
+  return file !== undefined && listed.length > 0 && !listed.includes(file) ? file : undefined
+}
+
+function startRefusal(start: WorkflowStart, repo: string, listed: string[]): string | undefined {
+  const unlisted = unlistedStart(start, listed)
+  if (unlisted !== undefined) return `${unlisted} is not among the workflows ${REPO_LIST_FILE} lets a sleeping session start in ${repo} (nightWorkflows: ${listed.join(', ')}), so it is not started overnight; whether it deploys was not read`
+  if ('unread' in start)
+    return `in ${repo}, which only merges overnight, a workflow is started only as gh workflow run <file> --ref <branch>, the file one ${REPO_LIST_FILE} lists for it and the branch one with an open pull request, and ${start.unread}`
+  if (!listed.length) return `${REPO_LIST_FILE} lists no workflow a sleeping session may start in ${repo} (its entry has no nightWorkflows), so ${start.file} is not started overnight; whether it deploys was not read`
+  return undefined
+}
+
+const ONLY_MERGES = 'only merges overnight'
+const WAITS = 'neither merges nor deploys tonight'
+const PR_STARTED = 'a run is rerun only if GitHub says a pull request started it'
+function rerunRefusal(act: Act, policy: Policy): string | undefined {
+  if (policy.kind === 'deploy') return undefined
+  if (policy.kind === 'closed' && !policy.repo) return `${policy.why}, and where a repository may not deploy overnight ${PR_STARTED}`
+  const named = act.rerun ?? { unread: 'which run it names could not be read' }
+  if (!('unread' in named)) return undefined
+  return policy.kind === 'merge-only'
+    ? `${policy.repo} ${ONLY_MERGES}, where ${PR_STARTED}, and ${named.unread}`
+    : `${policy.why}, so ${policy.repo} ${WAITS}, and a run is rerun there only if GitHub says a pull request started it, and ${named.unread}`
 }

@@ -123,6 +123,26 @@ and settles its own surfaces in rounds of its own before it is built.
    twenty mod folders the look took about a tenth of a second. A mod whose touch fails is named in
    the session (by a turn's look only the first time) and tried again at the next look or mod-kit
    reload; a change in a folder beneath a module's `hooks` folder counts.
+   **A touch is told from a change by the manifest's text (#6147, 2026-12-31).** The mods folder is
+   shared by every open session and `$.state` is not, so the record this first kept, the time each of
+   the session's own touches left, could not recognize another session's. mod-kit's `session.start`
+   is raised again by a replaced hooks worker as well as by a reload, and each one touched every
+   dependent another session had touched since. Measured that day on the work MacBook: a session
+   opened at 1:17 PM ET lost its worker at 2:13:06 PM, and at 2:13:18 to 2:13:21 PM 15 manifests were
+   touched, although no mod had really changed since 11:03 AM. In the test, three sessions whose
+   mod-kit starts five times each touched one changed mod 15 times. The turn's look alone was
+   already bounded. So `$.state` keeps each manifest's text and the time that text was first found
+   with, the pass compares the text it already reads for the dependencies, and the time counts only
+   when the text is new. Other files count by time as before, so nothing a delivery writes is missed.
+   A record shared on disk was the other choice: it would miss touches made by a session on an older
+   mod-kit and by the overnight driver, would need a lock, and leaves a gap between a touch and its
+   record. A session records the manifests just after its start, off the start's own path. With no
+   record, or one that does not read as one, the time decides, which loads a mod again once more
+   rather than not at all. A turn's start makes as many `$.state` reads as before, one of them
+   now 14 KB (the 22 manifests), and a session's first look one more `stat` for each mod. What is
+   left: a real change costs one touch for each open session, and one more at a turn where another
+   provider the mod depends on changed too, since each session must load the mod again after its own
+   copy of the provider. A touch reaches them all.
 6. **A session fact lives in `$.state`, never only in the module (#1695, #1703).** The engine fires
    `session.start` once per process and then once per fresh load of a mod (a hot reload, which a
    sync pull of a changed mod causes), never at `/clear`, and runs the code again in a fresh module
@@ -472,8 +492,9 @@ saying an earlier read had already been asked twice, so a call's reads cannot ea
 (the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
 why). Every case this guard's tests held before that day gives the same answer after it.
 
-A session silent for five minutes with no process still running counts as closed ("A session still
-running is open", below, #5990); its latest request is read from its transcript,
+A session silent for five minutes with no process still running counts as closed, where the process
+records can be read and name each session known to run ("A session still running is open", below,
+#5990, #6115); its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
 Claude Code's folder for the session's starting directory, else by its session id, and only if that
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
@@ -1181,9 +1202,22 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
 - **What cannot be read keeps a session open.** The folder, `ps`, a running process's record or its
   session id: while any of them cannot be read, or the look takes over five seconds, every quiet
   session that did not close cleanly counts as open and its record stays, said once in the debug
-  log. A missing start leaves the process running. The file is undocumented, so a Claude Code that
-  drops it shows as that line. A folder that is there and names no process reads as nothing running,
-  which is the rule from before.
+  log. A missing start leaves the process running.
+- **Records that lack a session known to run cannot be read (#6115, 2026-12-31).** The file is
+  undocumented, so a Claude Code that drops it, moves it or words its start another way once read as
+  nothing running. Two sessions are known to run whatever the folder holds: the one asking, and any
+  stamped within five minutes. Where no running process is named for one of them, the whole look is
+  "cannot be read", naming the folder and that session. A stamped session whose own record names a
+  process that has ended was killed, and proves nothing. With nobody known to run, an empty folder
+  still reads as nothing running. A session killed without closing whose record went with it holds
+  the readers at "cannot be read" until its last stamp is five minutes old.
+- **Both readers, one table.** The mod and `hooks/lib/session_registry.py` answer the same cases,
+  `payload/mods/session-registry/tests/process-records.ts`, which each one's suite runs.
+- **Said at the start (#6115).** An interactive session looks for its own record a minute after it
+  starts, up to five looks a minute apart, and says one transcript line once two looks found it
+  missing. A look that failed, or a folder that is not there, says nothing there, and neither does a
+  headless run. A mod loaded again while the session's record is open does not say it again; a
+  session resumed after a clean end starts a new record, so there it is said once more.
 - **Where it is asked.** The list, the archive at a session start and the search for a transcript
   (made for every session the list calls open) ask the one rule. A session's own record on disk is
   gone on with only where its process also began before the last stamp, so a session resumed after a
@@ -1194,9 +1228,11 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
   file's age: it stops guarded actions, so one kept for as long as processes cannot be read would
   stop them for good, and a running session writes its record again within a minute. The beat only
   stamps.
-- **What it costs.** Nothing while every open record is stamped. Otherwise one listing, one `ps` and
-  one read for each Claude Code process, kept for a minute; a look that could not read everything is
-  not kept. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
+- **What it costs.** One listing, one `ps` and one read for each Claude Code process. An interactive
+  session makes that look a minute after it starts, and up to four more times while its own record is
+  missing. A list and the cleanup at a start make it only where an open record is quiet, and keep it
+  for a minute. A look that could not read everything is not kept, and a kept one that lacks a session
+  known to run is not used, so while that lasts every ask looks again. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
   asked of a copy of the mod that holds no record yet has one eight seconds for taking its own
   record up, the look included, and for its reads, short of the ten Claude Code gives it.
 
@@ -1324,15 +1360,18 @@ and open to his correction.
   `/remote-control <name>` on a session with no entry gives the exact name, which later messages
   keep; on a connected session it opens a menu; during a turn it waits for the turn's end, by when
   Claude Code may have connected the session, so mod-kit's hook cancels a mod's command there, and
-  also where the session's record cannot be read. The hook is in mod-kit because a mod's own
+  also where the session's record cannot be read, or where Dan disconnected the session by hand while
+  the command waited (#6138: a session can be typed into, and then disconnected, before its own request
+  by name is let go). The hook is in mod-kit because a mod's own
   `command.run` hook does not hear the command that mod runs. A trial of this code with only the
   account's answer made up connected a session 12 seconds after it lost its entry, and left one
   disconnected by hand alone. A switch is a change of account since the last look, never since the last
   entry, so one away and back while a turn runs still counts. The command answers a mod with nothing
   when it connects, and what a refusal answers was not measured, so no entry 15 seconds
-  after the answer counts as refused, and so does no answer in 3 minutes. The prefix and the changed spacing of #5752 stay for what this does not
-  reach: a message sent before the mod looks, a refused command, and a later entry Claude Code opens
-  itself. Its line is: "Auto session name could not connect this session to the Claude app under its
+  after the answer counts as refused, and so does no answer in 3 minutes, counted from the turn's end
+  where the request waits behind a turn (#6138). The prefix and the changed spacing of #5752 stay for
+  what this does not reach: a message sent before the mod looks, a refused command, and a later entry
+  Claude Code opens itself. Its line is: "Auto session name could not connect this session to the Claude app under its
   exact name (the reason), so the app may show "Chat on" and the name."
   The first real switches with this on, on 2026-12-27, showed the 12 seconds of that trial was near the
   edge. Of the sessions a switch dropped at 19:16 ET, the 7 whose look came 2 to 10 seconds after the
@@ -1355,10 +1394,11 @@ and open to his correction.
   The command clears it before it runs, since a disconnect goes through the same command and writes
   its line after. Every other lost entry is connected again, switch or not. A session in Terminal
   types `/remote-control` into its own tab while its turn runs (#6015, approved by Dan on
-  2026-12-30), three times at most for one account in a turn whose connections keep being lost; one
-  that cannot be typed into is connected once the turn and any open dialog are over. A
-  connection lost within 5 minutes counts as a failed try, so one that keeps dropping is opened
-  three times and then said once, in the same line. Whether a disconnect chosen in the phone app writes that line was not
+  2026-12-30), and the command runs with the session's name (#6143). It does so three times at most
+  for one account in a turn whose connections keep being lost; one that cannot be typed into is
+  connected once the turn and any open dialog are over. A connection lost within 5 minutes counts
+  as a failed try, so one that keeps dropping is opened three times and then said once, in the same
+  line. Whether a disconnect chosen in the phone app writes that line was not
   measured; if it does not, that session is connected again. At the next switch that day, with this
   on, 14 sessions lost their entry in the middle of a turn or with a dialog open. The mod connected
   9 of them, 5 to 45 seconds after a turn of theirs ended, and Dan connected 5 by hand. Four of
@@ -2176,7 +2216,7 @@ changing it:
   recorded and no process of its own is running (`hooks/lib/session_registry.py`, #4564), and
   taking it over is a new attempt. A
   record that cannot be read, the session's or that of a running process that may be its own, keeps
-  the claim held (L215), and a missing registry refuses the queue. So does a damaged registry record
+  the claim held (L215), as do process records that lack a session known to run (#6115), and a missing registry refuses the queue. So does a damaged registry record
   changed in the last five minutes, or whose session may still be running, since it may be a live
   session's; any other is ignored, as the registry's own prune treats it. So does a running process
   whose record cannot be read, since its session may be on one of the issues.
@@ -2726,6 +2766,203 @@ for one) is still asked once at bedtime and closed if unanswered.
   neither merge has landed, which takes both to be sent again in the same instant once each is
   older than the five minutes. A held call is taken off the morning's list only in the session that
   sends it again, in the same words.
+- A workflow started, and a run rerun, where the repository may not deploy (#4925, #4919,
+  `hooks/mergedeploy.ts` and `hooks/nightruns.ts`). The workflow rule applies to a repository
+  whose night entry is merge only. The rerun rule applies to every repository that may not deploy
+  tonight: merge only, closed at bedtime, under an owner that waits, on no list, and all of them on
+  a night whose lists file did not read (a closed repository was let through until this change,
+  which left one that may neither merge nor deploy freer than one that only merges). A repository
+  that may deploy starts and reruns as before with GitHub asked nothing.
+  The key is `nightWorkflows` on a `mergeOnly` entry, as in `{ "repo": "o/r", "mergeDeploys":
+  false, "nightWorkflows": ["visual-baselines.yml"] }`: workflow file names, at least one, each
+  with no folder and ending `.yml` or `.yaml`. Anything else under the key makes the whole lists
+  file unreadable, which `/sleep` says, and the sleep record carries the list only in that exact
+  shape, read back from disk by the same test (L50), so a record holding another shape opens
+  nothing. A mod from before the key ignores it, at bedtime and in the record: it starts no
+  workflow there and closes nothing.
+  A start is read from the command alone first (`startOf`): `gh workflow run <file> --ref <branch>`
+  with `-R` or `--repo` at most, the file on the entry's list and the branch a name written out.
+  No `--ref` (it would run on the default branch), a second workflow or `--ref`, an input (`-f`,
+  `-F`, `--json`, since what a workflow does with one is not read), a title or an id in place of
+  the file, a word the shell fills in, and a dispatch through `gh api` are refused there
+  (`startRefusal`), each saying what was read; a workflow the list does not hold is refused in
+  words that name the list and say whether it deploys was not read (L11). Those words come
+  ahead of the others wherever the one file name can be read and the entry's list does not hold
+  it (`unlistedStart`), whatever else is wrong with the start: `gh workflow run deploy.yml` and
+  `gh workflow run deploy.yml -f env=prod` where only `visual.yml` is listed were told to send
+  `<file> --ref <branch>`, which no form of them could pass (the review of af5b6a8cb). The name
+  is read (`fileNamed`) where the first word after `run` is a file name written out, every flag
+  is `--ref`, `--repo`, `-R` or an input (`-f`, `-F`, `--field`, `--raw-field`), and each other
+  word is an input's `key=value`. Behind any other flag (`--json`) the name is not read,
+  since the word after it may be the flag's value, and the start is told its form as before.
+  `-r`, gh's short `--ref`, is read for the name alone: the word written after it is its
+  branch and never the file (`pastShortRefs`), so `gh workflow run deploy.yml -r fix-1` is not
+  listed and kept, while `gh workflow run Deploy -r deploy.yml` is still told its form. A start
+  through `gh api .../actions/workflows/<file>/dispatches` carries the file of its path the
+  same way (`apiStartOf`). Neither lets anything new start: a listed workflow with `-r` or
+  through the API is told to send `<file> --ref <branch>`, as before, since the gh reader
+  hands `-r`'s branch back as a bare word and the checks on a branch read `--ref` alone
+  (every review since 82f67e0f0).
+  Words the reading does not see (the review of 1497a74bc): `echo --ref=main | xargs gh workflow
+  run visual.yml --ref fix-1` was checked as a start on `fix-1` and runs on main, since gh takes
+  the last `--ref`. The next review found `parallel`, `zargs`, `fd -x`, `entr` and `watch`, which
+  add words or repeat, and the one after that `env -C`, `sudo -D`, `pnpm -C` and `pnpm -r exec`,
+  which run gh in another folder or once a package, and `GIT_DIR` in the line, which sends gh to
+  another repository. Three reviews each found one more spelling a list of things to refuse did
+  not hold, so the rule is turned round and names what is let through, as the rerun's does
+  (`notOnePlainStart`, on `PLAIN_START`): a listed start goes ahead only where the call's text,
+  as written, is one line of an optional `cd <plain folder> &&`, an optional `GH_TOKEN=<token>`
+  (letters, digits and `_`, or exactly `$(gh auth token -u <account>)`, bare or in double quotes),
+  an optional `rtk`, then `gh workflow run` with plain words only, then what a plain rerun may
+  have after it (output redirections and one pipe into `tail`, `head` or `cat`). Every other
+  call that makes a listed start is refused before GitHub is asked, in words that say the shape
+  and never which word it met: any other program or setting in front of gh, a second command, a
+  second line, a loop, `;`, a second `&&`, `$`, a backtick, `xargs`, `find`, `eval`, inline code,
+  a sourced file, an alias set above. The token is the one setting kept, since it chooses the
+  account and not the place, and a Mac logged in to two accounts needs one to reach a
+  repository; its substitution is held to `gh auth token` with `-u` or `--user` and an account
+  name, so not `--hostname`. Two starts in one call are refused as well: each goes in a call of
+  its own. The flags of a start were on a short list already (`START_FLAGS`: `--ref`, `-R`,
+  `--repo`), so a variable, a substitution, a pattern, `@file`, an input and standard input
+  (`--json`) never reached this rule. With the shape in place, the list of programs known to run
+  a command once, the walk of the programs in front of a start and the search of the line for
+  `GH_` variables (round 5) are gone.
+  The session's own environment (`elsewhereOf`, read by `sessionGh` as phase 3 reads it): gh
+  takes `GH_REPO` for a command that names no repository, so a start or a rerun that names none
+  is refused where the session's `GH_REPO` names another repository than the folder's or cannot
+  be read, and told to name its own (`--repo` wins over `GH_REPO` in gh). It is refused, not
+  judged by the other repository's entry, so nothing runs that main refused. `GH_HOST` naming
+  another host than github.com refuses every start and rerun, named or not. Both hold where the
+  folder's repository may deploy too, since the other one may not, and on a night whose lists
+  hold nothing but repositories that may deploy: a rerun whose repository cannot be told is
+  passed over on such a night only where neither setting sends it elsewhere (`judgedActs`; the
+  review of 37cd68dad found the pass came first).
+  What a start still does not close: `GIT_DIR` or a `gh` alias in the session's own environment
+  or the shell's profile, which no line shows. An alias set in an earlier call does not reach a
+  later one, since each call is its own shell.
+  What the command cannot show is asked of GitHub at that moment (`judgeNightAsks`), as each
+  account gh is logged in to until one answers: the repository's default branch, which the branch
+  must not be, and the open pull requests from that branch (`pulls?state=open&head=<owner>:<branch>`),
+  one of which must be open with its head repository the same repository, never a fork. No
+  answer, an answer of another shape, and a full page of 100 with none from that branch refuse:
+  the first two as a refusal to send again, the full page for the night. One failure is final
+  too: `gh: Not Found (HTTP 404)`, as gh prints it, from every account asked (`GH_NOT_FOUND`),
+  for a repository, a run or a job. GitHub then has none that these accounts can see, and waiting
+  changes nothing, so the refusal says so and is kept for the morning. A rate limit, a server
+  error, a time out and no login stay refusals to send again, and so does a 404 from one account
+  beside any other failure from another. So does a 404 where not every account was asked
+  (`apiFailureOf`, from what mod-kit's `askAnyAccount` records): `gh auth status` did not list the
+  accounts, or gh gave no token, or an empty one, for an account it lists. The refusal then says
+  which, since the run may be one that account can see.
+  A rerun is read in every form mod-kit's reader gives (`rerunOf`: `gh run rerun <run id>`, with
+  `--failed` or `--debug`, `--job <job id>`, `-R`, and the same write through `gh api`, which
+  `apiRerunOf` reads): the id a number written out, a job's run asked of GitHub, then the run's
+  `event`, which must be `pull_request`. A `push`, a `schedule`, a `workflow_dispatch` and every
+  other event (`pull_request_target` among them) refuse, naming the event GitHub gave. That event
+  alone does not show a run deploys nothing: a workflow on `pull_request: types: [closed]` that
+  deploys when `merged == true` reports it, and its rerun deploys that merge again, perhaps over
+  a newer one. So the run's `head_branch` and head repository are read in the same answer, and
+  the branch must still have an open pull request from the same repository, asked by the code a
+  start is asked by (`heldForNoOpenPull`). A run whose pull request merged or closed, one that
+  ran for a branch of a fork, one whose branch GitHub does not name or names in letters a start
+  could not write, and a full page with none from that branch refuse for the night; no answer
+  refuses as a command to send again, as every unanswered ask does. A branch that had one pull
+  request merge and has a second one open is not told apart from its first. A check
+  asked for again through the API (`rerequest`) names no workflow run to ask about and is refused
+  there, told to use `gh run rerun`. A rerun whose repository cannot be told (`GH_REPO`, a
+  repository the shell fills in, a folder that cannot be followed) is refused on every night but
+  one whose lists read and hold only repositories that may deploy (`rerunsHeldSomewhere`).
+  A gh command behind a word that runs it is judged as that gh command, for a start and a rerun
+  as for a merge. Three readers look past such a word: mod-kit's pipeline (`env`, `rtk`, `sudo`,
+  a setting in front), `expandCommands` in `nightbans.ts` (`wrappedCommand`: `mise exec --`,
+  `command`, `time`, `nohup`, `xargs`, `find -exec`, a shell's `-c`, a package manager's `exec`
+  or `dlx`), and `ghWords`, which gives a command its gh reading past any number of `npx` and
+  `bunx`. `wrappedCommand` hands on what `ghWords` read, so the two cannot differ: until the
+  review of 5397f6f1d it stopped at a second fetcher, and `npx npx gh pr merge 5`, the same
+  start and the same rerun were read as no gh command at all and ran, a merge in a closed
+  repository included. `needsOf` counts any command that carries a gh reading as one whose
+  folder must be read, so the hook's short way out is never taken past one.
+  `tests/nightrunswire.test.ts` sends a start through the hook in 50 such spellings and a rerun
+  in 50: each is refused as more than the one plain command before GitHub is asked, and a call
+  that runs no gh makes no gh or git call.
+  One rerun a call: every ask of a call is judged before any of it runs, so two reruns of one run
+  in one call (`gh run rerun 12 --failed && gh run watch 12 || gh run rerun 12 --failed`) would
+  both read the same attempt and both pass, and so would one rerun that a loop, `find -exec` or
+  zsh's `foreach` runs again. Listing the words that repeat a command missed two of those in one
+  review, so the rule names what is let through (`plainRerunLine`, as `plainHelperLine` does for
+  the merge helper): the call makes exactly one rerun, and its text, as written, is one line of
+  an optional `cd <plain folder> &&`, an optional `GH_TOKEN=<token>` held to the two spellings
+  a listed start may carry (`AS_AN_ACCOUNT`, one constant for both shapes), an optional `rtk`,
+  then `gh run rerun` or `gh api` with
+  plain words only (letters, digits and `_ . / : @ , + = -`, or such text in quotes, where a
+  space, `?`, `{` and `}` may stand too), then at most output redirections (`2>&1`, `>`, `>>`
+  to a plain path) and one pipe into `tail`, `head` or `cat` with plain words. Every other call
+  that makes a rerun is refused before GitHub is asked and before anything is written: `;`, `&`,
+  `||`, a second `&&`, a second line, `$`, a backtick, a bracket or brace outside quotes, a
+  heredoc, any other assignment or any other program in front (`time`, `env`, `nohup`, `eval`, `trap`,
+  `bash -c`, `find`, `fd`, `xargs`, `mise`, `curl`, inline code). So is the harmless
+  `gh run rerun 12 --failed && gh run watch 12`: the watch goes in a call of its own. The refusal
+  says the shape that goes through, never which word it met. mod-kit's `helperline.ts` exports
+  only the helper's whole line, so the shape is written beside the rule in `mergedeploy.ts`.
+  The token in front (the review of 4c458002e): until then a rerun could not carry
+  `GH_TOKEN=$(gh auth token -u <account>)` though a listed start could, so where only the
+  account that is not active can see a repository no rerun could be sent there overnight. Main
+  let that call run unasked in a repository that only merges and in one that waits (measured
+  through main's hook), so letting it through under the rerun rule is no looser than main. Any
+  other setting beside the token, anything else inside the substitution (`--hostname`, a second
+  command) and any other substitution in its place stay refused. The token picks the account the
+  rerun is sent as and never the answer: the run is asked about as every account gh is logged
+  in to until one answers, with the token or without (`ghAnyAccount`).
+  The flags are on a short list as the shape is: `RERUN_FLAGS` for `gh run rerun`, and for a
+  rerun through `gh api` the method, a header, a field, `--include`, `--silent` and `--jq`
+  (`API_RERUN_FLAGS`). `gh api --hostname <other host> -X POST repos/o/r/actions/runs/12/rerun`
+  passed the shape, GitHub.com was asked about o/r's run 12, and gh would have sent the POST to
+  the other host (the review of 37cd68dad); it is refused now as a rerun that could not be
+  read, with `--input`, `--paginate` and every other flag off the list. The path of a rerun has
+  to start at `repos/` for the same reason: the reading found a rerun at the end of any path, a
+  full address among them (`https://<host>/api/v3/repos/o/r/actions/runs/12/rerun`), and judged
+  it as the folder's repository. That gh sends such an address to the host it names is read
+  from gh's source and was not measured, since measuring it sends a request to another host.
+  The other way round was open too until the review of f42309729 was worked: a rerun was read
+  only where the path named an owner and a name as two parts, so `repos/$REPO/actions/runs/12/rerun`
+  and `"$BASE/actions/runs/12/rerun"` were read as no rerun at all and ran. A rerun is now any
+  path that ends `actions/runs/<id>/rerun`, `actions/jobs/<id>/rerun` or either with
+  `rerun-failed-jobs` (`API_RERUN`), and one that is not wholly
+  `repos/<owner>/<name>/actions/...` is a rerun that could not be read
+  (`API_RERUN_AT_A_REPOSITORY`). A path whose last part the shell fills in is still not read.
+  Once a night for each run: a rerun let through is first written to the night's record of reruns
+  (`state/sleep/reruns/<generation>/<owner>--<name>.<run>.rerun.json`: repository, run, the
+  attempt GitHub showed, time and session), linked to its name so a second write leaves the first.
+  A later rerun of that run is let through while GitHub still shows the recorded attempt (the
+  first was never sent, or GitHub refused it) and refused once it shows a later one. A record
+  that cannot be read or written refuses the rerun, saying why.
+  The tool hook asks GitHub after every other refusal has had its turn and before the stop for a
+  merge that deploys; if the judge throws, the call is refused. A refusal GitHub's silence caused
+  is not kept for the morning. Nor is a start or a rerun refused only for its form and told the
+  form to send (`otherForm` on the refusal `judgeNight` returns): not the one plain command
+  (`ONE_RERUN`, `ONE_START`), a rerun that could not be read, a repository to name in the
+  command, and a start that could not be read where the entry lists a workflow and the start
+  does not name another. The corrected
+  call has other text, and the morning's row is taken away only by the same text going through
+  (`noLongerHeld`), so a kept row would have offered Dan a rerun or a start that already ran
+  (the review of f42309729). None of those refusals says the call waits for the morning, and its
+  card says Claude sends it again the way the refusal says. Every other refusal is kept: one
+  GitHub's answer caused, a workflow the list does not hold whatever its flags or `--ref`, a
+  start that could not be read where the entry lists none, and `GH_HOST` naming another host,
+  which no other form cures.
+  A refusal for form alone never stands in front of a final one: `judgeNight` judges every act
+  of a call and gives the first refusal that is not `otherForm`, and one for form alone only
+  where the call holds no other. Until the review of 85806a8cb it gave the first refusal of
+  any kind, so in `gh run rerun 12 --failed && gh pr merge 5 --squash` where the merge is held
+  the rerun's form was refused, nothing was kept, and the held merge never reached the morning.
+  The order among refusals of one kind is unchanged, so no other refusal changed its words.
+  The morning names the 4.n rows as merges, deploys, workflow starts, reruns and database
+  changes, from one constant in `wake.ts` (`HELD_BY_LISTS`).
+  What this does not do: it does not read what a listed workflow does, so the list is Dan's
+  judgment of each workflow, and a pull request's branch can change a listed workflow's own
+  file. A tag named like the branch is not told apart from it. A rerun the merge helper or a
+  person made before the session's first is not counted as tonight's one. Nothing lists the
+  night's reruns in the morning report.
 - At `/sleep`, before the record is written and under the `preparing` marker: the file is read; each
   worker's repository (this session's, and each enrolled session's `repoRoot` from the registry) on
   neither list is asked about, one picker at a time, all of them sharing one 10 minute wait (a
@@ -2757,7 +2994,10 @@ for one) is still asked once at bedtime and closed if unanswered.
   endpoints, the GraphQL merge mutations, and a query that cannot be read), deploys (no build's own
   deploy tool list, shared, `gh workflow run`, a workflow dispatch, a package script by name or
   by a body that deploys, and `claude-sync pull`, claude-config's deploy step, #1106), and a push
-  reaching a default branch, refused in every repository. The
+  reaching a default branch, refused in every repository. Two are judged by a rule of their own,
+  in the bullet above on a workflow started and a run rerun: a `gh workflow run` where the
+  repository only merges, which its `nightWorkflows` can let through, and a rerun where the
+  repository may not deploy. The
   repository is the one a command names (`--repo`, a `repos/` endpoint), else the one in the folder
   it runs in, followed as the #892 push hook does (a `cd` or `pushd` before it, a git `-C`); a folder
   it cannot follow (a variable, a pattern, `popd`, `--git-dir` or `--work-tree`) is a repository it
@@ -4150,6 +4390,44 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   pinned (7 of the second review's 10 such wordings, left as it is since an extra pin is the
   cheap mistake). The second review's changes moved no hold: counted on 2026-12-30 on the same 270 records of 7
   days, the check before them and the check after both hold 147 turns, 21.0 a day.
+- **A step that only asks Dan is judged as a picker is** (#6161, built 2027-01-01). The picker refuses a
+  question with no true reason, the turn end holds one written in plain text, and on 2026-12-31 the same
+  question came as a step. `onlyAsks` (`hooks/asking.ts`) picks such a step out, and its `needs` and
+  `quote` go to `untrueReason`, the picker's own check, with what Dan said, what he pasted, the quotes
+  already used and the words of tools read from picker manners' state. Two such steps in one call cannot
+  share one quote, as two questions cannot. A quote a step used is not written down as used, since a pin
+  is no answer, so it can serve a later question too: the side that reaches him.
+  How a step that asks is told from one he does: it has to ask leave, ask for a decision or offer both a
+  yes and a no, and any sign of a thing he does lets it through. It has to be answered in the session
+  itself ("here" and "Claude Code" alone count), except that a step asking leave is judged too where it
+  gives a link and no place. The question may be a later sentence of the title, and a "then" inside a
+  title that ends in a question mark is the session's own next act, not his. Every rule was read against
+  the 1,271 steps (876 titles) pinned on the work MacBook in the 14 days to 2026-12-31: 5 would be
+  refused (4 titles), each asking leave to send a timed out call again, and the three approvals of a
+  database change in his own words pass. What it lets through on purpose: a step worded as an approval
+  for him to paste ("Approve the ...", "Tell me to ..."), since a check that takes only his own typed
+  words needs exactly that step, and the two cannot be told apart by their words.
+  The refusal says to do what the session recommends and list it, or where it needs him to ask with a
+  picker or pin it with a true reason, and that the same question in other words is not a way past it.
+  One question, one row: `asksTheSame` takes a step and a question row for one question only where the
+  two are in the same words in the same order, once a lead in that says nothing more is set aside
+  ("Decide whether I may", "Should I", "Give me your OK for"). A lead in that names an agent or asks how
+  is not set aside. The row is what goes, so a wrong match hides a question from him, and measuring how
+  many words the two share hid a different question in each of three reviews ("the staging branch" and
+  "the production branch" share all but one). So one question put in two ways is shown twice, which is
+  the accepted cost. A row a step replaced comes back when that pin is withdrawn because another session
+  holds the step (`putBack`).
+  Carried to a later session: no kind and no quote reaches the store, since those are his words or a
+  tool's, and the words a reason quotes are often only in the session before, so pinning a carried
+  asking step again would refuse the whole card. So a step that passed is kept with `isAskPassed`, and
+  one with the same link, place, title, clicks and value as an unfinished step so marked on the card is
+  not judged again. Within the session, the quote and its kind stay beside the mark (`passedOn`, left
+  out by `keptOf` as `isSent` is), so another step in the same call, beside that unfinished step,
+  cannot use that quote too. Once the step is off the card the quote is free again. A later session has the
+  mark alone: the quote lets no other step through there unless a handoff carried his words over, and
+  then it can serve one more. The mark is read from the card alone: the tool's input is rebuilt field by
+  field (`cardFrom`), so a session that sends it is ignored. A step pinned unjudged, while an interview
+  runs or because what Dan said could not be read, gets no mark, and the note says what it then needs.
 
 ### The band, shared by every mod
 
@@ -6918,7 +7196,8 @@ lasting memory file, or moved one away, ran with no question. Measured in the mo
   bring back (`removalsUnseen`), a move included, since whether the file arrives could not be
   looked at; a save is asked about by the files the words name. A command that reads a patch or a
   script file, which may name any file, and one whose words name no lasting memory, is refused
-  outright with no question: the look that ran out of time was made for something. Dan's
+  outright with no question: the look that ran out of time was made for something. That refusal
+  says the guard ran out of time and asks for the same call again, judged in full (#5614). Dan's
   permanent words cover nothing on such a reading. The words only reading has one second of its
   own (`WORDS_MS`) and never throws, so nothing is passed for want of it. A look that fails,
   rather than never answering, still fails the hook, which judges once more and then refuses, as
@@ -9785,14 +10064,66 @@ What picker manners does:
   question a quote served is written by the hook only after Dan chose an answer under a reason that
   passed, into the mod's own `$.state` under `quoted`, beside `said`: one session, never on disk. A
   question he typed at, dismissed or left unanswered writes nothing, so asking it again, reworded or
-  not, is never refused for it. A later session starts with neither list, so a quote from an earlier
-  session fails the older rule (words he typed in this session) and is refused until he says it
-  again. Where the record cannot be written he is told once in a dim line and the question is asked:
+  not, is never refused for it. Where the record cannot be written he is told once in a dim line and the question is asked:
   the side that asks him. A second rule, refusing "cannot be undone" where the question says nothing
   is sent or that it can be put back, was built and taken out before the merge. It refused none of the
   41 real questions of that kind, and it told a real act from a harmless one by a list of words, which
   missed "empty", "prune" and a deletion named in quotes. A real act let through unasked cannot be put
   back, and a harmless question asked costs him one click (L648).
+- Since #6126 and #5797 three kinds of question that were his and never reached him do. Of 11 questions
+  refused for their quote in the seven days to 2026-12-31, seven were his: two quoted an instruction in a
+  task he pasted, three were followed by him asking where the picker was, and two quoted a rule from the
+  handoff.
+  - Pasted text: `pastedAsks` in `mod-kit/hooks/needsdan.ts` keeps the sentences around each one that tells
+    the session to ask him, into `$.state` under `pasted`, and a quote counts only where the instruction is
+    inside it (`TELLS_TO_ASK`, read clause by clause, so "no need to ask me" and "if you ask me" are not).
+    "Let me pick" is not such an instruction, since a pasted article says it as easily as he does.
+  - A question he asks to see: `hooks/missed.ts` is one pure function over four events (a question refused,
+    a reply that ends by asking him something, what he types, an answer he chose), kept under `missed`. What
+    he asked for is fixed at the moment he asks, so a question refused later does not ride on it. Reworded is
+    measured on word stems: four fifths of the shorter question and half of both together. Of the pairs of
+    a refused question and a later one in the same seven days (read 2026-12-31), the closest two that were
+    different choices shared .81 and .32, and .74 and .29. The same choice reworded reached .82 and .50, but
+    five rewordings fell short (the nearest at .86 and .46) and would still be refused: the strict side was
+    taken, since a different question must not ride on his asking, and asking it nearer its first words
+    works. A number or a name swapped for another refuses it whatever the share. One that only adds a
+    second target still counts as the same choice: refusing those lost one of the five questions the replay
+    recovers, whose picker had only added a date in its explanation, and he reads the added target in the
+    question before he answers.
+  - A message he types that a picker is missing counts as asking for it, in the wordings `COMPLAINS` and
+    `ASKS_FOR_ONE` list ("what happened to the picker?" and "I was expecting a picker" since #6161), and a
+    wording outside them does not. Nothing he types takes the request back or turns these questions off. Until the fifth review round some messages were read as
+    wanting none. Each round found a complaint misread as such an instruction ("No picker, you just typed
+    it out. Just ask me."), and that mistake hides a question he asked for. The other mistake costs one
+    question: "no picker, just ask" and "skip the picker" let the last refused question through once, and a
+    request for fewer pickers ("stop giving me pickers for small things") can do the same. In the replay of
+    the week this let through one question of 852, about 20 hours after such a message, since a request
+    stands until it is spent.
+  - Since #6182 the session is told, by a line in the `context` of the `prompt.submit` result
+    (`askAgainNote` in `hooks/missed.ts`): which question, clipped at 200 characters, what it was refused
+    for, what to put right, and not to ask where the message says he wants no question. Both are named where
+    one was refused and another was put in plain words. Each refusal is kept with what it was for
+    (`because`: its reason, several questions in one call, answers filled in, or text he could not read
+    whole), and a record from before that gets a line that holds for any of them. Only the reason is let
+    through, once: the other three refusals stand, and the line says so and names what to change. A question
+    cut down to be readable no longer shares most of its words with the one refused, so that one is also
+    known again where every sentence of the new one is a sentence of it, word for word, and one of them asks.
+    That reading is used only for a question he could not read whole, or that would be refused as one: a
+    closing sentence in common says nothing about two questions. The sentence the line says to keep has to be
+    readable by itself. Where there is none the line promises nothing about the reason and asks for a true one.
+    The line comes only once the mark was kept, and each message that marks a question again brings it again.
+  - A question put in plain words is remembered too, because one of the three had never been refused: the
+    session had asked it at the end of a reply and he then asked why there was no picker.
+  - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,
+    so they start no interview and turn no picker off. Only the one session that handed over counts, not the
+    ones before it. A sentence that session wrote into the prompt is not his, as Dan decided on 2026-10-13
+    for every mod, and both real quotes of a handoff were such sentences, so both are still refused.
+  - Nothing of this skips a question that reached him before: it only lets more questions through, by
+    quotes that now pass and by a refused question he asks to see.
+  - For `tool-asked`, the guards' own description of that kind reads like a tool asking for a yes. It is cut
+    out of every result before it is read (`OURS` in `mod-kit/hooks/needsdan.ts`, built from `NEEDS` and
+    `READ_AS`), so it is no proof whichever tool prints it, and a tool's own words beside it still count.
+    Nothing the steps card's two tools return counts at all: it is the card's words and the session's.
 - A call under the morning's source
   (`scope-modes-morning:<id>`) needs no reason of its own, since scope modes checked each row's, and is
   asked only where it is, to the letter, the one that mod keeps in its own state: any other is refused
@@ -9855,6 +10186,12 @@ chosen afresh, and open to Dan changing:
   why in a toast. Use or Dismiss on a handoff another session already took, or one replaced since
   the band was drawn, acts on nothing and says so; a replacement is shown instead.
 - Kept per Mac: a handoff written on one Mac is offered on that Mac only.
+- Since #5797 the save adds `typed` to the record: what Dan typed in the saving session (picker manners'
+  `said`) and the pasted sentences that ask for him (`pasted`), apart, the newest 200,000 characters. They
+  pass mod-kit's screen first. Where they cannot be had, `typed` holds why (`missing`) and the handoff is
+  saved all the same. Use puts them under `carried` in this mod's `$.state` before the prompt is sent, and
+  takes them out if it is not. A record from before has no `typed` and is read as one that says so. They sit
+  beside the prompt in the same file, on this Mac only, and go to `archive/` with it.
 - Since #4330 and #4319: a handoff is filed under the GitHub repository of the session that saved
   it (`~/.claude/state/handoff/github/<owner>/<name>/line-<session>.json`), and a session in no
   GitHub repository must name one in the save's `repository` field, which GitHub must know; the
@@ -10373,9 +10710,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   in `growthReadFailed`. A stand in made at another head lends only its growth
   list, since its list of tracked files is that older head's: a command reaching a whole folder is
   held as one whose files cannot be listed, as it was before, so a file added since is not passed
-  over, and an edit's issues are matched without that list, as they were before, so a file removed
-  since cannot hide one. A stand in for the same head on a later day keeps its list, which is
-  current. The ranking is the 10 fastest growing large files over 90 days,
+  over, and an edit's issues are matched against the list read at the new head (#6081, the next
+  point), never the stand in's, so a file removed since cannot hide one. A stand in for the same
+  head on a later day keeps its list, which is current. The ranking is the 10 fastest growing large files over 90 days,
   which one more commit seldom changes, and without the stand in every move of origin's head would
   leave edits unjudged again for as long as the read takes. The edit waits its 7 seconds for the
   newer read first so that no hold made before this change is lost.
@@ -10403,6 +10740,38 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   same way between turns is not measured. A read begun at session start is not waited for: on
   2026-12-29 two headless sessions of 8 and 9 seconds ended with theirs unfinished and nothing
   kept, and no git process was left.
+- **The list of files is read on its own** (#6081). An issue holds a file beside the one it names
+  only where the names in the issue resolve against the default branch's files. Until 2026-12-31
+  that list came only with a finished growth reading of the same head: with the history late or
+  failed, or a reading of another commit standing in, issues were matched against no list, and an
+  edit beside a named file passed with nothing said. Now `git ls-tree -r --name-only` of the
+  default branch's head runs beside the history under a limit of its own, 2 seconds
+  (`LIST_READ_MS`), inside the edit's 7, and is kept in memory by repository and commit, the 8
+  last used (`LISTS_KEPT`). A commit's tree never changes, so one read serves every later edit at
+  that head, and a list read at one head is never matched at another. The growth read takes the
+  same list, and reads it again under its own 45 seconds only where the short read failed. A
+  print cut at the size limit is remembered for its commit and not read again. A command naming
+  several files waits for the list inside its one wait.
+  An edit whose own short read ran out uses the list the growth read's longer read has found by
+  the time the edit is judged.
+  Where issues were matched against no list before (growth late or failed, or standing in from
+  another commit), a name in an issue is matched against the list and also as it was with no list,
+  and either holds. So no hold made before the list was read is lost: a bare name two files share
+  still holds the edited file there, though with growth read at this head it names neither. Where
+  the history or the line counts were cut the list was already in hand (#6053), and it alone
+  decides, as before.
+  Every `judged` record carries `files`: `listed` with the count of files, or `unlisted` with why.
+  An edit that passes while unlisted is never claimed, so each such pass is logged and the file is
+  judged again at its next edit. Unlisted loses only the hold through another file in the same
+  folder: the file an issue names is held as before, by its path, a suffix of it or its basename.
+  Nothing about growth changes: unread stays unread, in the record and in the hold's words. A
+  command reaching a whole folder needs growth to choose its files, so with growth unread, or
+  standing in from another commit, it is still held as one whose files cannot be listed.
+  Measured on this Mac on 2026-12-31 over the 2,208 `judged` records of Dec 28 to 31: 1,076 had
+  growth unread, 1,064 of them `not read within 7 seconds`, all on Dec 28 and 29, before #6053's
+  change was running; since then 14 of 1,132 stood in from another commit and none was unread.
+  The history read took 7.5 to 11.9 seconds in three goes, the list 0.01 to 0.09. Not measured:
+  how many of those edits a named file's folder would have held.
 - **The reading is kept between sessions** (#4595, Dan 2026-12-29: "Also keep the finished reading
   between sessions"). `hooks/kept.ts` holds what is written and what is accepted back. A finished
   read is written to `~/.claude-area-check/growth/<owner>%2F<name>.json`, beside the check's own
@@ -10450,9 +10819,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
     through an edit that only its growth would have held, and that is accepted: part of a history
     read as the whole is a wrong number that reads as a measurement, where unread says what was
     not measured. No hold an issue makes is lost where only the history or the line counts were
-    cut: the list of files was read whole, so it is remembered with the cut and issues are matched
+    cut: the list of files is read and kept on its own (#6081, above), so issues are matched
     against it as ever, a file beside one an issue names included. Where the list itself was cut
-    there is no list, as after any read that failed: an issue still holds the file it names, by
+    there is no list, and the record's `files` says so: an issue still holds the file it names, by
     its path, a suffix of it or its basename, and the one hold lost is the one through another
     file in the same folder, since no other file's name can be resolved. With growth unread, a
     command that writes to a whole folder is held only where an open structural issue could hold

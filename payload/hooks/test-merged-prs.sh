@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Tests for lib/merged-prs.sh, the one reading of whether a branch's work landed that
-# check-stale-worktrees.sh and claude-sync share (claude-config#1198, #1199).
-#
-# A fake gh stands in for GitHub (L2), and the repository is real, because containment is a git
-# question and only a real history can answer it.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -82,6 +77,22 @@ check_eq "a branch whose name is only a prefix of a merged one is unmerged" "unm
 two="$(printf 'fix/1-feature\t%s\t9\nfix/1-feature\t%s\t7\n' "$early" "$after")"
 check_eq "of two merged PRs of one branch, the one holding HEAD decides" "landed	7" \
   "$(pr_landing "$R" fix/1-feature "$after" "$two")"
+
+H="$(merged_heads "$R" "$(printf 'fix/1-feature\t%s\t7\nfix/9-away\t%s\t9\n' "$last" "$GONE")")"
+check_eq "#6045 each merged PR's last commit is marked as here or absent" "$(printf 'here\t%s\t7\nabsent\t%s\t9' "$last" "$GONE")" "$H"
+check_eq "#6045 an empty list has no last commits" "" "$(merged_heads "$R" "")"
+check_eq "#6045 HEAD at a merged PR's last commit is held, naming the PR" $'held\t3\t7' "$(pr_held "$R" "$last" "$H")"
+check_eq "#6045 HEAD at an earlier commit of it is held, naming none" $'held\t2\t' "$(pr_held "$R" "$early" "$H")"
+check_eq "#6045 a commit no merged PR held is unheld, counting the PRs that ended at a commit not here" $'unheld\t1\t1' "$(pr_held "$R" "$after" "$H")"
+check_eq "#6045 with no merged PR every commit is unheld" $'unheld\t4\t0' "$(pr_held "$R" "$after" "")"
+check_eq "#6045 a HEAD git cannot read is unread, never held" $'unread\t0\t' "$(pr_held "$R" "$GONE" "$H")"
+G -C "$R" switch -q -c local/one fix/1-feature
+own="$(c only-here)"
+G -C "$R" branch local/two local/one
+G -C "$R" switch -q main
+G -C "$R" update-ref refs/remotes/origin/fix/1-feature "$after"
+check_eq "#6045 a HEAD a remote branch holds is on the remote, whatever merged" $'remote\t0\t' "$(pr_held "$R" "$after" "")"
+check_eq "#6045 a second local branch at the same commit holds nothing" $'unheld\t1\t0' "$(pr_held "$R" "$own" "")"
 
 # --- the allowance floor kept for merges (gh-allowance.sh, #4841); last, since a stop holds for
 # the rest of this shell's run ---
