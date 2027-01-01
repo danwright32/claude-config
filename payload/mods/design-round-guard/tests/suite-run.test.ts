@@ -40,6 +40,14 @@ for (const [what, command, wanted] of [
   ['a real redirect of both streams is no argument', 'bash tools/test-closed.sh &> out.log', { ran: 1, held: false, statusAsks: 2 }],
   ['real redirects with their names attached, one stream sent to the other, are no argument', 'bash tools/test-closed.sh >out.log 2>&1 <in.txt', { ran: 1, held: false, statusAsks: 2 }],
   ['a real redirect in a loop that fills the test file in is no argument', 'for t in tools/test-closed.sh; do bash "$t" > out.log 2>&1; done', { ran: 1, held: false, statusAsks: 2 }],
+  ...(['2>&1', '>&2', '&> out.log', '>| out.log'] as const).flatMap(
+    redirect =>
+      [
+        [`in a loop, a quoted '>' behind ${redirect} is an argument`, `for t in tools/test-closed.sh; do bash "$t" ${redirect} '>' notes.txt; done`, { ran: 1, held: false, statusAsks: 0 }],
+        [`in a loop, a quoted word that opens with < behind ${redirect} is an argument`, `for t in tools/test-closed.sh; do bash "$t" ${redirect} '<App />'; done`, { ran: 1, held: false, statusAsks: 0 }],
+        [`in a loop, ${redirect} with nothing behind it is no argument`, `for t in tools/test-closed.sh; do bash "$t" ${redirect}; done`, { ran: 1, held: false, statusAsks: 2 }],
+      ] as const,
+  ),
 ] as const)
   test(`#3602: a test file handed an argument is read as before, so its arguments are judged as they were (${what})`, withKit, async ($, on) => {
     const w = start($, on, { 'tools/test-closed.sh': WRITES_ONLY_ITS_OWN_NAMES, 'tools/test-open.sh': WRITES_WHAT_IT_IS_HANDED })

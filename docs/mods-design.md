@@ -9810,7 +9810,14 @@ looks at what the run did.
     `'<App />'` and `'&>'` behind the file are arguments, in a loop's body too, where until
     then each was stepped over with the word behind it and the run started unread (10 rows,
     each seen to fail; 4 more hold that real redirects, a quoted name behind one among them,
-    are still no argument). The count of this Mac's recorded calls gave the same figures
+    are still no argument). In a loop's body the words are read from the run to the
+    command's own end in the whole line (the lessons review of 96d1dc204): the loop check
+    cuts the body at every `&` and `|`, those inside `2>&1`, `>&2`, `&>` and `>|` too, so a
+    quoted `'>'` behind one of those sat in a piece that was never looked at (8 rows, each
+    seen to fail, and 4 that those redirects alone are no argument). That cut is the only
+    one in suiterun.ts made at a bare `&` or `|`; its other two uses, a redirect onto the
+    loop's word and a print of it, were looked at and each already refuses on a `<` or `>`
+    in the piece. The count of this Mac's recorded calls gave the same figures
     before and after (3:48 and 3:53 am ET on 2027-01-01). The reading is what says whether a script can write
     what it is handed (#2924), and a file left unread had lost that answer, so until the
     review of 7ba33b429 `bash tools/test-a.sh app/page.tsx` was held on this branch where

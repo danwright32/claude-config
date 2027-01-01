@@ -251,13 +251,14 @@ const loopOnlyRunsItsWord = (line: string, bare: string, starts: number, from: n
   let at = from
   for (let k = 0; k < pieces.length; k += 2) {
     const piece = pieces[k] as string
-    const raw = line.slice(at, at + piece.length)
+    const starts = at
+    const raw = line.slice(starts, starts + piece.length)
     at += piece.length + 1
     const uses = times(raw, used)
     if (uses === 0) continue
     if (k > 0 && REDIRECTS_ON.test(pieces[k - 2] as string)) return false
     const runs = uses === 1 ? run.exec(raw) : null
-    if (runs && typedHandsNothing(piece.slice(runs[0].length))) continue
+    if (runs && typedHandsNothing(bare.slice(starts + runs[0].length))) continue
     if (runs) return false
     const bothStreamsSent = pieces[k + 1] === '&' && (pieces[k + 2] ?? '').startsWith('>')
     const prints = ECHOES.test(piece) || PLAIN_PRINTF.test(raw)
