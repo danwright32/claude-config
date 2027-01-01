@@ -459,8 +459,8 @@ updates, as in the June to August post.
 
 **Read [format.md](format.md) before you write the first line of a draft, and before you change one.**
 It holds the accepted post, what Dan changed in the last two, the layout, the voice, what to cut and
-the quiet period post. It is not needed to gather, to classify, or for a run that writes no draft.
-Without it the draft comes out in a shape Dan has already rejected (long bullets, a dash before each
+the quiet period post, which is the draft of a period with nothing for managers in it. It is not
+needed to gather or to classify. Without it the draft comes out in a shape Dan has already rejected (long bullets, a dash before each
 item, a title line, lines managers never see), and he rewrites it by hand.
 
 ---
@@ -695,6 +695,8 @@ seen.
 **Read [announcements.md](announcements.md) before you settle an announcement or a finished
 milestone, in step 7 of section 10, and before you save one as a draft.** It holds how each is looked
 for in its channel, the picker each gets, "Draft it now", and "Finished milestones nobody
-announced". It is not needed where every `ok` repo's `announcements` is empty and no repo has a
-milestone owed or unread. Without it a post agents never got is recorded as sent, a draft Slack did
-not keep is counted as saved, or the state commit refuses the run.
+announced". A repo whose `announcements` is null was not read, whatever its `status`: say its
+announcements could not be read, never that it has none. The file is not needed only where every
+repo's `announcements` was read and is empty and no repo has a milestone owed or unread. Without it
+a post agents never got is recorded as sent, a draft Slack did not keep is counted as saved, or the
+state commit refuses the run.
