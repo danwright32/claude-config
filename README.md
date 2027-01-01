@@ -23828,7 +23828,9 @@ one line of this Mac's counts for the last 7 days (sessions loaded, first writes
 decisions by kind, judgements with the issue list unread, edits not judged, errors), never a path,
 and a missing or unreadable log is said as that rather than as zeros. When more than half of the
 week's first edits, of 50 or more, were judged with the file's growth unread, one more sentence says
-so with the two counts (#4595). The week restarts in
+so with the two counts (#4595). Another does the same when most were judged with no list of the
+default branch's files, counting only records that say whether the list was read (#6152). The week
+restarts in
 `~/.claude-area-check/weekly-line.stamp` only once the review carrying the line went out. A file in
 the review's own repository that five sessions proceeded past in 30 days (a reader's one time
 `proceed` does not count, #5706), whose newest judgement
