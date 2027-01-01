@@ -31,14 +31,17 @@
 #   issue-spool.sh raw          <dir>          the pending records, verbatim
 #   issue-spool.sh pending <dir> [transcript] [stamp-out] [seen-ledger]
 #                                              what a person should read; exit 5 if nothing,
-#                                              6 if a store file could not be read.
+#                                              6 if a store file could not be read, one that
+#                                              may hold another project's records included, and
+#                                              7 if no temporary copy could be written.
 #                                              With stamp-out, also records WHICH records were
 #                                              read, for the clear that follows (#381). With a
 #                                              seen ledger, also skips what a clear marked there
 #   issue-spool.sh has-findings <dir> [transcript] [seen-ledger]
 #                                              exit 0 only if a finding not marked kept, which
 #                                              this reader would be shown, is pending; 5 if none
-#                                              is, 6 if none was found and a file was not read
+#                                              is, 6 if none was found and a file was not read,
+#                                              7 as for pending
 #   issue-spool.sh seen-ledger <stamp>         where a clear given <stamp> records the seen marks
 #                                              it could not write into the spool (#1011)
 #   issue-spool.sh sweep-stamps <dir> <prefix> remove the review's stamps, seen ledgers and
@@ -59,7 +62,7 @@
 #                                              their periodic count has gone out
 #   issue-spool.sh muted-summary <dir>         the periodic count of held-back
 #                                              failures; exit 5 if none, 6 if a store
-#                                              file could not be read
+#                                              file could not be read, 7 as for pending
 #   issue-spool.sh muted-stamp  <dir>          where the review records when that count
 #                                              last went out, beside the spool (#2296)
 #   issue-spool.sh muted-sent   <dir>          record that it went out, or found
@@ -263,54 +266,74 @@ issue_spool_archive_for_key() { [ -n "${1:-}" ] || return "$ISSUE_SPOOL_NO_KEY_R
 # are two reads, and a record a finishing agent appends between them makes the count and the lines
 # disagree, which would shift every key after it in the ranges by one line.
 issue_spool_collect() {
-  local tmp key file n lines keys why
+  local tmp key file n lines keys why short=0
+  tmp="$(mktemp "${TMPDIR:-/tmp}/claude-spool-read.XXXXXX" 2>&1)" || { issue_spool_copy_failed "" "$tmp"; return; }
+  ( printf 'room' > "$tmp" ) >/dev/null 2>&1 || { issue_spool_copy_failed "$tmp" ""; return; }
+  : > "$tmp"
   # The keys are read BEFORE the loop, into a variable, because a refusal inside the heredoc below
   # would be lost and read as no keys at all, which is an empty spool (claude-config#2639).
-  keys="$(issue_spool_read_keys "${1:-$PWD}" "${2:-}")" || return
-  tmp="$(mktemp "${TMPDIR:-/tmp}/claude-spool-read.XXXXXX")" || return 1
+  keys="$(issue_spool_read_keys "${1:-$PWD}" "${2:-}")" || { short=$?; rm -f "$tmp"; return "$short"; }
   : > "$tmp.sources"
   : > "$tmp.ranges"
   while IFS= read -r key; do
     [ -n "$key" ] || continue
+    case "$key" in
+      \?*)
+        issue_spool_say_unopened "${key#\?}"
+        short="$ISSUE_SPOOL_UNREAD_RC"
+        continue
+        ;;
+    esac
     file="$(issue_spool_path_for_key "$key")"
     [ -s "$file" ] || continue
     if ! why="$(cat "$file" 2>&1 > "$tmp.snap")"; then
       [ -e "$file" ] || continue
-      issue_spool_unread_file "$tmp" "$file" "$why"
+      if cat "$file" > /dev/null 2>&1; then issue_spool_copy_failed "$tmp" "$why"; return; fi
+      echo "issue-spool: could not read ${file##*/}: ${why##*: }" >&2
+      short="$ISSUE_SPOOL_UNREAD_RC"
       continue
     fi
     [ -s "$tmp.snap" ] || continue
     # A last line with no newline would fuse with the next file's first line once concatenated.
-    [ -n "$(tail -c 1 "$tmp.snap")" ] && printf '\n' >> "$tmp.snap"
-    if ! why="$(cat "$tmp.snap" 2>&1 >> "$tmp")"; then
-      issue_spool_unread_file "$tmp" "$file" "$why"
-      continue
+    if [ -n "$(tail -c 1 "$tmp.snap")" ] && ! ( printf '\n' >> "$tmp.snap" ) >/dev/null 2>&1; then
+      issue_spool_copy_failed "$tmp" ""
+      return
     fi
+    if ! why="$(cat "$tmp.snap" 2>&1 >> "$tmp")"; then issue_spool_copy_failed "$tmp" "$why"; return; fi
     n="$(grep -c . "$tmp.snap" 2>/dev/null || true)"
     lines="$(wc -l < "$tmp.snap" | tr -d ' ')"
-    printf '%s (%s records)\n' "$(basename "$file")" "${n:-0}" >> "$tmp.sources"
-    printf '%s %s\n' "$key" "${lines:-0}" >> "$tmp.ranges"
-  done <<COLLECT_KEYS
+    if ! ( printf '%s (%s records)\n' "$(basename "$file")" "${n:-0}" >> "$tmp.sources" \
+        && printf '%s %s\n' "$key" "${lines:-0}" >> "$tmp.ranges" ) >/dev/null 2>&1; then
+      issue_spool_copy_failed "$tmp" ""
+      return
+    fi
+  done <<COLLECT_KEYS || { issue_spool_copy_failed "$tmp" ""; return; }
 $keys
 COLLECT_KEYS
   rm -f "$tmp.snap"
   printf '%s' "$tmp"
+  return "$short"
 }
 
 ISSUE_SPOOL_NOTHING_RC=5
 ISSUE_SPOOL_UNREAD_RC=6
-issue_spool_none_rc() {
-  local collected="$1"
-  if [ -e "$collected.unread" ]; then printf '%s' "$ISSUE_SPOOL_UNREAD_RC"; else printf '%s' "$ISSUE_SPOOL_NOTHING_RC"; fi
+ISSUE_SPOOL_NO_COPY_RC=7
+
+issue_spool_copy_failed() {
+  local collected="$1" said="$2" folder="${TMPDIR:-/tmp}"
+  [ -z "$collected" ] || issue_spool_collect_done "$collected"
+  echo "issue-spool: could not write a temporary copy of the store in ${folder%/}${said:+: ${said##*: }}" >&2
+  return "$ISSUE_SPOOL_NO_COPY_RC"
 }
 
-issue_spool_unread_file() {
-  local collected="$1" file="$2" cat_said="$3"
-  printf '%s\n' "${file##*/}" >> "$collected.unread"
-  echo "issue-spool: could not read ${file##*/}: ${cat_said##*: }" >&2
+issue_spool_say_unopened() {
+  local file why
+  file="$(issue_spool_path_for_key "$1")"
+  why="$(cat "$file" 2>&1 > /dev/null)" || true
+  echo "issue-spool: could not open ${file##*/}, which may hold records of this project${why:+: ${why##*: }}" >&2
 }
 
-issue_spool_collect_done() { rm -f "$1" "$1.sources" "$1.ranges" "$1.snap" "$1.seen" "$1.unread"; }
+issue_spool_collect_done() { rm -f "$1" "$1.sources" "$1.ranges" "$1.snap" "$1.seen"; }
 
 ISSUE_SPOOL_STAMP_HEADER="issue-spool stamp v1"
 ISSUE_SPOOL_IDENTITY_PY='
@@ -714,13 +737,11 @@ issue_spool_read_keys() { # read-keys <dir> [session-transcript]
   issue_spool_keys_written_from "${1:-$PWD}" "${legacy:-$primary}" "$primary" "${legacy:-}"
 }
 
-# CLAUDE_ISSUE_SPOOL_READ_KEYS, printed one key a line, when it is set and every line of it is a key
-# as issue_spool_sha12 makes one (twelve lowercase hex digits). Returns 1, printing nothing, otherwise.
 issue_spool_given_keys() {
   local k given="${CLAUDE_ISSUE_SPOOL_READ_KEYS:-}"
   [ -n "$given" ] || return 1
   while IFS= read -r k; do
-    case "$k" in
+    case "${k#\?}" in
       [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
       *) return 1 ;;
     esac
@@ -763,6 +784,10 @@ issue_spool_keys_written_from() { # keys-written-from <dir> <mine> [already-name
       printf '%s\n' "$key"
       continue
     fi
+    if [ "$kind" = UNOPENED ]; then
+      printf '?%s\n' "$key"
+      continue
+    fi
     [ "$kind" = C ] && [ -n "$cwd" ] || continue
     case " $matched " in *" $key "*) continue ;; esac
     if [ "$(issue_spool_key "$cwd")" != "$mine" ]; then
@@ -781,11 +806,6 @@ $scan
 KEYS_FROM_CWDS
 }
 
-# What each pending spool file under <root> holds that says whose it is, one line each, in the order
-# of the file names: "K<TAB><key>" for a file holding a record stamped with <mine>, and for every other
-# file "C<TAB><key><TAB><cwd>" for each distinct `cwd` named by its records that carry no project
-# stamp, decoded as JSON.
-#
 # A stamp is any `"project": "<twelve lowercase hex digits>"` in a line's raw text, so a damaged line
 # still counts. A record whose `project` is a key is left out
 # of the cwds; a stamp of any other shape counts as none, so it can never hide a record. A line that
@@ -809,7 +829,7 @@ issue_spool_scan_files() { # scan-files <root> <mine>
   local guard=""
   if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ] && [ "$1" = "${HOME%/}/.claude-issue-spool" ]; then guard=1; fi
   CLAUDE_SPOOL_CACHE_READONLY="$guard" python3 - "$1" "$2" "$ISSUE_SPOOL_KEYS_CACHE_NAME" <<'PY'
-import json, os, re, sys
+import errno, json, os, re, sys
 
 RAW_CWD = re.compile(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"')
 PROJECT_KEY = re.compile(r"[0-9a-f]{12}\Z")
@@ -838,23 +858,21 @@ def cwd_of(line):
 
 
 def parse(path):
-    """(stamps, cwds) of one file, or None when it could not be read."""
     stamps, cwds, seen = set(), [], set()
-    try:
-        with open(path, "rb") as fh:
-            for raw in fh:
-                line = raw.decode("utf-8", "surrogateescape")
-                stamps.update(STAMP.findall(line))
-                cwd = cwd_of(line)
-                if not cwd or cwd in seen or "\t" in cwd or "\n" in cwd:
-                    continue
-                seen.add(cwd)
-                cwds.append(cwd)
-    except OSError as exc:
-        print("issue-spool: could not read %s to see which project its records came from: %s"
-              % (path, exc.strerror or exc), file=sys.stderr)
-        return None
+    with open(path, "rb") as fh:
+        for raw in fh:
+            line = raw.decode("utf-8", "surrogateescape")
+            stamps.update(STAMP.findall(line))
+            cwd = cwd_of(line)
+            if not cwd or cwd in seen or "\t" in cwd or "\n" in cwd:
+                continue
+            seen.add(cwd)
+            cwds.append(cwd)
     return sorted(stamps), cwds
+
+
+def unopened(name):
+    out.write(("UNOPENED\t%s\n" % name[: -len(".jsonl")]).encode("utf-8", "surrogateescape"))
 
 
 root, mine, cache_name = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -875,6 +893,9 @@ except OSError as exc:
     print("issue-spool: could not list %s to see which spool files a project reads: %s"
           % (root, exc.strerror or exc), file=sys.stderr)
     sys.exit(1)
+if not os.access(root, os.X_OK):
+    print("issue-spool: could not open the files in %s: %s" % (root, os.strerror(errno.EACCES)), file=sys.stderr)
+    sys.exit(1)
 
 files, parsed, changed = {}, 0, False
 out = sys.stdout.buffer
@@ -884,7 +905,10 @@ for name in names:
     path = os.path.join(root, name)
     try:
         st = os.stat(path)
+    except FileNotFoundError:
+        continue
     except OSError:
+        unopened(name)
         continue
     if not os.path.isfile(path) or st.st_size == 0:
         continue
@@ -893,10 +917,14 @@ for name in names:
     ok = (isinstance(entry, dict) and entry.get("sig") == sig
           and isinstance(entry.get("stamps"), list) and isinstance(entry.get("cwds"), list))
     if not ok:
-        got = parse(path)
         parsed += 1
         changed = True
-        if got is None:
+        try:
+            got = parse(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            unopened(name)
             continue
         entry = {"sig": sig, "stamps": got[0], "cwds": got[1]}
     files[name] = entry
@@ -1219,8 +1247,9 @@ issue_spool_mark_ended() { # mark-ended <session id>
 # harvest that could not run is not a project with no findings, and neither is a
 # reply nobody could parse.
 issue_spool_pending() {
-  local file rc none stamp="${3:-}" ledger="${4:-}"; file="$(issue_spool_collect "$1" "${2:-}")" || return
-  none="$(issue_spool_none_rc "$file")"
+  local file rc none="$ISSUE_SPOOL_NOTHING_RC" stamp="${3:-}" ledger="${4:-}"
+  file="$(issue_spool_collect "$1" "${2:-}")" || none=$?
+  [ -n "$file" ] || return "$none"
   # A stamp from an earlier render is never left standing beside this one: it would describe
   # records this render may not have read.
   [ -n "$stamp" ] && rm -f "$stamp" 2>/dev/null
@@ -1618,8 +1647,9 @@ issue_spool_reach_report() { # reach-report -> 0 when every pending key is reach
 }
 
 issue_spool_has_findings() {
-  local file rc none; file="$(issue_spool_collect "$1" "${2:-}")" || return
-  none="$(issue_spool_none_rc "$file")"
+  local file rc none="$ISSUE_SPOOL_NOTHING_RC"
+  file="$(issue_spool_collect "$1" "${2:-}")" || none=$?
+  [ -n "$file" ] || return "$none"
   if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return "$none"; fi
   CLAUDE_SPOOL_NONE_RC="$none" \
     CLAUDE_SPOOL_IDENTITY_PY="$ISSUE_SPOOL_IDENTITY_PY" CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" \
@@ -1654,8 +1684,9 @@ PY_HF
 # repeats into one record carrying the true total, and counting lines would
 # understate the fault by exactly the amount compaction tidied away.
 issue_spool_muted_summary() {
-  local file rc none; file="$(issue_spool_collect "$1" "${2:-}")" || return
-  none="$(issue_spool_none_rc "$file")"
+  local file rc none="$ISSUE_SPOOL_NOTHING_RC"
+  file="$(issue_spool_collect "$1" "${2:-}")" || none=$?
+  [ -n "$file" ] || return "$none"
   if [ ! -s "$file" ] || [ "$none" -eq "$ISSUE_SPOOL_UNREAD_RC" ]; then
     issue_spool_collect_done "$file"
     return "$none"
@@ -1735,6 +1766,7 @@ issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pen
   fi
   while IFS= read -r key; do
     [ -n "$key" ] || continue
+    case "$key" in \?*) issue_spool_say_unopened "${key#\?}"; continue ;; esac
     keys="${keys:+$keys, }$key"
     keys_sp="$keys_sp$key "
     if pair="$(issue_spool_clear_key "$key" "$(issue_spool_session_id "${2:-}")" "$stamp" "$ledger")"; then
@@ -2158,6 +2190,7 @@ issue_spool_file_subset() { # file-subset <dir> <errors|muted> [session-transcri
   read_keys="$(issue_spool_read_keys "${1:-$PWD}" "${3:-}")" || return
   while IFS= read -r key; do
     [ -n "$key" ] || continue
+    case "$key" in \?*) issue_spool_say_unopened "${key#\?}"; continue ;; esac
     issue_spool_file_subset_key "$key" "${2:-errors}" || rc=1
   done <<SUBSET_KEYS
 $read_keys
@@ -2258,7 +2291,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     append)       issue_spool_append "${1:-$PWD}" "${2:-}" "${3:-}" ;;
     note)         issue_spool_note "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
     mark-ended)   issue_spool_mark_ended "${1:-}" ;;
-    raw)          f="$(issue_spool_collect "${1:-$PWD}" "${2:-}")" || exit; [ -s "$f" ] && cat "$f"; issue_spool_collect_done "$f"; exit 0 ;;
+    raw)          raw_rc=0; f="$(issue_spool_collect "${1:-$PWD}" "${2:-}")" || raw_rc=$?; [ -n "$f" ] || exit "$raw_rc"; [ -s "$f" ] && cat "$f"; issue_spool_collect_done "$f"; exit 0 ;;
     pending)      issue_spool_pending "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" ;;
     has-findings) issue_spool_has_findings "${1:-$PWD}" "${2:-}" "${3:-}" ;;
     seen-ledger)  issue_spool_seen_ledger "${1:-}" ;;

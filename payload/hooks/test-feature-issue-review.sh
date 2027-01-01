@@ -1165,6 +1165,109 @@ rf_lacks "#4948 and is not sent short" "$rf_r" "6 agent harvest"
   && check "#4948 a review with a read short of the whole store files nothing and starts no week" ok \
   || check "#4948 a review with a read short of the whole store files nothing and starts no week" "stamp=$(cat "$RF_WEEK" 2>/dev/null) left=$(cut -c1-300 "$RF_FILE")"
 
+rf_new third
+RF_THIRD_KEY=0000000000cc
+RF_THIRD="$RF_SPOOL/$RF_THIRD_KEY.jsonl"
+RF_THIRD_SAYS="could not open $RF_THIRD_KEY.jsonl, which may hold records of this project"
+RF_MINE="$(rf_lib key "$RF_PROJ")"
+printf '%s\n' "{\"ts\":\"2026-12-30T00:00:00Z\",\"status\":\"found\",\"agent\":\"x\",\"project\":\"$RF_MINE\",\"cwd\":\"$RF_PROJ\",\"findings\":[\"rf a finding under a third key\"]}" > "$RF_THIRD"
+has_line "$(rf_lib read-keys "$RF_PROJ" "$TRANSCRIPT" 2>/dev/null)" "$RF_THIRD_KEY" \
+  && check "#4948 the store file under a third key is this project's while it opens" ok \
+  || check "#4948 the store file under a third key is this project's while it opens" "keys=$(rf_lib read-keys "$RF_PROJ" "$TRANSCRIPT" 2>&1 | tr '\n' ' ')"
+rf_before="$(shasum < "$RF_THIRD")"
+chmod 000 "$RF_THIRD"
+if ( : < "$RF_THIRD" ) 2>/dev/null; then
+  echo "SUITE-PART-UNMEASURED #4948 a store file under a third key that cannot be opened cannot be made here (chmod does not restrict this user)"
+else
+  rf_keys="$(rf_lib read-keys "$RF_PROJ" "$TRANSCRIPT" 2>/dev/null)"
+  for rf_read in pending has-findings muted-summary; do
+    rf_rc=0; rf_err="$(rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+    [ "$rf_rc" -eq 6 ] && holds "$rf_err" "$RF_THIRD_SAYS" \
+      && check "#4948 $rf_read gives exit 6 for a file under a third key it could not open, and names it" ok \
+      || check "#4948 $rf_read gives exit 6 for a file under a third key it could not open, and names it" "exit $rf_rc said=${rf_err:0:400}"
+    rf_rc=0; rf_err="$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$rf_keys" rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+    [ "$rf_rc" -eq 6 ] && holds "$rf_err" "$RF_THIRD_SAYS" \
+      && check "#4948 $rf_read does the same when handed the keys already worked out" ok \
+      || check "#4948 $rf_read does the same when handed the keys already worked out" "exit $rf_rc keys=[$rf_keys] said=${rf_err:0:400}"
+  done
+  rf_r="$(rf_review)"
+  for rf_read in "$RF_LIST" "$RF_ANY" "$RF_WEEKLY"; do
+    rf_says "#4948 a review that could not open a file under a third key says so of $rf_read" "$rf_r" "$rf_read (exit 6: $RF_THIRD_SAYS"
+  done
+  [ -f "$RF_WEEK" ] \
+    && check "#4948 and its weekly count does not start the week" "stamp=$(cat "$RF_WEEK")" \
+    || check "#4948 and its weekly count does not start the week" ok
+  rf_r="$(rf_review)"
+  [ "$rf_r" = "NO PAYLOAD AT ALL" ] \
+    && check "#4948 and it does not speak again inside the cooldown" ok \
+    || check "#4948 and it does not speak again inside the cooldown" "reason=${rf_r:0:400}"
+  rf_lib note "$RF_PROJ" "rf a finding of its own" tester "$TRANSCRIPT" >/dev/null 2>&1
+  rf_r="$(rf_review)"
+  rf_lacks "#4948 nor does a review its own finding brings forward say it twice in a cooldown" "$rf_r" "$RF_HEAD"
+  rf_file="$(named_in "$rf_r")"
+  grep -qF "rf a finding of its own" "$rf_file" 2>/dev/null \
+    && check "#4948 and that review shows its own finding" ok \
+    || check "#4948 and that review shows its own finding" "file=[$rf_file] reason=${rf_r:0:300}"
+  for rf_read in clear file-errors file-muted; do rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" >/dev/null 2>&1; done
+  chmod 600 "$RF_THIRD"
+  [ "$(shasum < "$RF_THIRD")" = "$rf_before" ] \
+    && check "#4948 and nothing that files touched the file it could not open" ok \
+    || check "#4948 and nothing that files touched the file it could not open" "left=$(cut -c1-300 "$RF_THIRD" 2>/dev/null)"
+  rf_rc=0; rf_out="$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$rf_keys" rf_lib pending "$RF_PROJ" "$TRANSCRIPT" 2>/dev/null)" || rf_rc=$?
+  [ "$rf_rc" -eq 6 ] && ! holds "$rf_out" "under a third key" \
+    && check "#4948 a file that opens again after the keys were worked out is not read as this project's" ok \
+    || check "#4948 a file that opens again after the keys were worked out is not read as this project's" "exit $rf_rc out=${rf_out:0:300}"
+  rf_cooldown_over
+  rf_r="$(rf_review)"
+  grep -qF "rf a finding under a third key" "$(named_in "$rf_r")" 2>/dev/null \
+    && check "#4948 and its finding is shown by the next review" ok \
+    || check "#4948 and its finding is shown by the next review" "reason=${rf_r:0:400}"
+fi
+
+rf_new folder
+rf_lib note "$RF_PROJ" "rf a finding in a closed folder" tester "$TRANSCRIPT" >/dev/null 2>&1
+chmod 400 "$RF_SPOOL"
+if [ -e "$RF_FILE" ]; then
+  echo "SUITE-PART-UNMEASURED #4948 a store folder whose files cannot be reached cannot be made here (chmod does not restrict this user)"
+else
+  for rf_read in pending has-findings muted-summary; do
+    rf_rc=0; rf_err="$(rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+    [ "$rf_rc" -ne 0 ] && [ "$rf_rc" -ne 5 ] && holds "$rf_err" "could not open the files in $RF_SPOOL" \
+      && check "#4948 $rf_read does not answer nothing for a store folder whose files it cannot reach" ok \
+      || check "#4948 $rf_read does not answer nothing for a store folder whose files it cannot reach" "exit $rf_rc said=${rf_err:0:400}"
+  done
+fi
+chmod 700 "$RF_SPOOL"
+
+rf_new copy
+printf '{"ts":"2026-12-30T00:00:00Z","status":"found","agent":"x","findings":["rf a long finding %060000d"]}\n' 7 > "$RF_FILE"
+RF_COPY_SAYS="could not write a temporary copy of the store in ${TMPDIR%/}: "
+rf_small_files() { ( trap '' XFSZ; ulimit -f 40; "$@" ); }
+for rf_read in pending has-findings muted-summary; do
+  rf_rc=0; rf_err="$(rf_small_files rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+  [ "$rf_rc" -eq 7 ] && holds "$rf_err" "$RF_COPY_SAYS" && ! holds "$rf_err" "could not read" \
+    && check "#4948 $rf_read that cannot write its temporary copy gives exit 7 and names the temp folder" ok \
+    || check "#4948 $rf_read that cannot write its temporary copy gives exit 7 and names the temp folder" "exit $rf_rc said=${rf_err:0:400}"
+done
+rf_rc=0; rf_err="$(TMPDIR="$WORK/rf-no-such-folder" rf_lib pending "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+[ "$rf_rc" -eq 7 ] && holds "$rf_err" "could not write a temporary copy of the store in $WORK/rf-no-such-folder: " \
+  && check "#4948 a temp folder no file can be made in is said the same way" ok \
+  || check "#4948 a temp folder no file can be made in is said the same way" "exit $rf_rc said=${rf_err:0:400}"
+rf_no_room() { ( trap '' XFSZ; ulimit -f 0; "$@" ); }
+for rf_read in pending has-findings muted-summary; do
+  rf_rc=0; rf_err="$(rf_no_room rf_lib "$rf_read" "$RF_PROJ" "$TRANSCRIPT" 2>&1 >/dev/null)" || rf_rc=$?
+  [ "$rf_rc" -eq 7 ] && holds "$rf_err" "${RF_COPY_SAYS%: }" \
+    && check "#4948 $rf_read on a disk with no room at all gives exit 7 and names the temp folder" ok \
+    || check "#4948 $rf_read on a disk with no room at all gives exit 7 and names the temp folder" "exit $rf_rc said=${rf_err:0:400}"
+done
+rf_r="$(rf_small_files rf_review)"
+rf_says "#4948 the review says a copy that could not be written as that" "$rf_r" "$RF_LIST (exit 7: $RF_COPY_SAYS"
+rf_lacks "#4948 and never as a store file it could not read" "$rf_r" "could not read ${RF_FILE##*/}"
+rf_left="$(find "$TMPDIR" -name 'claude-spool-read.*' 2>/dev/null)"
+[ -z "$rf_left" ] \
+  && check "#4948 and no part of a copy is left behind" ok \
+  || check "#4948 and no part of a copy is left behind" "$rf_left"
+
 rf_new home
 RF_HOME="$WORK/rf-somebody"; RF_SPOOL="$RF_HOME/.claude-issue-spool"; mkdir -p "$RF_SPOOL"
 rf_lib note "$RF_PROJ" "rf a finding in a store that cannot be listed" tester "$TRANSCRIPT" >/dev/null 2>&1

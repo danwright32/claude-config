@@ -23645,7 +23645,8 @@ runner that fails is said in the review at most once a week. A suite never reach
 under a test run or a redirected spool nothing runs unless `CLAUDE_AREA_CHECK_DIR` names a folder.
 The review's own reads of the spool (the list of findings, whether any is waiting, and the weekly
 held back count) are said too when one could not be made, by name and exit code, at most once every
-30 minutes in a session and never by making a review speak (#4948).
+30 minutes in a session and never by making a review speak (#4948). A pending file that will not
+open is named in every project, since it may hold any project's records.
 
 </td><td>
 

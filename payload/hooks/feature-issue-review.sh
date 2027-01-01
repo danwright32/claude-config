@@ -542,7 +542,7 @@ if [ -n "$payload" ]; then
   printf '%s' "$payload"
   _rv_end=blocked
   _rv_mark settle
-  if [ -n "$read_failed_line" ]; then printf '%s\n' "$now" 2>/dev/null > "$read_failed_stamp" || true; fi
+  if [ -n "$read_failed_line" ]; then ( printf '%s\n' "$now" > "$read_failed_stamp" ) >/dev/null 2>&1 || true; fi
   if [ -n "$findings_file" ] && [ "$pending_rc" -eq 0 ] && [ -f "$SPOOL_LIB" ]; then
     CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" file-errors "$proj" "$transcript" >/dev/null 2>&1 || true
   fi
