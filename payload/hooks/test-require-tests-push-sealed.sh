@@ -28,8 +28,11 @@ SEALED="$TMPROOT/sealed.html"; seal_page "SEALED_PAGE_TEXT" 2000 > "$SEALED"
 SMALL="$TMPROOT/small.html"; seal_page "SEALED_PAGE_TEXT" > "$SMALL"
 EDITED="$TMPROOT/edited.html"; sed 's/SEALED_PAGE_TEXT/SEALED_PAGE_TEXT, by hand/' "$SEALED" > "$EDITED"
 UNSEALED="$TMPROOT/unsealed.html"; sed '$d' "$SEALED" > "$UNSEALED"
-if [ "$(wc -c < "$SEALED" | tr -d ' ')" -gt 60000 ] && [ "$(wc -c < "$SMALL" | tr -d ' ')" -lt 5000 ]; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #5679 the fixtures are not one page over what a reading holds and one well under it"; fi
+FITS="$TMPROOT/fits.html"; seal_page "SEALED_PAGE_TEXT" 1500 > "$FITS"
+OTHER="$TMPROOT/other.html"; seal_page "OTHER_PAGE_TEXT" 2000 > "$OTHER"
+FITS_BYTES="$(wc -c < "$FITS" | tr -d ' ')"
+if [ "$(wc -c < "$SEALED" | tr -d ' ')" -gt 60000 ] && [ "$(wc -c < "$SMALL" | tr -d ' ')" -lt 5000 ] && [ "$FITS_BYTES" -gt 46000 ] && [ "$FITS_BYTES" -lt 55000 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #5679 the fixtures are not one page over what a reading holds, one well under it and one that only just fits"; fi
 
 push_page() {
   W="$(mk_repo)"; seed_source_and_test "$W"
@@ -66,6 +69,19 @@ unshown "SEALED_PAGE_TEXT" "#5679 a sealed page in another folder under docs/des
 
 push_page "$SMALL" "$PAGE"
 read_by_judge "a sealed page on a push that fits one reading"
+
+push_page "$FITS" "$PAGE"
+read_by_judge "a sealed page most of a reading long, on a push that still fits one reading"
+
+W="$(mk_repo)"
+( cd "$W" && mkdir -p docs/design/settled && cp "$SEALED" "$PAGE" && git add -A && git commit -qm "settle the picker" && git push -q ) >/dev/null 2>&1
+seed_source_and_test "$W"
+( cd "$W" && git mv "$PAGE" docs/design/settled/moved.html && cp "$OTHER" docs/design/settled/other.html && git add -A && git commit -qm "move the picker" ) >/dev/null 2>&1
+judged "$W" "git push"
+want_code 0 "#5679 a moved sealed page beside a new one passes"
+unshown "SEALED_PAGE_TEXT" "#5679 a moved sealed page is not shown as the whole page deleted"
+shown "rename to docs/design/settled/moved.html" "#5679 a moved sealed page is shown as a move"
+unshown "OTHER_PAGE_TEXT" "#5679 the new sealed page beside a moved one is still left out"
 
 push_page "$EDITED" "$PAGE"
 read_by_judge "a page edited by hand after its seal"

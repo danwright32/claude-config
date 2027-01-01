@@ -498,6 +498,7 @@ leave_out_sealed_pages() {
     case "$f" in *['*?[\']*) continue ;; [Dd][Oo][Cc][Ss]/*) ;; *) continue ;; esac
     gate_over && time_cut "checking which settled design pages are sealed"
     is_test "$f" && continue
+    LC_ALL=C grep -Fxq -- "rename to $f" <<< "$diff_code" && continue
     [ "$(printf '%s\n' "$f" | bash "$HOOK_DIR/lib/sealed-design-pages.sh" "$tree" 2>/dev/null)" = "$f" ] || continue
     PC_EXCLUDES+=(":(exclude)$f")
     sealed_list="${sealed_list}  - ${f}"$'\n'
@@ -823,7 +824,6 @@ fi
 # Everything that is NOT a test file, so the budget is not spent showing the tests twice.
 TEST_EXCLUDES=()
 for tp in "${TEST_PATHSPEC[@]}"; do TEST_EXCLUDES+=(":(exclude)$tp"); done
-# The mod-kit copies counted as tested (#2258) are left out too: they are not judged.
 bytes_of() {
   local LC_ALL=C
   printf '%s' "${#1}"
@@ -833,7 +833,9 @@ read_code() {
     || { rc=$?; fail_open "could not read the diff of the code this push carries: git failed reading $(pc_diff_failure "$rc")"; }
 }
 read_code
-if [ "$(bytes_of "$diff_code")" -gt "$CODE_WHOLE_MAX" ] && leave_out_sealed_pages; then read_code; fi
+c_len="$(bytes_of "$diff_code")"
+if [ "$c_len" -gt "$CODE_WHOLE_MAX" ] && [ $(( $(bytes_of "$diff_tests") + c_len )) -gt "$DIFF_BUDGET" ] \
+    && leave_out_sealed_pages; then read_code; fi
 
 SECTION_NAME_PY='
 def section_name(lines, at):

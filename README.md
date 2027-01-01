@@ -11460,10 +11460,11 @@ does). An Ovation branch changed 15 of them, 8.8 of the 10 MB of its diff, and w
 review's own (`lib/sealed-design-pages.sh`, which both run, described under "A branch over the
 cap"), asked of the tree the push delivers, so a page the same command's commit edits by hand is
 read. The page is added to the patterns no gate shows, so the judge sees its path marked never
-shown, and the gate's record of the push and every refusal name it. A push that fits one reading
-leaves out nothing, and a page with no seal, one edited after its seal, one outside `docs/design/`,
-one whose name holds `*`, `?`, `[` or a backslash, and every page where the check cannot run are
-read as before. The cases are in `test-require-tests-push-sealed.sh`.
+shown, and a refusal names it, as does the gate's record of a push it judged. A push whose code and
+tests together fit one reading leaves out nothing, and a page with no seal, one edited after its
+seal, one moved from another path (left out, its old path would read as the whole page deleted), one
+outside `docs/design/`, one whose name holds `*`, `?`, `[` or a backslash, and every page where the
+check cannot run are read as before. The cases are in `test-require-tests-push-sealed.sh`.
 
 The test gate's own cases were one suite, `test-require-tests-before-push.sh`, until two opening
 checks on 2026-12-24 timed it at 831 and 841 seconds, past the 600 second cost ceiling, with every
