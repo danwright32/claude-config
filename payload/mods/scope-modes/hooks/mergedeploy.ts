@@ -596,14 +596,6 @@ export const needsOf = (commands: Cmd[]) => ({
   scripts: commands.some(c => runnerScript(c.words) !== undefined),
 })
 
-/**
- * The first act in a call tonight's lists refuse, with the refusal Claude reads. The repository is
- * the one a command names (--repo, a repos/ endpoint), else the one in the folder it runs in
- * (`places`, one per command, null where the folder could not be followed or read, which is a
- * repository that cannot be told, closed, L75). `home` is the home folder, when the caller has read
- * it: without it the installed merge helper is known only by its `~` and `$HOME` spellings. `raw`
- * is the call's text as written: without it no merge helper counts as a pinned form.
- */
 export const judgeNight = (
   night: unknown,
   commands: Cmd[],

@@ -204,7 +204,6 @@ check_eq "and the same in the upper bound, under a label that names no message" 
 check_not "no label of the count says such a run was started by a message" "started by a message" "$unsent"
 check_not "no word of that record's branch is printed either" "KUDUBRANCH" "$unsent"
 check_not "nor of its branch" "NUMBATBRANCH" "$resumed"
-# Every line is the planted line, the window line, a number and a fixed label, or the closing line.
 fixed="^(planted rows: all [0-9]+ counts came out as planted|records changed in the last [0-9]+ days| *[0-9]+  [A-Za-z :,()'-]+|the (sessions run at the prompt|worktree and temporary folder runs) do not reach back to the start of the window asked for: (there are none at all|the window it really has is [0-9.]+ days \([0-9]+ asked\))|NOT COUNTED: the lessons review's state at a past opening, which no record holds \(see this file's header\)|RECORDED: no ledger of refusals is on this Mac, so the guard has refused nothing here or is not installed here)$"
 odd="$(grep -v -E "$fixed" <<< "$out")"
 check_eq "every line printed is a count under a fixed label" "" "$odd"

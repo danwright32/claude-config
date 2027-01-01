@@ -94,6 +94,8 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True
+
 HELPER = r'''
 . "$1/lib/merge-target.sh" || exit 9
 . "$1/lib/pr-opening.sh" || exit 9
@@ -189,8 +191,6 @@ def fail(code, why):
 
 def load_reader(hooks):
     path = os.path.join(hooks, "lib", "review-agents.py")
-    # Loading it would otherwise leave a compiled copy beside it, in a folder this script only reads.
-    sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("review_agents", path)
     if spec is None or not os.path.isfile(path):
         fail(2, "%s is missing, so the guard's own reading is not there to count with" % path)
