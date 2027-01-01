@@ -3,9 +3,9 @@
 // The /pennie-dev-update registry: where it lives on a Mac, and the one reader of it
 // (claude-config#1526).
 //
-// The registry lists the repositories the manager update covers, the GitHub account that reads each
-// one, how each one deploys, and the date each one's changelog records start. It names WORK
-// repositories, and this repository is public, so it is never tracked here. It is a file each Mac
+// The registry lists this Mac's work repositories, the GitHub account that reads each one, how each
+// one deploys, and the date each one's changelog records start. The manager update covers every one
+// of them but those whose entry says managerUpdate false. It names WORK repositories, and this repository is public, so it is never tracked here. It is a file each Mac
 // keeps for itself, named *.local.json, which claude-sync treats as one Mac's own file at any depth
 // (LOCAL_FILE_GLOBS): a send never carries it and an apply never deletes it.
 //
@@ -39,10 +39,10 @@ function registryPath(home) {
 function missingWhy(file) {
   return 'The dev update registry is not at ' + file + '. It is a file this Mac keeps for itself and '
     + 'is never sent to the shared config, because it names work repositories. Create it holding a '
-    + 'JSON object with a "repos" list, one entry per repository the manager update covers, each '
+    + 'JSON object with a "repos" list, one entry per work repository, each '
     + 'giving the product name (name), the repository as owner/name (repo), the GitHub account that '
     + 'reads it (account), how it deploys (deployRecord), and the date its changelog records start '
-    + '(changelogFrom). The skill\'s SKILL.md, under "The registry", shows an entry. To gate no '
+    + '(changelogFrom); managerUpdate false on an entry leaves it out of the managers\' update. The skill\'s SKILL.md, under "The registry", shows an entry. To gate no '
     + 'repository on this Mac on purpose, write {"repos": []} in it.';
 }
 

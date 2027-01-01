@@ -730,8 +730,6 @@ function sonarGather(checkRuns, extra) {
     'a first appearance with no merged PR has nothing to introduce and says so', s && JSON.stringify(s));
 }
 
-// ---------------------------------------------------------------- an app left out of this post (managerUpdate, claude-config#6205)
-
 function leftOutConfig(value) {
   return { repos: [
     { name: 'PET', repo: PET, deployRecord: 'build_history', deployRecordFrom: '2026-07-29', changelogFrom: '2026-08-31', managerUpdate: value },
@@ -764,7 +762,10 @@ const LEFT_OUT_WORLD = { pulls: { [PET]: [pr(70, '2026-10-02T12:00:00Z')], [SONA
   const cfg = leftOutConfig(false);
   cfg.repos[1].managerUpdate = false;
   const r = gather(workspace(LEFT_OUT_WORLD, cfg, {}));
-  check(r.code === 1 && /every repo/i.test(r.err) && /managerUpdate/.test(r.err), 'a registry leaving every repo out has nothing to gather and says so', r.all);
+  check(r.code === 0 && r.json && r.json.repos.length === 0 && r.json.leftOut.length === 2 && /no app is in the managers' update/i.test(r.err) && /managerUpdate/.test(r.err),
+    'a registry leaving every app out has no post and says so', r.all);
+  const unwritten = gather(workspace(LEFT_OUT_WORLD, cfg));
+  check(unwritten.code === 0 && unwritten.json && unwritten.json.repos.length === 0, 'and needs no state file, since it has no window', unwritten.all);
 }
 {
   const ws = workspace({ issueCommands: true }, leftOutConfig(false), {});
@@ -1335,10 +1336,10 @@ function multi(opener, order, gapAfterOpener, gapBetween) {
     + '\n\nBEHIND THE SCENES (technical, skip unless curious)\nSlate releases: each release goes to 10% first\n';
 }
 const MULTI_OPENER = 'Updates for September 29 to October 13 :thread:';
-function lintLeavingOut(value, text) {
+function lintLeavingOut(value, text, name) {
   const config = path.join(SCRATCH, 'lint left out ' + (++caseNo) + '.json');
   const file = path.join(SCRATCH, 'post ' + caseNo + '.txt');
-  fs.writeFileSync(config, JSON.stringify({ repos: [{ name: 'Slate', repo: 'acme/slate' }, { name: 'PET', repo: PET }, { name: 'Sonar', repo: SONAR, managerUpdate: value }] }));
+  fs.writeFileSync(config, JSON.stringify({ repos: [{ name: 'Slate', repo: 'acme/slate' }, { name: 'PET', repo: PET }, { name: name || 'Sonar', repo: SONAR, managerUpdate: value }] }));
   fs.writeFileSync(file, text);
   return run(LINT, ['--config', config, file], { scenario: '', ghLog: '' });
 }
@@ -1354,6 +1355,17 @@ function lintLeavingOut(value, text) {
 {
   const r = lintLeavingOut(false, multi([MULTI_OPENER, 'Slate | PET', 'Including the launch of a new tool, Sonar!'], ['Slate', 'PET']));
   check(r.code === 1 && /line 3\b[^\n]*Sonar is left out/.test(r.out), 'nor may its launch be announced in the opener (R4)', r.all);
+}
+{
+  const named = function (name, line) { return lintLeavingOut(false, multi([MULTI_OPENER, 'Slate | PET', line], ['Slate', 'PET']), name); };
+  let r = named('Nar', 'Sonar and seminars, unrelated words that hold the letters.');
+  check(r.code === 0, 'a left out name inside another word is not that name', r.all);
+  r = named('Hand-back (beta)', 'Including the launch of hand back: BETA!');
+  check(r.code === 1 && /line 3\b[^\n]*Hand-back \(beta\) is left out/.test(r.out), 'a left out name holding punctuation is found, read as its words on both sides', r.all);
+  r = named('Call Desk', 'Calls at the desk.');
+  check(r.code === 0, 'nor are its words found apart', r.all);
+  r = lintLeavingOut(false, multi([MULTI_OPENER, 'Slate | PET'], ['Slate', 'PET']).replace('\n\nBEHIND', '\n\n\nHAND BACK BETA\nIt works.\n\nBEHIND'), 'Hand-back (beta)');
+  check(r.code === 1 && /Hand-back \(beta\) is left out/.test(r.out), 'and its heading is found the same way', r.all);
 }
 {
   const r = lintLeavingOut(true, multi([MULTI_OPENER, 'Slate | PET | Sonar'], ['Slate', 'PET', 'Sonar']));
@@ -1904,6 +1916,7 @@ function decidedLine(answer, milestone, at) {
 function stoneCase(o) {
   const cfg = defaultConfig();
   if (o.channel !== null) cfg.repos[0].announceChannel = o.channel || ANN_CHANNEL;
+  cfg.repos.forEach(function (r) { if ((o.leaveOut || []).indexOf(r.name) !== -1) r.managerUpdate = false; });
   const scenario = Object.assign({ pulls: { [SONAR]: [], [PET]: o.pulls || [] }, compare: { [PET]: {} }, milestones: { [PET]: o.stones || [] } }, o.scenario || {});
   (o.pulls || []).forEach(function (p) { scenario.compare[PET][p.merge_commit_sha + '...' + sha(900)] = 'ahead'; });
   const ws = workspace(scenario, cfg, o.state || { [PET]: { lastEnd: '2026-10-07T00:00:00Z', heldBack: [] }, [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
@@ -1917,6 +1930,34 @@ function stoneCase(o) {
 }
 function numbersIn(rows) { return JSON.stringify(nums(rows)); }
 
+{
+  const c = stoneCase({ stones: [stone(1, 'M1', 0), stone(2, 'M2', 3)], pulls: [pr(70, '2026-10-02T12:00:00Z')], leaveOut: ['PET'] });
+  const left = (c.g.json && c.g.json.leftOut) || [];
+  check(c.g.code === 0 && left.length === 1 && left[0].name === 'PET' && left[0].repo === PET && left[0].milestones && numbersIn(left[0].milestones.owed) === '[1]',
+    'the finished milestones of an app left out of the update are still read and given, apart from the apps in it', c.g.all.slice(0, 900));
+  check(c.p === undefined && c.sonar && !/#70/.test(c.g.out) && !calls(c.ws).some(function (x) { return x.args.some(function (a) { return String(a).indexOf('repos/' + PET + '/pulls') === 0; }); }),
+    'and nothing else of it: no window, no pull request and no announcement of its own', c.g.out.slice(0, 900));
+  check(/PET: left out of the managers' update/.test(c.g.err) && /read 2 of 2 milestones/.test(c.g.err) && /"M1"/.test(c.g.err), 'the terminal names it and its owed milestone', c.g.err);
+  const draft = path.join(c.ws.dir, 'draft.txt');
+  const gathered = path.join(c.ws.dir, 'gathered.json');
+  fs.writeFileSync(draft, 'Updates\n');
+  fs.writeFileSync(gathered, c.g.out);
+  const kept = run(GATHER, ['commit-state', '--gathered', gathered, '--repo', PET, '--state', c.ws.state, '--draft', draft], c.ws);
+  check(kept.code === 1 && /is not in/.test(kept.err), 'so the state commit asks nothing of it and records nothing for it', kept.all);
+  const only = gather(c.ws, ['--only', 'Sonar']);
+  check(only.json && only.json.leftOut.length === 0, 'a run of one app reads no other app\'s milestones', only.all.slice(0, 600));
+}
+{
+  const c = stoneCase({ stones: [stone(1, 'M1', 0)], leaveOut: ['PET', 'Sonar'] });
+  const left = (c.g.json && c.g.json.leftOut) || [];
+  check(c.g.code === 0 && c.g.json && c.g.json.repos.length === 0 && left[0] && left[0].milestones && numbersIn(left[0].milestones.owed) === '[1]' && /"M1"/.test(c.g.err),
+    'with every app left out the milestones are still read and named', c.g.all.slice(0, 900));
+}
+{
+  const c = stoneCase({ stones: [stone(1, 'M1', 0)], leaveOut: ['PET'], scenario: { milestonesFailAfter: { [PET]: 0 } } });
+  const left = (c.g.json && c.g.json.leftOut) || [];
+  check(left[0] && left[0].milestones && left[0].milestones.unread.length === 1 && /not read/.test(c.g.err), 'a left out app whose milestones could not be read says so, never that none is owed', c.g.all.slice(0, 900));
+}
 {
   const c = stoneCase({ stones: [stone(1, 'M1', 0), stone(2, 'M2', 3), stone(3, 'M3', 0, 'No line.'), stone(4, 'M4', 0), stone(5, 'M5', 0, null), stone(6, 'M6', 0)],
     record: [decidedLine('no', 4), decidedLine('yes', 5)] });

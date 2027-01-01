@@ -120,10 +120,24 @@ none recorded the draft step says so and skips. It is a work name too, so it liv
 in this skill. The one reader gives it back with `node ~/.claude/hooks/lib/dev-update-registry.js
 channel`, which refuses a channel name such as `#updates` and asks for the id.
 
-**Every repo in the registry is treated identically, apart from its first appearance.** There is no
-per-repo behavior of any kind. A product's first appearance (its repo has no `lastEnd` in state)
-introduces it in general and never lists its changes one by one; every run after that is the
-recurring update, exactly as for PET. Section 2, "First appearance", says how.
+**An entry may say `"managerUpdate": false`, which leaves that app out of the post for good**
+(claude-config#6205), while its announcements for agents go on. Left off, or `true`, the app is in
+the post; anything else refuses the run. Of an app left out:
+
+- The post never names it, gives it a section or introduces it, and `lint-post.js` refuses one that
+  does. It is not under `repos` in the gathered file, and the state commit asks nothing about it.
+- Its finished milestones are still read, and given under `leftOut` with its `name` and `repo`.
+  Ask Dan about them as for any other app (section 11, "Finished milestones nobody announced").
+- Its unsent announcements are not gathered, because every session start lists them until Dan marks
+  them sent.
+- When every app is left out there is no post: `repos` is empty, the run says so and exits 0, and
+  the milestones under `leftOut` are all there is to take to Dan. No state commit follows, so run
+  the gather again once he has answered: that is what puts his answers on this Mac's record.
+
+**Every other repo is treated alike, apart from its first appearance.** A product's first appearance
+(its repo has no `lastEnd` in state) introduces it in general and never lists its changes one by
+one; every run after that is the recurring update, exactly as for PET. Section 2, "First
+appearance", says how.
 
 - A repo with **no merges in the window** is omitted from the post silently.
 - A repo that is **unreachable** is skipped with a line in the terminal. Never fail the whole
@@ -973,7 +987,8 @@ A feature Dan said yes to announcing can finish with no pull request the merge g
 last issue closed by hand, by a commit message, or by a merge on GitHub's page (claude-config#3805).
 So `gather.js` also reads every milestone of each repo that announces, whatever that repo's
 `status`, and gives them under `milestones`: `read` of `total`, `owed` (each with `number`, `title`,
-`why` and `how`) and `unread` (each with `why`). It is null for a repo that does not announce. A
+`why` and `how`) and `unread` (each with `why`). It is null for a repo that does not announce. An
+app left out of the post (`"managerUpdate": false`, section 1) has the same under `leftOut`. A
 milestone is owed when it has issues and none is open, its description or this Mac's record holds Dan's yes,
 and the record holds neither an announcement that merged for it nor his "Not announcing".
 

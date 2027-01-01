@@ -108,11 +108,13 @@ function lint(text, products, leftOut) {
     if (/backend only/i.test(l.text)) say(refusals, l.n, 'the "backend only" line was removed on 2026-09-28; delete it');
   });
 
+  const wordsOf = function (s) { return ' ' + s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ') + ' '; };
   const openerLines = new Set(opener.map(function (l) { return l.n; }));
   lines.forEach(function (raw, i) {
     leftOut.forEach(function (name) {
-      const inOpener = openerLines.has(i + 1) && raw.split(/[^\w]+/).join(' ').toLowerCase().split(name.toLowerCase()).length > 1;
-      if (inOpener || raw.trim() === name.toUpperCase()) {
+      const isNamed = wordsOf(name).trim() !== '' && wordsOf(raw).indexOf(wordsOf(name)) !== -1;
+      const isHeading = raw === raw.toUpperCase() && wordsOf(raw) === wordsOf(name);
+      if (isNamed && (openerLines.has(i + 1) || isHeading)) {
         say(refusals, i + 1, name + ' is left out of the managers\' update (managerUpdate is false in the registry); take it out of the post');
       }
     });

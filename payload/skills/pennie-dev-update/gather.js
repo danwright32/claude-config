@@ -57,7 +57,7 @@ const APPROVALS_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'announc
 
 const PER_PAGE = 100;
 const MAX_PAGES = 200;             // 20,000 PRs, far past any repo here; a guard against a loop
-const GH_TIMEOUT_MS = 120000;      // a gh call that hangs is a failure, never a wait (L110)
+const GH_TIMEOUT_MS = 120000;
 const RECORDER_STALE_DAYS = 3;     // build_history with no row this recent: the recorder stopped
 const MAX_SEED_WALK = 200;         // newest merges walked looking for a live one on a first run
 const DEPLOY_SCAN = 30;            // newest deploy runs, or merges, read looking for the live one
@@ -145,7 +145,7 @@ function loadConfig(file) {
   const cfg = read.registry;
   if (cfg.repos.length === 0) {
     refuse(file + ' lists no repos, so there is nothing to gather. An empty list only tells the merge gate to gate nothing on '
-      + 'this Mac; add an entry for each repository the update covers (SKILL.md, "The registry").');
+      + 'this Mac; add an entry for each work repository, with managerUpdate false on one left out of the managers\' update (SKILL.md, "The registry").');
   }
   cfg.repos.forEach(function (r, i) {
     if (!r || typeof r.name !== 'string' || !r.name.trim()) refuse('Entry ' + (i + 1) + ' in ' + file + ' has no name.');
@@ -789,7 +789,7 @@ function cmdGather(args) {
   const sinceMs = args.since ? instant(args.since, '--since') : null;
 
   const state = readJson(statePath, 'The state file');
-  if (state === undefined && sinceMs === null) {
+  if (state === undefined && sinceMs === null && cfg.inUpdate.length > 0) {
     refuse('The state file is not at ' + statePath + '. Without it every window is unknown, and treating every repo as new would '
       + 'introduce each product again. If the state was lost, pass --since <ISO timestamp> to say where the window starts.');
   }
@@ -798,9 +798,6 @@ function cmdGather(args) {
   }
 
   let repos = cfg.inUpdate;
-  if (repos.length === 0) {
-    refuse('Every repo in ' + configPath + ' is left out of the managers\' update (managerUpdate is false), so there is nothing to gather.');
-  }
   if (args.only) {
     const want = args.only.toLowerCase();
     const named = function (r) { return r.name.toLowerCase() === want || r.repo.toLowerCase() === want; };
@@ -812,7 +809,7 @@ function cmdGather(args) {
 
   const ctx = { state: state || {}, nowMs: nowMs, entry: entry, live: live, sinceMs: sinceMs, since: args.since, confirmSkip: !!args.confirmSkip, configPath: configPath };
   const result = {
-    v: 1, generatedAt: iso(nowMs), statePath: statePath, stateExisted: state !== undefined, configPath: configPath, repos: [],
+    v: 1, generatedAt: iso(nowMs), statePath: statePath, stateExisted: state !== undefined, configPath: configPath, repos: [], leftOut: [],
   };
   repos.forEach(function (repoCfg) {
     let r;
@@ -825,6 +822,9 @@ function cmdGather(args) {
     result.repos.push(r);
   });
   repos.forEach(function (repoCfg, i) { result.repos[i].milestones = milestonesOf(ctx, repoCfg); });
+  if (!args.only) {
+    result.leftOut = cfg.leftOut.map(function (repoCfg) { return { name: repoCfg.name, repo: repoCfg.repo, milestones: milestonesOf(ctx, repoCfg) }; });
+  }
 
   const text = JSON.stringify(result, null, 2) + '\n';
   if (args.out) { fs.mkdirSync(path.dirname(args.out), { recursive: true }); fs.writeFileSync(args.out, text); }
@@ -846,6 +846,13 @@ function cmdGather(args) {
     }
     process.stderr.write(line + '\n');
     (r.notes || []).concat(milestoneLines(r.milestones)).forEach(function (n) { process.stderr.write('  ' + n + '\n'); });
+  });
+  if (cfg.inUpdate.length === 0) {
+    process.stderr.write('No app is in the managers\' update, so there is no post: every entry in ' + configPath + ' has managerUpdate false.\n');
+  }
+  result.leftOut.forEach(function (r) {
+    process.stderr.write(r.name + ': left out of the managers\' update, so only its milestones were read\n');
+    milestoneLines(r.milestones).forEach(function (n) { process.stderr.write('  ' + n + '\n'); });
   });
   const bad = result.repos.some(function (r) { return r.status === 'refused' || r.status === 'unreachable'; });
   return bad ? 3 : 0;
