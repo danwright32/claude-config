@@ -145,7 +145,6 @@ own_tree="$(cd "$T" && GIT_NO_REPLACE_OBJECTS=1 git rev-parse 'HEAD^{tree}' 2>/d
 answered_tree="$(cd "$T" && git rev-parse 'HEAD^{tree}' 2>/dev/null)"
 if [ -n "$own_tree" ] && [ -n "$answered_tree" ] && [ "$own_tree" != "$answered_tree" ]; then ok
 else no "#3925 (control) the checkout does not answer for HEAD with another commit's tree, so the three rows after this ask nothing"; fi
-held_tree="$( cd "$T" && pc_reading_open . 2>/dev/null && { PC_COMMIT_IN_CHAIN=0 pc_push_tree; pc_reading_close; } )"
 own_tree_row() { if [ "$2" = "$own_tree" ]; then ok; else no "#3925 $1 is the tree a replace ref in the checkout answers for HEAD with: got [$2], wanted [$own_tree]"; fi; }
 own_tree_row "the tree a plain push delivers, asked with a reading held," "$( cd "$T" && pc_reading_open . 2>/dev/null && { PC_COMMIT_IN_CHAIN=0 pc_push_tree; pc_reading_close; } )"
 own_tree_row "the tree a plain push delivers, asked with no reading held," "$( cd "$T" && PC_COMMIT_IN_CHAIN=0 pc_push_tree )"

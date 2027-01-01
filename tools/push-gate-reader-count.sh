@@ -268,8 +268,8 @@ verdict_of() {
   local -a held
   held=(PATH="$STUBS:$PATH" HOME="$SCRATCH/home" TMPDIR="$tmp" LESSONS_FILE="$LESSONS" GIT_TERMINAL_PROMPT=0 LANG="${LANG:-en_US.UTF-8}")
   [ -z "$USER_CONFIG" ] || held+=(GIT_CONFIG_GLOBAL="$USER_CONFIG")
-  rm -rf "$tmp"
-  mkdir -p "$tmp" || return 1
+  rm -rf "$tmp" 2>/dev/null
+  mkdir -p "$tmp" 2>/dev/null || return 1
   printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$clone" > "$SCRATCH/asked"
   : > "$SCRATCH/out"
   : > "$SCRATCH/said"
@@ -304,7 +304,7 @@ verdict_of() {
 }
 
 count_repository() {
-  local repo="$1" key="$2" ref clone="$SCRATCH/clone-$2" record="$RESULTS/$2.tsv" list commit parent all_rows done_rows index gate main_said branch_said
+  local repo="$1" key="$2" ref clone="$SCRATCH/clone-$2" record="$RESULTS/$2.tsv" list commit parent all_rows done_rows index gate main_said branch_said kept_rc=0
   ref="$(main_ref_of "$repo")" || { printf 'no-main\n' > "$RESULTS/$key.state"; return 0; }
   list="$(plain_git -C "$repo" rev-list --first-parent -n "$RANGES" "$ref" 2>/dev/null)" || { printf 'no-list\n' > "$RESULTS/$key.state"; return 0; }
   printf '%s\n' "$list" > "$RESULTS/$key.ranges"
@@ -318,8 +318,8 @@ count_repository() {
   } >/dev/null 2>&1
   while IFS= read -r commit; do
     [ -n "$commit" ] || continue
-    all_rows="$(LC_ALL=C grep -c "^$commit " "$record")" || all_rows=0
-    done_rows="$(LC_ALL=C grep -c "^$commit .* $STAMP\$" "$record")" || done_rows=0
+    all_rows="$(LC_ALL=C grep -c "^$commit " "$record" 2>/dev/null)" || all_rows=0
+    done_rows="$(LC_ALL=C grep -c "^$commit .* $STAMP\$" "$record" 2>/dev/null)" || done_rows=0
     [ "$done_rows" -lt "${#GATES[@]}" ] || [ "$all_rows" -ne "$done_rows" ] || continue
     parent="$(plain_git -C "$clone" rev-parse -q --verify "$commit^1^{commit}" 2>/dev/null)" || continue
     plain_git -C "$clone" update-ref refs/remotes/origin/main "$parent" 2>/dev/null || continue
@@ -329,12 +329,19 @@ count_repository() {
       continue
     fi
     if [ "$all_rows" -ne "$done_rows" ]; then ranges_again=$((ranges_again + 1)); fi
-    LC_ALL=C grep -v "^$commit " "$record" > "$record.next" || :
-    mv "$record.next" "$record"
+    LC_ALL=C grep -v "^$commit " "$record" > "$record.next" 2>/dev/null || kept_rc=$?
+    if [ "${kept_rc:-0}" -gt 1 ]; then
+      rm -f "$record.next"
+      fail "the answers kept for a repository could not be read, so they were left as they were and the count stopped"
+    fi
+    kept_rc=0
+    mv "$record.next" "$record" || fail "the answers kept for a repository could not be written, so the count stopped"
     for index in "${!GATES[@]}"; do
       gate="${GATES[$index]}"
-      main_said="$(verdict_of "$MAIN_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" || main_said="error 0"
-      branch_said="$(verdict_of "$BRANCH_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" || branch_said="error 0"
+      main_said="$(verdict_of "$MAIN_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" \
+        || fail "the folder a hook works in could not be made, so the count stopped and kept no answer for a hook it did not ask"
+      branch_said="$(verdict_of "$BRANCH_HOOKS" "$gate" "$clone" "${HOOK_SECONDS[$index]}")" \
+        || fail "the folder a hook works in could not be made, so the count stopped and kept no answer for a hook it did not ask"
       printf '%s %s %s %s %s\n' "$commit" "$index" "$main_said" "$branch_said" "$STAMP" >> "$record"
     done
   done <<< "$list"

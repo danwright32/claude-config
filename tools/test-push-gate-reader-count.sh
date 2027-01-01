@@ -19,7 +19,7 @@ GATES=(check-style-guide.sh check-deferrals.sh check-grep-quiet-invert.sh check-
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/push-gate-reader-count-test.XXXXXXXX")" || exit 1
 WORK="$(cd "$WORK" && pwd -P)"
 case "${WORK%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$WORK'" >&2; exit 2 ;; esac
-trap 'rm -rf "$WORK"' EXIT
+trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
 bad(){ fail=$((fail + 1)); echo "FAIL: $1"; }
@@ -69,7 +69,8 @@ case "$behavior" in
     cat "$dir/words.$gate.$subject" >&2; exit 2 ;;
   skipped) cat "$dir/skipped.$gate" >&2 ;;
   crash) exit 1 ;;
-  hang) sleep 60 ;;
+  lock) rmdir "$TMPDIR" && : > "$TMPDIR" && chmod a-w "${TMPDIR%/*}" ;;
+  hang) sleep "$(cat "$dir/hang-seconds")" ;;
 esac
 exit 0
 STAND
@@ -80,6 +81,14 @@ STAND
 
 M="$WORK/main-hooks"; B="$WORK/branch-hooks"
 stand_ins "$M"; stand_ins "$B"
+. "$HOOKS/lib/wall-yardstick.sh" || {
+  echo "FAIL: $(basename "$0"): lib/wall-yardstick.sh is missing, so the time a stand in is stopped at cannot be fitted to how loaded this machine is. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+STOP_AT="$(wall_deadline 10)"
+STOP_SOON="$(wall_deadline 5)"
+for copy in "$M" "$B"; do printf '%s\n' "$((STOP_AT * 10))" > "$copy/hang-seconds"; done
 run_count() {
   local results="$1"
   shift
@@ -307,14 +316,14 @@ rm -f "$B"/words.* "$M"/words.*
 
 printf '%s\n' "check-deferrals.sh four refuse" > "$M/rules"
 printf '%s\n' "check-deferrals.sh four hang" "check-grep-quiet-invert.sh four hang" > "$B/rules"
-out="$(bash "$TOOL" --results "$WORK/results-t" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 1 --hook-seconds 10 "$REPO" 2>&1)"; rc=$?
+out="$(bash "$TOOL" --results "$WORK/results-t" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 1 --hook-seconds "$STOP_AT" "$REPO" 2>&1)"; rc=$?
 check_eq "a push main's copy refuses in time that the other copy runs past its time on ends the count with exit 1" "1" "$rc"
 check "a hook stopped at its time does not block, so that push is newly allowed" "  deferrals: asked 1, same 0 (other words 0), newly refused 0, newly allowed 1, unread 0, out of time 0, other 0" "$out"
 check "a push main's copy allows that the other copy runs past its time on is still no verdict" "  quiet inverted grep: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 1, other 0" "$out"
 
 printf '%s\n' "check-style-guide.sh four hang" > "$M/rules"
 : > "$B/rules"
-out="$(bash "$TOOL" --results "$WORK/results-h" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 1 --hook-seconds 10 "$REPO" 2>&1)"; rc=$?
+out="$(bash "$TOOL" --results "$WORK/results-h" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 1 --hook-seconds "$STOP_AT" "$REPO" 2>&1)"; rc=$?
 check "a hook that runs past the time it is given is stopped and counted apart, not as a verdict" "ran past the time its hook is given: 1" "$out"
 check "and the hook it was is named" "  style: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 1, other 0" "$out"
 check "and the other hooks are still asked" "same verdict: 4 " "$out"
@@ -322,6 +331,26 @@ check_eq "and it does not fail the count" "0" "$rc"
 out="$(bash "$TOOL" --results "$WORK/results-h" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --hook-seconds 0 "$REPO" 2>&1)"; rc=$?
 check_eq "a time of no seconds is refused" "2" "$rc"
 check "and it is refused for the time it was given" "--hook-seconds takes a whole number above zero" "$out"
+: > "$M/rules"
+check_eq "#3925 no run of this suite holds its stand ins to a time written as a fixed 5 or 10 seconds, which a loaded machine also stops the ones meant to finish at" "0" "$(LC_ALL=C grep -c -E -- '--hook-seconds (5|10) ' "${BASH_SOURCE[0]}")"
+
+run_count "$WORK/results-kept" --ranges 4 "$REPO"
+kept_file="$(printf '%s\n' "$WORK/results-kept"/*.tsv)"
+kept_before="$(cksum < "$kept_file")"
+chmod 000 "$kept_file"
+run_count "$WORK/results-kept" --ranges 1 "$REPO"
+chmod 644 "$kept_file"
+check_eq "#3925 a count that cannot read the answers it kept stops, and is no count" "2" "$rc"
+check "#3925 and says that it could not read them" "the answers kept for a repository could not be read" "$out"
+check_eq "#3925 and leaves every answer it kept as it was (20 lines before)" "20 $kept_before" "$(wc -l < "$kept_file" | tr -d ' ') $(cksum < "$kept_file")"
+
+printf '%s\n' "check-style-guide.sh four lock" > "$M/rules"
+out="$(bash "$TOOL" --results "$WORK/results-lock" --scratch "$WORK/scratch-lock" --main-hooks "$M" --branch-hooks "$B" --ranges 1 "$REPO" 2>&1)"; rc=$?
+chmod u+w "$WORK/scratch-lock"
+check_eq "(control) the stand in left the folder a hook works in as a file the count cannot replace" "file" "$([ -f "$WORK/scratch-lock/tmp" ] && echo file)"
+check "#3925 a count that cannot make the folder a hook works in stops and says so" "the folder a hook works in could not be made" "$out"
+check_eq "#3925 and it stops as no count" "2" "$rc"
+check_eq "#3925 and keeps no answer for a hook it never asked, where it once kept a crash" "0" "$(cat "$WORK/results-lock"/*.tsv 2>/dev/null | LC_ALL=C grep -c ' error ')"
 : > "$M/rules"
 
 settings_of() {
@@ -422,7 +451,7 @@ check_eq "(control) a push main's copy refuses that the other copy skipped got t
 rm -f "$M"/skipped.* "$B"/skipped.*
 printf '%s four crash\n' "${GATES[@]:0:4}" > "$M/rules"
 { printf '%s four crash\n' "${GATES[@]:0:4}"; printf '%s four hang\n' "${GATES[4]}"; } > "$B/rules"
-run_count "$WORK/results-allowed-timeout" --ranges 1 --hook-seconds 5 "$REPO"
+run_count "$WORK/results-allowed-timeout" --ranges 1 --hook-seconds "$STOP_SOON" "$REPO"
 check_eq "#3925 a push main's copy allows that the other copy ran past its time on is not judged by both, so with no other push judged it is no count" "2" "$rc"
 check "and says that no push was judged by both, the one out of time counted apart" "no push was judged by both copies, so this is not a count" "$out"
 check "the push out of time is the advisory's" "  lessons advisory: asked 1, same 0 (other words 0), newly refused 0, newly allowed 0, unread 0, out of time 1, other 0" "$out"

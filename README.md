@@ -3620,7 +3620,10 @@ again, the count says how many, and an older answer is never counted. Each hook 
 copy ran past it on is counted apart as no verdict, and so is one main's copy allows that the
 other ran past it on: without the bound main's advisory ran 19
 minutes on one real range (measured on 2026-12-30) and the count stood still. `--results` is kept so a stopped count goes on where it was; `--scratch`
-is thrown away. Suite: `tools/test-push-gate-reader-count.sh`.
+is thrown away. The count stops with exit 2, and changes nothing it kept, when it cannot read the
+answers kept for a repository: it once took a read that failed for a file with nothing to keep and
+wrote a cut copy over them. It also stops when it cannot make the folder a hook works in, where it
+once kept that as the hook crashing. Suite: `tools/test-push-gate-reader-count.sh`.
 
 ### The lessons advisory on every push
 
