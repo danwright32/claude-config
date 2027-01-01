@@ -2766,7 +2766,15 @@ for one) is still asked once at bedtime and closed if unanswered.
   `-F`, `--json`, since what a workflow does with one is not read), a title or an id in place of
   the file, a word the shell fills in, and a dispatch through `gh api` are refused there
   (`startRefusal`), each saying what was read; a workflow the list does not hold is refused in
-  words that name the list and say whether it deploys was not read (L11).
+  words that name the list and say whether it deploys was not read (L11). Those words come
+  ahead of the others wherever the one file name can be read and the entry's list does not hold
+  it (`unlistedStart`), whatever else is wrong with the start: `gh workflow run deploy.yml` and
+  `gh workflow run deploy.yml -f env=prod` where only `visual.yml` is listed were told to send
+  `<file> --ref <branch>`, which no form of them could pass (the review of af5b6a8cb). The name
+  is read (`fileNamed`) where the first word after `run` is a file name written out, every flag
+  is `--ref`, `--repo`, `-R` or an input (`-f`, `-F`, `--field`, `--raw-field`), and each other
+  word is an input's `key=value`. Behind any other flag (`-r`, `--json`) the name is not read,
+  since the word after it may be the flag's value, and the start is told its form as before.
   Words the reading does not see (the review of 1497a74bc): `echo --ref=main | xargs gh workflow
   run visual.yml --ref fix-1` was checked as a start on `fix-1` and runs on main, since gh takes
   the last `--ref`. The next review found `parallel`, `zargs`, `fd -x`, `entr` and `watch`, which
@@ -2905,13 +2913,15 @@ for one) is still asked once at bedtime and closed if unanswered.
   is not kept for the morning. Nor is a start or a rerun refused only for its form and told the
   form to send (`otherForm` on the refusal `judgeNight` returns): not the one plain command
   (`ONE_RERUN`, `ONE_START`), a rerun that could not be read, a repository to name in the
-  command, and a start that could not be read where the entry lists a workflow. The corrected
+  command, and a start that could not be read where the entry lists a workflow and the start
+  does not name another. The corrected
   call has other text, and the morning's row is taken away only by the same text going through
   (`noLongerHeld`), so a kept row would have offered Dan a rerun or a start that already ran
   (the review of f42309729). None of those refusals says the call waits for the morning, and its
   card says Claude sends it again the way the refusal says. Every other refusal is kept: one
-  GitHub's answer caused, a workflow the list does not hold, a start that could not be read
-  where the entry lists none, and `GH_HOST` naming another host, which no other form cures.
+  GitHub's answer caused, a workflow the list does not hold whatever its flags or `--ref`, a
+  start that could not be read where the entry lists none, and `GH_HOST` naming another host,
+  which no other form cures.
   A refusal for form alone never stands in front of a final one: `judgeNight` judges every act
   of a call and gives the first refusal that is not `otherForm`, and one for form alone only
   where the call holds no other. Until the review of 85806a8cb it gave the first refusal of

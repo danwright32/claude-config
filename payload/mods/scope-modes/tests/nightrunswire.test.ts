@@ -666,6 +666,53 @@ test('asleep, a start with no --ref is kept for the morning where the list names
   expect(w.cards.map(c => c.safeWay)).toEqual([MORNING])
 })
 
+test('asleep, a workflow the list does not hold is refused as not listed and kept for the morning whatever its flags or --ref, since no form of it would be let through (#4925)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, ...pulls(OPEN_PULL) } })
+  await start($ as never, clock)
+  const NOT_LISTED = /^Blocked overnight: this would run a workflow \(gh workflow run\), and deploy\.yml is not among the workflows mods\/sleep-repos\.local\.json lets a sleeping session start in o\/r \(nightWorkflows: visual\.yml\), so it is not started overnight; whether it deploys was not read\. Leave it unstarted and write a note for the morning report/
+  const unlisted = [
+    'gh workflow run deploy.yml',
+    'gh workflow run deploy.yml -f env=prod',
+    'gh workflow run deploy.yml --ref fix-1 -F env=prod --raw-field tag=v1',
+    'gh workflow run deploy.yml --ref "$BRANCH"',
+    'gh workflow run deploy.yml --ref fix-1 --ref main',
+    'gh workflow run deploy.yml -R o/r',
+  ]
+  const got: { command: string; said: string }[] = []
+  for (const [i, command] of unlisted.entries()) got.push({ command, said: await call($ as never, bash(command, `u${i}`)) })
+  expect(got.filter(g => !NOT_LISTED.test(g.said))).toEqual([])
+  expect(keptOf(s)).toEqual(unlisted)
+  expect(w.cards.map(c => c.safeWay)).toEqual(unlisted.map(() => MORNING))
+  expect(githubAsks(w)).toEqual([])
+})
+
+test('asleep, a listed workflow in a wrong form, and a start whose one workflow file name cannot be read, are still told the form to send and not kept for the morning (#4925)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, ...pulls(OPEN_PULL) } })
+  await start($ as never, clock)
+  const TOLD =/^Blocked overnight: this would run a workflow \(gh workflow run\), and in o\/r, which only merges overnight, a workflow is started only as gh workflow run <file> --ref <branch>, .*\. Send it that way if mods\/sleep-repos\.local\.json lists the workflow for o\/r/
+  const form = [
+    'gh workflow run visual.yml',
+    'gh workflow run visual.yml -f env=prod',
+    'gh workflow run "$FILE" --ref fix-1',
+    'gh workflow run Deploy --ref fix-1',
+    'gh workflow run deploy.yml release.yml --ref fix-1',
+    'gh workflow run --ref fix-1',
+    'gh workflow run deploy.yml -r fix-1',
+    'gh workflow run Deploy -r deploy.yml',
+    'gh workflow run -r deploy.yml Deploy',
+    'gh workflow run deploy.yml -f env=prod main',
+    'gh workflow run deploy.yml --json',
+  ]
+  const told: { command: string; said: string }[] = []
+  for (const [i, command] of form.entries()) told.push({ command, said: await call($ as never, bash(command, `t${i}`)) })
+  expect(told.filter(g => !TOLD.test(g.said))).toEqual([])
+  expect(keptOf(s)).toEqual([])
+  expect(w.cards.map(c => c.safeWay)).toEqual(form.map(() => OTHER_FORM))
+  expect(githubAsks(w)).toEqual([])
+})
+
 test('/sleep says so when an entry in the lists file gives a nightWorkflows that is not a list of file names, and every repository waits (#4925)', withDeps, async ($, on) => {
   const { clock } = world(on, { files: { [LISTS_PATH]: JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false, nightWorkflows: 'visual.yml' }], mayDeploy: ['o/deploys'] }) }, githubRepos: { default: ['o/r', 'o/deploys'] } })
   await start($ as never, clock)

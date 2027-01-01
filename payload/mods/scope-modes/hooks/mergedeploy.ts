@@ -198,7 +198,7 @@ export const policyOf = (night: unknown, repo: string | undefined): Policy => {
   return { kind: 'closed', repo, why: `${repo} is on neither list in ${REPO_LIST_FILE}` }
 }
 
-export type WorkflowStart = { file: string; ref: string } | { unread: string }
+export type WorkflowStart = { file: string; ref: string } | { unread: string; named?: string }
 export type RerunNamed = { run: string } | { job: string } | { unread: string }
 export type Act = { kind: 'merge' | 'deploy' | 'database' | 'push-default' | 'rerun'; what: string; repo?: string | null; rewrite?: string; start?: WorkflowStart; rerun?: RerunNamed }
 
@@ -305,18 +305,26 @@ export const pinnedFormOf = (c: Cmd, home?: string, raw?: string): PinnedForm | 
 
 export const BRANCH_WRITTEN = /^[\w.][\w./-]*$/
 const START_FLAGS: ReadonlySet<string> = new Set(['--ref', '-R', '--repo'])
+const FIELD_FLAGS: ReadonlySet<string> = new Set(['-f', '--raw-field', '-F', '--field'])
+const fileNamed = (a: ModKitGh): { named?: string } => {
+  const [file, ...rest] = a.positionals
+  const fields = a.flags.filter(f => FIELD_FLAGS.has(f.name) && f.value === true).length
+  const known = a.flags.every(f => START_FLAGS.has(f.name) || FIELD_FLAGS.has(f.name))
+  return file !== undefined && WORKFLOW_FILE.test(file) && known && rest.length <= fields && rest.every(r => r.includes('=')) ? { named: file } : {}
+}
 const startOf = (a: ModKitGh): WorkflowStart => {
-  const other = a.flags.find(f => !START_FLAGS.has(f.name))
-  if (other) return { unread: `it carries ${other.name}, and only the file name, --ref and --repo are read` }
-  if (a.positionals.length > 1) return { unread: 'it names more than one workflow' }
   const file = a.positionals[0]
+  const named = fileNamed(a)
+  const other = a.flags.find(f => !START_FLAGS.has(f.name))
+  if (other) return { unread: `it carries ${other.name}, and only the file name, --ref and --repo are read`, ...named }
+  if (a.positionals.length > 1) return { unread: 'it names more than one workflow' }
   if (file === undefined) return { unread: 'it names no workflow' }
   if (!WORKFLOW_FILE.test(file)) return { unread: `it names the workflow as ${file}, not by a file name written out (such as visual-baselines.yml)` }
   const refs = a.flags.filter(f => f.name === '--ref')
-  if (!refs.length) return { unread: 'it names no branch with --ref, so it would run on the default branch' }
-  if (refs.length > 1) return { unread: 'it names more than one --ref' }
+  if (!refs.length) return { unread: 'it names no branch with --ref, so it would run on the default branch', ...named }
+  if (refs.length > 1) return { unread: 'it names more than one --ref', ...named }
   const ref = refs[0]?.value
-  if (typeof ref !== 'string' || !BRANCH_WRITTEN.test(ref) || ref.startsWith('refs/') || ref.includes('..')) return { unread: `its --ref (${typeof ref === 'string' ? ref : 'which has no value'}) is not a branch name written out` }
+  if (typeof ref !== 'string' || !BRANCH_WRITTEN.test(ref) || ref.startsWith('refs/') || ref.includes('..')) return { unread: `its --ref (${typeof ref === 'string' ? ref : 'which has no value'}) is not a branch name written out`, ...named }
   return { file, ref }
 }
 const API_START: WorkflowStart = { unread: 'a start through the GitHub API is not read for either' }
@@ -702,7 +710,7 @@ function runNext(act: Act, policy: Policy): Told | undefined {
       otherForm: true,
     }
   if (act.kind !== 'deploy' || policy.kind !== 'merge-only' || !act.start) return undefined
-  return 'unread' in act.start
+  return 'unread' in act.start && unlistedStart(act.start, policy.nightWorkflows ?? []) === undefined
     ? { next: `Send it that way if ${REPO_LIST_FILE} lists the workflow for ${policy.repo}; otherwise leave it unstarted and ${NOTE_UNSTARTED}`, otherForm: (policy.nightWorkflows ?? []).length > 0 }
     : { next: `Leave it unstarted and ${NOTE_UNSTARTED}`, otherForm: false }
 }
@@ -826,12 +834,17 @@ export const refusalOf = (act: Act, policy: Policy, form?: PinnedForm): string |
   return undefined
 }
 
+function unlistedStart(start: WorkflowStart, listed: string[]): string | undefined {
+  const file = 'unread' in start ? start.named : start.file
+  return file !== undefined && listed.length > 0 && !listed.includes(file) ? file : undefined
+}
+
 function startRefusal(start: WorkflowStart, repo: string, listed: string[]): string | undefined {
+  const unlisted = unlistedStart(start, listed)
+  if (unlisted !== undefined) return `${unlisted} is not among the workflows ${REPO_LIST_FILE} lets a sleeping session start in ${repo} (nightWorkflows: ${listed.join(', ')}), so it is not started overnight; whether it deploys was not read`
   if ('unread' in start)
     return `in ${repo}, which only merges overnight, a workflow is started only as gh workflow run <file> --ref <branch>, the file one ${REPO_LIST_FILE} lists for it and the branch one with an open pull request, and ${start.unread}`
   if (!listed.length) return `${REPO_LIST_FILE} lists no workflow a sleeping session may start in ${repo} (its entry has no nightWorkflows), so ${start.file} is not started overnight; whether it deploys was not read`
-  if (!listed.includes(start.file))
-    return `${start.file} is not among the workflows ${REPO_LIST_FILE} lets a sleeping session start in ${repo} (nightWorkflows: ${listed.join(', ')}), so it is not started overnight; whether it deploys was not read`
   return undefined
 }
 
