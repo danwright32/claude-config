@@ -380,6 +380,25 @@ async function named(\$, ev, down) {
   return { ...r, context: ['late'] }
 }"
 printf "export async function withLine(\$, r) {\n  return { ...r, context: ['late'] }\n}\n" > "$M9N/notes/hooks/helper.ts"
+cat > "$M9N/notes/hooks/more.ts" <<'TS'
+export const more = on => {
+  on('prompt.submit', async ($, e, next) => next(e).then(r => withLine($, r)))
+  on('prompt.submit', async ($, e, next) => next(e).then(withBare))
+  on('prompt.submit', async ($, e, next) => {
+    const r = await next(e)
+    return withAssigned(r)
+  })
+  on('prompt.submit', async ($, e, next) => {
+    const r = await next(e)
+    r.context?.push('late')
+    ;(r.context ??= []).push('late')
+    r.context ||= ['late']
+    return r
+  })
+}
+function withAssigned(r) { r.context = ['late']; return r }
+const withBare = r => ({ ...r, context: ['late'] })
+TS
 mkdir -p "$M9N/notes/tests"
 printf "const world = on => {\n  on('prompt.submit', (\$, e) => ({ text: e.text, context: e.context }))\n  on('prompt.submit', (\$, e) => {\n    seen.push({ text: e.text, context: e.context })\n    return { text: e.text, context: e.context }\n  })\n  on('prompt.submit', (\$, e) => e as never)\n  on('prompt.submit', (\$, e) => ({ ...e }))\n  on('prompt.submit', (\$, e) => {\n    if (e.text === '') return { drop: 'empty' }\n    return e\n  })\n}\n" > "$M9N/notes/tests/register.test.ts"
 mkmodsrc "$M9N" handed "export const register = on => {
@@ -394,6 +413,7 @@ mkmodsrc "$M9N" handed "export const register = on => {
   on('prompt.submit', async (\$, e, next) => {
     const r = await next(e)
     await record(\$, r)
+    if (r.context?.length === 0) await next(e).then(s => record(\$, s))
     return r
   })
   on('tool.call', async (\$, e, next) => {
@@ -403,11 +423,11 @@ mkmodsrc "$M9N" handed "export const register = on => {
 }
 async function record(\$, r) { await \$.state.set(ref, r.text) }"
 mkdir -p "$M9N/handed/tests"
-printf "const world = on => {\n  on('prompt.submit', (\$, e) => {\n    seen.push({ text: e.text, context: e.context ?? [] })\n    return { text: e.text }\n  })\n  on('prompt.submit', (\$, e) => e.text === '' ? { drop: 'empty' } : say(e, { ...e }))\n}\n" > "$M9N/handed/tests/register.test.ts"
+printf "const world = on => {\n  on('prompt.submit', (\$, e) => {\n    seen.push({ text: e.text, context: e.context ?? [] })\n    return { text: e.text }\n  })\n  on('prompt.submit', (\$, e) => e.text === '' ? { drop: 'empty' } : say(e, { ...e }))\n  on('prompt.submit', \$ => ({ drop: 'closed' }))\n}\n" > "$M9N/handed/tests/register.test.ts"
 out="$(bash "$SHARED" "$M9N" 2>&1)"; code=$?
 [ "$code" -eq 1 ] && check "#6182: a note added to a submitted message's result fails the run" ok \
   || check "#6182: a note added to a submitted message's result fails the run" "exit=$code out=$out"
-for at in "hooks/register.ts:5" "hooks/register.ts:7" "hooks/register.ts:10" "hooks/register.ts:12" "hooks/register.ts:15" "hooks/register.ts:21" "hooks/register.ts:27"; do
+for at in "hooks/register.ts:5" "hooks/register.ts:7" "hooks/register.ts:10" "hooks/register.ts:12" "hooks/register.ts:15" "hooks/register.ts:21" "hooks/register.ts:27" "hooks/more.ts:2" "hooks/more.ts:3" "hooks/more.ts:6" "hooks/more.ts:10" "hooks/more.ts:11" "hooks/more.ts:12"; do
   printf '%s\n' "$out" | grep -F "notes's $at " | grep -qF 'next({ ...e, context:' \
     && check "#6182: $at is named, saying to hand the note down through next" ok \
     || check "#6182: $at is named, saying to hand the note down through next" "$out"
@@ -421,11 +441,11 @@ printf '%s\n' "$out" | grep -F "notes's hooks/register.ts:23 " | grep -qF 'not c
   && check "#6182: a handler this reader cannot find is said, never passed over" ok \
   || check "#6182: a handler this reader cannot find is said, never passed over" "$out"
 n="$(printf '%s\n' "$out" | grep -c "notes's ")"
-[ "$n" -eq 13 ] && check "#6182: and a stand-in's own record of what it was handed is not" ok \
-  || check "#6182: and a stand-in's own record of what it was handed is not" "named $n, not 13: $out"
+[ "$n" -eq 19 ] && check "#6182: and a stand-in's own record of what it was handed is not" ok \
+  || check "#6182: and a stand-in's own record of what it was handed is not" "named $n, not 19: $out"
 case "$out" in *"handed's"*) check "#6182: a note handed down, a tool call's result, a comment and a string pass" "$out" ;; *) check "#6182: a note handed down, a tool call's result, a comment and a string pass" ok ;; esac
 read_at="$(python3 -I "$ROOT/tools/lib/ts_source.py" returned-notes "$M9N/handed" | tail -n 1)"
-[ "$read_at" = "$(printf 'read\thooks=3 stand-ins=2')" ] && check "#6182: how many hooks and stand-ins were read is stated" ok \
+[ "$read_at" = "$(printf 'read\thooks=3 stand-ins=3')" ] && check "#6182: how many hooks and stand-ins were read is stated" ok \
   || check "#6182: how many hooks and stand-ins were read is stated" "$read_at"
 # #698: the band and result row were caught in one literal form on one line; a probe of 11 hand
 # rolled forms caught 3. The engine takes an unfiltered ui.render hook that tests e.component, and a

@@ -719,6 +719,9 @@ QUOTED_CONTEXT_KEY = re.compile(r"(['\"])context\1\s*:")
 def _parameters(code):
     arrow = code.find("=>")
     declared = re.search(r"\bfunction\b[^(]*\(", code)
+    bare = re.search(r"(?:^|[,(=])\s*(?:async\s+)?([A-Za-z_$][\w$]*)\s*$", code[: max(arrow, 0)])
+    if bare and not (declared and declared.start() < arrow):
+        return [bare.group(1)]
     if declared and (arrow < 0 or declared.start() < arrow):
         found = _arguments(code, declared.end() - 1)
     else:
@@ -752,6 +755,10 @@ def _is_returned(code, at):
     return not before.endswith(("=", ",", "["))
 
 
+def _context_changes(code, names, start, end):
+    return [m.start() for name in names for m in re.compile(r"(?<![\w$.])" + re.escape(name) + r"\.context\s*(?:(?:\?\?|\|\|)?=(?![=>])|!?\s*(?:\?\.|\.)\s*(?:push|unshift|splice)\b)").finditer(code, start, end)]
+
+
 def returned_notes(mod):
     found, failed, hooks, stand_ins = [], 0, 0, 0
     sources = []
@@ -775,8 +782,9 @@ def returned_notes(mod):
             span = None if in_tests else function_span(code, name, kind)
             if span is None:
                 continue
-            given = {f"...{p}" for p in _parameters(code[span[0] : span[1]]) or [] if p}
-            return any(given & set(entries) or _is_returned(code, at) for _, at, entries in _context_literals(code, text, kind, *span))
+            params = [p for p in _parameters(code[span[0] : span[1]]) or [] if p]
+            given = {f"...{p}" for p in params}
+            return bool(_context_changes(code, params, *span)) or any(given & set(entries) or _is_returned(code, at) for _, at, entries in _context_literals(code, text, kind, *span))
         return False
 
     for rel, text, code, kind, in_tests in sources:
@@ -810,8 +818,14 @@ def returned_notes(mod):
             handed = lambda i: any(a < i < b for a, b in passed)
             lines = {line_of(at) for at, opened, entries in literals if not handed(opened) and (f"...{event_name}" not in entries or _is_returned(code, opened))}
             results = set(re.findall(r"([\w$]+)(?:\s*:[^=;\n]*)?\s*=(?![=>])[^;\n]*?(?<![\w$.])" + re.escape(down) + r"\s*\(", code[span[0] : span[1]])) if down else set()
-            for name in results:
-                lines |= {line_of(a.start()) for a in re.compile(r"(?<![\w$.])" + re.escape(name) + r"\.context\s*=(?!=)").finditer(code, *span)}
+            for _, after in passed:
+                then = re.compile(r"\s*\.\s*then\s*\(").match(code, after)
+                callback = (_arguments(code, then.end() - 1) or [""])[0] if then else ""
+                if HANDLER.search(callback):
+                    results |= {p for p in (_parameters(callback) or [])[:1] if p}
+                elif callback and adds_a_note(callback):
+                    lines.add(line_of(then.end()))
+            lines |= {line_of(at) for at in _context_changes(code, results, *span)}
             for c in NAMED_CALL.finditer(code, *span):
                 if c.group(1) == down or handed(c.start()):
                     continue
