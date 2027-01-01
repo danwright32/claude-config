@@ -3292,8 +3292,6 @@ ns_rc=0; ns_err="$(ns bash "$SPOOL_LIB" append "$REPO" '{"status":"found","agent
   && check "#2639 and no spool file was written anywhere" ok \
   || check "#2639 and no spool file was written anywhere" "$(find "$NS_SPOOL" -name '*.jsonl' 2>/dev/null | tr '\n' ' ')"
 
-# The readers refuse too, with the same exit, rather than reporting an empty spool (exit 1), which is
-# what an unreadable spool and a clean one would otherwise both look like (L11, L98).
 ns_rc=0; ns_err="$(ns bash "$SPOOL_LIB" pending "$REPO" "$PARENT_TRANSCRIPT" 2>&1 >/dev/null)" || ns_rc=$?
 [ "$ns_rc" -eq 4 ] && contains "shasum" "$ns_err" \
   && check "#2639 a pending read with no key is a refusal, not an empty spool" ok \

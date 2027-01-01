@@ -13,6 +13,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/cache-usage.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -21,7 +22,7 @@ check(){ if [[ "$3" == *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1
 absent(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected NOT to contain: $2"; fi; }
 
 P="$WORK/projects"
-mkdir -p "$P/-proj-a/sess1/subagents" "$P/-proj-b/sess3/subagents"
+mkdir -p "$P/-proj-a/sess1/subagents" "$P/-proj-b/33333333-3333-4333-8333-333333333333/subagents"
 
 # Main session sess1. Request A arrives as TWO lines with one message id (the client writes one line
 # per content block, each repeating the usage), so it must count once. Then a malformed line, a
@@ -56,8 +57,8 @@ cat > "$P/-proj-a/old.jsonl" <<'EOF'
 EOF
 
 # Subagent x2 in another project: one request, first write 4000 on the one hour cache. No meta file.
-cat > "$P/-proj-b/sess3/subagents/agent-x2.jsonl" <<'EOF'
-{"type":"assistant","isSidechain":true,"agentId":"x2","sessionId":"sess3","timestamp":"2026-10-22T08:00:00Z","message":{"id":"msg_X2","model":"m","usage":{"input_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":4000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":4000},"output_tokens":2}}}
+cat > "$P/-proj-b/33333333-3333-4333-8333-333333333333/subagents/agent-x2.jsonl" <<'EOF'
+{"type":"assistant","isSidechain":true,"agentId":"x2","sessionId":"33333333-3333-4333-8333-333333333333","timestamp":"2026-10-22T08:00:00Z","message":{"id":"msg_X2","model":"m","usage":{"input_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":4000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":4000},"output_tokens":2}}}
 EOF
 
 # The always loaded rules: a CLAUDE.md importing one file that exists and one that does not.
@@ -70,12 +71,18 @@ out="$(run)"; rc=$?
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; echo "${out:0:2000}"; }
 
 check "the window is stated" $'WINDOW\tsince=2026-10-16T00:00:00Z\tuntil=2026-10-23T00:00:00Z' "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
+absent "#5949 with no workflow agents, none are said to be left out" "workflow_agents_left_out" "$out"
+mkdir -p "$P/-proj-a/sess1/subagents/workflows/run1"
+printf '{}\n' > "$P/-proj-a/sess1/subagents/workflows/run1/agent-w1.jsonl"
+check "#5949 a workflow's agents, which this does not measure, are said to be left out" $'\tworkflow_agents_left_out=1' "$(run | grep '^WINDOW')"
+rm -rf "$P/-proj-a/sess1/subagents/workflows"
 check "a main session row counts a split message once and skips the synthetic one" \
   $'SESSION\tmain\tsess1\t-proj-a\tentrypoint=cli\trequests=2\tinput=15\tcache_read=1000\tcache_write=1200\thit_rate=45.1%\tfirst_write=1000\tfirst_read=0' "$out"
 check "an assistant line with no usage is counted on its row" $'lines_without_usage=1' "$out"
 check "a subagent row carries its parent and type, and its first write" \
   $'SESSION\tsubagent\tx1\tparent=sess1\ttype=general-purpose\trequests=2\tinput=5\tcache_read=3000\tcache_write=2100\thit_rate=58.8%\tfirst_write=2000\tfirst_read=500' "$out"
-check "a subagent with no meta file says its type is unknown" $'SESSION\tsubagent\tx2\tparent=sess3\ttype=unknown\trequests=1' "$out"
+check "a subagent with no meta file says its type is unknown" $'SESSION\tsubagent\tx2\tparent=33333333-3333-4333-8333-333333333333\ttype=unknown\trequests=1' "$out"
 check "a transcript with no usage is unmeasured" $'UNMEASURED\tmain\tsess2\t-proj-a' "$out"
 absent "an unmeasured transcript has no zero row" $'SESSION\tmain\tsess2' "$out"
 absent "requests before the window are left out" "99999" "$out"
@@ -329,6 +336,25 @@ absent "post: no connector name (R6)" "otterconnect" "$out"
 absent "post: no message marker (R6)" "QUOKKA" "$out"
 absent "post: no path" "$WORK" "$out"
 absent "post: no per transcript rows" $'\tk1' "$out"
+check "#5949 post: a line of the removal log that cannot be read has a number of its own" $'\tremoval_log_bad_lines=0' "$(grep '^WINDOW' <<< "$out")"
+REACH="$WORK/reach/projects"; mkdir -p "$REACH/-proj-r/22222222-2222-4222-8222-222222222222/subagents"
+printf '{}\n' > "$REACH/-proj-r/11111111-1111-4111-8111-111111111111.jsonl"
+printf '{}\n' > "$REACH/-proj-r/22222222-2222-4222-8222-222222222222/subagents/agent-a1.jsonl"
+TZ=UTC touch -t 202610200000 "$REACH/-proj-r/11111111-1111-4111-8111-111111111111.jsonl"
+TZ=UTC touch -t 202610010000 "$REACH/-proj-r/22222222-2222-4222-8222-222222222222/subagents/agent-a1.jsonl"
+past="$(python3 "$TOOL" --root "$REACH" --rules "$R/CLAUDE.md" --now 2026-10-23T00:00:00Z --days 7 2>&1 | grep '^WINDOW')"
+check "#5949 a window that ended before today: the days of it each kind has, never the days back from today, nor more than were asked for" \
+  $'\town_window_days=3.0\tagent_window_days=7.0\trun_window_days=n/a\t' "$past"
+past="$(python3 "$TOOL" --root "$REACH" --rules "$R/CLAUDE.md" --now 2026-10-10T00:00:00Z --days 7 --post 2>&1)"
+check "#5949 post: with no request in the window, the days of it each kind has are said the same way" \
+  "own_window_days=0.0 agent_window_days=7.0 run_window_days=n/a" "$past"
+check "#5949 post: every folder of records was listed" $'\tfolders_unread=0' "$(grep '^WINDOW' <<< "$out")"
+mkdir -p "$K/-proj-shut/s9"
+if locks_out "a folder of records that cannot be listed" "$K/-proj-shut"; then
+  check "#5949 post: a folder of records that cannot be listed is on the window line" $'\tfolders_unread=1' "$(runk --post | grep '^WINDOW')"
+fi
+chmod 755 "$K/-proj-shut"; rm -rf "$K/-proj-shut"
+check "#5949 the window stated is the one asked for, to --now" "Window asked for: 7 days, from " "$(runk)"
 check "post: totals by kind" $'WEIGHTED\tkind=cli\ttranscripts=1\trequests=4\tprompts=2\tunits=5928' "$out"
 check "post: a subagent type defined nowhere public is other" $'WEIGHTED\tkind=subagent:other\ttranscripts=1' "$out"
 check "post: a built in type keeps its name" $'WEIGHTED\tkind=subagent:Explore' "$out"
