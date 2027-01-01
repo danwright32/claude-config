@@ -464,9 +464,8 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   is on disk already: for a job in a worktree, the worktree's folder once it is made. A claim
   written over a claim under another offer that still passed says so in its answer, naming the
   offer it replaced. Where the guard kept passes for that subject that it could not read, the
-  answer says
-  the claim replaced them and where each is kept, to a builder as to the main session, and a
-  cover's answer says the same for each issue. Put every bigger version he picks on record, by
+  claim replaces them and Dan is shown where each is kept: its answer does not say so, and a
+  cover's answer says it for each issue. Put every bigger version he picks on record, by
   this call, a cover or a dispatch: while this session holds a bigger pick that none of them names
   and no later offer replaced ("A job offered again"), the guard holds its merge of any pull
   request under no pass (step 4 of [result.md](result.md)).
