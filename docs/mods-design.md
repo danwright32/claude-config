@@ -2769,6 +2769,203 @@ for one) is still asked once at bedtime and closed if unanswered.
   neither merge has landed, which takes both to be sent again in the same instant once each is
   older than the five minutes. A held call is taken off the morning's list only in the session that
   sends it again, in the same words.
+- A workflow started, and a run rerun, where the repository may not deploy (#4925, #4919,
+  `hooks/mergedeploy.ts` and `hooks/nightruns.ts`). The workflow rule applies to a repository
+  whose night entry is merge only. The rerun rule applies to every repository that may not deploy
+  tonight: merge only, closed at bedtime, under an owner that waits, on no list, and all of them on
+  a night whose lists file did not read (a closed repository was let through until this change,
+  which left one that may neither merge nor deploy freer than one that only merges). A repository
+  that may deploy starts and reruns as before with GitHub asked nothing.
+  The key is `nightWorkflows` on a `mergeOnly` entry, as in `{ "repo": "o/r", "mergeDeploys":
+  false, "nightWorkflows": ["visual-baselines.yml"] }`: workflow file names, at least one, each
+  with no folder and ending `.yml` or `.yaml`. Anything else under the key makes the whole lists
+  file unreadable, which `/sleep` says, and the sleep record carries the list only in that exact
+  shape, read back from disk by the same test (L50), so a record holding another shape opens
+  nothing. A mod from before the key ignores it, at bedtime and in the record: it starts no
+  workflow there and closes nothing.
+  A start is read from the command alone first (`startOf`): `gh workflow run <file> --ref <branch>`
+  with `-R` or `--repo` at most, the file on the entry's list and the branch a name written out.
+  No `--ref` (it would run on the default branch), a second workflow or `--ref`, an input (`-f`,
+  `-F`, `--json`, since what a workflow does with one is not read), a title or an id in place of
+  the file, a word the shell fills in, and a dispatch through `gh api` are refused there
+  (`startRefusal`), each saying what was read; a workflow the list does not hold is refused in
+  words that name the list and say whether it deploys was not read (L11). Those words come
+  ahead of the others wherever the one file name can be read and the entry's list does not hold
+  it (`unlistedStart`), whatever else is wrong with the start: `gh workflow run deploy.yml` and
+  `gh workflow run deploy.yml -f env=prod` where only `visual.yml` is listed were told to send
+  `<file> --ref <branch>`, which no form of them could pass (the review of af5b6a8cb). The name
+  is read (`fileNamed`) where the first word after `run` is a file name written out, every flag
+  is `--ref`, `--repo`, `-R` or an input (`-f`, `-F`, `--field`, `--raw-field`), and each other
+  word is an input's `key=value`. Behind any other flag (`--json`) the name is not read,
+  since the word after it may be the flag's value, and the start is told its form as before.
+  `-r`, gh's short `--ref`, is read for the name alone: the word written after it is its
+  branch and never the file (`pastShortRefs`), so `gh workflow run deploy.yml -r fix-1` is not
+  listed and kept, while `gh workflow run Deploy -r deploy.yml` is still told its form. A start
+  through `gh api .../actions/workflows/<file>/dispatches` carries the file of its path the
+  same way (`apiStartOf`). Neither lets anything new start: a listed workflow with `-r` or
+  through the API is told to send `<file> --ref <branch>`, as before, since the gh reader
+  hands `-r`'s branch back as a bare word and the checks on a branch read `--ref` alone
+  (every review since 82f67e0f0).
+  Words the reading does not see (the review of 1497a74bc): `echo --ref=main | xargs gh workflow
+  run visual.yml --ref fix-1` was checked as a start on `fix-1` and runs on main, since gh takes
+  the last `--ref`. The next review found `parallel`, `zargs`, `fd -x`, `entr` and `watch`, which
+  add words or repeat, and the one after that `env -C`, `sudo -D`, `pnpm -C` and `pnpm -r exec`,
+  which run gh in another folder or once a package, and `GIT_DIR` in the line, which sends gh to
+  another repository. Three reviews each found one more spelling a list of things to refuse did
+  not hold, so the rule is turned round and names what is let through, as the rerun's does
+  (`notOnePlainStart`, on `PLAIN_START`): a listed start goes ahead only where the call's text,
+  as written, is one line of an optional `cd <plain folder> &&`, an optional `GH_TOKEN=<token>`
+  (letters, digits and `_`, or exactly `$(gh auth token -u <account>)`, bare or in double quotes),
+  an optional `rtk`, then `gh workflow run` with plain words only, then what a plain rerun may
+  have after it (output redirections and one pipe into `tail`, `head` or `cat`). Every other
+  call that makes a listed start is refused before GitHub is asked, in words that say the shape
+  and never which word it met: any other program or setting in front of gh, a second command, a
+  second line, a loop, `;`, a second `&&`, `$`, a backtick, `xargs`, `find`, `eval`, inline code,
+  a sourced file, an alias set above. The token is the one setting kept, since it chooses the
+  account and not the place, and a Mac logged in to two accounts needs one to reach a
+  repository; its substitution is held to `gh auth token` with `-u` or `--user` and an account
+  name, so not `--hostname`. Two starts in one call are refused as well: each goes in a call of
+  its own. The flags of a start were on a short list already (`START_FLAGS`: `--ref`, `-R`,
+  `--repo`), so a variable, a substitution, a pattern, `@file`, an input and standard input
+  (`--json`) never reached this rule. With the shape in place, the list of programs known to run
+  a command once, the walk of the programs in front of a start and the search of the line for
+  `GH_` variables (round 5) are gone.
+  The session's own environment (`elsewhereOf`, read by `sessionGh` as phase 3 reads it): gh
+  takes `GH_REPO` for a command that names no repository, so a start or a rerun that names none
+  is refused where the session's `GH_REPO` names another repository than the folder's or cannot
+  be read, and told to name its own (`--repo` wins over `GH_REPO` in gh). It is refused, not
+  judged by the other repository's entry, so nothing runs that main refused. `GH_HOST` naming
+  another host than github.com refuses every start and rerun, named or not. Both hold where the
+  folder's repository may deploy too, since the other one may not, and on a night whose lists
+  hold nothing but repositories that may deploy: a rerun whose repository cannot be told is
+  passed over on such a night only where neither setting sends it elsewhere (`judgedActs`; the
+  review of 37cd68dad found the pass came first).
+  What a start still does not close: `GIT_DIR` or a `gh` alias in the session's own environment
+  or the shell's profile, which no line shows. An alias set in an earlier call does not reach a
+  later one, since each call is its own shell.
+  What the command cannot show is asked of GitHub at that moment (`judgeNightAsks`), as each
+  account gh is logged in to until one answers: the repository's default branch, which the branch
+  must not be, and the open pull requests from that branch (`pulls?state=open&head=<owner>:<branch>`),
+  one of which must be open with its head repository the same repository, never a fork. No
+  answer, an answer of another shape, and a full page of 100 with none from that branch refuse:
+  the first two as a refusal to send again, the full page for the night. One failure is final
+  too: `gh: Not Found (HTTP 404)`, as gh prints it, from every account asked (`GH_NOT_FOUND`),
+  for a repository, a run or a job. GitHub then has none that these accounts can see, and waiting
+  changes nothing, so the refusal says so and is kept for the morning. A rate limit, a server
+  error, a time out and no login stay refusals to send again, and so does a 404 from one account
+  beside any other failure from another. So does a 404 where not every account was asked
+  (`apiFailureOf`, from what mod-kit's `askAnyAccount` records): `gh auth status` did not list the
+  accounts, or gh gave no token, or an empty one, for an account it lists. The refusal then says
+  which, since the run may be one that account can see.
+  A rerun is read in every form mod-kit's reader gives (`rerunOf`: `gh run rerun <run id>`, with
+  `--failed` or `--debug`, `--job <job id>`, `-R`, and the same write through `gh api`, which
+  `apiRerunOf` reads): the id a number written out, a job's run asked of GitHub, then the run's
+  `event`, which must be `pull_request`. A `push`, a `schedule`, a `workflow_dispatch` and every
+  other event (`pull_request_target` among them) refuse, naming the event GitHub gave. That event
+  alone does not show a run deploys nothing: a workflow on `pull_request: types: [closed]` that
+  deploys when `merged == true` reports it, and its rerun deploys that merge again, perhaps over
+  a newer one. So the run's `head_branch` and head repository are read in the same answer, and
+  the branch must still have an open pull request from the same repository, asked by the code a
+  start is asked by (`heldForNoOpenPull`). A run whose pull request merged or closed, one that
+  ran for a branch of a fork, one whose branch GitHub does not name or names in letters a start
+  could not write, and a full page with none from that branch refuse for the night; no answer
+  refuses as a command to send again, as every unanswered ask does. A branch that had one pull
+  request merge and has a second one open is not told apart from its first. A check
+  asked for again through the API (`rerequest`) names no workflow run to ask about and is refused
+  there, told to use `gh run rerun`. A rerun whose repository cannot be told (`GH_REPO`, a
+  repository the shell fills in, a folder that cannot be followed) is refused on every night but
+  one whose lists read and hold only repositories that may deploy (`rerunsHeldSomewhere`).
+  A gh command behind a word that runs it is judged as that gh command, for a start and a rerun
+  as for a merge. Three readers look past such a word: mod-kit's pipeline (`env`, `rtk`, `sudo`,
+  a setting in front), `expandCommands` in `nightbans.ts` (`wrappedCommand`: `mise exec --`,
+  `command`, `time`, `nohup`, `xargs`, `find -exec`, a shell's `-c`, a package manager's `exec`
+  or `dlx`), and `ghWords`, which gives a command its gh reading past any number of `npx` and
+  `bunx`. `wrappedCommand` hands on what `ghWords` read, so the two cannot differ: until the
+  review of 5397f6f1d it stopped at a second fetcher, and `npx npx gh pr merge 5`, the same
+  start and the same rerun were read as no gh command at all and ran, a merge in a closed
+  repository included. `needsOf` counts any command that carries a gh reading as one whose
+  folder must be read, so the hook's short way out is never taken past one.
+  `tests/nightrunswire.test.ts` sends a start through the hook in 50 such spellings and a rerun
+  in 50: each is refused as more than the one plain command before GitHub is asked, and a call
+  that runs no gh makes no gh or git call.
+  One rerun a call: every ask of a call is judged before any of it runs, so two reruns of one run
+  in one call (`gh run rerun 12 --failed && gh run watch 12 || gh run rerun 12 --failed`) would
+  both read the same attempt and both pass, and so would one rerun that a loop, `find -exec` or
+  zsh's `foreach` runs again. Listing the words that repeat a command missed two of those in one
+  review, so the rule names what is let through (`plainRerunLine`, as `plainHelperLine` does for
+  the merge helper): the call makes exactly one rerun, and its text, as written, is one line of
+  an optional `cd <plain folder> &&`, an optional `GH_TOKEN=<token>` held to the two spellings
+  a listed start may carry (`AS_AN_ACCOUNT`, one constant for both shapes), an optional `rtk`,
+  then `gh run rerun` or `gh api` with
+  plain words only (letters, digits and `_ . / : @ , + = -`, or such text in quotes, where a
+  space, `?`, `{` and `}` may stand too), then at most output redirections (`2>&1`, `>`, `>>`
+  to a plain path) and one pipe into `tail`, `head` or `cat` with plain words. Every other call
+  that makes a rerun is refused before GitHub is asked and before anything is written: `;`, `&`,
+  `||`, a second `&&`, a second line, `$`, a backtick, a bracket or brace outside quotes, a
+  heredoc, any other assignment or any other program in front (`time`, `env`, `nohup`, `eval`, `trap`,
+  `bash -c`, `find`, `fd`, `xargs`, `mise`, `curl`, inline code). So is the harmless
+  `gh run rerun 12 --failed && gh run watch 12`: the watch goes in a call of its own. The refusal
+  says the shape that goes through, never which word it met. mod-kit's `helperline.ts` exports
+  only the helper's whole line, so the shape is written beside the rule in `mergedeploy.ts`.
+  The token in front (the review of 4c458002e): until then a rerun could not carry
+  `GH_TOKEN=$(gh auth token -u <account>)` though a listed start could, so where only the
+  account that is not active can see a repository no rerun could be sent there overnight. Main
+  let that call run unasked in a repository that only merges and in one that waits (measured
+  through main's hook), so letting it through under the rerun rule is no looser than main. Any
+  other setting beside the token, anything else inside the substitution (`--hostname`, a second
+  command) and any other substitution in its place stay refused. The token picks the account the
+  rerun is sent as and never the answer: the run is asked about as every account gh is logged
+  in to until one answers, with the token or without (`ghAnyAccount`).
+  The flags are on a short list as the shape is: `RERUN_FLAGS` for `gh run rerun`, and for a
+  rerun through `gh api` the method, a header, a field, `--include`, `--silent` and `--jq`
+  (`API_RERUN_FLAGS`). `gh api --hostname <other host> -X POST repos/o/r/actions/runs/12/rerun`
+  passed the shape, GitHub.com was asked about o/r's run 12, and gh would have sent the POST to
+  the other host (the review of 37cd68dad); it is refused now as a rerun that could not be
+  read, with `--input`, `--paginate` and every other flag off the list. The path of a rerun has
+  to start at `repos/` for the same reason: the reading found a rerun at the end of any path, a
+  full address among them (`https://<host>/api/v3/repos/o/r/actions/runs/12/rerun`), and judged
+  it as the folder's repository. That gh sends such an address to the host it names is read
+  from gh's source and was not measured, since measuring it sends a request to another host.
+  The other way round was open too until the review of f42309729 was worked: a rerun was read
+  only where the path named an owner and a name as two parts, so `repos/$REPO/actions/runs/12/rerun`
+  and `"$BASE/actions/runs/12/rerun"` were read as no rerun at all and ran. A rerun is now any
+  path that ends `actions/runs/<id>/rerun`, `actions/jobs/<id>/rerun` or either with
+  `rerun-failed-jobs` (`API_RERUN`), and one that is not wholly
+  `repos/<owner>/<name>/actions/...` is a rerun that could not be read
+  (`API_RERUN_AT_A_REPOSITORY`). A path whose last part the shell fills in is still not read.
+  Once a night for each run: a rerun let through is first written to the night's record of reruns
+  (`state/sleep/reruns/<generation>/<owner>--<name>.<run>.rerun.json`: repository, run, the
+  attempt GitHub showed, time and session), linked to its name so a second write leaves the first.
+  A later rerun of that run is let through while GitHub still shows the recorded attempt (the
+  first was never sent, or GitHub refused it) and refused once it shows a later one. A record
+  that cannot be read or written refuses the rerun, saying why.
+  The tool hook asks GitHub after every other refusal has had its turn and before the stop for a
+  merge that deploys; if the judge throws, the call is refused. A refusal GitHub's silence caused
+  is not kept for the morning. Nor is a start or a rerun refused only for its form and told the
+  form to send (`otherForm` on the refusal `judgeNight` returns): not the one plain command
+  (`ONE_RERUN`, `ONE_START`), a rerun that could not be read, a repository to name in the
+  command, and a start that could not be read where the entry lists a workflow and the start
+  does not name another. The corrected
+  call has other text, and the morning's row is taken away only by the same text going through
+  (`noLongerHeld`), so a kept row would have offered Dan a rerun or a start that already ran
+  (the review of f42309729). None of those refusals says the call waits for the morning, and its
+  card says Claude sends it again the way the refusal says. Every other refusal is kept: one
+  GitHub's answer caused, a workflow the list does not hold whatever its flags or `--ref`, a
+  start that could not be read where the entry lists none, and `GH_HOST` naming another host,
+  which no other form cures.
+  A refusal for form alone never stands in front of a final one: `judgeNight` judges every act
+  of a call and gives the first refusal that is not `otherForm`, and one for form alone only
+  where the call holds no other. Until the review of 85806a8cb it gave the first refusal of
+  any kind, so in `gh run rerun 12 --failed && gh pr merge 5 --squash` where the merge is held
+  the rerun's form was refused, nothing was kept, and the held merge never reached the morning.
+  The order among refusals of one kind is unchanged, so no other refusal changed its words.
+  The morning names the 4.n rows as merges, deploys, workflow starts, reruns and database
+  changes, from one constant in `wake.ts` (`HELD_BY_LISTS`).
+  What this does not do: it does not read what a listed workflow does, so the list is Dan's
+  judgment of each workflow, and a pull request's branch can change a listed workflow's own
+  file. A tag named like the branch is not told apart from it. A rerun the merge helper or a
+  person made before the session's first is not counted as tonight's one. Nothing lists the
+  night's reruns in the morning report.
 - At `/sleep`, before the record is written and under the `preparing` marker: the file is read; each
   worker's repository (this session's, and each enrolled session's `repoRoot` from the registry) on
   neither list is asked about, one picker at a time, all of them sharing one 10 minute wait (a
@@ -2800,7 +2997,10 @@ for one) is still asked once at bedtime and closed if unanswered.
   endpoints, the GraphQL merge mutations, and a query that cannot be read), deploys (no build's own
   deploy tool list, shared, `gh workflow run`, a workflow dispatch, a package script by name or
   by a body that deploys, and `claude-sync pull`, claude-config's deploy step, #1106), and a push
-  reaching a default branch, refused in every repository. The
+  reaching a default branch, refused in every repository. Two are judged by a rule of their own,
+  in the bullet above on a workflow started and a run rerun: a `gh workflow run` where the
+  repository only merges, which its `nightWorkflows` can let through, and a rerun where the
+  repository may not deploy. The
   repository is the one a command names (`--repo`, a `repos/` endpoint), else the one in the folder
   it runs in, followed as the #892 push hook does (a `cd` or `pushd` before it, a git `-C`); a folder
   it cannot follow (a variable, a pattern, `popd`, `--git-dir` or `--work-tree`) is a repository it

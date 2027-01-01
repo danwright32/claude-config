@@ -347,6 +347,7 @@ export type Opts = {
   origins?: Record<string, string>
   /** The repositories GitHub shows to the active account (`default`) and to each other account's token, by account. */
   githubRepos?: Record<string, string[]>
+  accountsGhGivesNoTokenFor?: string[]
   /** Dan's bedtime answer, or none: the question waits until the test moves the clock. */
   repoAnswer?: string | null
   /** A sleep record another /sleep places the moment this one takes the preparing marker (#843). */
@@ -1025,6 +1026,7 @@ export const world = (on: On, o: Opts = {}) => {
       return seen.some(r => r.toLowerCase() === String(a[2]).toLowerCase()) ? ok(JSON.stringify({ nameWithOwner: a[2] })) : fail(1, `GraphQL: Could not resolve to a Repository with the name '${a[2]}'. (repository)`)
     }
     if (cmd === 'gh' && a[0] === 'auth' && a[1] === 'status') return ok(Object.keys(o.githubRepos ?? {}).filter(k => k !== 'default').map(k => `  Logged in to github.com account ${k} (keyring)`).join('\n'))
+    if (cmd === 'gh' && a[0] === 'auth' && a[1] === 'token' && o.accountsGhGivesNoTokenFor?.includes(String(a[3]))) return fail(1, `no oauth token found for github.com account ${a[3]}`)
     if (cmd === 'gh' && a[0] === 'auth' && a[1] === 'token') return ok(`${a[3]}\n`)
     if (cmd === 'git' && a.includes('--show-current') && o.branch === '__fails') return fail(128, 'fatal: not a git repository')
     if (cmd === 'git' && a.includes('--show-current') && o.branches?.[a[1] as string] !== undefined) return ok(`${o.branches[a[1] as string]}\n`)

@@ -43,11 +43,12 @@ _rv_step=""
 _rv_step_t=0
 _rv_sig=""
 _rv_end="exit"
+_rv_drop_unwritten() { printf ' ' > /dev/null; }
 _rv_write() { # _rv_write <state> [elapsed seconds]: the marker as things stand
   [ -n "$RTM_FILE" ] || return 0
   printf 'started=%s\npid=%s\nstep=%s\nunit=%s\nsteps=%s\nstate=%s\n%s' "$_rv_epoch" "$$" "$_rv_step" \
     "$_rv_unit" "$_rv_steps" "$1" "${2:+elapsed=$2
-}" > "$RTM_FILE" 2>/dev/null || true
+}" > "$RTM_FILE" 2>/dev/null || _rv_drop_unwritten
 }
 _rv_mark() { # _rv_mark <step>: ends the step running, if any, and starts <step>
   _rv_tick
@@ -66,7 +67,7 @@ trap '_rv_sig=INT; exit 130' INT
 _rv_finish() {
   set +e
   local in_step="$_rv_step" elapsed total_ms log size
-  rm -f ${render_stamp:+"$render_stamp"} 2>/dev/null || true
+  rm -f ${render_stamp:+"$render_stamp"} ${read_err:+"$read_err"} 2>/dev/null || true
   _rv_mark ""
   _rv_step="$in_step"
   _rv_ms
@@ -89,7 +90,7 @@ _rv_finish() {
   log="${TMPDIR:-/tmp}"
   log="${log%/}/claude-issue-review-timing.log"
   printf 'at=%s session=%s end=%s total_ms=%s unit=%s %s\n' "$_rv_epoch" "${RTM_FILE##*.}" "$_rv_end" \
-    "$total_ms" "$_rv_unit" "$_rv_steps" >> "$log" 2>/dev/null || return 0
+    "$total_ms" "$_rv_unit" "$_rv_steps" >> "$log" 2>/dev/null || { _rv_drop_unwritten; return 0; }
   # Kept to its newest lines, so a log nobody reads cannot grow without end.
   size="$(wc -c < "$log" 2>/dev/null)" || size=0
   if [ "${size// /}" -gt 524288 ] 2>/dev/null; then
@@ -158,13 +159,22 @@ _rv_mark spool_key
 # because of it (see issue_spool_key).
 proj="${CLAUDE_PROJECT_DIR:-$PWD}"
 SPOOL_LIB="$SELF_DIR/lib/issue-spool.sh"
-# `pending` exits non-zero when there is nothing to show, and this script runs
-# under errexit, so both the missing-library case and the ordinary empty case
-# have to be caught explicitly. Left bare, an empty spool would kill the hook
-# and the review would simply stop happening, with nothing anywhere to say why.
 pending=""
 urgent="no"
 render_stamp="$(mktemp "${TMPDIR:-/tmp}/claude-issue-stamp.XXXXXX" 2>/dev/null)" || render_stamp=""
+read_err="${render_stamp:+$render_stamp.err}"
+NOTHING_THERE_RC=5
+READ_SHORT_RC=6
+failed_reads=""
+note_failed_read() {
+  local what_was_read="$1" exit_code="$2" said="" tilde="~"
+  if [ -n "$read_err" ] && [ -f "$read_err" ]; then IFS= read -r said < "$read_err" || true; fi
+  case "$said" in
+    "issue-spool: "*) said="${said#issue-spool: }"; said=": ${said//"$HOME"/$tilde}" ;;
+    *) said="" ;;
+  esac
+  failed_reads="${failed_reads:+$failed_reads; }$what_was_read (exit $exit_code${said:0:200})"
+}
 # WHERE THE FINDINGS AND THE STAMP GO, worked out before the render rather than after it, because the
 # render also reads the SEEN LEDGER that sits beside the stamp (#1011): the marks a clear could not
 # write into the spool, because the spool could not be written from where the clear line ran. The
@@ -296,9 +306,22 @@ if [ -f "$SPOOL_LIB" ]; then
   # One path per line; the reader skips an empty one.
   seen_ledger="$(printf '%s\n%s' "$_kept_ledger" "$_temp_ledger")"
   _rv_mark pending
-  pending=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" pending "$proj" "$transcript" "$render_stamp" "$seen_ledger" 2>/dev/null) || pending=""
+  pending_rc=0
+  pending=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" pending "$proj" "$transcript" "$render_stamp" "$seen_ledger" 2>"${read_err:-/dev/null}") || pending_rc=$?
+  case "$pending_rc" in
+    0) ;;
+    "$NOTHING_THERE_RC") pending="" ;;
+    "$READ_SHORT_RC") note_failed_read "the list of findings" "$pending_rc" ;;
+    *) pending=""; note_failed_read "the list of findings" "$pending_rc" ;;
+  esac
   _rv_mark has_findings
-  if CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" has-findings "$proj" "$transcript" "$seen_ledger" >/dev/null 2>&1; then urgent="yes"; fi
+  waiting_rc=0
+  CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" has-findings "$proj" "$transcript" "$seen_ledger" >/dev/null 2>"${read_err:-/dev/null}" || waiting_rc=$?
+  case "$waiting_rc" in
+    0) if [ -n "$pending" ] || [ "$pending_rc" -eq "$NOTHING_THERE_RC" ]; then urgent="yes"; fi ;;
+    "$NOTHING_THERE_RC") ;;
+    *) note_failed_read "whether any finding is waiting" "$waiting_rc" ;;
+  esac
 fi
 
 # One failure reason has no remedy at all: an agent spawned by another agent
@@ -338,13 +361,12 @@ if [ -f "$SPOOL_LIB" ]; then
   fi
   if [ $(( $(date +%s) - muted_last )) -ge "$MUTED_REPORT_SECONDS" ]; then
     muted_rc=0
-    muted_line=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" muted-summary "$proj" "$transcript" 2>/dev/null) || muted_rc=$?
-    if [ "$muted_rc" -ne 0 ]; then muted_line=""; fi
-    # A count that found nothing held back starts the week too, or the count runs at every turn end
-    # (#4796). Exit 5 is the library's ISSUE_SPOOL_NONE_HELD_RC, which no failure gives, so a count
-    # that could not run writes nothing and runs again next time. There is nothing to deliver, so
-    # this does not wait for the review to speak.
-    if [ "$muted_rc" -eq 5 ]; then bash "$SPOOL_LIB" muted-sent "$proj" >/dev/null 2>&1 || true; fi
+    muted_line=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" muted-summary "$proj" "$transcript" 2>"${read_err:-/dev/null}") || muted_rc=$?
+    case "$muted_rc" in
+      0) ;;
+      "$NOTHING_THERE_RC") muted_line=""; bash "$SPOOL_LIB" muted-sent "$proj" >/dev/null 2>&1 || true ;;
+      *) muted_line=""; note_failed_read "the weekly held back count" "$muted_rc" ;;
+    esac
     if [ -n "$muted_line" ] && [ -n "$muted_note" ]; then muted_line="$muted_line $muted_note"; fi
   fi
 fi
@@ -360,7 +382,18 @@ if [ "$urgent" != "yes" ] && [ $(( now - last )) -lt "$COOLDOWN_SECONDS" ]; then
   exit 0
 fi
 
-printf '%s' "$now" > "$stamp"
+printf '%s' "$now" 2>/dev/null > "$stamp" || _rv_drop_unwritten
+
+read_failed_line=""
+read_failed_stamp="${stamp%.stamp}.read-failed"
+if [ -n "$failed_reads" ] && [ -z "$spool_refused" ]; then
+  read_failed_last=0
+  if [ -f "$read_failed_stamp" ]; then IFS= read -r read_failed_last < "$read_failed_stamp" || true; fi
+  case "$read_failed_last" in ''|*[!0-9]*) read_failed_last=0 ;; esac
+  if [ $(( now - read_failed_last )) -ge "$COOLDOWN_SECONDS" ]; then
+    read_failed_line="THE FINDINGS STORE COULD NOT BE READ IN FULL by this review: $failed_reads. Nothing it could not read was filed or marked as shown, and each of these reads is made again at the end of the next turn that does work."
+  fi
+fi
 
 # decision:block feeds `reason` back to Claude as a continuation instruction, and
 # Claude Code prints that reason to Dan verbatim. So the instruction does NOT live
@@ -432,7 +465,7 @@ if [ -n "$pending" ]; then
       CLAUDE_ISSUE_LIST_CACHE_DIR="$_issue_lists" python3 "$_matcher" "$proj" 2>/dev/null)" || _annotated=""
     [ -n "$_annotated" ] && pending="$_annotated"
   fi
-  printf '%s\n' "$pending" > "$findings_file" 2>/dev/null || findings_file=""
+  printf '%s\n' "$pending" > "$findings_file" 2>/dev/null || { _rv_drop_unwritten; findings_file=""; }
   # THE CLEAR COMMAND IS WRITTEN HERE, out of the same two values this render used
   # (claude-config#287, claude-config#284). The instruction used to name it as a fixed line,
   # `issue-spool.sh clear "$PWD"`, which passes no transcript and therefore keys on the git common
@@ -462,7 +495,7 @@ if [ -n "$pending" ]; then
   _rv_mark sweep
   if [ -n "$findings_file" ] && [ -f "$SPOOL_LIB" ]; then
     swept="$(bash "$SPOOL_LIB" sweep-stamps "$findings_dir" "$findings_prefix" 2>&1)" || true
-    if [ -n "$swept" ]; then printf '\n%s\n' "$swept" >> "$findings_file" 2>/dev/null || true; fi
+    if [ -n "$swept" ]; then printf '\n%s\n' "$swept" >> "$findings_file" 2>/dev/null || _rv_drop_unwritten; fi
   fi
   if [ -n "$findings_file" ]; then
     if [ -n "$render_stamp" ] && [ -s "$render_stamp" ] \
@@ -470,10 +503,10 @@ if [ -n "$pending" ]; then
       render_stamp=""
       printf '\nTO FILE THESE, run this line exactly as it stands:\n  bash %s clear %s %s %s\n' \
         "$(shell_word "$SELF_DIR/lib/issue-spool.sh")" "$(shell_word "$proj")" \
-        "$(shell_word "$transcript")" "$(shell_word "$stamp_file")" >> "$findings_file" 2>/dev/null || true
+        "$(shell_word "$transcript")" "$(shell_word "$stamp_file")" >> "$findings_file" 2>/dev/null || _rv_drop_unwritten
     else
       printf '\nTHESE cannot be filed from this review: the record of which spool records it read could not be written, and filing without it would also file anything harvested while the review was filing. There is nothing to run; they stay pending and come back at the next review.\n' \
-        >> "$findings_file" 2>/dev/null || true
+        >> "$findings_file" 2>/dev/null || _rv_drop_unwritten
     fi
   fi
 fi
@@ -494,6 +527,7 @@ if [ -n "$kept_said" ]; then reason_args+=(--extra "$kept_said"); fi
 # A spool no key could be made for rides the same way, with whichever review speaks next, and does not
 # make one speak: it is the same fault at every turn until the digest is back (claude-config#2639).
 if [ -n "$spool_refused" ]; then reason_args+=(--extra "$spool_refused"); fi
+if [ -n "$read_failed_line" ]; then reason_args+=(--extra "$read_failed_line"); fi
 # The area check's weekly line, or why it could not be built, and anything it could not record (#1511).
 if [ -n "$area_line" ]; then reason_args+=(--extra "$area_line"); fi
 if [ -n "$area_failed" ]; then reason_args+=(--extra "$area_failed"); fi
@@ -509,7 +543,8 @@ if [ -n "$payload" ]; then
   printf '%s' "$payload"
   _rv_end=blocked
   _rv_mark settle
-  if [ -n "$findings_file" ] && [ -f "$SPOOL_LIB" ]; then
+  if [ -n "$read_failed_line" ]; then ( printf '%s\n' "$now" > "$read_failed_stamp" ) >/dev/null 2>&1 || true; fi
+  if [ -n "$findings_file" ] && [ "$pending_rc" -eq 0 ] && [ -f "$SPOOL_LIB" ]; then
     CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" file-errors "$proj" "$transcript" >/dev/null 2>&1 || true
   fi
   # The held-back records are settled and the week restarted ONLY when their count
@@ -525,7 +560,7 @@ if [ -n "$payload" ]; then
   fi
   # The week restarts only once the line, or why it could not be built, actually went out (#1511).
   if [ -n "$area_now" ] && { [ -n "$area_line" ] || [ -n "$area_failed" ]; }; then
-    mkdir -p "$AREA_DIR" 2>/dev/null && printf '%s' "$area_now" > "$AREA_DIR/weekly-line.stamp" 2>/dev/null || true
+    mkdir -p "$AREA_DIR" 2>/dev/null && printf '%s' "$area_now" > "$AREA_DIR/weekly-line.stamp" 2>/dev/null || _rv_drop_unwritten
   fi
   # The same for the bigger is better guard's line: its week starts only once it went out (#4184).
   if [ -n "$bib_line" ]; then bash "$SELF_DIR/lib/bigger-is-better-weekly.sh" sent >/dev/null 2>&1 || true; fi

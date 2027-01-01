@@ -279,7 +279,10 @@ describe('a merge that deploys, in a repository whose entry lets one run overnig
   })
   test('a deploy typed there is still refused: the setting lets a merge deploy, and nothing else', () => {
     expect(judged('npx wrangler deploy')?.why).toBe('o/live may merge overnight but never deploy')
-    expect(judged('gh workflow run deploy.yml')?.why).toBe('o/live may merge overnight but never deploy')
+    expect(judged('gh workflow run deploy.yml --ref fix-843')?.why).toBe(
+      'mods/sleep-repos.local.json lists no workflow a sleeping session may start in o/live (its entry has no nightWorkflows), so deploy.yml is not started overnight; whether it deploys was not read',
+    )
+    expect(judged('gh workflow run deploy.yml')?.why).toMatch(/^in o\/live, which only merges overnight, a workflow is started only as gh workflow run <file> --ref <branch>, .*, and it names no branch with --ref, so it would run on the default branch$/)
   })
   test('asked with no form, as a caller that knows only the act asks, the merge is refused', () => {
     expect(refusalOf({ kind: 'merge', what: 'merge a PR' }, policyOf(night, 'o/live'))).toBe(HOW)
@@ -1030,6 +1033,8 @@ describe('what a command does, by effect', () => {
     // With no default branch known, main and master both count.
     expect(kinds('git push origin master', { ...ON_BRANCH, defaultBranch: null })).toEqual(['push-default'])
     expect(kinds('gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc')).toEqual(['push-default'])
+    for (const endpoint of ['repos/o/r/git/refs/heads/main?x=1', 'repos/o/r/git/refs/heads/main/?x=1', 'repos/o/r/git/refs/heads/main#top']) expect({ endpoint, kinds: kinds(`gh api -X PATCH '${endpoint}' -f sha=abc`) }).toEqual({ endpoint, kinds: ['push-default'] })
+    expect(kinds("gh api -X PATCH 'repos/o/r/git/refs/heads/fix-1?x=1' -f sha=abc")).toEqual([])
   })
 
   // #980: mod-kit's branch reader gives no default branch for a checkout whose branch it cannot

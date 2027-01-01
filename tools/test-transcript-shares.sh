@@ -12,6 +12,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="${TRANSCRIPT_SHARES_TOOL:-$DIR/transcript-shares.py}"
 WORK="$(mktemp -d)"
 # A folder below is made unlistable on purpose; its permission is put back before removal.
@@ -22,7 +23,7 @@ absent(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 
 exit_is(){ if [ "$2" -eq "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: exit $2, expected $3"; fi; }
 
 P="$WORK/projects"
-mkdir -p "$P/-fx-alpha/s1/subagents" "$P/-fx-beta"
+mkdir -p "$P/-fx-alpha/11111111-1111-4111-8111-111111111111/subagents" "$P/-fx-beta"
 
 # Every number here is set by this fixture, not measured. The window is 2 March 2026 00:00 to 9 March 2026 00:00 in America/New_York. Clocks there go
 # forward on 8 March, so the start is 05:00Z (EST) and the end is 04:00Z (EDT). A request at
@@ -81,7 +82,7 @@ def write(path, lines):
 LONG = "\n".join(["l" * 12] * 200)
 SHORT = "\n".join(["s" * 120] * 3)
 assert (len(LONG), LONG.count("\n") + 1, len(SHORT)) == (2599, 200, 362)
-write(os.path.join(alpha, "s1", "subagents", "agent-a1.jsonl"), [
+write(os.path.join(alpha, "11111111-1111-4111-8111-111111111111","subagents", "agent-a1.jsonl"), [
     json.dumps({"type": "user", "isSidechain": True, "timestamp": "2026-03-04T12:00:00Z",
                 "message": {"role": "user", "content": "Invented brief."}}),
     asst("m1", "2026-03-04T12:00:01Z", 2000, [
@@ -140,17 +141,20 @@ PY
 touch -t 202601010000 "$P/-fx-alpha/old.jsonl"
 ln -s "$WORK/nothing-here.jsonl" "$P/-fx-alpha/gone.jsonl"
 
-run(){ python3 "$TOOL" --root "$P" --since 2026-03-02 --until 2026-03-09 --tz America/New_York "$@" 2>&1; }
+run(){ TZ=America/New_York python3 "$TOOL" --root "$P" --since 2026-03-02 --until 2026-03-09 --tz America/New_York "$@" 2>&1; }
 out="$(run --project fx-alpha)"; rc=$?
 exit_is "a run that measured something exits 0" "$rc" 0
 
 check "the window is stated in the zone it was given in" \
   $'WINDOW\tsince=2026-03-02T00:00:00-05:00\tuntil=2026-03-09T00:00:00-04:00\ttz=America/New_York' "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
+check "#5949 and labeled as covering every project, whatever --project names" $'REACH\tevery project, whatever --project names:\nSession records' "$out"
+check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 7.0 days, from 2026-03-02" "$out"
 check "what was read is counted, so a zero can be told from an empty input" \
   $'INPUT\tprojects=1\tfiles_found=5\tfiles_older_than_window=1\tfiles_read=3\tfiles_with_requests_in_window=3\trequests_in_window=8\tunreadable=1\tmalformed_lines=1\tuntimed_requests=0' "$out"
 check "an unreadable file is named" $'UNREADABLE\t'"$P/-fx-alpha/gone.jsonl" "$out"
 check "a broken line is counted against the file it is in" \
-  $'MALFORMED\t'"$P/-fx-alpha/s1/subagents/agent-a1.jsonl"$'\tlines=1' "$out"
+  $'MALFORMED\t'"$P/-fx-alpha/11111111-1111-4111-8111-111111111111/subagents/agent-a1.jsonl"$'\tlines=1' "$out"
 check "the total excludes the requests outside the window, by their own times" $'TOTAL\ttokens=120000' "$out"
 absent "a request half an hour past a daylight saving end is outside" "199999" "$out"
 check "interactive sessions" \
@@ -559,18 +563,19 @@ check "and the run says it is incomplete" $'END\tcomplete=no' "$out"
 check "and still exits 0" "rc=0" "$out"
 absent "no traceback" "Traceback" "$out"
 
-# A folder that cannot be listed. Root can list it anyway, so that case is reported as unmeasured.
-chmod 000 "$Q/-fx-locked/s9"
-if ls "$Q/-fx-locked/s9" >/dev/null 2>&1; then
-  # Running as a user chmod cannot lock out (root): the unlistable folder case cannot be built here.
-  echo "SUITE-PART-UNMEASURED a folder with no permissions is still listable by this user, so the folder that cannot be listed was not tested"
-else
+if locks_out "a folder that cannot be listed" "$Q/-fx-locked/s9"; then
   out="$(python3 "$TOOL" --root "$Q" --project fx-locked --project fx-io --since 2026-03-02 --until 2026-03-09 2>&1)"
-  check "a folder that cannot be listed is named" $'UNREADABLE\t'"$Q/-fx-locked/s9"$'\t' "$out"
+  check "a folder that cannot be listed is named, with the reason" $'UNREADABLE\t'"$Q/-fx-locked/s9"$'\tfolder cannot be listed: Permission denied' "$out"
   check "and counted" $'unreadable=1' "$out"
   check "and the run says it is incomplete" $'END\tcomplete=no' "$out"
 fi
 chmod 755 "$Q/-fx-locked/s9"
+
+ln -s "$P/-fx-beta" "$Q/-fx-linked"
+out="$(python3 "$TOOL" --root "$Q" --project fx-linked --project fx-io --since 2026-03-02 --until 2026-03-09 2>&1)"
+check "#5949 a project folder that is a link is named as not read" $'UNREADABLE\t'"$Q/-fx-linked"$'\tfolder is a link, which is never followed' "$out"
+check "#5949 and the run says it is incomplete" $'END\tcomplete=no' "$out"
+rm "$Q/-fx-linked"
 
 # Without the zoneinfo module a valid zone must not be called bad.
 out="$(python3 -c 'import runpy, sys; sys.modules["zoneinfo"] = None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")' \
