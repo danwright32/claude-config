@@ -79,23 +79,19 @@ const PICKERS = 'pickers?(?! (?:manners|mods?|guards?|code|files?|rules?|tests?|
 const NONE_GIVEN =
   '(?:no|not|never|without|cannot|cant|(?:did|do|does|was|were|is|are|have|has|had|wo|could|would|should)nt|missing|refused|blocked|hidden|hid|hiding|gone|lost|dropped|instead of|rather than|skip\\w*|stopp\\w+|turn(?:ed)? off|forg[eo]t|disappeared|vanished|should have|shouldve|supposed to)'
 
-const TO_A_PICKER = `(?:(?:me|us|you|a|the|any|that|this|my|your|another|more|those|these|some|such|to|be|see|have|use|using|showing|giving|asking|with|in) )*${PICKERS}`
-const PUT_ONE = '(?:show|give|ask|use|send|bring|make|open|raise|put|present|bother|worry)'
-const LEADS_IN = '(?:(?:ok then|ok|okay|yes|no|please|just|actually|also|always|now|tonight|today|i said|from now on|(?:for|on|in) (?:(?!you )\\w+ ){0,3}\\w+) ){0,6}'
-const TELLS_IT_TO = `(?:^${LEADS_IN}|(?:(?:can|could|would|will|rather) you|(?:told|asked|want|need) you(?: to)?|why (?:dont|cant|wont) (?:you|we)|why not) (?:(?:please|just) )*)`
-const WANTS_NONE = anyOf(
-  `${TELLS_IT_TO}(?:dont|do not|never) (?:ever |even |just |please )*${PUT_ONE} ${TO_A_PICKER}`,
-  `${TELLS_IT_TO}(?:stop|quit|no more|enough|skip|drop|forget|never mind|turn off|avoid) ${TO_A_PICKER}`,
-  `${TELLS_IT_TO}(?:do|decide|go|pick|choose|answer|tell|say|list|ask|write|put) (?:(?:it|that|this|them|me|us|in|plain|text|words|here|now|again|yourself) )*(?:instead of|rather than|without) ${TO_A_PICKER}`,
-  `(?:dont|do not|doesnt|never|no) (?:really )?(?:want|need) (?:for )?${TO_A_PICKER}`,
-  `(?:should|must|need)(?:nt| not) (?:be|${PUT_ONE}) ${TO_A_PICKER}`,
-  `no ${PICKERS} (?:needed|necessary|required|please|thanks)`,
+const SAID_FIRST = '(?:ok|okay|yes|please|just|actually|from now on)'
+const wholly = (...patterns: readonly string[]): RegExp => new RegExp(`^(?:${SAID_FIRST} ){0,3}(?:${patterns.join('|')})$`)
+const ONE = `(?:(?:a|the|any|more|any more) )?${PICKERS}(?: (?:please|thanks|here|tonight|today))?`
+const TO_HIM = '(?:(?:me|us) )?(?:(?:with|in) )?'
+const WANTS_NONE = wholly(
+  `(?:dont|do not|never) (?:show|give|use|ask|send) ${TO_HIM}${ONE}(?: again)?`,
+  `(?:stop|quit|skip|forget|avoid|never mind) (?:(?:showing|giving|using|asking) ${TO_HIM})?${ONE}`,
+  `no (?:more )?${PICKERS} (?:needed|necessary|required|please|thanks|from now on)`,
+  `i (?:dont|do not) (?:want|need) ${ONE}`,
 )
-const AN_ORDER = '(?:ask|tell|say|go|do|decide|pick|choose|take|use|build|keep)(?! (?:you|we|i|they)(?: |$))(?!.* (?:again|why|where)(?: |$))(?= |$)'
-const ORDERS = new RegExp(`^${LEADS_IN}${AN_ORDER}`)
-const BARE = new RegExp(`^${LEADS_IN}no ${PICKERS}$`)
-const PLAINLY_NONE = new RegExp(`^${LEADS_IN}(?:from now on no ${PICKERS}$|no ${PICKERS} (?:(?:tonight|today|from now on)(?:$| (?:please|thanks|just)(?: |$))|${few(5)}just ${AN_ORDER}))`)
-const COMMA_INSIDE = /(from now on|\bno pickers?[\w' ]{0,30}),(?= (?:no pickers?|please|thanks|just)\b)/gi
+const NO_PICKER = wholly(`no ${PICKERS}`)
+const JUST_DO_IT = /^just (?:ask|decide|do|go|pick|choose|build)(?: (?:me|it|that|this|one|ahead|yourself))*$/
+const LEADS_IN = new RegExp(`^(?:${SAID_FIRST}|never mind)?$`)
 
 const COMPLAINS = anyOf(`${NONE_GIVEN} (?:\\w+ )*?${PICKERS}`, `${PICKERS} (?:\\w+ )*?${NONE_GIVEN}`)
 const NOT_A_REQUEST = /(?:^| )(?:why|keep|keeps|kept|you always|did you|do you)(?: |$)/
@@ -111,18 +107,23 @@ const ASKS_FOR_ONE = anyOf(
 )
 
 type Said = 'wants' | 'declines' | 'neither'
-const inClause = (words: string, isQuestion: boolean, orderFollows: boolean): Said => {
-  if (WANTS_NONE.test(words) || (!isQuestion && (PLAINLY_NONE.test(words) || (orderFollows && BARE.test(words))))) return 'declines'
-  return COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)) ? 'wants' : 'neither'
-}
-
 const SENTENCE_READ = 1000
 export const asksForPicker = (text: string): Said => {
-  const clauses = (text.replace(/\[Image #\d+\]/g, ' ').replace(COMMA_INSIDE, '$1').match(/[^.!?\n]+[.!?]*/g) ?? []).flatMap(sentence =>
-    (sentence.slice(0, SENTENCE_READ).match(/[^,;:]+/g) ?? []).map(clause => ({ words: wordsOf(clause).join(' '), isQuestion: sentence.trimEnd().endsWith('?') })),
-  )
-  const lastOrder = clauses.findLastIndex(({ words, isQuestion }) => !isQuestion && ORDERS.test(words))
-  return clauses.map(({ words, isQuestion }, at) => inClause(words, isQuestion, at < lastOrder)).findLast(said => said !== 'neither') ?? 'neither'
+  let said: Said = 'neither'
+  let noneGiven = false
+  for (const sentence of text.replace(/\[Image #\d+\]/g, ' ').replace(/\.{2,}|\u2026/g, ',').match(/[^.!?\n]+[.!?]*/g) ?? []) {
+    const isQuestion = /\?[.!?]*$/.test(sentence)
+    let opens = true
+    for (const clause of sentence.slice(0, SENTENCE_READ).split(/[,;:]/)) {
+      const words = wordsOf(clause).join(' ')
+      const declines = !isQuestion && ((opens && WANTS_NONE.test(words)) || (noneGiven && JUST_DO_IT.test(words)))
+      const asks = !declines && (COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)))
+      said = declines ? 'declines' : asks ? 'wants' : said
+      noneGiven = !isQuestion && ((opens && NO_PICKER.test(words)) || (noneGiven && !asks && !/\b(?:again|why|where)\b/.test(words)))
+      opens &&= LEADS_IN.test(words)
+    }
+  }
+  return said
 }
 
 const without = (put: Put, question: string, whole: string): Put => ({

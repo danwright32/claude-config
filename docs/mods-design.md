@@ -9834,13 +9834,15 @@ What picker manners does:
     question before he answers.
   - What he types is read for the cheaper mistake: read wrongly as asking, one question already refused
     reaches him; read wrongly as wanting none, a question he asked for is lost. So wanting none
-    takes a clear instruction, and everything else about a missing picker asks for it, "no picker" alone
-    included. The instruction is one that opens its clause or follows "can you", "I told you" and the like,
-    with only listed words between its verb and "picker" ("skip the picker"); "no picker" with "needed",
-    "please", "thanks", "tonight", "today" or "from now on"; or "no picker" with an order after it ("just
-    ask", "Decide it yourself"). One after "and" is not read as an instruction, since "it stopped and put it
-    in plain text instead of a picker" is a report: "do it and skip the picker" costs one question. Three
-    rounds of review each found unclear messages read as wanting none, so unclear ones no longer are.
+    takes a whole clause, matched from its first word to its last, outside a question and opening its
+    sentence. There are four: "don't show me a picker" (or never, stop, skip, forget, avoid, never mind),
+    "no picker needed" (or necessary, required, please, thanks, from now on), "I don't want a picker" (or
+    need), and "no picker" with a later clause that is only "just ask" (or decide, do, go, pick, choose,
+    build). A few words such as "ok" and "please" may stand before one, and one such as "here" or "today"
+    after the first and third. Everything else that says none was given asks for it. Four rounds of review
+    each found a complaint holding the words of an instruction ("I never told you to skip the picker"),
+    because the words were looked for anywhere in a clause. The cost is an instruction worded another way ("no picker
+    tonight", "don't show me a picker for this"), which reads as asking and lets one question through.
   - A question put in plain words is remembered too, because one of the three had never been refused: the
     session had asked it at the end of a reply and he then asked why there was no picker.
   - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,
