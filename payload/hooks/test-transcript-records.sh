@@ -288,9 +288,8 @@ if locks_out "why a folder that is not a link was not read" "$P/-Users-x-shut"; 
   out="$(python3 -I -B "$WORK/why.py" "$DIR/lib" "$NOW" "$P/-Users-x-linked" "$P/-Users-x-shut" "$P" 2>&1)"
   chmod 755 "$P/-Users-x-shut"
   same "why a folder was not read: a link, one that cannot be listed with the reason given, and one that can be by now" \
-    "folder is a link, which is never followed
-folder cannot be listed: Permission denied
-folder could not be listed" "$out"
+    "folder is a link, which is never followed;folder cannot be listed: Permission denied;folder could not be listed" \
+    "$(printf '%s' "$out" | tr '\n' ';')"
 fi
 
 plant
