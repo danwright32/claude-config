@@ -7050,10 +7050,15 @@ last `completed_at` among them. The list's figure is never shorter than the real
 fits the time left no jobs are read: nothing is added to the one read of the list on an ordinary
 day. The first run whose jobs say it really took longer than the time left refuses the turn and
 ends the reading, so a repository whose checks really are longer than the deadline is still
-refused, for one read. The most it reads is one for each of the 50 runs the list holds, and a
-run's jobs are read once in a helper's run however often it weighs its turn. A run whose jobs
-give no finish time is left out and said with the take; where that leaves none, it says the time
-could not be measured and takes the turn, as it does with no runs. A read of a run's jobs that
+refused, for one read. Because the reading ends there, the refusal gives that run's time as what
+at least one recent check run took: a run further down the list may have taken longer. The most
+it reads is one for each of the 50 runs the list holds, and a run's jobs are read once in a
+helper's run however often it weighs its turn. A run whose jobs give no finish time is left out
+and said with the take; where that leaves none, it says the time could not be measured and takes
+the turn, as it does with no runs. One read holds 100 of a run's jobs (`JOBS_PAGE`). A run with
+more than that refuses the turn when a job among the 100 already finished past the time left,
+and is otherwise left out and said as a run with more jobs than were read, since a job that was
+not read may have finished later. A read of a run's jobs that
 GitHub fails is asked again as the list is, then said with GitHub's error, and the turn is taken.
 What this does not see: a repository whose pull requests all pass a small workflow at once and
 run their suites only when marked ready more than ten minutes later is timed by the small

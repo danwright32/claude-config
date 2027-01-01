@@ -384,7 +384,7 @@ retake(){
 retake 3600 1200
 check_eq "#1604 a run with less time left than a check run does not take the turn back" "3" "$rc"
 check "#1604 it took the turn at first, with time enough" "Took the turn to merge in acme/widget" "$out"
-check "#1604 then says why it will not take it again" "Did not take the turn to merge in acme/widget back: 17m 50s is left of #7's 60m deadline, shorter than the 20m 00s its recent check runs took" "$out"
+check "#1604 then says why it will not take it again" "Did not take the turn to merge in acme/widget back: 17m 50s is left of #7's 60m deadline, shorter than the 20m 00s at least one of its recent check runs took" "$out"
 check_eq "#1604 its place is given up, so the next in line goes now" "" "$(tickets)"
 check_eq "#1604 nothing was updated or merged" "0 0" "$(count gh-calls 'pr update-branch') $(count gh-calls 'pr merge')"
 # Control, the other way (L497): with check runs shorter than the time left, it takes the turn back.
@@ -399,7 +399,7 @@ fresh "$OLD" 2 "$GREEN"
 recent "a:0:1200"
 out="$(MWR_DEADLINE_SECONDS=600 run 7 --squash)"; rc=$?
 check_eq "#1604 a deadline shorter than the check runs is refused before the turn" "1" "$rc"
-check "#1604 saying so, and what to change" "Stopped: #7's whole deadline, 10m (MWR_DEADLINE_SECONDS), is shorter than the 20m 00s acme/widget's recent check runs took" "$out"
+check "#1604 saying so, and what to change" "Stopped: #7's whole deadline, 10m (MWR_DEADLINE_SECONDS), is shorter than the 20m 00s at least one of acme/widget's recent check runs took" "$out"
 check_eq "#1604 with no wait" "0" "$(count sleeps .)"
 check_eq "#1604 no update" "0" "$(count gh-calls 'pr update-branch')"
 check_eq "#1604 and no place kept in line" "" "$(tickets)"
@@ -440,24 +440,50 @@ check "#5770 a run started a second later than that is not" "the longest of acme
 fresh "$OLD" 2 "$GREEN"; recent "a:0:1200:::7776000" "b:5000:1200" "c:9000:1200"
 out="$(MWR_DEADLINE_SECONDS=600 run 7 --squash)"; rc=$?
 check_eq "#5770 checks that really are longer than the deadline are still refused, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
-check "#5770 saying how long they took by their jobs, not by when GitHub touched the run" "is shorter than the 20m 00s acme/widget's recent check runs took" "$out"
+check "#5770 saying how long at least one of them took by its jobs, not by when GitHub touched the run" "is shorter than the 20m 00s at least one of acme/widget's recent check runs took" "$out"
 check_eq "#5770 the first run whose jobs say so settles it, and no other run's jobs are read" "1" "$(jobs_reads)"
 
 retake 3600 600 7776000
 check_eq "#5770 a run passed over weighs its turn twice, takes it back and merges, reading a touched run's jobs once" "0 1" "$rc $(jobs_reads)"
 retake 3600 1200 7776000
 check_eq "#5770 a touched run that really took longer than the time left still gives the turn up" "3" "$rc"
-check "#5770 saying how long it took by its jobs" "shorter than the 20m 00s its recent check runs took" "$out"
+check "#5770 saying how long it took by its jobs" "shorter than the 20m 00s at least one of its recent check runs took" "$out"
 
-fresh "$OLD" 0 "$GREEN"; runs_of "a:0:600:::7776000" > "$ST/recent-runs"
+UNTIMED_JOBS='{"total_count":1,"jobs":[{"name":"suite","status":"completed","conclusion":"success","completed_at":null}]}'
+paged_jobs(){
+  jq -nc --argjson at "$(( 1761200000 + $2 ))" \
+    '{total_count: 101, jobs: [range(0; 101) | {name: "suite \(.)", status: "completed", conclusion: "success", completed_at: ($at | todate)}]}' > "$ST/jobsjson-$1"
+}
+fresh "$OLD" 0 "$GREEN"; runs_of "a:0:600:::7776000" > "$ST/recent-runs"; printf '%s' "$UNTIMED_JOBS" > "$ST/jobsjson-7001"
 out="$(run 7 --squash)"; rc=$?
-check_eq "#5770 a touched run whose jobs give no finish time does not stop the merge" "0 1" "$rc $(count gh-calls 'pr merge')"
+check_eq "#5770 a touched run whose one job has no finish time does not stop the merge" "0 1" "$rc $(count gh-calls 'pr merge')"
 check "#5770 the time is said as not measured, and why" "how long acme/widget's recent check runs took could not be measured (GitHub gave no finish time for the jobs of 1 run), so its deadline was weighed against nothing" "$out"
 check_not "#5770 and never as there being no runs" "no recent successful pull request check runs" "$out"
-fresh "$OLD" 0 "$GREEN"; recent "a:0:600:::7776000" "b:5000:900"; rm -f "$ST/jobsjson-7001"
+check_not "#5770 nor as a run with more jobs than were read" "more jobs than" "$out"
+fresh "$OLD" 0 "$GREEN"; recent "a:0:600:::7776000" "b:5000:900"; printf '%s' "$UNTIMED_JOBS" > "$ST/jobsjson-7001"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5770 one run with no finish time beside a run that has one does not stop the merge" "0 1" "$rc $(count gh-calls 'pr merge')"
 check "#5770 the rest are timed, and the run left out is said" "the longest of acme/widget's recent check runs took 15m 00s, leaving out 1 whose jobs gave no finish time" "$out"
+
+fresh "$OLD" 0 "$GREEN"; runs_of "a:0:600:::7776000" > "$ST/recent-runs"; paged_jobs 7001 600
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5770 a touched run with more jobs than one page holds, none read past the time left, does not stop the merge" "0 1" "$rc $(count gh-calls 'pr merge')"
+check "#5770 the time is said as not measured because the run has more jobs than were read" "how long acme/widget's recent check runs took could not be measured (1 run has more jobs than the 100 that were read), so its deadline was weighed against nothing" "$out"
+check_not "#5770 and never as GitHub giving no finish time" "gave no finish time" "$out"
+check_eq "#5770 with one page of that run's jobs read" "1" "$(jobs_reads)"
+fresh "$OLD" 0 "$GREEN"; recent "a:0:600:::7776000" "b:5000:900"; paged_jobs 7001 600
+out="$(run 7 --squash)"; rc=$?
+check "#5770 beside a run that is timed, the run with more jobs than were read is said as left out" "the longest of acme/widget's recent check runs took 15m 00s, leaving out 1 with more jobs than the 100 that were read" "$out"
+fresh "$OLD" 0 "$GREEN"; recent "a:0:600:::7776000" "b:5000:600:::7776000" "c:9000:900"; printf '%s' "$UNTIMED_JOBS" > "$ST/jobsjson-7001"; paged_jobs 7002 5600
+out="$(run 7 --squash)"; rc=$?
+check "#5770 a run of each kind left out is said by its own reason" "the longest of acme/widget's recent check runs took 15m 00s, leaving out 1 whose jobs gave no finish time and 1 with more jobs than the 100 that were read" "$out"
+fresh "$OLD" 0 "$GREEN"; runs_of "a:0:600:::7776000" "b:5000:600:::7776000" > "$ST/recent-runs"; printf '%s' "$UNTIMED_JOBS" > "$ST/jobsjson-7001"; paged_jobs 7002 5600
+out="$(run 7 --squash)"; rc=$?
+check "#5770 and with no run timed, both reasons are given" "could not be measured (GitHub gave no finish time for the jobs of 1 run, and 1 run has more jobs than the 100 that were read), so its deadline was weighed against nothing" "$out"
+fresh "$OLD" 0 "$GREEN"; recent "a:0:1200:::7776000"; paged_jobs 7001 1200
+out="$(MWR_DEADLINE_SECONDS=600 run 7 --squash)"; rc=$?
+check_eq "#5770 a run with more jobs than one page holds, one of those read already past the deadline, is refused on it, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5770 saying at least one check run took that long" "is shorter than the 20m 00s at least one of acme/widget's recent check runs took" "$out"
 
 fresh "$OLD" 0 "$GREEN"; recent "a:0:600:::7776000"; printf 'gh: Server Error (HTTP 502)\n' > "$ST/jobs-down"
 out="$(run 7 --squash)"; rc=$?

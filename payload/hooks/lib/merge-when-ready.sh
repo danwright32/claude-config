@@ -1942,13 +1942,14 @@ CHECK_RUNS_JQ='if (.workflow_runs | type) != "array" then error("no list of runs
   | sort_by(.at) | reverse | .[0:10] | map(.runs[]) as $runs
   | (if any($runs[]; .took > $left) then "over" else ($runs | map(.took) | max // "") end), ($runs | tojson) end'
 CHECK_OVER_JQ='[.[] | select(.took > $left)] | sort_by(-.took) | .[] | "\(.id) \(.first)"'
-CHECK_TOOK_JQ='($seen | split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: (.[1] | tonumber? // null)}) | from_entries) as $ends
-  | [.[] | if .took <= $left then .took else ($ends[.id | tostring] // null) as $end | if $end == null then null else $end - .first end end] as $times
-  | "\($times | map(select(. == null)) | length) \($times | map(select(. != null)) | max // "")"'
+CHECK_TOOK_JQ='($seen | split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: {end: (.[1] | tonumber? // null), more: (.[2] == "1")}}) | from_entries) as $ends
+  | [.[] | if .took <= $left then .took else ($ends[.id | tostring] // {end: null, more: false}) as $read
+           | if $read.more then "more" elif $read.end == null then "none" else $read.end - .first end end] as $times
+  | "\($times | map(select(. == "none")) | length) \($times | map(select(. == "more")) | length) \($times | map(numbers) | max // "")"'
+JOBS_PAGE=100
 JOB_END_JQ='if (.jobs | type) != "array" then error("no list of jobs")
-  elif (.total_count // 0) > (.jobs | length) then ""
-  else ([.jobs[] | .completed_at | select(type == "string") | fromdateiso8601] | max // "") end'
-checks_took=""; checks_untimed=0; ct_seen=""; ct_end=""
+  else "\([.jobs[] | .completed_at | select(type == "string") | fromdateiso8601] | max // "-") \(if (.total_count // 0) > (.jobs | length) then 1 else 0 end)" end'
+checks_took=""; checks_untimed=0; checks_more=0; ct_seen=""; ct_end=""
 ct_unread(){
   local out="$1" rc="$2" not="$3" of="$4"
   read_err="$of${out:0:300}, exit $rc"
@@ -1957,26 +1958,28 @@ ct_unread(){
   mt_gh_read_class "$out" "$account"
 }
 ct_job_end(){
-  local run="$1" out rc end
-  out="$(gh_as api "repos/$slug/actions/runs/$run/jobs?per_page=100" 2>&1 </dev/null)"; rc=$?
+  local run="$1" out rc end more
+  out="$(gh_as api "repos/$slug/actions/runs/$run/jobs?per_page=$JOBS_PAGE" 2>&1 </dev/null)"; rc=$?
   if [ "$rc" -eq 0 ] && end="$(printf '%s' "$out" | jq -r "$JOB_END_JQ" 2>/dev/null)"; then
+    more="${end#* }"; end="${end%% *}"
     case "$end" in ''|*[!0-9]*) end="-" ;; esac
-    ct_seen="$ct_seen$run $end"$'\n'
+    [ "$more" = 1 ] || more=0
+    ct_seen="$ct_seen$run $end $more"$'\n'
     ct_end="$end"
     return 0
   fi
   ct_unread "$out" "$rc" "a list of the jobs of run $run" "the jobs of run $run: "
 }
 ct_end_of(){
-  local run="$1" seen
-  while read -r seen ct_end; do
+  local run="$1" seen more
+  while read -r seen ct_end more; do
     [ "$seen" != "$run" ] || return 0
   done <<< "$ct_seen"
   ct_job_end "$run"
 }
 read_check_times(){
   local out rc listed fits runs over id first summed
-  checks_took=""; checks_untimed=0
+  checks_took=""; checks_untimed=0; checks_more=0
   out="$(gh_as api "repos/$slug/actions/runs?status=success&event=pull_request&per_page=50" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] || ! listed="$(printf '%s' "$out" | jq -r --argjson gap "$CHECK_GAP" --argjson left "$turn_left" "$CHECK_RUNS_JQ" 2>/dev/null)"; then
     ct_unread "$out" "$rc" "a list of runs" ""
@@ -2002,9 +2005,10 @@ read_check_times(){
     read_err="its runs could not be timed from GitHub's list"
     return 1
   fi
-  checks_untimed="${summed%% *}"; checks_took="${summed#* }"
+  read -r checks_untimed checks_more checks_took <<< "$summed"
   case "$checks_took" in ''|*[!0-9]*) checks_took="" ;; esac
   case "$checks_untimed" in ''|*[!0-9]*) checks_untimed=0 ;; esac
+  case "$checks_more" in ''|*[!0-9]*) checks_more=0 ;; esac
   return 0
 }
 # "squash", "squash and rebase", "squash, merge and rebase"
@@ -2923,32 +2927,20 @@ turn_say_passed(){
   [ -n "$TURN_SAID" ] || return 0
   while IFS= read -r l; do [ -z "$l" ] || say "$l"; done <<<"$TURN_SAID"
 }
-# NEVER A TURN IT CANNOT FINISH (claude-config#1604). Asked each time the turn comes to this run and
-# before it takes it: the time the turn would leave it (its whole deadline the first time, what is
-# left of it after being passed over) is weighed against how long the repository's recent check
-# runs took (read_check_times), since the turn is held through an update whose fresh checks take
-# that long. When it is shorter, the turn is not taken. A run with its deadline running gives its
-# place up and stops, exit 3, so the next pull request in line goes at once: the issue proposed
-# staying in line, but the head of the line holds every run behind it, and its time left only
-# shrinks while it waits, so staying would only spend the line's time. A whole deadline shorter than
-# the check runs could never be finished by running again, so that stops for a person, exit 1.
-# Unmeasured (no runs, or an unreadable list) is said with the take and the turn is taken as before
-# #1604; what that misses is a run passed over late in its deadline running out, as any could then.
-# Sets turn_left (seconds of deadline the take leaves) and turn_weighed (what is said with the take).
 turn_left=0; turn_weighed=""
 turn_weigh(){   # $1 = now
-  local rrc what="how long $slug's recent check runs took"
+  local rrc unmeasured="" omitted="" what="how long $slug's recent check runs took"
   turn_weighed=""
-  # What it has not held of its deadline: the whole of it the first time, and after being passed
-  # over, the deadline less the time it held the turn, never less its wait in line (#1975).
   turn_left=$(( DEADLINE - dl_used ))
   with_retries "$what" read_check_times; rrc=$?
   if [ "$rrc" -ne 0 ]; then
     turn_weighed="; $(signin_or_unread "$what" "$rrc"), so it was weighed against nothing"
     return 0
   fi
-  if [ -z "$checks_took" ] && [ "$checks_untimed" -gt 0 ]; then
-    turn_weighed="; how long $slug's recent check runs took could not be measured (GitHub gave no finish time for the jobs of $checks_untimed run$([ "$checks_untimed" -eq 1 ] || printf s)), so its deadline was weighed against nothing"
+  if [ -z "$checks_took" ] && [ $(( checks_untimed + checks_more )) -gt 0 ]; then
+    [ "$checks_untimed" -eq 0 ] || unmeasured="GitHub gave no finish time for the jobs of $checks_untimed run$([ "$checks_untimed" -eq 1 ] || printf s)"
+    [ "$checks_more" -eq 0 ] || unmeasured="${unmeasured:+$unmeasured, and }$checks_more $([ "$checks_more" -eq 1 ] && printf 'run has' || printf 'runs have') more jobs than the $JOBS_PAGE that were read"
+    turn_weighed="; how long $slug's recent check runs took could not be measured ($unmeasured), so its deadline was weighed against nothing"
     return 0
   fi
   if [ -z "$checks_took" ]; then
@@ -2956,11 +2948,13 @@ turn_weigh(){   # $1 = now
     return 0
   fi
   if [ "$checks_took" -gt "$turn_left" ]; then
-    [ -n "$taken_at" ] || stop 1 "Stopped: #$pr's whole deadline, $(span "$DEADLINE") (MWR_DEADLINE_SECONDS), is shorter than the $(dur "$checks_took") $slug's recent check runs took, so it would take the turn and run out before an update's checks finished. Nothing was merged; give it a longer deadline, then run the same command again."
-    stop 3 "Did not take the turn to merge in $slug back: $(dur "$turn_left") is left of #$pr's $(span "$DEADLINE") deadline, shorter than the $(dur "$checks_took") its recent check runs took, so it would hold the turn and run out before an update's checks finished. Its place in line is given up so the next pull request goes now. Nothing was merged; run the same command again to resume, on a deadline that starts again when it next takes the turn."
+    [ -n "$taken_at" ] || stop 1 "Stopped: #$pr's whole deadline, $(span "$DEADLINE") (MWR_DEADLINE_SECONDS), is shorter than the $(dur "$checks_took") at least one of $slug's recent check runs took, so it would take the turn and run out before an update's checks finished. Nothing was merged; give it a longer deadline, then run the same command again."
+    stop 3 "Did not take the turn to merge in $slug back: $(dur "$turn_left") is left of #$pr's $(span "$DEADLINE") deadline, shorter than the $(dur "$checks_took") at least one of its recent check runs took, so it would hold the turn and run out before an update's checks finished. Its place in line is given up so the next pull request goes now. Nothing was merged; run the same command again to resume, on a deadline that starts again when it next takes the turn."
   fi
   turn_weighed="; the longest of $slug's recent check runs took $(dur "$checks_took")"
-  [ "$checks_untimed" -eq 0 ] || turn_weighed="$turn_weighed, leaving out $checks_untimed whose jobs gave no finish time"
+  [ "$checks_untimed" -eq 0 ] || omitted="$checks_untimed whose jobs gave no finish time"
+  [ "$checks_more" -eq 0 ] || omitted="${omitted:+$omitted and }$checks_more with more jobs than the $JOBS_PAGE that were read"
+  [ -z "$omitted" ] || turn_weighed="$turn_weighed, leaving out $omitted"
 }
 # THE FRONT OF THE LINE (claude-config#2474). On 2026-11-08 #2471 made the sync suite cheaper, which
 # the five pull requests ahead of it needed in order to pass CI; each of them would have held the
