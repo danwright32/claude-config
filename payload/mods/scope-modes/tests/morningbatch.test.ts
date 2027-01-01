@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { keptOf, morningPickers, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, type Offered, type TickRow } from '../hooks/morningbatch.ts'
+import { keptOf, morningPickers, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, type HisWords, type Offered, type TickRow } from '../hooks/morningbatch.ts'
 import { NONE_OF_THEM, TICKED_ONLY, sameCall } from '../hooks/mod-kit/morningpicker.ts'
 import { askFault } from '../hooks/mod-kit/shown.ts'
 
@@ -212,6 +212,13 @@ test('a database change held for deleting data is refused however it is given as
   expect(ok({ rows: [row('9.1', { kind: 'do' })] }, offers('9.1')).settled.map(s => s.n)).toEqual(['9.1'])
 })
 
+test('a row quotes what he typed in the session that handed over, and pasted text only where it tells the session to ask him (#6126, #5797)', () => {
+  const pasted = ['Ask me before the launch date is set. The launch date is Friday.']
+  const asks = (quote: string, his: HisWords) => rowsOf({ rows: [row('7.1', { needs: 'he-asked', quote, says: 'Set the launch date' })] }, offers('7.1'), his)
+  expect(asks('ask me before the launch date is set', { said: [], pasted, interview: false })).toHaveProperty('rows')
+  expect(asks('the launch date is Friday', { said: [], pasted, interview: false })).toHaveProperty('problem', expect.stringContaining('do not themselves tell you to ask him'))
+  expect(asks('ask me before the launch date is set', { said: [], unheard: 'the handoff was saved without them', interview: false })).toHaveProperty('problem', expect.stringContaining('could not be read (the handoff was saved without them)'))
+})
 test('while an interview he asked for is running, every question noted overnight is still his (#5715)', () => {
   const his = { said: [], interview: true }
   const read = ok({ rows: [row('3.1', { yes: 'US English', no: 'UK English' }), row('7.1')] }, offers('3.1', '7.1'), his)

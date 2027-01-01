@@ -1,4 +1,4 @@
-import { interviewRunning } from './mod-kit/needsdan.ts'
+import { heardOf, interviewRunning } from './mod-kit/needsdan.ts'
 import type { EngineInterface, Register } from 'claude-code'
 import { cutCall, cutRefusal, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/hold.ts'
 import { callCutRefusal, cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
@@ -2278,7 +2278,9 @@ const morningIo = ($: EngineInterface): MorningIo => ({
       const said = (await $.state.get({ plugin: 'picker-manners', key: 'said' } as never)).value as unknown
       const interview = (await $.state.get({ plugin: 'picker-manners', key: 'interview' } as never)).value as unknown
       const lastAnswerAt = (await $.state.get({ plugin: 'picker-manners', key: 'interviewAt' } as never)).value as unknown
-      return { said: Array.isArray(said) ? said.filter((x): x is string => typeof x === 'string') : [], interview: interviewRunning(interview, lastAnswerAt, await $.clock.now()) }
+      const pasted = (await $.state.get({ plugin: 'picker-manners', key: 'pasted' } as never)).value as unknown
+      const carried = await $.state.get({ plugin: 'handoff', key: 'carried' } as never).then(({ value }) => value as unknown, err => ({ missing: msg(err) }))
+      return { ...heardOf(said, pasted, carried), interview: interviewRunning(interview, lastAnswerAt, await $.clock.now()) }
     } catch (err) {
       $.ui.log(`scope-modes: whether an interview is running could not be read (${msg(err)}), so every question noted overnight is asked`, { to: 'debug' })
       return { said: [], interview: true }
