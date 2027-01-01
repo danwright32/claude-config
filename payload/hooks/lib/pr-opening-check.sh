@@ -1316,7 +1316,7 @@ ci_trial_run(){
   ci_origin_holds
   say "TRIAL: this repository's own CI ($ci_names), on origin/$base plus $short as the merge line starts it. Nothing is recorded: a trial is never read by the gate as a pass."
   ci_check
-  [ -z "$stopped" ] || fail_add "the trial" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. The run goes on at GitHub"
+  [ -z "$stopped" ] || fail_add "the trial" "STOPPED after $(dur "$DEADLINE"), $(bound_words), while waiting on $stopped. The run goes on at GitHub"
   [ -z "$work" ] || rm -rf "$work"
   if [ -n "$failures" ]; then
     say "TRIAL FAILED: $(printf '%s' "$failures" | cut -f1 | names_of) did not pass on origin/$base plus $short. What each said is in the lines above. Nothing is recorded."

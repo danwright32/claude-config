@@ -469,7 +469,7 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   cover's answer says the same for each issue. Put every bigger version he picks on record, by
   this call, a cover or a dispatch: while this session holds a bigger pick that none of them names
   and no later offer replaced ("A job offered again"), the guard holds its merge of any pull
-  request under no pass ("The result", step 4).
+  request under no pass (step 4 of [result.md](result.md)).
 - **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch
   first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch

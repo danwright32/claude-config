@@ -403,7 +403,7 @@ turn_tell(){   # $1 = what about (a key), $2 = the line
   TURN_SAID="${TURN_SAID}$2"$'\n'
 }
 
-turn_look(){   # $1 = now, $2 = the bound on holding it, in seconds
+turn_look(){
   local now="$1" bound="$2" n f pid start startc pr fv limit past seen_own="" head="" order pids cpids
   TURN_MINE=0; TURN_HEAD_LIMIT=""; TURN_HEAD_PR=""; TURN_HEAD_SINCE=""; TURN_HEAD_HELD=""; TURN_HEAD_TICKET=""; TURN_AHEAD=0; TURN_WAITING=0; TURN_GONE=""; TURN_SAID=""; TURN_OVERTOOK=0
   order="$(turn_order)"
