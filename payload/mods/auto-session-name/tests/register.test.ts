@@ -4178,7 +4178,7 @@ for (const [what, happens] of [
   })
 }
 
-test('nothing is typed in a turn that was already running when this mod loaded (#6015)', withKit, async ($, on) => {
+test('nothing is typed in a turn that was already running when this mod loaded, where no copy of it heard the turn start (#6015)', withKit, async ($, on) => {
   let isOldTurn = false
   on('state.get', async ($, e, next) => {
     const r = (await next(e)) as { value: object }
