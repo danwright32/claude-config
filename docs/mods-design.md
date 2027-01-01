@@ -1213,11 +1213,16 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
   the readers at "cannot be read" until its last stamp is five minutes old.
 - **Both readers, one table.** The mod and `hooks/lib/session_registry.py` answer the same cases,
   `payload/mods/session-registry/tests/process-records.ts`, which each one's suite runs.
-- **Said at the start (#6115).** An interactive session looks for its own record a minute after it
-  starts, up to five looks a minute apart, and says one transcript line once two looks found it
-  missing. A look that failed, or a folder that is not there, says nothing there, and neither does a
-  headless run. A mod loaded again while the session's record is open does not say it again; a
-  session resumed after a clean end starts a new record, so there it is said once more.
+- **Said at the start (#6115, #6157).** An interactive session looks for its own record a minute
+  after it starts, up to five looks a minute apart, and says one transcript line once two looks
+  found the same thing: the record missing from a folder that is there, or the folder not there. The
+  two are counted apart and each has its own words, so one look of each says nothing yet. A look
+  that failed counts toward neither, a folder that may not be read included, however often it fails,
+  and a headless run says nothing. The folder is gone only where listing it fails with `ENOENT`:
+  Claude Code's `$.fs.exists` also answers no for a folder inside one that may not be read, whose
+  listing fails with `EACCES` (Claude Code 2.1.358, 2027-01-01). A mod loaded again while the
+  session's record is open does not say it again; a session resumed after a clean end starts a new
+  record, so there it is said once more.
 - **Where it is asked.** The list, the archive at a session start and the search for a transcript
   (made for every session the list calls open) ask the one rule. A session's own record on disk is
   gone on with only where its process also began before the last stamp, so a session resumed after a
