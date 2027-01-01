@@ -344,7 +344,8 @@ const rerunOf = (a: ModKitGh, words: readonly string[]): RerunNamed => {
   if (!RUN_ID.test(run)) return { unread: `the run it names (${run}) is not a number written out` }
   return { run }
 }
-const API_RERUN = /(?:^|\/)repos\/[^/]+\/[^/]+\/actions\/(runs|jobs)\/([^/]+)\/(?:rerun|rerun-failed-jobs)\/?$/
+const API_RERUN = /(?:^|\/)actions\/(runs|jobs)\/([^/]+)\/(?:rerun|rerun-failed-jobs)\/?$/
+const API_RERUN_AT_A_REPOSITORY = /^\/?repos\/[^/]+\/[^/]+\/actions\/[^/]+\/[^/]+\/[^/]+\/?$/
 const API_REREQUEST = /(?:^|\/)repos\/[^/]+\/[^/]+\/check-(?:runs|suites)\/[^/]+\/rerequest\/?$/
 const API_REREQUESTED: RerunNamed = { unread: 'a check asked for again through the GitHub API names no workflow run for GitHub to be asked about' }
 const pathOf = (endpoint: string): string => endpoint.replace(/[?#].*$/, '')
@@ -358,8 +359,8 @@ const apiRerunOf = (a: ModKitGh, endpoint: string): Act | undefined => {
     const other = a.flags.find(f => !API_RERUN_FLAGS.has(f.name))
     const unread = other
       ? `it carries ${other.name}, which is not among the flags a rerun through the GitHub API is read with (the method, a header, a field, --include, --silent and --jq)`
-      : named.index !== 0
-        ? `its path (${endpoint}) does not start at repos/, so where gh sends it could not be told`
+      : !API_RERUN_AT_A_REPOSITORY.test(path)
+        ? `its path (${endpoint}) does not start at repos/<owner>/<name>/actions/, so where gh sends it could not be told`
         : !RUN_ID.test(id)
           ? `the ${of === 'runs' ? 'run' : 'job'} it names (${id}) is not a number written out`
           : undefined
@@ -610,24 +611,27 @@ export const judgeNight = (
   home?: string,
   raw?: string,
   session?: GhSession,
-): { deny: string; what: string; repo?: string; why: string } | undefined => {
+): NightRefusal | undefined => {
   const judged = [...judgedActs(night, commands, places, home, raw, session)]
   const reruns = judged.filter(j => heldRerun(j.act, j.policy)).length
   for (const { act, repo, policy, form, elsewhere } of judged) {
-    if (elsewhere) return refused(act, undefined, policy, elsewhere.why, elsewhere.next)
+    if (elsewhere) return refused(act, undefined, policy, elsewhere.why, elsewhere)
     const why = refusalOf(act, policy, form)
     if (why) return refused(act, repo, policy, why)
     const more = heldRerun(act, policy) ? notOnePlainRerun(reruns, raw) : undefined
-    if (more) return refused(act, repo, policy, more, ONE_RERUN)
+    if (more) return refused(act, repo, policy, more, { next: ONE_RERUN, otherForm: true })
     const file = listedStart(act, policy)
     const unplain = file === undefined ? undefined : notOnePlainStart(file, raw)
-    if (unplain) return refused(act, repo, policy, unplain, ONE_START)
+    if (unplain) return refused(act, repo, policy, unplain, { next: ONE_START, otherForm: true })
   }
   return undefined
 }
 
+export type NightRefusal = { deny: string; what: string; repo?: string; why: string; otherForm?: true }
+type Told = { next: string; otherForm: boolean }
+
 export type GhSession = Pick<OvernightCall, 'ghRepo' | 'ghHost'>
-type Elsewhere = { why: string; next: string }
+type Elsewhere = Told & { why: string }
 
 function elsewhereOf(act: Act, own: string | undefined, session: GhSession | undefined): Elsewhere | undefined {
   if (!session || (act.kind !== 'rerun' && act.start === undefined)) return undefined
@@ -636,12 +640,14 @@ function elsewhereOf(act: Act, own: string | undefined, session: GhSession | und
     return {
       why: `GH_HOST is set to ${host} in this session's environment, so gh goes to that host and which repository this reaches could not be told`,
       next: `Leave ${act.kind === 'rerun' ? 'the run as it is' : 'it unstarted'} and ${NOTE_UNSTARTED}`,
+      otherForm: false,
     }
   if (act.repo !== undefined || session.ghRepo === undefined) return undefined
   if (session.ghRepo !== null && own !== undefined && key(session.ghRepo) === key(own)) return undefined
   return {
     why: `GH_REPO in this session's environment names ${session.ghRepo ?? 'a repository that could not be read'}, so gh would act there ${own === undefined ? 'and the repository of the folder this runs in could not be read' : `and not in ${own}, the repository of the folder this runs in`}`,
     next: 'Name the repository in the command (--repo <owner/name>, or the owner and name written out in a gh api path), which gh takes over GH_REPO, and send it again.',
+    otherForm: true,
   }
 }
 
@@ -688,30 +694,34 @@ function heldRerun(act: Act, policy: Policy): boolean {
 }
 
 const NOTE_UNSTARTED = 'write a note for the morning report saying what is waiting and why; carry on with other work.'
-function runNext(act: Act, policy: Policy): string | undefined {
+function runNext(act: Act, policy: Policy): Told | undefined {
   if (act.kind === 'rerun')
-    return policy.kind === 'closed' && !policy.repo
-      ? 'Name the repository in the command (gh run rerun <run id> --failed --repo <owner/name>), from a folder this reader can follow, and send it again.'
-      : 'Send it as gh run rerun <run id> --failed or gh run rerun --job <job id>, each id a number written out, so that GitHub can be asked what started the run.'
+    return {
+      next:
+        policy.kind === 'closed' && !policy.repo
+          ? 'Name the repository in the command (gh run rerun <run id> --failed --repo <owner/name>), from a folder this reader can follow, and send it again.'
+          : 'Send it as gh run rerun <run id> --failed or gh run rerun --job <job id>, each id a number written out, so that GitHub can be asked what started the run.',
+      otherForm: true,
+    }
   if (act.kind !== 'deploy' || policy.kind !== 'merge-only' || !act.start) return undefined
   return 'unread' in act.start
-    ? `Send it that way if ${REPO_LIST_FILE} lists the workflow for ${policy.repo}; otherwise leave it unstarted and ${NOTE_UNSTARTED}`
-    : `Leave it unstarted and ${NOTE_UNSTARTED}`
+    ? { next: `Send it that way if ${REPO_LIST_FILE} lists the workflow for ${policy.repo}; otherwise leave it unstarted and ${NOTE_UNSTARTED}`, otherForm: (policy.nightWorkflows ?? []).length > 0 }
+    : { next: `Leave it unstarted and ${NOTE_UNSTARTED}`, otherForm: false }
 }
 
-function refused(act: Act, repo: string | undefined, policy: Policy, why: string, instead?: string): { deny: string; what: string; repo?: string; why: string } {
+function refused(act: Act, repo: string | undefined, policy: Policy, why: string, instead?: Told): NightRefusal {
+  const told = instead ?? runNext(act, policy)
   const next =
-    instead ??
-    runNext(act, policy) ??
+    told?.next ??
     (act.kind === 'database'
       ? 'Leave the database change unapplied and write a note for the morning report saying what is waiting and why; carry on with other work.'
       : needsPinnedForm(act, policy)
         ? 'Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.'
         : `${act.rewrite ? `${act.rewrite} If it does merge, leave` : 'Leave'} the green PR open and write a note for the morning report saying what is waiting and why; carry on with other work.`)
-  return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}` }
+  return { what: act.what, ...(repo ? { repo } : {}), why, deny: `Blocked overnight: this would ${act.what}, and ${why}. ${next}`, ...(told?.otherForm ? { otherForm: true as const } : {}) }
 }
 
-export const judgeNightChange = (night: unknown, what: string, repo: string | undefined): { deny: string; what: string; repo?: string; why: string } | undefined => {
+export const judgeNightChange = (night: unknown, what: string, repo: string | undefined): NightRefusal | undefined => {
   const act: Act = { kind: 'database', what }
   const policy = policyOf(night, repo)
   const why = refusalOf(act, policy)
