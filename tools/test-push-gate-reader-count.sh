@@ -458,9 +458,13 @@ out="$(cd "$OWN/tools" && bash -s -- --results "$WORK/results-tool" --scratch "$
 check_eq "#3925 a count that cannot read its own file (its text handed to bash with no file named) is not made" "2" "$rc"
 check "and says so in its own words" "push-gate-reader-count: the count's own file could not be read" "$out"
 
+out="$(bash "$TOOL" --results "$WORK/results-o" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 00 "$REPO" 2>&1)"; rc=$?
+check_eq "#3925 --ranges 00 is refused, as 0 is" "2 push-gate-reader-count: --ranges takes a whole number above zero" "$rc $out"
+
 . "$HOOKS/lib/bounded-run.sh"
+. "$HOOKS/lib/wall-yardstick.sh"
 for option in --results --scratch --ranges --main-hooks --branch-hooks --hook-seconds --hook-settings; do
-  bounded_run 10 bash "$TOOL" --results "$WORK/results-o" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" "$REPO" "$option"
+  bounded_run "$(wall_deadline 10)" bash "$TOOL" --results "$WORK/results-o" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" "$REPO" "$option"
   check_eq "#3925 $option given last with no value ends the count with exit 2, and never waits" "2" "$BOUNDED_RC"
   check "and the option is named" "push-gate-reader-count: $option was given no value" "$BOUNDED_OUT"
 done

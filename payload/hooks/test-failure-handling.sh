@@ -535,7 +535,7 @@ done <<VERDICTS
 $long_lines
 VERDICTS
 
-printf '%s\n' 'fh_files() { local text; text="$(cat)"; [ "${#text}" -lt 5000 ] || sleep 60; LC_ALL=C sed -n "s|^+++ b/||p" <<< "$text"; }' > "$WORK/stalled-lib.sh"
+printf '%s\n' 'fh_files() { local text; text="$(cat)"; [ "${#text}" -lt 5000 ] || sleep "${FAKE_HANG_S:-300}"; LC_ALL=C sed -n "s|^+++ b/||p" <<< "$text"; }' > "$WORK/stalled-lib.sh"
 stalled="$(FH_LIB="$WORK/stalled-lib.sh" FH_CLOCK_BACKSTOP=1 python3 "$WORK/long-line.py")"
 case "$stalled" in
   *"super linear"*|*FAIL*) fail=$((fail+1)); echo "FAIL: a scan the clock stopped, having used next to none of its processor time, is reported as a slow scan and not as a machine too loaded to time: ${stalled:0:400}" ;;

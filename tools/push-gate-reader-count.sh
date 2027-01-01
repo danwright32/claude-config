@@ -88,7 +88,6 @@ while [ "$#" -gt 0 ]; do
 done
 [ "${#REPOS[@]}" -gt 0 ] || { usage >&2; fail "no repository folder was given"; }
 [ -n "$RESULTS" ] && [ -n "$SCRATCH" ] || { usage >&2; fail "--results and --scratch are both needed"; }
-case "$RANGES" in ''|*[!0-9]*|0) fail "--ranges takes a whole number above zero" ;; esac
 if [ "$ONE_BOUND" != unset ]; then
   case "$ONE_BOUND" in ''|*[!0-9]*) fail "--hook-seconds takes a whole number above zero" ;; esac
   [ "$((10#$ONE_BOUND))" -gt 0 ] || fail "--hook-seconds takes a whole number above zero"
@@ -107,6 +106,9 @@ case "$OWN_STAMP" in
 esac
 SELF="$(cd "$(dirname "$OWN_FILE")" && pwd -P)"
 OWN_REPO="${SELF%/tools}"
+. "$OWN_REPO/payload/hooks/lib/whole-number.sh" 2>/dev/null
+declare -F whole_above_zero >/dev/null || fail "payload/hooks/lib/whole-number.sh could not be loaded, so --ranges could not be read"
+RANGES="$(whole_above_zero "$RANGES")" || fail "--ranges takes a whole number above zero"
 if [ "$ONE_BOUND" = unset ]; then
   [ -n "$HOOK_SETTINGS" ] || HOOK_SETTINGS="$OWN_REPO/payload/settings.hooks.json"
   given="$(python3 -c 'import json, sys
@@ -262,7 +264,8 @@ says_unread() {
 
 verdict_of() {
   local hooks="$1" gate="$2" clone="$3" seconds="$4" tmp="$SCRATCH/tmp" out rc err words verdict
-  local -a held=(PATH="$STUBS:$PATH" HOME="$SCRATCH/home" TMPDIR="$tmp" LESSONS_FILE="$LESSONS" GIT_TERMINAL_PROMPT=0 LANG="${LANG:-en_US.UTF-8}")
+  local -a held
+  held=(PATH="$STUBS:$PATH" HOME="$SCRATCH/home" TMPDIR="$tmp" LESSONS_FILE="$LESSONS" GIT_TERMINAL_PROMPT=0 LANG="${LANG:-en_US.UTF-8}")
   [ -z "$USER_CONFIG" ] || held+=(GIT_CONFIG_GLOBAL="$USER_CONFIG")
   rm -rf "$tmp"
   mkdir -p "$tmp" || return 1
