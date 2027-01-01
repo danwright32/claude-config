@@ -3266,23 +3266,28 @@ test('a turn that ends on a question to Dan with no picker tried is held once an
   expect((await bandText($))[1]).toMatch(/^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/)
 })
 
-test('a pinned question asked again with other marks around its words stays one row, in the words asked last (#6150)', withKit, async ($, on) => {
-  const first = 'Both are in.\n\nShould I delete the old __init__.py now?'
-  const again = 'Both are in.\n\nShould I delete the **old** __init__.py now?'
+test('two questions that differ only in a link, a link\'s target or the marks of a name are two rows, and neither takes the other\'s place (#6150)', withKit, async ($, on) => {
+  const first = 'Both are in.\n\nShall I go on?'
   const { w } = world(on, { turn: afterRefusal(first) })
   await start($)
-  const rows = async () => (await bandText($)).filter(row => /^\d+\. /.test(row))
-  const endsAgain = async (reply: string) => {
+  await pinnedQuestion($, w, first)
+  const asked = [
+    'Can I merge https://github.example/pull/12?',
+    'Can I merge https://github.example/pull/13?',
+    'Can I merge [the fix](https://github.example/pull/12)?',
+    'Can I merge [the fix](https://github.example/pull/13)?',
+    'Should I delete __init__.py?',
+    'Should I delete init.py?',
+    '> 5 files are left, shall I delete them?',
+    '> 9 files are left, shall I keep them?',
+  ]
+  for (const question of [...asked, ...asked]) {
+    const reply = `Both are in.\n\n- ${question}`
     w.turn = [afterRefusal(first), questionHeld(), wrote(reply)].join('\n')
     await turnStop($, reply, true)
   }
-  await pinnedQuestion($, w, first)
-  expect(await rows()).toEqual(['1. Should I delete the old __init__.py now?'])
-  await endsAgain(again)
-  expect(await rows()).toEqual(['1. Should I delete the **old** __init__.py now?'])
-  await endsAgain('Both are in.\n\nShould I delete a_b.ts?')
-  await endsAgain('Both are in.\n\nShould I delete ab.ts?')
-  expect((await rows()).map(row => row.slice(3))).toEqual(expect.arrayContaining(['Should I delete a_b.ts?', 'Should I delete ab.ts?']))
+  const rows = (await bandText($)).filter(row => /^\d+\. /.test(row)).map(row => row.replace(/^\d+\. /, ''))
+  expect(rows).toEqual(['Shall I go on?', ...asked])
 })
 
 const FILES_QUESTION_ROW =/^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/

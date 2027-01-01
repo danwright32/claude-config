@@ -4013,12 +4013,16 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   be either is kept: a stray star costs little and a wrong file name in a question about deleting
   does not. A name that ends in a full stop and a star ("Should I delete foo.* and bar.sh?") is read
   as the end of a sentence by the plain reading, so the row's words are looked for further back
-  (`isAfterAName`), while the decision to hold reads what it read before. The rule that a star beside
+  (`isAfterAName`), while the decision to hold reads what it read before. A bold lead-in
+  ("**Done.** `main` is green, shall I push?") is no name, so the row begins after it. The rule that a star beside
   a slash opens no italics stays for that decision: without it "*Should the */5 job go first?* It is
-  ready." is not held. Run over the 39,427 replies recorded on the personal MacBook on 2026-12-31,
-  151 of which ask, old and new code held the same ones, and two shown texts changed, each by marks
-  alone. A question pinned twice with other marks around its words is one row, in the words asked last
-  (`pinStep`).
+  ready." is not held. Run over the 39,499 replies recorded on the personal MacBook on 2026-12-31,
+  152 of which ask, old and new code held the same ones, and two shown texts changed, each by marks
+  alone. A row is matched by its exact words, so a question pinned at one turn end and again at a
+  later one with other marks around its words is two rows. Matching by the plain reading was built
+  and taken out in review: it reads every address as the same letters, so the same question about two
+  pull requests was one row and the first was lost. An extra row costs little, since Dan's next
+  message takes both off.
   A decision asked for with no question mark
   ("Tell me which of the two you want", "your call", "needs your approval") was built, measured
   and left out: it added 43 holds in the 7 days and 11 of the 43 were a decision put to him in

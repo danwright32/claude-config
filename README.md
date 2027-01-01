@@ -22925,8 +22925,9 @@ under either rule, so on these records the stricter rule took wrong answers away
 way of letting a short question go was not seen once.
 A held turn that ends on another question has both
 pinned, the held one first, each unless something named here lets it go; the same question
-asked again, by the exact words above, is one row, in the words asked last, and one asked again in
-other words is two, which his next message takes off together.
+asked again, by the exact words above, is one row, and one asked again in other words, or pinned
+again at a later turn end with other marks around its words, is two, which his next message takes
+off together.
 Where the record shows the hold and not the reply
 before it (a reply further back than the reader's window), the question kept in the session's
 state is the one pinned; where the hold itself is further back than the reader goes, that

@@ -215,15 +215,18 @@ const openMarks = (reply: string, plain: Plain, from: number, to: number): OpenM
 
 const lineOf = (reply: string, at: number): number => (at === 0 ? 0 : reply.lastIndexOf('\n', at - 1) + 1)
 
-const isAfterAName = (reply: string, plain: Plain, first: number): boolean => {
+const isAfterAName = (reply: string, plain: Plain, first: number, end: number): boolean => {
   const from = lineOf(reply, first)
   const found = counted(ENDS_ON_MARKS).exec(reply.slice(from, marksBefore(reply, spanAt(plain, first).from)))
   if (!found) return false
   const [, run = ''] = found
   const at = from + found.index + 1
-  const isClosing = openMarks(reply, plain, from, at + run.length).length < openMarks(reply, plain, from, at).length
+  const after = at + run.length
+  const isClosing = openMarks(reply, plain, from, after).length < openMarks(reply, plain, from, at).length
+  const behind = past(reply, CLOSING_LETTERS, end)
+  const isClosedLater = reply.slice(behind, past(reply, EMPHASIS, behind)).includes(run[0] as string) && !openMarks(reply, plain, after, end).some(mark => mark.letter === run[0])
   const letter = reply[first] as string
-  return !isClosing || letter !== letter.toUpperCase()
+  return !isClosing || isClosedLater || (run !== '**' && letter !== letter.toUpperCase())
 }
 
 const asWritten = (reply: string, plain: Plain, from: number, to: number): string => {
@@ -305,9 +308,10 @@ export const askAtEnd = (reply: string): Ask | null => {
   const isLast = counted(CLOSERS).test(after)
   const more = after.replace(counted(CLOSING_MARKS), '').trim()
   if (!isLast && !(more.length <= TAIL_MAX && isPutToDan(plain, from + firstWord(p, sentenceStart(p, at)), from + at + 1, more))) return null
+  const { to: end } = spanAt(plain, plain.at[from + at] as number)
   const shownFrom = (before: number): number => {
     let start = sentenceStart(p, before)
-    for (let i = 0; i < NAMES_MAX && start > 0 && isAfterAName(reply, plain, plain.at[from + firstWord(p, start)] as number); i++) start = sentenceStart(p, p.slice(0, start).trimEnd().length)
+    for (let i = 0; i < NAMES_MAX && start > 0 && isAfterAName(reply, plain, plain.at[from + firstWord(p, start)] as number, end); i++) start = sentenceStart(p, p.slice(0, start).trimEnd().length)
     return start
   }
   let start = shownFrom(at)
@@ -320,8 +324,6 @@ export const askAtEnd = (reply: string): Ask | null => {
   const question = asWritten(reply, plain, from + firstWord(p, start), from + at + 1)
   return question ? { question, kind: isLast ? 'ends' : 'then-more' } : null
 }
-
-export const isSameUnmarked = (one: string, other: string): boolean => plainOf(one).text === plainOf(other).text
 
 export const questionAtEnd =(reply: string): string | null => askAtEnd(reply)?.question ?? null
 
