@@ -398,12 +398,14 @@ const sayTypedFailed = ($: EngineInterface, tried: Try, why: string) => {
   debug($, `could not connect to the Claude app by typing (try ${triesOf(tried)}: ${why}). ${next}`)
 }
 
+const lastTypedAt = (typed: Rec['typed']): number | null => (!typed ? null : typed.typedAt === undefined ? typed.at : typed.typedAt)
+
 const noteTyped = async ($: EngineInterface, tried: Try, typed: Typed, earlier: Rec['typed'] = null) => {
   const at = await $.clock.now()
   const why = typed.outcome === 'connected' ? undefined : typed.why
   await update($, cur => {
     if (cur?.typed?.account !== tried.account || cur.typed.at !== tried.at || cur.typed.outcome === 'opened') return undefined
-    if (typed.outcome !== 'not typed') return { ...cur, typed: { ...cur.typed, outcome: typed.outcome, at, why, isUntyped: typed.outcome === 'failed' && typed.isUntyped } }
+    if (typed.outcome !== 'not typed') return { ...cur, typed: { ...cur.typed, outcome: typed.outcome, at, why, typedAt: typed.outcome === 'failed' && typed.isUntyped ? lastTypedAt(earlier) : at } }
     return { ...cur, typed: earlier }
   })
   if (typed.outcome === 'failed') sayTypedFailed($, tried, typed.why)
@@ -522,11 +524,11 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   await noteResult($, mine, why === undefined ? 'connected' : 'failed', why ?? '')
 }
 
-const mayBeTyped = (typed: Rec['typed']): boolean => !!typed && !typed.isUntyped
 const askedSinceTyping = ({ byName, typed }: Rec): Rec['byName'] => {
-  if (!byName || !typed || !mayBeTyped(typed)) return byName
+  const typedAt = lastTypedAt(typed)
+  if (!byName || typedAt === null) return byName
   const since = byName.outcome === 'failed' ? (byName.askedAt ?? byName.at) : byName.at
-  return since >= typed.at ? byName : null
+  return since >= typedAt ? byName : null
 }
 
 const noteConnected = async ($: EngineInterface, entry: string) => {
@@ -534,9 +536,9 @@ const noteConnected = async ($: EngineInterface, entry: string) => {
   await update($, was => {
     const isNewlyOpen = !!was?.typed && (was.typed.outcome !== 'opened' || was.typed.entry !== entry)
     const byName = was && askedSinceTyping(was)
-    const isByName = byName?.outcome === 'connected' || (byName?.outcome === 'asked' && !mayBeTyped(was?.typed))
+    const isByName = byName?.outcome === 'connected' || (byName?.outcome === 'asked' && lastTypedAt(was?.typed) === null)
     const cur: Rec | null =
-      was?.typed && isNewlyOpen ? { ...was, byName, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry, why: undefined, isUntyped: false } } : was
+      was?.typed && isNewlyOpen ? { ...was, byName, typed: isByName ? null : { ...was.typed, outcome: 'opened', at: now, entry, why: undefined, typedAt: now } } : was
     if (cur?.byName && cur.seen?.entry === entry) return { ...cur, gap: null, byName: null, opened: openedAfter(cur.byName, now) }
     if (cur?.gap) return { ...cur, gap: null }
     return cur && isNewlyOpen ? cur : undefined

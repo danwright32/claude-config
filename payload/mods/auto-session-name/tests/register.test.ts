@@ -4667,26 +4667,33 @@ test('a typed connection that opened late and was soon lost is held back for tha
   expect(reasons(w).at(-1)?.why).toContain('the connection was lost soon after it opened')
 })
 
-test('a try that typed nothing leaves the record of an earlier one that may have typed, so its late connection is still credited to it (#6138)', withKit, async ($, on) => {
-  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal: { fails: { type: 'late' } }, connect: ['late'] })
-  takesTyping($, w)
-  w.terminal.onType = async () => {}
-  await named($, w)
-  await looks(w)
-  switchesAway(w)
-  while (w.connects.length < 1) await oneLook(w)
-  await turnStarts($)
-  for (let i = 0; i < 60 && !reasons(w).at(-1)?.why.startsWith('try 1 by typing failed'); i += 1) await oneLook(w)
-  expect(reasons(w).at(-1)?.why).toContain('try 1 by typing failed')
-  w.terminal.hasDialog = true
-  for (let i = 0; i < 60 && reasons(w).at(-1)?.why !== 'a dialog is open'; i += 1) await oneLook(w)
-  expect(reasons(w).at(-1)?.why).toBe('a dialog is open')
-  opens(w, 'e2')
-  await oneLook(w)
-  drops(w)
-  await settles(w, 2 * LOOK)
-  expect(reasons(w).at(-1)?.why).toContain('try 1 by typing failed (the connection was lost soon after it opened)')
-})
+for (const [what, blocks, why] of [
+  ['typed nothing', w => void (w.terminal.hasDialog = true), 'a dialog is open'],
+  ['failed before it typed', w => void (w.terminal.app = 'vscode'), 'try 2 by typing failed'],
+] as [string, (w: World) => void, string][]) {
+  test(`a try that ${what} leaves what an earlier one may have typed on record, so its late connection is still credited to the typing (#6138)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal: { fails: { type: 'late' } }, connect: ['late'] })
+    const untilHeld = async (start: string) => {
+      for (let i = 0; i < 60 && !reasons(w).at(-1)?.why.startsWith(start); i += 1) await oneLook(w)
+      expect(reasons(w).at(-1)?.why).toContain(start)
+    }
+    takesTyping($, w)
+    w.terminal.onType = async () => {}
+    await named($, w)
+    await looks(w)
+    switchesAway(w)
+    while (w.connects.length < 1) await oneLook(w)
+    await turnStarts($)
+    await untilHeld('try 1 by typing failed')
+    blocks(w)
+    await untilHeld(why)
+    opens(w, 'e2')
+    await oneLook(w)
+    drops(w)
+    await settles(w, 2 * LOOK)
+    expect(reasons(w).at(-1)?.why).toContain('by typing failed (the connection was lost soon after it opened)')
+  })
+}
 
 test('a store that never answers a reason does not hold up the reconnect (#6025)', withKit, async ($, on) => {
   const stuck = gate()
