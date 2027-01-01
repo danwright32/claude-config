@@ -379,10 +379,6 @@ check_eq "#1604 no update" "0" "$(count gh-calls 'pr update-branch')"
 check_eq "#1604 and no place kept in line" "" "$(tickets)"
 check "#1604 the runs read are the repository's recent successful pull request runs" "api repos/acme/widget/actions/runs?status=success&event=pull_request" "$(cat "$ST/gh-calls")"
 
-# How long the check runs took: the longest of the ten most recent heads, each head's time from its
-# first run created to its last finished (two workflows on one head are one check run), a re-run and
-# a failure left out. Both directions (L497): a deadline just over the longest head is enough and one
-# just under it is not (fixture values, not measured).
 RECENT=("h0:0:5000" "h1:10000:600" "h2:11000:600" "h3:12000:600" "h4:13000:600" "h5:14000:600" "h5:14000:20000:success:2" "h6:15000:600" "h6:15000:30000:failure" "h7:16000:600" "h8:17000:600" "h9:18000:600" "h10:19000:600" "h10:19000:1300")
 fresh "$OLD" 0 "$GREEN"; recent "${RECENT[@]}"
 out="$(MWR_DEADLINE_SECONDS=1350 run 7 --squash)"; rc=$?
