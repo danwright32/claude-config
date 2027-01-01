@@ -35,7 +35,7 @@ OPTIONS = {
     SCRIPT: re.compile(r"(?P<stays_open>-i|--interactive)|(?P<code>-p?e|-p|--(?:eval|print)(?:=.*)?)"
                        r"|(?P<valued>-r|--(?:require|import|loader|experimental-loader|test-reporter|preload))", re.S),
 }
-OUTPUT_SENT_TO =re.compile(r"(?:1|&)?>[>|&]?\s*(?=[^\s&])")
+OUTPUT_SENT_TO = re.compile(r"(?:1|&)?>[>|&]?\s*(?=[^\s&])")
 
 
 class UnreadBodies(Exception):
