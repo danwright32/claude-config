@@ -4667,6 +4667,38 @@ test('a typed connection that opened late and was soon lost is held back for tha
   expect(reasons(w).at(-1)?.why).toContain('the connection was lost soon after it opened')
 })
 
+for (const [what, look] of [
+  ['is still looking for the tab', async () => {}],
+  ['was given up before it typed', async w => {
+    for (let i = 0; i < 60 && !reasons(w).at(-1)?.why.startsWith('try 1 by typing failed'); i += 1) await oneLook(w)
+    expect(reasons(w).at(-1)?.why).toContain('try 1 by typing failed (no connection opened)')
+  }],
+] as [string, (w: World) => Promise<void>][]) {
+  test(`a request by name that opens its entry while a typing try ${what} keeps its count (#6138)`, withKit, async ($, on) => {
+    const { w, idle } = await asksByName($, on)
+    const stuck = gate()
+    let isLooking = false
+    w.terminal.atStep.find = () => {
+      isLooking = true
+      return stuck.wait
+    }
+    for (let i = 0; i < 20 && !isLooking; i += 1) await oneLook(w)
+    expect(isLooking).toBe(true)
+    await look(w)
+    opens(w, 'e2')
+    await oneLook(w)
+    w.terminal.atStep = {}
+    stuck.open()
+    await turnEnds($)
+    idle.open()
+    await settles(w, 30 * SECOND)
+    expect(w.terminal.typed).toEqual([])
+    drops(w)
+    await settles(w, 2 * MIN)
+    expect(tries(w).filter(why => why.startsWith('asked'))).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
+  })
+}
+
 for (const [what, blocks, why] of [
   ['typed nothing', w => void (w.terminal.hasDialog = true), 'a dialog is open'],
   ['failed before it typed', w => void (w.terminal.app = 'vscode'), 'try 2 by typing failed'],

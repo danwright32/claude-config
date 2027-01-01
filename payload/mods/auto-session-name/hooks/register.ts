@@ -405,7 +405,7 @@ const noteTyped = async ($: EngineInterface, tried: Try, typed: Typed, earlier: 
   const why = typed.outcome === 'connected' ? undefined : typed.why
   await update($, cur => {
     if (cur?.typed?.account !== tried.account || cur.typed.at !== tried.at || cur.typed.outcome === 'opened') return undefined
-    if (typed.outcome !== 'not typed') return { ...cur, typed: { ...cur.typed, outcome: typed.outcome, at, why, typedAt: typed.outcome === 'failed' && typed.isUntyped ? lastTypedAt(earlier) : at } }
+    if (typed.outcome !== 'not typed') return { ...cur, typed: { ...cur.typed, outcome: typed.outcome, at, why, typedAt: lastTypedAt(typed.outcome === 'failed' && typed.isUntyped ? earlier : cur.typed) } }
     return { ...cur, typed: earlier }
   })
   if (typed.outcome === 'failed') sayTypedFailed($, tried, typed.why)
@@ -428,9 +428,18 @@ const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, acc
   let isMine = false
   await update($, r => {
     isMine = isSame(r) && r?.typed?.at === cur?.typed?.at && r?.typed?.outcome === cur?.typed?.outcome
-    return r && isMine ? { ...r, typed: mine } : undefined
+    return r && isMine ? { ...r, typed: { ...mine, typedAt: lastTypedAt(tried) } } : undefined
   })
   if (!isMine) return
+  const startsTyping = async (): Promise<boolean> => {
+    const at = await $.clock.now()
+    let isStillMine = false
+    await update($, r => {
+      isStillMine = isSame(r) && r?.typed?.at === mine.at && r.typed.outcome === 'asked'
+      return r?.typed && isStillMine ? { ...r, typed: { ...r.typed, typedAt: at } } : undefined
+    })
+    return isStillMine
+  }
   let typed: Typed
   let isTabFound = false
   try {
@@ -447,7 +456,8 @@ const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, acc
           if (live.isWaiting) return 'a dialog is open'
           const now = await turnState($)
           if (now === 'unread') return 'whether the turn still runs could not be read'
-          return now === 'running' ? '' : 'the turn has ended'
+          if (now !== 'running') return 'the turn has ended'
+          return (await startsTyping()) ? '' : 'this session no longer needs it'
         })
   } catch (err) {
     typed = { outcome: 'failed', why: errText(err), ...(isTabFound ? {} : { isUntyped: true as const }) }
