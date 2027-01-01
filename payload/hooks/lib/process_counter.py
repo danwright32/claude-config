@@ -12,11 +12,15 @@ Callers can rely on these files in the state folder (PROCESS_COUNTER_DIR, by def
 $CLAUDE_HOME/state/process-count), each tab separated:
 
   heartbeat   one line, rewritten every poll: time, pid, version, ok|failed, top count, its
-              program, total, limit (0 when unreadable), unreadable=N, reason (- when ok)
-  warning     present only while an episode stands: `episode <start>`, `why line|total|line+total`,
-              `total <total> <limit> <threshold>`, one `line <count> <program> <first word>
-              <line id> <oldest start> <oldest pid>` per line at or over the threshold (the top
-              line when only the total is over), `notified <state> <detail>`
+              program, total, limit (0 when unreadable), unreadable=N, reason (- when all was judged)
+  warning     present only while an episode stands: `episode <start>`, `why line|total|line+total`
+              (what was last over), `total <total> <limit> <threshold>`, `unread <count>`,
+              `peak <count> <program> <first word> <line id> <count now, - when nothing could be read>
+              <highest total>`, one `line <count> <program> <first word> <line id> <oldest start>
+              <oldest pid>` per line at or over the threshold (when none is, the peak's line, or the
+              top line where the peak never reached the threshold or its line can no longer be read;
+              no row when no command line could be read),
+              `notified <state> <detail>`
   history     one line per ended episode: start, end, peak count, program, first word, line id,
               peak total, limit, yes|no for whether the total came within 10 of the limit
   hourly.log  one line per hour: hour, top count, program, line id, highest total, limit, highest
@@ -54,7 +58,8 @@ ASLEEP_RETRY_POLLS = 15
 NOTIFIER_WAIT = 10
 FIRST_WORD = re.compile(rb"[a-z][a-z0-9]{0,19}")
 PROGRAM_CHARS = re.compile(r"[^A-Za-z0-9._+-]")
-UNREADABLE = b"\0unreadable\0"
+NO_LIMIT = "the per user process limit could not be read, so half the limit is not judged"
+NOTHING_READ = "no command line could be read, so copies of one command line are not judged"
 # Started once for a notification. The sleep check is lib/sleep.sh's own predicate, so the counter
 # stays quiet while Dan is asleep exactly as claude-sync's notify does.
 NOTIFY_SCRIPT = (
@@ -218,10 +223,9 @@ def group(rows):
     for pid, start, prog, args in rows:
         if args is None:
             unreadable += 1
-            key, first = UNREADABLE + prog.encode(errors="surrogatepass"), "-"
-        else:
-            key = b" ".join(args)
-            first = args[1].decode(errors="replace") if len(args) > 1 and FIRST_WORD.fullmatch(args[1]) else "-"
+            continue
+        key = b" ".join(args)
+        first = args[1].decode(errors="replace") if len(args) > 1 and FIRST_WORD.fullmatch(args[1]) else "-"
         g = groups.get(key)
         if g is None:
             groups[key] = [1, start, pid, prog, first]
@@ -361,8 +365,10 @@ def poll(folder, system, now):
     total = len(rows)
     os.makedirs(folder, exist_ok=True)
     secret = load_secret(folder, create=True)
-    top_key, (top, oldest, oldest_pid, prog, first) = ranked[0]
-    top_id = line_id(secret, top_key)
+    top, oldest, prog, first, top_id = 0, 0, "-", "-", "-"
+    if ranked:
+        top_key, (top, oldest, _pid, prog, first) = ranked[0]
+        top_id = line_id(secret, top_key)
     state = load_state(folder)
     state["polls"] = int(state.get("polls") or 0) + 1
 
@@ -384,19 +390,23 @@ def poll(folder, system, now):
 
     over_line = top >= threshold
     over_total = bool(limit) and total * 2 >= limit
-    quiet = top * 2 < threshold and not (limit and total * 2 >= limit)
     episode = state.get("episode")
     said = ""
     if episode is None and (over_line or over_total):
         episode = {"start": int(now), "peak": 0, "prog": prog, "first": first, "lineid": top_id,
-                   "peak_total": 0, "quiet": 0, "notified": "pending", "detail": "-", "next_try": 0}
+                   "peak_total": 0, "unread_low": unreadable, "quiet": 0, "notified": "pending",
+                   "detail": "-", "next_try": 0}
         said = "a runaway began"
     if episode is not None:
-        episode["why"] = "line+total" if over_line and over_total else ("total" if over_total and not over_line else "line")
+        if over_line or over_total:
+            episode["why"] = "line+total" if over_line and over_total else ("total" if over_total else "line")
         episode.update(total=total, limit=limit, oldest=oldest)
         if top > episode["peak"]:
             episode.update(peak=top, prog=prog, first=first, lineid=top_id)
         episode["peak_total"] = max(episode["peak_total"], total)
+        episode["unread_low"] = min(episode.get("unread_low", unreadable), unreadable)
+        most_possible = top + unreadable - episode["unread_low"] if ranked else total
+        quiet = most_possible * 2 < threshold and not over_total
         episode["quiet"] = episode["quiet"] + 1 if quiet else 0
         if episode["quiet"] >= QUIET_POLLS_TO_END:
             filled = "yes" if limit and episode["peak_total"] >= limit - FILLED_MARGIN else "no"
@@ -415,16 +425,22 @@ def poll(folder, system, now):
             if due and (over_line or over_total):
                 episode["notified"], episode["detail"] = notify(notice_text(episode, (top, prog, first)))
                 episode["next_try"] = state["polls"] + ASLEEP_RETRY_POLLS
-            lines = [(k, g) for k, g in ranked[:LINES_KEPT] if g[0] >= threshold] or [ranked[0]]
+            peak_line = [(k, g) for k, g in ranked if line_id(secret, k) == episode["lineid"]]
+            peak_now = "-" if not ranked else (peak_line[0][1][0] if peak_line else 0)
+            lines = [(k, g) for k, g in ranked[:LINES_KEPT] if g[0] >= threshold]
+            if not lines:
+                lines = peak_line if peak_line and episode["peak"] >= threshold else ranked[:1]
             text = tsv("episode", episode["start"]) + tsv("why", episode["why"])
-            text += tsv("total", total, limit, threshold)
+            text += tsv("total", total, limit, threshold) + tsv("unread", unreadable)
+            text += tsv("peak", episode["peak"], episode["prog"], episode["first"], episode["lineid"], peak_now,
+                        episode["peak_total"])
             for k, g in lines:
                 text += tsv("line", g[0], g[3], g[4], line_id(secret, k), g[1], g[2])
             text += tsv("notified", episode["notified"], episode["detail"])
             write_whole(os.path.join(folder, "warning"), text)
     state["episode"] = episode
     write_whole(os.path.join(folder, "state.json"), json.dumps(state))
-    reason = "-" if limit else "the per user process limit could not be read, so half the limit is not judged"
+    reason = ", and ".join(([] if limit else [NO_LIMIT]) + ([] if ranked else [NOTHING_READ])) or "-"
     write_heartbeat(folder, now, "ok", top, prog, total, limit, unreadable, reason)
     return {"total": total, "top": top, "prog": prog, "limit": limit, "said": said,
             "active": episode is not None}
@@ -468,6 +484,12 @@ def system_or_none():
     return System()
 
 
+def most_copies(result):
+    if not result["top"]:
+        return "no command line could be read"
+    return "the most copies of one command line %d (%s)" % (result["top"], result["prog"])
+
+
 def cmd_poll(folder):
     lock = take_lock(folder, wait=False)
     if lock is None:
@@ -480,8 +502,8 @@ def cmd_poll(folder):
     except ListError as e:
         fail_poll(folder, now, str(e))
         return 1
-    print("process counter: %d processes, the most copies of one command line %d (%s), limit %s.%s"
-          % (result["total"], result["top"], result["prog"], result["limit"] or "unreadable",
+    print("process counter: %d processes, %s, limit %s.%s"
+          % (result["total"], most_copies(result), result["limit"] or "unreadable",
              " A runaway warning stands." if result["active"] else ""))
     return 0
 
@@ -504,8 +526,8 @@ def cmd_run(folder):
             result = poll(folder, system, now)
             active = result["active"]
             if result["said"]:
-                print("process counter: %s: %d copies of one line (%s), %d processes of %s."
-                      % (result["said"], result["top"], result["prog"], result["total"], result["limit"]),
+                print("process counter: %s: %s, %d processes of %s."
+                      % (result["said"], most_copies(result), result["total"], result["limit"]),
                       file=sys.stderr)
         except ListError as e:
             fail_poll(folder, now, str(e))
@@ -530,10 +552,14 @@ def cmd_top(folder, n):
     except ListError as e:
         print("process counter: the process list could not be read: %s" % e, file=sys.stderr)
         return 1
-    ranked, _unreadable = group(rows)
+    ranked, unreadable = group(rows)
     secret = load_secret(folder, create=False)
     for key, (count, oldest, pid, prog, first) in ranked[:n]:
         print(tsv(count, prog, first, line_id(secret, key), oldest, pid), end="")
+    if unreadable:
+        sys.stdout.flush()
+        print("process counter: %d processes could not be read, so they are in no row above." % unreadable,
+              file=sys.stderr)
     return 0
 
 
