@@ -116,7 +116,9 @@ test('#6165: three builders that claim at once start one search of every pass, a
   expect(w.logs.filter(l => l.startsWith(REPLACED))).toHaveLength(3)
 })
 
-test('#6165: a damaged pass of the branch is still there as the claim is answered, the answer says nothing of it, and Dan is told once the search has removed it', KIT, async ($, on) => {
+const replacedOne = (why: string) => `${REPLACED}1 pass it kept that did not read as one (${why}) with a claim under Dan's pick; its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.`
+
+test('#6165: Dan is told of the damaged pass a claim was written over before the claim is answered, and of the other one of its branch once the search has removed it, and the answer says nothing of either', KIT, async ($, on) => {
   const w = await app($, on)
   await dispatched($, w, 1)
   const key = await passKey(subjectOf(1), false, 's1')
@@ -128,13 +130,11 @@ test('#6165: a damaged pass of the branch is still there as the claim is answere
   expect(r.deny).toBeUndefined()
   expect(said(r)).not.toContain('did not read')
   expect(w.store[elsewhere]).toEqual(damaged(subjectOf(1)))
-  expect(w.logs.filter(l => l.startsWith(REPLACED))).toEqual([])
+  expect(w.logs.filter(l => l.startsWith(REPLACED))).toEqual([replacedOne('it names no subject')])
   await w.clock.advance(AFTER_THE_ANSWER)
   expect(w.store[elsewhere]).toBeUndefined()
   expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
-  expect(w.logs.filter(l => l.startsWith(REPLACED))).toEqual([
-    `${REPLACED}2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; the shape of each is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.`,
-  ])
+  expect(w.logs.filter(l => l.startsWith(REPLACED))).toEqual([replacedOne('it names no subject'), replacedOne('its kind is none a pass has')])
   expect(w.errors().filter(e => 'shape' in e)).toHaveLength(2)
   expect(claimLines(w)).toHaveLength(1)
 })
@@ -171,6 +171,22 @@ test('#6165: a search that fails part way through says so for every claim it ser
   expect(w.store[found]).toBeUndefined()
   expect(w.logs.filter(l => l.startsWith(`${FAILED}remove the other passes it keeps for ${subjectOf(1)}`))).toHaveLength(1)
   expect(w.logs.filter(l => l.startsWith(REPLACED))).toHaveLength(1)
+})
+
+test('#6165: where the line on what a search removed cannot be written, every search in line is still served, and the failure is said for each', KIT, async ($, on) => {
+  const w = await app($, on)
+  const lost = await Promise.all([1, 2, 3].map(n => passKey(subjectOf(n), false, 's8')))
+  for (const n of [1, 2, 3]) {
+    await dispatched($, w, n)
+    w.store[lost[n - 1] as string] = damaged(subjectOf(n))
+  }
+  await Promise.all([1, 2, 3].map(n => claim($, n)))
+  w.logs.length = 0
+  w.ctl.appendFails = ['events.jsonl']
+  await w.clock.advance(AFTER_THE_ANSWER)
+  expect(lost.map(k => w.store[k])).toEqual([undefined, undefined, undefined])
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}write its damaged-passes-removed line`))).toHaveLength(3)
+  expect(w.logs.filter(l => l.startsWith(REPLACED))).toHaveLength(3)
 })
 
 test('#6165: a pass another session writes after the search remembered the rest is read and removed by the next claim of its branch', KIT, async ($, on) => {

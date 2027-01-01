@@ -651,7 +651,7 @@ async function unreadAt($: EngineInterface, key: string, subject: string, keep: 
 
 const SEARCHED_AFTER_MS = 1_000
 
-type Search = { key: string; subject: string; writtenOver: readonly string[] }
+type Search = { key: string; subject: string }
 type Damaged = KeptPass & { subject: string; why: string }
 
 const searchesWaiting: Search[] = []
@@ -703,7 +703,7 @@ async function searchedFor($: EngineInterface, searches: readonly Search[]): Pro
   }
   for (const search of searches) {
     const { key, subject } = search
-    const whys = [...search.writtenOver]
+    const removed: string[] = []
     await step($, removing(subject), HELD_UNTIL_CLAIMED_AGAIN, async () => {
       const others = [...damaged.values()].filter(d => d.subject === subject && d.key !== key)
       if (others.length && (await claimStands($, search)))
@@ -711,12 +711,14 @@ async function searchedFor($: EngineInterface, searches: readonly Search[]): Pro
           await errorKept($, `read what the store held as a pass for ${subject}, in its store as ${d.key}, its shape kept here before it is removed for a claim under Dan's pick`, d.why, d.value)
           if (!(await deleteAt($, d.key, d.version))) throw new Error('a pass that does not read was changed by another write as it was removed')
           damaged.delete(d.key)
-          whys.push(d.why)
+          removed.push(d.why)
         }
       if (cutShort !== undefined) throw cutShort.err
     })
-    if (whys.length > search.writtenOver.length) await event($, 'damaged-passes-removed', { subject, ...replacedSaid(replacedBy({ aside: whys.slice(search.writtenOver.length) })) })
-    if (whys.length) await replacedShown($, subject, whys)
+    if (removed.length) {
+      await event($, 'damaged-passes-removed', { subject, ...replacedSaid(replacedBy({ aside: removed })) })
+      await replacedShown($, subject, removed)
+    }
   }
 }
 
@@ -731,9 +733,8 @@ async function searched($: EngineInterface, search: Search): Promise<void> {
   }
 }
 
-async function searchComing($: EngineInterface, search: Search): Promise<boolean> {
-  const s = await step($, removing(search.subject), HELD_UNTIL_CLAIMED_AGAIN, async () => void $.clock.after(SEARCHED_AFTER_MS, () => searched($, search)))
-  return !('said' in s)
+async function searchedAfterTheAnswer($: EngineInterface, search: Search): Promise<void> {
+  await step($, removing(search.subject), HELD_UNTIL_CLAIMED_AGAIN, async () => void $.clock.after(SEARCHED_AFTER_MS, () => searched($, search)))
 }
 
 export async function keepPass(
@@ -804,8 +805,8 @@ export async function keepPass(
       const job = put.job
       const aside = over !== undefined ? [over] : []
       const isKeptUnderOneKeyOnly = first.subject.startsWith('issue:')
-      const isSearchComing = dans && !isKeptUnderOneKeyOnly && (await searchComing($, { key, subject: first.subject, writtenOver: aside }))
-      if (aside.length && !isSearchComing) await replacedShown($, first.subject, aside)
+      if (aside.length) await replacedShown($, first.subject, aside)
+      if (dans && !isKeptUnderOneKeyOnly) await searchedAfterTheAnswer($, { key, subject: first.subject })
       return {
         kept: pass,
         version: back.version,

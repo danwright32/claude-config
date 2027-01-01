@@ -301,11 +301,7 @@ const setTurn = async ($: EngineInterface, turn: 'idle' | 'busy') => {
 }
 let toldUnpublished = false
 let toldClockFailed = false
-// #759: each background agent's last sign of life, from its own tool calls (the transcript a loop
-// writes moves exactly when one starts or finishes), in $.state (#1703). quiet past QUIET_MS while
-// listed as running is told to this session once, until the agent moves again. 20 minutes is longer
-// than any single test run here (the issue's window).
-type Seen = AgentSeen & { toldWaiting?: true }
+type Seen = AgentSeen
 const QUIET_MS = 20 * 60_000
 let toldAgentsUnlisted = false
 let toldAgentsUnrecorded = false
@@ -778,11 +774,6 @@ const claimsMoving = async (read: () => Promise<{ value: unknown }>, log: (text:
   }
 }
 
-// #759: each running agent listed by Claude Code is judged by its own last sign of life, never by
-// being listed (L106: a list entry says only that it exists). One quiet past QUIET_MS is told to this
-// session once, naming it, how long, and the last tool call it started and whether that returned.
-// An agent first seen here is dated from now. Its last sign of life is in $.state (#1703), so a
-// reload neither dates it afresh nor forgets that its quiet spell was said.
 const lookAtAgents = async ($: EngineInterface, now: number, live: Live) => {
   let agents: Listed[]
   try {

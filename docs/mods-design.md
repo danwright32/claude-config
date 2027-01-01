@@ -13957,9 +13957,9 @@ that rule, 2026-12-07) makes the exception below.
     text. Any other pass of that branch that does not read is removed once the claim has been
     answered, each kept the same way ("A claim answered before the search" below). A claim that
     fails has therefore taken nothing away, and the merge stays held. Dan is shown a line that
-    says why each did not read once the removal is done, and the claim tool's answer says
-    nothing of them (#6165). Where the error line is not written nothing is written over or
-    removed.
+    says why each did not read, for the one written over as the claim stands and for the others
+    once they are removed, and the claim tool's answer says nothing of them (#6165). Where the
+    error line is not written nothing is written over or removed.
     Only a claim under his pick does this: a pass a tool writes of its own accord (an
     exemption, a pairing, a release) still fails on such a pass, which may be one from his
     answer.
@@ -14419,9 +14419,11 @@ reader in the job watcher's `hooks/register.ts`.
 - **The claim answers first.** The pass is written and read back as before, and the search starts
   one second after. One search runs at a time and serves every claim waiting when it starts. The
   claim has to stand still when a damaged pass is about to be removed: where it was released,
-  merged or written over in between, the pass stays. What it removed is one
-  `damaged-passes-removed` line in `events.jsonl` and the same line to Dan as before. A search
-  that fails is said as the guard's own failure, for each branch it was for.
+  merged or written over in between, the pass stays. Dan is told of a damaged pass the claim was
+  written over as soon as the claim stands, before it is answered, and the search tells him only
+  of those it removed itself, with one `damaged-passes-removed` line in `events.jsonl`. A search
+  that fails is said as the guard's own failure, for each branch it was for, and the searches in
+  line behind it still run.
 - **Which branch each pass belongs to is remembered for the session** (`passSubjects` in
   `$.state`, never on disk). A pass's key is made from its branch, so a branch once read
   there can be trusted for that key. Only a pass that reads, and whose key is the one its branch
@@ -14431,9 +14433,12 @@ reader in the job watcher's `hooks/register.ts`.
   looks for the pass its agent holds for an issue, goes through the same memory.
 - **What a mistake here costs.** The search only removes, and the merge hold (#4600 above) does
   not use the memory: it reads the passes itself. So a damaged pass the search misses holds a
-  merge and never lets one through. A session that ends before or during its search loses only
-  the removal: the pass stays, its merge stays held, its shape goes to the errors file when it is
-  removed, and the next claim of the branch searches again.
+  merge and never lets one through.
+- **What is still lost when a session ends, or the mod is loaded again, before its search is
+  done.** The removals not yet made, and nothing says that they were not: each such pass stays,
+  its merge stays held, and the next claim of the branch searches again. Where it ends in the
+  moment between a removal and its line, Dan's line and the events line for that one pass are
+  lost too, and its shape is already in `errors.jsonl`.
 - **A claim says where it is.** `claiming` in `$.state` holds, for each agent with a claim under
   way, its step and when it last moved, and is taken off when the claim ends, whatever it came to.
   The job watcher takes a claim for moving only while the agent has a call in flight, the claim

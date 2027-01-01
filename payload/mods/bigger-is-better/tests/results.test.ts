@@ -30,6 +30,7 @@ const FILE = `${APP}/src/export.ts`
 const MERGE = 'gh pr merge 34 --squash'
 const RAN = { result: 'ran beneath' }
 const SEARCHED = 5_000
+const replacedOne = (why: string) => `The bigger is better guard replaced 1 pass it kept that did not read as one (${why}) with a claim under Dan's pick; its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.`
 const DAY = 24 * 60 * 60 * 1000
 const HOUR = 60 * 60 * 1000
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -3556,9 +3557,10 @@ test('#4600: a pass that cannot be read holds the merge of the branch it is kept
   const claimed = await tool($, CLAIM, { offer: 'o1', path: FILE })
   expect(claimed.deny).toBeUndefined()
   expect(said(claimed)).not.toContain('did not read')
+  expect(w.logs).toContain(replacedOne('it names no subject'))
   expect((await merge($, w)).deny).toContain(`in its store as ${elsewhere} (its kind is none a pass has), so this merge is held`)
   await w.clock.advance(SEARCHED)
-  expect(w.logs.at(-1)).toBe(`The bigger is better guard replaced 2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
+  expect(w.logs.at(-1)).toBe(replacedOne('its kind is none a pass has'))
   expect(w.errors().filter(e => 'shape' in e).map(e => e.shape)).toMatchObject(['string of 10', { v: 1, subject: `string of ${SUBJECT.length}`, kind: 'string of 7', lasting: true }])
   expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
   expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
@@ -3630,7 +3632,7 @@ test('#5579: a question holding words Dan typed, mislaid where a pass and a resu
   expect(about[1]?.shape).toMatchObject({ v: 1, typed: `string of ${words.length}`, [`(field 17, a name of ${words.length} characters)`]: [`string of ${words.length}`] })
   expect(about[2]?.shape).toMatchObject({ offer: 'string of 2', parts: { typed: [{ words: `string of ${words.length}` }] } })
   expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
-  expect(w.logs).toContain(`The bigger is better guard replaced 2 passes it kept that did not read as one (its kind is none a pass has; its kind is none a pass has) with a claim under Dan's pick; the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
+  expect(w.logs.filter(l => l === replacedOne('its kind is none a pass has'))).toHaveLength(2)
   expect(said(again)).toContain(`and was written over: its shape is kept in ${ERRORS_FILE}, and none of its text.`)
 })
 
@@ -3651,15 +3653,16 @@ test("#4600: a claim under Dan's pick whose notice of the passes it replaced can
   }
   const kept = await keepPass(w.$ as never, key, () => pass).catch((err: unknown) => ({ threw: String(err) }))
   await w.later()
-  expect(refused).toEqual([`${NOTICE}2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; the shape of each is kept in ${ERRORS_FILE}, and none of its text.`])
+  expect(refused).toEqual([replacedOne('it names no subject'), replacedOne('its kind is none a pass has')])
   expect(w.store[key]).toEqual(pass)
   expect(w.store[elsewhere]).toBeUndefined()
   expect(w.store['claimed:o1']).toMatchObject({ offer: 'o1', jobs: [{ subject: SUBJECT, at: pass.at }] })
   expect(kept).toMatchObject({ kept: pass, aside: ['it names no subject'] })
   expect(w.errors().filter(e => 'shape' in e).map(e => e.shape)).toMatchObject(['string of 10', { v: 1, subject: `string of ${SUBJECT.length}`, kind: 'string of 7', lasting: true }])
   expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
-  const doing = `say that a claim under Dan's pick replaced 2 passes it kept for ${SUBJECT} that did not read as one`
-  expect(w.logs).toEqual([`${FAILED}${doing} (the line could not be shown), so the claim stands, and the shape of each pass it replaced is kept in the errors file; the error is kept in ${ERRORS_FILE}.`])
+  const doing = `say that a claim under Dan's pick replaced 1 pass it kept for ${SUBJECT} that did not read as one`
+  const unshown = `${FAILED}${doing} (the line could not be shown), so the claim stands, and the shape of the pass it replaced is kept in the errors file; the error is kept in ${ERRORS_FILE}.`
+  expect(w.logs).toEqual([unshown, unshown])
   expect(w.errors().at(-1)).toMatchObject({ doing, error: 'the line could not be shown' })
 })
 
