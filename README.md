@@ -6973,6 +6973,20 @@ title and what holds it (claude-config#5106): on 2026-12-15 a run waited 93 minu
 conflicted with main, saying only that it waited. Checks still running and a conflict GitHub has
 not worked out are still waited for. A fork's pull request is never the base, and of two open ones
 from the branch the lowest numbered is, as `old-pull-requests.py` judges.
+Each check of the base is read by its newest run (claude-config#5869), through `mt_check_verdicts`
+in `hooks/lib/merge-read.sh`, as the helper reads the pull request's own checks and as
+`old-pull-requests.py` has sorted a base since claude-config#5656. The helper used to stop on any
+run of the base that had failed, so a base whose check failed and passed when run again was listed
+by the sorter as ready to merge and then stopped the helper with "has a check that did not pass".
+Now that base is waited for. A failed check that is being run again is waited for too, as a check
+still running is, because the run may pass and a stop would need a person to start the helper
+again; the first look after that run fails stops. Where the runs of a check cannot be put in order
+(one has no date that can be read, or two began in the same second) every one of them counts, so a
+failure among them still stops it, and a pass in another workflow's job of the same name never
+answers for a failure. A list of checks that cannot be read stops it as an unread base does, never
+as a base with no failed check. The two still differ on which endings count as failed: the helper
+stops on the endings in `FAILED_ENDING_JQ`, and the sorter asks about every ending that is not a
+pass.
 A pull request the others in line need merged first goes to the front with `--first`
 (claude-config#2474). On 2026-11-08 #2471 made the sync suite cheaper, which the five pull requests
 ahead of it needed to pass CI, and each of them would have held the line for about 50 minutes of mostly

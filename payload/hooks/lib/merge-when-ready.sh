@@ -2393,22 +2393,32 @@ FAILED_ENDING_JQ='def failed_ending: ((.conclusion // .state // "") | ascii_upca
 # merged one, else a closed one, wherever GitHub lists them. Sets base_pr and base_pr_state, both
 # empty when there is none, and for an open one base_pr_held (what keeps it from merging as it
 # stands, empty when nothing does), base_pr_title and base_pr_author (empty when GitHub did not name it).
-BASE_PR_JQ="$FAILED_ENDING_JQ"'if type == "array" then
+BASE_PICK_JQ='if type == "array" then
   map(select(.isCrossRepository != true)) as $own
   | ((($own | map(select(.state == "OPEN")) | sort_by(.number)) + ($own | map(select(.state == "MERGED"))) + ($own | map(select(.state == "CLOSED"))))[0] // {})
-  | ([(.statusCheckRollup // [])[] | select(failed_ending) | (.name // .context // "?")] | unique) as $failed
+  else error("not a list") end'
+BASE_HELD_JQ="$FAILED_ENDING_JQ"'([$verdicts[] | select({conclusion: .result} | failed_ending) | .name] | unique) as $failed
   | (if .state != "OPEN" then ""
      elif .mergeable == "CONFLICTING" then "conflicts with its base"
      elif ($failed | length) == 1 then "has a check that did not pass (\($failed[0]))"
      elif ($failed | length) > 1 then "has checks that did not pass (\($failed | join(", ")))"
      elif .isDraft == true then "is a draft"
      else "" end) as $held
-  | "\(.number // "") \(.state // "")\n\($held)\n\((.title // "") | gsub("[\\n\\r\\t]"; " "))\n\(.author.login // "")" else error("not a list") end'
+  | "\(.number // "") \(.state // "")\n\($held)\n\((.title // "") | gsub("[\\n\\r\\t]"; " "))\n\(.author.login // "")"'
+base_verdicts(){
+  local picked="$1"
+  case "$(printf '%s' "$picked" | jq -r '.statusCheckRollup | type' 2>/dev/null)" in
+    array) printf '%s' "$picked" | mt_check_verdicts 2>/dev/null ;;
+    null) printf '[]' ;;
+    *) return 1 ;;
+  esac
+}
 read_base_pr(){
-  local out rc pick
+  local out rc pick picked verdicts
   base_pr=""; base_pr_state=""; base_pr_held=""; base_pr_title=""; base_pr_author=""
   out="$(gh_as pr list --repo "$slug" --head "$base" --state all --limit 20 --json number,state,title,isDraft,mergeable,statusCheckRollup,author,isCrossRepository 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && pick="$(printf '%s' "$out" | jq -r "$BASE_PR_JQ" 2>/dev/null)"; then
+  if [ "$rc" -eq 0 ] && picked="$(printf '%s' "$out" | jq -c "$BASE_PICK_JQ" 2>/dev/null)" && verdicts="$(base_verdicts "$picked")" \
+    && pick="$(printf '%s' "$picked" | jq -r --argjson verdicts "$verdicts" "$BASE_HELD_JQ" 2>/dev/null)"; then
     { IFS= read -r base_pr; IFS= read -r base_pr_held; IFS= read -r base_pr_title; IFS= read -r base_pr_author; } <<< "$pick"
     base_pr_state="${base_pr#* }"; base_pr="${base_pr%% *}"
     return 0
