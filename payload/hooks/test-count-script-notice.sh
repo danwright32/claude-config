@@ -934,7 +934,7 @@ done <<< "$judged"
 out="$(printf '%s\n' "$judged" | tail -3)"
 if [ "$(printf '%s\n' "$judged" | grep -c .)" -eq "$(grep -c '^### ' "$WORK/shapes.txt")" ]; then yes; else no "every shape was judged"; fi
 
-out="$(python3 -I - "$DIR/lib" <<'PY' 2>&1
+IFS= read -r -d '' joins_in_a_loop <<'PY' || true
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
@@ -950,7 +950,7 @@ for language, reader in readers.items():
     print(language, "joined" if any(text.count("~/.claude") > 1 for text in held) else "not joined",
           "bounded" if len(held) <= script_paths.MOST_TEXTS else "%d texts" % len(held))
 PY
-)"
+out="$(python3 -I -c "$joins_in_a_loop" "$DIR/lib" 2>&1 </dev/null)"
 if [ "$out" = $'sh joined bounded\npy joined bounded\nts joined bounded' ]; then yes; else no "a name added to in a loop holds no more texts than any other"; fi
 
 ran <<'CMD'
