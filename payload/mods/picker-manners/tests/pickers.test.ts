@@ -1,8 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ASKED, WAKING, type Asked } from './asked-questions.ts'
-import { NEEDS, carriedFrom, needsRead, ownWordsOf, withoutToolWords, yesNeededIn } from '../hooks/mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, heldToReadable, issuesNamedIn, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, quoteServed, refusal, servedFrom, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, withOwnCall, withoutNeeds, withPasted, withServed, withToolSaid, writtenOnIssue } from '../hooks/pickers.ts'
+import { NEEDS, NEEDS_LISTED, carriedFrom, needsRead, ownWordsOf, servedFrom, withoutToolWords, yesNeededIn } from '../hooks/mod-kit/needsdan.ts'
+import { asksQuiet, asksToBeInterviewed, heldToReadable, issuesNamedIn, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, quoteServed, refusal, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, withOwnCall, withoutNeeds, withPasted, withServed, withToolSaid, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
   question: "How long should the registry keep a closed session's record?",
@@ -642,6 +642,22 @@ describe("a step a tool will not take without a person's own yes (#6058)", () =>
     expect(withToolSaid([], Array.from({ length: 90 }, (_, i) => `words ${i}`)).length).toBe(40)
     expect(toolSaidFrom([said, 7, null])).toEqual([said])
     expect(toolSaidFrom('x')).toEqual([])
+  })
+  test("what these guards write about a person's yes is no tool's proof of one, whichever result carries it, and a tool's own words beside it still are (#6161)", () => {
+    const held = 'Held: the harbor release waits until an owner approves it.'
+    const quoted = NEEDS['tool-asked']
+    const PLAIN_ASK = { question: 'May I merge the harbor fix?', options: [{ label: 'Yes' }, { label: 'No' }] }
+    for (const ours of [NEEDS_LISTED, quoted, quoted.slice(30), quoted.slice(0, 100), quoted.replace(/'/g, "\\'"), quoted.replace(/ /g, '\n  '), "a step a tool or check will not take without a person's own yes", needsFault([PLAIN_ASK], {}) ?? '', needsFault([PLAIN_ASK], { needs: 'tool-asked' }) ?? '']) {
+      expect([ours, toolWordsFrom(ownCall('Bash', { command: 'npm test' }), ours)]).toEqual([ours, []])
+      for (const both of [`${ours}\n${held}`, `${held}\n${ours}`]) {
+        const kept = toolWordsFrom(ownCall('Bash', { command: 'npm test' }), both)
+        expect(kept).toHaveLength(1)
+        expect(kept[0]).toContain('until an owner approves it')
+        expect(kept[0]).not.toContain('without a persons own yes')
+      }
+    }
+    expect(toolWordsFrom(ownCall('mcp__shipit__save', {}), "It will not go on without a person's own yes.")).toHaveLength(1)
+    for (const tool of ['mcp__manual-steps__steps', 'mcp__manual-steps__steps_done']) expect([tool, toolWordsFrom(ownCall(tool, {}), held)]).toEqual([tool, []])
   })
   test('the ways a tool says it: a person has to approve, only a person may override, not without the words of whoever said yes', () => {
     for (const said of [

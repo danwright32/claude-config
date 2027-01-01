@@ -48,7 +48,7 @@ export const interviewRunning = (started: unknown, lastAnswerAt: unknown, now: n
 
 const QUOTE_WORDS_MIN = 3
 
-const plainWords = (text: string): string =>
+export const plainWords = (text: string): string =>
   text
     .toLowerCase()
     .replace(/['\u2018\u2019]/g, '')
@@ -114,6 +114,20 @@ export const needsRead = (given: unknown): NeedsRead => {
   return { given: typeof given === 'string' ? given.trim() : '', either: read, closest: read.length > 0 || words === '' ? [] : closestTo(words) }
 }
 
+const NAMED_MAX = 60
+export const named = (text: string, longest = NAMED_MAX): string => {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > longest ? `${line.slice(0, longest - 3).trimEnd()}...` : line
+}
+const meant = (kinds: readonly NeedsKind[], joined: string): string => kinds.map(kind => `"${kind}" (${NEEDS[kind]})`).join(joined)
+export const NEEDS_LISTED = meant(KINDS, ', ')
+export const unreadReason = (needs: unknown, judged: 'question' | 'step'): string => {
+  const read = needsRead(needs)
+  if (read.kind !== undefined) return ''
+  if (read.either.length > 1) return `"${named(read.given)}" could mean ${meant(read.either, ' or ')}, and the guard does not guess. Give the one that is true of this ${judged} by its own name. Until then `
+  return read.closest.length === 0 ? '' : `"${named(read.given)}" is no reason the guard knows. The closest ${read.closest.length === 1 ? 'is' : 'are'} ${meant(read.closest, ' and ')}. Until it is given by a name the guard knows, `
+}
+
 const WHO = '(?:persons?|people|humans?|someone|somebody|users?|owners?|operators?|reviewers?|approvers?|admins?|administrators?|maintainers?|dan)'
 const WHOSE = '(?:persons|humans|someones|somebodys|users|owners|operators|reviewers|approvers|admins|administrators|maintainers|dans|his|her|their)'
 const BY_HAND = '(?:own|explicit|manual|human|written)'
@@ -158,6 +172,17 @@ const yesNeededAt = (plain: string): { at: number; says: string }[] => {
   }
   return places
 }
+
+const OUR_OWN_WORDS = [NEEDS['tool-asked'], ...READ_AS.filter(([, ...kinds]) => kinds.includes('tool-asked')).map(([words]) => words)].flatMap(text => {
+  const plain = plainWords(text)
+  const [asks] = yesNeededAt(plain)
+  if (asks === undefined) return []
+  const read = (words: string): string => words.trim().replace(/\bpersons\b/g, 'person ?s')
+  const [before, says, after] = [read(plain.slice(0, asks.at)), read(asks.says), read(plain.slice(asks.at + asks.says.length))]
+  return [`${before} ${says}(?: ${after})?`, ...(after === '' ? [] : [`${says} ${after}`])]
+})
+const OURS = new RegExp(`(?<![^ ])(?:${OUR_OWN_WORDS.join('|')})(?![^ ])`, 'g')
+const withoutOurs = (plain: string): string => plain.replace(OURS, '/')
 
 const HIM = '(?:me|dan)'
 const HIS_OWN = '(?:my|dans)'
@@ -249,7 +274,7 @@ export const ownWordsOf = (input: unknown): string => plainWords(textsIn(input).
 
 export const yesNeededIn = (text: string, ...own: readonly string[]): string[] => {
   const scanned = text.length > 2 * SCANNED_EACH_END ? `${text.slice(0, SCANNED_EACH_END)}\n${text.slice(-SCANNED_EACH_END)}` : text
-  const plain = plainWords(scanned)
+  const plain = withoutOurs(plainWords(scanned))
   const words = plain.split(' ')
   const kept: { from: number; to: number; saysFrom: number; saysTo: number }[] = []
   let [read, wordsBefore] = [0, 0]
@@ -288,6 +313,8 @@ export const withoutToolWords = (toolSaid: readonly string[], quote: unknown, wh
 }
 
 export type Served = { quote: string; question: string }
+export const servedFrom = (kept: unknown): Served[] =>
+  Array.isArray(kept) ? kept.filter((s): s is Served => typeof s === 'object' && s !== null && typeof (s as Served).quote === 'string' && typeof (s as Served).question === 'string') : []
 export const servedBy = (quote: unknown, question: string): Served | undefined => (typeof quote === 'string' ? { quote: plainWords(quote), question: plainWords(question) } : undefined)
 
 const startsOf = (run: readonly string[], message: readonly string[]): number[] =>
