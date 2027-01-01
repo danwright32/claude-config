@@ -30,12 +30,6 @@ As a command:
       Prints, one per line as <file>:<line>, each import under the mod that takes `test` from
       'claude-code/testing' itself rather than from mod-kit's tests/hang-ceiling.ts (#1577). Exit 1
       when a file cannot be read, naming it.
-  ts_source.py own-timings <mod dir>
-      Prints, one per line as <file>:<line><TAB><what>, each place the mod's tests read real elapsed
-      time themselves: the global performance, process.hrtime, Bun.nanoseconds, or one reading of
-      Date taken from another (#6145). mod-kit's tests/fastest-times.ts is the one file left out. Not
-      followed: Date read through a helper, or two readings compared without a subtraction. Exit 1
-      when a file cannot be read.
   ts_source.py real-waits <mod dir>
       Prints, one per line as <file>:<line><TAB><what>, each wait on real time in the mod's tests: a
       setTimeout or setInterval whose delay is not a number at or under REAL_WAIT_FLOOR_MS, Bun.sleep,
@@ -693,6 +687,13 @@ DATE_READ = r"(?:Date\s*\.\s*now\s*\(\s*\)|\+?\s*new\s+Date\s*(?:\(\s*\))?(?:\s*
 DATE_KEPT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=;,)\n]*)?=\s*" + DATE_READ + r"(?=\s*(?:[;,)\n]|$))")
 
 
+EMPTY_DATE = re.compile(r"new\s+Date\s*\(\s*\)")
+
+
+def without_given_dates(code, text):
+    return EMPTY_DATE.sub(lambda m: m[0] if m[0] == text[m.start():m.end()] else m[0].replace("Date", "    "), code)
+
+
 def own_timings(mod):
     found, failed = [], 0
     is_kit = os.path.basename(os.path.normpath(mod)) == "mod-kit"
@@ -703,7 +704,7 @@ def own_timings(mod):
             found.append(f"{rel}\tcannot be read: {why}")
             failed = 1
             continue
-        code = code_only(text, is_jsx(rel))
+        code = without_given_dates(code_only(text, is_jsx(rel)), text)
         hits = [(m.start(), STOPWATCH_NAMES[m.lastindex - 1]) for m in STOPWATCH.finditer(code)]
         kept = sorted({m.group(1) for m in DATE_KEPT.finditer(code)})
         names = "".join(rf"|{re.escape(name)}(?:\s*\.\s*(?:getTime|valueOf)\s*\(\s*\))?" for name in kept)

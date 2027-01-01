@@ -347,6 +347,9 @@ const aged = world({ movingAt: Date.now() - 11 * 60_000, seenAt: now - HOUR })
 const said = "expect(performance.now() - from) and Date.now() - now"
 const sent = clock.now()
 expect(clock.now() - sent).toBe(0)
+const opens = new Date('2026-01-01').getTime()
+const closes = new Date('2026-01-02').getTime()
+expect(closes - opens).toBe(DAY)
 const shown = { performance: 3, skill: page.performance }
 takesUnder({ times: 6, leastRounds: 7, yardstick: reading(100), subject: reading(400) })
 TS
