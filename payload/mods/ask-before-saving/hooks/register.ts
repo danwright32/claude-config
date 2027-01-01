@@ -78,6 +78,8 @@ import {
   noSaveWaiting,
   notTriedByEdit,
   cannotCheck,
+  cannotReadRemoval,
+  type Failure,
   rerunInGrace,
   dialogOptions,
   display,
@@ -716,10 +718,8 @@ const dueIn = ($: EngineInterface, ms: number): Due => {
 }
 const dueFor = ($: EngineInterface, tool: string): Due | undefined => (tool === 'Bash' ? dueIn($, LOOKS_MS) : undefined)
 
-// What a call saves and what it removes, as one hook judges it: `targets` and `removes`, or `held`,
-// the refusal for a call nothing could be said of. `late` marks a reading made from the words alone.
 type Judged = { targets: Targets; removes: AskBeforeSavingRemoval[]; late?: true }
-type Held = { held: string }
+type Held = { held: Failure }
 
 // A Bash call read from its words alone, once its looks ran out of time (#3478, the fifth fix
 // round): the same judgement with nothing asked of the disk, each answer it would have given taken
@@ -731,7 +731,6 @@ type Held = { held: string }
 // for something. It never throws and has a time of its own, so a call is never passed, and a hook
 // never fails a second time, for want of this.
 const fromWords = async ($: EngineInterface, input: Record<string, unknown>, at: Where): Promise<Judged | Held> => {
-  const held = (why: string): Held => ({ held: cannotCheck({ message: why }) })
   try {
     return await dueIn($, WORDS_MS).within(async () => {
       const unread = { inputs: false }
@@ -745,14 +744,14 @@ const fromWords = async ($: EngineInterface, input: Record<string, unknown>, at:
         },
       }
       const targets = await lastingTargets($, 'Bash', input, at, none)
-      if (unread.inputs) return held(NO_ANSWER.message)
+      if (unread.inputs) return { held: NO_ANSWER }
       const command = String(input.command ?? '')
       const w = targets.writes
       const removes = w === undefined || !(w.changes ?? []).some(c => takesAway(c.does)) ? NO_REMOVALS : removalsUnseen(await candidatesOf($, command, at.home, unmarked(w), none), at.home)
-      return targets.files.length || removes.length ? { targets, removes, late: true as const } : held(NO_ANSWER.message)
+      return targets.files.length || removes.length ? { targets, removes, late: true as const } : { held: NO_ANSWER }
     })
   } catch (err) {
-    return held(err instanceof Late ? NO_ANSWER.message : `${NO_ANSWER.message}, and its words could not be read either: ${message(err)}`)
+    return { held: err instanceof Late ? NO_ANSWER : { message: `${NO_ANSWER.message}, and its words could not be read either: ${message(err)}` } }
   }
 }
 
@@ -1219,7 +1218,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     // What it removes is read only where it saves nothing, as it always was. A Bash call whose
     // looks ran out of time is judged from its words, and one nothing can be said of is refused.
     const read = await judged($, tool, input, at, dueFor($, tool), t => !t.files.length)
-    if ('held' in read) return { deny: read.held }
+    if ('held' in read) return { deny: cannotCheck(read.held) }
     const { targets, removes: gone } = read
     if (targets.files.length) {
       const where = targets.files.join(', ')
@@ -1462,7 +1461,7 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   // it the call is judged from its words alone, and one nothing can be said of is refused.
   const due = dueFor($, tool)
   const read = await judged($, tool, input, at, due)
-  if ('held' in read) return { decision: 'deny', reason: read.held }
+  if ('held' in read) return { decision: 'deny', reason: cannotCheck(read.held) }
   const { targets, removes } = read
   const { files } = targets
   // A command that removes lasting memory, moves it away or empties it (#3402) is judged by itself, under the
@@ -1653,9 +1652,6 @@ export const register: Register = on => {
   // build holds it with the fixed words built here, so the catch never throws (neverThrows, #2039).
   const heldCall = { deny: cannotCheck(undefined) }
   const heldCheck = { decision: 'deny' as const, reason: cannotCheck(undefined) }
-  // A catch's rerun starts only while half its 1,000 ms grace is left (rerunInGrace, built on
-  // withinGrace, #2039): one cut at the grace lets the call run unjudged, so with less left the call
-  // is held, in the engine's own words for a hook out of time.
 
   // A hook that failed after passing the call on had it judged beneath, by the tool.check hook and
   // every guard there, and maybe run: its result is replayed, never refused as a save it may already
@@ -1820,7 +1816,7 @@ export const register: Register = on => {
       // fix round): a disk that still does not answer leaves the question the words alone give,
       // which says so, and his answer then holds exactly that.
       const read = await judged($, q.tool, q.input, at, dueFor($, q.tool))
-      if ('held' in read) return { deny: `Ask before saving could not read what this removal takes now (${NO_ANSWER.message}), so nothing is approved. Ask him again.` }
+      if ('held' in read) return { deny: cannotReadRemoval(read.held) }
       const { targets, removes } = read
       const waitsNoMore = () => update($, pendingRef, p => (p ?? []).filter(x => x.id !== id))
       if (!removes.length) {

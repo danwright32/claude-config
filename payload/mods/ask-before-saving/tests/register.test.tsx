@@ -4887,6 +4887,8 @@ test('a file emptied, a pattern moved and a folder taken whole are each said fro
   expect(w.ran).toEqual([])
 })
 
+const DISK_TIMED_OUT =
+  'Not run: Ask before saving ran out of time, so it could not check whether this writes lasting memory (the disk did not answer in time). This is not a judgment that the call is unsafe or that it saves anything. Send the same call again, unchanged, and do not ask Dan about it: "One unchanged resend after no verdict" in ~/.claude/CLAUDE.md says how many times and how long to wait.'
 asking('a save whose folder the disk never answers about is asked about by the words alone, and one whose patch cannot be read is refused, never run (#3478)', withKit, async ($, on) => {
   const w = world($, on, { files: KEPT, unanswered: ['/tmp/hung/.git', '/Volumes/backup/fix.patch'] })
   // A rules file in a temporary folder counts only inside a checkout, which the disk is asked: with
@@ -4907,9 +4909,64 @@ asking('a save whose folder the disk never answers about is asked about by the w
   await w.unansweredAt(2)
   await w.clock.advance(LOOKS_MS)
   const held = refusalOf(await patched)
-  expect(held).toBe('Not saved: Ask before saving could not check whether this writes lasting memory (the disk did not answer in time). Tell Dan what you meant to save instead.')
+  expect(held).toBe(DISK_TIMED_OUT)
   expect(w.ran).toEqual([])
   expect(w.asked).toEqual([])
+})
+
+asking('a call sent again after the guard ran out of time is judged in full: asked about, refused or run as if first sent then (#5614)', withKit, async ($, on) => {
+  const PATCH = '/Volumes/backup/fix.patch'
+  const unanswered = [PATCH]
+  const w = world($, on, { files: { ...KEPT, [PATCH]: PATCH_FILE('a/CLAUDE.md') }, agents: ['agent-a1'], unanswered })
+  const input = { tool: 'Bash', command: `git apply ${PATCH}` }
+  let looks = 0
+  const timedOut = async (agentId?: string) => {
+    const sent = call($, { ...input, ...(agentId ? { agentId } : {}) })
+    await w.unansweredAt(++looks)
+    await w.clock.advance(LOOKS_MS)
+    return refusalOf(await sent)
+  }
+  expect(await timedOut()).toBe(DISK_TIMED_OUT)
+  expect(w.ran).toEqual([])
+
+  unanswered.length = 0
+  const asked = refusalOf(await call($, input))
+  expect(asked).toContain(ASKS)
+  expect(asked).toContain('CLAUDE.md')
+  expect(refusalOf(await call($, { ...input, agentId: 'agent-a1' }))).toContain('only the main session may do, after asking Dan; a subagent never asks him')
+  expect(w.ran).toEqual([])
+
+  unanswered.push(PATCH)
+  expect(await timedOut()).toBe(DISK_TIMED_OUT)
+  expect(await timedOut('agent-a1')).toBe(DISK_TIMED_OUT)
+  expect(w.ran).toEqual([])
+
+  unanswered.length = 0
+  w.files[PATCH] = PATCH_FILE('a/notes.md')
+  expect(refusalOf(await call($, input))).toBe('')
+  expect(w.ran.map(r => r.input.command)).toEqual([input.command])
+  expect(w.asked).toEqual([])
+})
+
+test("a removal's question the guard ran out of time on is to be sent again, and is judged in full when it is (#5614)", withKit, async ($, on) => {
+  const PATCH = `${CWD}/fix.patch`
+  const unanswered: string[] = []
+  const w = world($, on, { files: { ...KEPT, [PATCH]: PATCH_FILE('a/notes.md') }, unanswered })
+  const removal = refusalOf(await call($, { tool: 'Bash', command: SWEEP }))
+  expect(removal).toContain(`${NOT_DELETED}: this deletes lasting memory (${SWEPT})`)
+  const question = `Delete ${SWEPT}: it was written up elsewhere?`
+  unanswered.push(PATCH)
+  const asking = askRemoval($, w, removal, 'Delete', question)
+  await w.unansweredAt(1)
+  await w.clock.advance(LOOKS_MS)
+  expect((await asking).deny).toBe(
+    'Not asked: Ask before saving ran out of time, so it could not read what this removal takes now (the disk did not answer in time). Nothing is approved. This is not a judgment of the removal. Send the same question again, unchanged: "One unchanged resend after no verdict" in ~/.claude/CLAUDE.md says how many times and how long to wait.',
+  )
+  expect(w.asked).toEqual([])
+  unanswered.length = 0
+  expect((await askRemoval($, w, removal, 'Keep as is', question)).deny).toBeUndefined()
+  expect(w.asked.length).toBe(1)
+  expect(w.ran).toEqual([])
 })
 
 asking("a subagent's move to a place the disk never answers about is refused from its words, and Dan's permanent words never skip the question (#3478)", withKit, async ($, on) => {
