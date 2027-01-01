@@ -259,9 +259,9 @@ lib/merge-read.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-blo
 lib/whole-number.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-block-red-merge-override.sh
 payload-write-gate.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
 lib/payload-write-gate-text-forms-harness.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
-lib/pr-opening-check-harness.sh|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh
-lib/pr-opening-check.sh|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh
-lib/ci-direct-checks.py|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh
+lib/pr-opening-check-harness.sh|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh test-pr-opening-check-line.sh
+lib/pr-opening-check.sh|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh test-pr-opening-check-line.sh
+lib/ci-direct-checks.py|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh test-pr-opening-check-line.sh
 PAIRS
 } | LC_ALL=C sort -u > "$R/want"
 cut -f2 "$R/want" | LC_ALL=C sort -u > "$R/changed"

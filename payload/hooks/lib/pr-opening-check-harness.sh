@@ -79,6 +79,11 @@ while IFS=$'\t' read -r part s; do
   out="$(bash "$root/$s" 2>&1)"; rc=$?
   sum="$(printf '%s\n' "$out" | sed -n 's/^SUITE-RESULT passed=\([0-9]*\) failed=\([0-9]*\)$/\1 passed, \2 failed/p')"
   stop="$(printf '%s\n' "$out" | sed -n 's/^SUITE-DEADLINE-UNMEASURED //p')"
+  halted="$(printf '%s\n' "$out" | sed -n -E "s/^STOPPED BY THE RUN: $name was (still running|not started).*/\1/p" | tail -n 1)"; halted_note=""
+  case "$halted" in
+    "still running") echo "run-all-tests: BACKSTOP: $name was still running 150s before the deadline in HOOK_TESTS_DEADLINE, so it was stopped, and the run reports it as failed rather than being cancelled with no word."; halted_note=" (not rechecked: the run's backstop stopped it)" ;;
+    "not started") halted_note=" (not run: the run's backstop had fired before it started)" ;;
+  esac
   echo "run-all-tests progress: $ran of $total suite(s) finished, 0m 1s in, $name exited $rc"
   blind="$(printf '%s\n' "$out" | sed -n 's/^SUITE-UNMEASURED //p')"
   if [ -n "$stop" ]; then
@@ -90,7 +95,7 @@ while IFS=$'\t' read -r part s; do
   else
     failed=$((failed + 1)); failed_names="$failed_names $name"
     [ -n "$sum" ] || { sum="(no result line, and no tally could be read)"; guessed="$guessed $name"; }
-    table+="$(printf '  FAIL  %-38s %-26s (1s)' "$name" "$sum")"$'\n'
+    table+="$(printf '  FAIL  %-38s %-26s (1s)%s' "$name" "$sum" "$halted_note")"$'\n'
     table+="          load average 1.00 on 12 cores"$'\n'
     detail="$(printf '%s\n' "$out" | awk -v max="${FAKE_DETAIL_MAX:-40}" '
       /^ *(FAIL|not ok)/ { n++; if (n <= max) print "          " $0 }
@@ -101,6 +106,7 @@ while IFS=$'\t' read -r part s; do
   hold="${RUNNER_HOLD:-}"; [ "${root##*/}" != base ] || hold="${RUNNER_BASE_HOLD:-$hold}"
   while [ "$ran" -eq 1 ] && [ -n "$hold" ] && [ -e "$hold" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
 done < "$HOOK_TESTS_DEALT"
+[ -z "${RUNNER_ENDS_AT:-}" ] || [ "${root##*/}" = base ] || { printf '%s\n' "$RUNNER_ENDS_AT" > "$RUNNER_CLOCK.new" && mv -f "$RUNNER_CLOCK.new" "$RUNNER_CLOCK"; }
 printf '%s' "$table"
 [ -z "$guessed" ] || { echo "NO RESULT LINE from:$guessed"; echo "  Their scores were guessed from their prose."; }
 said_ran="$(cat "$root/runner-says-ran" 2>/dev/null || echo "$ran")"

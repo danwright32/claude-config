@@ -1,58 +1,4 @@
 #!/usr/bin/env bash
-#
-# full-run-slot.sh: this Mac's ONE slot for whole runs of run-all-tests.sh, so parallel full runs
-# queue instead of competing (claude-config#2012). Sourced by the runner, never executed.
-#
-# WHY. The runner sizes its parallelism per RUN (up to 8 processes), not per Mac. Around midnight ET
-# on 2026-11-01 five builders each ran the full suite before pushing, at once: load averages of 270
-# to 410 on 12 cores, one run finishing 9 of 243 suites in 30 minutes, and test-merge-when-ready.sh
-# stopped at its 1200 second wall clock by load alone. The sync suite's lock covered one suite, so
-# the rest of each run competed with every other.
-#
-# WHAT IT IS. Not a new kind of lock (L655): the queue is lib/merge-turn.sh itself, the per
-# repository turn merge-when-ready.sh takes and tools/load-window.sh already reuses as this Mac's
-# load window turn. Numbered tickets, each naming its run's pid and that process's start time, in
-# one folder: ${CLAUDE_HOME:-$HOME/.claude}/state/full-run-slot/full-run, or HOOK_TESTS_SLOT_DIR.
-# CLAUDE_HOME is honoured so a suite pointing it at a fixture home never queues behind this Mac's
-# real runs. The ticket's label is the checkout the run is about, so a waiting run can say whose
-# run it is waiting for.
-#
-# IN THE ORDER THEY ARRIVED (claude-config#2828). Runs are served by ticket number, which is the order
-# they joined. A waiting run whose ticket another run removed (a run reading its start time in another
-# time zone took it for gone, before merge-turn.sh judged starts in one fixed form) takes the same
-# number back rather than joining at the back behind every run that arrived after it, and says so
-# once. On 2026-11-12 a run refused after 60 minutes had in fact been served in order: the three runs
-# that held the slot while it waited had all joined before it, and the bound was then on the whole
-# wait, so a run fourth in line behind full runs of 20 to 30 minutes each was refused by design.
-#
-# A WAIT IS NEVER SILENT. A run that has to wait says so at once, naming the holder's pid, its
-# checkout and how long it has held the slot, says it again whenever the holder changes, and says
-# "still waiting" with the time so far every HOOK_TESTS_SLOT_SAY_EVERY seconds (60), so working,
-# still alive and failed are three different things on screen.
-#
-# HOOK_TESTS_SLOT_WAIT still bounds the WHOLE wait, but only when it is set: claude-sync's pull hands
-# its own run half of its 1800 second deadline there, so a run the slot keeps waiting refuses inside
-# that deadline however the line moves, and the pull says the suite waited for the slot and ran
-# nothing, records it, and runs it again on the next pull (claude-config#2758). With no bound of its
-# own the pull stopped the run while it was still queued and reported it as a suite "still running".
-# That refusal keeps the words the pull reads ("waited <d> for this Mac's full suite slot, the most
-# HOOK_TESTS_SLOT_WAIT allows, and <who>. Nothing was run."). Both refusals name who holds the slot.
-#
-# FAILS OPEN. A slot folder that cannot be made or written does not stop the tests: the run goes
-# ahead without queueing and says so, because a broken state folder must never be the reason a
-# verdict is missing.
-#
-# Settings, refused when unreadable rather than guessed (L50): HOOK_TESTS_SLOT_STILL,
-# HOOK_TESTS_SLOT_WAIT (unset: no bound on the whole wait), HOOK_TESTS_SLOT_HOLD, HOOK_TESTS_SLOT_SAY_EVERY (whole seconds), HOOK_TESTS_SLOT_POLL (seconds
-# between looks, 2). Seams, so its tests never wait on a real clock (L290, L524):
-# HOOK_TESTS_SLOT_NOW (a command printing epoch seconds) and HOOK_TESTS_SLOT_SLEEP (the sleep
-# between looks). A HOOK_TESTS_SLOT_NOW read that is not a whole number refuses the run, exit 1,
-# naming what it printed, and gives back any place it took (claude-config#2828).
-#
-#   full_run_slot_settings          validates the settings; returns 1 with FULL_RUN_SLOT_ERR
-#   full_run_slot_release           gives the slot back; safe to call twice
-#   full_run_slot_line              prints "<held|waits> <pid> <joined epoch>" for each run in line,
-#                                   the one holding the slot and those waiting; read only (#4676)
 
 FULL_RUN_SLOT_HELD=""
 FULL_RUN_SLOT_ERR=""
@@ -234,9 +180,6 @@ full_run_slot_release(){
   return 0
 }
 
-# The pid a ticket names is the runner's own ($$ of run-all-tests.sh), which is the process the suite
-# pile check sees. Sets TURN_REPO_DIR, so a caller that holds a place of its own reads this from a
-# subshell.
 full_run_slot_line(){
   MWR_TURN_DIR="$(full_run_slot_dir)" turn_open "full-run"
   turn_line

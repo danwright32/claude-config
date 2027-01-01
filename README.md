@@ -8386,20 +8386,29 @@ has 150 seconds to report (a setting, not measured). Only when it says nothing i
 `STOPPED`. A deadline under 10 minutes, which only a hand setting gives, is not handed over, since
 150 seconds would be much of it: the check stops everything then.
 
+The suites that failed and were not late are then run again on main, as on any run. That comparison
+has up to 30 minutes of its own, or as long as the deadline where that is shorter, so one begun at
+or near the deadline is not lost (a setting, not measured). The line that starts it says so. A
+comparison that could not be made, or had not finished in that time, is stopped alone: each failure
+it was for says it was not compared with main and why, and the other suites still count. A lessons
+review still going when the time is up is asked for once more before it is called late.
+
 **A large check waits its turn on this Mac (#5726).** A check that picks any suite beyond those the
 push gate lists takes the one place this Mac keeps for large runs, which whole suite runs take too
 (`lib/full-run-slot.sh`, "the full suite slot" under "Tests"), so two large checks never run their
 suites side by side. A check that picks no more than the push gate lists never waits.
 `line_wanted` in `lib/pr-opening-check.sh` is the one place that says which checks wait. The place
 is taken after the suites are picked and before any starts, and the deadline is moved on by the
-time spent waiting. While it waits it says `IN LINE`, with which run holds the place (its folder
-and, for an opening check, its branch) and for how long, and repeats that every minute. The
-`verdict` question answers that the check is in line and has started no suite. A check's ticket
-carries how long it may hold the place, its deadline and ten minutes. A ticket with no such number
-is held to the 45 minutes every ticket was before (settings, not measured). A holder that was killed, or whose process number another program
-has now, is passed over at once. The place is given back when the suites end, and on every other
-way out. A check that cannot wait any longer, since the line has stood still past its bound, runs
-nothing, says `FAILED: this Mac's line for large runs`, and records no pass.
+time spent waiting, for a check the line turned away too. While it waits it says `IN LINE`, with
+which run holds the place (its folder and, for an opening check, its branch) and for how long, and
+repeats that every minute. The `verdict` question answers that the check is in line and has
+started no suite. A check's ticket carries how long it may hold the place: its deadline, the
+comparison's own time and ten minutes. A ticket with no such number is held to the 45 minutes
+every ticket was before (settings, not measured). A holder that was killed, or whose process
+number another program has now, is passed over at once. The place is given back once the last
+suite has ended, the comparison with main included, so neither a workflow's script nor the lessons
+review still going holds the next check up, and it is given back on every other way out. A check
+that cannot wait any longer, since the line has stood still past its bound, runs nothing, says `FAILED: this Mac's line for large runs`, and records no pass.
 
 A merge is never in this line. The suites the merge helper runs itself (#3312) set
 `HOOK_TESTS_SLOT=0`, so a merge that meets a large check runs beside it, as it did before. A whole
