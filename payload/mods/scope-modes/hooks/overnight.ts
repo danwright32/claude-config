@@ -462,15 +462,11 @@ const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Lo
 }
 
 const ENV_SPLIT = /(?:^|[\s;&|(])env\s+(?:\S+\s+)*?(?:-S|--split-string)\b/
-const GH_SETTING = /\b(GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)\+?=/g
-const GH_NAMING = /\b(GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)\b/g
-const ACCOUNT_TOKENS: ReadonlySet<string> = new Set(['GH_TOKEN', 'GITHUB_TOKEN'])
-export const hidden = (call: Pick<OvernightCall, 'raw' | 'commands'>, tokens: 'count' | 'pass' = 'count'): string | undefined => {
-  const first = (names: RegExp) => [...call.raw.matchAll(names)].map(m => m[1] as string).find(n => tokens === 'count' || !ACCOUNT_TOKENS.has(n))
-  const set = first(GH_SETTING)
-  if (set) return `${set} is set in the line`
-  const named = tokens === 'pass' ? first(GH_NAMING) : undefined
-  if (named) return `${named} is named in the line`
+const hidden = (call: OvernightCall): string | undefined => {
+  // Anywhere in the line, quotes included, so `env -S 'GH_REPO=x gh ...'` is seen too. One written
+  // NAME+=value reaches gh as well, the value added to what the name held.
+  const set = /\b(GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)\+?=/.exec(call.raw)
+  if (set) return `${set[1]} is set in the line`
   if (call.commands.some(c => name(c.words[0]) === 'gh' && c.xargs)) return 'xargs feeds gh its words'
   // A file sourced in the same line can set any of those without the line showing it, and so can
   // a string env -S splits into a command.

@@ -254,26 +254,6 @@ const IN_FRONT_OF_GH = [
 const wrapped = (front: string, gh: string): string => (front.endsWith('/') ? `${front}${gh}` : front === 'find . -maxdepth 0 -exec' ? `${front} ${gh} \\;` : `${front} ${gh}`)
 const IN_A_SHELL = (gh: string): string[] => [`bash -c '${gh}'`, `sh -c "${gh}"`, `zsh -lc '${gh}'`, `(${gh})`, `{ ${gh}; }`, `echo $(${gh})`, `true && ${gh}`, `cd /tmp && npx ${gh}`, `bash -c "sh -c 'npx ${gh}'"`, `env FOO=1 nice npx bunx ${gh}`]
 const spellings = (gh: string): string[] => [...IN_FRONT_OF_GH.map(front => wrapped(front, gh)), ...IN_A_SHELL(gh)]
-const HELD_BEFORE_ASKING = ['env GH_PAGER=cat', 'GH_PAGER=cat', 'eval', 'echo x | xargs', 'find . -maxdepth 0 -exec']
-const askedSpellings = (gh: string): string[] => [...IN_FRONT_OF_GH.filter(front => !HELD_BEFORE_ASKING.includes(front)).map(front => wrapped(front, gh)), ...IN_A_SHELL(gh)]
-
-test('asleep, a listed workflow start behind any word that runs gh is asked of GitHub like a plain one, and refused when GitHub shows no open pull request (#4925)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, ...pulls() } })
-  await start($ as never, clock)
-  const got: { command: string; said: string }[] = []
-  for (const [i, command] of askedSpellings(NAMED_START).entries()) got.push({ command, said: await call($ as never, bash(command, `s${i}`)) })
-  expect(got.filter(g => g.said === 'ran').map(g => g.command)).toEqual([])
-  expect(got.filter(g => !g.said.includes('GitHub shows no open pull request from fix-1 in o/r'))).toEqual([])
-})
-
-test('asleep, a listed workflow start behind any word that runs gh is refused as one to send again when GitHub could not be asked (#4925)', withDeps, async ($, on) => {
-  const { clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, [asks(pullsEndpoint('o/r', 'fix-1'), PULLS_PICK)]: { fails: 'HTTP 502: Bad Gateway' } } })
-  await start($ as never, clock)
-  const got: { command: string; said: string }[] = []
-  for (const [i, command] of askedSpellings(NAMED_START).entries()) got.push({ command, said: await call($ as never, bash(command, `s${i}`)) })
-  expect(got.filter(g => g.said === 'ran').map(g => g.command)).toEqual([])
-  expect(got.filter(g => !g.said.includes('GitHub could not be asked whether fix-1 has an open pull request in o/r (HTTP 502: Bad Gateway)'))).toEqual([])
-})
 
 test('asleep, a rerun behind any word that runs gh is refused as more than the one plain command, whatever started the run (#4919)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...night(ONLY_MERGES), night: run('12', 'pull_request') })
@@ -448,7 +428,46 @@ const GOES_ELSEWHERE = [
   `alias -g fix-1=main\n${START}`,
 ]
 
-test('asleep, a listed workflow start that xargs feeds or find runs, or one in a line that may send gh somewhere its words do not show, is refused before GitHub is asked (#4925)', withDeps, async ($, on) => {
+const ONE_START =
+  'Send the start as a call of its own on one line: gh workflow run <file> --ref <branch>, with --repo <owner/name> at most, nothing before it but cd <folder> &&, GH_TOKEN=$(gh auth token -u <account>) and rtk, and nothing after it but output redirections and one pipe into tail, head or cat. If it is still refused, leave it unstarted and write a note for the morning report saying what is waiting and why; carry on with other work.'
+const NOT_PLAIN_START = `Blocked overnight: this would run a workflow (gh workflow run), and visual.yml is started overnight only where the whole call is one plain start command, and this call is not. ${ONE_START}`
+const PLAIN_STARTS = [
+  START,
+  NAMED_START,
+  `${START} --repo o/r`,
+  `cd /repo && ${START}`,
+  `rtk ${START}`,
+  `GH_TOKEN=abc ${START}`,
+  `GH_TOKEN=$(gh auth token -u work) ${START}`,
+  `GH_TOKEN="$(gh auth token --user work)" rtk ${START}`,
+  `${START} 2>&1 | tail -3`,
+  `${START} > /tmp/out.txt 2>&1`,
+  `cd /repo && GH_TOKEN=$(gh auth token -u work) rtk ${NAMED_START} 2>&1 | head -5`,
+  `gh workflow run "visual.yml" --ref 'fix-1'\n`,
+]
+const GH_ACTS_ELSEWHERE = [
+  `env -C /other ${START}`,
+  `sudo -D /other ${START}`,
+  `pnpm -C /other exec ${START}`,
+  `pnpm -r exec ${START}`,
+  `export GIT_DIR=/other/.git; ${START}`,
+  `GIT_DIR=/other/.git ${START}`,
+  `GIT_WORK_TREE=/other GIT_DIR=/other/.git ${START}`,
+  `GH_TOKEN=$(cat token.txt) ${START}`,
+  `GH_TOKEN=$(gh auth token -u work; echo x) ${START}`,
+  `GH_TOKEN=$(gh auth token -u work --hostname ghe.example.com) ${START}`,
+  `rtk GH_TOKEN=abc ${START}`,
+  `/opt/homebrew/bin/${START}`,
+  `${START} && sleep 20 && gh run list --limit 3`,
+  `${START}; echo "$HOME"`,
+  `${START} | tee out.txt`,
+  `${START}\n${START}`,
+  `for i in 1 2; do ${START}; done`,
+  `PATH=/tmp/x:$PATH ${START}`,
+]
+const REFUSED_BY_AN_OLDER_RULE = [`find . -maxdepth 0 -exec ${START} {} \\;`, `find . -name x -exec ${START} {} +`]
+
+test('asleep, a listed workflow start goes ahead only as one plain command that is the whole call, and any other call that makes one is refused before GitHub is asked (#4925)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, ...pulls(OPEN_PULL) } })
   await start($ as never, clock)
   const sent = async (commands: string[], id: string) => {
@@ -456,19 +475,52 @@ test('asleep, a listed workflow start that xargs feeds or find runs, or one in a
     for (const [i, command] of commands.entries()) got.push({ command, said: await call($ as never, bash(command, `${id}${i}`)) })
     return got
   }
-  const AS_WRITTEN = 'in o/r, which only merges overnight, a workflow is started only as gh workflow run <file> --ref <branch>, the file one mods/sleep-repos.local.json lists for it and the branch one with an open pull request'
-  expect((await sent(FED_BY_XARGS, 'x')).filter(g => !g.said.includes(`${AS_WRITTEN}, and xargs feeds it words this reader does not see`))).toEqual([])
-  expect((await sent(RUN_BY_FIND, 'f')).filter(g => !g.said.includes(`${AS_WRITTEN}, and find runs it, with whatever words find adds and once for each file it finds`))).toEqual([])
-  expect((await sent(RUN_BY_ANOTHER, 'a')).filter(g => !/^Blocked overnight: this would run a workflow \(gh workflow run\), and in o\/r, which only merges overnight, .*, and [\w.-]+ runs it, and this reader does not know that program to run a command once and as it is written\. /.test(g.said))).toEqual([])
-  const elsewhere = await sent(GOES_ELSEWHERE, 'e')
-  expect(elsewhere.filter(g => !g.said.startsWith('Blocked overnight: this would run a workflow (gh workflow run), and gh may go somewhere the words of this line do not show ('))).toEqual([])
-  expect(elsewhere[0]?.said).toBe(
-    'Blocked overnight: this would run a workflow (gh workflow run), and gh may go somewhere the words of this line do not show (GH_REPO is set in the line), so where this would start visual.yml could not be told. Send the start as a call of its own, gh workflow run <file> --ref <branch>, with nothing else in the line but cd <folder> && in front of it, where GH_TOKEN=<token> may stand before gh. If it is still refused, leave it unstarted and write a note for the morning report saying what is waiting and why; carry on with other work.',
-  )
-  expect((await sent(HELD_BEFORE_ASKING.map(front => wrapped(front, NAMED_START)), 'h')).filter(g => !g.said.startsWith('Blocked overnight: this would run a workflow (gh workflow run), and '))).toEqual([])
+  const behind = spellings(NAMED_START).filter(c => c !== `rtk ${NAMED_START}`)
+  const refused = await sent([...GH_ACTS_ELSEWHERE, ...behind, ...FED_BY_XARGS, ...RUN_BY_FIND, ...RUN_BY_ANOTHER, ...GOES_ELSEWHERE], 'n')
+  expect(refused.filter(g => !g.said.startsWith('Blocked overnight: this would run a workflow (gh workflow run), and '))).toEqual([])
+  expect(refused.filter(g => g.said !== NOT_PLAIN_START).map(g => g.command)).toEqual(REFUSED_BY_AN_OLDER_RULE)
   expect(githubAsks(w)).toEqual([])
-  const asked = await sent([`GH_TOKEN=abc ${START}`, `GH_TOKEN=$(gh auth token -u work) ${START}`, `cd /repo && ${START} 2>&1 | tail -3`, `${START} && sleep 20 && gh run list --limit 3`, `${START}; echo "$HOME"`], 'ok')
-  expect(asked.filter(g => g.said !== 'ran')).toEqual([])
+  expect((await sent(PLAIN_STARTS, 'p')).filter(g => g.said !== 'ran')).toEqual([])
+  expect(githubAsks(w).length).toBe(2 * PLAIN_STARTS.length)
+})
+
+test('asleep, a rerun through gh api carries only the flags a rerun needs, so one sent to another host with --hostname is refused before GitHub is asked (#4919)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...run('12', 'pull_request'), ...pulls(OPEN_PULL) } })
+  await start($ as never, clock)
+  const got: { command: string; said: string }[] = []
+  const other = [
+    'gh api --hostname ghe.example.com -X POST repos/o/r/actions/runs/12/rerun',
+    'gh api --hostname=ghe.example.com -X POST repos/o/r/actions/runs/12/rerun',
+    'gh api -X POST repos/o/r/actions/runs/12/rerun --hostname github.com',
+    'gh api -X POST repos/o/r/actions/runs/12/rerun --input body.json',
+    'gh api -X POST repos/o/r/actions/runs/12/rerun --paginate',
+    'gh run rerun 12 --failed --hostname ghe.example.com',
+    'gh api -X POST https://ghe.example.com/api/v3/repos/o/r/actions/runs/12/rerun',
+    'gh api -X POST //ghe.example.com/repos/o/r/actions/runs/12/rerun',
+    'gh api -X POST https://api.github.com/repos/o/r/actions/runs/12/rerun',
+  ]
+  for (const [i, command] of other.entries()) got.push({ command, said: await call($ as never, bash(command, `a${i}`)) })
+  expect(got.filter(g => !/^Blocked overnight: this would rerun a workflow run .*, and (?:it carries --(?:hostname|input|paginate), which |its path \(\S+\) does not start at repos\/)/.test(g.said))).toEqual([])
+  expect(githubAsks(w)).toEqual([])
+  expect(Object.keys(w.files).filter(f => f.startsWith(`${RERUNS}/`))).toEqual([])
+  expect(await call($ as never, bash('gh api -X POST repos/o/r/actions/runs/12/rerun -H "Accept: application/vnd.github+json" -f enable_debug_logging=true --silent', 'ok'))).toBe('ran')
+})
+
+for (const env of [{ ghRepoEnv: 'o/other' }, { ghHostEnv: 'ghe.example.com' }]) {
+  test(`asleep, on a night whose lists hold only repositories that may deploy, a rerun is still refused where the session's environment sends gh elsewhere (${Object.keys(env)[0]}) (#4919)`, withDeps, async ($, on) => {
+    const { w, clock } = world(on, { ...night({ mayDeploy: ['o/r'], mergeOnly: [], closed: [] }), ...env, night: {} })
+    await start($ as never, clock)
+    expect(await call($ as never, bash(RERUN))).toMatch(/^Blocked overnight: this would rerun a workflow run \(gh run rerun\), and GH_(?:REPO in this session's environment names o\/other|HOST is set to ghe\.example\.com in this session's environment)/)
+    expect(await call($ as never, bash('gh workflow run deploy.yml', 'c2'))).toMatch(/^Blocked overnight: this would run a workflow \(gh workflow run\), and GH_(?:REPO|HOST) /)
+    expect(githubAsks(w)).toEqual([])
+  })
+}
+
+test("asleep, on a night whose lists hold only repositories that may deploy, a rerun goes ahead as before with nothing in the session's environment sending gh elsewhere (#4919)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night({ mayDeploy: ['o/r'], mergeOnly: [], closed: [] }), ghRepoEnv: 'o/r', ghHostEnv: 'github.com', night: {} })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(RERUN))).toBe('ran')
+  expect(githubAsks(w)).toEqual([])
 })
 
 test('/sleep says so when an entry in the lists file gives a nightWorkflows that is not a list of file names, and every repository waits (#4925)', withDeps, async ($, on) => {

@@ -2,8 +2,8 @@ import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
 import { plainHelperLine } from './mod-kit/helperline.ts'
 import { databaseChange, deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
-import { hidden, otherHost, resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall, type OvernightCall } from './overnight.ts'
-import { CLOSES, FILE_COMMIT, OPENS } from './nightbans.ts'
+import { otherHost, resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall, type OvernightCall } from './overnight.ts'
+import { FILE_COMMIT } from './nightbans.ts'
 import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
 // One file per Mac, ~/.claude/mods/sleep-repos.local.json, holds two lists. It names work
@@ -305,40 +305,6 @@ export const pinnedFormOf = (c: Cmd, home?: string, raw?: string): PinnedForm | 
 
 export const BRANCH_WRITTEN = /^[\w.][\w./-]*$/
 const START_FLAGS: ReadonlySet<string> = new Set(['--ref', '-R', '--repo'])
-const RUNS_IT_ONCE_AS_WRITTEN: ReadonlySet<string> = new Set([
-  ...['env', 'rtk', 'sudo', 'command', 'builtin', 'exec', 'time', 'nice', 'nohup', 'timeout', 'noglob', 'nocorrect', 'chronic', 'unbuffer', 'stdbuf', 'caffeinate', 'script'],
-  ...['op', 'doppler', 'mise', 'npx', 'bunx', 'npm', 'pnpm', 'yarn', 'bun', 'uv', 'sh', 'bash', 'zsh', 'dash', 'ksh'],
-])
-
-function programsInFront(commands: Cmd[]): string[][] {
-  const out: string[][] = []
-  const wrappers: (Cmd | undefined)[] = []
-  const lasts: (Cmd | undefined)[] = [undefined]
-  for (const c of commands) {
-    if (c === OPENS) {
-      wrappers.push(lasts[lasts.length - 1])
-      lasts.push(undefined)
-    } else if (c === CLOSES) {
-      wrappers.pop()
-      if (lasts.length > 1) lasts.pop()
-    } else lasts[lasts.length - 1] = c
-    out.push(c === OPENS || c === CLOSES ? [] : [...wrappers.flatMap(w => (w ? [...(w.behind ?? []), name(w.words[0])] : [''])), ...(c.behind ?? [])])
-  }
-  return out
-}
-
-function startAsWritten(act: Act, c: Cmd, inFront: string[]): Act {
-  if (!act.start) return act
-  const other = 'unread' in act.start ? undefined : inFront.find(program => !RUNS_IT_ONCE_AS_WRITTEN.has(program))
-  const unread = c.xargs
-    ? 'xargs feeds it words this reader does not see'
-    : c.found
-      ? 'find runs it, with whatever words find adds and once for each file it finds'
-      : other !== undefined
-        ? `${/^[\w.-]+$/.test(other) ? other : 'a program in front of it'} runs it, and this reader does not know that program to run a command once and as it is written`
-        : undefined
-  return unread === undefined ? act : { ...act, start: { unread } }
-}
 const startOf = (a: ModKitGh): WorkflowStart => {
   const other = a.flags.find(f => !START_FLAGS.has(f.name))
   if (other) return { unread: `it carries ${other.name}, and only the file name, --ref and --repo are read` }
@@ -382,14 +348,22 @@ const API_RERUN = /(?:^|\/)repos\/[^/]+\/[^/]+\/actions\/(runs|jobs)\/([^/]+)\/(
 const API_REREQUEST = /(?:^|\/)repos\/[^/]+\/[^/]+\/check-(?:runs|suites)\/[^/]+\/rerequest\/?$/
 const API_REREQUESTED: RerunNamed = { unread: 'a check asked for again through the GitHub API names no workflow run for GitHub to be asked about' }
 const pathOf = (endpoint: string): string => endpoint.replace(/[?#].*$/, '')
-const apiRerunOf = (endpoint: string): Act | undefined => {
+const API_RERUN_FLAGS: ReadonlySet<string> = new Set(['-X', '--method', '-H', '--header', '-f', '--raw-field', '-F', '--field', '-i', '--include', '--silent', '-q', '--jq'])
+const apiRerunOf = (a: ModKitGh, endpoint: string): Act | undefined => {
   const path = pathOf(endpoint)
   const named = API_RERUN.exec(path)
   if (named) {
     const [, of, id] = named as unknown as [string, 'runs' | 'jobs', string]
     const what = `rerun a workflow run through the GitHub API (${endpoint})`
-    if (!RUN_ID.test(id)) return { kind: 'rerun', what, rerun: { unread: `the ${of === 'runs' ? 'run' : 'job'} it names (${id}) is not a number written out` } }
-    return { kind: 'rerun', what, rerun: of === 'runs' ? { run: id } : { job: id } }
+    const other = a.flags.find(f => !API_RERUN_FLAGS.has(f.name))
+    const unread = other
+      ? `it carries ${other.name}, which is not among the flags a rerun through the GitHub API is read with (the method, a header, a field, --include, --silent and --jq)`
+      : named.index !== 0
+        ? `its path (${endpoint}) does not start at repos/, so where gh sends it could not be told`
+        : !RUN_ID.test(id)
+          ? `the ${of === 'runs' ? 'run' : 'job'} it names (${id}) is not a number written out`
+          : undefined
+    return { kind: 'rerun', what, rerun: unread !== undefined ? { unread } : of === 'runs' ? { run: id } : { job: id } }
   }
   if (API_REREQUEST.test(path)) return { kind: 'rerun', what: `ask for a check again through the GitHub API (${endpoint})`, rerun: API_REREQUESTED }
   return undefined
@@ -461,7 +435,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
       if (merges.some(m => m.by === 'rest')) out.push({ kind: 'merge', what: `merge through the GitHub API (${endpoint})`, repo: at })
       if (graphql !== 'sure' && method !== 'GET' && endpoint) {
         if (/\/dispatches\/?$/.test(pathOf(endpoint))) out.push({ kind: 'deploy', what: `start a workflow through the GitHub API (${endpoint})`, repo: at, start: API_START })
-        const rerun = apiRerunOf(endpoint)
+        const rerun = apiRerunOf(a, endpoint)
         if (rerun) out.push({ ...rerun, repo: at })
         const ref = /\/git\/refs\/heads\/(.+?)\/?$/.exec(pathOf(endpoint))?.[1]
         const unread = unreadDefault(where)
@@ -646,8 +620,8 @@ export const judgeNight = (
     const more = heldRerun(act, policy) ? notOnePlainRerun(reruns, raw) : undefined
     if (more) return refused(act, repo, policy, more, ONE_RERUN)
     const file = listedStart(act, policy)
-    const unshown = file === undefined ? undefined : unshownStart(file, commands, raw)
-    if (unshown) return refused(act, repo, policy, unshown, ONE_START)
+    const unplain = file === undefined ? undefined : notOnePlainStart(file, raw)
+    if (unplain) return refused(act, repo, policy, unplain, ONE_START)
   }
   return undefined
 }
@@ -672,16 +646,15 @@ function elsewhereOf(act: Act, own: string | undefined, session: GhSession | und
 }
 
 const ONE_START =
-  'Send the start as a call of its own, gh workflow run <file> --ref <branch>, with nothing else in the line but cd <folder> && in front of it, where GH_TOKEN=<token> may stand before gh. If it is still refused, leave it unstarted and write a note for the morning report saying what is waiting and why; carry on with other work.'
+  'Send the start as a call of its own on one line: gh workflow run <file> --ref <branch>, with --repo <owner/name> at most, nothing before it but cd <folder> &&, GH_TOKEN=$(gh auth token -u <account>) and rtk, and nothing after it but output redirections and one pipe into tail, head or cat. If it is still refused, leave it unstarted and write a note for the morning report saying what is waiting and why; carry on with other work.'
 
 function listedStart(act: Act, policy: Policy): string | undefined {
   return policy.kind === 'merge-only' && act.kind === 'deploy' && act.start && 'file' in act.start ? act.start.file : undefined
 }
 
-function unshownStart(file: string, commands: Cmd[], raw: string | undefined): string | undefined {
-  if (raw === undefined) return 'the text of this call was not given to this reader, so whether gh goes where its words show is not known'
-  const how = hidden({ raw, commands }, 'pass') ?? (commands.some(c => c.unread !== undefined) ? 'a command in the line could not be read' : undefined)
-  return how === undefined ? undefined : `gh may go somewhere the words of this line do not show (${how}), so where this would start ${file} could not be told`
+function notOnePlainStart(file: string, raw: string | undefined): string | undefined {
+  if (raw === undefined) return `the text of this call was not given to this reader, so whether it is one plain command starting ${file} is not known`
+  return PLAIN_START.test(raw) ? undefined : `${file} is started overnight only where the whole call is one plain start command, and this call is not`
 }
 
 const ONE_RERUN =
@@ -695,11 +668,13 @@ const PLAIN_WORD = `(?!=)${PLAIN_PIECE}+`
 const PLAIN_PATH = `(?![-=])(?:~\\/)?${PLAIN_PIECE}+`
 const REDIRECTION = `(?:2>&1|[12]?>>?${GAP}*${PLAIN_PATH})`
 const READER = `(?:tail|head|cat)(?:${GAP}+${PLAIN_WORD})*`
-const PLAIN_RERUN = new RegExp(
-  `^${GAP}*(?:cd${GAP}+${PLAIN_PATH}${GAP}*&&${GAP}*)?(?:rtk${GAP}+)?gh${GAP}+(?:run${GAP}+rerun|api)(?:${GAP}+${PLAIN_WORD})*(?:${GAP}+${REDIRECTION})*` +
-    `(?:${GAP}*\\|${GAP}*${READER}(?:${GAP}+${REDIRECTION})*)?${GAP}*\\n?$`,
-)
+const IN_A_FOLDER = `^${GAP}*(?:cd${GAP}+${PLAIN_PATH}${GAP}*&&${GAP}*)?`
+const WORDS_THEN_OUTPUT = `(?:${GAP}+${PLAIN_WORD})*(?:${GAP}+${REDIRECTION})*(?:${GAP}*\\|${GAP}*${READER}(?:${GAP}+${REDIRECTION})*)?${GAP}*\\n?$`
+const PLAIN_RERUN = new RegExp(`${IN_A_FOLDER}(?:rtk${GAP}+)?gh${GAP}+(?:run${GAP}+rerun|api)${WORDS_THEN_OUTPUT}`)
 export const plainRerunLine = (raw: string): boolean => PLAIN_RERUN.test(raw)
+const ACCOUNT_TOKEN = `\\$\\(gh${GAP}+auth${GAP}+token${GAP}+(?:-u|--user)${GAP}+[A-Za-z0-9][A-Za-z0-9-]*\\)`
+const TOKEN_SET = `GH_TOKEN=(?:[A-Za-z0-9_]+|${ACCOUNT_TOKEN}|"${ACCOUNT_TOKEN}")`
+const PLAIN_START = new RegExp(`${IN_A_FOLDER}(?:${TOKEN_SET}${GAP}+)?(?:rtk${GAP}+)?gh${GAP}+workflow${GAP}+run${WORDS_THEN_OUTPUT}`)
 
 function notOnePlainRerun(reruns: number, raw: string | undefined): string | undefined {
   if (reruns > 1) return `this call makes ${reruns} reruns, and ${ONCE}, which is kept only where a call makes one rerun`
@@ -751,16 +726,14 @@ function* judgedActs(
   session?: GhSession,
 ): Generator<{ command: Cmd; act: Act; repo: string | undefined; policy: Policy; form: PinnedForm | undefined; elsewhere?: Elsewhere }> {
   const unseen: Place = { defaultBranch: null, currentBranch: null, scripts: { unreadable: 'the folder it runs in could not be followed' }, own: undefined }
-  const inFront = programsInFront(commands)
   for (let i = 0; i < commands.length; i++) {
     const command = commands[i] as Cmd
     const place = places[i] ?? unseen
     const form = pinnedFormOf(command, home, raw)
-    for (const read of actsOf(command, place)) {
-      const act = startAsWritten(read, command, inFront[i] ?? [])
+    for (const act of actsOf(command, place)) {
       const elsewhere = elsewhereOf(act, place.own, session)
       const repo = elsewhere || act.repo === null ? undefined : (act.repo ?? place.own)
-      if (act.kind === 'rerun' && repo === undefined && !rerunsHeldSomewhere(night)) continue
+      if (act.kind === 'rerun' && repo === undefined && !elsewhere && !rerunsHeldSomewhere(night)) continue
       yield { command, act, repo, policy: elsewhere ? { kind: 'closed', why: elsewhere.why } : policyOf(night, repo), form, ...(elsewhere ? { elsewhere } : {}) }
     }
   }

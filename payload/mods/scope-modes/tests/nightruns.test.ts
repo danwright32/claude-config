@@ -578,15 +578,19 @@ describe('a rerun where the repository only merges overnight (#4919)', () => {
 })
 
 describe('a call that does more than one of these (#4925, #4919)', () => {
-  test('each start in one call is asked about, the first refused refuses the call, and a start beside a rerun is refused as more than one plain rerun', async () => {
-    const answers = { ...OPEN_PULL, [pullsEndpoint('o/r', 'fix-2')]: [], ...HAS_PULL, [runEndpoint('o/r', '12')]: prRun() }
+  test('a call that makes two starts, or a start beside a rerun, is refused before GitHub is asked, as not the one plain command of whichever stands first', async () => {
+    const answers = { ...OPEN_PULL, ...HAS_PULL, [runEndpoint('o/r', '12')]: prRun() }
+    const NOT_PLAIN_START = /this would run a workflow \(gh workflow run\), and visual\.yml is started overnight only where the whole call is one plain start command, and this call is not/
+    const asked: string[] = []
     const two = `${START} && gh workflow run lint-fix.yaml --ref fix-1`
-    const asks = (await read(two, NIGHT, 'o/r')).asks
-    expect(asks.map((a: NightAsk) => (a.kind === 'workflow' ? `start ${a.file}` : a.kind))).toEqual(['start visual.yml', 'start lint-fix.yaml'])
-    expect(await sent({ command: two, answers })).toBeUndefined()
-    expect(await sent({ command: `${START} && gh workflow run lint-fix.yaml --ref fix-2`, answers })).toMatch(/this would start lint-fix\.yaml on fix-2 in o\/r, and GitHub shows no open pull request from fix-2 in o\/r/)
-    for (const command of [`${RERUN} && ${START}`, `${START} && ${RERUN}`]) expect({ command, deny: await sent({ command, answers }) }).toEqual({ command, deny: expect.stringMatching(/kept only where the whole call is one plain rerun command/) })
-    expect(await sent({ command: `${START} && gh workflow run release.yml --ref fix-1`, answers })).toMatch(/release\.yml is not among the workflows/)
+    expect((await read(`gh workflow run lint-fix.yaml --ref fix-1`, NIGHT, 'o/r')).asks.map((a: NightAsk) => (a.kind === 'workflow' ? `start ${a.file}` : a.kind))).toEqual(['start lint-fix.yaml'])
+    expect(await read(two, NIGHT, 'o/r')).toEqual({ deny: expect.stringMatching(NOT_PLAIN_START), asks: [] })
+    expect(await sent({ command: `${START} && ${RERUN}`, answers, asked })).toMatch(NOT_PLAIN_START)
+    expect(await sent({ command: `${RERUN} && ${START}`, answers, asked })).toMatch(/kept only where the whole call is one plain rerun command/)
+    expect(await sent({ command: `gh workflow run release.yml --ref fix-1 && ${START}`, answers, asked })).toMatch(/release\.yml is not among the workflows/)
+    expect(asked).toEqual([])
+    expect(await sent({ command: START, answers, asked })).toBeUndefined()
+    expect(asked.length).toBeGreaterThan(0)
   })
   test("the folder of tonight's reruns is the night's own, beside the record", () => {
     expect(rerunsDirOf(`${HOME}/.claude/state/sleep/`, 'night 1/x')).toBe(`${HOME}/.claude/state/sleep/reruns/night_1_x`)

@@ -2769,34 +2769,41 @@ for one) is still asked once at bedtime and closed if unanswered.
   words that name the list and say whether it deploys was not read (L11).
   Words the reading does not see (the review of 1497a74bc): `echo --ref=main | xargs gh workflow
   run visual.yml --ref fix-1` was checked as a start on `fix-1` and runs on main, since gh takes
-  the last `--ref`. A start `xargs` feeds or `find` runs (`-exec`, `-execdir`, `-ok`, with `{}` or
-  without) is refused by the reader's own marks for those (`startAsWritten`). `parallel`, `zargs`,
-  `fd -x` and `entr` add words the same way and `watch` repeats, and the readers look past any
-  program in front, so the rule names what is let through, as the rerun's does: every program
-  in front of a start (`programsInFront`, from the reader's `behind` and the command each
-  expansion of `expandCommands` came from) must be one of `RUNS_IT_ONCE_AS_WRITTEN`, the
-  wrappers, package runners and shells of the 46 spellings the hook test asks GitHub about. Any
-  other program in front refuses the start, inline code and `eval` among them. Every other word of
-  a start is one the reading holds to a shape: a variable, a substitution, `"$@"`, a pattern, a
-  brace list and `@file` land as a second workflow, a `--ref` that is no branch name or a flag
-  that is not read, and were refused already. Standard input is read by gh only with `--json`,
-  which is refused. A listed start is also refused in a line that may send gh somewhere its
-  words do not show (`unshownStart`), by the test phase 3 holds a merge to (`hidden` in
-  `overnight.ts`: a sourced file, `env -S`, `eval` naming gh, `xargs`), with two differences. A
-  `GH_` variable counts where the line sets or only names it (`export GH_REPO`, `${GH_HOST:=x}`),
-  and `GH_TOKEN` and `GITHUB_TOKEN` do not count, since they choose the account and not the
-  place, and a Mac logged in to two accounts needs one to reach a repository. A command the
-  reader could not read counts too: `alias gh=...` on a line above changes what the start runs.
+  the last `--ref`. The next review found `parallel`, `zargs`, `fd -x`, `entr` and `watch`, which
+  add words or repeat, and the one after that `env -C`, `sudo -D`, `pnpm -C` and `pnpm -r exec`,
+  which run gh in another folder or once a package, and `GIT_DIR` in the line, which sends gh to
+  another repository. Three reviews each found one more spelling a list of things to refuse did
+  not hold, so the rule is turned round and names what is let through, as the rerun's does
+  (`notOnePlainStart`, on `PLAIN_START`): a listed start goes ahead only where the call's text,
+  as written, is one line of an optional `cd <plain folder> &&`, an optional `GH_TOKEN=<token>`
+  (letters, digits and `_`, or exactly `$(gh auth token -u <account>)`, bare or in double quotes),
+  an optional `rtk`, then `gh workflow run` with plain words only, then what a plain rerun may
+  have after it (output redirections and one pipe into `tail`, `head` or `cat`). Every other
+  call that makes a listed start is refused before GitHub is asked, in words that say the shape
+  and never which word it met: any other program or setting in front of gh, a second command, a
+  second line, a loop, `;`, a second `&&`, `$`, a backtick, `xargs`, `find`, `eval`, inline code,
+  a sourced file, an alias set above. The token is the one setting kept, since it chooses the
+  account and not the place, and a Mac logged in to two accounts needs one to reach a
+  repository; its substitution is held to `gh auth token` with `-u` or `--user` and an account
+  name, so not `--hostname`. Two starts in one call are refused as well: each goes in a call of
+  its own. The flags of a start were on a short list already (`START_FLAGS`: `--ref`, `-R`,
+  `--repo`), so a variable, a substitution, a pattern, `@file`, an input and standard input
+  (`--json`) never reached this rule. With the shape in place, the list of programs known to run
+  a command once, the walk of the programs in front of a start and the search of the line for
+  `GH_` variables (round 5) are gone.
   The session's own environment (`elsewhereOf`, read by `sessionGh` as phase 3 reads it): gh
   takes `GH_REPO` for a command that names no repository, so a start or a rerun that names none
   is refused where the session's `GH_REPO` names another repository than the folder's or cannot
   be read, and told to name its own (`--repo` wins over `GH_REPO` in gh). It is refused, not
   judged by the other repository's entry, so nothing runs that main refused. `GH_HOST` naming
   another host than github.com refuses every start and rerun, named or not. Both hold where the
-  folder's repository may deploy too, since the other one may not.
-  What a start still does not close: a shell loop (`for`, `while`) runs the same listed start
-  more than once, and `PATH` set in front can name another program as gh, as for any command.
-  An alias set in an earlier call does not reach a later one, since each call is its own shell.
+  folder's repository may deploy too, since the other one may not, and on a night whose lists
+  hold nothing but repositories that may deploy: a rerun whose repository cannot be told is
+  passed over on such a night only where neither setting sends it elsewhere (`judgedActs`; the
+  review of 37cd68dad found the pass came first).
+  What a start still does not close: `GIT_DIR` or a `gh` alias in the session's own environment
+  or the shell's profile, which no line shows. An alias set in an earlier call does not reach a
+  later one, since each call is its own shell.
   What the command cannot show is asked of GitHub at that moment (`judgeNightAsks`), as each
   account gh is logged in to until one answers: the repository's default branch, which the branch
   must not be, and the open pull requests from that branch (`pulls?state=open&head=<owner>:<branch>`),
@@ -2839,10 +2846,9 @@ for one) is still asked once at bedtime and closed if unanswered.
   start and the same rerun were read as no gh command at all and ran, a merge in a closed
   repository included. `needsOf` counts any command that carries a gh reading as one whose
   folder must be read, so the hook's short way out is never taken past one.
-  `tests/nightrunswire.test.ts` sends a start through the hook in 51 such spellings and a rerun
-  in 50: each start is asked of GitHub, but the 5 refused before that (`xargs`, `find -exec`,
-  `eval`, and `GH_PAGER` set two ways), each rerun is refused as more than the one plain
-  command, and a call that runs no gh makes no gh or git call.
+  `tests/nightrunswire.test.ts` sends a start through the hook in 50 such spellings and a rerun
+  in 50: each is refused as more than the one plain command before GitHub is asked, and a call
+  that runs no gh makes no gh or git call.
   One rerun a call: every ask of a call is judged before any of it runs, so two reruns of one run
   in one call (`gh run rerun 12 --failed && gh run watch 12 || gh run rerun 12 --failed`) would
   both read the same attempt and both pass, and so would one rerun that a loop, `find -exec` or
@@ -2860,6 +2866,16 @@ for one) is still asked once at bedtime and closed if unanswered.
   `gh run rerun 12 --failed && gh run watch 12`: the watch goes in a call of its own. The refusal
   says the shape that goes through, never which word it met. mod-kit's `helperline.ts` exports
   only the helper's whole line, so the shape is written beside the rule in `mergedeploy.ts`.
+  The flags are on a short list as the shape is: `RERUN_FLAGS` for `gh run rerun`, and for a
+  rerun through `gh api` the method, a header, a field, `--include`, `--silent` and `--jq`
+  (`API_RERUN_FLAGS`). `gh api --hostname <other host> -X POST repos/o/r/actions/runs/12/rerun`
+  passed the shape, GitHub.com was asked about o/r's run 12, and gh would have sent the POST to
+  the other host (the review of 37cd68dad); it is refused now as a rerun that could not be
+  read, with `--input`, `--paginate` and every other flag off the list. The path of a rerun has
+  to start at `repos/` for the same reason: the reading found a rerun at the end of any path, a
+  full address among them (`https://<host>/api/v3/repos/o/r/actions/runs/12/rerun`), and judged
+  it as the folder's repository. That gh sends such an address to the host it names is read
+  from gh's source and was not measured, since measuring it sends a request to another host.
   Once a night for each run: a rerun let through is first written to the night's record of reruns
   (`state/sleep/reruns/<generation>/<owner>--<name>.<run>.rerun.json`: repository, run, the
   attempt GitHub showed, time and session), linked to its name so a second write leaves the first.

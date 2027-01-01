@@ -22469,13 +22469,18 @@ an open pull request from that branch whose head repository is the same reposito
 `hooks/nightruns.ts`). No `--ref`, an input (`-f`, `-F`, `--json`), a workflow named by its title
 or id, a name or branch the shell fills in, and a start through the API are refused, and so is a
 workflow the list does not hold, in words that say the list was read and not whether the workflow
-deploys. A start that `xargs` feeds or `find` runs is refused too, and so is one behind any program
-that is not among those known to run a command once and as it is written (`startAsWritten`, which
-refuses `parallel`, `watch`, `zargs`, `fd -x`, `eval` and inline code): the words such a program
-adds are not read, and gh takes the last `--ref`. So is a listed start in a line that may send gh
-somewhere its words do not show (`unshownStart`, on phase 3's `hidden`): a `GH_` variable set or
-named anywhere in the line, other than `GH_TOKEN` and `GITHUB_TOKEN`, a sourced file, `env -S`,
-`eval` naming gh, or a command the reader could not read, an alias being set among them. A start
+deploys. A listed start is let through in one shape only (`notOnePlainStart`, on `PLAIN_START`),
+as a rerun is: its whole text is one line, an optional `cd <folder> &&`, an optional
+`GH_TOKEN=<token>` (letters, digits and `_`, or `$(gh auth token -u <account>)`, bare or in double
+quotes), an optional `rtk`, then `gh workflow run ...` in plain words, then at most output
+redirections and one pipe into `tail`, `head` or `cat`. Every other call that makes a listed start
+is refused before GitHub is asked, in words that say the shape that goes through: a second
+command, a loop, `xargs`, `find -exec`, `bash -c`, any other program or setting in front of gh
+(`env -C`, `sudo -D`, `pnpm -C`, `pnpm -r exec`, `GIT_DIR=`, `GH_REPO=`, `PATH=`), a variable, a
+substitution. The rule names what goes through because a list of what to refuse missed a spelling
+in each of three reviews: a program in front can run gh in another folder, repeat it or add words,
+and a setting in the line can send gh to another repository, none of which the start's own words
+show. A start
 or a rerun that names no repository is refused where `GH_REPO` in the session's own environment
 names another repository than the folder's, or one that cannot be read, since gh would act there;
 named with `--repo` it is judged as before. Where the session's `GH_HOST` names another host than
@@ -22498,10 +22503,18 @@ optional `cd <folder> &&`, an optional `rtk`, then `gh run rerun ...` or `gh api
 words (quoted plain text included), then at most output redirections and one pipe into `tail`,
 `head` or `cat`. Every other call that makes a rerun (a second command, `gh run watch` after it
 included, a loop, `find -exec`, `bash -c`, a variable, a substitution, another program in front)
-is refused before GitHub is asked, in words that say the shape that goes through. A run or
+is refused before GitHub is asked, in words that say the shape that goes through. The flags a
+rerun carries are on a short list too: `RERUN_FLAGS` for `gh run rerun`, and for `gh api` the
+method, a header, a field, `--include`, `--silent` and `--jq` (`API_RERUN_FLAGS`). So a rerun
+with `--hostname`, which gh sends to another host while GitHub.com is asked about the run, is
+refused, and so are `--input` and `--paginate`. Its `gh api` path starts at `repos/`: a full
+address (`https://<host>/...`), which was judged as the folder's repository whatever host it
+names, is refused as well. A run or
 job id that is not a number written out, a check asked for again through the API (`rerequest`),
 and a rerun whose repository cannot be told are refused there; the last is let through only on a
-night whose lists read and hold nothing but repositories that may deploy. An answer GitHub does
+night whose lists read and hold nothing but repositories that may deploy, and not where the
+session's `GH_REPO` or `GH_HOST` sends gh elsewhere, which refuses on every night. An answer
+GitHub does
 not give (a rate limit, a server error, a time out, no login) refuses in words that say the same
 command may be sent again. `gh: Not Found (HTTP 404)` from every account gh is logged in to is
 final: GitHub has no such run, job or repository that those accounts can see. It is final only
@@ -25691,10 +25704,14 @@ the list, one with no `--ref`, one given inputs, and one named any other way wai
 the refusal says the list does not hold it, never that it deploys, since nothing read that. The
 list is a judgment about each workflow that only you can make: one that deploys or writes outside
 a pull request's checks should not go on it, and nothing here checks what a listed workflow does.
-A start that `xargs`, `find`, `parallel` or another program that can add words or repeat it runs
-waits too, and so does one in a line that sets a `GH_` variable other than `GH_TOKEN` or sources a
-file, since gh could then act somewhere the line does not show. With `GH_REPO` in the session's environment naming another repository, a start or a
-rerun has to name its own with `--repo`; with `GH_HOST` naming another host, both wait.
+The start has to be the whole call, one plain line: `cd <folder> &&` at most in front of it,
+`GH_TOKEN=$(gh auth token -u <account>)` and `rtk` at most before `gh`, `--repo` at most beside
+`--ref`, and after it only output redirections and one pipe into `tail`, `head` or `cat`. A call
+that does anything else beside it (a second command, a loop, another program or a setting such as
+`GIT_DIR=` in front of gh) is refused and told that shape, since gh could then act somewhere the
+line does not show, or more than once. With `GH_REPO` in the session's environment naming another
+repository, a start or a rerun has to name its own with `--repo`; with `GH_HOST` naming another
+host, both wait, on every night, one whose repositories may all deploy included.
 A rerun (`gh run rerun`) goes ahead only where GitHub says a pull request started the run, so a
 deploy that already ran on the main branch, a scheduled run and a run started by hand are not
 rerun overnight. The branch of that run must also still have an open pull request in the same
@@ -25703,7 +25720,9 @@ not rerun either. Each run is rerun once a night at most, so a real failure cann
 holds in every repository that may not deploy overnight: one that only merges, one that waits, one
 on no list, and all of them on a night when the lists file could not be read. The rerun has to be
 the whole call, one plain `gh run rerun` line: a call that does anything else beside it (a second
-rerun, a loop, even `gh run watch` after it) is refused and told the shape that goes through. When
+rerun, a loop, even `gh run watch` after it) is refused and told the shape that goes through, and
+so is a rerun through `gh api` with `--hostname` or a full address, which can name another host.
+When
 GitHub cannot be asked, the command is refused and may be sent again; when GitHub says, to every
 account gh is logged in to, that there is no such run, it is refused for the night. A bad `nightWorkflows` makes the whole file unreadable,
 like any other bad entry. Where a repository may deploy, starting a workflow and rerunning a run
