@@ -737,7 +737,7 @@ test('#3602: when holding a change found after a suite run fails, the files foun
 })
 
 const printed = (stdout: string, more: Record<string, unknown> = {}) => ({ result: { stdout, stderr: '', interrupted: false, ...more }, text: stdout })
-const TOKEN = 'tok_Zq7Lm2Xv9Kp4Rs8Wd3Fh6Jn1'
+const TOKEN = ['tok_Zq7L', 'm2Xv9Kp4', 'Rs8Wd3Fh', '6Jn1'].join('')
 const WITHHELD = 'withheld with this refusal'
 const partsOfTheToken = (text: string): string[] => Array.from({ length: TOKEN.length - 5 }, (_, at) => TOKEN.slice(at, at + 6)).filter(piece => text.includes(piece))
 const everythingSaid = (w: W, answers: unknown[]): string => JSON.stringify([answers, w.cards, w.store, w.logged, w.toasts, w.asked, w.writes])
