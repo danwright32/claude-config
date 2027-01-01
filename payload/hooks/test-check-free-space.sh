@@ -2391,6 +2391,44 @@ for who in prompt tool a1; do
   check "a figure that hovers on a 5 GB line is told to $who once on each side, then only when it falls lower" \
     "$([ "$hover" = " told told quiet quiet quiet told quiet" ] && echo ok || echo "$hover")"
 done
+GIB=$((1024 * 1024 * 1024))
+UNDER=$((19 * GIB)); OVER=$((21 * GIB)); CLEAR=$((25 * GIB))
+ep_later(){ printf '%s' "$(( $(cat "$TMPROOT/ep-n") + $1 / 100 ))" > "$TMPROOT/ep-n"; }
+for who in prompt tool a1; do
+  cross="$(hears "sess-cross-$who" "$who" "$UNDER")"
+  for bytes in "$OVER" "$UNDER" "$OVER" "$UNDER"; do
+    cross="$cross $(hears "sess-cross-$who" "$who" "$bytes")"
+  done
+  check "a disk moving back and forth across the floor is told to $who once" \
+    "$([ "$cross" = "told quiet quiet quiet quiet" ] && echo ok || echo "$cross")"
+  hears "sess-cross-$who" "$who" "$CLEAR" >/dev/null
+  check "and again to $who once it has risen 5 GB above the floor and fallen back" \
+    "$([ "$(hears "sess-cross-$who" "$who" "$UNDER")" = told ] && echo ok || echo quiet)"
+  hears "sess-cross-$who" "$who" "$OVER" >/dev/null
+  ep_later 1700
+  hears "sess-cross-$who" "$who" "$OVER" >/dev/null
+  check "and again to $who once it has stayed above the floor for 30 minutes and fallen back" \
+    "$([ "$(hears "sess-cross-$who" "$who" "$UNDER")" = told ] && echo ok || echo quiet)"
+done
+hears sess-idle tool "$UNDER" >/dev/null
+hears sess-idle tool "$OVER" >/dev/null
+ep_later 7200
+check "a session that ran nothing while the disk stayed healthy is told when it fills again" \
+  "$([ "$(hears sess-idle tool "$UNDER")" = told ] && echo ok || echo quiet)"
+hears sess-idle tool "$OVER" >/dev/null
+hears sess-idle tool "$UNDER" >/dev/null
+ep_later 1700
+hears sess-idle tool "$OVER" >/dev/null
+check "a low reading starts the 30 minutes again" \
+  "$([ "$(hears sess-idle tool "$UNDER")" = quiet ] && echo ok || echo told)"
+hears sess-else tool "$UNDER" >/dev/null
+hears sess-idle tool "$CLEAR" >/dev/null
+check "a recovery one session saw lets the next fall be told to another" \
+  "$([ "$(hears sess-else tool "$UNDER")" = told ] && echo ok || echo quiet)"
+printf 'not a time' > "$NSTATE_EP/healthy-since"
+hears sess-else tool "$OVER" >/dev/null
+check "a record of when the disk became healthy that cannot be read starts again and clears nothing" \
+  "$([ "$(hears sess-else tool "$UNDER")" = quiet ] && echo ok || echo told)"
 swap_fall="$(hears sess-swapfall a1 "$LOW") $(EP_SWAP="$SWAP_NEAR_FULL" hears sess-swapfall a1 "$ROOM") $(EP_SWAP="$SWAP_NEAR_FULL" hears sess-swapfall a1 "$ROOM") $(hears sess-swapfall a1 "$LOW")"
 check "a disk with room again whose swap is nearly full is a recovery of the disk, so a second fall is told" \
   "$([ "$swap_fall" = "told told quiet told" ] && echo ok || echo "$swap_fall")"

@@ -24,28 +24,55 @@ fs_reuse() {
 }
 
 fs_measure() {
-  answer="$(bash "$FS_CHECK" 2>&1)"; verdict=$?
+  local room=""
+  answer="$(FREE_SPACE_SAY_ROOM=1 bash "$FS_CHECK" 2>&1)"; verdict=$?
+  if [[ "$answer" =~ (^|$'\n')'GiB above the floor: '([0-9]+)$ ]]; then
+    room="${BASH_REMATCH[2]}"
+    answer="${answer%"${BASH_REMATCH[0]}"}"
+  fi
   [ -d "$FS_DIR" ] || mkdir -p "$FS_DIR" 2>/dev/null
   { printf '%s %s\n%s' "$FS_NOW" "$verdict" "$answer" > "$FS_CACHE.$$" && mv -f "$FS_CACHE.$$" "$FS_CACHE"; } 2>/dev/null \
     || rm -f "$FS_CACHE.$$" 2>/dev/null
+  fs_settle "$room"
 }
 
-fs_hearer_files() {
-  FS_FILES=("$FS_DIR/$1" "$FS_DIR/$1-tool" "$FS_DIR/$1"-agent-*)
-}
-
-fs_recovered() {
-  local file
-  fs_match "$1" '"session_id"[[:space:]]*:[[:space:]]*"([^"]+)"' || return 0
-  fs_hearer_files "${BASH_REMATCH[1]//[^A-Za-z0-9]/_}"
-  for file in "${FS_FILES[@]}"; do
-    [ -f "$file" ] || continue
-    if [ "$verdict" -eq 5 ] && fs_read "${file##*/}"; then
-      case " $fs_kinds " in *" 5 "*) printf '%s' "- 5" > "$file" 2>/dev/null; continue ;; esac
-    fi
-    rm -f "$file" 2>/dev/null
-  done
+fs_settle() {
+  local room="$1" record="$FS_DIR/healthy-since" since="" healthy=no
+  local clear_gb="${FREE_SPACE_NUDGE_CLEAR_GB:-5}" clear_seconds="${FREE_SPACE_NUDGE_CLEAR_SECONDS:-1800}"
+  case "$clear_gb" in ''|*[!0-9]*) clear_gb=5 ;; esac
+  case "$clear_seconds" in ''|*[!0-9]*) clear_seconds=1800 ;; esac
+  case "$verdict" in 0|5) healthy=yes ;; 3|4) ;; *) return 0 ;; esac
+  if [ "$healthy" = yes ] && [ -n "$room" ] && [ "$room" -ge "$clear_gb" ]; then
+    fs_forget_told
+    [ ! -e "$record" ] || rm -f "$record" 2>/dev/null
+    return 0
+  fi
+  [ ! -f "$record" ] || IFS= read -r since 2>/dev/null < "$record" || [ -n "$since" ] || since=""
+  case "$since" in *[!0-9]*) since="" ;; esac
+  [ -z "$since" ] || [ "$since" -le "$FS_NOW" ] || since=""
+  if [ -n "$since" ] && [ $((FS_NOW - since)) -ge "$clear_seconds" ]; then fs_forget_told; fi
+  if [ "$healthy" = no ]; then
+    [ ! -e "$record" ] || rm -f "$record" 2>/dev/null
+  elif [ -z "$since" ]; then
+    printf '%s\n' "$FS_NOW" 2>/dev/null > "$record"
+  fi
   return 0
+}
+
+fs_forget_told() {
+  local file was gone=()
+  for file in "$FS_DIR"/*; do
+    [ -f "$file" ] || continue
+    case "${file##*/}" in last-check*|healthy-since) continue ;; esac
+    was=""; IFS= read -r was 2>/dev/null < "$file"
+    if [ "$verdict" -ne 0 ]; then
+      case " ${was#* } " in
+        *" 5 "*) [ "$was" = "- 5" ] || printf '%s' "- 5" 2>/dev/null > "$file"; continue ;;
+      esac
+    fi
+    gone+=("$file")
+  done
+  [ "${#gone[@]}" -eq 0 ] || rm -f "${gone[@]}" 2>/dev/null
 }
 
 fs_session() {

@@ -64,6 +64,7 @@ NOW=1795620000   # a fixed instant: every time below is this plus or minus secon
 #        none it is empty, as a time limit runner's is and as every shell's was before commands
 #        were recorded
 #   raw  <session> <pid> <made> <text...>                  a marker holding that text and nothing else
+#   env  <pid> <NAME=value...>                             a process whose environment can be read
 #   bash <agent file> <tool id> <began> <ended or -> <command...>   a Bash call in a transcript
 #   hook <agent file> <tool id> <at> <command...>          a hook rewrote that call to this command
 fixture() {
@@ -82,7 +83,7 @@ START = ("source /a-home/.claude/shell-snapshots/snapshot-zsh-1796443211867-ygiq
          " && { \\builtin unalias -- \x27which\x27; \\builtin unset -f -- \x27which\x27; } >/dev/null 2>&1 || true"
          " && eval %s < /dev/null && pwd -P >| /tmp/claude-5828-cwd")
 quoted = lambda c: "\x27" + c.replace("\x27", "\x27\"\x27\"\x27") + "\x27"
-table, scripts = [], {}
+table, scripts, environs = [], {}, {}
 for line in sys.stdin:
     w = line.split()
     if not w:
@@ -90,8 +91,10 @@ for line in sys.stdin:
     if w[0] == "proc":
         started = time.strftime("%a %b %e %H:%M:%S %Y", time.localtime(now + float(w[4])))
         table.append("%5s %5s %5s %s %s" % (w[1], w[2], w[3], started, " ".join(w[5:])))
+    elif w[0] == "env":
+        environs[w[1]] = w[2:]
     elif w[0] in ("mark", "raw"):
-        d = os.path.join(root, w[1])
+        d =os.path.join(root, w[1])
         os.makedirs(d, exist_ok=True)
         p = os.path.join(d, w[2])
         text = " ".join(w[4:])
@@ -112,6 +115,7 @@ for line in sys.stdin:
             "type": "hook_success", "hookName": "PreToolUse:Bash", "toolUseID": w[2], "hookEvent": "PreToolUse",
             "content": "", "stdout": said, "stderr": "", "exitCode": 0, "command": "command hook 1", "durationMs": 249}})
 open(os.path.join(out, "ps.txt"), "w").write("\n".join(table) + "\n")
+json.dump(environs, open(os.path.join(out, "ps.txt.environ"), "w"))
 for name, rows in scripts.items():
     with open(os.path.join(out, name), "w") as f:
         f.write("not json at all\n[1, 2]\n")   # lines of another shape are skipped, never fatal
@@ -555,6 +559,109 @@ out="$(printf '[{"agent_id":"x1","hook_event_name":"PreToolUse"}]' | env HOME="$
 [ "$rc" -eq 0 ] && check "a payload the reader cannot read as a hook payload never refuses" ok || check "a payload the reader cannot read as a hook payload never refuses" "rc=$rc"
 said "and says the check did not run" "$out" 'DID NOT RUN'
 
+echo "an installed app's own helper, in a group given a number a shell had, is not a session's (claude-config#4557)"
+APP="/Applications/Some Mail.app/Contents"
+HELPER="$APP/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler --monitor-self"
+mkdir -p "$ROOT/sess-app"
+app_case() { # app_case <name> : the lines of its world on stdin; an agent with no transcript stops
+  local lines; lines="$(cat)"
+  fixture "$1" <<< "$lines"
+  GATE_SESSION="sess-app" gate "$1" SubagentStop "agent-$1"
+}
+app_case helper <<EOF
+proc 7410 1 7401 -50 $HELPER
+env 7410 PATH=/usr/bin XPC_SERVICE_NAME=application.mail __CFBundleIdentifier=com.example.mail
+mark sess-app 7401 -99.6 make test
+EOF
+lacks "a helper whose environment shows an app started it, and no session, is passed over" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7410'
+app_case ours <<EOF
+proc 7411 1 7402 -50 $HELPER
+env 7411 PATH=/usr/bin XPC_SERVICE_NAME=application.term __CFBundleIdentifier=com.example.term CLAUDE_CODE_SESSION_ID=sess-app
+mark sess-app 7402 -99.6 make test
+EOF
+said "the same program started by a session, whose environment names one, is still said" "$OUT" 'could not be placed.*pid 7411'
+app_case bare <<EOF
+proc 7412 1 7403 -50 $HELPER
+env 7412 PATH=/usr/bin
+mark sess-app 7403 -99.6 make test
+EOF
+said "and so is one whose environment shows neither" "$OUT" 'could not be placed.*pid 7412'
+app_case closed <<EOF
+proc 7390 1 7390 -52 $APP/MacOS/Some Mail
+proc 7413 1 7404 -50 $HELPER
+mark sess-app 7404 -99.6 make test
+EOF
+lacks "a helper whose environment cannot be read, started as its app was opened by the system, is passed over" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7413'
+app_case script <<EOF
+proc 7391 1 7391 -900 $APP/MacOS/Some Mail
+proc 7414 1 7405 -50 $HELPER
+mark sess-app 7405 -99.6 make test
+EOF
+said "one started long after its app was opened, as by a script, is still said" "$OUT" 'could not be placed.*pid 7414'
+app_case second <<EOF
+proc 7392 1 7392 -52 $APP/MacOS/Some Mail
+proc 7415 1 7406 -50 $APP/MacOS/Some Mail --headless
+mark sess-app 7406 -99.6 make test
+EOF
+said "a second copy of the app itself is still said, whatever was opened just before it" "$OUT" 'could not be placed.*pid 7415'
+app_case shellapp <<EOF
+proc 7393 7300 7393 -52 $APP/MacOS/Some Mail
+proc 7416 1 7407 -50 $HELPER
+mark sess-app 7407 -99.6 make test
+EOF
+said "a helper whose app the system did not open is still said" "$OUT" 'could not be placed.*pid 7416'
+app_case beside <<EOF
+proc 7417 1 7408 -50 $HELPER
+env 7417 PATH=/usr/bin XPC_SERVICE_NAME=application.mail __CFBundleIdentifier=com.example.mail
+proc 7418 1 7408 -50 sleep 240
+mark sess-app 7408 -99.6 make test
+EOF
+said "a group that holds anything besides the app's own is said whole" "$OUT" 'pid 7417.*pid 7418'
+fixture appmine <<EOF
+proc 7395 1 7395 -98 $APP/MacOS/Some Mail
+proc 7419 1 7409 -97 $HELPER
+mark sess-app 7409 -99.6 python3 start-helper.py
+bash am.jsonl t1 -100 -90 python3 start-helper.py
+EOF
+GATE_SESSION="sess-app" gate appmine PreToolUse am "Done."
+[ "$RC" -eq 2 ] && check "a helper the agent's own command started is refused as any other leftover is" ok \
+  || check "a helper the agent's own command started is refused as any other leftover is" "rc=$RC out=$OUT err=$ERR"
+real="$(CLAUDE_CODE_SESSION_ID=sess-real python3 -c '
+import importlib.util, os, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("p", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+got = m.environ_names(os.getpid())
+print("unread" if got is None else "named" if "CLAUDE_CODE_SESSION_ID" in got and "sess-real" not in repr(got) else repr(sorted(got))[:200])' "$READER" 2>&1)"
+case "$real" in
+  unread) echo "SUITE-PART-UNMEASURED a live process's environment, because this machine lets none be read for $(command -v python3)" ;;
+  *) check "a live process's environment is read from the system as names, never values" "$([ "$real" = named ] && echo ok || echo "$real")" ;;
+esac
+
+echo "a process that could not be placed is said once in a session, whichever agent finishes (claude-config#6050)"
+fixture again <<'EOF'
+proc 7430 1 7420 -50 sleep 240
+mark sess-app 7420 -99.6 make test
+EOF
+GATE_SESSION="sess-app" gate again SubagentStop g-first
+said "the first agent to finish has it said" "$OUT" 'could not be placed.*pid 7430'
+GATE_SESSION="sess-app" gate again SubagentStop g-second
+lacks "the second does not" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7430'
+fixture again <<'EOF'
+proc 7430 1 7420 -20 sleep 241
+mark sess-app 7420 -99.6 make test
+EOF
+GATE_SESSION="sess-app" gate again SubagentStop g-third
+said "a later process given the same number is another process, and is said" "$OUT" 'could not be placed.*pid 7430.*sleep 241'
+fixture againmine <<'EOF'
+proc 7430 1 7420 -20 sleep 241
+mark sess-app 7420 -20.6 make own
+bash g-owner.jsonl t1 -21 -10 make own
+EOF
+GATE_SESSION="sess-app" gate againmine PreToolUse g-owner "Done."
+[ "$RC" -eq 2 ] && check "the agent whose command did start it is still asked" ok || check "the agent whose command did start it is still asked" "rc=$RC out=$OUT err=$ERR"
+
 echo "the reader's cost is bounded: it reads the transcript only when something is tied"
 fixture big <<'EOF'
 proc 2068 727 2068 -5000 claude
@@ -564,7 +671,7 @@ EOF
 chmod 000 "$WORK/big/i1.jsonl"
 gate big PreToolUse i1 "Done."
 chmod 600 "$WORK/big/i1.jsonl"
-[ -f "$GATE" ] && silent "with nothing tied to the session, an unreadable transcript is never even opened" "$OUT$ERR" || check "with nothing tied to the session, an unreadable transcript is never even opened" "no gate"
+[ -f "$GATE" ] && lacks "with nothing tied to the session, an unreadable transcript is never even opened" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK' || check "with nothing tied to the session, an unreadable transcript is never even opened" "no gate"
 
 echo "while Dan is asleep: a refusal still goes to the agent, and a notice is spooled, never shown"
 # Dan's choice on 2026-11-25 (tests/test-sleep-silence.sh): asleep, nothing is said to him, but what
@@ -628,7 +735,8 @@ printf 'import sys\nsys.stdin.read()\nsys.stdout.write("notice\\x1f" + %s + "\\x
   "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$HARD")" \
   "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$HARD")" > "$SAY_DIR/lib/agent-leftovers.py"
 saygate() { # saygate [<sleep record>]: the copied gate on a stand in payload; sets OUT, ERR, RC
-  OUT="$(printf '{"session_id":"sess-say","hook_event_name":"SubagentStop","agent_id":"q1","cwd":"%s","transcript_path":"%s/parent.jsonl"}' "$WORK" "$WORK" \
+  : > "$WORK/say-agent.jsonl"
+  OUT="$(printf '{"session_id":"sess-say","hook_event_name":"SubagentStop","agent_id":"q1","cwd":"%s","transcript_path":"%s/parent.jsonl","agent_transcript_path":"%s/say-agent.jsonl"}' "$WORK" "$WORK" "$WORK" \
     | env HOME="$WORK/home" CLAUDE_ISSUE_SPOOL_DIR="$WORK/say-spool" CLAUDE_SLEEP_RECORD="${1:-$WORK/no-sleep-record.json}" \
       bash "$SAY_DIR/agent-leftovers-gate.sh" 2>"$WORK/err")"; RC=$?
   ERR="$(cat "$WORK/err")"

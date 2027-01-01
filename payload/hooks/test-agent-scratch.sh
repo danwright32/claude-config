@@ -256,6 +256,20 @@ echo "a session with no scratchpad at all holds nothing, and is quiet"
 mkdir -p "$PROJ/sess-noscratch"
 SCRATCH_SESSION=sess-noscratch scratch PreToolUse a-small "Done."
 is "a session that never made a scratchpad passes in silence" "$ACT" none
+echo "a scratchpad that could not be looked up is never read as an empty one (claude-config#6050)"
+mkdir -p "$PROJ/sess-cut" "$PROJ/sess-gone" "$PROJ/sess-cut-full/scratchpad" "$TMPROOT/s/428106032150/scratchpad/short-cut"
+head -c 204800 /dev/zero > "$TMPROOT/s/428106032150/scratchpad/short-cut/out.txt"
+transcript a-cut
+says_scratchpad a-cut "$TMPROOT/s/428106032150/scratchpad"
+SCRATCH_SESSION=sess-cut scratch PreToolUse a-cut "Done." "$WORK/disk-ok" AGENT_SCRATCH_READ_SECONDS=0
+is "with no time to read where the scratchpad is, the hand back goes through with a notice" "$ACT" notice
+has "that says it could not be measured, and why" "$TEXT" 'COULD NOT MEASURE what agent a-cut left: its transcript could not be read to its end'
+SCRATCH_SESSION=sess-cut scratch PreToolUse a-cut "Done." "$WORK/disk-ok" AGENT_SCRATCH_READ_SECONDS=0
+is "once a session" "$ACT" none
+SCRATCH_SESSION=sess-gone scratch PreToolUse a-never "Done."
+has "a transcript that cannot be opened is said the same way" "$TEXT" 'COULD NOT MEASURE what agent a-never left: its transcript could not be read to its end'
+SCRATCH_SESSION=sess-cut-full scratch SubagentStop a-cut "" "$WORK/disk-ok" AGENT_SCRATCH_READ_SECONDS=0
+lacks "where the folder named for the session does hold a scratchpad, that one is measured" "$TEXT" 'COULD NOT MEASURE'
 
 echo "a folder that cannot be read is said, and the size is a floor (R2)"
 mkdir -p "$PROJ/sess-locked/scratchpad/4056-locked/inner"
@@ -876,7 +890,8 @@ n=0
 while IFS='|' read -r how cwd command; do
   n=$((n + 1))
   transcript "a-roams$n"
-  used "a-roams$n" Bash "${command//%/$SP}" ok 1800 "${cwd//%/$SP}"
+  command="${command//%/$SP}"; cwd="${cwd//%/$SP}"
+  used "a-roams$n" Bash "${command//^/$PROJ/$S5}" ok 1800 "${cwd//^/$PROJ/$S5}"
   listed
   lacks "not while an agent at work reaches it by $how" "$line" 'f-done [0-9]'
   when SubagentStop "a-roams$n"
@@ -889,7 +904,23 @@ a relative path from the scratchpad|%|cat f-done/out.txt
 standing inside it|%/f-done/tree|git log
 an option joined to it by an equals sign|/nowhere|cd % && git --git-dir=f-done/.git log
 a name set to it from the scratchpad|/nowhere|cd % && D=f-done; git -C "$D" log
+a cd to the session's temp folder|/nowhere|cd ^ && cat scratchpad/f-done/out.txt
+a cd in two steps|/nowhere|cd ^; cd scratchpad; cat f-done/out.txt
+standing in the session's temp folder|^|cat scratchpad/f-done/out.txt
+a path put together from a name|/nowhere|T=^; cd "$T"/scratchpad && cat f-done/out.txt
+a doubled slash|/nowhere|cd ^//scratchpad && cat f-done/out.txt
 ROWS
+transcript a-steps
+used a-steps Bash "cd $SP"
+used a-steps Bash "cat f-done/out.txt"
+listed
+lacks "not while an agent at work went to the scratchpad in one command and read it in the next" "$line" 'f-done [0-9]'
+when SubagentStop a-steps
+transcript a-elsewhere
+used a-elsewhere Bash "grep -n f-done notes.txt"
+listed
+has "a command that only holds the folder's name, of an agent that never went to the scratchpad, holds nothing" "$line" 'f-done [0-9]'
+when SubagentStop a-elsewhere
 accent=$'f-\303\251'
 mkfolder "$accent" 200 copy
 transcript a-accent "$accent"
@@ -1065,21 +1096,35 @@ LIST_KB=10 loose PreToolUse a-loose2 "Done."
 line="$(grep -E '^Scratchpad:' <<< "$TEXT")"
 has "a loose file is not counted as a folder" "$line" 'in 0 folders and 1 loose file\.'
 lacks "nor listed as a finished one" "$line" 'head.tar [0-9]'
-cat > "$WORK/going.py" <<'PY'
+head -c 1024 /dev/zero > "$SP/one.txt"; head -c 1024 /dev/zero > "$SP/two.txt"
+mkdir -p "$SP/aa-first" "$SP/zz-last"; head -c 1024 /dev/zero > "$SP/aa-first/f"
+ln -s "$SP/zz-last" "$SP/link-to-folder"
+transcript a-loose3
+loose PreToolUse a-loose3 "Done." "$WORK/disk-low" AGENT_SCRATCH_SECONDS=0
+line="$(grep -E '^Scratchpad:' <<< "$TEXT")"
+has "past the time bound a loose file is still not called a folder (claude-config#6050)" "$line" 'in 2 folders and 4 loose files'
+has "and the line says how many entries were not measured" "$line" '\(5 of these were not reached in the time allowed, so their sizes are not counted\)'
+has "nor is what loose files hold given as a whole" "$line" 'Loose files hold at least '
+loose SubagentStop a-loose3 "" "$WORK/disk-ok" AGENT_SCRATCH_SECONDS=0
+has "the notice says how many too" "$TEXT" 'the 5 entries past that point were not measured'
+rm -r "$SP/one.txt" "$SP/two.txt" "$SP/aa-first" "$SP/zz-last" "$SP/link-to-folder"
+cat >"$WORK/going.py" <<'PY'
 import importlib.util, os, sys
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("s", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 sp = sys.argv[2]
-real_list, real_walk = os.listdir, os.walk
+import types
+real_scan, real_walk = os.scandir, os.walk
+gone = types.SimpleNamespace(name="gone-top", is_dir=lambda follow_symlinks: True)
 os.makedirs(os.path.join(sp, "going"))
 open(os.path.join(sp, "going", "f"), "w").close()
 def walk(top, onerror=None):
     for d, ds, fs in list(real_walk(top)):
         yield d, ds, fs + ["gone-file"]
     onerror(FileNotFoundError(2, "gone"))
-os.listdir = lambda p: real_list(p) + (["gone-top"] if p == sp else [])
+os.scandir = lambda p: [*real_scan(p), gone] if p == sp else real_scan(p)
 os.walk = walk
 got = m.measure(sp, float("inf"))
 print("bad=%s folders=%s" % (got[1], ",".join(sorted(got[0]))))
@@ -1161,6 +1206,75 @@ lacks "a process notice that was spooled is not said in the refusal as well" "$(
 both "$WORK/spool-is-a-file" "$WORK/home-b"
 is "both at once with no spool is a refusal too" "$?" 2
 has "which carries the process check's notice, its only copy" "$(cat "$WORK/gerr")" 'PROCESS CHECK.*could not be spooled'
+
+echo "a process notice that came with a scratchpad refusal is shown on the attempt that goes through (claude-config#6050)"
+mkfolder 4056-held 200 copy
+mkdir -p "$ROOT/$SESSION"
+python3 -c '
+import os, sys, time
+out, root, now = sys.argv[1], sys.argv[2], int(sys.argv[3])
+at = lambda t: time.strftime("%a %b %e %H:%M:%S %Y", time.localtime(t))
+with open(out, "w") as f:
+    f.write("1 0 1 %s /sbin/launchd\n" % at(now - 99999))
+    for n, (pid, group) in enumerate(((6110, 6101), (6210, 6201), (6310, 6301), (6410, 6401))):
+        f.write("%d 1 %d %s sleep 24%d\n" % (pid, group, at(now - 50), n))' "$WORK/ps-held.txt" "$ROOT" "$NOW"
+held_mark() { : > "$ROOT/$SESSION/$1"; python3 -c 'import os, sys; os.utime(sys.argv[1], (int(sys.argv[2]) - 60,) * 2)' "$ROOT/$SESSION/$1" "$NOW"; }
+held() {
+  python3 -c '
+import json, sys
+event, agent, report, session, work = sys.argv[1:6]
+p = {"session_id": session, "hook_event_name": event, "agent_id": agent, "cwd": work, "agent_transcript_path": work + "/" + agent + ".jsonl"}
+if event == "PreToolUse":
+    p["tool_name"] = "SubagentHandback"; p["tool_input"] = {"message": report}
+print(json.dumps(p))' "$1" "$2" "$3" "$SESSION" "$WORK" \
+  | env HOME="$WORK/home-held" AGENT_LEFTOVERS_ROOT="$ROOT" AGENT_LEFTOVERS_PS="$WORK/ps-held.txt" \
+    AGENT_SCRATCH_TMP="$TMPROOT" AGENT_SCRATCH_STATE="$STATE" AGENT_SCRATCH_LIMIT_KB=100 AGENT_SCRATCH_LIST_KB=100000 \
+    AGENT_SCRATCH_FREE_SPACE_CHECK="$WORK/disk-ok" CLAUDE_ISSUE_SPOOL_DIR="$WORK/${HELD_SPOOL:-spool-held}" \
+    CLAUDE_SLEEP_RECORD="${HELD_SLEEP:-$WORK/no-sleep-record.json}" bash "$GATE" >"$WORK/gout" 2>"$WORK/gerr"
+  grc=$?; gout="$(cat "$WORK/gout")"
+}
+spool_count() { { grep -rh "pid $1" "$WORK/$2" 2>/dev/null || true; } | wc -l | tr -d ' '; }
+mkdir -p "$WORK/home-held"
+held_mark 6101
+transcript a-held1 4056-held
+held PreToolUse a-held1 "Done."
+is "the scratchpad check refuses the attempt the notice came with" "$grc" 2
+is "which puts the notice where the session reads it even if the agent dies here" "$(spool_count 6110 spool-held)" 1
+held PreToolUse a-held1 "Done."
+is "a second refusal" "$grc" 2
+is "does not put it there again" "$(spool_count 6110 spool-held)" 1
+held PreToolUse a-held1 "Done. Kept $SP/4056-held for the review."
+is "the attempt that names the folder goes through" "$grc" 0
+has "and shows the process notice" "$gout" 'systemMessage.*pid 6110'
+is "once, and not put there a second time" "$(grep -o 'pid 6110' <<< "$gout" | wc -l | tr -d ' ')/$(spool_count 6110 spool-held)" 1/1
+held SubagentStop a-held1 ""
+lacks "and the stop after it does not show it again" "$gout" '6110'
+held_mark 6201
+transcript a-held2 4056-held
+held PreToolUse a-held2 "Done."
+held SubagentStop a-held2 ""
+has "an agent that stops instead of trying again has it shown at its stop" "$gout" 'systemMessage.*pid 6210'
+held_mark 6301
+transcript a-held3 4056-held
+: > "$WORK/spool-held-file"
+HELD_SPOOL=spool-held-file held PreToolUse a-held3 "Done."
+has "one that could not be put there is in the refusal" "$(cat "$WORK/gerr")" 'pid 6310.*could not be spooled'
+held PreToolUse a-held3 "Done. Kept $SP/4056-held for the review."
+has "and is shown" "$gout" 'systemMessage.*pid 6310'
+is "and put there by the attempt that goes through" "$(spool_count 6310 spool-held)" 1
+held_mark 6401
+transcript a-held4 4056-held
+night="$(python3 -c '
+import json, sys, time
+now = int(time.time() * 1000)
+print(json.dumps({"v": 1, "generation": "g", "since": now - 60000, "until": now + 3600000, "night": "2026-12-31", "bootTime": int(sys.argv[1]),
+                  "report": "/r.md", "startedBy": {"sessionId": "s", "cwd": "/"}, "workers": [], "placeBefore": "home"}))' \
+  "$(bash -c '. "$1" && sleep_boot_of "$(sysctl -n kern.boottime 2>/dev/null)"' _ "$DIR/lib/sleep.sh" | grep . || echo 1)")"
+printf '%s\n' "$night" > "$WORK/night.json"
+HELD_SLEEP="$WORK/night.json" held PreToolUse a-held4 "Done."
+HELD_SLEEP="$WORK/night.json" held PreToolUse a-held4 "Done. Kept $SP/4056-held for the review."
+is "while Dan is asleep nothing is shown" "$grc/$gout" "0/"
+is "and it is where the session reads it once" "$(spool_count 6410 spool-held)" 1
 
 echo "the whole hook ends inside its registered timeout, with room left"
 cat > "$WORK/bounds.py" <<'PY'
