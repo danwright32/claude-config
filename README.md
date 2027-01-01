@@ -191,6 +191,21 @@ refused for a suite the floor does not name: a push reads the checkout, drafts n
 among them, while the floor is a fact about the commit, which is what the opening check and CI
 read.
 
+`hooks/test-inline-program-size.sh` is one of the scanners a push runs (#5221). It measures the
+programs a shell script or a workflow file hands another process as one argument (`python3 -c`,
+`perl -e`, `node -e`, `bash -c`, `osascript -e`, an awk, jq or sed program, each `-e` of a call),
+and those a Python, JavaScript or TypeScript source hands over in a list of words, following a
+variable to its value, and fails naming the file, the line and the size when one is over 96 KiB.
+Linux refuses to start a program given an argument of 131,072 bytes or more and macOS does not, so
+such a program fails only in CI. One whose size the text does not tell, such as `bash -c "$1"`, is
+counted in the suite's output with the reason: 935 of 11,589 on 2026-12-30, when the largest
+measured was 30,934 bytes. It neither measures nor counts an awk, jq, sed or `deno eval` program
+handed over from a Python, JavaScript or TypeScript source, nor anything in a Markdown, JSON or
+Swift file. After a program a variable names it reads `-e`, `-c` and a run of option letters that
+ends in c (`"$SH" -euc`), and no run that ends in e (`"$PERL" -ne '...'`), which reads the same as
+the `-ne` of a test. The remedy is to hand the program over in a file, on standard input or on a
+descriptor. There is no list of files let off.
+
 A suite runs at the opening check only when a line of it begins with `OPENING_CHECK_ONLY=` and
 its reason. The gate finds that line in every suite's whole text (it cannot be a comment, and a
 line of a heredoc counts like any other), never runs such a suite before a push, and lists it as
@@ -848,17 +863,29 @@ process. Dan chose "Small resident counter" and approved its plan on #4036 on 20
 
 `hooks/lib/process_counter.py` stays running under launchd. Every 20 seconds (a setting, not measured) it reads Dan's
 processes from inside itself, through the macOS process library (no `ps`, no child process), and
-counts the live copies of each whole command line. Processes whose arguments cannot be read are
-counted by their program name, so a runaway of half dead processes still shows. It warns when:
+counts the live copies of each whole command line. It warns when:
 
-- one command line has **300** or more live copies (an ordinary evening's highest is about 22), or
+- one command line has **300** or more live copies (the highest in about 450 logged hours on the
+  personal MacBook was 161), or
 - Dan's processes reach **half the per user limit** (`kern.maxprocperuid`).
+
+A process whose arguments cannot be read counts in that total and is never a copy of any command
+("Keep 300, leave the unread group out", Dan, 2026-12-27). How many there were is in the heartbeat
+and the hourly row. A poll that could read none at all says so in the heartbeat and in
+`claude-sync status`, and does not by itself end a warning about one command. Nor does a poll count
+toward ending one while the runaway's copies may only have become unreadable: the rise in unread
+processes since the warning began (from the fewest in any poll of it) is added to the highest count
+of one command, and the two together must be below half the threshold.
 
 A warning is a file, `~/.claude/state/process-count/warning`, which the session notice
 `hooks/process-runaway-notice.sh` (session start and every prompt) says once per session: the
 program, its first word when that is plain letters (so "git merge" shows), a line id, the count, when
-the oldest copy started and its process number, the total against the limit, and "Nothing was
-stopped", with the `ps` line to type to see the whole command. At the first crossing it also posts
+the oldest copy started and its process number, the total against the limit, whether the Mac
+notification went out, and "Nothing was stopped", with the `ps` line to type to see the whole command. Once the count or the total has eased
+while the warning stands, it says what was reached and what it is now, for each of the two that was
+reached, and when some processes could not be read it says that an eased count leaves them out, and
+how many. When only the total was reached and no command line could be read, it gives the total and
+names no command. At the first crossing it also posts
 one Mac notification through `terminal-notifier`, held while Dan is asleep (lib/sleep.sh). When the
 episode ends (three polls in a row below half the threshold and half the limit) the session that heard
 it is told, and a session that never heard it is told once on that Mac, including whether the table
@@ -874,9 +901,10 @@ number.
 
 Its files, all in `~/.claude/state/process-count/`: `heartbeat` (rewritten every poll),
 `warning` (only while an episode stands), `history` (one line per episode), and `hourly.log`, one
-row an hour with the highest count, its program and line id, the highest total and the limit, kept
-30 days. After a week of hourly rows on each Mac, a threshold is proposed to Dan from them (plan step
-23; suggested ten times the week's highest, between 200 and 1,000), and changed only once he approves.
+row an hour with the highest count, its program and line id, the highest total, the limit and the
+most processes that could not be read, kept 30 days. Rows written before the unread group was left
+out can have that group as their highest count. Dan kept 300 from these rows on 2026-12-27, and it
+changes only once he approves.
 
 When the counter itself is not working, `claude-sync stuck` says so in every session through the sync
 notice: not installed (where the sync agents are), never polled since it was installed, stopped
@@ -2869,8 +2897,11 @@ load when it ended and its exit status, the exit status written last so a suite 
 reads as not finished. `suites` there lists every suite the run found. The runner empties the
 folder only once it holds the full suite slot, so a run queued behind another never empties the
 results of the run ahead of it, and neither variable reaches a suite. A stop of the run does not
-remove anything there; everything else a run leaves is in its work folder, which it removes on the
-way out.
+remove anything there. A run stopped before it finishes, by its backstop, the job's limit or a
+signal, also keeps there the output so far of each suite that had not finished, and says so. On
+the way out every run copies its own records to `run-work/` there, one file at a time, naming any
+that could not be copied, and the next run to take the folder empties `run-work/` first (#5699).
+Everything else a run leaves is in its work folder, which it removes on the way out.
 
 `.hook-tests` names every suite from those results, one line each, `suite<TAB><name><TAB><what it
 said><TAB><seconds>s`, straight after its first line: the runner's verdict (`ok`, `FAIL`, `NOT
@@ -2896,7 +2927,10 @@ becomes with `exec bash`, when one of them landed or runs a file that landed. A 
 ten of the suites source, today only `lib/suite-deadline.sh`, is not followed, since it would tie
 every suite to whatever it runs (Dan, 2026-12-23), and a change to it picks only the suites that run
 it by its path. What it cannot see is a file reached with no path written out, such as a hook read
-from the settings, so a harness that does that names them. What landed is the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
+from the settings, so a harness that does that names them. A suite run in parts
+(`<suite>-part<n>.sh` beside `<suite>.sh`) is chosen whole, every installed part of it, when any
+part is chosen (#5668, "Tests" below gives the rule). What landed is
+the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
 not payload files, so the hooks section of `settings.json` is read as `settings.hooks.json` and the
 rest (agent types, shared and status line settings, rtk's config) are left out, since each is written
 here from payload files that are in the log themselves when they change. On top of those, every suite
@@ -5443,7 +5477,7 @@ to run: a word behind it that is no option (its script file, the text of `-c`), 
 written on the command. The same holds for the string `su -c` runs, for `run merge`
 behind a package runner's own options, and for the word push handed to a
 function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
-short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
+short list is kept, of programs known to run none of their words (`PS_RUNS_NO_WORD`: `echo`,
 `printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
 words are no command: `echo gh pr merge 7` is no merge, and neither is `/bin/echo gh pr merge 7`,
 the same program by its path in a folder the system or Homebrew installs programs in. It is a
@@ -5473,6 +5507,26 @@ same command for a push, its sentence is the one said (the folder a push cannot 
 what a suite's file lacks for its pass), and the handed push is the reason only where nothing
 else refuses.
 `test-merge-handed.sh` holds the cases and a row for every merge gate.
+The reading of handed words lives in `lib/push-scope.sh`, the reader every gate shares, and no
+longer in the merge library (the second of the four phases, claude-config#5764): what a program
+is handed (`ps__handed_at`), which functions run their words (`ps__fn_scan`), the list of words
+that run nothing, and the question of a handed push (`ps_handed_push`), which takes the
+predicate that says whether a suite keeps its pass. The merge gates ask it and refuse in its
+words. The merge library asks for `ps_handed_push` on the line that loads the shared reader, so
+a copy of that file cut above the handed reading stops the merge library loading and every
+merge gate refuses, where it would otherwise ask a question that is not there and refuse no
+handed push. The handed reading sits above `ps_base_ref`, which stays the last function the
+shared reader defines. `ps_is_git_push`, which the push hooks ask, answers as it did until the third
+phase (claude-config#5765). For this phase the reading as it stood in the merge library is kept in
+`merge-handed-fixtures/reading-before.sh`, which no hook loads, and
+`test-merge-handed-beside.sh` asks both side by side over every case of
+`merge-handed-fixtures/cases.txt` (597 commands, each asked in a script file and the 519 that
+can be typed asked typed as well), failing on any answer that differs. The cases are the
+commands the first phase was measured on, and 13 suite files in a checkout that carries the
+runner are asked the same way, for the pass a suite keeps. The two cost rows of
+`test-merge-handed.sh` that handed its own function the bare words `gh` and `git` as labels are
+labeled `view` and `log`, since the merge gates read a plain run of the suite as a merge handed
+to that function and refused it.
 A git command whose subcommand the reader cannot place is refused by name (claude-config#5456).
 Every reading of a push asks whether a git command's subcommand is the word push, and one review
 after another found a push to the default branch whose subcommand is none the reader can ask
@@ -6662,8 +6716,10 @@ job is a part whose runner named its failed suites (the `Suites failed` annotati
 `run-all-tests.sh` writes on a red CI job, marking FLAKY each suite that passed when run again,
 `lib/suites-failed-note.sh`) or the fan in red only because a part was, none of those suites is one
 the pull request touches (the same rule the untested step uses, `lib/touched-suites.sh`, read
-against the head's tree in a throwaway clone), and main's latest finished run of the workflow
-passed, the helper updates the branch past it and says so in one line. An up to date head red the
+against the head's tree in a throwaway clone; a failed part of a suite run in parts is read with
+the suite file it runs, so it is the pull request's when that file names a file it changes, and
+when the pull request changes another part of the suite, #5668), and main's latest finished run of
+the workflow passed, the helper updates the branch past it and says so in one line. An up to date head red the
 same way has its failed jobs rerun once (`gh run rerun <run> --failed`), never a second time for a
 run already on a later attempt or queued or running again, and the newest run is then judged as
 every run is. A pull request gets one such update and one such rerun at most, each recorded before
@@ -6671,8 +6727,9 @@ it is sent under `~/.claude/state/merge-untouched/<owner>/<repo>/<pr>`, where a 
 A job canceled because a newer run of its concurrency group superseded it, as GitHub's note on the
 job says, is not a stop. Anything else stops as before: a job timed out or failed to start, a job
 of the run canceled for any other reason (GitHub may report a job that reached its time limit as
-canceled), a job with no note or more than one failed step, a note naming anything but a suite,
-main red, a suite the pull request touches, a change to a library nearly every suite sources or to
+canceled), a job with no note or more than one failed step, a note naming anything but a suite, one
+naming a suite the run's own backstop stopped (`STOPPED BY THE RUN`) or never started (`NOT
+STARTED`), main red, a suite the pull request touches, a change to a library nearly every suite sources or to
 one that library sources in turn (`lib/suite-deadline.sh` and what it loads), a library a failed
 suite sources that could not be read, a changed file no suite can name alone, or a pull
 request that has had its update or rerun, and the stop names which. Nothing here merges:
@@ -7130,8 +7187,13 @@ that names the repository on a `mergeOnly` entry saying `deployingMerge` starts 
 the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
 it allows it. A merge it refuses stops the run with exit 1 in sleep mode's words, which say whether
 the same command may be sent again; so do a node that is missing or cannot run the mod's files and
-an answer it does not know. With no sleep record, one that cannot be read, or a repository whose
-entry does not say `deployingMerge`, the helper runs nothing new.
+an answer it does not know. Each of those three stops opens "Blocked overnight:" and not the
+helper's "Stopped:", after the helper's own "merge-when-ready: [time]", so the rule a sleeping
+session follows ("Sleep mode" below, `SEND_AGAIN_RULE`) takes it as sleep mode's own and the merge
+is sent again when the stop says so (#6116). What `bypass_sleep` hands to the helper's bypass
+refusal keeps that refusal's "Stopped: GitHub refused the merge", so a sleeping session leaves a
+merge past a required review for the morning. With no sleep record, one that cannot be read, or a
+repository whose entry does not say `deployingMerge`, the helper runs nothing new.
 
 An update the helper makes can drop the approval a pull request had, and without this the helper
 waited out the line and the checks before the merge was refused for it (claude-config#4868). So each update is armed with the review decision read just before it,
@@ -8294,6 +8356,31 @@ the background, does this, in order:
    this Mac on 2026-12-20, one after another, before the real tree run (`tests/test-mods.sh` and
    the `tests/test-mods-real-tree-*.sh` suites) had its present seven parts, so a branch that
    changes a mod waits a few minutes longer at the opening.
+   A suite run in parts is run whole (#5668). `tests/test-claude-sync.sh` run by its own path is
+   part 1 alone, and each `tests/test-claude-sync-part<n>.sh` beside it runs one more part, naming
+   only the suite file and the deadline library (`lib/suite-deadline.sh`). The pick rule chooses
+   every part with any part ("Tests" below), whichever pick chose the first, a suite the push gate
+   lists included. Before a pass is said,
+   every part the head's runner deals of a suite with a part chosen must have a result line,
+   chosen or not: that is read from the runner's own list, never from what the pick chose. A part
+   that failed, could not run, has no result line or was not run is named with its suite, as
+   `tests/test-claude-sync.sh part 2 of 17 (tests/test-claude-sync-part2.sh)`, in its `FAILED`
+   line, in the line that says the branch is not ready, and in the record. A run stopped at the
+   check's own deadline says, for each suite run in parts, which parts had not finished, read
+   from the runner's progress lines. A part that fails the same checks on origin's main is said
+   as `MAIN IS RED` and is not held against the branch, the rule for every suite.
+   Until #5690 a branch
+   that changed `claude-sync` had the suite file chosen for naming it and no other part, and until
+   #5668 a branch that changed one part's file had that part alone chosen: on
+   2026-12-22 the check passed `fix/5018-shared-turn` at 925673f on part 1 alone, and of the 96
+   passes recorded from 2026-12-14 to 2026-12-25, 4 had run the suite in part and none had run
+   it whole. The other 16 parts were recorded at 1,554 to 2,682 seconds in the four runs of
+   2026-12-25 that ran all 17, and at 2,960 by this Mac's runner that day, so a check that
+   picks the suite runs 9 to 16 minutes longer at three suites at once. The whole suite was
+   recorded at 3,090 of the 5,400 seconds the ceiling below allows at the default deadline. Of
+   the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less at the seconds
+   recorded on 2026-12-25, and with the whole suite 1 does, so a branch that picks the suite is
+   usually refused at once with the deadline that fits, and run again with it.
    What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
    2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
    5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
@@ -9058,12 +9145,14 @@ What a session now sees:
   to him: a hand back naming nothing is still refused, since that goes to the agent, and each
   notice is spooled for the orchestrating session's review in place of its message. One that
   cannot be spooled is shown anyway. `tests/test-sleep-silence.sh` runs the hook asleep and awake.
-- Nothing left running is silence.
+- Nothing left running is silence from this process check. The same hook then asks about the
+  scratchpad, which has its own rules ("What an agent leaves in the scratchpad", below).
 
-What it costs, at every hand back and every agent stop: one narrow read of the process table and
+What the process check costs, at every hand back and every agent stop: one narrow read of the process table and
 one stat per process group whose leader has gone. On 2026-11-25 the table held 1,017 rows and 8
-such groups (3 of them app helpers from login), and the whole hook took 100 to 119 ms (median
-107 ms, 7 runs, load average 71) when nothing was left. Start times, commands and the transcript
+such groups (3 of them app helpers from login), and the hook, which then
+held the process check alone, took 100 to 119 ms (median 107 ms, 7 runs, load average 71) when
+nothing was left. The scratchpad check runs after it and adds its own time, given in its section. Start times, commands and the transcript
 are read only once a group is tied to the session; with one process left and a 3.1 MB transcript
 it took 174 to 273 ms (3 runs). Since #4004 a tied group whose marker was made during one of the
 agent's calls also has the session's marker folder listed once (one stat per marker) and the
@@ -9113,11 +9202,12 @@ shell recorded.
 
 ### A repository's fast check when a builder hands back (#5338)
 
-Three hooks run before an agent's hand back is delivered (PreToolUse on SubagentHandback), each
-refusing at most twice for one agent and letting the third attempt through:
-`handback-claims-gate.sh` (a report that contradicts the agent's commands, below),
-`agent-leftovers-gate.sh` (a process its commands left running, above) and
-`builder-handback-check.sh`, this one.
+Three hooks run before an agent's hand back is delivered (PreToolUse on SubagentHandback):
+`handback-claims-gate.sh` (a report that contradicts the agent's commands, below) and
+`builder-handback-check.sh`, this one, each refusing at most twice for one agent and letting the
+third attempt through, and `agent-leftovers-gate.sh` (above), which counts apart what it refuses
+over: at most twice for processes the agent's commands left running, and at most twice for one
+hand back over the scratchpad (the agent's own folders and the `Scratchpad:` line).
 
 Over 30 days to 2026-12-17, 82 of 927 agents that committed handed back after their last test
 run ended red. `hooks/builder-handback-check.sh` runs the repository's own fast check at that
@@ -9193,6 +9283,114 @@ What it does not see, or was not measured:
 Tests: `hooks/test-builder-handback-check.sh` (a stand in script whose exit code a file in its
 tree chooses, and which logs where it ran, so "did not run" is read from the log) and
 `hooks/test-agent-commit-folders.sh` (the reader alone).
+
+### What an agent leaves in the scratchpad (#4056)
+
+On 2026-12-01 the personal MacBook's disk ran out with one orchestrating session's scratchpad at
+19 GB, nearly all copies of the repository and `git archive` exports that finished fix rounds and
+reviews no longer needed. The daily disk-clean job removes an ended session's leftovers (#3235);
+nothing looked at a session still running. So the same hand back check asks a second reader,
+`hooks/lib/agent-scratch.py`, after the process reader has let the hand back through.
+
+What it was set from, measured in that session's scratchpad on 2026-12-03 (111 folders, 6.4 GB
+left after two clear outs): copies of the repository held 75% of the bytes and tar files 10%. The
+median fix round left 7 MB and the median review 6 MB; the 90th percentiles were 89 MB and 35 MB;
+the 10 folders over 100 MB held 88% of everything. The largest single folders were a fix round of
+1.6 GB and a review of 1.5 GB. Measured again on 2026-12-27 over every scratchpad on that Mac (11
+of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th percentile was
+21 MB, the 11 folders over 100 MB held 63% of everything, and one session was over 2 GB.
+
+- **Which scratchpad** is read from the agent's own transcript, where Claude Code records its
+  `scratchpadDirectory`: some sessions' are at `/private/tmp/claude-<uid>/s/<12 digits>/scratchpad`,
+  a path that does not hold the session's id (eight on that Mac on 2026-12-27). A recorded path
+  outside `/private/tmp/claude-<uid>` is not read. With none recorded, the folder named for the
+  session's id is looked for. The transcript is `agent_transcript_path`, and where a hand back
+  carries none, `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`.
+- **An agent's own folder over 100 MB** (`AGENT_SCRATCH_LIMIT_KB`, 102400) refuses its hand back
+  until it removes what nothing needs (its own files: the copies and archives go first) or names
+  the folder in its report with why it stays. The refusal gives the folder's size, split into copies
+  of the repository, archives and other files, and what makes it the agent's.
+- **Whose folder it is** comes from evidence, never from a mention. A folder is the agent's when its
+  transcript shows it writing there: a file tool that worked, or a Bash command that writes into it
+  (a redirection, a mkdir, a copy, an unpacked or written archive, a clone, a worktree, a download),
+  read by `lib/call-reading.py` with the programs that fill a folder added. Only a word that names a
+  place outright counts. A word still holding a `$` or a backtick, a `-` (standard output), a place
+  on another machine, a relative word after a `cd` that may not have run, and a command with an
+  option the reader does not know all give no folder. A Read, an `ls`, a
+  search, a copy out of it, a removal and a command a hook refused do not count, nor does a write
+  only a script's own text shows. Failing that it is the one folder the agent's brief names; a brief
+  that names two gives neither. Something in it must also have changed since the agent began. On
+  2026-12-28, read over the 51 agents of one session, 40 briefs named one folder and all 40 of
+  those agents were given it by their own writes as well.
+- **A report names a folder** by its path, or by its bare name standing alone, a period at the end of
+  the sentence allowed. A name that is one plain word (`repo`, `tree`) needs `scratchpad/` before it.
+- **A scratchpad over 2 GB** (`AGENT_SCRATCH_LIST_KB`, 2097152), **or a low disk** (the free space
+  check exits 3 or 4), refuses the hand back until the report carries a line beginning
+  `Scratchpad:`, which the refusal writes out: the total in folders and loose files, the finished folders holding it with their
+  sizes and when each was last written, what is in folders not known to be finished, and the disk's
+  answer. The report is what reaches the orchestrating session at every hand back, whether it was
+  idle (when the hand back arrives as a prompt) or busy (when it arrives as a queued message, which
+  runs no prompt hook: 475 of 843 hand backs in that session). Below both, nothing is said.
+- **Finished** means all of this: an agent that wrote to it has stopped, nothing in it has changed
+  since, every file in it was read in this walk, and no agent still at work names it. Each stop
+  records the folders its agent wrote to, with the time, in
+  `~/.claude/state/agent-scratch/<session>.json`, under a lock. A hand back records none, since
+  another hook on the same event can still refuse it. An agent is at work until its own stop, and
+  again once it is sent a message or takes a step after that stop (a fix round, or a stop another
+  hook refused). What it names is read from its transcript, its brief, every later message to it and
+  its own tool calls, for `AGENT_SCRATCH_SCAN_SECONDS` (2) at most, and where that
+  runs out no folder is listed and the line says why. An agent that ended with no stop counts as at
+  work, so what it named is never offered. An agent a workflow started counts too, though its
+  transcript is in the workflow's own folder. A loose file is counted apart and never offered. The lock is held only while that record is read and written, after
+  the walk and the free space check are done, so agents handing back together never wait on one
+  another's measuring, and it is waited on for `AGENT_SCRATCH_LOCK_SECONDS` (1) at most.
+- **The whole hook ends inside its 30 second timeout**, since a hook stopped at its timeout is read as
+  a refusal. This check may still be running 25 seconds after the gate started (`ALL_SECONDS`) and no
+  later, whatever came before it: the gate tells it how long the process check took, and every wait
+  is cut to what is left. The process check's two process listings (5 s each) and this check's
+  bounds add up to that: the agent's own transcript (`AGENT_SCRATCH_READ_SECONDS`, 3), the walk (6),
+  the free space check (`AGENT_SCRATCH_DISK_SECONDS`, 3), the search and the wait for the lock. All
+  are settings, not measurements, and a row of the suite adds up the code's own numbers against the
+  registration. The process check's own read of the transcript has no bound, so what it takes comes
+  out of this check's time. The free space check is run with its `top` and `ps` readings turned off:
+  only its first line and exit code are used here, and those readings, which come after the first
+  line and only on a warning, could use up the whole bound just when the disk is low.
+- One hand back is refused at most twice; the third attempt goes through and what it left is spooled
+  for the orchestrating session, as the process half does. The count starts again only once the
+  agent's transcript shows a hand back that was accepted, so a fix round sent to the same agent is
+  asked again, and a hand back another hook refused is not. Where the transcript could not be read
+  in time the count goes on as it stood and is never started again. At a stop nothing is refused.
+- **Several events can describe one folder** (a hand back, its retry, the stop after it, a later
+  hand back of an agent that was sent on), and each runs as a process of its own, so what one saw
+  reaches the next only through the session's record and the agent's transcript. The record holds, for
+  each agent and folder, that a hand back was refused over it and that a notice
+  said it. A hand back is always judged by its own report. A folder over the limit is said in a
+  notice once for its agent, by the first event to reach it: a hand back let through without
+  naming it, or a stop. A stop carries no report, so it reads the transcript, and stays quiet about a
+  folder only where a hand back that was accepted named it: one this check let through and another
+  hook then refused reached nobody. Where the last hand back has no answer in the transcript yet, the
+  stop waits for it, no longer than its bound on that read. The record is per agent: one agent's report does not answer for
+  another agent's use of the same folder. A stop takes no disk reading, since it asks for no line.
+- **It removes nothing.** The agent removes its own files; the orchestrating session removes the
+  finished folders of its own scratchpad, which are its own. Anything else is Dan's to decide.
+- **When it cannot measure it says so**, never a size of zero: no temp folder for the session was
+  found (once a session), an entry could not be read, the free space check gave no measurement (any
+  exit but 0, 3, 4 or 5, or no answer in time), or the walk ran past its bound
+  (`AGENT_SCRATCH_SECONDS`, 6; the agent's own folders are walked first, and one cut short is named; a walk of the 6.4 GB scratchpad, 191,756 files, took 3.4 s at load
+  13.5). Each gives the size it did see as a floor. A session with a temp folder and no scratchpad
+  holds nothing, and is quiet.
+- **When another hand back holds the session's record past the wait it says COULD NOT TELL**, and
+  lets the hand back through: a refusal it cannot count could be given without end, so none is
+  given. What it measured is still said and spooled, and the agent's folders are not recorded as
+  finished. It never waits longer than the bound and never passes in silence. A record that is there
+  and cannot be read is said the same way and left as it is; moving the file aside starts a new one.
+
+What it costs: on 2026-12-27, over a scratchpad of 1.3 GB in 45 folders with that session's 43 agent
+transcripts, the scratchpad check took a median of 830 ms at a stop, 735 ms at a hand back with
+nothing to ask and 950 ms where the line was asked for (5 runs each, load average 34 to 57).
+
+Tests: `hooks/test-agent-scratch.sh`, on small trees of real files with the limits set in
+kilobytes to match, and a stand in for the free space check.
 
 ### A time limit that ends the whole process group (#3578)
 
@@ -14008,6 +14206,23 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   `slack_drafts_only_gate.py`. It never searches the repository and follows no import. An agent is
   judged by its own transcript, and the skill counts as loaded by the Skill tool, by
   `/slack-alerts` typed, or by a read of the skill's file.
+- **What a test is comes from the push gates' rule**, `is_test` in `hooks/lib/source-class.sh`
+  (#6096). The guard kept a pattern of its own, which took any name starting `test-` for a test,
+  so `src/lib/test-send.ts` was never judged. It now keeps none: it hands the names to a shell
+  that sources that file, never one start for each file. An edit starts one, and only where its
+  file names a posting method. A commit starts one where a changed file names a posting method
+  or is too big to read, so an ordinary commit with no such file starts none. It starts more in
+  three cases: one more where over 400 files changed (the names are asked first, so the 400 read
+  are none of them tests); in a repository with no declaration where a changed file names a
+  posting method, one for each parent in which git sees a file as moved; and at a merge in a
+  repository that declares its messages, the same again for each parent whose difference is
+  read. Where the rule cannot be
+  read the guard records its own failure (`crashed`, `RuleUnread`) and calls no file a test. A
+  document (`.md`, `.mdx`, `.txt`, `.rst`) and a `fixtures` folder are still left out for the
+  guard's own reasons. Measured 2026-12-31 over the 13,829 tracked files of the 11 repositories
+  on the personal MacBook: 2,437 files changed to left out, all but 12 of them in an Xcode test
+  folder the old pattern did not know, 10 changed to judged, and none of either names a posting
+  method today.
 - **At a `git commit`** in a repository that declares its messages, it prints only where the
   commit changes a file the declaration lists, the declaration, the printed file, or a file that
   names a posting method. Any other commit is recorded as `no-listed-file-changed` and nothing is
@@ -14029,6 +14244,34 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   the repository's conversion issue. The folders a command commits in come from
   `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
   the format of both files and what clears each reason.
+- **A commit that ends a merge is judged on what differs from every parent** (#6079). Until
+  2026-12-31 every commit was compared with `HEAD` alone, so a `git commit` that ended a merge
+  (after a conflict, or after `git merge --no-commit`) was recorded as having made every change
+  the other branch brought in, and the log held holds no person caused. The guard now reads
+  `MERGE_HEAD` from git's own folder for the checkout, which is the linked worktree's own where
+  there is one, and takes every commit it names as a parent beside `HEAD`. A file is a changed
+  file only where it differs from each parent. A message is judged only where its words are in
+  no parent's printed file, so one reworded while the merge is ended is judged like any other,
+  and so are words no parent holds that come from joining two branches: the print is skipped
+  only where some parent differs in no listed file, neither of the two files and no file naming
+  a posting method. `words-changed-no-listed-file` goes parent by parent too: it is recorded only
+  where some one parent that holds a printed file differs in no listed file, so two listed files
+  that each differ from only one parent keep it from being recorded. A waiting mark is added only
+  where no parent held it, a declaration is taken
+  away only where every parent held it, and a sender is added only where no parent's copy of the
+  file named a posting method. The other choice, recording a merge as an outcome of its own that
+  holds nothing, was not taken: it would have stopped judging the words a person writes while
+  resolving a conflict. Each commit's record says how many parents it has (`parents`) and what
+  else was under way (`during`: `rebase`, `am`, `cherry-pick`, `revert` or `squash`). A commit
+  made with one of those five under way has one parent and is judged against it as before, so
+  what a picked, replayed or squashed commit brings in is still counted as its own change, and
+  the counts say how many there were. The one such commit with more is a merge that
+  `git rebase --rebase-merges` stopped on: it has `MERGE_HEAD`, so it has two parents or more,
+  is judged as a merge and is recorded with `during: rebase` as well.
+  A `MERGE_HEAD` that names no commit is recorded as `merge-unread`, and one naming a commit the
+  repository does not hold as `changes-unread`; neither holds anything. At a merge, a parent
+  whose difference holds a file left unread (too big, or past the 400 read) is never taken as
+  differing in nothing that words a message, and the record says how many were left.
 - **The print command runs fenced.** The declaration is text no gate has read, and the hook runs
   before any permission check, so the command runs inside a macOS sandbox
   (its profile is text inside `slack-print-fence.sh`, handed to `sandbox-exec` with `-p`, so
@@ -14109,7 +14352,16 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   was judged, and says apart the commits with nothing to judge, the edits and commits that could
   not be judged (by outcome), the commits whose changed files were not all read, the commits
   judged with the printed file out of date, and the waiting
-  marks added with the words unchanged. A commit that held nothing and changed a message the checker
+  marks added with the words unchanged. It says how many commits ended a merge and how many were
+  made during a rebase, cherry pick, revert, patch or squash, each with how many would have been
+  held. A record written before 2026-12-31 does not say whether it ended a merge, and none can
+  be told from the log, so the tool leaves none out and guesses at none: it prints how many such
+  commits there are and how many of them would have been held, and says under the counts that
+  they were compared with their first parent only, so any that would have been held may be held
+  only for what another branch brought in. A record of a commit in no folder or no repository,
+  or of changes git could not list, compared nothing and is not one of them. On the personal
+  MacBook that
+  day it was 62 commits, none of which would have been held. A commit that held nothing and changed a message the checker
   could not run on is not judged either: `checker-not-run` where that was every changed message,
   `checker-not-run-for-some` where it was not. Those two lines count only commits that held
   nothing: one that would have been held for one message, with the checker not run on another,
@@ -14128,6 +14380,11 @@ only reads its input, at a load average of 86 falling to 50: 0.0015 seconds adde
 0.006 to an ordinary edit, 0.041 to a write of 500 KB, and 0.069 to an edit of a file that names a
 posting method, which starts python. An ordinary command and an ordinary edit start no python. The
 print a declared repository runs at a commit is not timed, since no repository declares one yet.
+Reading the merge and asking the push gates' rule, 2026-12-31, medians of five runs each, turn
+about with the guard as it was, at a load average of 29: 0.014 seconds added to a commit of 20
+changed files none of which names a posting method (0.198 to 0.212, one more git call), 0.031
+where one of the 20 names one (0.219 to 0.250, that call and the one shell that asks the rule),
+and 0.012 to a commit ending a merge that brought in 20 files (0.208 to 0.220).
 
 **What a repository adds** is the two files, in the later phases: none has them yet, so today the
 commit half records only whether a commit changed a file that names a posting method. Four
@@ -14140,6 +14397,11 @@ command changes first (`python3 gen.py && git commit -am x`) is not seen. A comm
 as `folder-untold` and not judged. A commit spelled with quotes inside the word leaves no record,
 and neither does one whose program is named only as the line runs (`$X commit`,
 `"${G[@]}" commit`, `$SUDO git commit`).
+Only `git commit` is read. A commit git makes under another command leaves no record and is not
+judged: `git merge` that ends by itself, `git merge --continue`, `git rebase --continue`,
+`git cherry-pick`, `git revert`, `git am` and `git pull`. So words changed while resolving a
+conflict are judged where the merge is ended with `git commit`, and not where it is ended with
+`git merge --continue`.
 In a repository that declares nothing, a file that posts and was moved is one that changed only
 where git already sees the move (`git mv`, or both halves staged). One moved without git and not
 staged yet, like any untracked file that posts, is recorded as `sender-added-no-declaration`.
@@ -14609,8 +14871,109 @@ it when it would have asked:
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
 
 A version can be undone where it takes away nothing the other version keeps (with no second version,
-nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is not
-a visual design, and nothing in it says it cannot be undone. An offer of an alert or automated message
+nothing at all), deletes no file, adds no recurring cost but machine time on something already paid
+for, touches no safety control, the job is not
+a visual design, and nothing in it says it cannot be undone.
+
+A cost says what kind it is (#6071; Dan, 2026-12-30, of an offer put to him for three minutes of
+checks: "I thought we updated it to always choose the recommended choice on nondestructive actions").
+Beside any `recurringCost` but "none", a version sends `recurringCostKind`: `machine time` (only more
+time of a machine, a check or a model on something already paid for whatever its use), `new spending`
+(anything that adds to a bill, checks billed by the minute included) or `upkeep` (something a person
+must keep doing). A cost of none and a cost of machine time are taken, and he is still asked about new
+spending and upkeep. The offer tool refuses an offer whose cost has no kind, a kind outside the list,
+or a kind and a cost that disagree ("none" beside a named cost, or a kind beside "none"), so a cost is
+never taken for want of a label. A label alone is not believed either. A cost labeled machine time is
+read word by word against a fixed vocabulary (`notMachineTime` in `hooks/standing-answers.ts`), and a
+word outside it is never read. There is no place in it for a name, whether of a test, a tool, a
+service, a team or a person, and no service is on the list. The vocabulary is `MACHINE_TIME_WORDS`, 232
+words, every one of them a word of one of the forms in `MACHINE_TIME_FORMS`, and `MACHINE_TIME_GROUPS`
+gives them by what they say. They are printed in the `bigger-is-better` skill under "Wording a cost of
+machine time", where `tests/test-bigger-is-better-skill.sh` holds the list to the code group by group
+and phrase by phrase, and again in the mod's `tests/machine-time-words.test.ts`, which builds every
+form with every one of its words in turn and puts a word from outside into every place of a sentence.
+
+The cost is split into parts at each comma, semicolon, bracket, "and", "plus", "with" and "but", and
+each part is one of three things. The first is machine work: an amount of time or a count, of machine
+work (a run, a check, a reading, a read, a job, a test, a suite, a hook, a scan, a sweep, a cron, a
+query, a build, a gate, CI, or a machine's time such as "check time"). Only these words may describe
+that work: when it runs (nightly, daily, hourly, weekly, scheduled), what it does (read only, lint,
+type, unit, browser, build, deploy, push, merge, database, CI, load) and its size (short, small, quick,
+whole, full, single). After it come only qualifiers from a fixed set: how often (per run, per push, a
+night); added to, in or of a run; on this Mac; on the public repository; until or while it is on, off,
+live or enabled; over a size; and, last in the part, a plan the words say is already paid for or
+already used by this work. The second is a bare time, with nothing after it but each, together or in
+all, which says how long the machine work beside it takes. The third is a whole part beside machine
+work with nothing after it: no charge, such a plan, or "estimated" or "measured". A no charge with
+anything after it ("no charge until it is live") is not read. Nor are the words about a plan with
+anything after them, in a part of their own or closing the part that names the machine work: "on the
+plan we already pay for until it is live" and "on the plan we already use above 100 gb" are not read.
+
+A part that says a time and how often has to name machine work itself: whose time it is ("of check
+time", "more CI"), a run it is per or added to ("per run", "added to each CI run", "each time the
+nightly suite runs"), or a tool call, a session start, a hand back, a push or a commit, which are
+events of a machine. A time per pull request, deploy, merge, prompt, offer, session or turn does not
+name machine work, since a person may be at those, and neither does a time "on", "for" or "in" the job,
+a job or this job ("Two hours a week on the nightly job"). Said "on each" or "for every" job it is read
+as "per job" is ("Roughly 2 more minutes on each full suite run", and so "Two hours a week on each
+nightly job"). So "About 20 minutes per session" and "One more check per release, half an hour a week"
+go back, and "About 20 s more check time per merge" is taken. Any word that is not read stops the whole
+cost: "to monitor", "on the 8 core runner", "against the budget", "extra RAM", "approval gate",
+"paid-tier run", "per planning session", the "GitHub" of "About 150 minutes of GitHub CI a month", the
+"reading" of "About 20 minutes of reading a week", and the "money" of "per money gate run", which a
+session words "per gate run". "On the plan above ours" does not say the plan is already paid for.
+"Reading" and "read" are also what a person does, so they name machine work only after a count that
+says a number ("One more reading per push", "A nightly read of about 2 minutes"). After a time they
+name none: "About 20 minutes of reading a week" and "The reading takes about 20 minutes" are not read,
+and "About 20 minutes per reading", "Half an hour a reading" and "About 20 minutes of the reading a
+week" go back for a time that does not say whose it is. Nor do they after a word that counts without a
+number (some, a few, a couple of, few, several): "About 20 minutes, some extra reading a week" is not
+read, and "some extra readings a week" is. The times and counts quoted in this paragraph are wordings a
+session might send, not a measurement.
+
+A cost labeled machine time that does not read that way goes back to the session, never to Dan. The
+offer tool refuses the offer (`readCostKinds`), quotes the words it could not read with the word the
+reading stopped at, says where the list of words is, and gives the two ways on: word the cost as the
+time or the count it is, leaving out a name that only says which run, check or test it is, or say
+its true kind, new spending or upkeep, which he is then asked about. It says that a price, a paid
+service, a bigger machine and a person's work are never names, and never to leave a cost out to get
+past it. For an offer already on record `standingTakes` answers no for such a cost, so he is asked.
+A cost of machine time longer than 300 characters is not read, which keeps the reading short: the
+slowest of 22 awkward inputs of that length took 0.3 ms at its best and 12 ms at its worst, the
+worst on a Mac at a load of 75 (measured on 2026-12-30).
+
+Measured through `standingTakes` on 2026-12-30. Of 218 wordings of spending or upkeep labeled machine
+time (48, 54 and 76 from three review rounds, and 40 written before the second round's code), none
+is taken. Of the 83 plain machine time wordings of those three rounds, 36 are taken and 47 go back to
+the session to be reworded: 42 for a word that is not read, nearly always a name ("A daily launchd
+job", "About 6 s more each time the style check runs"), and 5 for a time that does not say whose it
+is ("Five more seconds per deploy"). Of the 228 distinct cost lines on record on 2026-12-30 that were
+not "none", 34 read as machine time and 194 would go back if a session labeled them so. The line Dan
+was asked about, "About 3 min of check time per money gate run until it is on", is one that goes
+back, and without "money" it is taken. Each of the 34 was read by hand, none of them upkeep or naming
+a charge. The one line taken before that now goes back names GitHub.
+
+What the vocabulary cannot tell apart is taken on the session's label: a time or a count of machine
+work that is in fact a person's, or a billed machine's, where no word says so ("One more check per
+release", "About 30 minutes of test time a week", "About 3 min of checks per push", "A few more
+database reads a day"). Left that way on purpose, since honest costs are said in the same words: the
+other words for machine work after a time ("About 20 minutes of checks a week", and so tests, runs,
+builds, scans, sweeps, queries, jobs, reads and readings), a count of readings with how long each takes
+("One more read per pull request, about 10 minutes"), a count of a machine's time ("Two test hours a
+week"), and a time said "each time the reading runs". The times and counts quoted in these examples are
+wordings, not a measurement. A session that leaves the name of a paid service out of a cost, against
+what the refusal tells it, gets the same reading. The kind is kept beside the offer, never in it, as
+`costKinds` on the offer's `offered` line: no stored offer changes shape, and an offer stored before
+this, whose line has no kinds, is judged as it always was, taken only where its cost is "none". The
+line Dan is shown for a version taken at the offer with a cost reads "Its recurring cost is machine
+time already paid for:" and the cost in the session's words. The line he is shown for a question after
+a sleep says the same of the version its answer stands for, the bigger one or "the version built", and
+the session is told to list that cost with the answer not taken, alone or as a row of a batch. Neither
+names a cost where it is the other version that costs it. The weekly review counts the decisions his
+standing answer made for a version that costs machine time, the ones made at the offer and the ones
+made after a sleep each on its own line, and prints a count only where it is above zero.
+
+An offer of an alert or automated message
 has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
 job that says it sends a message anywhere else is asked about too. The line Dan is shown names what
 both versions take away. A Slack alert has been settled since 2026-12-27 (#5884): the
@@ -14630,12 +14993,14 @@ recommends stands for a version of the offer: stopping there,
 however far the job got, for the version he asked for,
 building the bigger version too for the bigger one. The guard reads the offer again from its store and
 judges that version with `standingTakes` in `hooks/standing-answers.ts`, the test the offer tool's own
-decision is built on. Two things the offer tool also goes by are not in the store, where an offer said
-its messages go (`sentTo`) and whether it was sent with `replaces`, so the guard reads both from the
+decision is built on. Three things the offer tool also goes by are not in the store, where an offer said
+its messages go (`sentTo`), what kind each version's cost is (`costKinds`) and whether it was sent
+with `replaces`, so the guard reads them from the
 offer's `offered` line in `decisions.jsonl` (`offeredLines` in `hooks/records.ts`: one search for the
 lines of every offer a call needs, a whole batch's in one, never a read of the whole file). Where the
 test passes the answer is recorded as his
-standing answer's and he is shown one line naming the job, what was decided and the answer not taken.
+standing answer's and he is shown one line naming the job, what was decided, the machine time that
+version costs where its cost is machine time, and the answer not taken.
 The recommend tool does this for one question and the batch tool for each row of several, so a batch
 asks only the rows left, and names the rows it settled even where it then fails or is refused. An
 alert whose line says its messages go only to our own Slack is taken like any other job (point 1 of
@@ -14760,7 +15125,13 @@ says, with how to take it up again. One a session starts that he did not ask for
 Supabase and Snowflake are the exception since 2026-12-22 (Dan: "I actually don't need to be asked on
 any supabase or snowflake commands either"). With his standing answer in place, `hooks/db-write-ask.sh`
 approves a statement or migration sent through either connector, and a `supabase db query` or migration
-command alone in its call, with only the options it knows. It stays silent, so auto mode's check still decides, on `supabase db push`,
+command alone in its call, with only the options it knows. A `supabase db push` is read for what it
+deletes since 2026-12-30 (#5964, under "Sleep mode"): let through when every file its dry run listed
+deletes nothing, asked about otherwise, whatever the standing answer says (a push to the database on
+this Mac, piped on or not, is not read and stays as it was; one to a project on the approved test
+list is read like any other, a clean one is let through, and the list exempts only one that does not
+read clean, which the Apply or the standing answer decides as before). It stays silent, so auto
+mode's check still decides, on
 `supabase db reset`, `supabase migration down`, a branch or project deleted or paused, `run_notebook`,
 and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
 paused one back (each is billed), about deploying a function with its
@@ -14796,7 +15167,9 @@ the statement and the project named) for:
     `env`, an assignment, `docker exec`, `ssh` or `npx` is read, and a mention (a grep pattern, an
     echo, a commit message, a heredoc body, `command -v psql`) is not. Every statement in the
     command's words is judged (`-c`, `-e`, sqlite3's words after the database file).
-  - the Supabase CLI: `db query` by its statement, `db push` unless `--dry-run`, `db reset`, and
+  - the Supabase CLI: `db query` by its statement, `db push` only when it deletes data, cannot be
+    told or cannot be read (since #5964 a lone push whose files delete nothing is let through, with
+    or without the standing answer, and a `--dry-run` was never asked about), `db reset`, and
     `migration up`, `down`, `repair` and `squash`. These are the routes `/db-apply` uses.
   - `pgcli`, `pg_restore`, `dropdb`, `mongosh` and the other clients whose statements it does not
     read: whenever one runs.
@@ -14844,10 +15217,10 @@ the statement and the project named) for:
 - anything it cannot classify: a missing or non text query, a payload it cannot read whose text names
   one of these tools, or `lib/sql-read-only.py` failing to load (then a select is asked about too). For
   a shell client that also means statements in a file or on its input (`-f`, a pipe, a heredoc; the
-  file is not read, since the same command can write it first; a local test database, below, is the
-  exception), an option it does not know, a shell
-  variable or a psql variable in a statement, and `lib/db-write-calls.py` or `lib/shell-words.py`
-  failing to load. It is registered with `onFailure: "block"`, so a crash or a timeout refuses the call
+  file is not read, since the same command can write it first) and a shell variable or a psql variable
+  in a statement, each of these but in a local test database (below); an option it does not know; and
+  `lib/db-write-calls.py` or `lib/shell-words.py` failing to load. It is registered with
+  `onFailure: "block"`, so a crash or a timeout refuses the call
   rather than letting a write through unasked.
 
 It is registered for Bash and every MCP tool, since a database tool on a connector not yet seen can
@@ -14886,13 +15259,16 @@ session. `hooks/lib/db-apply-approval.py` reads his answer from the session
 transcript, and requires the push to go to that project (its `supabase/.temp/project-ref`), the file
 to be unchanged and still the newest migration in the folder, and no flag beyond `--linked`, `--yes`,
 `--workdir` and `--debug`. One Apply holds until the session ends (Dan, 2026-11-11). Every other push
-is asked about, the question saying why no Apply covers it. The skill's ad hoc write, `supabase db
+is asked about, the question saying why no Apply covers it, but for one whose listed files all
+delete nothing, which goes through with no Apply since #5964 (under "Sleep mode"). The skill's ad hoc write, `supabase db
 query --linked --yes -f <file>` alone in its command, is let through the same way when the Apply named
 that file and project and the file is unchanged (Dan, 2026-11-11). A push sends every migration the
 database has not had, so the skill copies the dry run's list onto the picker and shows it in the
-question, and the push is let through only when that list is exactly the one migration Dan applied:
-a missing, empty or longer list, or one naming another file, is asked about, the question naming the
+question, and a push that deletes data or cannot be told is let through on his Apply only when that
+list is exactly the one migration Dan applied: for such a push a missing, empty or longer list, or
+one naming another file, is asked about, the question naming the
 other migrations, so an older migration never applied cannot ride along (Dan, 2026-11-11, #2800).
+A push whose listed files all delete nothing goes through whatever the Apply lists (#5964).
 That list holds only while the folder is as the dry run found it, so since #2829 the session must
 also hold a successful dry run of that same project directory before the Apply, as its own Bash call,
 and no `.sql` file in `supabase/migrations` may have changed since that call was sent (its status
@@ -14909,8 +15285,10 @@ the flags an Apply allows) is answered "allow", with no reason and no notice, wh
 ref per line, blank lines and lines starting with `#` ignored (Dan, 2026-11-14: a per project file,
 and a run passes silently). It fails closed: a list missing, unreadable, not text, or holding any
 other line marks nothing, and the run is asked about as before, the question saying why it is not a
-test project. An inline write, a push, `--db-url`, `--local` and a project not on the list are asked
-about as before. The list is trusted only as git has committed it: its bytes must be what `git show
+test project. An inline write, `--db-url`, `--local` and a project not on the list are asked
+about as before. A push to a listed project is read for what it deletes like any other (#5964),
+and a clean one is let through with neither. The list matters only for a push whose files do not
+read clean: the Apply or the standing answer decides that one, as each did before that reading. The list is trusted only as git has committed it: its bytes must be what `git show
 HEAD:` gives for it, so an uncommitted or untracked edit (a live ref added by a shell command
 included) is asked about until it is committed. Changing the list is not itself asked about, by an
 edit, a shell command or a commit (Dan, 2026-12-27, #5864). Those questions, from #2643 and #2989,
@@ -15060,8 +15438,12 @@ The repository lines of `environment` are written there by `hooks/lib/automode_e
 Since #5861 (Dan's pick, 2026-12-27: "Stop asking for reads and writes"), `psql` run by `docker exec` in a
 throwaway Postgres container on this Mac passes with no question, reads and writes alike. An agent
 testing a migration had been stopped for each file of SQL it ran there. The hook says nothing for such
-a call, so auto mode's own check still decides. `hooks/lib/local-test-db.py` decides, and every doubt
-leaves the call to the rules above:
+a call, so auto mode's own check still decides. `hooks/lib/local-test-db.py` decides, by two questions
+it keeps apart. Which database the run reaches must be certain, and every doubt about it leaves the
+call to the rules above. What the run does there no longer has to be read (#6072, Dan's pick in a
+picker, 2026-12-30: "Let it through", described to him as "It asks only when it sees something risky,
+or when the database isn't clearly a local test one"). Dan was told the catch: a command the hook
+cannot read could reach another database without him being asked.
 
 - **Throwaway, by what Docker says of the container and never by its name.** `docker inspect` must show
   a Postgres image, no named volume and no folder of this Mac (either would outlive it or reach out of
@@ -15069,28 +15451,256 @@ leaves the call to the rules above:
   Docker in use must be on this Mac: `DOCKER_HOST` and the current context are both read. Docker is asked
   only when a command holds such a run, and one that does not answer in time (`DOCKER_SECONDS`) leaves the
   hook asking.
-- **The run stays in it.** `docker exec` with only `-i`, `-t` and `-u`, then `psql` itself, with options it
-  knows, no host but the container's own, and a plain database name.
-- **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, or a file on this Mac
-  sent to its input. The command is followed step by step (folders, variables, loops, the files its
-  heredocs write), so the text judged is the text that runs. A pipe, and a file inside the container,
-  always ask.
+- **The run stays in it.** `docker exec` with only `-i`, `-t`, `-u`, and `-e` or `--env` naming
+  `PGPASSWORD`, then `psql` itself, with options it knows, no host but the container's own, a plain
+  database name, and no output sent to a program or to a name known only as it runs. A value known only
+  as it runs that stands outside quotes among the run's own words asks, since the shell may split it into
+  options. Inside double quotes it asks too unless it is a form known to stay one word (`"$SQL"`,
+  `"${SQL:-text}"`, `"${a[0]}"`, `"${a[*]}"`, `"$(...)"`): `"$@"`, `"${a[@]}"`, `"${!v}"`, zsh's
+  `"${=v}"` and any form the hook does not know may become several words, `-h` among them.
+- **Nothing seen could change where it lands.** It asks when the container's name is a variable nothing
+  settles, one a step under a condition or a loop may change, one set in arithmetic (`((c=7))`), or a
+  substitution; when a step seen sets a name a program reads (two items down), chooses a Docker context,
+  makes `docker` an alias or a function, reads a script into the shell with `.` or `source`, or makes or
+  removes a container; when the run is handed to a shell or another program on the line (`bash -c`,
+  `eval`, `sudo`, `timeout`, `xargs`, `ssh host '...'`) or stands in a line wrapped too deep to follow;
+  and when a script that holds it is not the one the command wrote the step before with a quoted
+  heredoc. A name the command sets plainly is followed to the container it holds whether or not the
+  statement beside it can be read (`c=testdb; docker exec "$c" psql -c "$SQL"`, #6072).
+- **Text handed to a program is not a run the hook can follow** (#6072). A run is known by its words on
+  the line, so `ssh host bash <<'EOF'` with a run in the heredoc, or `echo "..." | ssh host sh`, is a run
+  on another machine that reads here as text. Where the command also holds a local run with a part
+  unread, it asks when text goes to a program by a heredoc, a here string, a pipe or a file sent by `<`
+  (`ssh host sh < lines.sh`; one that is not there counts as text that cannot be read) and that text names
+  a database client or `docker`, or cannot be read (a value known only as it runs, what another program
+  prints, the local run's own output). This is the class and not the word `ssh`: every program counts
+  but those known to only take text in or print it (`cat`, `grep`, `head`, `tail`, `sort`, `wc`, `tee`,
+  `jq`, `gzip` and the like, `sed` with a script the filter item below can read, `awk` whose program is on
+  the line and neither runs a command, reads another file nor pipes) and the local run itself. `awk` is
+  judged by its code alone (#6072): a `|` in a separator (`-F'|'`), in a pattern (`/a|b/`) or in a string
+  is text, and so is the word `system` there, while `print | "sh"`, `system(...)`, `getline`, a call by
+  `@name`, a program kept in a file (`-f`, `-E`, `-i`, `-l`, mawk's `-W`) and a pattern or a string that
+  never closes ask. So does a program that, as written on the line, is nothing but something filled in
+  as it runs: `awk "$PROG"`, `awk $PROG`, `awk "$(cat x.awk)"`, a backquote form, two values with only
+  blanks, semicolons or quotes between them (`awk "$HEAD $BODY"`), after options or not.
+  The word is judged as written, so `awk '{print $1}'` is code that can be read. A program
+  whose own code is on the line or in a script file reads what it is handed as data, so text handed to
+  it is no reason to ask (#6072): `python3 -c '...'`, `python3 file.py`,
+  `node -e` or `-p`, `node file.js`, `perl -e`, `-ne` or `-pe`, `ruby -e`, the code a word of its own or
+  joined to the option (`--eval='...'`, `-c'...'`), each with the few options that change no code, and
+  `xargs` in front of a program that only reads or prints (`xargs -n1 echo`). The
+  code itself is still read: handed text that names a client or could not be read, code on the line or
+  a script file of `python3` or `node` that names a database client or `docker` asks, and so does a
+  script file that is not there or cannot be opened. Handed such text, the local run's own output
+  included, that code also asks when it holds a word for running what it is handed: `system`, `exec`,
+  `popen`, `subprocess`, `spawn`, `child_process`, `eval`, `qx`, `IRB`, `Open3`, ruby's `%x{...}`, a perl
+  `open` to or from a pipe, or a backquote. `PYTHONINSPECT`
+  set in front asks too. Handed no such text, code on the line or a
+  script file of `python3` or `node` that names a database client as a word of its own (`psql`,
+  `mysql`, `pg_restore` and the rest of the clients this hook knows) still asks beside an unread run,
+  since a client named in plain sight is something risky seen. A client's name with `/` straight
+  after it is a folder (`supabase/migrations`, `/repo/supabase/seed.sql`) and does not count there.
+  With `@` straight in front it is a package (`@supabase/supabase-js`, `@duckdb/node-api`) and counts.
+  A `/` in front changes nothing (`/usr/local/bin/psql`, `./node_modules/.bin/supabase`), and code
+  that names such a folder and a client still asks. A script handed text is judged as before, by
+  the name alone. A script file that names only
+  `docker` does not ask there (code on the line that names `docker` asks under the rule above for
+  which database a run reaches), and beside a run read whole such code passes as it did before
+  #6072. Still asked about: one of those four with no code
+  and no script, with `-`, with an option the hook does not know, with a word known only as it runs,
+  a module run by `-m`, a perl or ruby script file, a shell, `ssh`, `eval`, `xargs` in front of anything
+  else, and every program the hook does not know. Beside an unread run, a script of `python3` or
+  `node` is still found and searched for a client's name past an option the hook does not know
+  (`--max-old-space-size`), past `node --env-file .env` and `node -r ./hook.js`, whose own file is
+  searched too, behind `timeout N`, `gtimeout N`, `nohup`, `sudo`, `doas`, `nice`, `stdbuf` or
+  `caffeinate`, as the file of a module run by `-m a.b` where that file is on disk, and where it is
+  handed in by `<`. A group or a loop fed by a pipe hands its input to every program in it. A script the
+  command writes by a heredoc
+  is looked into the same way, three scripts deep. One it writes by a heredoc, a here string, `tee`,
+  `printf` or `echo`, piped or not, and then runs by `python3` or `node` is judged by the text written,
+  and asks where that text cannot be read (a heredoc filled in as it runs). A command that cannot be read
+  well enough to tell
+  asks. With no local run unread, such a command passes as it did before #6072
+  (`ssh host <<'EOF'` alone), which has its own issue.
+- **A name a program reads asks wherever it is set; any other name does not.** Dan's pick was that the
+  hook asks only when it sees something risky, and a folder held in `OUT` is not (#6072, 2026-12-30).
+  Until then every name in capitals asked. Now a name asks only when Docker, Podman, the shell, the
+  loader or psql is known to read it, or when the shell rewrites it: any name starting `DOCKER_`,
+  `COMPOSE_`, `BUILDKIT_`, `PSQL`, `LD_`, `DYLD_`, `BASH`, `XDG_` or `SSH_`; any name starting `PG` with
+  no underscore after it, which is how libpq and psql spell theirs, and `PG_COLOR` and `PG_COLORS`;
+  Podman's `CONTAINER_HOST`, `CONTAINER_CONNECTION`, `CONTAINER_SSHKEY` and `CONTAINER_PASSPHRASE`; any
+  name holding `proxy` in either case; `PATH`, `CDPATH`, `FPATH`, `MODULE_PATH`, `IFS`, `HOME`, `ENV`,
+  `SHELL`, `SHELLOPTS`, `BASHOPTS`, `GLOBIGNORE`, `EXECIGNORE`, `POSIXLY_CORRECT`, `PROMPT_COMMAND`,
+  `PS4`, `PROMPT4`, `PWD`, `OLDPWD`, `ZDOTDIR`, `NULLCMD`, `READNULLCMD`, `STTY`, `ARGV0`, `USERNAME`,
+  `UID`, `EUID`, `GID`, `EGID`, `TMPDIR`, `TMPPREFIX`, `NO_COLOR`, `EDITOR`, `VISUAL`, `PAGER` and
+  `COLUMNS`; the names zsh or bash rewrite by themselves, so that a value stored in one is not the
+  value read back: `ARGC`, `DIRSTACK`, `ERRNO`, `FUNCNAME`, `FUNCNEST`, `GROUPS`, `HISTCHARS`, `HISTCMD`,
+  `HISTSIZE`, `KEYBOARD_HACK`, `KEYTIMEOUT`, `LINENO`, `LINES`, `LISTMAX`, `MAILCHECK`, `OPTIND`, `PPID`,
+  `RANDOM`, `SAVEHIST`, `SECONDS`, `SHLVL`, `TRY_BLOCK_ERROR`, `TRY_BLOCK_INTERRUPT`, `TTYIDLE`,
+  `ZLE_RPROMPT_INDENT` and `ZSH_SUBSHELL`; and the names the reader of commands already refused for
+  its own reasons (`PYTHON...`, `SUPABASE...`, zsh's own small letter names such as `path`). A session's
+  own name for its container is not such a name: `CONTAINER_NAME`, and any name ending `_CONTAINER` or
+  `_CONTAINER_NAME` (`DB_CONTAINER`, `DOCKER_CONTAINER`), never asks by its spelling, and the container
+  is still judged by what the name holds. A name on the list asks as a step of its own, beside another
+  name, added to with `+=`, set in arithmetic, under a condition, read by `read`, bound by a loop, and
+  in a script the command writes. `IFS` set in front of `read` and only for it, with any value
+  (`while IFS= read -r line`, `IFS='|' read -r a b`), lasts for that `read` alone and does not ask
+  (#6072). `export`, `env`, `declare`, a name set for the run itself and a name
+  handed into the container by `-e` or `--env` ask for every name, as before, with one exception:
+  `PGPASSWORD` alone, in front of `docker exec` or by `-e`, names no database and does not make a run
+  ask (#6072). Any other name in capitals is treated exactly as a small letter one: its value is
+  followed, so a container or a host held in it is still judged by what it holds. One form passes for
+  every name, as it has since #5876: a name set only for one other program that is not docker
+  (`PGHOST=x pnpm types; docker exec ...`), because it lasts only for that program. **This is a list
+  written by hand.** The Docker, Compose, Podman, psql and libpq names come from their pages on
+  environment variables, read on 2026-12-30. The shell names were checked on the work MacBook on
+  2026-12-30 against `man zshparam` (zsh 5.9) and `man bash` (bash 3.2.57): of the 145 names in capitals
+  those two pages open an entry with, 140 were each set in a fresh zsh and a fresh bash and read again
+  (the other 5 change who the shell runs as, and were on the list already), and each of the 35 that
+  did not read back as set is on the list or under the `BASH` prefix. `PROMPT4` reads back, and is listed because zsh reads
+  it as `PS4`. The list cannot see a name one of these programs starts reading later, one a plugin or
+  a credential helper of Docker reads, or one a wrapper installed under the name `docker` reads. A suite
+  row takes one name off the list and fails.
+- **Every run seen must be such a run.** `psql` on this Mac, another database client, or `psql` in a
+  container that is not a throwaway asks as it always has, whatever stands beside it. A step that
+  cannot be read never makes one of those pass.
+- **What cannot be read no longer asks by itself** (#6072). SQL in a variable, a file that is not there
+  yet or that a program wrote, a pipe from a program, a loop, a group, a substitution, a filter or a
+  script that is not followed: where every run seen is in a throwaway container for certain and nothing
+  seen is on the list below, the command passes. This replaced #6063's two cases (a program run by its
+  own path that cannot be read as a script, and a file handed to a program's input that is not there),
+  which pass again by day.
+- **A run let through unread is still handed to whoever reads the library** (#5964: at night anything
+  that deletes data waits for Dan, and what cannot be told counts as deleting). `bash_findings` in
+  `hooks/lib/db-write-calls.py` drops only a run that was read whole. A run that is local for certain
+  with part of it unread comes back as a finding like any other, marked (`is_let_through`), and
+  `db-write-ask.sh` alone passes it over. A reader that knows nothing of the mark sees the run and
+  treats it as one it could not read. The bullets from here to the list say what counts as read whole.
+- **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, a file on this Mac
+  sent to its input, or a pipe whose text is certain. The command is followed step by step (folders,
+  variables, loops, the files its heredocs write), so the text judged is the text that runs. A file
+  inside the container is never read.
+- **A pipe is read where its text is certain** (#6072, Dan, 2026-12-30: "this should've been approved
+  without needing me"). `cat` of files that are there, `echo`, `printf`, and a brace group of those
+  (`{ echo 'BEGIN;'; cat a.sql; echo 'ROLLBACK;'; } | docker exec -i ... psql -f -`) are read as the text
+  they print, and that text is judged as a file sent to the input is. psql's own output may be piped on
+  (`2>&1 | tail -15`). It is unread when any part cannot be read as it will run: another program in the pipe
+  (`sed`, `python3`, a second `psql`), `cat` with an option, with no file or reading its own input, `echo`
+  with an option or with a backslash that one shell prints as another character, a `printf` format
+  beyond plain text, `%s`, `%%`, `\n`, `\t` and `\\`, a value known only as it runs, a group that holds
+  anything else, and psql handed a pipe and a file at once.
+- **A script the same command wrote is followed** (#6072). After `cat > run.sh <<'EOF'`, a `bash run.sh`
+  (or `sh`, `zsh`, `dash`, `ksh`) is read line by line as the command itself is, with its own variables
+  and folder, so every run in it meets every rule here. Only a quoted heredoc counts, since the shell
+  rewrites an unquoted one. It asks, since which run it holds is then not certain, when a later step
+  could have changed the script (any program, an edit, a second write, a copy), when it is run with a
+  shell option, under another program, by its own path or by `.`, when a variable set outside it names
+  the container, and when a file already at that path holds a run that would ask, because the write may
+  not happen. A script that uses its arguments, that writes and runs a script of its own, whose file
+  has a second name on disk or that has more steps than `MAX_STEPS` is not followed, and its runs count
+  as unread.
+- **Words that pass where they are followed never answer for the same words run elsewhere** (#6072). A
+  run is looked up by its words. So once a heredoc, a here string, an `echo` or a `printf` names a
+  container program, a shell that is then handed lines, or a script that is not the one the command
+  wrote the step before, makes the whole command ask. Before this, `C=testdb; docker exec $C psql ...; C=other; bash <<EOF` with the
+  same line inside passed.
+- **A file a text filter wrote is judged by what went into it** (#6072). `sed`, `grep`, `head`, `tail`,
+  `cut`, `tr`, `sort` or `cat`, reading files that are there (or a pipe read as above) and writing one
+  file with `>` or `>>`, leaves a file judged as an edit in place is: it is read whole when neither the
+  files read, the filter's own words nor a file already at that path holds anything on the list below.
+  Each filter is read with a short list of options. A `sed` script is read only as swaps (`s`, `y`), `d`,
+  `p` and `q` with plain addresses, so one that can read or write another file or run a command (`r`,
+  `R`, `w`, `W`, `e`, a `w` or `e` mark on a swap, `-f`) leaves the file unread, and so does a group, any
+  other command, and a divider inside a set of letters, which two versions of `sed` read differently.
+  A file written by `awk`, `perl`, `echo` or `printf` is unread too.
 - **A file is judged as it is on disk, even after a program that may have changed it** (#6057, Dan,
   2026-12-30: "It should just approve"). Until then any earlier `sed -i` or script made the hook ask. It
   still asks when the earlier steps' own words, a heredoc of theirs or a file they are given holds
-  anything on the list below; when one of those files cannot be read (not text, too large, or written
-  earlier in the command by a program); when the file is copied over from one that is not there, or written by a
-  redirect or `tee`; after a fetch, a `dd` or a git command that replaces files (`checkout`, `restore`,
-  `pull`); after a step that does more than read and whose words are known only as it runs, or a shell run
-  on anything but a script file that is there, since neither can be read in full; and when it is not there yet.
-- **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
-  a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
-  that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
+  anything on the list below. The file is unread when one of those files cannot be read (not text, too
+  large, or written earlier in the command by a program); when it is copied over from one that is not
+  there, or written by `tee` or by a redirect other than a filter's output or a quoted `cat >`
+  heredoc; after a fetch, a `dd` or a git command that replaces files (`checkout`, `restore`, `pull`);
+  after a step that does more than read and whose words are known only
+  as it runs, or a shell run on anything but a script file that is there; and when it is not there yet.
+  A program run by its own path is read as a script unless its first bytes say it is a compiled
+  program.
+- **Nothing seen reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
+  a foreign server, a web request, a subscription, a server setting, an untrusted language, a `LOAD`.
+  This asks whatever else can or cannot be read. Where a run is unread, the list is looked for in
+  the command's own words, its heredocs, what a pipe prints, a script the command wrote, and the
+  files on this Mac that the command names anywhere: as a word (the script a step runs by its path
+  included), after `<` or any other form that hands a file in (`0<`, `<>`, `<&`, `3<`, each read
+  exactly as `<`), after `=`, or joined to a one letter option (`-fseed.sql`). Three things on
+  the list mean something only where psql reads the text: a backslash command (`\i`, `\!`,
+  `\connect`), `\o` or `\g` with a pipe, and a backquote after a backslash command. They are not looked
+  for in a file the command merely names whose ending says it is source code, a document or data
+  (#6072: `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rb`, `.go`, `.rs`, `.swift`, `.java`,
+  `.kt`, `.c`, `.h`, `.cpp`, `.php`, `.css`, `.scss`, `.html`, `.htm`, `.xml`, `.json`, `.yml`, `.yaml`,
+  `.toml`, `.md`, `.mdx`, `.txt`, `.csv`, `.tsv`, `.log`); the rest of the list still is. A file keeps
+  the whole list when it has any other ending or none (`.sql`, `.psql`, `.sh`), when it is named after
+  `<`, after `-f` or `--file`, after `=` or joined to an option, and when the command that names it
+  could hand it on: `cat`, `cp`, `mv`, `ln`, `ditto`, `tee`, `rsync`, `install`, `dd` or `scp` among its
+  words, `sort -o`, `uniq` given a file to write,
+  output that goes into a pipe or is kept in a file (for a group or a loop piped or kept as a whole,
+  every command in it), or a command inside `$(...)`, `<(...)` or a shell of its own. A name is read as
+  the shell would read it (#6072): quotes and backslashes taken off, a space inside quotes kept, `~`,
+  `$HOME` and `$PWD` filled in, `$name` and `${name}` filled with each value the command gives that
+  name on the line or in a `for` list, a list in braces spread, and a pattern (`*`, `?`, `[...]`, `**`)
+  matched against the folder as it is now. A name that stays unsettled (`while read -r f`, a
+  substitution, a name set outside the command) points at no file the hook can find, so that file is
+  unread and the run is let through, which is the catch Dan accepted. A file that is not text (a NUL
+  in its first 8,000 bytes) is not looked into. A file's size no longer leaves it out; until #6072 one
+  over 1 MB was skipped. Three bounds make the command ask, and the question says which: more than
+  2,000 files (64 until the second review of #6072, fewer than a folder of migrations can hold), more
+  than 16 MB of them in all, or more than 20,000 names in the folders a pattern searches. The files
+  `ls` and `wc` name are neither looked into nor counted where their output goes to no pipe, file or
+  substitution, since they hand psql nothing. A word is counted before it is spread: one that braces
+  would spread into more than 1,024 names asks at once, and a name used again in the same word takes
+  the value already chosen, so 12 values used four times are 12 readings and not 20,736.
+  Each word of the list is first looked for as plain text, in either case, and only a text that holds
+  one is given to that word's regular expression. Measured in the library on the work MacBook on
+  2026-12-30, under a load of about 65: 16 MB holding none of the words was judged in 0.7 s, and the
+  slowest of ten made up 16 MB shapes in 1.5 s at its best of three readings and 2.0 s at its worst,
+  against the hook's limit of 10. Measured the same way on 2026-12-31, under a load of 26 to 30, three
+  readings each: 400 small files named on the line in 0.21 to 0.26 s and 2,000 in 1.05 to 1.13 s; a word
+  of 24 lists in braces in 0.03 to 0.07 s, where 20 lists gave no answer in 40 s before; and a 1 MB file
+  of one line of psql commands in 0.05 to 0.11 s, where it gave none in 40 s before. A word
+  on that list asks even where it is harmless, such as a query that looks for the
+  `dblink` extension. One `LOAD` passes: `LOAD 'auto_explain'` written exactly so (#6072), the plan logger that
+  ships with Postgres, which reaches no other database and runs no program, as a statement of its own or
+  as the whole of one in double quotes. Another module, a path, a
+  psql variable, a dollar quote, an `E''` string, the name in capitals or a second string after it asks.
 
-What this cannot see: SQL that builds such a name from pieces, a function already in the test
-database that reaches out when it is called, a script earlier in the command that replaces the
-container with another of the same name, and a script that puts such SQL into the file without the name
-standing in the command or in the script's own text. When the hook does ask about a run in a container
+What this cannot see: anything in a part it cannot read, which is the catch Dan accepted; SQL that
+builds such a name from pieces, in one statement or over two steps of a pipe; a function already in
+the test database that reaches out when it is called; a program already on disk that the command
+runs and that itself runs a database client, points Docker elsewhere or replaces the container with
+another of the same name, since its text is searched only for the list above. A script file of
+`python3` or `node` is the one kind searched further: for a database client's name always, and for
+`docker` when it is handed text that names a client or could not be read. Also unseen: code that
+builds a client's name from pieces; `awk` code the shell fills a name into (`awk "NR==$N"`), which is
+read as the words on the line; a filter or an edit in place that joins such a name from
+pieces neither of which holds it;
+text handed to a program by `<(...)`, or by a script already on disk that hands it on; a file named
+through `~user`, through braces inside braces, or through a name whose value comes from outside the
+command; a heredoc or a here string on the closing brace of a group or the `done` of a loop
+(`{ ssh host sh; } <<'EOF'`); and a run inside text handed to `ssh` or another program where no local
+run is unread.
+Left alone on purpose after the second review of #6072: a program the hook does not know that prints
+or runs a file (`yq`, `bat`); code that opens a database with no client's name in it
+(`import sqlite3`); a client's folder joined from pieces (`os.path.join("supabase", ...)`); psql's
+`-qf` joined in front of a `.txt` file; `find -exec cat`; a script written four scripts deep; and a
+script written by a program, where a heredoc, `tee`, `printf` or `echo` is read.
+The other way, it asks about more than it needs to in six known cases: code on the line or a script
+file of `python3` or `node` that only mentions a database client, in a comment or a string, beside an
+unread run; text that could not be read, handed to such code that only mentions `docker`, or that
+holds a word for running things inside another word (`execute`); a `.sh`
+file, or one with an ending the hook does not know, that holds a backquote after a backslash; a loop
+over more files than the values one name is followed through, a bound of 1,024; a program given a
+large text file, since the 16 MB bound is also spent while a run that is read whole is followed; and
+`awk` whose
+pattern holds a `/` inside square brackets, which two awks read two ways.
+When the hook does ask about a run in a container
 that the command writes out itself, not inside a line handed to a shell, the question says which of these
 rules it failed.
 
@@ -15098,7 +15708,16 @@ Of 62 database commands recorded from builders on the work MacBook, the hook ask
 32 after (2026-12-27). Some of the 32 name files since deleted, which ask because they cannot be read,
 so the figure is high. Of 52 such commands recorded from then to 2026-12-30, 13 asked, 4 of them only for
 an earlier step, and those 4 now pass (replayed as if each container qualified and each file was
-harmless). Suite: `test-db-write-ask-local-container.sh`.
+harmless). Of 97 commands recorded on the work MacBook in the week to 2026-12-31 that run `psql` in a
+local test container still there, replayed on 2026-12-31 from the command alone and never run, 33
+could be measured as recorded: 27 pass read whole, 2 are let through unread and 4 ask. The other 64
+name a file since gone or changed, so what the hook would have found in it could not be measured,
+and 4 is the lowest the count can be. Before #6072, 23 of the 97 asked. Of the 4, two hold a `dblink`
+query of their own and two name a `.sql` file that holds `\i`. A replay earlier that day counted 6:
+the other two each run a Python script, named through a variable, that opens a file under a folder
+named `supabase`, and a client's name with `/` straight after it then counted as the client. Replayed
+once more on 2026-12-31, after the second review's changes, the four counts were the same. Suite:
+`test-db-write-ask-local-container.sh`.
 
 ## Connector deletes and live changes ask Dan first
 
@@ -15494,7 +16113,22 @@ notice itself is cut by GitHub at 4096 characters, so it is not the list), belie
 their lines number what the notice's first line counts, and chooses the suites the pull request
 changed, that name a file it changed as a path (a slash, then the shortest end of the file's path
 no other file in the head's tree has), or that reach one through the libraries they source or the
-suite they become, by the same rule a receive picks by (`lib/touched-suites.sh`). A file the pull request deletes is a changed file too
+suite they become, by the same rule a receive picks by (`lib/touched-suites.sh`). A suite run in
+parts is one suite to this rule (#5668): a file named `<suite>-part<n>.sh` beside `<suite>.sh` is a
+part of it, as `tests/test-claude-sync-part2.sh` is of `tests/test-claude-sync.sh`, and the suite
+file is its part 1. When the suite file or any part is changed, or names or reaches a changed file,
+every part among the suites being chosen from is chosen. A part that reaches the change itself,
+through the suite file it becomes, says that; any other says which part it runs with and why that
+one was chosen. A part is read with the suite file it runs even where that file is not one of the
+suites being chosen from, so a part the checks left untested still runs here when only the suite
+file names the change. A part that is not one of them counts when it is changed or deleted; what it
+names is not read, since a part's own file only runs the suite file. Until #5668 a change to one part's file chose that part alone. A part the
+pull request deletes chooses the suite file and the parts that remain, each saying the part is
+deleted: the suite file still counts its parts, and can hold rows that read each one. A suite
+divided into files under other names, each sourcing one shared library
+(`test-pr-opening-check-ci.sh` and its fellows), is not run in parts to this rule: each file is a
+suite of its own, and a change to the library or to what it reads picks every one of them by what
+they reach. A file the pull request deletes is a changed file too
 (#3403): it is named the same way against the tree the head left the base at, where it still is,
 and a suite naming it is run, saying the file is deleted. Such a suite often fails until it is
 brought up to date, and that refuses the merge like any other failure, so the suite is mended in
@@ -15619,7 +16253,21 @@ while the change is fresh (#4987):
   (`tools/shifted-clock.sh suites`). That check must stay out of any list of required checks, since
   the path filter skips it on every other pull request. By hand: `gh workflow run shifted-clock.yml`,
   with `-f direction='a day behind'` (or `'a year ahead'`) to choose the direction, and
-  `--ref <branch>` to run a branch's copy once any run has made GitHub know the workflow.
+  `--ref <branch>` to run a branch's copy once any run has made GitHub know the workflow. To run
+  only some suites, `-f suites='payload/hooks/test-a.sh tests/test-b.sh'` runs them alone as one part
+  (`tools/shifted-clock.sh named`), and `-f copies=4` runs exactly four copies of that part at once,
+  up to five; with no suite named the copies are not used, and the run says so. A run of named suites
+  is refused on main, whose runs are the night's alone, so give it `--ref <branch>`. One refused
+  there is never reported as a failed night. It waits for no other run and no other run waits for it;
+  only whole runs, on the schedule or by hand, go one at a time. A part that does not pass runs
+  `tools/shifted-clock.sh left`, which keeps the process table, the machine's pressure and each
+  runner work folder still under `SHIFTED_CLOCK_WORK_ROOT` (default `TMPDIR`), naming any file it
+  could not copy, and uploads them with each suite's output as `suite-output-*`. The log shows the
+  newest 200 processes and says how many older ones it leaves out, or that the table could not be
+  read. The tool's own `run`, `probe` and `suites` need `CLOCK_SHIFT` (`+365d` or `-1d`),
+  `CLOCK_SHIFT_SECONDS` (the same shift in seconds) and `FAKETIME_LIB` (what its `build` prints).
+  It exits 0 when every suite passed at the shift, 1 when something failed and 2 for bad arguments.
+  `deal` and `named` exit with the runner's own status where the runner cannot give a deal.
 
 A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
 through an exemption from either check.
@@ -16117,6 +16765,29 @@ value that is not a whole number is refused. The deadline is read against the re
 `HOOK_TESTS_NOW`, an epoch second set for tests so the time a case leaves before its deadline does
 not depend on how busy the Mac is (#1937); it is refused the same way.
 
+It also arms a backstop (`hooks/lib/run-backstop.sh`) wherever the deadline came from the CI job, or
+`HOOK_TESTS_BACKSTOP_RESERVE` is set. A deadline handed down by the run around this one arms none, and
+leaves the backstop to that run. `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
+`150`), the backstop names every suite still running and stops it. After that the run starts no
+further suite and no flake recheck, and names each suite it did not start as not run (#5699). A red
+CI job's note marks both kinds, `test-x.sh STOPPED BY THE RUN` and `test-x.sh NOT STARTED`, so the
+merge helper reads the job as out of time and stops, never as red for suites alone (#5668). It looks
+every `HOOK_TESTS_BACKSTOP_POLL` seconds (default `5`) and records its pid in
+`HOOK_TESTS_BACKSTOP_PIDFILE` when that is set. It runs without the shifted clock's preload settings.
+With `HOOK_TESTS_RESULTS` set, the run also keeps its own records under `run-work/` there, before it
+removes its work folder: each suite's lane, its stop and its watchdog's last reading, and the
+backstop's own records (`backstop.fired` once it has fired). Each is copied on its own, and any that
+could not be is named. A suite still running when the run is stopped keeps its output so far beside
+the finished suites' results. `run-work/` is emptied as each run starts, so no earlier run's records
+read as this one's.
+
+Each suite's watchdog (`hooks/lib/suite-deadline.sh`) writes its last clock reading, and that it
+fired, to `SUITE_WALL_RECORD`, which the runner hands to every suite, and the backstop quotes it
+when it stops one. Only the suite named in `SUITE_WALL_RECORD_OF`, or a copy with the same text that
+the suite runs itself from, as `tests/test-claude-sync.sh` does, writes it. A suite that starts
+another in its place, as each `tests/test-claude-sync-part<n>.sh` does, hands it on with
+`suite_deadline_record_goes_to <suite>`, so what is quoted is the limit of the one that runs.
+
 </td></tr>
 <tr><td>
 
@@ -16142,6 +16813,11 @@ its own is as fast as it ever was.
 </td></tr>
 </tbody>
 </table>
+
+Four smaller ones: `HOOK_TESTS_ROOT` reads another repository in place of this one,
+`HOOK_TESTS_LIST_ONLY=1` prints the folders a run would read and runs nothing,
+`HOOK_TESTS_FAIL_DETAIL_MAX` (`40`) is how many lines of a failing suite's output are printed, and
+`HOOK_TESTS_FLAKE_RECHECK=0` turns off the second run of a suite that failed.
 
 What the budget costs, measured on this Mac on 2026-08-21 as one pair of runs back to back: 124 seconds against
 88 seconds for the same 38 suites run the old way (8 suites at once, each splitting itself four ways). The machine was 183% busy
@@ -17414,12 +18090,44 @@ always was, and says the load it was judged at (claude-config#1330).
 ## The low free space warning
 
 `hooks/check-free-space.sh` measures the data volume's free space; `hooks/free-space-nudge.sh` runs
-it on every prompt and says its answer once per distinct answer per session (the verdict, the free
-space rounded down to 5 GB, and whether swap is over its share). The check answers by exit code: 0
+it on every prompt and says its answer once per session for each verdict (with whether swap is over
+its share), and again only when free space, rounded down to 5 GB, is lower than the lowest already
+said, so a figure hovering on a 5 GB line is not said over and over. The check answers by exit code: 0
 room, 2 could not measure (never the same as fine), 3 under the floor (`FREE_SPACE_FLOOR_GB`, 20),
 4 above the floor but falling fast enough to reach zero within `FREE_SPACE_HORIZON_HOURS` (6).
 `--report` always says how much is left and either the rate or why there is none; the disk-full
 skill reads it rather than measuring a rate a second way.
+
+`hooks/free-space-tool-nudge.sh` says the same answer after every Bash call (claude-config#4056),
+because a prompt is not a reliable event for an orchestrating session. The reading, the 5 GB bands
+and the record of who was told what are shared, in `hooks/lib/free-space-answer.sh`. A command that
+exits non zero is reported as `PostToolUseFailure` and never as `PostToolUse`, and commands are what
+fail first on a full disk, so it is registered on both. On 2026-12-01 the check answered under the floor at
+1:41 PM ET with 20.3 GB left, but that session had sat idle since 1:38 waiting on five agents, so it
+heard the warning only at 2:00 PM, at 8.6 GB, when the next hand back arrived; the disk ran out at
+about 2:26. Free space had fallen from 27.2 GB at 1:29 to 8.0 GB at 2:00, about 38 GB an hour, while
+the agents made a Bash call every 7 seconds at the median and within 55 seconds nine times in ten
+(that session's agent transcripts, 11-30 to 12-03). So each agent hears the warning after its next
+command, keyed by its own agent id, and is told to make no new copy of the repository, to remove
+the copies and archives in its own folder, and to hand back saying the disk is low if it needs more
+room, which wakes the session; the session hears it after its own next command, pointed at its
+agents' finished folders. On a tool call the last answer is used again for
+`FREE_SPACE_NUDGE_REUSE_SECONDS` (60), so five busy agents run the check about once a minute, not on
+every command, and nothing else (the Xcode sweep) is started from there. What the session's own
+tool call was told is recorded apart from what its prompts were told (the session's key with `-tool`
+after it), so its next prompt still says the warning, starts the sweep and names the disk-full
+skill; only the other order is quiet, a tool call after a prompt that said the same answer. A
+healthy answer on any event, an agent's tool call included, clears the record of every hearer of the
+session, so a second fall is told to all of them. Swap nearly full on a disk with room (exit 5) is a
+recovery of the disk too, and clears all but its own warning. A prompt always runs the check, and its reading
+is kept as the last one just as a tool call's is, so a tool call inside the reuse window never
+answers from a reading older than one a prompt has already acted on. That reading and what each
+hearer was told are kept in `FREE_SPACE_NUDGE_STATE_DIR` (default
+`$TMPDIR/claude-free-space-nudge`). At the worst rate measured
+that afternoon, 20 GB is about 30 minutes of notice; the scratchpad alone filled at most 1.3 GB in
+10 minutes and 1.8 GB in an hour (its surviving files' change times, 11-30 to 12-03), so it cannot
+use the floor up between two tool calls. What fills the disk faster than that is the triage
+sequence's to find.
 
 The rate is a claim about a trend, so it is refused more often than given. Each run adds a reading
 to a six hour history under `$TMPDIR/claude-free-space`. No rate is stated over a span under
@@ -19143,6 +19851,21 @@ then is touched the same way, so its tools come back at the end of that turn. A 
 be touched is named in the session (by a turn's look only the first time) and tried again at the
 next look or mod-kit reload. If a mod's tools are still missing, a new session brings them back.
 
+Every open session shares the one mods folder, so a touch made for one session loads that mod again
+in all of them. Until #6147 each session knew only its own touches, and took another session's for a
+real change. mod-kit also starts again when Claude Code replaces the hooks worker every mod shares
+(a mod that holds it past the heartbeat), so on 2026-12-31, with nothing installed for hours, each
+such start touched about 15 mods and every other session's next start touched them again. Now each
+session keeps the text of every manifest it has read, and a manifest whose time moved while its text
+stayed the same has not changed, whoever touched it. A module's own files still count by their time.
+So with nothing really changed, no start and no turn touches anything. After a real change each open
+session still touches the mod once at its next mod-kit start, and once more at a turn if another mod
+it depends on changed too, since each session has to load the mod again after its own copy of the
+other mod; later turns and starts add none. A session whose mod-kit is from before #6147 can go on
+making needless touches until it loads the new one, and those still load the mods again in every
+session, but a session on the new one never answers them with touches of its own. The first start on
+the new copy has no texts to compare, so it goes by the times once more.
+
 A mod that loads again before a mod it depends on keeps that mod's older members (#1281, measured on
 Claude Code 2.1.302 with two throwaway mods in a headless session that hot reloads): the provider
 reloading afterwards does not reach it, and a call to a member added since throws at the call site,
@@ -19167,7 +19890,8 @@ helper, mod-kit's `hooks/held.ts`, kept as a byte for byte copy at `hooks/mod-ki
 mod, so a prompt a mod sends or an answer Dan gives is not lost when the mods reload mid wait.
 `tools/check-mod-shared-parts.sh` holds each copy to mod-kit's and fails a mod that reads a
 `TypeError` by hand. Overnight every call is still refused while the mods are out of step (none can
-be checked for a merge or deploy), but at the worker's next Stop the driver lets it rest a minute,
+be checked for a merge, deploy or database change), but at the worker's next Stop the driver lets it
+rest a minute,
 touching its own manifest so it loads again while idle, then starts it again; still out of step, it
 stops for the night with its claim parked and the reason in the morning report.
 
@@ -19596,7 +20320,9 @@ one place that counts them, 0 for every other source. The lesson and memory save
 design round guard's two questions, the area check's restructure question, sleep mode's recorded
 morning pickers (`hooks/unread.ts` in scope modes) and picker manners, for a picker whose answer it
 would write onto an issue, refuse a picker that fails (picker manners since #3321, Dan, 2026-11-21:
-"Refuse outright"; before that it asked and wrote the answer onto no issue). The database apply
+"Refuse outright"; before that it asked and wrote the answer onto no issue). Manual steps, which
+only watches pickers, refuses none: a picker that fails takes no pinned question off its card
+(#6073). The database apply
 and test project approvals, which are hooks and cannot call a mod's function, run the same check
 through `hooks/lib/picker-check.mjs` (Dan, 2026-11-21: "One check, called"): a picker that fails is
 not taken as approval, and when node cannot run the check the write is asked about again, with the
@@ -19667,7 +20393,7 @@ always runs.
 
 #607 to #609, #605, #610, #663, #667, #688, #690, #698, #700, #703, #705, #707, #712, #726, #730,
 #743, #744, #939, #1012, #1190, #1252, #1306, #1484, #1682, #1765, #1814, #1830, #2100, #2467,
-#5821
+#5821, #6147
 
 </td></tr>
 <tr><td>
@@ -19979,8 +20705,9 @@ that session's next message. In that gap the mod runs `/remote-control` with the
 which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
 (#5821), and leaves the name on this Mac as it was. It does the same for a connection lost with no
 switch, as four sessions' were at their first message after the switch of 2026-12-29. It does this
-only for a session that was connected and has a name, and never during a turn, when the command
-would wait and find the session connected, or while a dialog is open, when it would queue behind it.
+only for a session that was connected and has a name, and never while a dialog is open, when it
+would queue behind it. A command a mod runs waits for the end of a turn, so while a turn runs the
+session types `/remote-control` into its own Terminal tab instead (#6015, below).
 It waits until the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude
 Code goes on treating the session as connected for a while, and a `/remote-control` that comes too
 soon opens a menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to
@@ -19994,16 +20721,73 @@ has not answered in 3 minutes, or when the connection it opened is lost within 5
 later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;
 when the third try fails too, one line says so. An entry Claude Code opens itself in the meantime is
 named as above.
+Typing during a turn (#6015, approved by Dan on 2026-12-30 without the keystroke guard's question):
+the only text it can type is `/remote-control`, a constant in `hooks/typing.ts`, always with no name
+after it. It finds the one Terminal tab whose screen (tty) is its own and brings no window forward.
+It types only when no dialog is open on two looks a quarter of a second apart, no question, plan or
+connected tool is under way, and every other call has been seen to run (`tool.run`) or has ended, so
+a permission decision that takes minutes keeps it from typing for all of them. Each look fills the
+box with no text in `insert` mode, which leaves the cursor where it is. After both looks it reads
+once more that the session is still disconnected, was not disconnected by hand, and is still in a
+turn; a turn record it cannot read counts as no. It refuses while the keyboard is somewhere the look
+says nothing about. A pane of any mod, or the band above the prompt, takes typed keys while the look
+still finds the box free: measured on 2026-12-30, a pane's text field was given the command and
+submitted it. The mod hears a pane take and lose the keyboard from `ui.open`, `ui.focus`, `ui.close`
+and `isFocused` in its drawing. It hears the band take it from `ui.focus`, and does not hear the
+band let go, since only mod-kit may hook the band's drawing (#610), nor Escape out of a pane drawn
+by a mod that loads earlier. After either it waits until something is typed at the prompt, so a
+session then driven only from the phone is not typed into again and connects at each turn's end. The
+history search (Ctrl+R), the transcript view (Ctrl+O) and the external editor (Ctrl+G) are known
+from the key that opens them, and over from the next hint line drawn or edit at the prompt. A turn
+that was already running when the mod loaded is not typed into, since calls it made earlier were not
+seen. Once no call may ask, tool calls that start, slash commands other than `/remote-control` and
+panes that ask for the keyboard wait: until the command has run, and at most 8 seconds when it is
+not seen to run, which includes a script that ran out of its 3 seconds. It does not type when its
+checks have used up 3 of those 8. What the wait cannot hold is a dialog opened by no call and no
+slash command (a menu opened by a key such as Esc Esc, a permission request of the sandbox or of
+another agent, a question asked by an organization's own mod): Claude Code tells a mod of those only
+once they are open, so one that opens between the last look and the Return, about half a second and
+at most 3, takes the Return, which picks its marked answer. In that same gap a pane given the
+keyboard by hand takes the command into its field, and a session that connects by itself gets the
+`/remote-control` menu. Anything that opens after the 8 seconds takes the keys too, if Terminal
+delivers them that late. A question another of these mods asks from a timer is a tool call, and
+waits. A history search opened in that gap, or never heard to open (its key bound to a chord, or
+read in one burst with others), takes the letters as its search. With a half typed message nothing
+changed when that was measured; with an empty box an old message replaced it, unsent. The mod then
+puts back what the box held and says so in one line, or, where the box was changed since, only says
+so. In the 10 seconds after a typing whose command was not seen to run, a script that ran out of
+time included, a message Dan recalls with the Up key is taken for such a search: it is taken out
+again, and the line blames the history search. The external editor opened by its second key, the
+chord Ctrl+X Ctrl+E, is not heard either, and what the letters do there was not measured. A half
+typed message is set aside with Ctrl+S first and comes back by itself with its images.
+Where it is not back once the typing is over, as when Dan's next letters met the command, one line
+says it is aside and that Ctrl+S in the empty box brings it back.
+Claude Code puts the cursor at its end, so it is moved back to where it was unless something was
+typed on. One that Dan sent or edited in that gap is not called missing. Words typed in the gap are
+kept from being sent with the command in them and put back. An image that was with them stays only
+while the box still holds its mark, so when the box had been emptied the line shown says to add it
+again. In an empty `!` mode, as the hint line last showed it, a backspace goes first, which leaves
+that mode. A session outside Terminal, on a screen no tab or two tabs show, suspended, or using vim
+keys waits for its turn to end, as does one whose three tries (the same waits as above) fail, a
+connection lost within 5 minutes being a failed one whatever opened the entries between, and the
+debug log and the session's state say why. While a message set aside may not be back yet, another
+half typed one waits, since a second Ctrl+S would lose the first. It counts as back only when its
+own text returns to the box, so an image pasted, a completion or dictation in the meantime leaves it
+counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside, and
+such a session types only with an empty box until that text returns. A half typed `!` command waits
+too, known only from the hint line as last drawn, since Claude Code brings one back only at a second
+Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename` above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
 Code refuses to set, or to drop, is said once each. A session with no name clears the label it was
 started with, and `hooks/session-label-unset.sh` (SessionStart, tests in
 `hooks/test-session-label-unset.sh`) keeps it out of every Bash command, so a Claude session
-started from another one's command never opens under that one's name. A running turn holds all of
-this back as it does the first name. The same look is what records the session's name and account,
-so a rename from the phone is picked up within 15 seconds, and stops a first name still to come.
-The session after a `/clear`, or one resumed inside a running session, is followed from its first
+started from another one's command never opens under that one's name. A running turn holds the
+naming back as it does the first name; the connection itself is typed during the turn as said above,
+where the session can be typed into. The same look is what records the session's name and account,
+so a rename from the phone is picked up within 15 seconds, and stops a first name still to come. The
+session after a `/clear`, or one resumed inside a running session, is followed from its first
 event; it is still not named by itself, only at its next new entry under another account. The entry
 and account last handled are kept in the session's state, and the account in its store for the
 newest 2,000 sessions, so a session resumed under another account counts as switched. Where the
@@ -20013,7 +20797,7 @@ text, so the record is also what confirms a new name took. Checks that keep fail
 
 </td><td>
 
-#635, #1067, #1085, #1123, #5752, #5821
+#635, #1067, #1085, #1123, #5752, #5821, #6015
 
 </td></tr>
 <tr><td>
@@ -22112,6 +22896,131 @@ answers both). A turn read part of the way is told that once, and again only whe
 the first telling is itself further back than the reader got. A read that did not finish cannot
 look for that record, so it is told once per chain of turn ends (`stop_hook_active`), which can
 be more than once a turn. A transcript that is not there still names no refusal.
+The same turn end holds a turn that ends on a question to Dan in plain text (#6073,
+`hooks/question.ts`), so a question he was shown no picker for is less likely to scroll past
+him. It turns the reply into plain text once (`plainOf`): bold and italic marks and the brackets
+and address of a link are gone, inline code is the letters in it, a list mark is one mark and each
+line of a code block is another, and the row's title is taken back from the words as written. It
+reads the last paragraph of the last reply and nothing above it. A question that ends
+that paragraph is held. So is a question with at most 250 characters after it when it is put to
+him: it opens with words put to him ("Do you want me to", "Shall I", "Can I"), says "you", asks
+leave ("should I", "for me to"), opens bare ("Proceed?", "Which of the two?"), or is followed by
+a lean ("I recommend A."). A question the reply answers itself ("Why did it fail? Because the
+token expired.") is passed, however the question, the answer or both are marked. A question mark
+that ends an address closes the question ("Can you check https://example.com/page?"), and one
+inside it does not. Passed as well are a question
+inside a code block, a quoted line or quotation marks, one an earlier paragraph asks, an offer
+("say so if you want X"), a decision asked for
+with no question mark ("Tell me which of the two you want", left out because 11 of 43 such holds
+were right when measured on 2026-12-30) and a question whose picker Dan answered or closed
+himself after it
+was written. A picker that closed while he was away, or came back with no answer, is no answer:
+the reader prints `isAway` for a result that holds `afkTimeoutMs` and `isEmpty` for one whose
+`answers` are empty with no typed response, and the question is held as if no picker was shown.
+A picker whose questions are all tick boxes (`multiSelect`) is the exception: sent with nothing
+ticked, it counts as one he saw, and takes the hold off as closing the picker does. It is not
+read as his answer: Claude Code's own text for that result is "The user did not answer the
+questions". The perl reader and the TypeScript one read both facts from the result's line (the
+perl one from `"toolUseResult":` to the line's end), and count a typed response only when it is
+text with a character that is no space. An away result has never been seen in 28,743 session
+records on this Mac (counted on
+2026-12-30), and the three
+empty ones found there were all tick box pickers, two of which invite ticking none.
+The turn is held once, by the prompt it answers, read from the turn's own record (the hold
+begins with its own mark, `QUESTION_MARK`, which is no mark of the steps checks, so neither hold
+stands in for the other) and kept in the session's state with the question, so a record that
+never shows the hold cannot hold the turn twice. The hold names three ways on: take the
+recommendation and list it under "Decided for you", quoting the question word for word, with
+how to reverse it; ask in a picker with a reason that is true; or, where it was no question for
+him, write a line by itself, "Not a question for Dan." (`NOT_FOR_DAN`).
+Once a turn has been held, the question it was held for is pinned on the steps card at the
+turn's end, for this session alone, unless Dan sent a message after the hold, which the log
+then says, or something after the
+hold names that question. A message that only reports a step done ("step 2 done", read by
+`stepsReported`, the same reading that watches for a verdict on that step) is no answer: it
+neither stops the pin nor takes a pinned question off, and "step 2 done, and yes, merge it" does
+both. His message answers only the question the turn was held for, so
+another question the turn then ends on is still pinned. The same one asked again is told by its
+exact words (`isSameQuestion`), its opening ("Should I", "Do you want me to") left out; where
+that leaves a doubt, it is pinned. There are three things that name a question, and the log
+records each with the question it let go. Dan answered a picker about it, or closed one himself.
+A picker is about it (`isAskedIn`) when its question, its header and the labels of its options
+quote the question
+word for word, or hold enough of its telling words. A telling word has four letters or more and
+is not one said of anything, such as "want", "should" or "which". A question with two of them or
+more is quoted wherever its words stand in order, with case, markdown marks, quotation marks,
+spacing and its closing punctuation left out, and one longer than the 120 characters the hold
+shows is also quoted by that much of it. Without a quotation, a question with two to four
+telling words needs every one, and a longer one needs at least four and at least half. A
+question with a single telling word or none ("Merge?", "Should I merge it?") is let go only
+where it stands as the question itself: it keeps its question mark, and it begins where a
+line, a sentence, a quotation, a bracket or a listed thing begins. Each question, header and
+label of a picker is a line of its own, so the second question of a picker counts as much as
+the first. "Are you ready?" does not quote "Ready?", and "Filed an issue to merge the two
+readers" does not quote "Merge?", as each did while any run of a short question's words counted.
+A real quotation of such a question written without its question mark leaves it pinned. That
+is the harmless side, since a message from him takes a pin off, and the hold shows the question
+with its mark. What an option is described as is not read. A picker whose words the reader did
+not print lets nothing go: a call further back than its window, or one of over 65,536 bytes. A
+reply lists the decision under "Decided for you": each thing listed there is judged by itself,
+by the same match, which is why the hold says to quote the question there. Or a reply holds the
+fixed line, with or without its full stop, alone on a line or as a list item.
+A picker or a list about something else can still let a question go, rarely. Measured on
+2026-12-30 over 7 days of records (250 records, 184 questions), 47 of 165,751 pairs of a
+question and a list from
+another session let the question go (0.03%; 0.2% under the second rule, 64.4% under the
+first), and 484 of 412,889 pairs of a question and a picker from another session did (0.12%;
+0.8% under the second rule). Inside one session the work's own words are shared, so it is
+likelier: 21 of 2,585 pairs of a question and a list from a later turn of its session (0.8%),
+and 57 of 2,864 pairs with a picker he answered in a later turn (2.0%). Read by hand, 38
+questions were followed in their turn or the next by an answered picker about them, and 8 of
+those (21%) would have stayed pinned until his next message; 5 questions were let go by a
+picker that was not about them. Of the 22 questions with a single telling word or none, 2 were
+let go, by 14 pickers of other sessions that only used their words, while any run of those
+words counted; none is now. No list or answered picker of its own session let one of the 22 go
+under either rule, so on these records the stricter rule took wrong answers away and its own
+way of letting a short question go was not seen once.
+A held turn that ends on another question has both
+pinned, the held one first, each unless something named here lets it go; the same question
+asked again, by the exact words above, is one row, and one asked again in other words is two,
+which his next message takes off together. Where the record shows the hold and not the reply
+before it (a reply further back than the reader's window), the question kept in the session's
+state is the one pinned; where the hold itself is further back than the reader goes, that
+question is pinned
+whatever the pickers after it asked. So a reply that only says it will wait, a reflection that
+names no question, a picker that shares too few of the question's words, and a picker that was
+refused, failed its input check, closed while he was away or came back empty all end with the
+question pinned. An extra pin costs little, since
+a message from him takes it off, and a missed one is the fault this check is for.
+On the card a pinned question is no step (Dan, 2026-12-31). It has no Done, it sits below every
+step, also after a step is added, so no step's number changes when it leaves, and with no step
+left the card is headed "A question for you". A verdict through `steps_done` is refused, a Done
+press and another mod's finish or withdraw by its title do nothing, and it covers no step left
+in prose, no command handed over to type and no published page of steps.
+The pinned question is taken off the card, never marked done, when Dan sends a message
+(`$.modkit.isDans`; a slash command, a message a hook dropped, or one that only reports a step
+done, is not one), or when he
+answers a picker in the main conversation that plainly
+asks it: the picker's question holds every word of the pinned question that has four letters or
+more and is not one said of anything, and the pinned question has at least three such words
+(`isAbout`, stricter than the match above because this pin already stands). So a picker that
+asks the pinned question in other words does not take it off: the pin stays up until his next
+message. His message takes off only a question the card was drawn with (`isDrawn`), so one kept
+on a card held for him, or carried in and not yet checked, waits until he has seen it.
+Measured on
+2026-12-30 on pairs taken from different sessions, 2 of 9,025 matched. A picker he closed, gave
+no answer to
+or was away for, a refused one, a subagent's and one that does not hold every such word take
+nothing off, and neither does one whose text he could not read whole (`askFault`, from the mod's
+copy of `hooks/shown.ts`, judged before his answer is read).
+Nothing is held or pinned in a session with nobody at its prompt, in sleep mode
+(`$.scopeModes.isAsleep`), in a turn that could not be read, or when the check itself fails.
+The log says which question sleep mode let through ("left a question to Dan unheld because this
+session is in sleep mode", or "unpinned"), and names the question when the check fails after
+finding it; a check that fails before it has read the reply has no question to name, and says
+only that the turn ends unchecked. `tools/question-hold-count.ts` counts, with the mod's own
+reader and check, the turns of the last days it would hold, by kind, and the pickers that closed
+unanswered, and prints counts only.
 A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do
@@ -22130,7 +23039,7 @@ not judged. Behaviour in `docs/mods-design.md`, "Manual steps behaviour".
 </td><td>
 
 #614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1824, #1955, #3652,
-#3842, #3860
+#3842, #3860, #6073
 
 </td></tr>
 <tr><td>
@@ -22783,7 +23692,7 @@ same code on this Mac only. Any other `gh` command goes ahead with one dim line,
 structural
 labels are also what `/next-issue`'s structural slot brings forward: `rank-next-issues.py` gives the
 last pick of every picker to the highest ranked open structural issue when no pick is one, never in
-place of a p0, a p1 or a lesson sweep, and `test-rank-next-issues.sh` holds its list to this one.
+place of a p0 or a p1, and `test-rank-next-issues.sh` holds its list to this one.
 Once its cooldown has passed, the end of turn issue review runs `hooks/lib/area-check-review.mjs`
 (the mod's `hooks/weekly.ts` under node) before it reads the spool. Once a week the review carries
 one line of this Mac's counts for the last 7 days (sessions loaded, first writes judged and held,
@@ -23200,17 +24109,21 @@ bug fix, visual design, upkeep) and what it is for (customer screen, internal to
 automated message, background job, config and tooling, integration or data), each from its fixed
 list; each version's size as files and lines, its risk, what it removes, the path of each file it
 deletes (`removesPaths`, a list of its own, empty or left out when it deletes none), any new
-recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
-whether that was measured or estimated, and what it promises; then the reason, and last which
-version is recommended. An offer of two versions also carries what Dan is shown (#4364): the job's
-subject, the figure both versions start from where there is one, what the version asked for gets,
-the change each version makes from that figure, and for each version its plan in plain words, what
-could break and who would notice. A third shape, no bigger version, carries why the version asked
-for is already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
-missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that is
-one word, holds no word or only repeats its label, a file it deletes listed as anything but that one
-file's path from the root of the repository, a field the offer has no place for, a field holding a
-line break or anything Dan could not see, and an offer whose picker would be taller than it may be
+recurring cost, what kind of cost that is (`recurringCostKind`: none, machine time, new spending or
+upkeep, needed beside any cost but none) and the safety controls it touches; for the bigger one,
+what its ceiling rests on, whether that was measured or estimated, and what it promises; then the
+reason, and last which version is recommended. An offer of two versions also carries what Dan is
+shown (#4364): the job's subject, the figure both versions start from where there is one, what the
+version asked for gets, the change each version makes from that figure, and for each version its
+plan in plain words, what could break and who would notice. A third shape, no bigger version,
+carries why the version asked for is already at its ceiling. The tool refuses, naming every field at
+fault, an offer with a field missing, a label outside its list, a size that is not two whole
+numbers, a reason or a basis that is one word, holds no word or only repeats its label, a file it
+deletes listed as anything but that one file's path from the root of the repository, a field the
+offer has no place for, a cost with no kind or a kind outside its list, a kind of none beside a cost
+that is not none or the reverse, a cost labeled machine time whose words do not read as machine time
+alone, a field holding a line break or anything Dan could not see, and an offer whose picker would
+be taller than it may be
 (mod-kit's `askFault`). A picker of two versions is held to 15 question rows, so its first line
 stays in a 24 row window, and the refusal names each field whose line runs past one row. The picker
 of no bigger version keeps the allowance of 2026-12-02: the second row of the line saying why it is
@@ -24280,10 +25193,15 @@ throws, and a hook with no catch is then passed over, so the call it was judging
 said: 6 of 6 runs measured for #3627 on 2026-11-25 on Claude Code 2.1.332, when 25 of the mods' 34
 such hooks had no catch. A hook that can refuse or ask ends in `cutCall` or `cutCheck`, one that
 answers the mod's own tool in `cutOwn`, and one that only watches a call in `watchesOnly`, which
-answers nothing so that a cut watcher never refuses an ordinary call. A guard that is cut now tells
-Claude: "Blocked: the style check could not check this call (it ran out of time), so the call was
-refused and did not run. This is not a judgement of what the call does: send the same call again.
-If it keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
+answers nothing so that a cut watcher never refuses an ordinary call. A hook at `tool.run`, which
+Claude Code raises once a call's permission is settled, may only watch, and the check below passes
+it in one shape alone (#6015): it ends in `watchesOnly`, and its handler, written in place, answers
+`next(e)` itself on its only path, after at most handing `e.tool_use_id` to functions called by a
+plain name. A refusal through a helper, a computed key, a changed event, a second return, a handler
+given by name and anything else it cannot read that way fail. A guard that is cut now tells Claude:
+"Blocked: the style check could not check this call (it ran out of time), so the call was refused
+and did not run. This is not a judgement of what the call does: send the same call again. If it
+keeps happening, tell Dan." Seen live that day on scratch copies of the style check and the
 area check with one line added to make the hook slow: refused 3 of 3 each, where the code before
 this change let the call run 3 of 3. The cost is that a guard slow for an honest reason refuses a
 call that used to run unjudged; how often that happens has not been measured on either Mac.
@@ -24438,7 +25356,8 @@ is as many as the dialog can offer beside going to sleep, is not asked: it is le
 saying why, and its issue is not worked that night. An item that records a decision ("Decided by
 ..." or "Decided: ...", opening the line or a sentence after its question) is not asked either: it
 is checked off as it is written and the night summary says so, and so is an item your dated
-decision comment on the issue already answers. An item that says there are no open questions
+decision comment on the issue already answers. A question you have answered anywhere before, in any
+session, is not asked again (claude-config#5399, below). An item that says there are no open questions
 ("None", "None yet.", "N/A", "No open questions") asks nothing and holds nothing back.
 `require-issue-fields.sh` refuses a new issue whose open item is a statement or a decision, and
 says what to write instead. A question noted on an earlier night with no answers or no question is
@@ -24453,6 +25372,21 @@ and is taken up in the morning, asked only where it needs you (#5715). A questio
 only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
 answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
 answer is.
+
+**A question you answered is not asked again** (claude-config#5399). Before bed, when you wake, and
+again as a morning picker is about to open, the mod looks for your answer in the answers every
+session on this Mac saved, then in the dated decision comments and the ticked Open questions of the
+issue the question is about. The question must be in the same words and on the same issue. Where only
+one of the two names an issue, it must be in the same repository instead, and your answer must have
+been given since the question was noted. Capital
+letters, spacing, markup and end punctuation make no difference; one other word does, since a
+question lost is worse than one asked twice. A question it finds answered is named in one line with
+your answer, and at bedtime its line in the issue's Open questions, where it has one, is checked off
+and the line says so. One exception: a question whose own record already held your answer when `/sleep`
+began is not named, only checked off where its issue still shows it open, and you are told if that
+fails. A decision comment, and a tick, counts only from the account that owns the repository
+or one `gh` is signed in to on this Mac, because anybody may write a comment on a public
+repository. If GitHub cannot be read, the question is asked and says the check could not be made.
 `/sleep` refuses when the Mac is on battery, so plug it in first; the refusal also comes up as a
 notification, so you see it even when the session it answered in is not in front. If the charger is
 pulled during the night you get one notification saying so, and one more when it is plugged back in. It keeps the Mac awake until the
@@ -24472,18 +25406,27 @@ you so with your next message there and reads it then. That session then summari
 and takes up what the overnight sessions proposed: it files the new issues worth filing and tells you
 which (#5715), and offers new lessons one at a time. No lesson is added until you pick it. Ending sleep is the night's
 review (#1285), so you never need to read the report: every live session, worker or not, puts its
-own morning to you, the one you woke it in at once and every other at its next minute (the same
-when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
+own morning to you, the one you woke it in at once and every other at its first minute after the
+night's report is finished or given up as unfinished (the same when sleep ends by itself at noon).
+Each session summarises its night if it worked, delivers what
 it held, and asks every question and held merge or deploy that needs you, settling the rest on its
 own recommendation, so nothing you have to answer, decide or approve exists only
-in the report. Each session files only its own repository's proposed issues, and takes up the questions
-of sessions that have since closed there (#1286); the session that ended sleep also takes up what
-names no repository: it files the issues, puts the lessons to you, and asks only the questions that
-need you. Each repository's proposals are claimed for the night
+in the report. Each session files only its own repository's proposed issues (#1286), and asks only
+about its own repository (claude-config#4931): the questions, the failed and parked work and the
+rows that need a look each go to one session open there, the one that noted it where that is still
+open. What belongs to no repository goes to the session that noted it where that is still open. The rest,
+and what belongs to a repository with no session open, goes once to the session that
+ended sleep, which also files the issues that name no repository, puts the lessons to you, and says
+how many rows went to other sessions, with those rows listed to it as not to be asked again. The
+other sessions wait to put their mornings to you until the night's report is finished, so a row
+only the end of the night shows is never missed. A report that
+cannot be finished stops the wait as soon as the session that ended sleep finds that out. If
+nothing says so for a quarter of an hour, one waiting session hands over what that session would have, and
+tells you the report is unfinished. Each repository's proposals are claimed for the night
 (`~/.claude/state/sleep/offered/`), so no two sessions take them up.
-A repository with no session open when sleep ends keeps its proposals and those
-questions: apart from any morning, the next session started there finds them (in the last 14 days
-of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
+A repository with no session open when sleep ends keeps its proposals, and a session that closed
+before asking leaves its rows: apart from any morning, the next session started there finds them (in
+the last 14 days of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
 dropped: that session asks it again the next time you write to it. While sleep is on, every live
 session with somebody at its prompt, in every project, shows one step on its manual steps card,
 "When you are up, end sleep mode", and ending sleep, by any route, takes it off every card (the
@@ -24575,13 +25518,220 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    machine, turning maintenance mode on, and an update that sets `paused` all count.
 
 So labels, milestones, editing and closing issues, comments in any repository, rerunning checks,
-deleting a merged branch, database writes, any page in Chrome and code the guard cannot read all go
+deleting a merged branch, database writes that delete nothing (below), any page in Chrome and code the guard cannot read all go
 ahead. Deleting a label or a milestone itself counts under 4, while taking one off an issue does
 not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,
 `gh auth setup-git`), a value written to a key value store, a call to this Mac itself, and a row
 deleted from a database by its address go ahead too. A database write made overnight is one you see
-only in the morning. The one database command refused is `supabase db reset` aimed at a live
-database (`--linked` or `--db-url`), because it empties it.
+only in the morning. `supabase db reset` aimed at a live database (`--linked`, however it is written,
+or `--db-url`) is refused, because it empties it. A word after a bare `--` is no flag, so a `--local`,
+`--dry-run` or `--help` written there lifts no ban.
+
+**A database change that deletes data waits for you** (your decision of 2026-12-30, #5964, which
+replaced your answer of 2026-12-29 on the same issue). A `supabase db push` or `supabase migration
+up` is no longer counted as a deploy, so it runs in a repository listed `mergeOnly` as well as one
+listed `mayDeploy`; a repository that waits tonight, or has no entry, still refuses it, and no
+build still refuses it by day. A dry run writes nothing and goes ahead everywhere, and so does a
+push or a migration up asked only for its help (`--help` or `-h` before any bare `--`). Deploying
+a function, setting a secret and `supabase db reset` keep the answers they had. The connector's
+`apply_migration`, and an `execute_sql` statement that is not only a read, are held to the same
+lists, by the repository of the folder the session or the agent sending it is in: where that
+repository waits tonight or has no entry, or the folder is in no repository, the call is refused
+as a push there is, and told to leave the change unapplied and note it for the morning. A push
+or a migration up an agent sends by Bash is held to the lists by the agent's own folder as well.
+
+Before a push runs, one reader (`hooks/lib/sql-deletes-data.py`) reads every migration file the
+push would apply, and the push runs only when none of them deletes data. The files are the ones
+this session's last successful `supabase db push --dry-run` of that directory listed, so the
+session sends the dry run first, as the whole of its command with only `cd` before it, then the
+push the same way. The directory is the project the CLI itself would use: the nearest folder from
+the working folder up that holds `supabase/config.toml`, or the one `--workdir` or
+`SUPABASE_WORKDIR` names. The working folder is the one the session's shell is in when the call is
+made, which follows a `cd` sent in an earlier call (measured 2026-12-30, Claude Code 2.1.358). A
+dry run counts for 30 minutes, and one stamped more than two seconds ahead of this Mac's clock
+does not count at all. The client is sent by its name, or by its path in one of the folders the
+system and Homebrew install programs in (`/opt/homebrew/bin/supabase`, `/usr/local/bin/supabase`),
+which reads as the name does. A client run by any other path (`./node_modules/.bin/supabase`, a
+Cellar path) is read for what it deletes like any other, but a push or a dry run sent that way
+cannot be read as the one run of its command, so the push is refused, naming the path and saying
+to send it by the client's name alone. A push whose `--workdir` starts with `~` or names no folder
+is refused too, naming the value and saying to `cd` to the folder and leave the flag out, since
+the same flag would be refused again. Only a push with something else in its command (another
+command, a pipe, a redirection, a program that starts the client, a shell variable) is told it is
+not the whole of its command. By day each of the three is asked about in the same words. `--dry-run` after a
+bare `--` is no flag, so that push is a real one. A flag of the client that takes a value
+(`--profile`, `--workdir`, `-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a
+test holds the guard's copy in `nobuild.ts` to) takes the word after it, so `supabase --profile x
+migration up` is counted as the database change it is, and a `--dry-run` or `--help` that is such
+a flag's value is neither a dry run nor a request for help. `supabase migrations up` is counted
+as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
+`bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
+and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
+reads `npx`. The reader finds a client behind `pnpx` and judges it, but does not take a run
+through `pnpx` to be one on this Mac, so that run is refused at night. Whatever the night judge
+counts as a database change must reach a verdict here. The judge counts over the commands as the
+merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
+a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
+the call and at its permission prompt alike, and it tells the reader each change it counted. A call
+in which the reader finds fewer than that is refused, never passed, so a push behind a word the
+reader does not read through (`chronic`, `pnpm`) waits for you. The connector's `merge_branch`,
+`rebase_branch` and `run_notebook` carry no statement to read (the migrations of a branch, a saved
+notebook), so each is refused at night as a change that cannot be told, by the guard and by the
+reader. By day the same reader lets a clean push through without a question
+(`hooks/db-write-ask.sh`) and asks you about any other, naming the file and the statement. At night
+a question would approve itself, so the push is refused in place of being asked about, and so is a
+statement that deletes sent by `supabase db query`, `psql`, or the `execute_sql` and
+`apply_migration` tools of any Supabase server. A refused change is kept for the morning with a
+mark that other refused actions do not carry (#6116): that it deletes data, or that it could not be
+told to delete nothing, and the reader's reason. Every route that holds a call asks the same reader
+for that mark through one function (`heldDatabase` in `hooks/register.ts`, over `heldMark` in
+`hooks/nightdatabase.ts`): the reader's own refusal, a call tonight's lists hold (`supabase db push`
+or `supabase db reset --linked` in a repository that applies no change tonight, an `apply_migration`
+or `execute_sql` through the connector, a `drop table` among them), and a call refused as banned
+that also holds a database change (`git push --force && supabase db push`). A call that names no
+database client, or that the reader clears, carries no mark, so a held merge or a clean push is not
+asked about for this. A missing dry run and a reader that fails or times out are each marked as
+could not be told. So is a call whose command cannot be read at all, as when a session's mods are
+out of step, but only where its text could name a database client (`namesClient` in
+`hooks/nightdatabase.ts`: `supabase` or `psql` in any case, once quotes, backslashes and continued
+lines are taken out) or it is a connector's database tool. Every other call that cannot be read is
+still refused and still kept for the morning, without the mark, so `echo hi` is not a question about
+a database (#6133). Working out the mark never lets a call through: the
+refusal is decided before the reader is asked, and a reader that throws is a mark. A row the lists
+held keeps the lists' reason beside the mark, and with the mark it is a 9.n row, never a 4.n one,
+so every row asked every time sits under one number. The morning prompt says both reasons on the
+row's line, no fact settles such a row, and it is asked of you every time: the morning tool refuses
+one given with no `needs`, with `waitsOn`, or with any `needs` but `cannot-be-undone`, and asks one
+given that way whatever the session recommends. A row kept before the mark existed reads as it did.
+The refusal of a banned call whose kept row carries the mark says you are asked about it whatever
+the session would recommend, where an unmarked one says only if it needs you. One function
+(`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
+read that failed. A newer hold with no mark changes nothing of the stored row. One that carries a
+mark gives the row its mark, and its own label and reason too where it brings a reason or the
+stored row had none; otherwise the stored label and reason stay. A mark for deleting data is never
+replaced by one that could not be told.
+What the session does with the call outside that tool is still held only by the prompt's words and
+the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
+reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:
+the session does as that refusal says.
+
+Which refusals a sleeping session may follow is one rule (`SEND_AGAIN_RULE` in `hooks/sendagain.ts`,
+said to every overnight worker by `WORKER_NOTE`, and the fourth exception of "A refused command is
+final" in `payload/skills/orchestrate/agent-rules.md`). Only a refusal sleep mode itself words is
+followed, told by how it starts: "Refused: sleep mode is on", "Blocked overnight:" or "Refused
+(scope modes, at the permission prompt): Dan is asleep". The merge helper's own stops for sleep mode
+(`deploy_stop` in `hooks/lib/merge-sleep-mode.sh`) say "Blocked overnight:" after the helper's
+"merge-when-ready: [time]", and the rule said to a worker names that form; the agent rules do not,
+since a dispatched agent never runs the merge helper. Of those, the ones that say the command may
+be sent again or how to write it are these. A database change with no dry run behind it, or one the
+reader says how to write, is done that way once. A merge held by the stop after a failed deploy
+("This refusal is not final: send the same command again ...") is sent again each time the refusal
+says so, after the wait it names, until it goes through or the refusal says it is final for
+tonight; so is a merge the helper stopped because the sleep record or the mod could not be read
+("Run the same command again once that can be read or sleep mode is off"). A call making more than one merge where a merge deploys, a merge that names no pull
+request, a merge in neither pinned form, and a command that cannot be read ("you may send it
+again", "You may send it again written so that ...") are each sent again once, written as the
+refusal says. A permission prompt denied unjudged, a call whose own check failed ("Try it again
+once"), and a call whose check was cut before it judged ("try it again once", worded by
+`callCutRefusal` in `hooks/cutstops.ts` while this Mac sleeps, where an awake session still reads
+mod-kit's "Blocked: scope modes could not check this call") are sent again once. A refusal that starts any other way (another gate's, the auto mode
+classifier's) stays final apart from the no verdict rule, and an override or a skip flag a refusal
+names is never a way to send a call again. `tests/sendagain.test.ts` in the mod builds each of those
+refusals and checks that the rule's own test covers it, and
+`payload/skills/orchestrate/test-orchestrate-skill.sh` fails when a line of the mod's hooks, or of
+`hooks/lib/merge-sleep-mode.sh`, says to send a call or run a command again and has no case, there
+or beside that check for the helper's lines, and when a stop that file words itself opens with none
+of the three openings.
+
+What the reader counts as deleting, and as a change it cannot tell:
+
+- Deletes data: `DROP TABLE`, `SCHEMA`, `DATABASE`, `COLUMN`, `MATERIALIZED VIEW` or `OWNED`, any
+  drop with `CASCADE` that can reach one of those, `TRUNCATE`, `DELETE`, a `MERGE` that deletes, a
+  partition detached or dropped, a type's attribute dropped, and `supabase migration down`. Each is
+  read inside a `DO` block, behind `EXPLAIN ANALYZE` and inside a `WITH` as well, behind a UTF-8
+  byte order mark at the head of a file or a statement, and in text
+  handed as one plain literal, quoted or dollar quoted, to a function that runs the text it is
+  given: `cron.schedule`, `cron.schedule_in_database`, `cron.alter_job`, `dblink`, `dblink_exec`,
+  `dblink_send_query`, `dblink_open`, `query_to_xml` and its two siblings, and `ts_stat`
+  (`RUNS_ITS_TEXT` in the reader is the one list). Only the argument that holds the statement is
+  read, so a job named for a drop is a name.
+- Cannot be told, and is held the same way: dynamic `EXECUTE` in a `DO` block (one whose text is
+  a plain literal included, #6052), a column whose type
+  changes, text handed to one of those functions that is built and not written out, a call of a
+  function any file of the push defines, inside a `DO` block or not, before or after the call and
+  through any chain of
+  functions, with a delete in its body or in a language the reader does not read, a database
+  client that `xargs` or GNU `parallel` runs on words from its input (for `parallel`, from the
+  words after `:::` too), itself, in a quoted command line or inside a shell it starts (nobody
+  read those words; the two are `FEEDS_A_COMMAND` in `db-write-calls.py`, and the refusal names
+  which one), a trigger the
+  push makes on such a function when the push also runs a statement that can set it off, a
+  function that returns `trigger` which the push defines or replaces with such a body when the
+  push also runs a statement (its trigger may already be in the database), an event trigger
+  function defined or replaced with such a body, an event
+  trigger, aggregate, operator or cast made on one, a row written to `cron.job` or an update that
+  sets its `command`, a `DO` block in another language, a drop of a
+  kind the reader does not know, a file it cannot read or that does not parse (an unterminated
+  string or comment, a psql backslash command), and a push the files of which cannot be
+  established: no dry run in this session, one older than the half hour `DRY_RUN_MINUTES` sets or stamped ahead of the
+  clock, a dry run piped or
+  redirected, a file added or changed in the migrations folder since the dry run, a migrations
+  folder that cannot be found, a `supabase migration repair`, `migration down`, `db reset` or
+  relink since it (with a flag between the two words or not, as in `supabase migration --linked
+  repair`), sent by this session or by any of its agents through the Bash or the Monitor
+  tool (`COMMAND_TOOLS` in `db-apply-approval.py`, the list the guard keeps in `commandtools.ts`),
+  or by a shell script one of them
+  ran (an agent's transcript is read wherever it sits below the session's `subagents` folder, a
+  workflow's run folder included), a push by an agent whose own transcript is missing, cannot be
+  read or is a link, a folder of agent transcripts that cannot be listed or is a link, a linked
+  agent transcript changed since the dry run (a link is never followed, and one left alone since
+  before the dry run is passed over),
+  a statement since it that writes to `schema_migrations` in any capitals, a statement file since it that writes
+  to that table or cannot be read now (the `-f` or `--file` of a `supabase db query`, and the files
+  of `psql`, `mysql`, `mariadb` and `sqlite3`, each read as it stands when the push is judged; one
+  named by a shell variable, gone, or handed to a client another program carries, `docker exec`
+  or `ssh`, counts as unread), `--db-url`, `--include-seed`,
+  `--include-roles`, a different `--include-all`, a push beside another command, and a `supabase
+  migration up` that is not told to stay on this Mac. Its refusal says which of three it was: it
+  carries a target flag (`--linked`, `--db-url`, `--project-ref`), another command in the call
+  names a database client (`supabase start && supabase migration up`), or another program or a
+  shell runs it (`bash -c`, `pnpx`). The last two say to send `supabase migration up` alone.
+- Deletes nothing: the same words in a comment, a string that is stored or printed and not run, a
+  `COMMENT ON` or the body of a `CREATE FUNCTION` or `PROCEDURE` (running that function later is
+  another matter, below), and dropping a
+  function, a policy, a trigger, an index, a view, a constraint, a default or a `NOT NULL`. An
+  `UPDATE` deletes no row and goes ahead, as it did.
+- Exempt: a database on this Mac (`--local` with no other target, `supabase migration up` with no
+  target, either one through `npx`, `bunx` or `pnpm dlx` as well, a throwaway container), and a project on the
+  checkout's approved test list (`.claude/supabase-test-projects`, #3023), for a push, for a
+  `supabase db query` that is the whole of its command (a file or a statement typed into it) and
+  for a connector call that names the project (the list read is the one at the project root above
+  the folder the call is sent from, as for the other two); `psql` sent to a listed project is not exempt.
+  `psql` aimed at a loopback address is not exempt,
+  since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
+  goes ahead.
+- What the reader cannot see: what a function, trigger or rule already in the database does when a
+  statement fires it, unless the push itself defines or replaces a trigger function as above; a
+  function that is no trigger function, replaced with a deleting body, that something already in
+  the database calls; a function that runs its text and is not on the reader's list; a trigger
+  made in the same change whose function deletes, where nothing in the change sets it off (a
+  later write does); anything applied to the database, by another session or by hand, between the
+  dry run and the push; a write to `schema_migrations` after the dry run that reaches a client
+  through its input and not a file it names (`psql < file`, a pipe, a `\i` typed into it), or from
+  a file rewritten since it ran; a repair made after the dry run by a program that is no shell script (a
+  Python or Node script, a package script, `make`), and a connection file (`pooler-url`,
+  `config.toml`, an env file) rewritten after it (#6051); what a package script or a script file
+  pushes (a push inside a package script is still a deploy, refused where the repository only
+  merges); a client behind an alias or a shell function, and by day one behind a launcher such as
+  `pnpm`, `yarn` or `mise` (#6046; at night the guard counts a push behind a launcher and the
+  reader, finding none, refuses it); a file
+  changed in the instant between the reading and the push; and a client the environment
+  redirects. Code the guard cannot read at all still goes ahead, as before.
+- A guard that cannot run its reader refuses and says why: the reader missing from `~/.claude`,
+  no `python3`, an answer that cannot be read, or no answer inside seven seconds.
+
+The reader is asked only about a call that names `supabase` or `psql`, or one of those two
+connector tools, so every other call costs nothing.
 
 A merge, a deploy, a push to a default branch and the four bans are read wherever the command is
 written: typed plainly, written out in inline code (`python3 -c`, `node -e`), or run by another
@@ -24745,10 +25895,12 @@ to done note.
 The morning after, Dan gets a short summary in the chat and pickers, and nothing else to read
 (#5123, #5035). Every row that needs him is asked in pickers of one question each, tick boxes for
 the merges, the held actions and the report's rows, up to three to a picker: his answer to one hands
-the session the next. One he closes or leaves waiting stays owed and comes back the next time he
-writes, and one he types into is asked again once what he said is answered. None ticked beside a row
+the session the next. One he closes, leaves waiting, or that comes back as a failed call stays owed
+and comes back the next time he writes, and one he types into is asked again once what he said is answered. None ticked beside a row
 brings one question that settles which he meant. Rows an earlier morning in the same session left
-waiting are asked after the later morning's own. A parked row whose tick would only pick it up now,
+waiting are asked after the later morning's own. If the rows a session keeps cannot be read, it
+writes nothing over them, and an answer it cannot match to a question is said on his screen with his
+words (claude-config#5873). A parked row whose tick would only pick it up now,
 while what it waits on has not happened, is not asked: the mod names it in one line on his screen.
 `tests/test-morning-pickers.sh` runs a morning of 16 rows through picker manners' own rule and scope
 modes' own tool together, and fails where any picker of it is refused, holds two questions or loses
@@ -24757,8 +25909,11 @@ was noted (its work merged, its worktree gone, GitHub answering again, every ref
 is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
 or because it was already put to him or is a noted question during an interview he asked for:
 any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
-was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
-asked, and lists it under Needs a look when one session asked more than eight.
+was a question, recorded and posted as settled without asking him, never as his answer. The one
+row never settled that way is a database change held overnight because it deletes data or could not
+be told to delete nothing (#6116): the tool refuses it unless it is asked. Each report says how many
+pickers the morning before it asked, and lists it under Needs a look when one session asked more
+than eight.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,

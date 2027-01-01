@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { cardFrom, cardLines, carriedNote, type DrawnAt, finish, finishedWhen, fold, keepFinished, nextStep, paneColumns, sent } from '../hooks/card.ts'
+import { cardFrom, cardLines, carriedNote, donePrompt, type DrawnAt, finish, finishedWhen, fold, keepAdded, keepFinished, nextStep, paneColumns, putBack, sent, stepsReported } from '../hooks/card.ts'
 import type { StepsCard } from '../types/index.d.ts'
 
 const step = (over: Record<string, unknown> = {}) => ({ title: 'Turn on the WAF rule', url: 'https://dash.cloudflare.com/waf', checked: 'not-done', ...over })
@@ -186,6 +186,44 @@ describe('keepFinished', () => {
   })
 })
 
+describe('putBack', () => {
+  const open = { title: 'Purge the cache', location: 'the dashboard' }
+  const question = { title: 'Shall I list them?', location: 'the prompt', isQuestion: true }
+  const prior = { heading: 'Cloudflare', steps: [open, question] } as StepsCard
+
+  test('keeps a question the card still holds and leaves out one that is gone from it', () => {
+    expect(putBack(prior, prior)).toEqual(prior)
+    expect(putBack(prior, { heading: 'Another', steps: [open] } as StepsCard)).toEqual({ ...prior, steps: [open] } as StepsCard)
+    expect(putBack(prior, null)).toEqual({ ...prior, steps: [open] } as StepsCard)
+  })
+
+  test('leaves no card where nothing open is left', () => {
+    expect(putBack(null, prior)).toBeNull()
+    expect(putBack({ heading: 'A question for you', steps: [question] } as StepsCard, null)).toBeNull()
+  })
+})
+
+describe('stepsReported', () => {
+  test('reads the prompt Done sends, and the same words as a person types them', () => {
+    expect(stepsReported(donePrompt(1))).toEqual([2])
+    for (const [text, steps] of [
+      ['step 2 done', [2]],
+      [' Step 2 done. ', [2]],
+      ['step 2 is done!', [2]],
+      ['steps 1 and 2 done', [1, 2]],
+      ['Steps 1, 2 and 3 are done', [1, 2, 3]],
+      ['step 1 done, step 2 done', [1, 2]],
+      ['step 1 done\nstep 2 done', [1, 2]],
+    ] as const)
+      expect({ text, steps: stepsReported(text) }).toEqual({ text, steps })
+  })
+
+  test('a message that says anything more is no report alone', () => {
+    for (const text of ['step 2 done, and yes, merge it', 'yes, step 2 done', 'step 2 done?', 'step two done', 'done', 'yes', '', 'step 2 done but the page is blank', 'steps done'])
+      expect({ text, steps: stepsReported(text) }).toEqual({ text, steps: [] })
+  })
+})
+
 describe('carriedNote', () => {
   // Telling Dan they are all done wrote nothing, so the kept card came back every session (#708).
   // The note's only way out is the steps tool, where a step found done is already-done and a card
@@ -196,6 +234,19 @@ describe('carriedNote', () => {
     expect(note).toMatch(/already-done/)
     expect(note).toMatch(/clear/)
     expect(note).not.toMatch(/or tell Dan they are all done/)
+  })
+
+  const question = { title: 'Shall I rotate the keys now?', location: 'This session, at the prompt: type your answer', isQuestion: true } as const
+
+  test('names the steps alone, each by its number on the card, and never a pinned question (#6073)', () => {
+    const { steps } = made({ heading: 'Cloudflare WAF', steps: [step(), step({ title: 'Purge the cache' })] })
+    const note = carriedNote({ heading: 'Cloudflare WAF', steps: [{ ...steps[0]!, finished: 'checked' }, question, steps[1]!] })
+    expect(note?.split('\n').filter(l => l.startsWith('- '))).toEqual(['- step 3: Purge the cache (https://dash.cloudflare.com/waf)'])
+    expect(note).not.toContain('rotate the keys')
+  })
+
+  test('says nothing when only a question is left (#6073)', () => {
+    expect(carriedNote({ heading: 'Cloudflare WAF', steps: [question] })).toBeNull()
   })
 })
 
@@ -546,5 +597,30 @@ describe('cardLines', () => {
     const l = lines(made({ heading: 'x', steps }))
     const value = l.find(x => x.some(p => p.button === 'copy-10'))
     expect(value?.[0]).toMatchObject({ text: 'a b', indent: 4 })
+  })
+})
+
+describe('a question to Dan on the card is never a step (#6073)', () => {
+  const question = { title: 'Shall I save the three rules now?', location: 'This session, at the prompt: type your answer', isAdded: true, isSessionOnly: true, isNoDone: true, isQuestion: true }
+
+  test('no verdict is recorded on it, and the refusal says what takes it off', () => {
+    const card: StepsCard = { heading: 'x', steps: [{ title: 'Turn on the WAF rule' }, question] }
+    for (const verdict of ['checked', 'per-you', 'withdrawn', 'not-done'] as const) {
+      const r = finish(card, 2, verdict)
+      expect('refusal' in r ? r.refusal : 'recorded').toBe(
+        'Step 2 is a question to Dan, not a step, so nothing is recorded on it. It leaves the card when Dan answers it, in a message or in a picker that asks it.',
+      )
+    }
+  })
+
+  test('it is out of the order steps are recorded in, wherever it sits', () => {
+    const card: StepsCard = { heading: 'x', steps: [question, { title: 'Turn on the WAF rule' }] }
+    const r = finish(card, 2, 'checked')
+    expect('card' in r ? r.card.steps[1]?.finished : r.refusal).toBe('checked')
+  })
+
+  test('a later pin keeps it after every other step it keeps', () => {
+    const prior: StepsCard = { heading: 'x', steps: [{ title: 'a' }, question, { title: 'Close this session', isAdded: true }] }
+    expect(keepAdded({ heading: 'y', steps: [{ title: 'b' }] }, prior).steps.map(s => s.title)).toEqual(['b', 'Close this session', question.title])
   })
 })

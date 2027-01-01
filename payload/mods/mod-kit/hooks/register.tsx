@@ -4,8 +4,8 @@ import type { ModKit, ModKitBandButton, ModKitBandLine, ModKitBandPart, ModKitBa
 import { appleTerminalTrusted, BUTTONS_OFF_NOTICE, clicksReach, compose, drop, fallbackOf, holdsButton, isDivider, isSlot, mostRows, paneRefusal, put, refusal, settingWouldHelp, wraps } from './band.ts'
 import { blockedCard, cardRefusal } from './card.ts'
 import { commands, git, pipeline } from './commands.ts'
-import { dependsOn, holdRefusal, holdsOf, judgeProviders, newestFile, reloadedUnder, withHold, withoutHold } from './dependents.ts'
-import type { Hold } from './dependents.ts'
+import { dependsOn, holdRefusal, holdsOf, isSameManifest, judgeProviders, newestFile, reloadedUnder, withHold, withoutHold } from './dependents.ts'
+import type { Hold, ManifestSeen } from './dependents.ts'
 import { ghArgs, mergeHelperArgs } from './gh.ts'
 import { GOAL_TIMEOUT_MS, goalCached } from './goal.ts'
 import { sendTwice } from './send.ts'
@@ -61,8 +61,7 @@ const panes = { plugin: 'mod-kit', key: 'panes' } as const
 const started = { plugin: 'mod-kit', key: 'started' } as const
 // The mods a pass could not ask to load again, asked again at the next one whatever their times.
 const askAgain = { plugin: 'mod-kit', key: 'askAgain' } as const
-// The time each manifest mod-kit touched was left with, so its own touch is not read as a change.
-const stamped = { plugin: 'mod-kit', key: 'stamped' } as const
+const manifests = { plugin: 'mod-kit', key: 'manifests' } as const
 // Where each provider other than mod-kit was last looked at, at a turn's start (#966).
 const swept = { plugin: 'mod-kit', key: 'swept' } as const
 // Each mod's hold on its reload while it waits on work a reload would drop (#2100).
@@ -91,7 +90,7 @@ const changeHolds = async (read: HoldsRead, write: HoldsWrite, fn: (held: Hold[]
 // mod that depends on it and changed since mod-kit last started in this session. A touch changes the
 // time alone: the sync compares content, so it carries nothing, and nothing a delivery is writing
 // can be overwritten with an older copy. A mod that had loaded is loaded once more, which is harmless.
-// The session's own start loads every mod as it is on disk, so it only records the time.
+// The session's own start loads every mod as it is on disk, so it touches nothing.
 //
 // #966, measured the same day (2.1.295): the same happens to a mod that depends on another provider
 // (session-registry, status-bar, is-it-live, addon-notes), and nothing of mod-kit runs when that
@@ -103,8 +102,7 @@ const changeHolds = async (read: HoldsRead, write: HoldsWrite, fn: (held: Hold[]
 // a mod's tools come back at the end of the turn that looked rather than at once.
 //
 // From the #967 review: the next pass compares against the time this pass BEGAN, so a delivery that
-// lands while it is still asking is seen then; mod-kit's own touches are told apart by the time each
-// left its manifest with, so they are not taken for changes; a mod that could not be asked is kept by
+// lands while it is still asking is seen then; a mod that could not be asked is kept by
 // name and asked again at the next pass of either kind, so one that keeps failing holds no other
 // back; a folder that could not be listed moves nothing, so every mod is looked at again; and a
 // change in a folder beneath a module's hooks folder counts.
@@ -122,34 +120,42 @@ const newestBeneath = async ($: EngineInterface, dir: string, depth = 0): Promis
 }
 
 type ModLook = { name: string; manifestPath: string; deps: string[]; newest: () => Promise<number> }
-type Pass = { mods: ModLook[]; unread: { name: string; text: string }[]; retry: Set<string>; stamps: Record<string, number> }
+type Pass = { mods: ModLook[]; unread: { name: string; text: string }[]; retry: Set<string> }
 
 // Every mod in the mods folder but mod-kit, in the folder's order: what it depends on and, when
-// asked, its newest file, mod-kit's own touch of its manifest not counted. No manifest, no mod:
+// asked, its newest file. No manifest, no mod:
 // nothing loads the folder. No hooks folder, no module: nothing of it is loaded, so it has no tools
 // to lose. A manifest that is there but cannot be read may be a mod that is unloaded now, so it is a
 // failure, said and asked about again. Its line says only that: no reload or ask was measured (#977
 // review).
 const beginPass = async ($: EngineInterface, home: string, entries: readonly { name: string; kind: string }[]): Promise<Pass> => {
-  const pass: Pass = { mods: [], unread: [], retry: new Set((await $.state.get(askAgain)).value ?? []), stamps: { ...((await $.state.get(stamped)).value ?? {}) } }
+  const pass: Pass = { mods: [], unread: [], retry: new Set((await $.state.get(askAgain)).value ?? []) }
+  const recorded = (await $.state.get(manifests)).value ?? {}
+  const seen: Record<string, ManifestSeen> = {}
   for (const entry of entries) {
     if (entry.kind !== 'dir' || entry.name === 'mod-kit') continue
     const dir = `${home}/${entry.name}`
     const manifestPath = `${dir}/.claude-plugin/plugin.json`
     let part = 'manifest'
+    const before = recorded[entry.name]
+    if (before) seen[entry.name] = before
     try {
       if (!(await $.fs.exists(manifestPath))) continue
-      const deps = dependsOn(await $.fs.read(manifestPath))
+      const text = await $.fs.read(manifestPath)
+      const deps = dependsOn(text)
+      const manifest = isSameManifest(before, text) ? before : { text, at: (await $.fs.stat(manifestPath)).mtimeMs }
+      seen[entry.name] = manifest
       part = 'hooks folder'
       if (!(await $.fs.exists(`${dir}/hooks`))) continue
-      const own = (f: { name: string; mtimeMs: number }) => f.name === 'plugin.json' && f.mtimeMs === pass.stamps[entry.name]
-      const read = async () => Math.max(newestFile((await $.fs.list(`${dir}/.claude-plugin`)).filter(f => !own(f))), await newestBeneath($, `${dir}/hooks`))
+      const read = async () => Math.max(manifest.at, newestFile((await $.fs.list(`${dir}/.claude-plugin`)).filter(f => f.name !== 'plugin.json')), await newestBeneath($, `${dir}/hooks`))
       let newest: Promise<number> | undefined
       pass.mods.push({ name: entry.name, manifestPath, deps, newest: () => (newest ??= read()) })
     } catch (err) {
       pass.unread.push({ name: entry.name, text: `${entry.name}'s ${part} could not be read (${reason(err)}), so mod-kit could not tell whether it needs to load again. ${lost}` })
     }
   }
+  const names = Object.keys(seen)
+  if (names.length !== Object.keys(recorded).length || names.some(name => seen[name] !== recorded[name])) await $.state.set(manifests, seen)
   return pass
 }
 
@@ -191,11 +197,6 @@ const askDependents = async ($: EngineInterface, pass: Pass, reloaded: ReadonlyM
         lapsed.push(h)
         $.ui.log(`${mod.name} loaded again after ${opts.who(under)} reloaded, while it was still holding that back to wait on ${h.what}, past the time it asked for. A reload drops what a mod is waiting on, so if ${h.what} never finished, do it again.`)
       }
-      try {
-        pass.stamps[mod.name] = (await $.fs.stat(mod.manifestPath)).mtimeMs
-      } catch {
-        delete pass.stamps[mod.name] // unknown: its touch is taken for a change once more, which is harmless
-      }
     } catch (err) {
       fail(mod.name, `${mod.name} could not be asked to load again after ${opts.who(under)} reloaded (${reason(err)}). ${lost}`)
     }
@@ -204,7 +205,11 @@ const askDependents = async ($: EngineInterface, pass: Pass, reloaded: ReadonlyM
   if (lapsed.length)
     await changeHolds(() => $.state.get(holdsRef), (v, ifVersion) => $.state.set(holdsRef, v, { ifVersion }), kept => kept.filter(h => !lapsed.some(l => l.mod === h.mod && l.id === h.id && l.until === h.until)))
   await $.state.set(askAgain, [...failed, ...held])
-  await $.state.set(stamped, pass.stamps)
+}
+
+const recordManifests = async ($: EngineInterface) => {
+  const home = modsFolder($)
+  await beginPass($, home, await $.fs.list(home))
 }
 
 // mod-kit's own reload (#960): its dependents that changed since it last started.
@@ -215,6 +220,7 @@ const afterOwnStart = async ($: EngineInterface) => {
   if ((await $.state.get(swept)).value === undefined) await $.state.set(swept, { from: passStart, at: {} })
   if (before === undefined) {
     await $.state.set(started, passStart)
+    $.clock.after(0, () => void onePass(() => recordManifests($).catch(err => $.ui.log(`mod-kit could not note the manifests this session started on (${reason(err)}), so a mod touched before the next look loads again once more.`, { to: 'debug' }))))
     return
   }
   const home = modsFolder($)

@@ -2,9 +2,7 @@
 #
 # source-class.sh: is this changed file a TEST, or shipped SOURCE?
 #
-# Sourced, never executed. The classification two push gates share:
-#   require-tests-before-push.sh  counts a change as needing a test (source) or being one (test)
-#   simplify-before-push.sh       judges the source files in a push for simplification
+# Sourced, never executed.
 #
 # It lived inline in require-tests-before-push.sh until a second gate needed the same predicate.
 # Copying it would have made two same-named classifiers either side of a boundary, which drift, and

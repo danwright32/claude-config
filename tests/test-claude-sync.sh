@@ -12280,6 +12280,13 @@ for _pt_wf in "$_pt_dir"/test-claude-sync-part*.sh; do
 done
 [ -z "$_pt_diff" ] || echo "  parts or files that broke the next check:$_pt_diff"
 check "#3680 every part's suite file is the same file" "[ \"\$_pt_n\" -gt 1 ] && [ -z \"\$_pt_diff\" ]"
+_pt_hand="$WORK/part-hands-on"; mkdir -p "$_pt_hand/tests"
+ln -s "$_pt_dir/../payload" "$_pt_hand/payload"
+cp "$_pt_dir/test-claude-sync-part2.sh" "$_pt_hand/tests/test-claude-sync-part2.sh"
+printf '#!/usr/bin/env bash\nprintf "part %%s, record %%s of %%s\\n" "$SUITE_PART" "${SUITE_WALL_RECORD:-none}" "${SUITE_WALL_RECORD_OF##*/}"\n' > "$_pt_hand/tests/test-claude-sync.sh"
+_pt_handed="$(SUITE_WALL_RECORD="$_pt_hand/watch" SUITE_WALL_RECORD_OF="$_pt_hand/tests/test-claude-sync-part2.sh" bash "$_pt_hand/tests/test-claude-sync-part2.sh" 2>&1)"
+check "#5699 a part's suite file hands the record of its wall clock to the suite it starts, which sets the real limit" \
+  "[ \"\$_pt_handed\" = \"part 2, record \$_pt_hand/watch of test-claude-sync.sh\" ]"
 _pt_small=""; _pt_small_n=""
 _pt_k=1
 while [ "$_pt_k" -le "$_pt_n" ]; do

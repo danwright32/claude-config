@@ -123,6 +123,26 @@ and settles its own surfaces in rounds of its own before it is built.
    twenty mod folders the look took about a tenth of a second. A mod whose touch fails is named in
    the session (by a turn's look only the first time) and tried again at the next look or mod-kit
    reload; a change in a folder beneath a module's `hooks` folder counts.
+   **A touch is told from a change by the manifest's text (#6147, 2026-12-31).** The mods folder is
+   shared by every open session and `$.state` is not, so the record this first kept, the time each of
+   the session's own touches left, could not recognize another session's. mod-kit's `session.start`
+   is raised again by a replaced hooks worker as well as by a reload, and each one touched every
+   dependent another session had touched since. Measured that day on the work MacBook: a session
+   opened at 1:17 PM ET lost its worker at 2:13:06 PM, and at 2:13:18 to 2:13:21 PM 15 manifests were
+   touched, although no mod had really changed since 11:03 AM. In the test, three sessions whose
+   mod-kit starts five times each touched one changed mod 15 times. The turn's look alone was
+   already bounded. So `$.state` keeps each manifest's text and the time that text was first found
+   with, the pass compares the text it already reads for the dependencies, and the time counts only
+   when the text is new. Other files count by time as before, so nothing a delivery writes is missed.
+   A record shared on disk was the other choice: it would miss touches made by a session on an older
+   mod-kit and by the overnight driver, would need a lock, and leaves a gap between a touch and its
+   record. A session records the manifests just after its start, off the start's own path. With no
+   record, or one that does not read as one, the time decides, which loads a mod again once more
+   rather than not at all. A turn's start makes as many `$.state` reads as before, one of them
+   now 14 KB (the 22 manifests), and a session's first look one more `stat` for each mod. What is
+   left: a real change costs one touch for each open session, and one more at a turn where another
+   provider the mod depends on changed too, since each session must load the mod again after its own
+   copy of the provider. A touch reaches them all.
 6. **A session fact lives in `$.state`, never only in the module (#1695, #1703).** The engine fires
    `session.start` once per process and then once per fresh load of a mod (a hot reload, which a
    sync pull of a changed mod causes), never at `/clear`, and runs the code again in a fresh module
@@ -407,14 +427,18 @@ and settles its own surfaces in rounds of its own before it is built.
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does
    not import under that name from `./mod-kit/hold.ts`, a copy of `hold.ts` that is not mod-kit's,
-   or `watchesOnly` on a hook whose own lines refuse, decide or answer the call. A `tool.judge` or
-   `tool.run` hook fails too until `hold.ts` has a catch for it, and a registration it cannot read
-   is a failure, never a pass. It cannot see a watcher that refuses through a function it calls.
-   `tests/test-mod-guard-catch.sh` runs it on a fixture for each of those, on `payload/mods`, on the
-   real style check with its catch taken off, and against Claude Code's own list of each mod's tool
-   hooks (`claude plugin validate --json`) where Claude Code is installed. The trade is stated
-   plainly: a guard that is slow for an honest reason now refuses a call that used to run without
-   being judged, and how often that happens on either Mac has not been measured.
+   or `watchesOnly` on a hook whose own lines refuse, decide or answer the call. A `tool.run` hook
+   passes in one shape alone (#6015), read on the source as written: it ends in `watchesOnly` with
+   nothing chained after, and its handler, written in place, answers `next(e)` itself on its only
+   path, on the line of its `return`, after at most handing `e.tool_use_id` to functions called by a
+   plain name. A comment or a literal in the handler fails it. Any other `tool.run` hook and every
+   `tool.judge` hook fail until `hold.ts` has a catch for them, and a registration it cannot read is
+   a failure, never a pass. It cannot see a `tool.call` or `tool.check` watcher that refuses through
+   a function it calls. `tests/test-mod-guard-catch.sh` runs it on a fixture for each of those, on
+   `payload/mods`, on the real style check with its catch taken off, and against Claude Code's own
+   list of each mod's tool hooks (`claude plugin validate --json`) where Claude Code is installed.
+   The trade is stated plainly: a guard that is slow for an honest reason now refuses a call that
+   used to run without being judged, and how often that happens on either Mac has not been measured.
 
 ## Guard surfaces (#607, #608, #609)
 
@@ -1349,19 +1373,22 @@ and open to his correction.
   switch of 2026-12-29 one session was disconnected by hand and connected by hand 2 seconds later,
   and that entry was gone within a second, so a look, which comes every 15 seconds, could miss it.
   The command clears it before it runs, since a disconnect goes through the same command and writes
-  its line after. Every other lost entry is connected again, switch or not, once the turn and any
-  open dialog are over. A connection lost within 5 minutes counts as a failed try, so one that keeps
-  dropping is opened three times and then said once, in the same line. Whether a disconnect chosen in
-  the phone app writes that line was not measured; if it does not, that session is connected again.
-  At the next switch that day, with this on, 14 sessions lost their entry in the middle of a turn or
-  with a dialog open. The mod connected 9 of them, 5 to 45 seconds after a turn of theirs ended, and
-  Dan connected 5 by hand. Four of those 5 were still in the turn the switch found them in. The fifth
-  had no turn running for 4 minutes and was never tried. This mod noted a turn's end only after every
-  mod beneath it had finished its own work at that end, so one that was slow or failed left the turn
-  read as running. A test reproduces that; that it is what held the fifth was not proven. The end is
-  now noted first, and so is a turn's start, which a slow mod could otherwise leave unnoted while the
-  turn ran. A command Dan types connects a session during a turn, and a mod's own waits for the
-  turn's end (#6015).
+  its line after. Every other lost entry is connected again, switch or not. A session in Terminal
+  types `/remote-control` into its own tab while its turn runs (#6015, approved by Dan on
+  2026-12-30), three times at most for one account in a turn whose connections keep being lost; one
+  that cannot be typed into is connected once the turn and any open dialog are over. A
+  connection lost within 5 minutes counts as a failed try, so one that keeps dropping is opened
+  three times and then said once, in the same line. Whether a disconnect chosen in the phone app writes that line was not
+  measured; if it does not, that session is connected again. At the next switch that day, with this
+  on, 14 sessions lost their entry in the middle of a turn or with a dialog open. The mod connected
+  9 of them, 5 to 45 seconds after a turn of theirs ended, and Dan connected 5 by hand. Four of
+  those 5 were still in the turn the switch found them in. The fifth had no turn running for 4
+  minutes and was never tried. This mod noted a turn's end only after every mod beneath it had
+  finished its own work at that end, so one that was slow or failed left the turn read as running. A
+  test reproduces that; that it is what held the fifth was not proven. The end is now noted first,
+  and so is a turn's start, which a slow mod could otherwise leave unnoted while the turn ran. A
+  command Dan types connects a session during a turn, and a mod's own waits for the turn's end
+  (#6015).
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
@@ -2509,8 +2536,8 @@ are posted on the issue as dated decisions.
   nowhere to post an answer and is left to the morning report.
 - At `/sleep`, under the same `preparing` marker and in the same 10 minute round as phase 7's
   repository questions, after them: every `notes/*.jsonl` is read, the questions about a worker's
-  repository kept, one already answered dropped (`state/sleep/answered/<key>.json`, one per
-  repository, issue and words), and each issue read once with `gh issue view` under any logged in
+  repository kept, one Dan has already answered dropped (`answersReader`, #5399, below), which the night
+  summary names with his answer unless the question's own record held it, and each issue read once with `gh issue view` under any logged in
   account (a closed one drops its questions; one that cannot be read is still asked about, ranked
   last). The same words on two nights or two issues are one question.
 - Order: a question more issues wait on first; then the one whose issue has the fewest questions
@@ -2835,7 +2862,8 @@ for one) is still asked once at bedtime and closed if unanswered.
   a subagent's call included, an Artifact publish or open, or a Claude doc made or changed, is
   refused with the grey Asleep card and kept in that session's state (`wakeHeld`). When sleep mode
   ends the session that woke it carries what it held in its morning turn, and every other session
-  asks for it in a turn of its own at its next minute once the record is gone (an unreadable record
+  asks for it in a turn of its own once the record is gone and the night's report is finished, or has
+  been waited for and given up (`onceReportFinished`, looked at each minute; an unreadable record
   is not a wake, and a new night keeps it for its own morning; a prompt that does not go in keeps it
   for the next minute). What needs Dan at the Mac while asleep is refused without away's "publish a
   page instead" (`heldAsleep`).
@@ -2868,7 +2896,9 @@ filing itself and says which it left (#5715).
   relevant should show up in a picker"; design rounds: see the PR). `SUMMARY_ASK`, sent only to the
   workers and offering no pickers, is gone. Each session's minute remembers the night while asleep
   (`nightSeen` in its state: the generation, whether it worked, whether it ended sleep and so offers the lessons too) and,
-  once the record is gone, submits its own morning (`morningOf`, then `morningPrompt`): its summary
+  once the record is gone and, in a session that did not end sleep, the night's report is finished or
+  the wait for it is given up (#4931, below), submits its own morning (`morningOf`, then
+  `morningPrompt`): its summary
   if it worked, what it held (#1284), each question it noted (`by` itself, read from the notes by
   `proposalsIn`, numbered 3.n) and each merge, deploy or push the night's lists refused in it
   (kept with its reason, 4.n), those that need him asked as rows of the morning's pickers (#4561,
@@ -2876,35 +2906,105 @@ filing itself and says which it left (#5715).
   unanswered picker kept for the next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a
   [work repository] session getting asked about [another work repository]'s overnight issues when I
   turn sleep off") each session takes up only its own repository's proposed issues, which it files,
-  and the questions of closed sessions there, keyed by `repoKey` (owner/name in lower case; a
-  question's `repo`, else its folder's repository); the session that ended sleep, by a wake or its
-  noon end, also offers the lessons (`_lessons`) and takes up what names no repository
-  (`_unattributed`), filing its issues and taking up its questions, asking only those that need him.
-  Each key is claimed for the night by linking a file at
+  keyed by `repoKey` (owner/name in lower case); the session that ended sleep, by a wake or its noon
+  end, also offers the lessons (`_lessons`) and files the issues that name no repository
+  (`_unattributed`). Each key is claimed for the night by linking a file at
   `~/.claude/state/sleep/offered/<generation>/<key>` (`claimOffer`), so of two sessions exactly one
   takes it up, and a session's own earlier claim is still its own when its morning is asked again; a
   claim that cannot be written takes up nothing and is logged. A repository with no session open
   when the night ends keeps its proposals: a session started there reads, once while awake, the
   notes of the last 14 days' nights (by the time in their generation) and takes up its repository's
-  unclaimed issues, which it files, and the questions of closed sessions there, in a turn of its own
+  unclaimed issues, which it files, and its unclaimed rows (#4931, below), in a turn of its own
   (`offerBacklog`). It takes only a fresh claim, so it never repeats what this session's own morning
   offered. The session that ended sleep says nothing was proposed only where nothing was, never
   where another session holds the claim. A session with nothing of its own starts no turn; notes
   that cannot be read are said, sending it to the report. The wake reply says how many other
   sessions are open and which workers closed since (`othersSaid`).
+- Each session is asked only about its own repository (#4931; Dan, 2026-12-11: "Don't worry about
+  other repos. And file an issue so that all repos only ask about their own items"). Every row of the
+  night says which repository it is about: a question by its `repo` or its folder (a worktree counts
+  as its repository), and every row of `needs.json` by its `repo`, null where it is about none.
+  `handsOver` in `hooks/nightrows.ts` gives each question, Needs a look row and Parked and failed row
+  to one session: the one that noted it, where that is open in the row's repository; else a session
+  open there; else the session that ended sleep. A row about no repository goes to the session that
+  noted it while that is open, else to the one that ended sleep. A session that cannot ask Dan, or a
+  window that only shows another, counts as open for neither and takes no row itself. `rowTaker` claims each group (repository and
+  noting session) by a file beside the proposals' claims, so of two sessions one asks it, and `_rows`
+  there says the night was shared out this way. The session that ended sleep reads the whole
+  report, so the rows left to others are listed to it by their words (13.n, `leftToOthersSaid`), and
+  what it may put to Dan from the report excepts them. It lists 40 different rows of 240 characters
+  each at most, rows in the same words counting as one; past that the rest are counted by repository,
+  and a row of those sections about one of them that the prompt does not number is ruled out too.
+- Rows are shared out only from a finished `needs.json`, since the overnight check and the wake render
+  add rows after the sleep record is gone. Every other session keeps its whole morning for a later
+  minute until the file reads `final` (`onceReportFinished`). Where the file never becomes final:
+  - The session that ended sleep knows its render failed. It links `_unfinished` beside the claims,
+    says the report is unfinished, and the others go on at their next minute with the rows there are.
+  - Where it is gone too, a session waits 15 of its own minutes, a count that stands still while the
+    Mac sleeps. The first to link `_unfinished` then acts as the session that ended sleep: it reads
+    the report, takes what no other session is there to take, and says the report is unfinished.
+  - Where the report is finished after that, the session that finished it hands over every row itself,
+    whatever is claimed, and says some may have been asked already: a row lost is worse than one
+    asked twice. It claims each row nobody had, so no session opened later asks one a second time.
+- Rows nobody claimed, because the session
+  they were left to closed first, are taken by the next session started in that repository; a row about
+  no repository only once the night is a day old, so a session at its first minute never takes it from
+  the one that ended sleep. A session opened before the night was shared out (`_rows` not there yet)
+  counts as open to the one sharing it, so it looks again each minute until `_rows` is there, 20 looks
+  at most and only for the latest night while that is under a day old; what it took on one look it
+  never offers on the next. Until then, or until its last look, it takes no report row of an older
+  night either, since a session that holds such rows reads no more of them. A session whose own morning is still owed looks at no earlier night until
+  that morning has gone in, so it never offers that night's rows as an earlier night's. An earlier
+  night's `needs.json` that cannot be read is said once for the repository (`_unread_<repository>`
+  beside the claims): with whatever else that session is offered, or on screen where that is nothing.
+  With the open sessions unread, each session asks what it noted.
+- A question Dan answered is not asked again (#5399). On 2026-12-18 he answered two questions in one
+  session's morning picker, and an hour later another session was handed the same two. One reader,
+  `answersReader` in `hooks/answered.ts`, says whether he has answered: the before bed round uses it,
+  `stillOpen` uses it at wake and for an earlier night, and `answeredBeforeAsking` uses it as a picker
+  of 3.n questions is about to open. It reads every saved answer (`state/sleep/answered/`), then the
+  decision comments and the ticked Open questions of the issues the question names, each issue read
+  once however many questions name it. Of a posted answer and a ticked one the newer is his.
+  - It matches by the issue and the words, never by a number a session gave: a picker the morning tool
+    did not build is held to a 3.n question only where the words after the number are that question's,
+    so an unrelated picker that opens "3.1" is asked, and its answer is recorded and posted for no
+    question and said so. `asksNumbered` in `hooks/answered.ts` is the one comparison, before he is
+    asked and once he has answered. It takes the forms the morning block shows (a colon after the
+    number, the question's own repository, issue or folder in front, the block's notes in brackets
+    after) and lines a session adds under the question; more words on the question's own line, or
+    another place in front, make it another picker. `questionKey` leaves out
+    the issue in front, the choices after, case, spacing, markup, quote marks and closing punctuation;
+    one other word is another question. Measured on 349 different night questions and 214 saved
+    answers: no two questions differed only by what is left out, so nothing looser was needed, and a
+    looser match could drop a real question, which is worse than asking twice. An answer saved with no
+    issue settles a question that names one, or the other way round, only where it was given after the
+    question was noted. An answer copied from a comment, a tick or another record keeps the time or
+    the day Dan gave it, and one whose day is not known holds none, so it never counts as given since.
+    The question's own record is read first, and the folder of every answer only where that holds none
+    of his; the bedtime round looks in the folder again before each question.
+  - Only Dan's own answer counts. A comment is text anybody may write on a public repository, so one in
+    the decision form counts where GitHub says the viewer wrote it, that its author owns the repository,
+    or that its author is an account `gh` is signed in to on this Mac (`isDans`). Being a member or a
+    collaborator is not enough. A ticked question counts where such an account wrote the issue. An answer
+    a session settled for him is never taken for his.
+  - What it drops is named in one line with his answer (11.n, or the night summary, which also says
+    where a line in its issue's Open questions was checked off). The exception is a question whose own
+    record already held the answer when `/sleep` began: it is dropped unnamed, its line checked off
+    where the issue still shows it open, and only a check off that fails is said. A read that fails
+    never drops a question: it is asked, saying which check could not be made.
 - Everything the report says needs Dan reaches him (#1665; Dan, 2026-10-24: "shouldn't you
   automatically be checking the sleep report for anything that you need to bring to me?"). On
   2026-10-24 the report's Needs a look (two milestones touched, LESSONS.md changed), its Parked and
   failed (a classifier refusal) and the actions sleep mode refused as banned (three branch deletes,
   a `gh pr close`, a `gh run rerun`) reached him only through a session that happened to read the
   report or kept its own scratchpad file. Every render of the report now also writes those two
-  sections' rows beside the notes, `notes/<generation>.needs.json`, from the same build, each Parked
-  and failed row with its note's `by`, `repo` and `cwd`, and `final` true only from the wake render
+  sections' rows beside the notes, `notes/<generation>.needs.json`, from the same build, each row
+  with the `repo` it is about (null where it is about none), and `final` true only from the wake render
   (`needsIn` in `hooks/wake.ts` reads it; nothing in the mod derives a row of its own). The session
-  that ended the night hands over Needs a look (7.n), read after its wake render, and says so when
-  that render did not finish; each session hands over its own Parked and failed rows (8.n), and one
-  that names no session or whose session has closed is handed over by the session that ended sleep,
-  whatever its repository, so a repository with no session open never keeps it from Dan. Each
+  that ended the night reads Needs a look (7.n) after its wake render, and says so when that render
+  did not finish. Since #4931 those rows and the Parked and failed ones (8.n) each go to one session
+  of their own repository, or to the one that ended sleep (above), so a repository with no session
+  open never keeps one from Dan. Each
   action the ban list refuses at the call (#834) is kept in the session's held list as `banned` and
   taken up at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
   command keeps nothing. Every row and action is in the one data block. Those that need him are rows of
@@ -2958,13 +3058,19 @@ filing itself and says which it left (#5715).
   An answer moves the pickers on only where the one answered is still the one kept, so a set built
   while a dialog was open is not lost.
   What the morning's rows rest on is kept in the session's state too (`morningRows`, written whole by
-  `keepRows` in `morningwire.ts` after every change and read once by a copy of the mod with fresh memory):
+  `writeRows` in `morningwire.ts` after every change and read once, by `readRows`, by a copy of the mod
+  with fresh memory):
   the rows the wake prompt numbered, which were put to him, the morning each picker was built for, the
   night questions that are his, the number each night question was given, the rows a session settled
   whose record failed, and what he ticked that the session was told to do later. On 2026-12-27 the
   installed mod was replaced between the wake prompt and the tool call, the rows were in memory only,
   and the tool answered that there was no morning (#5123). A reload now loses none of it; where that
-  state cannot be read the tool says so and that the rows are still owed. What he ticked while pickers
+  state cannot be read the tool says so and that the rows are still owed. Unread is never taken for
+  none (#5873): `changeRows` keeps a change in memory and writes nothing until a read succeeds, then
+  replays it over what was stored, and numbers given meanwhile start at 3.501 so none repeats a stored
+  one. An answer whose number matches no question is said on screen with his words. A picker that comes
+  back as a failed call leaves its rows waiting and hands over what he ticked before it. Which questions
+  only he can answer (`facts`) goes on to the next morning with the question. What he ticked while pickers
   were left is handed to the session to do as soon as a later picker comes back unanswered or the tool
   is called with nothing, and is said again with the last picker, so a tick never waits on a question
   he has not answered. A row of an earlier morning whose answer could not be posted stays in the
@@ -2974,7 +3080,7 @@ filing itself and says which it left (#5715).
   The keep or build bigger questions the bigger is better guard noted (`guard` and `owed` on the
   note) are not 3.n rows: after the morning's pickers the session calls that guard's `batch` tool and
   asks them in the guard's own picker, so they are asked once and recorded by that guard alone. One a closed
-  session noted is claimed by key as any other question is: about this repository it is counted
+  session noted is claimed by its repository's key, one claim for all of them there: about this repository it is counted
   with the session's own, since that guard's batch finds it there, and about anywhere else it is
   told to Dan as waiting in that folder (12.n), where that guard asks it. Before a row
   is asked it is checked (`heldSettled`, `githubSettles`, `stillOpen`, the report's `settled` mark).
@@ -3228,8 +3334,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   minutes).
 - **Copy.** Copies the open step's value on the surface pressed, with a toast saying it was copied
   or why not (open: whether a successful copy needs a toast at all).
-- **The last step.** Once every step is finished the card goes away and nothing is kept (open:
-  whether the finished card should stay a while).
+- **The last step.** Once every step is finished the card goes away and nothing is kept, unless a
+  question to Dan is pinned on it: then the card stays with the question alone, headed "A question
+  for you", until he answers it (#6073) (open: whether the finished card should stay a while).
 - **Carry over.** Unfinished steps are kept per project (the repository root, else the folder) in
   the mod's store on this Mac. Since #4593 each session keeps its own under its id
   (`held:<session id>`, naming the project), and a session's steps come to the next session in the
@@ -3266,8 +3373,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
 - The pane title is "Manual steps" (open: its words).
 - **A step another mod hands the card** (#1107). `$.manualSteps.add({ heading, step })` adds one
   step, read as the steps tool reads a step (a step with no link or location is refused, naming
-  it), at the end of the card pinned now under its heading, or as a card of its own; a step already
-  on the card unfinished, by its title, is not added twice. It is shown as a new card is and never
+  it), after the steps of the card pinned now and before any question pinned on it, or as a card of
+  its own. The card keeps its heading while it has a step still to do, and takes the added step's
+  when it has none; a step already on the card unfinished, by its title, is not added twice. It is shown as a new card is and never
   held while Dan is away, since the caller decides when to add; on a card carried from an earlier
   session, or one already held because he is away, it is kept and stays held with the rest, and
   the caller is answered not shown with a value saying which hold it is (`held`, #3817):
@@ -3282,7 +3390,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   alters what is kept (`keptOf` and `keepsSame` in `hooks/card.ts`), and a step for this session
   alone, added or taken back, writes nothing. A pin through the steps tool is always written,
   since it is what the session has just found left to do. A later pin through the steps tool,
-  which replaces the card, keeps such a step at its end while it is unfinished, unless the new card
+  which replaces the card, keeps such a step after its own while it is unfinished, unless the new card
   names it, since it is not Claude's to drop. `$.manualSteps.finish({ title })` finishes that
   step as checked, whichever step is open, and `$.manualSteps.withdraw({ title })` (#3770) takes it
   off as withdrawn, never as done. All three are answered by this mod's own hooks on the noun's
@@ -3849,6 +3957,219 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   band whenever no pane holds it, and a pane is always on screen (docked, or inline above the
   prompt), so a second row naming the same step would state it twice (L605). The issue asked for
   "waiting on you: <step title>" in the band; the open step's title is the line under the heading.
+- **A turn that ends on a question to Dan in plain text is held once** (#6073, built 2026-12-30).
+  Dan, 2026-12-30: "what I don't want is that I both don't get a picker and miss that it's waiting
+  on a deicision for me". It happened twice that day: once a guard refused the picker and the
+  session asked in plain text, once the session never tried a picker. The check lives in this
+  mod's turn end and not in a Stop hook of its own, for four reasons. The engine takes one
+  `classic.Stop` hook a mod, and this one already reads the whole turn once. A hold is read back
+  from the turn's own record by the prompt it answers, so it is given once a turn even in a chain
+  another Stop hook started; a shell hook that stood down on `stop_hook_active` would never see
+  the question the end of turn reflection itself ends on. The steps card is this mod's own, so the
+  pin needs no call across mods. And a session with nobody at its prompt, a subagent (whose end is
+  `classic.SubagentStop`) and a hook that is cut or throws already end the turn here.
+  What it reads is the last paragraph of the last reply (`hooks/question.ts`). Measured before it
+  held anything, with the mod's own reader and check (`tools/question-hold-count.ts`, counts
+  only) on the work MacBook on 2026-12-30, over the 254 session records of 7 days that had
+  somebody at the prompt (16,261 headless records passed over), 6,683 turns and 8,715 turn ends:
+  it would hold 143 turns, 15 of them after a guard refused a picker, asking 89 different
+  questions; 16 more turn ends asked in a night of sleep mode and are left alone. Read one by one,
+  45 of the 143 drawn at random were all questions Dan had to answer that no picker showed him (0
+  wrong holds in 45), and of 45 turn ends that hold a question mark and pass, none ended on a
+  question to him; 3 held one earlier in the reply, before a closing paragraph, which this check
+  does not read. The reader found 2,099 pickers shown to Dan and 275 refused by a guard in the
+  same turns, which is the count's own check that the field it reads (`toolDenialKind` on the
+  picker's result) is still there.
+  A question with a sentence after it (changed in review, 2026-12-30). As first built a question
+  in the last paragraph was read only when it ended the paragraph or opened with a few words put
+  to him, so "Which do you want, A or B? I recommend A." passed, as 11 of the review's 13 wordings
+  did. Now a question with at most 250 characters after it is held when it is put to him: it
+  opens with those words, says "you", asks leave ("should I", "for me to"), opens bare
+  ("Proceed?") or is followed by a lean ("I recommend", "Happy to", "Either way"). One the reply
+  answers itself ("Why did it fail? Because ...") still passes. The reply is turned into plain
+  text once, before anything is read from it (`plainOf`, 2026-12-31). As first built the marks were
+  stripped case by case, so the question, the text after it and the paragraph split each read a
+  different text: "**Do you need to do anything?** No, nothing." and "Do you need to do anything?
+  **No**, nothing." were held, "What is the better order? **My recommendation:** the short one."
+  passed, and so did "Can you check https://example.com/page?". Now one table in the tests holds
+  each mark (none, bold, italics, inline code, a link) on the question, on the text after it and
+  on both. A list mark is kept as a mark of its own, since "- No, leave it" under a question is a
+  choice and not its answer. Run over 7 days of records before and after, the change gained no
+  hold and lost none, so on these records it is the tests alone that show it. Measured on 2026-12-30 over
+  267 records, 6,756 turns and 8,826 turn ends: 149 turns held, about 21 a day, 139 ending on the
+  question and 10 on a question with a sentence after it, against 147 for the check as it stood
+  on the same records. All 10 of the second kind, read one by one, were questions Dan had to
+  answer; of the 199 turn ends that hold a question mark and pass, 19 hold it in the last
+  paragraph, and none of the 19 was a question to him. A decision asked for with no question mark
+  ("Tell me which of the two you want", "your call", "needs your approval") was built, measured
+  and left out: it added 43 holds in the 7 days and 11 of the 43 were a decision put to him in
+  that reply. Eight were the reply saying that nothing needed his decision, and most of the rest
+  were a status line about an approval already on his card or asked in another session.
+  A picker that never reached him (changed in review). As first built a picker result that was no
+  error counted as an answer at the turn's end, so a picker that closed while he was away, or
+  came back with no answer, let the question through. The reader now prints `isAway` for a result
+  holding `afkTimeoutMs` and `isEmpty` for one whose `answers` are empty with no typed response,
+  and neither counts as shown. No such result was found in the 7 days (the count prints 0 beside
+  2,108 shown and 279 refused). An away result has never been seen in the 28,743 session records
+  on this Mac (counted on 2026-12-30), so its shape is taken from the picker's result type and from how the area check
+  reads it. Three empty results were found further back, and all three are pickers of tick boxes
+  (`multiSelect`), two of which invite ticking none. So an empty result counts as unanswered only
+  when the picker was not all tick boxes: sent with nothing ticked, a tick box picker is one he
+  saw, and takes the hold off as closing the picker does (second review, 2026-12-30). It is not
+  his answer (third review): Claude Code's own text for all three results is "The user did not
+  answer the questions", and the three sessions did not take them as one. A picker with one tick
+  box question and one that names no kind counts as all tick boxes in both readers; no real
+  record has it. The perl reader and the TypeScript one now read both facts from the result's
+  line (the perl one from `"toolUseResult":` to the line's end) and agree on two shapes no real
+  record has: a typed response of only spaces, and one that is a list, are both no answer.
+  What is pinned, and what takes it off (changed twice in review, 2026-12-30, from Dan's words
+  above). As first built the question was pinned only where a guard had refused a picker in the
+  turn; then whenever a held turn ended on a question again. Either way a reply with no question
+  mark after the hold ("I will wait for your answer", a reflection, a picker that failed its
+  input check) ended with nothing pinned. Now the pin is the default: once a turn has been held,
+  the question it was held for is pinned at the turn's end unless, after the hold, Dan answered a
+  picker or closed one himself, a reply lists the decision under "Decided for you", or a reply
+  holds the one fixed line the hold gives word for word ("Not a question for Dan."). A held turn
+  that ended on another question had that one pinned in place of the held one, which lost the
+  held one with nothing said. Since the lessons review of 2026-12-31 both are pinned, the held
+  one first, unless the held one is let go. The same question asked again is one row, told by
+  `isSameQuestion`: the same words in the same order, with a leading "Should I", "Do you want me
+  to" and the like left out. As first built the two were one row wherever either held enough of
+  the other's telling words. That took "Shall I rotate the keys now?" for the held "Shall I delete
+  the old backups and rotate the keys?", and the held one was gone with nothing said, so the rule
+  was reversed the same day. A question asked again in other words is now two rows, which his next
+  message takes off together. A message that only reports a step done is not his answer
+  (2026-12-31): the card itself tells him to type "step 2 done" where Done cannot be clicked, and
+  pressing Done left the question pinned while typing the words took it off. Both hooks now read
+  that report with one function (`stepsReported`), and "step 2 done, and yes, merge it" is still an
+  answer.
+  A question he answers while the steps tool or `steps_done` is writing the card no longer comes
+  back: each write is worked out inside `change` from the card as it stands then, and a pin that
+  stands down for another session puts its card back without a question answered since (`putBack`).
+  After a hold, only what names that question lets it go (second review, 2026-12-30). As built
+  for the first review, three things let a held question go with nothing said. Any picker Dan
+  answered after the hold did, whatever it asked. A "Decided for you" list did when the text
+  under the heading shared one word of the question by its first four letters, which the end of
+  turn review's own lists nearly always do: 106,706 of 165,804 pairs of a question and a list
+  from another session, 64.4%. And where the reader printed the hold and not the reply before it
+  (a reply further back than its 4 MB window), the question kept in the session's state was not
+  read, so nothing was pinned. After that review a picker let the question go when its question,
+  header and options shared at least two of the question's distinguishing words and at least
+  half of them (`isAskedIn`), whether Dan answered it or closed it himself, and each thing listed
+  under "Decided for you" was judged by itself with the same match. Counted the reviewer's way
+  on 2026-12-30 on 7 days of records (239 records, 187 questions, 911 replies with the heading), 312 of
+  165,793 pairs of a question and a list from another session let the question go, 0.2%, and
+  3,236 of 416,598 pairs of a question and a picker from another session, 0.8%.
+  Two shared words were still too few for a short question (third review, 2026-12-30). Those
+  shares are of pairs from different sessions, and inside one turn the pickers and lists are
+  about the same work and share its words, the issue number among them: an answered "Which pull
+  request should be reviewed first?" let "Should I merge the pull request now?" go, and so did a
+  list item that filed an issue from the same review. And a question with fewer than two such
+  words ("Should I merge it?") matched nothing, so it stayed pinned after Dan had answered it in
+  a picker, in the same words. The rule after that let any question go where its words stood in
+  order, and for a very short one that is any text that happens to use them: "Filed an issue to
+  merge the two readers" quoted "Merge?", "Which issue should we proceed with next?" quoted
+  "Proceed?", and "The branch is ready for review." quoted "Ready?". The rule now: a question
+  with two distinguishing words or more is let go where it is quoted word for word (case,
+  markdown marks, quotation marks, spacing and closing punctuation aside, and a question longer
+  than the 120 characters the hold shows is quoted by that much of it), or else where enough of
+  its words are held: one with two to four needs every one, and a longer one needs at least four
+  and at least half. A question with one distinguishing word or none is let go only where it
+  stands as the question itself (`standsIn`): it keeps its question mark, and it begins where a
+  line, a sentence (after a full stop, a question mark, an exclamation mark or a colon), a
+  quotation, a bracket or a listed thing begins. The parts of a picker are joined by line
+  breaks, so each question, header and label is a beginning, the second question of a picker
+  with several included. A real quotation of a short question written without its question mark
+  therefore leaves it pinned. Of the two ways to be wrong that is the harmless one: a pin comes
+  off at Dan's next message, a question let go wrongly is one he never sees, and the hold shows
+  the question with its mark, so a session that quotes what the hold shows is let go. A
+  picker is read by its question, its header and the labels of its options, never by what an
+  option is described as, which is where a picker about the next issue named the held question's
+  work. The hold now says to quote the question word for word in the list, since "in its own
+  words" read as leave to paraphrase, and a paraphrase matches fewer words. That is still looser
+  than the match that takes a standing pin off, because this picker follows the hold in the same
+  turn; a picker call the reader printed cut down (further back than its window, or over 65,536
+  bytes) has no words and lets nothing go. Counted again on 2026-12-30, late in the evening, on 7 days of records (250 records, 184
+  questions, 926 replies with the heading, 2,298 picker calls), with the rule of the commit
+  before run over the same records: 47 of 165,751 pairs of a question and a list from another
+  session let the question go, 0.03%, and 484 of 412,889 pairs with a picker from another
+  session, 0.12% (498 under the commit before). From the same session, a later turn: 21 of 2,585
+  pairs with a list, 0.8%, and 57 of 2,864 with a picker he answered, 2.0%, each the same under
+  both. Of the 22 questions with one distinguishing word or none, 2 changed: 14 pickers of other
+  sessions that only used their words let them go before and none does now. No list or answered
+  picker of its own session let one of the 22 go under either rule, and none of the 22 was
+  followed by an answered picker in its turn or the next, so the stricter rule's own way of
+  letting a short question go was not seen on real records, only in the tests. No question with
+  two distinguishing words or more changed. What the tighter rule
+  costs, read by hand: of 38 questions followed in their turn or the next by an answered picker
+  about them, 8 would stay pinned (21%; 5 under the second rule), and 5 questions were let go by
+  a picker that was not about them (6 under the second rule); the 159 pairs behind those figures
+  gave the same 39 answers under this commit as under the one before. A paragraph under "Decided for you: nothing this
+  turn." is still read as a listed thing, which the third review named and this round left. The kept
+  question is read whether or not the record shows the hold (`asking.heldFor ?? kept.question`).
+  The fixed line also counts without its full stop or as a list item. Each of the three is
+  logged with the question it let go, so a session that waved a real question off leaves a
+  trace. An extra pin costs little, since a message from Dan takes it off; a missed one is the
+  fault this issue is about.
+  A question is not a step (changed in the lessons review, 2026-12-31). As first built the pinned
+  question was drawn and counted as any added step, with a Done. Pressing it only sent Claude
+  "step N done", so the row stayed until Claude recorded a verdict, and the row's number, its
+  place in the order and the card's heading were a step's. Dan was asked on 2026-12-31 about the
+  change to the card's look, "a question I still need answered has no Done button, sits below
+  your steps, and leaves only once you answer it; with no steps left, the card is headed 'A
+  question for you'", and chose to skip design rounds for it. So the row has no Done
+  (`isNoDone`), it goes below every step (`withStep`, `keepAdded`), which keeps each step's
+  number when it leaves, and a card left with only questions goes back to "A question for you"
+  (`settled`). `steps_done` on it is refused, and a Done press and another mod's finish or
+  withdraw by its title pass over it. The checks that ask whether a step is on the card
+  (`stepsOnly`, `openStep`, `onCard`) do not count it, so a question covers no step left in
+  prose, no command handed over to type and no published page of steps. The note that asks a
+  session to check carried steps and pin them again (`carriedNote`) names the steps alone, since a
+  question pinned again as a step loses its own row. A carried card whose steps another session has
+  since pinned, left with only a question, is shown at once as "A question for you".
+  His message takes off only a question that was drawn (`isDrawn`, set where the band or a placed
+  pane is drawn). A card carried in unchecked, or held while he was away, is not on his screen,
+  and as first built his next message took a question off it that he had never seen. And a
+  message he sends after the hold and before the turn ends again is his answer (`isAnswered` on
+  the kept hold), so that question is not pinned then and the log says so. A slash command, a
+  message a hook dropped, or one that only reports a step done, is no answer in either case.
+  It answers only the question the turn was held for. As first built his message stopped every pin
+  of that turn, so another question the turn then ended on was in the log and nowhere else. Now
+  only the question he was held for is left out, and any other is pinned. The two are told apart
+  by the same `isSameQuestion`, so "Should I merge the pull request now and delete the branch?" is
+  not the answered "Should I merge the pull request now?". The question asked again in other words
+  is pinned once more, which his next message takes off. A lost question has no such way back.
+  As first built any picker the main conversation got back took every pinned question off, then
+  one that held half of the pinned question's longer words. Half was too loose: an answered
+  "Which pull request should be reviewed first?" took off "Should I merge the pull request now?",
+  and over pairs taken from different sessions, unrelated by construction, 41 of 8,641 matched
+  and 16 of 46 questions had some unrelated picker that would take them off. Now the picker's
+  question must hold every word of the pinned question that has four letters or more and is not
+  on a short list of words said of anything, and the pinned question must have at least three
+  such words (`isAbout`); a pinned title cut at its limit leaves its last, cut word out. Counted
+  the same way on 2026-12-30, 2 of 9,025 pairs match, both one question against two wordings of a picker on
+  the same piece of work in another session. So a picker that asks the pinned question in other
+  words does not take a standing pin off: it stays up until his next message.
+  A picker he closed, one he gave no answer to and one that closed while he was away take nothing
+  off (the result's `isError`, its `answers` and its `afkTimeoutMs`, as the area check reads
+  them). Since the mod now reads a picker's answer, the picker is judged first by the one check
+  of text Dan approves in a picker (`askFault`, #3321, the mod's own copy at
+  `hooks/mod-kit/shown.ts`): an answer given over text he could not read whole takes nothing off
+  either.
+  What the log says. Sleep mode and a failed check end the turn with nothing held or pinned, as
+  every check of this hook does. As first built the log said so only for a failed check, and
+  without the question. Now sleep mode logs the question it left unheld or unpinned, and a check
+  that fails after it found the question names it; one that fails before it read the reply has
+  none to name.
+  Not built, and why: a question above the
+  last paragraph; a decision asked for with no question mark (measured above); taking an earlier
+  pinned question off when the same turn ends on a reworded one (two rows can then stand until
+  his next message, since dropping one that may still wait is worse); passing a question the
+  reply answers itself in a sentence that does not open with yes, no, not or because ("Which of
+  the two caused it? The second, the reader."), which is held and then needs the fixed line or is
+  pinned (7 of the second review's 10 such wordings, left as it is since an extra pin is the
+  cheap mistake). The second review's changes moved no hold: counted on 2026-12-30 on the same 270 records of 7
+  days, the check before them and the check after both hold 147 turns, 21.0 a day.
 
 ### The band, shared by every mod
 
@@ -6617,7 +6938,8 @@ lasting memory file, or moved one away, ran with no question. Measured in the mo
   bring back (`removalsUnseen`), a move included, since whether the file arrives could not be
   looked at; a save is asked about by the files the words name. A command that reads a patch or a
   script file, which may name any file, and one whose words name no lasting memory, is refused
-  outright with no question: the look that ran out of time was made for something. Dan's
+  outright with no question: the look that ran out of time was made for something. That refusal
+  says the guard ran out of time and asks for the same call again, judged in full (#5614). Dan's
   permanent words cover nothing on such a reading. The words only reading has one second of its
   own (`WORDS_MS`) and never throws, so nothing is passed for want of it. A look that fails,
   rather than never answering, still fails the hook, which judges once more and then refuses, as
@@ -10831,7 +11153,7 @@ milestone.
 
 - **One tool, `mcp__bigger-is-better__offer`, fields in the order they are to be thought.** The
   two labels; the version asked for (what, size as files and lines, risk, removes as a list,
-  recurring cost, safety controls); the bigger version (the same, then what its ceiling rests on,
+  recurring cost and, beside any cost but none, its kind in `recurringCostKind`, safety controls); the bigger version (the same, then what its ceiling rests on,
   then whether that was measured or estimated, then what it promises, with a number, its unit and
   its direction where there is one); then the reason, and last which version is recommended. The
   recommendation is written after what it rests on. A third shape, `noBigger`, carries why the
@@ -10846,7 +11168,10 @@ milestone.
   no word, is one word, or says nothing but its own label and filler (one may begin with a
   quote, a dollar sign or a backtick: what it begins with is not judged); a promised
   number without its unit and direction; a field the offer has no place for, so nothing a
-  session sent is dropped quietly; a line break in a field, since each fact is one line of the
+  session sent is dropped quietly; a cost with no `recurringCostKind` or one outside its list
+  (none, machine time, new spending, upkeep), a kind of none beside a cost that is not none or
+  the reverse, and a cost labeled machine time whose words do not read as machine time alone,
+  which is refused with the words that were not read (#6071); a line break in a field, since each fact is one line of the
   picker; any character Dan could not see and any markup a surface would hide (mod-kit's
   `shownFault`, per field, so the refusal names the field); and an offer whose picker mod-kit's
   `askFault` would refuse, naming the fields that run past their rows (two for the ceiling's

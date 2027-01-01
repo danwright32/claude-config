@@ -49,6 +49,12 @@ silent() { # silent <description> <text>
 
 ROOT="$WORK/marks"
 SPOOL="$WORK/spool"
+for s in sess-one sess-two sess-other sess-say sess-nl sess-garbage sess-unrecorded sess-night-unrecorded; do
+  mkdir -p "$WORK/scratch-tmp/claude-501/project/$s"
+done
+export AGENT_SCRATCH_TMP="$WORK/scratch-tmp/claude-501" AGENT_SCRATCH_STATE="$WORK/scratch-state"
+printf '#!/bin/sh\nexit 0\n' > "$WORK/disk-ok"; chmod +x "$WORK/disk-ok"
+export AGENT_SCRATCH_FREE_SPACE_CHECK="$WORK/disk-ok"
 SESSION="sess-one"
 NOW=1795620000   # a fixed instant: every time below is this plus or minus seconds
 # The world a case stands in: fixture <name> then lines on stdin, each one of

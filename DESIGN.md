@@ -412,7 +412,20 @@ choices, from the plan Dan approved on #4036 on 2026-12-02 ("Approve as recommen
   2026-12-02 and 22 at 00:25 AM ET on 2026-12-03 (725 processes, load average 21.8), so 300 is about
   14 times ordinary. The measured climb on 2026-12-01 was about 33 new processes a second, so 300 to
   the 10,666 limit is about five minutes, and the threshold decides false alarms rather than how much
-  warning there is. The hourly log exists to replace this with a week's measurement (plan step 23).
+  warning there is. The hourly log then measured it (plan step 23): in about 450 hours on the
+  personal MacBook no readable command passed 161 copies, and Dan kept 300 on 2026-12-27.
+- **Processes that cannot be read are not one command** (Dan, 2026-12-27: "Keep 300, leave the unread
+  group out"). They were first grouped by program name, so that a runaway of half dead processes
+  would show. That group is many different commands: it reached 265 in those hours, near a false
+  alarm, and could hide the readable command under it. What this gives up is a warning at 300 for a
+  runaway whose copies cannot be read, which now warns only at half the limit. A poll that read
+  nothing cannot tell that a command has stopped, so it does not count toward ending a warning
+  unless the whole total is below half the threshold. Nor does a poll in which the highest count
+  plus the rise in unread processes since the warning began reaches half the threshold: on a live
+  Mac something is always readable while the runaway's own copies may not be. The rise is measured
+  from the fewest unread in any poll of the warning, so ones that left and others that came are not
+  taken for the same. What that gives up is that a warning can outlast its runaway while the unread
+  number stays high for another reason.
 - **Half the per user limit as well**, so a runaway spread over many different lines is not missed.
 - **Every 20 seconds.** Measured on 2026-12-03 at 00:38 AM ET while the load average was 113: 0.030 s
   of CPU per poll (median of 12, range 0.028 to 0.034), about 130 CPU seconds a day, and 29 MB
@@ -496,6 +509,68 @@ worktree and /private/tmp folders plus 5.1 GB of subagent transcripts):
   name the folder, the rule meets 239, and 15 of those are no count: copies of installed libraries
   and of their tests, and searches for one record. Refusing would need those told apart, which the text of a
   script does not do, or an exemption for each. `hooks/lib/count_scripts.py` holds the rule.
+
+### A live session's scratchpad is guarded at the hand back (#4056)
+
+The daily removal above reaches only an ended session, and a session that orchestrates for days is
+never one: on 2026-12-01 such a session's scratchpad held 19 GB when the disk ran out. What it does
+is README "What an agent leaves in the scratchpad" and "The low free space warning". The choices:
+
+- **A separate guard from #3235, not a kind for disk-clean.** disk-clean judges a session from the
+  outside, after it has ended, by quiet and the registry; a live session's folders are being
+  written as it reads them, and only the session knows which are finished. The hand back is the
+  one moment both are known: the agent is done with its folder, and the session is about to read.
+- **The hand back report carries it, not a prompt hook.** A hand back that arrives while the
+  orchestrating session is busy is a queued message that runs no prompt hook (475 of 843 hand
+  backs in that session), so only the report itself reaches the session every time. A PreToolUse
+  hook could rewrite the report (`updatedInput`), but that was not measured to work on the hand
+  back tool, and a refusal there is (agent-leftovers-gate.sh has refused hand backs since #3561).
+  The cost is one extra round trip for an agent when there is something to say; below 100 MB in
+  its own folder and 2 GB in the scratchpad, and with the free space check answering neither 3 (under
+  the floor) nor 4 (falling fast toward zero), nothing is asked.
+- **Extended into agent-leftovers-gate.sh, as a second reader.** That gate already owns "what an
+  agent leaves behind at its hand back" for processes; a second hook on the same event would have
+  repeated its payload reading, sleep handling, spool and refusal count.
+- **A hand back it cannot read is let through, saying the check did not run.** The gate reports what
+  an agent left and stops nothing, and what makes a payload unreadable is not something the agent can
+  change, so a refusal there would take away the hand back with no remedy (#3561).
+- **Whose folder, when finished and which hand back are one question, answered from evidence.** The
+  first version took a folder an agent named in any command as its own, a hand back it let through as
+  the agent's end, and one count of refusals for the agent's whole life. The opening review found
+  what each cost: an agent that had only listed a folder was told to remove it, a folder was offered
+  as finished while a later hook sent its agent back, and a fix round was never asked. So a folder is
+  owned by a write or by being the one folder the brief names, it is finished by its agent's stop
+  while nobody at work names it, and the count belongs to one accepted hand back. Every doubt falls
+  on the side that leaves files alone: an unread command owns nothing, and an unread folder or an
+  agent with no recorded stop finishes nothing. The price is a folder nobody is asked about, which
+  still counts in the total and in what is not known to be finished.
+- **It never removes.** Who removes is who owns the files: the agent its own, the session the
+  finished folders of its own scratchpad (L9). The refusal names what to remove first.
+- **The warning rides on PostToolUse and PostToolUseFailure, not PreToolUse.** After a command
+  runs, nothing a hook does can hold that command up or refuse it, which is right for a notice on
+  every Bash call of every agent. The answer is reused for a minute, so the check's own readings
+  are not taken every few seconds. It is a hook of its own beside the prompt's: a prompt hook's
+  plain output is context and a tool call hook's is lost, so one script serving both could print
+  words that reach nobody, and the scan for that (`test-hook-notice.sh`) reads a script as a whole.
+- **An event says only what it measured, and reads the rest from a record.** Several events
+  describe one folder or one warning (a hand back, its retry, the stop after it, a later hand back;
+  a prompt and a tool call), and each is a process of its own that knows nothing of the others.
+  Written as if each were the only one, they contradict or repeat each other: a stop said a report
+  did not name a folder when a stop reads no report, and a tool call answered from a reading older
+  than the one a prompt had just acted on. So what each event leaves for the next has one home per
+  hook (the session's record in `lib/agent-scratch.py`, the hearers' records and the last reading
+  in `lib/free-space-answer.sh`), every event reads and writes it, and a sentence about something the
+  event did not measure is worded as what the record holds. Whether a report arrived is the one fact
+  the record cannot hold: this hook runs before the others on the same event, so a hand back it lets
+  through can still be refused, and the stop then kept quiet about a folder nobody had been told of.
+  So the stop reads the reports that were accepted from the agent's transcript, by the same rule for
+  naming a folder. It waits up to 3 seconds for an answer not yet written, since whether Claude Code
+  has written it by the time the stop runs was not measured.
+- **A reading that has to guess gives no owner.** The review of the first version found the same
+  fault in several programs: a `-` taken for a file, an option's value for a destination, a word only
+  the shell can finish for a path. Each made another agent's folder this one's, and the refusal then
+  told an agent to clear it. So one function decides which word is a place, each program lists the
+  options it knows, and an option outside the list gives nothing (L192).
 
 ### Keeping the test runner's boundary at one directory
 
@@ -6168,7 +6243,8 @@ work MacBook was a fourth; each needed `gh pr update-branch` by hand.
 
 - **The suite comes from a note, never the log.** The runner writes one annotation on a red CI job,
   titled `Suites failed`, one entry a line: each failed suite, FLAKY where its recheck passed, and
-  anything else that made the run red under a name of its own. The fan in, red only because a part
+  anything else that made the run red under a name of its own, a suite the run's backstop stopped or
+  never started included: that job ran out of time, which says nothing of the suite (#5668). The fan in, red only because a part
   failed, carries `Suites failed in another job`. Both titles and the line format have one home,
   `lib/suites-failed-note.sh`, which the runner writes through and the helper reads through, and
   `tests/test-ci-workflow.sh` holds the workflow's copy of the second title equal to it. A log's
@@ -7215,3 +7291,108 @@ Not covered:
 - The largest thing left alone: the count runs only on a Mac where a main session makes a Bash
   call, so a tally on a Mac nobody uses goes stale, which is said as the rate possibly reading
   high the next time it is read there.
+
+## A suite run in parts is chosen, run and judged whole (#5668)
+
+`tests/test-claude-sync.sh` run by its own path is part 1 of 17. Parts 2 and up run only through
+`tests/test-claude-sync-part<n>.sh`, and each of those names nothing but the suite file and the
+deadline library. The pick rule (`hooks/lib/touched-suites.sh`) chose a suite whose own file
+changed or whose text names a changed file, so a branch that changed `claude-sync` chose the suite
+file, whose text holds every part's sections, and no other part. On 2026-12-22 the opening check
+passed `fix/5018-shared-turn` at 925673f that way, on part 1 alone. In the outputs it recorded from
+2026-12-14 to 2026-12-25, 4 of 96 passes had run the suite in part and none had run it whole. Dan
+picked the version asked for on #5668: the check runs every part and refuses while a part has no
+passing result. While this was built, #5690 taught the pick rule to follow the suite a file becomes
+with `exec bash`, so a part is now chosen by itself when its suite file changes or names or reaches
+the change. What it does not see, and this adds, is the other way round: a changed or deleted part
+bringing the suite file and its other parts, a suite the opening check picks some other way brought
+whole, and a pass that says nothing of a part with no result. The choices:
+
+- **The whole suite is the pick rule's, in its one library, so the merge helper and the receive get
+  it too** (L370). `touched_suites_parts` reads which paths are parts: `<suite>-part<n>.sh` is part
+  n of `<suite>.sh` when the tree holds that file, and the suite file is part 1 when the tree holds
+  any such file beside it. A part #5690's rule chose keeps that reason ("reaches <file> through
+  <suite file>"). `touched_suites_whole` gives every other part among the suites offered
+  the reason of the part that was hit, the suite file's first, as "runs with <that part>, a part of
+  the same suite, which is changed by <this pull request>". Considered: choosing the parts in the
+  opening check alone. The merge helper would then go on reading a red part 5 as a suite a change
+  to part 3 does not touch, and updating past it.
+- **A part is read with the suite file it runs, offered or not.** The merge helper offers only the
+  suites the checks left untested, or the ones that failed, which can be one part without the suite
+  file. `touched_suites_beside` lists the suite files the pick reads beside the suites offered.
+  Every caller hands the pick a tree that holds them: `untouched_red` copies every script of the
+  head's tree since #5690, so it fetches none of them one by one. A suite file that cannot be read
+  is a pick that could not be made (4), never a pick made without it, and a library a suite file
+  loads that cannot be read is said of the parts offered, never of a suite file that was not.
+- **A suite divided under other names is not run in parts here.** Main has since divided the
+  opening check's own suite and others into files such as `test-pr-opening-check-ci.sh`
+  (`-<name>.sh` or `-<n>.sh`, never `-part<n>.sh`), each a suite that sources one shared library.
+  A change to that library, or to what it reads, picks every one of them by #5690's rule. A change
+  to one of those files alone picks that file alone, as for any two suites: none runs another's
+  rows, so there is no part 1 whose pass could stand for the rest.
+- **A part is known by its name, never by what its file says.** Reading the file for
+  `SUITE_PART=` would miss a part written another way, and a name is what the runner, CI and the
+  cost records already key on. A file named like a part with no suite file beside it is no part.
+- **The opening check applies the same rule to everything it picks.** Its pattern pick, its folder
+  mark pick and the push gate's own list do not come from the library, so the suites they choose
+  go through `touched_suites_whole` with the library's.
+- **The pass is checked against the runner's list, not the pick.** Before a pass is said, every
+  part the head's runner deals of a suite with a part chosen needs a result line, chosen or not.
+  A guard that read the pick's own output would pass whatever the pick left out (L345). It shares
+  the reading of which files are parts with the pick, so a part named some other way is seen by
+  neither.
+- **A part that did not pass is named with its suite.** `tests/test-claude-sync.sh part 2 of 17
+  (tests/test-claude-sync-part2.sh)` in the `FAILED` line, the closing line and the record, from
+  one place (`fail_add`). The part's own file stays in the name because it is the command that
+  reproduces the failure.
+- **A deleted part chooses what is left of its suite.** The file is gone from the head's tree, so
+  which files are parts is read from the head's tree with the deleted paths added back, and the
+  deleted part is the hit the others run with ("which is deleted by this pull request"). The
+  suite file still counts its parts and can hold rows that read each wrapper, so a branch that
+  deletes one must run the rest. The opening check's own reading of parts stays on the head's
+  tree alone, so it never waits for a result line from a file that is gone.
+- **A run stopped at the check's deadline names the parts that had not finished.** The stop
+  refused with a count alone ("2 of 5 had finished"). It now reads the runner's progress lines,
+  the only per suite lines the runner has printed by then, and says for each suite run in parts
+  which parts have none. It says "had not finished" and nothing about passing: a progress line
+  carries an exit status, and the runner's verdict comes only in its report (L11).
+- **A part red on main too is not held against the branch.** `MAIN IS RED` is the rule for every
+  suite, and a part is under it like any other: the failure is said, and the branch can be ready
+  to open with it. Left as it is.
+- **The pick's working files are named `pick.<something>`.** The pick writes into its caller's
+  folder. Its first version here kept which files are parts in a file named `parts`, and the
+  merge helper's folder already holds a folder of that name, the one `gh run download` fetches
+  each part's record into. The write failed, the pick returned 4, and the helper would have
+  refused every merge that had records to read. The push gate's lessons review found it before
+  the branch was pushed; the suite that drives that step is one a session cannot run alone, so
+  no run here had shown it. The names `keys`, `cannot`, `chosen` and `scan`, and #5690's
+  (`facts`, `pairs`, `unread` and the rest), are not this change's and no caller uses them for
+  anything else. A row holds every other name to the prefix.
+- **Figures the merge helper's comment held, kept here now that the comment is gone.** Measured
+  over the 80 pull requests merged 2026-11-17 to 11-20 against the 44 suites workflow run
+  44826519963 left a part of untested, with the rule as it was before parts: a median of 3
+  suites a pull request, 10 at the 90th percentile, 44 for the one that changed
+  `lib/suite-deadline.sh`, and none for 20 of the 80. A mention in a fixture counts (README.md
+  is named by two of the 44 that way), which runs more. Those were measured before deleted
+  files counted, so they are a floor: of the 106 commits on main in those days, 2 deleted any
+  file (2 files in #3193, 34 in #3169). They were measured before #5690 too, so a suite that
+  reaches a file through a library is in none of them. What the rule cannot see is a file reached
+  with no path written out, and one whose path ends the same way as another's all the way up.
+
+Measured on 2026-12-25 on the personal MacBook. The 16 parts past the first were recorded at 1,554
+to 2,682 seconds in the four opening check runs of that day that ran all 17, and at 2,960 by the
+runner's own deal, so a check that picks the suite runs 9 to 16 minutes longer at the three suites
+it runs at once. The whole suite is 3,090 of the 5,400 seconds the check takes on at its default
+deadline. Of the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less with each
+suite at the seconds the deal records today, and with the whole suite 1 does: 11 more would be
+refused at once with the deadline that fits, and run again with it.
+
+Not covered:
+
+- A part unmeasured line (`SUITE-PART-UNMEASURED`, a check a suite could not drive on this Mac) is
+  still a note and never a refusal. 12 of the 96 passes carried one, 7 for a reason no commit on
+  the branch can clear.
+- The push gate runs what it lists and nothing here changes it.
+- The largest thing left alone: the ceiling. A branch that picks the suite now usually needs
+  `PR_OPENING_CHECK_DEADLINE_SECONDS` raised to the number the refusal names. Raising the default,
+  or running more than three suites at once, would remove that second run and was not asked for.

@@ -1,30 +1,3 @@
-// Sleep mode phase 6 (#836): the before bed questions about the queue's issues, the pure part.
-//
-// Dan's decision 8 (2026-10-06): turning sleep on gathers the open questions across the queue's
-// issues and asks them one at a time in Claude Code's own dialog, the ones that unblock the most
-// work first, each with "Go to sleep now" (worded GO_TO_SLEEP since #1771); answers are posted on the
-// issue as dated decisions. Each offers its answers to pick (#1771, answerChoices below).
-//
-// Where the questions come from: the night's notes, and since #1279 the Open questions section of
-// each issue a worker's goal names. An overnight session that meets a decision only Dan can make
-// writes it with sleep_note as a `question` naming its repository, issue, text and options, and the
-// answer it recommends with its reason or `preference` for a choice that is Dan's alone (the
-// overnight rules tell it to), and the morning report lists it. Every issue's body also carries an Open
-// questions section (the filing gate refuses one without it, and picker manners adds a question
-// Dan is asked about an issue), whose open items are asked beside the notes, each once, and checked
-// off there when answered (`inSection`). Not every open item is asked (#5177): one that records a
-// decision already made is checked off as it is written, one whose answer a decision comment on the
-// issue already holds is checked off with that answer (decisionsIn reads the comment this mod
-// posts, the one marker a comment carries), one that says there are none is passed over, and one
-// that asks nothing, or names fewer than two answers or more than the dialog can offer to pick, is
-// left for the morning, never asked with an answer to type (lineKind, refusedWhy). A
-// question stays open until an answer to it has been posted on its issue, which is recorded beside
-// the notes (answerKey), so it is asked again each night until then.
-//
-// register.ts reads the notes, asks GitHub which issues are still open and how urgent, asks Dan,
-// posts each answer and writes ~/.claude/state/sleep/unanswered/<generation>, which
-// sleep-queue.sh reads to leave every issue whose question went unanswered out of the night's queue.
-
 import { GO_TO_SLEEP, itemChoices, leavesUnanswered, NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD, SKIP_QUESTION } from './mod-kit/openquestions.ts'
 
 // The two ways of leaving a question unanswered, each saying what it does (#1771): skip leaves this
@@ -423,28 +396,6 @@ export const decisionIn = (comment: string): Decision | null => {
   return question && answer ? { question, answer, date: head[1] as string } : null
 }
 
-// Who may post a decision of Dan's on an issue: the repository's owner, a member of its organization
-// or a collaborator, as GitHub names a comment's author. Anybody may comment on a public repository
-// in the same words, so any other author, and one GitHub does not name, settles nothing.
-const MAY_DECIDE: readonly string[] = ['OWNER', 'MEMBER', 'COLLABORATOR']
-
-/**
- * The decisions an issue's comments hold (#5177), as gh issue view gives the comments: one for each
- * question, the latest posted, in the order each question was first answered. This is how a line
- * answered in another Mac's round is known here, where no record of the answer was kept.
- */
-export const decisionsIn = (comments: unknown): Decision[] => {
-  const out = new Map<string, Decision>()
-  for (const c of Array.isArray(comments) ? comments : []) {
-    if (!c || typeof c !== 'object') continue
-    const { body, authorAssociation } = c as { body?: unknown; authorAssociation?: unknown }
-    if (typeof body !== 'string' || typeof authorAssociation !== 'string' || !MAY_DECIDE.includes(authorAssociation)) continue
-    const d = decisionIn(body)
-    if (d) out.set(d.question, d)
-  }
-  return [...out.values()]
-}
-
 // ---- What an Open questions line is (#5177) ----
 // A section holds lines that are no questions: one recording a decision already made, one stating
 // something, one saying there are none. Asked as written, each invites an answer to nothing, which
@@ -484,30 +435,21 @@ export const lineKind = (words: string, item: string = words): LineKind => {
   return QUESTION_END.test(w) ? 'question' : 'statement'
 }
 
-/**
- * An open item settled without asking: one recording a decision (`decided`), or one whose answer a
- * decision comment on its issue holds (`answered`, with that answer and the comment's date). `failed`
- * is why it could not be checked off in its issue's section, when it could not. `text` is the
- * item's words, which it is checked off and recorded by; `line` is the whole item where that says
- * more, so a decision written after the choices is shown with the line it was checked off for.
- */
-export type Settled = { repo: string; issue: number; text: string; line?: string; how: 'decided' | 'answered'; answer?: string; date?: string; failed?: string }
+export type Settled = { repo: string; issue: number; text: string; line?: string; how: 'decided' | 'answered' | 'known'; answer?: string; date?: string; checkedOff?: boolean; failed?: string }
 /** A settled item's `line`: the whole item, spacing collapsed, where it says more than its words. */
 export const lineBeyond = (words: string, item: string): string | undefined => (sameText(item) === sameText(words) ? undefined : sameText(item))
 
-/**
- * The night summary's sentences about the lines settled without asking: which were checked off and
- * why, the decided ones first, and each that could not be, which is still not asked.
- */
 export const settledSaid = (settled: readonly Settled[]): string[] => {
-  const named = (s: Settled) => `${s.repo}#${s.issue}, "${s.line ?? s.text}"${s.how === 'answered' ? ` (answered ${s.date}: ${s.answer})` : ''}`
+  const named = (s: Settled) => `${s.repo}#${s.issue}, "${s.line ?? s.text}"${s.how === 'decided' ? '' : ` (answered${s.date ? ` ${s.date}` : ''}: ${s.answer})`}`
   const why = (how: Settled['how'], many: boolean) =>
-    how === 'decided' ? `${many ? 'each records' : 'it records'} a decision already made` : `your answer${many ? ' to each' : ''} is already on its issue`
+    how === 'known' ? 'you already answered it' : how === 'decided' ? `${many ? 'each records' : 'it records'} a decision already made` : `your answer${many ? ' to each' : ''} is already on its issue`
   const out: string[] = []
   for (const how of ['decided', 'answered'] as const) {
     const done = settled.filter(s => s.how === how && !s.failed)
     if (done.length) out.push(`Checked off without asking, since ${why(how, done.length > 1)}: ${done.map(named).join('; ')}.`)
   }
+  const known = settled.filter(s => s.how === 'known' && !s.failed)
+  if (known.length) out.push(`Not asked again, since you already answered ${known.length === 1 ? 'it' : 'each'}: ${known.map(s => `${named(s)}${s.checkedOff ? ', now checked off in its Open questions' : ''}`).join('; ')}.`)
   for (const s of settled.filter(x => x.failed))
     out.push(`Not asked, since ${why(s.how, false)}, but it could not be checked off in its Open questions (${s.failed}), so the issue still shows it open: ${named(s)}. /sleep tries again when it next reads that issue.`)
   return out

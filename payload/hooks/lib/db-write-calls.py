@@ -6,7 +6,8 @@ call, went unasked. This file reads those calls. It decides only two things: whe
 statements against a database, and which statements. Whether a statement is read only is never
 decided here: every statement found is handed to judge(), which is lib/sql-read-only.py's, the one
 rule read-only-query-allow.sh approves by (L342), so the two hooks cannot disagree about one.
-Anything that runs statements this file cannot find, or cannot read, is asked about.
+Anything that runs statements this file cannot find, or cannot read, is asked about, but for a run
+in a local test database, whose finding is marked and passed over by day (is_let_through()).
 
 Since #2632 it also names the Supabase tools that change a database with no statement at all
 (SUPABASE_CHANGES), which the rules above could not see because there is nothing to judge.
@@ -23,6 +24,8 @@ call without signing in.
   named_as_function_deploy(tool)         whether a tool's name alone says it deploys an edge function
   bash_findings(command, judge, sw, cwd) one Bash command; sw is lib/shell-words.py, loaded; cwd
                                          the session's directory, from the hook payload
+  is_let_through(finding)                whether a finding is a local test database's run with a part
+                                         unread, which db-write-ask.sh does not ask about (#6072)
   is_function_deploy(finding)            whether a finding is about a deploy and not a database
   is_applicable(finding)                 whether a finding is one Dan's /db-apply Apply can cover
                                          (claude-config#2763): a `db push`, or a `db query` write
@@ -133,8 +136,8 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
     an option this file does not know, a shell variable or substitution in a statement, and a psql
     variable in one, cannot be classified and are asked about. A file's text is not read: the
     same command can write it first, so what was read would not be what runs (L64). psql run by
-    docker exec in a throwaway container on this Mac is not asked about where
-    lib/local-test-db.py can read all it is given, its files included.
+    docker exec in a throwaway container on this Mac gives no finding where lib/local-test-db.py
+    can read all it is given, its files included, and one marked is_let_through() where it cannot.
   - the Supabase CLI: `db query` by its statement, `db push` (unless --dry-run), `db reset`, and
     `migration up`, `down`, `repair` and `squash`. Measured as the write routes in use here: 76
     sqlite3 runs, 8 `supabase db query`, 2 `db push` and 1 `migration up` in 107,120 Bash calls
@@ -149,7 +152,8 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
     that run reads it, so its `db query -f` file IS read and each statement judged, the same as
     execute_sql; L64 is why a file is read in no other command, but one whose only writes are its
     own heredocs (the next item), or a run in a local test database (above). A file that
-    cannot be read (missing, a folder, not a regular file, not UTF-8, too large, named relative to a --workdir)
+    cannot be read (missing, a folder, not a regular file, not UTF-8, too large, named relative to a --workdir, or
+    a relative name sent from a folder that is not the project's own)
     is asked about. Such a `db push`, and such a `db query` write from a file it read, is
     Applicable, which db-write-ask.sh lets through when Dan's /db-apply Apply covers it
     (lib/db-apply-approval.py). cli_read_approval() is what
@@ -248,10 +252,10 @@ DB_WORDS = {
     "aurora", "rds",
 }
 MAX_DEPTH = 4
-# The largest `db query -f` file (#2763), or file fed to psql in a local test database, that is read;
-# a larger one is asked about unread. The hook has ten seconds in all.
 STATEMENT_FILE_MAX = 1 << 20
 NO_STATEMENT = "its statements are not in the command, so it reads them from its input"
+UNREAD_COMMAND = "a database client is named in a command"
+NOT_A_SUBCOMMAND = " is not a subcommand this hook knows"
 SHELL_VALUE = "it holds a shell variable or a substitution, known only as it runs"
 # A psql variable (:name, :'name', :"name"), which psql fills in before the statement runs. A cast
 # (::text) and a time ('12:30') are not one.
@@ -309,6 +313,17 @@ class Applicable(tuple):
 def is_applicable(finding):
     """Whether one of bash_findings()'s findings is one an Apply can cover."""
     return isinstance(finding, Applicable)
+
+
+class LetThrough(tuple):
+    def __new__(cls, finding, why):
+        self = tuple.__new__(cls, (finding[0] + "; " + why, finding[1]))
+        self.unread = finding[0]
+        return self
+
+
+def is_let_through(finding):
+    return isinstance(finding, LetThrough)
 
 
 def _open_to_all(several=False):
@@ -554,7 +569,7 @@ CLIENT_WORD = re.compile(r"(?<![A-Za-z0-9_.-])(?:" + "|".join(
 CARRIERS = {
     "docker": {"exec", "run"}, "podman": {"exec", "run"}, "nerdctl": {"exec", "run"},
     "docker-compose": {"exec", "run"}, "kubectl": {"exec", "run"}, "oc": {"exec", "run"},
-    "ssh": None, "npx": None, "bunx": None, "pnpx": None, "op": None, "doppler": None,
+    "ssh": None, "npx": None, "bunx": None, "pnpx": None, "pnpm": {"dlx"}, "op": None, "doppler": None,
     "dotenv": None, "dotenvx": None, "infisical": None, "aws-vault": None, "chamber": None,
     "su": None, "runuser": None, "chroot": None, "nsenter": None,
 }
@@ -613,7 +628,7 @@ def standing_run_database(finding, command):
     why = finding[0]
     if OTHER_ADDRESS.search(re.sub(r"\\\n|[\"'\\]", "", command)) or is_function_deploy(finding) or unsure_fix(finding) is not None or BILLED_SUPABASE_RUN.match(why):
         return None
-    if why.startswith("a database client is named in a command"):
+    if why.startswith(UNREAD_COMMAND):
         if re.search(r"functions|deploy|create", command):
             return None
         named = {CLIENT_DATABASES.get(m.group(0)) for m in CLIENT_WORD.finditer(command)}
@@ -722,8 +737,15 @@ def _base(word):
     return word.rsplit("/", 1)[-1]
 
 
-def _shell_client(prog, words, judge):
-    """The findings for one run of psql, mysql, mariadb or sqlite3, from its words."""
+FETCHERS = ("npx", "bunx")
+FETCHES_A_PACKAGE = FETCHERS + ("pnpx", "pnpm")
+
+
+def _package(word):
+    return _base(word).split("@", 1)[0]
+
+
+def _client_words(prog, words):
     spec = STATEMENT_CLIENTS[prog]
     statements, before, files, seen, positional = [], [], [], set(), []
     unknown = None
@@ -781,6 +803,12 @@ def _shell_client(prog, words, judge):
                 break
             unknown = "-" + ch
             break
+    return statements, before, files, seen, positional, unknown
+
+
+def _shell_client(prog, words, judge):
+    spec = STATEMENT_CLIENTS[prog]
+    statements, before, files, seen, positional, unknown = _client_words(prog, words)
     if unknown is not None:
         return [(prog + " has an option this hook does not know (" + unknown + "), so which word is "
                  "its statement could not be told and the call could not be classified as read only", None)]
@@ -799,13 +827,14 @@ def _shell_client(prog, words, judge):
 
 
 def _supabase_words(words, valued):
-    """One Supabase CLI run's words as (the words that are no flag, each flag as (name, whether it
-    was written with =, its value)). A flag in `valued` written without = takes the next word."""
     path, flags = [], []
     i, n = 1, len(words)
     while i < n:
         w = words[i]
         i += 1
+        if w == "--":
+            path.extend(words[i:])
+            break
         if not w.startswith("-") or w == "-":
             path.append(w)
             continue
@@ -903,16 +932,35 @@ def _supabase_state(path):
         return []
     if sub in changes:
         return [(name + " " + changes[sub], None)]
-    return [(name + " is not a subcommand this hook knows, so whether it changes a database could "
+    return [(name + NOT_A_SUBCOMMAND + ", so whether it changes a database could "
              "not be told", None)]
 
 
+PROJECT_CONFIG = os.path.join("supabase", "config.toml")
+WORKDIR_ENV = "SUPABASE_WORKDIR"
+
+
+def _project_root(start):
+    start = os.path.normpath(start)
+    at = start
+    while True:
+        if os.path.exists(os.path.join(at, PROJECT_CONFIG)):
+            return at
+        up = os.path.dirname(at)
+        if up == at:
+            return start
+        at = up
+
+
+def project_root(here):
+    return _project_root(here)
+
+
 def _workdir(here, flags):
-    """The directory a plain Supabase run works in: its last --workdir, read against here, or
-    here itself; None when that cannot be told."""
     given = [value for name, _, value in flags if name == "--workdir"]
     if not given:
-        return here
+        named = os.environ.get(WORKDIR_ENV)
+        return os.path.normpath(os.path.join(here, named)) if named else _project_root(here)
     w = given[-1]
     if not w or "$" in w or "`" in w or w.startswith("~"):
         return None
@@ -920,15 +968,19 @@ def _workdir(here, flags):
 
 
 def read_statement_file(here, name, flags):
-    """(the text of a `db query -f` file, None), or (None, the clause saying why it could not be
-    read). Read only for a plain Supabase run, where nothing in the command writes it first, and
-    for a run in a local test database, where local-test-db.py follows what the command writes."""
     if not name or "$" in name or "`" in name:
         return None, "its name is filled in only as the command runs"
     if not os.path.isabs(name):
         if any(n == "--workdir" for n, _, _ in flags):
             return None, "it is named relative to a --workdir, which this hook does not resolve"
+        if _workdir(here, flags) != os.path.normpath(here):
+            return None, ("it is named relative to a directory that is not the project's own, and which of the "
+                          "two the CLI reads it from is not something this hook resolves")
         name = os.path.join(here, name)
+    return _read_text(name)
+
+
+def _read_text(name):
     try:
         if not stat.S_ISREG(os.stat(name).st_mode):
             return None, "it is not a regular file"
@@ -968,13 +1020,12 @@ def _file_statements(name, files, here, flags, judge):
 
 
 def _supabase_db(path, files, dry, judge, here=None, flags=()):
-    """The findings for the db or migration subcommand among a Supabase CLI run's words."""
     at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
-    if at is None or at + 1 >= len(path):
+    if at is None or at + 1 >= len(path) or path[0] == "inspect":
         return []
     group, sub, rest = path[at], path[at + 1], path[at + 2:]
     name = "supabase " + ("db" if group == "db" else "migration") + " " + sub
-    unknown = [(name + " is not a subcommand this hook knows, so the call could not be classified as "
+    unknown = [(name + NOT_A_SUBCOMMAND + ", so the call could not be classified as "
                 "read only", None)]
     if group != "db":
         if sub in SUPABASE_MIGRATION_READS:
@@ -1022,33 +1073,39 @@ def _run(words, judge, sw, depth, here=None):
                  "could not be classified as read only", None)]
     if prog not in CARRIERS:
         return []
-    need, out = CARRIERS[prog], []
+    out = []
+    for k, client in _carried(prog, words):
+        if client is not None:
+            return out + _run([client] + words[k + 1:], judge, sw, depth)
+        if depth < MAX_DEPTH:
+            out.extend(_line(words[k], judge, sw, depth + 1))
+    return out
+
+
+def _carried(prog, words):
+    need = CARRIERS[prog]
     for k in range(1, len(words)):
         if need and not need & set(words[1:k]):
             continue
         w = words[k]
-        if _base(w) in CLIENTS:
-            # The client's own words from its name on: docker exec -i db psql -c "..."
-            return out + _run(words[k:], judge, sw, depth)
-        if depth < MAX_DEPTH and len(w.split()) > 1 and CLIENT_WORD.search(w):
-            # A command line handed over whole: ssh host "psql -c '...'"
-            out.extend(_line(w, judge, sw, depth + 1))
-    return out
+        client = _package(w) if prog in FETCHES_A_PACKAGE else _base(w)
+        if client in CLIENTS:
+            yield k, client
+            return
+        if len(w.split()) > 1 and CLIENT_WORD.search(w):
+            yield k, None
 
 
 def _line(command, judge, sw, depth, plain=None, cwd=""):
     out, throwaway = [], None
     for _, text, wrapper, why, _ in sw.every_command(command):
         if why:
-            # A string handed to a shell or eval that cannot be read (`eval "$RUNNER psql ..."`) is
-            # asked about when it names a client in its own words. A client inside a substitution
-            # is a command of its own, read below (`eval "$(supabase status -o env)"`, 10 of the
-            # calls measured), and a script file is given its arguments as data (`bash
-            # issue-spool.sh note . "psql was slow"`), its own commands being in the file.
-            if not sw.script_file(why) and CLIENT_WORD.search(sw.bare(text)):
-                out.append(("a database client is named in a command this hook cannot read (" + why
+            named = sw.script_file(why)
+            if named is None and CLIENT_WORD.search(sw.bare(text)):
+                out.append((UNREAD_COMMAND + " this hook cannot read (" + why
                             + "), so the call could not be classified as read only", None))
-            continue
+            if named is None or wrapper != "direct" or _base(named) not in CLIENTS:
+                continue
         passed = []
         rest = sw.command_rest(text, passed)[0]
         # `command -v psql` asks whether psql is installed and runs nothing.
@@ -1061,6 +1118,9 @@ def _line(command, judge, sw, depth, plain=None, cwd=""):
                 throwaway, not_among_them = _throwaway_runs(command, sw, cwd)
             why = throwaway.get(LOOP_BODY.sub("", text.strip()), not_among_them)
             if why is None:
+                continue
+            if getattr(why, "let_through", False):
+                out.extend(LetThrough(f, why) for f in found)
                 continue
             if why and IN_A_CONTAINER.search(text):
                 clause, statement = found[0]
@@ -1089,8 +1149,9 @@ def _throwaway_runs(command, sw, cwd):
         if not _containers:
             _containers.append(lib.Containers())
         reader = types.SimpleNamespace(expand=_script_expand, name_ok=_script_name_ok, read_file=read_statement_file,
-                                       strip_redirects=strip_redirects, psql=PSQL)
-        return lib.why_not_in_throwaway(_script_tree(command, sw, cwd), reader, sw, _containers[0], cwd or "")
+                                       strip_redirects=strip_redirects, psql=PSQL, clients=CLIENT_WORD,
+                                       tree=lambda text: _script_tree(text, sw, cwd))
+        return lib.why_not_in_throwaway(command, reader, sw, _containers[0], cwd or "")
     except Exception:
         return {}, ""
 
@@ -1857,17 +1918,282 @@ def dry_push_dir(command, sw, cwd):
 
 
 def _dry_push_dir(command, sw, cwd):
-    """dry_push_dir()'s answer by one reading of the command, whichever sw gives."""
+    found = _dry_push(command, sw, cwd, DRY_RUN_FLAGS)
+    return None if found is None else found[0]
+
+
+def _flag_on(flags, flag):
+    on = False
+    for name, eq, value in flags:
+        if name == flag:
+            on = not eq or value.lower() in TRUE_WORDS
+    return on
+
+
+def _dry_push(command, sw, cwd, allowed):
     plain = plain_supabase(command, sw, cwd)
     if plain is None:
         return None
     here, text = plain
     path, flags = _supabase_words(sw.command_words(text), SUPABASE_VALUED)
-    if path != ["db", "push"] or not _dry(flags) or not {name for name, _, _ in flags} <= DRY_RUN_FLAGS:
+    if path != ["db", "push"] or not _dry(flags) or not {name for name, _, _ in flags} <= allowed:
         return None
-    if any(name == "--linked" and eq and value.lower() not in ("true", "1", "t") for name, eq, value in flags):
+    if any(name == "--linked" and eq and value.lower() not in TRUE_WORDS for name, eq, value in flags):
         return None
-    return _workdir(here, flags)
+    workdir = _workdir(here, flags)
+    return None if workdir is None else (workdir, _flag_on(flags, "--include-all"))
+
+
+PENDING_DRY_FLAGS = DRY_RUN_FLAGS | {"--include-all"}
+
+
+def dry_push_run(command, sw, cwd):
+    found = _dry_push(command, sw, cwd, PENDING_DRY_FLAGS)
+    if found is None:
+        return None
+    sure, fault = asked_reading(sw, lambda: _dry_push(command, sw, cwd, PENDING_DRY_FLAGS))
+    if fault is not None:
+        raise (CannotAsk if fault is CANNOT_SAY else UnsureLine)(fault)
+    return found if sure == found else None
+
+
+NIGHT_CLIENTS = (("supabase db push ", "push"), ("supabase migration up ", "migration up"),
+                 ("supabase migration down ", "migration down"), ("supabase db query ", "db query"),
+                 ("psql ", "psql"))
+SUPABASE_TARGETS = {"--linked", "--db-url", "--project-ref"}
+LOCAL_BY_DEFAULT = (["migration", "up"], ["migrations", "up"])
+
+
+def night_client(finding):
+    why = finding[0]
+    if not isinstance(why, str) or is_function_deploy(finding):
+        return None
+    if why.startswith(UNREAD_COMMAND):
+        return "unread"
+    for head, client in NIGHT_CLIENTS:
+        if why.startswith(head):
+            return "unread" if NOT_A_SUBCOMMAND in why else client
+    if why.startswith(("supabase db ", "supabase migration ")) and NOT_A_SUBCOMMAND in why:
+        return "unread"
+    return None
+
+
+def _past_fetchers(words):
+    fetched = False
+    while words:
+        prog = _base(words[0])
+        if prog in FETCHERS:
+            rest = words[1:]
+        elif prog == "pnpm" and words[1:2] == ["dlx"]:
+            rest = words[2:]
+        else:
+            break
+        words, fetched = [w for k, w in enumerate(rest) if k or not w.startswith("-")], True
+    return [_package(words[0])] + words[1:] if fetched and words else words
+
+
+FEEDS_A_COMMAND = {"xargs": "its input", "parallel": "its input or the words after `:::`"}
+
+
+def _feeder(sw, text, wrapper):
+    passed = []
+    words = sw.command_words(strip_redirects(sw.command_rest(text, passed)[0]))
+    by = next((_base(name) for name, _ in passed if _base(name) in FEEDS_A_COMMAND), None)
+    if by is None and wrapper in FEEDS_A_COMMAND:
+        template = []
+        for w in sw.command_words(text):
+            if w.startswith(":::"):
+                break
+            template.append(w)
+        if CLIENT_WORD.search(" ".join(template)):
+            return wrapper, True, words
+    return by, bool(by and wrapper), words
+
+
+def fed_by(command, sw, cwd, clients):
+    inside = None
+    for _, text, wrapper, _, depth in sw.every_command(command, cwd if isinstance(cwd, str) else ""):
+        if inside is not None and depth <= inside[0]:
+            inside = None
+        if not CLIENT_WORD.search(text):
+            continue
+        by, starts, words = _feeder(sw, text, wrapper)
+        if by is not None and starts and inside is None:
+            inside = (depth, by)
+        feeder = by or (inside[1] if inside is not None else None)
+        if not words or feeder is None:
+            continue
+        prog = _base(words[0])
+        if prog in CARRIERS:
+            if any(client is None or client in clients for _, client in _carried(prog, words)):
+                return feeder
+        elif prog in clients:
+            return feeder
+    return None
+
+
+def _client_file(here, name):
+    if not name or "$" in name or "`" in name or name.startswith("~"):
+        return None, "its name is filled in only as the command runs"
+    if name == "-":
+        return None, "it is the client's input, which is not in the command"
+    if not os.path.isabs(name):
+        if not here.startswith("/") or "$" in here or "`" in here:
+            return None, "the folder it is named from could not be told"
+        name = os.path.join(here, name)
+    return _read_text(name)
+
+
+def _run_files(words, here, sw, depth=0):
+    words = _past_fetchers(words)
+    if not words:
+        return []
+    prog = _base(words[0])
+    if prog in STATEMENT_CLIENTS:
+        _, _, files, _, _, unknown = _client_words(prog, words)
+        if unknown is not None:
+            return [(prog, None, "the run has an option this hook does not know (" + unknown + "), so which "
+                     "word names its file could not be told")]
+        return [(name,) + _client_file(here, name) for name in files]
+    if prog == "supabase":
+        path, flags = _supabase_words(words, SUPABASE_VALUED)
+        at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
+        if at is None or path[0] == "inspect" or path[at:at + 2] != ["db", "query"]:
+            return []
+        if not here.startswith("/") or "$" in here or "`" in here:
+            return [(value, None, "the folder it is named from could not be told")
+                    for name, _, value in flags if name in ("-f", "--file")]
+        return [(value,) + read_statement_file(here, value, flags) for name, _, value in flags if name in ("-f", "--file")]
+    if prog not in CARRIERS or depth >= MAX_DEPTH:
+        return []
+    carried = []
+    for k, client in _carried(prog, words):
+        if client is not None:
+            carried = _run_files([client] + words[k + 1:], "", sw, depth + 1)
+            break
+        carried.extend(statement_files(sw.every_command(words[k], ""), sw, depth + 1))
+    return [(name, None, "it is read where " + prog + " runs the client, which this hook does not reach")
+            for name, _, _ in carried]
+
+
+def statement_files(records, sw, depth=0):
+    out = []
+    for d, text, _, _, _ in records:
+        if CLIENT_WORD.search(text):
+            out.extend(_run_files(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])), d, sw, depth))
+    return out
+
+
+NOT_WHOLE = ("it is not the whole of its command (another command, a pipe, a redirection, a program that starts "
+             "the CLI or a shell variable is in the command with it)")
+LONE_PUSH = "send `supabase db push` as the whole of its command with only cd before it, after its dry run"
+
+
+def cli_path(command, sw, cwd):
+    try:
+        runs = [r for r in sw.every_command(command, cwd if isinstance(cwd, str) else "") if sw.cd_target(r[1]) is None]
+    except Exception:
+        return None
+    named = sw.script_file(runs[0][3]) if len(runs) == 1 else None
+    return named if named is not None and _base(named) == "supabase" and not REDIRECT.search(runs[0][1]) else None
+
+
+def unread_push(command, sw, cwd):
+    here = cwd if isinstance(cwd, str) else ""
+    plain = plain_supabase(command, sw, here)
+    if plain is not None:
+        flags = _supabase_words(sw.command_words(plain[1]), SUPABASE_VALUED)[1]
+        given = [value for name, _, value in flags if name == "--workdir"]
+        if given and _workdir(plain[0], flags) is None:
+            what = ("its --workdir (" + given[-1][:80] + ") starts with ~ or holds a shell variable, which this hook "
+                    "does not fill in") if given[-1] else "its --workdir names no folder"
+            return what, ("cd to that folder and send `supabase db push` with no --workdir, as the whole of its "
+                          "command with only that cd before it, after its dry run sent the same way")
+        return NOT_WHOLE, LONE_PUSH
+    named = cli_path(command, sw, here)
+    if named is not None:
+        return ("it is run by a path to the CLI (" + named[:120] + "), a file this hook does not open",
+                "send `supabase db push`, the CLI by its name alone, as the whole of its command with only cd "
+                "before it, after its dry run sent the same way; a CLI found only at that path is not one this "
+                "hook can follow")
+    return NOT_WHOLE, LONE_PUSH
+
+
+def plain_run(command, sw, cwd):
+    plain = plain_supabase(command, sw, cwd)
+    if plain is None:
+        return None
+    here, text = plain
+    _, flags = _supabase_words(sw.command_words(text), SUPABASE_VALUED)
+    workdir = _workdir(here, flags)
+    return None if workdir is None else (workdir, flags)
+
+
+NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT = "target", "through", "beside"
+
+
+def _is_up(words):
+    return any(list(pair) in LOCAL_BY_DEFAULT for pair in zip(words, words[1:]))
+
+
+def _not_local(command, sw, cwd):
+    here = cwd if isinstance(cwd, str) else ""
+    faults, local = [], False
+    try:
+        if sw.read_crudely(command, here):
+            return [(NOT_ITS_OWN_COMMAND, "")]
+        for _, text, wrapper, why, _ in sw.every_command(command, here):
+            if not CLIENT_WORD.search(text):
+                continue
+            shown = " ".join(text.split())[:80]
+            if why or wrapper:
+                faults.append((NOT_ITS_OWN_COMMAND, shown))
+                continue
+            words = _past_fetchers(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])))
+            if not words or any("$" in w or "`" in w for w in words):
+                faults.append((NOT_ITS_OWN_COMMAND, shown))
+                continue
+            if _base(words[0]) != "supabase":
+                faults.append((NOT_ITS_OWN_COMMAND if _is_up(words) else BESIDE_A_CLIENT, shown))
+                continue
+            path, flags = _supabase_words(words, SUPABASE_VALUED)
+            targets = sorted({name for name, _, _ in flags} & SUPABASE_TARGETS)
+            if targets:
+                faults.append((NAMES_A_TARGET, targets[0]) if _is_up(path) else (BESIDE_A_CLIENT, shown))
+                continue
+            at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
+            if not _flag_on(flags, "--local") and (at is None or path[at:at + 2] not in LOCAL_BY_DEFAULT):
+                faults.append((BESIDE_A_CLIENT, shown))
+                continue
+            local = True
+    except Exception:
+        return [(NOT_ITS_OWN_COMMAND, "")]
+    return faults if faults or local else [(NOT_ITS_OWN_COMMAND, "")]
+
+
+def supabase_runs_local(command, sw, cwd):
+    return not _not_local(command, sw, cwd)
+
+
+def why_up_is_not_local(command, sw, cwd):
+    faults = _not_local(command, sw, cwd)
+    for kind in (NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT):
+        for fault in faults:
+            if fault[0] == kind:
+                return fault
+    return None
+
+
+def supabase_paths(records, sw):
+    paths = []
+    for _, text, _, _, _ in records:
+        if "supabase" not in text:
+            continue
+        words = _past_fetchers(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])))
+        for k, w in enumerate(words):
+            if _package(w) == "supabase":
+                paths.append("supabase " + " ".join(_supabase_words(words[k:], SUPABASE_VALUED)[0]))
+    return paths
 
 
 class SecondReading(tuple):
@@ -1925,7 +2251,8 @@ def _same_run(finding):
 
 def bash_findings(command, judge, sw, cwd=""):
     """Every (why, statement) one Bash command is asked about, in the order it runs them; [] when it
-    runs no database client, or only statements judge() shows to be read only. cwd is the session's
+    runs no database client, or only statements judge() shows to be read only. One that
+    is_let_through() marks is a finding too, though not asked about by day. cwd is the session's
     directory, which a plain Supabase run is read against.
 
     Since #3472 a command is read twice: by the reader's own reading, as it always was, and by the
@@ -1980,7 +2307,7 @@ def _bash_findings(command, judge, sw, cwd):
     return found
 
 
-UNTOLD = ("a database client is named in a command only a crude cut can read, which may leave out a "
+UNTOLD = (UNREAD_COMMAND + " only a crude cut can read, which may leave out a "
           "command it hands a shell (one made as the line runs, one deeper than the reader follows, "
           "or one behind a quote that never closes), so the call could not be classified as read only")
 

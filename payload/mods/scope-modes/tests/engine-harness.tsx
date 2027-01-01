@@ -266,6 +266,14 @@ export const CURRENT = `${SLEEP}/current.json`
 export const UNTIL = Date.UTC(1970, 0, 1, 17)
 export const asleepRecord = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({ v: 1, generation: 'g0', since: T0 - 5 * MIN, until: UNTIL, night: '1969-12-31', bootTime: BOOT, report: `${'/Users'}/x/.claude/state/sleep/reports/g0/Sleep report 1969-12-31.md`, startedBy: { sessionId: 's9', cwd: '/other' }, workers: ['s9'], placeBefore: 'home', ...extra })
+export const wokeElsewhere = (w: { files: Record<string, string> }): void => {
+  const { generation } = JSON.parse(w.files[CURRENT] ?? '{}') as { generation?: string }
+  delete w.files[CURRENT]
+  if (!generation) return
+  const at = `${SLEEP}/notes/${generation}.needs.json`
+  const had = JSON.parse(w.files[at] ?? '{"rows":[]}') as Record<string, unknown>
+  w.files[at] = JSON.stringify({ v: 1, generation, ...had, final: true })
+}
 // A night asleep with these per repository merge and deploy lists (#843).
 export const night = (repos: unknown) => ({ files: { [CURRENT]: asleepRecord({ repos }) } })
 
@@ -480,7 +488,8 @@ export type Opts = {
   /** gh issue view failing for one issue, with its stderr, by number (#2585). */
   issueViewFailsOn?: Record<number, string>
   /** Each issue's comments as gh issue view gives them, oldest first, by number (#1812). */
-  issueComments?: Record<number, (string | { body: string; authorAssociation?: string })[]>
+  issueComments?: Record<number, (string | { body: string; authorAssociation?: string; viewerDidAuthor?: boolean; author?: { login: string } })[]>
+  issueAuthors?: Record<number, string>
   /** gh issue comment failing on an issue, with its stderr (#836). */
   commentFails?: Record<number, string>
   /** ls of a folder failing for a reason other than the folder being absent (#836). */
@@ -568,6 +577,7 @@ export const world = (on: On, o: Opts = {}) => {
     sent: [] as { to: unknown; text: string }[],
     prompts: [] as string[],
     runs: [] as string[][],
+    readerAsked: [] as string[],
     /** The run id of each read made through the GitHub allowance floor, in order (#4886). */
     allowanceRuns: [] as string[],
     /** Each time the wake check dated the installed LESSONS.md through $.fs.stat (#2016). */
@@ -577,8 +587,8 @@ export const world = (on: On, o: Opts = {}) => {
     asked: [] as string[],
     /** Each question as the dialog showed it, with any line under it saying what it recommends (#4734). */
     askedFull: [] as string[],
-    /** The timeout each read of an issue's state was given, in order (#2585: /sleep reads while Dan waits). */
     issueViewTimeouts: [] as (number | undefined)[],
+    issueReadTimeouts: [] as (number | undefined)[],
     /** The choices each question offered, in the order asked (#836). */
     askedOptions: [] as string[][],
     /** Every comment posted on an issue (#836). */
@@ -985,6 +995,7 @@ export const world = (on: On, o: Opts = {}) => {
       }
     }
     w.runs.push(argv)
+    if (cmd === 'python3' && a.at(-2)?.endsWith('/hooks/lib/sql-deletes-data.py')) w.readerAsked.push(String(e.init?.stdin ?? ''))
     // A mod's own manifest touched so it loads again (#1281).
     if (cmd === 'touch') return o.touchFails ? fail(1, o.touchFails) : ok()
     if (cmd === '__sessions') {
@@ -1078,10 +1089,10 @@ export const world = (on: On, o: Opts = {}) => {
         return other ? ok(JSON.stringify(other)) : fail(1, 'no pull requests found')
       }
       if (a[0] === 'issue' && a[1] === 'view' && (gh as { garbled?: boolean }).garbled) return ok('<html>rate limited</html>')
-      if (a[0] === 'issue' && a[1] === 'view' && a.includes('state,labels')) w.issueViewTimeouts.push(e.init?.timeoutMs)
+      if (a[0] === 'issue' && a[1] === 'view' && / state,labels\b/.test(argv.join(' '))) (/ state,labels,/.test(argv.join(' ')) ? w.issueReadTimeouts : w.issueViewTimeouts).push(e.init?.timeoutMs)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFails) return fail(1, o.issueViewFails)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFailsOn?.[Number(a[2])]) return fail(1, o.issueViewFailsOn[Number(a[2])] as string)
-      if (a[0] === 'issue' && a[1] === 'view') return ok(JSON.stringify({ state: gh.issues[Number(a[2])] ?? 'OPEN', labels: (o.issueLabels?.[Number(a[2])] ?? []).map(name => ({ name })), body: o.issueBodies?.[Number(a[2])] ?? 'The issue.\n\n## Open questions\n\nNone', comments: (o.issueComments?.[Number(a[2])] ?? []).map(c => (typeof c === 'string' ? { body: c } : c)), url: `https://github.com/o/r/${o.pullNumbers?.includes(Number(a[2])) ? 'pull' : 'issues'}/${a[2]}` }))
+      if (a[0] === 'issue' && a[1] === 'view') return ok(JSON.stringify({ state: gh.issues[Number(a[2])] ?? 'OPEN', labels: (o.issueLabels?.[Number(a[2])] ?? []).map(name => ({ name })), body: o.issueBodies?.[Number(a[2])] ?? 'The issue.\n\n## Open questions\n\nNone', comments: (o.issueComments?.[Number(a[2])] ?? []).map(c => (typeof c === 'string' ? { body: c } : c)), author: { login: o.issueAuthors?.[Number(a[2])] ?? 'o' }, url: `https://github.com/o/r/${o.pullNumbers?.includes(Number(a[2])) ? 'pull' : 'issues'}/${a[2]}` }))
       // An issue's body written whole (#1279), from standard input.
       if (a[0] === 'issue' && a[1] === 'edit') {
         if (o.editFails) return fail(1, o.editFails)

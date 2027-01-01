@@ -95,7 +95,7 @@ const world = async () => {
     return r
   }
   const morning = (o: { merges: number; look: string[]; banned: number } = { merges: 5, look: [1, 2, 3, 4].map(k => `Kind ${k}: a row`), banned: 5 }) =>
-    wire.setMorningRows($ as never, { questions: questions as never, parked: [], ...o })
+    wire.setMorningRows($ as never, { questions: questions as never, parked: [], merges: o.merges, look: o.look, banned: Array.from({ length: o.banned }, () => ({})) as never })
   const reload = async (tag: string) => {
     wire = await reloaded(tag)
     return wire
@@ -291,7 +291,7 @@ for (const [how, answer] of [
   check('and the question behind a number is still found', (await wire.questionNumbered(w.$ as never, '3.1'))?.q.text === 'Keep flag 1?')
   await wire.morningEnded(w.$ as never)
   const fresh = await w.reload('ended')
-  check('a session that ended keeps no number, row or picker for the next', (await fresh.numbersGiven(w.$ as never)).size === 0 && (await w.build({}, 'r7')).deny === 'There is no morning to ask about in this session: sleep mode handed it no rows.')
+  check('a session that ended keeps no number, row or picker for the next', (await fresh.numbersGiven(w.$ as never)).given.size === 0 && (await w.build({}, 'r7')).deny === 'There is no morning to ask about in this session: sleep mode handed it no rows.')
 }
 
 {

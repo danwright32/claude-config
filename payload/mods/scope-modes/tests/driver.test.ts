@@ -531,7 +531,7 @@ describe('the readings', () => {
 })
 
 // #1281: a worker whose mods are out of step (a mod loaded before the mod-kit it depends on) has
-// every call refused, since none can be checked for a merge or deploy. Measured on 2.1.302, a mod
+// every call refused, since none can be checked for a merge, deploy or database change. Measured on 2.1.302, a mod
 // loads again only once its session is idle, and a worker whose Stops are blocked never is, so the
 // driver lets it rest a minute (its own reload can land), then starts it again; a skew still there
 // after that rest stops it for the night, saying what fixes it, rather than burn the night refused.
@@ -548,7 +548,7 @@ describe('mods out of step', () => {
     expect(d.record.stopped).toBeNull()
     // Not a block: the counter of blocks is where it was.
     expect(d.record.blocks).toBe(2)
-    expect(d.notes).toEqual([{ kind: 'finding', repo: 'o/r', issue: 7, text: `${SKEW} Every call was refused, since none could be checked for a merge or deploy, so this session rests a minute to load its mods again.` }])
+    expect(d.notes).toEqual([{ kind: 'finding', repo: 'o/r', issue: 7, text: `${SKEW} Every call was refused, since none could be checked for a merge, deploy or database change, so this session rests a minute to load its mods again.` }])
     expect(resumeDue(d.record, T0 + 10 * MIN + LIMITS.skewRestMs)).toBe(true)
   })
   test('a skew still there after the rest stops the worker for the night, its claim parked, naming the remedy', () => {
@@ -556,7 +556,7 @@ describe('mods out of step', () => {
     const d = decideStop(input({ driver: ok(rested), claim: held(), skew: SKEW, now: T0 + 5 * MIN }))
     expect(d.kind).toBe('stop')
     if (d.kind !== 'stop') return
-    const why = `${SKEW} Loading its mods again did not mend it, so this session stops for the night: every call it makes is refused, since none can be checked for a merge or deploy.`
+    const why = `${SKEW} Loading its mods again did not mend it, so this session stops for the night: every call it makes is refused, since none can be checked for a merge, deploy or database change.`
     expect(d.why).toBe(why)
     expect(d.releases).toEqual([{ issue: 7, state: 'parked', why }])
     expect(d.record?.stopped).toBe(why)
