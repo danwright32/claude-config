@@ -203,6 +203,175 @@ report="$(/usr/bin/perl "$T/conf/hooks/lib/hook-time.pl" report "$T/conf")"
 if printf '%s\n' "$report" | grep -q '^slow-gate.sh	1	4200	4200	10	yes$'; then pass; else fail "the report does not name slow-gate.sh as near its limit: $report"; fi
 if printf '%s\n' "$report" | grep -q '^quick-gate.sh	.*	yes$'; then fail "the report names quick-gate.sh as near its limit"; else pass; fi
 
+S="$T/slow"
+SLOW="$S/state/hook-times-slow.tsv"
+ALL="$S/state/hook-times.tsv"
+slow_cap=16777216
+make_gate past-third.sh <<'GATE'
+sleep 0.6
+printf '%s\n' '{"decision":"block"}'
+exit 2
+GATE
+mkdir -p "$S/aged"
+cp -R "$T/conf/hooks" "$S/hooks"
+printf '5000.50 9000.00\n' > "$S/aged/uptime"
+cat > "$S/settings.json" <<'JSON'
+{"hooks": {"PreToolUse": [
+  {"matcher": "Bash", "hooks": [{"type": "command", "command": "/h/hooks/seven.sh", "timeout": 7}]},
+  {"matcher": "Bash", "hooks": [{"type": "command", "command": "/h/hooks/past-third.sh", "timeout": 1}]}
+]}}
+JSON
+fresh_state() { rm -rf "$S/state"; mkdir -p "$S/state"; }
+aged_run() {
+  local name="$1" hundredths="$2" pid
+  sleep 0 &
+  pid=$!
+  wait "$pid"
+  mkdir -p "$S/aged/$pid"
+  printf '%d (x) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n' "$pid" "$(( 500050 - hundredths ))" > "$S/aged/$pid/stat"
+  HOOK_TIME_PROC="$S/aged" /usr/bin/perl "$S/hooks/lib/hook-time.pl" record "$name" "$S" "$pid" < /dev/null
+}
+rows() { cat "$@" 2>/dev/null | wc -l | tr -d ' '; }
+bytes() { wc -c < "$1" 2>/dev/null | tr -d ' '; }
+fill_rows() {
+  awk -v n="$1" 'BEGIN { for (i = 0; i < n; i++) print "2026-12-25T04:23:00-0500\tno-session-link-in-comments.sh\t12345\t15\t70.25" }'
+}
+fill_row_bytes=$(fill_rows 1 | wc -c | tr -d ' ')
+
+echo "hook-time: a run past a third of its limit is kept in the record of slow runs too, and one short of it is not (#6163)"
+fresh_state
+aged_run seven.sh 240
+if [ "$(rows "$SLOW")" = 1 ] && cmp -s "$SLOW" "$ALL"; then pass; else fail "a run of 2.4 s of a 7 s limit left [$(cat "$SLOW" 2>/dev/null)] in the slow record and [$(cat "$ALL" 2>/dev/null)] in the ordinary one, not the same row in both"; fi
+aged_run seven.sh 190
+if [ "$(rows "$ALL")" = 2 ]; then pass; else fail "the run of 1.9 s is not in the ordinary record, so its absence from the slow one shows nothing: $(cat "$ALL" 2>/dev/null)"; fi
+if [ "$(rows "$SLOW")" = 1 ]; then pass; else fail "a run of 1.9 s of a 7 s limit was kept as slow: [$(cat "$SLOW" 2>/dev/null)]"; fi
+
+echo "hook-time: a run whose limit could not be read is kept as an ordinary run and never as a slow one (#6163)"
+fresh_state
+aged_run not-registered.sh 300000
+aged_run seven.sh 300
+if [ "$(cut -f 2,4 "$ALL" 2>/dev/null | head -1)" = "not-registered.sh	?" ]; then pass; else fail "the run with no limit to be read is not in the ordinary record with ?: $(cat "$ALL" 2>/dev/null)"; fi
+if [ "$(cut -f 2 "$SLOW" 2>/dev/null)" = seven.sh ]; then pass; else fail "the slow record should hold the run of seven.sh alone: [$(cat "$SLOW" 2>/dev/null)]"; fi
+
+echo "hook-time: the slow record holds a week at the rate measured on 2027-01-01, 12 slow runs a minute, before any of it is moved aside (#6163)"
+fresh_state
+week=$(( 12 * 60 * 24 * 7 ))
+fill_rows "$week" > "$SLOW"
+aged_run seven.sh 300
+if [ "$(rows "$SLOW")" = $(( week + 1 )) ] && [ ! -e "$SLOW.1" ]; then pass; else fail "after a week of slow runs and one more, the slow record holds $(rows "$SLOW") rows, not $(( week + 1 )), and the older copy $(rows "$SLOW.1")"; fi
+
+echo "hook-time: neither record ever grows past its cap, and what is moved aside is whole (#6163)"
+for pair in "$SLOW $slow_cap" "$ALL 262144"; do
+  file="${pair% *}" cap="${pair##* }"
+  fresh_state
+  fill_rows $(( cap / fill_row_bytes + 1 )) | head -c "$(( cap - 20 ))" > "$file"
+  printf '\n' >> "$file"
+  full="$(rows "$file")"
+  printf '%s\n' older > "$file.1"
+  room=$(( cap - $(bytes "$file") ))
+  aged_run seven.sh 300
+  if [ "$room" = 19 ] && [ "$(bytes "$file")" -le "$cap" ] && [ "$(bytes "$file.1")" -le "$cap" ]; then pass; else fail "$(basename "$file"), $room bytes short of its cap of $cap, went to $(bytes "$file") bytes, its older copy to $(bytes "$file.1")"; fi
+  if [ "$(rows "$file.1")" = "$full" ] && [ "$(rows "$file")" = 1 ]; then pass; else fail "$(basename "$file") was not moved aside whole: $(rows "$file.1") rows of $full in the older copy, $(rows "$file") in the new one"; fi
+done
+fresh_state
+fill_rows $(( slow_cap / fill_row_bytes + 1 )) | head -c "$(( slow_cap - 1 ))" > "$SLOW"
+printf '\n' >> "$SLOW"
+mkdir -p "$SLOW.1/in-the-way"
+aged_run seven.sh 300
+if [ "$(bytes "$SLOW")" -le "$slow_cap" ] && [ "$(rows "$ALL")" = 1 ]; then pass; else fail "a slow record that could not be moved aside grew to $(bytes "$SLOW") bytes past its cap of $slow_cap, or the ordinary row was lost ($(rows "$ALL") rows)"; fi
+
+echo "hook-time: slow hooks that end together write whole rows, and lose none when the record is moved aside (#6163)"
+fresh_state
+full=$(( slow_cap / fill_row_bytes ))
+fill_rows "$full" > "$SLOW"
+for k in 1 2 3 4 5 6 7 8 9 10 11 12; do aged_run seven.sh 300 & done
+wait
+whole="$(cat "$SLOW" "$SLOW.1" 2>/dev/null | grep -cE '^[0-9T:-]+[+-][0-9]{4}	seven[.]sh	[0-9]+	7	[0-9.]+$')"
+if [ "$whole" = 12 ] && [ "$(rows "$SLOW" "$SLOW.1")" = $(( full + 12 )) ]; then pass; else fail "twelve slow hooks ending together left $whole whole rows, and $(rows "$SLOW" "$SLOW.1") rows in all, not 12 and $(( full + 12 ))"; fi
+
+echo "hook-time: a record that cannot be written does not stop the other (#6163)"
+for blocked in "$SLOW" "$SLOW.lock"; do
+  fresh_state
+  mkdir -p "$blocked"
+  aged_run seven.sh 300
+  if [ "$(rows "$ALL")" = 1 ]; then pass; else fail "with $(basename "$blocked") not writable, the ordinary record holds $(rows "$ALL") rows, not 1"; fi
+done
+for blocked in "$ALL" "$ALL.lock"; do
+  fresh_state
+  mkdir -p "$blocked"
+  aged_run seven.sh 300
+  if [ "$(rows "$SLOW")" = 1 ]; then pass; else fail "with $(basename "$blocked") not writable, the slow record holds $(rows "$SLOW") rows, not 1"; fi
+done
+
+echo "hook-time: a hook whose slow row cannot be written yet answers and ends all the same (#6163)"
+fresh_state
+/usr/bin/perl -e 'use Fcntl ":flock"; open(my $l, ">>", $ARGV[0]) or exit 1; flock($l, LOCK_EX) or exit 1; open(my $r, ">", $ARGV[1]) or exit 1; close $r; sleep 300' "$SLOW.lock" "$S/held" < /dev/null > /dev/null 2>&1 &
+holder=$!
+if hang_wait '[ -e "$S/held" ]'; then pass; else fail "the slow record's lock was never held, so the rows below show nothing"; fi
+out="$(printf '%s' '{}' | "$S/hooks/past-third.sh")"; rc=$?
+if [ "$rc" = 2 ] && [ "$out" = '{"decision":"block"}' ]; then pass; else fail "with the slow record held by another process the hook exited $rc saying [$out]"; fi
+if hang_wait '[ "$(rows "$ALL")" = 1 ]' && kill -0 "$holder" 2>/dev/null; then pass; else fail "the ordinary row was not written while the slow record was held"; fi
+if [ "$(rows "$SLOW")" = 0 ]; then pass; else fail "the slow row was written past the lock another process held"; fi
+kill -KILL "$holder"; wait "$holder" 2>/dev/null
+if hang_wait '[ "$(rows "$SLOW")" = 1 ]' && cmp -s "$SLOW" "$ALL"; then pass; else fail "the slow row was not written once the lock was free: [$(cat "$SLOW" 2>/dev/null)]"; fi
+
+slow_report() { TZ=America/New_York /usr/bin/perl "$S/hooks/lib/hook-time.pl" report "$S" 2>&1; }
+has_line() { printf '%s\n' "$report" | grep -cxF -- "$1"; }
+says() { case "$report" in *"$1"*) return 0 ;; esac; return 1; }
+
+echo "hook-time: the report gives the slow runs a part of their own, by hook and by day in this Mac's time, and adds none of them to the medians (#6163)"
+fresh_state
+both="2026-12-31T04:23:00-0500	a.sh	9751	10	70.1"
+printf '%s\n' "$both" "2026-12-31T04:23:01-0500	a.sh	90	10	70.1" "2026-12-31T04:23:02-0500	a.sh	80	10	70.1" > "$ALL"
+printf '%s\n' "2026-12-25T23:30:00-0500	a.sh	4000	10	60.0" "2026-12-26T04:45:00+0000	a.sh	10040	10	60.0" > "$SLOW.1"
+printf '%s\n' "2026-12-30T12:00:00-0500	b.sh	70000	180	60.0" "2026-12-31T04:22:00-0500	a.sh	9749	10	70.1" "$both" > "$SLOW"
+report="$(slow_report)"; rc=$?
+if [ "$rc" = 0 ] && [ "$(has_line "a.sh	3	90	9751	10	yes")" = 1 ]; then pass; else fail "the slow record changed the ordinary table (exit $rc): $report"; fi
+if [ "$(has_line "day	hook	slow_runs	at_limit	longest_ms	limit_s")" = 1 ]; then pass; else fail "the slow runs have no part of their own: $report"; fi
+if [ "$(has_line "2026-12-25	a.sh	2	1	10040	10")" = 1 ]; then pass; else fail "two slow runs of one evening in this Mac's time, one written at another offset, are not counted on that day: $report"; fi
+if [ "$(has_line "2026-12-31	a.sh	2	1	9751	10")" = 1 ]; then pass; else fail "of two runs, 249 ms and 251 ms short of a 10 s limit, one should count as at its limit: $report"; fi
+if [ "$(has_line "2026-12-30	b.sh	1	0	70000	180")" = 1 ]; then pass; else fail "the day and hook of a third slow run are not shown: $report"; fi
+if says "from 2026-12-25 23:30 to 2026-12-31 04:23"; then pass; else fail "the report does not say from when to when the slow record reaches: $report"; fi
+if says "not in the slow record"; then fail "the report says slow runs are missing from the slow record when none is: $report"; else pass; fi
+
+echo "hook-time: the report says which slow runs never reached the slow record, and how runs with no readable limit count (#6163)"
+printf '%s\n' "2026-12-31T04:24:00-0500	c.sh	9000	10	70.1" "2026-12-31T04:25:00-0500	d.sh	9000	?	70.1" >> "$ALL"
+report="$(slow_report)"
+if says "1 slow run counted in the first table is not in the slow record"; then pass; else fail "a slow run missing from the slow record is not mentioned: $report"; fi
+if [ "$(has_line "d.sh	1	9000	9000	?	?")" = 1 ] && says "1 run in the first table has a limit that could not be read"; then pass; else fail "a run with no readable limit is not said to be neither slow nor fast: $report"; fi
+
+echo "hook-time: a third of the limit is one rule for the recorder and the report (#6163)"
+printf '%s\n' "2026-12-31T04:24:00-0500	at-third.sh	3000	9	1.0" "2026-12-31T04:24:00-0500	past-third.sh	3001	9	1.0" > "$ALL"
+report="$(slow_report)"
+if [ "$(has_line "at-third.sh	1	3000	3000	9	")" = 1 ] && [ "$(has_line "past-third.sh	1	3001	3001	9	yes")" = 1 ]; then pass; else fail "3000 ms of 9 s should not be near the limit and 3001 ms should: $report"; fi
+shares="$(grep -cE '/ *3([^0-9]|$)|SLOW_SHARE *=' "$HERE/lib/hook-time.pl")"
+if [ "$shares" = 1 ]; then pass; else fail "a third of the limit is written $shares times in hook-time.pl, not once"; fi
+
+echo "hook-time: an empty slow record and one that cannot be read are two different lines (#6163)"
+none_said="The slow record holds no run"
+unread_said="The slow record cannot be read"
+fresh_state
+report="$(slow_report)"; rc=$?
+if [ "$rc" = 0 ] && says "$none_said" && ! says "cannot be read"; then pass; else fail "with no slow record yet the report exited $rc saying: $report"; fi
+: > "$SLOW"
+report="$(slow_report)"; rc=$?
+if [ "$rc" = 0 ] && says "$none_said" && ! says "cannot be read"; then pass; else fail "with an empty slow record the report exited $rc saying: $report"; fi
+rm -f "$SLOW"; mkdir "$SLOW"
+report="$(slow_report)"; rc=$?
+if [ "$rc" = 1 ] && says "$unread_said: $SLOW" && ! says "$none_said"; then pass; else fail "with a folder where the slow record goes the report exited $rc saying: $report"; fi
+rmdir "$SLOW"; ln -s "$SLOW" "$SLOW"
+printf '%s\n' "$both" > "$SLOW.1"
+report="$(slow_report)"; rc=$?
+if [ "$rc" = 1 ] && says "$unread_said: $SLOW" && [ "$(has_line "2026-12-31	a.sh	1	1	9751	10")" = 1 ]; then pass; else fail "with the newer slow record unreadable and the older one sound the report exited $rc saying: $report"; fi
+rm -f "$SLOW" "$SLOW.1"
+printf '%s\n' "half a r" "2026-13-45T04:23:00-0500	a.sh	9751	10	70.1" > "$SLOW"
+report="$(slow_report)"; rc=$?
+if [ "$rc" = 1 ] && says "2 lines of the slow record could not be read" && ! says "$none_said"; then pass; else fail "with nothing but broken lines in the slow record the report exited $rc saying: $report"; fi
+fresh_state
+mkdir "$ALL"
+report="$(slow_report)"; rc=$?
+if [ "$rc" = 1 ] && says "The record of every run cannot be read: $ALL"; then pass; else fail "with the ordinary record unreadable the report exited $rc saying: $report"; fi
+
 echo "hook-time: nothing is recorded where no settings.json sits above the hooks (#5688)"
 mkdir -p "$T/later"
 mv "$T/hooks-kept" "$T/later/hooks"
