@@ -1063,7 +1063,7 @@ symbol_cache_note(){
 #   The processor term is also what keeps out crashpad handlers, which match the group rule.
 #
 # NOT SEEN: a process that left its shell's group (setsid, a time limit runner that makes a group of
-# its own) leads its group and looks like a launchd job, the limit agent-leftovers.py records too;
+# its own) leads its group and looks like a launchd job;
 # and a group id taken again by an unrelated process makes the leader look alive.
 #
 # COST: nothing on a disk with room, where this is never called. On a warning, one ps of the whole
