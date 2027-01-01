@@ -1,5 +1,5 @@
 import type { EngineInterface, PromptFilled } from 'claude-code'
-import { catchUp, dropLostCalls, hear, knownNow, mayStillAsk, thisCopy } from './known.ts'
+import { catchUp, dropLostCalls, hear, hearWhileDrawing, knownNow, mayStillAsk, thisCopy } from './known.ts'
 import { liveOf } from './mod-kit/liverecord.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { asideAfter, FIND_SCRIPT, holdsCommand, isDamaged, isLeft, losesImage, NOTHING_ASIDE, processOf, tabOf, TYPE_SCRIPT, withoutCommand, wordsAround, type Aside, type Box, type BoxChange, type Edit, type Left, type Tab } from './typing.ts'
@@ -69,6 +69,7 @@ export const noteAgentTurn = (id: string): Promise<void> => hear({ kind: 'agent'
 export const COVERS_THE_PROMPT = ['history:search', 'app:toggleTranscript', 'chat:externalEditor']
 export const coverPrompt = (): void => void hear({ kind: 'covered' })
 export const noteSite = (site: string, hasKeys: boolean): void => void hear({ kind: 'keys', site, hasKeys })
+export const noteDrawnSite = (site: string, hasKeys: boolean): void => hearWhileDrawing({ kind: 'keys', site, hasKeys })
 export const keysGoElsewhere = (): string => {
   if (knownNow().isPromptCovered) return 'the history search, the transcript view or the external editor may be open'
   return knownNow().keyHolders.length ? 'a pane or the band above the prompt has the keyboard' : ''
@@ -140,7 +141,7 @@ export const noteEdit = (edit: Edit): void => {
   else watch.draft = boxText
 }
 
-export const noteHint = (isShell: boolean): void => void hear({ kind: 'hint', isShell })
+export const noteHint = (isShell: boolean): void => hearWhileDrawing({ kind: 'hint', isShell })
 
 async function sleepUntil($: EngineInterface, ms: number, isDone: () => boolean | Promise<boolean>): Promise<boolean> {
   const until = (await $.clock.now()) + ms

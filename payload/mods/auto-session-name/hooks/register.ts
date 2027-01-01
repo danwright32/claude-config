@@ -5,7 +5,7 @@ import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
 import { accountKey, automaticTitle, gapAfter, isDisconnectByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, lostSoon, mayTry, openedAfter, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
-import { callEnds, callRuns, callStarts, coverPrompt, COVERS_THE_PROMPT, findTab, isTyping, noteChange, noteEdit, noteHint, noteSent, noteAgentTurn, noteSite, noteTurnStart, stopsCommand, stopsMessage, typeInTab, untilTyped, type Typed } from './midturn.ts'
+import { callEnds, callRuns, callStarts, coverPrompt, COVERS_THE_PROMPT, findTab, isTyping, noteChange, noteDrawnSite, noteEdit, noteHint, noteSent, noteAgentTurn, noteSite, noteTurnStart, stopsCommand, stopsMessage, typeInTab, untilTyped, type Typed } from './midturn.ts'
 import { CONNECTED, noteHeldBack } from './heldback.ts'
 import { loads } from './known.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
@@ -398,13 +398,13 @@ const sayTypedFailed = ($: EngineInterface, tried: Try, why: string) => {
   debug($, `could not connect to the Claude app by typing (try ${triesOf(tried)}: ${why}). ${next}`)
 }
 
-const noteTyped = async ($: EngineInterface, tried: Try, typed: Typed) => {
+const noteTyped = async ($: EngineInterface, tried: Try, typed: Typed, earlier: Rec['typed'] = null) => {
   const at = await $.clock.now()
   const why = typed.outcome === 'connected' ? undefined : typed.why
   await update($, cur => {
     if (cur?.typed?.account !== tried.account || cur.typed.at !== tried.at || cur.typed.outcome === 'opened') return undefined
     if (typed.outcome !== 'not typed') return { ...cur, typed: { ...cur.typed, outcome: typed.outcome, at, why, isUntyped: typed.outcome === 'failed' && typed.isUntyped } }
-    return { ...cur, typed: triesOf(tried) > 1 ? { ...cur.typed, outcome: 'failed', count: triesOf(tried) - 1, at: 0, why, isUntyped: true } : null }
+    return { ...cur, typed: earlier }
   })
   if (typed.outcome === 'failed') sayTypedFailed($, tried, typed.why)
 }
@@ -452,7 +452,7 @@ const connectMidTurn = async ($: EngineInterface, rec: Rec & { seen: Seen }, acc
   }
   if (typed.outcome === 'not typed' && typed.why !== lastNotTyped) debug($, `did not type /remote-control: ${typed.why}. The next look tries again`)
   lastNotTyped = typed.outcome === 'not typed' ? typed.why : ''
-  await noteTyped($, mine, typed)
+  await noteTyped($, mine, typed, tried)
   noteHold($, typed.outcome === 'not typed' ? typed.why : typedWhy({ ...mine, ...typed }))
 }
 
@@ -844,7 +844,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', plugin: '*' } as { component: 'Pane' }, async ($, e, next) => {
-    if (e.surface === 'terminal') noteSite(e.requestId, e.props.isFocused)
+    if (e.surface === 'terminal') noteDrawnSite(e.requestId, e.props.isFocused)
     return next(e)
   })
 

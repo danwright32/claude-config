@@ -58,6 +58,7 @@ let isFailing = false
 let unsaved: Heard[] = []
 let saving: Promise<void> = Promise.resolve()
 let save: (() => Promise<unknown>) | null = null
+let saveSoon: (() => void) | null = null
 
 export const knownNow = (): Known => known
 export const thisCopy = (): string => copy
@@ -118,12 +119,20 @@ export async function dropLostCalls($: EngineInterface): Promise<void> {
   }
 }
 
-export async function hear(e: Heard): Promise<void> {
+function takesIn(e: Heard): boolean {
   const after = knownAfter(known, e)
-  if (isRead && after === known) return
+  if (isRead && after === known) return false
   known = after
   unsaved.push(e)
-  await save?.()
+  return true
+}
+
+export async function hear(e: Heard): Promise<void> {
+  if (takesIn(e)) await save?.()
+}
+
+export function hearWhileDrawing(e: Heard): void {
+  if (takesIn(e)) saveSoon?.()
 }
 
 export function loads($: EngineInterface): Promise<boolean> {
@@ -131,6 +140,7 @@ export function loads($: EngineInterface): Promise<boolean> {
   known = NOTHING_KNOWN
   isRead = false
   save = () => catchUp($)
+  saveSoon = () => void $.clock.after(0, () => void catchUp($))
   unsaved.push({ kind: 'loaded', copy })
   return catchUp($)
 }

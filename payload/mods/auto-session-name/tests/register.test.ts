@@ -5,6 +5,7 @@ import type {} from '../types/index.d.ts'
 import { githubRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { keysGoElsewhere } from '../hooks/midturn.ts'
+import type { Known } from '../hooks/known.ts'
 import { plainWhy } from '../hooks/heldback.ts'
 import { register } from '../hooks/register.ts'
 import { losesImage } from '../hooks/typing.ts'
@@ -3916,6 +3917,28 @@ for (const [what, takes] of [
   }
 }
 
+for (const [what, draw, isKept] of [
+  ['a pane with the keyboard', $ => drawsPane($, true), known => known.keyHolders.includes('question')],
+  ['the prompt in shell mode', $ => drawsHint($, { isShellMode: true }), known => known.isShellMode],
+] as [string, ($: T) => Promise<unknown>, (known: Known) => boolean][]) {
+  test(`what drawing ${what} tells is kept for a copy loaded later, though nothing can be written while it is drawn (#6138)`, withKit, async ($, on) => {
+    let isDrawing = false
+    let kept: Known | undefined
+    on('state.set', async ($, e, next) => {
+      if (isDrawing) return { deny: 'refused while a ui.render hook draws' } as never
+      if (e.key === 'known') kept = e.value as Known
+      return next(e)
+    })
+    const w = await isBusy($, on)
+    isDrawing = true
+    await draw($)
+    isDrawing = false
+    await w.clock.advance(1)
+    await w.clock.settle()
+    expect(!!kept && isKept(kept)).toBe(true)
+  })
+}
+
 test('a pane that takes the keyboard after the last look stops the typing (#6015)', withKit, async ($, on) => {
   const w = await isBusy($, on)
   let taking: Promise<unknown> | undefined
@@ -4642,6 +4665,27 @@ test('a typed connection that opened late and was soon lost is held back for tha
   drops(w)
   await settles(w, 2 * LOOK)
   expect(reasons(w).at(-1)?.why).toContain('the connection was lost soon after it opened')
+})
+
+test('a try that typed nothing leaves the record of an earlier one that may have typed, so its late connection is still credited to it (#6138)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal: { fails: { type: 'late' } }, connect: ['late'] })
+  takesTyping($, w)
+  w.terminal.onType = async () => {}
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (w.connects.length < 1) await oneLook(w)
+  await turnStarts($)
+  for (let i = 0; i < 60 && !reasons(w).at(-1)?.why.startsWith('try 1 by typing failed'); i += 1) await oneLook(w)
+  expect(reasons(w).at(-1)?.why).toContain('try 1 by typing failed')
+  w.terminal.hasDialog = true
+  for (let i = 0; i < 60 && reasons(w).at(-1)?.why !== 'a dialog is open'; i += 1) await oneLook(w)
+  expect(reasons(w).at(-1)?.why).toBe('a dialog is open')
+  opens(w, 'e2')
+  await oneLook(w)
+  drops(w)
+  await settles(w, 2 * LOOK)
+  expect(reasons(w).at(-1)?.why).toContain('try 1 by typing failed (the connection was lost soon after it opened)')
 })
 
 test('a store that never answers a reason does not hold up the reconnect (#6025)', withKit, async ($, on) => {
