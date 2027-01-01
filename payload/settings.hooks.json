@@ -549,6 +549,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/free-space-tool-nudge.sh",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/durable-lesson-check.sh",
             "timeout": 10,
             "statusMessage": "Checking a just-filed issue for a durable lesson"
@@ -657,6 +662,16 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/payload-write-gate.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/free-space-tool-nudge.sh",
             "timeout": 10
           }
         ]
