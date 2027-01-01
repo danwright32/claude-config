@@ -292,7 +292,7 @@ fx_run "$T/out6" HOOK_TESTS_SLOT_NOW="$CLOCK" HOOK_TESTS_SLOT_SLEEP=true HOOK_TE
 o6="$(cat "$T/out6")"
 { [ "$rc6" -eq 0 ] && [ -f "$T/mark6" ]; } && check "#2012 a live holder past HOOK_TESTS_SLOT_HOLD is passed over and the run goes ahead" ok \
   || check "#2012 a live holder past HOOK_TESTS_SLOT_HOLD is passed over and the run goes ahead" "exit=$rc6 out=$o6"
-has "#2012 passing over a holder past its bound is said, naming its worktree" "the full run in /work/trees/stuck" "$o6"
+has "#2012 passing over a holder past its bound is said, naming its worktree" "the large run in /work/trees/stuck" "$o6"
 
 # ---- 7. a waiting run stopped by a signal leaves the queue --------------------------------------
 clear_slot
@@ -640,7 +640,8 @@ o16="$(cat "$T/out16")"
 has "#2835 the refusal says how long the whole wait was and how long the line stood still" \
   "REFUSED: waited 15m for this Mac's full suite slot, and the line stood still for the last 10m" "$o16"
 has "#2835 the refusal names the setting that bounds it" "the most HOOK_TESTS_SLOT_STILL allows" "$o16"
-has "#2835 the refusal names who holds the slot and for how long" "pid $H16, a full run in /work/trees/long-holder, has held it for 15m" "$o16"
+has "#2835 the refusal names who holds the slot and for how long" "pid $H16, a large run in /work/trees/long-holder, has held it for 15m" "$o16"
+has "#5726 and a suite run turned away is still told how to run the one suite it needs" "Nothing was run. Run it again once that run ends, or run the one suite you need directly (bash <its path>), which never waits for the slot" "$o16"
 has "#2835 the wait names the bound on standing still" "stands still for 10m" "$o16"
 _left16="$(tickets)"
 { [ "$(printf '%s\n' "$_left16" | grep -c .)" = 1 ] && grep -q "^pid $H16\$" "$SLOT/full-run/$_left16"; } \

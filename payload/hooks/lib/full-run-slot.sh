@@ -3,6 +3,7 @@
 FULL_RUN_SLOT_HELD=""
 FULL_RUN_SLOT_ERR=""
 FULL_RUN_SLOT_WHY="Whole runs take turns so parallel builders do not compete for the Mac (claude-config#2012); a run naming directories that hold under half the suites or only one or two, a single suite and SECTION_ONLY never wait."
+FULL_RUN_SLOT_REMEDY="Run it again once that run ends, or run the one suite you need directly (bash <its path>), which never waits for the slot"
 FULL_RUN_SLOT_WAITED=0
 full_run_slot_say(){ echo "run-all-tests: $1"; }
 
@@ -93,7 +94,7 @@ full_run_slot_take(){
   full_run_slot_clock || { full_run_slot_clock_refused; return; }
   t0="$FULL_RUN_SLOT_T"
   if ! turn_join "$label" "$t0"; then
-    full_run_slot_say "could not take a place in this Mac's full suite slot ($TURN_ERR), so this run goes ahead without queueing and may compete with other full runs on this Mac (claude-config#2012)."
+    full_run_slot_say "could not take a place in this Mac's full suite slot ($TURN_ERR), so this run goes ahead without queueing and may compete with other large runs on this Mac (claude-config#2012)."
     return 0
   fi
   FULL_RUN_SLOT_HELD=1
@@ -103,9 +104,9 @@ full_run_slot_take(){
     turn_look "$t" "$hold"
     if [ -n "$TURN_SAID" ]; then
       while IFS= read -r said; do full_run_slot_say "$said"; done <<<"$(printf '%s\n' "$TURN_SAID" | sed \
-        -e "s/^#\(.*\)'s place in line was passed over: its run/the full run in \1 was passed over in this Mac's full suite slot: its run/" \
-        -e "s/^#\(.*\)'s turn ran out after \(.*\), past the \(.*\) any one pull request may hold it, so it passed to the next in line\./the full run in \1 had held this Mac's full suite slot for \2, past the \3 any one full run may hold it (HOOK_TESTS_SLOT_HOLD), so it passed to the next in line, though that run may still be going./" \
-        -e "s/^#\(.*\)'s turn ran out after \(.*\), past the \(.*\) its own ticket gives it, so it passed to the next in line\./the full run in \1 had held this Mac's full suite slot for \2, past the \3 its own ticket gives it, so it passed to the next in line, though that run may still be going./")"
+        -e "s/^#\(.*\)'s place in line was passed over: its run/the large run in \1 was passed over in this Mac's full suite slot: its run/" \
+        -e "s/^#\(.*\)'s turn ran out after \(.*\), past the \(.*\) any one pull request may hold it, so it passed to the next in line\./the large run in \1 had held this Mac's full suite slot for \2, past the \3 any one large run may hold it (HOOK_TESTS_SLOT_HOLD), so it passed to the next in line, though that run may still be going./" \
+        -e "s/^#\(.*\)'s turn ran out after \(.*\), past the \(.*\) its own ticket gives it, so it passed to the next in line\./the large run in \1 had held this Mac's full suite slot for \2, past the \3 its own ticket gives it, so it passed to the next in line, though that run may still be going./")"
     fi
     if [ -n "$TURN_GONE" ]; then
       # Another run removed this run's ticket while it waited (it judged the run gone). A run here
@@ -141,11 +142,11 @@ full_run_slot_take(){
     hpid="$(turn_field "$TURN_REPO_DIR/$TURN_HEAD_TICKET" pid)"
     hlabel="${TURN_HEAD_PR:-?}"
     ahead=$(( TURN_AHEAD - 1 ))
-    msg="pid ${hpid:-?}, a full run in $hlabel, has held it for $(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
+    msg="pid ${hpid:-?}, a large run in $hlabel, has held it for $(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
     if [ "$ahead" -eq 1 ]; then msg="$msg, and 1 other run is waiting ahead of this one"
     elif [ "$ahead" -gt 1 ]; then msg="$msg, and $ahead other runs are waiting ahead of this one"; fi
     if [ -n "$wait" ] && [ "$elapsed" -ge "$wait" ]; then
-      full_run_slot_say "REFUSED: waited $(turn_dur "$elapsed") for this Mac's full suite slot, the most HOOK_TESTS_SLOT_WAIT allows, and $msg. Nothing was run. Run it again once that run ends, or run the one suite you need directly (bash <its path>), which never waits for the slot (claude-config#2012)."
+      full_run_slot_say "REFUSED: waited $(turn_dur "$elapsed") for this Mac's full suite slot, the most HOOK_TESTS_SLOT_WAIT allows, and $msg. Nothing was run. $FULL_RUN_SLOT_REMEDY (claude-config#2012)."
       full_run_slot_release
       return 75
     fi
@@ -154,7 +155,7 @@ full_run_slot_take(){
       stands=$(( TURN_HEAD_LIMIT + 900 ))
     fi
     if [ $(( t - moved_at )) -ge "$stands" ]; then
-      full_run_slot_say "REFUSED: waited $(turn_dur "$elapsed") for this Mac's full suite slot, and the line stood still for the last $(turn_dur $(( t - moved_at ))), the most HOOK_TESTS_SLOT_STILL allows, with no run ahead of this one finishing or leaving: $msg. Nothing was run. Run it again once that run ends, or run the one suite you need directly (bash <its path>), which never waits for the slot (claude-config#2835)."
+      full_run_slot_say "REFUSED: waited $(turn_dur "$elapsed") for this Mac's full suite slot, and the line stood still for the last $(turn_dur $(( t - moved_at ))), the most HOOK_TESTS_SLOT_STILL allows, with no run ahead of this one finishing or leaving: $msg. Nothing was run. $FULL_RUN_SLOT_REMEDY (claude-config#2835)."
       full_run_slot_release
       return 75
     fi

@@ -63,9 +63,17 @@ mk_large long; costs tests/test-alpha.sh 12000 measured
 run
 check_eq "D1 a check main refused in advance for its time runs, and passes" "0" "$RC"
 check_not "D1 and is refused nothing for its cost" "FAILED: the suites chosen" "$OUT"
-check "D1 saying the deadline and what it came from" "It ends its own run after 84m 00s, worked out from the 200m 02s its suites were last recorded at on this Mac" "$OUT"
-check_eq "D1 the runner is handed that deadline" "$(( T0 + 5040 + 150 ))" "$(told HOOK_TESTS_DEADLINE)"
+check "D1 a long suite among short ones gets its own time and a quarter more, and the line says what that came from" "It ends its own run after 250m 00s, worked out from the 200m 02s its suites were last recorded at on this Mac, the longest of them 200m 00s" "$OUT"
+check_eq "D1 the runner is handed that deadline" "$(( T0 + 15000 + 150 ))" "$(told HOOK_TESTS_DEADLINE)"
 check_eq "D1 and stops what is still running when the deadline comes, not before it" "150" "$(told HOOK_TESTS_BACKSTOP_RESERVE)"
+mk_large many; costs tests/test-alpha.sh 2400 measured tests/test-beta.sh 2400 measured tests/test-gamma.sh 2400 measured tests/test-delta.sh 2400 measured tests/test-unlisted.sh 2400 measured
+cp "$REPO/tests/test-alpha.sh" "$REPO/tests/test-gamma.sh"; cp "$REPO/tests/test-alpha.sh" "$REPO/tests/test-delta.sh"
+G add -A; G commit -q -m "two suites more"
+run
+check "D1 many suites of one length get their sum over the three that run at once, and a quarter more" "It ends its own run after 84m 00s, worked out from the 200m 00s its suites were last recorded at on this Mac, the longest of them 40m 00s" "$OUT"
+mk_large longstand; costs tests/test-alpha.sh 100 measured tests/test-beta.sh 12000 median
+run
+check "D1 a suite with no record is held to its stand in when it is the longest" "It ends its own run after 250m 00s, worked out from the 201m 41s its suites were last recorded at on this Mac, the longest of them 200m 00s" "$OUT"
 
 echo "D2 a deadline set by hand still wins"
 mk_large hand; costs tests/test-alpha.sh 12000 measured
@@ -75,7 +83,7 @@ check "D2 and said as set by hand" "It ends its own run after 333m 20s, set by P
 mk_large handshort; costs tests/test-alpha.sh 12000 measured
 PR_OPENING_CHECK_DEADLINE_SECONDS=2000 run
 check_eq "D2 one too short for the suites is refused in advance" "1" "$RC"
-check "D2 naming the deadline that would fit" "run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=5040" "$OUT"
+check "D2 naming the deadline that would fit" "run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=15000" "$OUT"
 mk_large handtiny; costs; : > "$RUNNER_ENV_LOG"
 PR_OPENING_CHECK_DEADLINE_SECONDS=300 run
 check_eq "D2 one under 10 minutes is kept by the check alone, and the check passes" "0" "$RC"
@@ -217,7 +225,7 @@ rm -f "$RUNNER_HOLD"
 check_eq "Q1 the first passes" "0" "$(ended "$W/first.out")"
 check_eq "Q1 then the second runs and passes" "0" "$(ended "$W/second.out")"
 check_eq "Q1 the first's suites had ended before the second's began" "began ended began ended" "$(cut -d' ' -f1 "$RUNNER_SPAN_LOG" | tr '\n' ' ' | sed 's/ $//')"
-check_eq "Q1 the second's deadline is counted from when its turn came" "$(( T0 + 4060 + 5040 + 150 ))" "$(told HOOK_TESTS_DEADLINE)"
+check_eq "Q1 the second's deadline is counted from when its turn came" "$(( T0 + 4060 + 15000 + 150 ))" "$(told HOOK_TESTS_DEADLINE)"
 check_eq "Q1 both gave the line back" "0" "$(tickets)"
 at "$T0"
 
@@ -312,6 +320,9 @@ holds "$LIVE_BEGAN" 99999 || bad "Q6 the fixture's holder could not join the lin
 HOOK_TESTS_SLOT_STILL=0 run
 check_eq "Q6 it fails" "1" "$RC"
 check "Q6 naming the line and who holds it" "FAILED: this Mac's line for large runs: " "$OUT"
+check "Q6 and to run the check again, the only thing that records a pass" "Nothing was run. Run this check again once that run ends" "$OUT"
+check_not "Q6 never one suite by itself" "run the one suite you need" "$OUT"
+check "Q6 the holder is called a large run, since it may be a check or a whole suite run" ", a large run in /work/other, has held it" "$OUT"
 check_eq "Q6 no suite ran" "0" "$(grep -c began "$RUNNER_SPAN_LOG")"
 verdict
 check_eq "Q6 and no pass is recorded" "1" "$VRC"

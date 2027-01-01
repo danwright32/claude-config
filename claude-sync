@@ -16935,7 +16935,7 @@ HSREOF
       # instead, in hook_suite_owed_words, and the two must not both be said (L11).
       local sw_next="The next pull runs it again, and  claude-sync recheck  runs it now and records what it says"
       [ -z "$(hook_suite_field "$line" gave_up)" ] || sw_next="claude-sync recheck  runs it and records what it says"
-      echo "${prefix}did NOT run $age: it waited for this Mac's full suite slot, which another full run held, and ran nothing. Nothing that landed has been verified. ${sw_next}$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" slotwait)$(hook_record_lock_status_words "$line" "${2:+$2/.hook-tests-rerun-record.lock}")" ;;
+      echo "${prefix}did NOT run $age: it waited for this Mac's full suite slot, which another large run held, and ran nothing. Nothing that landed has been verified. ${sw_next}$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" slotwait)$(hook_record_lock_status_words "$line" "${2:+$2/.hook-tests-rerun-record.lock}")" ;;
   esac
   return 0
 }
@@ -19300,7 +19300,7 @@ do_nightly_suite(){
     case "$outcome" in
       failed) [ "$reason" != "-" ] || { told=1; reason="the suites that did not pass: $(awk -F'\t' '$1 == "suite" && ($3 == "FAIL" || $3 == "NOT RUN" || $3 ~ /^exited [1-9]/) { printf "%s%s", s, $2; s = ", " }' "$HOOK_TESTS_FILE" 2>/dev/null | grep . || echo 'not named, see .hook-tests')"; } ;;
       incomplete) reason="it was still running after $(duration_in_words "$limit") and was stopped; the next receive runs what it did not finish" ;;
-      slotwait) reason="it waited for this Mac's full suite slot, which another full run held, and ran nothing" ;;
+      slotwait) reason="it waited for this Mac's full suite slot, which another large run held, and ran nothing" ;;
       passed) ;;
       *) outcome=failed; reason="its record in $HOOK_TESTS_FILE could not be read" ;;
     esac

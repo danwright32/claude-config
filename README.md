@@ -8369,11 +8369,12 @@ never checked.
 
 **How long it may run (#5790).** Once the suites are picked, the seconds this Mac's runner last
 recorded for each are added up. The deadline is that sum over the three suites that run at once,
-and a quarter more, in whole minutes, and never under 30 minutes. The line that starts the suites
-says the deadline and the sum it came from. So no check is refused in advance for the time its
-suites take. A suite with no recorded time is counted at the middle of the times recorded for the
-others, as the runner deals it, and at 60 seconds where no suite has one, never at nothing, and
-the same line says how many were counted that way. A deadline set by hand
+and a quarter more, in whole minutes. It is never under the longest suite's own time and the same
+quarter, since no lane shortens one suite, and never under 30 minutes. The line that starts the
+suites says the deadline, the sum and the longest suite. So no check is refused in advance for the
+time its suites take. A suite with no recorded time is counted at the middle of the times recorded
+for the others, as the runner deals it, and at 60 seconds where no suite has one, never at nothing,
+and the same line says how many were counted that way. A deadline set by hand
 (`PR_OPENING_CHECK_DEADLINE_SECONDS`) is used as it is. Suites costing more than three times that
 one, or more than `PR_OPENING_CHECK_SUITE_SECONDS` where that is set, are refused before any
 starts, with the cost, the files that chose most of them and the deadline that would fit. The 30
@@ -8429,7 +8430,8 @@ stopped with no process or group in it, so no later reader tests numbers the sys
 handed to something else. A group is stopped only while its first process is the one recorded, by
 when it began. A group whose first process is gone is known by its number alone, so it is stopped
 only while the run that named it began no longer ago than that run's own deadline, any time it
-waited in line, and ten minutes (a setting, not measured), which its record says.
+waited in line, its comparison's own time, which its record adds up, and ten minutes more (a
+setting, not measured).
 Group 0, group 1 and the group the reader itself is in are never signaled.
 A first process the reader could not look at (another account's) is not read as none: that group
 is left. Each group is judged again, the same way, just before it is killed, so one whose number

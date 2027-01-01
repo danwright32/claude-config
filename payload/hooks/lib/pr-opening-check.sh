@@ -1515,9 +1515,14 @@ head_deal(){
   runner_deal_from "$work/chosen" "$work/deal"
 }
 deadline_for(){ printf '%s' "$(( ($1 * 5 / 4 / SUITES_AT_ONCE + 59) / 60 * 60 ))"; }
+deadline_fit(){
+  local shared alone
+  shared="$(deadline_for "$1")"; alone="$(deadline_for "$(( longest * SUITES_AT_ONCE ))")"
+  if [ "$shared" -gt "$alone" ]; then printf '%s' "$shared"; else printf '%s' "$alone"; fi
+}
 deadline_pick(){
-  local read_out whole dealt untimed each fit least="$DEADLINE"
-  cost=""
+  local read_out whole dealt untimed each most fit least="$DEADLINE"
+  cost=""; longest=0
   [ -z "$deadline_named" ] || deadline_why=", set by PR_OPENING_CHECK_DEADLINE_SECONDS"
   read_out="$(awk -F'\t' -v alone="$UNTIMED_SUITE_SECONDS" '
     FILENAME == ARGV[1] { if ($0 != "") mine[$0] = 1; next }
@@ -1526,22 +1531,22 @@ deadline_pick(){
       if (timed) any = 1
       if (!($2 in mine)) next
       if (num) dealt += $3
-      if (timed) s += $3
+      if (timed) { s += $3; if ($3 + 0 > most) most = $3 + 0 }
       else { untimed++; if (num) median = $3; else unread = 1 }
     }
-    END { each = (any && !unread && median > 0) ? median : alone; printf "%d %d %d %d\n", s + untimed * each, dealt, untimed, each }' "$work/chosen" "$work/deal.all" 2>/dev/null)"
-  read -r whole dealt untimed each <<< "$read_out"
-  case "$whole:$dealt:$untimed:$each" in
+    END { each = (any && !unread && median > 0) ? median : alone; if (untimed && each > most) most = each; printf "%d %d %d %d %d\n", s + untimed * each, dealt, untimed, each, most }' "$work/chosen" "$work/deal.all" 2>/dev/null)"
+  read -r whole dealt untimed each most <<< "$read_out"
+  case "$whole:$dealt:$untimed:$each:$most" in
     *[!0-9:]*|:*|*::*|*:)
       [ -n "$deadline_named" ] || deadline_why=", since the times its suites were last recorded at could not be read"
       return 0 ;;
   esac
-  cost="$dealt"
+  cost="$dealt"; longest="$most"
   [ -z "$deadline_named" ] || return 0
-  fit="$(deadline_for "$whole")"
+  fit="$(deadline_fit "$whole")"
   [ "$fit" -le "$DEADLINE" ] || DEADLINE="$fit"
   [ -n "$ceiling_named" ] || { cost="$whole"; SUITE_CEILING=$(( DEADLINE * SUITES_AT_ONCE )); }
-  deadline_why=", worked out from the $(dur "$whole") its suites were last recorded at on this Mac, and never under $(dur "$least")"
+  deadline_why=", worked out from the $(dur "$whole") its suites were last recorded at on this Mac, the longest of them $(dur "$longest"), and never under $(dur "$least")"
   [ "$untimed" -eq 0 ] || deadline_why+=" ($untimed of them with no recorded time, counted at ${each}s each)"
 }
 LINE_LIMIT_MARGIN=600
@@ -1555,6 +1560,7 @@ line_take(){
   fi
   full_run_slot_settings || { line_why="$FULL_RUN_SLOT_ERR, so how long to wait in it is not known and nothing was run"; return 1; }
   FULL_RUN_SLOT_WHY="This check runs $k suites, more than the $k_listed the push gate lists, so it takes its turn with this Mac's other large runs (claude-config#5726). None of its suites is running yet, and none of this wait counts against its own deadline."
+  FULL_RUN_SLOT_REMEDY="Run this check again once that run ends; one suite run by itself records no pass for $short"
   full_run_slot_say(){
     line_why="$1"
     say "IN LINE: $1"
@@ -1569,7 +1575,7 @@ over_ceiling(){
   local need top
   [ -n "$cost" ] || return 1
   [ "$cost" -gt "$SUITE_CEILING" ] || return 1
-  need="$(deadline_for "$cost")"
+  need="$(deadline_fit "$cost")"
   [ "$need" -gt "$DEADLINE" ] || need=$(( DEADLINE + 600 ))
   top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) { f = $2; sub(/^runs with .*, a part of the same suite, which /, "", f) }
     ($1 in added) && f ~ /^(names|reaches) / { sub(/^[a-z]+ /, "", f); sub(/ through .*/, "", f); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
