@@ -867,17 +867,29 @@ process. Dan chose "Small resident counter" and approved its plan on #4036 on 20
 
 `hooks/lib/process_counter.py` stays running under launchd. Every 20 seconds (a setting, not measured) it reads Dan's
 processes from inside itself, through the macOS process library (no `ps`, no child process), and
-counts the live copies of each whole command line. Processes whose arguments cannot be read are
-counted by their program name, so a runaway of half dead processes still shows. It warns when:
+counts the live copies of each whole command line. It warns when:
 
-- one command line has **300** or more live copies (an ordinary evening's highest is about 22), or
+- one command line has **300** or more live copies (the highest in about 450 logged hours on the
+  personal MacBook was 161), or
 - Dan's processes reach **half the per user limit** (`kern.maxprocperuid`).
+
+A process whose arguments cannot be read counts in that total and is never a copy of any command
+("Keep 300, leave the unread group out", Dan, 2026-12-27). How many there were is in the heartbeat
+and the hourly row. A poll that could read none at all says so in the heartbeat and in
+`claude-sync status`, and does not by itself end a warning about one command. Nor does a poll count
+toward ending one while the runaway's copies may only have become unreadable: the rise in unread
+processes since the warning began (from the fewest in any poll of it) is added to the highest count
+of one command, and the two together must be below half the threshold.
 
 A warning is a file, `~/.claude/state/process-count/warning`, which the session notice
 `hooks/process-runaway-notice.sh` (session start and every prompt) says once per session: the
 program, its first word when that is plain letters (so "git merge" shows), a line id, the count, when
-the oldest copy started and its process number, the total against the limit, and "Nothing was
-stopped", with the `ps` line to type to see the whole command. At the first crossing it also posts
+the oldest copy started and its process number, the total against the limit, whether the Mac
+notification went out, and "Nothing was stopped", with the `ps` line to type to see the whole command. Once the count or the total has eased
+while the warning stands, it says what was reached and what it is now, for each of the two that was
+reached, and when some processes could not be read it says that an eased count leaves them out, and
+how many. When only the total was reached and no command line could be read, it gives the total and
+names no command. At the first crossing it also posts
 one Mac notification through `terminal-notifier`, held while Dan is asleep (lib/sleep.sh). When the
 episode ends (three polls in a row below half the threshold and half the limit) the session that heard
 it is told, and a session that never heard it is told once on that Mac, including whether the table
@@ -893,9 +905,10 @@ number.
 
 Its files, all in `~/.claude/state/process-count/`: `heartbeat` (rewritten every poll),
 `warning` (only while an episode stands), `history` (one line per episode), and `hourly.log`, one
-row an hour with the highest count, its program and line id, the highest total and the limit, kept
-30 days. After a week of hourly rows on each Mac, a threshold is proposed to Dan from them (plan step
-23; suggested ten times the week's highest, between 200 and 1,000), and changed only once he approves.
+row an hour with the highest count, its program and line id, the highest total, the limit and the
+most processes that could not be read, kept 30 days. Rows written before the unread group was left
+out can have that group as their highest count. Dan kept 300 from these rows on 2026-12-27, and it
+changes only once he approves.
 
 When the counter itself is not working, `claude-sync stuck` says so in every session through the sync
 notice: not installed (where the sync agents are), never polled since it was installed, stopped
@@ -7120,8 +7133,13 @@ that names the repository on a `mergeOnly` entry saying `deployingMerge` starts 
 the scope modes mod's own `judgeDeployStop`, which writes this merge to the night's record before
 it allows it. A merge it refuses stops the run with exit 1 in sleep mode's words, which say whether
 the same command may be sent again; so do a node that is missing or cannot run the mod's files and
-an answer it does not know. With no sleep record, one that cannot be read, or a repository whose
-entry does not say `deployingMerge`, the helper runs nothing new.
+an answer it does not know. Each of those three stops opens "Blocked overnight:" and not the
+helper's "Stopped:", after the helper's own "merge-when-ready: [time]", so the rule a sleeping
+session follows ("Sleep mode" below, `SEND_AGAIN_RULE`) takes it as sleep mode's own and the merge
+is sent again when the stop says so (#6116). What `bypass_sleep` hands to the helper's bypass
+refusal keeps that refusal's "Stopped: GitHub refused the merge", so a sleeping session leaves a
+merge past a required review for the morning. With no sleep record, one that cannot be read, or a
+repository whose entry does not say `deployingMerge`, the helper runs nothing new.
 
 An update the helper makes can drop the approval a pull request had, and without this the helper
 waited out the line and the checks before the merge was refused for it (claude-config#4868). So each update is armed with the review decision read just before it,
@@ -9076,12 +9094,14 @@ What a session now sees:
   to him: a hand back naming nothing is still refused, since that goes to the agent, and each
   notice is spooled for the orchestrating session's review in place of its message. One that
   cannot be spooled is shown anyway. `tests/test-sleep-silence.sh` runs the hook asleep and awake.
-- Nothing left running is silence.
+- Nothing left running is silence from this process check. The same hook then asks about the
+  scratchpad, which has its own rules ("What an agent leaves in the scratchpad", below).
 
-What it costs, at every hand back and every agent stop: one narrow read of the process table and
+What the process check costs, at every hand back and every agent stop: one narrow read of the process table and
 one stat per process group whose leader has gone. On 2026-11-25 the table held 1,017 rows and 8
-such groups (3 of them app helpers from login), and the whole hook took 100 to 119 ms (median
-107 ms, 7 runs, load average 71) when nothing was left. Start times, commands and the transcript
+such groups (3 of them app helpers from login), and the hook, which then
+held the process check alone, took 100 to 119 ms (median 107 ms, 7 runs, load average 71) when
+nothing was left. The scratchpad check runs after it and adds its own time, given in its section. Start times, commands and the transcript
 are read only once a group is tied to the session; with one process left and a 3.1 MB transcript
 it took 174 to 273 ms (3 runs). Since #4004 a tied group whose marker was made during one of the
 agent's calls also has the session's marker folder listed once (one stat per marker) and the
@@ -9131,11 +9151,12 @@ shell recorded.
 
 ### A repository's fast check when a builder hands back (#5338)
 
-Three hooks run before an agent's hand back is delivered (PreToolUse on SubagentHandback), each
-refusing at most twice for one agent and letting the third attempt through:
-`handback-claims-gate.sh` (a report that contradicts the agent's commands, below),
-`agent-leftovers-gate.sh` (a process its commands left running, above) and
-`builder-handback-check.sh`, this one.
+Three hooks run before an agent's hand back is delivered (PreToolUse on SubagentHandback):
+`handback-claims-gate.sh` (a report that contradicts the agent's commands, below) and
+`builder-handback-check.sh`, this one, each refusing at most twice for one agent and letting the
+third attempt through, and `agent-leftovers-gate.sh` (above), which counts apart what it refuses
+over: at most twice for processes the agent's commands left running, and at most twice for one
+hand back over the scratchpad (the agent's own folders and the `Scratchpad:` line).
 
 Over 30 days to 2026-12-17, 82 of 927 agents that committed handed back after their last test
 run ended red. `hooks/builder-handback-check.sh` runs the repository's own fast check at that
@@ -9211,6 +9232,114 @@ What it does not see, or was not measured:
 Tests: `hooks/test-builder-handback-check.sh` (a stand in script whose exit code a file in its
 tree chooses, and which logs where it ran, so "did not run" is read from the log) and
 `hooks/test-agent-commit-folders.sh` (the reader alone).
+
+### What an agent leaves in the scratchpad (#4056)
+
+On 2026-12-01 the personal MacBook's disk ran out with one orchestrating session's scratchpad at
+19 GB, nearly all copies of the repository and `git archive` exports that finished fix rounds and
+reviews no longer needed. The daily disk-clean job removes an ended session's leftovers (#3235);
+nothing looked at a session still running. So the same hand back check asks a second reader,
+`hooks/lib/agent-scratch.py`, after the process reader has let the hand back through.
+
+What it was set from, measured in that session's scratchpad on 2026-12-03 (111 folders, 6.4 GB
+left after two clear outs): copies of the repository held 75% of the bytes and tar files 10%. The
+median fix round left 7 MB and the median review 6 MB; the 90th percentiles were 89 MB and 35 MB;
+the 10 folders over 100 MB held 88% of everything. The largest single folders were a fix round of
+1.6 GB and a review of 1.5 GB. Measured again on 2026-12-27 over every scratchpad on that Mac (11
+of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th percentile was
+21 MB, the 11 folders over 100 MB held 63% of everything, and one session was over 2 GB.
+
+- **Which scratchpad** is read from the agent's own transcript, where Claude Code records its
+  `scratchpadDirectory`: some sessions' are at `/private/tmp/claude-<uid>/s/<12 digits>/scratchpad`,
+  a path that does not hold the session's id (eight on that Mac on 2026-12-27). A recorded path
+  outside `/private/tmp/claude-<uid>` is not read. With none recorded, the folder named for the
+  session's id is looked for. The transcript is `agent_transcript_path`, and where a hand back
+  carries none, `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`.
+- **An agent's own folder over 100 MB** (`AGENT_SCRATCH_LIMIT_KB`, 102400) refuses its hand back
+  until it removes what nothing needs (its own files: the copies and archives go first) or names
+  the folder in its report with why it stays. The refusal gives the folder's size, split into copies
+  of the repository, archives and other files, and what makes it the agent's.
+- **Whose folder it is** comes from evidence, never from a mention. A folder is the agent's when its
+  transcript shows it writing there: a file tool that worked, or a Bash command that writes into it
+  (a redirection, a mkdir, a copy, an unpacked or written archive, a clone, a worktree, a download),
+  read by `lib/call-reading.py` with the programs that fill a folder added. Only a word that names a
+  place outright counts. A word still holding a `$` or a backtick, a `-` (standard output), a place
+  on another machine, a relative word after a `cd` that may not have run, and a command with an
+  option the reader does not know all give no folder. A Read, an `ls`, a
+  search, a copy out of it, a removal and a command a hook refused do not count, nor does a write
+  only a script's own text shows. Failing that it is the one folder the agent's brief names; a brief
+  that names two gives neither. Something in it must also have changed since the agent began. On
+  2026-12-28, read over the 51 agents of one session, 40 briefs named one folder and all 40 of
+  those agents were given it by their own writes as well.
+- **A report names a folder** by its path, or by its bare name standing alone, a period at the end of
+  the sentence allowed. A name that is one plain word (`repo`, `tree`) needs `scratchpad/` before it.
+- **A scratchpad over 2 GB** (`AGENT_SCRATCH_LIST_KB`, 2097152), **or a low disk** (the free space
+  check exits 3 or 4), refuses the hand back until the report carries a line beginning
+  `Scratchpad:`, which the refusal writes out: the total in folders and loose files, the finished folders holding it with their
+  sizes and when each was last written, what is in folders not known to be finished, and the disk's
+  answer. The report is what reaches the orchestrating session at every hand back, whether it was
+  idle (when the hand back arrives as a prompt) or busy (when it arrives as a queued message, which
+  runs no prompt hook: 475 of 843 hand backs in that session). Below both, nothing is said.
+- **Finished** means all of this: an agent that wrote to it has stopped, nothing in it has changed
+  since, every file in it was read in this walk, and no agent still at work names it. Each stop
+  records the folders its agent wrote to, with the time, in
+  `~/.claude/state/agent-scratch/<session>.json`, under a lock. A hand back records none, since
+  another hook on the same event can still refuse it. An agent is at work until its own stop, and
+  again once it is sent a message or takes a step after that stop (a fix round, or a stop another
+  hook refused). What it names is read from its transcript, its brief, every later message to it and
+  its own tool calls, for `AGENT_SCRATCH_SCAN_SECONDS` (2) at most, and where that
+  runs out no folder is listed and the line says why. An agent that ended with no stop counts as at
+  work, so what it named is never offered. An agent a workflow started counts too, though its
+  transcript is in the workflow's own folder. A loose file is counted apart and never offered. The lock is held only while that record is read and written, after
+  the walk and the free space check are done, so agents handing back together never wait on one
+  another's measuring, and it is waited on for `AGENT_SCRATCH_LOCK_SECONDS` (1) at most.
+- **The whole hook ends inside its 30 second timeout**, since a hook stopped at its timeout is read as
+  a refusal. This check may still be running 25 seconds after the gate started (`ALL_SECONDS`) and no
+  later, whatever came before it: the gate tells it how long the process check took, and every wait
+  is cut to what is left. The process check's two process listings (5 s each) and this check's
+  bounds add up to that: the agent's own transcript (`AGENT_SCRATCH_READ_SECONDS`, 3), the walk (6),
+  the free space check (`AGENT_SCRATCH_DISK_SECONDS`, 3), the search and the wait for the lock. All
+  are settings, not measurements, and a row of the suite adds up the code's own numbers against the
+  registration. The process check's own read of the transcript has no bound, so what it takes comes
+  out of this check's time. The free space check is run with its `top` and `ps` readings turned off:
+  only its first line and exit code are used here, and those readings, which come after the first
+  line and only on a warning, could use up the whole bound just when the disk is low.
+- One hand back is refused at most twice; the third attempt goes through and what it left is spooled
+  for the orchestrating session, as the process half does. The count starts again only once the
+  agent's transcript shows a hand back that was accepted, so a fix round sent to the same agent is
+  asked again, and a hand back another hook refused is not. Where the transcript could not be read
+  in time the count goes on as it stood and is never started again. At a stop nothing is refused.
+- **Several events can describe one folder** (a hand back, its retry, the stop after it, a later
+  hand back of an agent that was sent on), and each runs as a process of its own, so what one saw
+  reaches the next only through the session's record and the agent's transcript. The record holds, for
+  each agent and folder, that a hand back was refused over it and that a notice
+  said it. A hand back is always judged by its own report. A folder over the limit is said in a
+  notice once for its agent, by the first event to reach it: a hand back let through without
+  naming it, or a stop. A stop carries no report, so it reads the transcript, and stays quiet about a
+  folder only where a hand back that was accepted named it: one this check let through and another
+  hook then refused reached nobody. Where the last hand back has no answer in the transcript yet, the
+  stop waits for it, no longer than its bound on that read. The record is per agent: one agent's report does not answer for
+  another agent's use of the same folder. A stop takes no disk reading, since it asks for no line.
+- **It removes nothing.** The agent removes its own files; the orchestrating session removes the
+  finished folders of its own scratchpad, which are its own. Anything else is Dan's to decide.
+- **When it cannot measure it says so**, never a size of zero: no temp folder for the session was
+  found (once a session), an entry could not be read, the free space check gave no measurement (any
+  exit but 0, 3, 4 or 5, or no answer in time), or the walk ran past its bound
+  (`AGENT_SCRATCH_SECONDS`, 6; the agent's own folders are walked first, and one cut short is named; a walk of the 6.4 GB scratchpad, 191,756 files, took 3.4 s at load
+  13.5). Each gives the size it did see as a floor. A session with a temp folder and no scratchpad
+  holds nothing, and is quiet.
+- **When another hand back holds the session's record past the wait it says COULD NOT TELL**, and
+  lets the hand back through: a refusal it cannot count could be given without end, so none is
+  given. What it measured is still said and spooled, and the agent's folders are not recorded as
+  finished. It never waits longer than the bound and never passes in silence. A record that is there
+  and cannot be read is said the same way and left as it is; moving the file aside starts a new one.
+
+What it costs: on 2026-12-27, over a scratchpad of 1.3 GB in 45 folders with that session's 43 agent
+transcripts, the scratchpad check took a median of 830 ms at a stop, 735 ms at a hand back with
+nothing to ask and 950 ms where the line was asked for (5 runs each, load average 34 to 57).
+
+Tests: `hooks/test-agent-scratch.sh`, on small trees of real files with the limits set in
+kilobytes to match, and a stand in for the free space check.
 
 ### A time limit that ends the whole process group (#3578)
 
@@ -17934,12 +18063,44 @@ always was, and says the load it was judged at (claude-config#1330).
 ## The low free space warning
 
 `hooks/check-free-space.sh` measures the data volume's free space; `hooks/free-space-nudge.sh` runs
-it on every prompt and says its answer once per distinct answer per session (the verdict, the free
-space rounded down to 5 GB, and whether swap is over its share). The check answers by exit code: 0
+it on every prompt and says its answer once per session for each verdict (with whether swap is over
+its share), and again only when free space, rounded down to 5 GB, is lower than the lowest already
+said, so a figure hovering on a 5 GB line is not said over and over. The check answers by exit code: 0
 room, 2 could not measure (never the same as fine), 3 under the floor (`FREE_SPACE_FLOOR_GB`, 20),
 4 above the floor but falling fast enough to reach zero within `FREE_SPACE_HORIZON_HOURS` (6).
 `--report` always says how much is left and either the rate or why there is none; the disk-full
 skill reads it rather than measuring a rate a second way.
+
+`hooks/free-space-tool-nudge.sh` says the same answer after every Bash call (claude-config#4056),
+because a prompt is not a reliable event for an orchestrating session. The reading, the 5 GB bands
+and the record of who was told what are shared, in `hooks/lib/free-space-answer.sh`. A command that
+exits non zero is reported as `PostToolUseFailure` and never as `PostToolUse`, and commands are what
+fail first on a full disk, so it is registered on both. On 2026-12-01 the check answered under the floor at
+1:41 PM ET with 20.3 GB left, but that session had sat idle since 1:38 waiting on five agents, so it
+heard the warning only at 2:00 PM, at 8.6 GB, when the next hand back arrived; the disk ran out at
+about 2:26. Free space had fallen from 27.2 GB at 1:29 to 8.0 GB at 2:00, about 38 GB an hour, while
+the agents made a Bash call every 7 seconds at the median and within 55 seconds nine times in ten
+(that session's agent transcripts, 11-30 to 12-03). So each agent hears the warning after its next
+command, keyed by its own agent id, and is told to make no new copy of the repository, to remove
+the copies and archives in its own folder, and to hand back saying the disk is low if it needs more
+room, which wakes the session; the session hears it after its own next command, pointed at its
+agents' finished folders. On a tool call the last answer is used again for
+`FREE_SPACE_NUDGE_REUSE_SECONDS` (60), so five busy agents run the check about once a minute, not on
+every command, and nothing else (the Xcode sweep) is started from there. What the session's own
+tool call was told is recorded apart from what its prompts were told (the session's key with `-tool`
+after it), so its next prompt still says the warning, starts the sweep and names the disk-full
+skill; only the other order is quiet, a tool call after a prompt that said the same answer. A
+healthy answer on any event, an agent's tool call included, clears the record of every hearer of the
+session, so a second fall is told to all of them. Swap nearly full on a disk with room (exit 5) is a
+recovery of the disk too, and clears all but its own warning. A prompt always runs the check, and its reading
+is kept as the last one just as a tool call's is, so a tool call inside the reuse window never
+answers from a reading older than one a prompt has already acted on. That reading and what each
+hearer was told are kept in `FREE_SPACE_NUDGE_STATE_DIR` (default
+`$TMPDIR/claude-free-space-nudge`). At the worst rate measured
+that afternoon, 20 GB is about 30 minutes of notice; the scratchpad alone filled at most 1.3 GB in
+10 minutes and 1.8 GB in an hour (its surviving files' change times, 11-30 to 12-03), so it cannot
+use the floor up between two tool calls. What fills the disk faster than that is the triage
+sequence's to find.
 
 The rate is a claim about a trend, so it is refused more often than given. Each run adds a reading
 to a six hour history under `$TMPDIR/claude-free-space`. No rate is stated over a span under
@@ -19673,6 +19834,21 @@ then is touched the same way, so its tools come back at the end of that turn. A 
 be touched is named in the session (by a turn's look only the first time) and tried again at the
 next look or mod-kit reload. If a mod's tools are still missing, a new session brings them back.
 
+Every open session shares the one mods folder, so a touch made for one session loads that mod again
+in all of them. Until #6147 each session knew only its own touches, and took another session's for a
+real change. mod-kit also starts again when Claude Code replaces the hooks worker every mod shares
+(a mod that holds it past the heartbeat), so on 2026-12-31, with nothing installed for hours, each
+such start touched about 15 mods and every other session's next start touched them again. Now each
+session keeps the text of every manifest it has read, and a manifest whose time moved while its text
+stayed the same has not changed, whoever touched it. A module's own files still count by their time.
+So with nothing really changed, no start and no turn touches anything. After a real change each open
+session still touches the mod once at its next mod-kit start, and once more at a turn if another mod
+it depends on changed too, since each session has to load the mod again after its own copy of the
+other mod; later turns and starts add none. A session whose mod-kit is from before #6147 can go on
+making needless touches until it loads the new one, and those still load the mods again in every
+session, but a session on the new one never answers them with touches of its own. The first start on
+the new copy has no texts to compare, so it goes by the times once more.
+
 A mod that loads again before a mod it depends on keeps that mod's older members (#1281, measured on
 Claude Code 2.1.302 with two throwaway mods in a headless session that hot reloads): the provider
 reloading afterwards does not reach it, and a call to a member added since throws at the call site,
@@ -19697,7 +19873,8 @@ helper, mod-kit's `hooks/held.ts`, kept as a byte for byte copy at `hooks/mod-ki
 mod, so a prompt a mod sends or an answer Dan gives is not lost when the mods reload mid wait.
 `tools/check-mod-shared-parts.sh` holds each copy to mod-kit's and fails a mod that reads a
 `TypeError` by hand. Overnight every call is still refused while the mods are out of step (none can
-be checked for a merge or deploy), but at the worker's next Stop the driver lets it rest a minute,
+be checked for a merge, deploy or database change), but at the worker's next Stop the driver lets it
+rest a minute,
 touching its own manifest so it loads again while idle, then starts it again; still out of step, it
 stops for the night with its claim parked and the reason in the morning report.
 
@@ -20199,7 +20376,7 @@ always runs.
 
 #607 to #609, #605, #610, #663, #667, #688, #690, #698, #700, #703, #705, #707, #712, #726, #730,
 #743, #744, #939, #1012, #1190, #1252, #1306, #1484, #1682, #1765, #1814, #1830, #2100, #2467,
-#5821
+#5821, #6147
 
 </td></tr>
 <tr><td>
@@ -23505,7 +23682,7 @@ same code on this Mac only. Any other `gh` command goes ahead with one dim line,
 structural
 labels are also what `/next-issue`'s structural slot brings forward: `rank-next-issues.py` gives the
 last pick of every picker to the highest ranked open structural issue when no pick is one, never in
-place of a p0, a p1 or a lesson sweep, and `test-rank-next-issues.sh` holds its list to this one.
+place of a p0 or a p1, and `test-rank-next-issues.sh` holds its list to this one.
 Once its cooldown has passed, the end of turn issue review runs `hooks/lib/area-check-review.mjs`
 (the mod's `hooks/weekly.ts` under node) before it reads the spool. Once a week the review carries
 one line of this Mac's counts for the last 7 days (sessions loaded, first writes judged and held,
@@ -25394,9 +25571,69 @@ reader. By day the same reader lets a clean push through without a question
 (`hooks/db-write-ask.sh`) and asks you about any other, naming the file and the statement. At night
 a question would approve itself, so the push is refused in place of being asked about, and so is a
 statement that deletes sent by `supabase db query`, `psql`, or the `execute_sql` and
-`apply_migration` tools of any Supabase server. A refused change is kept for the morning like any
-other refused action; a push refused only for want of a dry run is told to run one and send the
-push again.
+`apply_migration` tools of any Supabase server. A refused change is kept for the morning with a
+mark that other refused actions do not carry (#6116): that it deletes data, or that it could not be
+told to delete nothing, and the reader's reason. Every route that holds a call asks the same reader
+for that mark through one function (`heldDatabase` in `hooks/register.ts`, over `heldMark` in
+`hooks/nightdatabase.ts`): the reader's own refusal, a call tonight's lists hold (`supabase db push`
+or `supabase db reset --linked` in a repository that applies no change tonight, an `apply_migration`
+or `execute_sql` through the connector, a `drop table` among them), and a call refused as banned
+that also holds a database change (`git push --force && supabase db push`). A call that names no
+database client, or that the reader clears, carries no mark, so a held merge or a clean push is not
+asked about for this. A missing dry run and a reader that fails or times out are each marked as
+could not be told. So is a call whose command cannot be read at all, as when a session's mods are
+out of step, but only where its text could name a database client (`namesClient` in
+`hooks/nightdatabase.ts`: `supabase` or `psql` in any case, once quotes, backslashes and continued
+lines are taken out) or it is a connector's database tool. Every other call that cannot be read is
+still refused and still kept for the morning, without the mark, so `echo hi` is not a question about
+a database (#6133). Working out the mark never lets a call through: the
+refusal is decided before the reader is asked, and a reader that throws is a mark. A row the lists
+held keeps the lists' reason beside the mark, and with the mark it is a 9.n row, never a 4.n one,
+so every row asked every time sits under one number. The morning prompt says both reasons on the
+row's line, no fact settles such a row, and it is asked of you every time: the morning tool refuses
+one given with no `needs`, with `waitsOn`, or with any `needs` but `cannot-be-undone`, and asks one
+given that way whatever the session recommends. A row kept before the mark existed reads as it did.
+The refusal of a banned call whose kept row carries the mark says you are asked about it whatever
+the session would recommend, where an unmarked one says only if it needs you. One function
+(`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
+read that failed. A newer hold with no mark changes nothing of the stored row. One that carries a
+mark gives the row its mark, and its own label and reason too where it brings a reason or the
+stored row had none; otherwise the stored label and reason stay. A mark for deleting data is never
+replaced by one that could not be told.
+What the session does with the call outside that tool is still held only by the prompt's words and
+the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
+reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:
+the session does as that refusal says.
+
+Which refusals a sleeping session may follow is one rule (`SEND_AGAIN_RULE` in `hooks/sendagain.ts`,
+said to every overnight worker by `WORKER_NOTE`, and the fourth exception of "A refused command is
+final" in `payload/skills/orchestrate/agent-rules.md`). Only a refusal sleep mode itself words is
+followed, told by how it starts: "Refused: sleep mode is on", "Blocked overnight:" or "Refused
+(scope modes, at the permission prompt): Dan is asleep". The merge helper's own stops for sleep mode
+(`deploy_stop` in `hooks/lib/merge-sleep-mode.sh`) say "Blocked overnight:" after the helper's
+"merge-when-ready: [time]", and the rule said to a worker names that form; the agent rules do not,
+since a dispatched agent never runs the merge helper. Of those, the ones that say the command may
+be sent again or how to write it are these. A database change with no dry run behind it, or one the
+reader says how to write, is done that way once. A merge held by the stop after a failed deploy
+("This refusal is not final: send the same command again ...") is sent again each time the refusal
+says so, after the wait it names, until it goes through or the refusal says it is final for
+tonight; so is a merge the helper stopped because the sleep record or the mod could not be read
+("Run the same command again once that can be read or sleep mode is off"). A call making more than one merge where a merge deploys, a merge that names no pull
+request, a merge in neither pinned form, and a command that cannot be read ("you may send it
+again", "You may send it again written so that ...") are each sent again once, written as the
+refusal says. A permission prompt denied unjudged, a call whose own check failed ("Try it again
+once"), and a call whose check was cut before it judged ("try it again once", worded by
+`callCutRefusal` in `hooks/cutstops.ts` while this Mac sleeps, where an awake session still reads
+mod-kit's "Blocked: scope modes could not check this call") are sent again once. A refusal that starts any other way (another gate's, the auto mode
+classifier's) stays final apart from the no verdict rule, and an override or a skip flag a refusal
+names is never a way to send a call again. `tests/sendagain.test.ts` in the mod builds each of those
+refusals and checks that the rule's own test covers it, and
+`payload/skills/orchestrate/test-orchestrate-skill.sh` fails when a line of the mod's hooks, or of
+`hooks/lib/merge-sleep-mode.sh`, says to send a call or run a command again and has no case, there
+or beside that check for the helper's lines, and when a stop that file words itself opens with none
+of the three openings.
+
+What the reader counts as deleting, and as a change it cannot tell:
 
 - Deletes data: `DROP TABLE`, `SCHEMA`, `DATABASE`, `COLUMN`, `MATERIALIZED VIEW` or `OWNED`, any
   drop with `CASCADE` that can reach one of those, `TRUNCATE`, `DELETE`, a `MERGE` that deletes, a
@@ -25662,8 +25899,11 @@ was noted (its work merged, its worktree gone, GitHub answering again, every ref
 is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
 or because it was already put to him or is a noted question during an interview he asked for:
 any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
-was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
-asked, and lists it under Needs a look when one session asked more than eight.
+was a question, recorded and posted as settled without asking him, never as his answer. The one
+row never settled that way is a database change held overnight because it deletes data or could not
+be told to delete nothing (#6116): the tool refuses it unless it is asked. Each report says how many
+pickers the morning before it asked, and lists it under Needs a look when one session asked more
+than eight.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,

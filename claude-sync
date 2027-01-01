@@ -19997,7 +19997,7 @@ processes_stuck_records(){   # $1 = now
 
 # Status's line about the counter.
 report_processes_job(){   # $1 = the agents folder
-  local plist="$1/$PROCESSES_LABEL.plist" hb when pid ver outcome top prog total limit unread reason age dir
+  local plist="$1/$PROCESSES_LABEL.plist" hb when pid ver outcome top prog total limit unread reason age dir most
   dir="$(processes_dir)"; hb="$dir/heartbeat"
   if [ ! -f "$plist" ]; then
     echo "process counter: not installed, so nothing notices one command line running away into hundreds of copies before the process table fills. Install it with: claude-sync install-autosync"
@@ -20015,10 +20015,12 @@ report_processes_job(){   # $1 = the agents folder
   elif [ "$age" -ge "$PROCESSES_STALE" ]; then
     echo "process counter: installed, but it last polled $(age_in_words "$age"). Its output is in ~/.claude-sync.log."
   else
-    echo "process counter: running, last polled $(age_in_words "$age"): ${total:-?} processes of a limit of ${limit:-?}, the most copies of one command line ${top:-?} copies (${prog:-?}). It stops nothing.$( [ "${reason:--}" = "-" ] || printf ' But: %s.' "$reason")"
+    most=", the most copies of one command line ${top:-?} copies (${prog:-?})"
+    [ "$top" != 0 ] || most=""
+    echo "process counter: running, last polled $(age_in_words "$age"): ${total:-?} processes of a limit of ${limit:-?}$most. It stops nothing.$( [ "${reason:--}" = "-" ] || printf ' But: %s.' "$reason")"
   fi
   if [ -e "$dir/warning" ]; then
-    echo "  A runaway warning stands, in $dir/warning; the session notice names the command."
+    echo "  A runaway warning stands, in $dir/warning; the session notice says more."
   fi
   return 0
 }

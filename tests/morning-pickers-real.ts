@@ -95,7 +95,7 @@ const world = async () => {
     return r
   }
   const morning = (o: { merges: number; look: string[]; banned: number } = { merges: 5, look: [1, 2, 3, 4].map(k => `Kind ${k}: a row`), banned: 5 }) =>
-    wire.setMorningRows($ as never, { questions: questions as never, parked: [], ...o })
+    wire.setMorningRows($ as never, { questions: questions as never, parked: [], merges: o.merges, look: o.look, banned: Array.from({ length: o.banned }, () => ({})) as never })
   const reload = async (tag: string) => {
     wire = await reloaded(tag)
     return wire
