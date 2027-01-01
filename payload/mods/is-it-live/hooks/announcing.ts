@@ -643,19 +643,19 @@ export async function announcementPressed($: EngineInterface, p: { verb: Pressed
   $.ui.toast(settledOf(a, how, await takeDown($, p.row)))
 }
 
-/**
- * The session's first prompt carries the line its start said to Dan, once: `r` is what the prompt
- * came to beneath, handed back with the line added to its context. Called from the one
- * prompt.submit hook this mod may register (drafts.ts), since the engine takes one per event.
- */
-export async function withAnnouncementLine<T extends { context?: readonly string[] }>($: EngineInterface, r: T): Promise<T> {
+export async function announcementLine($: EngineInterface): Promise<string> {
   try {
-    const line = (await $.state.get(lineRef)).value
-    if (!line) return r
-    await $.state.set(lineRef, '')
-    return { ...r, context: [...(r.context ?? []), line] }
+    return (await $.state.get(lineRef)).value ?? ''
   } catch (err) {
-    $.ui.log(`is-it-live: could not hand the session the line about announcements still owed: ${msg(err)}`, { to: 'debug' })
-    return r
+    $.ui.log(`is-it-live: could not read the line about announcements still owed, so the session was not handed it: ${msg(err)}`, { to: 'debug' })
+    return ''
+  }
+}
+
+export async function announcementLineSaid($: EngineInterface): Promise<void> {
+  try {
+    await $.state.set(lineRef, '')
+  } catch (err) {
+    $.ui.log(`is-it-live: the session was handed the line about announcements still owed, but it could not be cleared, so the next prompt carries it again: ${msg(err)}`, { to: 'debug' })
   }
 }

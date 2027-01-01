@@ -368,6 +368,22 @@ for d in "$dir"/*/; do
       *) echo "check-mod-shared-parts: $name's $at times its work itself ($what), so a busy Mac can fail it with nothing broken: compare the work with a yardstick through $measure, which keeps measuring before it fails." ;;
     esac
   done <<< "$timings"
+  returned="$(python3 -I "$TS_SOURCE" returned-notes "${d%/}")"; rc=$?
+  if [ "$rc" -gt 1 ] || [[ "$returned" != *$'read\thooks='* ]]; then
+    failed=1
+    echo "check-mod-shared-parts: $name could not be read for notes added to a submitted message's result (the reader exited $rc), so it was not checked."
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    [ "$at" = read ] && continue
+    failed=1
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether its note on a submitted message reaches the session was not checked." ;;
+      stand-in) echo "check-mod-shared-parts: $name's $at is a stand-in for Claude Code that hands a submitted message's context back, which Claude Code does not, so a note that never reaches the session passes its tests: return { text: e.text } and record e.context where the test reads it (#6182)." ;;
+      *) echo "check-mod-shared-parts: $name's $at adds a note to what next returned for a submitted message, which Claude Code drops, so it never reaches the session: hand it down instead, next({ ...e, context: [...(e.context ?? []), note] }) (#6182)." ;;
+    esac
+  done <<< "$returned"
   # uncounted patterns (#3924): a file that imports counted() hands every pattern it runs through
   # it, so its tests count the steps each takes, which the Mac's load cannot move as it moves a time.
   # A pattern run without it is work no count sees. Read by ts_source.py uncounted-patterns, whose
