@@ -7042,6 +7042,23 @@ title and what holds it (claude-config#5106): on 2026-12-15 a run waited 93 minu
 conflicted with main, saying only that it waited. Checks still running and a conflict GitHub has
 not worked out are still waited for. A fork's pull request is never the base, and of two open ones
 from the branch the lowest numbered is, as `old-pull-requests.py` judges.
+Each check of the base is read by its newest run (claude-config#5869), through `mt_check_verdicts`
+in `hooks/lib/merge-read.sh`, as the helper reads the pull request's own checks and as
+`old-pull-requests.py` has sorted a base since claude-config#5656. The helper used to stop on any
+run of the base that had failed, so a base whose check failed and passed when run again was listed
+by the sorter as ready to merge and then stopped the helper with "has a check that did not pass".
+Now that base is waited for. A failed check that is being run again is waited for too, as a check
+still running is, because the run may pass and a stop would need a person to start the helper
+again; the first look after that run fails stops. Where a run of a check has no date that can be
+read, every run of that check counts, and runs that share the newest start time all count, so a
+failure among them still stops it, and a pass in another workflow's job of the same name never
+answers for a failure. A list of checks that cannot be read stops it as an unread base does, never
+as a base with no failed check. The helper and the sorter still differ in two ways. They differ on
+which endings count as failed: the helper stops on the endings in `FAILED_ENDING_JQ`, and the
+sorter asks about every ending that is not a pass. And they differ on what one check is: where two
+sites post a check of one name and no workflow name, `mt_check_verdicts` reads their runs as one
+check, so a later pass from one site hides the other's failure, and the sorter (`runs_that_count`
+in `old-pull-requests.py`) keeps them apart by the site of each run's details link.
 A pull request the others in line need merged first goes to the front with `--first`
 (claude-config#2474). On 2026-11-08 #2471 made the sync suite cheaper, which the five pull requests
 ahead of it needed to pass CI, and each of them would have held the line for about 50 minutes of mostly
@@ -7052,7 +7069,10 @@ to the front before it. It says how many it went ahead of, and each run it passe
 changes only the order: the update, the checks, the review and every gate judge its merge as any
 other. It is refused, said, and the run joins at the back when the pull request's own checks are
 failing, since it is then not the fix the others need, and not honoured, said, when its checks cannot
-be read. A run at the front that is passed over joins again at the back, so a stuck one cannot take
+be read. Each check is judged by its newest run there too (claude-config#5869), through
+`mt_check_verdicts`: it used to be refused for any run that had failed, so a pull request whose
+check failed and passed when run again was kept from the front, and one whose failed check is
+being run again now goes to the front as one whose checks are still running does. A run at the front that is passed over joins again at the back, so a stuck one cannot take
 the turn again and again. A helper started before this change reads the line in number order, so a run
 at the front stays behind its place rather than pass it, and the two never both take the turn.
 While it waits in line
@@ -7070,12 +7090,48 @@ only when the line stands still for its line budget, so a run behind a very long
 outlast is-it-live's 24 hour window for a background merge. And
 each time the turn comes to a run it first reads how long the repository's recent check runs took
 (the longest of the ten most recent heads among its latest successful pull request runs, each head
-timed from its first run created to its last finished; claude-config's took 15 to 23 minutes on
-2026-10-24). A run passed over and given the turn back with less of its deadline left than that
-does not take it: it gives its place up so the next pull request goes at once, and stops, exit 3,
-which a rerun resumes. A whole deadline shorter than the check runs stops at once for a person,
-exit 1. With no runs to measure, or a list GitHub would not give, it says so and takes the turn as
-before.
+timed from its first run created, so a wait for a runner counts, to the last finished of the runs
+started with that one; claude-config's took 15 to 23 minutes on 2026-10-24). A re-run is left out,
+since it can finish hours after the run was created, and so is a failed run, which can end early.
+It is the longest and not a typical one because the two errors cost differently (L648): a figure
+too long refuses a turn the run might have finished, which costs that run a rerun, and one too
+short lets it take a turn and run out, which costs everyone behind it. A run passed over and given
+the turn back with less of its deadline left than that does not take it: it gives its place up so
+the next pull request goes at once, and stops, exit 3, which a rerun resumes. A whole deadline
+shorter than the check runs stops at once for a person, exit 1. With no runs to measure, or a list
+GitHub would not give, it says so and takes the turn as before.
+Two things made that figure read days long for checks that took minutes, and each stopped a green
+pull request until it was run again with a deadline of weeks (claude-config#5770). First, GitHub's
+list of runs has no finish time, only `updated_at`, the last time it touched the run, and it
+touches a run again about 90 days on: run 37078909535 of claude-config was created on 2026-10-02,
+its one job finished 7m 07s later, and on 2027-01-01 the list gave it as touched on 2026-12-31,
+129607 minutes after it began. Second, every run of a commit counted as one check run, so on
+2026-12-29 a description check started by an edit a day and a half after tests that took 41
+minutes made them read as 2344 minutes. Now a run counts toward its commit's check run only when
+it was created within ten minutes of the commit's first run in the list (`CHECK_GAP`). Measured on
+2027-01-01 over claude-config's 474 successful first runs on 463 commits since 2026-12-13: 467
+began in the same second as their commit's first run, 6 began 61 to 82 seconds after it, and 1
+began 2602 seconds after it, when a draft was marked ready at its turn, with none between. Ten
+minutes keeps the 6, and the most a stray run inside it can add is ten minutes and its own length.
+And where the list's own figure is longer than the time left, the helper reads the jobs of each
+run the list times past it, longest first (`actions/runs/<id>/jobs`), and times the run by the
+last `completed_at` among them. The list's figure is never shorter than the real one, so when it
+fits the time left no jobs are read: nothing is added to the one read of the list on an ordinary
+day. The first run whose jobs say it really took longer than the time left refuses the turn and
+ends the reading, so a repository whose checks really are longer than the deadline is still
+refused, for one read. Because the reading ends there, the refusal gives that run's time as what
+at least one recent check run took: a run further down the list may have taken longer. The most
+it reads is one for each of the 50 runs the list holds, and a run's jobs are read once in a
+helper's run however often it weighs its turn. A run whose jobs give no finish time is left out
+and said with the take; where that leaves none, it says the time could not be measured and takes
+the turn, as it does with no runs. One read holds 100 of a run's jobs (`JOBS_PAGE`). A run with
+more than that refuses the turn when a job among the 100 already finished past the time left,
+and is otherwise left out and said as a run with more jobs than were read, since a job that was
+not read may have finished later. A read of a run's jobs that
+GitHub fails is asked again as the list is, then said with GitHub's error, and the turn is taken.
+What this does not see: a repository whose pull requests all pass a small workflow at once and
+run their suites only when marked ready more than ten minutes later is timed by the small
+workflow, so it reads too short there.
 A GitHub read that fails on GitHub's server (an HTTP 5xx, or a request it took and did not answer
 in time) is asked again, four times over about a minute, before it stops naming the last error; an
 answer GitHub actually gave, such as a 404, is believed the first time, and nothing merges on a
