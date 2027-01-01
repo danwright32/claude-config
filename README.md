@@ -20368,8 +20368,10 @@ brings a stale one back. Claude Code's core stands in for a guard's tests the sa
 when the test kit has not already checked it (2.1.307's kit does, 2.1.304's did not), so no call is
 judged twice, and `reasonOf` reads a refusal as the named mod's own reason in either form a refusal
 reaches a test ("Permission to use <tool> denied by plugin <mod>: " before it, or bare); the scan
-fails a test raising the chain itself (`engine.tool.check`). The settled look of all mods is
-`docs/mods-design.md`. A file a command reads (a patch, a script fed on standard input, a commit
+fails a test raising the chain itself (`engine.tool.check`). A comparison of two timings is made the
+same way, by `takesUnder` in mod-kit's `tests/fastest-times.ts` (#6145), and the scan fails a test
+timing its work itself. The settled look of all mods is `docs/mods-design.md`. A file a command
+reads (a patch, a script fed on standard input, a commit
 message's `-F` file) is read only through `inputTexts` in `hooks/inputs.ts`, kept by each mod that
 reads one at `hooks/mod-kit/inputs.ts` (#1765): a device (`/dev/stdin`, `/dev/fd/0`, `/proc/...`) is
 never touched and anything but a regular file (a fifo, a link to a device) is never opened, since a
@@ -25335,6 +25337,22 @@ load failed 20 of 20 with nothing broken, and passed 20 of 20 on the shared ceil
 load. It is a ceiling for hangs, not a judgement of speed. `tools/check-mod-shared-parts.sh` fails a
 test file, in any mod, that takes `test` from `claude-code/testing` itself, naming the `cp` and the
 import to use instead.
+Since #6145 a mod test that compares two timings does it through `takesUnder` in mod-kit's
+`tests/fastest-times.ts`, kept by the mods that need it (the design round guard and manual steps) as
+a byte for byte copy beside the hang ceiling's. It is handed a yardstick, the subject, the limit and
+the least number of rounds. It runs the two turn about, keeps the fastest time of each, and may pass
+only once the least number of rounds has run. A ratio still over the limit then is no failure yet: it
+goes on measuring, passes at the first round that brings the ratio under, and fails only once a
+minute has gone, half the hang ceiling, saying the ratio, both fastest times and the rounds it ran.
+Before, two of the guard's comparisons failed on a busy Mac with nothing broken, at loads of 66 to
+136, and each failure cost a full opening check of 20 to 43 minutes. A test has no processor clock to
+read instead (`process` and `Bun` are undefined in the runner), and the scans these tests guard
+against are in the guard's own code, which a count of pattern steps cannot see.
+`tools/check-mod-shared-parts.sh` fails a mod test, mod-kit's own included, that reads elapsed time
+itself (the global `performance`, `process.hrtime`, `Bun.nanoseconds`, or one reading of `Date` taken
+from another), by file and line, through `tools/lib/ts_source.py own-timings`. A `Date.now()` written
+into a record and the test clock's `now()` pass. Not followed: `Date` read through a helper, or two
+readings compared without a subtraction.
 Since #1778 the same file also ends what each test held. A stand-in that never answers (a call
 that hangs, a question nobody answers, a wait that never comes) is not stopped when its test ends:
 Claude Code cuts the hook off about five seconds of real time later, and what the mod does after
