@@ -43,7 +43,7 @@ def call(tid, command, when, tool="Bash", **more):
 
 
 files = {
-    "-Users-someone-Apps-alpha/sess1.jsonl": [
+    "-Users-someone-Apps-alpha/11111111-1111-4111-8111-111111111111.jsonl": [
         call("t1", "rg -rl zebrawood .", recent),
         call("t2", "ls -la", recent),
         call("t3", "gh auth status", recent),
@@ -57,7 +57,7 @@ files = {
             {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "rg -rl zebrawood ."}}]}}),
         '{"type": "assistant", "timestamp": "' + recent + '", "message": {"content": [{"type": "tool_use", "name": "Bash", "inp',
     ],
-    "-Users-someone-Apps-alpha/sess1/subagents/agent-a1.jsonl": [
+    "-Users-someone-Apps-alpha/11111111-1111-4111-8111-111111111111/subagents/agent-a1.jsonl": [
         call("t5", "open quarterly-zebrawood.html", recent, isSidechain=True),
         call("t1", "rg -rl zebrawood .", recent, isSidechain=True),
     ],
@@ -83,7 +83,7 @@ fi
 chmod 755 "$P/-proj-shut"; rmdir "$P/-proj-shut"
 run --root "$P"
 exits "#5333 a replay of the last 30 days ends well" 0 "$rc" "$out"
-check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
 check "#5333 it counts each Bash call once by its id, and no other tool's" "Bash calls, once by id: 7" "$out"
 check "#5333 it says how many transcripts it read" "transcripts read: 3" "$out"
 check "#5333 it counts the line that is not JSON" "lines that were not JSON: 1" "$out"

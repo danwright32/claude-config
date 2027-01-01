@@ -368,8 +368,9 @@ class TreeReader:
             first = {path for pattern in patterns for path in under(bases, pattern)}
         elif name in GLOBS:
             receiver = self.text(call.func.value) if attribute else set()
-            if any(FOLDER.search(text) for text in receiver):
-                first = {text.rstrip("/") + "/" + pattern for text in receiver for pattern in first or {"*"}}
+            under_receiver = {text.rstrip("/") + "/" + pattern for text in receiver for pattern in first or {"*"}
+                              if FOLDER.search(text) or relative(pattern)}
+            first = {path for path in under_receiver if FOLDER.search(path)} or first
             bases = self.option(call, BASES)
             if bases:
                 first = {path for pattern in first for path in (under(bases, pattern) if relative(pattern) else {pattern})}

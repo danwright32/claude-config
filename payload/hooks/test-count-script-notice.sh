@@ -882,6 +882,28 @@ from pathlib import Path
 root = Path.home() / ".claude"
 root /= "projects"
 print(len(list(root.rglob("*.jsonl"))))
+### met py D a glob written from the folder above
+from pathlib import Path
+base = Path.home() / ".claude"
+print(len(list(base.glob("projects/*/*.jsonl"))))
+### met py D an rglob written from the folder above
+from pathlib import Path
+base = Path.home() / ".claude"
+print(len(list(base.rglob("projects/*/*.jsonl"))))
+### met py D each project globbed from the folder above, then its records
+from pathlib import Path
+for project in (Path.home() / ".claude").glob("projects/*"):
+    for record in project.glob("*.jsonl"):
+        print(record)
+### quiet py D a glob of another folder written from the folder above
+from pathlib import Path
+base = Path.home() / ".claude"
+print(len(list(base.glob("projects-old/*/*.jsonl"))), len(list((Path.home() / "src").glob("projects/*/*.jsonl"))))
+### quiet py D one session looked up by a glob from the folder above
+import sys
+from pathlib import Path
+base = Path.home() / ".claude"
+print(list(base.glob(f"projects/*/{sys.argv[1]}.jsonl")))
 ### quiet py D another folder joined on in place
 from pathlib import Path
 root = Path.home() / ".claude"

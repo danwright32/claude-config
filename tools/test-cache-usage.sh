@@ -22,7 +22,7 @@ check(){ if [[ "$3" == *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1
 absent(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected NOT to contain: $2"; fi; }
 
 P="$WORK/projects"
-mkdir -p "$P/-proj-a/sess1/subagents" "$P/-proj-b/sess3/subagents"
+mkdir -p "$P/-proj-a/sess1/subagents" "$P/-proj-b/33333333-3333-4333-8333-333333333333/subagents"
 
 # Main session sess1. Request A arrives as TWO lines with one message id (the client writes one line
 # per content block, each repeating the usage), so it must count once. Then a malformed line, a
@@ -57,8 +57,8 @@ cat > "$P/-proj-a/old.jsonl" <<'EOF'
 EOF
 
 # Subagent x2 in another project: one request, first write 4000 on the one hour cache. No meta file.
-cat > "$P/-proj-b/sess3/subagents/agent-x2.jsonl" <<'EOF'
-{"type":"assistant","isSidechain":true,"agentId":"x2","sessionId":"sess3","timestamp":"2026-10-22T08:00:00Z","message":{"id":"msg_X2","model":"m","usage":{"input_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":4000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":4000},"output_tokens":2}}}
+cat > "$P/-proj-b/33333333-3333-4333-8333-333333333333/subagents/agent-x2.jsonl" <<'EOF'
+{"type":"assistant","isSidechain":true,"agentId":"x2","sessionId":"33333333-3333-4333-8333-333333333333","timestamp":"2026-10-22T08:00:00Z","message":{"id":"msg_X2","model":"m","usage":{"input_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":4000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":4000},"output_tokens":2}}}
 EOF
 
 # The always loaded rules: a CLAUDE.md importing one file that exists and one that does not.
@@ -71,7 +71,7 @@ out="$(run)"; rc=$?
 [ "$rc" -eq 0 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: exit $rc"; echo "${out:0:2000}"; }
 
 check "the window is stated" $'WINDOW\tsince=2026-10-16T00:00:00Z\tuntil=2026-10-23T00:00:00Z' "$out"
-check "#5949 how far back each kind of record reaches is stated with the result" "agent records: " "$out"
+check "#5949 how far back each kind of record reaches is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
 absent "#5949 with no workflow agents, none are said to be left out" "workflow_agents_left_out" "$out"
 mkdir -p "$P/-proj-a/sess1/subagents/workflows/run1"
 printf '{}\n' > "$P/-proj-a/sess1/subagents/workflows/run1/agent-w1.jsonl"
@@ -82,7 +82,7 @@ check "a main session row counts a split message once and skips the synthetic on
 check "an assistant line with no usage is counted on its row" $'lines_without_usage=1' "$out"
 check "a subagent row carries its parent and type, and its first write" \
   $'SESSION\tsubagent\tx1\tparent=sess1\ttype=general-purpose\trequests=2\tinput=5\tcache_read=3000\tcache_write=2100\thit_rate=58.8%\tfirst_write=2000\tfirst_read=500' "$out"
-check "a subagent with no meta file says its type is unknown" $'SESSION\tsubagent\tx2\tparent=sess3\ttype=unknown\trequests=1' "$out"
+check "a subagent with no meta file says its type is unknown" $'SESSION\tsubagent\tx2\tparent=33333333-3333-4333-8333-333333333333\ttype=unknown\trequests=1' "$out"
 check "a transcript with no usage is unmeasured" $'UNMEASURED\tmain\tsess2\t-proj-a' "$out"
 absent "an unmeasured transcript has no zero row" $'SESSION\tmain\tsess2' "$out"
 absent "requests before the window are left out" "99999" "$out"
