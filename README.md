@@ -20396,8 +20396,9 @@ Code's own reload of a mod whose files changed cannot be held by any mod. The st
 reload while its Compact runs.
 A mod's `/remote-control` runs only where the session's own record shows no Remote Control entry
 (#5821). On a connected session it would open a menu, and a command queued during a turn can reach
-one by the turn's end, so it is canceled there and where the record cannot be read. Dan's own
-always runs.
+one by the turn's end, so it is canceled there and where the record cannot be read. It is canceled
+too in a session Dan disconnected by hand while the command waited, as `auto-session-name` noted it,
+and where that note cannot be read (#6138). Dan's own always runs.
 
 </td><td>
 
@@ -20729,15 +20730,16 @@ soon opens a menu the session then sits on. At a real switch on 2026-12-27 all 7
 session disconnected by hand is left that way until `/remote-control` is run in it or it is
 connected again. That is one where Claude Code wrote "Remote Control disconnected.", the line it
 writes for "Disconnect this session" in the `/remote-control` menu. mod-kit cancels a mod's
-`/remote-control` that reaches a connected session.
+`/remote-control` that reaches a connected session, or one disconnected by hand while it waited.
 A try fails when the command is refused, when no entry is open 15 seconds after it answers, when it
-has not answered in 3 minutes, or when the connection it opened is lost within 5 minutes; one lost
-later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;
-when the third try fails too, one line says so. An entry Claude Code opens itself in the meantime is
-named as above.
+has not answered in 3 minutes (from the turn's end, where it waits behind a turn), or when the
+connection it opened is lost within 5 minutes; one lost later starts the tries afresh. It is tried
+again a minute later and once more 5 minutes after that; when the third try fails too, one line says
+so. An entry Claude Code opens itself in the meantime is named as above.
 Typing during a turn (#6015, approved by Dan on 2026-12-30 without the keystroke guard's question):
 the only text it can type is `/remote-control`, a constant in `hooks/typing.ts`, always with no name
-after it. It finds the one Terminal tab whose screen (tty) is its own and brings no window forward.
+after it; the name is added as the command runs (below).
+It finds the one Terminal tab whose screen (tty) is its own and brings no window forward.
 It types only when no dialog is open on two looks a quarter of a second apart, no question, plan or
 connected tool is under way, and every other call has been seen to run (`tool.run`) or has ended, so
 a permission decision that takes minutes keeps it from typing for all of them. Each look fills the
@@ -20753,8 +20755,14 @@ by a mod that loads earlier. After either it waits until something is typed at t
 session then driven only from the phone is not typed into again and connects at each turn's end. The
 history search (Ctrl+R), the transcript view (Ctrl+O) and the external editor (Ctrl+G) are known
 from the key that opens them, and over from the next hint line drawn or edit at the prompt. A turn
-that was already running when the mod loaded is not typed into, since calls it made earlier were not
-seen. Once no call may ask, tool calls that start, slash commands other than `/remote-control` and
+whose start no copy of the mod heard is not typed into, since calls it made earlier were not seen.
+What is running (the turn, its calls, a pane that has the keyboard, the history search) is kept in
+the session's state (`hooks/known.ts`), so a copy loaded again during a turn knows what the one
+before it heard, and can type in that turn (#6138). That happens when a message is queued as a turn
+ends: the next turn starts in the old copy and the new one loads a moment later (measured on 2.1.358
+on 2026-12-31, when a mod changed during a turn was loaded again only once that turn was over). It
+types nothing when that state cannot be read, or once a newer copy has taken over. Once no call may
+ask, tool calls that start, slash commands other than `/remote-control` and
 panes that ask for the keyboard wait: until the command has run, and at most 8 seconds when it is
 not seen to run, which includes a script that ran out of its 3 seconds. It does not type when its
 checks have used up 3 of those 8. What the wait cannot hold is a dialog opened by no call and no
@@ -20790,7 +20798,30 @@ own text returns to the box, so an image pasted, a completion or dictation in th
 counted; Esc Esc and Ctrl+C empty the box the way Ctrl+S does, so they count as one set aside, and
 such a session types only with an empty box until that text returns. A half typed `!` command waits
 too, known only from the hint line as last drawn, since Claude Code brings one back only at a second
-Ctrl+S. The new entry gets the session's name when the turn ends, by the `/rename` above.
+Ctrl+S.
+A `/remote-control` with nothing after it, typed by the mod or by Dan, runs with the session's name
+when the session has one and is not connected, so its new entry opens under that name (#6143). In a
+connected session, or with a name given, it runs as typed. In a hidden session on 2026-12-31 a
+command typed during a turn reached the last mod before Claude Code with the name on it, and
+connected; the title the app then shows was not read. The `/rename` above still follows when the
+turn ends.
+A request by name that has waited 13 seconds behind a turn no longer keeps the session from typing
+(#6138), and the 3 minutes it has to connect are counted from that turn's end. When its turn comes
+mod-kit cancels it, since the session is connected by then. The
+connection then counts as the typing's, and the request as no try. Where the turn ends within about
+a second of the typing, before the session's record shows the new entry, both can run, and the
+second opens the `/remote-control` menu.
+A copy of the mod loaded during a turn knows the calls the copy before it heard, and types nothing
+while one of them may still ask. Where the end of such a call was never heard, it counts as over
+once the transcript holds its result, or its agent starts or ends a turn or is listed as ended. An
+agent that is not listed, as a workflow's is not, is waited for one hour.
+Each time the reason a session is still waiting to connect changes, the mod records it with the time
+and the turn believed running (#6025), and shows nothing. Its store keeps the newest 30 reasons of
+each of the 100 sessions whose last reason is newest. This one command, on one line, prints one
+session's, oldest first and in the Mac's own time, with its id in place of `SESSION`:
+`jq -r --arg id SESSION '.["held:" + $id][]? | [(.at / 1000 |
+strflocaltime("%F %T")), .turn, .why] | @tsv'
+"$HOME"/.claude/plugins/store/auto-session-name_inline-*.json`.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
@@ -20811,7 +20842,7 @@ text, so the record is also what confirms a new name took. Checks that keep fail
 
 </td><td>
 
-#635, #1067, #1085, #1123, #5752, #5821, #6015
+#635, #1067, #1085, #1123, #5752, #5821, #6015, #6025, #6138, #6143
 
 </td></tr>
 <tr><td>
