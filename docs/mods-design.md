@@ -9822,14 +9822,48 @@ What picker manners does:
   question a quote served is written by the hook only after Dan chose an answer under a reason that
   passed, into the mod's own `$.state` under `quoted`, beside `said`: one session, never on disk. A
   question he typed at, dismissed or left unanswered writes nothing, so asking it again, reworded or
-  not, is never refused for it. A later session starts with neither list, so a quote from an earlier
-  session fails the older rule (words he typed in this session) and is refused until he says it
-  again. Where the record cannot be written he is told once in a dim line and the question is asked:
+  not, is never refused for it. Where the record cannot be written he is told once in a dim line and the question is asked:
   the side that asks him. A second rule, refusing "cannot be undone" where the question says nothing
   is sent or that it can be put back, was built and taken out before the merge. It refused none of the
   41 real questions of that kind, and it told a real act from a harmless one by a list of words, which
   missed "empty", "prune" and a deletion named in quotes. A real act let through unasked cannot be put
   back, and a harmless question asked costs him one click (L648).
+- Since #6126 and #5797 three kinds of question that were his and never reached him do. Of 11 questions
+  refused for their quote in the seven days to 2026-12-31, seven were his: two quoted an instruction in a
+  task he pasted, three were followed by him asking where the picker was, and two quoted a rule from the
+  handoff.
+  - Pasted text: `pastedAsks` in `mod-kit/hooks/needsdan.ts` keeps the sentences around each one that tells
+    the session to ask him, into `$.state` under `pasted`, and a quote counts only where the instruction is
+    inside it (`TELLS_TO_ASK`, read clause by clause, so "no need to ask me" and "if you ask me" are not).
+    "Let me pick" is not such an instruction, since a pasted article says it as easily as he does.
+  - A question he asks to see: `hooks/missed.ts` is one pure function over four events (a question refused,
+    a reply that ends by asking him something, what he types, an answer he chose), kept under `missed`. What
+    he asked for is fixed at the moment he asks, so a question refused later does not ride on it. Reworded is
+    measured on word stems: four fifths of the shorter question and half of both together. Of the pairs of
+    a refused question and a later one in the same seven days (read 2026-12-31), the closest two that were
+    different choices shared .81 and .32, and .74 and .29. The same choice reworded reached .82 and .50, but
+    five rewordings fell short (the nearest at .86 and .46) and would still be refused: the strict side was
+    taken, since a different question must not ride on his asking, and asking it nearer its first words
+    works. A number or a name swapped for another refuses it whatever the share. One that only adds a
+    second target still counts as the same choice: refusing those lost one of the five questions the replay
+    recovers, whose picker had only added a date in its explanation, and he reads the added target in the
+    question before he answers.
+  - Any message he types about a missing picker counts as asking for it, and nothing he types takes the
+    request back or turns these questions off. Until the fifth review round some messages were read as
+    wanting none. Each round found a complaint misread as such an instruction ("No picker, you just typed
+    it out. Just ask me."), and that mistake hides a question he asked for. The other mistake costs one
+    question: "no picker, just ask" and "skip the picker" let the last refused question through once, and a
+    request for fewer pickers ("stop giving me pickers for small things") can do the same. In the replay of
+    the week this let through one question of 852, about 20 hours after such a message, since a request
+    stands until it is spent.
+  - A question put in plain words is remembered too, because one of the three had never been refused: the
+    session had asked it at the end of a reply and he then asked why there was no picker.
+  - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,
+    so they start no interview and turn no picker off. Only the one session that handed over counts, not the
+    ones before it. A sentence that session wrote into the prompt is not his, as Dan decided on 2026-10-13
+    for every mod, and both real quotes of a handoff were such sentences, so both are still refused.
+  - Nothing of this skips a question that reached him before: it only lets more questions through, by
+    quotes that now pass and by a refused question he asks to see. The rule for `tool-asked` is as it was.
 - A call under the morning's source
   (`scope-modes-morning:<id>`) needs no reason of its own, since scope modes checked each row's, and is
   asked only where it is, to the letter, the one that mod keeps in its own state: any other is refused
@@ -9892,6 +9926,12 @@ chosen afresh, and open to Dan changing:
   why in a toast. Use or Dismiss on a handoff another session already took, or one replaced since
   the band was drawn, acts on nothing and says so; a replacement is shown instead.
 - Kept per Mac: a handoff written on one Mac is offered on that Mac only.
+- Since #5797 the save adds `typed` to the record: what Dan typed in the saving session (picker manners'
+  `said`) and the pasted sentences that ask for him (`pasted`), apart, the newest 200,000 characters. They
+  pass mod-kit's screen first. Where they cannot be had, `typed` holds why (`missing`) and the handoff is
+  saved all the same. Use puts them under `carried` in this mod's `$.state` before the prompt is sent, and
+  takes them out if it is not. A record from before has no `typed` and is read as one that says so. They sit
+  beside the prompt in the same file, on this Mac only, and go to `archive/` with it.
 - Since #4330 and #4319: a handoff is filed under the GitHub repository of the session that saved
   it (`~/.claude/state/handoff/github/<owner>/<name>/line-<session>.json`), and a session in no
   GitHub repository must name one in the save's `repository` field, which GitHub must know; the
