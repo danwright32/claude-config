@@ -53,7 +53,7 @@ exits  A helper must not report success when it failed. Three shapes are refused
            only sees commands typed in a session, so a script's own call goes past it.
 
 Exit: 0 clean, 1 findings, 2 bad usage, a folder that is missing or holds nothing to check, or a
-SKILL.md that could not be read.
+SKILL.md `whole` could not read (one `length` could not read is a finding).
 """
 
 import ast
