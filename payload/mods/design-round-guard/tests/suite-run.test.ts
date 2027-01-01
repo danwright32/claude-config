@@ -1513,6 +1513,10 @@ const PLACED: [string, string, Record<string, string>, Placed][] = [
       ['a redirect to a name that opens with !', 'printf > !out -v'],
       ['a flag that ends in & in front of a redirect', 'printf -a&>/dev/null -v'],
       ['one stream sent to the other and on to a file, by zsh', 'print >&2>/dev/null -v'],
+      ['a redirect to a file named !', 'printf >! -v'],
+      ['a redirect that overwrites a file named -', 'printf >! - -v'],
+      ['a redirect with ! and a flag behind a blank', 'printf >! -a -v'],
+      ['a redirect with ! and a numbered redirect behind a blank', 'printf >! 2>/dev/null -v'],
     ] as const
   ).map(([what, prints]): [string, string, Record<string, string>, Placed] => [`a print into a name put together on the line, its -v behind ${what}`, `x=PA; ${prints} "\${x}TH" /tmp/x; bash tools/test-real.sh`, CHANGED_APP, READ_AND_RAN]),
   ...(

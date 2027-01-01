@@ -277,6 +277,8 @@ const SHAPES = [
   ['print', 1, repeats => `bash tools/test-a.sh; print x${'>&'.repeat(repeats)}`],
   ['printf flags', 1, repeats => `bash tools/test-a.sh; printf${' -a&>x'.repeat(repeats)} z`],
   ['printf bang', 1, repeats => `bash tools/test-a.sh; printf${' >!x'.repeat(repeats)} z`],
+  ['printf bang flag', 1, repeats => `bash tools/test-a.sh; printf${' >! -a'.repeat(repeats)} z`],
+  ['printf bang digit', 1, repeats => `bash tools/test-a.sh; printf${' >! 2>x'.repeat(repeats)} z`],
 ]
 const STEPS = [
   [12, 20],
@@ -314,6 +316,8 @@ has "beside a plain run, an export with >& repeated, whose & could be the redire
 has "and a print with >& repeated is too" "$out" "print: 12 to 20 repeats held, 2000 to 16000 repeats held"
 has "and a printf with flags that end in & in front of a redirect is too" "$out" "printf flags: 12 to 20 repeats held, 2000 to 16000 repeats held"
 has "and a printf with redirects whose ! could be the operator's or the name's is too" "$out" "printf bang: 12 to 20 repeats held, 2000 to 16000 repeats held"
+has "and a printf with >! and a flag behind a blank, where the ! could be the operator's with the flag its name or the name with a flag behind it, is too" "$out" "printf bang flag: 12 to 20 repeats held, 2000 to 16000 repeats held"
+has "and a printf with >! and a numbered redirect behind a blank, where the digit could be the name or the next redirect's number, is too" "$out" "printf bang digit: 12 to 20 repeats held, 2000 to 16000 repeats held"
 
 echo
 echo "passed: $pass, failed: $fail"

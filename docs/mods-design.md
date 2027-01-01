@@ -9874,14 +9874,25 @@ looks at what the run did.
     5.0 and 158 ms), in `FLAG_OR_REDIRECT` a flag could end in the `&` that opens the next
     redirect (`printf` and ` -a&>x` repeated: 0.2, 55 and 1,790 ms), and in
     `REDIRECT_ANYWHERE` a `!` could be the operator's or the name's (` >!x` repeated: 0.1, 32
-    and 1,012 ms). Each now matches one way and takes under 0.01 ms for 25 repeats and under
-    1 ms for 16,000 (11:19 am ET on 2027-01-01). The lines they take are the same: 17.4
+    and 1,012 ms). Those shapes now take under 0.01 ms for 25 repeats and under 1 ms for
+    16,000 (11:19 am ET on 2027-01-01). The review of 7ea0bb6c8 found the `!` still read two
+    ways behind a blank: in ` >! -a` and ` >! 2>x` it is the operator with the next word its
+    name (zsh), or the name with a flag or a numbered redirect behind it (bash), and both
+    readings end at the same place (repeated: 0.3, 66 and 3,686 ms, and 0.3, 104 and
+    4,658 ms, 11:43 am ET on 2027-01-01). There the `!` is now the name alone, since the flag
+    or the numbered redirect takes the word either way and only that reading sees a `-v` in
+    it; a lone `-` stays the operator's name, since no flag is only a dash. Then every two
+    pieces of `FLAG_OR_REDIRECT` were put side by side, 246,016 pairs of 496 generated
+    pieces, and timed at 6 to 26 repeats: 9,892 pairs grew 5 times or more for 4 more repeats
+    before and none does now (12:05 pm and 11:45 am ET on 2027-01-01), so each of the three
+    patterns matches one way as far as that reaches. The lines they take are the same: 28.7
     million short texts got one answer from the patterns before and after, and so did each
     recorded call. Five patterns grow by the square of a line and were left: `export a=1 `
     repeated (each word that sets a name reads on to the end of its command), a run of new
     lines in front of a run or a `done`, a run of blanks behind a loop's list, and `,test-a`
     repeated; 16,000 repeats take 0.16 to 4.7 s under node and 12 to 25 take under 0.02 ms.
-    No other pattern that repeats a group grew faster than its line. The reading is what says
+    No other shape timed grew faster than its line, and what was timed is every pattern of
+    the file that repeats a group and the pairs above. The reading is what says
     whether a script can write
     what it is handed (#2924), and a file left unread had lost that answer, so until the
     review of 7ba33b429 `bash tools/test-a.sh app/page.tsx` was held on this branch where
