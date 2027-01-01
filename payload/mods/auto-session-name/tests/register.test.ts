@@ -4318,6 +4318,24 @@ test('a turn that starts while a request by name waits does not stop the typing,
   expect(w.logs).toEqual([])
 })
 
+test('a session disconnected by hand while its request by name waits behind the turn is noted where mod-kit reads it, and is not asked for again (#6138)', withKit, async ($, on) => {
+  let noted: { sessionId?: string; offByHandAt?: number | null } = {}
+  on('state.set', ($, e, next) => {
+    if (e.plugin === 'auto-session-name' && e.key === 'record') noted = e.value as typeof noted
+    return next(e)
+  })
+  const { w, wait } = await asksByName($, on)
+  await looks(w)
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  await disconnects($, w)
+  expect({ sessionId: noted.sessionId, isOff: !!noted.offByHandAt }).toEqual({ sessionId: 's1', isOff: true })
+  await turnEnds($)
+  await settles(w, 20 * MIN)
+  expect(wait.asked).toBe(1)
+  expect(w.connects).toEqual(['First name'])
+  expect(reasons(w).at(-1)?.why).toBe('it was disconnected by hand')
+})
+
 const tries = (w: World) => ((w.store['held:s1'] ?? []) as { why: string }[]).map(r => r.why).filter(why => /^(asked|typed)/.test(why))
 
 for (const [what, happens] of [

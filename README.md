@@ -20322,8 +20322,9 @@ Code's own reload of a mod whose files changed cannot be held by any mod. The st
 reload while its Compact runs.
 A mod's `/remote-control` runs only where the session's own record shows no Remote Control entry
 (#5821). On a connected session it would open a menu, and a command queued during a turn can reach
-one by the turn's end, so it is canceled there and where the record cannot be read. Dan's own
-always runs.
+one by the turn's end, so it is canceled there and where the record cannot be read. It is canceled
+too in a session Dan disconnected by hand while the command waited, as `auto-session-name` noted it,
+and where that note cannot be read (#6138). Dan's own always runs.
 
 </td><td>
 
@@ -20651,7 +20652,7 @@ soon opens a menu the session then sits on. At a real switch on 2026-12-27 all 7
 session disconnected by hand is left that way until `/remote-control` is run in it or it is
 connected again. That is one where Claude Code wrote "Remote Control disconnected.", the line it
 writes for "Disconnect this session" in the `/remote-control` menu. mod-kit cancels a mod's
-`/remote-control` that reaches a connected session.
+`/remote-control` that reaches a connected session, or one disconnected by hand while it waited.
 A try fails when the command is refused, when no entry is open 15 seconds after it answers, when it
 has not answered in 3 minutes, or when the connection it opened is lost within 5 minutes; one lost
 later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;

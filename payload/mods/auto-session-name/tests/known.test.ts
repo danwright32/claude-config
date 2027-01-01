@@ -190,7 +190,7 @@ test('a copy loaded in a turn no copy heard start types nothing in it (#6138)', 
   await loads(at.$)
   await noteTurnStart('an earlier turn')
   await loads(at.$)
-  expect(why(await at.types())).toContain('already running when this mod loaded')
+  expect(why(await at.types())).toBe('no copy of this mod heard this turn start, so its calls are not known')
   expect(at.s.typed).toEqual([])
 })
 

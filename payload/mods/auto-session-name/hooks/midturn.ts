@@ -257,7 +257,7 @@ async function draftToType($: EngineInterface): Promise<Box | Left> {
 
 async function whyUnknown($: EngineInterface, running: string): Promise<string> {
   if (!(await catchUp($))) return 'what is running could not be read'
-  if (knownNow().turn !== running) return 'this turn was already running when this mod loaded, so its calls are not known'
+  if (knownNow().turn !== running) return 'no copy of this mod heard this turn start, so its calls are not known'
   return knownNow().copy === thisCopy() ? '' : 'a newer copy of this mod has taken over'
 }
 

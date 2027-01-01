@@ -1344,7 +1344,9 @@ and open to his correction.
   `/remote-control <name>` on a session with no entry gives the exact name, which later messages
   keep; on a connected session it opens a menu; during a turn it waits for the turn's end, by when
   Claude Code may have connected the session, so mod-kit's hook cancels a mod's command there, and
-  also where the session's record cannot be read. The hook is in mod-kit because a mod's own
+  also where the session's record cannot be read, or where Dan disconnected the session by hand while
+  the command waited (#6138: a session can be typed into, and then disconnected, before its own request
+  by name is let go). The hook is in mod-kit because a mod's own
   `command.run` hook does not hear the command that mod runs. A trial of this code with only the
   account's answer made up connected a session 12 seconds after it lost its entry, and left one
   disconnected by hand alone. A switch is a change of account since the last look, never since the last
