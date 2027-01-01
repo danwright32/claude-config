@@ -115,19 +115,162 @@ check "ordinary load: the heartbeat carries the top count it read (22)" test "$(
 check "ordinary load: the heartbeat carries the total it read (725)" test "$(cut -f7 "$STATE_DIR/heartbeat" 2>/dev/null)" = 725
 check "ordinary load: no Mac notification" test ! -s "$NOTIFIED"
 
-# ==== 4. processes whose arguments cannot be read are counted by their short name ====
-fresh unreadable
-FX="$WORK/unreadable.tsv"; : > "$FX"
-copies 300 "-" git "$OLDEST" 20000 "$FX"
-pc "$FX" poll >/dev/null
-check "300 unreadable git processes: still a warning" test "$(field "$STATE_DIR/warning" line 2)" = 300
-check "unreadable: named by the program" test "$(field "$STATE_DIR/warning" line 3)" = git
-check "unreadable: the heartbeat counts them" test "$(cut -f9 "$STATE_DIR/heartbeat" 2>/dev/null)" = "unreadable=300"
-fresh unreadable-name
-FX="$WORK/unreadable-name.tsv"; : > "$FX"
-copies 300 "-" "?" "$OLDEST" 20000 "$FX"
-pc "$FX" poll >/dev/null
-check "unreadable name and arguments: named ? in the warning, not a made up name" test "$(field "$STATE_DIR/warning" line 3)" = "?"
+hb(){ cut -f"$1" "$STATE_DIR/heartbeat" 2>/dev/null; }
+notice(){
+  rm -rf "$WORK/notice-told"
+  printf '{"session_id":"n1","hook_event_name":"UserPromptSubmit"}' | env CLAUDE_PROCESS_COUNT_DIR="$STATE_DIR" \
+    CLAUDE_PROCESS_NOTICE_STATE_DIR="$WORK/notice-told" CLAUDE_PROCESS_NOTICE_NOW=1796277600 bash "$HERE/process-runaway-notice.sh" 2>&1
+}
+fresh unread-pile
+FX="$WORK/unread-pile.tsv"; : > "$FX"
+copies 400 "-" git "$OLDEST" 20000 "$FX"; copies 350 "-" "?" "$OLDEST" 30000 "$FX"; copies 20 "node worker.js" node "$OLDEST" 40000 "$FX"
+NOW=1796277000 pc "$FX" poll >/dev/null
+check "750 unread beside 20 readable: no warning" test ! -e "$STATE_DIR/warning"
+check "750 unread beside 20 readable: no Mac notification" test ! -s "$NOTIFIED"
+check "750 unread beside 20 readable: the heartbeat's top command is the readable one" test "$(hb 5) $(hb 6)" = "20 node"
+check "750 unread beside 20 readable: the heartbeat still counts the unread" test "$(hb 9)" = "unreadable=750"
+check "750 unread beside 20 readable: the heartbeat has no complaint" test "$(hb 10)" = "-"
+NOW=1796280600 pc "$FX" poll >/dev/null
+check "750 unread beside 20 readable: the hourly row names the readable command and still counts the unread" grep -qE '^2026-12-03T00	20	node	[0-9a-f]{10}	770	10666	750	1$' "$STATE_DIR/hourly.log"
+out="$(pc "$FX" top 5)"
+check "750 unread beside 20 readable: top's first row is the readable command" test "$(awk -F'\t' 'NR == 1 { print $1, $2 }' <<< "$out")" = "20 node"
+check "750 unread beside 20 readable: top gives the unread no row" test "$(grep -c '	' <<< "$out")" = 1
+check "750 unread beside 20 readable: top says how many it left out" has "$out" "750 processes could not be read"
+
+fresh unread-beside-300
+FX="$WORK/unread-beside.tsv"; : > "$FX"
+copies 400 "-" git "$OLDEST" 20000 "$FX"; copies 299 "node worker.js" node "$OLDEST" 40000 "$FX"
+NOW=1796277000 pc "$FX" poll >/dev/null
+check "299 of one command beside 400 unread: no warning" test ! -e "$STATE_DIR/warning"
+copies 1 "node worker.js" node "$(( OLDEST + 500 ))" 50000 "$FX"
+NOW=1796277020 pc "$FX" poll >/dev/null
+check "300 of one command beside 400 unread: a warning, for the line" test "$(field "$STATE_DIR/warning" why 2)" = line
+check "300 of one command beside 400 unread: it names that command and no other" test "$(awk -F'\t' '$1 == "line" { print $2, $3 }' "$STATE_DIR/warning" 2>/dev/null)" = "300 node"
+check "300 of one command beside 400 unread: the notification names it" grep -q '300 copies.*node' "$NOTIFIED"
+out="$(notice)"
+check "300 of one command beside 400 unread: the notice names it" has "$out" "300 live copies of one command line (node,"
+UNREAD="$WORK/unread-400.tsv"; : > "$UNREAD"; copies 400 "-" git "$OLDEST" 20000 "$UNREAD"
+EASED="$WORK/unread-eased.tsv"; cp "$UNREAD" "$EASED"; copies 10 "node worker.js" node "$OLDEST" 40000 "$EASED"
+for t in 1796277040 1796277060 1796277080; do NOW=$t pc "$EASED" poll >/dev/null; done
+check "the command is gone and 400 unread remain: the episode ends" test ! -e "$STATE_DIR/warning"
+check "the command is gone and 400 unread remain: the history names the command" grep -qE '^1796277020	1796277080	300	node	-	[0-9a-f]{10}	700	10666	no$' "$STATE_DIR/history"
+
+fresh unread-only
+out="$(pc "$UNREAD" poll)"; rc=$?
+check "only unread processes: the poll exits 0" test "$rc" -eq 0
+check "only unread processes: no warning" test ! -e "$STATE_DIR/warning"
+check "only unread processes: the heartbeat is ok with no top command" test "$(hb 4) $(hb 5) $(hb 6) $(hb 7) $(hb 9)" = "ok 0 - 400 unreadable=400"
+check "only unread processes: the heartbeat says copies are not judged" has "$(hb 10)" "no command line could be read"
+check "only unread processes: the poll says so too" has "$out" "no command line could be read"
+out="$(pc "$UNREAD" top 5)"; rc=$?
+check "only unread processes: top exits 0 and says how many it left out" test "$rc $out" = "0 process counter: 400 processes could not be read, so they are in no row above."
+fresh unread-only-no-limit
+LIMIT=0 pc "$UNREAD" poll >/dev/null
+check "only unread processes and no limit: the heartbeat gives both reasons" grep -q 'limit could not be read.*no command line could be read' "$STATE_DIR/heartbeat"
+
+fresh unread-total
+FX="$WORK/unread-600.tsv"; : > "$FX"; copies 600 "-" git "$OLDEST" 20000 "$FX"
+LIMIT=1000 NOW=1796277000 pc "$FX" poll >/dev/null
+check "600 unread of a limit of 1000: a warning, for the total" test "$(field "$STATE_DIR/warning" why 2)" = total
+check "600 unread of a limit of 1000: it names no command" lacks "$(cat "$STATE_DIR/warning" 2>/dev/null)" "git"
+check "600 unread of a limit of 1000: it has no line row" test -z "$(field "$STATE_DIR/warning" line 2)"
+check "600 unread of a limit of 1000: it says how many were unread" test "$(field "$STATE_DIR/warning" unread 2)" = 600
+check "600 unread of a limit of 1000: the notification gives the total" has "$(cat "$NOTIFIED")" "600 processes"
+check "600 unread of a limit of 1000: the notification names no command" lacks "$(cat "$NOTIFIED")" "git"
+out="$(notice)"
+check "600 unread of a limit of 1000: the notice gives the total and the limit" has "$out" "600 processes, more than half of its limit of 1000"
+check "600 unread of a limit of 1000: the notice says no command line could be read" has "$out" "No command line could be read"
+check "600 unread of a limit of 1000: the notice names no command" lacks "$out" "git"
+check "600 unread of a limit of 1000: the notice gives no ps line" lacks "$out" "ps -o"
+SMALL="$WORK/unread-100.tsv"; : > "$SMALL"; copies 100 "-" git "$OLDEST" 20000 "$SMALL"
+for t in 1796277020 1796277040 1796277060; do LIMIT=1000 NOW=$t pc "$SMALL" poll >/dev/null; done
+check "600 unread of a limit of 1000: the history names no command" grep -qE '^1796277000	1796277060	0	-	-	-	600	1000	no$' "$STATE_DIR/history"
+out="$(notice)"
+check "600 unread of a limit of 1000: the ended notice says no command line could be read" has "$out" "no command line could be read"
+check "600 unread of a limit of 1000: the ended notice makes up no count of copies" lacks "$out" "copies"
+
+fresh unread-total-eased
+copies 1 "zsh -l" zsh "$OLDEST" 50000 "$FX"
+LIMIT=1000 pc "$FX" poll >/dev/null
+out="$(notice)"
+check "600 unread and one zsh: the notice says how many are in no command's count" has "$out" "600 could not be read"
+cp "$UNREAD" "$WORK/unread-401.tsv"; copies 1 "zsh -l" zsh "$OLDEST" 50000 "$WORK/unread-401.tsv"
+LIMIT=1000 pc "$WORK/unread-401.tsv" poll >/dev/null
+out="$(notice)"
+check "the total eases below half: the one zsh is not said to have run away" test "$(field "$STATE_DIR/warning" why 2)" = total
+check "the total eases below half: the notice says what it reached and what it is now" has "$out" "your user reached 601 processes, more than half of its limit of 1000, and has 401 now"
+
+fresh unread-during
+FX="$WORK/during.tsv"; : > "$FX"; copies 400 "node worker.js" node "$OLDEST" 20000 "$FX"
+NOW=1796277000 pc "$FX" poll >/dev/null
+for t in 1796277020 1796277040 1796277060; do NOW=$t pc "$UNREAD" poll >/dev/null; done
+check "three polls that read no command line do not end an episode" test -f "$STATE_DIR/warning"
+out="$(notice)"
+check "a warning whose last poll read no command line: the notice still says which command" has "$out" "one command line (node, line id "
+check "a warning whose last poll read no command line: the peak is said" has "$out" "reached 400 live copies"
+check "a warning whose last poll read no command line: how many now is said as not known" has "$out" "No command line could be read on the last poll, so how many it has now is not known"
+
+fresh eased-line
+NOW=1796277000 pc "$FX" poll >/dev/null
+MIXED="$WORK/eased-line.tsv"; : > "$MIXED"; copies 160 "node worker.js" node "$OLDEST" 20000 "$MIXED"; copies 200 "zsh -l" zsh "$OLDEST" 30000 "$MIXED"
+NOW=1796277020 pc "$MIXED" poll >/dev/null
+out="$(notice)"
+check "a command that eased from 400 to 160: the notice gives its peak and its count now" has "$out" "reached 400 live copies, past the warning threshold of 300, and has 160 now"
+check "a command that eased from 400 to 160: no other command is named" lacks "$out" "zsh"
+check "a command that eased from 400 to 160: the ps line is not another command's" lacks "$out" "30000"
+
+unread_and_one(){ local f="$WORK/unread-and-one-$1.tsv"; : > "$f"; copies "$1" "-" git "$OLDEST" 20000 "$f"; copies 1 "zsh -l" zsh "$OLDEST" 50000 "$f"; printf '%s' "$f"; }
+three_polls(){ local t; for t in 1796277040 1796277060 1796277080; do NOW=$t pc "$1" poll >/dev/null; done; }
+fresh runaway-turns-unread
+NOW=1796277000 pc "$FX" poll >/dev/null
+three_polls "$(unread_and_one 400)"
+check "a runaway whose 400 copies turn unread beside one readable process: the warning stands" test -f "$STATE_DIR/warning"
+out="$(notice)"
+check "a runaway whose copies turned unread: the notice says its count is of readable processes, and how many were unread" has "$out" "and has 0 now, counting only the processes that could be read: 400 could not be"
+check "a runaway whose copies turned unread: the one readable process is not named" lacks "$out" "50000"
+three_polls "$(unread_and_one 20)"
+check "a runaway whose copies turned unread and then went: the episode ends" test ! -e "$STATE_DIR/warning"
+
+fresh unread-rise-bound
+WITH50="$WORK/with-50-unread.tsv"; cp "$FX" "$WITH50"; copies 50 "-" git "$OLDEST" 60000 "$WITH50"
+NOW=1796277000 pc "$WITH50" poll >/dev/null
+three_polls "$(unread_and_one 199)"
+check "149 more unread than when it began, and one readable: 150 could still be the command, so the warning stands" test -f "$STATE_DIR/warning"
+three_polls "$(unread_and_one 198)"
+check "148 more unread than when it began, and one readable: 149 is below half of 300, so the episode ends" test ! -e "$STATE_DIR/warning"
+
+fresh unread-dip
+WITH200="$WORK/with-200-unread.tsv"; cp "$FX" "$WITH200"; copies 200 "-" git "$OLDEST" 60000 "$WITH200"
+NOW=1796277000 pc "$WITH200" poll >/dev/null
+NOW=1796277020 pc "$FX" poll >/dev/null
+three_polls "$(unread_and_one 200)"
+check "the unread at the start went and 200 others came: they could be the command, so the warning stands" test -f "$STATE_DIR/warning"
+
+fresh unread-older-state
+NOW=1796277000 pc "$WITH200" poll >/dev/null
+python3 - "$STATE_DIR/state.json" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1]))
+state["episode"].pop("unread_low", None)
+json.dump(state, open(sys.argv[1], "w"))
+PY
+cp "$STATE_DIR/state.json" "$WORK/older-state.json"; cp "$STATE_DIR/warning" "$WORK/older-warning"
+three_polls "$(unread_and_one 200)"
+check "an episode begun by a counter that did not record the unread at its start: 200 ordinary unread do not keep the warning" test ! -e "$STATE_DIR/warning"
+fresh unread-older-state-rise
+mkdir -p "$STATE_DIR"; cp "$WORK/older-state.json" "$STATE_DIR/state.json"; cp "$WORK/older-warning" "$STATE_DIR/warning"
+NOW=1796277020 pc "$(unread_and_one 20)" poll >/dev/null
+three_polls "$(unread_and_one 200)"
+check "an episode begun by a counter that did not record the unread at its start: 180 more than the first poll after it still keep the warning" test -f "$STATE_DIR/warning"
+
+fresh both-reached
+NOW=1796277000 pc "$FX" poll >/dev/null
+BOTH="$WORK/both.tsv"; cp "$MIXED" "$BOTH"; copies 200 "node other.js" node "$OLDEST" 40000 "$BOTH"
+LIMIT=1000 NOW=1796277020 pc "$BOTH" poll >/dev/null
+check "a command that eased, then half the limit: the row kept is the command's" test "$(field "$STATE_DIR/warning" line 2) $(field "$STATE_DIR/warning" line 7)" = "160 20000"
+out="$(notice)"
+check "a command that eased, then half the limit: the command's peak is said" has "$out" "reached 400 live copies, past the warning threshold of 300, and has 160 now"
+check "a command that eased, then half the limit: the total is said too" has "$out" "Your user has 560 processes, more than half of its limit of 1000"
 
 # ==== 5. one Mac notification at the first crossing, and only one ====
 fresh notify
