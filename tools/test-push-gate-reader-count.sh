@@ -282,6 +282,29 @@ for gate_words in "style" "deferrals" "quiet inverted grep" "doc issue reference
 done
 rm -f "$B"/words.* "$M"/words.*
 
+no_match="$(sed -n 's/^\[ -n "\$hit_ids" \] || context="\(.*\) \$gen_line"$/\1/p' "$HOOKS/lessons-advisory.sh")"
+check_eq "(control) the advisory's own text holds one sentence for a push where no pattern matched outside generated files" "1" "$(printf '%s\n' "$no_match" | grep -c 'no pattern matched')"
+check_eq "(control) and that sentence is the only thing its output can be besides the advice, each the whole of what it says" "2" "$(LC_ALL=C grep -c '^\(\[ -n "\$hit_ids" \] || \)\{0,1\}context="LESSONS CHECK (advisory' "$HOOKS/lessons-advisory.sh")"
+check_eq "(control) and no other line of it sets or adds to what it says" "2" "$(LC_ALL=C grep -c 'context+\{0,1\}=' "$HOOKS/lessons-advisory.sh")"
+as_advice() {
+  printf '%s' "$1" | python3 -c '
+import io, sys, json
+ctx = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read()
+print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": ctx}}))
+'
+}
+for copy in "$M" "$B"; do
+  for subject in one two three four; do
+    as_advice "$no_match Skipped as generated (.gitattributes marks them), so their matches raise no lessons: docs/design/picker.html" > "$copy/words.lessons-advisory.sh.$subject"
+  done
+done
+printf '%s\n' "lessons-advisory.sh one say" "lessons-advisory.sh two words" "lessons-advisory.sh three words" > "$M/rules"
+printf '%s\n' "lessons-advisory.sh one words" "lessons-advisory.sh two words" "lessons-advisory.sh three say" "lessons-advisory.sh four words" > "$B/rules"
+run_count "$WORK/results-no-match" --ranges 4 "$REPO"
+check "#3925 the advisory saying that no pattern matched, in the words of its own text, is no finding: a finding main's copy gave that the other copy lost is newly allowed, and one only the other copy gives is newly refused" "  lessons advisory: asked 4, same 2 (other words 1), newly refused 1, newly allowed 1, unread 0, out of time 0, other 0" "$out"
+check_eq "#3925 and a finding of the advisory lost that way ends the count with exit 1" "1" "$rc"
+rm -f "$B"/words.* "$M"/words.*
+
 printf '%s\n' "check-deferrals.sh four refuse" > "$M/rules"
 printf '%s\n' "check-deferrals.sh four hang" "check-grep-quiet-invert.sh four hang" > "$B/rules"
 out="$(bash "$TOOL" --results "$WORK/results-t" --scratch "$WORK/scratch" --main-hooks "$M" --branch-hooks "$B" --ranges 1 --hook-seconds 10 "$REPO" 2>&1)"; rc=$?

@@ -357,6 +357,7 @@ pc__passed_scope() {   # sets PC__PASSED_REPO and PC__PASSED_BRANCH
 
 pc__passed_start() {
   local file commits now cutoff hits line sha s
+  local -x GIT_NO_REPLACE_OBJECTS=1
   file="$(pc_passed_path)"
   [ -f "$file" ] && [ -r "$file" ] || return 0
   pc__passed_scope || return 0
@@ -451,6 +452,7 @@ PASSED_NUMSTAT
 # taken. The rewrite is a new file moved into place, so a reader never sees half of one.
 pc_passed_record() {   # $1 = outcome
   local file dir key head now cutoff tmp
+  local -x GIT_NO_REPLACE_OBJECTS=1
   case " $PC_PASSED_OUTCOMES " in *" $1 "*) ;; *) return 0 ;; esac
   [ -n "${PC_PASSED_FROM:-}" ] || return 0
   pc__passed_scope || return 0
@@ -991,7 +993,11 @@ pc_push_tree() {
   local idx tmp f
   local -a paths=()
   if [ "${PC_COMMIT_IN_CHAIN:-0}" != 1 ]; then
-    git rev-parse --verify --quiet 'HEAD^{tree}' 2>/dev/null
+    if [ -n "${PC_READING:-}" ] && [ -n "${PC_HEAD:-}" ]; then
+      pg_ask "$PC_READING" rev-parse --verify --quiet "$PC_HEAD^{tree}" 2>/dev/null
+    else
+      GIT_NO_REPLACE_OBJECTS=1 git rev-parse --verify --quiet 'HEAD^{tree}' 2>/dev/null
+    fi
     return 0
   fi
   idx="$(git rev-parse --git-path index 2>/dev/null)"
@@ -1005,7 +1011,7 @@ pc_push_tree() {
   # checkout's own core.hooksPath, so a folder set there does not win (claude-config#3948).
   local -a nohooks=(git -c core.hooksPath=/dev/null)
   if [ -f "$idx" ]; then cp -p "$idx" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
-  else rm -f "$tmp"; GIT_INDEX_FILE="$tmp" "${nohooks[@]}" read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
+  else rm -f "$tmp"; GIT_NO_REPLACE_OBJECTS=1 GIT_INDEX_FILE="$tmp" "${nohooks[@]}" read-tree HEAD 2>/dev/null || { rm -f "$tmp"; return 0; }; fi
   while IFS= read -r f; do [ -n "$f" ] && paths+=("$f"); done <<< "$PC_PENDING_ALL"
   if [ "${#paths[@]}" -gt 0 ]; then
     GIT_INDEX_FILE="$tmp" "${nohooks[@]}" add -A -- "${paths[@]}" >/dev/null 2>&1 || { rm -f "$tmp"; return 0; }

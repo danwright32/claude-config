@@ -278,6 +278,40 @@ STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git pus
 want_code 2 "#4555 a later commit that changes lines of a test whose name git quotes is judged"
 call="$(first_call "$JUDGE_LOG")"
 case "$call" in *lib/other.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 a commit changing a quoted name test was not judged with the source commit before it" ;; esac
+JUDGE_LOG="$TMPROOT/judge-log-3925a"; mkdir -p "$JUDGE_LOG"
+rm -f "$PASSED_REC"
+W="$(mk_repo)"; mk_tracking_branch "$W"
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+(
+  cd "$W" || exit 1
+  git tag passed-head
+  printf 'export function mul(a, b) { return a * b; }\n' > lib/third.js
+  git add lib/third.js; git commit -qm "add third"
+  git replace HEAD passed-head
+) >/dev/null 2>&1
+if [ "$(cd "$W" && git log -1 --format='%T %P' HEAD 2>/dev/null)" = "$(cd "$W" && git log -1 --format='%T %P' passed-head 2>/dev/null)" ] \
+    && [ "$(cd "$W" && git rev-parse HEAD 2>/dev/null)" != "$(cd "$W" && git rev-parse passed-head 2>/dev/null)" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3925 (control) the checkout does not answer for the new commit with the tree and parents of the commit an earlier push passed, so the rows after this ask nothing"; fi
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git push"
+want_code 2 "#3925 a commit with no test, which a replace ref in the checkout answers for with the commit an earlier push passed, is still refused"
+call="$(first_call "$JUDGE_LOG")"
+case "$call" in *lib/third.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #3925 the judge was not shown a commit a replace ref in the checkout answers for with the commit an earlier push passed" ;; esac
+JUDGE_LOG="$TMPROOT/judge-log-3925b"; mkdir -p "$JUDGE_LOG"
+rm -f "$PASSED_REC"
+W="$(mk_repo)"; mk_tracking_branch "$W"
+(
+  cd "$W" || exit 1
+  git tag unjudged-head
+  printf 'export function mul(a, b) { return a * b; }\n' > lib/third.js
+  printf 'test("mul", () => { expect(mul(2,3)).toBe(6); });\n' > tests/third.test.js
+  git add lib/third.js tests/third.test.js; git commit -qm "add third"
+  git replace HEAD unjudged-head
+) >/dev/null 2>&1
+STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+want_code 0 "#3925 a push whose head a replace ref answers for with an older commit is judged and passed"
+rec_key="$(awk -F '\t' '!/^#/ && NF == 7 { print $5 }' "$PASSED_REC" 2>/dev/null)"
+if [ -n "$rec_key" ] && [ "$rec_key" = "$(cd "$W" && GIT_NO_REPLACE_OBJECTS=1 git log -1 --format='%T %P' HEAD 2>/dev/null)" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3925 a pass was not remembered under the tree and parents of the head judged, where a replace ref answers for that head with an older commit: the record holds [$rec_key]"; fi
 PASSED_KEEP=0
 
 require_tests_suite_result

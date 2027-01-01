@@ -116,6 +116,16 @@ else fail=$((fail+1)); echo "FAIL: #3925 (control) the checkout does not answer 
 judged "$W" "git push"
 read_by_judge "(#3925) a page edited by hand, where a replace ref in the checkout answers for it with the sealed page,"
 
+W="$(mk_repo)"; seed_source_and_test "$W"
+( cd "$W" && mkdir -p docs/design/settled && cp "$SEALED" "$PAGE" && git add -A && git commit -qm "settle the picker" \
+  && git tag sealed-head && git reset -q --soft HEAD^ && cp "$EDITED" "$PAGE" && git add -A && git commit -qm "edit the picker by hand" \
+  && git replace HEAD sealed-head ) >/dev/null 2>&1
+if [ "$(cd "$W" && git rev-parse 'HEAD^{tree}' 2>/dev/null)" = "$(cd "$W" && git rev-parse 'sealed-head^{tree}' 2>/dev/null)" ] \
+    && [ "$(cd "$W" && GIT_NO_REPLACE_OBJECTS=1 git cat-file blob "HEAD:$PAGE" 2>/dev/null | cksum)" = "$(cksum < "$EDITED")" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3925 (control) the checkout does not answer for the commit that edits the page by hand with the commit that holds the sealed one, so the row after this asks nothing"; fi
+judged "$W" "git push"
+read_by_judge "(#3925) a page edited by hand in a commit a replace ref in the checkout answers for with the commit that holds the sealed page,"
+
 HOOK_NOW="$HOOK"
 NO_CHECKER="$TMPROOT/no-checker/hooks"; mkdir -p "$NO_CHECKER"
 cp "$HOOK" "$NO_CHECKER/"; cp -RL "$DIR/lib" "$NO_CHECKER/lib"

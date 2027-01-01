@@ -3553,14 +3553,29 @@ files it names. The libraries they load and the other push hooks read commits in
 too, and #6068 holds every read that is left:
 
 - `lib/push-changes.sh`: `diff --numstat`, `diff --name-status`, and `git log` for the commits and
-  trees of a range, for HEAD's tree and parents, and for the subjects of the range.
+  trees of a range, for HEAD's tree and parents, and for the subjects of the range. The reads
+  behind the record of passed pushes (`pc__passed_start`, `pc_passed_record`) are among them, and
+  are made with replace refs switched off (`GIT_NO_REPLACE_OBJECTS=1`): a replace ref on a new
+  commit once answered for it with the tree and parents of a commit an earlier push passed, and
+  the new commit went out judged by nobody.
 - `require-tests-before-push.sh`: `git ls-tree` and `git grep` on the tree the push carries, for
   its check that a mod's copy of a mod-kit file is tested where the file itself is.
 - `simplify-before-push.sh`: `git show HEAD:<file>`.
 - `scanners-before-push.sh`: `git cat-file blob`.
 
+The tree a push delivers (`pc_push_tree`) is asked of the open reading for a plain push, as the
+tree of the commit the reading names HEAD. A caller that holds no reading (the scanners gate) gets
+the same tree from `git rev-parse` in the checkout with replace refs switched off. On main it was
+`git rev-parse 'HEAD^{tree}'` as the checkout answers it, so a replace ref on the HEAD commit
+handed every caller another commit's tree. For a command that commits first the tree is written
+from a copy of the index, which no replace ref changes, and where there is no index file the copy
+is read from HEAD with replace refs switched off.
+
 `test-push-gate-git-reads.sh` fails when one of the five gate files, one of those three functions,
-or the test gate's read of a branch's earlier tests reads commits with git in the checkout: a
+the test gate's read of a branch's earlier tests, or its `leave_out_sealed_pages` reads commits
+with git in the checkout. A program one of those runs by its path is judged too: if it reads
+commits in the checkout, it fails the suite unless it can read through `pg_ask` and the line that
+runs it hands it an open reading. What counts as such a read: a
 `show`, `log`, `ls-tree`, `cat-file`, `rev-list`, `diff-tree`, `blame` or `grep`, a `diff` that
 names any commit but a lone `HEAD`, or git run from a list of words. It also fails on a gate file
 that never opens and closes a reading. It judges those files and functions, not the libraries they
@@ -3590,7 +3605,10 @@ so a rule only the checkout holds neither counts as one nor hides one, and a rea
 counted under "could not be read". It ends with exit 1 when any push main's copy refuses gets
 through the other. That is a push the other copy allows, crashes on, says did not run for, or runs
 past its time on (a hook stopped at its time does not block), and a finding of main's advisory on a
-push the other advisory could not read (the advisory never blocks, so the finding is lost). A
+push the other advisory could not read (the advisory never blocks, so the finding is lost). The
+advisory also speaks when it has no finding, to say that no pattern matched outside generated
+files. The count reads that sentence as no finding; until 2027-01-01 it read every word of the
+advisory as one, so a finding one copy lost that way counted as the same verdict. A
 refusing hook that could not read a push still refuses it, so that stays "unread".
 Every answer is kept with a mark of both copies of the hooks (the five hooks and every file under
 `lib`), of the time each hook is given and of the count's own file, whose rules name each answer.
@@ -11623,7 +11641,9 @@ outside `docs/design/`, one whose name holds `*`, `?`, `[` or a backslash, and e
 check cannot run are read as before. The cases are in `test-require-tests-push-sealed.sh`.
 The test gate hands the helper its open reading of the commits, and the helper then takes each page
 through the one reader (`pg_ask` in `lib/push-git.sh`, #3925), so a replace ref or a setting of the
-checkout cannot answer for an edited page with a sealed one. With no reading to hand over the gate
+checkout cannot answer for an edited page with a sealed one. That holds for a replace ref on the
+page's contents and for one on the commit that holds the page, because the tree the helper is
+asked about comes from the same reading (`pc_push_tree`). With no reading to hand over the gate
 leaves no page out. The lessons review hands it none yet, so there the helper still reads the page
 in the checkout.
 

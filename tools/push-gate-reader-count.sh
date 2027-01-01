@@ -26,7 +26,7 @@ stand in that calls every issue closed.
 
 It prints totals only: no repository's name, no path, no branch and no line of code. The lessons
 advisory never refuses a push, so for it "refused" means it said a finding and "allowed" that it
-said none. "unread" is a push the compared copy could not read through lib/push-git.sh. A push
+said none: it said nothing, or it said only that no pattern matched outside generated files. "unread" is a push the compared copy could not read through lib/push-git.sh. A push
 main's copy ran past its time on is counted apart and is no verdict, and so is one main's copy
 allows that the compared copy ran past its time on. A push main's copy refuses got through, and is
 counted as newly allowed, when the compared copy allows it, crashes on it, says it did not run for
@@ -262,6 +262,7 @@ says_unread() {
   return 1
 }
 
+ADVISORY_NO_FINDING='"additionalContext": "LESSONS CHECK (advisory): no pattern matched outside generated files.'
 verdict_of() {
   local hooks="$1" gate="$2" clone="$3" seconds="$4" tmp="$SCRATCH/tmp" out rc err words verdict
   local -a held
@@ -283,6 +284,7 @@ verdict_of() {
       case "$rc:$out" in
         0:*"LESSONS ADVISORY DID NOT RUN"*)
           if says_unread "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh " "$out"; then verdict=unread; else verdict=not-run; fi ;;
+        0:*"$ADVISORY_NO_FINDING"*) verdict=allow ;;
         0:*[![:space:]]*) verdict=refuse ;;
         0:*) verdict=allow ;;
         *) verdict=error ;;

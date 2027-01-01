@@ -923,6 +923,8 @@ assert_absent "a generated file's error path is not reported" 'error path' "$out
 assert_absent "nor its destructive data operation" 'destructive data' "$out"
 assert_contains "the skipped generated file is named" 'docs/design/picker.html' "$out"
 assert_contains "and said to be generated" 'generated' "$out"
+assert_contains "#3925 a push whose only match is in a generated file says the one sentence the count of #3925 reads as no finding" '"additionalContext": "LESSONS CHECK (advisory): no pattern matched outside generated files.' "$out"
+assert_absent "#3925 and that sentence comes with no finding" 'What was spotted' "$out"
 
 R=$(make_repo gen-and-code "$GEN_PAGE" docs/design/picker.html)
 printf '%s\n' 'docs/design/*.html linguist-generated=true' > "$R/.gitattributes"
@@ -934,6 +936,7 @@ assert_contains "the same pattern in an ordinary file is still flagged" 'error p
 assert_contains "and names the ordinary file" 'in: src/load.ts' "$out"
 assert_absent "but not the generated one beside it" 'in: docs/design/picker.html' "$out"
 assert_contains "while the generated one is named as skipped" 'docs/design/picker.html' "$out"
+assert_absent "#3925 a push with a finding beside a generated file never says that no pattern matched" 'no pattern matched outside generated files' "$out"
 
 R=$(make_repo gen-none "$GEN_PAGE" docs/design/picker.html)
 out=$(run_hook "git push" "$R")
