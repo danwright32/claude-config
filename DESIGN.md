@@ -2279,6 +2279,20 @@ though the push gate's own `SKIP_SCANNERS_CHECK=1` still skips everything it doe
 reads the commit messages too, so a message pushed past the one is judged by the other. Both now
 match work repository names as well (#2111, below the #2105 record).
 
+A pull request of 100 commits or more used to be refused at the merge, since gh's one answer holds
+100 of its commits and the rest would pass unread. The only way through was to squash the branch
+and force push, which sleep mode refuses, so a finished pull request waited for morning (#5965).
+The gate now reads every commit, 100 to a request, from GitHub's REST comparison of the base and
+head commits the pull request names, and reads the pull request once more after the last page. Two
+commits name a list no push can change, so the pages cannot shift under the read, and the second
+read catches a head that moved meanwhile. The route was chosen by measurement on a public pull
+request of 1,370 commits (2026-12-31): the pull request's own commit list stops at 250 in REST and
+in GraphQL, where it still states the total of 1,370, GraphQL's comparison stopped short as well,
+and the REST comparison gave all 1,370 in 14 pages of about a second each. A list is passed only
+when the count read, the total every page states and the pull request's own count are one number of
+distinct commits at an unmoved head; anything else, a failed page and a spent read budget included,
+refuses in its own words. That budget is what bounds the length: about a thousand commits fit.
+
 So does a copy of the tool with no scanner beside it (#1621). #1568 let that send go ahead with a
 notice, on the reasoning that only a copy run outside its checkout lacks the scanner and several
 suites run one on purpose. That made the guard fail open in exactly the state nothing else watches,

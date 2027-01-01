@@ -492,8 +492,9 @@ saying an earlier read had already been asked twice, so a call's reads cannot ea
 (the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
 why). Every case this guard's tests held before that day gives the same answer after it.
 
-A session silent for five minutes with no process still running counts as closed ("A session still
-running is open", below, #5990); its latest request is read from its transcript,
+A session silent for five minutes with no process still running counts as closed, where the process
+records can be read and name each session known to run ("A session still running is open", below,
+#5990, #6115); its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
 Claude Code's folder for the session's starting directory, else by its session id, and only if that
 file exists. The start hook that was meant to hand over its path never reaches a mod. The judge is
@@ -1201,9 +1202,22 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
 - **What cannot be read keeps a session open.** The folder, `ps`, a running process's record or its
   session id: while any of them cannot be read, or the look takes over five seconds, every quiet
   session that did not close cleanly counts as open and its record stays, said once in the debug
-  log. A missing start leaves the process running. The file is undocumented, so a Claude Code that
-  drops it shows as that line. A folder that is there and names no process reads as nothing running,
-  which is the rule from before.
+  log. A missing start leaves the process running.
+- **Records that lack a session known to run cannot be read (#6115, 2026-12-31).** The file is
+  undocumented, so a Claude Code that drops it, moves it or words its start another way once read as
+  nothing running. Two sessions are known to run whatever the folder holds: the one asking, and any
+  stamped within five minutes. Where no running process is named for one of them, the whole look is
+  "cannot be read", naming the folder and that session. A stamped session whose own record names a
+  process that has ended was killed, and proves nothing. With nobody known to run, an empty folder
+  still reads as nothing running. A session killed without closing whose record went with it holds
+  the readers at "cannot be read" until its last stamp is five minutes old.
+- **Both readers, one table.** The mod and `hooks/lib/session_registry.py` answer the same cases,
+  `payload/mods/session-registry/tests/process-records.ts`, which each one's suite runs.
+- **Said at the start (#6115).** An interactive session looks for its own record a minute after it
+  starts, up to five looks a minute apart, and says one transcript line once two looks found it
+  missing. A look that failed, or a folder that is not there, says nothing there, and neither does a
+  headless run. A mod loaded again while the session's record is open does not say it again; a
+  session resumed after a clean end starts a new record, so there it is said once more.
 - **Where it is asked.** The list, the archive at a session start and the search for a transcript
   (made for every session the list calls open) ask the one rule. A session's own record on disk is
   gone on with only where its process also began before the last stamp, so a session resumed after a
@@ -1214,9 +1228,11 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
   file's age: it stops guarded actions, so one kept for as long as processes cannot be read would
   stop them for good, and a running session writes its record again within a minute. The beat only
   stamps.
-- **What it costs.** Nothing while every open record is stamped. Otherwise one listing, one `ps` and
-  one read for each Claude Code process, kept for a minute; a look that could not read everything is
-  not kept. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
+- **What it costs.** One listing, one `ps` and one read for each Claude Code process. An interactive
+  session makes that look a minute after it starts, and up to four more times while its own record is
+  missing. A list and the cleanup at a start make it only where an open record is quiet, and keep it
+  for a minute. A look that could not read everything is not kept, and a kept one that lacks a session
+  known to run is not used, so while that lasts every ask looks again. `ps` is cut off a second before the look is, so the log can say it was `ps`. A list
   asked of a copy of the mod that holds no record yet has one eight seconds for taking its own
   record up, the look included, and for its reads, short of the ten Claude Code gives it.
 
@@ -2200,7 +2216,7 @@ changing it:
   recorded and no process of its own is running (`hooks/lib/session_registry.py`, #4564), and
   taking it over is a new attempt. A
   record that cannot be read, the session's or that of a running process that may be its own, keeps
-  the claim held (L215), and a missing registry refuses the queue. So does a damaged registry record
+  the claim held (L215), as do process records that lack a session known to run (#6115), and a missing registry refuses the queue. So does a damaged registry record
   changed in the last five minutes, or whose session may still be running, since it may be a live
   session's; any other is ignored, as the registry's own prune treats it. So does a running process
   whose record cannot be read, since its session may be on one of the issues.
@@ -10438,9 +10454,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   in `growthReadFailed`. A stand in made at another head lends only its growth
   list, since its list of tracked files is that older head's: a command reaching a whole folder is
   held as one whose files cannot be listed, as it was before, so a file added since is not passed
-  over, and an edit's issues are matched without that list, as they were before, so a file removed
-  since cannot hide one. A stand in for the same head on a later day keeps its list, which is
-  current. The ranking is the 10 fastest growing large files over 90 days,
+  over, and an edit's issues are matched against the list read at the new head (#6081, the next
+  point), never the stand in's, so a file removed since cannot hide one. A stand in for the same
+  head on a later day keeps its list, which is current. The ranking is the 10 fastest growing large files over 90 days,
   which one more commit seldom changes, and without the stand in every move of origin's head would
   leave edits unjudged again for as long as the read takes. The edit waits its 7 seconds for the
   newer read first so that no hold made before this change is lost.
@@ -10468,6 +10484,38 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   same way between turns is not measured. A read begun at session start is not waited for: on
   2026-12-29 two headless sessions of 8 and 9 seconds ended with theirs unfinished and nothing
   kept, and no git process was left.
+- **The list of files is read on its own** (#6081). An issue holds a file beside the one it names
+  only where the names in the issue resolve against the default branch's files. Until 2026-12-31
+  that list came only with a finished growth reading of the same head: with the history late or
+  failed, or a reading of another commit standing in, issues were matched against no list, and an
+  edit beside a named file passed with nothing said. Now `git ls-tree -r --name-only` of the
+  default branch's head runs beside the history under a limit of its own, 2 seconds
+  (`LIST_READ_MS`), inside the edit's 7, and is kept in memory by repository and commit, the 8
+  last used (`LISTS_KEPT`). A commit's tree never changes, so one read serves every later edit at
+  that head, and a list read at one head is never matched at another. The growth read takes the
+  same list, and reads it again under its own 45 seconds only where the short read failed. A
+  print cut at the size limit is remembered for its commit and not read again. A command naming
+  several files waits for the list inside its one wait.
+  An edit whose own short read ran out uses the list the growth read's longer read has found by
+  the time the edit is judged.
+  Where issues were matched against no list before (growth late or failed, or standing in from
+  another commit), a name in an issue is matched against the list and also as it was with no list,
+  and either holds. So no hold made before the list was read is lost: a bare name two files share
+  still holds the edited file there, though with growth read at this head it names neither. Where
+  the history or the line counts were cut the list was already in hand (#6053), and it alone
+  decides, as before.
+  Every `judged` record carries `files`: `listed` with the count of files, or `unlisted` with why.
+  An edit that passes while unlisted is never claimed, so each such pass is logged and the file is
+  judged again at its next edit. Unlisted loses only the hold through another file in the same
+  folder: the file an issue names is held as before, by its path, a suffix of it or its basename.
+  Nothing about growth changes: unread stays unread, in the record and in the hold's words. A
+  command reaching a whole folder needs growth to choose its files, so with growth unread, or
+  standing in from another commit, it is still held as one whose files cannot be listed.
+  Measured on this Mac on 2026-12-31 over the 2,208 `judged` records of Dec 28 to 31: 1,076 had
+  growth unread, 1,064 of them `not read within 7 seconds`, all on Dec 28 and 29, before #6053's
+  change was running; since then 14 of 1,132 stood in from another commit and none was unread.
+  The history read took 7.5 to 11.9 seconds in three goes, the list 0.01 to 0.09. Not measured:
+  how many of those edits a named file's folder would have held.
 - **The reading is kept between sessions** (#4595, Dan 2026-12-29: "Also keep the finished reading
   between sessions"). `hooks/kept.ts` holds what is written and what is accepted back. A finished
   read is written to `~/.claude-area-check/growth/<owner>%2F<name>.json`, beside the check's own
@@ -10515,9 +10563,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
     through an edit that only its growth would have held, and that is accepted: part of a history
     read as the whole is a wrong number that reads as a measurement, where unread says what was
     not measured. No hold an issue makes is lost where only the history or the line counts were
-    cut: the list of files was read whole, so it is remembered with the cut and issues are matched
+    cut: the list of files is read and kept on its own (#6081, above), so issues are matched
     against it as ever, a file beside one an issue names included. Where the list itself was cut
-    there is no list, as after any read that failed: an issue still holds the file it names, by
+    there is no list, and the record's `files` says so: an issue still holds the file it names, by
     its path, a suffix of it or its basename, and the one hold lost is the one through another
     file in the same folder, since no other file's name can be resolved. With growth unread, a
     command that writes to a whole folder is held only where an open structural issue could hold

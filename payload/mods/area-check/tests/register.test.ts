@@ -843,6 +843,21 @@ test('a command writing three files waits once for a growth read that has not fi
   expect(logsRun(w)).toBe(1)
 })
 
+test('a command writing three files waits once where the list of files outlasts its own limit too, and each file is logged saying the folder match was not done (#6081)', KIT, async ($, on) => {
+  const w = world($, on, { issues: [] })
+  w.ctl.logMs = 30_000
+  w.ctl.listMs = 30_000
+  const { inOneWait, r } = await commandFor($ as never, w, THREE_FILES, 'b1')
+  await w.clock.advance(30_000)
+  expect(inOneWait).toBe(true)
+  expect(r.result).toBe('done')
+  expect(w.judged().map(x => [x.path, x.files])).toEqual([
+    ['src/pay/stripe.ts', { state: 'unlisted', why: 'git ls-tree was still running after 2000 ms' }],
+    ['src/lib/slack.ts', { state: 'unlisted', why: 'not read within 7 seconds' }],
+    ['src/big.ts', { state: 'unlisted', why: 'not read within 7 seconds' }],
+  ])
+})
+
 test('a folder write judged by an earlier reading waits once for the unfinished growth read, however many files are under the folder (#4595)', KIT, async ($, on) => {
   const w = genWorld($, on, 3)
   await editFor($ as never, w, STRIPE, 'c1', 100)
