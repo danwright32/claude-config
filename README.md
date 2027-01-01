@@ -9082,13 +9082,18 @@ What a session now sees:
   command ended. The notice says to stop one only once no agent still running turns out to have
   started it. Each such process, by its id and start time together, is said once in a session,
   whichever agent finishes first, and not once for each agent (claude-config#6050).
-- A notice can come with a hand back that the scratchpad check, which runs next, refuses, and a
-  refused hand back shows no notice. So its text is kept in
-  `~/.claude/state/agent-leftovers/agents/<session>.<agent>.unsaid` and shown with the attempt that
-  goes through, or at the agent's stop, once. The orchestrating session's copy is spooled at the
-  refusal and not again. Should the agent die between the two with no stop, nothing is shown to Dan
-  and the spooled copy is what is left; should the spool have failed, the refusal tells the agent to
-  put the text in its report, and the kept copy is tried again at the next attempt.
+- A notice can come with a hand back that the scratchpad check, which runs next, or another hook on
+  the same event refuses, and a refused hand back shows no notice. So its text is kept in
+  `~/.claude/state/agent-leftovers/agents/<session>.<agent>.unsaid` and comes with each attempt
+  this hook lets through, until the agent's transcript shows one was accepted or the agent stops.
+  The transcript is read by `hooks/lib/handbacks.py`, which the scratchpad check uses too. A stop
+  that follows an accepted hand back says it no more; where the answer is not written yet, the stop
+  waits for it, `ANSWER_SECONDS` (3) at most, and then shows the notice, which may be a second time.
+  Where the transcript cannot be read, the first attempt this hook lets through is taken as shown.
+  The orchestrating session's copy is spooled once, at the first attempt. Should the agent die
+  between attempts with no stop, nothing is shown to Dan and the spooled copy is what is left;
+  should the spool have failed, the text says so and the kept copy is tried again at the next
+  attempt.
 - At a stop the hook never refuses: a refusal there would let the findings harvest, which runs at
   the same event, read an agent that then carries on (#898). An agent that ends without the hand
   back tool is asked nothing; what it left is said to Dan and spooled, once.

@@ -88,7 +88,7 @@ import json, sys, time
 out, tool, given, result, ago, now, cwd = sys.argv[1:8]
 n = sum(1 for _ in open(out))
 key = {"Bash": "command", "SubagentHandback": "message"}.get(tool, "file_path")
-at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(now) - int(ago)))
+at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((int(now) if int(ago) >= 0 else int(time.time())) - int(ago)))
 r = {"type": "tool_result", "tool_use_id": "u%d" % n, "content": [{"type": "text", "text": result}]}
 if result != "ok" and not result.startswith("{"):
     r["is_error"] = True
@@ -103,7 +103,7 @@ sent() {
   python3 -c '
 import json, os, sys, time
 out, how, text, ago, now = sys.argv[1:6]
-at = int(now) - int(ago)
+at = (int(now) if int(ago) >= 0 else int(time.time())) - int(ago)
 o = {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))}
 if how == "queued":
     o.update(type="attachment", attachment={"type": "queued_command", "prompt": text})
@@ -469,6 +469,20 @@ used a-other3 SubagentHandback "Done." "$ACCEPTED"
 pair SubagentStop a-other3
 is "nor does an accepted report that names no folder answer for one" "$ACT" notice
 
+echo "  the shared reading of accepted hand backs (lib/handbacks.py)"
+transcript a-hands
+used a-hands SubagentHandback "refused one" "PreToolUse:SubagentHandback hook error: refused"
+used a-hands SubagentHandback "accepted one" "$ACCEPTED"
+used a-hands SubagentHandback "answered with no success" '{"success":false}'
+printf '%s\n' '{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "late", "name": "SubagentHandback", "input": {"message": "no answer yet"}}]}}' >> "$WORK/a-hands.jsonl"
+is "only a hand back answered with success is accepted, one with no answer is waited on, and no transcript is told from none accepted" \
+  "$(python3 -B -c '
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import handbacks
+got = handbacks.read(sys.argv[2], time.monotonic() + 60)
+print(got.reports, got.unanswered, handbacks.read(sys.argv[2] + ".gone", time.monotonic() + 60))' "$DIR/lib" "$WORK/a-hands.jsonl" 2>&1)" "['accepted one'] True None"
+
 echo "  a stop that comes before the hand back's answer is written"
 mkfolder p-late 200 copy
 transcript a-late p-late
@@ -482,14 +496,14 @@ spec.loader.exec_module(m)
 path, session, arrives = sys.argv[2], sys.argv[3], float(sys.argv[4])
 lines = open(path).read().splitlines(True)
 open(path, "w").writelines(lines[:-1])
-waits, clock = [], m.time.monotonic
+waits, began = [], m.time.monotonic()
 def sleep(seconds):
     before = sum(waits)
     waits.append(seconds)
     if before < arrives <= sum(waits):
         open(path, "a").write(lines[-1])
 m.time.sleep = sleep
-m.time.monotonic = lambda: clock() + sum(waits)
+m.time.monotonic = lambda: began + sum(waits)
 got = m.gate({"hook_event_name": "SubagentStop", "session_id": session, "agent_id": sys.argv[5], "agent_transcript_path": path})
 print(got[0], "waited" if waits else "did not wait")
 PY
@@ -937,7 +951,7 @@ used a-done Bash "ls $SP/f-done" ok -60
 python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() + 60,) * 2)' "$WORK/a-done.jsonl"
 listed
 lacks "not once its own agent went back to work after the stop, as in a fix round or a stop another hook refused" "$line" 'f-done [0-9]'
-when SubagentStop a-done "" "$WORK/disk-ok" AGENT_SCRATCH_NOW=$((NOW + 90))
+when SubagentStop a-done "" "$WORK/disk-ok" AGENT_SCRATCH_NOW=$(($(date +%s) + 90))
 listed
 has "and again at its next stop" "$line" 'f-done [0-9]'
 for how in message queued; do
@@ -952,7 +966,7 @@ for how in message queued; do
   sent "a-$how" "$how" "One more round: read $SP/f-done/out.txt." -60
   listed
   lacks "not once an agent that stopped is sent on to it, before its first step ($how)" "$line" 'f-done [0-9]'
-  when SubagentStop "a-$how" "" "$WORK/disk-ok" AGENT_SCRATCH_NOW=$((NOW + 90))
+  when SubagentStop "a-$how" "" "$WORK/disk-ok" AGENT_SCRATCH_NOW=$(($(date +%s) + 90))
 done
 listed
 has "and again once both have stopped" "$line" 'f-done [0-9]'
@@ -996,7 +1010,7 @@ listed AGENT_SCRATCH_SECONDS=0
 lacks "one past the time bound" "$line" 'f-done [0-9]'
 has "the count still names every folder there is" "$line" 'in 3 folders'
 mkdir -p "$SP/f-done/shut"
-when SubagentStop a-done "" "$WORK/disk-ok" AGENT_SCRATCH_NOW=$((NOW + 90))
+when SubagentStop a-done "" "$WORK/disk-ok" AGENT_SCRATCH_NOW=$(($(date +%s) + 90))
 chmod 000 "$SP/f-done/shut"
 if [ -r "$SP/f-done/shut" ]; then
   echo "SUITE-PART-UNMEASURED a folder with an unreadable part, because this user can read a folder with no permissions"
@@ -1216,7 +1230,8 @@ out, root, now = sys.argv[1], sys.argv[2], int(sys.argv[3])
 at = lambda t: time.strftime("%a %b %e %H:%M:%S %Y", time.localtime(t))
 with open(out, "w") as f:
     f.write("1 0 1 %s /sbin/launchd\n" % at(now - 99999))
-    for n, (pid, group) in enumerate(((6110, 6101), (6210, 6201), (6310, 6301), (6410, 6401))):
+    for n, (pid, group) in enumerate(((6110, 6101), (6210, 6201), (6310, 6301), (6410, 6401),
+                                         (6510, 6501), (6610, 6601), (6710, 6701), (6810, 6801))):
         f.write("%d 1 %d %s sleep 24%d\n" % (pid, group, at(now - 50), n))' "$WORK/ps-held.txt" "$ROOT" "$NOW"
 held_mark() { : > "$ROOT/$SESSION/$1"; python3 -c 'import os, sys; os.utime(sys.argv[1], (int(sys.argv[2]) - 60,) * 2)' "$ROOT/$SESSION/$1" "$NOW"; }
 held() {
@@ -1247,8 +1262,9 @@ held PreToolUse a-held1 "Done. Kept $SP/4056-held for the review."
 is "the attempt that names the folder goes through" "$grc" 0
 has "and shows the process notice" "$gout" 'systemMessage.*pid 6110'
 is "once, and not put there a second time" "$(grep -o 'pid 6110' <<< "$gout" | wc -l | tr -d ' ')/$(spool_count 6110 spool-held)" 1/1
+used a-held1 SubagentHandback "Done. Kept $SP/4056-held for the review." "$ACCEPTED"
 held SubagentStop a-held1 ""
-lacks "and the stop after it does not show it again" "$gout" '6110'
+lacks "and once that hand back is accepted, the stop after it does not show it again" "$gout" '6110'
 held_mark 6201
 transcript a-held2 4056-held
 held PreToolUse a-held2 "Done."
@@ -1275,6 +1291,43 @@ HELD_SLEEP="$WORK/night.json" held PreToolUse a-held4 "Done."
 HELD_SLEEP="$WORK/night.json" held PreToolUse a-held4 "Done. Kept $SP/4056-held for the review."
 is "while Dan is asleep nothing is shown" "$grc/$gout" "0/"
 is "and it is where the session reads it once" "$(spool_count 6410 spool-held)" 1
+
+echo "  another hook refuses the attempt this one let through"
+OTHER_REFUSED="PreToolUse:SubagentHandback hook error: [handback-claims-gate.sh]: REFUSED"
+held_mark 6501
+transcript a-held5 4056-held
+held PreToolUse a-held5 "Done. Kept $SP/4056-held for the review."
+has "the attempt another hook refuses comes with the notice" "$gout" 'systemMessage.*pid 6510'
+used a-held5 SubagentHandback "Done. Kept $SP/4056-held for the review." "$OTHER_REFUSED"
+held PreToolUse a-held5 "Done. Kept $SP/4056-held for the review."
+has "and the next attempt shows it again, since a refused one shows nothing" "$gout" 'systemMessage.*pid 6510'
+is "with one copy for the session" "$(spool_count 6510 spool-held)" 1
+used a-held5 SubagentHandback "Done. Kept $SP/4056-held for the review." "$ACCEPTED"
+held SubagentStop a-held5 ""
+lacks "once one is accepted, the stop says it no more" "$gout" '6510'
+held PreToolUse a-held5 "Done. Kept $SP/4056-held for the review."
+lacks "nor does a later hand back of the same agent" "$gout" '6510'
+held_mark 6601
+transcript a-held6 4056-held
+held PreToolUse a-held6 "Done. Kept $SP/4056-held for the review."
+used a-held6 SubagentHandback "Done. Kept $SP/4056-held for the review." "$OTHER_REFUSED"
+held SubagentStop a-held6 ""
+has "an agent that stops after such a refusal has it shown at its stop" "$gout" 'systemMessage.*pid 6610'
+held SubagentStop a-held6 ""
+lacks "once" "$gout" '6610'
+held_mark 6701
+rm -f "$WORK/a-held7.jsonl"
+held PreToolUse a-held7 "Done."
+has "an agent whose transcript cannot be read has it shown" "$gout" 'systemMessage.*pid 6710'
+held SubagentStop a-held7 ""
+lacks "once, since whether the hand back was accepted cannot be told" "$gout" '6710'
+held_mark 6801
+transcript a-held8 4056-held
+held PreToolUse a-held8 "Done. Kept $SP/4056-held for the review."
+used a-held8 SubagentHandback "Done. Kept $SP/4056-held for the review." "$ACCEPTED"
+is "a stop that comes before the answer is written waits for it" \
+  "$(env HOME="$WORK/home-held" AGENT_LEFTOVERS_ROOT="$ROOT" AGENT_LEFTOVERS_PS="$WORK/ps-held.txt" \
+     python3 "$WORK/late.py" "$DIR/lib/agent-leftovers.py" "$WORK/a-held8.jsonl" "$SESSION" 0.2 a-held8 2>&1)" 'none waited'
 
 echo "the whole hook ends inside its registered timeout, with room left"
 cat > "$WORK/bounds.py" <<'PY'

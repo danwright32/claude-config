@@ -34,11 +34,15 @@ say() {
   [ "$asleep" -eq 1 ] && keep="$unspooled"
   if [ -n "$keep" ] && ! spool "$keep"; then
     text="$text (This could not be spooled for the orchestrating session's review, so this notice is its only copy.)"
-  elif [ "$asleep" -eq 1 ]; then
-    exit 0
+  else
+    [ -z "$keep" ] || spooled
+    [ "$asleep" -eq 1 ] && exit 0
   fi
   hook_allow_notice "$text"
 }
+
+p_held=""
+spooled() { [ -z "$p_held" ] || printf '%s\x1f\x1f%s' "$p_text" "$p_accepted" > "$p_held"; }
 
 command -v python3 >/dev/null 2>&1 \
   || say "LEFTOVER PROCESS CHECK DID NOT RUN: python3 is not on PATH, so agent-leftovers-gate.sh could not tell what this agent left running or left in the scratchpad (claude-config#3561, #4056)."
@@ -46,7 +50,7 @@ command -v python3 >/dev/null 2>&1 \
 run_reader() {
   local out rc
   out="$(printf '%s' "$payload" | AGENT_GATE_SPENT="$SECONDS" python3 "$HOOK_DIR/lib/$1" gate 2>/dev/null)"; rc=$?
-  r_action=""; r_text=""; r_note=""; r_unspooled=""; r_held=""
+  r_action=""; r_text=""; r_note=""; r_unspooled=""; r_held=""; r_accepted=""
   if [ "$rc" -eq 3 ]; then
     r_action=notice; r_text="$2 DID NOT RUN: lib/$1 could not read this hook payload, so what this agent left could not be told ($3)."
     return
@@ -54,8 +58,8 @@ run_reader() {
     r_action=notice; r_text="$2 DID NOT RUN: lib/$1 exited $rc, so what this agent left could not be told; run python3 $HOOK_DIR/lib/$1 gate on a hook payload to see why ($3)."
     return
   fi
-  IFS=$'\x1f' read -r -d '' r_action r_text r_note r_unspooled r_held <<< "$out" || true
-  r_note="${r_note%$'\n'}"; r_held="${r_held%$'\n'}"
+  IFS=$'\x1f' read -r -d '' r_action r_text r_note r_unspooled r_held r_accepted <<< "$out" || true
+  r_note="${r_note%$'\n'}"; r_accepted="${r_accepted%$'\n'}"
   case "$r_action" in
     none|refuse|notice) ;;
     *) r_action=notice; r_text="$2 DID NOT RUN: lib/$1 answered in a shape agent-leftovers-gate.sh does not read, so what this agent left could not be told ($3)."; r_note="" ;;
@@ -67,7 +71,7 @@ if [ "$r_action" = refuse ]; then
   printf '%s\n' "$r_text" >&2
   exit 2
 fi
-p_text="$r_text"; p_note="$r_note"; p_held="$r_held"; p_unspooled="$r_unspooled"
+p_text="$r_text"; p_note="$r_note"; p_held="$r_held"; p_unspooled="$r_unspooled"; p_accepted="$r_accepted"
 [ -n "$p_held" ] || p_unspooled="$p_text"
 
 run_reader agent-scratch.py "SCRATCHPAD CHECK" "claude-config#4056"
@@ -76,8 +80,8 @@ if [ "$r_action" = refuse ]; then
   if [ -n "$p_unspooled" ]; then
     if ! spool "$p_unspooled"; then
       printf '%s (This could not be spooled for the orchestrating session, so put it in your report.)\n' "$p_unspooled" >&2
-    elif [ -n "$p_held" ]; then
-      printf '%s\x1f' "$p_text" > "$p_held"
+    else
+      spooled
     fi
   fi
   exit 2
@@ -86,5 +90,5 @@ text="${p_text:+$p_text }$r_text"; text="${text% }"
 note="${p_note:+$p_note }$r_note"; note="${note% }"
 unspooled="${p_unspooled:+$p_unspooled }$r_text"; unspooled="${unspooled% }"
 [ -z "$text" ] && exit 0
-[ -z "$p_held" ] || : > "$p_held"
+if [ -n "$p_held" ] && [ -z "$p_accepted" ]; then : > "$p_held"; p_held=""; fi
 say "$text" "$note" "$unspooled"

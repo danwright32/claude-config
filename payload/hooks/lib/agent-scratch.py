@@ -7,7 +7,6 @@ import datetime
 import fcntl
 import glob
 import importlib.util
-import itertools
 import json
 import os
 import re
@@ -19,9 +18,9 @@ import zoneinfo
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import session_record  # noqa: E402
+import handbacks  # noqa: E402
+from handbacks import blocks, records, text_of  # noqa: E402
 
-ANSWER_WAITS = session_record.WAITS + (1.0,)
 MAX_REFUSALS = 2
 SLACK = 2.0
 STARTED = time.monotonic()
@@ -468,32 +467,6 @@ class Told:
         self.reports, self.unanswered = [], False
 
 
-def text_of(content):
-    if isinstance(content, str):
-        return content
-    return '\n'.join(b['text'] for b in content if isinstance(b, dict) and isinstance(b.get('text'), str)) if isinstance(content, list) else ''
-
-
-def records(transcript, wanted):
-    with open(transcript, encoding='utf-8', errors='replace') as fh:
-        for line in fh:
-            if not wanted(line):
-                continue
-            try:
-                o = json.loads(line)
-            except ValueError:
-                continue
-            m, queued = (o.get('message'), o.get('attachment')) if isinstance(o, dict) else (None, None)
-            if isinstance(m, dict):
-                yield o, m.get('content')
-            elif isinstance(queued, dict) and queued.get('type') == 'queued_command':
-                yield o, queued.get('prompt')
-
-
-def blocks(content, kind):
-    return [b for b in content if isinstance(b, dict) and b.get('type') == kind] if isinstance(content, list) else []
-
-
 def given_folder(brief, sp, places):
     named = set()
     for place in places:
@@ -503,13 +476,13 @@ def given_folder(brief, sp, places):
 
 
 def read_agent(transcript, sp, deadline):
-    told, places, wrote, hands, paths = Told(), spellings(sp), {}, {}, None
+    told, places, wrote, hands, paths = Told(), spellings(sp), {}, handbacks.HandBacks(), None
 
     def wanted(line):
         if time.monotonic() > deadline:
             raise TimeoutError
         return ('"tool_use"' in line or (told.brief is None and '"user"' in line)
-                or ('"tool_result"' in line and any(i in line for i in hands.keys() | wrote.keys())))
+                or ('"tool_result"' in line and any(i in line for i in hands.sent.keys() | wrote.keys())))
 
     try:
         for o, content in records(transcript, wanted):
@@ -522,9 +495,6 @@ def read_agent(transcript, sp, deadline):
                 told.first = t if told.first is None else min(told.first, t)
             for b in uses:
                 given, tool = b.get('input') if isinstance(b.get('input'), dict) else {}, b.get('name')
-                if tool == 'SubagentHandback':
-                    hands[str(b.get('id'))] = str(given.get('message') or '')
-                    continue
                 if tool in FILE_WRITERS:
                     made = [str(given.get(FILE_WRITERS[tool]) or '')]
                 elif tool == 'Bash' and not told.why:
@@ -541,34 +511,20 @@ def read_agent(transcript, sp, deadline):
                     wrote[str(b.get('id'))] = (tool, names)
             for b in blocks(content, 'tool_result'):
                 i, failed = str(b.get('tool_use_id')), b.get('is_error') is True
-                if i in hands:
-                    report = hands.pop(i)
-                    if not failed and re.search(r'"success"\s*:\s*true', text_of(b.get('content'))):
-                        told.reports.append(report)
-                elif i in wrote and failed and (wrote[i][0] != 'Bash' or NEVER_RAN.match(text_of(b.get('content')))):
+                if i in wrote and failed and (wrote[i][0] != 'Bash' or NEVER_RAN.match(text_of(b.get('content')))):
                     del wrote[i]
+            hands.take(content)
     except OSError:
         return None
     for _, names in wrote.values():
         told.wrote |= names
     told.brief = given_folder(told.brief or '', sp, places)
-    told.unanswered = bool(hands)
+    told.reports, told.unanswered = hands.reports, hands.unanswered
     return told
 
 
 def answered(told, transcript, sp):
-    bound = left('AGENT_SCRATCH_READ_SECONDS')
-    deadline = time.monotonic() + bound
-    turns = [wait for wait, spent in zip(ANSWER_WAITS, itertools.accumulate(ANSWER_WAITS)) if spent <= bound]
-
-    def read_again(last):
-        nonlocal told
-        told = read_agent(transcript, sp, deadline) or told
-        return not told.unanswered or time.monotonic() >= deadline
-
-    if told.unanswered:
-        session_record.waited(read_again, turns, time.sleep)
-    return told
+    return handbacks.until_answered(told, lambda deadline: read_agent(transcript, sp, deadline), left('AGENT_SCRATCH_READ_SECONDS'))
 
 
 def used_by_others(transcript, sp, agent, stops, deadline, among):

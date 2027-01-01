@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""usage: agent-leftovers.py gate    hook payload on stdin; prints action, text, note, unspooled and
-                                  held, each separated by the byte 0x1f. action: refuse | notice |
-                                  none. text: what to show. note: what of it to spool once shown.
-                                  unspooled: what to spool if it is not shown. held: the file that
-                                  holds text until it is shown
+"""usage: agent-leftovers.py gate    hook payload on stdin; prints action, text, note, unspooled,
+                                  held and accepted, each separated by the byte 0x1f. action:
+                                  refuse | notice | none. text: what to show. note: what of it to
+                                  spool once shown. unspooled: what to spool if it is not shown.
+                                  held: the file that holds text until a hand back that showed it
+                                  is accepted. accepted: how many were before this one; empty
+                                  when showing text now is the last time
        agent-leftovers.py dir <session id>    prints that session's marker folder
        agent-leftovers.py ran <marker file>   prints the command that shell recorded; exit 1 and
                                               nothing when the marker holds none it can read
@@ -20,9 +22,11 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import handbacks  # noqa: E402
 import os_clock  # noqa: E402
 
 PS_SECONDS = 5
+ANSWER_SECONDS = 3
 MAX_REFUSALS = 2
 SLACK = 2.0          # seconds either side of a call: a start time is whole seconds
 MARK_BYTES = 262144  # a marker longer than this is read as holding no command: the parse is per character
@@ -480,18 +484,25 @@ def once(path):
 def not_yet_shown(path):
     try:
         with open(path, encoding='utf-8', errors='replace') as f:
-            text, _, unspooled = f.read().partition('\x1f')
-        return text, unspooled
+            text, unspooled, accepted = (f.read().split('\x1f') + ['', ''])[:3]
+        return text, unspooled, int(accepted) if accepted.isdigit() else None
     except OSError:
-        return '', ''
+        return '', '', None
 
 
-def hold(path, text, unspooled):
+def accepted_handbacks(transcript, wait):
+    found = handbacks.read(transcript, time.monotonic() + ANSWER_SECONDS)
+    if found and wait:
+        found = handbacks.until_answered(found, lambda deadline: handbacks.read(transcript, deadline), ANSWER_SECONDS)
+    return len(found.reports) if found else None
+
+
+def hold(path, text, unspooled, accepted):
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         tmp = '%s.%d' % (path, os.getpid())
         with open(tmp, 'w', encoding='utf-8', errors='replace') as f:
-            f.write(text + '\x1f' + unspooled)
+            f.write('\x1f'.join([text, unspooled, accepted]))
         os.replace(tmp, path)
         return path
     except OSError:
@@ -586,13 +597,19 @@ def gate(payload):
                          'that it is not needed. This is said once in a session for each process (%s).'
                          % (len(some), '' if one else 'es', '; '.join(line_of(p) for p in some), 'It is' if one else 'Each is',
                             UNPLACED[why].replace('%s', agent), agent, 'it' if one else 'any of them', ISSUE))
-    earlier, owed = not_yet_shown(held_path)
+    earlier, owed, before = not_yet_shown(held_path)
     fresh = joined(*acts, *notes)
+    if not earlier and not fresh:
+        return ('none',)
+    accepted = accepted_handbacks(transcript, wait=bool(earlier) and not handback)
+    if None not in (before, accepted) and accepted > before:
+        earlier = owed = ''
     text = joined(earlier, fresh)
     if not text:
         return ('none',)
     unspooled = joined(owed, fresh)
-    return 'notice', text, joined(owed, *acts), unspooled, hold(held_path, text, unspooled)
+    count = str(accepted) if handback and accepted is not None else ''
+    return 'notice', text, joined(owed, *acts), unspooled, hold(held_path, text, unspooled, count), count
 
 
 def main(argv):
@@ -616,7 +633,7 @@ def main(argv):
         if not isinstance(payload, dict):
             return 3
         answer = gate(payload)
-        sys.stdout.write('\x1f'.join(answer + ('',) * (5 - len(answer))))
+        sys.stdout.write('\x1f'.join(answer + ('',) * (6 - len(answer))))
         return 0
     sys.stderr.write(__doc__)
     return 64

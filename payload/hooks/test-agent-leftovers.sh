@@ -64,7 +64,6 @@ NOW=1795620000   # a fixed instant: every time below is this plus or minus secon
 #        none it is empty, as a time limit runner's is and as every shell's was before commands
 #        were recorded
 #   raw  <session> <pid> <made> <text...>                  a marker holding that text and nothing else
-#   env  <pid> <NAME=value...>                             a process whose environment can be read
 #   bash <agent file> <tool id> <began> <ended or -> <command...>   a Bash call in a transcript
 #   hook <agent file> <tool id> <at> <command...>          a hook rewrote that call to this command
 fixture() {
@@ -148,6 +147,10 @@ print(json.dumps(p))' "$name" "$event" "$agent" "$report" "${GATE_SESSION:-$SESS
   ERR="$(cat "$WORK/err")"
 }
 spooled() { cat "$SPOOL"/*.jsonl 2>/dev/null || true; }
+accepted() {
+  printf '%s\n' '{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "h1", "name": "SubagentHandback", "input": {"message": "Done."}}]}}' \
+    '{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "h1", "content": "{\"success\":true}"}]}}' >> "$WORK/$1/$2.jsonl"
+}
 
 for f in "$MARK" "$GATE" "$READER"; do
   [ -f "$f" ] && check "${f##*/} exists" ok || check "${f##*/} exists" "missing: the leftover process check is not built"
@@ -289,6 +292,7 @@ gate two PreToolUse b1 "Done."; r3=$RC
 [ "$r1/$r2/$r3" = "2/2/0" ] && check "refused twice, let through on the third hand back" ok || check "refused twice, let through on the third hand back" "$r1/$r2/$r3"
 said "the third says to Dan what the agent left, by process id" "$OUT" 'pid 7322'
 has "and spools it for the orchestrating session's review" "$(spooled)" '7322'
+accepted two b1
 gate two SubagentStop b1
 [ -f "$GATE" ] && silent "the stop after it does not say the same processes again" "$OUT$ERR" || check "the stop after it does not say the same processes again" "no gate"
 [ -f "$WORK/home/.claude/state/agent-leftovers/agents/$SESSION.b1.json" ] && check "what was said is kept in this Mac's own state folder" ok || check "what was said is kept in this Mac's own state folder" "no file for agent b1 under $WORK/home/.claude/state/agent-leftovers/agents"
@@ -451,6 +455,7 @@ said "and so is one whose marker holds text that is no start string" "$OUT" 'cou
 said "with why: the shell recorded no command" "$OUT" 'recorded no command'
 lacks "never as one the agent left" "$OUT$ERR" 'agent n1 left|your commands started'
 has "and it is spooled for the orchestrating session's review, so it is not lost" "$(spooled)" '8410'
+accepted noproof n1
 gate noproof SubagentStop n1
 [ -f "$GATE" ] && silent "and not said again at the stop after it" "$OUT$ERR" || check "and not said again at the stop after it" "no gate"
 # p1 and p2 each ran the same command at once, and one of the two shells left 8510.
@@ -545,6 +550,7 @@ EOF
 GATE_SESSION="sess-unrecorded" gate norec PreToolUse g1 "Done."
 [ "$RC" -eq 0 ] && check "a session whose shells are not recorded never refuses" ok || check "a session whose shells are not recorded never refuses" "rc=$RC err=$ERR"
 said "and says that it cannot tell what an agent leaves" "$OUT" 'not recorded'
+accepted norec g1
 GATE_SESSION="sess-unrecorded" gate norec PreToolUse g1 "Done."
 [ -f "$GATE" ] && silent "the same session is not told again at every hand back" "$OUT$ERR" || check "the same session is not told again at every hand back" "no gate"
 fixture notranscript <<'EOF'
@@ -830,6 +836,7 @@ GATE_SESSION="sess-wall-unread" GATE_WALL_AHEAD=0 GATE_SYSTEM_CLOCK="no clock" g
 said "and says the check could not tell, with what the clock said" "$OUT" "COULD NOT TELL what agent u1 left running: OS_CLOCK_NOW is 'no clock', not a time in epoch seconds"
 lacks "never that nothing is left" "$OUT" '[Nn]othing (is )?left|no process'
 lacks "and names no process as the agent's to stop" "$OUT$ERR" 'pid 732[23]|Traceback'
+accepted wallunread u1
 GATE_SESSION="sess-wall-unread" GATE_WALL_AHEAD=0 GATE_SYSTEM_CLOCK="no clock" gate wallunread SubagentStop u1
 [ "$RC" -eq 0 ] && check "nor does it hold the agent's stop" ok || check "nor does it hold the agent's stop" "rc=$RC out=$OUT err=$ERR"
 [ -z "$OUT" ] && check "and it is said once a session, so the stop says nothing more" ok || check "and it is said once a session, so the stop says nothing more" "out=$OUT"
