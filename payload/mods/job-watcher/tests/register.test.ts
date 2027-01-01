@@ -3664,7 +3664,7 @@ for (const [name, claiming] of [
     expect(await q.onTheBar()).toHaveLength(1)
   })
 
-test('#6165: an agent whose every call has returned is never said to be waiting on the guard, whatever a claim left behind', withDeps, async ($, on) => {
+test('#6165: an agent whose claim the watcher never saw start, since the guard answers it before the watcher is asked, is still said to be waiting on the guard', withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
   world(on, { tail: '', size: 0 }, { agents: [AGENT] })
   on('state.get', async (_$, e, next) => {
@@ -3675,7 +3675,10 @@ test('#6165: an agent whose every call has returned is never said to be waiting 
   await turnStarts($)
   await $.tool.call(asAgent({ tool: 'Bash', command: 'git status' }))
   await clock.advance(21 * MIN)
-  expect(noticesOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never))).toContain(MAY_BE_HUNG)
+  const said = noticesOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never))
+  expect(said).toContain('the last one it started, Bash (git status), finished 20 minutes ago')
+  expect(said).toContain(`It is ${WAITING} (keeping the pass), which last moved 0 seconds ago`)
+  expect(said).not.toContain(MAY_BE_HUNG)
 })
 
 test('an agent that is not running (finished, or waiting on a person) is never said to be quiet (#759)', withDeps, async ($, on) => {

@@ -760,16 +760,16 @@ const CLAIM_TAKEN_FOR_STOPPED_AFTER_MS = 2 * TICK_MS
 type GuardClaim = { step: string; at: number }
 const isGuardClaim = (x: unknown): x is GuardClaim => isRecord(x) && typeof x.step === 'string' && typeof x.at === 'number'
 let workerStartedAt: number | undefined
-const claimsMoving = async (read: () => Promise<{ value: unknown }>, log: (text: string) => void, now: number): Promise<(agentId: string, seen: Seen) => GuardClaim | undefined> => {
+const claimsMoving = async (read: () => Promise<{ value: unknown }>, log: (text: string) => void, now: number): Promise<(agentId: string) => GuardClaim | undefined> => {
   let claiming: unknown
   try {
     claiming = (await read()).value
   } catch (err) {
     log(`job-watcher: could not read which claims the bigger is better guard has under way, so an agent waiting on one reads as quiet: ${message(err)}`)
   }
-  return (agentId, seen) => {
+  return agentId => {
     const claim = isRecord(claiming) ? claiming[agentId] : undefined
-    const isMoving = isGuardClaim(claim) && seen.inFlight > 0 && workerStartedAt !== undefined && claim.at >= workerStartedAt && now - claim.at < CLAIM_TAKEN_FOR_STOPPED_AFTER_MS
+    const isMoving = isGuardClaim(claim) && workerStartedAt !== undefined && claim.at >= workerStartedAt && now - claim.at < CLAIM_TAKEN_FOR_STOPPED_AFTER_MS
     return isMoving ? claim : undefined
   }
 }
@@ -817,7 +817,7 @@ const lookAtAgents = async ($: EngineInterface, now: number, live: Live) => {
             s.told = false
             delete s.toldWaiting
           } else if (now - s.at >= QUIET_MS) {
-            if (claimMovingFor(a.id, s) === undefined) s.told = true
+            if (claimMovingFor(a.id) === undefined) s.told = true
             else s.toldWaiting = true
           }
         }
@@ -846,7 +846,7 @@ const lookAtAgents = async ($: EngineInterface, now: number, live: Live) => {
         ? `the last one it started, ${s.lastTool}, started ${mins(now - (s.startedAt ?? s.at))} minutes ago and has not finished`
         : `the last one it started, ${s.lastTool}, finished ${mins(quietMs)} minutes ago`
     const quiet = `Background agent "${nameOf(a)}" (${a.id}) has been quiet for ${mins(quietMs)} minutes: no tool call of its has started or finished in that time, and ${last}.`
-    const claim = claimMovingFor(a.id, s)
+    const claim = claimMovingFor(a.id)
     if (isNewlyWaiting && claim !== undefined)
       await say($, undefined, `${quiet} It is waiting on the bigger is better guard (${claim.step}), which last moved ${secondsSaid(now - claim.at)} ago, so leave it running: you are told if the guard stops moving.`)
     else await say($, undefined, `${quiet} It is listed as running but may be hung: read its transcript, or stop it with TaskStop if it is.`, true)
@@ -1802,7 +1802,7 @@ export const register: Register = on => {
       )
       return listed.flatMap(a => {
         const s = seen[a.id]
-        return a.status === 'running' && s && now - s.at >= QUIET_MS && claimMovingFor(a.id, s) === undefined ? [{ name: nameOf(a), quietMs: now - s.at }] : []
+        return a.status === 'running' && s && now - s.at >= QUIET_MS && claimMovingFor(a.id) === undefined ? [{ name: nameOf(a), quietMs: now - s.at }] : []
       })
     }
     return { ...built, jobs: { list, agents } }

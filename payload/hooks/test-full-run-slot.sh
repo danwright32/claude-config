@@ -131,7 +131,7 @@ new_holder(){ # new_holder <name> -> its pid, also kept in $T/holders/<name> for
 }
 # A ticket in the slot's queue for pid $1, through the queue's own writer, marked as holding the turn
 # since epoch $3 so "held for" has a known value.
-hold_slot(){ # hold_slot <pid> <worktree label> <held since> [seconds it may hold]
+hold_slot(){
   ( . "$DIR/lib/merge-turn.sh"
     TURN_PID="$1"; TURN_PID_START=""; TURN_LIMIT="${4:-}"
     MWR_TURN_DIR="$SLOT" turn_open "full-run"
