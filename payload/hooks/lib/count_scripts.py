@@ -27,7 +27,15 @@ BY_ENDING = {".py": PYTHON, ".js": SCRIPT, ".mjs": SCRIPT, ".cjs": SCRIPT, ".ts"
 RUNNERS = [(re.compile(r"python3?(?:\.\d+)?"), PYTHON),
            (re.compile(r"node|tsx|bun|deno"), SCRIPT),
            (re.compile(r"bash|sh|zsh"), SHELL)]
-OUTPUT_SENT_TO = re.compile(r"(?:1|&)?>[>|&]?\s*(?=[^\s&])")
+RUN_BY_A_WORD = {"bun", "deno"}
+ITS_INPUT = re.compile(r"-|%s|/dev/stdin|(?:/dev|/proc/self)/fd/\d+" % UNKNOWN)
+OPTIONS = {
+    PYTHON: re.compile(r"(?P<stays_open>-[^-iWXcm]*i.*)|(?P<code>-[^-iWXcm]*[cm].*)"
+                       r"|(?P<valued>-[^-iWXcm]*[WX]|--check-hash-based-pycs)", re.S),
+    SCRIPT: re.compile(r"(?P<stays_open>-i|--interactive)|(?P<code>-p?e|-p|--(?:eval|print)(?:=.*)?)"
+                       r"|(?P<valued>-r|--(?:require|import|loader|experimental-loader|test-reporter|preload))", re.S),
+}
+OUTPUT_SENT_TO =re.compile(r"(?:1|&)?>[>|&]?\s*(?=[^\s&])")
 
 
 class UnreadBodies(Exception):
@@ -152,13 +160,53 @@ def spelled(text):
     return ["".join(value for value, _ in word) for word in script_paths.cut(text)]
 
 
+def told(word):
+    written = "".join(value for value, kind in word if kind in ("plain", "quoted"))
+    whole = "".join(value for value, _ in word)
+    return whole if written == whole or "/" in written or os.path.splitext(written)[1] in BY_ENDING else UNKNOWN
+
+
+def shell_awaits_script(words):
+    use = script_paths.shell_words()._shell_use(words)
+    if use is None:
+        return False
+    given_code, _, operands, asks_input = use
+    return not given_code and (asks_input or not operands or bool(ITS_INPUT.fullmatch(operands[0])))
+
+
+def awaits_script(words, language):
+    if language == SHELL:
+        return shell_awaits_script(words)
+    options = OPTIONS[language]
+    left = words[2:] if words[0] in RUN_BY_A_WORD and words[1:2] == ["run"] else words[1:]
+    while left:
+        word, left = left[0], left[1:]
+        if ITS_INPUT.fullmatch(word):
+            return True
+        if word == "--":
+            return not left or bool(ITS_INPUT.fullmatch(left[0]))
+        if not word.startswith("-"):
+            return False
+        option = options.fullmatch(word)
+        if option and option["stays_open"]:
+            return True
+        if option and option["code"]:
+            return False
+        may_be_a_value = language == SCRIPT and "=" not in word and left and not left[0].startswith("-") \
+            and os.path.splitext(left[0])[1].lower() not in BY_ENDING
+        if option and option["valued"] or may_be_a_value:
+            left = left[1:]
+    return True
+
+
 def script_taken_by(text):
     words = script_paths.shell_words()
     kept, sent = words.unredirected(words.bare(text))
-    command = spelled(words.command_rest(kept)[0])
+    cut = script_paths.cut(words.command_rest(kept)[0])
+    command = ["".join(value for value, _ in word) for word in cut]
     program = os.path.basename(command[0]) if command else ""
     for runner, runs in RUNNERS:
-        if runner.fullmatch(program):
+        if runner.fullmatch(program) and awaits_script([program] + [told(word) for word in cut[1:]], runs):
             return "the %s script this command ran" % runs, runs
     targets = [spelled(redirect[to.end():]) for redirect in sent for to in [OUTPUT_SENT_TO.match(redirect)] if to]
     for path in [target[0] for target in targets if target] + (command[1:] if program == "tee" else []):

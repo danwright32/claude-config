@@ -1120,14 +1120,17 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the
   the shell opens itself, in any command or loop. JavaScript is read only when it names `.jsonl`.
 - It says nothing of a script that takes its files from the reader, or of one that looks up one
   project, session or agent, one id tried in each project included. Nor of one that searches other
-  files for the folder's name: the pattern of rg or `grep -r` is no place searched.
+  files for the folder's name: the pattern of rg or `grep -r` is no place searched. Nor of a heredoc
+  handed to a program that is given its script (a file, `-c`, `-e` or `-m`), which is only data. Where
+  the script is a name alone (`python3 "$SCRIPT"`), or an option it does not know may take the next
+  word, the heredoc is still read as the script.
 - It does not see a program other than those four that walks the folder by itself, such as fd, du or
   tar, a script given as `python3 -c` or `node -e`, `pushd`, any other language, a script file whose
   name has no ending or ends in `.mts` or `.cts`, a script fed to a shell, Python or Node that a
-  program it does not pass over starts (`uv run python3 -`, `ssh`), or a script that is handed the
-  folder and never names it. Nor does it see a shell command that a Python or JavaScript script runs
-  in the folder without naming it (by `cwd`, or after `os.chdir`), or one written as a list that hands a shell its
-  text (`["bash", "-c", "find ..."]`).
+  program it does not pass over starts (`uv run python3 -`, `ssh`, `bash -lc 'python3 -'`), or a
+  script that is handed the folder and never names it. Nor does it see a shell command that a Python
+  or JavaScript script runs in the folder without naming it (by `cwd`, or after `os.chdir`), or one
+  written as a list that hands a shell its text (`["bash", "-c", "find ..."]`).
 - A path or pattern that comes from outside the script (its command line, a file) is taken for one
   session and nothing is said, and a script that walks every session and keeps one afterwards is met.
 - A script it cannot read goes ahead and is said to be unread.

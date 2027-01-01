@@ -1052,6 +1052,80 @@ EOF
 CMD
 quiet "a page of words beside a command that runs python is no script"
 
+PY_LISTS='import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))'
+JS_LISTS='const fs = require("fs")
+console.log(fs.readdirSync(process.env.HOME + "/.claude/projects").filter(n => n.endsWith(".jsonl")))'
+SH_LISTS="find ~/.claude/projects -name '*.jsonl' | wc -l"
+WORDS='The records (one .jsonl for each session) are under ~/.claude/projects, and it'"'"'s {"old": 261'
+handed() { printf '%s\n%s\nEOF\n' "$1" "$2" > "$WORK/command.txt"; tell bash "$WORK/command.txt"; }
+in_its_language() {
+  case "$1" in
+    *python3*) lists="$PY_LISTS"; language=Python ;;
+    *bash*|*zsh*) lists="$SH_LISTS"; language=shell ;;
+    *) lists="$JS_LISTS"; language=JavaScript ;;
+  esac
+}
+
+while IFS= read -r line; do
+  in_its_language "$line"
+  handed "$line" "$WORDS"
+  quiet "words handed to a program that has its script draw no notice: $line"
+  handed "$line" "$lists"
+  quiet "nor does code handed to it as data: $line"
+done <<'LINES'
+python3 tools/add_note.py <<'EOF'
+node -e 'console.log(require("fs").readFileSync(0, "utf8"))' <<'EOF'
+python3 -u -W ignore -Xutf8 "$DIR/add_note.py" - <<'EOF'
+python3 -Bc 'import sys; print(sys.stdin.read())' <<'EOF'
+python3 -Im json.tool <<'EOF'
+node --no-warnings --import ./invented.mjs tools/add-note.mjs <<'EOF'
+node --eval='process.stdin.resume()' <<'EOF'
+node -- tools/add-note <<'EOF'
+bun run tools/add-note.ts <<'EOF'
+bash -eo pipefail tools/add-note.sh <<'EOF'
+bash -lc 'cat > /invented/notes.txt' <<'EOF'
+cat <<'EOF' | python3 tools/add_note.py | sort
+LINES
+
+while IFS= read -r line; do
+  in_its_language "$line"
+  handed "$line" "$lists"
+  says "a script on the input of a program that has none is met: $line" "the $language script this command ran lists"
+done <<'LINES'
+python3 <<'EOF'
+python3 - <<'EOF'
+python3 - tools/one.py <<'EOF'
+python3 -u -B <<'EOF'
+python3 -X utf8 - <<'EOF'
+python3 -W ignore - <<'EOF'
+python3 -BW ignore <<'EOF'
+python3 --check-hash-based-pycs always - <<'EOF'
+python3 /dev/stdin one <<'EOF'
+python3 /dev/fd/3 3<<'EOF'
+python3 -i tools/one.py <<'EOF'
+python3 "$SCRIPT" <<'EOF'
+node <<'EOF'
+node --require x - <<'EOF'
+node -r ./x.js <<'EOF'
+node --import=./x.mjs <<'EOF'
+node --stack-size 900 <<'EOF'
+node --interactive tools/one.js <<'EOF'
+node -- - <<'EOF'
+deno run -A - <<'EOF'
+bash <<'EOF'
+bash -s one two <<'EOF'
+bash -o pipefail -s <<'EOF'
+bash -euo pipefail <<'EOF'
+zsh -f - <<'EOF'
+bash "$SCRIPT" <<'EOF'
+LINES
+
+handed "python3 tools/fill.py <<'EOF' > /invented/count.py" "$PY_LISTS"
+says "a script made by a program from what it is handed is met in the file it goes to" "/invented/count.py lists"
+handed "python3 tools/fill.py <<'EOF' | python3 -" "$PY_LISTS"
+says "and in the program it is piped to" "the Python script this command ran lists"
+
 wrote notes.md <<'MD'
 Run find ~/.claude/projects -name '*.jsonl' to see them all.
 MD
