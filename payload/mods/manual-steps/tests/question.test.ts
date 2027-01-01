@@ -1026,7 +1026,7 @@ describe('isAskedIn', () => {
 })
 
 describe('isSameQuestion: the question Dan answered, told apart from every other (#6073)', () => {
-  test('the same words, however marked up or opened, are the same question', () => {
+  test('the same words, in bold or opened another way, are the same question', () => {
     for (const again of ['Should I merge the pull request now?', 'should I **merge** the pull request now ?', 'Do you want me to merge the pull request now?', 'So, shall I merge the pull request now?', 'Would you like me to merge the pull request now?'])
       expect({ again, same: isSameQuestion('Should I merge the pull request now?', again) }).toEqual({ again, same: true })
   })

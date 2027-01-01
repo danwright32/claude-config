@@ -4,8 +4,6 @@
     skill-audit.py links <skills folder>
     skill-audit.py unrun <skills folder> <repository root>
     skill-audit.py exits <skills folder>
-    skill-audit.py length <skills folder>
-    skill-audit.py whole <one skill's folder>
 
 Every skill is found by walking the folder on disk, never from what git tracks: a check reading
 the index cannot see the file being written, which is the one it exists to judge (L456). Nothing
@@ -51,9 +49,6 @@ exits  A helper must not report success when it failed. Three shapes are refused
            nothing (`pass`, `continue`, `...`, a bare return).
        S1  a `gh issue create` in a helper with no `--milestone` or no label: the issue field gate
            only sees commands typed in a session, so a script's own call goes past it.
-
-Exit: 0 clean, 1 findings, 2 bad usage, a folder that is missing or holds nothing to check, or a
-SKILL.md `whole` could not read (one `length` could not read is a finding).
 """
 
 import ast

@@ -42,7 +42,7 @@ case "$verdict" in
     if [ -n "$agent" ]; then
       advice="This was said on your tool call because the disk is low or falling (claude-config#4056). Make no new copy of the repository and no new tar export now, and remove the copies, exports and archives in your own scratch folder that nothing needs any more. If your work needs more room than is left, stop and hand back now, saying the disk is low, so the orchestrating session hears it."
     else
-      advice="This was said on your tool call because the disk is low or falling (claude-config#4056). Your agents' folders in this session's scratchpad are the likeliest thing this session adds to it: size them with du -sk on each. Of those, remove only the folders that a Scratchpad: line in an agent's report lists as finished and that no running or next agent needs, and ask Dan about any other. The disk-full skill holds the triage sequence for the rest."
+      advice="This was said on your tool call because the disk is low or falling (claude-config#4056). Your agents' folders in this session's scratchpad are the likeliest thing this session adds to it: size them with du -sk on each. Of those, remove only the folders that a Scratchpad: line lists as finished, in an agent's report or in the issue review at the end of a turn, and that no running or next agent needs, and ask Dan about any other. The disk-full skill holds the triage sequence for the rest."
     fi ;;
 esac
 hook_context_json "$event" "$answer${advice:+

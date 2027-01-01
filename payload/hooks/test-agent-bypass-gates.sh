@@ -35,7 +35,11 @@ NV_GATE="$DIR/no-verify-gate.sh"
 MON_GATE="$DIR/monitor-action-gate.sh"
 HB_GATE="$DIR/handback-claims-gate.sh"
 . "$DIR/lib/settings-file.sh"
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite cannot wait for what it starts."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 SETTINGS="$(hook_settings_file "$DIR/..")"
 
 pass=0
