@@ -20655,9 +20655,9 @@ writes for "Disconnect this session" in the `/remote-control` menu. mod-kit canc
 `/remote-control` that reaches a connected session, or one disconnected by hand while it waited.
 A try fails when the command is refused, when no entry is open 15 seconds after it answers, when it
 has not answered in 3 minutes (from the turn's end, where it waits behind a turn), or when the
-connection it opened is lost within 5 minutes; one lost later starts the tries afresh. It is tried again a minute later and once more 5 minutes after that;
-when the third try fails too, one line says so. An entry Claude Code opens itself in the meantime is
-named as above.
+connection it opened is lost within 5 minutes; one lost later starts the tries afresh. It is tried
+again a minute later and once more 5 minutes after that; when the third try fails too, one line says
+so. An entry Claude Code opens itself in the meantime is named as above.
 Typing during a turn (#6015, approved by Dan on 2026-12-30 without the keystroke guard's question):
 the only text it can type is `/remote-control`, a constant in `hooks/typing.ts`, always with no name
 after it; the name is added as the command runs (below).

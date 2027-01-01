@@ -1354,8 +1354,8 @@ and open to his correction.
   when it connects, and what a refusal answers was not measured, so no entry 15 seconds
   after the answer counts as refused, and so does no answer in 3 minutes, counted from the turn's end
   where the request waits behind a turn (#6138). The prefix and the changed spacing of #5752 stay for
-  what this does not reach: a message sent before the mod looks, a refused command, and a later entry Claude Code opens
-  itself. Its line is: "Auto session name could not connect this session to the Claude app under its
+  what this does not reach: a message sent before the mod looks, a refused command, and a later entry
+  Claude Code opens itself. Its line is: "Auto session name could not connect this session to the Claude app under its
   exact name (the reason), so the app may show "Chat on" and the name."
   The first real switches with this on, on 2026-12-27, showed the 12 seconds of that trial was near the
   edge. Of the sessions a switch dropped at 19:16 ET, the 7 whose look came 2 to 10 seconds after the
