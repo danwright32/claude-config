@@ -218,7 +218,7 @@ has "$out" "fits/SKILL.md" && bad "the skill at the limit is not named beside it
 sized "$L/longer/SKILL.md" "$limit" 'é'
 out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: $((limit + 1)) bytes" && ok || bad "the length is counted in bytes, the larger count (rc=$rc)" "$out"
-sized "$L/longer/SKILL.md" "$((limit - 10))" '__CLAUDE_HOME__'
+sized "$L/longer/SKILL.md" "$((limit - 10))" "__CLAUDE""_HOME__"
 out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: $((limit + 15)) bytes" && ok || bad "the token the sync writes a longer path over is counted as that path (rc=$rc)" "$out"
 rm -f "$L/longer/SKILL.md"
