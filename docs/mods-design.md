@@ -1365,15 +1365,18 @@ and open to his correction.
   `/remote-control <name>` on a session with no entry gives the exact name, which later messages
   keep; on a connected session it opens a menu; during a turn it waits for the turn's end, by when
   Claude Code may have connected the session, so mod-kit's hook cancels a mod's command there, and
-  also where the session's record cannot be read. The hook is in mod-kit because a mod's own
+  also where the session's record cannot be read, or where Dan disconnected the session by hand while
+  the command waited (#6138: a session can be typed into, and then disconnected, before its own request
+  by name is let go). The hook is in mod-kit because a mod's own
   `command.run` hook does not hear the command that mod runs. A trial of this code with only the
   account's answer made up connected a session 12 seconds after it lost its entry, and left one
   disconnected by hand alone. A switch is a change of account since the last look, never since the last
   entry, so one away and back while a turn runs still counts. The command answers a mod with nothing
   when it connects, and what a refusal answers was not measured, so no entry 15 seconds
-  after the answer counts as refused, and so does no answer in 3 minutes. The prefix and the changed spacing of #5752 stay for what this does not
-  reach: a message sent before the mod looks, a refused command, and a later entry Claude Code opens
-  itself. Its line is: "Auto session name could not connect this session to the Claude app under its
+  after the answer counts as refused, and so does no answer in 3 minutes, counted from the turn's end
+  where the request waits behind a turn (#6138). The prefix and the changed spacing of #5752 stay for
+  what this does not reach: a message sent before the mod looks, a refused command, and a later entry
+  Claude Code opens itself. Its line is: "Auto session name could not connect this session to the Claude app under its
   exact name (the reason), so the app may show "Chat on" and the name."
   The first real switches with this on, on 2026-12-27, showed the 12 seconds of that trial was near the
   edge. Of the sessions a switch dropped at 19:16 ET, the 7 whose look came 2 to 10 seconds after the
@@ -1396,10 +1399,11 @@ and open to his correction.
   The command clears it before it runs, since a disconnect goes through the same command and writes
   its line after. Every other lost entry is connected again, switch or not. A session in Terminal
   types `/remote-control` into its own tab while its turn runs (#6015, approved by Dan on
-  2026-12-30), three times at most for one account in a turn whose connections keep being lost; one
-  that cannot be typed into is connected once the turn and any open dialog are over. A
-  connection lost within 5 minutes counts as a failed try, so one that keeps dropping is opened
-  three times and then said once, in the same line. Whether a disconnect chosen in the phone app writes that line was not
+  2026-12-30), and the command runs with the session's name (#6143). It does so three times at most
+  for one account in a turn whose connections keep being lost; one that cannot be typed into is
+  connected once the turn and any open dialog are over. A connection lost within 5 minutes counts
+  as a failed try, so one that keeps dropping is opened three times and then said once, in the same
+  line. Whether a disconnect chosen in the phone app writes that line was not
   measured; if it does not, that session is connected again. At the next switch that day, with this
   on, 14 sessions lost their entry in the middle of a turn or with a dialog open. The mod connected
   9 of them, 5 to 45 seconds after a turn of theirs ended, and Dan connected 5 by hand. Four of
@@ -4220,6 +4224,44 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   pinned (7 of the second review's 10 such wordings, left as it is since an extra pin is the
   cheap mistake). The second review's changes moved no hold: counted on 2026-12-30 on the same 270 records of 7
   days, the check before them and the check after both hold 147 turns, 21.0 a day.
+- **A step that only asks Dan is judged as a picker is** (#6161, built 2027-01-01). The picker refuses a
+  question with no true reason, the turn end holds one written in plain text, and on 2026-12-31 the same
+  question came as a step. `onlyAsks` (`hooks/asking.ts`) picks such a step out, and its `needs` and
+  `quote` go to `untrueReason`, the picker's own check, with what Dan said, what he pasted, the quotes
+  already used and the words of tools read from picker manners' state. Two such steps in one call cannot
+  share one quote, as two questions cannot. A quote a step used is not written down as used, since a pin
+  is no answer, so it can serve a later question too: the side that reaches him.
+  How a step that asks is told from one he does: it has to ask leave, ask for a decision or offer both a
+  yes and a no, and any sign of a thing he does lets it through. It has to be answered in the session
+  itself ("here" and "Claude Code" alone count), except that a step asking leave is judged too where it
+  gives a link and no place. The question may be a later sentence of the title, and a "then" inside a
+  title that ends in a question mark is the session's own next act, not his. Every rule was read against
+  the 1,271 steps (876 titles) pinned on the work MacBook in the 14 days to 2026-12-31: 5 would be
+  refused (4 titles), each asking leave to send a timed out call again, and the three approvals of a
+  database change in his own words pass. What it lets through on purpose: a step worded as an approval
+  for him to paste ("Approve the ...", "Tell me to ..."), since a check that takes only his own typed
+  words needs exactly that step, and the two cannot be told apart by their words.
+  The refusal says to do what the session recommends and list it, or where it needs him to ask with a
+  picker or pin it with a true reason, and that the same question in other words is not a way past it.
+  One question, one row: `asksTheSame` takes a step and a question row for one question only where the
+  two are in the same words in the same order, once a lead in that says nothing more is set aside
+  ("Decide whether I may", "Should I", "Give me your OK for"). A lead in that names an agent or asks how
+  is not set aside. The row is what goes, so a wrong match hides a question from him, and measuring how
+  many words the two share hid a different question in each of three reviews ("the staging branch" and
+  "the production branch" share all but one). So one question put in two ways is shown twice, which is
+  the accepted cost. A row a step replaced comes back when that pin is withdrawn because another session
+  holds the step (`putBack`).
+  Carried to a later session: no kind and no quote reaches the store, since those are his words or a
+  tool's, and the words a reason quotes are often only in the session before, so pinning a carried
+  asking step again would refuse the whole card. So a step that passed is kept with `isAskPassed`, and
+  one with the same link, place, title, clicks and value as an unfinished step so marked on the card is
+  not judged again. Within the session, the quote and its kind stay beside the mark (`passedOn`, left
+  out by `keptOf` as `isSent` is), so another step in the same call, beside that unfinished step,
+  cannot use that quote too. Once the step is off the card the quote is free again. A later session has the
+  mark alone: the quote lets no other step through there unless a handoff carried his words over, and
+  then it can serve one more. The mark is read from the card alone: the tool's input is rebuilt field by
+  field (`cardFrom`), so a session that sends it is ignored. A step pinned unjudged, while an interview
+  runs or because what Dan said could not be read, gets no mark, and the note says what it then needs.
 
 ### The band, shared by every mod
 
@@ -9882,14 +9924,28 @@ What picker manners does:
     second target still counts as the same choice: refusing those lost one of the five questions the replay
     recovers, whose picker had only added a date in its explanation, and he reads the added target in the
     question before he answers.
-  - Any message he types about a missing picker counts as asking for it, and nothing he types takes the
-    request back or turns these questions off. Until the fifth review round some messages were read as
+  - A message he types that a picker is missing counts as asking for it, in the wordings `COMPLAINS` and
+    `ASKS_FOR_ONE` list ("what happened to the picker?" and "I was expecting a picker" since #6161), and a
+    wording outside them does not. Nothing he types takes the request back or turns these questions off. Until the fifth review round some messages were read as
     wanting none. Each round found a complaint misread as such an instruction ("No picker, you just typed
     it out. Just ask me."), and that mistake hides a question he asked for. The other mistake costs one
     question: "no picker, just ask" and "skip the picker" let the last refused question through once, and a
     request for fewer pickers ("stop giving me pickers for small things") can do the same. In the replay of
     the week this let through one question of 852, about 20 hours after such a message, since a request
     stands until it is spent.
+  - Since #6182 the session is told, by a line in the `context` of the `prompt.submit` result
+    (`askAgainNote` in `hooks/missed.ts`): which question, clipped at 200 characters, what it was refused
+    for, what to put right, and not to ask where the message says he wants no question. Both are named where
+    one was refused and another was put in plain words. Each refusal is kept with what it was for
+    (`because`: its reason, several questions in one call, answers filled in, or text he could not read
+    whole), and a record from before that gets a line that holds for any of them. Only the reason is let
+    through, once: the other three refusals stand, and the line says so and names what to change. A question
+    cut down to be readable no longer shares most of its words with the one refused, so that one is also
+    known again where every sentence of the new one is a sentence of it, word for word, and one of them asks.
+    That reading is used only for a question he could not read whole, or that would be refused as one: a
+    closing sentence in common says nothing about two questions. The sentence the line says to keep has to be
+    readable by itself. Where there is none the line promises nothing about the reason and asks for a true one.
+    The line comes only once the mark was kept, and each message that marks a question again brings it again.
   - A question put in plain words is remembered too, because one of the three had never been refused: the
     session had asked it at the end of a reply and he then asked why there was no picker.
   - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,
@@ -9897,7 +9953,11 @@ What picker manners does:
     ones before it. A sentence that session wrote into the prompt is not his, as Dan decided on 2026-10-13
     for every mod, and both real quotes of a handoff were such sentences, so both are still refused.
   - Nothing of this skips a question that reached him before: it only lets more questions through, by
-    quotes that now pass and by a refused question he asks to see. The rule for `tool-asked` is as it was.
+    quotes that now pass and by a refused question he asks to see.
+  - For `tool-asked`, the guards' own description of that kind reads like a tool asking for a yes. It is cut
+    out of every result before it is read (`OURS` in `mod-kit/hooks/needsdan.ts`, built from `NEEDS` and
+    `READ_AS`), so it is no proof whichever tool prints it, and a tool's own words beside it still count.
+    Nothing the steps card's two tools return counts at all: it is the card's words and the session's.
 - A call under the morning's source
   (`scope-modes-morning:<id>`) needs no reason of its own, since scope modes checked each row's, and is
   asked only where it is, to the letter, the one that mod keeps in its own state: any other is refused

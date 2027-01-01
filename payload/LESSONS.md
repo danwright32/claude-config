@@ -4872,6 +4872,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: eligibility of a denominator is a domain judgment no scan can read.
   SHORT: A rate alert divides only by members that could reach the numerator, or a change in who arrives pages as a fault that does not exist.
 ## State and identity
+- **L1051. Show a late answer on the record it was asked about, never on whichever is open when it lands, or a refusal is read as being about another record.** (ovation#1311, 2027-01-01)
+  NO CHECK: which record an answer belongs to depends on what each screen shows, and no scan can read that
 
 - **L951. When comparing two timestamps kept at different resolutions (git keeps whole seconds,
   JavaScript milliseconds, Postgres microseconds), compare them at the coarser one and record what

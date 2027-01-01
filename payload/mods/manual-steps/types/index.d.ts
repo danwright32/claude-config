@@ -27,7 +27,9 @@ export type StepsStep = {
   finishedAt?: number
   /**
    * What this step needs from an earlier one, in a few words ("the password made in step 1"), drawn
-   * under its title now that every step is open at once (#1239).
+   * under its title now that every step is open at once (#1239). The steps tool takes the kind of
+   * reason a step that only asks Dan for a yes needs in this same field, and never keeps it here: a
+   * kind that rests on a quote goes in passedOn, with the quote, and no kind reaches the store (#6161).
    */
   needs?: string
   /** Dan pressed its Done, so a verdict on it was asked for by the card, not taken from his words. */
@@ -44,6 +46,8 @@ export type StepsStep = {
   isNoDone?: boolean
   isQuestion?: boolean
   wholeQuestion?: string
+  isAskPassed?: boolean
+  passedOn?: { needs: 'he-asked' | 'tool-asked'; quote: string }
   isDrawn?: boolean
   /**
    * The session that pinned it, by its id (#3770): set when the steps tool pins the step or another

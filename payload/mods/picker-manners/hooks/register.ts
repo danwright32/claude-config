@@ -2,9 +2,9 @@ import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
 import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
-import { heardOf, interviewRunning, textsFrom, type Heard } from './mod-kit/needsdan.ts'
-import { afterMissed, isWanted, lastAsked, missedFrom, type MissedEvent } from './missed.ts'
-import { asksQuiet, asksToBeInterviewed, choseOf, eachFault, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, PREFILLED, prefilled, programOf, quoteServed, refusal, servedFrom, startsJob, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, wholeOf, withoutNeeds, withOwnCall, withPasted, withSaid, withServed, withToolSaid, type OwnCall, type RanCommand } from './pickers.ts'
+import { heardOf, interviewRunning, servedFrom, textsFrom, type Heard } from './mod-kit/needsdan.ts'
+import { afterMissed, askAgainNote, isWanted, lastAsked, missedFrom, type MissedEvent, type RefusedFor } from './missed.ts'
+import { asksQuiet, asksToBeInterviewed, choseOf, eachFault, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, PREFILLED, prefilled, programOf, quoteServed, refusal, startsJob, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, wholeOf, withoutNeeds, withOwnCall, withPasted, withSaid, withServed, withToolSaid, type OwnCall, type RanCommand } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -77,13 +77,15 @@ const missedFailed = ($: EngineInterface, err: unknown): void => {
   toldNotMissed = true
   $.ui.log(`Picker manners could not keep which question was refused (${errorText(err, 'picker-manners')}), so asking where the picker is may not bring that question back in this session.`)
 }
-const keepMissed = async ($: EngineInterface, events: readonly MissedEvent[]): Promise<void> => {
+const keepMissed = async ($: EngineInterface, events: readonly MissedEvent[]): Promise<string | undefined> => {
   try {
     const missed = missedFrom((await $.state.get(missedRef)).value)
     const now = events.reduce(afterMissed, missed)
     if (now !== missed) await $.state.set(missedRef, now)
+    return askAgainNote(missed, now)
   } catch (err) {
     missedFailed($, err)
+    return undefined
   }
 }
 const wantedNow = async ($: EngineInterface, one: unknown): Promise<boolean> => {
@@ -95,10 +97,10 @@ const wantedNow = async ($: EngineInterface, one: unknown): Promise<boolean> => 
     return false
   }
 }
-const refusedOf = (questions: readonly unknown[]): MissedEvent => ({ kind: 'refused', questions: questions.map(one => wholeOf(one).asked) })
+const refusedOf = (because: RefusedFor, questions: readonly unknown[]): MissedEvent => ({ kind: 'refused', because, questions: questions.map(one => wholeOf(one).asked) })
 
 let toldNotKept = false
-const keepSaid = async ($: EngineInterface, text: string): Promise<void> => {
+const keepSaid = async ($: EngineInterface, text: string): Promise<string | undefined> => {
   try {
     const said = (await $.state.get(saidRef)).value ?? []
     const now = withSaid(said, text)
@@ -112,7 +114,7 @@ const keepSaid = async ($: EngineInterface, text: string): Promise<void> => {
       $.ui.log(`Picker manners could not keep what you typed (${errorText(err, 'picker-manners')}), so a question that quotes you may be refused in this session.`)
     }
   }
-  await keepMissed($, [{ kind: 'typed', text }])
+  return keepMissed($, [{ kind: 'typed', text }])
 }
 
 const heardNow = async ($: EngineInterface): Promise<Heard> => {
@@ -373,11 +375,11 @@ export const register: Register = on => {
     })
     if (why) {
       if ((e.questions ?? []).length < 2) return { deny: why }
-      await keepMissed($, [refusedOf(e.questions ?? [])])
+      await keepMissed($, [refusedOf('several', e.questions ?? [])])
       return { deny: await withEachReason($, e as unknown as Record<string, unknown>, why) }
     }
     if (prefilled((e as { answers?: unknown }).answers)) {
-      await keepMissed($, [refusedOf(e.questions ?? [])])
+      await keepMissed($, [refusedOf('prefilled', e.questions ?? [])])
       return { deny: PREFILLED }
     }
     if (morningId((e.metadata as { source?: unknown } | undefined)?.source) !== undefined) {
@@ -416,7 +418,7 @@ export const register: Register = on => {
       const unread = askFault(e as unknown as Record<string, unknown>, [], biggerSpareRows(source, question))
       if (unread !== undefined) {
         if (!(await ownDialog($, e as unknown as Record<string, unknown>))) {
-          await keepMissed($, [refusedOf(e.questions ?? [])])
+          await keepMissed($, [refusedOf('unread', e.questions ?? [])])
           return { deny: unreadRefusal(unread, question, source) }
         }
         ownUnread = true
@@ -437,7 +439,7 @@ export const register: Register = on => {
     const heard = await heardNow($)
     const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, heard.said, servedFrom((await $.state.get(quotedRef)).value), await toolSaidNow($), heard)
     if (unstated !== undefined && !(await wantedNow($, e.questions?.[0])) && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
-      await keepMissed($, [refusedOf(e.questions ?? [])])
+      await keepMissed($, [refusedOf('reason', e.questions ?? [])])
       if (interview !== 'over') return { deny: unstated }
       await setInterview($, false)
       return { deny: `${unstated} ${INTERVIEW_OVER}` }
@@ -522,13 +524,14 @@ export const register: Register = on => {
   // (#1135). A plugin's prompt, a handoff's opening one included, a peer's or a notice is not his.
   on('prompt.submit', async ($, e, next) => {
     if (!(await dansWords($, e.origin))) return next(e)
-    await keepSaid($, e.text)
+    const askAgain = await keepSaid($, e.text)
     if (asksQuiet(e.text) && !(await $.state.get(quietRef)).value) {
       await $.state.set(quietRef, true)
       $.ui.invalidate('prompt.section')
       $.ui.log('Next issue pickers are off for this session; /pickers on brings them back.')
     }
-    return next(e)
+    const r = await next(e)
+    return askAgain === undefined || r.drop !== undefined ? r : { ...r, context: [...(r.context ?? []), askAgain] }
   })
 
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
