@@ -56,6 +56,7 @@ than read from the builder, because a builder computes it (every round so far wr
 variant.width), and the drawn window is what the score's picture half will compare.
 """
 import base64
+import contextlib
 import html
 import json
 import os
@@ -565,6 +566,10 @@ def _slack_said(variant, record, keys):
     elif variant["alert"] not in keys:
         wrong.append('its "alert" is %s, which is not among the spec\'s "alertKeys": %s'
                      % (json.dumps(variant["alert"]), ", ".join(keys)))
+    names = variant.get("names", [])
+    if not isinstance(names, list) or any(not isinstance(name, str) or not name.strip() for name in names):
+        wrong.append('its "names" is %s, and it is a list of texts: each name its message shows on a list line, as '
+                     "the code was handed it" % json.dumps(names))
     second = _slack_second_message(variant)
     if second is not None:
         wrong.append('it carries %s beside its "message", a second message or a part of one, which the checker '
@@ -608,7 +613,24 @@ def _slack_labels_over(label, passed, labels):
             % (total, len(labels), letters, limit)]
 
 
-def _slack_verdict(label, wording, labels, variant, app, record, keys):
+def _slack_names_files(folder, names, beside):
+    given = []
+    for option, said in (("--names", json.dumps(names)), ("--beside", beside)):
+        path = os.path.join(folder, option.strip("-"))
+        with open(path, "w", encoding="utf-8", errors="replace") as handle:
+            handle.write(said)
+        given.append("%s=%s" % (option, path))
+    return given
+
+
+def _slack_checked(command, wording, names, beside, wait):
+    with tempfile.TemporaryDirectory() if names else contextlib.nullcontext() as folder:
+        files = _slack_names_files(folder, names, beside) if names else []
+        return subprocess.run(command + files, input=wording.encode("utf-8", errors="replace"),
+                              capture_output=True, timeout=wait)
+
+
+def _slack_verdict(label, wording, labels, variant, app, record, keys, names=(), beside=""):
     """The checker's verdict on one wording of a tab's message: each rule it breaks as "rule: what was
     measured", none when it passes. A pass is exit 0 with the checker's own "OK:" line and no failure
     named; a fail is exit 1 with each rule named. A run that ends any other way raises, since no
@@ -623,8 +645,7 @@ def _slack_verdict(label, wording, labels, variant, app, record, keys):
         command += ["--record=" + record, "--alert=" + variant["alert"], "--alert-keys=" + ",".join(keys)]
     wait = _slack_wait()
     try:
-        ran = subprocess.run(command, input=wording.encode("utf-8", errors="replace"),
-                             capture_output=True, timeout=wait)
+        ran = _slack_checked(command, wording, names, beside, wait)
     except subprocess.TimeoutExpired:
         raise ChromeError("the slack-alerts checker did not end within %g second%s on %s, so no message was "
                           "judged and nothing was written: %s" % (wait, "" if wait == 1 else "s", label, SLACK_CHECKER))
@@ -660,8 +681,9 @@ def _slack_failures(label, variant, app, record, keys):
     except _Unread as err:
         return [str(err)]
     return [("%s: %s" % (where, failure)) if where else failure
-            for where, wording, labels in wordings
-            for failure in _slack_verdict(label, wording, labels, variant, app, record, keys)]
+            for at, (where, wording, labels) in enumerate(wordings)
+            for failure in _slack_verdict(label, wording, labels, variant, app, record, keys, variant.get("names", []),
+                                          "\n".join(other[1] for other in wordings[:at] + wordings[at + 1:]))]
 
 
 def slack_wording(spec, base, tabs, what):
@@ -676,6 +698,7 @@ def slack_wording(spec, base, tabs, what):
         "kind":    "alert" | "recovery" | "reminder" | "digest" | "request"
         "urgent":  true | false          on an alert and on a reminder, whose mention depends on it
         "alert":   "<the alert's key>"   where the spec names the project's record
+        "names":   ["...", "..."]        the names its list lines show, where one is long (claude-config#5940)
         "message": {"text": "...", "blocks": [...], "attachments": [...]}
 
     The spec names the project's record of what its alerts may do beyond the standard, where the

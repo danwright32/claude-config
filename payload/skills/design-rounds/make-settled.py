@@ -50,8 +50,8 @@ The spec, with paths resolved against the spec's own folder:
                                          whose CLAUDE.md records the app that posts, and "app" where
                                          it records more than one (claude-config#3971). Each frame's
                                          variant says what its message is and carries the payload,
-                                         as a round's tab does ("kind", "urgent", "alert" and
-                                         "message", with "record" and "alertKeys" in the spec where
+                                         as a round's tab does ("kind", "urgent", "alert", "names"
+                                         and "message", with "record" and "alertKeys" in the spec where
                                          the project keeps a record), and each is handed to the
                                          checker of the slack-alerts skill (claude-config#5091,
                                          chrome_frame.slack_wording)

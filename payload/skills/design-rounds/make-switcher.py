@@ -51,6 +51,12 @@ The spec, with paths resolved against the spec file's own directory:
                                                   slack-alerts skill names them
          "urgent": false,                         with "slack" only, on an alert and a reminder
          "alert": "export-stopped",               with "record" only: which alert this message is
+         "names": ["Reconcile each signature"],   with "slack" only, where a list line shows a name
+                                                  somebody typed (a step, a task, a file): each such
+                                                  name, as the code was handed it and never words the
+                                                  code wrote. A list line that is only one of them is
+                                                  left out of the wording's length, and one the
+                                                  message does not hold refuses the round
          "message": {"text": "..."}}              with "slack" only: the payload the code sends
       ]
     }

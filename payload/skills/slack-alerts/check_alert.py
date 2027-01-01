@@ -8,9 +8,11 @@ lines that start with a bullet character or a hyphen.
 
     python3 check_alert.py --kind alert [--urgent] [--app NAME] [FILE]    (FILE or standard input)
     python3 check_alert.py --kind alert --record RECORD --alert KEY --alert-keys KEY,KEY,... [FILE]
+    python3 check_alert.py --kind alert --names NAMES.json [--beside FILE] [FILE]
 
 Exit 0 when the message passes, 1 with one FAIL line per broken rule, 2 on a bad command line, a
-message that could not be read, or a project record that could not be read as written.
+message that could not be read, a project record that could not be read as written, or a list of
+names that is no list of texts or holds one the message does not show.
 
 A project's record (claude-config#3226) names, each with the owner's date, the alerts that may show
 a clock time in the person's own zone, a bare id on a labelled list line, or break one named rule.
@@ -34,6 +36,7 @@ link in the short form follows them (Dan, 14 Dec 2026).
 """
 import argparse
 import datetime
+import json
 import re
 import sys
 
@@ -149,12 +152,42 @@ FILLER = (
 )
 
 
+def folded(text):
+    return re.sub(r"\s+", " ", text.replace("*", "").replace("`", "")).strip()
+
+
+def labels_shown(text):
+    return LABELLED_LINK.sub(lambda m: m.group(1), text)
+
+
 def plain(text):
     """The words a reader sees: markup, mentions and link addresses taken away."""
-    text = LABELLED_LINK.sub(lambda m: m.group(1), text)
-    text = ANY_LINK.sub("", text)
-    text = ANY_MENTION.sub("", text)
-    return re.sub(r"\s+", " ", text.replace("*", "").replace("`", "")).strip()
+    return folded(ANY_MENTION.sub("", ANY_LINK.sub("", labels_shown(text))))
+
+
+class NamesError(ValueError):
+    pass
+
+
+def name_forms(names):
+    if not isinstance(names, (list, tuple)) or any(not isinstance(name, str) or not folded(name) for name in names):
+        raise NamesError("the names are a list of texts, each a name the message shows, and none of them blank")
+    return {name: frozenset((folded(name), folded(name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))))
+            for name in names}
+
+
+def refuse_absent_names(forms, *shown):
+    lines = [folded(labels_shown(line)) for part in shown for line in FENCED.sub("\n", part).split("\n")]
+    for name, written in forms.items():
+        standing = re.compile("(?<![A-Za-z0-9])(?:" + "|".join(re.escape(form) for form in written) + ")(?![A-Za-z0-9])")
+        if not any(standing.search(line) for line in lines):
+            raise NamesError(f"the listed name {json.dumps(name, ensure_ascii=False)} does not stand on any one line of the "
+                             "message outside its code block; list each name as the message shows it")
+
+
+def is_only_a_name(line, forms):
+    said = folded(labels_shown(line[2:]))
+    return any(said in written or said.strip("_~ ") in written for written in forms.values())
 
 
 def holds_sentence(line):
@@ -167,11 +200,11 @@ def holds_sentence(line):
     return any(len(run) >= RUN_ON_WORDS for run in runs)
 
 
-def counted_wording(lead, body):
+def counted_wording(lead, body, forms):
     counted = [lead]
     for line in body:
         if line.startswith(LIST_MARKS):
-            counted.append(plain(line[2:]) if holds_sentence(line) else "")
+            counted.append(plain(line[2:]) if holds_sentence(line) and not is_only_a_name(line, forms) else "")
         elif not LINK_LINE.match(line) and not MORE_LINE.match(line):
             counted.append(plain(line))
     return " ".join(part for part in counted if part)
@@ -242,11 +275,20 @@ def parse_record(text, alert_keys, source="the record"):
     return Record(keys, allowed)
 
 
+def file_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def message_text(path):
+    with open(path, encoding="utf-8", errors="replace") as shown:
+        return shown.read()
+
+
 def load_record(path, alert_keys):
     """parse_record on a file. A file that cannot be read raises OSError; one that is not UTF-8 is a
     RecordError, since a record read with replaced bytes could name a key nobody wrote."""
-    with open(path, "rb") as handle:
-        data = handle.read()
+    data = file_bytes(path)
     try:
         # Strict on purpose: a record that is not UTF-8 is refused, never read with replaced bytes.
         text = data.decode("utf-8", errors="strict")
@@ -261,9 +303,20 @@ def is_labelled_id(line):
     return bool(match and RAW_ID.fullmatch(match.group(1)))
 
 
-def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
+def load_names(path):
+    try:
+        names = json.loads(file_bytes(path).decode("utf-8", errors="strict"))
+    except (ValueError, RecursionError) as error:
+        raise NamesError(f"the names file {path} is not JSON in UTF-8: {error}") from None
+    if not isinstance(names, list):
+        raise NamesError(f"the names file {path} holds no JSON list of names")
+    return names
+
+
+def check(text, kind, urgent=False, apps=(), *, record=None, alert=None, names=(), beside=""):
     """Every rule the message breaks, as (rule, what was measured), in the order of RULES. With a
     project's record and the alert this message is, what the record allows that alert is applied."""
+    forms = name_forms(names)
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}: one of {', '.join(KINDS)}")
     if (record is None) != (alert is None):
@@ -283,6 +336,7 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
     lines = [line.strip() for line in outside.split("\n") if line.strip()]
     if not lines and not blocks:
         return [("empty", "the message is empty")]
+    refuse_absent_names(forms, text, beside)
     if "```" in outside:
         fail("error-block", "a code fence is opened and never closed")
     if len(blocks) > 1:
@@ -326,7 +380,7 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
     prose = [line for line in body if line not in links and line not in items and not MORE_LINE.match(line)]
     prose_plain = [plain(line) for line in prose]
 
-    wording = counted_wording(lead, body)
+    wording = counted_wording(lead, body, forms)
     if len(wording) > WORDING_LIMIT:
         fail("wording-length", f"the wording is {len(wording)} characters; the limit is {WORDING_LIMIT} "
                                "(bullet sentences count; short list labels, code block and link do not)")
@@ -460,6 +514,13 @@ def main(argv=None):
     parser.add_argument("--record", help="the project's record of what its alerts may do beyond the standard, each with the owner's date")
     parser.add_argument("--alert", help="which of the project's alerts this message is, as the record names it")
     parser.add_argument("--alert-keys", help="every alert the project posts, comma separated, so the record can name no other")
+    parser.add_argument("--names", metavar="FILE",
+                        help="a file holding a JSON list of the names the message shows, as the code was handed them. Each has to "
+                             "stand in the message, and a list line that is only one of them is left out of the wording count. "
+                             "Write the file with a JSON writer and never put a name on the command line")
+    parser.add_argument("--beside", metavar="FILE",
+                        help="with --names: the rest of what Slack shows of the same message, such as its blocks beside its "
+                             "text, where a listed name may stand instead; it is not judged")
     parser.add_argument("file", nargs="?", help="the message file; standard input when left out")
     args = parser.parse_args(argv)
     record = None
@@ -480,27 +541,29 @@ def main(argv=None):
         except RecordError as error:
             print(f"check_alert.py: {error}", file=sys.stderr)
             return 2
-    # A byte that is not UTF-8 is read as the replacement character, so the message is still
-    # judged on its rules and a failure line that quotes it back can always be printed.
-    try:
-        if args.file:
-            with open(args.file, encoding="utf-8", errors="replace") as handle:
-                text = handle.read()
-        else:
-            text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
-    except OSError as error:
-        # Exit 1 means the message broke a rule, so a message that could not be read is exit 2.
-        print(f"check_alert.py: cannot read {args.file or 'standard input'}: {error}", file=sys.stderr)
+    if args.beside is not None and args.names is None:
+        print("check_alert.py: --beside goes with --names: it is where a listed name may stand when the "
+              "message judged does not show it", file=sys.stderr)
         return 2
-    failures = check(text, args.kind, urgent=args.urgent, apps=args.app,
-                     record=record, alert=args.alert if record else None)
+    try:
+        names = load_names(args.names) if args.names is not None else []
+        beside = message_text(args.beside) if args.beside is not None else ""
+        text = message_text(args.file) if args.file else sys.stdin.buffer.read().decode("utf-8", errors="replace")
+        failures = check(text, args.kind, urgent=args.urgent, apps=args.app,
+                         record=record, alert=args.alert if record else None, names=names, beside=beside)
+    except OSError as error:
+        print(f"check_alert.py: cannot read {error.filename or 'standard input'}: {error}", file=sys.stderr)
+        return 2
+    except NamesError as refused:
+        print(f"check_alert.py: {refused}", file=sys.stderr)
+        return 2
     for rule, said in failures:
         print(f"FAIL {rule}: {said}")
     if failures:
         return 1
     lines = [line.strip() for line in FENCED.sub("\n", text).split("\n") if line.strip()]
     lead = lines[0][LEADING_MENTIONS.match(lines[0]).end():] if LEADING_MENTIONS.match(lines[0]) else lines[0]
-    print(f"OK: wording {len(counted_wording(plain(lead), lines[1:]))} of {WORDING_LIMIT} characters")
+    print(f"OK: wording {len(counted_wording(plain(lead), lines[1:], name_forms(names)))} of {WORDING_LIMIT} characters")
     return 0
 
 

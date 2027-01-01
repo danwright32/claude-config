@@ -22,7 +22,7 @@ webhook and an HTTP 503 are, and they have never seen your code.
 | Slot | What goes in it |
 |---|---|
 | 1. First line | One bold sentence that says what happened and names the thing, with its numbers. On an urgent message a mention comes first, on the same line: `<!here>`, or the one person the project's CLAUDE.md names instead. |
-| 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most, and a list line counts with them when it holds a sentence: it ends one with a full stop, a question mark or an exclamation mark, or runs 8 or more words with no comma or colon (counting only words with a lowercase letter, and a link as one). |
+| 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most, and a list line counts with them when it holds a sentence: it ends one with a full stop, a question mark or an exclamation mark, or runs 8 or more words with no comma or colon (counting only words with a lowercase letter, and a link as one). A line that is only a name the caller listed does not count ("Check it" below). |
 | 3. List | The affected things, one per line, up to 5 lines, then `and N more`. |
 | 4. Error block | What the other system answered, as it sent it, in one code block of up to 500 characters cut on a word boundary. |
 | 5. Link | The last line: a link straight to the failed thing, labeled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader opens each listed thing's own page to fix it, each listed thing that has one links it on its list line instead (one link or several), or more closing lines do, each labeled with who and when (`Open Maya Ortiz's booking at 4:05 PM ET, Oct 19`). |
@@ -148,6 +148,30 @@ the bot that posts, which already tells the reader which app is speaking. Exit 0
 tell whether the first line is true, whether the link opens the failed thing, or whether the
 problem is urgent: read the rendered message once for those.
 
+**A long name on a list line.** Where a list shows names the code was handed (a step, a task, a
+file), a name of 8 or more words reads as a sentence and counts toward the 200 characters. So list
+the names, and the checker leaves out a list line that is only one of them, however long it is:
+
+    python3 ~/.claude/skills/slack-alerts/check_alert.py --kind alert --names names.json message.txt
+
+`names.json` is a JSON list, such as `["Reconcile each signature with its row and mark it"]`. Write
+it with the language's JSON writer, from the same values the message was built from. A Python test
+passes the list itself: `check_alert.check(text, "alert", names=[step.name for step in steps])`.
+Never put a name on the command line: somebody typed it, and a shell could run it.
+
+- Give each name as typed or as the message shows it: `&`, `<` and `>` match either way. A name the
+  code cuts short is listed cut short.
+- A line that holds the name and anything else counts whole, a label in front (`Step: ` and the
+  name) included. A link, bold or italics around the name does not change that the line is only the
+  name.
+- A listed name that stands nowhere in the message is an error (exit 2, or `NamesError` in Python),
+  so a misspelled one is never passed over. For a message sent as text and blocks, judge each with
+  `--beside` (`beside=` in Python) naming the other, where a name may stand instead.
+- The first line and the sentence under it count as before, whatever names they hold, and every
+  other rule still reads the name.
+- Never list words the code wrote. The checker cannot tell them from a name, and a sentence listed
+  as one would go uncounted.
+
 ## The wording is yours to choose
 
 Dan, 2026-12-29 (claude-config#5957): "I thought we updated it so that if there's a
@@ -192,8 +216,8 @@ wording, and a builder that hands the drawing the payload the code sends. For su
 - **Run the checker first.** A message that fails `check_alert.py` is fixed before it is drawn, and
   the round tool refuses to draw one that does (claude-config#5091). Each tab says its `kind`, its
   `urgent` on an alert and on a reminder, and its `alert` key where the spec names the project's
-  record; the tool runs the checker on each tab's `message` and, where one fails, writes nothing and
-  names the tab and each rule it breaks. Fix the message in the code and build the round from what
+  record, and lists in `names` the names its list lines show; the tool runs the checker on each tab's
+  `message` and, where one fails, writes nothing and names the tab and each rule it breaks. Fix the message in the code and build the round from what
   the code then sends. A failing message is never offered to Dan to be drawn as it is. The tool
   judges the text and, where the message has them, the words of its blocks and attachments as Slack
   shows them, so a passing text beside failing blocks is refused; a message sent as blocks with no

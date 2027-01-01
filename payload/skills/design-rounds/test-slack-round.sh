@@ -484,6 +484,29 @@ refused "a record outside the project" "$RECORD; s['record'] = '../round/builder
 printf '2026-11-18  export-late  own-zone\nexport-stopped  own-zone\n' > "$P/bad-record.txt"
 refused "a record the checker cannot read as written" "$RECORD; s['record'] = 'bad-record.txt'" "bad-record.txt" "line 2"
 
+STEPS="['Reconcile each signature with its row & mark it \$(touch $TMP/ran) \`touch $TMP/ran\`', 'Check the \"seal\", then sign the card and send it to the front desk by noon', 'Compare every scanned page against the signed copy\nthat is kept on file']"
+ESCAPED="[' '.join(n.split()).replace('&', '&amp;') for n in $STEPS]"
+LISTED="s['variants'][0]['message']['text'] = '\n'.join(['*Order 4410 is waiting on 3 steps nobody has started*'] + ['• ' + n for n in $ESCAPED] + ['<https://example.com/orders/4410|View order 4410>'])"
+NAMES="s['variants'][0]['names'] = $STEPS"
+refused "a list of long names the tab does not list" "$LISTED" 'tab "Names the step"' "wording-length"
+built "the same list with its names beside the message" "$LISTED; $NAMES"
+check_eq "and a name that reads as a command is run by nothing" "absent" "$(there "$TMP/ran")"
+refused "a list of long names under a field the tool does not know" "$LISTED; s['variants'][0]['listedNames'] = $STEPS" \
+  'tab "Names the step"' "wording-length"
+refused "a listed name the message does not hold" "$LISTED; $NAMES + ['Reconcile each signature twice']" \
+  'tab "Names the step"' '"Reconcile each signature twice"'
+refused "a name listed beside a sentence on its line" \
+  "$LISTED; $NAMES; s['variants'][0]['message']['text'] = s['variants'][0]['message']['text'].replace('front desk by noon', 'front desk by noon. Nobody has started it, and nobody has said why it is still waiting after two days of asking')" \
+  'tab "Names the step"' "wording-length"
+for shape in "'Reconcile each signature'" "[4]" "['']" "None" "{'step': 'Reconcile each signature'}"; do
+  refused "names that are no list of texts: $shape" "s['variants'][0]['names'] = $shape" 'tab "Names the step"' '"names"'
+done
+IN_BLOCKS="$LISTED; $NAMES; s['variants'][0]['message']['blocks'] = [{'type': 'section', 'text': {'type': 'mrkdwn', 'text': s['variants'][0]['message']['text']}}]; s['variants'][0]['message']['text'] = '*Order 4410 is waiting on 3 steps nobody has started*\n<https://example.com/orders/4410|View order 4410>'"
+built "names that stand in the blocks and not in the text beside them" "$IN_BLOCKS"
+refused "a listed name that stands in neither the text nor the blocks" "$IN_BLOCKS; s['variants'][0]['names'].append('Reconcile each signature twice')" \
+  'tab "Names the step"' 'Reconcile each signature twice'
+check "the switcher's own help says where a tab lists its names" '"names":' "$(sed -n '1,/^import /p' "$SWITCHER")"
+
 # A copy of the tool with no slack-alerts skill beside it cannot judge a message, so it draws none.
 mkdir -p "$TMP/nochecker"
 cp -RL "$DIR" "$TMP/nochecker/design-rounds"
