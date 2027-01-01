@@ -10016,7 +10016,11 @@ where bash moves. The reader followed all three until 2026-12-31, and main the l
 have nothing in front of the `cd`. Now a `cd` with a redirection whose descriptor is longer than
 one digit, in front of it, in front of its folder or behind it, is named and not followed, and
 a push behind it is judged in the session's folder; measured that day with bash 3.2.57 and zsh
-5.9, and the suite's grid of operators now writes the descriptor 10 too.
+5.9, and the suite's grid of operators now writes the descriptor 10 too. Not followed is not
+the same as moving nothing, since bash moves: an `eval` of such a `cd` and braces that make one
+(`eval 'cd sub 10>o'`, `{cd,sub} 10>o`) are still marked as changing folder in the shell around
+them, and a `cd` to a word with braces keeps its mark, so `check-wrapped-commands.sh` refuses
+each beside a push as it does on main (`_moves_a_shell`; eight lines in its suite).
 A `cd` behind any other is named as a change of folder the reading does not follow, as
 all of them were before: a file read with `<` (the reader cannot tell `<i` from `<missing`), a
 heredoc, a file in another folder, one named by a variable, a tilde or a pattern, another

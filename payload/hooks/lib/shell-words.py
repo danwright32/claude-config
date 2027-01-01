@@ -1042,8 +1042,20 @@ def cd_target(text):
     the caller refuses it rather than guessing what it holds. `cd>/dev/null <dir>` is a cd too
     (spaced, claude-config#3252). One with a redirection whose descriptor is longer than one digit
     (`10>o cd sub`, `cd sub 10>o`) is none: bash moves, and zsh takes the number for a word and
-    stays (claude-config#5132).
+    stays (claude-config#5132). So None does not say that nothing moves: what asks whether a
+    command changes folder at all, and not where to, asks _moves_a_shell.
     """
+    return _folder_of_a_cd(text, False)
+
+
+def _moves_a_shell(text):
+    """Whether a simple command is a cd that moves bash or zsh: one cd_target gives a folder for,
+    or one it gives none for only because a redirection in it has a descriptor longer than one
+    digit, which moves bash to a folder no reading follows (claude-config#5132)."""
+    return _folder_of_a_cd(text, True) is not None
+
+
+def _folder_of_a_cd(text, as_bash_reads_a_descriptor):
     text = spaced(join_continuations(text))
     if "[" in text and not ADDS_NAME:
         behind = _behind_subscripted_settings(text)
@@ -1055,7 +1067,7 @@ def cd_target(text):
     if ZSH_PAST:
         text = _zsh_in_shell(text)
     words, bare = _words_as_written(text)
-    if _redirects_a_descriptor_only_bash_reads(words, bare):
+    if not as_bash_reads_a_descriptor and _redirects_a_descriptor_only_bash_reads(words, bare):
         return None
     i, n = 0, len(words)
     files_written = []
@@ -5504,7 +5516,7 @@ def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None)
     # runs them (_braces_judged), and what a later command is read against only where the
     # command is a cd. Elsewhere it is left as typed, as it was before any word but the name
     # was read.
-    if why and behind and not (unsure or cd_target(t) is not None or _braces_judged(lead + t, headed)):
+    if why and behind and not (unsure or _moves_a_shell(t) or _braces_judged(lead + t, headed)):
         why = ""
         if made is None:
             return [], False
@@ -5521,7 +5533,7 @@ def _brace_records(record, scripts, fields, unheld, feed, ahead=None, seen=None)
             more, crude = _records(string, d, depth, scripts, fields, unheld, feed, braces="top")
         if crude or unsure:
             why = why or (WHY_BRACE if named else WHY_BRACE_WORD)
-        elif cd_target(string) is not None:
+        elif _moves_a_shell(string):
             why = WHY_EVAL_CD if named else why or WHY_BRACE_WORD
     if why:
         more.append((d, t, BRACE + "\x1d" + why, rest, assigns, field, depth))
@@ -6532,7 +6544,7 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
                     head, _ = first_word(rest2)
                     if head and head[0] in "$`":
                         why = WHY_VARIABLE
-                    elif wrapper == "eval" and cd_target(t2) is not None:
+                    elif wrapper == "eval" and _moves_a_shell(t2):
                         why = WHY_EVAL_CD
         out.append((d, t, wrapper + ("\x1d" + why if why else ""), rest, assigns, field, depth))
         out.extend(inner)
