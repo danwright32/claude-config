@@ -23487,6 +23487,9 @@ read the whole issue list and found no issue naming it, gets one spool note aski
 about its structure, at most once per 30 days per file (a claim file in `escalated/` there). A
 runner that fails is said in the review at most once a week. A suite never reaches the real log:
 under a test run or a redirected spool nothing runs unless `CLAUDE_AREA_CHECK_DIR` names a folder.
+The review's own reads of the spool (the list of findings, whether any is waiting, and the weekly
+held back count) are said too when one could not be made, by name and exit code, at most once every
+30 minutes in a session and never by making a review speak (#4948).
 
 </td><td>
 

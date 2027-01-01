@@ -30,13 +30,15 @@
 #                                              (agents pass `.` as <dir>, never "$PWD": see #1342)
 #   issue-spool.sh raw          <dir>          the pending records, verbatim
 #   issue-spool.sh pending <dir> [transcript] [stamp-out] [seen-ledger]
-#                                              what a person should read; exit 1 if nothing.
+#                                              what a person should read; exit 5 if nothing,
+#                                              6 if a store file could not be read.
 #                                              With stamp-out, also records WHICH records were
 #                                              read, for the clear that follows (#381). With a
 #                                              seen ledger, also skips what a clear marked there
 #   issue-spool.sh has-findings <dir> [transcript] [seen-ledger]
 #                                              exit 0 only if a finding not marked kept, which
-#                                              this reader would be shown, is pending
+#                                              this reader would be shown, is pending; 5 if none
+#                                              is, 6 if none was found and a file was not read
 #   issue-spool.sh seen-ledger <stamp>         where a clear given <stamp> records the seen marks
 #                                              it could not write into the spool (#1011)
 #   issue-spool.sh sweep-stamps <dir> <prefix> remove the review's stamps, seen ledgers and
@@ -56,7 +58,8 @@
 #   issue-spool.sh file-muted   <dir>          file the held-back failures, once
 #                                              their periodic count has gone out
 #   issue-spool.sh muted-summary <dir>         the periodic count of held-back
-#                                              failures; exit 5 if none
+#                                              failures; exit 5 if none, 6 if a store
+#                                              file could not be read
 #   issue-spool.sh muted-stamp  <dir>          where the review records when that count
 #                                              last went out, beside the spool (#2296)
 #   issue-spool.sh muted-sent   <dir>          record that it went out, or found
@@ -169,7 +172,7 @@ MUTED_ERROR_REASONS="${CLAUDE_ISSUE_SPOOL_MUTED_REASONS:-the named agent transcr
 # Now it prints nothing, says on stderr which of three causes it was (not on PATH, an exit status, or
 # output that is not a digest), and returns
 # ISSUE_SPOOL_NO_KEY_RC, which every key, path and reader below passes on unchanged, so a caller can
-# tell a refusal from an empty spool (exit 1). The checks cost no process on the ordinary path:
+# tell a refusal from an empty spool (exit 5). The checks cost no process on the ordinary path:
 # `command -v` is asked only once the digest has already failed.
 ISSUE_SPOOL_NO_KEY_RC=4
 issue_spool_sha12() { # sha12 <text> -> the first 12 hex characters of its SHA-1, or exit 4
@@ -259,8 +262,8 @@ issue_spool_archive_for_key() { [ -n "${1:-}" ] || return "$ISSUE_SPOOL_NO_KEY_R
 # Each file is SNAPSHOT before anything is counted or copied. Counting the live file and copying it
 # are two reads, and a record a finishing agent appends between them makes the count and the lines
 # disagree, which would shift every key after it in the ranges by one line.
-issue_spool_collect() { # collect <dir> [session-transcript] -> exit 4 when no key can be made
-  local tmp key file n lines keys
+issue_spool_collect() {
+  local tmp key file n lines keys why
   # The keys are read BEFORE the loop, into a variable, because a refusal inside the heredoc below
   # would be lost and read as no keys at all, which is an empty spool (claude-config#2639).
   keys="$(issue_spool_read_keys "${1:-$PWD}" "${2:-}")" || return
@@ -271,11 +274,18 @@ issue_spool_collect() { # collect <dir> [session-transcript] -> exit 4 when no k
     [ -n "$key" ] || continue
     file="$(issue_spool_path_for_key "$key")"
     [ -s "$file" ] || continue
-    cat "$file" > "$tmp.snap" 2>/dev/null || continue
+    if ! why="$(cat "$file" 2>&1 > "$tmp.snap")"; then
+      [ -e "$file" ] || continue
+      issue_spool_unread_file "$tmp" "$file" "$why"
+      continue
+    fi
     [ -s "$tmp.snap" ] || continue
     # A last line with no newline would fuse with the next file's first line once concatenated.
     [ -n "$(tail -c 1 "$tmp.snap")" ] && printf '\n' >> "$tmp.snap"
-    cat "$tmp.snap" >> "$tmp" 2>/dev/null || continue
+    if ! why="$(cat "$tmp.snap" 2>&1 >> "$tmp")"; then
+      issue_spool_unread_file "$tmp" "$file" "$why"
+      continue
+    fi
     n="$(grep -c . "$tmp.snap" 2>/dev/null || true)"
     lines="$(wc -l < "$tmp.snap" | tr -d ' ')"
     printf '%s (%s records)\n' "$(basename "$file")" "${n:-0}" >> "$tmp.sources"
@@ -287,9 +297,20 @@ COLLECT_KEYS
   printf '%s' "$tmp"
 }
 
-# Removes everything issue_spool_collect made. One definition, because the collect grew a third
-# sidecar and four callers each listing the files by hand is how one of them keeps leaking it.
-issue_spool_collect_done() { rm -f "$1" "$1.sources" "$1.ranges" "$1.snap" "$1.seen"; }
+ISSUE_SPOOL_NOTHING_RC=5
+ISSUE_SPOOL_UNREAD_RC=6
+issue_spool_none_rc() {
+  local collected="$1"
+  if [ -e "$collected.unread" ]; then printf '%s' "$ISSUE_SPOOL_UNREAD_RC"; else printf '%s' "$ISSUE_SPOOL_NOTHING_RC"; fi
+}
+
+issue_spool_unread_file() {
+  local collected="$1" file="$2" cat_said="$3"
+  printf '%s\n' "${file##*/}" >> "$collected.unread"
+  echo "issue-spool: could not read ${file##*/}: ${cat_said##*: }" >&2
+}
+
+issue_spool_collect_done() { rm -f "$1" "$1.sources" "$1.ranges" "$1.snap" "$1.seen" "$1.unread"; }
 
 ISSUE_SPOOL_STAMP_HEADER="issue-spool stamp v1"
 ISSUE_SPOOL_IDENTITY_PY='
@@ -1197,13 +1218,14 @@ issue_spool_mark_ended() { # mark-ended <session id>
 # there is nothing to act on. Everything else is printed and says which it is: a
 # harvest that could not run is not a project with no findings, and neither is a
 # reply nobody could parse.
-issue_spool_pending() { # pending <dir> [session-transcript] [stamp-out] [seen-ledger] -> exit 1 when there is nothing to show
-  local file rc stamp="${3:-}" ledger="${4:-}"; file="$(issue_spool_collect "$1" "${2:-}")" || return
+issue_spool_pending() {
+  local file rc none stamp="${3:-}" ledger="${4:-}"; file="$(issue_spool_collect "$1" "${2:-}")" || return
+  none="$(issue_spool_none_rc "$file")"
   # A stamp from an earlier render is never left standing beside this one: it would describe
   # records this render may not have read.
   [ -n "$stamp" ] && rm -f "$stamp" 2>/dev/null
-  if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return 1; fi
-  CLAUDE_SPOOL_MUTED="$MUTED_ERROR_REASONS" CLAUDE_SPOOL_STAMP_OUT="$stamp" \
+  if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return "$none"; fi
+  CLAUDE_SPOOL_NONE_RC="$none" CLAUDE_SPOOL_MUTED="$MUTED_ERROR_REASONS" CLAUDE_SPOOL_STAMP_OUT="$stamp" \
     CLAUDE_SPOOL_STAMP_HEADER="$ISSUE_SPOOL_STAMP_HEADER" CLAUDE_SPOOL_IDENTITY_PY="$ISSUE_SPOOL_IDENTITY_PY" \
     CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" CLAUDE_SPOOL_LEDGER="$ledger" \
     CLAUDE_SPOOL_LEDGER_HEADER="$ISSUE_SPOOL_LEDGER_HEADER" \
@@ -1517,7 +1539,7 @@ try:
 except OSError:
     pass
 
-sys.exit(0 if shown else 1)
+sys.exit(0 if shown else int(os.environ["CLAUDE_SPOOL_NONE_RC"]))
 PY
   rc=$?
   # Named only when something was actually shown, because a source line over an empty report is a
@@ -1539,6 +1561,7 @@ PY
       "$src_list" "$(issue_spool_root)"
   fi
   issue_spool_collect_done "$file"
+  if [ "$rc" -eq 0 ] && [ "$none" -eq "$ISSUE_SPOOL_UNREAD_RC" ]; then return "$none"; fi
   return $rc
 }
 
@@ -1595,9 +1618,11 @@ issue_spool_reach_report() { # reach-report -> 0 when every pending key is reach
 }
 
 issue_spool_has_findings() {
-  local file rc; file="$(issue_spool_collect "$1" "${2:-}")" || return
-  if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return 1; fi
-  CLAUDE_SPOOL_IDENTITY_PY="$ISSUE_SPOOL_IDENTITY_PY" CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" \
+  local file rc none; file="$(issue_spool_collect "$1" "${2:-}")" || return
+  none="$(issue_spool_none_rc "$file")"
+  if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return "$none"; fi
+  CLAUDE_SPOOL_NONE_RC="$none" \
+    CLAUDE_SPOOL_IDENTITY_PY="$ISSUE_SPOOL_IDENTITY_PY" CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" \
     CLAUDE_SPOOL_LEDGER="${3:-}" CLAUDE_SPOOL_LEDGER_HEADER="$ISSUE_SPOOL_LEDGER_HEADER" \
     CLAUDE_SPOOL_READER_SESSION="$(issue_spool_session_id "${2:-}")" python3 - "$file" <<'PY_HF'
 import json, os, sys
@@ -1616,7 +1641,7 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     if isinstance(rec, dict) and rec.get("status") == "found" and (rec.get("findings") or []) \
        and not rec.get("kept") and not seen_here(line, rec, reader, ledger_ids):
         sys.exit(0)
-sys.exit(1)
+sys.exit(int(os.environ["CLAUDE_SPOOL_NONE_RC"]))
 PY_HF
   rc=$?
   issue_spool_collect_done "$file"
@@ -1628,16 +1653,14 @@ PY_HF
 # sums each record's folded `count` rather than counting lines: compaction folds
 # repeats into one record carrying the true total, and counting lines would
 # understate the fault by exactly the amount compaction tidied away.
-#
-# Exits ISSUE_SPOOL_NONE_HELD_RC when nothing is held back, so a caller can tell "still happening"
-# from "stopped" rather than printing a reassuring zero (L98). The review starts the week on that exit
-# alone, so it must never be one a failure can give: a reader that could not run exits 1 (Python's
-# exit on an uncaught error, and mktemp's), and a count that failed must run again at the next review.
-ISSUE_SPOOL_NONE_HELD_RC=5
-issue_spool_muted_summary() { # muted-summary <dir> [session-transcript] -> exit 5 when nothing is held back
-  local file rc; file="$(issue_spool_collect "$1" "${2:-}")" || return
-  if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return "$ISSUE_SPOOL_NONE_HELD_RC"; fi
-  CLAUDE_SPOOL_MUTED="$MUTED_ERROR_REASONS" CLAUDE_SPOOL_NONE_HELD_RC="$ISSUE_SPOOL_NONE_HELD_RC" python3 - "$file" <<'PY_MUTED'
+issue_spool_muted_summary() {
+  local file rc none; file="$(issue_spool_collect "$1" "${2:-}")" || return
+  none="$(issue_spool_none_rc "$file")"
+  if [ ! -s "$file" ] || [ "$none" -eq "$ISSUE_SPOOL_UNREAD_RC" ]; then
+    issue_spool_collect_done "$file"
+    return "$none"
+  fi
+  CLAUDE_SPOOL_MUTED="$MUTED_ERROR_REASONS" CLAUDE_SPOOL_NONE_RC="$none" python3 - "$file" <<'PY_MUTED'
 import json, os, sys
 sys.stdout.reconfigure(errors="replace")
 
@@ -1668,7 +1691,7 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
         first = ts
 
 if not (unreadable or unparsed):
-    sys.exit(int(os.environ["CLAUDE_SPOOL_NONE_HELD_RC"]))
+    sys.exit(int(os.environ["CLAUDE_SPOOL_NONE_RC"]))
 
 # The two are REPORTED SEPARATELY on purpose. An unwritten transcript can never
 # be fixed; a reply the harvest could not parse is a prompt that can be. One
