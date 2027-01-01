@@ -24,12 +24,10 @@ NOTES = "memory"
 PYTHON, SCRIPT, SHELL = "Python", "JavaScript", "shell"
 BY_ENDING = {".py": PYTHON, ".js": SCRIPT, ".mjs": SCRIPT, ".cjs": SCRIPT, ".ts": SCRIPT, ".tsx": SCRIPT,
              ".sh": SHELL, ".bash": SHELL, ".zsh": SHELL}
-RUNNERS = [(re.compile(r"(?:^|[\s/;&|(])python3?(?:\.\d+)?(?=\s|$)"), PYTHON),
-           (re.compile(r"(?:^|[\s/;&|(])(?:node|tsx|bun|deno)(?=\s|$)"), SCRIPT),
-           (re.compile(r"(?:^|[\s/;&|(])(?:bash|sh|zsh)(?=\s|$)"), SHELL)]
-WRITTEN_TO = re.compile(r">>?\s*['\"]?([^\s'\"<>|;&]+)")
-WRITTEN_BY_TEE = re.compile(r"(?:^|[\s;&|(])tee((?:\s+[^\s<>|;&]+)+)")
-NEXT_COMMAND = re.compile(r"&&|\|\||;")
+RUNNERS = [(re.compile(r"python3?(?:\.\d+)?"), PYTHON),
+           (re.compile(r"node|tsx|bun|deno"), SCRIPT),
+           (re.compile(r"bash|sh|zsh"), SHELL)]
+OUTPUT_SENT_TO = re.compile(r"(?:1|&)?>[>|&]?\s*(?=[^\s&])")
 
 
 class UnreadBodies(Exception):
@@ -112,7 +110,7 @@ def shell_lines(text):
     if any(READER in path for path in reader.spelled()):
         return []
     lines, unread_bodies = lines_of(reader), []
-    for _name, language, body, first in fed(text, reader.bodies, reader.spans):
+    for _name, language, body, first in fed(text, reader.bodies, reader.spans, reader.parts):
         if not may_name_folder(body):
             continue
         try:
@@ -150,38 +148,53 @@ def edited_file(tool, given):
         return None
 
 
-def script_written_by(line):
-    written = [found.group(1) for found in WRITTEN_TO.finditer(line)]
-    for found in WRITTEN_BY_TEE.finditer(line):
-        written += [word.strip("'\"") for word in found.group(1).split()]
-    for path in written:
+def spelled(text):
+    return ["".join(value for value, _ in word) for word in script_paths.cut(text)]
+
+
+def script_taken_by(text):
+    words = script_paths.shell_words()
+    kept, sent = words.unredirected(words.bare(text))
+    command = spelled(words.command_rest(kept)[0])
+    program = os.path.basename(command[0]) if command else ""
+    for runner, runs in RUNNERS:
+        if runner.fullmatch(program):
+            return "the %s script this command ran" % runs, runs
+    targets = [spelled(redirect[to.end():]) for redirect in sent for to in [OUTPUT_SENT_TO.match(redirect)] if to]
+    for path in [target[0] for target in targets if target] + (command[1:] if program == "tee" else []):
         language = BY_ENDING.get(os.path.splitext(path)[1].lower())
         if language is not None:
             return path, language
     return None
 
 
-def fed(command, bodies, spans):
-    for (_quoted, before, body), (opener, start, _end) in zip(bodies, spans):
-        first = command.count("\n", 0, start) + 1
-        line = NEXT_COMMAND.split(before)[-1] + NEXT_COMMAND.split(command[opener:].split("\n", 1)[0])[0]
-        written = script_written_by(line)
-        if written is not None:
-            yield written + (body, first)
-            continue
-        for runner, runs in RUNNERS:
-            if runner.search(line):
-                yield "the %s script this command ran" % runs, runs, body, first
-                break
+def handed_along(parts, opener):
+    part = next((p for p in parts if any(at == opener for at, _ in p["openers"])), None)
+    while part is not None:
+        yield part
+        scope, end = part["scope"], part["end"]
+        if part["how"] == ")":
+            part = next((p for p in parts if p["scope"] == scope[:-1] and p["start"] == end + 1), None)
+        elif part["how"] == "|":
+            part = min((p for p in parts if p["scope"] == scope and p["start"] > end), key=lambda p: p["start"], default=None)
+        else:
+            part = None
+
+
+def fed(command, bodies, spans, parts):
+    for (_quoted, _before, body), (opener, start, _end) in zip(bodies, spans):
+        taken = next(filter(None, (script_taken_by(command[p["start"]:p["end"]]) for p in handed_along(parts, opener))), None)
+        if taken is not None:
+            yield taken + (body, command.count("\n", 0, start) + 1)
 
 
 def fed_scripts(command):
-    words, bodies, spans = script_paths.shell_words(), [], []
+    words, bodies, spans, parts = script_paths.shell_words(), [], [], []
     try:
-        words.commands(command, "", heredocs=bodies, spans=spans)
+        words.commands(command, "", heredocs=bodies, spans=spans, parts=parts)
     except words.Unreadable as e:
         raise Unread(str(e) or "the shell reader could not follow it")
-    for name, language, body, _first in fed(command, bodies, spans):
+    for name, language, body, _first in fed(command, bodies, spans, parts):
         yield name, language, body, [body]
 
 

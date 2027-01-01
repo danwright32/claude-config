@@ -108,6 +108,7 @@ is "a window with agents in it exits 0" 0 "$rc"
 check "the window, its length and the cap judged are stated" \
   $'WINDOW\tsince=2026-11-10T00:00:00+00:00\tuntil=2026-11-11T00:00:00+00:00\tdays=1.0\tcap=2\ttz=America/New_York' "$out"
 check "#5949 how far back the agent records reach is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
+absent "#5949 nothing is said of Dan's own sessions, which this count never reads" "own sessions" "$out"
 check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 1 day, from " "$out"
 mkdir -p "$P/-proj-shut/s9/subagents"
 if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then

@@ -4,7 +4,7 @@
     /usr/bin/python3 -I refusals.py                 tallies for every guard
     /usr/bin/python3 -I refusals.py list <guard> <class> [from] [to]   the commands of one class
 
-Reads every transcript under ~/.claude/projects changed in the last 31 days, keeps only
+Reads every transcript under ~/.claude/projects changed in the last 30 days, keeps only
 conversation records (this checkout's payload/hooks/lib/conversation_records.py, never the
 installed copy, which a machine such as CI does not have: its is_conversation_record), and prints
 to standard output. How far back each kind of record really reaches is said on standard error by the
@@ -119,7 +119,7 @@ def scan(path):
 
 def files():
     try:
-        reading = transcript_records.read(root=ROOT, days=31, now=NOW.timestamp())
+        reading = transcript_records.read(root=ROOT, days=30, now=NOW.timestamp())
         return reading.paths(), len(reading.unread)
     except transcript_records.NoRecords as e:
         sys.exit(f"refusals: {e}")

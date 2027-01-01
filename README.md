@@ -1123,9 +1123,10 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the
   files for the folder's name: the pattern of rg or `grep -r` is no place searched.
 - It does not see a program other than those four that walks the folder by itself, such as fd, du or
   tar, a script given as `python3 -c` or `node -e`, `pushd`, any other language, a script file whose
-  name has no ending or ends in `.mts` or `.cts`, or a script that is handed the folder and never
-  names it. Nor does it see a shell command that a Python or JavaScript script runs in the folder
-  without naming it (by `cwd`, or after `os.chdir`), or one written as a list that hands a shell its
+  name has no ending or ends in `.mts` or `.cts`, a script fed to a shell, Python or Node that a
+  program it does not pass over starts (`uv run python3 -`, `ssh`), or a script that is handed the
+  folder and never names it. Nor does it see a shell command that a Python or JavaScript script runs
+  in the folder without naming it (by `cwd`, or after `os.chdir`), or one written as a list that hands a shell its
   text (`["bash", "-c", "find ..."]`).
 - A path or pattern that comes from outside the script (its command line, a file) is taken for one
   session and nothing is said, and a script that walks every session and keeps one afterwards is met.
@@ -1134,8 +1135,8 @@ those are no count at all. `hooks/lib/count_scripts.py` holds the rule, over the
 The counting tools under `tools/` all take their files from the reader and print its lines with
 their results (`tools/lib/session-records.ts` is the TypeScript half). `tools/cache-usage.py --post`,
 `tools/lesson-citations.py` and `tools/review-before-pr-count.py`, whose output is held to a fixed
-form, give the days each kind reaches (`cache-usage.py`: the days of the window asked for that each
-kind has), how many folders could not be listed or are links, and how many removal logs or lines of
+form, give the days each kind reaches (`review-before-pr-count.py`: only the kinds that count reads;
+`cache-usage.py`: the days of the window asked for that each kind has), how many folders could not be listed or are links, and how many removal logs or lines of
 them could not be read, as numbers in it. Tests:
 `hooks/test-transcript-records.sh`, `hooks/test-count-script-notice.sh`.
 
@@ -19520,8 +19521,9 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   repository's worktree folders and any folder it was in before a move; check which folders it
   matched before comparing two runs. A part starting with a dash is written `--project=-...`.
   It can be repeated, or left out to read every project. Its INPUT line says how many
-  files and requests it read. A file it cannot open, a folder it cannot list, and a file whose
-  read fails part way are each named on an UNREADABLE line; from the last, nothing is counted.
+  files and requests it read. A file it cannot open, a folder it cannot list, a project or session
+  folder that is a link (never followed), and a file whose read fails part way are each named on an
+  UNREADABLE line; from the last, nothing is counted.
   A line that is not JSON, is nested too deep to parse, or carries an id that is not a string is
   counted on its file's MALFORMED line, and the rest of that file is read. Any of these puts
   `complete=no` on END.

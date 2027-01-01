@@ -203,6 +203,11 @@ if locks_out "a transcript that cannot be read" "$TMP/home/zzuser/.claude/projec
   else
     check "a transcript that cannot be read is counted apart, not as read" "exit $rc: $(printf '%s\n' "$out" | head -3)"
   fi
+  if [[ "$out" == *"Window asked for: 30 days, from "* ]]; then
+    check "#5949 the window asked of the records is the one the tally covers" ok
+  else
+    check "#5949 the window asked of the records is the one the tally covers" "$(printf '%s\n' "$out" | head -1)"
+  fi
   if [[ "$out" == *"Dan's own sessions: 2 transcripts in the window; the oldest record was last written "* ]]; then
     check "#5949 the tally says how far back each kind of record reaches" ok
   else

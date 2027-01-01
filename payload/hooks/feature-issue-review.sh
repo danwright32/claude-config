@@ -43,11 +43,12 @@ _rv_step=""
 _rv_step_t=0
 _rv_sig=""
 _rv_end="exit"
+_rv_drop_unwritten() { printf ' ' > /dev/null; }
 _rv_write() { # _rv_write <state> [elapsed seconds]: the marker as things stand
   [ -n "$RTM_FILE" ] || return 0
   printf 'started=%s\npid=%s\nstep=%s\nunit=%s\nsteps=%s\nstate=%s\n%s' "$_rv_epoch" "$$" "$_rv_step" \
     "$_rv_unit" "$_rv_steps" "$1" "${2:+elapsed=$2
-}" > "$RTM_FILE" 2>/dev/null || true
+}" > "$RTM_FILE" 2>/dev/null || _rv_drop_unwritten
 }
 _rv_mark() { # _rv_mark <step>: ends the step running, if any, and starts <step>
   _rv_tick
@@ -89,7 +90,7 @@ _rv_finish() {
   log="${TMPDIR:-/tmp}"
   log="${log%/}/claude-issue-review-timing.log"
   printf 'at=%s session=%s end=%s total_ms=%s unit=%s %s\n' "$_rv_epoch" "${RTM_FILE##*.}" "$_rv_end" \
-    "$total_ms" "$_rv_unit" "$_rv_steps" >> "$log" 2>/dev/null || return 0
+    "$total_ms" "$_rv_unit" "$_rv_steps" >> "$log" 2>/dev/null || { _rv_drop_unwritten; return 0; }
   # Kept to its newest lines, so a log nobody reads cannot grow without end.
   size="$(wc -c < "$log" 2>/dev/null)" || size=0
   if [ "${size// /}" -gt 524288 ] 2>/dev/null; then
@@ -381,7 +382,7 @@ if [ "$urgent" != "yes" ] && [ $(( now - last )) -lt "$COOLDOWN_SECONDS" ]; then
   exit 0
 fi
 
-printf '%s' "$now" > "$stamp"
+printf '%s' "$now" 2>/dev/null > "$stamp" || _rv_drop_unwritten
 
 read_failed_line=""
 read_failed_stamp="${stamp%.stamp}.read-failed"
@@ -464,7 +465,7 @@ if [ -n "$pending" ]; then
       CLAUDE_ISSUE_LIST_CACHE_DIR="$_issue_lists" python3 "$_matcher" "$proj" 2>/dev/null)" || _annotated=""
     [ -n "$_annotated" ] && pending="$_annotated"
   fi
-  printf '%s\n' "$pending" > "$findings_file" 2>/dev/null || findings_file=""
+  printf '%s\n' "$pending" > "$findings_file" 2>/dev/null || { _rv_drop_unwritten; findings_file=""; }
   # THE CLEAR COMMAND IS WRITTEN HERE, out of the same two values this render used
   # (claude-config#287, claude-config#284). The instruction used to name it as a fixed line,
   # `issue-spool.sh clear "$PWD"`, which passes no transcript and therefore keys on the git common
@@ -494,7 +495,7 @@ if [ -n "$pending" ]; then
   _rv_mark sweep
   if [ -n "$findings_file" ] && [ -f "$SPOOL_LIB" ]; then
     swept="$(bash "$SPOOL_LIB" sweep-stamps "$findings_dir" "$findings_prefix" 2>&1)" || true
-    if [ -n "$swept" ]; then printf '\n%s\n' "$swept" >> "$findings_file" 2>/dev/null || true; fi
+    if [ -n "$swept" ]; then printf '\n%s\n' "$swept" >> "$findings_file" 2>/dev/null || _rv_drop_unwritten; fi
   fi
   if [ -n "$findings_file" ]; then
     if [ -n "$render_stamp" ] && [ -s "$render_stamp" ] \
@@ -502,10 +503,10 @@ if [ -n "$pending" ]; then
       render_stamp=""
       printf '\nTO FILE THESE, run this line exactly as it stands:\n  bash %s clear %s %s %s\n' \
         "$(shell_word "$SELF_DIR/lib/issue-spool.sh")" "$(shell_word "$proj")" \
-        "$(shell_word "$transcript")" "$(shell_word "$stamp_file")" >> "$findings_file" 2>/dev/null || true
+        "$(shell_word "$transcript")" "$(shell_word "$stamp_file")" >> "$findings_file" 2>/dev/null || _rv_drop_unwritten
     else
       printf '\nTHESE cannot be filed from this review: the record of which spool records it read could not be written, and filing without it would also file anything harvested while the review was filing. There is nothing to run; they stay pending and come back at the next review.\n' \
-        >> "$findings_file" 2>/dev/null || true
+        >> "$findings_file" 2>/dev/null || _rv_drop_unwritten
     fi
   fi
 fi
@@ -559,7 +560,7 @@ if [ -n "$payload" ]; then
   fi
   # The week restarts only once the line, or why it could not be built, actually went out (#1511).
   if [ -n "$area_now" ] && { [ -n "$area_line" ] || [ -n "$area_failed" ]; }; then
-    mkdir -p "$AREA_DIR" 2>/dev/null && printf '%s' "$area_now" > "$AREA_DIR/weekly-line.stamp" 2>/dev/null || true
+    mkdir -p "$AREA_DIR" 2>/dev/null && printf '%s' "$area_now" > "$AREA_DIR/weekly-line.stamp" 2>/dev/null || _rv_drop_unwritten
   fi
   # The same for the bigger is better guard's line: its week starts only once it went out (#4184).
   if [ -n "$bib_line" ]; then bash "$SELF_DIR/lib/bigger-is-better-weekly.sh" sent >/dev/null 2>&1 || true; fi

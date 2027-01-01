@@ -137,7 +137,8 @@ before="$(find "$W" -type f | sort | xargs cksum)"
 out="$(node "$TOOL" --projects "$W/projects" --where 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "the count runs, exit 0" ok || check "the count runs, exit 0" "exit=$code: $out"
 has "two records read, the old one and the subagent's passed over" "$out" "2 session records last written in 30 days read"
-has "#5949 how far back each kind of record reaches is stated with the result" "$(grep 'agent records: ' <<< "$out")" "; the oldest record was last written "
+has "#5949 how far back each kind of record reaches is stated with the result" "$(grep "Dan's own sessions: " <<< "$out")" "; the oldest record was last written "
+case "$out" in *"agent records"*) check "#5949 nothing is said of agent records, which this count never reads" "$out" ;; *) check "#5949 nothing is said of agent records, which this count never reads" ok ;; esac
 mkdir -p "$W/projects/shut"
 if locks_out "a folder of records that cannot be listed" "$W/projects/shut"; then
   shut="$(node "$TOOL" --projects "$W/projects" 2>&1)"; code=$?

@@ -491,9 +491,9 @@ def after_settings(command):
 class ShellReader:
     def __init__(self, text, texts_of=None):
         words = shell_words()
-        self.text, self.bodies, self.spans = text, [], []
+        self.text, self.bodies, self.spans, self.parts = text, [], [], []
         try:
-            commands = words.commands(text, "", heredocs=self.bodies, spans=self.spans)
+            commands = words.commands(text, "", heredocs=self.bodies, spans=self.spans, parts=self.parts)
         except words.Unreadable as e:
             raise Unread(str(e) or "the shell reader could not follow it")
         self.commands, self.functions, last, inside = [], set(), {}, []

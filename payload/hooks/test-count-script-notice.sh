@@ -970,6 +970,82 @@ CMD
 says "a script written by the second redirect of its line" "/invented/second.py"
 
 ran <<'CMD'
+cat > "/invented/Papers - Somebody's Mac/count.py" <<'EOF'
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+EOF
+CMD
+says "a script written to a quoted path that holds spaces" "/invented/Papers - Somebody's Mac/count.py lists"
+
+ran <<'CMD'
+cat <<'EOF' >>/invented/Papers\ of\ mine/count.py
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+EOF
+CMD
+says "a script written to a path whose spaces are escaped" "/invented/Papers of mine/count.py lists"
+
+ran <<'CMD'
+sudo tee -a "/invented/a note" "/invented/two words/count.py" <<'EOF' > /dev/null
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+EOF
+CMD
+says "a script written by tee to a quoted path that holds spaces" "/invented/two words/count.py lists"
+
+ran <<'CMD'
+cat <<'EOF' | tee "/invented/two words/count.py" | wc -l
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+EOF
+CMD
+says "a script piped to tee" "/invented/two words/count.py lists"
+
+ran <<'CMD'
+cat <<'EOF' | LC_ALL=C /usr/bin/env python3 -
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+EOF
+CMD
+says "a script piped to python3 behind a setting and env" "the Python script this command ran lists"
+
+ran <<'CMD'
+if ! timeout 60 "/invented/two words/bin/python3.12" - <<'EOF' > "/invented/out.txt"; then echo no; fi
+import glob, os
+print(len(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))))
+EOF
+CMD
+says "a script fed to a python3 at a path with spaces, behind a time limit in a condition" "the Python script this command ran lists"
+
+ran <<'CMD'
+( cat <<'EOF' ) > "/invented/two words/count.sh"
+find ~/.claude/projects -name '*.jsonl' | wc -l
+EOF
+CMD
+says "a script written by a command in brackets" "/invented/two words/count.sh lists"
+
+ran <<'CMD'
+git commit -m "Run it under bash 3.2" -F - <<'EOF'
+find ~/.claude/projects -name '*.jsonl' | wc -l
+EOF
+CMD
+quiet "a commit message whose title names bash is no script"
+
+ran <<'CMD'
+gh issue create --title "python3 and node > count.py" --body-file - <<'EOF'
+find ~/.claude/projects -name '*.jsonl' (never closed
+EOF
+CMD
+quiet "an issue whose title names runners and a script file is no script, readable or not"
+
+ran <<'CMD'
+git commit -F - <<'EOF' || bash /invented/other.sh
+find ~/.claude/projects -name '*.jsonl' | wc -l
+EOF
+CMD
+quiet "a commit message beside a command that runs bash is no script"
+
+ran <<'CMD'
 python3 /invented/other.py && cat > /invented/notes.txt <<'EOF'
 It lists ~/.claude/projects for every session.
 EOF

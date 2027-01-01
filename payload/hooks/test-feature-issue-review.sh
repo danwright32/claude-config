@@ -1110,6 +1110,12 @@ rf_r="$(rf_review)"
 rf_says "#4948 the weekly count is tried again and sent once the record can be counted" "$rf_r" "6 agent harvest"
 rf_lacks "#4948 and no failure is said beside it" "$rf_r" "$RF_HEAD"
 
+rf_new unwritable
+rf_lib append "$RF_PROJ" "{$RF_HELD,\"count\":\"many\"}" "$TRANSCRIPT" >/dev/null 2>&1
+mkdir "$RF_COOLDOWN.stamp"
+rf_says "#4948 a review whose cooldown stamp cannot be written still goes out, and says what it could not read" "$(rf_review)" "$RF_WEEKLY (exit 1)"
+rmdir "$RF_COOLDOWN.stamp"
+
 rf_new undelivered
 rf_lib append "$RF_PROJ" "{$RF_HELD,\"count\":\"many\"}" "$TRANSCRIPT" >/dev/null 2>&1
 RF_LOST_BIN="$WORK/rf-lost-bin"; mkdir -p "$RF_LOST_BIN"
@@ -1317,6 +1323,10 @@ for rf_read in pending has-findings muted-summary; do
     && check "#4948 $rf_read on a disk with no room at all gives exit 7 and names the temp folder" ok \
     || check "#4948 $rf_read on a disk with no room at all gives exit 7 and names the temp folder" "exit $rf_rc said=${rf_err:0:400}"
 done
+printf '%s\n' "$RF_PROJ" >> "$REVIEWED"
+rf_r="$(reason_of "$(printf '{"transcript_path":"%s","stop_hook_active":false}' "$TRANSCRIPT" \
+  | CLAUDE_ISSUE_SPOOL_DIR="$RF_SPOOL" CLAUDE_PROJECT_DIR="$RF_PROJ" rf_no_room bash "$HOOK")")"
+rf_says "#4948 the review on a disk with no room at all still goes out whole, and says which read failed" "$rf_r" "$RF_LIST (exit 7)"
 rf_r="$(rf_small_files rf_review)"
 rf_says "#4948 the review says a copy that could not be written as that" "$rf_r" "$RF_LIST (exit 7: $RF_COPY_SAYS"
 rf_lacks "#4948 and never as a store file it could not read" "$rf_r" "could not read ${RF_FILE##*/}"

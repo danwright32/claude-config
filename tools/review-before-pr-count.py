@@ -385,7 +385,7 @@ def count_records(paths, ra, parser):
     return counts
 
 
-def read_records(records, since, hooks, until=None):
+def read_records(records, since, hooks, until=None, kinds=None):
     sys.dont_write_bytecode = True
     sys.path.insert(0, os.path.join(hooks, "lib"))
     try:
@@ -393,7 +393,7 @@ def read_records(records, since, hooks, until=None):
     except ImportError as e:
         fail(2, "the shared reader of session records is not in %s/lib (%s)" % (hooks, e))
     try:
-        reading = transcript_records.read(root=records, since=since, until=until, say=None)
+        reading = transcript_records.read(root=records, since=since, until=until, kinds=kinds, say=None)
     except transcript_records.NoRecords as e:
         fail(2, e.unnamed)
     if reading.root in reading.unread:
@@ -421,6 +421,12 @@ def print_reach(reading):
         sys.stdout.write("%7d  removal logs that could not be read, so the days above may be too many\n" % len(reading.log_unread))
     if reading.log_bad_lines:
         sys.stdout.write("%7d  lines of the removal log that could not be read, so the days above may be too many\n" % reading.log_bad_lines)
+
+
+def print_short(reading):
+    for kind in reading.short():
+        sys.stdout.write("the %s do not reach back to the start of the window asked for: %s\n" % (
+            REACHES[kind.key], reading.real_window(kind)))
 
 
 # --- planted rows: records written here, whose answers are known ---
@@ -875,19 +881,18 @@ def main():
         pulls, unopened = pr_openings(reading.paths(), parser, ra)
         parser.close()
         print_reach(reading)
-        for kind in reading.short():
-            sys.stdout.write("the %s do not reach back to the start of the window asked for: %s\n" % (
-                REACHES[kind.key], reading.real_window(kind)))
+        print_short(reading)
         sys.stdout.write("%7d  records that could not be opened, so what was opened in them is not counted below\n" % unopened)
         print_pr_figures(pr_figures(pulls, start, end, gh_pull), args.first, args.last)
         return
     since = time.time() - args.days * 86400
-    reading = read_records(args.records, since, args.hooks)
+    reading = read_records(args.records, since, args.hooks, kinds=["own", "run"])
     counts = count_records(reading.paths("sessions"), ra, parser)
     parser.close()
     ledger_there = count_ledger([args.ledger + ".1", args.ledger], since, counts)
     sys.stdout.write("records changed in the last %d days\n" % args.days)
     print_reach(reading)
+    print_short(reading)
     for key, label in LABELS:
         if key.startswith("ledger_") and not ledger_there:
             continue

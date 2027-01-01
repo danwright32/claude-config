@@ -167,6 +167,13 @@ class Reading:
             reach_text(self.days_of_window(k)), "" if self.removals_all_known() else " at most",
             days_figure(self.days), "" if self.removals_all_known() else ", since what was removed is not all known")
 
+    def real_reach(self, k):
+        if k.whole_from() == k.oldest:
+            return ""
+        return ", but it really reaches back %s%s" % (
+            reach_text(k.reach(self.now)),
+            "" if self.removals_all_known() else " at most, since what was removed is not all known")
+
     def window_text(self):
         if self.start is None:
             return "No window was asked for."
@@ -205,7 +212,7 @@ class Reading:
             else:
                 line = "  %s: %s; the oldest record was last written %s (%s back)%s" % (
                     k.name, counted, when(k.oldest),
-                    reach_text((self.now - k.oldest) / DAY), "; " + self.real_window(k) if asked else "")
+                    reach_text((self.now - k.oldest) / DAY), "; " + self.real_window(k) if asked else self.real_reach(k))
             if k.last_removed is not None:
                 line += "; " + k.removals_text()
             out.append(line + ".")

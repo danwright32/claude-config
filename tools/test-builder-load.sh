@@ -126,6 +126,7 @@ exits "a measured window exits 0" 0 "$rc" "$out"
 
 check "the window is stated" $'WINDOW\tsince=2026-10-20T00:00:00\tuntil=2026-10-21T00:00:00' "$out"
 check "#5949 how far back the agent records reach is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
+absent "#5949 nothing is said of Dan's own sessions, which this count never reads" "own sessions" "$out"
 check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 1 day, from " "$out"
 mkdir -p "$P/-proj-shut/s9"
 if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
