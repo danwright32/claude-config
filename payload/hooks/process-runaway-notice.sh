@@ -70,7 +70,7 @@ what(){ if [ "${2:--}" = "-" ]; then printf '%s' "$1"; else printf '%s %s' "$1" 
 msg=""
 if [ -e "$WARNING" ]; then
   episode=""; why=""; total=""; limit=""; threshold=""; count=""; prog=""; first=""; lid=""; oldest=""; opid=""; nstate=""; ndetail=""; lines=0
-  unread=""; peak=""; pprog=""; pfirst=""; plid=""; pnow=""; ptotal=""
+  unread=""; peak=""; pprog=""; pfirst=""; plid=""; pnow=""; ptotal=""; lids=""
   if [ -r "$WARNING" ]; then
     while IFS=$'\t' read -r k a b c d e f; do
       case "$k" in
@@ -79,7 +79,7 @@ if [ -e "$WARNING" ]; then
         total) total="$a"; limit="$b"; threshold="$c" ;;
         unread) unread="$a" ;;
         peak) peak="$a"; pprog="$b"; pfirst="$c"; plid="$d"; pnow="$e"; ptotal="$f" ;;
-        line) lines=$((lines + 1)); [ "$lines" -eq 1 ] && { count="$a"; prog="$b"; first="$c"; lid="$d"; oldest="$e"; opid="$f"; } ;;
+        line) lines=$((lines + 1)); lids="$lids $d "; [ "$lines" -eq 1 ] && { count="$a"; prog="$b"; first="$c"; lid="$d"; oldest="$e"; opid="$f"; } ;;
         notified) nstate="$a"; ndetail="$b" ;;
       esac
     done < "$WARNING"
@@ -124,13 +124,15 @@ if [ -e "$WARNING" ]; then
       fi
     elif [ "$named" = yes ] && [ "$count" -ge "$threshold" ]; then
       lead="Process counter: $count live copies of one command line ($(what "$prog" "$first"), line id $lid), past the warning threshold of $threshold."
+      others=$((lines - 1))
       if num "$peak" && [ "$lid" != "$plid" ]; then
+        case "$lids" in *" $plid "*) others=$((others - 1)) ;; esac
         also=" Another command line ($(what "$pprog" "$pfirst"), line id $plid) reached $peak live copies$peak_since"
       elif num "$peak" && [ "$peak" -gt "$count" ]; then
         lead="$lead It reached $peak at its highest."
         num "$unread" && [ "$unread" -gt 0 ] && lead="$lead The $count counts only the processes that could be read: $unread could not be."
       fi
-      [ "$lines" -gt 1 ] && lead="$lead $((lines - 1)) other line(s) are past the threshold too."
+      [ "$others" -gt 0 ] && lead="$lead $others other line(s) are past the threshold too."
     elif num "$peak"; then
       lead="Process counter: one command line ($(what "$pprog" "$pfirst"), line id $plid) reached $peak live copies, past the warning threshold of $threshold$peak_since"
       [ "$lid" = "$plid" ] || named=no

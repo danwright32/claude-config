@@ -28,7 +28,6 @@ reuse="${FREE_SPACE_NUDGE_REUSE_SECONDS:-60}"
 case "$reuse" in ''|*[!0-9]*) reuse=60 ;; esac
 fs_reuse "$reuse" || fs_measure
 
-case "$verdict" in 0|5) fs_recovered "$input" ;; esac
 [ "$verdict" -eq 0 ] && exit 0
 
 session="$(fs_session "$input")"

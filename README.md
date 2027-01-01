@@ -884,7 +884,8 @@ the oldest copy started and its process number, the total against the limit, whe
 notification went out, and "Nothing was stopped", with the `ps` line to type to see the whole command. Once the count or the total has eased
 while the warning stands, it says what was reached and what it is now, for each of the two that was
 reached, and when some processes could not be read it says that an eased count leaves them out, and
-how many. When only the total was reached and no command line could be read, it gives the total and
+how many. A command it describes is not counted again among the others past the threshold
+(claude-config#6050). When only the total was reached and no command line could be read, it gives the total and
 names no command. At the first crossing it also posts
 one Mac notification through `terminal-notifier`, held while Dan is asleep (lib/sleep.sh). When the
 episode ends (three polls in a row below half the threshold and half the limit) the session that heard
@@ -9012,9 +9013,23 @@ How a process is tied to the agent that started it, measured on the personal Mac
   whose number is the dead shell's process id, and the marker says which session's shell that was.
   A process is this session's leftover when its group's leader has gone, a marker for the group is
   in this session's folder, and nothing in the group started before the marker was made. Another
-  session's shell left its marker in another folder, so a process another session started is never
-  listed, whatever second it started in.
-- The environment was ruled out: a Bash call's environment carries the session id, but `ps` cannot
+  session's shell left its marker in another folder, so what it left is not listed here, unless the
+  Mac later gave its number to a shell of this session, which is the next point.
+- A shell's number is used again, so an old marker can name a group an installed app made since
+  (claude-config#4557). On 2026-12-31 the numbers on the personal MacBook went round in minutes, and
+  five groups there that no session had started had no leader: four app helpers and an audio
+  driver's crash reporter. So a group with nothing tying it to the agent is passed over when every process in
+  it is an app's own: its program is inside a `.app`, and its environment holds a name macOS gives an
+  app (`__CFBundleIdentifier`, `XPC_SERVICE_NAME`) and no `CLAUDE_CODE_SESSION_ID`, which everything
+  a session starts inherits. The program is the path macOS gives for the process id, never the
+  command line, where a `.app` can be an argument and a path with a space in it cannot be told from
+  one; a process with no such path to read is reported. Only the names in the environment are looked
+  at, never a value, and none is printed.
+  Where macOS does not show the environment (Chrome's, on that Mac), a helper is passed over only
+  when that app's own main program was opened by the system and started no more than
+  `APP_OPENING` (60) seconds before it. An app's main program whose environment cannot be read is
+  never passed over, and neither is a process the agent's own command is shown to have started.
+- The environment was ruled out as the tie itself: a Bash call's environment carries the session id, but `ps` cannot
   read the environment of the programs macOS ships (0 of 5 readable: sleep, bash and zsh, the very
   shells of 2026-11-24; a Homebrew python was readable). So was the working folder, which is the
   project's for every session in the repository, and the command's output file, which only a child
@@ -9068,7 +9083,22 @@ What a session now sees:
   shells could not be read at all, when no command of the agent's could
   be matched to any shell, and when every process left in the group started after the agent's
   command ended. The notice says to stop one only once no agent still running turns out to have
-  started it.
+  started it. Each such process, by its id and start time together, is said once in a session,
+  whichever agent finishes first, and not once for each agent (claude-config#6050). One the agent
+  already named in a report, or was already reported as leaving, is not said this way later.
+- A notice can come with a hand back that the scratchpad check, which runs next, or another hook on
+  the same event refuses, and a refused hand back shows no notice. So its text is kept in
+  `~/.claude/state/agent-leftovers/agents/<session>.<agent>.unsaid` and comes with each attempt
+  this hook lets through, until the agent's transcript shows one was accepted or the agent stops.
+  The transcript is read by `hooks/lib/handbacks.py`, which the scratchpad check uses too. A stop
+  that follows an accepted hand back says it no more; where the answer is not written yet, the stop
+  waits for it, and then shows the notice, which may be a second time. Reading and waiting together
+  take `ANSWER_SECONDS` (3) at most, and less when the check has little of its `CHECK_SECONDS` (10) left.
+  Where the transcript cannot be read in that time, the first attempt this hook lets through is taken as shown.
+  The orchestrating session's copy is spooled once, at the first attempt. Should the agent die
+  between attempts with no stop, nothing is shown to Dan and the spooled copy is what is left;
+  should the spool have failed, the text says so and the kept copy is tried again at the next
+  attempt.
 - At a stop the hook never refuses: a refusal there would let the findings harvest, which runs at
   the same event, read an agent that then carries on (#898). An agent that ends without the hand
   back tool is asked nothing; what it left is said to Dan and spooled, once.
@@ -9097,10 +9127,15 @@ holding no command), and no more than `TIE_CALLS` times `TIE_MARKS` of them for 
 some command of the agent's matches a shell at all. Listing
 this session's own folder of 4,669 markers took 20 to 451 ms on 2026-12-05 (median 71 ms, 5
 runs, load average 546, the first run the slowest); reading the command out of one marker took
-0.5 to 0.8 ms.
+0.5 to 0.8 ms. Since #4557 a tied group that cannot be placed also has its processes' environments
+read, which starts no program: on 2026-12-31, with six groups tied, the reader took 97 ms where it
+had taken 65 ms (one run each, load average about 18). With nothing tied it reads what it did before.
 
 What it does not cover:
 
+- A number used again can still tie a process that is no session's leftover: a program outside any
+  `.app` (the audio driver's crash reporter above), or one another session started. It is said
+  once, as a process that could not be placed.
 - A process that left its shell's group (`setsid`, a job control shell) is not tied. The time
   limit runner (`hooks/lib/run-with-limit.sh`, the next section) puts what it starts in a group of
   its own and records that group the same way: an empty file named for the group's id in the folder
@@ -9241,7 +9276,9 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
   a path that does not hold the session's id (eight on that Mac on 2026-12-27). A recorded path
   outside `/private/tmp/claude-<uid>` is not read. With none recorded, the folder named for the
   session's id is looked for. The transcript is `agent_transcript_path`, and where a hand back
-  carries none, `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`.
+  carries none, `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`. Where the
+  transcript could not be read to its end and no scratchpad is at the place found without it, the
+  check says it could not measure, once a session, and never that there was nothing (#6050).
 - **An agent's own folder over 100 MB** (`AGENT_SCRATCH_LIMIT_KB`, 102400) refuses its hand back
   until it removes what nothing needs (its own files: the copies and archives go first) or names
   the folder in its report with why it stays. The refusal gives the folder's size, split into copies
@@ -9275,7 +9312,10 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
   again once it is sent a message or takes a step after that stop (a fix round, or a stop another
   hook refused). What it names is read from its transcript, its brief, every later message to it and
   its own tool calls, for `AGENT_SCRATCH_SCAN_SECONDS` (2) at most, and where that
-  runs out no folder is listed and the line says why. An agent that ended with no stop counts as at
+  runs out no folder is listed and the line says why. Once an agent's tool call has named the
+  scratchpad or the session's temp folder, each later Bash command of that agent is read for the
+  folder it is in as well, so a folder reached by a `cd` counts (#6050). A folder reached only
+  through a pattern (`fix-*/x`) is not seen. An agent that ended with no stop counts as at
   work, so what it named is never offered. An agent a workflow started counts too, though its
   transcript is in the workflow's own folder. A loose file is counted apart and never offered. The lock is held only while that record is read and written, after
   the walk and the free space check are done, so agents handing back together never wait on one
@@ -9283,12 +9323,15 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
 - **The whole hook ends inside its 30 second timeout**, since a hook stopped at its timeout is read as
   a refusal. This check may still be running 25 seconds after the gate started (`ALL_SECONDS`) and no
   later, whatever came before it: the gate tells it how long the process check took, and every wait
-  is cut to what is left. The process check's two process listings (5 s each) and this check's
+  is cut to what is left. The process check's own bound (`CHECK_SECONDS`, 10) and this check's
   bounds add up to that: the agent's own transcript (`AGENT_SCRATCH_READ_SECONDS`, 3), the walk (6),
-  the free space check (`AGENT_SCRATCH_DISK_SECONDS`, 3), the search and the wait for the lock. All
-  are settings, not measurements, and a row of the suite adds up the code's own numbers against the
-  registration. The process check's own read of the transcript has no bound, so what it takes comes
-  out of this check's time. The free space check is run with its `top` and `ps` readings turned off:
+  the free space check (`AGENT_SCRATCH_DISK_SECONDS`, 3), the search and the wait for the lock. The
+  process check's bound holds its two process listings (5 s each), then its read of the accepted
+  hand backs and, at a stop, its wait for one still to be written: those two share one deadline,
+  `ANSWER_SECONDS` (3) or what is left of that bound, whichever is less. All are settings,
+  not measurements, and the suite adds up the code's own numbers against the registration. The process
+  check's read of the agent's Bash calls has no bound, so what it takes comes out of those waits and
+  then out of this check's time. The free space check is run with its `top` and `ps` readings turned off:
   only its first line and exit code are used here, and those readings, which come after the first
   line and only on a warning, could use up the whole bound just when the disk is low.
 - One hand back is refused at most twice; the third attempt goes through and what it left is spooled
@@ -9313,8 +9356,9 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
   found (once a session), an entry could not be read, the free space check gave no measurement (any
   exit but 0, 3, 4 or 5, or no answer in time), or the walk ran past its bound
   (`AGENT_SCRATCH_SECONDS`, 6; the agent's own folders are walked first, and one cut short is named; a walk of the 6.4 GB scratchpad, 191,756 files, took 3.4 s at load
-  13.5). Each gives the size it did see as a floor. A session with a temp folder and no scratchpad
-  holds nothing, and is quiet.
+  13.5). Each gives the size it did see as a floor. A walk cut short still tells folders from loose
+  files, and says how many entries it did not reach (#6050). A session with a temp folder and no
+  scratchpad holds nothing, and is quiet when the agent's transcript was read to its end.
 - **When another hand back holds the session's record past the wait it says COULD NOT TELL**, and
   lets the hand back through: a refusal it cannot count could be given without end, so none is
   given. What it measured is still said and spooled, and the agent's folders are not recorded as
@@ -18059,10 +18103,15 @@ agents' finished folders. On a tool call the last answer is used again for
 every command, and nothing else (the Xcode sweep) is started from there. What the session's own
 tool call was told is recorded apart from what its prompts were told (the session's key with `-tool`
 after it), so its next prompt still says the warning, starts the sweep and names the disk-full
-skill; only the other order is quiet, a tool call after a prompt that said the same answer. A
-healthy answer on any event, an agent's tool call included, clears the record of every hearer of the
-session, so a second fall is told to all of them. Swap nearly full on a disk with room (exit 5) is a
-recovery of the disk too, and clears all but its own warning. A prompt always runs the check, and its reading
+skill; only the other order is quiet, a tool call after a prompt that said the same answer. A disk
+hovering at the floor is told once, not at each crossing (claude-config#6050): what was said is
+forgotten, for every session on the Mac, only once a fresh reading has `FREE_SPACE_NUDGE_CLEAR_GB` (5)
+more than the floor, or once readings have stayed healthy for `FREE_SPACE_NUDGE_CLEAR_SECONDS`
+(1800), counted from the first healthy one after a low one (`healthy-since` in the folder below). A
+second fall after that is told to everyone again. Swap nearly full on a disk with room (exit 5)
+counts as healthy for the disk, and its own warning is kept. That one is forgotten at the first
+reading with both swap and disk healthy, however near the floor the disk is, so swap that fills again
+is said again; swap hovering at its limit is therefore repeated (claude-config#6175). A prompt always runs the check, and its reading
 is kept as the last one just as a tool call's is, so a tool call inside the reuse window never
 answers from a reading older than one a prompt has already acted on. That reading and what each
 hearer was told are kept in `FREE_SPACE_NUDGE_STATE_DIR` (default

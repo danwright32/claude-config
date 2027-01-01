@@ -152,6 +152,8 @@ cannot(){   # $1 = what could not be done
 
 is_number(){ case "${1:-}" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
+say_room(){ [ "${FREE_SPACE_SAY_ROOM:-0}" != 1 ] || echo "GiB above the floor: $((free_gb - FLOOR_GB))"; }
+
 # THE SETTINGS ARE VALIDATED TOO, not only the reading (L50). A floor of "abc" makes every
 # arithmetic test below error, which the shell reads as false, so the check falls through to "there
 # is room" on a disk with 1 GB left. A value parsed from input that feeds a comparison directly
@@ -1306,6 +1308,7 @@ if [ "$swap_full" -eq 1 ]; then
   swap_note full
   swap_days_note
   [ "$REPORT" -eq 1 ] && echo "claude-sync: $free_words free on $VOLUME, above the $floor_words floor.$rate_clause$no_rate_clause"
+  say_room
   exit 5
 fi
 
@@ -1313,4 +1316,5 @@ if [ "$REPORT" -eq 1 ]; then
   echo "claude-sync: $free_words free on $VOLUME, above the $floor_words floor.$rate_clause$no_rate_clause"
   swap_days_note
 fi
+say_room
 exit 0
