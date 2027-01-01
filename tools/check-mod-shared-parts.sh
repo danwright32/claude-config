@@ -357,6 +357,25 @@ for d in "$dir"/*/; do
       *) echo "check-mod-shared-parts: $name's $at waits on real time ($what), which a busy Mac stretches toward the 10,000 ms of real time Claude Code gives each hook and the test clock never moves: move the time the mod sees with mock.clock(on) and clock.advance, and wait on the condition itself, never a time (L290)." ;;
     esac
   done <<< "$waits"
+  timings="$(python3 -I "$TS_SOURCE" own-timings "${d%/}")"; rc=$?
+  if [ "$rc" -gt 1 ]; then
+    failed=1
+    echo "check-mod-shared-parts: $name's tests could not be read for timings of their own (the reader exited $rc), so they were not checked."
+  fi
+  if [ "$name" = mod-kit ]; then
+    measure="takesUnder from ./fastest-times.ts"
+  else
+    measure="takesUnder from a copy of mod-kit's tests/fastest-times.ts (cp \"$dir/mod-kit/tests/fastest-times.ts\" \"${d%/}/tests/mod-kit/tests/fastest-times.ts\", then import { takesUnder } from './mod-kit/tests/fastest-times.ts')"
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    failed=1
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether it times its work itself was not checked." ;;
+      *) echo "check-mod-shared-parts: $name's $at times its work itself ($what), so a busy Mac can fail it with nothing broken: compare the work with a yardstick through $measure, which keeps measuring before it fails." ;;
+    esac
+  done <<< "$timings"
   # uncounted patterns (#3924): a file that imports counted() hands every pattern it runs through
   # it, so its tests count the steps each takes, which the Mac's load cannot move as it moves a time.
   # A pattern run without it is work no count sees. Read by ts_source.py uncounted-patterns, whose

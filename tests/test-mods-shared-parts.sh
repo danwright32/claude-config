@@ -303,6 +303,76 @@ out="$(bash "$SHARED" "$M9RT" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "#1789: with no real wait in any mod test, the run passes" ok \
   || check "#1789: with no real wait in any mod test, the run passes" "exit=$code out=$out"
 
+M9OT="$TMPROOT/m9ot"
+MEASURE="$ROOT/payload/mods/mod-kit/tests/fastest-times.ts"
+mkmodsrc "$M9OT" mod-kit "export const reader = 1"
+mkdir -p "$M9OT/mod-kit/tests"
+cp "$HC" "$M9OT/mod-kit/tests/hang-ceiling.ts"
+cp "$MEASURE" "$M9OT/mod-kit/tests/fastest-times.ts"
+printf "import { test } from './hang-ceiling.ts'\nconst from = performance.now()\n" > "$M9OT/mod-kit/tests/kit.test.ts"
+mkmodsrc "$M9OT" times "export const register = () => {}"
+mkdir -p "$M9OT/times/tests/mod-kit/tests"
+cp "$HC" "$M9OT/times/tests/mod-kit/tests/hang-ceiling.ts"
+cat > "$M9OT/times/tests/register.test.ts" <<'TS'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+const from = performance.now()
+const { now } = performance
+const took = globalThis.performance
+  .now() - from
+const t0 = Date.now()
+read(text)
+expect(Date.now() - t0).toBeLessThan(50)
+const ended: number = new Date().getTime()
+expect(ended - t0).toBeLessThan(50)
+const before = new Date()
+expect(+new Date() - before.getTime()).toBeLessThan(50)
+const ns = process.hrtime.bigint()
+const bun = Bun.nanoseconds()
+TS
+printf "export const timed = (run: () => void): number => {\n  const from = performance.now()\n  run()\n  return performance.now() - from\n}\n" > "$M9OT/times/tests/stopwatch.ts"
+mkmodsrc "$M9OT" stamps "export const register = () => {}"
+mkdir -p "$M9OT/stamps/tests/mod-kit/tests"
+cp "$HC" "$M9OT/stamps/tests/mod-kit/tests/hang-ceiling.ts"
+cp "$MEASURE" "$M9OT/stamps/tests/mod-kit/tests/fastest-times.ts"
+cat > "$M9OT/stamps/tests/register.test.ts" <<'TS'
+import { takesUnder } from './mod-kit/tests/fastest-times.ts'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+// it used to read performance.now() around the work, and /* Date.now() - t0 */ before that
+const now = Date.now()
+const aged = world({ movingAt: Date.now() - 11 * 60_000, seenAt: now - HOUR })
+const said = "expect(performance.now() - from) and Date.now() - now"
+const sent = clock.now()
+expect(clock.now() - sent).toBe(0)
+const shown = { performance: 3, skill: page.performance }
+takesUnder({ times: 6, leastRounds: 7, yardstick: reading(100), subject: reading(400) })
+TS
+out="$(bash "$SHARED" "$M9OT" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#6145: a mod test timing its work itself fails the run" ok \
+  || check "#6145: a mod test timing its work itself fails the run" "exit=$code out=$out"
+for at in "times's tests/register.test.ts:2" "times's tests/register.test.ts:3" "times's tests/register.test.ts:4" "times's tests/register.test.ts:8" "times's tests/register.test.ts:10" "times's tests/register.test.ts:12" "times's tests/register.test.ts:13" "times's tests/register.test.ts:14" "times's tests/stopwatch.ts:2" "times's tests/stopwatch.ts:4" "mod-kit's tests/kit.test.ts:2"; do
+  printf '%s\n' "$out" | grep -F "$at " | grep -q 'takesUnder.*fastest-times.ts' \
+    && check "#6145: $at is named, pointing at the shared measure" ok \
+    || check "#6145: $at is named, pointing at the shared measure" "$out"
+done
+printf '%s\n' "$out" | grep -F "times's tests/stopwatch.ts:2" | grep -qF "cp \"$M9OT/mod-kit/tests/fastest-times.ts\" \"$M9OT/times/tests/mod-kit/tests/fastest-times.ts\"" \
+  && check "#6145: and the cp that brings the measure in is given whole" ok \
+  || check "#6145: and the cp that brings the measure in is given whole" "$out"
+case "$out" in *"stamps's"*|*"times's tests/register.test.ts:6 "*|*"mod-kit's tests/fastest-times.ts:"*) check "#6145: a time written into a record, the test clock, comments, strings and the measure itself pass" "$out" ;; *) check "#6145: a time written into a record, the test clock, comments, strings and the measure itself pass" ok ;; esac
+rm -f "$M9OT/mod-kit/tests/kit.test.ts" "$M9OT/times/tests/register.test.ts" "$M9OT/times/tests/stopwatch.ts"
+out="$(bash "$SHARED" "$M9OT" 2>&1)"; code=$?
+[ "$code" -eq 0 ] && check "#6145: with every timing in the shared measure, the run passes" ok \
+  || check "#6145: with every timing in the shared measure, the run passes" "exit=$code out=$out"
+printf '\n' >> "$M9OT/stamps/tests/mod-kit/tests/fastest-times.ts"
+out="$(bash "$SHARED" "$M9OT" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && case "$out" in *"stamps's tests/mod-kit/tests/fastest-times.ts differs from mod-kit's own"*) true ;; *) false ;; esac \
+  && check "#6145: a copy of the measure that differs from mod-kit's fails the run" ok \
+  || check "#6145: a copy of the measure that differs from mod-kit's fails the run" "exit=$code out=$out"
+printf '\377\376' > "$M9OT/times/tests/torn.ts"
+out="$(bash "$SHARED" "$M9OT" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && case "$out" in *"times's tests/torn.ts cannot be read:"*"whether it times its work itself was not checked"*) true ;; *) false ;; esac \
+  && check "#6145: a test file that cannot be read is said not to be checked for timings" ok \
+  || check "#6145: a test file that cannot be read is said not to be checked for timings" "exit=$code out=$out"
+
 # #3924: a file that imports counted() hands every pattern it runs through it, so a test can count the
 # steps each one takes. A pattern run without it is work no count sees, so it fails, by file and line.
 M9CP="$TMPROOT/m9cp"
