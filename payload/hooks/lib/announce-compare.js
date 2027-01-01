@@ -195,8 +195,8 @@ function judgeDraft(input) {
 //             not be read: `why` says which. Never an empty record taken for an answer (L98).
 // A pull request can claim more than once (a merge the gate let through that GitHub then refused,
 // its wording changed and approved again): the latest claim is the one it merged on. The gate
-// writes no second line for wording a pull request claimed before, so one that went back to an
-// earlier wording reads as changed here, which refuses a draft rather than drafting on a guess.
+// writes a line whenever the latest line of that pull request holds another hash (mark_used), so
+// one that went back to an earlier wording before it merged has that wording as its latest.
 const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function claimedWording(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('the wording to check was not given as an object holding the repository, the pull request, the wording and the record as listed');

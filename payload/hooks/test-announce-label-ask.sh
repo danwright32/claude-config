@@ -139,6 +139,10 @@ check "it is a refusal, never a question a permission prompt could answer" "$([[
 # GitHub gives no answer: the wording it would leave cannot be read.
 r="$(FAKE_BODY="" run "$EDIT")"
 check "the label where the description cannot be read from GitHub is refused, saying so" "$(refused "$r" && [[ "$r" == *"could not be read from GitHub"* && "$r" == *"--body-file"* ]] && echo ok || echo "$r")"
+check "#6204 and it says what could not be told, with no word of an approval" "$([[ "$r" == *"whether the merge would take it could not be told"* && "$r" != *"approv"* ]] && echo ok || echo "$r")"
+mkdir -p "$WORK/no-origin"
+r="$(run "gh api --method POST /repos/{owner}/{repo}/issues/7/labels -f labels[]=$LABEL" "$WORK/no-origin")"
+check "#6204 the label through the API where the repository cannot be told is refused, with no word of an approval" "$(refused "$r" && [[ "$r" == *"so the pull request it labels could not be read"* && "$r" == *"repos/owner/name/issues/"* && "$r" != *"approv"* ]] && echo ok || echo "$r")"
 # A GitHub that does not answer is refused in the hook's own words at its own bound (shortened here
 # so no case waits on a clock), and the gh left running does not hold the hook open.
 wall_begin label-ask-slow-github

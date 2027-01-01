@@ -567,6 +567,43 @@ check(gateRefusal(parse(['changelog/visible'], SENTENCE), SENTENCE, { inScope: t
 gateAllows('#6204 a technical change is asked nothing, where the repository announces', ['changelog/technical'], 'prose only', HERE);
 gateAllows('#6204 a none change is asked nothing, where the repository announces', ['changelog/none'], 'prose only', HERE);
 check((gate(['changelog/visible'], 'prose only\n## Agents\nNo: managers alone see it.', HERE) || {}).code === 'NO_BLOCK', '#6204 a visible change with no Changelog sentence is no longer refused for the sentence first');
+const SESSION_LINK = 'https://claude.ai/code/session_01ABCdef';
+function sameCauseRefused(name, labels, body, scopeOf, expectCode) {
+  const got = gate(labels, body, scopeOf);
+  check(got !== null && typeof got === 'object' && got.code === expectCode, name + ': expected the gate to refuse with ' + expectCode + ', got ' + JSON.stringify(got));
+  return got || { reason: '' };
+}
+[['No:', 'a bare No, then the session link'], ['No', 'a bare No with no colon, then the session link'], ['No: n/a', 'a No whose reason says nothing, then the session link']].forEach(function (c) {
+  agents = sameCauseRefused('#6204 R1 ' + c[1] + ', with the Agents block last', ['changelog/visible'], withAgents(c[0] + '\n\n' + SESSION_LINK), HERE, 'AGENTS_NO_REASON');
+  check(agents.reason.indexOf('claude.ai') === -1, '#6204 R1 ' + c[1] + ': the link below the line was read as its reason: ' + agents.reason);
+});
+agents = sameCauseRefused('#6204 R1 a bare No, then a closing reference on the next line', ['changelog/visible'], withAgents('No\n\nCloses #12'), HERE, 'AGENTS_NO_REASON');
+check(/on the same line/.test(agents.reason), '#6204 the refusal of a No with no reason on its line does not say to put the reason on the same line: ' + agents.reason);
+sameCauseRefused('#6204 R1 a bare No, then a rule and a sentence about something else', ['changelog/visible'], withAgents('No.\n\n---\nTested by hand.'), HERE, 'AGENTS_NO_REASON');
+sameCauseRefused('#6204 R1 a No whose reason is on the next line', ['changelog/visible'], withAgents('No:\nmanagers alone see the new column.'), HERE, 'AGENTS_NO_REASON');
+['No: ' + SESSION_LINK, 'No: <' + SESSION_LINK + '>', 'No: Closes #12', 'No: fixes acme/widget#12', 'No: #12', 'No: closes #12, ' + SESSION_LINK].forEach(function (line) {
+  check((gate(['changelog/visible'], withAgents(line), HERE) || {}).code === 'AGENTS_NO_REASON', '#6204 R1 a reason that is only a link or a closing reference was taken as a reason (' + JSON.stringify(line) + '): ' + JSON.stringify(gate(['changelog/visible'], withAgents(line), HERE)));
+});
+gateAllows('#6204 R1 still possible: a No with its reason, then the session link', ['changelog/visible'], withAgents('No: managers alone see the new column.\n\n' + SESSION_LINK), HERE);
+gateAllows('#6204 a No whose reason names an issue among its words', ['changelog/visible'], withAgents('No: it only renames a column, see #12.'), HERE);
+['**No**: managers alone see the new column.', '**No:** managers alone see the new column.', '- No: managers alone see the new column.', '* No: managers alone see the new column.', '__No__: managers alone see the new column.'].forEach(function (line) {
+  gateAllows('#6204 an honest No written as ' + JSON.stringify(line.slice(0, 8)), ['changelog/visible'], withAgents(line), HERE);
+});
+check((gate(['changelog/visible'], withAgents('**No**:'), HERE) || {}).code === 'AGENTS_NO_REASON' && (gate(['changelog/visible'], withAgents('- No'), HERE) || {}).code === 'AGENTS_NO_REASON', '#6204 a bare No in bold or behind a list mark was taken as a reason');
+check((gate(['changelog/visible'], withAgents('**Yes**: they pick a reason.'), HERE) || {}).code === 'AGENTS_YES_WITHOUT_LABEL', '#6204 a Yes in bold under the visible label was not read as a yes');
+gateAllows('#6204 a one line HTML comment between the heading and the answer', ['changelog/visible'], withAgents('<!-- must or can agents act differently? -->\nNo: managers alone see the new column.'), HERE);
+gateAllows('#6204 an HTML comment over several lines between the heading and the answer', ['changelog/visible'], withAgents('<!--\nmust or can agents act differently?\nNo: write the reason here\n-->\n\nNo: managers alone see the new column.'), HERE);
+sameCauseRefused('#6204 R1 an HTML comment and nothing else under the heading', ['changelog/visible'], withAgents('<!-- No: write the reason here -->'), HERE, 'AGENTS_EMPTY');
+sameCauseRefused('#6204 R1 an Agents heading inside an HTML comment', ['changelog/visible'], SENTENCE + '\n<!--\n## Agents\nNo: managers alone see the new column.\n-->\n', HERE, 'AGENTS_MISSING');
+sameCauseRefused('#6204 R1 an Agents heading inside a code fence', ['changelog/visible'], SENTENCE + '\n```\n## Agents\nNo: managers alone see the new column.\n```\n', HERE, 'AGENTS_MISSING');
+sameCauseRefused('#6204 R1 an Agents heading inside a fence of tildes', ['changelog/visible'], SENTENCE + '\n~~~md\n## Agents\nNo: managers alone see the new column.\n~~~\n', HERE, 'AGENTS_MISSING');
+sameCauseRefused('#6204 R1 a fenced example above the real block does not answer for it', ['changelog/visible'], SENTENCE + '\n```\n## Agents\nNo: managers alone see the new column.\n```\n\n## Agents\nNo:\n', HERE, 'AGENTS_NO_REASON');
+sameCauseRefused('#6204 R1 an Agents heading written with no space after its hashes', ['changelog/visible'], SENTENCE + '\n##Agents\nNo: managers alone see the new column.\n', HERE, 'AGENTS_MISSING');
+check(entry.extractAgents(withAgents('No: one line.\nAnd a second.')) === 'No: one line.', '#6204 the answer read is not the one line under the heading: ' + JSON.stringify(entry.extractAgents(withAgents('No: one line.\nAnd a second.'))));
+[gate(['changelog/visible'], SENTENCE, HERE), gate(['changelog/visible'], withAgents('Yes'), HERE)].forEach(function (refusal) {
+  const said = (refusal || {}).reason || '';
+  check(said.indexOf('## Announcement') !== -1 && said.indexOf('## Announcement') < said.search(/relabel|change the label/), '#6204 a refusal that points at the announce label does not say to write the post before the label goes on: ' + said);
+});
 [['changelog/visible'], ['changelog/announce']].forEach(function (labels) {
   [SENTENCE, SENTENCE + AGENTS_NO, withAgents('No:'), withAgents('Yes'), ANNOUNCE_BODY, ANNOUNCE_BODY + AGENTS_NO].forEach(function (body) {
     const before = labels[0] === 'changelog/visible'

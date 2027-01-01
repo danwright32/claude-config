@@ -1367,7 +1367,7 @@ echo "changelog record: a yes or a no on telling agents (claude-config#6204)"
 
 visible_pr() { pr_json changelog/visible "$A_SENTENCE$1"; }
 both_ways() {
-  denied "$1" && says "$1" "No: <reason>" && says "$1" "relabel this changelog/announce" \
+  denied "$1" && says "$1" "No: <reason>" && says "$1" 'heading first, then relabel this changelog/announce' \
     && says "$1" "must or can agents act differently?" && ! says "$1" "ALLOW_UNTAGGED_MERGE"
 }
 dir=$(make_repo acme/widget "$(visible_pr "")" "$REGISTRY_ANNOUNCES")
@@ -1387,6 +1387,21 @@ for nothing in 'No' 'No:' 'No: n/a' 'No: none' 'no - TBD' 'No: ...'; do
   else fail "#6204 R1: a visible pull request whose No gives a reason that says nothing ($nothing) merged, or was refused in other words: $out"; fi
   rm -rf "$dir"
 done
+SESSION_LINK='https://claude.ai/code/session_01ABCdef'
+for last in "No:\\n\\n$SESSION_LINK" "No\\n\\nCloses #12" "No: n/a\\n\\n$SESSION_LINK" "No: $SESSION_LINK" "No: Closes #12" "No:\\nit only renames a column in the managers report"; do
+  dir=$(make_repo acme/widget "$(visible_pr "\\n\\n## Agents\\n$last")" "$REGISTRY_ANNOUNCES")
+  out=$(run_hook "$dir" "$MERGE 7 --squash")
+  if both_ways "$out" && says "$out" "nobody reading it later can tell why agents were not told" && says "$out" "a reason on a later line is not read"; then pass
+  else fail "#6204 R1: a visible pull request whose No has no reason on its own line ($last), with the Agents block last, merged or was refused in other words: $out"; fi
+  rm -rf "$dir"
+done
+for fenced in '\n\n```\n## Agents\nNo: it only renames a column in the managers report\n```' '\n\n<!--\n## Agents\nNo: it only renames a column in the managers report\n-->' '\n\n##Agents\nNo: it only renames a column in the managers report'; do
+  dir=$(make_repo acme/widget "$(visible_pr "$fenced")" "$REGISTRY_ANNOUNCES")
+  out=$(run_hook "$dir" "$MERGE 7 --squash")
+  if both_ways "$out" && says "$out" "nothing records whether agents should be told"; then pass
+  else fail "#6204 R1: an Agents heading GitHub does not show as one ($fenced) answered for a visible pull request: $out"; fi
+  rm -rf "$dir"
+done
 dir=$(make_repo acme/widget "$(visible_pr '\n\n## Agents\nMaybe, ask me later')" "$REGISTRY_ANNOUNCES")
 out=$(run_hook "$dir" "$MERGE 7 --squash")
 if both_ways "$out" && says "$out" "neither a yes nor a no"; then pass
@@ -1394,10 +1409,15 @@ else fail "#6204 R1: a visible pull request whose Agents line is no answer merge
 rm -rf "$dir"
 dir=$(make_repo acme/widget "$(visible_pr '\n\n## Agents\nYes: they can hand a call back now')" "$REGISTRY_ANNOUNCES")
 out=$(run_hook "$dir" "$MERGE 7 --squash")
-if denied "$out" && says "$out" "says yes" && says "$out" "relabel it and write the post" && ! says "$out" "ALLOW_UNTAGGED_MERGE"; then pass
+if denied "$out" && says "$out" "says yes" && says "$out" "write the post first, then relabel it" && ! says "$out" "ALLOW_UNTAGGED_MERGE"; then pass
 else fail "#6204 R1: a visible pull request whose Agents line says yes merged, or was refused in other words: $out"; fi
 rm -rf "$dir"
-for reasoned in "$AGENTS_NO" '\n\n### Agents:\nno, it only renames a column in the managers report\n\n## Testing\nran it'; do
+for reasoned in "$AGENTS_NO" '\n\n### Agents:\nno, it only renames a column in the managers report\n\n## Testing\nran it' \
+  "\\n\\n## Agents\\nNo: it only renames a column in the managers report\\n\\n$SESSION_LINK" \
+  '\n\n## Agents\n**No**: it only renames a column in the managers report' '\n\n## Agents\n**No:** it only renames a column in the managers report' \
+  '\n\n## Agents\n- No: it only renames a column in the managers report' '\n\n## Agents\n* No: it only renames a column in the managers report' \
+  '\n\n## Agents\n<!-- must or can agents act differently? -->\nNo: it only renames a column in the managers report' \
+  '\n\n## Agents\n<!--\nNo: write the reason here\n-->\n\nNo: it only renames a column in the managers report'; do
   dir=$(make_repo acme/widget "$(visible_pr "$reasoned")" "$REGISTRY_ANNOUNCES")
   out=$(run_hook "$dir" "$MERGE 7 --squash")
   if [ -z "$out" ]; then pass; else fail "#6204 R1 still possible: a visible pull request carrying a No with its reason was refused, or drew a notice: $out"; fi
@@ -1479,6 +1499,20 @@ if owes_draft "$out" 7 && asks_nobody "$out" && [ "$(used_by "$dir" 7)" = 2 ] &&
 else fail "#6204 wording edited before the merge was refused, or the wording recorded is not the one GitHub holds at the merge: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
 if [ "$(claimed "$dir" 7 "${WORDING/Pick a reason/Pick any reason}")" = approved ] && [ "$(claimed "$dir" 7 "$WORDING")" = changed ]; then pass
 else fail "#6204 the wording to draft is not the latest the gate recorded: $(claimed "$dir" 7 "${WORDING/Pick a reason/Pick any reason}") $(claimed "$dir" 7 "$WORDING")"; fi
+python3 - "$dir/pr.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["body"] = d["body"].replace("Pick any reason", "Pick a reason")
+json.dump(d, open(sys.argv[1], "w"))
+PY
+out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
+if owes_draft "$out" 7 && [ "$(used_by "$dir" 7)" = 3 ] && says "$(used_line "$dir")" "\"hash\": \"$(block_hash "$dir")\""; then pass
+else fail "#6204 wording put back to what an earlier try recorded left the wording in between as the latest on the record: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
+if [ "$(claimed "$dir" 7 "$WORDING")" = approved ] && [ "$(claimed "$dir" 7 "${WORDING/Pick a reason/Pick any reason}")" = changed ]; then pass
+else fail "#6204 the wording that merged after going back to an earlier one is not the wording to draft: $(claimed "$dir" 7 "$WORDING") $(claimed "$dir" 7 "${WORDING/Pick a reason/Pick any reason}")"; fi
+out=$(run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
+if owes_draft "$out" 7 && [ "$(used_by "$dir" 7)" = 3 ]; then pass
+else fail "#6204 the same wording tried again after going back to it was recorded again: $out $(cat "$dir/approvals/record.jsonl" 2>/dev/null)"; fi
 pr_number "$dir" 8
 out=$(run_hook "$dir" "$MERGE 8 --squash" 2>/dev/null)
 if owes_draft "$out" 8 && [ "$(used_by "$dir" 8)" = 1 ]; then pass

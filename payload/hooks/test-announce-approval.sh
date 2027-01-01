@@ -665,6 +665,28 @@ used --repo acme/widget --hash "$H" --pr 8 --closes '[{"issue": 14, "milestone":
 used --repo acme/widget --hash "$H" --pr 8 --unread 'gh gave no answer a third time' >/dev/null
 check "and once they can be read, the line naming them is added, and nothing after it" "$([ "$(grep -c '"pr": 8' "$STORE_USED/record.jsonl")" = 2 ] && grep '"pr": 8' "$STORE_USED/record.jsonl" | tail -n 1 | grep -q '"issue": 14' && echo ok || grep '"pr": 8' "$STORE_USED/record.jsonl")"
 
+echo "wording put back to an earlier one is recorded as the latest (claude-config#6204)"
+STORE_BACK="$WORK/store-back"
+H_EDITED="$(hash_text "$POST edited")"
+back() { ANNOUNCE_APPROVALS_DIR="$STORE_BACK" python3 -B "$LIB" used --repo acme/widget --pr 7 "$@"; }
+back_hashes() { grep '"kind": "used"' "$STORE_BACK/record.jsonl" | python3 -c 'import json, sys
+print(" ".join(json.loads(line)["hash"] for line in sys.stdin if line.strip()))'; }
+back --hash "$H" --closes '[]' >/dev/null
+back --hash "$H_EDITED" --closes '[]' >/dev/null
+r="$(back --hash "$H" --closes '[]')"
+check "wording a pull request goes back to is written again, after the wording in between" "$([[ "$r" == *'"written": true'* ]] && [ "$(back_hashes)" = "$H $H_EDITED $H" ] && echo ok || echo "$r $(back_hashes)")"
+back --hash "$H" --closes '[]' >/dev/null
+back --hash "$H" --unread 'gh gave no answer' >/dev/null
+check "and tried again with that wording it is written no more" "$([ "$(back_hashes)" = "$H $H_EDITED $H" ] && echo ok || back_hashes)"
+back --hash "$H_EDITED" --unread 'gh gave no answer' >/dev/null
+back --hash "$H_EDITED" --unread 'gh gave no answer again' >/dev/null
+back --hash "$H_EDITED" --closes '[{"issue": 12, "milestone": null}]' >/dev/null
+back --hash "$H_EDITED" --closes '[{"issue": 12, "milestone": null}]' >/dev/null
+check "within one wording, unread is written once and the issues once they can be read" "$([ "$(back_hashes)" = "$H $H_EDITED $H $H_EDITED $H_EDITED" ] && tail -n 1 "$STORE_BACK/record.jsonl" | grep -q '"issue": 12' && echo ok || cat "$STORE_BACK/record.jsonl")"
+ANNOUNCE_APPROVALS_DIR="$STORE_BACK" python3 -B "$LIB" used --repo acme/widget --pr 8 --hash "$H" --closes '[]' >/dev/null
+r="$(back --hash "$H_EDITED" --closes '[]')"
+check "another pull request's line in between is not this one's latest" "$([ "$(back_hashes)" = "$H $H_EDITED $H $H_EDITED $H_EDITED $H" ] && echo ok || back_hashes)"
+
 echo "the listing is scoped to one repository's pull request when asked (claude-config#4723)"
 used --repo other/thing --hash "$H" --pr 7 --closes '[]' >/dev/null
 printf '%s\n' '{"kind": "answered", "session": "s9", "transcript": "/x.jsonl", "picker": "toolu_9", "held": true, "at": "2026-12-01T10:00:00Z"}' >> "$STORE_USED/record.jsonl"

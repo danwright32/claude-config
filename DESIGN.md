@@ -5188,6 +5188,25 @@ What #6204 changed, so the rest of this section reads true:
   change merged before it into a gap in the dev update. A reason that says nothing is a short list
   of placeholder words plus a reason holding no letter or digit (the builder's). No length floor
   was set, because no real reason had been written to measure one against (L172).
+- **The answer is one line, read as GitHub shows the description** (review of #6204). The first
+  build joined every line under the heading into the reason, so a bare `No` passed whenever the
+  block was last: the session link every description here ends with became its reason. Now the
+  answer is the first line under the heading that is not blank, and only that line, and a reason
+  that is only a link or only a closing reference says nothing. Ruled out: reading on to the next
+  heading and dropping links, which still takes any sentence that follows (a test note, a
+  sign off) as the reason. The cost is known: a reason written on the line below its No is
+  refused, in words that say to put it on the same line. The heading is found only outside code
+  fences and HTML comments and needs its space, because a heading GitHub does not show answers
+  nothing a reader can see; a No in bold or behind a list mark is taken, and an HTML comment
+  between heading and answer is skipped, so a template's hint does not refuse an honest No. This
+  reading is the Agents block's alone: Changelog and Announcement blocks are read as before.
+- **A refusal that points at the announce label says the post comes first** (review of #6204).
+  The label hook refuses the label on a description with no post, so "relabel, then write the
+  post" drew a second refusal.
+- **A line is written whenever the latest line of that pull request holds another hash** (review
+  of #6204). The first build wrote nothing for wording a pull request had recorded before, so
+  wording A, then B, then A left B as the latest: the wording that merged read as changed and was
+  never drafted. Within one wording the earlier rule stands: unread once, then the issues once.
 - **The override clears a missing yes or no** (the builder's). `ALLOW_UNTAGGED_MERGE=1` already lets
   a pull request with no label at all through, so refusing the one that carries more of its record
   would close nothing: the label would come off and the same command would merge it. The refusal

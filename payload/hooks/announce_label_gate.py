@@ -209,8 +209,8 @@ def _github(selector, repo_flag, folder):
     if not isinstance(view, dict) or not isinstance(view.get("body"), str):
         said = envelope.get("error") or ("no such pull request was found" if envelope.get("notFound") else "")
         raise Refuse("the wording this pull request carries could not be read from GitHub"
-                     + (" (" + str(said)[:200] + ")" if said else "") + ", so whether Dan approved it could not be "
-                     "told. " + USE_BODY_FILE)
+                     + (" (" + str(said)[:200] + ")" if said else "") + ", so whether the merge would take it "
+                     "could not be told. " + USE_BODY_FILE)
     m = PULL_URL.match(view.get("url") or "")
     number = view.get("number")
     if not isinstance(number, int) or isinstance(number, bool):
@@ -219,8 +219,8 @@ def _github(selector, repo_flag, folder):
 
 
 def _repo(args, envs, place, cwd):
-    """The repository a create posts to: its --repo or -R, GH_REPO, else the origin of the directory
-    it runs in. Refuse when none can be told."""
+    """The repository a command leaves to gh to fill in: its --repo or -R, GH_REPO, else the origin of
+    the directory it runs in. Refuse when none can be told."""
     named = scan.flag_values(args, "--repo", "-R")
     if named:
         return named[-1]
@@ -239,9 +239,9 @@ def _repo(args, envs, place, cwd):
         slug = ran[1].strip() if ran else ""
         if approval.repo_key(slug):
             return slug
-    raise Refuse("the repository this command posts to could not be told (no --repo, and the directory it runs in "
-                 "has no GitHub origin), so no approval of Dan's could be looked up for it. Name it with --repo "
-                 "owner/name.")
+    raise Refuse("the repository this command leaves to gh to fill in could not be told (GH_REPO is not set, and the "
+                 "directory it runs in has no GitHub origin), so the pull request it labels could not be read. Write "
+                 "the repository out in the endpoint, as repos/owner/name/issues/<number>/labels.")
 
 
 def _given_body(kind, args, command, place, cwd, environ):

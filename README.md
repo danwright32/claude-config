@@ -3826,11 +3826,19 @@ question for every pull request under `changelog/visible`: must or can agents ac
 - **No** is an `## Agents` heading in the pull request's description with one line under it,
   `No: <reason>`. A pull request with no such heading, with nothing under it, with a line that is
   neither a yes nor a no, or with a reason that says nothing (`n/a`, `none`, `TBD`, no words at
-  all) is refused, and the refusal names both ways on: give the reason, or relabel it
-  `changelog/announce` with the post.
+  all) is refused, and the refusal names both ways on: give the reason on that same line, or
+  write the post under `## Announcement` first and then relabel it `changelog/announce` (the
+  label hook refuses the label on a description with no post, so the other order is refused).
+- The answer is one line: the first line under the heading that is not blank, and only that
+  line. A reason on a later line is not read, so a bare `No` above the session link or a
+  `Closes #12` that ends the description is a No with no reason, and a reason that is only a link
+  or only a closing reference says nothing. The No may be bold or behind a list mark
+  (`**No**: reason`, `- No: reason`), and an HTML comment between the heading and the answer is
+  skipped. The heading needs the space GitHub needs (`## Agents`, never `##Agents`), and one
+  inside a code fence or an HTML comment is not a heading.
 - **Yes** is the `changelog/announce` label with the post for agents under `## Announcement`. A
-  yes written under `changelog/visible` is refused and told to relabel, and an `## Agents` line
-  saying No beside the announce label is refused as a contradiction.
+  yes written under `changelog/visible` is refused and told to write the post, then relabel, and
+  an `## Agents` line saying No beside the announce label is refused as a contradiction.
 - A repository that names no announcements channel is asked nothing: its pull requests merge with
   the label and sentence they carry today, whatever an `## Agents` heading in them says.
   `changelog/technical` and `changelog/none` are asked nothing anywhere.
@@ -3881,7 +3889,9 @@ wording, and sleep mode can answer one with Dan asleep.
   request (`hooks/lib/announce-compare.js`), and the check that a feature Dan said yes to
   announcing does not finish under another label reads the issues (#3669, below). A merge tried
   again adds nothing it already said, and an edit to the wording before the merge is recorded as
-  the wording that merged. When the line cannot be written (the record's folder or file cannot
+  the wording that merged: a line is written whenever the latest line of that pull request holds
+  another hash, so wording put back to what an earlier try recorded is the latest again. When
+  the line cannot be written (the record's folder or file cannot
   take one, or the library gives no answer), the merge is refused, saying what could not be
   written and where (Dan, 2026-11-25, by picker: "Refuse the merge", given then for the claim the
   line replaces): merged unrecorded, the announcement would never be drafted. `ALLOW_UNTAGGED_MERGE=1`
@@ -4002,8 +4012,8 @@ settled:
   asks it before a card asks for a draft, before a draft is counted and before Copy hands the
   wording over. Wording that fails it is kept as an entry that cannot be drafted, with the reason;
   a listing that fails says so, and names the record, which holds the wording each announcement
-  merged on, by its hash. A pull request that
-  went back to wording recorded for it earlier reads as changed, which refuses a draft: the harmless side.
+  merged on, by its hash. A pull request that went back to wording recorded for it earlier is
+  recorded again at the merge (#6204), so the wording it merged on is the one that drafts.
 - While one is owed it is said in four places. A row pinned in the band, "Announcement for agents"
   in violet, one line saying where the draft stands, then Copy, Mark sent and Not announcing; the
   row never draws the wording, and Copy copies nothing for wording that failed the claimed check,

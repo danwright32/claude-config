@@ -92,7 +92,7 @@ function countWord(n) { return COUNT_WORDS[n] || String(n); }
 // a block.
 const BLOCK_HEADING = /^[ \t]{0,3}#{1,6}[ \t]*changelog[ \t]*:?[ \t]*$/i;
 const ANNOUNCEMENT_HEADING = /^[ \t]{0,3}#{1,6}[ \t]*announcement[ \t]*:?[ \t]*$/i;
-const AGENTS_HEADING = /^[ \t]{0,3}#{1,6}[ \t]*agents[ \t]*:?[ \t]*$/i;
+const AGENTS_HEADING = /^[ \t]{0,3}#{1,6}[ \t]+agents[ \t]*:?[ \t]*$/i;
 // Any other heading closes it. Whitespace after the hashes is required so that a
 // "#1186" cross reference at the start of a line is not read as a heading.
 const ANY_HEADING = /^[ \t]{0,3}#{1,6}[ \t]+\S/;
@@ -567,19 +567,69 @@ function wordingRefusal(text) {
 
 const AGENTS_TEST = 'must or can agents act differently?';
 const AGENTS_NO_LINE = 'No: <reason>';
-const AGENTS_SAID_NO = /^no(?![a-z0-9])[\s:.,;!\u2014\u2013-]*(.*)$/i;
-const AGENTS_SAID_YES = /^yes(?![a-z0-9])/i;
+const AGENTS_ANSWER = /^(?:[-*+][ \t]+)?(?:\*\*|__|\*|_)?(yes|no)(?![a-z0-9])[\s:.,;!*_\u2014\u2013-]*(.*)$/i;
 const REASONS_THAT_SAY_NOTHING = ['none', 'nothing', 'no', 'nope', 'na', 'n a', 'reason', 'no reason', 'tbd', 'todo',
   'not needed', 'no need', 'none needed', 'not applicable', 'not required', 'not relevant', 'see above', 'same', 'x', 'xx', 'xxx'];
 const AGENTS_QUOTED_CHARS = 120;
+const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/;
+const HTML_COMMENT_CLOSE = '-'.repeat(2) + '>';
+const HTML_COMMENT = new RegExp(HTML_COMMENT_OPEN + '[\\s\\S]*?' + HTML_COMMENT_CLOSE, 'g');
+const ISSUE_REFERENCE = /(?:\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]*:?[ \t]*)?(?:\b[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#\d+/gi;
+
+function closesFence(line, fence) {
+  const found = FENCE.exec(line);
+  return found !== null && found[1][0] === fence[0] && found[1].length >= fence.length && isBlank(found[2]);
+}
+
+function linesOutsideFencesAndComments(body) {
+  const kept = [];
+  let fence = null;
+  let commented = false;
+  body.split(/\r?\n/).forEach(function (raw) {
+    if (fence !== null) {
+      if (closesFence(raw, fence)) fence = null;
+      return;
+    }
+    let line = raw;
+    if (commented) {
+      const end = line.indexOf(HTML_COMMENT_CLOSE);
+      if (end === -1) return;
+      commented = false;
+      line = line.slice(end + HTML_COMMENT_CLOSE.length);
+    }
+    line = line.replace(HTML_COMMENT, '');
+    const open = line.indexOf(HTML_COMMENT_OPEN);
+    if (open !== -1) {
+      commented = true;
+      line = line.slice(0, open);
+    }
+    const opened = FENCE.exec(line);
+    if (opened !== null) {
+      fence = opened[1];
+      return;
+    }
+    kept.push(line);
+  });
+  return kept;
+}
 
 function extractAgents(body) {
-  const collected = linesUnder(body, AGENTS_HEADING);
-  return collected === null ? null : collected.join(' ').replace(/\s+/g, ' ').trim();
+  if (typeof body !== 'string') return null;
+  const lines = linesOutsideFencesAndComments(body);
+  let heading = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (AGENTS_HEADING.test(lines[i])) { heading = i; break; }
+  }
+  if (heading === -1) return null;
+  for (let i = heading + 1; i < lines.length; i++) {
+    if (ANY_HEADING.test(lines[i])) break;
+    if (!isBlank(lines[i])) return lines[i].trim();
+  }
+  return '';
 }
 
 function reasonSaysNothing(reason) {
-  const plain = reason.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const plain = reason.replace(LINK, ' ').replace(ISSUE_REFERENCE, ' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   return plain === '' || REASONS_THAT_SAY_NOTHING.indexOf(plain) !== -1;
 }
 
@@ -587,10 +637,10 @@ function agentsAnswer(body) {
   const line = extractAgents(body);
   if (line === null) return { says: 'missing', line: '' };
   if (line === '') return { says: 'empty', line: '' };
-  const no = AGENTS_SAID_NO.exec(line);
-  if (no) return { says: 'no', line: line, reason: no[1].trim() };
-  if (AGENTS_SAID_YES.test(line)) return { says: 'yes', line: line };
-  return { says: 'other', line: line };
+  const answer = AGENTS_ANSWER.exec(line);
+  if (answer === null) return { says: 'other', line: line };
+  if (answer[1].toLowerCase() === 'no') return { says: 'no', line: line, reason: answer[2].trim() };
+  return { says: 'yes', line: line };
 }
 
 function quoted(text) {
@@ -599,8 +649,8 @@ function quoted(text) {
 
 function agentsBothWays() {
   return 'The test to apply is "' + AGENTS_TEST + '" If they need not, write one line under an "## Agents" heading, "'
-    + AGENTS_NO_LINE + '", with the reason in plain words. If they must or can, relabel this ' + LABEL_PREFIX + ANNOUNCE
-    + ' and write the post for agents under an "## Announcement" heading.';
+    + AGENTS_NO_LINE + '", with the reason in plain words on that same line. If they must or can, write the post for '
+    + 'agents under an "## Announcement" heading first, then relabel this ' + LABEL_PREFIX + ANNOUNCE + '.';
 }
 
 function visibleAgentsRefusal(answer) {
@@ -619,7 +669,7 @@ function visibleAgentsRefusal(answer) {
     return gateRefuse('AGENTS_YES_WITHOUT_LABEL',
       'The "## Agents" line in this pull request says yes, and its label (' + label + ') drafts nothing for agents. '
       + 'A yes is the ' + LABEL_PREFIX + ANNOUNCE + ' label with the post for agents under an "## Announcement" heading: '
-      + 'relabel it and write the post. If agents need not act differently after all, change the line to "'
+      + 'write the post first, then relabel it. If agents need not act differently after all, change the line to "'
       + AGENTS_NO_LINE + '".');
   }
   if (answer.says === 'other') {
@@ -630,8 +680,9 @@ function visibleAgentsRefusal(answer) {
   if (reasonSaysNothing(answer.reason)) {
     return gateRefuse('AGENTS_NO_REASON',
       'The "## Agents" line in this pull request says No and '
-      + (answer.reason === '' ? 'gives no reason' : 'gives ' + quoted(answer.reason) + ' as its reason, which says nothing')
-      + ', so nobody reading it later can tell why agents were not told. ' + agentsBothWays());
+      + (answer.reason === '' ? 'gives no reason on the same line' : 'gives ' + quoted(answer.reason) + ' as its reason, which says nothing')
+      + ', so nobody reading it later can tell why agents were not told. The answer is the one line under the heading: '
+      + 'a reason on a later line is not read, and a link or a closing reference alone is not a reason. ' + agentsBothWays());
   }
   return null;
 }
