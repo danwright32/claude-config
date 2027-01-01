@@ -16929,8 +16929,6 @@ HSREOF
     incomplete)
       echo "${prefix}could NOT be completed $age, because it was still running when the run that started it stopped waiting. Nothing that landed has been verified. What it managed to say is in $1, and  claude-sync recheck  runs them again and records what they say$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" incomplete)$(hook_record_lock_status_words "$line" "${2:+$2/.hook-tests-rerun-record.lock}")" ;;
     slotwait)
-      # claude-config#2758: queued behind another full run for the whole of its bound, so it never
-      # started. Its own words, never folded into "could not be completed", which reads as a hang.
       # "The next pull runs it again" only while that is true: a record given up on says what to run
       # instead, in hook_suite_owed_words, and the two must not both be said (L11).
       local sw_next="The next pull runs it again, and  claude-sync recheck  runs it now and records what it says"

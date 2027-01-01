@@ -1069,6 +1069,12 @@ named(){
   printf '%s' "${said:-$1}"
 }
 fail_add(){ local nm; nm="$(named "$1")"; failures+="$nm"$'\t'"$2"$'\n'; say "FAILED: $nm: $2"; }
+again=""
+again_add(){ again+="$(named "$1")"$'\n'; fail_add "$1" "$2"; }
+bound_words(){
+  if [ -n "$deadline_named" ]; then printf 'the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets'
+  else printf 'its deadline%s' "$deadline_why"; fi
+}
 parts_unfinished(){
   [ -n "$parts_map" ] || return 0
   awk -F'\t' '
@@ -1914,7 +1920,7 @@ BAD
     elif deadline_pick; over_ceiling; then
       fail_add "the suites chosen" "$ceiling_said"
     elif line_wanted && ! line_take; then
-      fail_add "this Mac's line for large runs" "$line_why"
+      again_add "this Mac's line for large runs" "$line_why"
     else
       n_direct="$(printf '%s' "$direct" | grep -c . || true)"
       say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does, each with every part of its suite where that is run in parts)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short. It ends its own run after $(dur "$DEADLINE")$deadline_why. Suites that fail are run again on origin/$base, for up to $(dur "$(compare_seconds)") more."
@@ -1983,8 +1989,8 @@ NEED
               continue
             fi
             case "$(late_in "$kept" "$nm")" in
-              running) fail_add "$p" "it was still running at this check's deadline of $(dur "$DEADLINE") and was stopped there, so it is not counted as passed"; continue ;;
-              unstarted) fail_add "$p" "it was not started before this check's deadline of $(dur "$DEADLINE"), so it is not counted as passed"; continue ;;
+              running) again_add "$p" "it was still running at this check's deadline of $(dur "$DEADLINE") and was stopped there, so it is not counted as passed"; continue ;;
+              unstarted) again_add "$p" "it was not started before this check's deadline of $(dur "$DEADLINE"), so it is not counted as passed"; continue ;;
             esac
             if unreadable "$kept" "$nm" "$wt" "on the branch"; then
               fail_add "$p" "$why ($not_read, and it is held against the branch whatever origin/$base does)"
@@ -2107,7 +2113,7 @@ STILL
   fi
   if [ -n "$stopped" ]; then
     stop_started
-    fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. Everything it started was stopped, and not one check is counted as passed. If this Mac is busy, run it again"
+    again_add "the opening check" "STOPPED after $(dur "$DEADLINE"), $(bound_words), while waiting on $stopped. Everything it started was stopped, and not one check is counted as passed. If this Mac is busy, run it again"
   fi
   line_leave
   if [ -n "$failures" ]; then
@@ -2125,7 +2131,7 @@ if [ -n "$has_ci" ] && [ -n "$already" ]; then
 elif [ -n "$has_ci" ]; then
   ci_check
   [ -z "$stopped" ] \
-    || fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. The run goes on at GitHub and nothing is counted as passed. Run this again: it reads the ahead run the merge line's script already started for $short, whether or not that run has ended by then, and starts another only where a sweep canceled that one while it was still going, or took its tree a day after it was built"
+    || fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), $(bound_words), while waiting on $stopped. The run goes on at GitHub and nothing is counted as passed. Run this again: it reads the ahead run the merge line's script already started for $short, whether or not that run has ended by then, and starts another only where a sweep canceled that one while it was still going, or took its tree a day after it was built"
   if [ -n "$failures" ]; then
     printf '%s' "$failures" | sed 's/^/failed	/' | write_record failed || say "The result could not be recorded."
   else
@@ -2171,7 +2177,9 @@ if [ -n "$failures" ]; then
   came=""
   [ -z "$failed_only" ] || came="$(printf '%s\n' "$failed_only" | grep -c .) failed: $(printf '%s\n' "$failed_only" | names_of)"
   [ -z "$unread" ] || came="${came:+$came; and }$(printf '%s' "$unread" | grep -c .) could not be read: $(printf '%s' "$unread" | names_of)"
-  next_step="Fix each with a new commit, then run this again: the record is for the exact head."
+  next_step="Fix each with a new commit${again:+, except those that ran out of time or never ran ($(printf '%s' "$again" | names_of))}, then run this again: the record is for the exact head."
+  [ "$(printf '%s' "$failed_only" | grep -c .)" -gt "$(printf '%s' "$again" | grep -c .)" ] \
+    || next_step="Run this again: what failed here ran out of time or never ran, so it needs no commit."
   [ -n "$failed_only" ] || next_step="Run this again: a check whose exit could not be read needs no change, only another run."
   if [ -n "$has_ci" ]; then
     next_step="Do what each line above says (a job that failed for this branch's own reason is fixed with a new commit, pushed), then run this again: the record is for the exact head."
@@ -2187,7 +2195,7 @@ case "$review_state" in
     printf '%s\n' "$review_said" ;;
   running)
     rc=1
-    say "STOPPED: the lessons review of $branch at $short was still running after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets. It goes on running; the gate at gh pr create asks for it again." ;;
+    say "STOPPED: the lessons review of $branch at $short was still running after $(dur "$DEADLINE"), $(bound_words). It goes on running; the gate at gh pr create asks for it again." ;;
   "no review")
     say "The lessons review of $branch at $short did not finish as a review (it is recorded as $review_outcome), which is neither a pass nor findings, so it is not held against the branch here. The merge gate asks for it again." ;;
   *)

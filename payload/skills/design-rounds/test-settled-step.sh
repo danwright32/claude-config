@@ -110,6 +110,8 @@ for words in "$NUMBERED" "$ALWAYS_ENDS"; do
   said="$(says_nowhere "$words" "was caught" "$SKILL" "$TMP/part.md")"
   [[ "$said" == "FAIL: part.md was caught" ]] && ok || bad "'$words' in a part beside SKILL.md was not caught (got: $said)"
 done
+said="$(says_nowhere "$NUMBERED" "was caught" "$TMP/no-such-part.md" 2>/dev/null)"
+[[ "$said" == "FAIL: the skill's files could not all be read for: $NUMBERED" ]] && ok || bad "a part that could not be read was not named as unread (got: $said)"
 
 # The check is seen to fail: a skill whose source drifted from the guard's is caught.
 sed "s/\"source\": \"$source_v\"/\"source\": \"design-done\"/" "$SKILL" > "$TMP/drifted.md"

@@ -4040,9 +4040,11 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   a slash opens no italics stays for that decision: without it "*Should the */5 job go first?* It is
   ready." is not held. Run over the 39,499 replies recorded on the personal MacBook on 2026-12-31,
   152 of which ask, old and new code held the same ones, and two shown texts changed, each by marks
-  alone. A row is matched by its exact words, and by the whole question (`wholeQuestion`), since two
-  long ones can be the same up to the cut at 300 characters. So a question pinned at one turn end
-  and again at a later one with other marks around its words is two rows. Matching by the plain reading was built
+  alone. A question is matched to a row by the whole question (`wholeQuestion`), since two
+  long ones can be the same up to the cut at 300 characters, and by `isSameQuestion`, which passes
+  over bold stars around whole words, quote marks and backticks. So one pinned at one turn end and
+  again at a later one with only those changed is one row, and with any other change it is two. A
+  step is matched by its exact words. Matching by the plain reading was built
   and taken out in review: it reads every address as the same letters, so the same question about two
   pull requests was one row and the first was lost. An extra row costs little, since Dan's next
   message takes both off.

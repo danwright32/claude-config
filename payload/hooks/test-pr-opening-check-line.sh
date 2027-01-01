@@ -132,7 +132,8 @@ hang_wait '[ "$(grep -c "STILL RUNNING" "$W/d5.out")" -ge "$((n + 3))" ] || ! ki
 if kill -0 "$d5" 2>/dev/null; then ok; else bad "D5 the check stopped the runner before its time to report was over: $(tail -n 3 "$W/d5.out")"; fi
 at "$(( T0 + 1800 + 150 ))"
 check_eq "D5 then it stops what it started and fails" "1" "$(ended "$W/d5.out")"
-check "D5 saying it stopped at its deadline" "STOPPED after 30m 00s" "$(cat "$W/d5.out")"
+check "D5 saying it stopped at its deadline, and where that came from" "STOPPED after 30m 00s, its deadline, worked out from the " "$(cat "$W/d5.out")"
+check_not "D5 and never that a setting nobody made set it" "the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets" "$(cat "$W/d5.out")"
 rm -f "$RUNNER_HOLD"; at "$T0"; unset RUNNER_HOLD
 
 echo "D6 a suite that failed one of its checks and was then stopped is named as late too"
@@ -143,6 +144,8 @@ RUNNER_ENDS_AT="$(( T0 + 1820 ))" run
 at "$T0"
 check_eq "D6 the check fails" "1" "$RC"
 check "D6 naming the suite as late" "FAILED: tests/test-beta.sh: it was still running at this check's deadline of 30m 00s and was stopped there" "$OUT"
+check "D6 and asking only for another run" "Run this again: what failed here ran out of time or never ran, so it needs no commit." "$OUT"
+check_not "D6 never for a commit" "Fix each" "$OUT"
 
 echo "D7 after a stop at the deadline, a failure main has too is still not held against the branch"
 mk mainred; main_moves tests/test-alpha.sh.fails "1"
@@ -175,6 +178,7 @@ at "$(( T0 + 1820 + 1800 ))"
 check_eq "D8 past that the check fails" "1" "$(ended "$W/d8.out")"
 d8_said="$(cat "$W/d8.out")"
 check "D8 the suite that failed says it was not compared with main" "FAILED: tests/test-alpha.sh: FAIL test-alpha.sh 1 passed, 1 failed (1s) (it was not compared with origin/main: its run there had not finished in the 30m 00s this comparison had)" "$d8_said"
+check "D8 a suite that failed beside a late one is what a commit is asked for" "Fix each with a new commit, except those that ran out of time or never ran (tests/test-beta.sh), then run this again" "$d8_said"
 check_not "D8 and the suites that finished still count" "not one check is counted as passed" "$d8_said"
 check_not "D8 a lessons review that ended meanwhile is asked again, not called still running" "STOPPED: the lessons review" "$d8_said"
 rm -f "$RUNNER_BASE_HOLD"
@@ -321,6 +325,7 @@ HOOK_TESTS_SLOT_STILL=0 run
 check_eq "Q6 it fails" "1" "$RC"
 check "Q6 naming the line and who holds it" "FAILED: this Mac's line for large runs: " "$OUT"
 check "Q6 and to run the check again, the only thing that records a pass" "Nothing was run. Run this check again once that run ends" "$OUT"
+check "Q6 and its last line says the same" "Run this again: what failed here ran out of time or never ran, so it needs no commit." "$OUT"
 check_not "Q6 never one suite by itself" "run the one suite you need" "$OUT"
 check "Q6 the holder is called a large run, since it may be a check or a whole suite run" ", a large run in /work/other, has held it" "$OUT"
 check_eq "Q6 no suite ran" "0" "$(grep -c began "$RUNNER_SPAN_LOG")"

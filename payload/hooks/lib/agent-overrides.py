@@ -23,6 +23,7 @@ the commands cannot come to disagree about what a skip is (L263, L370).
         read before it runs), or a git command whose output a redirect or --output sends into one,
         or when git cannot list a folder's config; 10 when none does, 2 when
         the payload cannot be read (claude-config#2160).
+        Both answer 20, printing a refusal that says so, when git did not answer in the hook's time.
 
     EXIT CODES. No mode answers "nothing found" with 1, which is what Python exits on an uncaught
     exception: a crash must never read as clean (claude-config#1856, #1869, L1033). Each answers it

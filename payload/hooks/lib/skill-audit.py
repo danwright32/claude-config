@@ -4,6 +4,8 @@
     skill-audit.py links <skills folder>
     skill-audit.py unrun <skills folder> <repository root>
     skill-audit.py exits <skills folder>
+    skill-audit.py length <skills folder>
+    skill-audit.py whole <one skill's folder>
 
 Every skill is found by walking the folder on disk, never from what git tracks: a check reading
 the index cannot see the file being written, which is the one it exists to judge (L456). Nothing
