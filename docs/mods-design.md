@@ -2789,8 +2789,16 @@ for one) is still asked once at bedtime and closed if unanswered.
   `<file> --ref <branch>`, which no form of them could pass (the review of af5b6a8cb). The name
   is read (`fileNamed`) where the first word after `run` is a file name written out, every flag
   is `--ref`, `--repo`, `-R` or an input (`-f`, `-F`, `--field`, `--raw-field`), and each other
-  word is an input's `key=value`. Behind any other flag (`-r`, `--json`) the name is not read,
+  word is an input's `key=value`. Behind any other flag (`--json`) the name is not read,
   since the word after it may be the flag's value, and the start is told its form as before.
+  `-r`, gh's short `--ref`, is read for the name alone: the word written after it is its
+  branch and never the file (`pastShortRefs`), so `gh workflow run deploy.yml -r fix-1` is not
+  listed and kept, while `gh workflow run Deploy -r deploy.yml` is still told its form. A start
+  through `gh api .../actions/workflows/<file>/dispatches` carries the file of its path the
+  same way (`apiStartOf`). Neither lets anything new start: a listed workflow with `-r` or
+  through the API is told to send `<file> --ref <branch>`, as before, since the gh reader
+  hands `-r`'s branch back as a bare word and the checks on a branch read `--ref` alone
+  (every review since 82f67e0f0).
   Words the reading does not see (the review of 1497a74bc): `echo --ref=main | xargs gh workflow
   run visual.yml --ref fix-1` was checked as a start on `fix-1` and runs on main, since gh takes
   the last `--ref`. The next review found `parallel`, `zargs`, `fd -x`, `entr` and `watch`, which

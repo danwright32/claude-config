@@ -2,8 +2,9 @@ import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { callCutRefusal, promptCutRefusal } from '../hooks/cutstops.ts'
 import { oneMergeACall, prOfPinned, stopDeny } from '../hooks/deploynight.ts'
-import { judgeNight, nightRepos, readRepoLists, type Where } from '../hooks/mergedeploy.ts'
+import { judgeNight, nightAsksOf, nightRepos, readRepoLists, type GhSession, type Where } from '../hooks/mergedeploy.ts'
 import { databaseDeny } from '../hooks/nightdatabase.ts'
+import { judgeNightAsks, pullsEndpoint, repoEndpoint, type NightApi } from '../hooks/nightruns.ts'
 import { MARK_UNNAMED, modeCheckFailed, overnightDeny } from '../hooks/overnight.ts'
 import { SEND_AGAIN_RULE, SLEEP_OPENINGS, sleepWorded } from '../hooks/sendagain.ts'
 import { hereMarkUnchecked } from '../hooks/wakehere.ts'
@@ -11,7 +12,16 @@ import { readCommands } from './read.ts'
 
 const ON_BRANCH: Where = { defaultBranch: 'main', currentBranch: 'fix-6116', scripts: null }
 const PINNED = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/live', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] }], mayDeploy: [] })), [])
-const judged = (night: unknown, command: string, own: string) => judgeNight(night, readCommands(command), readCommands(command).map(() => ({ ...ON_BRANCH, own })), undefined, command)?.deny ?? ''
+const LISTED = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/r', mergeDeploys: false, nightWorkflows: ['visual.yml'] }], mayDeploy: [] })), [])
+const START = 'gh workflow run visual.yml --ref fix-6116'
+const judged = (night: unknown, command: string, own: string, session?: GhSession) => judgeNight(night, readCommands(command), readCommands(command).map(() => ({ ...ON_BRANCH, own })), undefined, command, session)?.deny ?? ''
+const asked = async (answers: Record<string, unknown>): Promise<string> => {
+  const api: NightApi = async endpoint => (Object.prototype.hasOwnProperty.call(answers, endpoint) ? { json: answers[endpoint] } : { why: 'gh did not answer' })
+  const asks = nightAsksOf(LISTED, readCommands(START), readCommands(START).map(() => ({ ...ON_BRANCH, own: 'o/r' })), undefined, START)
+  return (await judgeNightAsks(asks, { api, store: { list: async () => [], read: async () => null, create: async () => true }, session: 's1', now: 0 }))?.deny ?? ''
+}
+const unanswered = await asked({})
+const noPull = await asked({ [repoEndpoint('o/r')]: { default_branch: 'main' }, [pullsEndpoint('o/r', 'fix-6116')]: [] })
 const stopped = (next: string) => stopDeny('merge PR #8 in o/r', 'the deploy of PR #7 could not be read yet', next)
 const many = oneMergeACall([{ repo: 'o/r' }, { repo: 'o/r' }])
 const unnamed = prOfPinned(readCommands('bash ~/.claude/hooks/lib/merge-when-ready.sh --squash')[0] as ReturnType<typeof readCommands>[number], 'helper', 'o/r')
@@ -26,6 +36,10 @@ const SAYS_AGAIN: { at: string; words: string; refusal: string }[] = [
   { at: 'deploynight.ts', words: 'name it, as the first argument', refusal: stopDeny('merge a PR in o/r', 'unnamed' in unnamed ? unnamed.unnamed : '') },
   { at: 'mergedeploy.ts', words: 'Send it in one of those two forms', refusal: judged(PINNED, 'gh pr merge 12 --squash', 'o/live') },
   { at: 'mergedeploy.ts', words: 'you may send it again', refusal: judged({ mayDeploy: [], mergeOnly: [], closed: [] }, "$sh -c 'make'", 'o/r') },
+  { at: 'mergedeploy.ts', words: 'which gh takes over GH_REPO, and send it again', refusal: judged(LISTED, START, 'o/r', { ghRepo: 'o/other' }) },
+  { at: 'mergedeploy.ts', words: 'from a folder this reader can follow, and send it again', refusal: judged(LISTED, 'gh api -X POST repos/$REPO/actions/runs/12/rerun', 'o/r') },
+  { at: 'nightruns.ts', words: 'send the same command again once GitHub answers', refusal: unanswered },
+  { at: 'nightruns.ts', words: 'open it and send the same command again', refusal: noPull },
   { at: 'overnight.ts', words: 'You may send it again written so that', refusal: overnightDeny(MARK_UNNAMED) },
   { at: 'overnight.ts', words: 'Try it again once', refusal: modeCheckFailed('winding down and sleep mode', true, 'the state store broke') },
   { at: 'cutstops.ts', words: 'send the same call again, once', refusal: promptCutRefusal('Bash', 'it ran out of time') },

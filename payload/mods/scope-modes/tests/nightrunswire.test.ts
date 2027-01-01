@@ -670,7 +670,7 @@ test('asleep, a workflow the list does not hold is refused as not listed and kep
   const s = stateWrites(on)
   const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, ...pulls(OPEN_PULL) } })
   await start($ as never, clock)
-  const NOT_LISTED = /^Blocked overnight: this would run a workflow \(gh workflow run\), and deploy\.yml is not among the workflows mods\/sleep-repos\.local\.json lets a sleeping session start in o\/r \(nightWorkflows: visual\.yml\), so it is not started overnight; whether it deploys was not read\. Leave it unstarted and write a note for the morning report/
+  const NOT_LISTED = /^Blocked overnight: this would (?:run a workflow \(gh workflow run\)|start a workflow through the GitHub API \([^)]*\)), and deploy\.yml is not among the workflows mods\/sleep-repos\.local\.json lets a sleeping session start in o\/r \(nightWorkflows: visual\.yml\), so it is not started overnight; whether it deploys was not read\. Leave it unstarted and write a note for the morning report/
   const unlisted = [
     'gh workflow run deploy.yml',
     'gh workflow run deploy.yml -f env=prod',
@@ -678,6 +678,12 @@ test('asleep, a workflow the list does not hold is refused as not listed and kep
     'gh workflow run deploy.yml --ref "$BRANCH"',
     'gh workflow run deploy.yml --ref fix-1 --ref main',
     'gh workflow run deploy.yml -R o/r',
+    'gh workflow run deploy.yml -r fix-1',
+    'gh workflow run -r fix-1 deploy.yml',
+    'gh workflow run deploy.yml -r fix-1 -f env=prod',
+    'gh workflow run deploy.yml -r fix-1 --ref main',
+    'gh api -X POST repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=fix-1',
+    'gh api --method POST repos/{owner}/{repo}/actions/workflows/deploy.yml/dispatches -f ref=fix-1',
   ]
   const got: { command: string; said: string }[] = []
   for (const [i, command] of unlisted.entries()) got.push({ command, said: await call($ as never, bash(command, `u${i}`)) })
@@ -691,7 +697,7 @@ test('asleep, a listed workflow in a wrong form, and a start whose one workflow 
   const s = stateWrites(on)
   const { w, clock } = world(on, { ...night(ONLY_MERGES), night: { ...DEFAULT_IS_MAIN, ...pulls(OPEN_PULL) } })
   await start($ as never, clock)
-  const TOLD =/^Blocked overnight: this would run a workflow \(gh workflow run\), and in o\/r, which only merges overnight, a workflow is started only as gh workflow run <file> --ref <branch>, .*\. Send it that way if mods\/sleep-repos\.local\.json lists the workflow for o\/r/
+  const TOLD = /^Blocked overnight: this would (?:run a workflow \(gh workflow run\)|start a workflow through the GitHub API \([^)]*\)), and in o\/r, which only merges overnight, a workflow is started only as gh workflow run <file> --ref <branch>, .*\. Send it that way if mods\/sleep-repos\.local\.json lists the workflow for o\/r/
   const form = [
     'gh workflow run visual.yml',
     'gh workflow run visual.yml -f env=prod',
@@ -699,9 +705,12 @@ test('asleep, a listed workflow in a wrong form, and a start whose one workflow 
     'gh workflow run Deploy --ref fix-1',
     'gh workflow run deploy.yml release.yml --ref fix-1',
     'gh workflow run --ref fix-1',
-    'gh workflow run deploy.yml -r fix-1',
+    'gh workflow run visual.yml -r fix-1',
     'gh workflow run Deploy -r deploy.yml',
     'gh workflow run -r deploy.yml Deploy',
+    'gh workflow run deploy.yml -r',
+    'gh api -X POST repos/o/r/actions/workflows/visual.yml/dispatches -f ref=fix-1',
+    'gh api -X POST repos/o/r/actions/workflows/12345/dispatches -f ref=fix-1',
     'gh workflow run deploy.yml -f env=prod main',
     'gh workflow run deploy.yml --json',
   ]
