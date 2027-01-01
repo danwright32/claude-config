@@ -599,7 +599,23 @@ sameCauseRefused('#6204 R1 an Agents heading inside a code fence', ['changelog/v
 sameCauseRefused('#6204 R1 an Agents heading inside a fence of tildes', ['changelog/visible'], SENTENCE + '\n~~~md\n## Agents\nNo: managers alone see the new column.\n~~~\n', HERE, 'AGENTS_MISSING');
 sameCauseRefused('#6204 R1 a fenced example above the real block does not answer for it', ['changelog/visible'], SENTENCE + '\n```\n## Agents\nNo: managers alone see the new column.\n```\n\n## Agents\nNo:\n', HERE, 'AGENTS_NO_REASON');
 sameCauseRefused('#6204 R1 an Agents heading written with no space after its hashes', ['changelog/visible'], SENTENCE + '\n##Agents\nNo: managers alone see the new column.\n', HERE, 'AGENTS_MISSING');
-check(entry.extractAgents(withAgents('No: one line.\nAnd a second.')) === 'No: one line.', '#6204 the answer read is not the one line under the heading: ' + JSON.stringify(entry.extractAgents(withAgents('No: one line.\nAnd a second.'))));
+const HONEST_NO = '\n## Agents\nNo: managers alone see the new column.\n';
+[['a sentence above naming the comment opener in backticks', SENTENCE + '\n\nThe reader now skips a `<!--` hint.\n' + HONEST_NO],
+  ['a sentence above naming the comment opener in prose', SENTENCE + '\n\nThe reader now skips a <!-- hint under the heading.\n' + HONEST_NO],
+  ['the opener in backticks above and the closer in backticks below', SENTENCE + '\n\nA comment opens with `<!--`.\n' + HONEST_NO + '\nAnd it closes with `-->`.\n'],
+  ['the opener with a closing bracket and no text, in prose', SENTENCE + '\n\nAn empty <!--> is shown as text.\n' + HONEST_NO],
+  ['an opener later in a line above, with its closer on a later line', SENTENCE + '\n\nSee the hint <!-- left in\nthe template --> for why.\n' + HONEST_NO],
+  ['a paragraph above that opens with inline code in three backticks', SENTENCE + '\n\n```gh pr merge``` is the command the gate reads.\n' + HONEST_NO],
+  ['an empty comment that opens and closes a line above', SENTENCE + '\n\n<!-->\n' + HONEST_NO],
+  ['a hint comment after text on the heading\'s next line', withAgents('<!-- must or can agents act differently? --> No: managers alone see the new column.')]].forEach(function (c) {
+  gateAllows('#6204 an honest No under ' + c[0], ['changelog/visible'], c[1], HERE);
+});
+sameCauseRefused('#6204 R1 an Agents heading under a comment that opens a line and never closes', ['changelog/visible'], SENTENCE + '\n\n  <!-- left open\n' + HONEST_NO, HERE, 'AGENTS_MISSING');
+sameCauseRefused('#6204 R1 an Agents heading inside a backtick fence that names a language', ['changelog/visible'], SENTENCE + '\n```md\n## Agents\nNo: managers alone see the new column.\n```\n', HERE, 'AGENTS_MISSING');
+sameCauseRefused('#6204 R1 an Agents heading inside a tilde fence whose opening line holds a backtick', ['changelog/visible'], SENTENCE + '\n~~~ `md`\n## Agents\nNo: managers alone see the new column.\n~~~\n', HERE, 'AGENTS_MISSING');
+check(/is labeled changelog\/visible in a repository that announces/.test((gate(['changelog/visible'], SENTENCE, HERE) || {}).reason || ''), '#6204 the refusal of a missing answer does not say "labeled": ' + JSON.stringify(gate(['changelog/visible'], SENTENCE, HERE)));
+check(/is labeled changelog\/announce, which says agents must or can act differently, and its "## Agents" line says No/.test((gate(['changelog/announce'], SENTENCE + AGENTS_NO, HERE) || {}).reason || ''), '#6204 the refusal of a No beside the announce label does not say "labeled": ' + JSON.stringify(gate(['changelog/announce'], SENTENCE + AGENTS_NO, HERE)));
+check(entry.extractAgents(withAgents('No: one line.\nAnd a second.')) === 'No: one line.','#6204 the answer read is not the one line under the heading: ' + JSON.stringify(entry.extractAgents(withAgents('No: one line.\nAnd a second.'))));
 [gate(['changelog/visible'], SENTENCE, HERE), gate(['changelog/visible'], withAgents('Yes'), HERE)].forEach(function (refusal) {
   const said = (refusal || {}).reason || '';
   check(said.indexOf('## Announcement') !== -1 && said.indexOf('## Announcement') < said.search(/relabel|change the label/), '#6204 a refusal that points at the announce label does not say to write the post before the label goes on: ' + said);

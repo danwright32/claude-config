@@ -1417,7 +1417,10 @@ for reasoned in "$AGENTS_NO" '\n\n### Agents:\nno, it only renames a column in t
   '\n\n## Agents\n**No**: it only renames a column in the managers report' '\n\n## Agents\n**No:** it only renames a column in the managers report' \
   '\n\n## Agents\n- No: it only renames a column in the managers report' '\n\n## Agents\n* No: it only renames a column in the managers report' \
   '\n\n## Agents\n<!-- must or can agents act differently? -->\nNo: it only renames a column in the managers report' \
-  '\n\n## Agents\n<!--\nNo: write the reason here\n-->\n\nNo: it only renames a column in the managers report'; do
+  '\n\n## Agents\n<!--\nNo: write the reason here\n-->\n\nNo: it only renames a column in the managers report' \
+  '\n\nThe reader now skips a `<!--` hint.\n\n## Agents\nNo: it only renames a column in the managers report' \
+  '\n\nThe reader now skips a <!-- hint under the heading.\n\n## Agents\nNo: it only renames a column in the managers report' \
+  '\n\n```gh pr merge``` is the command the gate reads.\n\n## Agents\nNo: it only renames a column in the managers report'; do
   dir=$(make_repo acme/widget "$(visible_pr "$reasoned")" "$REGISTRY_ANNOUNCES")
   out=$(run_hook "$dir" "$MERGE 7 --squash")
   if [ -z "$out" ]; then pass; else fail "#6204 R1 still possible: a visible pull request carrying a No with its reason was refused, or drew a notice: $out"; fi

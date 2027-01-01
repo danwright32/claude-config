@@ -21039,7 +21039,7 @@ tool, that its merges have nothing to do with the threads (#2653); since #2849 t
 merges already landed as well as later ones. It never clears a reply owed to a thread pasted mid
 session that a PR links, nor a card's message; a PR's link to a thread the session started from is
 cleared, as before.
-A merge labelled `changelog/announce` also owes agents a Slack draft of the wording it merged on
+A merge labeled `changelog/announce` also owes agents a Slack draft of the wording it merged on
 (#3667). The mod keeps it in its store outside the cards, the live card asks for the draft, and a
 band row with Copy, Mark sent and Not announcing, `/live`, each session start in that project and
 one refused turn end say it until it is drafted on the claimed wording or Dan settles it. Not

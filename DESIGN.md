@@ -5198,8 +5198,15 @@ What #6204 changed, so the rest of this section reads true:
   refused, in words that say to put it on the same line. The heading is found only outside code
   fences and HTML comments and needs its space, because a heading GitHub does not show answers
   nothing a reader can see; a No in bold or behind a list mark is taken, and an HTML comment
-  between heading and answer is skipped, so a template's hint does not refuse an honest No. This
-  reading is the Agents block's alone: Changelog and Announcement blocks are read as before.
+  between heading and answer is skipped, so a template's hint does not refuse an honest No. A
+  comment and a fence are told as GitHub tells them (second review of #6204): a comment that runs
+  over lines opens only where its opener starts the line, after at most three spaces, and an
+  opener later in a line counts only when its closer is on that same line, so a sentence that
+  names the opener hides no heading below it. A comment opened at the start of a line and never
+  closed still hides the rest. A line of backticks that holds another backtick after the run is
+  inline code, not a fence. Left as it is, and permissive: a closer followed by a heading on one
+  line reads as a heading, where GitHub shows none. This reading is the Agents block's alone:
+  Changelog and Announcement blocks are read as before.
 - **A refusal that points at the announce label says the post comes first** (review of #6204).
   The label hook refuses the label on a description with no post, so "relabel, then write the
   post" drew a second refusal.

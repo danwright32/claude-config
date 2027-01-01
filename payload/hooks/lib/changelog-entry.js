@@ -574,11 +574,19 @@ const AGENTS_QUOTED_CHARS = 120;
 const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/;
 const HTML_COMMENT_CLOSE = '-'.repeat(2) + '>';
 const HTML_COMMENT = new RegExp(HTML_COMMENT_OPEN + '[\\s\\S]*?' + HTML_COMMENT_CLOSE, 'g');
+const COMMENT_OPENS_LINE = new RegExp('^[ \\t]{0,3}' + HTML_COMMENT_OPEN);
 const ISSUE_REFERENCE = /(?:\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]*:?[ \t]*)?(?:\b[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#\d+/gi;
 
 function closesFence(line, fence) {
   const found = FENCE.exec(line);
   return found !== null && found[1][0] === fence[0] && found[1].length >= fence.length && isBlank(found[2]);
+}
+
+function opensFence(line) {
+  const found = FENCE.exec(line);
+  if (found === null) return null;
+  if (found[1][0] === '`' && found[2].indexOf('`') !== -1) return null;
+  return found[1];
 }
 
 function linesOutsideFencesAndComments(body) {
@@ -598,16 +606,17 @@ function linesOutsideFencesAndComments(body) {
       line = line.slice(end + HTML_COMMENT_CLOSE.length);
     }
     line = line.replace(HTML_COMMENT, '');
-    const open = line.indexOf(HTML_COMMENT_OPEN);
-    if (open !== -1) {
-      commented = true;
-      line = line.slice(0, open);
+    const opens = COMMENT_OPENS_LINE.exec(line);
+    if (opens !== null) {
+      const end = line.indexOf(HTML_COMMENT_CLOSE, opens[0].length - 2);
+      if (end === -1) {
+        commented = true;
+        return;
+      }
+      line = line.slice(end + HTML_COMMENT_CLOSE.length);
     }
-    const opened = FENCE.exec(line);
-    if (opened !== null) {
-      fence = opened[1];
-      return;
-    }
+    fence = opensFence(line);
+    if (fence !== null) return;
     kept.push(line);
   });
   return kept;
@@ -657,7 +666,7 @@ function visibleAgentsRefusal(answer) {
   const label = LABEL_PREFIX + VISIBLE;
   if (answer.says === 'missing') {
     return gateRefuse('AGENTS_MISSING',
-      'This pull request is labelled ' + label + ' in a repository that announces to agents, and its body has no '
+      'This pull request is labeled ' + label + ' in a repository that announces to agents, and its body has no '
       + '"## Agents" heading, so nothing records whether agents should be told about this change. ' + agentsBothWays());
   }
   if (answer.says === 'empty') {
@@ -706,7 +715,7 @@ function gateRefusal(entry, body, scope) {
 
   if (labelKind === ANNOUNCE && agentsAnswer(body).says === 'no') {
     return gateRefuse('AGENTS_NO_WITH_ANNOUNCE',
-      'This pull request is labelled ' + LABEL_PREFIX + ANNOUNCE + ', which says agents must or can act differently, '
+      'This pull request is labeled ' + LABEL_PREFIX + ANNOUNCE + ', which says agents must or can act differently, '
       + 'and its "## Agents" line says No, so the two contradict each other. If agents should be told, delete the '
       + '"## Agents" block and keep the label with its post. If they need not be, relabel this ' + LABEL_PREFIX + VISIBLE
       + ', delete the "## Announcement" block and keep the No with its reason.');

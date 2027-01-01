@@ -682,7 +682,7 @@ This is checked at merge time because the pull request that closes a milestone's
 #
 # It leaves here only once the label has been read and is not the announce label
 # (claude-config#3703). This exit used to stand above that question, so a pull request the bot
-# opened, relabelled changelog/announce and given an Announcement block, merged with its post
+# opened, relabeled changelog/announce and given an Announcement block, merged with its post
 # unjudged and left no line on the record. One that carries the label is judged like any other from
 # here on, and so is one whose labels could not be read, since that is not known to be free of it.
 #

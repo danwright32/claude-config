@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refuse the changelog/announce label on a post the merge would refuse, and a write to the record.
 
-A pull request labelled changelog/announce carries the post for agents under `## Announcement`. The
+A pull request labeled changelog/announce carries the post for agents under `## Announcement`. The
 merge gate (require-changelog-tag.sh) judges what that post may hold. This is the early refusal: a
 session's ordinary command to put the label on a pull request is refused while the post it would
 sit on is one the merge gate would refuse, so the label is never sitting on a post that cannot
