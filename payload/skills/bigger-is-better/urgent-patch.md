@@ -1,7 +1,8 @@
 # Bigger is better: an urgent patch
 
 Part of [SKILL.md](SKILL.md), its section of the same name. A section this text names, or calls
-above or below, is found under its heading there.
+above or below, is found under its heading there. How a question gets your recommendation is step 3
+of [result.md](result.md), and the items of "While Dan is away" are in [while-away.md](while-away.md).
 
 1. Load `mcp__bigger-is-better__urgent` with ToolSearch, then call it with `broken`, one sentence saying what is broken and for
    whom, and `path`, the absolute path of a file or folder the patch is about to change. The guard

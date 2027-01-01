@@ -1,7 +1,8 @@
 # Bigger is better: while Dan is away
 
 Part of [SKILL.md](SKILL.md), its section of the same name. A section this text names, or calls
-above or below, is found under its heading there.
+above or below, is found under its heading there. How a question gets your recommendation is step 3
+of [result.md](result.md).
 
 1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
    Where the answer says his standing answer settled it, do what it says and skip the rest of this

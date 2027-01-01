@@ -1,7 +1,8 @@
 # Bigger is better: an exempt pairing
 
 Part of [SKILL.md](SKILL.md), its section of the same name. A section this text names, or calls
-above or below, is found under its heading there.
+above or below, is found under its heading there. Step 3 of "The result" is in
+[result.md](result.md): read it before you ask Dan about a pairing.
 
 - **Building a job of an exempt pairing.** In place of an offer, load
   `mcp__bigger-is-better__pairing` with ToolSearch, then call it with `kindOfWork`, `whatItIsFor` and `path`, the absolute path

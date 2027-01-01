@@ -286,10 +286,11 @@ that picker uses one, for a second row of `basis`. A picker past 1,500 character
 
 ### Wording a cost of machine time
 
-**Read [machine-time.md](machine-time.md) before you write a cost you will label machine time.** It
-holds the only words such a cost may use and how its parts are read. It is not needed where no
-version has a new recurring cost, or the cost is new spending or upkeep. Without it the offer is
-refused, one word at a time, for a name or a word that is not on the list.
+**Read [machine-time.md](machine-time.md) before you write a cost you will label machine time, when
+you are not sure a cost is one, and when an offer is refused for a word of one.** It holds the only
+words such a cost may use, how its parts are read, and which costs are new spending or upkeep
+instead. It is not needed where no version has a new recurring cost. Without it the offer is refused,
+one word at a time, for a name or a word that is not on the list.
 
 ### A job offered again
 
@@ -583,9 +584,9 @@ name a path in the worktree the job is built in, and send the design call again.
 Something live is harming people now, so the patch does not wait on a picker.
 
 **Read [urgent-patch.md](urgent-patch.md) before you call the urgent tool, and when the guard asks
-about a deeper fix or Dan asks to settle one.** It is not needed for any other job. Without it the
-patch is refused as a job nobody was offered, or it ships and the deeper fix Dan is owed is never
-put to him.
+about or lists a deeper fix, or Dan asks to settle one.** It is not needed while none of these has
+come up. Without it the patch is refused as a job nobody was offered, or it ships and the deeper fix
+Dan is owed is never put to him.
 
 ## While Dan is away
 
@@ -594,19 +595,23 @@ picker, and the job still goes ahead as it was asked for. Away mode with somebod
 is not such a case until #5019 lands: the guard refuses a release there, so ask the picker.
 
 **Read [while-away.md](while-away.md) before you start a job he has not been asked about, and when
-the guard asks on his return about one.** It is not needed while Dan can answer a picker.
-Without it the bigger version gets built with no pick of his, or an answer he gives on his return
-is taken for a pick where it is none.
+the guard asks on his return about one.** His return is when he can answer again, so that second case
+needs it with him at the prompt. It is not needed while Dan can answer a picker and the guard has no
+question about a job released while he was away. Without it the bigger version gets built with no
+pick of his, or an answer he gives on his return is taken for a pick where it is none.
 
 ## The result
 
 A bigger version made a promise. A job built under Dan's pick of one puts what it came to on
 record beside that promise before it merges, and the guard holds the merge until it has.
 
-**Read [result.md](result.md) before you record a result, before the job's pull request merges, and
-when the guard holds a merge.** It is not needed for a job Dan picked as asked, unless its merge is
-held. Without it the result is refused for a missing number or part, a held merge is sent again
-unchanged and held again, or a promise that came in short ships with Dan never asked.
+**Read [result.md](result.md) before you record a result, before the job's pull request merges, when
+the guard holds a merge or lists a result still to be measured, and before you put any question of
+the guard's to Dan, one about a pairing included.** Its step 3 is how such a question gets your
+recommendation first. It is not needed for a job Dan picked as asked while its merge is not held and
+the guard has no question for him. Without it the result is refused for a missing number or part, a
+held merge is sent again unchanged and held again, or a promise that came in short ships with Dan
+never asked.
 
 A pass ends 14 days after its last use. A change on that branch is then refused as a new job:
 make the offer again, or declare the exemption that fits.
@@ -621,7 +626,7 @@ pull request made after his answer, and a pairing is exempt on a Mac once that c
 there.
 
 **Read [pairings.md](pairings.md) before you build a job of an exempt pairing, ask Dan about one, or
-run the review of his picks.** It is not needed for a job that gets an offer. Without it a job goes
+run the review of his picks.** It is not needed while none of these has come up. Without it a job goes
 past its offer under a pairing he never exempted, or he is asked to exempt one on too few picks.
 
 <!-- shared:begin -->
