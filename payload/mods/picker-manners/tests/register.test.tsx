@@ -360,11 +360,62 @@ test('a message that brings a refused question back tells the session, beside it
   await ask($ as never, QUESTION, {})
   const line = await beside($ as never, 'no picker?')
   expect(line).toContain(`"${QUESTION.question}"`)
-  for (const part of ['goes through once', 'AskUserQuestion', 'in the same words', 'wants no question']) expect(line).toContain(part)
+  for (const part of ['is not checked this once', 'AskUserQuestion', 'in the same words', 'wants no question']) expect(line).toContain(part)
   expect(await beside($ as never, 'still no picker?')).toContain(`"${QUESTION.question}"`)
   expect((await ask($ as never, QUESTION, {})).deny).toBeUndefined()
   expect(w.reachedEngine).toEqual(['AskUserQuestion'])
   expect(await beside($ as never, 'no picker?')).toBe('')
+})
+
+const OTHER = { ...QUESTION, question: 'Which folder should the harbor copy go to first?' }
+const THIRD = { ...QUESTION, question: 'Should the quarry backup be switched off on weekends?' }
+const ON_ISSUE = 'It is for o/r#12.'
+const BACKGROUND = Array.from({ length: 100 }, (_, i) => `The registry tells keeper${'abcdefghij'[i % 10]}${'klmnopqrst'[Math.floor(i / 10)]} of it.`).join(' ')
+const TOO_LONG = { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE} ${BACKGROUND}` }
+const HIDDEN = { ...QUESTION, question: `${QUESTION.question} It is for\u200b o/r#12.` }
+const HIDDEN_IN_A_WORD = { ...QUESTION, question: `${QUESTION.question.replace('record', 'rec\u200bord')} ${ON_ISSUE}` }
+const KINDS_REFUSED: readonly { kind: string; first: object; words: RegExp; says: readonly string[]; fixed: object }[] = [
+  { kind: 'for its reason', first: { questions: [QUESTION] }, words: /^Nothing was asked/, says: ['for its reason', 'in the same words'], fixed: QUESTION },
+  { kind: 'for several questions in one call', first: { questions: [QUESTION, OTHER] }, words: /^Ask one question per call/, says: ['more than one question', 'by itself in the call'], fixed: QUESTION },
+  { kind: 'for answers filled in', first: { questions: [QUESTION], answers: { [QUESTION.question]: '7 days' } }, words: /answers already filled in/, says: ['answers already filled in', 'with no answers filled in'], fixed: QUESTION },
+  { kind: 'as too long to read', first: { questions: [TOO_LONG] }, words: /would not reach Dan as written/, says: ['would not reach him as written', `word for word: "${QUESTION.question}"`], fixed: { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE}` } },
+  { kind: 'as holding a hidden character', first: { questions: [HIDDEN] }, words: /would not reach Dan as written/, says: ['would not reach him as written', `word for word: "${QUESTION.question}"`], fixed: { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE}` } },
+  { kind: 'as holding a hidden character inside a word', first: { questions: [HIDDEN_IN_A_WORD] }, words: /would not reach Dan as written/, says: ['would not reach him as written', `word for word: "${QUESTION.question}"`], fixed: { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE}` } },
+]
+for (const one of KINDS_REFUSED)
+  test(`a question refused ${one.kind}: the line says what to put right, the same call is still refused, and following the line gets it asked (#6182)`, KIT, async ($, on) => {
+    const w = world(on, { answer: '7 days' })
+    expect(refused(await ask($ as never, {}, one.first))).toMatch(one.words)
+    const line = await beside($ as never, 'no picker?')
+    for (const part of [...one.says, 'every other check still holds']) expect(line).toContain(part)
+    expect(line).not.toMatch(/whatever it was refused for|\u200b/)
+    if (one.kind !== 'for its reason') {
+      expect(refused(await ask($ as never, {}, one.first))).toMatch(one.words)
+      expect(w.reachedEngine).toEqual([])
+    }
+    expect(refused(await ask($ as never, THIRD, {}))).toMatch(/^Nothing was asked/)
+    expect((await ask($ as never, one.fixed, {})).deny).toBeUndefined()
+    expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+    expect(refused(await ask($ as never, one.fixed, {}))).toMatch(/^Nothing was asked/)
+  })
+
+test('one of several questions that is also too long is asked once both are put right, and a different question on the same subject is not (#6182)', KIT, async ($, on) => {
+  const w = world(on, { answer: '7 days' })
+  await ask($ as never, {}, { questions: [TOO_LONG, OTHER] })
+  await beside($ as never, 'no picker?')
+  expect(refused(await ask($ as never, TOO_LONG, {}))).toContain('would not reach Dan as written')
+  expect(refused(await ask($ as never, { ...QUESTION, question: `Should the registry keep every record it is given? ${ON_ISSUE}` }, {}))).toMatch(/^Nothing was asked/)
+  expect(refused(await ask($ as never, { ...QUESTION, question: `${QUESTION.question} It is for o/r#13.` }, {}))).toMatch(/^Nothing was asked/)
+  expect((await ask($ as never, { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE}` }, {})).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('a question too long to read with no sentence that ends in a question mark is promised nothing about its reason (#6182)', KIT, async ($, on) => {
+  world(on)
+  await ask($ as never, { ...QUESTION, question: `Pick how long o/r#12 keeps a record. ${BACKGROUND}` }, {})
+  const line = await beside($ as never, 'no picker?')
+  expect(line).toContain('give it a true reason')
+  expect(line).not.toContain('is not checked')
 })
 
 test('a question written in plain words is named the same way, one refused before it is named too, and a long one is cut short (#6182)', KIT, async ($, on) => {

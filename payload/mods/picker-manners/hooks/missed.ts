@@ -1,11 +1,20 @@
-import { named } from './mod-kit/needsdan.ts'
-import { putPlainly, sameChoice, wordsOf } from './mod-kit/samequestion.ts'
+import { named, stems } from './mod-kit/needsdan.ts'
+import { namesAnother, putPlainly, sameChoice, wordsOf } from './mod-kit/samequestion.ts'
 import { withoutPasted } from './pickers.ts'
 
-type Put = { refused: readonly string[]; plain?: string }
+const REFUSED_FOR = {
+  reason: 'The refusal was for its reason.',
+  several: 'The refusal was that the call held more than one question.',
+  prefilled: 'The refusal was that the call came with answers already filled in.',
+  unread: 'The refusal was that it would not reach him as written.',
+} as const
+export type RefusedFor = keyof typeof REFUSED_FOR
+const isRefusedFor = (kept: unknown): kept is RefusedFor => typeof kept === 'string' && Object.hasOwn(REFUSED_FOR, kept)
+
+type Put = { refused: readonly string[]; because?: RefusedFor; plain?: string }
 export type Missed = Put & { wanted?: Put }
 export type MissedEvent =
-  | { kind: 'refused'; questions: readonly string[] }
+  | { kind: 'refused'; questions: readonly string[]; because?: RefusedFor }
   | { kind: 'said'; reply: string }
   | { kind: 'typed'; text: string }
   | { kind: 'answered'; question: string; whole?: string }
@@ -13,9 +22,15 @@ export type MissedEvent =
 export const NOTHING_MISSED: Missed = { refused: [] }
 
 const TEXT_LONGEST = 4000
-const shortened = (text: string): string => text.trim().slice(0, TEXT_LONGEST)
+const shortened = (text: string): string => text.replace(/\p{Cf}/gu, '').trim().slice(0, TEXT_LONGEST)
 
-const holds = (put: Put, question: string, whole: string): boolean => put.refused.some(refused => sameChoice(refused, question)) || (put.plain !== undefined && putPlainly(put.plain, question, whole))
+const ASKING_STEMS_MIN = 3
+const sentencesThatAsk = (text: string): string[] => text.split(/(?<=[.!?\u2026])\s+|\n+/).filter(sentence => sentence.endsWith('?') && stems(sentence).size >= ASKING_STEMS_MIN)
+const isSameAsked = (refused: string, question: string): boolean =>
+  sameChoice(refused, question) ||
+  (!namesAnother(refused, question) && sentencesThatAsk(refused).some(one => sentencesThatAsk(question).some(other => sameChoice(one, other))))
+
+const holds = (put: Put, question: string, whole: string): boolean => put.refused.some(refused => isSameAsked(refused, question)) || (put.plain !== undefined && putPlainly(put.plain, question, whole))
 
 export const isWanted = (missed: Missed, question: string, whole: string = question): boolean => missed.wanted !== undefined && holds(missed.wanted, question, whole)
 
@@ -68,13 +83,17 @@ export const asksForPicker = (text: string): boolean =>
     .some(words => COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)))
 
 const without = (put: Put, question: string, whole: string): Put => ({
-  refused: put.refused.filter(refused => !sameChoice(refused, question)),
+  refused: put.refused.filter(refused => !isSameAsked(refused, question)),
+  ...(put.because === undefined ? {} : { because: put.because }),
   ...(put.plain === undefined || putPlainly(put.plain, question, whole) ? {} : { plain: put.plain }),
 })
 
 export const afterMissed = (missed: Missed, event: MissedEvent): Missed => {
   const { wanted, ...put } = missed
-  if (event.kind === 'refused') return { ...missed, refused: event.questions.map(shortened).filter(question => question !== '') }
+  if (event.kind === 'refused') {
+    const { because: _before, ...rest } = missed
+    return { ...rest, refused: event.questions.map(shortened).filter(question => question !== ''), ...(event.because === undefined ? {} : { because: event.because }) }
+  }
   if (event.kind === 'said') {
     const plain = lastAsked(event.reply)
     return plain === undefined ? missed : { ...missed, plain }
@@ -89,16 +108,27 @@ const SHOWN_LONGEST = 200
 export const askAgainNote = (before: Missed, now: Missed): string | undefined => {
   const { wanted } = now
   if (wanted === undefined || wanted === before.wanted) return undefined
-  const { refused, plain } = wanted
+  const { refused, because, plain } = wanted
   const questions = [...refused, ...(plain === undefined || refused.some(question => putPlainly(plain, question, question)) ? [] : [plain])].map(question => `"${named(question, SHOWN_LONGEST)}"`)
   const [one] = questions
-  const which = questions.length === 1 ? `The question he got no picker for, ${one},` : `Whichever he means of the questions he got no picker for, ${questions.join(' or ')},`
-  return `Picker manners: Dan's message reads as asking where a picker went. ${which} now goes through once, whatever it was refused for. Ask it again now with AskUserQuestion, in the same words, by itself in the call. If his message says he wants no question, do not ask it.`
+  const which = questions.length === 1 ? `The question he got no picker for is ${one}.` : `He got no picker for ${questions.join(' or ')}: take the one he means.`
+  const keep = because === 'unread' ? sentencesThatAsk(refused[0] ?? '').at(-1) : undefined
+  const isSame = because !== 'unread' || refused.length === 0 || keep !== undefined
+  return [
+    `Picker manners: Dan's message reads as asking where a picker went. ${which}`,
+    ...(refused.length === 0 ? [] : [because === undefined ? 'Put right anything its refusal named besides its reason.' : REFUSED_FOR[because]]),
+    ...(because === 'unread' && refused.length > 0
+      ? [keep === undefined ? 'Change what that refusal named, and give it a true reason.' : `Change only what that refusal named, name nothing new, and keep this sentence of the refused one word for word: "${keep}"`]
+      : []),
+    `Ask it now with AskUserQuestion${because === 'unread' ? '' : ', in the same words'}, by itself in the call and with no answers filled in.`,
+    isSame ? 'Its reason to need him is not checked this once; every other check still holds.' : 'Every check still holds.',
+    'If his message says he wants no question, do not ask it.',
+  ].join(' ')
 }
 
 const putFrom = (kept: unknown): Put => {
-  const { refused, plain } = (typeof kept === 'object' && kept !== null ? kept : {}) as { refused?: unknown; plain?: unknown }
-  return { refused: Array.isArray(refused) ? refused.filter((text): text is string => typeof text === 'string') : [], ...(typeof plain === 'string' ? { plain } : {}) }
+  const { refused, because, plain } = (typeof kept === 'object' && kept !== null ? kept : {}) as { refused?: unknown; because?: unknown; plain?: unknown }
+  return { refused: Array.isArray(refused) ? refused.filter((text): text is string => typeof text === 'string') : [], ...(isRefusedFor(because) ? { because } : {}), ...(typeof plain === 'string' ? { plain } : {}) }
 }
 export const missedFrom = (kept: unknown): Missed => {
   const wanted = putFrom((kept as { wanted?: unknown } | null | undefined)?.wanted)

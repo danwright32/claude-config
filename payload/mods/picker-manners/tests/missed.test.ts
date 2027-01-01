@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { NOTHING_MISSED, afterMissed, asksForPicker, isWanted, lastAsked, missedFrom, type Missed, type MissedEvent } from '../hooks/missed.ts'
+import { askAgainNote, NOTHING_MISSED, afterMissed, asksForPicker, isWanted, lastAsked, missedFrom, type Missed, type MissedEvent } from '../hooks/missed.ts'
 
 const after = (...events: MissedEvent[]): Missed => events.reduce(afterMissed, NOTHING_MISSED)
 const SAVE = 'Save the new version of the Harbor intake job to the live account now, after its real test?'
@@ -232,4 +232,20 @@ test('a record that is not one this mod wrote is read as nothing missed (#6126)'
   for (const kept of [undefined, null, 7, 'x', [], { refused: 'x', plain: 3, wanted: 1 }]) expect(missedFrom(kept)).toEqual(NOTHING_MISSED)
   const real = after({ kind: 'refused', questions: [SAVE] }, { kind: 'said', reply: 'Shall I merge it?' }, { kind: 'typed', text: 'no picker?' })
   expect(missedFrom(JSON.parse(JSON.stringify(real)))).toEqual(real)
+})
+
+test('a record kept before refusals said what they were for gets a line that holds for any of them, and a kind this mod never wrote is read as none (#6182)', async () => {
+  for (const kept of [{ refused: [SAVE] }, { refused: [SAVE], because: 'toString' }]) {
+    const before = missedFrom(kept)
+    expect(before).toEqual({ refused: [SAVE] })
+    const line = askAgainNote(before, afterMissed(before, { kind: 'typed', text: 'no picker?' })) ?? ''
+    for (const part of ['Put right anything its refusal named besides its reason', 'is not checked this once', 'every other check still holds']) expect(line).toContain(part)
+  }
+})
+
+test('what each refusal was for is kept with the question, and a later one replaces it (#6182)', async () => {
+  const unread = after({ kind: 'refused', questions: [SAVE], because: 'unread' }, { kind: 'typed', text: 'no picker?' })
+  expect(missedFrom(JSON.parse(JSON.stringify(unread)))).toEqual(unread)
+  expect(unread.wanted?.because).toBe('unread')
+  expect(afterMissed(unread, { kind: 'refused', questions: [MONITORS], because: 'reason' })).toEqual({ refused: [MONITORS], because: 'reason', wanted: { refused: [SAVE], because: 'unread' } })
 })

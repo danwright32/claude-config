@@ -4171,3 +4171,76 @@ test('a step that asks what a question row asks takes that row\'s place, and a r
   expect(await hand($, [{ ...ONE_CLICK, needs: 'spending' }])).toMatch(/^Pinned/)
   expect(await numberedRows($)).toEqual([`1. ${ASKING_STEP.title}`, '2. May I merge pull request 13?'])
 })
+
+const contextNote = async ($: Engine) => {
+  const { blocks } = await ($ as unknown as { prompt: { context: (e: object) => Promise<{ blocks: { name: string; text: string }[] }> } }).prompt.context({ blocks: [] })
+  return blocks.find(b => b.name === 'manualSteps')?.text ?? ''
+}
+const MERGE_CARRIED = { title: MERGE_STEP.title, location: MERGE_STEP.location, clicks: ['Paste the line below to say yes', 'Or type no'], value: 'Yes, merge the harbor import' }
+const KEPT_CARD = (...steps: object[]) => ({ [`card:${ROOT}`]: { heading: 'Harbor import', steps } as unknown as StepsCard })
+
+test('a step that asks is kept with a mark that it passed (#6161)', withKit, async ($, on) => {
+  const { mem } = world(on)
+  pickerKeeps(on, { said: ['Please ask me before the harbor import is merged.'] })
+  await start($)
+  expect(await hand($, [step(), { ...MERGE_STEP, needs: 'he-asked', quote: 'ask me before the harbor import is merged' }])).toMatch(/^Pinned/)
+  expect(stored(mem)?.steps.map(s => s.isAskPassed)).toEqual([undefined, true])
+})
+
+test('a step that asks and went unjudged is kept with no such mark (#6161)', withKit, async ($, on) => {
+  const { mem } = world(on)
+  pickerKeeps(on, {}, 'the state could not be read')
+  await start($)
+  expect(await hand($, [MERGE_STEP])).toMatch(/^Pinned/)
+  expect(stored(mem)?.steps.map(s => s.isAskPassed)).toEqual([undefined])
+})
+
+test('a carried step that asks and was judged is pinned again unchanged with no reason, which the note says with its fields, and keeps its mark (#6161)', withKit, async ($, on) => {
+  const { mem } = world(on, {}, KEPT_CARD({ ...MERGE_CARRIED, isAskPassed: true }, { title: 'Purge the cache', url: 'https://b.example' }))
+  pickerKeeps(on, {})
+  await start($)
+  const note = await contextNote($)
+  expect(note).toContain(JSON.stringify(MERGE_CARRIED))
+  expect(note).toContain('no reason is asked for')
+  const fields = JSON.parse(/\{"title".*\}/.exec(note)?.[0] ?? '{}') as object
+  expect(await hand($, [{ ...fields, checked: 'not-done' }, step({ title: 'Purge the cache', url: 'https://b.example' })])).toMatch(/^Pinned/)
+  expect(stored(mem)?.steps.map(s => s.isAskPassed)).toEqual([true, undefined])
+  expect(await hand($, [{ ...fields, checked: 'not-done' }])).toMatch(/^Pinned/)
+})
+
+test('beside a step that passed, a new one that asks is the only one named as needing a reason (#6161)', withKit, async ($, on) => {
+  world(on, {}, KEPT_CARD({ ...MERGE_CARRIED, isAskPassed: true }))
+  pickerKeeps(on, {})
+  await start($)
+  const said = await hand($, [{ ...MERGE_CARRIED, checked: 'not-done' }, ASKING_STEP])
+  expect(said).toMatch(/^refused: Nothing was pinned: step 2 \("Decide whether I may retry/)
+  expect(said).not.toContain('Step 1:')
+  expect(said).toContain('Then pin the other step without it.')
+})
+
+test('a carried step that asks is judged afresh once any of its words change, or where nothing kept says it was judged, and a session cannot say so itself (#6161)', withKit, async ($, on) => {
+  const { mem } = world(on, {}, KEPT_CARD({ ...MERGE_CARRIED, isAskPassed: true }, { ...ASKING_STEP, checked: undefined }))
+  pickerKeeps(on, {})
+  await start($)
+  const before = stored(mem)
+  for (const change of [{ title: 'May I merge the quarry import now?' }, { value: 'Yes, merge the harbor import and delete its branch' }, { clicks: ['Paste the line below to say yes'] }, { location: 'This session' }])
+    expect([change, await hand($, [{ ...MERGE_CARRIED, checked: 'not-done', ...change }])]).toEqual([change, expect.stringMatching(/^refused: Nothing was pinned/)])
+  expect(await hand($, [{ ...ASKING_STEP, isAskPassed: true }])).toMatch(/^refused: Nothing was pinned/)
+  expect(stored(mem)).toEqual(before)
+})
+
+test('the note names a carried step that asks and was never judged, and what it needs (#6161)', withKit, async ($, on) => {
+  world(on, {}, KEPT_CARD({ ...ASKING_STEP, checked: undefined }, { title: 'Purge the cache', url: 'https://b.example' }))
+  pickerKeeps(on, {})
+  await start($)
+  const note = await contextNote($)
+  expect(note.split('\n').filter(l => l.includes('only asks Dan'))).toHaveLength(1)
+  expect(note).toMatch(/step 1 only asks Dan[^\n]*true reason[^\n]*"Decided for you"/)
+})
+
+test('a step that asks and is finished on the card is judged afresh when pinned again (#6161)', withKit, async ($, on) => {
+  world(on, {}, KEPT_CARD({ ...MERGE_CARRIED, isAskPassed: true, finished: 'per-you' }, { title: 'Purge the cache', url: 'https://b.example' }))
+  pickerKeeps(on, {})
+  await start($)
+  expect(await hand($, [{ ...MERGE_CARRIED, checked: 'not-done' }])).toMatch(/^refused: Nothing was pinned/)
+})

@@ -15,7 +15,7 @@ const tellingApart = (text: string): Set<string> => {
   const names = [NAMED_MID_SENTENCE, QUOTED_NAME, PATH_OR_FILE].flatMap(named => text.match(named) ?? [])
   return new Set([...numbers, ...wordsOf(names.join(' ')).filter(word => word.length > 1)])
 }
-const namesAnother = (one: string, other: string): boolean => {
+export const namesAnother = (one: string, other: string): boolean => {
   const lacks = (from: string, to: string): boolean => {
     const there = new Set(wordsOf(to))
     return [...tellingApart(from)].some(word => !there.has(word))

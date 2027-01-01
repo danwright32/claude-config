@@ -129,3 +129,79 @@ test('the same question as a step and as a question row is told from another one
   expect(asksTheSame({ title: 'Tell me to apply the 4 database changes', location: HERE, value: 'Yes, apply them to the ledger database' }, 'Should I apply the 4 database changes?')).toBe(true)
   expect(asksTheSame({ ...RETRY, finished: 'per-you' }, RETRY_ASKED)).toBe(false)
 })
+
+const LEADS: readonly (readonly [string, 'do' | 'doing' | 'done'])[] = [
+  ['Decide whether I may', 'do'],
+  ['Choose whether we should', 'do'],
+  ['Tell me if I can', 'do'],
+  ['Say whether the agents may', 'do'],
+  ['Confirm if both agents may', 'do'],
+  ['Answer whether I should', 'do'],
+  ['Let me know whether I could', 'do'],
+  ['May I', 'do'],
+  ['Should we', 'do'],
+  ['Shall I', 'do'],
+  ['Can I', 'do'],
+  ['Could the harbor agent', 'do'],
+  ['Want me to', 'do'],
+  ['Do you want me to', 'do'],
+  ['Would you like me to', 'do'],
+  ['Is it OK to', 'do'],
+  ['Is it okay for me to', 'do'],
+  ['Okay for me to', 'do'],
+  ['OK if I', 'do'],
+  ['Are you happy with me', 'doing'],
+  ['Fine to', 'do'],
+  ['All right for me to', 'do'],
+  ['Press Done to say yes: I may', 'do'],
+  ['Press Done for yes, the agents may', 'do'],
+  ['Give me permission to', 'do'],
+  ['Give me the go ahead to', 'do'],
+  ['Give me your approval for', 'doing'],
+  ['Decide whether to', 'do'],
+  ['Decide if to', 'do'],
+  ['Choose how to', 'do'],
+  ['Pick what to', 'do'],
+  ['Pick whether to', 'do'],
+  ['Say whether to', 'do'],
+  ['Tell me if to', 'do'],
+  ['Let me know whether to', 'do'],
+  ['Say yes to', 'doing'],
+  ['Say yes that I may', 'do'],
+]
+const WAYS = { merge: { do: 'merge', doing: 'merging', done: 'merged' }, revert: { do: 'revert', doing: 'reverting', done: 'reverted' } } as const
+const FIX = 'the harbor nightly copy fix before Friday?'
+const said = ([lead, form]: readonly [string, 'do' | 'doing' | 'done'], act: 'merge' | 'revert') => `${lead} ${WAYS[act][form]} ${FIX}`
+
+test('whatever words lead into it, a step and a question about one act are the same, and about another act are not (#6161)', async () => {
+  const wrong: string[] = []
+  for (const lead of LEADS) {
+    const step: StepsStep = { title: said(lead, 'merge'), location: HERE }
+    if (!onlyAsks(step)) wrong.push(`not read as asking: ${step.title}`)
+    for (const other of [lead, LEADS[7]!, LEADS[15]!, LEADS[26]!, LEADS[35]!]) {
+      if (!asksTheSame(step, said(other, 'merge'))) wrong.push(`not the same: ${step.title} / ${said(other, 'merge')}`)
+      if (asksTheSame(step, said(other, 'revert'))) wrong.push(`the same: ${step.title} / ${said(other, 'revert')}`)
+    }
+  }
+  expect(wrong).toEqual([])
+})
+
+test('where the act cannot be read the two are kept apart, unless they ask it in the same words (#6161)', async () => {
+  const at = (title: string): StepsStep => ({ title, location: HERE })
+  for (const [step, question] of [
+    ['Pick which harbor nightly copy fix to merge before Friday', 'Pick which harbor nightly copy fix to revert before Friday'],
+    ['Say whether the harbor nightly copy fix should be merged before Friday', 'Say whether the harbor nightly copy fix should be reverted before Friday'],
+    ['Choose between merging the harbor nightly copy fix on Friday and waiting', 'Choose between reverting the harbor nightly copy fix on Friday and waiting'],
+    ['Give me your OK for the harbor nightly copy fix merge before Friday', 'Give me your OK for the harbor nightly copy fix revert before Friday'],
+    ['Give me your OK for harbor nightly copy fix merge before Friday', 'Give me your OK for harbor nightly copy fix revert before Friday'],
+    ['Is it OK to go ahead with the harbor nightly copy fix merge before Friday?', 'Is it OK to go ahead with the harbor nightly copy fix revert before Friday?'],
+    ['Should I start the merge of the harbor nightly copy fix before Friday?', 'Should I start the revert of the harbor nightly copy fix before Friday?'],
+    ['Decide whether I may merge the harbor nightly copy fix before Friday', 'Ready to revert the harbor nightly copy fix before Friday?'],
+    ['Approve the merge of the harbor nightly copy fix before Friday', 'Approve the revert of the harbor nightly copy fix before Friday'],
+  ] as const) {
+    expect([question, asksTheSame(at(step), question)]).toEqual([question, false])
+    expect([step, asksTheSame(at(step), `${step}?`)]).toEqual([step, true])
+  }
+  expect(asksTheSame(at('Say whether the harbor nightly copy fix should be merged before Friday'), 'Should I merge the harbor nightly copy fix before Friday?')).toBe(true)
+  expect(asksTheSame(at('Should I run the harbor nightly export before Friday?'), 'Is it OK to run the harbor nightly export before Friday?')).toBe(true)
+})

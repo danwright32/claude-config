@@ -1,5 +1,5 @@
 import type { StepsCard, StepsEmptied, StepsFinish, StepsStep } from '../types/index.d.ts'
-import { asksTheSame } from './asking.ts'
+import { asksTheSame, onlyAsks } from './asking.ts'
 
 // The steps card's data (#614, docs/mods-design.md "Manual steps"): what a handover must carry, and
 // the lines the card is drawn as. Pure, so the band (through mod-kit) and the side pane draw the
@@ -536,12 +536,22 @@ export const paneColumns = (card: StepsCard, drawn: DrawnAt = { now: Date.now() 
   return Math.min(MAX_PANE_COLUMNS, RULE + Math.max(...cardLines(card, drawn).map(width)))
 }
 
+const askingNote = (step: StepsStep, n: number): string[] => {
+  if (!onlyAsks(step)) return []
+  const { title, url, location, clicks, value } = step
+  return [
+    step.isAskPassed
+      ? `  step ${n} only asks Dan, and it passed when it was pinned: pinned again with exactly these fields, no reason is asked for. ${JSON.stringify({ title, url, location, clicks, value })}`
+      : `  step ${n} only asks Dan, and nothing kept says it passed: pin it again only with a true reason as its "needs", and its "quote" where that kind takes one. Otherwise do what you recommend, list it under "Decided for you", and leave it off the card.`,
+  ]
+}
+
 export const carriedNote = (card: StepsCard): string | null => {
   const left = card.steps.map((s, i) => ({ s, n: i + 1 })).filter(x => !x.s.finished && !isQuestionRow(x.s))
   if (left.length === 0) return null
   return [
     `Manual steps carried over from an earlier session in this project, not yet shown to Dan: "${card.heading}".`,
-    ...left.map(({ s, n }) => `- step ${n}: ${s.title} (${s.url ?? s.location})`),
+    ...left.flatMap(({ s, n }) => [`- step ${n}: ${s.title} (${s.url ?? s.location})`, ...askingNote(s, n)]),
     'Before they are shown, check each against the current state, then pin them again with the manual-steps steps tool, checked set for each: already-done for one you find done. Do that even when every one is done, since that is what clears the kept steps; otherwise they come back at every session start here.',
   ].join('\n')
 }

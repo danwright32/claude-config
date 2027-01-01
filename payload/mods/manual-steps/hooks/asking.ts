@@ -1,6 +1,6 @@
 import type { StepsStep } from '../types/index.d.ts'
-import { NEEDS_LISTED, isNeedsKind, isRisk, named, needsRead, servedBy, unreadReason, untrueReason, withoutToolWords, type Heard, type Served } from './mod-kit/needsdan.ts'
-import { putPlainly } from './mod-kit/samequestion.ts'
+import { NEEDS_LISTED, isNeedsKind, isRisk, named, needsRead, servedBy, stems, unreadReason, untrueReason, withoutToolWords, type Heard, type Served } from './mod-kit/needsdan.ts'
+import { putPlainly, sameChoice, wordsOf } from './mod-kit/samequestion.ts'
 
 const clicksOf = (step: StepsStep): readonly string[] => (step.clicks === undefined ? [] : typeof step.clicks === 'string' ? [step.clicks] : step.clicks)
 
@@ -10,11 +10,24 @@ const DONE_ELSEWHERE = /\b(?:dialog|prompt for|permission prompt|pop ?up|another
 const WE = '(?:i|we|(?:the|both|these|those|all) (?:\\w+ ){0,3}(?:agents?|sessions?|builders?))'
 const MAY = '(?:may|should|shall|can|could)'
 const NOT_A_FACT = '(?! (?:have|get|see|know)\\b)'
-const ASKS_LEAVE = new RegExp(
-  `^(?:(?:decide|choose|say|tell me|confirm|answer|let me know) (?:whether|if) ${WE} ${MAY}${NOT_A_FACT}|(?:may|should|shall|can|could) ${WE}${NOT_A_FACT}|(?:do you )?want me to|would you like me to|(?:is it |are you )?(?:ok|okay|fine|all right|happy) (?:to|for me to|if i|with me)|press done (?:to say|for) yes\\W+${WE} ${MAY}|give me (?:your |the |a )?(?:ok|okay|yes|permission|leave|go ahead|approval) (?:to|for)) `,
-  'i',
-)
-const ASKS_DECISION = /^(?:(?:decide|choose|pick) (?:whether|if|which|between|how|what)|(?:say|tell me|answer|let me know|confirm) (?:whether|if) to|(?:say|tell me|let me know) (?:whether|if) (?!you\b|he\b)(?:[\w#]+ ){1,6}(?:should|may)|say yes (?:to|that)) /i
+const LEAVE_LEADS = [
+  `(?:decide|choose|say|tell me|confirm|answer|let me know) (?:whether|if) ${WE} ${MAY}${NOT_A_FACT}`,
+  `${MAY} ${WE}${NOT_A_FACT}`,
+  '(?:do you )?want me to',
+  'would you like me to',
+  '(?:is it |are you )?(?:ok|okay|fine|all right|happy) (?:to|for me to|if i|with me)',
+  `press done (?:to say|for) yes\\W+${WE} ${MAY}`,
+  'give me (?:your |the |a )?(?:ok|okay|yes|permission|leave|go ahead|approval) (?:to|for)',
+]
+const DECISION_LEADS = [
+  '(?:decide|choose|pick) (?:whether|if|which|between|how|what)',
+  '(?:say|tell me|answer|let me know|confirm) (?:whether|if) to',
+  '(?:say|tell me|let me know) (?:whether|if) (?!you\\b|he\\b)(?:[\\w#]+ ){1,6}?(?:should|may)',
+  'say yes (?:to|that)',
+]
+const startsWith = (leads: readonly string[]): RegExp => new RegExp(`^(?:${leads.join('|')}) `, 'i')
+const ASKS_LEAVE = startsWith(LEAVE_LEADS)
+const ASKS_DECISION = startsWith(DECISION_LEADS)
 const TELLS_A_FACT = /^(?:tell me|say|confirm|check|look|see|test|try|listen|watch|read|press|did|does|do|is|are|was|were|has|have)\b/i
 const ABOUT_HIMSELF = /\b(?:your|you(?:['\u2019]re| are| were| have| use))\b/i
 const THEN_DOES = /,? then /i
@@ -71,10 +84,14 @@ const stepFault = (step: StepsStep, given: Given, { heard, served, toolSaid }: J
   return needs === 'he-asked' ? { serves: servedBy(quote, question) } : needs === 'tool-asked' ? { spends: { quote, whole } } : {}
 }
 
-export const askingFault = (steps: readonly StepsStep[], given: readonly Given[], judging: Judging): string | undefined => {
+const sameFields = (one: StepsStep, other: StepsStep): boolean => one.url === other.url && wholeOf(one) === wholeOf(other)
+export const hasPassed = (step: StepsStep, prior: readonly StepsStep[]): boolean =>
+  prior.some(was => was.isAskPassed === true && was.finished === undefined && sameFields(was, step))
+
+export const askingFault = (steps: readonly StepsStep[], given: readonly Given[], judging: Judging, prior: readonly StepsStep[] = []): string | undefined => {
   const judged: (Judged & { n: number; title: string })[] = []
   for (const [i, step] of steps.entries()) {
-    if (step.finished !== undefined || !onlyAsks(step)) continue
+    if (step.finished !== undefined || !onlyAsks(step) || hasPassed(step, prior)) continue
     const taken = judged.flatMap(j => j.serves ?? [])
     const left = judged.reduce((kept, j) => (j.spends === undefined ? kept : withoutToolWords(kept, j.spends.quote, j.spends.whole)), judging.toolSaid)
     judged.push({ n: i + 1, title: step.title, ...stepFault(step, given[i] ?? {}, { ...judging, served: [...judging.served, ...taken], toolSaid: left }) })
@@ -99,16 +116,42 @@ export const withoutKind = (step: StepsStep): StepsStep => {
 }
 
 const PUTS_AN_APPROVAL = /^(?:approve|authorize|allow|tell me to|let me)\b/i
-const BEFORE_THE_ACT = new RegExp(`^(?:(?:decide|choose|say|tell me|confirm|answer|let me know) (?:(?:whether|if) )?)?(?:(?:${WE} ${MAY}|${MAY} ${WE}|(?:do you )?want me to|would you like me to|to)(?: please)? )?`, 'i')
+const LEADS_IN = startsWith([...LEAVE_LEADS, ...DECISION_LEADS, 'tell me to', 'let me'])
+const TO_THE_VERB = new RegExp(`^(?:to|${WE} ${MAY}) `, 'i')
+const NAMES_BEFORE_THE_ACT = /(?:whether|if|which|between|how|what) $/i
+const ENDS_ON_A_NOUN = /(?:for|with me|yes to) $/i
+const NOT_THE_ACT = /^(?:please|just|now|also|then|be|go ahead and|\w+ly) /i
+const VERBS_WITHIN = new RegExp(`(?<![^ ])(?:to|${WE} ${MAY}|${MAY}) (?:be )?(\\p{L}+)`, 'giu')
+const SAYS_NO_ACT = new Set(stems('run start begin continue proceed perform carry try approve authorize allow'))
 const SENDS = /^(?:send|run|try|make)\b/i
-const actOf = (text: string): string => {
-  const act = text.replace(BEFORE_THE_ACT, '').trim()
-  if (/^(?:retry|resend|rerun)\b/i.test(act) || (SENDS.test(act) && /\bagain\b/i.test(act))) return 'retry'
-  return (/^[\p{L}\p{N}]+/u.exec(act)?.[0] ?? '').toLowerCase()
+
+const actIn = (word: string | undefined): string | undefined => {
+  const [act] = stems(word ?? '')
+  return act === undefined || SAYS_NO_ACT.has(act) ? undefined : act.replace(/([^aeiou])\1$/, '$1')
+}
+const askedOf = (text: string): { act?: string; rest: string } => {
+  const lead = LEADS_IN.exec(text.trim())?.[0]
+  let rest = text.trim().slice(lead?.length ?? 0)
+  const isNamedFirst = lead !== undefined && NAMES_BEFORE_THE_ACT.test(lead) && !TO_THE_VERB.test(rest)
+  if (isNamedFirst) {
+    const acts = [...rest.matchAll(VERBS_WITHIN)].map(found => actIn(found[1]) ?? '?')
+    return { rest, ...(acts.length === 0 || acts.includes('?') ? {} : { act: acts.join(' ') }) }
+  }
+  rest = rest.replace(TO_THE_VERB, '')
+  while (NOT_THE_ACT.test(rest)) rest = rest.replace(NOT_THE_ACT, '')
+  if (/^(?:retry|resend|rerun)/i.test(rest) || (SENDS.test(rest) && /\bagain\b/i.test(rest))) return { act: 'retry', rest }
+  const [word] = /^\p{L}+/u.exec(rest) ?? []
+  const isVerb = lead === undefined ? CHANGES.test(rest) : !ENDS_ON_A_NOUN.test(lead) || /ing$/i.test(word ?? '')
+  const act = isVerb ? actIn(word) : undefined
+  return { rest, ...(act === undefined ? {} : { act }) }
+}
+const isSameAsk = (step: StepsStep, question: string): boolean => {
+  const [a, b] = [askedOf(step.title), askedOf(question)]
+  const isSameAct = (a.act !== undefined && a.act === b.act) || wordsOf(a.rest).join(' ') === wordsOf(b.rest).join(' ')
+  return isSameAct && (putPlainly(question, step.title, wholeOf(step)) || sameChoice(a.rest, b.rest))
 }
 
 export const asksTheSame = (step: StepsStep, question: string): boolean =>
   step.finished === undefined &&
   (onlyAsks(step) || (ANSWERED_HERE.test(step.location ?? '') && PUTS_AN_APPROVAL.test(step.title))) &&
-  actOf(step.title) === actOf(question) &&
-  putPlainly(question, step.title, wholeOf(step))
+  isSameAsk(step, question)

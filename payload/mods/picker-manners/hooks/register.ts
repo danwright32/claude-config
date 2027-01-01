@@ -3,7 +3,7 @@ import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
 import { heardOf, interviewRunning, servedFrom, textsFrom, type Heard } from './mod-kit/needsdan.ts'
-import { afterMissed, askAgainNote, isWanted, lastAsked, missedFrom, type MissedEvent } from './missed.ts'
+import { afterMissed, askAgainNote, isWanted, lastAsked, missedFrom, type MissedEvent, type RefusedFor } from './missed.ts'
 import { asksQuiet, asksToBeInterviewed, choseOf, eachFault, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, PREFILLED, prefilled, programOf, quoteServed, refusal, startsJob, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, wholeOf, withoutNeeds, withOwnCall, withPasted, withSaid, withServed, withToolSaid, type OwnCall, type RanCommand } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
@@ -97,7 +97,7 @@ const wantedNow = async ($: EngineInterface, one: unknown): Promise<boolean> => 
     return false
   }
 }
-const refusedOf = (questions: readonly unknown[]): MissedEvent => ({ kind: 'refused', questions: questions.map(one => wholeOf(one).asked) })
+const refusedOf = (because: RefusedFor, questions: readonly unknown[]): MissedEvent => ({ kind: 'refused', because, questions: questions.map(one => wholeOf(one).asked) })
 
 let toldNotKept = false
 const keepSaid = async ($: EngineInterface, text: string): Promise<string | undefined> => {
@@ -375,11 +375,11 @@ export const register: Register = on => {
     })
     if (why) {
       if ((e.questions ?? []).length < 2) return { deny: why }
-      await keepMissed($, [refusedOf(e.questions ?? [])])
+      await keepMissed($, [refusedOf('several', e.questions ?? [])])
       return { deny: await withEachReason($, e as unknown as Record<string, unknown>, why) }
     }
     if (prefilled((e as { answers?: unknown }).answers)) {
-      await keepMissed($, [refusedOf(e.questions ?? [])])
+      await keepMissed($, [refusedOf('prefilled', e.questions ?? [])])
       return { deny: PREFILLED }
     }
     if (morningId((e.metadata as { source?: unknown } | undefined)?.source) !== undefined) {
@@ -418,7 +418,7 @@ export const register: Register = on => {
       const unread = askFault(e as unknown as Record<string, unknown>, [], biggerSpareRows(source, question))
       if (unread !== undefined) {
         if (!(await ownDialog($, e as unknown as Record<string, unknown>))) {
-          await keepMissed($, [refusedOf(e.questions ?? [])])
+          await keepMissed($, [refusedOf('unread', e.questions ?? [])])
           return { deny: unreadRefusal(unread, question, source) }
         }
         ownUnread = true
@@ -439,7 +439,7 @@ export const register: Register = on => {
     const heard = await heardNow($)
     const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, heard.said, servedFrom((await $.state.get(quotedRef)).value), await toolSaidNow($), heard)
     if (unstated !== undefined && !(await wantedNow($, e.questions?.[0])) && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
-      await keepMissed($, [refusedOf(e.questions ?? [])])
+      await keepMissed($, [refusedOf('reason', e.questions ?? [])])
       if (interview !== 'over') return { deny: unstated }
       await setInterview($, false)
       return { deny: `${unstated} ${INTERVIEW_OVER}` }
