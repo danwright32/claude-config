@@ -116,8 +116,8 @@ export const asksForPicker = (text: string): Said => {
     let opens = true
     for (const clause of sentence.slice(0, SENTENCE_READ).split(/[,;:]/)) {
       const words = wordsOf(clause).join(' ')
-      const declines = !isQuestion && ((opens && WANTS_NONE.test(words)) || (noneGiven && JUST_DO_IT.test(words)))
-      const asks = !declines && (COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)))
+      const declines: boolean = !isQuestion && ((opens && WANTS_NONE.test(words)) || (noneGiven && JUST_DO_IT.test(words)))
+      const asks: boolean = !declines && (COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)))
       said = declines ? 'declines' : asks ? 'wants' : said
       noneGiven = !isQuestion && ((opens && NO_PICKER.test(words)) || (noneGiven && !asks && !/\b(?:again|why|where)\b/.test(words)))
       opens &&= LEADS_IN.test(words)

@@ -9841,8 +9841,9 @@ What picker manners does:
     build). A few words such as "ok" and "please" may stand before one, and one such as "here" or "today"
     after the first and third. Everything else that says none was given asks for it. Four rounds of review
     each found a complaint holding the words of an instruction ("I never told you to skip the picker"),
-    because the words were looked for anywhere in a clause. The cost is an instruction worded another way ("no picker
-    tonight", "don't show me a picker for this"), which reads as asking and lets one question through.
+    because the words were looked for anywhere in a clause. The cost is an instruction worded another
+    way ("no picker tonight", "don't show me a picker for this"), which reads as asking and lets one
+    question through.
   - A question put in plain words is remembered too, because one of the three had never been refused: the
     session had asked it at the end of a reply and he then asked why there was no picker.
   - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,
