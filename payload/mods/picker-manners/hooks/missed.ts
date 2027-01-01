@@ -103,8 +103,8 @@ const NONE_GIVEN =
 const COMPLAINS = anyOf(
   `${NONE_GIVEN} (?:\\w+ )*?${PICKERS}`,
   `${PICKERS} (?:\\w+ )*?${NONE_GIVEN}`,
-  `what(?:ever)? happened to ${A_PICKER}${PICKERS}`,
-  `i (?:was |am |had |have )?expect(?:ed|ing) ${A_PICKER}${PICKERS}(?! to be )`,
+  `what(?:ever|s)? happened to ${A_PICKER}${PICKERS}`,
+  `i(?:m|d|ve)? (?:(?:was|am|had|have|been) ){0,2}expect(?:ed|ing) ${A_PICKER}${PICKERS}(?! to be )`,
 )
 const NOT_A_REQUEST = /(?:^| )(?:why|keep|keeps|kept|you always|did you|do you)(?: |$)/
 const ASKS_FOR_ONE = anyOf(
